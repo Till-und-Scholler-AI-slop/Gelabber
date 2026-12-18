@@ -1,14 +1,15 @@
 //! `/login` (pages/LoginPage.tsx).
 
 use egui::{Sense, Ui, Vec2};
-use gelabber_client::{ApiError, OidcPurpose, OidcStart};
+use gelabber_client::{ApiError, OidcPurpose, OidcStart, Restore};
 use gelabber_i18n::auth;
 use reqwest::Method;
 use serde_json::{Value, json};
 
 use super::{
     RESEND_COOLDOWN_S, Request, SignInRequest, banner, fail, focus_invalid, invite_banner, layout,
-    oidc, oidc_error_line, seconds_left, sign_in_code::after_sign_in, sign_in_error, submit_after,
+    oidc, oidc_error_line, restore, seconds_left, sign_in_code::after_sign_in, sign_in_error,
+    submit_after,
 };
 use crate::app::{AppCtx, is_invite_redirect, with_query};
 use crate::rules::{Failure, FormErrors, failure_message, field_message, validate_email};
@@ -28,6 +29,16 @@ pub struct State {
     /// Why the last sign-in on this page was refused, for the help.
     refusal: Option<String>,
     help: Help,
+    /// The sign-in a deactivated account's refusal holds back while the
+    /// page asks whether to restore it (GEL-287).
+    restore: Option<Resubmit>,
+}
+
+/// What "Konto wiederherstellen" sends again, with `restore`.
+enum Resubmit {
+    /// The form's address and password.
+    Password,
+    Provider(oidc::Restart),
 }
 
 impl State {
@@ -88,6 +99,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 after_sign_in(app, sign_in, redirect.as_deref());
                 return;
             }
+            // The form stays as it was; the page asks first.
+            Err(error) if restore::refused(&error) => s.restore = Some(Resubmit::Password),
             Err(error) => {
                 let code = Failure::from_api(&error).code;
                 if code == "email_unverified" {
@@ -109,6 +122,22 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     }
     if let Some(code) = s.provider.take_refusal() {
         s.refusal = Some(code);
+    }
+    if let Some(restart) = s.provider.take_deactivated() {
+        s.restore = Some(Resubmit::Provider(restart));
+    }
+    if s.restore.is_some() {
+        match restore::dialog(ui.ctx()) {
+            Some(restore::Answer::Restore) => match s.restore.take() {
+                Some(Resubmit::Password) => sign_in(app, s, Restore::Yes),
+                Some(Resubmit::Provider(restart)) => {
+                    s.provider.restart(ui.ctx(), app.client, restart);
+                }
+                None => {}
+            },
+            Some(restore::Answer::Cancel) => s.restore = None,
+            None => {}
+        }
     }
     let help = help_reason(
         s.refusal.as_deref(),
@@ -205,14 +234,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             }
             s.refusal = None;
             if fields.is_empty() {
-                s.errors = FormErrors::default();
-                // The password goes first; the browser's sign-in is dropped.
-                s.provider.cancel();
-                let http = app.client.http().clone();
-                let (email, password) = (s.email.clone(), s.password.clone());
-                s.request = Some(Pending::spawn(app.client, async move {
-                    http.login(&email, &password).await
-                }));
+                sign_in(app, s, Restore::No);
             } else {
                 s.errors.set_fields(fields);
             }
@@ -222,6 +244,18 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         ui.add_space(space::S5);
         recovery(ui, app, &s.email);
     });
+}
+
+/// Signs in with the form's address and password.
+fn sign_in(app: &AppCtx, s: &mut State, restore: Restore) {
+    s.errors = FormErrors::default();
+    // The password goes first; the browser's sign-in is dropped.
+    s.provider.cancel();
+    let http = app.client.http().clone();
+    let (email, password) = (s.email.clone(), s.password.clone());
+    s.request = Some(Pending::spawn(app.client, async move {
+        http.login(&email, &password, restore).await
+    }));
 }
 
 /// `.auth-confirm-help`: what to do, the button that mails a new link
@@ -356,6 +390,7 @@ fn session_end_notice(reason: &str) -> Option<&'static str> {
         "password_changed" => auth::login_password_changed(),
         "disabled" => auth::login_account_disabled(),
         "deleted" => auth::login_account_deleted(),
+        "deactivated" => auth::login_account_deactivated(),
         _ => return None,
     })
 }

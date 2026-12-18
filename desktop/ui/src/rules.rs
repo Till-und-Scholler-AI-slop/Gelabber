@@ -287,6 +287,8 @@ pub fn error_message(code: &str) -> &'static str {
         "invitation_required" => auth::error_invitation_required(),
         "invitation_invalid" => auth::error_invitation_invalid(),
         "account_disabled" => auth::error_account_disabled(),
+        "account_deactivated" => auth::error_account_deactivated(),
+        "user_deactivated" => auth::error_user_deactivated(),
         "server_blocked" => auth::error_server_blocked(),
         "waiting_period" => auth::error_waiting_period(),
         "joins_paused" => auth::error_joins_paused(),
@@ -1383,6 +1385,8 @@ mod tests {
             "owns_servers",
             "export_pending",
             "update_required",
+            "account_deactivated",
+            "user_deactivated",
         ] {
             assert_eq!(
                 error_message(code),

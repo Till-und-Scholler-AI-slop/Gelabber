@@ -1471,6 +1471,10 @@ fn the_login_page_says_why_the_session_ended() {
         ),
         ("disabled", "Dein Konto wurde vom Betreiber gesperrt."),
         ("deleted", "Dein Konto wurde gelöscht."),
+        (
+            "deactivated",
+            "Dein Konto ist deaktiviert. Melde dich an, um es wiederherzustellen.",
+        ),
     ] {
         let mut harness = launcher(&api, &format!("/login?reason={reason}"));
         wait_for_label(&mut harness, "E-Mail-Adresse");
@@ -2410,4 +2414,182 @@ fn another_address_is_checked_when_the_window_is_back() {
     wait_for(&mut harness, "the new address's check", |_| {
         logins.lock().len() == 2
     });
+}
+
+// ------------------------------------------- restoring a deactivated account
+
+/// The requests `path` got, with their bodies.
+type Sent = std::sync::Arc<parking_lot::Mutex<Vec<serde_json::Value>>>;
+
+/// After `signed_in` is set, the session and the account are Lena's.
+fn lena_once(signed_in: &std::sync::atomic::AtomicBool, method: &str, at: &str) -> Option<Reply> {
+    use std::sync::atomic::Ordering;
+    match (method, at) {
+        ("GET", "/auth/session") if signed_in.load(Ordering::SeqCst) => Some(Reply::json(
+            serde_json::json!({"user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false}),
+        )),
+        ("GET", "/me") if signed_in.load(Ordering::SeqCst) => {
+            Some(Reply::json(crate::app::testkit::lena()))
+        }
+        _ => None,
+    }
+}
+
+/// Steps until the restore question is open, then answers it.
+fn answer_restore(harness: &mut egui_kittest::Harness<'_, crate::Launcher>, button: &str) {
+    wait_for_label(harness, "Dein Konto ist deaktiviert");
+    click_role(harness, Role::Button, button);
+}
+
+/// GEL-287: a deactivated account's password sign-in asks first and leaves
+/// the form as it was. "Abbrechen" sends nothing; "Konto wiederherstellen"
+/// sends the same sign-in with `restore` and signs in.
+#[test]
+fn a_deactivated_account_is_asked_before_it_is_restored() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _config = TempConfig::new("auth-restore-password");
+    let sent = Sent::default();
+    let seen = sent.clone();
+    let signed_in = std::sync::Arc::new(AtomicBool::new(false));
+    let flag = signed_in.clone();
+    let api = FakeApi::start(false, move |method, at, body| match (method, at) {
+        ("POST", "/auth/login") => {
+            let body: serde_json::Value = serde_json::from_str(body).expect("body");
+            let restore = body["restore"] == true;
+            seen.lock().push(body);
+            Some(if restore {
+                flag.store(true, Ordering::SeqCst);
+                Reply::json(serde_json::json!({
+                    "user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false
+                }))
+            } else {
+                Reply::error(403, "account_deactivated")
+            })
+        }
+        _ => lena_once(&flag, method, at),
+    });
+    let mut harness = launcher(&api, "/login");
+    wait_for_label(&mut harness, "E-Mail-Adresse");
+    type_into(&mut harness, "E-Mail-Adresse", "lena@example.test");
+    type_into(&mut harness, "Passwort", "parity-pass-123");
+    click_role(&mut harness, Role::Button, "Anmelden");
+    answer_restore(&mut harness, "Abbrechen");
+    wait_for(&mut harness, "the question closed", |h| {
+        h.query_by_label("Dein Konto ist deaktiviert").is_none()
+    });
+    harness.run_steps(5);
+    assert_eq!(sent.lock().len(), 1, "Abbrechen sends nothing");
+    assert!(!painted(&harness, "Dieses Konto ist deaktiviert."));
+    assert_eq!(value(&harness, "E-Mail-Adresse"), "lena@example.test");
+
+    click_role(&mut harness, Role::Button, "Anmelden");
+    answer_restore(&mut harness, "Konto wiederherstellen");
+    wait_for(&mut harness, "signed in", |h| {
+        h.query_by_label("E-Mail-Adresse").is_none() && signed_in.load(Ordering::SeqCst)
+    });
+    let sent = sent.lock();
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    for asked in &sent[..2] {
+        assert!(asked.get("restore").is_none(), "{asked}");
+    }
+    assert_eq!(sent[2]["restore"], true);
+    assert_eq!(sent[2]["email"], "lena@example.test");
+    assert_eq!(sent[2]["password"], "parity-pass-123");
+}
+
+/// GEL-287: the provider's exchange refuses a deactivated account; the
+/// page asks, "Abbrechen" starts nothing, and "Konto wiederherstellen"
+/// starts the same provider's flow again with `restore`, which signs in.
+#[test]
+fn a_deactivated_account_restores_through_its_provider() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _config = TempConfig::new("auth-restore-provider");
+    let starts = Sent::default();
+    let seen = starts.clone();
+    let signed_in = std::sync::Arc::new(AtomicBool::new(false));
+    let flag = signed_in.clone();
+    let restoring = std::sync::Arc::new(AtomicBool::new(false));
+    let api = FakeApi::start(false, move |method, at, body| match (method, at) {
+        ("POST", "/auth/oidc/google/start") => {
+            let start: serde_json::Value = serde_json::from_str(body).expect("body");
+            restoring.store(start["restore"] == true, Ordering::SeqCst);
+            seen.lock().push(start);
+            Some(back_to_the_app(body, &"c".repeat(64)))
+        }
+        ("POST", "/auth/oidc/desktop/exchange") if restoring.load(Ordering::SeqCst) => {
+            flag.store(true, Ordering::SeqCst);
+            Some(Reply::json(serde_json::json!({
+                "result": "signed_in", "user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false
+            })))
+        }
+        ("POST", "/auth/oidc/desktop/exchange") => Some(Reply::error(403, "account_deactivated")),
+        _ => lena_once(&flag, method, at).or_else(|| google(method, at)),
+    });
+    let mut harness = launcher(&api, "/login?redirect=%2Fsettings%2Fprofile");
+    browser(&harness, true);
+    wait_for_label(&mut harness, "Über Google anmelden");
+    click(&mut harness, "Über Google anmelden");
+    answer_restore(&mut harness, "Abbrechen");
+    wait_for(&mut harness, "the question closed", |h| {
+        h.query_by_label("Dein Konto ist deaktiviert").is_none()
+    });
+    harness.run_steps(5);
+    assert_eq!(starts.lock().len(), 1, "Abbrechen starts nothing");
+    assert!(!painted(&harness, "Dieses Konto ist deaktiviert."));
+
+    click(&mut harness, "Über Google anmelden");
+    answer_restore(&mut harness, "Konto wiederherstellen");
+    wait_for(&mut harness, "signed in", |h| {
+        h.query_by_label("E-Mail-Adresse").is_none() && signed_in.load(Ordering::SeqCst)
+    });
+    let starts = starts.lock();
+    assert_eq!(starts.len(), 3, "{starts:?}");
+    assert!(starts[1].get("restore").is_none());
+    assert_eq!(starts[2]["restore"], true);
+    assert_eq!(starts[2]["purpose"], "sign_in");
+    assert_eq!(starts[2]["redirect"], "/settings/profile");
+}
+
+/// GEL-287: a password reset for a deactivated account leaves the link
+/// unused and asks; "Konto wiederherstellen" sends the same token and
+/// password again with `restore`.
+#[test]
+fn a_reset_link_restores_a_deactivated_account() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _config = TempConfig::new("auth-restore-reset");
+    let sent = Sent::default();
+    let seen = sent.clone();
+    let signed_in = std::sync::Arc::new(AtomicBool::new(false));
+    let flag = signed_in.clone();
+    let api = FakeApi::start(false, move |method, at, body| match (method, at) {
+        ("POST", "/auth/password-reset/confirm") => {
+            let body: serde_json::Value = serde_json::from_str(body).expect("body");
+            let restore = body["restore"] == true;
+            seen.lock().push(body);
+            Some(if restore {
+                flag.store(true, Ordering::SeqCst);
+                Reply::json(serde_json::json!({"csrf_token": "c2", "providers_removed": 0}))
+            } else {
+                Reply::error(403, "account_deactivated")
+            })
+        }
+        _ => lena_once(&flag, method, at),
+    });
+    let token = "a".repeat(64);
+    let mut harness = launcher(&api, &format!("/reset-password#token={token}"));
+    wait_for_label(&mut harness, "Neues Passwort");
+    type_into(&mut harness, "Neues Passwort", "ein-neues-passwort");
+    harness.key_press(egui::Key::Enter);
+    answer_restore(&mut harness, "Konto wiederherstellen");
+    wait_for(&mut harness, "signed in", |_| {
+        signed_in.load(Ordering::SeqCst)
+    });
+    let sent = sent.lock();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert!(sent[0].get("restore").is_none());
+    assert_eq!(sent[1]["restore"], true);
+    for body in sent.iter() {
+        assert_eq!(body["token"], token);
+        assert_eq!(body["password"], "ein-neues-passwort");
+    }
 }

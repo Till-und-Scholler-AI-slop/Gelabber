@@ -2,10 +2,11 @@
 //! the account's password.
 
 use egui::Ui;
+use gelabber_client::Restore;
 use gelabber_i18n::auth;
 
 use super::{
-    SignInRequest, fail, focus_invalid, layout, result_lines, sign_in_code::after_sign_in,
+    SignInRequest, fail, focus_invalid, layout, restore, result_lines, sign_in_code::after_sign_in,
     sign_in_error, submit_after,
 };
 use crate::app::AppCtx;
@@ -19,6 +20,9 @@ pub struct State {
     pub password: String,
     pub errors: FormErrors,
     dead_link: bool,
+    /// The password a deactivated account's refusal holds back while the
+    /// page asks whether to restore it (GEL-287); the link is still unused.
+    restore: Option<String>,
     request: SignInRequest,
 }
 
@@ -27,6 +31,7 @@ impl State {
         let token = link_token(fragment);
         Self {
             dead_link: token.is_none(),
+            restore: None,
             token,
             password: String::new(),
             errors: FormErrors::default(),
@@ -44,6 +49,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 return;
             }
             Err(error) if Failure::from_api(&error).code == "token_invalid" => s.dead_link = true,
+            // The form stays as it was; the page asks first.
+            Err(error) if restore::refused(&error) => s.restore = Some(s.password.clone()),
             Err(error) => fail(&mut s.errors, &error, &["password"]),
         }
     }
@@ -63,6 +70,17 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             }
         });
         return;
+    }
+    if s.restore.is_some() {
+        match restore::dialog(ui.ctx()) {
+            Some(restore::Answer::Restore) => {
+                if let Some(password) = s.restore.take() {
+                    send(app, s, password, Restore::Yes);
+                }
+            }
+            Some(restore::Answer::Cancel) => s.restore = None,
+            None => {}
+        }
     }
     let pending = s.request.is_some();
     layout::frame(ui, app, "verify-email", |ui, app| {
@@ -96,11 +114,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                     .set_fields(vec![("password", field_message("password", "required"))]);
             } else {
                 s.errors = FormErrors::default();
-                let http = app.client.http().clone();
-                let (token, password) = (s.token.clone().unwrap_or_default(), s.password.clone());
-                s.request = Some(Pending::spawn(app.client, async move {
-                    http.verify_email(&token, &password).await
-                }));
+                let password = s.password.clone();
+                send(app, s, password, Restore::No);
             }
         }
         focus_invalid(ui, &mut s.errors);
@@ -109,4 +124,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             app.nav.navigate("/forgot-password");
         }
     });
+}
+
+/// Sends the link's token with `password`.
+fn send(app: &AppCtx, s: &mut State, password: String, restore: Restore) {
+    let http = app.client.http().clone();
+    let token = s.token.clone().unwrap_or_default();
+    s.request = Some(Pending::spawn(app.client, async move {
+        http.verify_email(&token, &password, restore).await
+    }));
 }

@@ -170,10 +170,18 @@ impl Http {
         self.get("/auth/mail").await
     }
 
-    pub async fn verify_email(&self, token: &str, password: &str) -> Result<SignIn> {
+    /// `restore`: as [`Http::login`]; `account_deactivated` leaves the
+    /// link unused.
+    pub async fn verify_email(
+        &self,
+        token: &str,
+        password: &str,
+        restore: Restore,
+    ) -> Result<SignIn> {
         self.post_sign_in(
             "/auth/verify-email",
             json!({"token": token, "password": password}),
+            restore,
         )
         .await
         .map(|(signed_in, _)| signed_in)
@@ -192,16 +200,19 @@ impl Http {
     }
 
     /// Sets the new password and signs in; with how many provider sign-ins
-    /// that removed.
+    /// that removed. `restore`: as [`Http::login`]; `account_deactivated`
+    /// leaves the link unused and the password as it was.
     pub async fn confirm_password_reset(
         &self,
         token: &str,
         password: &str,
+        restore: Restore,
     ) -> Result<(SignIn, u64)> {
         let (signed_in, answer) = self
             .post_sign_in(
                 "/auth/password-reset/confirm",
                 json!({"token": token, "password": password}),
+                restore,
             )
             .await?;
         Ok((signed_in, answer["providers_removed"].as_u64().unwrap_or(0)))
@@ -334,6 +345,7 @@ impl Http {
                     "accept_terms": consent.accept_terms,
                     "age_confirmed": consent.age_confirmed,
                 }),
+                Restore::No,
             )
             .await?;
         Ok((signed_in, answer["redirect"].as_str().map(str::to_owned)))
@@ -494,7 +506,30 @@ impl Http {
         &self,
         confirmation: &DeleteConfirmation,
         code: Option<&str>,
-    ) -> Result<AccountDeletion> {
+    ) -> Result<AccountClosing> {
+        self.close_account(Method::DELETE, "/me", confirmation, code)
+            .await
+    }
+
+    /// `POST /api/me/deactivate` (GEL-287): as [`Self::delete_account`],
+    /// with the same body and answers, but the account stays and signing
+    /// in with `restore` brings it back. Every session of it ends.
+    pub async fn deactivate_account(
+        &self,
+        confirmation: &DeleteConfirmation,
+        code: Option<&str>,
+    ) -> Result<AccountClosing> {
+        self.close_account(Method::POST, "/me/deactivate", confirmation, code)
+            .await
+    }
+
+    async fn close_account(
+        &self,
+        method: Method,
+        path: &str,
+        confirmation: &DeleteConfirmation,
+        code: Option<&str>,
+    ) -> Result<AccountClosing> {
         #[derive(Serialize)]
         struct Body<'a> {
             #[serde(flatten)]
@@ -504,10 +539,10 @@ impl Http {
         }
         let body = Body { confirmation, code };
         let refusal = match self
-            .send_keeping_refusal::<_, serde_json::Value>(Method::DELETE, "/me", &body)
+            .send_keeping_refusal::<_, serde_json::Value>(method, path, &body)
             .await
         {
-            Ok(_) => return Ok(AccountDeletion::Deleted),
+            Ok(_) => return Ok(AccountClosing::Done),
             Err(refusal) => refusal,
         };
         let (error, body) = *refusal;
@@ -520,7 +555,7 @@ impl Http {
             .and_then(|list| serde_json::from_value::<Lenient<OwnedServer>>(list).ok())
             .map(|Lenient(list)| list)
             .unwrap_or_default();
-        Ok(AccountDeletion::OwnsServers(servers))
+        Ok(AccountClosing::OwnsServers(servers))
     }
 
     // ---------------------------------------------------------- servers
@@ -2715,6 +2750,7 @@ mod tests {
                 ["GET", "/api/me/export"] => ("200 OK", r#"{"export":null,"mail":false}"#.to_owned()),
                 ["POST", "/api/me/export"] => ("202 Accepted", export.to_owned()),
                 ["DELETE", "/api/me"] => ("202 Accepted", r#"{"csrf_token":"n"}"#.to_owned()),
+                ["POST", "/api/me/deactivate"] => ("200 OK", r#"{"csrf_token":"d"}"#.to_owned()),
                 ["POST", path] if path.ends_with("/transfer") => {
                     ("200 OK", server_row(Uuid::from_u128(1)))
                 }
@@ -2743,8 +2779,17 @@ mod tests {
                 .delete_account(&DeleteConfirmation::Password("pw".into()), None)
                 .await
                 .unwrap();
-            assert_eq!(deleted, AccountDeletion::Deleted);
+            assert_eq!(deleted, AccountClosing::Done);
             assert_eq!(http.csrf_token().as_deref(), Some("n"));
+            let deactivated = http
+                .deactivate_account(
+                    &DeleteConfirmation::Email("lena@example.test".into()),
+                    Some("123456"),
+                )
+                .await
+                .unwrap();
+            assert_eq!(deactivated, AccountClosing::Done);
+            assert_eq!(http.csrf_token().as_deref(), Some("d"));
             let row = http.transfer_server(server, kai).await.unwrap();
             assert_eq!(row.id, server);
         });
@@ -2769,6 +2814,10 @@ mod tests {
                 r#"{"password":"pw"}"#.to_owned(),
             ),
             (
+                "POST /api/me/deactivate".to_owned(),
+                r#"{"email":"lena@example.test","code":"123456"}"#.to_owned(),
+            ),
+            (
                 format!("POST /api/servers/{s}/transfer"),
                 r#"{"user_id":"00000000-0000-0000-0000-000000000003"}"#.to_owned(),
             ),
@@ -2779,6 +2828,54 @@ mod tests {
             assert_eq!(line, &format!("{want_line} HTTP/1.1"));
             assert_eq!(body, &want_body, "{line}");
         }
+    }
+
+    /// GEL-287: a sign-in that restores a deactivated account says so in
+    /// its body, on every route that signs in with a first factor; the
+    /// others leave the field out.
+    #[test]
+    fn a_restoring_sign_in_says_so() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|_| ("200 OK", r#"{"csrf_token":"n"}"#.to_owned()));
+        let http = Http::new(&base).unwrap();
+        runtime.block_on(async {
+            for restore in [Restore::No, Restore::Yes] {
+                http.login("lena@example.test", "pw", restore)
+                    .await
+                    .unwrap();
+                http.verify_email("tok", "pw", restore).await.unwrap();
+                http.confirm_password_reset("tok", "pw", restore)
+                    .await
+                    .unwrap();
+            }
+        });
+        let seen = seen.lock();
+        let bodies: Vec<serde_json::Value> = seen
+            .iter()
+            .filter(|(line, _)| line.starts_with("POST"))
+            .map(|(_, body)| serde_json::from_str(body).unwrap())
+            .collect();
+        assert_eq!(bodies.len(), 6, "{seen:?}");
+        for (i, body) in bodies.iter().enumerate() {
+            let restoring = i >= 3;
+            assert_eq!(body.get("restore").is_some(), restoring, "{body}");
+            if restoring {
+                assert_eq!(body["restore"], true, "{body}");
+            }
+            assert_eq!(body["password"], "pw", "{body}");
+        }
+        let start = |restore| {
+            serde_json::to_value(OidcStart {
+                restore,
+                ..OidcStart::new(OidcPurpose::SignIn)
+            })
+            .unwrap()
+        };
+        assert_eq!(start(Restore::No), json!({"purpose": "sign_in"}));
+        assert_eq!(
+            start(Restore::Yes),
+            json!({"purpose": "sign_in", "restore": true})
+        );
     }
 
     /// `409 owns_servers` is an answer, not a failure: it names the servers
@@ -2801,7 +2898,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             answer,
-            AccountDeletion::OwnsServers(vec![OwnedServer {
+            AccountClosing::OwnsServers(vec![OwnedServer {
                 id: Uuid::from_u128(7),
                 name: "Wohnzimmer".into(),
                 member_count: Some(5),

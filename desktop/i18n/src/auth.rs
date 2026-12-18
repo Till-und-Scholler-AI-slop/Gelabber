@@ -171,6 +171,14 @@ crate::strings! {
     login_account_disabled = "Dein Konto wurde vom Betreiber gesperrt."
         | "The operator has disabled your account.";
     login_account_deleted = "Dein Konto wurde gelöscht." | "Your account has been deleted.";
+    login_account_deactivated = "Dein Konto ist deaktiviert. Melde dich an, um es wiederherzustellen."
+        | "Your account is deactivated. Sign in to restore it.";
+    /// A sign-in of a deactivated account asks first (GEL-287).
+    restore_title = "Dein Konto ist deaktiviert" | "Your account is deactivated";
+    restore_lead = "Stelle es wieder her, um Gelabber weiter zu nutzen. Danach ist alles wie vorher."
+        | "Restore it to use Gelabber again. Everything will be as before.";
+    restore_submit = "Konto wiederherstellen" | "Restore account";
+    restore_cancel = "Abbrechen" | "Cancel";
     login_title = "Anmelden" | "Sign in";
     login_new_here = "Neu bei Gelabber?" | "New to Gelabber?";
     login_create_account = "Konto anlegen" | "Create account";
@@ -308,6 +316,8 @@ crate::strings! {
     error_invitation_invalid = "Diese Einladung ist unbekannt, abgelaufen oder schon benutzt."
         | "This invitation is unknown, expired or already used.";
     error_account_disabled = "Dieses Konto ist gesperrt." | "This account has been disabled.";
+    error_account_deactivated = "Dieses Konto ist deaktiviert." | "This account is deactivated.";
+    error_user_deactivated = "Dieses Konto ist deaktiviert." | "This account is deactivated.";
     error_server_blocked = "Dieser Server wurde vom Betreiber gesperrt."
         | "This server has been blocked by the operator.";
     /// A write, reaction or voice join during one's own timeout (GEL-113)

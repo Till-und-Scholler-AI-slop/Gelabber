@@ -70,6 +70,8 @@ pub struct CardPerson {
     pub status_text: Option<String>,
     pub bio: Option<String>,
     pub avatar_decoration: Option<String>,
+    /// Deactivated by its owner (GEL-287): said in place of the presence.
+    pub deactivated: bool,
 }
 
 const NAME: TextStyle = TextStyle::new(22.0, 650.0, 1.5);
@@ -82,6 +84,8 @@ pub struct PaintedCard {
     pub height: f32,
     /// The line "@lena" under the name.
     pub username: Option<Rect>,
+    /// The line "Deaktiviert", for a deactivated account.
+    pub deactivated: Option<Rect>,
 }
 
 /// Paints the card `width` wide with its top-left at `min`. `presence`
@@ -117,10 +121,20 @@ pub fn paint_card(
         lines.push((b, h + 2.0));
         h += 2.0 + lines.last().map_or(0.0, |l| l.0.height());
     }
-    if let Some(p) = presence {
-        let b = Block::wrapped(ui, p.label(), SMALL, c.muted, inner_w);
-        lines.push((b, h + 2.0));
-        h += 2.0 + lines.last().map_or(0.0, |l| l.0.height());
+    let mut deactivated = None;
+    let state = if person.deactivated {
+        Some(gelabber_i18n::members::deactivated())
+    } else {
+        presence.map(|p| p.label())
+    };
+    if let Some(state) = state {
+        let b = Block::wrapped(ui, state, SMALL, c.muted, inner_w);
+        if person.deactivated {
+            deactivated = Some(Rect::from_min_size(pos2(0.0, h + 2.0), b.size()));
+        }
+        let top = h + 2.0;
+        h = top + b.height();
+        lines.push((b, top));
     }
     let status = nonempty(&person.status_text)
         .map(|t| Block::wrapped(ui, &t, STATUS, c.text, inner_w - 3.0 - 20.0));
@@ -198,6 +212,7 @@ pub fn paint_card(
     let x = rect.left() + 1.0 + 18.0;
     let mut y = rect.top() + 1.0 + 96.0 + 46.0;
     let username = username.map(|line| line.translate(vec2(x, y)));
+    let deactivated = deactivated.map(|line| line.translate(vec2(x, y)));
     name.paint(painter, pos2(x, y));
     for (b, dy) in &lines {
         b.paint(painter, pos2(x, y + dy));
@@ -221,7 +236,11 @@ pub fn paint_card(
         y += ABOUT_HEAD.line_px() + 4.0;
         b.paint(painter, pos2(x, y));
     }
-    PaintedCard { height, username }
+    PaintedCard {
+        height,
+        username,
+        deactivated,
+    }
 }
 
 /// An avatar in `rect` with its decoration around it; `gap` is the surface
@@ -1099,6 +1118,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         status_text: Some(form.status_text.clone()),
         bio: Some(form.bio.clone()),
         avatar_decoration: Some(form.avatar_decoration.clone()).filter(|v| !v.is_empty()),
+        deactivated: false,
     };
     let x = top.x + form_w + 40.0;
     // Sticky inside the editor: it stops where the form ends.

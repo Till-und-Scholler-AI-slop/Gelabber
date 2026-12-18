@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use egui::Ui;
 use gelabber_client::oidc::{LOOPBACK_TIMEOUT, OidcError};
 use gelabber_client::{
-    ApiError, AuthProvider, Client, OidcExchange, OidcStart, SignIn, SignInMethods,
+    ApiError, AuthProvider, Client, OidcExchange, OidcStart, Restore, SignIn, SignInMethods,
 };
 use gelabber_i18n::auth;
 use parking_lot::Mutex;
@@ -136,10 +136,11 @@ pub struct Flow {
     pending: Pending<Result<Done, OidcError>>,
     opened: Arc<AtomicBool>,
     pub provider: AuthProvider,
-    /// The start's `redirect` and `invitation`, which a refusal for want
-    /// of a code carries on to /register (the callback's `web_failure`).
-    redirect: Option<String>,
-    invitation: Option<String>,
+    /// What the flow started with: a refusal for want of a code carries
+    /// its `redirect` and `invitation` on to /register (the callback's
+    /// `web_failure`), and a deactivated account's sign-in starts it again
+    /// with `restore`.
+    start: OidcStart,
 }
 
 impl Flow {
@@ -156,10 +157,10 @@ impl Flow {
         let seen = opened.clone();
         let repaint = ctx.clone();
         let id = provider.id.clone();
-        let (redirect, invitation) = (start.redirect.clone(), start.invitation.clone());
+        let sent = start.clone();
         let pending = Pending::spawn_abortable(client, async move {
             let outcome = http
-                .oidc_desktop(&id, &start, LOOPBACK_TIMEOUT, move |url| {
+                .oidc_desktop(&id, &sent, LOOPBACK_TIMEOUT, move |url| {
                     let result = open(url);
                     seen.store(result.is_ok(), Ordering::Release);
                     repaint.request_repaint();
@@ -184,8 +185,7 @@ impl Flow {
             pending,
             opened,
             provider: provider.clone(),
-            redirect,
-            invitation,
+            start,
         }
     }
 
@@ -238,10 +238,21 @@ pub fn message(error: &OidcError) -> String {
 
 // -------------------------------------------------------- sign-in block
 
+/// A provider sign-in that found a deactivated account (GEL-287): the
+/// same flow again, with `restore`, once the person asks for it.
+#[derive(Clone, Debug)]
+pub struct Restart {
+    provider: AuthProvider,
+    start: OidcStart,
+}
+
 /// `<ProviderSignIn>` on /login and /register: the flow it runs.
 #[derive(Default)]
 pub struct ProviderSignIn {
     flow: Option<Flow>,
+    /// The flow the exchange refused with `account_deactivated`; see
+    /// [`Self::take_deactivated`].
+    deactivated: Option<Restart>,
     /// The code of the last refusal shown on the form, for the help the
     /// page adds to some (GEL-40); see [`Self::take_refusal`].
     refusal: Option<String>,
@@ -260,13 +271,17 @@ impl ProviderSignIn {
         errors: &mut FormErrors,
         order: &[&str],
     ) -> bool {
-        let Some(flow) = self.flow.as_ref() else {
+        let Some(result) = self.flow.as_ref().and_then(|flow| flow.pending.take()) else {
             return false;
         };
-        let (redirect, invitation) = (flow.redirect.clone(), flow.invitation.clone());
-        let Some(result) = poll_flow(&mut self.flow) else {
+        let Some(Flow {
+            provider, start, ..
+        }) = self.flow.take()
+        else {
             return false;
         };
+        let restart = Restart { provider, start };
+        let (redirect, invitation) = (&restart.start.redirect, &restart.start.invitation);
         match result {
             Ok(Done::SignedIn(sign_in)) => {
                 let redirect = app.nav.location().redirect();
@@ -280,6 +295,10 @@ impl ProviderSignIn {
             }
             // Not asked for here; nothing to show.
             Ok(Done::Linked(_)) => {}
+            // The page asks whether to restore it; the form stays as it was.
+            Err(OidcError::Api(error)) if super::restore::refused(&error) => {
+                self.deactivated = Some(restart);
+            }
             // A new account wants a code: on to /register, which says why
             // and asks for it, as the web's callback sends the browser.
             Err(OidcError::Api(error))
@@ -330,6 +349,23 @@ impl ProviderSignIn {
     /// address the navigation changes nothing, so the page refills it.
     pub fn take_address(&mut self) -> Option<String> {
         self.address.take()
+    }
+
+    /// The flow a deactivated account's refusal ended after the last
+    /// [`Self::poll`], once: the page asks, and [`Self::restart`] runs it
+    /// again.
+    pub fn take_deactivated(&mut self) -> Option<Restart> {
+        self.deactivated.take()
+    }
+
+    /// Starts `restart`'s flow again with `restore`: the sign-in restores
+    /// the account it finds.
+    pub fn restart(&mut self, ctx: &egui::Context, client: &Client, restart: Restart) {
+        let start = OidcStart {
+            restore: Restore::Yes,
+            ..restart.start
+        };
+        self.flow = Some(Flow::start(ctx, client, &restart.provider, start));
     }
 
     /// Whether a flow is running.

@@ -1,7 +1,7 @@
 use crate::Client;
 use crate::http::ApiError;
 use crate::models::User;
-use crate::store::{OpState, Session, SessionEnd, State};
+use crate::store::{AccountClosed, OpState, Session, SessionEnd, State};
 use std::time::Duration;
 
 /// Session check retries while the server is unreachable (`session.ts`).
@@ -146,9 +146,13 @@ impl Client {
         let epoch = self.epoch();
         // Counted in `busy` like other work, and repainted when done.
         self.spawn(async move {
-            // A deletion on its way ends the session itself, and says so.
-            let deleting =
-                this.with_state(|s| matches!(s.op("delete_account"), Some(OpState::Pending)));
+            // A deletion or deactivation on its way ends the session
+            // itself, and says so.
+            let deleting = this.with_state(|s| {
+                AccountClosed::ALL
+                    .iter()
+                    .any(|closed| matches!(s.op(closed.op_key()), Some(OpState::Pending)))
+            });
             if !deleting && this.with_state(|s| matches!(s.session, Session::Authenticated(_))) {
                 if this.epoch() != epoch {
                     return;

@@ -1,6 +1,6 @@
 use super::*;
 use crate::gateway::{GatewayEvent, GatewayStatus};
-use crate::store::{SessionEnd, View};
+use crate::store::{AccountClosed, SessionEnd, View};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -1317,13 +1317,48 @@ fn a_deleted_account_signs_out_with_its_notice() {
     std::thread::sleep(Duration::from_millis(50));
     assert!(client.with_state(|s| s.me().is_some() && s.session_ended.is_none()));
     client.delete_account(DeleteConfirmation::Password("pw".into()), None);
-    wait("not deleted", || client.with_state(|s| s.account_deleted));
+    wait("not deleted", || {
+        client.with_state(|s| s.account_closed == Some(AccountClosed::Deleted))
+    });
     client.with_state(|s| {
         assert!(matches!(s.session, Session::Anonymous));
         assert!(s.session_ended.is_none());
         assert!(matches!(s.op("delete_account"), Some(OpState::Done)));
     });
     assert!(seen.lock().contains(&"DELETE /api/me HTTP/1.1".to_owned()));
+}
+
+/// GEL-287: a deactivation that went through signs this client out as a
+/// deletion does, and the login page says the account is deactivated; a
+/// 401 meanwhile is no expired session.
+#[test]
+fn a_deactivated_account_signs_out_with_its_notice() {
+    let (url, seen) = routes(|line| {
+        if line.starts_with("POST /api/me/deactivate ") {
+            ("200 OK", r#"{"csrf_token":"n"}"#.to_owned())
+        } else {
+            ("500 Internal Server Error", String::new())
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    client.write(|s| s.ops.insert("deactivate_account".into(), OpState::Pending));
+    client.signed_out_by_server();
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(client.with_state(|s| s.me().is_some() && s.session_ended.is_none()));
+    client.deactivate_account(DeleteConfirmation::Password("pw".into()), None);
+    wait("not deactivated", || {
+        client.with_state(|s| s.account_closed == Some(AccountClosed::Deactivated))
+    });
+    client.with_state(|s| {
+        assert!(matches!(s.session, Session::Anonymous));
+        assert!(s.session_ended.is_none());
+        assert!(matches!(s.op("deactivate_account"), Some(OpState::Done)));
+    });
+    assert!(
+        seen.lock()
+            .contains(&"POST /api/me/deactivate HTTP/1.1".to_owned())
+    );
 }
 
 /// The 401 that ends the session takes the reason the gateway's close
@@ -1382,7 +1417,7 @@ fn a_deletion_refused_for_owned_servers_names_them() {
         let owned = s.owned_servers.as_ref().unwrap();
         assert_eq!(owned[0].name, "Wohnzimmer");
         assert_eq!(owned[0].member_count, Some(5));
-        assert!(s.me().is_some() && !s.account_deleted);
+        assert!(s.me().is_some() && s.account_closed.is_none());
     });
 }
 

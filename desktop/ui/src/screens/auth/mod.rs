@@ -12,6 +12,7 @@ pub mod recovery;
 pub mod register;
 pub mod registration;
 pub mod reset_password;
+pub mod restore;
 pub mod sign_in_code;
 pub mod sign_in_name;
 pub mod update_required;
