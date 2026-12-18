@@ -35,6 +35,31 @@ export const account = defineCatalog(
     "devices.one.failed": "Das Gerät ist noch angemeldet. Versuche es erneut.",
     "devices.confirm.password": "Bestätige mit deinem Passwort.",
 
+    // Signing in a new device with the code it shows (GEL-266).
+    "approve.title": "Gerät anmelden",
+    "approve.hint": "Mit dem Code, den das neue Gerät zeigt.",
+    "approve.lead": "Gib den Code ein, den das neue Gerät zeigt.",
+    "approve.code": "Code",
+    "approve.scan": "Mit der Kamera scannen",
+    "approve.scanStop": "Scannen beenden",
+    "approve.scanning": "Halte den QR-Code vor die Kamera.",
+    "approve.camera": "Bild der Kamera",
+    "approve.cameraFailed":
+      "Die Kamera lässt sich nicht verwenden. Gib den Code ein.",
+    "approve.lookup": "Weiter",
+    "approve.lookingUp": "Wird gesucht…",
+    "approve.device": "{device}, {when}",
+    "approve.question": "Dieses Gerät anmelden?",
+    "approve.warning":
+      "Melde nur Geräte an, die du gerade selbst benutzt. Gib nie einen Code ein, den dir jemand geschickt hat.",
+    "approve.submit": "Anmelden",
+    "approve.submitting": "Anmelden…",
+    "approve.passkey": "Passkey verwenden",
+    "approve.passkeyWaiting": "Warte auf den Passkey…",
+    "approve.passkeyCancelled":
+      "Die Bestätigung mit dem Passkey wurde abgebrochen.",
+    "approve.done": "Das Gerät ist angemeldet.",
+
     "data.title": "Kontodaten",
     "export.title": "Daten exportieren",
     "export.loadFailed":
@@ -144,6 +169,29 @@ export const account = defineCatalog(
     "devices.one.title": "Sign out {device}?",
     "devices.one.failed": "The device is still signed in. Try again.",
     "devices.confirm.password": "Confirm with your password.",
+
+    "approve.title": "Sign in a device",
+    "approve.hint": "With the code the new device shows.",
+    "approve.lead": "Enter the code the new device shows.",
+    "approve.code": "Code",
+    "approve.scan": "Scan with the camera",
+    "approve.scanStop": "Stop scanning",
+    "approve.scanning": "Hold the QR code in front of the camera.",
+    "approve.camera": "Camera picture",
+    "approve.cameraFailed":
+      "The camera cannot be used. Enter the code instead.",
+    "approve.lookup": "Continue",
+    "approve.lookingUp": "Looking it up…",
+    "approve.device": "{device}, {when}",
+    "approve.question": "Sign in this device?",
+    "approve.warning":
+      "Only approve devices you are using right now. Never approve a code someone else sent you.",
+    "approve.submit": "Sign in",
+    "approve.submitting": "Signing in…",
+    "approve.passkey": "Use a passkey",
+    "approve.passkeyWaiting": "Waiting for the passkey…",
+    "approve.passkeyCancelled": "Confirming with the passkey was cancelled.",
+    "approve.done": "The device is signed in.",
 
     "data.title": "Account data",
     "export.title": "Export data",

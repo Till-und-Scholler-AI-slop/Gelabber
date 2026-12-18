@@ -195,6 +195,10 @@ export const auth = defineCatalog(
     "fieldError.wrong": "Das Passwort stimmt nicht.",
     // A two-factor code (GEL-258).
     "fieldError.codeWrong": "Der Code stimmt nicht.",
+    "fieldError.deviceCodeInvalid":
+      "Gib die 8 Zeichen ein, die das andere Gerät zeigt.",
+    "fieldError.deviceCodeWrong":
+      "Diesen Code gibt es nicht oder er ist abgelaufen. Sieh auf dem anderen Gerät nach.",
     "fieldError.codeUsed":
       "Diesen Code hast du schon benutzt. Warte auf den nächsten.",
     "fieldError.stale":
@@ -338,6 +342,17 @@ export const auth = defineCatalog(
     "passkey.signIn": "Mit Passkey anmelden",
     "passkey.waiting": "Warte auf den Passkey…",
     "passkey.cancelled": "Die Anmeldung mit dem Passkey wurde abgebrochen.",
+    // Signing in by approving this device on another one (GEL-266).
+    "deviceSignIn.open": "Mit anderem Gerät anmelden",
+    "deviceSignIn.lead":
+      "Öffne auf einem Gerät, auf dem du angemeldet bist, Einstellungen › Sicherheit › Gerät anmelden und gib diesen Code ein.",
+    "deviceSignIn.qr": "QR-Code mit dem Code",
+    "deviceSignIn.renews": "Läuft der Code ab, erscheint von selbst ein neuer.",
+    "deviceSignIn.loading": "Code wird geholt…",
+    "deviceSignIn.stopped": "Der Code ist abgelaufen.",
+    "deviceSignIn.again": "Neuen Code anzeigen",
+    "login.approveDevice":
+      "Melde dich hier an. Danach kannst du das andere Gerät anmelden.",
     "login.forgotPasswordNoMail":
       "Passwort vergessen? Frag die Person, die diesen Gelabber-Server betreibt.",
     // An address that was never confirmed (GEL-40), with account mail on.
@@ -683,6 +698,10 @@ export const auth = defineCatalog(
     "fieldError.taken": "This email address is already registered.",
     "fieldError.wrong": "The password is wrong.",
     "fieldError.codeWrong": "The code is wrong.",
+    "fieldError.deviceCodeInvalid":
+      "Enter the 8 characters the other device shows.",
+    "fieldError.deviceCodeWrong":
+      "This code does not exist or has expired. Check the other device.",
     "fieldError.codeUsed":
       "You have already used this code. Wait for the next one.",
     "fieldError.stale":
@@ -807,6 +826,17 @@ export const auth = defineCatalog(
     "passkey.signIn": "Sign in with a passkey",
     "passkey.waiting": "Waiting for the passkey…",
     "passkey.cancelled": "Signing in with the passkey was cancelled.",
+    "deviceSignIn.open": "Sign in with another device",
+    "deviceSignIn.lead":
+      "On a device where you are signed in, open Settings › Security › Sign in a device and enter this code.",
+    "deviceSignIn.qr": "QR code with the code",
+    "deviceSignIn.renews":
+      "A new code appears automatically when this one expires.",
+    "deviceSignIn.loading": "Getting a code…",
+    "deviceSignIn.stopped": "The code has expired.",
+    "deviceSignIn.again": "Show a new code",
+    "login.approveDevice":
+      "Sign in here. Then you can sign in the other device.",
     "login.forgotPasswordNoMail":
       "Forgot your password? Ask the person who runs this Gelabber server.",
     "login.oidcAccountUnverified":

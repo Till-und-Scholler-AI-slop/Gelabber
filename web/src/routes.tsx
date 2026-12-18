@@ -7,6 +7,11 @@ import {
 } from "@tanstack/react-router";
 
 import { validateDesktopSearch } from "./auth/desktopHandoff.ts";
+import {
+  APPROVE_DEVICE_PATH,
+  approvalTarget,
+  parseDeviceCode,
+} from "./auth/deviceSignIn.ts";
 import { safeRedirect } from "./auth/redirect.ts";
 import { deletionDate } from "./auth/restore.ts";
 import { isOidcError, type OidcError } from "./auth/rules.ts";
@@ -204,6 +209,19 @@ const profileRoute = createRoute({
       params: { area: "profile" },
       replace: true,
     });
+  },
+});
+
+// The QR code of "Mit anderem Gerät anmelden" (GEL-266) leads here with the
+// code in the fragment. It goes on to Sicherheit, whose dialog asks to
+// approve it; the workspace guard sends a signed-out visitor through the
+// sign-in first, and back.
+const approveDeviceRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: APPROVE_DEVICE_PATH,
+  beforeLoad: ({ location }) => {
+    const code = parseDeviceCode(location.hash.replace(/^#/, ""));
+    throw redirect({ href: approvalTarget(code), replace: true });
   },
 });
 
@@ -560,6 +578,7 @@ const discoverRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   profileRoute,
+  approveDeviceRoute,
   authLayout.addChildren([
     loginRoute,
     registerRoute,

@@ -6,6 +6,7 @@ import { create } from "zustand";
 
 import {
   api,
+  ApiError,
   setCsrfToken,
   setSessionScope,
   setSessionSink,
@@ -32,6 +33,7 @@ import {
 import { useSession } from "./store.ts";
 import { asksForCode } from "./codeStep.ts";
 import type { DesktopHandoff } from "./desktopHandoff.ts";
+import type { DeviceSignInPoll } from "./deviceSignIn.ts";
 import {
   createPasskey,
   getPasskey,
@@ -462,6 +464,33 @@ export async function signInWithPasskey(
     },
   );
   return session.user;
+}
+
+/**
+ * Asks whether a signed-in device approved this one (GEL-266). Once it did,
+ * this tab is signed in, as after a password; `"expired"` when the code no
+ * longer works, so the caller shows a new one.
+ */
+export async function pollDeviceSignIn(
+  secret: string,
+): Promise<DeviceSignInPoll> {
+  let answer:
+    | { result: "pending" }
+    | (SessionResponse & { result: "signed_in"; user: User });
+  try {
+    answer = await api("/auth/device-sign-in/poll", {
+      method: "POST",
+      body: { secret },
+    });
+  } catch (error) {
+    if (error instanceof ApiError && error.code === "token_invalid")
+      return "expired";
+    throw error;
+  }
+  if (answer.result !== "signed_in") return "pending";
+  failedLogoutUserId = null;
+  useSessionProblems.setState({ logout: null });
+  return answer.user;
 }
 
 /**

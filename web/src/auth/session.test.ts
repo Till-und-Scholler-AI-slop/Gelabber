@@ -29,6 +29,7 @@ import {
   loggedOutOnPurpose,
   noteSessionEnd,
   OIDC_LEAVING_MS,
+  pollDeviceSignIn,
   oidcPending,
   register,
   requestConfirmationMail,
@@ -1351,6 +1352,90 @@ describe("several accounts on one browser (GEL-281)", () => {
 
     await logout();
     expect(accountsHere()).toEqual(["u2"]);
+  });
+});
+
+describe("signing in by approval on another device (GEL-266)", () => {
+  const FENCE = "gelabber:auth-generation";
+  let storage: Map<string, string>;
+  beforeEach(() => {
+    resetSharedSessionForTests();
+    resetSessionForTests();
+    storage = new Map();
+    const local = {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => void storage.set(key, value),
+      removeItem: (key: string) => void storage.delete(key),
+    };
+    vi.stubGlobal("localStorage", local);
+    vi.stubGlobal(
+      "window",
+      Object.assign(new EventTarget(), { localStorage: local }),
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetSharedSessionForTests();
+  });
+
+  const anonymous = () => json(200, { user: null, csrf_token: "c0" });
+
+  it("asks without a word to the other tabs while nobody approved", async () => {
+    fakeApi({
+      "GET /api/auth/session": anonymous,
+      "POST /api/auth/device-sign-in/poll": () =>
+        json(200, { result: "pending" }),
+    });
+    await ensureSession();
+    const before = storage.get(FENCE);
+
+    await expect(pollDeviceSignIn("s".repeat(64))).resolves.toBe("pending");
+    // Every other tab reads this to see whether its account changed.
+    expect(storage.get(FENCE)).toBe(before);
+    expect(useSession.getState().status).toBe("anonymous");
+  });
+
+  it("signs this tab in once approved, as a password does", async () => {
+    fakeApi({
+      "GET /api/auth/session": anonymous,
+      "POST /api/auth/device-sign-in/poll": () =>
+        json(200, {
+          result: "signed_in",
+          user: ada,
+          csrf_token: "c2",
+          operator: false,
+          server_version: "0.21.0",
+        }),
+    });
+    const fetch = vi.mocked(globalThis.fetch);
+    await ensureSession();
+
+    await expect(pollDeviceSignIn("s".repeat(64))).resolves.toEqual(ada);
+    expect(
+      JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body)) as unknown,
+    ).toEqual({ secret: "s".repeat(64) });
+    expect(useSession.getState()).toEqual({
+      status: "authenticated",
+      user: ada,
+      operator: false,
+    });
+    expect(getCsrfToken()).toBe("c2");
+    expect(JSON.parse(storage.get(FENCE) ?? "null")).toMatchObject({
+      phase: "settled",
+      userId: ada.id,
+    });
+  });
+
+  it("says a code that no longer works expired, and stays signed out", async () => {
+    fakeApi({
+      "GET /api/auth/session": anonymous,
+      "POST /api/auth/device-sign-in/poll": () =>
+        json(410, { error: "token_invalid", message: "gone" }),
+    });
+    await ensureSession();
+
+    await expect(pollDeviceSignIn("s".repeat(64))).resolves.toBe("expired");
+    expect(useSession.getState().status).toBe("anonymous");
   });
 });
 

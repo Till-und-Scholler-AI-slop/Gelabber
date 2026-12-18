@@ -352,7 +352,7 @@ describe("Sicherheit → Angemeldete Geräte", () => {
       (m) => m[1],
     );
 
-  it("lists the devices in the API's order, then Alle anderen Geräte abmelden", () => {
+  it("lists the devices in the API's order, then Gerät anmelden and Alle anderen Geräte abmelden", () => {
     const html = devices(listed(SESSIONS));
     expect(html).toMatch(
       /<h3 id="devices-heading" class="settings-group-title">Angemeldete Geräte<\/h3><p class="settings-hint">Du erkennst ein Gerät nicht\? Melde es ab und ändere dein Passwort\.<\/p>/,
@@ -361,6 +361,7 @@ describe("Sicherheit → Angemeldete Geräte", () => {
       "Gelabber 0.22 für Linux",
       "Firefox 133 unter Windows",
       "Gelabber für Windows",
+      "Gerät anmelden",
       "Alle anderen Geräte abmelden",
     ]);
   });
@@ -414,14 +415,15 @@ describe("Sicherheit → Angemeldete Geräte", () => {
 
   it("offers no Alle anderen Geräte abmelden while this device is alone", () => {
     const html = devices(listed(SESSIONS.slice(0, 1)));
-    expect(titles(html)).toEqual(["Gelabber 0.22 für Linux"]);
+    expect(titles(html)).toEqual(["Gelabber 0.22 für Linux", "Gerät anmelden"]);
   });
 
   it("waits for the list with skeleton rows and the hint", () => {
     const html = devices();
     expect(html).toContain("ui-skeleton");
     expect(html).toContain("Du erkennst ein Gerät nicht?");
-    expect(titles(html)).toEqual([]);
+    // Signing in a new device (GEL-266) needs no list.
+    expect(titles(html)).toEqual(["Gerät anmelden"]);
   });
 
   it("offers to load the list again when it failed", () => {
@@ -440,7 +442,7 @@ describe("Sicherheit → Angemeldete Geräte", () => {
     expect(html).toMatch(
       /role="alert" class="ui-load-error"><p>Deine Geräte konnten nicht geladen werden\.<\/p>/,
     );
-    expect(titles(html)).toEqual([]);
+    expect(titles(html)).toEqual(["Gerät anmelden"]);
   });
 
   it("opens the sign-out dialog again after a fresh sign-in", () => {

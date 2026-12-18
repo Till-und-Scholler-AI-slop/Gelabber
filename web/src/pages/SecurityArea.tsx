@@ -1,7 +1,8 @@
 // Einstellungen → Sicherheit: the section "Anmeldung" with the password,
 // one row per sign-in provider (#518), the passkeys (GEL-262) and the
 // authenticator app (GEL-258), "Angemeldete Geräte" with one row
-// per signed-in device and signing out all the others (GEL-139), and
+// per signed-in device, signing in a new one (GEL-266) and signing out all
+// the others (GEL-139), and
 // "Kontodaten" with the data export, deactivating the account (GEL-287) and
 // deleting it (#519).
 
@@ -109,6 +110,7 @@ import { auth } from "../i18n/catalogs/auth.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
 import { useServers } from "../servers/queries.ts";
+import { SignInDeviceRow } from "./ApproveDevice.tsx";
 import { PasskeyRows } from "./Passkeys.tsx";
 import { TwoFactorRow } from "./TwoFactor.tsx";
 import "./settings.css";
@@ -882,6 +884,7 @@ export function DevicesSection({ userId }: { userId: string }) {
             )}
           </li>
         )}
+        <SignInDeviceRow userId={userId} />
         {others ? (
           <OtherDevicesRow userId={userId} reopen={reopen === "others"} />
         ) : null}

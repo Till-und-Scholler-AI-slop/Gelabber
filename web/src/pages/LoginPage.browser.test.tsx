@@ -12,6 +12,11 @@ const fixture = vi.hoisted(() => ({
   navigate: vi.fn(() => Promise.resolve()),
   accounts: [] as Record<string, unknown>[],
   switched: [] as string[],
+  // GEL-266: the new device's code, its polls, and the 2 s between them,
+  // which pass when a test releases them.
+  start: vi.fn(),
+  poll: vi.fn(),
+  ticks: [] as (() => void)[],
 }));
 vi.mock("@tanstack/react-router", () => ({
   useSearch: () => fixture.search,
@@ -29,6 +34,19 @@ vi.mock("../auth/session.ts", async (original) => ({
   startOidc: fixture.startOidc,
   switchAccount: async (id: string) => {
     fixture.switched.push(id);
+  },
+  pollDeviceSignIn: fixture.poll,
+}));
+vi.mock("../auth/deviceSignIn.ts", async (original) => ({
+  ...(await original<typeof import("../auth/deviceSignIn.ts")>()),
+  startDeviceSignIn: fixture.start,
+  DEFAULT_CLOCK: {
+    wait: (_ms: number, signal: AbortSignal) =>
+      new Promise<void>((resolve, reject) => {
+        fixture.ticks.push(resolve);
+        signal.addEventListener("abort", () => reject(signal.reason as Error));
+      }),
+    now: () => 0,
   },
 }));
 vi.mock("../auth/accounts.ts", () => ({
@@ -84,6 +102,9 @@ beforeEach(() => {
   fixture.navigate.mockClear();
   fixture.accounts = [];
   fixture.switched = [];
+  fixture.start.mockReset();
+  fixture.poll.mockReset();
+  fixture.ticks = [];
 });
 
 // GEL-281: an account still signed in here is one click away, no password.
@@ -327,5 +348,95 @@ describe("signing in to an account scheduled for deletion", () => {
       redirect: undefined,
       restore: true,
     });
+  });
+});
+
+// GEL-266: the code a signed-in device approves, and the sign-in after it.
+describe("signing in with another device", () => {
+  const ticket = (code: string) => ({
+    code,
+    secret: `secret-${code}`,
+    expiresAt: Number.POSITIVE_INFINITY,
+  });
+  const ADA = { id: "u1", name: "Ada" };
+
+  async function openPanel() {
+    await showLogin();
+    await userEvent.click(
+      page.getByRole("button", { name: "Mit anderem Gerät anmelden" }),
+    );
+  }
+
+  /** The 2 s until the next poll pass. */
+  async function nextPoll() {
+    await expect.poll(() => fixture.ticks.length).toBeGreaterThan(0);
+    fixture.ticks.shift()?.();
+  }
+
+  it("shows the code and its QR code, and signs in once it was approved", async () => {
+    fixture.search = { redirect: "/s/1" };
+    fixture.start.mockResolvedValue(ticket("ABCD2345"));
+    fixture.poll.mockResolvedValue(ADA);
+    await openPanel();
+    await expect.element(page.getByText("ABCD-2345")).toBeVisible();
+    await expect
+      .element(page.getByRole("img", { name: "QR-Code mit dem Code" }))
+      .toBeVisible();
+    expect(fixture.navigate).not.toHaveBeenCalled();
+
+    await nextPoll();
+    await expect
+      .poll(() => fixture.navigate.mock.calls)
+      .toEqual([[{ href: "/s/1", replace: true }]]);
+    expect(fixture.poll).toHaveBeenCalledWith("secret-ABCD2345");
+  });
+
+  it("shows a new code when the old one no longer works", async () => {
+    fixture.start
+      .mockResolvedValueOnce(ticket("ABCD2345"))
+      .mockResolvedValueOnce(ticket("WXYZ6789"));
+    fixture.poll.mockResolvedValueOnce("expired").mockResolvedValue("pending");
+    await openPanel();
+    await expect.element(page.getByText("ABCD-2345")).toBeVisible();
+
+    await nextPoll();
+    await expect.element(page.getByText("WXYZ-6789")).toBeVisible();
+    await expect.element(page.getByText("ABCD-2345")).not.toBeInTheDocument();
+    expect(fixture.navigate).not.toHaveBeenCalled();
+  });
+
+  it("says why no code came, and gets one on request", async () => {
+    fixture.start
+      .mockRejectedValueOnce(
+        new ApiError("rate_limited", 429, "slow down", {}, 30),
+      )
+      .mockResolvedValueOnce(ticket("ABCD2345"));
+    await openPanel();
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    await userEvent.click(
+      page.getByRole("button", { name: "Erneut versuchen" }),
+    );
+    await expect.element(page.getByText("ABCD-2345")).toBeVisible();
+  });
+
+  it("stops asking once the panel is closed", async () => {
+    fixture.start.mockResolvedValue(ticket("ABCD2345"));
+    fixture.poll.mockResolvedValue(ADA);
+    await openPanel();
+    await expect.element(page.getByText("ABCD-2345")).toBeVisible();
+    await expect.poll(() => fixture.ticks.length).toBe(1);
+
+    await userEvent.click(
+      page.getByRole("button", { name: "Zurück zur Anmeldung" }),
+    );
+    await expect.element(page.getByLabelText("E-Mail-Adresse")).toBeVisible();
+    // The wait the closed panel was in has ended; letting it pass asks
+    // nothing.
+    for (const pass of fixture.ticks) pass();
+    await expect
+      .element(page.getByRole("button", { name: "Mit anderem Gerät anmelden" }))
+      .toBeVisible();
+    expect(fixture.poll).not.toHaveBeenCalled();
+    expect(fixture.navigate).not.toHaveBeenCalled();
   });
 });

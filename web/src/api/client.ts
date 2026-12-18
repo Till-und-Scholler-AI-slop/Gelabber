@@ -422,6 +422,10 @@ function refusalChangesNothing(
   );
 }
 
+/** A new device asks every 2 s whether it was approved (GEL-266), and gets
+ * a session only once it was. */
+const DEVICE_SIGN_IN_POLL = "/auth/device-sign-in/poll";
+
 /**
  * Explicit sign-ins: credentials or a mailed link. Registration with
  * account mail answers `user: null` and leaves the browser signed out.
@@ -435,7 +439,8 @@ function isSignInPath(path: string): boolean {
     path === "/auth/password-reset/confirm" ||
     path === "/auth/oidc/complete" ||
     path === "/auth/accounts/switch" ||
-    path === "/auth/passkey/login/finish"
+    path === "/auth/passkey/login/finish" ||
+    path === DEVICE_SIGN_IN_POLL
   );
 }
 
@@ -632,10 +637,15 @@ async function performAuthApi<T>(
 ): Promise<T> {
   requireAuthRequest(options, stamp);
   const explicit = path !== "/auth/session";
+  // A device sign-in poll mostly answers "pending" and changes no cookie:
+  // announcing each one would make every other tab check its session every
+  // 2 s. It settles the new identity once it signs in, and marks it unknown
+  // when its answer is lost.
+  const quiet = path === DEVICE_SIGN_IN_POLL;
   const ending = accountEndOfRequest(path, options.method);
   const previous = readCookieState();
   let changing: CookieState | null = null;
-  if (explicit && typeof window !== "undefined") {
+  if (explicit && !quiet && typeof window !== "undefined") {
     changing = {
       generation: randomUuid(),
       phase: "changing",
@@ -648,7 +658,17 @@ async function performAuthApi<T>(
     publishCookieState(changing);
   }
   try {
-    const response = await requestWithCsrfRetry(path, options, stamp);
+    const response = await requestWithCsrfRetry(path, options, stamp).catch(
+      (error: unknown) => {
+        if (quiet)
+          publishCookieState({
+            generation: randomUuid(),
+            phase: "unknown",
+            userId: null,
+          });
+        throw error;
+      },
+    );
     const payload = await readJson(response);
     // Even a superseded response has already changed the browser's cookies.
     // Publish its actual identity before allowing the next auth intent to send.

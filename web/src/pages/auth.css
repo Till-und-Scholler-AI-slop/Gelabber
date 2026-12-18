@@ -419,3 +419,41 @@ html[data-reduced-motion="true"] .app-placeholder span {
 .signed-in-accounts__item:hover:not(:disabled) {
   background: var(--lr-hover);
 }
+
+/* "Mit anderem Gerät anmelden" (GEL-266): its button under the form, then
+   the panel: the QR code, the code under it in
+   large letters, and when it is renewed. */
+.auth-device-sign-in {
+  width: 100%;
+  margin-top: var(--lr-space-4);
+}
+.device-sign-in__code {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--lr-space-2);
+  margin-top: var(--lr-space-6);
+  text-align: center;
+  font: var(--lr-type-body);
+}
+.device-sign-in__code .qr-code {
+  width: 200px;
+  max-width: 100%;
+  border-radius: var(--lr-radius-md);
+}
+.device-sign-in__value {
+  font:
+    700 28px / 1.2 ui-monospace,
+    "SF Mono",
+    Menlo,
+    monospace;
+  letter-spacing: 0.08em;
+}
+.device-sign-in__state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--lr-space-3);
+  margin-top: var(--lr-space-6);
+  font: var(--lr-type-body);
+}
