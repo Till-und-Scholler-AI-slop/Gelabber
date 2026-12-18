@@ -6,4 +6,4 @@
 cmake = "4.5"
 ninja = "1.13"
 python = "3.13"
-redis = "8.10"
+redis = "8.12"

@@ -389,7 +389,7 @@ jobs:
       - name: Start Postgres, Redis and real pinned MinIO
         env:
           POSTGRES_IMAGE: postgres:19.0-alpine3.24
-          REDIS_IMAGE: redis:8.10.3-alpine
+          REDIS_IMAGE: redis:8.12.2-alpine
           MINIO_RELEASE: RELEASE.2025-10-15T17-29-55Z
         run: |
           set -euo pipefail
@@ -605,9 +605,9 @@ jobs:
           persist-credentials: false
 
       - name: Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.13.1
+          node-version: 26.15.0
 
       # Pull requests only read the npm cache; pushes save it (setup-node's
       # cache saved per-PR copies, which cache-cleanup.yml then deleted).
@@ -658,9 +658,9 @@ jobs:
           persist-credentials: false
 
       - name: Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.13.1
+          node-version: 26.15.0
 
       - name: Restore the npm cache
         id: npm-cache
@@ -696,9 +696,9 @@ jobs:
           persist-credentials: false
 
       - name: Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.13.1
+          node-version: 26.15.0
 
       - name: Restore the npm cache
         id: npm-cache

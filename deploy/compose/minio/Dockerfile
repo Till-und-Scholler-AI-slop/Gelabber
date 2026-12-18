@@ -22,7 +22,7 @@ RUN --mount=type=cache,id=gelabber-go-mod,target=/go/pkg/mod \
     && go build -tags kqueue -trimpath -ldflags "$LDFLAGS" -o /out/minio . \
     && cp dockerscripts/docker-entrypoint.sh /out/docker-entrypoint.sh
 
-FROM alpine:3.24
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates curl
 COPY --from=compile /out/minio /usr/bin/minio
 COPY --from=compile /out/docker-entrypoint.sh /usr/bin/docker-entrypoint.sh
