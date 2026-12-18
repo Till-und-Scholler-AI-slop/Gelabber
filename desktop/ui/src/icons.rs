@@ -36,7 +36,12 @@ fn cache(ctx: &egui::Context) -> Cache {
 }
 
 fn rasterize(icon: Icon, size_px: f32, fx: f32, fy: f32) -> Option<ColorImage> {
-    let tree = usvg::Tree::from_data(icon.svg(), &usvg::Options::default()).ok()?;
+    let tree = usvg::Tree::from_data(
+        icon.svg(),
+        &usvg::Options::default(),
+        &usvg::Resolvers::default(),
+    )
+    .ok()?;
     let w = (size_px + fx).ceil().max(1.0) as u32;
     let h = (size_px + fy).ceil().max(1.0) as u32;
     let mut pixmap = tiny_skia::Pixmap::new(w, h)?;

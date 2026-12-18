@@ -626,7 +626,12 @@ fn google_mark(ctx: &egui::Context, size: f32) -> Option<egui::TextureHandle> {
     if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
         return Some(texture);
     }
-    let tree = usvg::Tree::from_data(GOOGLE_MARK, &usvg::Options::default()).ok()?;
+    let tree = usvg::Tree::from_data(
+        GOOGLE_MARK,
+        &usvg::Options::default(),
+        &usvg::Resolvers::default(),
+    )
+    .ok()?;
     let mut pixmap = tiny_skia::Pixmap::new(px, px)?;
     let scale = px as f32 / 48.0;
     resvg::render(
