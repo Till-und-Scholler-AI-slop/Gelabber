@@ -51,11 +51,12 @@ updates:
       # advisories match a git dependency at all is not documented.
       - dependency-name: deep_filter
       # libDF takes ndarray ^0.15 arrays (desktop/core/src/strong_filter.rs)
-      # and builds on tract ^0.21.4. Go when deep_filter moves past them.
+      # and was measured on tract 0.21.4; tract 0.21.6 drops the
+      # Graph::symbol_table it uses. Both move together in GEL-647.
       - dependency-name: ndarray
         versions: [">= 0.16"]
       - dependency-name: tract*
-        versions: [">= 0.22"]
+        versions: [">= 0.21.5"]
 
   # web/scripts/mutation: Stryker for mutation-web.yml, kept out of web's
   # own install (GEL-388).
