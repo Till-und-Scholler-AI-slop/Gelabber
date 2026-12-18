@@ -15,14 +15,14 @@ media = ["gelabber-call/media"]
 gelabber-client = { path = "../client" }
 gelabber-call = { path = "../call" }
 gelabber-i18n = { path = "../i18n" }
-eframe = { version = "0.37.0", default-features = false, features = ["wgpu", "accesskit", "clipboard", "wayland", "x11"] }
-egui = "0.37.0"
+eframe = { version = "0.38.0", default-features = false, features = ["wgpu", "accesskit", "clipboard", "wayland", "x11"] }
+egui = "0.38.0"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 uuid = { version = "1.27.0", features = ["serde"] }
 serde_json = "1.0.151"
 parking_lot = "0.13.0"
-egui_system_font_provider = "0.37.0"
+egui_system_font_provider = "0.38.0"
 # The system faces of terminal themes and the setup screen (fonts.rs), the
 # lookup egui_system_font_provider already uses.
 fontique = { version = "0.13.0", default-features = false, features = ["system", "fontconfig-dlopen"] }
@@ -69,6 +69,6 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 gelabber-call = { path = "../call", features = ["testing"] }
 gelabber-i18n = { path = "../i18n", features = ["testing"] }
 gelabber-testing = { path = "../testing" }
-egui_kittest = { version = "0.37.0", features = ["wgpu", "eframe", "snapshot"] }
+egui_kittest = { version = "0.38.0", features = ["wgpu", "eframe", "snapshot"] }
 # The stand-in API's gateway (app/testkit.rs); the client's own tungstenite.
 tungstenite = "0.30.0"

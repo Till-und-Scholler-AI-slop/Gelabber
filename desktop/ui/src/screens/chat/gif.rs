@@ -213,7 +213,7 @@ pub fn show(
                                         egui::CornerRadius::same(7),
                                         tint,
                                     )
-                                    .with_texture(t.id(), cover_uv(t.size_vec2(), r.size())),
+                                    .with_texture(t.id(), cover_uv(t.resolution_vec2(), r.size())),
                                 );
                             }
                             if resp.hovered() {

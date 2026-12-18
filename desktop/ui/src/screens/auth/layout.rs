@@ -385,7 +385,7 @@ fn backdrop(ui: &Ui, artwork: Option<&egui::TextureHandle>, screen: Rect) {
     let theme = Theme::of(ui.ctx());
     let painter = ui.painter();
     if let Some(texture) = artwork {
-        let uv = images::cover_uv(texture.size_vec2(), screen.size());
+        let uv = images::cover_uv(texture.resolution_vec2(), screen.size());
         painter.image(texture.id(), screen, uv, Color32::from_white_alpha(46));
     }
     painter.add(vignette(screen, theme.c.bg));

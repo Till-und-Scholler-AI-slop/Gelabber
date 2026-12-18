@@ -175,7 +175,7 @@ pub fn paint_card(
         });
     match texture {
         Some(t) => {
-            let uv = crate::images::cover_uv(t.size_vec2(), banner.size());
+            let uv = crate::images::cover_uv(t.resolution_vec2(), banner.size());
             painter.add(
                 egui::epaint::RectShape::filled(banner, banner_radius, Color32::WHITE)
                     .with_texture(t.id(), uv),

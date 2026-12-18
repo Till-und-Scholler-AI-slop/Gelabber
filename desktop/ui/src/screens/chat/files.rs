@@ -304,9 +304,9 @@ pub fn pasted_image(
     image: &egui::ColorImage,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Option<OutgoingFile> {
-    let [w, h] = image.size;
+    let [w, h] = image.resolution();
     let rgba: Vec<u8> = image
-        .pixels
+        .pixels()
         .iter()
         .flat_map(|p| p.to_srgba_unmultiplied())
         .collect();
@@ -512,6 +512,9 @@ mod tests {
         let file = pasted_image(&image, now).expect("png");
         assert_eq!(file.filename, "Bild-20261105-143000.png");
         assert_eq!(validate_attachment(&file, DEFAULT), None);
-        assert_eq!(crate::images::decode(&file.data).unwrap().size, [2, 2]);
+        assert_eq!(
+            crate::images::decode(&file.data).unwrap().resolution(),
+            [2, 2]
+        );
     }
 }

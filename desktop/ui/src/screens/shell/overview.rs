@@ -2007,8 +2007,10 @@ fn picture(ui: &Ui, app: &AppCtx, theme: &Theme, att: &Attachment, rect: Rect, r
     match app.images.shown(ui.ctx(), &url, Fit::Inline) {
         ImageState::Ready(texture) => {
             painter.add(
-                egui::epaint::RectShape::filled(rect, corner(radius), Color32::WHITE)
-                    .with_texture(texture.id(), cover_uv(texture.size_vec2(), rect.size())),
+                egui::epaint::RectShape::filled(rect, corner(radius), Color32::WHITE).with_texture(
+                    texture.id(),
+                    cover_uv(texture.resolution_vec2(), rect.size()),
+                ),
             );
         }
         _ => {

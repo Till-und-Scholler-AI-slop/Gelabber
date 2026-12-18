@@ -539,7 +539,10 @@ pub fn paint_avatar(
                 CornerRadius::same((rect.width() / 2.0).round() as u8),
                 Color32::WHITE,
             )
-            .with_texture(texture.id(), cover_uv(texture.size_vec2(), rect.size())),
+            .with_texture(
+                texture.id(),
+                cover_uv(texture.resolution_vec2(), rect.size()),
+            ),
         );
     } else {
         painter.circle_filled(

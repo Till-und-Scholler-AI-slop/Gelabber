@@ -111,7 +111,7 @@ pub fn paint_turned(
             .clone()
     };
     let Some(texture) = texture else { return };
-    let [w, h] = texture.size();
+    let [w, h] = texture.resolution();
     let rect = Rect::from_min_size(
         Pos2::new(x0 / ppp, y0 / ppp),
         Vec2::new(w as f32 / ppp, h as f32 / ppp),
@@ -167,7 +167,10 @@ mod tests {
     fn every_icon_rasterizes() {
         for icon in Icon::ALL {
             let image = rasterize(icon, 16.0, 0.0, 0.0).expect("icon renders");
-            assert!(image.pixels.iter().any(|p| p.a() > 0), "{icon:?} is empty");
+            assert!(
+                image.pixels().iter().any(|p| p.a() > 0),
+                "{icon:?} is empty"
+            );
         }
     }
 }
