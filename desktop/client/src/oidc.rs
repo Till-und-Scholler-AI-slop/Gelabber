@@ -12,6 +12,11 @@
 //! 5. `POST /api/auth/oidc/desktop/exchange` trades the code, proven by the
 //!    PKCE verifier only this app knows.
 //!
+//! A passkey sign-in (GEL-262) takes the same way back: the browser opens
+//! the web's `/passkey-sign-in` page with `port`, `state` and `challenge`
+//! instead of a provider's page, and `POST /api/auth/passkey/desktop/
+//! exchange` trades the code.
+//!
 //! Dropping the flow's future (the waiting card's "Abbrechen") drops the
 //! listener and closes the port.
 
@@ -27,7 +32,7 @@ use tokio::task::JoinSet;
 use gelabber_i18n::auth;
 
 use crate::http::{ApiError, Http};
-use crate::models::{OidcDesktop, OidcExchange, OidcStart};
+use crate::models::{OidcDesktop, OidcExchange, OidcStart, SessionResponse};
 
 /// How long the app waits for the browser to come back (the server keeps a
 /// flow for as long).
@@ -342,19 +347,35 @@ fn escape(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
+/// The browser page of a passkey sign-in for the desktop app:
+/// `{server}/passkey-sign-in?port=…&state=…&challenge=…`. The page signs in
+/// and sends the browser on to the loopback callback with a code.
+pub fn passkey_sign_in_url(base: &url::Url, desktop: &OidcDesktop) -> String {
+    let mut url = base
+        .join("/passkey-sign-in")
+        .unwrap_or_else(|_| base.clone());
+    url.query_pairs_mut()
+        .append_pair("port", &desktop.port.to_string())
+        .append_pair("state", &desktop.state)
+        .append_pair("challenge", &desktop.challenge);
+    url.to_string()
+}
+
 impl Http {
-    /// Runs a provider flow through the system browser: binds the loopback
-    /// receiver, starts the flow, hands the provider's page to `open` (the
-    /// app's `open_url`), waits up to `timeout` (normally
-    /// [`LOOPBACK_TIMEOUT`]) for the browser to come back, and exchanges
-    /// the code. A `signed_in` answer leaves the session in the jar.
-    pub async fn oidc_desktop(
+    /// The part of a sign-in through the system browser that ends at the
+    /// loopback receiver: binds it, makes the PKCE pair and the app's
+    /// state, asks `page` for the address the browser opens, hands it to
+    /// `open` (the app's `open_url`) and waits up to `timeout` for the
+    /// callback. The code it brought and the pair, for the exchange.
+    async fn through_browser<Page>(
         &self,
-        provider: &str,
-        start: &OidcStart,
+        page: impl FnOnce(OidcDesktop) -> Page,
         timeout: Duration,
         open: impl FnOnce(&str) -> Result<(), String>,
-    ) -> Result<OidcOutcome, OidcError> {
+    ) -> Result<(String, Pkce), OidcError>
+    where
+        Page: Future<Output = Result<String, ApiError>>,
+    {
         let loopback = Loopback::bind()
             .await
             .map_err(|error| OidcError::Local(error.to_string()))?;
@@ -365,12 +386,32 @@ impl Http {
             state: state.clone(),
             challenge: pkce.challenge().to_owned(),
         };
-        let url = self.oidc_start(provider, start, &desktop).await?;
+        let url = page(desktop).await?;
         open(&url).map_err(OidcError::Local)?;
-        let code = match loopback.wait(&state, timeout).await? {
-            Callback::Code(code) => code,
-            Callback::Error(code) => return Err(OidcError::Flow(code)),
-        };
+        match loopback.wait(&state, timeout).await? {
+            Callback::Code(code) => Ok((code, pkce)),
+            Callback::Error(code) => Err(OidcError::Flow(code)),
+        }
+    }
+
+    /// Runs a provider flow through the system browser: starts the flow,
+    /// whose answer is the provider's page, waits for the browser to come
+    /// back (normally [`LOOPBACK_TIMEOUT`]), and exchanges the code. A
+    /// `signed_in` answer leaves the session in the jar.
+    pub async fn oidc_desktop(
+        &self,
+        provider: &str,
+        start: &OidcStart,
+        timeout: Duration,
+        open: impl FnOnce(&str) -> Result<(), String>,
+    ) -> Result<OidcOutcome, OidcError> {
+        let (code, pkce) = self
+            .through_browser(
+                |desktop| async move { self.oidc_start(provider, start, &desktop).await },
+                timeout,
+                open,
+            )
+            .await?;
         let exchange = self
             .oidc_exchange(&code, pkce.verifier())
             .await
@@ -391,6 +432,26 @@ impl Http {
             code,
             verifier: pkce.verifier,
         })
+    }
+
+    /// Signs in with a passkey through the system browser: opens
+    /// [`passkey_sign_in_url`], waits for the browser to come back with a
+    /// code, and exchanges it. The session is then in the jar. A refused
+    /// passkey stays in the browser, whose page offers another try.
+    pub async fn passkey_desktop(
+        &self,
+        timeout: Duration,
+        open: impl FnOnce(&str) -> Result<(), String>,
+    ) -> Result<SessionResponse, OidcError> {
+        let base = self.base().clone();
+        let (code, pkce) = self
+            .through_browser(
+                |desktop| std::future::ready(Ok(passkey_sign_in_url(&base, &desktop))),
+                timeout,
+                open,
+            )
+            .await?;
+        Ok(self.passkey_exchange(&code, pkce.verifier()).await?)
     }
 }
 
@@ -429,6 +490,7 @@ mod tests {
                 password: true,
                 providers: Vec::new(),
                 two_factor: None,
+                passkeys: Default::default(),
             }),
             code: "one-time-code".into(),
             verifier: pair.verifier().to_owned(),

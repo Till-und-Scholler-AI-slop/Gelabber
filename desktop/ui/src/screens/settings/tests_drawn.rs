@@ -465,7 +465,7 @@ fn anmeldung_lists_the_password_and_a_connected_provider() {
         assert!(h.query_by_label("Google").is_some());
         assert!(
             h.query_by_label(
-                "Verbunden mit lena@example.test seit 10. November 2026. Trennen geht nur, solange ein Passwort gesetzt ist."
+                "Verbunden mit lena@example.test seit 10. November 2026. Trennen geht nur, solange du dich noch anders anmelden kannst."
             )
             .is_some()
         );
@@ -583,6 +583,229 @@ fn disconnecting_a_provider_after_the_question() {
     assert!(api.saw("DELETE /auth/oidc/google"));
     wait_for_label(&mut h, "Nicht verbunden.");
     wait_for_label(&mut h, "Verbinden");
+}
+
+// ------------------------------------------- Sicherheit: Passkeys (GEL-262)
+
+const MAC: &str = "6a0c4c1e-1111-4a4a-8a8a-000000000001";
+
+/// `sign_in_methods` with the server's passkeys: MacBook used, YubiKey not.
+fn with_passkeys(
+    password: bool,
+    connected: bool,
+    available: bool,
+    count: usize,
+) -> gelabber_client::SignInMethods {
+    let mut methods = serde_json::to_value(sign_in_methods(password, connected)).expect("json");
+    let registered = [
+        serde_json::json!({"id": MAC, "name": "MacBook",
+            "created_at": "2026-12-01T12:00:00Z", "last_used_at": "2026-12-17T12:00:00Z"}),
+        serde_json::json!({"id": "6a0c4c1e-1111-4a4a-8a8a-000000000002", "name": "YubiKey",
+            "created_at": "2026-12-02T12:00:00Z", "last_used_at": null}),
+    ];
+    methods["passkeys"] = serde_json::json!({
+        "available": available,
+        "registered": registered[..count],
+    });
+    serde_json::from_value(methods).expect("methods")
+}
+
+fn count_enabled(h: &H, label: &str) -> usize {
+    h.query_all_by_label(label)
+        .filter(|n| n.accesskit_node().role() == egui::accesskit::Role::Button)
+        .filter(|n| !n.accesskit_node().is_disabled())
+        .count()
+}
+
+/// The passkeys with when they were added and last used, each with
+/// "Entfernen", and "Im Browser hinzufügen"; nothing of it while the
+/// server takes no passkeys.
+#[test]
+fn anmeldung_lists_the_passkeys() {
+    with_config("sign-in-passkeys", || {
+        let h = security_with(with_passkeys(true, false, true, 2));
+        assert!(h.query_by_label("Passkeys").is_some());
+        assert!(
+            h.query_by_label("Melde dich mit Fingerabdruck, Gesicht, Bildschirmsperre oder einem Sicherheitsschlüssel an, ohne Passwort.")
+                .is_some()
+        );
+        assert!(!is_disabled(&h, "Im Browser hinzufügen"));
+        assert!(h.query_by_label("MacBook").is_some());
+        assert!(
+            h.query_by_label(
+                "Hinzugefügt am 1. Dezember 2026. Zuletzt verwendet am 17. Dezember 2026."
+            )
+            .is_some()
+        );
+        assert!(h.query_by_label("YubiKey").is_some());
+        assert!(
+            h.query_by_label("Hinzugefügt am 2. Dezember 2026. Noch nicht verwendet.")
+                .is_some()
+        );
+        assert_eq!(count_enabled(&h, "Entfernen"), 2);
+
+        let h = security_with(with_passkeys(true, false, false, 0));
+        assert!(h.query_by_label("Passwort").is_some());
+        assert!(h.query_by_label("Passkeys").is_none());
+        assert!(h.query_by_label("Im Browser hinzufügen").is_none());
+    });
+}
+
+/// The one passkey of an account without a password or provider cannot
+/// go, and says why; a passkey lets a provider go without a password.
+#[test]
+fn the_last_way_to_sign_in_stays() {
+    with_config("sign-in-passkey-last", || {
+        let mut h = security_with(with_passkeys(false, false, true, 1));
+        assert!(is_disabled(&h, "Entfernen"));
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Entfernen")
+            .hover();
+        h.run_steps(30);
+        assert!(painted(
+            &h,
+            "Das ist deine letzte Möglichkeit, dich anzumelden."
+        ));
+        let h = security_with(with_passkeys(false, false, true, 2));
+        assert_eq!(count_enabled(&h, "Entfernen"), 2);
+
+        let h = security_with(with_passkeys(false, true, true, 1));
+        assert!(!is_disabled(&h, "Trennen"));
+        assert!(!is_disabled(&h, "Entfernen"));
+        let h = security_with(with_passkeys(false, true, true, 0));
+        assert!(is_disabled(&h, "Trennen"));
+    });
+}
+
+/// With two-factor sign-in on, removing asks for the code, not the
+/// password.
+#[test]
+fn removing_a_passkey_with_two_factor_asks_for_the_code() {
+    with_config("sign-in-passkey-code", || {
+        let mut methods = with_passkeys(true, false, true, 2);
+        methods.two_factor = Some(gelabber_client::TwoFactor {
+            available: true,
+            since: Some("2026-12-10T12:00:00Z".parse().expect("time")),
+            recovery_codes_left: 10,
+        });
+        let mut h = security_with(methods);
+        h.query_all_by_label("Entfernen")
+            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::Button)
+            .expect("button")
+            .click();
+        h.run_steps(4);
+        assert!(h.query_by_label("Passkey „MacBook“ entfernen?").is_some());
+        assert!(h.query_by_label("Code aus der Authenticator-App").is_some());
+        assert!(h.query_by_label("Aktuelles Passwort").is_none());
+    });
+}
+
+/// Against the stand-in API: "Entfernen" asks for the password and sends
+/// it; the server's `last_sign_in_method` is said in words, and once it
+/// goes the row says so and the passkey is gone.
+#[test]
+fn removing_a_passkey_after_the_question() {
+    use crate::app::testkit::{FakeApi, Reply, click_last, launcher, wait_for_label, workspace};
+    use crate::screens::auth::tests::type_into;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let _config = crate::platform::paths::testing::TempConfig::new("sign-in-passkey-remove");
+    let tries = std::sync::Arc::new(AtomicUsize::new(0));
+    let bodies: std::sync::Arc<parking_lot::Mutex<Vec<serde_json::Value>>> =
+        std::sync::Arc::default();
+    let (count, kept) = (tries.clone(), bodies.clone());
+    let api = FakeApi::start(true, move |method, path, body| match (method, path) {
+        ("GET", "/auth/methods") => Some(Reply::json(
+            serde_json::to_value(with_passkeys(true, false, true, 2)).expect("json"),
+        )),
+        ("DELETE", at) if at == format!("/auth/passkeys/{MAC}") => {
+            kept.lock().push(serde_json::from_str(body).expect("body"));
+            Some(if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                Reply::error(409, "last_sign_in_method")
+            } else {
+                let mut left = with_passkeys(true, false, true, 2);
+                left.passkeys.registered.remove(0);
+                Reply::json(serde_json::to_value(left).expect("json"))
+            })
+        }
+        _ => workspace(method, path),
+    });
+    let mut h = launcher(&api, "/settings/security");
+    wait_for_label(&mut h, "MacBook");
+    // MacBook's, the first.
+    crate::app::testkit::click_node(&mut h, "Entfernen", |h| {
+        h.query_all_by_label("Entfernen")
+            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::Button)
+            .map(crate::app::testkit::id_of)
+    });
+    wait_for_label(&mut h, "Passkey „MacBook“ entfernen?");
+    assert!(
+        h.query_by_label("Mit diesem Passkey kannst du dich danach nicht mehr anmelden.")
+            .is_some()
+    );
+    type_into(&mut h, "Aktuelles Passwort", "geheim");
+    click_last(&mut h, egui::accesskit::Role::Button, "Entfernen");
+    wait_for_label(
+        &mut h,
+        "Das ist deine letzte Möglichkeit, dich anzumelden. Lege zuerst ein Passwort fest oder füge einen weiteren Passkey hinzu.",
+    );
+    click_last(&mut h, egui::accesskit::Role::Button, "Entfernen");
+    wait_for_label(&mut h, "Entfernt.");
+    assert!(h.query_by_label("MacBook").is_none());
+    assert!(h.query_by_label("YubiKey").is_some());
+    let bodies = bodies.lock();
+    assert_eq!(bodies.len(), 2);
+    assert_eq!(bodies[0], serde_json::json!({"current_password": "geheim"}));
+}
+
+/// "Im Browser hinzufügen" opens the instance's Sicherheit with its
+/// "Passkey hinzufügen"; back in the window the list is read again.
+#[test]
+fn adding_a_passkey_in_the_browser_reads_the_list_on_return() {
+    use crate::app::testkit::{FakeApi, Reply, launcher, wait_for, wait_for_label, workspace};
+    let _config = crate::platform::paths::testing::TempConfig::new("sign-in-passkey-add");
+    let api = FakeApi::start(true, |method, path, _| match (method, path) {
+        ("GET", "/auth/methods") => Some(Reply::json(
+            serde_json::to_value(with_passkeys(true, false, true, 1)).expect("json"),
+        )),
+        _ => workspace(method, path),
+    });
+    let reads = || {
+        api.seen
+            .lock()
+            .iter()
+            .filter(|r| *r == "GET /auth/methods")
+            .count()
+    };
+    let mut h = launcher(&api, "/settings/security");
+    let opened: std::sync::Arc<parking_lot::Mutex<Vec<String>>> = std::sync::Arc::default();
+    let seen = opened.clone();
+    crate::screens::auth::oidc::set_opener(
+        &h.ctx,
+        std::sync::Arc::new(move |url: &str| {
+            seen.lock().push(url.to_owned());
+            Ok(())
+        }),
+    );
+    wait_for_label(&mut h, "Im Browser hinzufügen");
+    // Leaving and coming back without the browser reads nothing.
+    h.input_mut().focused = false;
+    h.run_steps(2);
+    h.input_mut().focused = true;
+    h.run_steps(4);
+    assert_eq!(reads(), 1);
+    crate::app::testkit::click_role(
+        &mut h,
+        egui::accesskit::Role::Button,
+        "Im Browser hinzufügen",
+    );
+    assert_eq!(
+        opened.lock().as_slice(),
+        [format!("{}/settings/security?add_passkey=1", api.origin)]
+    );
+    h.input_mut().focused = false;
+    h.run_steps(2);
+    assert_eq!(reads(), 1);
+    h.input_mut().focused = true;
+    wait_for(&mut h, "the list read again", |_| reads() == 2);
 }
 
 /// GEL-109: the custom video limit says which values it takes once the

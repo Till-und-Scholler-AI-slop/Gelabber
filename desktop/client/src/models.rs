@@ -238,10 +238,14 @@ pub struct AuthProvider {
 }
 
 /// `GET /api/auth/providers`: empty while the operator has it off.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthProviders {
     #[serde(deserialize_with = "lenient_list")]
     pub providers: Vec<AuthProvider>,
+    /// Whether the instance takes passkeys ("Mit Passkey anmelden").
+    /// `false` from a server before v0.22; remove the default in v0.23.
+    #[serde(default)]
+    pub passkeys: bool,
 }
 
 /// `GET /api/auth/methods`: how the signed-in account can sign in.
@@ -255,6 +259,10 @@ pub struct SignInMethods {
     /// remove the option in v0.23.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub two_factor: Option<TwoFactor>,
+    /// Unavailable and none from a server before v0.22, which has no
+    /// passkeys; remove the default in v0.23.
+    #[serde(default, skip_serializing_if = "Passkeys::is_none")]
+    pub passkeys: Passkeys,
 }
 
 impl SignInMethods {
@@ -272,6 +280,32 @@ pub struct TwoFactor {
     /// Since when it is on; `None` while it is off.
     pub since: Option<Timestamp>,
     pub recovery_codes_left: u32,
+}
+
+/// The account's passkeys ([`SignInMethods::passkeys`]).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Passkeys {
+    /// Whether this server takes passkeys (it has a public address).
+    pub available: bool,
+    /// Oldest first.
+    #[serde(deserialize_with = "lenient_list")]
+    pub registered: Vec<Passkey>,
+}
+
+impl Passkeys {
+    /// What a server without passkeys stands for.
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// One passkey or security key of the account.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Passkey {
+    pub id: String,
+    pub name: String,
+    pub created_at: Timestamp,
+    pub last_used_at: Option<Timestamp>,
 }
 
 /// `POST /api/auth/totp/setup`: the secret for the authenticator app, once

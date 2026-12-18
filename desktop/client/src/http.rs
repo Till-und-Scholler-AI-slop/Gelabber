@@ -245,7 +245,7 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 58] = [
+const KNOWN_CODES: [&str; 61] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -274,6 +274,9 @@ const KNOWN_CODES: [&str; 58] = [
     "password_required",
     "reauth_required",
     "two_factor_on",
+    "passkey_rejected",
+    "last_sign_in_method",
+    "passkey_limit",
     "oidc_wrong_origin",
     "session_changed",
     "invitation_required",
@@ -336,6 +339,9 @@ pub fn error_message(code: &str) -> &'static str {
         "password_required" => auth::error_password_required(),
         "reauth_required" => auth::error_reauth_required(),
         "two_factor_on" => auth::error_two_factor_on(),
+        "passkey_rejected" => auth::error_passkey_rejected(),
+        "last_sign_in_method" => auth::error_last_sign_in_method(),
+        "passkey_limit" => auth::error_passkey_limit(),
         "oidc_wrong_origin" => auth::error_oidc_wrong_origin(),
         "session_changed" => auth::error_session_changed(),
         "invitation_required" => auth::error_invitation_required(),
@@ -1919,6 +1925,9 @@ mod tests {
             "reauth_required",
             "oidc_wrong_origin",
             "session_changed",
+            "passkey_rejected",
+            "last_sign_in_method",
+            "passkey_limit",
         ] {
             assert_eq!(api(code).code(), code);
             assert_ne!(api(code).text(), auth::error_internal(), "{code}");
@@ -1926,6 +1935,10 @@ mod tests {
         assert_eq!(
             api("password_required").text(),
             "Lege zuerst ein Passwort fest, sonst kannst du dich nicht mehr anmelden."
+        );
+        assert_eq!(
+            api("last_sign_in_method").text(),
+            "Das ist deine letzte Möglichkeit, dich anzumelden. Lege zuerst ein Passwort fest oder füge einen weiteren Passkey hinzu."
         );
     }
 

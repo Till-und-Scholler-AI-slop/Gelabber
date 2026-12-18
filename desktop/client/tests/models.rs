@@ -1533,6 +1533,11 @@ fn sign_in_through_a_provider() {
     assert_eq!(providers.providers[0].name, "Google");
     let off: AuthProviders = serde_json::from_value(json!({"providers": []})).unwrap();
     assert!(off.providers.is_empty());
+    // A server before v0.22 says nothing about passkeys.
+    assert!(!providers.passkeys && !off.passkeys);
+    let passkeys: AuthProviders =
+        serde_json::from_value(json!({"providers": [], "passkeys": true})).unwrap();
+    assert!(passkeys.passkeys);
 
     let methods = json!({
         "password": false,
@@ -1557,6 +1562,31 @@ fn sign_in_through_a_provider() {
     let read: SignInMethods = serde_json::from_value(with_code.clone()).unwrap();
     assert!(read.two_factor_on());
     assert_eq!(serde_json::to_value(&read).unwrap(), with_code);
+    // Without passkeys from a server before v0.22; with them after.
+    assert_eq!(read.passkeys, Passkeys::default());
+    assert!(!read.passkeys.available);
+    let mut with_passkeys = with_code.clone();
+    with_passkeys["passkeys"] = json!({
+        "available": true,
+        "registered": [
+            {"id": "6a0c4c1e-1111-4a4a-8a8a-000000000001", "name": "MacBook",
+             "created_at": "2026-12-01T09:00:00Z", "last_used_at": "2026-12-17T08:30:00Z"},
+            {"id": "6a0c4c1e-1111-4a4a-8a8a-000000000002", "name": "YubiKey",
+             "created_at": "2026-12-02T09:00:00Z", "last_used_at": null},
+        ],
+    });
+    let read: SignInMethods = serde_json::from_value(with_passkeys.clone()).unwrap();
+    assert!(read.passkeys.available);
+    let names: Vec<&str> = read
+        .passkeys
+        .registered
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect();
+    assert_eq!(names, ["MacBook", "YubiKey"]);
+    assert!(read.passkeys.registered[0].last_used_at.is_some());
+    assert_eq!(read.passkeys.registered[1].last_used_at, None);
+    assert_eq!(serde_json::to_value(&read).unwrap(), with_passkeys);
 
     let pending = json!({
         "provider": {"id": "google", "name": "Google"},
