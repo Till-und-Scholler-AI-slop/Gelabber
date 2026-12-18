@@ -166,6 +166,9 @@ pub enum ApiError {
     Blocked,
     /// 409: the caller blocks as many people as allowed.
     BlocksFull,
+    /// 409: this browser has as many accounts signed in as allowed
+    /// (`auth::accounts::MAX_ACCOUNTS`, GEL-281).
+    AccountsFull,
     /// 409: setting up two-factor while it is on already (another tab or
     /// device was faster).
     TwoFactorOn,
@@ -297,6 +300,7 @@ impl ApiError {
             Self::UsernameChangeLimit { .. } => "username_change_limit",
             Self::Blocked => "blocked",
             Self::BlocksFull => "blocks_full",
+            Self::AccountsFull => "accounts_full",
             Self::TwoFactorOn => "two_factor_on",
             Self::UpdateRequired(_) => "update_required",
             Self::RoleHierarchy => "role_hierarchy",
@@ -358,6 +362,7 @@ impl ApiError {
             | Self::UsernameChangeLimit { .. } => StatusCode::CONFLICT,
             Self::Blocked => StatusCode::FORBIDDEN,
             Self::BlocksFull => StatusCode::CONFLICT,
+            Self::AccountsFull => StatusCode::CONFLICT,
             Self::TwoFactorOn => StatusCode::CONFLICT,
             Self::UpdateRequired(_) => StatusCode::UPGRADE_REQUIRED,
             Self::RoleHierarchy
@@ -441,6 +446,7 @@ impl ApiError {
             Self::UsernameChangeLimit { .. } => "You can change your username again later.",
             Self::Blocked => "You blocked this person. Unblock them to write.",
             Self::BlocksFull => "You block as many people as allowed.",
+            Self::AccountsFull => "As many accounts as allowed are signed in here.",
             Self::TwoFactorOn => "Two-factor sign-in is already on.",
             Self::UpdateRequired(Locale::De) => {
                 "Diese Version der Gelabber-App ist zu alt für diesen Server. Bitte lade die neue Version herunter."

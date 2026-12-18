@@ -28,6 +28,7 @@
 //!
 //! [`email`] moves an account to another address (GEL-273).
 
+pub mod accounts;
 pub mod device;
 pub mod devices;
 pub mod email;
@@ -139,6 +140,7 @@ pub fn router() -> Router<AppState> {
         .merge(oidc::routes::router())
         .merge(two_factor::router())
         .merge(email::router())
+        .merge(accounts::router())
         .route("/api/auth/sessions", get(devices::list))
         .route(
             "/api/auth/sessions/revoke-others",
@@ -1278,6 +1280,6 @@ async fn current_session(
     })
 }
 
-fn csrf_cookie(state: &AppState, value: &str) -> SetCookie {
+pub(crate) fn csrf_cookie(state: &AppState, value: &str) -> SetCookie {
     SetCookie::new(CSRF_COOKIE, value, CSRF_COOKIE_MAX_AGE_SECS).secure(state.cookie_secure)
 }

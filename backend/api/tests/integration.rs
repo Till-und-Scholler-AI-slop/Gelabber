@@ -14,6 +14,7 @@ mod account_export;
 mod account_mail;
 mod account_retention;
 mod account_security;
+mod accounts;
 mod alt_text;
 mod attachments;
 mod auth;

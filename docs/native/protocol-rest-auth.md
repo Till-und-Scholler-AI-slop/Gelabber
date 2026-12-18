@@ -72,6 +72,7 @@ Response handling (`client.ts:591-604, 646-671`):
 | Cookie | Value | Attributes | Set by | Cleared by |
 |---|---|---|---|---|
 | `gelabber_session` | 64 lower-case hex chars (32 random bytes, `token.rs:9-13`). Server stores only SHA-256. | `Path=/; Max-Age=34560000; HttpOnly; SameSite=Lax` + `; Secure` when `API_COOKIE_SECURE=true` (v0.15: 400 days whatever the session settings; before, `Max-Age` was the absolute TTL) | login, register (no mail), change-password, verify-email, password-reset confirm; v0.10: the web callback, `oidc/complete` and `oidc/desktop/exchange` (§2.3); v0.15: any response to a request that renewed the session, with the same value (GEL-83) | logout, register-with-mail (`Max-Age=0`, empty value) |
+| `gelabber_parked_1` … `gelabber_parked_4` (v0.22, GEL-281) | a session token like `gelabber_session`'s: an account signed in on this browser but not in use (§2.6) | as `gelabber_session` | `POST /api/auth/accounts/add`, `POST /api/auth/accounts/switch` | `accounts/switch` (the slot it empties), `accounts/logout`, `GET /api/auth/accounts` (a slot whose session is gone or holds an account already listed) |
 | `gelabber_csrf` | 64 hex chars | `Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax` (+`Secure`) | `GET /api/auth/session` when the browser has none or an invalid one; **rotated** by every sign-in/sign-out response above | never cleared, only replaced |
 | `gelabber_oidc` (v0.10) | 64 hex chars; the server stores only its SHA-256 in the flow | `Path=/api/auth/oidc; Max-Age=1800; HttpOnly; SameSite=Lax` (+`Secure`) | `POST /api/auth/oidc/{provider}/start` without `desktop` (§2.3) | every web callback answer except the redirect to the name step, and `oidc/complete` of a web result (`Max-Age=0`, same path) |
 
@@ -171,6 +172,7 @@ Every answer of the API (v0.17) carries its request's id in the `x-request-id` h
 | `blocked` | 403 | You blocked this person. Unblock them to write. | v0.11 (#565, §5.4): `auth` `error.blocked` |
 | `dm_closed` | 403 | You can't send messages in this conversation. | v0.11: `auth` `error.dmClosed`; since v0.12 (#619) only for an edit of a message the blocker has seen; no longer sent since v0.13 (GEL-21). Clients keep the code for older servers |
 | `blocks_full` | 409 | You already block as many people as you can. | v0.11: `auth` `error.blocksFull` |
+| `accounts_full` | 409 | As many accounts as allowed are signed in here. | v0.22 (GEL-281, §2.6): `shell` `accounts.full` |
 | `update_required` | 426 | v0.15 (GEL-419): the desktop app is older than the server supports (§2.4); `message` is in the request's `Accept-Language` (`de` without one), since older apps show it as it is: "Diese Version der Gelabber-App ist zu alt für diesen Server. Bitte lade die neue Version herunter." / "This version of the Gelabber app is too old for this server. Please download the new version." | The app shows one notice "Update nötig" with the download link in place of its pages |
 | `role_hierarchy` | 403 | This role or member is ranked at or above your highest role. | v0.19 (GEL-317, §4.2a): `auth` `error.roleHierarchy` |
 | `permission_not_held` | 403 | You can only grant permissions you hold. | v0.19 (GEL-317, §4.2a): `auth` `error.permissionNotHeld` |
@@ -384,6 +386,19 @@ The clients show the address masked until the person asks to see it: the first U
 | `POST /api/auth/email/confirm` | CSRF, no session | `{"token"}` from the link | `200 {"email": "<new address>"}`: the account has it now, confirmed; no cookie. The old address gets a notice with the masked new address and the operator's contact (`API_OPERATOR_CONTACT`, else the imprint), from a budget of its own (5 mails/h) | `410 token_invalid` (unknown, used or expired link, or an account under deletion); `403 account_disabled` or `403 account_deactivated` (the link stays usable); `409 email_taken` (another account took the address since the request; the link stays usable); `429` auth bucket |
 
 Servers older than v0.22 answer `404` (or `405`) on both routes: the clients then offer no address change.
+
+### 2.7 Several accounts on one browser (v0.22, GEL-281, `backend/api/src/auth/accounts.rs`)
+
+A browser keeps up to five accounts signed in. The account in use holds `gelabber_session` as before, so every other route, `/ws`, images and the service worker work unchanged; the others wait in `gelabber_parked_1` … `_4` (§1.3), which only these routes read. A waiting session is not renewed: it ends after the idle window like any unused session. Push stays with the session that subscribed (§13); `push` says which account that is. The desktop app keeps its accounts itself (one cookie per account and instance) and uses none of these routes.
+
+`Account`: `{id, name, username, avatar_url, avatar_decoration, accent_color, current: bool, push: bool}`.
+
+| Method & path | Auth | Request | Success | Errors |
+|---|---|---|---|---|
+| `GET /api/auth/accounts` | — | — | `200 {"accounts": Account[], "max": 5}`: the account in use first, then the waiting ones by slot; also signed out. Clears the slot of a session that is gone, and signs out a waiting session of an account already listed | — |
+| `POST /api/auth/accounts/add` | CSRF | — | `200 {"csrf_token"}`: the session in use waits in a free slot, `gelabber_session` is cleared and CSRF rotated; the next sign-in ends no session. Without a session in use, the same as `POST /api/auth/logout` | `409 accounts_full` with five accounts; `403 csrf_invalid` |
+| `POST /api/auth/accounts/switch` | CSRF | `{"user_id"}` | `200 SessionResponse`: that account's waiting session is in use, the one in use waits in its slot, CSRF rotated | `404 not_found` when no session of that account waits here; `403 csrf_invalid` |
+| `POST /api/auth/accounts/logout` | CSRF | — | `200 {"csrf_token"}`: every session of this browser ends, its cookies are cleared, CSRF rotated | `403 csrf_invalid` |
 
 ---
 
