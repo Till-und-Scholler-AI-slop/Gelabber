@@ -5,6 +5,7 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 const register = vi.hoisted(() => vi.fn());
+const instance = vi.hoisted(() => ({ minAge: null as number | null }));
 vi.mock("@tanstack/react-router", () => ({
   useSearch: () => ({}),
   useNavigate: () => () => Promise.resolve(),
@@ -14,6 +15,7 @@ vi.mock("../auth/providers.ts", () => ({ useAuthProviders: () => [] }));
 vi.mock("../auth/registration.ts", async (original) => ({
   ...(await original<typeof import("../auth/registration.ts")>()),
   useRegistrationMode: () => "open",
+  useMinAge: () => instance.minAge,
 }));
 vi.mock("../auth/session.ts", async (original) => ({
   ...(await original<typeof import("../auth/session.ts")>()),
@@ -27,9 +29,8 @@ const name = () => page.getByLabelText("Name", { exact: true });
 const username = () => page.getByLabelText("Benutzername");
 const submit = () => page.getByRole("button", { name: "Registrieren" }).click();
 
-beforeEach(async () => {
-  register.mockReset();
-  register.mockResolvedValue({ id: "u1" });
+async function mount(minAge: number | null = null) {
+  instance.minAge = minAge;
   await render(
     <QueryClientProvider client={new QueryClient()}>
       <RegisterPage />
@@ -37,9 +38,16 @@ beforeEach(async () => {
   );
   await page.getByLabelText("E-Mail-Adresse").fill("lena@example.org");
   await page.getByLabelText("Passwort", { exact: true }).fill("geheimgeheim");
+}
+
+beforeEach(() => {
+  register.mockReset();
+  register.mockResolvedValue({ id: "u1" });
 });
 
 describe("the username at registration (GEL-269)", () => {
+  beforeEach(() => mount());
+
   it("follows the name and is sent as suggested", async () => {
     await name().fill("Lena Müller");
     await expect.element(username()).toHaveValue("lena.mueller");
@@ -77,5 +85,52 @@ describe("the username at registration (GEL-269)", () => {
       .element(username())
       .toHaveAccessibleDescription("Mindestens 2 Zeichen.");
     expect(register).toHaveBeenCalledOnce();
+  });
+});
+
+describe("what a new account agrees to (GEL-251)", () => {
+  const password = () => page.getByLabelText("Passwort", { exact: true });
+  const age = () => page.getByLabelText("Ich bin mindestens 16 Jahre alt");
+
+  it("says at the field that a password is too common", async () => {
+    await mount();
+    register.mockRejectedValue(
+      new ApiError("validation_failed", 422, "", { password: "too_common" }),
+    );
+    await name().fill("Lena");
+    await submit();
+    await expect
+      .element(password())
+      .toHaveAccessibleDescription(
+        "Dieses Passwort ist zu verbreitet. Wähle ein anderes.",
+      );
+  });
+
+  it("sends nothing until the minimum age is confirmed, then sends it", async () => {
+    await mount(16);
+    await name().fill("Lena");
+    await submit();
+    await expect
+      .element(age())
+      .toHaveAccessibleDescription(
+        "Bestätige dein Alter, um ein Konto anzulegen.",
+      );
+    await expect.element(age()).toHaveFocus();
+    expect(register).not.toHaveBeenCalled();
+
+    await age().click();
+    await submit();
+    await expect
+      .poll(() => register.mock.calls[0]?.[5])
+      .toEqual({ accept_terms: false, age_confirmed: true });
+  });
+
+  it("confirms no age where none is asked", async () => {
+    await mount();
+    await name().fill("Lena");
+    await submit();
+    await expect
+      .poll(() => register.mock.calls[0]?.[5])
+      .toEqual({ accept_terms: false, age_confirmed: false });
   });
 });

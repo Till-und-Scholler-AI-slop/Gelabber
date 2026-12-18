@@ -37,7 +37,9 @@ export type FieldCode =
   | "past"
   /** A name only the operators' conversation may carry: one ending in
    * "(Operator)" (GEL-191). */
-  | "reserved";
+  | "reserved"
+  /** One of the most common passwords (GEL-251). */
+  | "too_common";
 
 export type FieldErrors = Partial<Record<string, FieldCode>>;
 

@@ -109,6 +109,12 @@ describe("copy", () => {
       "E-Mail-Adresse: Angabe fehlt.",
     );
     expect(fieldMessage("password", "too_short")).toBe("Mindestens 8 Zeichen.");
+    expect(fieldMessage("password", "too_common")).toBe(
+      "Dieses Passwort ist zu verbreitet. Wähle ein anderes.",
+    );
+    expect(fieldMessage("age_confirmed", "required")).toBe(
+      "Bestätige dein Alter, um ein Konto anzulegen.",
+    );
     expect(fieldMessage("email", "taken")).toMatch(/schon registriert/);
     expect(fieldMessage("avatar_url", "invalid")).toMatch(/https-URL/);
     expect(fieldMessage("current_password", "wrong")).toBe(
@@ -257,6 +263,9 @@ describe("copy in English", () => {
     expect(fieldMessage("email", "required")).toBe("Email address: required.");
     expect(fieldMessage("password", "too_short")).toBe(
       "At least 8 characters.",
+    );
+    expect(fieldMessage("password", "too_common")).toBe(
+      "This password is too common. Choose another one.",
     );
     expect(fieldMessage("whatever", "invalid")).toBe(
       "The request was not valid.",

@@ -11,6 +11,7 @@ const fixture = vi.hoisted(() => ({
   mail: undefined as boolean | undefined,
   links: [] as string[],
   registration: undefined as "open" | "invitation" | undefined,
+  minAge: null as number | null,
   providers: [] as { id: string; name: string }[],
   desktop: null as "windows" | "linux" | null,
 }));
@@ -64,6 +65,7 @@ vi.mock("../auth/providers.ts", () => ({
 vi.mock("../auth/registration.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../auth/registration.ts")>()),
   useRegistrationMode: () => fixture.registration,
+  useMinAge: () => fixture.minAge,
 }));
 
 import { AuthFrame } from "./AuthLayout.tsx";
@@ -92,6 +94,7 @@ beforeEach(() => {
   fixture.mail = undefined;
   fixture.links = [];
   fixture.registration = undefined;
+  fixture.minAge = null;
   fixture.providers = [];
   fixture.desktop = null;
 });
@@ -207,6 +210,74 @@ describe("register page", () => {
     const html = render(<RegisterPage />);
     expect(html).not.toContain(INVITE_BANNER);
     expect(html).not.toContain('role="alert"');
+  });
+});
+
+describe("what a new account accepts (GEL-251)", () => {
+  afterEach(() => setLocale("de", { persist: false }));
+
+  const pages = (
+    legal: PublicPages["legal"] = {
+      terms: { de: "/de/nutzungsbedingungen", en: "/en/terms" },
+      privacy: { de: "/de/datenschutz", en: "/en/privacy" },
+    },
+  ): PublicPages => ({ landing: false, legal });
+  const link = (href: string, text: string) =>
+    `<a href="${href}" target="_blank" rel="noopener noreferrer" class="auth-link">${text}</a>`;
+
+  it("names the published terms and privacy policy with links", () => {
+    const html = render(<RegisterPage />, pages());
+    expect(html).toContain(
+      "Wenn du ein Konto anlegst, akzeptierst du die " +
+        link("/de/nutzungsbedingungen", "Nutzungsbedingungen") +
+        " und die " +
+        link("/de/datenschutz", "Datenschutzerklärung"),
+    );
+    setLocale("en", { persist: false });
+    expect(render(<RegisterPage />, pages())).toContain(
+      "By creating an account you accept the " +
+        link("/en/terms", "Terms") +
+        " and the " +
+        link("/en/privacy", "Privacy policy"),
+    );
+  });
+
+  it("names only what is published, and nothing without either", () => {
+    const terms = render(
+      <RegisterPage />,
+      pages({ terms: { de: "/de/nutzungsbedingungen" } }),
+    );
+    expect(terms).toContain(
+      "akzeptierst du die " +
+        link("/de/nutzungsbedingungen", "Nutzungsbedingungen") +
+        "</p>",
+    );
+    const privacy = render(
+      <RegisterPage />,
+      pages({ privacy: { en: "/en/privacy" } }),
+    );
+    expect(privacy).toContain(
+      "akzeptierst du die " +
+        link("/en/privacy", "Datenschutzerklärung") +
+        "</p>",
+    );
+    const imprintOnly = render(
+      <RegisterPage />,
+      pages({ imprint: { de: "/de/impressum" } }),
+    );
+    expect(imprintOnly).not.toContain("akzeptierst");
+    expect(render(<RegisterPage />)).not.toContain("akzeptierst");
+  });
+
+  it("asks to confirm the minimum age only when the instance has one", () => {
+    expect(render(<RegisterPage />)).not.toContain('id="age_confirmed"');
+    fixture.minAge = 16;
+    const html = render(<RegisterPage />);
+    expect(html).toMatch(
+      /<input type="checkbox" class="ui-check" id="age_confirmed"[^>]*\/><span class="ui-choice-text">Ich bin mindestens 16 Jahre alt<\/span>/,
+    );
+    expect(html).not.toMatch(/id="age_confirmed"[^>]*checked/);
+    expect(html).not.toContain("Geburt");
   });
 });
 

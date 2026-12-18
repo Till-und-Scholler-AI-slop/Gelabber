@@ -4,6 +4,7 @@ import { useRef, useState, type FormEvent } from "react";
 
 import { ApiError } from "../api/client.ts";
 import { useLinkToken } from "../auth/mail.ts";
+import { consentBody, validateAge } from "../auth/consent.ts";
 import { completeNameStep, isDeadToken } from "../auth/nameStep.ts";
 import {
   NAME_MAX,
@@ -16,11 +17,13 @@ import { oidcPending } from "../auth/session.ts";
 import type { OidcPending } from "../auth/types.ts";
 import { useFocusOnMount } from "../auth/useFocusOnMount.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
+import { useRegistrationConsent } from "../auth/useRegistrationConsent.ts";
 import { validateUsername } from "../auth/username.ts";
 import { useSuggestedUsername } from "../auth/useSuggestedUsername.ts";
 import { Field } from "../components/Field.tsx";
 import { FormError } from "../components/FormError.tsx";
 import { LoadError } from "../components/LoadError.tsx";
+import { RegistrationConsent } from "../components/RegistrationConsent.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { SkeletonCard } from "../components/ui/Skeleton.tsx";
 import { UsernameField } from "../components/UsernameField.tsx";
@@ -78,17 +81,22 @@ function NameForm({ token, pending }: { token: string; pending: OidcPending }) {
     pending.name ?? "",
   );
   const [deadLink, setDeadLink] = useState(false);
+  const { consent, setAgeConfirmed, refused } = useRegistrationConsent();
   const form = useRef<HTMLFormElement>(null);
   const { errors, clearField, setFields, fromError, cooldown } =
     useFormErrors(form);
 
   const mutation = useMutation({
-    mutationFn: () => completeNameStep(token, name, username),
+    mutationFn: () =>
+      completeNameStep(token, name, username, consentBody(consent)),
     onSuccess: (outcome) => {
       if (outcome.kind === "signed_in")
         void navigate({ href: outcome.href, replace: true });
       else if (outcome.kind === "dead") setDeadLink(true);
-      else fromError(outcome.error);
+      else {
+        refused(outcome.error);
+        fromError(outcome.error);
+      }
     },
   });
 
@@ -98,6 +106,7 @@ function NameForm({ token, pending }: { token: string; pending: OidcPending }) {
     const checks = [
       ["name", validateName(name)],
       ["username", validateUsername(username)],
+      ["age_confirmed", validateAge(consent)],
     ] as const;
     for (const [field, code] of checks) {
       if (code) fields[field] = fieldMessage(field, code);
@@ -147,6 +156,14 @@ function NameForm({ token, pending }: { token: string; pending: OidcPending }) {
           }}
           error={errors.fields.username}
           hint={t("register.usernameHint")}
+        />
+        <RegistrationConsent
+          consent={consent}
+          onAgeConfirmed={(confirmed) => {
+            setAgeConfirmed(confirmed);
+            clearField("age_confirmed");
+          }}
+          error={errors.fields.age_confirmed}
         />
         <FormError message={errors.form} reference={errors.reference} />
         <SubmitButton

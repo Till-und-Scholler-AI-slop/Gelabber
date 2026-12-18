@@ -463,6 +463,9 @@ export function fieldMessage(
     return translate(auth, USERNAME_ERROR[code as keyof typeof USERNAME_ERROR]);
   switch (code) {
     case "required":
+      // The minimum age's checkbox (GEL-251) was left empty.
+      if (field === "age_confirmed")
+        return translate(auth, "fieldError.ageUnconfirmed");
       // The API's `{"invitation":"required"}` (invitation_required).
       if (field === "invitation")
         return translate(auth, "error.invitationRequired");
@@ -539,6 +542,10 @@ export function fieldMessage(
         : labelled(field, "fieldError.invalid");
     case "reserved":
       return translate(auth, "fieldError.nameReserved");
+    case "too_common":
+      return field === "password"
+        ? translate(auth, "fieldError.passwordTooCommon")
+        : labelled(field, "fieldError.invalid");
     case "limit":
       // Only a message's reactions have this limit: 20 different emoji.
       return field === "emoji"

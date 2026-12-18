@@ -10,19 +10,34 @@ import type { AdmissionCodes } from "./session.ts";
 
 export type RegistrationMode = "open" | "invitation";
 
+/** `GET /api/auth/registration`. `min_age` (`API_MIN_AGE`, GEL-251) is
+ * `null` without a minimum age and missing from a v0.21 server. */
+type RegistrationStatus = { mode: RegistrationMode; min_age?: number | null };
+
+export const REGISTRATION_QUERY_KEY = ["instance", "registration"] as const;
+
+function useRegistrationStatus(): RegistrationStatus | undefined {
+  const { data } = useQuery({
+    queryKey: REGISTRATION_QUERY_KEY,
+    queryFn: ({ signal }) =>
+      api<RegistrationStatus>("/auth/registration", { signal }),
+    staleTime: Infinity,
+    retry: false,
+  });
+  return data;
+}
+
 /**
  * The instance's registration mode. Fixed per deployment, so it is asked
  * once; `undefined` while unknown or after a failed check.
  */
 export function useRegistrationMode(): RegistrationMode | undefined {
-  const { data } = useQuery({
-    queryKey: ["instance", "registration"],
-    queryFn: ({ signal }) =>
-      api<{ mode: RegistrationMode }>("/auth/registration", { signal }),
-    staleTime: Infinity,
-    retry: false,
-  });
-  return data?.mode;
+  return useRegistrationStatus()?.mode;
+}
+
+/** The age a new account confirms, or `null`: none, or not known yet. */
+export function useMinAge(): number | null {
+  return useRegistrationStatus()?.min_age ?? null;
 }
 
 export type InvitationState = {
