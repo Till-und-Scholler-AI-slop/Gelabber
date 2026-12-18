@@ -1,5 +1,5 @@
 use crate::http::ApiError;
-use crate::models::{GifPick, ReplyTo, Timestamp};
+use crate::models::{PickedGif, ReplyTo, Timestamp};
 use gelabber_i18n::chat;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -11,7 +11,7 @@ pub struct PendingMessage {
     pub channel_id: Uuid,
     pub content: String,
     pub reply: Option<ReplyTo>,
-    pub gif: Option<GifPick>,
+    pub gif: Option<PickedGif>,
     pub files: Vec<OutgoingFile>,
     pub created_at: Timestamp,
     pub status: SendStatus,
@@ -165,7 +165,7 @@ pub struct StoredSend {
     #[serde(default = "mentions")]
     pub reply_mention: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gif: Option<GifPick>,
+    pub gif: Option<PickedGif>,
     pub created_at: Timestamp,
     #[serde(default)]
     pub stage: SendStage,

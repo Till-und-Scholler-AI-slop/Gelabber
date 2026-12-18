@@ -159,6 +159,8 @@ pub struct RowCx<'a> {
     pub highlight: f32,
     /// The GIF's picture through the server's media proxy.
     pub gif_url: Option<String>,
+    /// The GIF's star; `None` where there is nothing to keep it in.
+    pub star: Option<super::gif::Star>,
     /// My files' upload states while the message is on its way.
     pub uploads: Option<Vec<gelabber_client::store::UploadState>>,
     /// False for a message's context: its rows are not in the loaded
@@ -209,6 +211,8 @@ pub enum RowAction {
     JumpTo(Uuid),
     Content(Uuid, ContentAction),
     Media(MediaAction),
+    /// Keep the GIF (`true`) or let the favourite go.
+    Star(gelabber_client::Gif, bool),
     Retry(Uuid),
     Discard(Uuid),
     TakeBack(Uuid),
@@ -457,7 +461,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                 text,
                 // Sending again could save it twice, or fail the same.
                 retry: matches!(send, SendState::Failed { retry: true, .. }),
-                edit: msg.gif.is_none(),
+                edit: msg.text_editable(),
             },
         ));
     }
@@ -686,7 +690,7 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
     let editing = cx.edit.is_some();
     let can_react = cx.can_react && !cx.pending() && !editing;
     let can_reply = cx.can_send && !cx.pending() && !editing;
-    let show_edit = cx.mine && cx.can_send && !cx.pending() && !editing && cx.msg.gif.is_none();
+    let show_edit = cx.mine && cx.can_send && !cx.pending() && !editing && cx.msg.text_editable();
     let show_delete = cx.can_delete && !cx.pending() && !editing;
     let has_menu = !cx.pending()
         && !editing
@@ -1043,6 +1047,11 @@ pub fn paint(
         let r = Rect::from_min_size(pos2(x, top + y), *size);
         if let Some(a) = attachments::paint_gif(ui, cx.images, gif, url, msg.id, r, id) {
             actions.push(RowAction::Media(a));
+        }
+        if let Some(star) = cx.star
+            && star.show(ui, r, gif, id.with("gif"))
+        {
+            actions.push(RowAction::Star(gif.clone(), star == super::gif::Star::Add));
         }
     }
     if let Some((y, media)) = &layout.media {
@@ -1524,6 +1533,7 @@ mod tests {
             edit_suggestions: &[],
             highlight: 0.0,
             gif_url: None,
+            star: None,
             uploads: None,
             actions: true,
             quick: &quick,
@@ -1604,6 +1614,7 @@ mod tests {
                 edit_suggestions: &[],
                 highlight: 0.0,
                 gif_url: None,
+                star: None,
                 uploads: None,
                 actions: true,
                 quick: &self.quick,
@@ -1858,6 +1869,7 @@ mod tests {
                     edit_suggestions: &[],
                     highlight: 0.0,
                     gif_url: None,
+                    star: None,
                     uploads: None,
                     actions: true,
                     quick: &[],
@@ -1963,6 +1975,7 @@ mod tests {
                         invites: Vec::new(),
                         highlight: 0.0,
                         gif_url: None,
+                        star: None,
                         uploads: None,
                         actions: true,
                         author_role: None,
@@ -2234,6 +2247,7 @@ mod tests {
                     invites: Vec::new(),
                     highlight: 0.0,
                     gif_url: None,
+                    star: None,
                     uploads: None,
                     actions: true,
                     author_role: None,
@@ -2254,9 +2268,12 @@ mod tests {
     fn a_refused_gif_says_why() {
         let mut p =
             gelabber_client::PendingMessage::new(Uuid::nil(), String::new(), chrono::Utc::now());
-        p.gif = Some(gelabber_client::GifPick {
-            slug: "hello-hi-662--kgmD1VZja".into(),
-            query: "hallo".into(),
+        p.gif = Some(gelabber_client::PickedGif {
+            pick: gelabber_client::GifPick {
+                slug: "hello-hi-662--kgmD1VZja".into(),
+                query: "hallo".into(),
+            },
+            gif: None,
         });
         p.status = failed(gelabber_client::ApiError::Api {
             status: 422,
@@ -2506,6 +2523,7 @@ mod tests {
                         edit_suggestions: &[],
                         highlight: 0.0,
                         gif_url: None,
+                        star: None,
                         uploads: None,
                         actions: true,
                         quick,

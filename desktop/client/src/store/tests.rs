@@ -616,6 +616,38 @@ fn a_kept_send_comes_back_queued_or_as_it_was_and_without_its_files() {
     assert!(PendingMessage::restored(before).reply.unwrap().mention);
 }
 
+/// GEL-351: an unsent GIF keeps its text and what it shows; one an app
+/// before v0.23 stored has only what the server needs.
+#[test]
+fn an_unsent_gif_survives_a_restart() {
+    let gif: Gif = serde_json::from_value(serde_json::json!({
+        "provider": "klipy", "slug": "katze--a1", "width": 200, "height": 150,
+        "url": "https://static.klipy.com/katze.gif",
+    }))
+    .unwrap();
+    let pick = GifPick {
+        slug: "katze--a1".into(),
+        query: "katze".into(),
+    };
+    let row = PendingMessage {
+        gif: Some(PickedGif {
+            pick: pick.clone(),
+            gif: Some(gif),
+        }),
+        ..PendingMessage::new(id(100), "Schau mal".into(), chrono::Utc::now())
+    };
+    let json = serde_json::to_string(&row.stored()).unwrap();
+    let back = PendingMessage::restored(serde_json::from_str(&json).unwrap());
+    assert_eq!(
+        (back.content, back.gif),
+        (row.content.clone(), row.gif.clone())
+    );
+    let mut before = serde_json::to_value(row.stored()).unwrap();
+    before["gif"] = serde_json::json!({"slug": "katze--a1", "query": "katze"});
+    let back = PendingMessage::restored(serde_json::from_value(before).unwrap());
+    assert_eq!(back.gif, Some(PickedGif { pick, gif: None }));
+}
+
 /// The live echo of my own message settles the queued send it names.
 #[test]
 fn a_live_echo_settles_a_queued_send() {

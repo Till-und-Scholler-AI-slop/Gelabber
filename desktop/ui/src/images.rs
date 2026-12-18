@@ -976,6 +976,12 @@ pub fn cover_uv(image: egui::Vec2, target: egui::Vec2) -> egui::Rect {
 pub(crate) mod tests {
     use super::*;
 
+    /// Images of a server nobody answers for, for views that need some.
+    pub(crate) fn none() -> &'static Images {
+        static NONE: std::sync::OnceLock<Images> = std::sync::OnceLock::new();
+        NONE.get_or_init(|| Images::new(Client::new("http://127.0.0.1:9").expect("client")))
+    }
+
     const ANY: Limit = Limit {
         max_side: 16384,
         cover: None,

@@ -252,7 +252,7 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 62] = [
+const KNOWN_CODES: [&str; 63] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -308,6 +308,7 @@ const KNOWN_CODES: [&str; 62] = [
     "blocked",
     "dm_closed",
     "blocks_full",
+    "gif_favourites_full",
     "update_required",
     "too_many_mentions",
     "name_blocked",
@@ -378,6 +379,7 @@ pub fn error_message(code: &str) -> &'static str {
         "blocked" => auth::error_blocked(),
         "dm_closed" => auth::error_dm_closed(),
         "blocks_full" => auth::error_blocks_full(),
+        "gif_favourites_full" => auth::error_gif_favourites_full(),
         "update_required" => auth::error_update_required(),
         "owns_servers" => auth::error_owns_servers(),
         "export_pending" => auth::error_export_pending(),

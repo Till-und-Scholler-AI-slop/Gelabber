@@ -111,8 +111,7 @@ crate::strings! {
         | "This code does not exist or has expired.";
     field_error_stale = "Dein Bild wurde inzwischen woanders geändert. Lade die Seite neu."
         | "Your image was changed somewhere else in the meantime. Reload the page.";
-    field_error_exclusive = "Ein GIF wird ohne Text und Anhang gesendet."
-        | "A GIF is sent without text or attachments.";
+    field_error_exclusive = "Ein GIF wird ohne Dateien gesendet." | "A GIF is sent without files.";
     field_error_unavailable = "GIFs sind auf diesem Server nicht eingerichtet."
         | "GIFs aren’t set up on this server.";
     field_error_not_editable = "Ein GIF lässt sich nicht bearbeiten." | "A GIF can’t be edited.";
@@ -391,6 +390,8 @@ crate::strings! {
         | "You can’t send messages in this conversation.";
     error_blocks_full = "Du blockierst schon so viele Leute wie möglich."
         | "You already block as many people as you can.";
+    error_gif_favourites_full = "Du hast schon 100 GIF-Favoriten. Entferne zuerst einen."
+        | "You already have 100 favourite GIFs. Remove one first.";
     error_role_hierarchy = "Das geht nur bei Rollen und Mitgliedern unter deiner höchsten Rolle."
         | "You can only do this for roles and members ranked below your highest role.";
     error_permission_not_held = "Du kannst nur Rechte vergeben, die du selbst hast."

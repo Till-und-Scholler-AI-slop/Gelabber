@@ -1502,6 +1502,21 @@ impl Http {
         self.get(&format!("/gifs/search{qs}")).await
     }
 
+    pub async fn gif_favourites(&self) -> Result<GifFavourites> {
+        self.get("/gifs/favourites").await
+    }
+
+    /// Keeps the GIF; one kept already stays as it is.
+    pub async fn keep_gif(&self, slug: &str) -> Result<Gif> {
+        self.send_empty(Method::PUT, &format!("/gifs/favourites/{slug}"))
+            .await
+    }
+
+    pub async fn drop_gif(&self, slug: &str) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/gifs/favourites/{slug}"))
+            .await
+    }
+
     /// Klipy media go through the server's proxy.
     pub fn gif_media_url(&self, url: &str) -> String {
         self.url(&format!(

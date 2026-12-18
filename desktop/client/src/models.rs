@@ -1879,6 +1879,11 @@ pub struct Message {
 }
 
 impl Message {
+    /// There is text to edit: a GIF alone has none.
+    pub fn text_editable(&self) -> bool {
+        self.gif.is_none() || !self.content.is_empty()
+    }
+
     /// The web's `newerMessage`: higher revision, else the later edit/create.
     pub fn is_newer_than(&self, other: &Message) -> bool {
         if self.revision != other.revision {
@@ -2089,8 +2094,8 @@ pub struct MentionPage {
     pub has_more: bool,
 }
 
-/// `POST /api/channels/{id}/messages`. A GIF goes alone: empty content and
-/// no attachments.
+/// `POST /api/channels/{id}/messages`. A GIF takes text with it, but no
+/// attachments.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct NewMessage {
     pub content: String,
@@ -2124,6 +2129,18 @@ pub struct GifPick {
     pub slug: String,
     #[serde(default)]
     pub query: String,
+}
+
+/// A GIF picked to send: what the server needs, and what is shown until it
+/// answers.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PickedGif {
+    #[serde(flatten)]
+    pub pick: GifPick,
+    /// `None` in an unsent message an app before v0.23 stored, remove in
+    /// v0.24.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gif: Option<Gif>,
 }
 
 // ------------------------------------------------------- unread / read state
@@ -2439,6 +2456,46 @@ pub struct IceServer {
 pub struct GifStatus {
     pub enabled: bool,
     pub provider: Option<String>,
+    /// This server keeps favourites and takes a GIF together with text
+    /// (GEL-351). Absent from a server before v0.23, remove in v0.24.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub favourites: bool,
+}
+
+/// The GIFs the account keeps, newest first, and how many it may keep.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GifFavourites {
+    #[serde(deserialize_with = "lenient_list")]
+    pub gifs: Vec<Gif>,
+    pub max: usize,
+}
+
+impl GifFavourites {
+    /// The favourite that is `gif`, from a search, a message or the list.
+    pub fn kept(&self, gif: &Gif) -> Option<&Gif> {
+        let find = |slug: &str| self.gifs.iter().find(|kept| kept.slug == slug);
+        find(&gif.slug).or_else(|| find(base_slug(&gif.slug)))
+    }
+
+    pub fn full(&self) -> bool {
+        self.gifs.len() >= self.max
+    }
+}
+
+/// A GIF's lasting name, which messages and favourites have: Klipy's search
+/// appends a token of its own (`hello-hi-662--kgmD1VZja`). As the server's
+/// `klipy::base_slug`.
+pub(crate) fn base_slug(slug: &str) -> &str {
+    match slug.rsplit_once("--") {
+        Some((base, token))
+            if !base.is_empty()
+                && !token.is_empty()
+                && token.bytes().all(|b| b.is_ascii_alphanumeric()) =>
+        {
+            base
+        }
+        _ => slug,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

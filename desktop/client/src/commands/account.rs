@@ -2,9 +2,9 @@ use super::{SettingTarget, record_locale};
 use crate::Client;
 use crate::http::ApiError;
 use crate::models::{
-    AccountClosing, DeleteConfirmation, Deletion, EXPORT_DOWNLOAD_PATH, ExportOptions,
+    AccountClosing, DeleteConfirmation, Deletion, EXPORT_DOWNLOAD_PATH, ExportOptions, Gif,
     ModeDuration, ModeState, NotificationLevel, NotificationPrivacy, NotificationSettingBody,
-    PresenceMode, ProfilePatch, ThemeDocument,
+    PresenceMode, ProfilePatch, ThemeDocument, base_slug,
 };
 use crate::store::{AccountClosed, Notice, OpState, Session};
 use std::sync::atomic::Ordering;
@@ -229,6 +229,66 @@ impl Client {
         let http = self.http().clone();
         self.run("gifs", async move { http.gif_status().await }, |s, g| {
             s.gifs = Some(g)
+        });
+    }
+
+    /// Reads the favourites; a star set meanwhile reads them again itself.
+    pub fn load_gif_favourites(&self) {
+        let http = self.http().clone();
+        let this = self.clone();
+        let change = self.inner.star_change.load(Ordering::Relaxed);
+        self.run(
+            "gif_favourites",
+            async move { http.gif_favourites().await },
+            move |s, list| {
+                if this.inner.star_change.load(Ordering::Relaxed) == change {
+                    s.gif_favourites = Some(list);
+                }
+            },
+        );
+    }
+
+    /// Op key `gif_star`: keeps a GIF or drops a favourite. The list
+    /// changes at once; the requests go one after another, and the last one
+    /// reads the list as the server has it, also when one failed.
+    pub fn star_gif(&self, gif: &Gif, keep: bool) {
+        let change = self.inner.star_change.fetch_add(1, Ordering::Relaxed) + 1;
+        let slug = self.write(|s| {
+            let Some(list) = &mut s.gif_favourites else {
+                return gif.slug.clone();
+            };
+            let kept = list.kept(gif).map(|kept| kept.slug.clone());
+            if keep && kept.is_none() {
+                let slug = base_slug(&gif.slug).to_owned();
+                list.gifs.insert(
+                    0,
+                    Gif {
+                        slug,
+                        ..gif.clone()
+                    },
+                );
+            } else if !keep {
+                list.gifs.retain(|g| Some(&g.slug) != kept.as_ref());
+            }
+            kept.unwrap_or_else(|| gif.slug.clone())
+        });
+        let epoch = self.epoch();
+        let this = self.clone();
+        self.spawn(async move {
+            let _turn = this.inner.star_turn.lock().await;
+            let http = this.http();
+            let sent = async {
+                if keep {
+                    http.keep_gif(&slug).await.map(drop)
+                } else {
+                    http.drop_gif(&slug).await
+                }
+            };
+            this.op_in(epoch, "gif_star", sent).await;
+            let last = this.inner.star_change.load(Ordering::Relaxed) == change;
+            if last && this.epoch() == epoch {
+                this.load_gif_favourites();
+            }
         });
     }
 

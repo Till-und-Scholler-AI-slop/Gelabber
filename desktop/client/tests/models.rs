@@ -122,6 +122,8 @@ fn auth_and_account() {
     assert_eq!(serde_json::to_value(privacy).unwrap(), answer);
     let gifs: GifStatus = round_trip("gifs");
     assert!(!gifs.enabled && gifs.provider.is_none());
+    // Recorded from a server before v0.23, remove in v0.24.
+    assert!(!gifs.favourites);
 }
 
 #[test]
