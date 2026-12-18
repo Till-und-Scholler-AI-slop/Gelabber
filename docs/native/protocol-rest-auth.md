@@ -211,7 +211,7 @@ Not-found semantics: a server/channel/message the caller cannot see is `404`, ne
 
 ### 1.6 Rate limits (`backend/api/src/limits.rs`)
 
-All on non-safe methods unless noted; windows are in-process per API node. Values are the defaults (`limits.rs:34-56`); each is overridable by env (`API_RATE_AUTH_PER_MIN`, `API_RATE_API_PER_MIN`, `API_RATE_MSG_PER_MIN`, `API_RATE_UPLOAD_PER_HOUR`, `API_RATE_GIF_PER_MIN`, `API_RATE_GIF_MEDIA_PER_MIN`, `API_RATE_PREVIEW_PER_MIN`; `config.rs:40-65, 770-800`), and `0` disables a bucket. The gate matches by path shape (`limits.rs:330-335`): `up` = any `POST …/attachments` or `PUT /api/me/avatar|banner|/api/servers/*/icon`, and (v0.10) `POST /api/feedback/images`; `msg` = any `POST …/messages`. Logout and `/auth/password` are **not** in the `auth` bucket; they count against `api`.
+All on non-safe methods unless noted; windows are in-process per API node. Values are the defaults (`limits.rs:34-56`); each is overridable by env (`API_RATE_AUTH_PER_MIN`, `API_RATE_API_PER_MIN`, `API_RATE_MSG_PER_MIN`, `API_RATE_UPLOAD_PER_HOUR`, `API_RATE_GIF_PER_MIN`, `API_RATE_GIF_MEDIA_PER_MIN`, `API_RATE_PREVIEW_PER_MIN`; `config.rs:40-65, 770-800`), and `0` disables a bucket. The gate matches by path shape (`limits.rs:330-335`): `up` = any `POST …/attachments` or `PUT /api/me/avatar|banner|/api/servers/*/icon`, and (v0.10) `POST /api/feedback/images`; `msg` = any `POST …/messages`. Logout, `/auth/password` and (v0.22) `/auth/email` are **not** in the `auth` bucket; they count against `api`. `/auth/email/confirm` is.
 
 | Bucket | Key | Limit | Routes |
 |---|---|---|---|
@@ -237,6 +237,7 @@ All on non-safe methods unless noted; windows are in-process per API node. Value
 | `feedback_public` | client IP (IPv6 /64) | 5 / hour → error page | `POST /api/public/feedback`, the static form (v0.10, web only) |
 | `feedback_form_hour`, `feedback_form_day` | instance, Postgres | 20 / hour and 100 / 24 hours of accepted posts → error page | `POST /api/public/feedback` (v0.10, web only) |
 | `mail_new_sign_in` | address | 1 / hour (silently not sent) | the mail about a sign-in from a new device, whichever route signed in (v0.22) |
+| `mail_email_changed` | old address | 5 / hour (silently not sent) | the notice to the address an account left (v0.22, §2.6); the link to the new address comes out of the account mail budget above |
 | `mail_feedback`, `mail_notice` | address | 5 / hour, 30 / hour (silently not sent) | confirmation mails of the public form; feedback notices and "there is an answer" mails (v0.10) |
 
 A native client must not send `X-Forwarded-For` (the API trusts the last entry).
@@ -293,7 +294,7 @@ Validation constants (`auth/validate.rs`; web mirror `web/src/auth/rules.ts:8-16
 | password | 8..=128 Unicode scalar values (not trimmed); v0.22: not one of the 10,000 most common passwords, compared lower-cased (`backend/shared/data/common-passwords`), else `too_common` at register, password change and password reset |
 | name (user) | trimmed, 1..=64 chars, no control chars |
 
-`transport_allowed` (`auth/mod.rs:543-552`): routes register, login, password, verify-email, password-reset/confirm answer `403 insecure_transport` when **both** `API_COOKIE_SECURE` and `API_ALLOW_PLAIN_HTTP` are false **and** the request has a `Host` header that is not loopback (`localhost`, `*.localhost`, `127.0.0.0/8`, `[::1]`, any port, case-insensitive; `cookies.rs:26-41`). No `Host` header → allowed. The check runs **before** body validation (an empty login on a LAN IP answers 403, not 422). `logout`, `session`, `mail`, `password-reset` (request) and `verify-email/resend` (v0.13) have no transport check.
+`transport_allowed` (`auth/mod.rs:543-552`): routes register, login, password, email (v0.22), verify-email, password-reset/confirm answer `403 insecure_transport` when **both** `API_COOKIE_SECURE` and `API_ALLOW_PLAIN_HTTP` are false **and** the request has a `Host` header that is not loopback (`localhost`, `*.localhost`, `127.0.0.0/8`, `[::1]`, any port, case-insensitive; `cookies.rs:26-41`). No `Host` header → allowed. The check runs **before** body validation (an empty login on a LAN IP answers 403, not 422). `logout`, `session`, `mail`, `password-reset` (request) and `verify-email/resend` (v0.13) have no transport check.
 
 Check order in `login` (`auth/mod.rs:273-320`): transport → `422` (email rules, `password: required`) → `429` login lockout for the address → password > 128 chars = `401 invalid_credentials` (counts as a failure) → Argon2 verify (unknown address runs against a dummy hash; failure counts) → `403 account_disabled` (v0.10) → `403 email_unverified` (mail on only; mails a new link if within 5/h) → `200`. In `register`: transport → `422` → `403 invitation_required` / `410 invitation_invalid` (v0.10, invitation mode only) → (no mail) insert → `409 email_taken` or `201`. Every sign-in ends in `signed_in`, which refuses a disabled account with `403 account_disabled`; a disabled account's sessions are deleted, so its old cookie answers like no session (`user: null`, `401`). A previous session cookie the request carried is revoked on every sign-in (`signed_in`, `auth/mod.rs:325-351`).
 
@@ -370,6 +371,19 @@ A `code` is six digits or a recovery code (`XXXX-XXXX-XXXX-XXXX`); case, spaces 
 | `POST /api/auth/recovery-codes` | session, CSRF | `{"code"}` | `201 {"recovery_codes": [10 strings]}`; the old ones stop working | `422 code`; `404` (off); `429` |
 
 `POST /api/auth/password` and `DELETE /api/me` take `code` too while it is on, checked after the password. The methods body (§2.3) has `"two_factor": {"available": bool, "since": ts\|null, "recovery_codes_left": int}`; `since` is null while it is off, and a server older than v0.22 omits the object.
+
+### 2.6 Changing the account's address (v0.22, GEL-273, `backend/api/src/auth/email.rs`)
+
+With account mail (`GET /api/auth/mail` → `enabled`), the account moves to a new address only once a link mailed there is opened; without mail it moves at once. Sessions stay either way: every device remains signed in. Afterwards password resets go to the new address, and every confirmation, reset and change link of the account stops working.
+
+The clients show the address masked until the person asks to see it: the first Unicode scalar of the part before the **last** `@`, then `•••` (three U+2022), then `@` and the domain, so `lena@example.test` shows as `l•••@example.test`. No `@`, or nothing before it: `•••`. The backend masks by the same rule (`validate::masked_email`) for the notice to the old address.
+
+| Method & path | Auth | Request | Success | Errors |
+|---|---|---|---|---|
+| `POST /api/auth/email` | session, CSRF | `{"email", "current_password", "code"}`, all default `""`; an account without a password sends no `current_password` | mail on: `202 {"confirmation_sent": true}`, the same answer whether or not another account has the address. A free address gets a link `{APP_PUBLIC_URL}/confirm-email#token=<64 hex>`, valid 24 hours, once; a newer request replaces it. A taken address (any account, a pending registration too) gets a notice instead and no link. Both draw on the address's confirmation budget (5 mails/h, shared with register and login); past it nothing is mailed and the answer is the same. Mail off: `200 {"user": User}` (§3.1) under the new address, which counts as unconfirmed | checked in this order: `403 insecure_transport`; `422` with every field problem at once: `email` (`required` \| `invalid` \| `too_long` by the register rules, `unchanged` when it is the account's address in another spelling), `current_password: required` (account with a password); `429` login lockout; `422 current_password: wrong`, or for an account without a password `403 reauth_required` (§2.2); `422 code` (§2.5); mail off only: `409 email_taken` with `fields.email = "taken"` |
+| `POST /api/auth/email/confirm` | CSRF, no session | `{"token"}` from the link | `200 {"email": "<new address>"}`: the account has it now, confirmed; no cookie. The old address gets a notice with the masked new address and the operator's contact (`API_OPERATOR_CONTACT`, else the imprint), from a budget of its own (5 mails/h) | `410 token_invalid` (unknown, used or expired link, or an account under deletion); `403 account_disabled` or `403 account_deactivated` (the link stays usable); `409 email_taken` (another account took the address since the request; the link stays usable); `429` auth bucket |
+
+Servers older than v0.22 answer `404` (or `405`) on both routes: the clients then offer no address change.
 
 ---
 
@@ -1228,6 +1242,7 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | POST | /api/auth/register, /login, /logout, /password, /verify-email, /password-reset, /password-reset/confirm | yes | 2 |
 | POST | /api/auth/login/mfa, /totp/setup, /totp/confirm, /recovery-codes | yes (v0.22) | 2.5 |
 | DELETE | /api/auth/totp | yes (v0.22) | 2.5 |
+| POST | /api/auth/email, /email/confirm | yes (v0.22) | 2.6 |
 | GET, PATCH | /api/me | PATCH only | 3 |
 | GET | /api/users/{id} | yes | 3 |
 | PUT | /api/me/avatar, /api/me/banner | yes | 3 |

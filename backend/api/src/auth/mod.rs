@@ -25,9 +25,12 @@
 //! from its password, its provider or a mailed link: [`after_first_factor`]
 //! answers `{ "mfa_required": true, "ticket": … }` instead, and `POST
 //! /api/auth/login/mfa` trades the ticket and a code for the session.
+//!
+//! [`email`] moves an account to another address (GEL-273).
 
 pub mod device;
 pub mod devices;
+pub mod email;
 pub mod oidc;
 pub mod seen_devices;
 pub mod session;
@@ -135,6 +138,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/auth/registration", get(registration_status))
         .merge(oidc::routes::router())
         .merge(two_factor::router())
+        .merge(email::router())
         .route("/api/auth/sessions", get(devices::list))
         .route(
             "/api/auth/sessions/revoke-others",
@@ -564,6 +568,9 @@ enum Outgoing {
         os: device::DeviceOs,
         at: chrono::DateTime<chrono::Utc>,
     },
+    /// The account asked to move to the address this goes to (GEL-273);
+    /// [`email::to_new_address`] decides what it gets.
+    ChangeEmail,
 }
 
 /// Sends a mail the caller reserved from `budget` ([`limits::mail_allowed`])
@@ -580,24 +587,26 @@ fn send_mail(
 ) {
     let (state, mailer, email) = (state.clone(), mailer.clone(), email.to_owned());
     mailer.clone().spawn(async move {
+        let own = |mail| (mail, user_id);
         let mail = match outgoing {
             Outgoing::Confirm => tokens::issue(&state.db, user_id, Purpose::VerifyEmail)
                 .await
-                .map(|token| Mail::ConfirmEmail { token }),
+                .map(|token| own(Mail::ConfirmEmail { token })),
             Outgoing::Reset => tokens::issue(&state.db, user_id, Purpose::ResetPassword)
                 .await
-                .map(|token| Mail::ResetPassword { token }),
-            Outgoing::AlreadyRegistered => Ok(Mail::AlreadyRegistered),
-            Outgoing::ProviderConnected(name) => Ok(Mail::ProviderConnected {
+                .map(|token| own(Mail::ResetPassword { token })),
+            Outgoing::AlreadyRegistered => Ok(own(Mail::AlreadyRegistered)),
+            Outgoing::ProviderConnected(name) => Ok(own(Mail::ProviderConnected {
                 provider_name: name.to_owned(),
-            }),
-            Outgoing::NewSignIn { client, os, at } => Ok(Mail::NewSignIn { client, os, at }),
+            })),
+            Outgoing::NewSignIn { client, os, at } => Ok(own(Mail::NewSignIn { client, os, at })),
+            Outgoing::ChangeEmail => self::email::to_new_address(&state.db, user_id, &email).await,
         }
         .map_err(|err| ("token", format!("{err:?}")));
-        // The account's language, read here too so the answer's timing
-        // stays the same for every address.
+        // The language of the account that reads it, read here too so the
+        // answer's timing stays the same for every address.
         let mail = match mail {
-            Ok(mail) => i18n::of_recipient(&state.db, user_id)
+            Ok((mail, reader)) => i18n::of_recipient(&state.db, reader)
                 .await
                 .map(|locale| (mail, locale))
                 .map_err(|err| ("locale", format!("{err:?}"))),
@@ -621,10 +630,10 @@ fn send_mail(
     });
 }
 
-/// Sends `mail` to an address without an account (a beta invitation) in
-/// `locale`, after the response. The caller reserved it from `budget`
-/// ([`limits::mail_allowed`]); a mail that cannot be sent gives the
-/// reservation back. Does nothing without account mail.
+/// Sends `mail` to an address without an account (a beta invitation, the
+/// address an account left) in `locale`, after the response. The caller
+/// reserved it from `budget` ([`limits::mail_allowed`]); a mail that cannot
+/// be sent gives the reservation back. Does nothing without account mail.
 pub fn send_mail_to(
     state: &AppState,
     address: &str,

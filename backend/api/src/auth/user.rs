@@ -437,6 +437,45 @@ pub async fn set_password_hash(
     Ok(revoked)
 }
 
+/// Moves the account to `email` (GEL-273), confirmed or not, and drops its
+/// confirmation, reset and change links in `conn`: a reset link mailed to
+/// the old address must not open the account any more. Sessions stay.
+/// Returns the old address; `None` for an account under deletion.
+/// `ApiError::EmailTaken` when another account has the address.
+pub async fn set_email(
+    conn: &mut PgConnection,
+    id: Uuid,
+    email: &str,
+    confirmed: bool,
+) -> Result<Option<String>, ApiError> {
+    let old: Option<String> = sqlx::query_scalar(
+        "UPDATE users u SET email = $2, \
+             email_verified_at = CASE WHEN $3 THEN now() END, updated_at = now() \
+         FROM users old \
+         WHERE u.id = $1 AND old.id = u.id AND u.deleted_at IS NULL \
+         RETURNING old.email",
+    )
+    .bind(id)
+    .bind(email)
+    .bind(confirmed)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|err| match &err {
+        sqlx::Error::Database(db_err) if db_err.is_unique_violation() => ApiError::EmailTaken,
+        _ => err.into(),
+    })?;
+    if old.is_some() {
+        sqlx::query(
+            "DELETE FROM account_tokens WHERE user_id = $1 \
+             AND purpose IN ('verify_email', 'reset_password', 'change_email')",
+        )
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(old)
+}
+
 /// `None` for an unknown id and for an account under deletion.
 pub async fn by_id(db: &PgPool, id: Uuid) -> Result<Option<User>, ApiError> {
     Ok(sqlx::query_as::<_, User>(
