@@ -12,7 +12,7 @@ async fn owner_with_voice_redis(pool: PgPool) -> (Client, String, String, String
     let mut owner = Client::with_redis(pool);
     owner.bootstrap().await;
     let res = owner
-        .register("owner@example.com", "password123", "Ada")
+        .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let server = owner
@@ -48,7 +48,7 @@ async fn owner_with_voice(pool: PgPool) -> (Client, String, String, String) {
     let mut owner = Client::new(pool);
     owner.bootstrap().await;
     let res = owner
-        .register("owner@example.com", "password123", "Ada")
+        .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let server = owner
@@ -114,7 +114,7 @@ async fn ticket_hides_foreign_channel(pool: PgPool) {
     let mut stranger = Client::new(pool);
     stranger.bootstrap().await;
     stranger
-        .register("other@example.com", "password123", "Eve")
+        .register("other@example.com", "test-pass-123", "Eve")
         .await;
     let res = stranger
         .send(

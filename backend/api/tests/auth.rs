@@ -149,7 +149,7 @@ async fn login_finds_the_address_through_the_lower_case_index(pool: PgPool) {
     let mut client = Client::new(pool.clone());
     client.bootstrap().await;
     let res = client
-        .register("ada@example.com", "password123", "Ada")
+        .register("ada@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     client.send(Method::POST, "/api/auth/logout", None).await;
@@ -158,7 +158,7 @@ async fn login_finds_the_address_through_the_lower_case_index(pool: PgPool) {
         .await
         .unwrap();
 
-    let res = client.login("ada@example.com", "password123").await;
+    let res = client.login("ada@example.com", "test-pass-123").await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
 
@@ -169,7 +169,7 @@ async fn a_domain_in_two_spellings_is_one_account(pool: PgPool) {
     let mut client = Client::new(pool);
     client.bootstrap().await;
     let res = client
-        .register("victim@bücher.de", "password123", "Ada")
+        .register("victim@bücher.de", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     assert_eq!(res.body["user"]["email"], "victim@xn--bcher-kva.de");
@@ -180,7 +180,7 @@ async fn a_domain_in_two_spellings_is_one_account(pool: PgPool) {
 
     for spelling in ["victim@bücher.de", "victim@xn--bcher-kva.de"] {
         client.send(Method::POST, "/api/auth/logout", None).await;
-        let res = client.login(spelling, "password123").await;
+        let res = client.login(spelling, "test-pass-123").await;
         assert_eq!(res.status, StatusCode::OK, "{spelling}: {}", res.body);
     }
 }
@@ -190,7 +190,7 @@ async fn fullwidth_letters_name_the_same_domain(pool: PgPool) {
     let mut client = Client::new(pool);
     client.bootstrap().await;
     let res = client
-        .register("victim@example.org", "password123", "Ada")
+        .register("victim@example.org", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let res = client
@@ -200,7 +200,7 @@ async fn fullwidth_letters_name_the_same_domain(pool: PgPool) {
 
     client.send(Method::POST, "/api/auth/logout", None).await;
     let res = client
-        .login("victim@ｅｘａｍｐｌｅ.org", "password123")
+        .login("victim@ｅｘａｍｐｌｅ.org", "test-pass-123")
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 }
@@ -210,7 +210,7 @@ async fn register_rejects_duplicate_email_case_insensitively(pool: PgPool) {
     let mut client = Client::new(pool);
     client.bootstrap().await;
     let first = client
-        .register("ada@example.com", "password123", "Ada")
+        .register("ada@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(first.status, StatusCode::CREATED);
 
@@ -227,7 +227,7 @@ async fn schema_enforces_email_uniqueness_case_insensitively(pool: PgPool) {
     let mut client = Client::new(pool.clone());
     client.bootstrap().await;
     client
-        .register("ada@example.com", "password123", "Ada")
+        .register("ada@example.com", "test-pass-123", "Ada")
         .await;
 
     // A write path that skips the API's normalisation still cannot create a
@@ -250,14 +250,14 @@ async fn signing_in_again_revokes_the_previous_session(pool: PgPool) {
     let mut client = Client::new(pool.clone());
     client.bootstrap().await;
     client
-        .register("ada@example.com", "password123", "Ada")
+        .register("ada@example.com", "test-pass-123", "Ada")
         .await;
     let first_token = client.jar.get(SESSION).unwrap().clone();
 
     // Same browser logs in twice more without ever logging out.
-    let res = client.login("ada@example.com", "password123").await;
+    let res = client.login("ada@example.com", "test-pass-123").await;
     assert_eq!(res.status, StatusCode::OK);
-    let res = client.login("ada@example.com", "password123").await;
+    let res = client.login("ada@example.com", "test-pass-123").await;
     assert_eq!(res.status, StatusCode::OK);
     let current_token = client.jar.get(SESSION).unwrap().clone();
     assert_ne!(first_token, current_token);
@@ -284,7 +284,7 @@ async fn signing_in_again_revokes_the_previous_session(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
-    client.login("ada@example.com", "password123").await;
+    client.login("ada@example.com", "test-pass-123").await;
     let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions")
         .fetch_one(&pool)
         .await
@@ -297,7 +297,7 @@ async fn login_rejects_overlong_passwords_as_invalid_credentials(pool: PgPool) {
     let mut client = Client::new(pool);
     client.bootstrap().await;
     client
-        .register("ada@example.com", "password123", "Ada")
+        .register("ada@example.com", "test-pass-123", "Ada")
         .await;
     client.send(Method::POST, "/api/auth/logout", None).await;
 
@@ -317,7 +317,7 @@ async fn login_logout_round_trip(pool: PgPool) {
     let mut client = Client::new(pool.clone());
     client.bootstrap().await;
     client
-        .register("ada@example.com", "password123", "Ada")
+        .register("ada@example.com", "test-pass-123", "Ada")
         .await;
     client.send(Method::POST, "/api/auth/logout", None).await;
     assert!(
@@ -329,14 +329,14 @@ async fn login_logout_round_trip(pool: PgPool) {
     assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
     assert_eq!(wrong.body["error"], "invalid_credentials");
 
-    let unknown = client.login("nobody@example.com", "password123").await;
+    let unknown = client.login("nobody@example.com", "test-pass-123").await;
     assert_eq!(unknown.status, StatusCode::UNAUTHORIZED);
     assert_eq!(
         unknown.body, wrong.body,
         "unknown user is indistinguishable"
     );
 
-    let ok = client.login("Ada@Example.com", "password123").await;
+    let ok = client.login("Ada@Example.com", "test-pass-123").await;
     assert_eq!(ok.status, StatusCode::OK, "{}", ok.body);
     assert_eq!(ok.body["user"]["email"], "ada@example.com");
     assert_session_cookie_attributes(&ok.set_cookie(SESSION).unwrap());
@@ -378,7 +378,7 @@ async fn mutations_require_matching_csrf_header(pool: PgPool) {
     // No header at all.
     client.csrf = None;
     let res = client
-        .register("ada@example.com", "password123", "Ada")
+        .register("ada@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
     assert_eq!(res.body["error"], "csrf_invalid");
@@ -386,7 +386,7 @@ async fn mutations_require_matching_csrf_header(pool: PgPool) {
     // Header does not match the cookie.
     client.csrf = Some("0".repeat(64));
     let res = client
-        .register("ada@example.com", "password123", "Ada")
+        .register("ada@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::FORBIDDEN);
     assert_eq!(res.body["error"], "csrf_invalid");
@@ -395,7 +395,7 @@ async fn mutations_require_matching_csrf_header(pool: PgPool) {
     client.csrf = Some(cookie_token.clone());
     client.jar.remove(CSRF);
     let res = client
-        .register("ada@example.com", "password123", "Ada")
+        .register("ada@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::FORBIDDEN);
 
@@ -405,7 +405,7 @@ async fn mutations_require_matching_csrf_header(pool: PgPool) {
         .send_with(
             Method::POST,
             "/api/auth/register",
-            Some(json!({ "email": "ada@example.com", "password": "password123", "name": "Ada" })),
+            Some(json!({ "email": "ada@example.com", "password": "test-pass-123", "name": "Ada" })),
             |b| {
                 let headers = b.headers_mut().unwrap();
                 headers.insert("sec-fetch-site", "cross-site".parse().unwrap());
@@ -417,7 +417,7 @@ async fn mutations_require_matching_csrf_header(pool: PgPool) {
 
     // Matching pair: goes through.
     let res = client
-        .register("ada@example.com", "password123", "Ada")
+        .register("ada@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 
@@ -440,7 +440,7 @@ async fn profile_name_and_avatar_are_readable_and_editable(pool: PgPool) {
     let mut client = Client::new(pool);
     client.bootstrap().await;
     client
-        .register("ada@example.com", "password123", "Ada")
+        .register("ada@example.com", "test-pass-123", "Ada")
         .await;
 
     let res = client
@@ -621,13 +621,13 @@ async fn registration_mode_is_public(pool: PgPool) {
         .send(Method::GET, "/api/auth/registration", None)
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    assert_eq!(res.body, json!({ "mode": "open" }));
+    assert_eq!(res.body, json!({ "mode": "open", "min_age": null }));
 
     let mut client = fresh(&invitation_state(pool)).await;
     let res = client
         .send(Method::GET, "/api/auth/registration", None)
         .await;
-    assert_eq!(res.body, json!({ "mode": "invitation" }));
+    assert_eq!(res.body, json!({ "mode": "invitation", "min_age": null }));
 }
 
 #[sqlx::test]
@@ -910,6 +910,8 @@ fn register_bodies_print_their_codes_redacted() {
         locale: None,
         invitation: Some("k7m2p9qrs4tx".into()),
         server_invite: Some("kkkkkkkkkkkk".into()),
+        accept_terms: Some(true),
+        age_confirmed: None,
     };
     let printed = format!("{body:?}");
     assert!(
@@ -917,4 +919,115 @@ fn register_bodies_print_their_codes_redacted() {
         "{printed}"
     );
     assert!(!printed.contains("geheim"));
+}
+
+/// GEL-251: a password from the list of the most common ones, in any case,
+/// is refused where a new one is chosen; one that is not passes.
+#[sqlx::test]
+async fn common_passwords_are_refused_at_registration_and_change(pool: PgPool) {
+    let mut client = Client::new(pool);
+    client.bootstrap().await;
+    for password in ["12345678", "Password1", "QWERTYUIOP"] {
+        let res = client.register("ada@example.com", password, "Ada").await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(res.body["fields"]["password"], "too_common", "{password}");
+    }
+    let res = client
+        .register("ada@example.com", "lindwurm am teich", "Ada")
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+
+    let res = client
+        .send(
+            Method::POST,
+            "/api/auth/password",
+            Some(json!({ "current_password": "lindwurm am teich", "password": "iloveyou1" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"]["password"], "too_common");
+}
+
+async fn consent_of(pool: &PgPool, email: &str) -> (bool, bool) {
+    sqlx::query_as(
+        "SELECT terms_accepted_at IS NOT NULL, age_confirmed_at IS NOT NULL \
+         FROM users WHERE email = $1",
+    )
+    .bind(email)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn register_agreeing(client: &mut Client, email: &str, agreed: Value) -> common::Response {
+    let mut body = json!({ "email": email, "password": INVITED_PASSWORD, "name": "Neu" });
+    for (key, value) in agreed.as_object().unwrap() {
+        body[key] = value.clone();
+    }
+    client
+        .send(Method::POST, "/api/auth/register", Some(body))
+        .await
+}
+
+/// GEL-251: the account stores when it accepted the published terms; a
+/// client that showed no such line, or a v0.21 one, records nothing.
+#[sqlx::test]
+async fn registration_records_when_the_terms_were_accepted(pool: PgPool) {
+    let mut client = Client::new(pool.clone());
+    client.bootstrap().await;
+    let res = register_agreeing(
+        &mut client,
+        "ada@example.com",
+        json!({ "accept_terms": true, "age_confirmed": false }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(consent_of(&pool, "ada@example.com").await, (true, false));
+
+    for (email, agreed) in [
+        ("bob@example.com", json!({ "accept_terms": false })),
+        ("cy@example.com", json!({})),
+    ] {
+        let mut client = Client::new(pool.clone());
+        client.bootstrap().await;
+        let res = register_agreeing(&mut client, email, agreed).await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+        assert_eq!(consent_of(&pool, email).await, (false, false), "{email}");
+    }
+}
+
+/// GEL-251: with `API_MIN_AGE` the instance names the age, refuses an
+/// unconfirmed one and stores when it was confirmed. A v0.21 client sends
+/// no answer and still registers, until v0.23.
+#[sqlx::test]
+async fn a_minimum_age_must_be_confirmed(pool: PgPool) {
+    let state = common::state_with(pool.clone(), &[("API_MIN_AGE", "16")]);
+    let mut client = fresh(&state).await;
+    let res = client
+        .send(Method::GET, "/api/auth/registration", None)
+        .await;
+    assert_eq!(res.body, json!({ "mode": "open", "min_age": 16 }));
+
+    let res = register_agreeing(
+        &mut client,
+        "ada@example.com",
+        json!({ "accept_terms": true, "age_confirmed": false }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"], json!({ "age_confirmed": "required" }));
+
+    let res = register_agreeing(
+        &mut client,
+        "ada@example.com",
+        json!({ "accept_terms": true, "age_confirmed": true }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(consent_of(&pool, "ada@example.com").await, (true, true));
+
+    let mut older = fresh(&state).await;
+    let res = register_agreeing(&mut older, "bob@example.com", json!({})).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(consent_of(&pool, "bob@example.com").await, (false, false));
 }

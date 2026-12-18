@@ -26,7 +26,7 @@ fn state(pool: PgPool) -> AppState {
 async fn signed_in(state: &AppState, email: &str) -> Client {
     let mut client = Client::from_state(state.clone());
     client.bootstrap().await;
-    let res = client.register(email, "password123", "Ada").await;
+    let res = client.register(email, "test-pass-123", "Ada").await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     client
 }

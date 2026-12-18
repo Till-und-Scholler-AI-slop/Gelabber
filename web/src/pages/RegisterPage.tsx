@@ -34,16 +34,19 @@ import {
   validateInvitation,
   withoutInvitationField,
 } from "../auth/registration.ts";
+import { consentBody, validateAge } from "../auth/consent.ts";
 import { login, register } from "../auth/session.ts";
 import type { SignInResult } from "../auth/types.ts";
 import { RESEND_COOLDOWN_S, useCooldown } from "../auth/useCooldown.ts";
 import { useFocusOnMount } from "../auth/useFocusOnMount.ts";
 import { useFormErrors } from "../auth/useFormErrors.ts";
+import { useRegistrationConsent } from "../auth/useRegistrationConsent.ts";
 import { normaliseUsername, validateUsername } from "../auth/username.ts";
 import { useSuggestedUsername } from "../auth/useSuggestedUsername.ts";
 import { Field } from "../components/Field.tsx";
 import { FormError } from "../components/FormError.tsx";
 import { ProviderSignIn } from "../components/ProviderButton.tsx";
+import { RegistrationConsent } from "../components/RegistrationConsent.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
@@ -67,6 +70,7 @@ export function RegisterPage() {
   const [password, setPassword] = useState("");
   const [invitation, setInvitation] = useState(invitationParam ?? "");
   const mode = useRegistrationMode();
+  const { consent, setAgeConfirmed, refused } = useRegistrationConsent();
   // A refusal for want of a code brings the field up even before (or
   // without) the mode check.
   const [asked, setAsked] = useState(
@@ -88,6 +92,7 @@ export function RegisterPage() {
         name,
         normaliseUsername(username),
         admissionCodes(askCode ? invitation : null, redirect),
+        consentBody(consent),
       ),
     onSuccess: (user) => {
       // `null`: the server mailed a confirmation link and nobody is signed in.
@@ -100,6 +105,7 @@ export function RegisterPage() {
       void navigate({ href: redirect ?? "/", replace: true });
     },
     onError: (error) => {
+      refused(error);
       if (!isAdmissionError(error)) {
         fromError(error);
       } else if (showsInvitationField({ ...codeState, asked: true })) {
@@ -124,6 +130,7 @@ export function RegisterPage() {
         "invitation",
         askCode ? validateInvitation(invitation, mode, redirect) : null,
       ],
+      ["age_confirmed", validateAge(consent)],
     ] as const;
     for (const [field, code] of checks) {
       if (code) fields[field] = fieldMessage(field, code);
@@ -249,6 +256,14 @@ export function RegisterPage() {
             error={errors.fields.invitation}
           />
         ) : null}
+        <RegistrationConsent
+          consent={consent}
+          onAgeConfirmed={(confirmed) => {
+            setAgeConfirmed(confirmed);
+            clearField("age_confirmed");
+          }}
+          error={errors.fields.age_confirmed}
+        />
         {errors.form === null && oidcError ? (
           // Why the provider sign-in came back here; nothing failed on
           // this page, so no alert.

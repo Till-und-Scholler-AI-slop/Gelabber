@@ -686,6 +686,11 @@ pub struct CompleteBody {
     /// As in `LoginBody`.
     #[serde(default)]
     pub mfa: bool,
+    /// As at registration (`validate::consent`).
+    #[serde(default)]
+    pub accept_terms: Option<bool>,
+    #[serde(default)]
+    pub age_confirmed: Option<bool>,
 }
 
 impl std::fmt::Debug for CompleteBody {
@@ -697,6 +702,8 @@ impl std::fmt::Debug for CompleteBody {
             .field("verifier", &self.verifier.as_ref().map(|_| Redacted))
             .field("locale", &self.locale)
             .field("mfa", &self.mfa)
+            .field("accept_terms", &self.accept_terms)
+            .field("age_confirmed", &self.age_confirmed)
             .finish()
     }
 }
@@ -737,6 +744,12 @@ async fn complete(
         .as_deref()
         .and_then(|raw| validate::username(raw, &mut errors));
     let locale = locale_of(body.locale.as_deref(), &headers, &mut errors);
+    let consent = validate::consent(
+        body.accept_terms,
+        body.age_confirmed,
+        state.min_age,
+        &mut errors,
+    );
     validate::finish(errors)?;
     let (name, locale) = (name.expect("validated"), locale.expect("validated"));
 
@@ -775,6 +788,7 @@ async fn complete(
                 locale,
             )
             .await?;
+            user::record_consent(&mut tx, account.id, consent).await?;
             admission::redeem(&mut tx, &admitted, account.id).await?;
             (account.id, revoked)
         }

@@ -66,7 +66,7 @@ async fn auth_rate_limit_returns_429_with_code_and_retry_after(pool: PgPool) {
         let res = client
             .register(
                 &format!("user{i}@example.com"),
-                "password123",
+                "test-pass-123",
                 &format!("User{i}"),
             )
             .await;
@@ -74,7 +74,7 @@ async fn auth_rate_limit_returns_429_with_code_and_retry_after(pool: PgPool) {
     }
 
     let denied = client
-        .register("user2@example.com", "password123", "User2")
+        .register("user2@example.com", "test-pass-123", "User2")
         .await;
     assert_eq!(
         denied.status,
@@ -103,7 +103,7 @@ async fn cross_site_posts_do_not_count_against_the_auth_window(pool: PgPool) {
             .send_with(
                 Method::POST,
                 "/api/auth/login",
-                Some(json!({ "email": "ada@example.com", "password": "password123" })),
+                Some(json!({ "email": "ada@example.com", "password": "test-pass-123" })),
                 |builder| {
                     builder
                         .headers_mut()
@@ -119,7 +119,7 @@ async fn cross_site_posts_do_not_count_against_the_auth_window(pool: PgPool) {
     let mut visitor = Client::from_state(state);
     visitor.bootstrap().await;
     let res = visitor
-        .register("ada@example.com", "password123", "Ada")
+        .register("ada@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 }
@@ -129,7 +129,7 @@ async fn message_rate_limit_clears_without_a_hang(pool: PgPool) {
     let mut client = Client::from_state(state_with(pool, &[("API_RATE_MSG_PER_MIN", "1")]));
     client.bootstrap().await;
     let res = client
-        .register("ada@example.com", "password123", "Ada")
+        .register("ada@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let server = create_server(&mut client).await;
@@ -170,7 +170,7 @@ async fn daily_upload_quota_is_server_side(pool: PgPool) {
     ));
     client.bootstrap().await;
     let res = client
-        .register("ada@example.com", "password123", "Ada")
+        .register("ada@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let server = create_server(&mut client).await;
@@ -214,7 +214,7 @@ async fn avatar_uploads_count_against_the_upload_rate(pool: PgPool) {
     let mut client = Client::from_state(state_with(pool, &[("API_RATE_UPLOAD_PER_HOUR", "2")]));
     client.bootstrap().await;
     let res = client
-        .register("ada@example.com", "password123", "Ada")
+        .register("ada@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 
@@ -241,7 +241,7 @@ async fn attachment_uploads_name_the_upload_limit(pool: PgPool) {
     let mut client = Client::from_state(state_with(pool, &[("API_RATE_UPLOAD_PER_HOUR", "1")]));
     client.bootstrap().await;
     let res = client
-        .register("ada@example.com", "password123", "Ada")
+        .register("ada@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let server = create_server(&mut client).await;
@@ -289,7 +289,7 @@ async fn upload_quota_counts_todays_bytes_until_utc_midnight(pool: PgPool) {
     ));
     client.bootstrap().await;
     let res = client
-        .register("ada@example.com", "password123", "Ada")
+        .register("ada@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 
@@ -327,7 +327,7 @@ async fn upload_quota_without_a_daily_limit_has_none(pool: PgPool) {
         Client::from_state(state_with(pool, &[("API_UPLOAD_QUOTA_BYTES_PER_DAY", "0")]));
     client.bootstrap().await;
     let res = client
-        .register("ada@example.com", "password123", "Ada")
+        .register("ada@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 
@@ -348,7 +348,7 @@ async fn avatar_and_banner_bytes_count_against_the_daily_quota(pool: PgPool) {
     ));
     client.bootstrap().await;
     let res = client
-        .register("ada@example.com", "password123", "Ada")
+        .register("ada@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let uid: uuid::Uuid = client.user_id().parse().unwrap();
@@ -413,12 +413,12 @@ async fn an_account_shares_its_windows_across_sessions(pool: PgPool) {
     let mut first = Client::from_state(state.clone());
     first.bootstrap().await;
     let res = first
-        .register("ada@example.com", "password123", "Ada")
+        .register("ada@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let mut second = Client::from_state(state);
     second.bootstrap().await;
-    let res = second.login("ada@example.com", "password123").await;
+    let res = second.login("ada@example.com", "test-pass-123").await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_ne!(
         first.jar.get(common::SESSION),
@@ -475,7 +475,9 @@ async fn made_up_session_cookies_share_the_address_window(pool: PgPool) {
     // A signed-in user behind the same address keeps their own window.
     let mut ada = Client::from_state(state);
     ada.bootstrap().await;
-    let res = ada.register("ada@example.com", "password123", "Ada").await;
+    let res = ada
+        .register("ada@example.com", "test-pass-123", "Ada")
+        .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     create_server(&mut ada).await;
 }
@@ -485,7 +487,9 @@ async fn a_revoked_session_counts_against_the_address(pool: PgPool) {
     let state = state_with(pool, &[("API_RATE_API_PER_MIN", "2")]);
     let mut ada = Client::from_state(state.clone());
     ada.bootstrap().await;
-    let res = ada.register("ada@example.com", "password123", "Ada").await;
+    let res = ada
+        .register("ada@example.com", "test-pass-123", "Ada")
+        .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let stale = ada.jar.get(common::SESSION).cloned().unwrap();
     let out = ada.send(Method::POST, "/api/auth/logout", None).await;
@@ -518,7 +522,9 @@ async fn a_refused_request_costs_no_session_lookup(pool: PgPool) {
     let state = state_with(pool.clone(), &[("API_RATE_API_PER_MIN", "1")]);
     let mut ada = Client::from_state(state);
     ada.bootstrap().await;
-    let res = ada.register("ada@example.com", "password123", "Ada").await;
+    let res = ada
+        .register("ada@example.com", "test-pass-123", "Ada")
+        .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     create_server(&mut ada).await;
 

@@ -19,6 +19,7 @@ import { translate } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
 import { currentLocale } from "../i18n/locale.ts";
 import { syncPush } from "../pwa/push.ts";
+import type { ConsentBody } from "./consent.ts";
 import { releaseUserScope } from "./release.ts";
 import {
   invalidateSessionRequests,
@@ -406,7 +407,8 @@ export async function register(
   password: string,
   name: string,
   username: string,
-  codes: AdmissionCodes = {},
+  codes: AdmissionCodes,
+  consent: ConsentBody,
 ): Promise<User | null> {
   // The new account keeps the language this device shows.
   const session = await signInSession<SessionResponse>("/auth/register", {
@@ -416,6 +418,7 @@ export async function register(
     username,
     locale: currentLocale(),
     ...codes,
+    ...consent,
   });
   return session.user;
 }
@@ -627,6 +630,7 @@ export function completeOidc(
   token: string,
   name: string,
   username: string,
+  consent: ConsentBody,
 ): Promise<OidcCompleteResponse> {
   // The new account keeps the language this device shows.
   return signInSession<OidcCompleteResponse>("/auth/oidc/complete", {
@@ -635,6 +639,7 @@ export function completeOidc(
     username,
     locale: currentLocale(),
     ...KNOWS_CODE_STEP,
+    ...consent,
   });
 }
 

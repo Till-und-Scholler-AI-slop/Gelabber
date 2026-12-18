@@ -15,11 +15,15 @@ use uuid::Uuid;
 async fn member_pair(pool: PgPool) -> (Client, Client, String, String) {
     let mut ada = Client::new(pool.clone());
     ada.bootstrap().await;
-    let res = ada.register("ada@test.example", "password123", "Ada").await;
+    let res = ada
+        .register("ada@test.example", "test-pass-123", "Ada")
+        .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let mut bob = Client::new(pool);
     bob.bootstrap().await;
-    let res = bob.register("bob@test.example", "password123", "Bob").await;
+    let res = bob
+        .register("bob@test.example", "test-pass-123", "Bob")
+        .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let (server, text) = new_server(&mut ada, "Team").await;
     let invite = ada

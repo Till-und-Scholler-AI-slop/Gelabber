@@ -11,7 +11,7 @@ use sqlx::PgPool;
 
 use common::{Client, Response};
 
-const PASSWORD: &str = "password123";
+const PASSWORD: &str = "test-pass-123";
 
 async fn visitor(state: &AppState) -> Client {
     let mut client = Client::from_state(state.clone());

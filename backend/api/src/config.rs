@@ -117,6 +117,9 @@ pub const API_EXPORT_MAX_BYTES: &str = "API_EXPORT_MAX_BYTES";
 /// Days after which an unused account is deleted (`account::retention`);
 /// unset: never.
 pub const API_ACCOUNT_RETENTION_DAYS: &str = "API_ACCOUNT_RETENTION_DAYS";
+/// The age a new account must confirm it has reached (GEL-251); unset:
+/// nothing is asked.
+pub const API_MIN_AGE: &str = "API_MIN_AGE";
 
 const DEFAULT_API_ADDR: &str = "0.0.0.0:8080";
 const DEFAULT_READY_TIMEOUT_MS: u64 = 2000;
@@ -144,6 +147,7 @@ const DEFAULT_EXPORT_MAX_BYTES: u64 = 10 * 1024 * 1024 * 1024;
 const MIN_ACCOUNT_RETENTION_DAYS: u32 = 365;
 /// Ten years, as for sessions: the dates the worker reckons stay in range.
 const MAX_ACCOUNT_RETENTION_DAYS: u32 = 3650;
+const MAX_MIN_AGE: u8 = 99;
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -245,6 +249,9 @@ pub struct Config {
     /// `API_ACCOUNT_RETENTION_DAYS`: accounts unused this long are deleted.
     /// `None` (default): never. At least 365.
     pub account_retention_days: Option<u32>,
+    /// `API_MIN_AGE`, 1 to 99: registration asks to confirm this age.
+    /// `None` (default): it asks nothing.
+    pub min_age: Option<u8>,
 }
 
 /// Whom people affected by an operator's measure contact
@@ -827,6 +834,16 @@ impl Config {
             })?),
             None => None,
         };
+        let min_age = match get(API_MIN_AGE) {
+            Some(raw) => {
+                let age = parse_positive::<u8>(API_MIN_AGE, &raw)?;
+                if age > MAX_MIN_AGE {
+                    return Err(invalid(API_MIN_AGE, &raw, "must be at most 99"));
+                }
+                Some(age)
+            }
+            None => None,
+        };
         if cookie_secure {
             refuse_public_defaults(
                 &database_url,
@@ -874,6 +891,7 @@ impl Config {
             export_retention: Duration::from_secs(export_retention_hours * 3600),
             export_max_bytes,
             account_retention_days,
+            min_age,
         })
     }
 }
@@ -2772,6 +2790,28 @@ mod tests {
                     days(raw),
                     Err(ConfigError::Invalid {
                         key: API_ACCOUNT_RETENTION_DAYS,
+                        ..
+                    })
+                ),
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_minimum_age_is_off_unless_set_between_1_and_99() {
+        let age = |raw: &'static str| base(&[(API_MIN_AGE, raw)]).map(|config| config.min_age);
+        assert_eq!(base(&[]).unwrap().min_age, None);
+        assert_eq!(age("").unwrap(), None);
+        assert_eq!(age("16").unwrap(), Some(16));
+        assert_eq!(age(" 18 ").unwrap(), Some(18));
+        assert_eq!(age("99").unwrap(), Some(99));
+        for raw in ["0", "-16", "100", "256", "sixteen", "16.5"] {
+            assert!(
+                matches!(
+                    age(raw),
+                    Err(ConfigError::Invalid {
+                        key: API_MIN_AGE,
                         ..
                     })
                 ),

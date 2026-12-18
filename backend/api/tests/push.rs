@@ -169,7 +169,7 @@ struct World {
 async fn user(state: &AppState, email: &str, name: &str) -> Client {
     let mut client = Client::from_state(state.clone());
     client.bootstrap().await;
-    let r = client.register(email, "password123", name).await;
+    let r = client.register(email, "test-pass-123", name).await;
     assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
     client
 }
@@ -1470,7 +1470,7 @@ async fn a_recall_shows_who_wrote_only_where_content_is_hidden(pool: PgPool) {
 async fn second_device(state: &AppState, email: &str) -> Client {
     let mut client = Client::from_state(state.clone());
     client.bootstrap().await;
-    let r = client.login(email, "password123").await;
+    let r = client.login(email, "test-pass-123").await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     client
 }
@@ -2208,7 +2208,7 @@ async fn at_the_end_of_its_life_a_session_asks_for_a_new_sign_in(pool: PgPool) {
     // A new sign-in on the same browser starts over.
     let mut again = Client::from_state(state.clone());
     again.bootstrap().await;
-    let r = again.login("b@test.example", "password123").await;
+    let r = again.login("b@test.example", "test-pass-123").await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     subscribe(&mut again, &bob_browser).await;
     assert_eq!(warned(&pool).await, 0);

@@ -261,7 +261,7 @@ async fn signed_in_with(state: AppState) -> (Client, String) {
     let mut client = Client::from_state(state);
     client.bootstrap().await;
     let res = client
-        .register("ada@example.com", "password123", "Ada")
+        .register("ada@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let res = client
@@ -1092,7 +1092,9 @@ async fn strangers_cannot_remove_previews(pool: PgPool) {
 
     let mut bob = Client::new(pool);
     bob.bootstrap().await;
-    let res = bob.register("bob@example.com", "password123", "Bob").await;
+    let res = bob
+        .register("bob@example.com", "test-pass-123", "Bob")
+        .await;
     assert_eq!(res.status, StatusCode::CREATED);
     let res = bob
         .send(
@@ -1142,7 +1144,9 @@ async fn without_embed_links_a_members_links_stay_plain(pool: PgPool) {
     state.previews = Some(previews.clone());
     let mut bob = Client::from_state(state);
     bob.bootstrap().await;
-    let res = bob.register("bob@example.com", "password123", "Bob").await;
+    let res = bob
+        .register("bob@example.com", "test-pass-123", "Bob")
+        .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let res = bob
         .send(Method::POST, &format!("/api/invites/{code}/join"), None)

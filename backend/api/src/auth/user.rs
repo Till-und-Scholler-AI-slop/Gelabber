@@ -10,7 +10,7 @@ use crate::error::ApiError;
 use crate::i18n::Locale;
 use crate::operator::measure::Measure;
 
-use super::username;
+use super::{username, validate};
 
 /// What the API returns about an account. Never carries the password hash.
 #[derive(Debug, Clone, Serialize, FromRow, PartialEq, Eq)]
@@ -289,6 +289,27 @@ pub async fn insert_unverified_in(
             .await?;
     }
     Ok(id)
+}
+
+/// Stores what the new account `id` agreed to as now, and clears what it
+/// did not: a taken-over pending registration keeps nothing of the
+/// previous registrant's.
+pub async fn record_consent(
+    conn: &mut PgConnection,
+    id: Uuid,
+    consent: validate::Consent,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE users SET terms_accepted_at = CASE WHEN $2 THEN now() END, \
+             age_confirmed_at = CASE WHEN $3 THEN now() END \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(consent.terms)
+    .bind(consent.age)
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// The account behind `email` and whether its address is confirmed. An

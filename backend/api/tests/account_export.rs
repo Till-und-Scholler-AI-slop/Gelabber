@@ -19,7 +19,7 @@ use uuid::Uuid;
 use common::Client;
 use common::authenticator::{self, Authenticator};
 
-const PASSWORD: &str = "password123";
+const PASSWORD: &str = "test-pass-123";
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
 
 /// The export worker is off: the tests build with `export::run_once`, so

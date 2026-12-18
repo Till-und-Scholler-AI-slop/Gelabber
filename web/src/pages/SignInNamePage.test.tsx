@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client.ts";
 import type { OidcPending } from "../auth/types.ts";
 import { setLocale } from "../i18n/locale.ts";
+import type { PublicPages } from "../public/pages.ts";
 
 const fixture = vi.hoisted(() => ({ token: "" }));
 
@@ -36,11 +37,25 @@ const LENA: OidcPending = {
   name: "Lena Example",
 };
 
-function render(pending?: OidcPending, error?: Error): string {
+function render(
+  pending?: OidcPending,
+  error?: Error,
+  instance?: { minAge: number | null; legal: PublicPages["legal"] },
+): string {
   // A failed peek stays failed on mount instead of being fetched again.
   const client = new QueryClient({
     defaultOptions: { queries: { retryOnMount: false } },
   });
+  if (instance) {
+    client.setQueryData(["instance", "registration"], {
+      mode: "open",
+      min_age: instance.minAge,
+    });
+    client.setQueryData(["instance", "public-pages"], {
+      landing: false,
+      legal: instance.legal,
+    });
+  }
   if (pending) client.setQueryData(["oidc", "pending", TOKEN], pending);
   if (error)
     client
@@ -131,5 +146,24 @@ describe("the name step of a first sign-in", () => {
       "Signed in with Google as <strong>lena@example.test</strong>",
     );
     expect(html).toMatch(/>Create account<\/button>/);
+  });
+});
+
+describe("what the new account accepts (GEL-251)", () => {
+  it("asks for the minimum age and names the published pages", () => {
+    const html = render(LENA, undefined, {
+      minAge: 18,
+      legal: { terms: { de: "/de/nutzungsbedingungen" } },
+    });
+    expect(html).toContain("Ich bin mindestens 18 Jahre alt");
+    expect(html).toContain(
+      'Wenn du ein Konto anlegst, akzeptierst du die <a href="/de/nutzungsbedingungen" target="_blank" rel="noopener noreferrer" class="auth-link">Nutzungsbedingungen</a></p>',
+    );
+  });
+
+  it("asks nothing on an instance without either", () => {
+    const html = render(LENA, undefined, { minAge: null, legal: {} });
+    expect(html).not.toContain('id="age_confirmed"');
+    expect(html).not.toContain("akzeptierst");
   });
 });

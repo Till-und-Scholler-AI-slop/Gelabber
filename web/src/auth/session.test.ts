@@ -47,6 +47,8 @@ import {
 } from "./session.ts";
 import type { User } from "./types.ts";
 
+const NO_CONSENT = { accept_terms: false, age_confirmed: false };
+
 vi.mock("../pwa/push.ts", () => ({
   syncPush: vi.fn(() => Promise.resolve("off")),
 }));
@@ -362,7 +364,14 @@ describe("session store", () => {
       "POST /api/auth/register": () =>
         json(201, { user: ada, csrf_token: "c3" }),
     });
-    await register("ada@example.com", "password123", "Ada", "ada");
+    await register(
+      "ada@example.com",
+      "password123",
+      "Ada",
+      "ada",
+      {},
+      NO_CONSENT,
+    );
     expect(useSession.getState().status).toBe("authenticated");
   });
 
@@ -379,7 +388,14 @@ describe("session store", () => {
     );
     setLocale("en", { persist: false });
     try {
-      await register("ada@example.com", "password123", "Ada", "ada");
+      await register(
+        "ada@example.com",
+        "password123",
+        "Ada",
+        "ada",
+        {},
+        NO_CONSENT,
+      );
     } finally {
       setLocale("de", { persist: false });
     }
@@ -399,14 +415,30 @@ describe("session store", () => {
         return Promise.resolve(json(201, { user: ada, csrf_token: "c3" }));
       }),
     );
-    await register("ada@example.com", "password123", "Ada", "ada", {
-      invitation: "k7m2p9qrs4tx",
-      server_invite: "abcdefghjkmn",
-    });
-    await register("ada@example.com", "password123", "Ada", "ada");
+    await register(
+      "ada@example.com",
+      "password123",
+      "Ada",
+      "ada",
+      {
+        invitation: "k7m2p9qrs4tx",
+        server_invite: "abcdefghjkmn",
+      },
+      { accept_terms: true, age_confirmed: true },
+    );
+    await register(
+      "ada@example.com",
+      "password123",
+      "Ada",
+      "ada",
+      {},
+      NO_CONSENT,
+    );
     expect(bodies[0]).toMatchObject({
       invitation: "k7m2p9qrs4tx",
       server_invite: "abcdefghjkmn",
+      accept_terms: true,
+      age_confirmed: true,
     });
     expect(bodies[1]).not.toHaveProperty("invitation");
     expect(bodies[1]).not.toHaveProperty("server_invite");
@@ -423,7 +455,14 @@ describe("session store", () => {
     });
     await ensureSession();
 
-    const user = await register("ada@example.com", "password123", "Ada", "ada");
+    const user = await register(
+      "ada@example.com",
+      "password123",
+      "Ada",
+      "ada",
+      {},
+      NO_CONSENT,
+    );
     expect(user).toBeNull();
     expect(useSession.getState()).toEqual({
       status: "anonymous",
@@ -625,7 +664,7 @@ describe("session store", () => {
       await expect(
         operation === "login"
           ? login(ada.email, "wrong")
-          : register(ada.email, "wrong", "Ada", "ada"),
+          : register(ada.email, "wrong", "Ada", "ada", {}, NO_CONSENT),
       ).rejects.toBeInstanceOf(ApiError);
       expect(useSessionProblems.getState().logout).toBe(warning);
       fakeApi({
@@ -1251,7 +1290,10 @@ describe("sign-in through a provider", () => {
       }),
     );
 
-    const answer = await completeOidc("ab".repeat(32), "Ada", "ada");
+    const answer = await completeOidc("ab".repeat(32), "Ada", "ada", {
+      accept_terms: true,
+      age_confirmed: false,
+    });
 
     expect(answer.redirect).toBe("/invite/abc123");
     expect(body).toEqual({
@@ -1260,6 +1302,8 @@ describe("sign-in through a provider", () => {
       username: "ada",
       locale: "de",
       mfa: true,
+      accept_terms: true,
+      age_confirmed: false,
     });
     expect(useSession.getState()).toEqual({
       status: "authenticated",

@@ -10,7 +10,7 @@ async fn setup(pool: PgPool) -> (Client, Client, String, String) {
     let mut a = Client::new(pool.clone());
     a.bootstrap().await;
     assert_eq!(
-        a.register("a@test.example", "password123", "Ada")
+        a.register("a@test.example", "test-pass-123", "Ada")
             .await
             .status,
         StatusCode::CREATED
@@ -18,7 +18,7 @@ async fn setup(pool: PgPool) -> (Client, Client, String, String) {
     let mut b = Client::new(pool);
     b.bootstrap().await;
     assert_eq!(
-        b.register("b@test.example", "password123", "Bob")
+        b.register("b@test.example", "test-pass-123", "Bob")
             .await
             .status,
         StatusCode::CREATED
@@ -358,7 +358,7 @@ async fn dm_unread_and_search_are_participant_scoped(pool: PgPool) {
     let mut foreign = Client::new(pool);
     foreign.bootstrap().await;
     foreign
-        .register("c@test.example", "password123", "Cara")
+        .register("c@test.example", "test-pass-123", "Cara")
         .await;
     assert_eq!(
         foreign
@@ -542,7 +542,7 @@ async fn message_context_requires_channel_or_dm_membership(pool: PgPool) {
     outsider.bootstrap().await;
     assert_eq!(
         outsider
-            .register("outsider@test.example", "password123", "Outsider")
+            .register("outsider@test.example", "test-pass-123", "Outsider")
             .await
             .status,
         StatusCode::CREATED

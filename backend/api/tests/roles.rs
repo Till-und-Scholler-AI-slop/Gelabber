@@ -17,7 +17,7 @@ use common::ws::{self, Ws, connect, send, until};
 async fn user(pool: &PgPool, email: &str, name: &str) -> Client {
     let mut client = Client::new(pool.clone());
     client.bootstrap().await;
-    let res = client.register(email, "password123", name).await;
+    let res = client.register(email, "test-pass-123", name).await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     client
 }
@@ -939,13 +939,13 @@ async fn role_and_assignment_changes_announce_an_access_change(pool: PgPool) {
     let mut owner = Client::with_state(state.clone());
     owner.bootstrap().await;
     let res = owner
-        .register("owner@example.com", "password123", "Ada")
+        .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED);
     let mut member = Client::with_state(state);
     member.bootstrap().await;
     let res = member
-        .register("member@example.com", "password123", "Bob")
+        .register("member@example.com", "test-pass-123", "Bob")
         .await;
     assert_eq!(res.status, StatusCode::CREATED);
     let res = owner
@@ -1660,13 +1660,13 @@ async fn watched(pool: PgPool) -> (AppState, Client, Client, Uuid, Ws) {
     let mut owner = Client::with_state(state.clone());
     owner.bootstrap().await;
     let res = owner
-        .register("owner@example.com", "password123", "Ada")
+        .register("owner@example.com", "test-pass-123", "Ada")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let mut member = Client::with_state(state.clone());
     member.bootstrap().await;
     let res = member
-        .register("member@example.com", "password123", "Bob")
+        .register("member@example.com", "test-pass-123", "Bob")
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let res = owner

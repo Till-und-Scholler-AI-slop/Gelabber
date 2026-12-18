@@ -486,7 +486,8 @@ fn legal_links_follow_the_language() {
     let _config = TempConfig::new("auth-legal-english");
     let opened = crate::platform::open_testing::Recording::start();
     let api = FakeApi::start(false, published);
-    let mut harness = launcher(&api, "/register");
+    // /register links the terms in its card too (GEL-251).
+    let mut harness = launcher(&api, "/login");
     wait_for_label(&mut harness, "Terms");
     assert_eq!(legal_links(&harness), ["Imprint", "Privacy", "Terms"]);
     assert!(harness.query_by_label("Legal").is_some());
@@ -989,6 +990,9 @@ fn a_first_provider_sign_in_picks_its_name() {
             assert_eq!(complete["token"], token);
             assert_eq!(complete["name"], "Neu Ling");
             assert_eq!(complete["username"], "neu.ling");
+            // Nothing published, no minimum age (GEL-251).
+            assert_eq!(complete["accept_terms"], false);
+            assert_eq!(complete["age_confirmed"], false);
             let verifier = complete["verifier"].as_str().unwrap_or_default();
             assert_eq!(
                 gelabber_client::oidc::challenge(verifier),
@@ -1186,6 +1190,178 @@ fn an_invitation_link_fills_the_code_and_sends_it() {
     assert_eq!(body["invitation"], "k7m2p9qrs4tx");
     assert_eq!(body["locale"], "de");
     assert!(body.get("server_invite").is_none(), "{body}");
+}
+
+// ------------------------------------------------------------ consent
+
+/// The stand-in API for `/register` and the name step (GEL-251): `status`
+/// for `GET /auth/registration` (the second answer and later: `then`), the
+/// legal pages when `pages`; the bodies of `POST /auth/register` and
+/// `/auth/oidc/complete` land in the returned list, and `answer` replies.
+fn consenting(
+    status: serde_json::Value,
+    then: serde_json::Value,
+    pages: bool,
+    answer: fn() -> Reply,
+) -> (
+    FakeApi,
+    std::sync::Arc<parking_lot::Mutex<Vec<serde_json::Value>>>,
+) {
+    let bodies: std::sync::Arc<parking_lot::Mutex<Vec<serde_json::Value>>> = Default::default();
+    let seen = bodies.clone();
+    let asked = std::sync::atomic::AtomicBool::new(false);
+    let api = FakeApi::start(false, move |method, at, body| match (method, at) {
+        ("GET", "/auth/registration") => {
+            let again = asked.swap(true, std::sync::atomic::Ordering::SeqCst);
+            Some(Reply::json(if again {
+                then.clone()
+            } else {
+                status.clone()
+            }))
+        }
+        ("GET", "/public-pages.json") if pages => published(method, at, body),
+        ("POST", "/auth/oidc/pending") => Some(Reply::json(serde_json::json!({
+            "provider": {"id": "google", "name": "Google"},
+            "email": "neu@example.test", "name": "Neu Ling"
+        }))),
+        ("POST", "/auth/register" | "/auth/oidc/complete") => {
+            seen.lock()
+                .push(serde_json::from_str(body).unwrap_or_default());
+            Some(answer())
+        }
+        _ => None,
+    });
+    (api, bodies)
+}
+
+const AGE: &str = "Ich bin mindestens 16 Jahre alt";
+const AGE_UNCONFIRMED: &str = "Bestätige dein Alter, um ein Konto anzulegen.";
+const ACCEPTS: &str = "Wenn du ein Konto anlegst, akzeptierst du die ";
+
+fn age_error(harness: &egui_kittest::Harness<'_, crate::Launcher>) -> Option<String> {
+    harness
+        .query_by_role_and_label(Role::CheckBox, AGE)?
+        .accesskit_node()
+        .description()
+}
+
+/// With `API_MIN_AGE=16` and published pages: the box stops the form until
+/// it is ticked, the line links the pages, and the request says both.
+#[test]
+fn register_asks_for_the_minimum_age_and_accepts_the_published_pages() {
+    let _config = TempConfig::new("auth-register-consent");
+    let opened = crate::platform::open_testing::Recording::start();
+    let status = serde_json::json!({"mode": "open", "min_age": 16});
+    let (api, bodies) = consenting(status.clone(), status, true, mailed);
+    let mut harness = launcher(&api, "/register");
+    wait_for_label(&mut harness, AGE);
+    fill_account(&mut harness);
+    wait_for(&mut harness, "the accepted pages", |h| painted(h, ACCEPTS));
+    click_role(&mut harness, Role::Link, "Datenschutzerklärung");
+    harness.run_steps(2);
+    assert_eq!(opened.opened(), [format!("{}/de/datenschutz", api.origin)]);
+
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for(&mut harness, "the box's error", |h| {
+        age_error(h).as_deref() == Some(AGE_UNCONFIRMED)
+    });
+    assert_eq!(
+        crate::app::testkit::focused_label(&harness).as_deref(),
+        Some(AGE)
+    );
+    assert!(bodies.lock().is_empty());
+
+    click_role(&mut harness, Role::CheckBox, AGE);
+    wait_for(&mut harness, "the ticked box without its error", |h| {
+        h.get_by_role_and_label(Role::CheckBox, AGE)
+            .accesskit_node()
+            .toggled()
+            == Some(egui::accesskit::Toggled::True)
+            && age_error(h).is_none()
+    });
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for_label(&mut harness, "Andere Adresse verwenden");
+    let body = bodies.lock()[0].clone();
+    assert_eq!(body["accept_terms"], true, "{body}");
+    assert_eq!(body["age_confirmed"], true, "{body}");
+}
+
+/// Nothing published and no minimum age: neither the box nor the line,
+/// and the request accepts nothing.
+#[test]
+fn register_without_pages_or_age_asks_nothing() {
+    let _config = TempConfig::new("auth-register-no-consent");
+    let status = serde_json::json!({"mode": "open"});
+    let (api, bodies) = consenting(status.clone(), status, false, mailed);
+    let mut harness = launcher(&api, "/register");
+    fill_account(&mut harness);
+    wait_for(&mut harness, "the public pages and the status", |_| {
+        api.saw("GET /public-pages.json") && api.saw("GET /auth/registration")
+    });
+    harness.run_steps(5);
+    assert!(!painted(&harness, ACCEPTS));
+    assert!(harness.query_by_role(Role::CheckBox).is_none());
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for_label(&mut harness, "Andere Adresse verwenden");
+    let body = bodies.lock()[0].clone();
+    assert_eq!(body["accept_terms"], false, "{body}");
+    assert_eq!(body["age_confirmed"], false, "{body}");
+}
+
+fn age_required() -> Reply {
+    Reply::status(
+        422,
+        serde_json::json!({"error": "validation_failed", "message": "validation_failed",
+                           "fields": {"age_confirmed": "required"}}),
+    )
+}
+
+/// The operator set a minimum age after the page asked: the refusal asks
+/// again, and the box comes up with the error.
+#[test]
+fn a_minimum_age_set_since_brings_the_box_up() {
+    let _config = TempConfig::new("auth-register-age-since");
+    let (api, bodies) = consenting(
+        serde_json::json!({"mode": "open"}),
+        serde_json::json!({"mode": "open", "min_age": 16}),
+        false,
+        age_required,
+    );
+    let mut harness = launcher(&api, "/register");
+    fill_account(&mut harness);
+    wait_for(&mut harness, "the status", |_| {
+        api.saw("GET /auth/registration")
+    });
+    harness.run_steps(5);
+    click_role(&mut harness, Role::Button, "Registrieren");
+    wait_for(&mut harness, "the box with its error", |h| {
+        age_error(h).as_deref() == Some(AGE_UNCONFIRMED)
+    });
+    assert_eq!(bodies.lock()[0]["age_confirmed"], false);
+}
+
+/// The name step of a provider's first sign-in asks the same.
+#[test]
+fn the_name_step_asks_for_the_minimum_age_and_accepts_the_pages() {
+    let _config = TempConfig::new("auth-oidc-name-consent");
+    let status = serde_json::json!({"mode": "open", "min_age": 16});
+    let (api, bodies) = consenting(status.clone(), status, true, || {
+        Reply::error(429, "rate_limited")
+    });
+    let mut harness = launcher(&api, &format!("/sign-in/name{LINK}"));
+    wait_for_label(&mut harness, AGE);
+    wait_for(&mut harness, "the accepted pages", |h| painted(h, ACCEPTS));
+    click_role(&mut harness, Role::Button, "Konto anlegen");
+    wait_for(&mut harness, "the box's error", |h| {
+        age_error(h).as_deref() == Some(AGE_UNCONFIRMED)
+    });
+    assert!(bodies.lock().is_empty());
+    click_role(&mut harness, Role::CheckBox, AGE);
+    click_role(&mut harness, Role::Button, "Konto anlegen");
+    wait_for(&mut harness, "the request", |_| !bodies.lock().is_empty());
+    let body = bodies.lock()[0].clone();
+    assert_eq!(body["accept_terms"], true, "{body}");
+    assert_eq!(body["age_confirmed"], true, "{body}");
 }
 
 /// Invitation-only without a code: the line above the heading, the field,

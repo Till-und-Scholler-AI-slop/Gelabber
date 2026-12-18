@@ -1,10 +1,11 @@
 //! `/register` (pages/RegisterPage.tsx) and its "Postfach prüfen" step.
 
 use egui::Ui;
-use gelabber_client::{ApiError, OidcPurpose, OidcStart, RegisterBody, RegistrationMode, SignIn};
+use gelabber_client::{ApiError, OidcPurpose, OidcStart, RegisterBody, SignIn};
 use gelabber_i18n::auth;
 use serde_json::{Value, json};
 
+use super::consent::Consent;
 use super::registration::{
     InvitationState, invitation_param, invite_code_of, is_admission_error, shows_invitation_field,
     shows_invitation_only, validate_invitation,
@@ -47,16 +48,23 @@ pub struct State {
     pub provider: oidc::ProviderSignIn,
     /// The "Einladungscode" field (#517), pre-filled from `?invitation=`.
     pub invitation: String,
-    /// `GET /api/auth/registration`, asked once per page.
-    mode: Option<RegistrationMode>,
-    mode_request: Option<Pending<Result<RegistrationMode, ApiError>>>,
+    /// The registration mode, the minimum age and the accepted pages
+    /// (GEL-251), asked once per page.
+    consent: Consent,
     /// The page was set up from its address (the code, a sign-in refusal).
     started: bool,
     /// The API (or a refused sign-in) asked for a code.
     asked: bool,
 }
 
-const ORDER: [&str; 5] = ["name", "username", "email", "password", "invitation"];
+const ORDER: [&str; 6] = [
+    "name",
+    "username",
+    "email",
+    "password",
+    "invitation",
+    "age_confirmed",
+];
 
 /// The window coming back to the front asks at most this often.
 pub const CHECK_EVERY_S: f64 = 10.0;
@@ -83,16 +91,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         // A refusal for want of a code brings the field up even before
         // (or without) the mode check.
         s.asked = oidc_refusal.is_some_and(is_admission_error);
-        let http = app.client.http().clone();
-        s.mode_request = Some(Pending::spawn(app.client, async move {
-            http.registration_mode().await
-        }));
+        s.consent.ask(app);
     }
-    if let Some(result) = poll(&mut s.mode_request) {
-        s.mode = result.ok();
-    }
+    s.consent.poll();
+    let mode = s.consent.mode();
     let code_state = |asked| InvitationState {
-        mode: s.mode,
+        mode,
         invitation: param.as_deref(),
         redirect: redirect.as_deref(),
         asked,
@@ -111,6 +115,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             }
             Err(error) => {
                 let mut failure = Failure::from_api(&error);
+                s.consent.refused(app, &failure);
                 if is_admission_error(&failure.code) {
                     if shows_invitation_field(code_state(true)) {
                         s.asked = true;
@@ -213,6 +218,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             invitation_submitted = invitation.submitted;
             ui.add_space(space::S5);
         }
+        s.consent.show(ui, app, &mut s.errors);
         if !oidc_error_line(ui, app, &s.errors) {
             form_error(ui, &s.errors);
         }
@@ -241,9 +247,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 (
                     "invitation",
                     ask_code
-                        .then(|| validate_invitation(&s.invitation, s.mode, redirect.as_deref()))
+                        .then(|| validate_invitation(&s.invitation, mode, redirect.as_deref()))
                         .flatten(),
                 ),
+                ("age_confirmed", s.consent.check()),
             ];
             let fields: Vec<(&str, String)> = checks
                 .iter()
@@ -259,6 +266,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                     invitation: Some(s.invitation.trim().to_owned())
                         .filter(|c| ask_code && !c.is_empty()),
                     server_invite: invite_code_of(redirect.as_deref()).map(str::to_owned),
+                    consent: s.consent.body(app),
                     ..RegisterBody::new(
                         &s.email,
                         &s.password,

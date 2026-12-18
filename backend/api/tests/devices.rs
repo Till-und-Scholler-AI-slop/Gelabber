@@ -69,7 +69,7 @@ async fn register(state: &AppState, ua: &'static str) -> Device {
         .send(
             Method::POST,
             "/api/auth/register",
-            Some(json!({ "email": "ada@example.com", "password": "password123", "name": "Ada" })),
+            Some(json!({ "email": "ada@example.com", "password": "test-pass-123", "name": "Ada" })),
         )
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
@@ -87,7 +87,7 @@ async fn login(state: &AppState, email: &str, ua: &'static str) -> Device {
         .send(
             Method::POST,
             "/api/auth/login",
-            Some(json!({ "email": email, "password": "password123" })),
+            Some(json!({ "email": email, "password": "test-pass-123" })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
@@ -122,7 +122,7 @@ async fn the_list_names_each_device_this_one_first(pool: PgPool) {
     let mut other = Client::new(pool.clone());
     other.bootstrap().await;
     other
-        .register("bob@example.com", "password123", "Bob")
+        .register("bob@example.com", "test-pass-123", "Bob")
         .await;
 
     let sessions = firefox.sessions().await;
@@ -233,7 +233,7 @@ async fn signing_out_another_device_ends_it_and_closes_its_socket(pool: PgPool) 
         .send(
             Method::DELETE,
             &format!("/api/auth/sessions/{id}"),
-            Some(json!({ "current_password": "password123" })),
+            Some(json!({ "current_password": "test-pass-123" })),
         )
         .await;
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
@@ -302,13 +302,14 @@ async fn signing_out_all_other_devices_keeps_this_one(pool: PgPool) {
     // Another account's session is untouched.
     let mut bob = Client::new(pool.clone());
     bob.bootstrap().await;
-    bob.register("bob@example.com", "password123", "Bob").await;
+    bob.register("bob@example.com", "test-pass-123", "Bob")
+        .await;
 
     let res = firefox
         .send(
             Method::POST,
             "/api/auth/sessions/revoke-others",
-            Some(json!({ "current_password": "password123" })),
+            Some(json!({ "current_password": "test-pass-123" })),
         )
         .await;
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
@@ -330,7 +331,7 @@ async fn signing_out_all_other_devices_keeps_this_one(pool: PgPool) {
         .send(
             Method::POST,
             "/api/auth/sessions/revoke-others",
-            Some(json!({ "current_password": "password123" })),
+            Some(json!({ "current_password": "test-pass-123" })),
         )
         .await;
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
@@ -402,7 +403,7 @@ async fn wrong_passwords_count_like_a_password_change(pool: PgPool) {
         .await;
     assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
     // Used up: even the right password waits now, here and for one device.
-    let right = json!({ "current_password": "password123" });
+    let right = json!({ "current_password": "test-pass-123" });
     let res = firefox
         .send(
             Method::POST,
@@ -499,7 +500,8 @@ async fn another_accounts_session_is_not_found(pool: PgPool) {
     let mut ada = register(&state, FIREFOX_WINDOWS).await;
     let mut bob = Client::new(pool.clone());
     bob.bootstrap().await;
-    bob.register("bob@example.com", "password123", "Bob").await;
+    bob.register("bob@example.com", "test-pass-123", "Bob")
+        .await;
     let bobs: Uuid = sqlx::query_scalar(
         "SELECT s.id FROM sessions s JOIN users u ON u.id = s.user_id \
          WHERE u.email = 'bob@example.com'",
@@ -690,7 +692,7 @@ async fn confirmed(pool: &PgPool, ua: &'static str) -> (AppState, Mailer, Device
         .send(
             Method::POST,
             "/api/auth/register",
-            Some(json!({ "email": "ada@example.com", "password": "password123", "name": "Ada" })),
+            Some(json!({ "email": "ada@example.com", "password": "test-pass-123", "name": "Ada" })),
         )
         .await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
@@ -701,7 +703,7 @@ async fn confirmed(pool: &PgPool, ua: &'static str) -> (AppState, Mailer, Device
         .send(
             Method::POST,
             "/api/auth/verify-email",
-            Some(json!({ "token": token, "password": "password123" })),
+            Some(json!({ "token": token, "password": "test-pass-123" })),
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);

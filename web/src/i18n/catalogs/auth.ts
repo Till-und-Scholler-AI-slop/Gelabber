@@ -165,6 +165,10 @@ export const auth = defineCatalog(
     // Field codes (auth/rules.ts `fieldMessage`).
     "fieldError.required": "{label}: Angabe fehlt.",
     "fieldError.passwordTooShort": "Mindestens {min} Zeichen.",
+    "fieldError.passwordTooCommon":
+      "Dieses Passwort ist zu verbreitet. Wähle ein anderes.",
+    "fieldError.ageUnconfirmed":
+      "Bestätige dein Alter, um ein Konto anzulegen.",
     "fieldError.tooShort": "{label}: zu kurz.",
     "fieldError.fileEmpty": "Die Datei ist leer.",
     "fieldError.fileTooLarge": "Die Datei ist zu groß (max. {max}).",
@@ -328,6 +332,15 @@ export const auth = defineCatalog(
     "register.confirmed": "Ich habe bestätigt",
     "register.notConfirmed":
       "Noch nicht bestätigt. Öffne den Link aus der Mail.",
+    // /register and /sign-in/name (GEL-251): what a new account accepts,
+    // one line per pair of published pages, and the minimum age.
+    "consent.termsAndPrivacy":
+      "Wenn du ein Konto anlegst, akzeptierst du die <terms>Nutzungsbedingungen</terms> und die <privacy>Datenschutzerklärung</privacy>",
+    "consent.terms":
+      "Wenn du ein Konto anlegst, akzeptierst du die <terms>Nutzungsbedingungen</terms>",
+    "consent.privacy":
+      "Wenn du ein Konto anlegst, akzeptierst du die <privacy>Datenschutzerklärung</privacy>",
+    "consent.age": "Ich bin mindestens {age} Jahre alt",
     "register.invitationOnly": "Gelabber ist gerade nur mit Einladung offen.",
 
     // /forgot-password
@@ -585,6 +598,9 @@ export const auth = defineCatalog(
 
     "fieldError.required": "{label}: required.",
     "fieldError.passwordTooShort": "At least {min} characters.",
+    "fieldError.passwordTooCommon":
+      "This password is too common. Choose another one.",
+    "fieldError.ageUnconfirmed": "Confirm your age to create an account.",
     "fieldError.tooShort": "{label}: too short.",
     "fieldError.fileEmpty": "The file is empty.",
     "fieldError.fileTooLarge": "The file is too large (max. {max}).",
@@ -729,6 +745,13 @@ export const auth = defineCatalog(
     "register.thenInvite": "After that, you’ll continue to the invite.",
     "register.confirmed": "I’ve confirmed it",
     "register.notConfirmed": "Not confirmed yet. Open the link in the email.",
+    "consent.termsAndPrivacy":
+      "By creating an account you accept the <terms>Terms</terms> and the <privacy>Privacy policy</privacy>",
+    "consent.terms":
+      "By creating an account you accept the <terms>Terms</terms>",
+    "consent.privacy":
+      "By creating an account you accept the <privacy>Privacy policy</privacy>",
+    "consent.age": "I am at least {age} years old",
     "register.invitationOnly": "Gelabber is open by invitation only for now.",
 
     "forgot.title": "Forgot password",

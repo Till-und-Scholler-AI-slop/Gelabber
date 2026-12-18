@@ -1,6 +1,9 @@
 //! Input rules for auth and profile bodies. Every rule yields a field code
-//! (`required`, `invalid`, `too_short`, `too_long`) that the web client turns
+//! (`required`, `invalid`, `too_short`, `too_long`, …) that the web client turns
 //! into inline copy; the same limits are mirrored in `web/src/auth/rules.ts`.
+
+use std::collections::HashSet;
+use std::sync::LazyLock;
 
 use crate::error::{ApiError, FieldErrors};
 
@@ -91,8 +94,19 @@ pub fn ascii_domain(value: &str) -> Option<String> {
     }
 }
 
-/// Length is measured in characters. No composition rules: length is what
-/// Argon2id needs; everything else pushes users towards worse passwords.
+/// The most common passwords (GEL-251), in lower case. The list ships with
+/// the code: `backend/shared/data/common-passwords/README.md`.
+static COMMON_PASSWORDS: LazyLock<HashSet<String>> = LazyLock::new(|| {
+    include_str!("../../../shared/data/common-passwords/xato-net-10-million-passwords-10000.txt")
+        .lines()
+        .map(str::to_lowercase)
+        .collect()
+});
+
+/// A new password. Length is measured in characters. No composition rules:
+/// length is what Argon2id needs; everything else pushes users towards worse
+/// passwords. One of the most common passwords, in any case, is
+/// `too_common`: the first a guesser tries.
 pub fn password(raw: &str, errors: &mut FieldErrors) -> Option<String> {
     let count = raw.chars().count();
     if count == 0 {
@@ -107,7 +121,41 @@ pub fn password(raw: &str, errors: &mut FieldErrors) -> Option<String> {
         errors.insert("password", "too_long");
         return None;
     }
+    if COMMON_PASSWORDS.contains(&raw.to_lowercase()) {
+        errors.insert("password", "too_common");
+        return None;
+    }
     Some(raw.to_owned())
+}
+
+/// What a new account agreed to (GEL-251), stored as the moment it did
+/// (`users.terms_accepted_at`, `users.age_confirmed_at`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Consent {
+    /// The client showed "By creating an account you accept the Terms and
+    /// the Privacy policy": the instance published either.
+    pub terms: bool,
+    /// The person confirmed the instance's minimum age.
+    pub age: bool,
+}
+
+/// A registration's `accept_terms` and `age_confirmed`. With `min_age`
+/// (`API_MIN_AGE`) set, an unconfirmed age is `required`. A v0.21 client
+/// sends neither field; it is let through and records nothing: remove in
+/// v0.23, when every client asks.
+pub fn consent(
+    accept_terms: Option<bool>,
+    age_confirmed: Option<bool>,
+    min_age: Option<u8>,
+    errors: &mut FieldErrors,
+) -> Consent {
+    if min_age.is_some() && age_confirmed == Some(false) {
+        errors.insert("age_confirmed", "required");
+    }
+    Consent {
+        terms: accept_terms == Some(true),
+        age: min_age.is_some() && age_confirmed == Some(true),
+    }
 }
 
 pub fn name(raw: &str, errors: &mut FieldErrors) -> Option<String> {
@@ -449,7 +497,7 @@ mod tests {
 
     #[test]
     fn password_checks_length_in_chars() {
-        assert!(run(|e| password("12345678", e)).0.is_some());
+        assert!(run(|e| password("k8#vq2mz", e)).0.is_some());
         assert!(run(|e| password("pässwörd", e)).0.is_some());
         assert_eq!(
             run(|e| password("", e)).1.get("password"),
@@ -465,6 +513,39 @@ mod tests {
                 .get("password"),
             Some(&"too_long")
         );
+    }
+
+    #[test]
+    fn common_passwords_are_refused_in_any_case() {
+        for raw in ["12345678", "password", "PassWord1", "qwertyuiop"] {
+            let (value, errors) = run(|e| password(raw, e));
+            assert!(value.is_none(), "{raw:?}");
+            assert_eq!(errors.get("password"), Some(&"too_common"), "{raw:?}");
+        }
+        assert!(run(|e| password("lindwurm-am-teich", e)).0.is_some());
+    }
+
+    #[test]
+    fn the_minimum_age_must_be_confirmed() {
+        let (given, errors) = run(|e| Some(consent(Some(true), Some(true), Some(16), e)));
+        let both = Consent {
+            terms: true,
+            age: true,
+        };
+        assert_eq!(given, Some(both));
+        assert!(errors.is_empty());
+
+        let (_, errors) = run(|e| Some(consent(Some(true), Some(false), Some(16), e)));
+        assert_eq!(errors.get("age_confirmed"), Some(&"required"));
+
+        // Without a minimum age nothing is asked, and nothing is recorded.
+        let (given, errors) = run(|e| Some(consent(Some(false), Some(true), None, e)));
+        let neither = Consent {
+            terms: false,
+            age: false,
+        };
+        assert_eq!(given, Some(neither));
+        assert!(errors.is_empty());
     }
 
     #[test]

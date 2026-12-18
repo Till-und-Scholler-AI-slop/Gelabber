@@ -1,5 +1,6 @@
 import { ApiError } from "../api/client.ts";
 import { afterSignIn, asksForCode } from "./codeStep.ts";
+import type { ConsentBody } from "./consent.ts";
 import { safeRedirect } from "./redirect.ts";
 import { isAdmissionError, withoutInvitationField } from "./registration.ts";
 import { completeOidc } from "./session.ts";
@@ -24,12 +25,14 @@ export async function completeNameStep(
   token: string,
   name: string,
   username: string,
+  consent: ConsentBody,
 ): Promise<NameStepOutcome> {
   try {
     const answer = await completeOidc(
       token,
       name.trim(),
       normaliseUsername(username),
+      consent,
     );
     return {
       kind: "signed_in",
