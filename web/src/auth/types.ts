@@ -55,7 +55,13 @@ export type SessionResponse = {
  * What a sign-in answers for an account with two-factor sign-in (GEL-258):
  * nobody is signed in until `ticket` is sent with a code.
  */
-export type CodeRequired = { mfa_required: true; ticket: string };
+export type CodeRequired = {
+  mfa_required: true;
+  ticket: string;
+  /** The account has a passkey, which may stand in for the code (GEL-262).
+   * Absent from a server before v0.22, remove in v0.23. */
+  passkey?: boolean;
+};
 
 /** What a sign-in comes to: the account, or the step that asks for a code. */
 export type SignInResult = User | CodeRequired;
@@ -117,7 +123,27 @@ export type SignInMethods = {
     since: string | null;
     recovery_codes_left: number;
   };
+  /** Passkeys and security keys (GEL-262). Absent from a server before
+   * v0.22, remove in v0.23. */
+  passkeys?: {
+    /** Whether the server can use them (it knows its public address). */
+    available: boolean;
+    /** Oldest first. */
+    registered: Passkey[];
+  };
 };
+
+/** A passkey or security key the account signs in with (GEL-262). */
+export type Passkey = {
+  id: string;
+  name: string;
+  created_at: string;
+  last_used_at: string | null;
+};
+
+/** The confirmation a passkey change asks for (GEL-262): a code of the
+ * authenticator app while two-factor sign-in is on, else the password. */
+export type StepUp = { current_password?: string; code?: string };
 
 /** `POST /api/auth/totp/setup`: what the authenticator app needs. */
 export type AuthenticatorSetup = {

@@ -294,11 +294,45 @@ impl Http {
             .await
     }
 
-    /// `GET /api/auth/providers`: the sign-in providers the instance offers.
-    pub async fn auth_providers(&self) -> Result<Vec<AuthProvider>> {
-        self.get::<AuthProviders>("/auth/providers")
-            .await
-            .map(|answer| answer.providers)
+    /// `GET /api/auth/providers`: the sign-in providers the instance
+    /// offers, and whether it takes passkeys.
+    pub async fn auth_providers(&self) -> Result<AuthProviders> {
+        self.get("/auth/providers").await
+    }
+
+    /// `POST /api/auth/passkey/desktop/exchange`: trades the code the
+    /// loopback receiver got after a passkey sign-in in the browser,
+    /// proven by the flow's PKCE verifier. Signs in like the OIDC
+    /// exchange's `signed_in`; `410 token_invalid` for a used or foreign
+    /// code.
+    pub async fn passkey_exchange(&self, code: &str, verifier: &str) -> Result<SessionResponse> {
+        self.send(
+            Method::POST,
+            "/auth/passkey/desktop/exchange",
+            &json!({"code": code, "verifier": verifier}),
+        )
+        .await
+    }
+
+    /// `DELETE /api/auth/passkeys/{id}`, confirmed by the password, or by
+    /// `code` while two-factor sign-in is on. `409 last_sign_in_method`
+    /// when the account could not sign in any more.
+    pub async fn remove_passkey(
+        &self,
+        id: &str,
+        current_password: Option<&str>,
+        code: Option<&str>,
+    ) -> Result<SignInMethods> {
+        let mut body = json!({});
+        if let Some(password) = current_password {
+            body["current_password"] = password.into();
+        }
+        self.send(
+            Method::DELETE,
+            &format!("/auth/passkeys/{}", encode_component(id)),
+            &with_code(body, code),
+        )
+        .await
     }
 
     /// `POST /api/auth/oidc/{provider}/start`, desktop variant: the URL of
@@ -387,7 +421,8 @@ impl Http {
         self.get("/auth/methods").await
     }
 
-    /// Detaches a provider; `409 password_required` without a password.
+    /// Detaches a provider; `409 password_required` when the account would
+    /// keep no password, no other provider and no passkey.
     pub async fn disconnect_provider(&self, provider: &str) -> Result<SignInMethods> {
         self.send_empty(
             Method::DELETE,

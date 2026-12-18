@@ -511,6 +511,7 @@ mod flows {
     use axum::http::{Method, StatusCode};
     use gelabber_api::AppState;
     use gelabber_api::auth::oidc::pkce;
+    use gelabber_api::auth::passkeys;
     use gelabber_api::config::RegistrationMode;
     use gelabber_api::mail::Mailer;
     use serde_json::{Value, json};
@@ -633,7 +634,7 @@ mod flows {
         let mut off = Client::new(pool.clone());
         off.bootstrap().await;
         let res = off.send(Method::GET, "/api/auth/providers", None).await;
-        assert_eq!(res.body, json!({ "providers": [] }));
+        assert_eq!(res.body, json!({ "providers": [], "passkeys": false }));
         let res = start(&mut off, sign_in()).await;
         assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
 
@@ -642,7 +643,7 @@ mod flows {
         let res = on.send(Method::GET, "/api/auth/providers", None).await;
         assert_eq!(
             res.body,
-            json!({ "providers": [{ "id": "google", "name": "Google" }] })
+            json!({ "providers": [{ "id": "google", "name": "Google" }], "passkeys": false })
         );
         let res = on
             .send_with(
@@ -1664,6 +1665,15 @@ mod flows {
         authenticator::available(&mut state);
         let mut client = registered(&state, true).await;
         let app = Authenticator::turn_on(&mut client, PASSWORD).await;
+        // With a passkey the code step offers it (GEL-262).
+        state.webauthn = passkeys::relying_party(&Url::parse(PUBLIC).unwrap());
+        sqlx::query(
+            "INSERT INTO user_passkeys (id, user_id, credential_id, name, credential) \
+             SELECT gen_random_uuid(), id, '\\x01', 'MacBook', '{}' FROM users",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
 
         let mut client = browser(&state).await;
         let body = json!({ "purpose": "sign_in", "redirect": "/invite/a?b=1" });
@@ -1672,6 +1682,7 @@ mod flows {
         let location = location(&res);
         let ticket = location
             .strip_prefix("/sign-in/code?redirect=%2Finvite%2Fa%3Fb%3D1#ticket=")
+            .and_then(|fragment| fragment.strip_suffix("&passkey=1"))
             .unwrap_or_else(|| panic!("not the code step: {location}"));
         let code = app.unused_code(&pool).await;
         let res = send_code(&mut client, ticket, &code).await;
@@ -1877,6 +1888,11 @@ mod flows {
         json!({ "available": false, "since": null, "recovery_codes_left": 0 })
     }
 
+    /// Passkeys on an instance whose state has no `APP_PUBLIC_URL`.
+    fn no_passkeys() -> Value {
+        json!({ "available": false, "registered": [] })
+    }
+
     #[sqlx::test]
     async fn methods_list_the_password_and_every_provider(pool: PgPool) {
         // Signed out: nothing to show.
@@ -1892,7 +1908,12 @@ mod flows {
         assert_eq!(res.status, StatusCode::OK, "{}", res.body);
         assert_eq!(
             res.body,
-            json!({ "password": true, "providers": [], "two_factor": no_two_factor() })
+            json!({
+                "password": true,
+                "providers": [],
+                "two_factor": no_two_factor(),
+                "passkeys": no_passkeys(),
+            })
         );
 
         let (issuer, state) = setup(pool.clone()).await;
@@ -1910,6 +1931,7 @@ mod flows {
                     { "id": "google", "name": "Google", "configured": true, "connected": null },
                 ],
                 "two_factor": no_two_factor(),
+                "passkeys": no_passkeys(),
             })
         );
 
@@ -2045,6 +2067,7 @@ mod flows {
                     { "id": "google", "name": "Google", "configured": true, "connected": null },
                 ],
                 "two_factor": no_two_factor(),
+                "passkeys": no_passkeys(),
             })
         );
         assert!(identities(&pool).await.is_empty());

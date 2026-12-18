@@ -19,7 +19,10 @@ vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a>,
 }));
 vi.mock("../auth/mail.ts", () => ({ useAccountMailStatus: () => true }));
-vi.mock("../auth/providers.ts", () => ({ useAuthProviders: () => [] }));
+vi.mock("../auth/providers.ts", () => ({
+  useAuthProviders: () => [],
+  usePasskeySignIn: () => false,
+}));
 vi.mock("../auth/session.ts", async (original) => ({
   ...(await original<typeof import("../auth/session.ts")>()),
   login: fixture.login,

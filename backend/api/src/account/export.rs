@@ -561,6 +561,13 @@ struct NotificationSetting {
 }
 
 #[derive(Serialize, FromRow)]
+struct PasskeyRow {
+    name: String,
+    created_at: DateTime<Utc>,
+    last_used_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Serialize, FromRow)]
 struct SessionRow {
     client: String,
     os: String,
@@ -781,6 +788,15 @@ impl Archive {
                 .bind(user_id)
                 .fetch_one(&db),
         )?;
+        // Names and dates: the credentials are keys to the account.
+        let passkeys: Vec<PasskeyRow> = self.wait(
+            sqlx::query_as(
+                "SELECT name, created_at, last_used_at FROM user_passkeys \
+                 WHERE user_id = $1 ORDER BY created_at, id",
+            )
+            .bind(user_id)
+            .fetch_all(&db),
+        )?;
         let notification_settings: Vec<NotificationSetting> = self.wait(
             sqlx::query_as(
                 "SELECT scope_kind, scope_id, level, muted, muted_until, voice, live, \
@@ -867,6 +883,7 @@ impl Archive {
                 "two_factor_since": two_factor_since,
                 "terms_accepted_at": row.terms_accepted_at,
                 "age_confirmed_at": row.age_confirmed_at,
+                "passkeys": passkeys,
                 "bio": row.bio,
                 "pronouns": row.pronouns,
                 "status_text": row.status_text,

@@ -122,7 +122,7 @@ describe("Sicherheit → Anmeldung", () => {
     expect(button(password)).toEqual({ label: "Ändern", disabled: false });
     const google = row(html, "Google");
     expect(google).toContain(
-      "Verbunden mit lena@example.test seit 10. November 2026. Trennen geht nur, solange ein Passwort gesetzt ist.",
+      "Verbunden mit lena@example.test seit 10. November 2026. Trennen geht nur, solange du dich noch anders anmelden kannst.",
     );
     expect(button(google)).toEqual({ label: "Trennen", disabled: false });
   });

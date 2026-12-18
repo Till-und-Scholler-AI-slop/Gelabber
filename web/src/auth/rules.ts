@@ -19,6 +19,7 @@ import {
 } from "../i18n/format.ts";
 import type { AttachmentLimits } from "../messages/rules.ts";
 import { holdSentence } from "../servers/timeout.ts";
+import { PasskeyPromptError } from "./passkeys.ts";
 import { normaliseUsername, validateUsername } from "./username.ts";
 import type {
   AvatarDecoration,
@@ -576,6 +577,8 @@ export function fieldMessage(
           return translate(auth, "error.invitationInvalid");
         case "code":
           return translate(auth, "fieldError.friendCodeInvalid");
+        case "credential":
+          return translate(auth, "fieldError.credentialInvalid");
         case "mention_limit":
           return translate(auth, "fieldError.mentionLimitInvalid");
         case "blocked_name_words":
@@ -660,6 +663,12 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.reauthRequired");
     case "two_factor_on":
       return translate(auth, "error.twoFactorOn");
+    case "passkey_rejected":
+      return translate(auth, "error.passkeyRejected");
+    case "last_sign_in_method":
+      return translate(auth, "error.lastSignInMethod");
+    case "passkey_limit":
+      return translate(auth, "error.passkeyLimit");
     case "oidc_wrong_origin":
       return translate(auth, "error.oidcWrongOrigin");
     case "session_changed":
@@ -867,4 +876,12 @@ export function fieldMessages(fields: FieldErrors): Record<string, string> {
     if (code) out[field] = fieldMessage(field, code);
   }
   return out;
+}
+
+/** Copy for a passkey sign-in whose prompt was closed (GEL-262); `null`
+ * for any other error, which the form shows as usual. */
+export function passkeySignInFailure(error: unknown): string | null {
+  return error instanceof PasskeyPromptError
+    ? translate(auth, "passkey.cancelled")
+    : null;
 }

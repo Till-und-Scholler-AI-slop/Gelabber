@@ -11,7 +11,10 @@ vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => () => Promise.resolve(),
   Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a>,
 }));
-vi.mock("../auth/providers.ts", () => ({ useAuthProviders: () => [] }));
+vi.mock("../auth/providers.ts", () => ({
+  useAuthProviders: () => [],
+  usePasskeySignIn: () => false,
+}));
 vi.mock("../auth/registration.ts", async (original) => ({
   ...(await original<typeof import("../auth/registration.ts")>()),
   useRegistrationMode: () => "open",

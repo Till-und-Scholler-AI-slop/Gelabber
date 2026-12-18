@@ -13,6 +13,7 @@ mod email;
 pub mod feedback;
 pub mod media;
 pub mod notifications;
+mod passkeys;
 pub mod prefs;
 pub mod privacy;
 pub mod profile;

@@ -120,5 +120,13 @@ export function useFormErrors(form?: RefObject<HTMLFormElement | null>) {
     [focusInvalid, startCooldown],
   );
 
-  return { errors, clear, clearField, setFields, fromError, cooldown };
+  /** A form-level message of the form's own, such as a closed passkey
+   * prompt (GEL-262). */
+  const setForm = useCallback(
+    (message: string) =>
+      setErrors({ form: message, fields: {}, reference: null }),
+    [],
+  );
+
+  return { errors, clear, clearField, setFields, setForm, fromError, cooldown };
 }

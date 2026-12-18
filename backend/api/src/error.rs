@@ -172,6 +172,15 @@ pub enum ApiError {
     /// 409: setting up two-factor while it is on already (another tab or
     /// device was faster).
     TwoFactorOn,
+    /// 401: a passkey this instance does not know (removed here, still on
+    /// the authenticator), or an assertion that did not verify (GEL-262).
+    PasskeyRejected,
+    /// 409: removing the account's last way to sign in: no password, no
+    /// connected provider and no other passkey would be left.
+    LastSignInMethod,
+    /// 409: the account has as many passkeys as allowed
+    /// (`auth::passkeys::MAX_PASSKEYS`).
+    PasskeyLimit,
     /// 426: a desktop app older than this server supports
     /// (`client_version`), or a client that does not know the code step of
     /// a two-factor sign-in (`auth::knows_code_step`). The message is in the request's language, since
@@ -302,6 +311,9 @@ impl ApiError {
             Self::BlocksFull => "blocks_full",
             Self::AccountsFull => "accounts_full",
             Self::TwoFactorOn => "two_factor_on",
+            Self::PasskeyRejected => "passkey_rejected",
+            Self::LastSignInMethod => "last_sign_in_method",
+            Self::PasskeyLimit => "passkey_limit",
             Self::UpdateRequired(_) => "update_required",
             Self::RoleHierarchy => "role_hierarchy",
             Self::PermissionNotHeld => "permission_not_held",
@@ -364,6 +376,8 @@ impl ApiError {
             Self::BlocksFull => StatusCode::CONFLICT,
             Self::AccountsFull => StatusCode::CONFLICT,
             Self::TwoFactorOn => StatusCode::CONFLICT,
+            Self::PasskeyRejected => StatusCode::UNAUTHORIZED,
+            Self::LastSignInMethod | Self::PasskeyLimit => StatusCode::CONFLICT,
             Self::UpdateRequired(_) => StatusCode::UPGRADE_REQUIRED,
             Self::RoleHierarchy
             | Self::PermissionNotHeld
@@ -448,6 +462,11 @@ impl ApiError {
             Self::BlocksFull => "You block as many people as allowed.",
             Self::AccountsFull => "As many accounts as allowed are signed in here.",
             Self::TwoFactorOn => "Two-factor sign-in is already on.",
+            Self::PasskeyRejected => "This passkey belongs to no account here or was removed.",
+            Self::LastSignInMethod => {
+                "This is your last way to sign in. Set a password or add another passkey first."
+            }
+            Self::PasskeyLimit => "You already have 20 passkeys. Remove one first.",
             Self::UpdateRequired(Locale::De) => {
                 "Diese Version der Gelabber-App ist zu alt für diesen Server. Bitte lade die neue Version herunter."
             }
@@ -735,6 +754,9 @@ mod tests {
             ApiError::ReauthRequired,
             ApiError::OidcWrongOrigin,
             ApiError::SessionChanged,
+            ApiError::PasskeyRejected,
+            ApiError::LastSignInMethod,
+            ApiError::PasskeyLimit,
         ] {
             let json = serde_json::to_value(err.body()).unwrap();
             assert!(json.get("fields").is_none(), "{json}");

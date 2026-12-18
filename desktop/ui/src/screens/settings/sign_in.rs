@@ -1,5 +1,6 @@
 //! Sicherheit → "Anmeldung" (pages/SecurityArea.tsx `SignInSection`): the
-//! password row and one row per sign-in provider, as settings action rows
+//! password row, one row per sign-in provider, the passkeys (passkeys.rs)
+//! and the authenticator app (two_factor.rs), as settings action rows
 //! (components/ActionRow.tsx), with their dialogs and confirmations. The
 //! rows keep their own state so the section can move as a whole.
 //!
@@ -18,6 +19,7 @@ use gelabber_client::{
 use gelabber_i18n::{common, settings as texts};
 
 use super::controls::{self, Confirm, RowButton, Status, action_row};
+use super::passkeys::{self, PasskeysRow};
 use super::settled;
 use super::two_factor::{self, StepUpCode, TwoFactorRow};
 use crate::app::AppCtx;
@@ -109,6 +111,18 @@ pub fn sign_in_provider(methods: &SignInMethods) -> Option<AuthProvider> {
         })
 }
 
+/// Whether disconnecting `provider` leaves the account a way to sign in:
+/// a password, another connected provider or a passkey (else the server
+/// answers `409 password_required`).
+pub fn can_disconnect(methods: &SignInMethods, provider: &str) -> bool {
+    methods.password
+        || !methods.passkeys.registered.is_empty()
+        || methods
+            .providers
+            .iter()
+            .any(|p| p.id != provider && p.connected.is_some())
+}
+
 /// `oidcErrorRows`: an `oidc_error` shows on the rows that are not
 /// connected (only those can have started a link), failing that the first.
 pub fn oidc_error_rows(methods: &SignInMethods) -> Vec<String> {
@@ -138,6 +152,7 @@ pub struct SignInState {
     feedback: Feedback,
     password: PasswordRow,
     rows: HashMap<String, ProviderRow>,
+    passkeys: PasskeysRow,
     two_factor: TwoFactorRow,
 }
 
@@ -249,13 +264,18 @@ pub fn section(ui: &mut Ui, app: &mut AppCtx, s: &mut SignInState) {
                     )
                 })
         };
-        provider_row(ui, app, s, provider, methods.password, feedback);
+        provider_row(ui, app, s, provider, &methods, feedback);
     }
     let provider = sign_in_provider(&methods);
-    match two_factor::row(ui, app, &mut s.two_factor, &methods, provider.as_ref()) {
-        Some(two_factor::Change::Methods(methods)) => s.methods = Some(methods),
-        Some(two_factor::Change::Stale) => s.load = load(app),
-        None => {}
+    let changes = [
+        passkeys::rows(ui, app, &mut s.passkeys, &methods, provider.as_ref()),
+        two_factor::row(ui, app, &mut s.two_factor, &methods, provider.as_ref()),
+    ];
+    for change in changes.into_iter().flatten() {
+        match change {
+            two_factor::Change::Methods(methods) => s.methods = Some(methods),
+            two_factor::Change::Stale => s.load = load(app),
+        }
     }
 }
 
@@ -653,10 +673,11 @@ fn provider_row(
     app: &mut AppCtx,
     s: &mut SignInState,
     provider: &SignInProvider,
-    has_password: bool,
+    methods: &SignInMethods,
     feedback: Option<(String, StatusTone)>,
 ) {
     let ctx = ui.ctx().clone();
+    let has_password = methods.password;
     let row = s.rows.entry(provider.id.clone()).or_default();
     let own = AuthProvider {
         id: provider.id.clone(),
@@ -736,10 +757,13 @@ fn provider_row(
         Some(
             RowButton::new(texts::security_sign_in_provider_disconnect())
                 .pending(disconnecting.then_some(texts::security_sign_in_provider_disconnecting()))
-                .disabled_because(
-                    (!has_password)
-                        .then(texts::security_sign_in_provider_disconnect_needs_password),
-                ),
+                .disabled_because((!can_disconnect(methods, &provider.id)).then(
+                    if methods.passkeys.available {
+                        texts::security_sign_in_provider_disconnect_needs_password_or_passkey
+                    } else {
+                        texts::security_sign_in_provider_disconnect_needs_password
+                    },
+                )),
         )
     } else if row.flow.is_some() {
         // The browser has the provider's page: the row can give up.
@@ -879,7 +903,7 @@ fn connect_dialog(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gelabber_client::ProviderConnection;
+    use gelabber_client::{Passkey, Passkeys, ProviderConnection};
 
     fn methods(password: bool, connected: bool) -> SignInMethods {
         SignInMethods {
@@ -894,7 +918,67 @@ mod tests {
                 }),
             }],
             two_factor: None,
+            passkeys: Passkeys::default(),
         }
+    }
+
+    fn passkey(id: &str) -> Passkey {
+        Passkey {
+            id: id.into(),
+            name: id.into(),
+            created_at: "2026-12-01T09:00:00Z".parse().expect("time"),
+            last_used_at: None,
+        }
+    }
+
+    fn with_passkeys(mut methods: SignInMethods, ids: &[&str]) -> SignInMethods {
+        methods.passkeys = Passkeys {
+            available: true,
+            registered: ids.iter().map(|id| passkey(id)).collect(),
+        };
+        methods
+    }
+
+    /// A provider goes as long as a password, another provider or a
+    /// passkey stays, as the server decides.
+    #[test]
+    fn a_provider_disconnects_while_another_way_to_sign_in_stays() {
+        assert!(can_disconnect(&methods(true, true), "google"));
+        assert!(!can_disconnect(&methods(false, true), "google"));
+        assert!(can_disconnect(
+            &with_passkeys(methods(false, true), &["mac"]),
+            "google"
+        ));
+        let mut two = methods(false, true);
+        two.providers.push(SignInProvider {
+            id: "github".into(),
+            name: "GitHub".into(),
+            ..two.providers[0].clone()
+        });
+        assert!(can_disconnect(&two, "google"));
+    }
+
+    /// The one passkey of an account without a password or provider is
+    /// its last way to sign in; with any other way it can go.
+    #[test]
+    fn the_last_passkey_stays_without_another_way_to_sign_in() {
+        use super::passkeys::last_sign_in_method;
+        assert!(last_sign_in_method(&with_passkeys(
+            methods(false, false),
+            &["mac"]
+        )));
+        assert!(!last_sign_in_method(&with_passkeys(
+            methods(false, false),
+            &["mac", "key"]
+        )));
+        assert!(!last_sign_in_method(&with_passkeys(
+            methods(true, false),
+            &["mac"]
+        )));
+        assert!(!last_sign_in_method(&with_passkeys(
+            methods(false, true),
+            &["mac"]
+        )));
     }
 
     #[test]

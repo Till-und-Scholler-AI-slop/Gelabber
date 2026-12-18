@@ -306,6 +306,12 @@ crate::strings! {
         | "Signing in through a provider only works at this Gelabber server’s configured address. Open Gelabber there and try again.";
     error_session_changed = "Inzwischen ist hier ein anderes Konto angemeldet. Bitte noch einmal versuchen."
         | "Another account has signed in here in the meantime. Please try again.";
+    error_passkey_rejected = "Dieser Passkey gehört zu keinem Konto hier oder wurde entfernt."
+        | "This passkey belongs to no account here or was removed.";
+    error_last_sign_in_method = "Das ist deine letzte Möglichkeit, dich anzumelden. Lege zuerst ein Passwort fest oder füge einen weiteren Passkey hinzu."
+        | "This is your last way to sign in. Set a password or add another passkey first.";
+    error_passkey_limit = "Du hast schon 20 Passkeys. Entferne zuerst einen."
+        | "You already have 20 passkeys. Remove one first.";
     oidc_error_cancelled = "Anmeldung abgebrochen." | "Sign-in cancelled.";
     oidc_error_expired = "Die Anmeldung ist abgelaufen oder wurde in einem anderen Browser gestartet. Bitte noch einmal versuchen."
         | "The sign-in expired or was started in another browser. Please try again.";
@@ -422,6 +428,11 @@ crate::strings! {
     oidc_sign_up_with_google = "Über Google registrieren" | "Sign up with Google";
     oidc_or = "oder" | "or";
     oidc_waiting = "Weiter im Browser …" | "Continue in your browser …";
+    // Sign-in with a passkey on /login (GEL-262): the app cannot ask for
+    // one itself, the system browser does.
+    passkey_sign_in = "Mit Passkey anmelden" | "Sign in with a passkey";
+    passkey_waiting = "Melde dich im Browser mit deinem Passkey an."
+        | "Sign in with your passkey in the browser.";
     // /sign-in/code: the second step for an account with two-factor sign-in.
     sign_in_code_title = "Code eingeben" | "Enter code";
     sign_in_code_lead = "Öffne deine Authenticator-App und gib den Code für Gelabber ein."

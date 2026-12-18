@@ -188,6 +188,18 @@ fn german(mail: &Mail, base: &str, instance: &str) -> (String, String) {
                  melde dich bei den Betreibern.\n"
             ),
         ),
+        Mail::PasskeyAdded => (
+            "Neuer Passkey für dein Gelabber-Konto".to_owned(),
+            format!(
+                "Hallo,\n\n\
+                 für dein Gelabber-Konto auf {instance} wurde ein Passkey \
+                 hinzugefügt. Mit ihm kannst du dich jetzt ohne Passwort \
+                 anmelden.\n\n\
+                 Anmeldung verwalten: {base}/settings/security\n\n\
+                 Warst du das nicht? Dann melde dich an, entferne den Passkey \
+                 unter Einstellungen → Sicherheit und ändere dein Passwort.\n"
+            ),
+        ),
     }
 }
 
@@ -364,6 +376,17 @@ fn english(mail: &Mail, base: &str, instance: &str) -> (String, String) {
                  operators.\n"
             ),
         ),
+        Mail::PasskeyAdded => (
+            "A new passkey for your Gelabber account".to_owned(),
+            format!(
+                "Hi,\n\n\
+                 A passkey was added to your Gelabber account on {instance}. \
+                 It can now sign you in without a password.\n\n\
+                 Manage sign-in: {base}/settings/security\n\n\
+                 Wasn't you? Then sign in, remove the passkey under \
+                 Settings → Security and change your password.\n"
+            ),
+        ),
     }
 }
 
@@ -376,7 +399,7 @@ mod tests {
     /// the instance, not by way of a link.
     const INSTANCE: &str = "gelabber.example.net";
 
-    fn mails() -> [Mail; 24] {
+    fn mails() -> [Mail; 25] {
         let notice = crate::mail::MeasureNotice {
             reason: "Spam".into(),
             until: None,
@@ -469,6 +492,7 @@ mod tests {
                     "{BASE}/kontakt"
                 ))),
             },
+            Mail::PasskeyAdded,
         ]
     }
 

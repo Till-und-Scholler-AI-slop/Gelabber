@@ -61,6 +61,19 @@ describe("Konto anlegen on the name step", () => {
     });
   });
 
+  it("offers the account's passkey at the code step (GEL-262)", async () => {
+    completeOidc.mockResolvedValue({
+      mfa_required: true,
+      ticket: TOKEN,
+      passkey: true,
+      redirect: null,
+    });
+    expect(await completeNameStep(TOKEN, "Lena", "lena", CONSENT)).toEqual({
+      kind: "signed_in",
+      href: `/sign-in/code#ticket=${TOKEN}&passkey=1`,
+    });
+  });
+
   it("turns into the dead link when the step is gone", async () => {
     refuse(new ApiError("token_invalid", 410, "gone"));
     expect(await completeNameStep(TOKEN, "Lena", "lena", CONSENT)).toEqual({

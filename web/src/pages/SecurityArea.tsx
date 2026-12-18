@@ -1,5 +1,6 @@
-// Einstellungen → Sicherheit: the section "Anmeldung" with the password and
-// one row per sign-in provider (#518), "Angemeldete Geräte" with one row
+// Einstellungen → Sicherheit: the section "Anmeldung" with the password,
+// one row per sign-in provider (#518), the passkeys (GEL-262) and the
+// authenticator app (GEL-258), "Angemeldete Geräte" with one row
 // per signed-in device and signing out all the others (GEL-139), and
 // "Kontodaten" with the data export, deactivating the account (GEL-287) and
 // deleting it (#519).
@@ -65,6 +66,7 @@ import {
   signInFeedback,
   signInMethodsKey,
   disconnectConfirm,
+  keepsASignIn,
   signInProvider,
   needsFreshSignIn,
   needsReauth,
@@ -105,6 +107,7 @@ import { auth } from "../i18n/catalogs/auth.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
 import { useServer, useServers } from "../servers/queries.ts";
+import { PasskeyRows } from "./Passkeys.tsx";
 import { TwoFactorRow } from "./TwoFactor.tsx";
 import "./settings.css";
 
@@ -174,7 +177,8 @@ function useSignInFeedback(): SignInFeedback {
     "deactivate" in search ||
     "change_email" in search ||
     "set_password" in search ||
-    "set_up_authenticator" in search;
+    "set_up_authenticator" in search ||
+    "add_passkey" in search;
   useEffect(() => {
     if (!reported && !signingOut) return;
     void navigate({
@@ -210,7 +214,7 @@ export function SignInRows({
           key={provider.id}
           userId={userId}
           provider={provider}
-          hasPassword={methods.password}
+          methods={methods}
           feedback={
             feedback.connected === provider.id
               ? {
@@ -228,6 +232,11 @@ export function SignInRows({
           }
         />
       ))}
+      <PasskeyRows
+        userId={userId}
+        methods={methods}
+        reopen={feedback.addPasskey === true}
+      />
       <TwoFactorRow
         userId={userId}
         methods={methods}
@@ -608,12 +617,12 @@ type ProviderMethod = SignInMethods["providers"][number];
 function ProviderRow({
   userId,
   provider,
-  hasPassword,
+  methods,
   feedback,
 }: {
   userId: string;
   provider: ProviderMethod;
-  hasPassword: boolean;
+  methods: SignInMethods;
   /** What the last link flow reported, until this row does something. */
   feedback: InlineStatusValue;
 }) {
@@ -622,10 +631,13 @@ function ProviderRow({
   const queryClient = useQueryClient();
   const [dialog, setDialog] = useState(false);
   const [acted, setActed] = useState(false);
+  const hasPassword = methods.password;
   // Trennen stays focusable while it is off, so its tooltip can say why.
-  const locked = !hasPassword;
+  const locked = !keepsASignIn(methods, { provider: provider.id });
   const lockedTip = useTooltip({
-    label: t("security.signIn.provider.disconnectNeedsPassword"),
+    label: methods.passkeys?.available
+      ? t("security.signIn.provider.disconnectNeedsPasswordOrPasskey")
+      : t("security.signIn.provider.disconnectNeedsPassword"),
     disabled: !locked,
   });
   const { status, show } = useInlineStatus();

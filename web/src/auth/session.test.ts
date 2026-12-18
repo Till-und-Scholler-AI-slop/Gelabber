@@ -39,8 +39,10 @@ import {
   sessionEndReason,
   sessionRetryDelay,
   setPassword,
+  signInForDesktop,
   signInMethods,
   signInWithCode,
+  signInWithPasskey,
   startOidc,
   updateProfile,
   uploadAvatar,
@@ -55,6 +57,11 @@ const NO_CONSENT = { accept_terms: false, age_confirmed: false };
 
 vi.mock("../pwa/push.ts", () => ({
   syncPush: vi.fn(() => Promise.resolve("off")),
+}));
+// The browser's prompt; passkeys.test.ts covers what it sends.
+vi.mock("./passkeys.ts", async (original) => ({
+  ...(await original<typeof import("./passkeys.ts")>()),
+  getPasskey: vi.fn(() => Promise.resolve({ id: "AQI" })),
 }));
 
 const ada: User = {
@@ -287,6 +294,37 @@ describe("session store", () => {
       JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body)) as unknown,
     ).toEqual({ ticket, code: "123456" });
     expect(useSession.getState().status).toBe("authenticated");
+  });
+
+  it("signs in with a passkey, and the store follows (GEL-262)", async () => {
+    fakeApi({
+      "GET /api/auth/session": () =>
+        json(200, { user: null, csrf_token: "c0" }),
+      "POST /api/auth/passkey/login/start": () =>
+        json(200, { ceremony: "k", options: { publicKey: {} } }),
+      "POST /api/auth/passkey/login/finish": () =>
+        json(200, { user: ada, csrf_token: "c2" }),
+    });
+    await ensureSession();
+    expect(await signInWithPasskey()).toEqual(ada);
+    expect(useSession.getState().status).toBe("authenticated");
+    expect(getCsrfToken()).toBe("c2");
+  });
+
+  it("refuses an unknown passkey with its own code (GEL-262)", async () => {
+    fakeApi({
+      "GET /api/auth/session": () =>
+        json(200, { user: null, csrf_token: "c0" }),
+      "POST /api/auth/passkey/login/start": () =>
+        json(200, { ceremony: "k", options: { publicKey: {} } }),
+      "POST /api/auth/passkey/login/finish": () =>
+        json(401, { error: "passkey_rejected", message: "unknown" }),
+    });
+    await ensureSession();
+    await expect(signInWithPasskey()).rejects.toMatchObject({
+      code: "passkey_rejected",
+    });
+    expect(useSession.getState().status).toBe("anonymous");
   });
 
   it("asks for a confirmation mail unless the sign-in is only a check (GEL-243)", async () => {
@@ -921,6 +959,33 @@ describe("password change across tabs", () => {
       changePassword("nope", "battery staple"),
     ).rejects.toMatchObject({ code: "validation_failed" });
     // The unread poll, a few seconds later.
+    await expect(api("/servers")).resolves.toEqual([]);
+    expect(useSession.getState()).toEqual({
+      status: "authenticated",
+      user: ada,
+      operator: false,
+    });
+    expect(scopeGeneration()).toBe(generation);
+  });
+
+  it("a passkey sign-in for the desktop app leaves this tab signed in (GEL-262)", async () => {
+    const redirect = "http://127.0.0.1:52417/callback?state=s&code=c";
+    fakeApi({
+      "POST /api/auth/login": () => json(200, { user: ada, csrf_token: "c2" }),
+      "POST /api/auth/passkey/login/start": () =>
+        json(200, { ceremony: "k", options: { publicKey: {} } }),
+      "POST /api/auth/passkey/login/finish": () => json(200, { redirect }),
+      "GET /api/servers": () => json(200, []),
+    });
+    await login("ada@example.com", "password123");
+    const generation = scopeGeneration();
+    const fetch = vi.mocked(globalThis.fetch);
+
+    const desktop = { port: 52417, state: "s", challenge: "c" };
+    expect(await signInForDesktop(desktop)).toBe(redirect);
+    expect(
+      JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body)) as unknown,
+    ).toEqual({ ceremony: "k", credential: { id: "AQI" }, desktop });
     await expect(api("/servers")).resolves.toEqual([]);
     expect(useSession.getState()).toEqual({
       status: "authenticated",

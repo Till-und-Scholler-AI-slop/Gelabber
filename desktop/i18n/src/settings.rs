@@ -365,6 +365,9 @@ crate::strings! {
     security_sign_in_provider_disconnect = "Trennen" | "Disconnect";
     security_sign_in_provider_disconnect_needs_password =
         "Erst ein Passwort festlegen" | "Set a password first";
+    security_sign_in_provider_disconnect_needs_password_or_passkey =
+        "Erst ein Passwort festlegen oder einen Passkey hinzufügen"
+        | "Set a password or add a passkey first";
     security_sign_in_provider_disconnecting = "Trennen…" | "Disconnecting…";
     security_sign_in_provider_disconnected = "Getrennt." | "Disconnected.";
     security_sign_in_disconnect_confirm_label = "Trennen" | "Disconnect";
@@ -412,6 +415,18 @@ crate::strings! {
     security_two_factor_turn_off_lead = "Beim Anmelden wird dann kein Code mehr abgefragt. Deine Wiederherstellungscodes gehen danach nicht mehr."
         | "Signing in then no longer asks for a code. Your recovery codes stop working.";
     security_two_factor_turn_off_submitting = "Abschalten…" | "Turning off…";
+
+    // Sicherheit → Anmeldung → Passkeys (`security.passkeys.*`, GEL-262).
+    // The app adds them in the browser, which asks the authenticator.
+    security_passkeys = "Passkeys" | "Passkeys";
+    security_passkeys_lead = "Melde dich mit Fingerabdruck, Gesicht, Bildschirmsperre oder einem Sicherheitsschlüssel an, ohne Passwort."
+        | "Sign in with your fingerprint, face, screen lock or a security key, without a password.";
+    security_passkeys_add_in_browser = "Im Browser hinzufügen" | "Add in the browser";
+    security_passkey_remove = "Entfernen" | "Remove";
+    security_passkey_removing = "Entfernen…" | "Removing…";
+    security_passkey_removed = "Entfernt." | "Removed.";
+    security_passkey_remove_lead = "Mit diesem Passkey kannst du dich danach nicht mehr anmelden."
+        | "You can no longer sign in with it.";
 
     /// Today's uploads against the daily limit (`uploadQuota.*`, GEL-227).
     upload_quota_title = "Uploads" | "Uploads";
@@ -469,10 +484,10 @@ pub fn security_sign_in_reauth(provider: &str) -> String {
 pub fn security_sign_in_provider_connected(email: &str, date: &str) -> String {
     match get() {
         Locale::De => format!(
-            "Verbunden mit {email} seit {date}. Trennen geht nur, solange ein Passwort gesetzt ist."
+            "Verbunden mit {email} seit {date}. Trennen geht nur, solange du dich noch anders anmelden kannst."
         ),
         Locale::En => format!(
-            "Connected to {email} since {date}. You can only disconnect while a password is set."
+            "Connected to {email} since {date}. You can only disconnect while you can still sign in another way."
         ),
     }
 }
@@ -482,6 +497,27 @@ pub fn security_sign_in_provider_just_connected(provider: &str) -> String {
     match get() {
         Locale::De => format!("{provider} ist jetzt verbunden."),
         Locale::En => format!("{provider} is now connected."),
+    }
+}
+
+/// `security.passkeys.added` and `.lastUsed`, the dates as `formatDate`
+/// writes them.
+pub fn security_passkey_hint(added: &str, last_used: Option<&str>) -> String {
+    match (get(), last_used) {
+        (Locale::De, Some(used)) => {
+            format!("Hinzugefügt am {added}. Zuletzt verwendet am {used}.")
+        }
+        (Locale::De, None) => format!("Hinzugefügt am {added}. Noch nicht verwendet."),
+        (Locale::En, Some(used)) => format!("Added {added}. Last used {used}."),
+        (Locale::En, None) => format!("Added {added}. Not used yet."),
+    }
+}
+
+/// `security.passkeys.removeConfirm`: the dialog's title.
+pub fn security_passkey_remove_title(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Passkey „{name}“ entfernen?"),
+        Locale::En => format!("Remove passkey “{name}”?"),
     }
 }
 

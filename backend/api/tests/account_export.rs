@@ -197,6 +197,14 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     Authenticator::turn_on(&mut ada, PASSWORD).await;
     let mut bob = signed_up(&state, "bob@example.com", "Bob").await;
     let ada_id = uuid(ada.user_id());
+    sqlx::query(
+        "INSERT INTO user_passkeys (id, user_id, credential_id, name, credential) \
+         VALUES (gen_random_uuid(), $1, '\\x01', 'MacBook', '{\"cred\": \"secret\"}')",
+    )
+    .bind(ada_id)
+    .execute(&pool)
+    .await
+    .unwrap();
 
     // A server of Bob's that Ada joins and writes in.
     let res = bob
@@ -377,6 +385,12 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     assert!(account["sessions"][0].get("token_hash").is_none());
     assert!(account.get("password_hash").is_none());
     assert!(account["two_factor_since"].is_string());
+    // A passkey's name and dates; its credential is a key to the account.
+    let passkey = &account["passkeys"][0];
+    assert_eq!(passkey["name"], "MacBook", "{account}");
+    assert!(passkey["created_at"].is_string() && passkey["last_used_at"].is_null());
+    assert_eq!(passkey.as_object().unwrap().len(), 3, "{passkey}");
+    assert!(!account.to_string().contains("secret"));
     assert_eq!(account["invites"], json!([]));
     assert_eq!(account["blocks"].as_array().unwrap().len(), 1);
     assert_eq!(account["blocks"][0]["id"], cleo.user_id());

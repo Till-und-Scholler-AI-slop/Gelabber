@@ -16,6 +16,7 @@ use tower::ServiceExt;
 
 pub mod authenticator;
 pub mod mock_issuer;
+pub mod passkey;
 pub mod slow_redis;
 pub mod ws;
 

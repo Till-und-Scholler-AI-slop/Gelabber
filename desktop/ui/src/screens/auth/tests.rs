@@ -855,6 +855,192 @@ fn a_provider_sign_in_signs_in() {
     assert_eq!(path, "/settings/profile");
 }
 
+// ------------------------------------------------- sign-in with a passkey
+
+/// `GET /auth/providers` with passkeys and no provider.
+fn passkeys(method: &str, at: &str) -> Option<Reply> {
+    (method == "GET" && at == "/auth/providers")
+        .then(|| Reply::json(serde_json::json!({"providers": [], "passkeys": true})))
+}
+
+/// "Mit Passkey anmelden" shows on /login once the server takes passkeys,
+/// not on /register, and not from a server that says nothing of them.
+#[test]
+fn the_passkey_button_shows_when_the_server_takes_passkeys() {
+    let _config = TempConfig::new("auth-passkey-button");
+    let older = FakeApi::start(false, |method, at, _| {
+        (method == "GET" && at == "/auth/providers")
+            .then(|| Reply::json(serde_json::json!({"providers": []})))
+    });
+    let mut harness = launcher(&older, "/login");
+    wait_for_label(&mut harness, "E-Mail-Adresse");
+    harness.run_steps(10);
+    assert!(older.saw("GET /auth/providers"));
+    assert!(harness.query_by_label("Mit Passkey anmelden").is_none());
+
+    let api = FakeApi::start(false, |method, at, _| passkeys(method, at));
+    let mut harness = launcher(&api, "/login");
+    wait_for_label(&mut harness, "Mit Passkey anmelden");
+    assert_eq!(
+        harness
+            .get_by_label("Mit Passkey anmelden")
+            .accesskit_node()
+            .role(),
+        Role::Button
+    );
+    let mut harness = launcher(&api, "/register");
+    wait_for_label(&mut harness, "E-Mail-Adresse");
+    harness.run_steps(10);
+    assert!(harness.query_by_label("Mit Passkey anmelden").is_none());
+    let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
+    let mut harness = launcher(&api, "/login");
+    wait_for_label(&mut harness, "Sign in with a passkey");
+}
+
+/// The browser gets the web's passkey page with the app's loopback port,
+/// state and PKCE challenge; it comes back with a code, the exchange
+/// proves it with the verifier and signs in, and the app goes where the
+/// sign-in was headed.
+#[test]
+fn a_passkey_sign_in_runs_through_the_browser() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _config = TempConfig::new("auth-passkey-signed-in");
+    let signed_in = std::sync::Arc::new(AtomicBool::new(false));
+    let exchanged: std::sync::Arc<parking_lot::Mutex<Option<serde_json::Value>>> =
+        std::sync::Arc::default();
+    let (flag, kept) = (signed_in.clone(), exchanged.clone());
+    let api = FakeApi::start(false, move |method, at, body| match (method, at) {
+        ("POST", "/auth/passkey/desktop/exchange") => {
+            *kept.lock() = Some(serde_json::from_str(body).expect("body"));
+            flag.store(true, Ordering::SeqCst);
+            Some(Reply::json(serde_json::json!({
+                "result": "signed_in", "user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false
+            })))
+        }
+        ("GET", "/auth/session") if flag.load(Ordering::SeqCst) => Some(Reply::json(
+            serde_json::json!({"user": crate::app::testkit::lena(), "csrf_token": "c2", "operator": false}),
+        )),
+        ("GET", "/me") if flag.load(Ordering::SeqCst) => {
+            Some(Reply::json(crate::app::testkit::lena()))
+        }
+        _ => passkeys(method, at),
+    });
+    let mut harness = launcher(&api, "/login?redirect=%2Fsettings%2Fprofile");
+    let opened: std::sync::Arc<parking_lot::Mutex<Vec<String>>> = std::sync::Arc::default();
+    let seen = opened.clone();
+    super::oidc::set_opener(
+        &harness.ctx,
+        std::sync::Arc::new(move |url: &str| {
+            seen.lock().push(url.to_owned());
+            // The page signs in and sends the browser to the app.
+            let page = url::Url::parse(url).expect("url");
+            let query = |name: &str| {
+                page.query_pairs()
+                    .find(|(key, _)| key == name)
+                    .map(|(_, value)| value.into_owned())
+                    .expect(name)
+            };
+            let back = format!(
+                "http://127.0.0.1:{}/callback?state={}&code={}",
+                query("port"),
+                query("state"),
+                "p".repeat(64)
+            );
+            std::thread::spawn(move || get(&back));
+            Ok(())
+        }),
+    );
+    wait_for_label(&mut harness, "Mit Passkey anmelden");
+    click(&mut harness, "Mit Passkey anmelden");
+    wait_for(&mut harness, "signed in", |h| {
+        h.query_by_label("E-Mail-Adresse").is_none() && signed_in.load(Ordering::SeqCst)
+    });
+
+    let url = url::Url::parse(&opened.lock()[0]).expect("url");
+    assert_eq!(
+        url.origin().ascii_serialization(),
+        api.origin,
+        "the instance's own page"
+    );
+    assert_eq!(url.path(), "/passkey-sign-in");
+    let query: std::collections::HashMap<String, String> = url.query_pairs().into_owned().collect();
+    assert!(query["port"].parse::<u16>().expect("port") >= 1024);
+    assert_eq!(query["state"].len(), 43);
+    let exchange = exchanged.lock().clone().expect("exchanged");
+    assert_eq!(exchange["code"], "p".repeat(64));
+    let verifier = exchange["verifier"].as_str().expect("verifier");
+    assert_eq!(
+        query["challenge"],
+        gelabber_client::oidc::challenge(verifier)
+    );
+    let path = harness
+        .state_mut()
+        .app()
+        .expect("app")
+        .nav()
+        .location()
+        .path
+        .clone();
+    assert_eq!(path, "/settings/profile");
+}
+
+/// While the browser has the page the card says what to do there, and
+/// "Abbrechen" ends the wait.
+#[test]
+fn the_passkey_card_waits_for_the_browser_and_can_give_up() {
+    let _config = TempConfig::new("auth-passkey-wait");
+    let api = FakeApi::start(false, |method, at, _| passkeys(method, at));
+    let mut harness = launcher(&api, "/login");
+    let opened = browser(&harness, false);
+    wait_for_label(&mut harness, "Mit Passkey anmelden");
+    click(&mut harness, "Mit Passkey anmelden");
+    wait_for_label(&mut harness, "Melde dich im Browser mit deinem Passkey an.");
+    assert_eq!(opened.lock().len(), 1);
+    assert!(
+        harness
+            .get_by_label("Weiter im Browser …")
+            .accesskit_node()
+            .is_disabled()
+    );
+    click_role_now(&mut harness, Role::Button, "Abbrechen");
+    wait_for_label(&mut harness, "Mit Passkey anmelden");
+    assert!(
+        harness
+            .query_by_label("Melde dich im Browser mit deinem Passkey an.")
+            .is_none()
+    );
+}
+
+/// A refused exchange is the form's error, as for a provider.
+#[test]
+fn a_refused_passkey_exchange_says_why() {
+    let _config = TempConfig::new("auth-passkey-refused");
+    let api = FakeApi::start(false, |method, at, _| match (method, at) {
+        ("POST", "/auth/passkey/desktop/exchange") => Some(Reply::error(410, "token_invalid")),
+        _ => passkeys(method, at),
+    });
+    let mut harness = launcher(&api, "/login");
+    super::oidc::set_opener(
+        &harness.ctx,
+        std::sync::Arc::new(|url: &str| {
+            let page = url::Url::parse(url).expect("url");
+            let query: std::collections::HashMap<String, String> =
+                page.query_pairs().into_owned().collect();
+            let back = format!(
+                "http://127.0.0.1:{}/callback?state={}&code=x",
+                query["port"], query["state"]
+            );
+            std::thread::spawn(move || get(&back));
+            Ok(())
+        }),
+    );
+    wait_for_label(&mut harness, "Mit Passkey anmelden");
+    click(&mut harness, "Mit Passkey anmelden");
+    wait_for_text(&mut harness, gelabber_i18n::auth::error_token_invalid());
+    assert!(api.saw("POST /auth/passkey/desktop/exchange"));
+    harness.get_by_label("Mit Passkey anmelden");
+}
+
 /// With two-factor sign-in the provider is not enough: the code comes next.
 #[test]
 fn a_provider_sign_in_goes_on_with_the_code() {

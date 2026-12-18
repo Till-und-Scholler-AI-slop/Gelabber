@@ -93,6 +93,9 @@ pub struct AppState {
     pub registration: RegistrationMode,
     /// `API_TOTP_KEY` (`auth::two_factor`); `None` without it.
     pub totp_key: Option<TotpKey>,
+    /// The passkeys' relying party at `public_url` (`auth::passkeys`);
+    /// `None` without one.
+    pub webauthn: Option<Arc<webauthn_rs::Webauthn>>,
     /// [`Config::startup_warnings`]: `main` logs them, `GET /api/operator`
     /// shows them.
     pub startup_warnings: Arc<[StartupWarning]>,
@@ -405,6 +408,10 @@ impl AppState {
             operator_contact: config.operator_contact.clone(),
             registration: config.registration,
             totp_key: config.totp_key.clone(),
+            webauthn: config
+                .public_url
+                .as_ref()
+                .and_then(crate::auth::passkeys::relying_party),
             startup_warnings: config.startup_warnings().into(),
             oidc,
             directory: config.directory,
