@@ -842,7 +842,13 @@ mod tests {
         use crate::app::testkit::{ALLGEMEIN, FakeApi, LENA, eventually, workspace};
         let _config = paths::testing::TempConfig::new("platform-draft");
         let (channel, lena): (Uuid, Uuid) = (ALLGEMEIN.parse().unwrap(), LENA.parse().unwrap());
-        let drafts = std::collections::HashMap::from([(channel, "angefangen".to_owned())]);
+        let drafts = std::collections::HashMap::from([(
+            channel,
+            chat::Unsent {
+                text: "angefangen".into(),
+                reply: None,
+            },
+        )]);
         let mut stored = state::Stored::default();
         let account = stored.accounts.entry(lena).or_default();
         account.set_drafts(&drafts, state::now_ms());

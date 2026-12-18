@@ -7,6 +7,7 @@ use super::{
     mentions, place, row,
 };
 use crate::app::AppCtx;
+use crate::task::{Pending, poll};
 use egui::Ui;
 use gelabber_client::Client;
 use std::collections::HashMap;
@@ -56,6 +57,54 @@ pub(super) fn settle_edit(pane: &mut PaneState, client: &Client, conv: &Conversa
         .editing
         .as_ref()
         .and_then(|(id, draft)| edit_error(client, conv, *id, draft, &pane.edit_ui.picked));
+}
+
+/// The answered message was deleted, here or while a stored draft waited
+/// for the next start: the draft is a normal message then
+/// (`refreshReplyTarget`, `useReplyCheck`).
+pub(super) fn settle_reply(
+    ctx: &egui::Context,
+    composer: &mut ComposerState,
+    client: &Client,
+    channel: Uuid,
+) {
+    let Some(reply) = &mut composer.reply else {
+        composer.reply_check = None;
+        return;
+    };
+    let id = reply.id;
+    if client.with_state(|s| s.messages(channel).is_some_and(|h| h.was_deleted(id))) {
+        composer.reply = None;
+        return;
+    }
+    let Some(check) = composer.reply_check.as_mut().filter(|c| c.message == id) else {
+        composer.reply_check = None;
+        return;
+    };
+    let now = std::time::Instant::now();
+    match poll(&mut check.request) {
+        Some(Ok(context)) => {
+            if let Some(original) = context.messages.iter().find(|m| m.id == id) {
+                *reply = composer::Replying::to(original, reply.notify);
+            }
+            composer.reply_check = None;
+        }
+        Some(Err(error)) if matches!(error.status(), Some(403 | 404)) => composer.reply = None,
+        Some(Err(_)) => {
+            check.again_at = Some(now + super::ASK_RETRY);
+            ctx.request_repaint_after(super::ASK_RETRY);
+        }
+        None if check.request.is_some() => {}
+        None => match check.again_at.filter(|at| *at > now) {
+            Some(at) => ctx.request_repaint_after(at - now),
+            None => {
+                let http = client.http().clone();
+                check.request = Some(Pending::spawn(client, async move {
+                    http.message_context(channel, id).await
+                }));
+            }
+        },
+    }
 }
 
 /// A link in a message: a page of this instance opens in the app
