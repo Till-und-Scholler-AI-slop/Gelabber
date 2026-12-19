@@ -13,10 +13,13 @@ links = "gelabber_media"
 serde_json = "1.0.151"
 thiserror = "2"
 # The "strong" microphone filter (GEL-28): DeepFilterNet3 through libDF and
-# tract, at the commit docs/v0.13-deepfilternet-measurement.md measured.
+# tract, at the commit and tract version that the GEL-647 section of
+# docs/v0.13-deepfilternet-measurement.md measured. The commit is the head of
+# DeepFilterNet's open pull request 695, which moves libDF to tract 0.23;
+# tract 0.23.5 drops the TValue::Var it uses, so Cargo.lock stays on 0.23.4.
 # "default-model" embeds that commit's models/DeepFilterNet3_onnx.tar.gz.
-deep_filter = { git = "https://github.com/Rikorose/DeepFilterNet", rev = "7b14b895fe7fc42cab72b4a4c1e49c982bd6404b", default-features = false, features = ["tract", "default-model"] }
-ndarray = "0.15.6"
+deep_filter = { git = "https://github.com/Rikorose/DeepFilterNet", rev = "9b8790dca0fbc6e3625b5d0b9aef7b90740f3563", default-features = false, features = ["tract", "default-model"] }
+ndarray = "0.17.2"
 
 [build-dependencies]
 cmake = "0.1.54"

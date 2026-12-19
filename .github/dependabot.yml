@@ -50,13 +50,13 @@ updates:
       # measured with (GEL-28); moves by hand with that measurement. Whether
       # advisories match a git dependency at all is not documented.
       - dependency-name: deep_filter
-      # libDF takes ndarray ^0.15 arrays (desktop/core/src/strong_filter.rs)
-      # and was measured on tract 0.21.4; tract 0.21.6 drops the
-      # Graph::symbol_table it uses. Both move together in GEL-647.
+      # libDF takes ndarray ^0.17 arrays (desktop/core/src/strong_filter.rs)
+      # and was measured on tract 0.23.4 (GEL-647); tract 0.23.5 drops the
+      # TValue::Var it uses. Both move together with deep_filter.
       - dependency-name: ndarray
-        versions: [">= 0.16"]
+        versions: [">= 0.18"]
       - dependency-name: tract*
-        versions: [">= 0.21.5"]
+        versions: [">= 0.23.5"]
       # The desktop app uses the zbus that accesskit_unix and ksni bring and
       # the fontique of egui_system_font_provider (desktop/ui/Cargo.toml); a
       # newer major builds a second copy. Lift a rule once they require it.

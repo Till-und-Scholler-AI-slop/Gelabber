@@ -56,8 +56,9 @@ pub struct StrongFilter {
 // this value), so they all move to the other thread together and no
 // reference count is touched from two threads. tract itself freezes such
 // states into `Send` copies for the same move; libDF's `DfTract` keeps
-// them private, so this moves them whole. tract's only thread-local is a
-// scratch buffer that each thread allocates for itself during a call.
+// them private, so this moves them whole. What tract keeps in thread-locals
+// (scratch buffers, shape proofs, an executor override) each thread fills
+// for itself during a call.
 unsafe impl Send for StrongFilter {}
 
 impl StrongFilter {
