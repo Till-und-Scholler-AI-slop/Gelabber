@@ -1866,8 +1866,7 @@ fn missed_line(
         && preview_w > 40.0
     {
         let text = poll::one_line(last, names, channels);
-        let preview =
-            notify_rules::preview_text(&text, !last.attachments.is_empty(), last.gif.is_some());
+        let preview = notify_rules::preview_text(&text, &last.attachments, last.gif.is_some());
         let style = TextStyle::new(13.0, 400.0, 1.3);
         let author = format!("{}:", last.author.shown_name());
         let who = line(ui, &author, style.weight(500.0), c.text, preview_w);
@@ -1963,7 +1962,9 @@ fn message_row(
         y += block.height();
     }
     // `AttachmentList`: the chat's pictures and files.
-    if let Some(media) = attachments::layout(ui, app.images, &m.attachments, col_w, None, None) {
+    if let Some(media) =
+        attachments::layout(ui, app.images, app.call, &m.attachments, col_w, None, None)
+    {
         y += 8.0;
         let mut text = None;
         action = media.paint(
@@ -2014,6 +2015,10 @@ fn media_action(ui: &Ui, app: &AppCtx, action: attachments::MediaAction) {
         }
         // Only the own messages' alt texts, which the chat edits.
         MediaAction::EditAlt { .. } => None,
+        MediaAction::Audio(id, action) => {
+            crate::screens::chat::player::run(app.call, id, action);
+            None
+        }
     };
     if lightbox.is_some() {
         state::with(ui.ctx(), |s| s.lightbox = lightbox);
@@ -2344,7 +2349,8 @@ fn shared_column(
                 paint_mid(ui.painter(), &tag, t.left() + 6.0, t.center().y);
             }
         } else {
-            crate::widgets::announce(&response, egui::Role::Button, &f.attachment.filename);
+            let name = f.attachment.shown_name();
+            crate::widgets::announce(&response, egui::Role::Button, &name);
             ui.painter().rect_filled(tile, corner(radius), c.surface);
             // `.overview-shared__file`: padding 12, the icon 22 at the top,
             // name and size at the bottom.
@@ -2362,13 +2368,7 @@ fn shared_column(
             };
             let w = TILE.x - 24.0;
             let second = line(ui, &meta, TextStyle::new(12.0, 400.0, 1.4), c.muted, w);
-            let first = line(
-                ui,
-                &f.attachment.filename,
-                TextStyle::new(13.0, 600.0, 1.3),
-                c.text,
-                w,
-            );
+            let first = line(ui, &name, TextStyle::new(13.0, 600.0, 1.3), c.text, w);
             let bottom = tile.bottom() - 12.0;
             second.paint(
                 ui.painter(),

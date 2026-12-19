@@ -10,6 +10,7 @@
 //! handle closes the native object.
 
 mod ffi;
+pub mod opus;
 pub mod strong_filter;
 
 /// C ABI version of the native core this crate was written against.
@@ -135,7 +136,11 @@ pub enum Audio {
     Dummy,
 }
 
-struct EngineInner(NonNull<ffi::gm_engine>);
+struct EngineInner {
+    raw: NonNull<ffi::gm_engine>,
+    /// What the native side calls; dropped after the engine is freed.
+    capture_sink: Mutex<Option<Box<CaptureSink>>>,
+}
 // SAFETY: the engine owns libwebrtc threads and a thread-safe factory; all
 // entry points marshal onto those threads.
 unsafe impl Send for EngineInner {}
@@ -143,7 +148,7 @@ unsafe impl Sync for EngineInner {}
 impl Drop for EngineInner {
     fn drop(&mut self) {
         // SAFETY: last reference; every child holds an Arc to this engine.
-        unsafe { ffi::gm_engine_free(self.0.as_ptr()) }
+        unsafe { ffi::gm_engine_free(self.raw.as_ptr()) }
     }
 }
 
@@ -169,7 +174,12 @@ impl Engine {
         // SAFETY: valid NUL-terminated JSON; null result means failure.
         let ptr = unsafe { ffi::gm_engine_new(options.as_ptr()) };
         NonNull::new(ptr)
-            .map(|p| Self(Arc::new(EngineInner(p))))
+            .map(|raw| {
+                Self(Arc::new(EngineInner {
+                    raw,
+                    capture_sink: Mutex::new(None),
+                }))
+            })
             .ok_or_else(last_error)
     }
 
@@ -205,7 +215,9 @@ impl Engine {
 
     /// Microphone test: `Some(options)` (`{"processingMode","inputGain"}`)
     /// keeps capture running so the meters move without a call, `None` ends
-    /// it. Mode and gain are engine-wide.
+    /// it. Mode and gain are engine-wide. With `"echoCancellation"`,
+    /// `"noiseSuppression"` or `"autoGainControl"` libwebrtc's own
+    /// processing follows the options too, as for [`Source::microphone`].
     pub fn monitor_audio(&self, options: Option<&Value>) -> Result<()> {
         let options = options.map(json_arg).transpose()?;
         let ptr = options.as_ref().map_or(std::ptr::null(), |o| o.as_ptr());
@@ -223,8 +235,30 @@ impl Engine {
         owned_json(unsafe { ffi::gm_audio_levels(self.raw()) })
     }
 
+    /// Hands the microphone as it would be sent (after the filters, gain and
+    /// gate) to `sink` while capture runs ([`Self::monitor_audio`]). It is
+    /// called on the audio thread and must not call the engine. `None`
+    /// removes it; once this returns, the previous sink is not running.
+    pub fn set_capture_sink(&self, sink: Option<CaptureSink>) -> Result<()> {
+        let mut sink = sink.map(Box::new);
+        let (callback, user): (ffi::gm_capture_fn, _) = match sink.as_mut() {
+            Some(sink) => (
+                Some(capture_sink_trampoline),
+                &mut **sink as *mut CaptureSink as *mut c_void,
+            ),
+            None => (None, std::ptr::null_mut()),
+        };
+        let mut held = self.0.capture_sink.lock().unwrap();
+        // SAFETY: live engine; `user` stays alive in `held` until replaced
+        // through this call, which waits for a running call; the mutex keeps
+        // these calls apart.
+        check(unsafe { ffi::gm_audio_set_capture_sink(self.raw(), callback, user) })?;
+        *held = sink;
+        Ok(())
+    }
+
     fn raw(&self) -> *mut ffi::gm_engine {
-        self.0.0.as_ptr()
+        self.0.raw.as_ptr()
     }
 }
 
@@ -823,6 +857,24 @@ pub struct VideoFrame<'a> {
     /// and `height` when they did not.
     pub source_width: u32,
     pub source_height: u32,
+}
+
+/// Receives the microphone on the audio thread: 10 ms blocks of 480 samples,
+/// mono at 48 kHz, -1..1 ([`Engine::set_capture_sink`]).
+pub type CaptureSink = Box<dyn FnMut(&[f32]) + Send>;
+
+unsafe extern "C" fn capture_sink_trampoline(user: *mut c_void, samples: *const f32, count: usize) {
+    // SAFETY: `user` is the boxed sink the engine keeps alive until it is
+    // removed; the native side serializes calls and `samples` is valid for
+    // this call.
+    let (sink, samples) = unsafe {
+        (
+            &mut *(user as *mut CaptureSink),
+            std::slice::from_raw_parts(samples, count),
+        )
+    };
+    // A panic must not unwind into C++.
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sink(samples)));
 }
 
 /// Receives a video consumer's decoded frames on a decoder thread, or a

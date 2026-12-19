@@ -63,6 +63,7 @@ pub enum Icon {
     CheckCheck,
     Unread,
     Warning,
+    Play,
     Pause,
     Shield,
     Flag,
@@ -96,7 +97,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 89] = [
+    pub const ALL: [Icon; 90] = [
         Icon::Hash,
         Icon::Speaker,
         Icon::Plus,
@@ -156,6 +157,7 @@ impl Icon {
         Icon::CheckCheck,
         Icon::Unread,
         Icon::Warning,
+        Icon::Play,
         Icon::Pause,
         Icon::Shield,
         Icon::Flag,
@@ -250,6 +252,7 @@ impl Icon {
             Icon::CheckCheck => include_bytes!("../assets/icons/check-check.svg"),
             Icon::Unread => include_bytes!("../assets/icons/unread.svg"),
             Icon::Warning => include_bytes!("../assets/icons/warning.svg"),
+            Icon::Play => include_bytes!("../assets/icons/play.svg"),
             Icon::Pause => include_bytes!("../assets/icons/pause.svg"),
             Icon::Shield => include_bytes!("../assets/icons/shield.svg"),
             Icon::Flag => include_bytes!("../assets/icons/flag.svg"),

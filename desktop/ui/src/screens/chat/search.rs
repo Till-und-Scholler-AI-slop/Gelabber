@@ -337,10 +337,11 @@ pub fn show(
                 Sense::click(),
             );
             let text = super::poll::one_line(m, names, channels);
+            let voice = m.voice().map(gelabber_client::Voice::name);
             let label = texts::search_hit_label(
                 m.author.shown_name(),
                 if text.is_empty() {
-                    texts::notify_file()
+                    voice.as_deref().unwrap_or_else(|| texts::notify_file())
                 } else {
                     &text
                 },

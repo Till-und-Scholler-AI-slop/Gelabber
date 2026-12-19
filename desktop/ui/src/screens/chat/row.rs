@@ -134,7 +134,7 @@ pub fn failure_line(pending: &gelabber_client::PendingMessage) -> crate::rules::
                     line.push(' ');
                     line.push_str(&format!(
                         "{}: {}",
-                        file.filename,
+                        file.shown_name(),
                         crate::rules::field_message(&field, &code)
                     ));
                 }
@@ -176,6 +176,8 @@ pub struct RowCx<'a> {
     pub revealed: &'a HashSet<usize>,
     pub copied: Option<(usize, bool)>,
     pub images: &'a Images,
+    /// What plays the audio attachments.
+    pub call: &'a gelabber_call::Call,
     pub reactions: Vec<Shown>,
     /// The message's poll with my votes that are on their way.
     pub poll: Option<Poll>,
@@ -397,6 +399,8 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                 let summary = question.or(written).unwrap_or_else(|| {
                     if r.has_gif {
                         "GIF".into()
+                    } else if let Some(millis) = r.voice_ms {
+                        texts::voice_message(millis)
                     } else if r.has_attachment {
                         texts::row_reply_attachment().into()
                     } else {
@@ -545,6 +549,7 @@ fn add_extras(ui: &Ui, cx: &RowCx, out: &mut RowLayout, stack: &mut Stack, colum
     if let Some(media) = attachments::layout(
         ui,
         cx.images,
+        cx.call,
         &msg.attachments,
         column,
         cx.uploads.as_deref(),
@@ -1678,6 +1683,7 @@ mod tests {
             revealed: &revealed,
             copied: None,
             images: &images,
+            call: super::super::player::tests::no_call(),
             reactions: Vec::new(),
             edit: None,
             edit_error: None,
@@ -1763,6 +1769,7 @@ mod tests {
                 revealed: &self.revealed,
                 copied: None,
                 images: &self.images,
+                call: super::super::player::tests::no_call(),
                 reactions: Vec::new(),
                 edit: None,
                 edit_error: None,
@@ -2029,6 +2036,7 @@ mod tests {
                     revealed: &revealed,
                     copied: None,
                     images: &images,
+                    call: super::super::player::tests::no_call(),
                     reactions: Vec::new(),
                     edit: Some(plain_names.of(draft)),
                     edit_error: error,
@@ -2137,6 +2145,7 @@ mod tests {
                         revealed: &revealed,
                         copied: None,
                         images: &images,
+                        call: super::super::player::tests::no_call(),
                         reactions: Vec::new(),
                         edit: Some(
                             Names {
@@ -2487,6 +2496,7 @@ mod tests {
                     revealed: &revealed,
                     copied: None,
                     images: &images,
+                    call: super::super::player::tests::no_call(),
                     reactions: Vec::new(),
                     edit: None,
                     edit_error: None,
@@ -2593,6 +2603,7 @@ mod tests {
             content_type: "text/plain".into(),
             data: Default::default(),
             description: None,
+            voice: None,
         }];
         p.status = failed(gelabber_client::ApiError::Api {
             status: 422,
@@ -2815,6 +2826,7 @@ mod tests {
                         revealed,
                         copied: None,
                         images,
+                        call: super::super::player::tests::no_call(),
                         reactions: Vec::new(),
                         edit: None,
                         edit_error: None,

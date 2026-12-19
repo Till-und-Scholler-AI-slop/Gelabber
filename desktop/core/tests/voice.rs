@@ -22,7 +22,7 @@ use mediasoup::prelude::Transport as _;
 use mediasoup::prelude::*;
 use serde_json::{Value, json};
 use std::{
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 
@@ -313,6 +313,32 @@ async fn voice_modes_reach_a_consumer() {
     server.close().await;
 }
 
+/// A voice message's microphone: what the sink gets while capture runs, and
+/// nothing once it is removed.
+async fn capture_sink(engine: &Engine) {
+    let (blocks, received) = mpsc::channel();
+    engine
+        .set_capture_sink(Some(Box::new(move |samples: &[f32]| {
+            let _ = blocks.send(samples.to_vec());
+        })))
+        .unwrap();
+    let received = blocking(move || {
+        let loudest = (0..50)
+            .map(|_| {
+                let block = received.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert_eq!(block.len(), 480, "10 ms of mono at 48 kHz");
+                block.iter().fold(0.0f32, |most, s| most.max(s.abs()))
+            })
+            .fold(0.0, f32::max);
+        assert!(loudest > 0.001 && loudest <= 1.0, "loudest {loudest}");
+        received
+    })
+    .await;
+    engine.set_capture_sink(None).unwrap();
+    // The sink and its sender are gone, so this ends after what came so far.
+    received.iter().for_each(drop);
+}
+
 /// The call of the test above, dropped on return.
 async fn voice_modes(server: &Server, mic_id: &str, speakers_id: &str) {
     let engine = Engine::new(Audio::Default).unwrap();
@@ -345,6 +371,7 @@ async fn voice_modes(server: &Server, mic_id: &str, speakers_id: &str) {
         .monitor_audio(Some(&json!({"processingMode": "browser"})))
         .unwrap();
     levels_when(&engine, "microphone test", |_| true).await;
+    capture_sink(&engine).await;
 
     let device = Device::new(&engine).unwrap();
     device

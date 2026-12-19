@@ -101,6 +101,7 @@ fn a_reply_quotes_the_question_as_it_is_written() {
         author: None,
         excerpt: None,
         has_attachment: false,
+        voice_ms: None,
         has_gif: false,
         has_poll: true,
     });

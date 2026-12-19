@@ -1,11 +1,13 @@
 //! The composer (components/Composer.tsx, chat.css `.lr-composer`): one
 //! field holding attach, the draft (as tall as its lines, up to
 //! `draft_cap`), emoji and send; the reply bar, files to attach and the
-//! `/…`, `@…` and `:…` suggestions above the row.
+//! `/…`, `@…` and `:…` suggestions above the row. While a voice message is
+//! recorded, its bar (`recorder_bar`) takes the row's place.
 
 use std::collections::{HashMap, HashSet};
 
 use egui::{Color32, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use gelabber_call::RecorderState;
 use gelabber_client::{
     ApiError, AttachmentLimits, MessageContext, OutgoingFile, PendingMessage, PickedGif,
 };
@@ -21,6 +23,7 @@ use super::emoji_codes::draft_to_wire;
 use super::files;
 use super::mass_mention::{self, Answer, Question};
 use super::mentions::Member;
+use super::recorder_bar::{self, BarAction, RecorderBar};
 use super::suggest::{self, Suggestions, Took};
 use crate::icons::{self, Icon};
 use crate::images::Images;
@@ -92,6 +95,7 @@ pub struct ComposerState {
     /// while it had the keyboard. Unlike `last_caret` it outlives the
     /// keyboard going to the emoji picker, so picks with Shift land there.
     kept_caret: Option<usize>,
+    recorder: RecorderBar,
 }
 
 impl ComposerState {
@@ -117,6 +121,16 @@ impl ComposerState {
     /// already. With an empty composer it is sent at once.
     pub fn holds_gifs(&self) -> bool {
         self.gif.is_some() || !self.draft.trim().is_empty()
+    }
+
+    /// Nothing is written or attached, or about to be: a voice message
+    /// stands alone.
+    fn is_empty(&self) -> bool {
+        self.draft.trim().is_empty()
+            && self.files.is_empty()
+            && self.gif.is_none()
+            && self.chosen.is_none()
+            && self.loading.is_empty()
     }
 
     /// "Bearbeiten" on an unsent message, or "Abbrechen" while it uploads:
@@ -274,6 +288,22 @@ pub struct ComposerInput<'a> {
     pub limits: gelabber_client::AttachmentLimits,
     /// The server's time, while messages can be scheduled (GEL-96).
     pub schedules: Option<chrono::DateTime<chrono::Utc>>,
+    /// The voice message being recorded; `None` where this build records
+    /// none.
+    pub recorder: Option<RecorderState>,
+    /// The call has the microphone.
+    pub in_call: bool,
+}
+
+impl ComposerInput<'_> {
+    fn recording(&self) -> bool {
+        self.can_send_files && self.recorder.is_some_and(|r| r != RecorderState::Idle)
+    }
+
+    /// Whether the microphone button is there.
+    fn offers_voice(&self, state: &ComposerState) -> bool {
+        self.can_send_files && self.recorder.is_some() && state.is_empty()
+    }
 }
 
 impl<'a> ComposerInput<'a> {
@@ -398,6 +428,12 @@ pub enum ComposerAction {
     StopTyping,
     EditLast,
     ShowUnsent,
+    /// Start a voice message.
+    Record,
+    /// Drop it.
+    DiscardRecording,
+    /// End and send it.
+    SendRecording(Option<gelabber_client::ReplyTo>),
 }
 
 fn suggestions_for(
@@ -417,9 +453,12 @@ fn suggestions_for(
 }
 
 /// Whether files dropped on the window attach here. Not under a dialog: a
-/// drop there is the dialog's.
+/// drop there is the dialog's. Nor beside a voice message being recorded.
 pub fn takes_files(ctx: &egui::Context, input: &ComposerInput) -> bool {
-    input.can_send && input.can_send_files && !crate::widgets::modal::any_open(ctx)
+    input.can_send
+        && input.can_send_files
+        && !input.recording()
+        && !crate::widgets::modal::any_open(ctx)
 }
 
 /// Files hover the window while they are dragged over it: the pane says
@@ -474,10 +513,14 @@ fn attaches(input: &ComposerInput) -> bool {
 }
 
 /// The draft's width in a pane `width` wide: the row less the buttons
-/// beside it (attach, emoji, GIF, send; 34px and a 2px gap each).
-fn draft_width(input: &ComposerInput, width: f32) -> f32 {
+/// beside it (attach, emoji, GIF, microphone, send; 34px and a 2px gap
+/// each).
+fn draft_width(state: &ComposerState, input: &ComposerInput, width: f32) -> f32 {
     let row = width - 32.0 - 12.0;
-    let buttons = 2 + usize::from(attaches(input)) + usize::from(input.gifs != Gifs::Unknown);
+    let buttons = 2
+        + usize::from(attaches(input))
+        + usize::from(input.gifs != Gifs::Unknown)
+        + usize::from(input.offers_voice(state));
     let schedule = if input.schedules.is_some() {
         SCHEDULE_WIDTH + 2.0
     } else {
@@ -494,7 +537,7 @@ fn draft_height(
     input: &ComposerInput,
     width: f32,
 ) -> f32 {
-    let wrap = draft_width(input, width) - 12.0;
+    let wrap = draft_width(state, input, width) - 12.0;
     let look = input.names(&state.picked).of(&state.draft).look(ctx);
     let job = look.job(&Theme::of(ctx), DRAFT, wrap);
     let rows = ctx.fonts_mut(|f| f.layout_job(job)).rows.len().max(1);
@@ -615,13 +658,16 @@ pub fn edit_id(channel: uuid::Uuid) -> egui::Id {
     egui::Id::unique(("gelabber-composer", channel))
 }
 
-fn takes_typing(ctx: &egui::Context) -> bool {
-    if ctx.memory(|m| m.focused().is_some())
-        || crate::widgets::modal::any_open(ctx)
+/// A dialog or a menu is open: the keys are its.
+pub(super) fn covered(ctx: &egui::Context) -> bool {
+    crate::widgets::modal::any_open(ctx)
         || crate::screens::shell::dialog_open(ctx)
         || crate::screens::shell::overlays::is_open(ctx)
         || crate::widgets::popover::any_open(ctx)
-    {
+}
+
+fn takes_typing(ctx: &egui::Context) -> bool {
+    if ctx.memory(|m| m.focused().is_some()) || covered(ctx) {
         return false;
     }
     let following = crate::screens::voice::call_bar::following(ctx);
@@ -1119,13 +1165,27 @@ pub fn show(
         }
     }
 
-    // The row: attach, the draft, emoji, GIF, send; the buttons at its
-    // foot (`align-items: flex-end`) while the draft grows.
+    // The row: attach, the draft, emoji, GIF, microphone, send; the buttons
+    // at its foot (`align-items: flex-end`) while the draft grows.
     let draft_h = draft_height(ui.ctx(), state, input, pane.width());
     let row = Rect::from_min_size(
         pos2(field.left() + 1.0 + 5.0, fy + 5.0),
         vec2(field.width() - 12.0, draft_h),
     );
+    let recorder = input.recorder.filter(|_| input.recording());
+    if let Some(recorder) = recorder {
+        match state.recorder.show(ui, row, edit_id, recorder) {
+            Some(BarAction::Discard) => actions.push(ComposerAction::DiscardRecording),
+            Some(BarAction::Send) => actions.push(ComposerAction::SendRecording(
+                state.reply.take().map(Replying::sent),
+            )),
+            None => {}
+        }
+        return actions;
+    }
+    if state.recorder.close(ui.ctx(), edit_id) {
+        state.focus = true;
+    }
     let foot = row.bottom() - 34.0;
     let mut x = row.left();
     if attaches(input) {
@@ -1143,6 +1203,11 @@ pub fn show(
     });
     let send_rect = Rect::from_min_size(pos2(rx - 34.0, foot), Vec2::splat(34.0));
     rx -= 36.0;
+    let voice_rect = input.offers_voice(state).then(|| {
+        let r = Rect::from_min_size(pos2(rx - 34.0, foot), Vec2::splat(34.0));
+        rx -= 36.0;
+        r
+    });
     let gif_rect = (input.gifs != Gifs::Unknown).then(|| {
         let r = Rect::from_min_size(pos2(rx - 34.0, foot), Vec2::splat(34.0));
         rx -= 36.0;
@@ -1370,6 +1435,13 @@ pub fn show(
         if on && resp.clicked() {
             state.gif_open = true;
         }
+    }
+    if let Some(r) = voice_rect
+        && recorder_bar::record_button(ui, r, edit_id, input.in_call)
+    {
+        state.set_file_error(None);
+        actions.push(ComposerAction::Record);
+        actions.push(ComposerAction::StopTyping);
     }
     // Send: accent, or quiet while there is nothing to send.
     let planned = plan(&ctx, state, input);
@@ -1794,7 +1866,7 @@ fn attach_button(
     poll
 }
 
-fn composer_icon(ui: &mut Ui, rect: Rect, icon: Icon, label: &str, id: egui::Id) -> bool {
+pub(super) fn composer_icon(ui: &Ui, rect: Rect, icon: Icon, label: &str, id: egui::Id) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let resp = ui.interact(rect, id, Sense::click());
@@ -1871,6 +1943,8 @@ mod tests {
                     page_height: 400.0,
                     limits: Default::default(),
                     schedules: None,
+                    recorder: None,
+                    in_call: false,
                 };
                 let pane = ui.max_rect();
                 let _ = show(ui, pane, &mut state.borrow_mut(), &input);
@@ -2231,6 +2305,7 @@ mod tests {
             content_type: "text/plain".into(),
             data: std::sync::Arc::new(b"Sonne".to_vec()),
             description: None,
+            voice: None,
         };
         let state = std::cell::RefCell::new(ComposerState {
             draft: "a".repeat(2001),
@@ -2294,6 +2369,8 @@ mod tests {
                     page_height: 300.0,
                     limits: Default::default(),
                     schedules: None,
+                    recorder: None,
+                    in_call: false,
                 };
                 let pane = ui.max_rect();
                 for action in show(ui, pane, &mut state.borrow_mut(), &input) {
@@ -2816,6 +2893,8 @@ mod tests {
             page_height,
             limits: Default::default(),
             schedules: None,
+            recorder: None,
+            in_call: false,
         }
     }
 
@@ -3165,6 +3244,7 @@ mod tests {
                 content_type: "text/plain".into(),
                 data: std::sync::Arc::new(b"Sonne".to_vec()),
                 description: None,
+                voice: None,
             }],
             ..ComposerState::default()
         })

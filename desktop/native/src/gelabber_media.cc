@@ -45,6 +45,7 @@
 #include <rtc_base/logging.h>
 #include <rtc_base/thread.h>
 #include <rtc_base/time_utils.h>
+#include <third_party/opus/src/include/opus.h>
 
 #if defined(WEBRTC_LINUX)
 // gm_video_codecs reports the GStreamer elements the codec factories pick.
@@ -493,6 +494,16 @@ struct gm_engine
 	}
 };
 
+struct gm_opus_encoder
+{
+	std::unique_ptr<OpusEncoder, decltype(&opus_encoder_destroy)> opus;
+};
+
+struct gm_opus_decoder
+{
+	std::unique_ptr<OpusDecoder, decltype(&opus_decoder_destroy)> opus;
+};
+
 struct gm_device
 {
 	gm_engine* engine;
@@ -614,6 +625,27 @@ namespace
 		  mode == "strong" ? NoiseFilter::Strong : mode == "enhanced" ? NoiseFilter::Standard : NoiseFilter::Off);
 		engine.dsp->SetGain(static_cast<float>(options.value("inputGain", 1.0)));
 		ApplyGate(engine, options, mode == "original");
+	}
+
+	// libwebrtc's own processing for capture without a microphone source,
+	// the way gm_source_new_microphone and the voice engine set it.
+	void ApplyMonitorProcessing(gm_engine& engine, const std::string& mode, const json& options)
+	{
+		if (!options.contains("echoCancellation") && !options.contains("noiseSuppression")
+		    && !options.contains("autoGainControl"))
+			return;
+		auto config = engine.apm->GetConfig();
+		config.echo_canceller.enabled    = options.value("echoCancellation", true);
+		config.noise_suppression.enabled = mode == "browser" && options.value("noiseSuppression", true);
+		config.noise_suppression.level   = webrtc::AudioProcessing::Config::NoiseSuppression::kHigh;
+		config.gain_controller1.enabled  = mode != "original" && options.value("autoGainControl", true);
+		config.high_pass_filter.enabled  = mode != "original";
+		engine.apm->ApplyConfig(config);
+	}
+
+	[[noreturn]] void ThrowOpus(const char* what, int code)
+	{
+		throw std::runtime_error(std::string(what) + ": " + opus_strerror(code));
 	}
 } // namespace
 
@@ -924,7 +956,9 @@ int gm_audio_monitor(gm_engine* engine, const char* optionsJson)
 		if (on)
 		{
 			const auto options = parseJson(optionsJson, "monitor options");
-			ApplyCaptureMode(*engine, CaptureMode(options), options);
+			const auto mode    = CaptureMode(options);
+			ApplyCaptureMode(*engine, mode, options);
+			engine->worker->BlockingCall([&] { ApplyMonitorProcessing(*engine, mode, options); });
 		}
 		const bool started = engine->worker->BlockingCall([&] { return engine->monitor->SetMonitoring(on); });
 		if (!started)
@@ -962,6 +996,94 @@ char* gm_audio_levels(gm_engine* engine)
 		                           { "reduction", playout.reduction },
 		                           { "windows", playout.windows } } } }
 		                   .dump());
+	});
+}
+
+int gm_audio_set_capture_sink(gm_engine* engine, gm_capture_fn fn, void* user)
+{
+	return guarded<int>(-1, [&] {
+		engine->capture->SetSink(fn, user);
+		return 0;
+	});
+}
+
+gm_opus_encoder* gm_opus_encoder_new(int bitrate)
+{
+	return guarded<gm_opus_encoder*>(nullptr, [&]() -> gm_opus_encoder* {
+		int error = OPUS_OK;
+		std::unique_ptr<OpusEncoder, decltype(&opus_encoder_destroy)> opus(
+		  opus_encoder_create(48000, 1, OPUS_APPLICATION_VOIP, &error), opus_encoder_destroy);
+		if (!opus)
+			ThrowOpus("cannot create the Opus encoder", error);
+		error = opus_encoder_ctl(opus.get(), OPUS_SET_BITRATE(bitrate));
+		if (error != OPUS_OK)
+			ThrowOpus("cannot set the Opus bitrate", error);
+		return new gm_opus_encoder{ std::move(opus) };
+	});
+}
+
+void gm_opus_encoder_free(gm_opus_encoder* encoder)
+{
+	delete encoder;
+}
+
+int gm_opus_encoder_lookahead(gm_opus_encoder* encoder)
+{
+	return guarded<int>(-1, [&] {
+		opus_int32 samples = 0;
+		const int error    = opus_encoder_ctl(encoder->opus.get(), OPUS_GET_LOOKAHEAD(&samples));
+		if (error != OPUS_OK)
+			ThrowOpus("cannot read the Opus lookahead", error);
+		return static_cast<int>(samples);
+	});
+}
+
+int gm_opus_encode(
+  gm_opus_encoder* encoder, const float* samples, int count, uint8_t* packet, int packetSize)
+{
+	return guarded<int>(-1, [&] {
+		const int length = opus_encode_float(encoder->opus.get(), samples, count, packet, packetSize);
+		if (length < 0)
+			ThrowOpus("cannot encode Opus", length);
+		return length;
+	});
+}
+
+gm_opus_decoder* gm_opus_decoder_new(int channels)
+{
+	return guarded<gm_opus_decoder*>(nullptr, [&]() -> gm_opus_decoder* {
+		int error = OPUS_OK;
+		std::unique_ptr<OpusDecoder, decltype(&opus_decoder_destroy)> opus(
+		  opus_decoder_create(48000, channels, &error), opus_decoder_destroy);
+		if (!opus)
+			ThrowOpus("cannot create the Opus decoder", error);
+		return new gm_opus_decoder{ std::move(opus) };
+	});
+}
+
+void gm_opus_decoder_free(gm_opus_decoder* decoder)
+{
+	delete decoder;
+}
+
+int gm_opus_decode(
+  gm_opus_decoder* decoder, const uint8_t* packet, int packetSize, float* samples, int maxCount)
+{
+	return guarded<int>(-1, [&] {
+		const int count = opus_decode_float(decoder->opus.get(), packet, packetSize, samples, maxCount, 0);
+		if (count < 0)
+			ThrowOpus("cannot decode Opus", count);
+		return count;
+	});
+}
+
+int gm_opus_decoder_reset(gm_opus_decoder* decoder)
+{
+	return guarded<int>(-1, [&] {
+		const int error = opus_decoder_ctl(decoder->opus.get(), OPUS_RESET_STATE);
+		if (error != OPUS_OK)
+			ThrowOpus("cannot reset the Opus decoder", error);
+		return 0;
 	});
 }
 

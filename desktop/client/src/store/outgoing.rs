@@ -71,6 +71,12 @@ impl PendingMessage {
         }
     }
 
+    /// [`crate::Message::text_editable`] once it is sent.
+    pub fn text_editable(&self) -> bool {
+        let voice = self.files.first().is_some_and(|f| f.voice.is_some());
+        !voice && (self.gif.is_none() || !self.content.is_empty())
+    }
+
     /// Files are still missing on the server and it goes by itself: "Abbrechen"
     /// stops it ([`crate::Client::stop_upload`]).
     pub fn uploading(&self) -> bool {
@@ -115,7 +121,7 @@ impl PendingMessage {
             created_at: self.created_at,
             stage: self.stage,
             status: self.status.clone(),
-            files: self.files.iter().map(|f| f.filename.clone()).collect(),
+            files: self.files.iter().map(OutgoingFile::shown_name).collect(),
         }
     }
 
@@ -319,4 +325,6 @@ pub struct OutgoingFile {
     pub data: std::sync::Arc<Vec<u8>>,
     /// The picture's alt text (#575), written before sending.
     pub description: Option<String>,
+    /// The file is a voice message (GEL-309).
+    pub voice: Option<crate::Voice>,
 }

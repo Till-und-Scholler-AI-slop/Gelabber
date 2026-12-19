@@ -70,8 +70,7 @@ fn replaced(
     by: &str,
 ) -> Result<(Uuid, Option<String>), Refusal> {
     // What still waits to go out is newer than all that was sent.
-    let unsent = |p: &gelabber_client::PendingMessage| p.gif.is_none() || !p.content.is_empty();
-    if history.pending.iter().any(unsent) {
+    if history.pending.iter().any(|p| p.text_editable()) {
         return Err(Refusal::Unsent);
     }
     let mut mine = history.messages.iter().rev();
@@ -128,4 +127,46 @@ fn newest(state: &State, channel: Uuid, folds: bool) -> Result<&Message, Refusal
     newest
         .find(|m| !folds || !state.blocks_user(m.author.id))
         .ok_or(Refusal::NoMessage)
+}
+
+#[cfg(test)]
+mod tests {
+    use gelabber_client::{OutgoingFile, PendingMessage, Voice};
+
+    use super::*;
+
+    /// A voice message has no text (GEL-309): the one before it is edited,
+    /// also while it still goes out.
+    #[test]
+    fn a_replacement_passes_over_a_voice_message_on_its_way() {
+        let (me, channel, sent) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        let hallo: Message = serde_json::from_value(serde_json::json!({
+            "id": sent,
+            "channel_id": channel,
+            "author": {"id": me, "name": "Lena", "avatar_url": null},
+            "content": "Halo",
+            "created_at": "2026-11-05T16:01:00Z",
+            "edited_at": null,
+            "revision": 0,
+            "created_order": 1,
+        }))
+        .unwrap();
+        let mut voice = PendingMessage::new(channel, String::new(), hallo.created_at);
+        voice.files = vec![OutgoingFile {
+            filename: "Sprachnachricht.ogg".into(),
+            content_type: "audio/ogg".into(),
+            data: std::sync::Arc::new(Vec::new()),
+            description: None,
+            voice: Some(Voice::new(1_000, &[0; 100])),
+        }];
+        let mut history = ChannelMessages::default();
+        history.messages = vec![hallo];
+        history.pending = vec![voice];
+        let replaced =
+            |history: &ChannelMessages| replaced(history, None, me, &[], "Halo", "Hallo");
+        assert_eq!(replaced(&history), Ok((sent, Some("Hallo".into()))));
+
+        history.pending[0].files[0].voice = None;
+        assert_eq!(replaced(&history), Err(Refusal::Unsent));
+    }
 }

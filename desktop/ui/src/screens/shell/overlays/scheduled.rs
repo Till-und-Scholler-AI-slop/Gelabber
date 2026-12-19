@@ -70,7 +70,7 @@ impl Row {
             reply: m.reply_to.is_some(),
             content: m.content.clone(),
             text: mentions::readable(&plain, &mentions::names(&place.names.members), channels),
-            files: m.attachments.iter().map(|a| a.filename.clone()).collect(),
+            files: m.attachments.iter().map(|a| a.shown_name()).collect(),
             failure: m.failure.map(reason),
             send_at: m.send_at,
             sendable: m.channel_id.is_some(),

@@ -73,6 +73,7 @@ impl ChannelMessages {
                     author: None,
                     excerpt: None,
                     has_attachment: false,
+                    voice_ms: None,
                     has_gif: false,
                     has_poll: false,
                 };

@@ -211,6 +211,7 @@ fn write(harness: &mut App) -> Replying {
             content_type: "application/pdf".into(),
             data: Arc::new(vec![1; 2048]),
             description: None,
+            voice: None,
         }];
     });
     harness.run_steps(2);
