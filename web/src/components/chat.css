@@ -2888,9 +2888,6 @@ video.lr-preview-media {
   color: var(--lr-muted);
   font-size: 12px;
 }
-.lr-search-summary .ui-chip {
-  font-size: 12px;
-}
 .lr-search-close {
   margin-left: auto;
   padding: 4px 8px;
@@ -2949,7 +2946,6 @@ video.lr-preview-media {
 .lr-search-place {
   color: var(--lr-muted);
 }
-/* A hit has no avatar beside it. */
 .lr-search-results .lr-blocked-fold {
   padding: 10px 12px;
 }

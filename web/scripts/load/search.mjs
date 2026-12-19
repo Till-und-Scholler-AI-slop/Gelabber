@@ -1,8 +1,4 @@
 /* global process, console, performance, URLSearchParams */
-// Server-wide message search (GEL-137) on one server with many messages.
-// `seed` registers an owner and a member, makes the channels through the API
-// and fills them with SQL; `measure` times the search as the member.
-// See README.md.
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,8 +29,7 @@ function sql(text) {
 }
 
 // Word k of 20000 comes up in proportion to 1/k, as in written language:
-// `w1` is in about half of the messages, `w15000` in a handful. `bygone` is
-// in 1 of 20 of the first year and in none since.
+// `w1` is in about half of the messages, `w15000` in a handful.
 const WORD = "'w'||floor(exp(random()*ln(20000)))::int";
 
 async function seed() {
@@ -53,7 +48,6 @@ async function seed() {
     });
   const channels = [];
   for (let i = 0; i < CHANNELS; i++)
-    // Every tenth channel is limited to a role nobody holds.
     channels.push(
       await make(`c${i}`, i % 10 === 9 ? { limited: true, role_ids: [] } : {}),
     );
@@ -62,7 +56,6 @@ async function seed() {
   await member.register(`member-${run}@example.test`, "Member");
   await member.req("POST", `/invites/${invite.code}/join`, {});
   const ids = channels.map((c) => `'${c.id}'`).join(",");
-  // Two years of messages, 3 to 20 words each, more in the first channels.
   sql(`
     SET synchronous_commit=off;
     INSERT INTO messages (channel_id, author_id, content, created_at)

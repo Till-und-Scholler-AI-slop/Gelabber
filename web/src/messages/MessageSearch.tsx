@@ -121,7 +121,6 @@ export function MessageSearch({
     [pages],
   );
   const runs = useBlockedRuns(rows, fold);
-  // Runs opened with "Anzeigen", by their first hit.
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(
     () => new Set(),
   );

@@ -376,8 +376,6 @@ function TextChat({
                 serverId: server.id,
               }}
               start={start}
-              // A role preview shows only what the role sees; the hits are
-              // what the reader sees.
               wideSearch={preview ? undefined : wideSearch}
               footer={
                 <TypingBar channelId={channel.id} members={server.members} />

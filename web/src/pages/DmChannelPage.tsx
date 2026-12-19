@@ -130,10 +130,10 @@ function DmChat({
   const wideSearch: WideSearch = {
     scope: { in: "dms" },
     place: (message) =>
-      personName(
+      `@${personName(
         dms.find((row) => row.id === message.channel_id)?.peer ??
           message.author,
-      ),
+      )}`,
     open: (message) =>
       void navigate({
         to: "/d/$channelId",

@@ -244,8 +244,6 @@ export function MessagePane({
     (text: string) => setSearch({ scope: searchScope, text }),
     [searchScope],
   );
-  // What a shortcut asked for, until the field is left empty; else the
-  // remembered choice.
   const [askedWide, setAskedWide] = useState<boolean | null>(null);
   const rememberedWide = useSearchesWide();
   const searchesWide =
@@ -334,8 +332,6 @@ export function MessagePane({
   const leaveSearchEmpty = () => {
     if (!searchText) setAskedWide(null);
   };
-  // Strg/⌘+F searches this conversation instead of the page, with Umschalt
-  // the whole server or all DMs; Strg+K stays the quick switcher (#324).
   // Only a modal dialog blocks it: the desktop drawers are dialogs that
   // stay open.
   const searchByKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
@@ -353,7 +349,6 @@ export function MessagePane({
     event.preventDefault();
     field.focus();
     field.select();
-    // After the focus, which starts with the remembered choice.
     setAskedWide(asked === "wide");
   });
   useEffect(() => {

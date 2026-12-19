@@ -141,12 +141,12 @@ pub struct Place {
     pub fold: bool,
 }
 
-/// `channelTag`, or the DM's person: where a hit is.
+/// Where a hit is: `channelTag`, or `@` and the DM's person.
 fn place_name(client: &Client, channels: &mentions::Channels, channel: Uuid) -> Option<String> {
     match channels.get(&channel) {
         Some(tag) if tag.voice => Some(tag.name.clone()),
         Some(tag) => Some(format!("#{}", tag.name)),
-        None => client.with_state(|s| Some(s.dm(channel)?.peer.shown_name().to_owned())),
+        None => client.with_state(|s| Some(format!("@{}", s.dm(channel)?.peer.shown_name()))),
     }
 }
 
@@ -313,8 +313,6 @@ pub fn show(
         c.muted,
     );
     let back_left = rect.right() - 20.0 - back.width() - 16.0;
-    // Where both have no room in one line, as in a voice channel's chat, it
-    // wraps under the switch.
     if switch_right.is_some_and(|right| right + 8.0 > back_left) {
         mid += SWITCH / 2.0 + 8.0 + 13.0;
     }
@@ -418,8 +416,6 @@ pub fn show(
             Some(pane::Fold::Hidden) => continue,
             None => {}
         }
-        // `p:first-child`: the name, where the hit is and the time, 8 apart
-        // on the name's baseline; the time keeps its room.
         let style = TextStyle::new(13.0, 400.0, 1.5);
         let when = Rich::new(style)
             .push(

@@ -151,14 +151,11 @@ async fn a_server_search_finds_every_channel_the_member_reads(pool: PgPool) {
     for limit in [1, 3, 25] {
         assert_eq!(found_by(&mut bob, &path, limit).await, bobs);
     }
-    // Ada owns the server and reads the limited channel too.
     let adas = found_by(&mut ada, &path, 25).await;
     assert_eq!(adas.len(), 5);
     assert!(adas.contains(&"Kuchen geheim".to_owned()));
-    // A hit names its channel.
     let page = ok(&mut bob, Method::GET, &format!("{path}&limit=1"), None).await;
     assert_eq!(page["messages"][0]["channel_id"], second);
-    // So does the bare id of a hit as the cursor, whatever its channel.
     let newest = page["messages"][0]["id"].as_str().unwrap();
     let older = ok(
         &mut bob,
@@ -179,7 +176,6 @@ async fn a_server_search_finds_every_channel_the_member_reads(pool: PgPool) {
         }
     }
 
-    // Once removed, Bob finds nothing there, and nobody else does.
     let kick = format!("/api/servers/{team}/kick");
     let whom = json!({"user_id": bob.user_id()});
     ok(&mut ada, Method::POST, &kick, Some(whom)).await;
@@ -237,7 +233,6 @@ async fn a_dm_search_covers_the_callers_dms_alone(pool: PgPool) {
     let with_cara = dm(&mut ada, &cara).await;
     let without_ada = dm(&mut bob, &cara).await;
     let (team, text) = server(&mut ada, &mut bob).await;
-    // Dora is no friend: what she writes first is a request.
     join(&mut ada, &mut dora, &team).await;
     let request = dm(&mut dora, &ada).await;
     post(&mut bob, &with_bob, "Kuchen von Bob").await;

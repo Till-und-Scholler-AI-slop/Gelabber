@@ -193,9 +193,7 @@ async fn in_dms(
 /// `$1` the channels, `$2` the query, `$3` and `$4` the cursor, `$5` how many
 /// rows, `$6` the reader, `$7` where their history starts.
 ///
-/// Among the newest 5000 messages of the instance only. A word that is in
-/// many messages fills the page from these without collecting every message
-/// it is in.
+/// Among the newest 5000 messages of the instance only.
 const RECENT: &str = concat!(
     "SELECT ",
     message_columns!("6"),
@@ -214,9 +212,8 @@ const RECENT: &str = concat!(
 
 /// The parameters of [`RECENT`], over all messages.
 ///
-/// Each half of `text_matches` goes through its own index, and the materialized
-/// list keeps the planner from walking the messages back in time instead:
-/// for a word that was common only long ago that takes seconds.
+/// Without the materialized list the planner walks the messages back in
+/// time: 1.9 s among 1 million for a word that was common only long ago.
 const INDEXED: &str = concat!(
     "WITH found AS MATERIALIZED (
        SELECT m.id,m.created_at FROM messages m WHERE m.channel_id=ANY($1) AND ",
