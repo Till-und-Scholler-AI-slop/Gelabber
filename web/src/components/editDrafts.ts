@@ -82,6 +82,7 @@ export function hasText(message: Message): boolean {
   return (
     !message.poll &&
     !message.system &&
+    !message.forward &&
     (message.content !== "" ||
       !(asGif(message.gif) || message.attachments.some((file) => file.voice)))
   );

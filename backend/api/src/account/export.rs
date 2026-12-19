@@ -635,6 +635,7 @@ struct MessageRow {
     gif: Option<sqlx::types::Json<Value>>,
     poll: Option<sqlx::types::Json<Value>>,
     system: Option<sqlx::types::Json<Value>>,
+    forward: Option<sqlx::types::Json<Value>>,
 }
 
 #[derive(FromRow)]
@@ -1417,7 +1418,9 @@ impl Serialize for MessagePages<'_> {
                         "SELECT id, created_at, COALESCE(sender_only_edited_at, edited_at) AS edited_at, \
                                 COALESCE(sender_only_content, content) AS content, reply_to, gif, system, ",
                         crate::messages::polls::poll_json!("1"),
-                        " AS poll \
+                        " AS poll, ",
+                        crate::messages::forwards::forward_json!("1"),
+                        " AS forward \
                          FROM messages m \
                          WHERE author_id = $1 AND channel_id = $2 \
                            AND ($3::timestamptz IS NULL OR (created_at, id) > ($3, $4)) \
@@ -1482,6 +1485,7 @@ impl Serialize for MessagePages<'_> {
                     "gif": message.gif.map(|gif| gif.0),
                     "poll": message.poll.map(|poll| poll.0),
                     "system": message.system.map(|system| system.0),
+                    "forward": message.forward.map(|forward| forward.0),
                     "attachments": attachments,
                 }))?;
             }

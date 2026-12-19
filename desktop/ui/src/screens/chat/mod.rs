@@ -23,6 +23,7 @@ mod file_chips;
 mod files;
 pub(crate) mod format_bar;
 mod formatting;
+mod forward;
 mod gif;
 mod header;
 mod hold;
@@ -108,6 +109,9 @@ struct ChatState {
     picker: emoji::PickerState,
     gif: gif::GifState,
     requests: Vec<ChatRequest>,
+    /// "Nachricht weiterleiten" (GEL-151); it stays when the reader goes on
+    /// to another conversation.
+    forward: Option<forward::ForwardDialog>,
     bootstrapped: bool,
     /// The DM page shown last and the frame it was shown in.
     dm_shown: Option<(Uuid, u64)>,
@@ -1568,6 +1572,8 @@ pub(crate) fn paint_typing(ui: &Ui, rect: Rect, text: &str, style: Option<Typing
 
 #[cfg(test)]
 mod tests_edits;
+#[cfg(test)]
+mod tests_forwards;
 #[cfg(test)]
 mod tests_gifs;
 #[cfg(test)]

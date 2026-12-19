@@ -82,6 +82,14 @@ export const createMessage = (
     },
   }).then(wholeMessage);
 
+/** Sends message `id` on into `channelId`; the server copies its text and
+ *  files (GEL-151). */
+export const forwardMessage = (channelId: string, id: string, nonce: string) =>
+  api<unknown>(`/channels/${channelId}/messages`, {
+    method: "POST",
+    body: { forward_of: id, nonce },
+  }).then(wholeMessage);
+
 /** What an edit changes about the message's files. */
 export type FileEdit = {
   /** The ids of those that go for good (GEL-108). */

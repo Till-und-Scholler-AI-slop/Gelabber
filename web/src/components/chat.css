@@ -423,6 +423,15 @@ button.lr-reply-header:hover .lr-reply-excerpt,
 button.lr-reply-header:focus-visible .lr-reply-excerpt {
   color: var(--lr-text);
 }
+.lr-forward-header {
+  cursor: default;
+}
+.lr-forward-header button {
+  flex-shrink: 0;
+  color: var(--lr-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .lr-message-highlight .lr-message-row {
   background: color-mix(in srgb, var(--lr-accent) 14%, transparent);
   transition: background-color 0.6s ease-out;

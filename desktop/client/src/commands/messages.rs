@@ -2,7 +2,7 @@ use crate::Client;
 use crate::gateway::GatewayStatus;
 use crate::http::ApiError;
 use crate::models::{
-    DroppedMention, FileEdit, NewMessage, NewPoll, PickedGif, PresignRequest, ReplyTo,
+    DroppedMention, FileEdit, NewMessage, NewPoll, PickedGif, PresignRequest, ReplyTo, Sent,
 };
 use crate::outbox::Delivery;
 use crate::store::{
@@ -10,6 +10,34 @@ use crate::store::{
     connection_lost,
 };
 use uuid::Uuid;
+
+/// A conversation a message is forwarded to, with the nonces of the copy
+/// and of the comment after it: the same ones on a retry, for an answer may
+/// only have been lost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ForwardTarget {
+    pub channel: Uuid,
+    pub nonce: Uuid,
+    pub comment_nonce: Uuid,
+}
+
+impl ForwardTarget {
+    pub fn new(channel: Uuid) -> Self {
+        Self {
+            channel,
+            nonce: Uuid::new_v4(),
+            comment_nonce: Uuid::new_v4(),
+        }
+    }
+
+    pub fn forward_op(&self) -> String {
+        format!("forward:{}", self.nonce)
+    }
+
+    pub fn comment_op(&self) -> String {
+        format!("forward_comment:{}", self.comment_nonce)
+    }
+}
 
 /// How often an upload that breaks off goes again by itself while the
 /// gateway is open; breaks without a connection do not count (GEL-306).
@@ -504,6 +532,89 @@ impl Client {
             };
             this.op_in(epoch, op, create).await;
         });
+    }
+
+    /// Forwards the message `of` to each target in turn, each followed by
+    /// `comment` as a message of its own unless it is blank (GEL-151).
+    /// What already went through is not sent again, so a retry sends only
+    /// the rest. Op keys [`ForwardTarget::forward_op`] and
+    /// [`ForwardTarget::comment_op`].
+    pub fn forward_message(&self, of: Uuid, targets: Vec<ForwardTarget>, comment: &str) {
+        let comment = comment.trim().to_owned();
+        let (epoch, todo) = self.write(|s| {
+            let mut start = |op: String| {
+                let open = s.ops.get(&op) != Some(&OpState::Done);
+                if open {
+                    s.ops.insert(op, OpState::Pending);
+                }
+                open
+            };
+            let todo: Vec<_> = targets
+                .into_iter()
+                .map(|to| {
+                    let forward = start(to.forward_op());
+                    (to, forward, !comment.is_empty() && start(to.comment_op()))
+                })
+                .collect();
+            if comment.is_empty() {
+                // No comment this time: drop one that failed on an earlier try.
+                for (to, ..) in &todo {
+                    s.ops.remove(&to.comment_op());
+                }
+            }
+            (s.epoch(), todo)
+        });
+        let http = self.http().clone();
+        let this = self.clone();
+        self.spawn(async move {
+            for (to, forward, say) in todo {
+                if forward {
+                    let work = http.forward_message(to.channel, of, to.nonce);
+                    if !this.forward_step(epoch, to, &to.forward_op(), work).await {
+                        this.write_in(epoch, |s| s.ops.remove(&to.comment_op()));
+                        continue;
+                    }
+                }
+                if say {
+                    let body = NewMessage {
+                        content: comment.clone(),
+                        nonce: Some(to.comment_nonce),
+                        ..NewMessage::default()
+                    };
+                    let work = http.create_message(to.channel, &body);
+                    this.forward_step(epoch, to, &to.comment_op(), work).await;
+                }
+            }
+        });
+    }
+
+    /// Sends one message of a forward and shows it; whether it went through.
+    async fn forward_step(
+        &self,
+        epoch: u64,
+        to: ForwardTarget,
+        op: &str,
+        work: impl Future<Output = Result<Sent, ApiError>>,
+    ) -> bool {
+        let work = async {
+            let sent = work.await;
+            match &sent {
+                Ok(sent) => {
+                    let request = self.write_in(epoch, |s| {
+                        s.apply_message(sent.message.clone());
+                        s.count_request_send(to.channel)
+                    });
+                    self.say_dropped(&sent.dropped_mentions);
+                    if request == Some(true) {
+                        self.load_dm(to.channel);
+                    }
+                }
+                Err(error) if error.code() == "blocked" => self.blocks_changed(),
+                Err(_) => {}
+            }
+            sent
+        };
+        self.op_in(epoch, op, work).await.is_some()
     }
 
     /// A moderator takes reactions off a message (GEL-149): `user`'s, or

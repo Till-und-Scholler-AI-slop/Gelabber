@@ -458,6 +458,9 @@ pub struct Http {
     /// Messages can be pinned (`pins`, GEL-116); a v0.23 server does not say
     /// it (remove in v0.25).
     pins: Arc<AtomicBool>,
+    /// Messages can be forwarded (`message_forwards`, GEL-151); a v0.23
+    /// server does not say it (remove in v0.25).
+    message_forwards: Arc<AtomicBool>,
     update_required: Arc<RwLock<Option<Hook>>>,
     /// A sign-out the server has not confirmed yet; see [`Http::sign_out`].
     held: Arc<RwLock<Option<HeldSignOut>>>,
@@ -567,6 +570,7 @@ impl Http {
             attachment_removal: Arc::new(AtomicBool::new(false)),
             attachment_spoilers: Arc::new(AtomicBool::new(false)),
             pins: Arc::new(AtomicBool::new(false)),
+            message_forwards: Arc::new(AtomicBool::new(false)),
             update_required: Arc::new(RwLock::new(None)),
             held: Arc::new(RwLock::new(None)),
             signing_out,
@@ -1250,6 +1254,8 @@ impl Http {
             self.attachment_spoilers
                 .store(can("attachment_spoilers"), Ordering::Relaxed);
             self.pins.store(can("pins"), Ordering::Relaxed);
+            self.message_forwards
+                .store(can("message_forwards"), Ordering::Relaxed);
         }
     }
 
@@ -1278,6 +1284,11 @@ impl Http {
     /// Whether messages can be pinned.
     pub fn can_pin(&self) -> bool {
         self.pins.load(Ordering::Relaxed)
+    }
+
+    /// Whether messages can be forwarded.
+    pub fn message_forwards(&self) -> bool {
+        self.message_forwards.load(Ordering::Relaxed)
     }
 
     /// The version the server named last; `None` before it named one.
@@ -1782,9 +1793,10 @@ mod tests {
         assert!(!http.attachment_removal());
         assert!(!http.attachment_spoilers());
         assert!(!http.can_pin());
+        assert!(!http.message_forwards());
         // Any other answer that carries a session, a sign-in say.
         let (login, _) = serve(answer(
-            r#"{"user":null,"csrf_token":"d","operator":false,"server_version":"0.16.1","polls":true,"attachment_removal":true,"attachment_spoilers":true,"pins":true}"#,
+            r#"{"user":null,"csrf_token":"d","operator":false,"server_version":"0.16.1","polls":true,"attachment_removal":true,"attachment_spoilers":true,"pins":true,"message_forwards":true}"#,
         ));
         let http = Http::new(&login).unwrap();
         runtime
@@ -1799,6 +1811,7 @@ mod tests {
         assert!(http.attachment_removal());
         assert!(http.attachment_spoilers());
         assert!(http.can_pin());
+        assert!(http.message_forwards());
     }
 
     /// A server that no longer supports this version answers `426

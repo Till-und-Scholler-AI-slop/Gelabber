@@ -18,6 +18,7 @@ mod servers;
 mod session;
 mod voice;
 
+pub use messages::ForwardTarget;
 pub use scheduled::ScheduledChange;
 use uuid::Uuid;
 
@@ -198,6 +199,8 @@ pub(crate) fn record_locale(state: &mut State, locale: String) {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_forwards;
 #[cfg(test)]
 mod tests_pins;
 #[cfg(test)]

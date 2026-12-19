@@ -134,7 +134,11 @@ macro_rules! server_select {
              (SELECT COUNT(*) FROM server_members m WHERE m.server_id = s.id) AS members, \
              COALESCE((SELECT SUM(a.size_bytes) FROM attachments a \
                          JOIN channels c ON c.id = a.channel_id \
-                        WHERE c.server_id = s.id AND a.message_id IS NOT NULL), 0)::bigint \
+                        WHERE c.server_id = s.id AND a.message_id IS NOT NULL \
+                          AND (NOT a.shared OR NOT EXISTS (SELECT 1 FROM attachments o \
+                                  JOIN channels oc ON oc.id = o.channel_id \
+                                 WHERE o.object_key = a.object_key AND o.id < a.id \
+                                   AND oc.server_id = s.id))), 0)::bigint \
                  AS storage_bytes, \
              s.delisted_at IS NOT NULL AS delisted, \
              EXISTS (SELECT 1 FROM server_listings l \

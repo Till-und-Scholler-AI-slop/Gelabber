@@ -1265,7 +1265,7 @@ export function MessageList({
         (dayBreak(items[index - 1], message) ? 40 : 0) +
         (index === newIndex ? 28 : 0) +
         extra +
-        (message.reply && !message.system ? 22 : 0);
+        ((message.reply || message.forward) && !message.system ? 22 : 0);
       const head = isContinued(items[index - 1], message) ? 16 : 60;
       if (message.system) return breaks + 30;
       if (message.poll)

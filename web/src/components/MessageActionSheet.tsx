@@ -9,6 +9,7 @@ import {
   DownloadIcon,
   ExternalIcon,
   FlagIcon,
+  ForwardIcon,
   LinkIcon,
   PencilIcon,
   PinIcon,
@@ -37,6 +38,8 @@ export type MessageActions = {
   /** `quiet` with Shift held: the reply starts without mentioning the
    * author (GEL-228). */
   reply?: (quiet: boolean) => void;
+  /** Into other conversations (GEL-151). */
+  forward?: () => void;
   edit?: () => void;
   copy?: () => void;
   /** The message's address, to send someone. */
@@ -63,12 +66,12 @@ const toast = ({ text, failed }: Copied) =>
 
 /**
  * The entries: a row of quick reactions, what the pressed picture offers
- * (`image`, GEL-132), then reply, edit, view the reactions, copy the text
- * and the link, pin, mark unread, then flag, report, ban the author and delete
- * last. `mine`
- * marks the reactions the viewer already gave; picking one of those takes it
- * back. `link` is where the pressed link goes whose text is its own
- * (GEL-333). Every entry closes the menu through `onDone`.
+ * (`image`, GEL-132), then reply, forward, edit, view the reactions, copy
+ * the text and the link, pin, mark unread, then flag, report, ban the author
+ * and delete last. `mine` marks the reactions the viewer already gave;
+ * picking one of those takes it back. `link` is where the pressed link goes
+ * whose text is its own (GEL-333). Every entry closes the menu through
+ * `onDone`.
  */
 export function MessageActionItems({
   actions,
@@ -176,6 +179,7 @@ export function MessageActionItems({
         actions.reply,
         t("row.replyHint"),
       )}
+      {row(t("forward.action"), <ForwardIcon size={18} />, actions.forward)}
       {row(t("row.edit"), <PencilIcon size={18} />, actions.edit)}
       {row(
         t("menu.viewReactions"),

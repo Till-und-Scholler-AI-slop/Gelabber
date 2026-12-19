@@ -2,6 +2,7 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
+import { CheckIcon } from "./Icons.tsx";
 import { Input } from "./ui/Input.tsx";
 import "./shell.css";
 
@@ -17,6 +18,10 @@ export type PickerOption<T> = {
   icon: ReactNode;
   /** Badges after the name. */
   trailing?: ReactNode;
+  /** In a list where several can be picked: whether this one is. Picking it
+   * again takes it back. */
+  checked?: boolean;
+  disabled?: boolean;
 };
 
 /**
@@ -60,8 +65,10 @@ export function Picker<T>({
       ?.scrollIntoView({ block: "nearest" });
   }, [id, activeOption]);
 
+  const several = options.some((option) => option.checked !== undefined);
+
   const pick = (option: PickerOption<T> | undefined) => {
-    if (option && !busy) onPick(option);
+    if (option && !option.disabled && !busy) onPick(option);
   };
 
   return (
@@ -107,6 +114,7 @@ export function Picker<T>({
           id={listId}
           role="listbox"
           aria-label={label}
+          aria-multiselectable={several || undefined}
           className="shell-picker-list"
         >
           {options.map((option, index) => (
@@ -114,7 +122,8 @@ export function Picker<T>({
               key={option.id}
               id={optionId(option)}
               role="option"
-              aria-selected={index === current}
+              aria-selected={option.checked ?? index === current}
+              aria-disabled={option.disabled || undefined}
               className={`shell-picker-option${index === current ? " is-active" : ""}`}
               onPointerMove={() => setActive(index)}
               // Keeps focus (and the keyboard on a phone) in the field.
@@ -132,6 +141,11 @@ export function Picker<T>({
                 ) : null}
               </span>
               {option.trailing}
+              {option.checked ? (
+                <span className="shell-picker-check">
+                  <CheckIcon size={16} />
+                </span>
+              ) : null}
             </li>
           ))}
         </ul>

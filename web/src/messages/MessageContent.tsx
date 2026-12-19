@@ -1,4 +1,3 @@
-import { useRouter, type AnyRouter } from "@tanstack/react-router";
 import {
   Fragment,
   useCallback,
@@ -23,6 +22,7 @@ import type { ServerEmoji } from "../servers/types.ts";
 import { isPlainClick } from "../components/plainClick.ts";
 import { copyText } from "../servers/clipboard.ts";
 import { ownOrigin, parseAppLink } from "./appLinks.ts";
+import { useOpenInApp } from "./useOpenInApp.ts";
 import { CodeText } from "./CodeText.tsx";
 import { codeTokens } from "./codeTokens.ts";
 import { emojiRuns, isJumbo } from "./emojiText.ts";
@@ -83,21 +83,7 @@ export function MessageContent({
   const locale = useCurrentLocale();
   const emojiTitle = useEmojiTitles();
   const loadTitles = useCallback(() => void loadEmojiTitles(locale), [locale]);
-  // Not there where the text is drawn outside the app (tests).
-  const router = useRouter({ warn: false }) as AnyRouter | undefined;
-  const openInApp = useCallback(
-    (path: string) => {
-      if (!router) return false;
-      const { pathname } = router.state.location;
-      // A message of this conversation: no second entry of the same page.
-      void router.navigate({
-        href: path,
-        replace: path.split(/[?#]/)[0] === pathname,
-      });
-      return true;
-    },
-    [router],
-  );
+  const openInApp = useOpenInApp();
   // The same elements while nothing changed: a list re-renders its rows on
   // every new message, and React then skips this text instead of building
   // it again, with a span for each emoji (GEL-522).

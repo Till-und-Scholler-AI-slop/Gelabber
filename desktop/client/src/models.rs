@@ -1952,13 +1952,48 @@ pub struct Message {
     /// The server wrote the message (GEL-90), not its author.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system: Option<SystemMessage>,
+    /// The message is a forwarded copy of another (GEL-151).
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub forward: Option<Forward>,
+}
+
+/// What a forwarded message was copied from.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Forward {
+    /// When the original was written.
+    pub created_at: Timestamp,
+    /// Absent for a reader without access to the original's conversation.
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub origin: Option<ForwardOrigin>,
+}
+
+/// Where the original of a forwarded message is; a direct message has
+/// neither server nor channel name.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ForwardOrigin {
+    #[serde(default)]
+    pub server_id: Option<Uuid>,
+    pub channel_id: Uuid,
+    #[serde(default)]
+    pub channel_name: Option<String>,
+    pub message_id: Uuid,
 }
 
 impl Message {
     /// There is text to edit: a GIF alone has none, a voice message takes
-    /// none, and nobody edits a poll or a line of the server's.
+    /// none, and nobody edits a poll, a line of the server's or a forwarded
+    /// message.
     pub fn text_editable(&self) -> bool {
         self.voice().is_none()
+            && self.forward.is_none()
             && (self.gif.is_none() || !self.content.is_empty())
             && !self.is_plain()
     }
@@ -4580,6 +4615,49 @@ mod tests {
         drop(_german);
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(peer.shown_name(), "Deleted user");
+    }
+
+    /// GEL-151: a server before v0.24 sends no `forward`, and one who cannot
+    /// see the original's conversation gets no `origin`; what this client
+    /// cannot read hides no message.
+    #[test]
+    fn a_forwarded_message_says_what_it_was_copied_from() {
+        let id = Uuid::from_u128(7);
+        let read = |forward: serde_json::Value| -> Message {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "channel_id": id, "author": {"id": id, "name": "Lena"},
+                "content": "Hallo", "created_at": "2026-12-19T12:00:00Z",
+                "revision": 0, "created_order": 1, "forward": forward,
+            }))
+            .unwrap()
+        };
+        assert!(read(serde_json::Value::Null).text_editable());
+        assert_eq!(read("?".into()).forward, None);
+
+        let at = "2026-12-01T09:00:00Z";
+        for hidden in [
+            serde_json::json!({"created_at": at}),
+            serde_json::json!({"created_at": at, "origin": null}),
+            serde_json::json!({"created_at": at, "origin": {"channel_id": 1}}),
+        ] {
+            let message = read(hidden);
+            assert!(!message.text_editable());
+            assert_eq!(message.forward.unwrap().origin, None);
+        }
+
+        let origin = |origin: serde_json::Value| {
+            read(serde_json::json!({"created_at": at, "origin": origin}))
+                .forward
+                .and_then(|f| f.origin)
+                .unwrap()
+        };
+        let channel = origin(serde_json::json!({
+            "server_id": id, "channel_id": id, "channel_name": "allgemein", "message_id": id,
+        }));
+        assert_eq!(channel.server_id, Some(id));
+        assert_eq!(channel.channel_name.as_deref(), Some("allgemein"));
+        let dm = origin(serde_json::json!({"channel_id": id, "message_id": id}));
+        assert_eq!((dm.server_id, dm.channel_name), (None, None));
     }
 
     /// GEL-349: a server without emoji of its own and a v0.22 server, which

@@ -116,6 +116,12 @@ describe("editing from outside the row", () => {
       system: { kind: "poll_ended", params: {} },
     });
     expect(lastEditable([...items, poll, line], "u1")?.id).toBe("m1");
+    const forward = {
+      ...items[0]!,
+      id: "m9",
+      forward: { created_at: "2026-09-13T00:00:00Z" },
+    };
+    expect(lastEditable([...items, forward], "u1")?.id).toBe("m1");
     const voice = message("m8", "u1", "", {
       attachments: [
         {

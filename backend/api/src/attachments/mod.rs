@@ -1000,6 +1000,56 @@ pub async fn bind_to_message(
     Ok(bound)
 }
 
+/// Gives `message_id`, a forward by `uploader_id` in `channel_id` (GEL-151),
+/// the attachments of `source` as everyone reads them: rows of its own that
+/// name the same stored files. Nothing is uploaded and no quota used. The
+/// source's rows stay locked until the commit, so their files cannot be
+/// cleaned up before the copies are there (`cleanup::release_shared`).
+pub async fn share(
+    tx: &mut Transaction<'_, Postgres>,
+    source: Uuid,
+    message_id: Uuid,
+    channel_id: Uuid,
+    uploader_id: Uuid,
+) -> Result<Vec<Attachment>, ApiError> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM attachments WHERE message_id = $1 ORDER BY id FOR UPDATE",
+    )
+    .bind(source)
+    .fetch_all(&mut **tx)
+    .await?;
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query("UPDATE attachments SET shared = true WHERE id = ANY($1) AND NOT shared")
+        .bind(&ids)
+        .execute(&mut **tx)
+        .await?;
+    // `created_at` keeps the files' order; `expires_at` is how long the
+    // upload link could still write to the stored file.
+    sqlx::query(
+        "INSERT INTO attachments \
+             (message_id, channel_id, uploader_id, object_key, filename, content_type, size_bytes, \
+              quota_state, shared, created_at, expires_at, width, height, placeholder, \
+              placeholder_version, animated, thumb_type, media_version, description, spoiler, \
+              voice, duration_ms, waveform) \
+         SELECT $2, $3, $4, object_key, filename, content_type, size_bytes, \
+              'unused', true, \
+              now() + row_number() OVER (ORDER BY created_at, id) * interval '1 microsecond', \
+              expires_at, width, height, placeholder, \
+              placeholder_version, animated, thumb_type, media_version, description, spoiler, \
+              voice, duration_ms, waveform \
+         FROM attachments WHERE id = ANY($1)",
+    )
+    .bind(&ids)
+    .bind(message_id)
+    .bind(channel_id)
+    .bind(uploader_id)
+    .execute(&mut **tx)
+    .await?;
+    for_message(&mut **tx, message_id).await
+}
+
 /// Gives pending uploads to the new scheduled message `scheduled_id`
 /// (GEL-96), in its transaction: they stay until it is sent or deleted.
 /// They count as used, like those of a sent message. `check_uploads` has
