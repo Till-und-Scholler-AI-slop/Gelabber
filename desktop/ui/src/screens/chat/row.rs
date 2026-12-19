@@ -13,6 +13,8 @@ use uuid::Uuid;
 
 use super::attachments::{self, Media, MediaAction, Previews};
 use super::content::{self, ContentAction, Laid, Mentions};
+use super::draft_field::DraftField;
+use super::draft_look::{Draft, Names};
 use super::mentions;
 use super::reactions::{self, ChipAction, Chips, Shown};
 use super::suggest::{self, Suggestions, Took};
@@ -170,7 +172,7 @@ pub struct RowCx<'a> {
     pub images: &'a Images,
     pub reactions: Vec<Shown>,
     /// The draft while this row is being edited.
-    pub edit: Option<&'a str>,
+    pub edit: Option<Draft<'a>>,
     /// Why that draft cannot be saved.
     pub edit_error: Option<&'a str>,
     /// The editor's `@…` suggestions; empty unless this row is edited.
@@ -431,8 +433,8 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
     if let Some(draft) = cx.edit {
         // As many lines as the draft wraps to inside the field's padding;
         // past 400 the field scrolls.
-        let mut job = crate::text::job(draft, EDIT, c.text, Some(column - 2.0 - 18.0));
-        job.keep_trailing_whitespace = true;
+        let wrap = column - 2.0 - 18.0;
+        let job = draft.look(ui.ctx()).job(&theme, EDIT, wrap);
         let lines = ui.fonts_mut(|f| f.layout_job(job)).rows.len().max(1) as f32;
         let editor = (lines * EDIT.line_px() + 18.0).clamp(50.75, 400.0);
         // Form: margin-top 4, gap 6, then the actions line: its buttons
@@ -1203,9 +1205,9 @@ pub fn paint(
             actions.push(RowAction::Cancel(msg.id));
         }
     }
-    if let (Some((y, editor_h)), Some(edit)) = (layout.edit, edit) {
+    if let (Some((y, editor_h)), Some(edit), Some(drawn)) = (layout.edit, edit, cx.edit) {
         let rect = Rect::from_min_size(pos2(x, top + y), vec2(column, editor_h));
-        paint_editor(ui, cx, rect, edit, &mut actions);
+        paint_editor(ui, cx, rect, edit, drawn.names, &mut actions);
     }
     // The hover bar sits over the row's top edge, above the previous row.
     if (hovered || menu_open)
@@ -1324,7 +1326,14 @@ pub(super) fn editor_id(message: Uuid) -> egui::Id {
 
 /// The editor with its field at `rect`, its suggestions above it and its
 /// actions below.
-fn paint_editor(ui: &mut Ui, cx: &RowCx, rect: Rect, edit: Editing, actions: &mut Vec<RowAction>) {
+fn paint_editor(
+    ui: &mut Ui,
+    cx: &RowCx,
+    rect: Rect,
+    edit: Editing,
+    names: Names,
+    actions: &mut Vec<RowAction>,
+) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let (id, error) = (cx.msg.id, cx.edit_error);
@@ -1377,14 +1386,8 @@ fn paint_editor(ui: &mut Ui, cx: &RowCx, rect: Rect, edit: Editing, actions: &mu
     if focused {
         super::format_bar::keys(ui.ctx(), edit_id, draft);
     }
-    let color = c.text;
-    let mut layouter = move |ui: &Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
-        let mut job = crate::text::job(buf.as_str(), EDIT, color, Some(wrap));
-        job.keep_trailing_whitespace = true;
-        ui.fonts_mut(|f| f.layout_job(job))
-    };
     let inner = rect.shrink(1.0);
-    let output = ui
+    let shown = ui
         .scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
             ui.set_clip_rect(inner.intersect(ui.clip_rect()));
             egui::ScrollArea::vertical()
@@ -1392,9 +1395,16 @@ fn paint_editor(ui: &mut Ui, cx: &RowCx, rect: Rect, edit: Editing, actions: &mu
                 .max_height(inner.height())
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    egui::TextEdit::multiline(draft)
-                        .id(edit_id)
-                        .frame(egui::Frame::NONE.inner_margin(egui::Margin {
+                    let field = DraftField {
+                        id: edit_id,
+                        style: EDIT,
+                        names: Names {
+                            picked: &state.picked,
+                            ..names
+                        },
+                    };
+                    field.show(ui, draft, |edit| {
+                        edit.frame(egui::Frame::NONE.inner_margin(egui::Margin {
                             left: 9,
                             right: 9,
                             top: 7,
@@ -1402,13 +1412,13 @@ fn paint_editor(ui: &mut Ui, cx: &RowCx, rect: Rect, edit: Editing, actions: &mu
                         }))
                         .desired_width(inner.width())
                         .min_size(inner.size())
-                        .layouter(&mut layouter)
-                        .show(ui)
+                    })
                 })
                 .inner
         })
         .inner;
-    super::field_menu::show(ui, &output);
+    super::field_menu::show(ui, &shown);
+    let output = shown.output;
     if let Some(range) = output.cursor_range {
         let caret = (range.primary.index == range.secondary.index).then_some(range.primary.index.0);
         if caret != state.last_caret {
@@ -1876,6 +1886,11 @@ mod tests {
         let images =
             Images::new(gelabber_client::Client::new("http://127.0.0.1:9").expect("client"));
         let long = "Wort ".repeat(80);
+        let plain_names = Names {
+            members: &[],
+            picked: &HashMap::new(),
+            keywords: false,
+        };
         let ctx = egui::Context::default();
         crate::fonts::install(&ctx);
         let mut heights = Vec::new();
@@ -1904,7 +1919,7 @@ mod tests {
                     copied: None,
                     images: &images,
                     reactions: Vec::new(),
-                    edit: Some(draft),
+                    edit: Some(plain_names.of(draft)),
                     edit_error: error,
                     edit_suggestions: &suggest::NONE,
                     highlight: 0.0,
@@ -1989,6 +2004,7 @@ mod tests {
                     let (names, revealed) = Default::default();
                     let suggestions = state.suggestions(ui.ctx());
                     let mut draft = state.draft.clone();
+                    let picked = state.ui.picked.clone();
                     let cx = RowCx {
                         msg: &msg,
                         continued: false,
@@ -2008,7 +2024,14 @@ mod tests {
                         copied: None,
                         images: &images,
                         reactions: Vec::new(),
-                        edit: Some(&state.draft),
+                        edit: Some(
+                            Names {
+                                members: &state.members,
+                                picked: &picked,
+                                keywords: false,
+                            }
+                            .of(&state.draft),
+                        ),
                         edit_error: None,
                         edit_suggestions: &suggestions,
                         quick: &[],
@@ -2075,6 +2098,18 @@ mod tests {
         harness.get_by_label("Fett").click();
         harness.run_steps(3);
         assert_eq!(harness.state().draft, "Hallo Welt");
+    }
+
+    /// GEL-336: the editor takes a mention as one, as the composer does.
+    #[test]
+    fn the_editor_deletes_a_mention_as_one() {
+        let mut harness = editor();
+        type_text(&mut harness, "@Tom");
+        press(&mut harness, egui::Key::ArrowLeft);
+        type_text(&mut harness, "x ");
+        assert_eq!(harness.state().draft, "Hallo x @Tom");
+        press(&mut harness, egui::Key::Delete);
+        assert_eq!(harness.state().draft, "Hallo x ");
     }
 
     #[test]

@@ -5,12 +5,11 @@
 //! event that Strg+X, Strg+C or Strg+V sends.
 
 use egui::text::CCursorRange;
-use egui::text_edit::TextEditOutput;
 use egui::{Pos2, Rect, Sense, Ui, ViewportCommand};
 use gelabber_i18n::common;
 
+use super::draft_field::Shown;
 use crate::screens::shell::row_menu::{self, RowLook};
-use crate::theme::Theme;
 use crate::widgets::Popover;
 
 /// The row's width: the popover's least one inside its padding and border.
@@ -48,10 +47,11 @@ impl Entry {
     }
 }
 
-/// Runs the menu of the field that `output` shows. Call it right after the
+/// Runs the menu of the `shown` field. Call it right after the
 /// field, in every frame.
-pub(super) fn show(ui: &Ui, output: &TextEditOutput) {
+pub(super) fn show(ui: &Ui, shown: &Shown) {
     let ctx = ui.ctx();
+    let output = &shown.output;
     let response = &output.response;
     let field_id = response.id;
     let data_id = field_id.with("field-menu");
@@ -90,13 +90,15 @@ pub(super) fn show(ui: &Ui, output: &TextEditOutput) {
     if let Some((at, _)) = field.open {
         field.open = Some((at, frame));
         let selection = field.selection.filter(|s| !s.is_empty());
-        if !response.has_focus() {
-            paint_selection(ui, output, selection);
+        // egui paints none without the focus, and a browser's stays in
+        // sight under its menu.
+        if let Some(selection) = selection.filter(|_| !response.has_focus()) {
+            shown.draw_again(ui, selection, false);
         }
         let text = output.galley.text();
         let mut picked = None;
         row_menu::walk(ui, 0, &[0, 1, 2, 3]);
-        let shown = Popover::new(("field-menu", field_id), Rect::from_pos(at)).show(ctx, |ui| {
+        let popover = Popover::new(("field-menu", field_id), Rect::from_pos(at)).show(ctx, |ui| {
             let name = ui.interact(ui.max_rect(), data_id.with("name"), Sense::hover());
             crate::widgets::announce(&name, egui::Role::Menu, common::field_menu());
             ui.spacing_mut().item_spacing.y = 2.0;
@@ -117,8 +119,8 @@ pub(super) fn show(ui: &Ui, output: &TextEditOutput) {
                 }
             }
         });
-        let escaped = shown.is_none() && ui.input(|i| i.key_pressed(egui::Key::Escape));
-        if shown.is_none() || picked.is_some() {
+        let escaped = popover.is_none() && ui.input(|i| i.key_pressed(egui::Key::Escape));
+        if popover.is_none() || picked.is_some() {
             field.open = None;
         }
         if escaped || picked.is_some() {
@@ -138,24 +140,4 @@ pub(super) fn show(ui: &Ui, output: &TextEditOutput) {
         }
     }
     ctx.data_mut(|d| d.insert_temp(data_id, field));
-}
-
-/// The selection as the field shows it with the focus: egui paints none
-/// without, and a browser's stays in sight under its menu.
-fn paint_selection(ui: &Ui, output: &TextEditOutput, selection: Option<CCursorRange>) {
-    let Some(selection) = selection else {
-        return;
-    };
-    let theme = Theme::of(ui.ctx());
-    let mut galley = output.galley.clone();
-    egui::text_selection::visuals::paint_text_selection(
-        &mut galley,
-        ui.visuals(),
-        &selection,
-        None,
-    );
-    let clip = output.response.interact_rect;
-    let painter = ui.painter().with_clip_rect(clip);
-    painter.rect_filled(clip, 0.0, theme.field.bg);
-    painter.galley(output.galley_pos, galley, theme.c.text);
 }

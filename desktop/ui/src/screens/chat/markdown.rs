@@ -142,6 +142,16 @@ impl Mark {
         }
     }
 
+    fn piece(self) -> Piece {
+        match self {
+            Self::Strong => Piece::Strong,
+            Self::Underline => Piece::Underline,
+            Self::Strike => Piece::Strike,
+            Self::Spoiler => Piece::Spoiler,
+            Self::EmStar | Self::EmUnderscore => Piece::Em,
+        }
+    }
+
     fn node(self, children: Vec<Inline>) -> Inline {
         match self {
             Self::Strong => Inline::Strong(children),
@@ -197,15 +207,52 @@ fn string(src: &[char]) -> String {
     src.iter().collect()
 }
 
+/// What the parser tells its listener it found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Piece {
+    /// A mark, a fence with its language or what starts a marked line.
+    Mark,
+    Strong,
+    Em,
+    Underline,
+    Strike,
+    Spoiler,
+    Code,
+    /// A mention, channel or time written as its token.
+    Token,
+    /// `@everyone` or `@here`.
+    Keyword,
+}
+
+/// Told where in the source, in chars, the parser finds what (a draft's
+/// look is made of it, GEL-336).
+pub type Listener<'a> = &'a mut dyn FnMut(Range<usize>, Piece);
+
 /// The message as blocks; an empty message has none.
 pub fn parse_message(src: &str) -> Vec<Block> {
     let src: Vec<char> = src.chars().collect();
+    parse_told(&src, &mut |_, _| {})
+}
+
+/// [`parse_message`], telling `tell` what it finds.
+pub fn parse_told(src: &[char], tell: Listener) -> Vec<Block> {
     let mut blocks = Vec::new();
-    for part in message_parts(&src) {
-        match part.code {
-            Some(code) => blocks.push(code),
-            None => push_text(&mut blocks, &string(&src[part.from..part.to])),
+    for part in message_parts(src) {
+        let Some(code) = part.code else {
+            let text = string(&src[part.from..part.to]);
+            push_text(&mut blocks, &text, &mut |at, piece| {
+                tell(part.from + at.start..part.from + at.end, piece);
+            });
+            continue;
+        };
+        if let Block::CodeBlock { lang, .. } = &code {
+            let fence = part.from + usize::from(src[part.from] == '\n');
+            let body = fence + 3 + lang.as_ref().map_or(0, |lang| lang.chars().count());
+            tell(fence..body, Piece::Mark);
+            tell(body..part.to - 3, Piece::Code);
+            tell(part.to - 3..part.to, Piece::Mark);
         }
+        blocks.push(code);
     }
     blocks
 }
@@ -293,38 +340,48 @@ fn code_block(body: &[char]) -> Option<Block> {
 }
 
 /// Text between code blocks, run by run.
-fn push_text(blocks: &mut Vec<Block>, text: &str) {
+fn push_text(blocks: &mut Vec<Block>, text: &str, tell: Listener) {
     // Whether the last run went into the list that ends `blocks`.
     let mut in_list = false;
+    let mut next = 0;
     for run in line_runs(text) {
         let open = std::mem::replace(&mut in_list, run.is_item());
-        let (nested, start, text) = match run.content {
+        let from = next;
+        let to = from + run.length;
+        next = to + 1;
+        let (nested, start, children) = match run.content {
             Content::Paragraph(lines) => {
                 let joined = lines.join("\n");
                 if !joined.is_empty() {
-                    blocks.push(Block::Paragraph(parse_inline(&joined)));
+                    blocks.push(Block::Paragraph(inline_at(&joined, from, tell)));
                 }
                 continue;
             }
             Content::Quote(lines) => {
-                blocks.push(Block::Quote(parse_inline(&lines.join("\n"))));
+                blocks.push(Block::Quote(quote_at(&lines, from, tell)));
                 continue;
             }
-            Content::Marked(MarkedLine::Heading(level, text)) => {
-                blocks.push(Block::Heading(level, parse_inline(text)));
-                continue;
+            Content::Marked(marked) => {
+                let text = to - marked.text().chars().count();
+                tell(from..text, Piece::Mark);
+                match marked {
+                    MarkedLine::Heading(level, line) => {
+                        tell(text..to, Piece::Strong);
+                        blocks.push(Block::Heading(level, inline_at(line, text, tell)));
+                        continue;
+                    }
+                    MarkedLine::Subtext(line) => {
+                        blocks.push(Block::Subtext(inline_at(line, text, tell)));
+                        continue;
+                    }
+                    MarkedLine::Item {
+                        nested,
+                        start,
+                        text: line,
+                    } => (nested, start, inline_at(line, text, tell)),
+                }
             }
-            Content::Marked(MarkedLine::Subtext(text)) => {
-                blocks.push(Block::Subtext(parse_inline(text)));
-                continue;
-            }
-            Content::Marked(MarkedLine::Item {
-                nested,
-                start,
-                text,
-            }) => (nested, start, text),
         };
-        let children = parse_inline(text);
         let same_kind = |other: ListStart| other.is_some() == start.is_some();
         let list = match blocks.last_mut() {
             Some(Block::List(list)) if open => Some(list),
@@ -358,6 +415,40 @@ fn push_text(blocks: &mut Vec<Block>, text: &str) {
     }
 }
 
+/// The inline text of `text`, which starts at `from`.
+fn inline_at(text: &str, from: usize, tell: Listener) -> Vec<Inline> {
+    let chars: Vec<char> = text.chars().collect();
+    inline(&chars, 0, &mut |at, piece| {
+        tell(from + at.start..from + at.end, piece);
+    })
+}
+
+/// The inline text of a quote that starts at `from`, its lines joined
+/// without their marks.
+fn quote_at(lines: &[QuoteLine], from: usize, tell: Listener) -> Vec<Inline> {
+    let mut joined = Vec::new();
+    // Where each line's text starts, joined and in the source.
+    let mut starts = Vec::new();
+    let mut at = from;
+    for line in lines {
+        if !starts.is_empty() {
+            joined.push('\n');
+        }
+        tell(at..at + line.prefix, Piece::Mark);
+        at += line.prefix;
+        starts.push((joined.len(), at));
+        joined.extend(line.text.chars());
+        at += joined.len() - starts[starts.len() - 1].0 + 1;
+    }
+    let source = |i: usize| {
+        let line = starts.partition_point(|(start, _)| *start <= i) - 1;
+        starts[line].1 + i - starts[line].0
+    };
+    inline(&joined, 0, &mut |at, piece| {
+        tell(source(at.start)..source(at.end - 1) + 1, piece);
+    })
+}
+
 /// Lines that inline formatting reads as one.
 struct Run<'a> {
     content: Content<'a>,
@@ -368,8 +459,14 @@ struct Run<'a> {
 /// A run's text, without the line marks.
 enum Content<'a> {
     Paragraph(Vec<&'a str>),
-    Quote(Vec<&'a str>),
+    Quote(Vec<QuoteLine<'a>>),
     Marked(MarkedLine<'a>),
+}
+
+struct QuoteLine<'a> {
+    /// How many chars quote it.
+    prefix: usize,
+    text: &'a str,
 }
 
 impl Run<'_> {
@@ -410,24 +507,26 @@ fn line_runs(text: &str) -> Vec<Run<'_>> {
             runs.push(Run { content, length });
             continue;
         }
-        let shown = quoted.unwrap_or(line);
-        match runs
+        let quoted = quoted.map(|text| QuoteLine {
+            prefix: line.len() - text.len(),
+            text,
+        });
+        let last = runs
             .last_mut()
-            .map(|run| (&mut run.content, &mut run.length))
-        {
-            Some((Content::Quote(lines), so_far)) if quoted.is_some() => {
-                lines.push(shown);
+            .map(|run| (&mut run.content, &mut run.length));
+        match (quoted, last) {
+            (Some(quoted), Some((Content::Quote(lines), so_far))) => {
+                lines.push(quoted);
                 *so_far += 1 + length;
             }
-            Some((Content::Paragraph(lines), so_far)) if quoted.is_none() => {
-                lines.push(shown);
+            (None, Some((Content::Paragraph(lines), so_far))) => {
+                lines.push(line);
                 *so_far += 1 + length;
             }
-            _ => {
-                let content = if quoted.is_some() {
-                    Content::Quote(vec![shown])
-                } else {
-                    Content::Paragraph(vec![shown])
+            (quoted, _) => {
+                let content = match quoted {
+                    Some(quoted) => Content::Quote(vec![quoted]),
+                    None => Content::Paragraph(vec![line]),
                 };
                 runs.push(Run { content, length });
             }
@@ -444,6 +543,15 @@ enum MarkedLine<'a> {
         start: ListStart,
         text: &'a str,
     },
+}
+
+impl<'a> MarkedLine<'a> {
+    /// The line without its mark.
+    fn text(&self) -> &'a str {
+        match self {
+            Self::Heading(_, text) | Self::Subtext(text) | Self::Item { text, .. } => text,
+        }
+    }
 }
 
 /// The line as a heading, subtext or list item; `None` when it is none.
@@ -487,12 +595,7 @@ pub fn line_prefix(line: &str) -> usize {
     if line.starts_with(">>> ") {
         return 4;
     }
-    marked_line(line).map_or(0, |marked| {
-        let (MarkedLine::Heading(_, text)
-        | MarkedLine::Subtext(text)
-        | MarkedLine::Item { text, .. }) = marked;
-        line.len() - text.len()
-    })
+    marked_line(line).map_or(0, |marked| line.len() - marked.text().len())
 }
 
 /// The lines that share a spoiler or a code span with another line. They
@@ -620,11 +723,10 @@ fn escapes(src: &[char], i: usize) -> bool {
 }
 
 pub fn parse_inline(src: &str) -> Vec<Inline> {
-    let chars: Vec<char> = src.chars().collect();
-    inline(&chars, 0)
+    inline_at(src, 0, &mut |_, _| {})
 }
 
-fn inline(src: &[char], depth: usize) -> Vec<Inline> {
+fn inline(src: &[char], depth: usize, tell: Listener) -> Vec<Inline> {
     let mut out = Vec::new();
     let mut text = String::new();
     let push = |out: &mut Vec<Inline>, text: &mut String, node: Inline| {
@@ -650,6 +752,9 @@ fn inline(src: &[char], depth: usize) -> Vec<Inline> {
                     i += run;
                 }
                 Some(end) => {
+                    tell(i..i + run, Piece::Mark);
+                    tell(i + run..end - run, Piece::Code);
+                    tell(end - run..end, Piece::Mark);
                     let mut code = string(&src[i + run..end - run]);
                     if code.chars().count() > 2
                         && code.starts_with(' ')
@@ -666,6 +771,7 @@ fn inline(src: &[char], depth: usize) -> Vec<Inline> {
         }
         if c == '<' {
             if let Some((node, len)) = token_at(src, i) {
+                tell(i..i + len, Piece::Token);
                 push(&mut out, &mut text, node);
                 i += len;
                 continue;
@@ -688,7 +794,7 @@ fn inline(src: &[char], depth: usize) -> Vec<Inline> {
         }
         if let Some(masked) = masked_link_at(src, i) {
             let mut shown = String::new();
-            text_of(&inline(masked.label, depth + 1), &mut shown);
+            text_of(&inline(masked.label, depth + 1, &mut |_, _| {}), &mut shown);
             let link = Inline::Link {
                 href: masked.href,
                 text: shown,
@@ -706,6 +812,7 @@ fn inline(src: &[char], depth: usize) -> Vec<Inline> {
                         .get(end)
                         .is_some_and(|n| n.is_alphanumeric() || "_@-".contains(*n));
                     if !blocked {
+                        tell(i..end, Piece::Keyword);
                         push(&mut out, &mut text, node);
                         i = end;
                         continue 'outer;
@@ -743,9 +850,15 @@ fn inline(src: &[char], depth: usize) -> Vec<Inline> {
                 let Some(close) = close.filter(|&c| c > from) else {
                     continue;
                 };
-                let children = inline(&src[from..close], depth + 1);
+                let end = close + mark.text().len();
+                tell(i..from, Piece::Mark);
+                tell(from..close, mark.piece());
+                tell(close..end, Piece::Mark);
+                let children = inline(&src[from..close], depth + 1, &mut |at, piece| {
+                    tell(from + at.start..from + at.end, piece);
+                });
                 push(&mut out, &mut text, mark.node(children));
-                i = close + mark.text().len();
+                i = end;
                 continue 'outer;
             }
         }

@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use egui::{Color32, Rect, Sense, Stroke, StrokeKind, TextBuffer, Ui, Vec2, pos2, vec2};
+use egui::{Color32, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use gelabber_client::{
     ApiError, AttachmentLimits, MessageContext, OutgoingFile, PendingMessage, PickedGif,
 };
@@ -15,6 +15,8 @@ use uuid::Uuid;
 
 use super::attachments::format_size;
 use super::commands::{self, CommandContext, Plan};
+use super::draft_field::DraftField;
+use super::draft_look::Names;
 use super::emoji_codes::draft_to_wire;
 use super::files;
 use super::mentions::Member;
@@ -27,7 +29,7 @@ use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
 
 /// `CONTENT_MAX` (messages/rules.ts).
-const CONTENT_MAX: i64 = 2000;
+pub(super) const CONTENT_MAX: i64 = 2000;
 const DRAFT: TextStyle = TextStyle::new(14.5, 400.0, 22.0 / 14.5);
 /// The row's padding around the draft and its buttons.
 const ROW_PAD: f32 = 5.0 + 5.0;
@@ -241,6 +243,16 @@ pub struct ComposerInput<'a> {
     pub limits: gelabber_client::AttachmentLimits,
 }
 
+impl<'a> ComposerInput<'a> {
+    fn names(&self, picked: &'a HashMap<String, Uuid>) -> Names<'a> {
+        Names {
+            members: self.members,
+            picked,
+            keywords: self.keywords,
+        }
+    }
+}
+
 /// What a restart keeps of a composer: the text and what it answers
 /// (GEL-342).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -420,8 +432,8 @@ fn draft_height(
     width: f32,
 ) -> f32 {
     let wrap = draft_width(input, width) - 12.0;
-    let mut job = crate::text::job(&state.draft, DRAFT, Color32::WHITE, Some(wrap));
-    job.keep_trailing_whitespace = true;
+    let look = input.names(&state.picked).of(&state.draft).look(ctx);
+    let job = look.job(&Theme::of(ctx), DRAFT, wrap);
     let rows = ctx.fonts_mut(|f| f.layout_job(job)).rows.len().max(1);
     (rows as f32 * DRAFT.line_px() + 12.0).clamp(DRAFT_MIN, draft_cap(input.page_height))
 }
@@ -1124,12 +1136,6 @@ pub fn show(
         state.reply = None;
         state.focus = true;
     }
-    let color = c.text;
-    let mut layouter = move |ui: &Ui, buf: &dyn TextBuffer, wrap: f32| {
-        let mut job = crate::text::job(buf.as_str(), DRAFT, color, Some(wrap));
-        job.keep_trailing_whitespace = true;
-        ui.fonts_mut(|f| f.layout_job(job))
-    };
     if !focused && takes_typing(ui.ctx()) {
         // Before the field runs: it types the letter in this same frame.
         ui.memory_mut(|m| m.request_focus(edit_id));
@@ -1138,7 +1144,7 @@ pub fn show(
     if focused {
         super::format_bar::keys(ui.ctx(), edit_id, &mut state.draft);
     }
-    let output = ui
+    let field_shown = ui
         .scope_builder(egui::UiBuilder::new().max_rect(text_rect), |ui| {
             egui::ScrollArea::vertical()
                 .id_salt(edit_id.with("scroll"))
@@ -1146,9 +1152,13 @@ pub fn show(
                 .auto_shrink([false, false])
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .show(ui, |ui| {
-                    egui::TextEdit::multiline(&mut state.draft)
-                        .id(edit_id)
-                        .frame(egui::Frame::NONE.inner_margin(egui::Margin {
+                    let field = DraftField {
+                        id: edit_id,
+                        style: DRAFT,
+                        names: input.names(&state.picked),
+                    };
+                    field.show(ui, &mut state.draft, |edit| {
+                        edit.frame(egui::Frame::NONE.inner_margin(egui::Margin {
                             left: 6,
                             right: 6,
                             top: 6,
@@ -1161,13 +1171,13 @@ pub fn show(
                             egui::Modifiers::SHIFT,
                             egui::Key::Enter,
                         ))
-                        .layouter(&mut layouter)
-                        .show(ui)
+                    })
                 })
                 .inner
         })
         .inner;
-    super::field_menu::show(ui, &output);
+    super::field_menu::show(ui, &field_shown);
+    let output = field_shown.output;
     // The web's textarea is labelled "Nachricht an #channel".
     let _ = output
         .response
@@ -2247,14 +2257,18 @@ mod tests {
         state.borrow_mut().set_file_error(Some(NOTE_TEXT.into()));
     }
 
-    fn key(harness: &mut egui_kittest::Harness<'_>, key: egui::Key) {
-        harness.input_mut().events.push(egui::Event::Key {
+    fn pressed(key: egui::Key) -> egui::Event {
+        egui::Event::Key {
             key,
             physical_key: None,
             pressed: true,
             repeat: false,
             modifiers: egui::Modifiers::NONE,
-        });
+        }
+    }
+
+    fn key(harness: &mut egui_kittest::Harness<'_>, key: egui::Key) {
+        harness.input_mut().events.push(pressed(key));
         harness.run_steps(2);
     }
 
@@ -3083,6 +3097,280 @@ mod tests {
         assert!(!at("\\```|"));
         assert!(!at("```a\\```|"));
         assert!(!at("``|`"));
+    }
+
+    /// A composer with the keyboard and `draft`, its caret at `caret`,
+    /// among Ada, Adam and Ada Lovelace.
+    fn drafting<'a>(
+        state: &'a std::cell::RefCell<ComposerState>,
+        members: &'a [Member],
+        covered: &'a std::cell::Cell<bool>,
+        sent: &'a std::cell::RefCell<Vec<String>>,
+        draft: &str,
+        caret: usize,
+    ) -> egui_kittest::Harness<'a> {
+        state.borrow_mut().draft = draft.into();
+        state.borrow_mut().caret = Some(caret);
+        let mut harness = page(state, members, 400.0, covered, sent);
+        harness.run_steps(3);
+        harness
+    }
+
+    fn ada() -> [Member; 3] {
+        [(1, "Ada"), (2, "Adam"), (3, "Ada Lovelace")]
+            .map(|(id, name)| Member::person(Uuid::from_u128(id), name))
+    }
+
+    /// GEL-336: Backspace behind a mention and Entf before it remove all of
+    /// it, also where the next one starts with its name; one undo brings it
+    /// back.
+    #[test]
+    fn a_mention_is_deleted_as_one() {
+        use egui::{Key, Modifiers};
+        let (covered, sent) = Default::default();
+        let members = ada();
+        for (draft, caret, modifiers, key, left) in [
+            (
+                "Hi @Ada Lovelace",
+                16,
+                Modifiers::NONE,
+                Key::Backspace,
+                "Hi ",
+            ),
+            ("Hi @Ada Lovelace!", 3, Modifiers::NONE, Key::Delete, "Hi !"),
+            (
+                "Hi @Ada Lovelace",
+                16,
+                Modifiers::ALT,
+                Key::Backspace,
+                "Hi ",
+            ),
+            ("@Ada @Adam", 4, Modifiers::NONE, Key::Backspace, " @Adam"),
+            ("@Ada @Adam", 10, Modifiers::NONE, Key::Backspace, "@Ada "),
+            (
+                "um <t:1700000000:t>",
+                19,
+                Modifiers::NONE,
+                Key::Backspace,
+                "um ",
+            ),
+            ("um `@Ada`", 8, Modifiers::NONE, Key::Backspace, "um `@Ad`"),
+        ] {
+            let state = focused();
+            let mut harness = drafting(&state, &members, &covered, &sent, draft, caret);
+            harness.key_press_modifiers(modifiers, key);
+            harness.run_steps(2);
+            assert_eq!(state.borrow().draft, left, "{draft}");
+            harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+            harness.run_steps(2);
+            assert_eq!(state.borrow().draft, draft);
+            assert_eq!(selection(&harness), caret..caret, "{draft}");
+        }
+    }
+
+    /// The keys of one frame, as a slow frame has them: each one finds what
+    /// the last one left.
+    #[test]
+    fn a_mention_stays_one_for_several_keys_in_a_frame() {
+        use egui::Key;
+        let (covered, sent) = Default::default();
+        let members = ada();
+        for (caret, first, left) in [
+            (0, Key::ArrowRight, "@Adax!"),
+            (4, Key::ArrowLeft, "x@Ada!"),
+            (4, Key::Backspace, "x!"),
+        ] {
+            let state = focused();
+            let mut harness = drafting(&state, &members, &covered, &sent, "@Ada!", caret);
+            let x = egui::Event::Text("x".into());
+            harness.input_mut().events.extend([pressed(first), x]);
+            harness.run_steps(2);
+            assert_eq!(state.borrow().draft, left);
+        }
+        // The undo of what was typed along goes to the mention as well.
+        let state = focused();
+        let mut harness = drafting(&state, &members, &covered, &sent, "", 0);
+        let texts = ["Hi ", "@Ada"].map(|text| egui::Event::Text(text.into()));
+        harness.input_mut().events.extend(texts);
+        harness.input_mut().events.push(pressed(Key::Backspace));
+        harness.run_steps(2);
+        assert_eq!(state.borrow().draft, "Hi ");
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, Key::Z);
+        harness.run_steps(2);
+        assert_eq!(state.borrow().draft, "Hi @Ada");
+    }
+
+    /// The caret steps over a mention, and a selection covers all of it.
+    #[test]
+    fn the_caret_steps_over_a_mention() {
+        use egui::{Key, Modifiers};
+        let (covered, sent) = Default::default();
+        let members = ada();
+        let state = focused();
+        // The mention is 2..15.
+        let draft = "a @Ada Lovelace b";
+        let mut harness = drafting(&state, &members, &covered, &sent, draft, 2);
+        for (modifiers, key, expected) in [
+            (Modifiers::NONE, Key::ArrowRight, 15..15),
+            (Modifiers::NONE, Key::ArrowLeft, 2..2),
+            (Modifiers::ALT, Key::ArrowRight, 15..15),
+            (Modifiers::ALT, Key::ArrowLeft, 2..2),
+            (Modifiers::SHIFT, Key::ArrowRight, 2..15),
+            (Modifiers::SHIFT, Key::ArrowRight, 2..16),
+            (Modifiers::SHIFT, Key::ArrowLeft, 2..15),
+            (Modifiers::SHIFT, Key::ArrowLeft, 2..2),
+        ] {
+            harness.key_press_modifiers(modifiers, key);
+            harness.run_steps(2);
+            assert_eq!(selection(&harness), expected, "{modifiers:?} {key:?}");
+        }
+        typed(&mut harness, "x");
+        assert_eq!(state.borrow().draft, "a x@Ada Lovelace b");
+    }
+
+    /// An `@` typed before a name makes a mention of it: writing goes on
+    /// behind it, not before the `@`.
+    #[test]
+    fn typing_goes_on_behind_the_mention_it_makes() {
+        let (covered, sent) = Default::default();
+        let members = ada();
+        let state = focused();
+        let mut harness = drafting(&state, &members, &covered, &sent, "Ada Lovelace b", 0);
+        typed(&mut harness, "@");
+        assert_eq!(state.borrow().draft, "@Ada Lovelace b");
+        assert_eq!(selection(&harness), 13..13);
+    }
+
+    /// Where the char `at` of the draft begins on the screen.
+    fn place_of(harness: &egui_kittest::Harness<'_>, text: &str, at: usize) -> egui::Pos2 {
+        let field = harness.ctx.read_response(edit_id(Uuid::nil())).unwrap();
+        let members = ada();
+        let picked = HashMap::new();
+        let names = input_for(&members, 400.0).names(&picked);
+        let look = names.of(text).look(&harness.ctx);
+        let job = look.job(&Theme::of(&harness.ctx), DRAFT, f32::INFINITY);
+        let galley = harness.ctx.fonts_mut(|f| f.layout_job(job));
+        let caret = galley.pos_from_cursor(egui::text::CCursor::new(at));
+        field.rect.left_top() + vec2(6.0, 6.0) + caret.center().to_vec2()
+    }
+
+    /// A click inside a mention goes to its nearer end; a double click and
+    /// a drag select all of it.
+    #[test]
+    fn a_click_does_not_land_inside_a_mention() {
+        let (covered, sent) = Default::default();
+        let members = ada();
+        let draft = "a @Ada Lovelace b";
+        let state = focused();
+        let mut harness = drafting(&state, &members, &covered, &sent, draft, 0);
+        let button = |harness: &mut egui_kittest::Harness<'_>, pos, pressed| {
+            harness.event(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.step();
+        };
+        for (at, end) in [(4, 2), (13, 15)] {
+            let pos = place_of(&harness, draft, at);
+            harness.hover_at(pos);
+            harness.step();
+            for pressed in [true, false] {
+                button(&mut harness, pos, pressed);
+                assert_eq!(selection(&harness), end..end);
+            }
+            // Too late for a double click.
+            harness.run_steps(8);
+        }
+        let pos = place_of(&harness, draft, 4);
+        harness.hover_at(pos);
+        harness.step();
+        for pressed in [true, false, true, false] {
+            harness.input_mut().events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        harness.run_steps(2);
+        assert_eq!(selection(&harness), 2..15);
+
+        // From "b" into the mention.
+        harness.run_steps(8);
+        let from = place_of(&harness, draft, 16);
+        harness.hover_at(from);
+        button(&mut harness, from, true);
+        let into = place_of(&harness, draft, 8);
+        harness.hover_at(into);
+        harness.run_steps(2);
+        assert_eq!(selection(&harness), 2..16);
+        button(&mut harness, into, false);
+        assert_eq!(selection(&harness), 2..16);
+    }
+
+    /// The clipboard has the plain text, and the menu cuts a mention whole.
+    #[test]
+    fn a_mention_is_copied_and_cut_whole() {
+        let (covered, sent) = Default::default();
+        let members = ada();
+        let state = focused();
+        let draft = "a @Ada Lovelace b";
+        let mut harness = drafting(&state, &members, &covered, &sent, draft, 2);
+        harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowRight);
+        harness.run_steps(2);
+        let pos = place_of(&harness, draft, 8);
+        for entry in ["Kopieren", "Ausschneiden"] {
+            right_click_at(&mut harness, pos);
+            pick(&mut harness, entry);
+            let event = if entry == "Kopieren" {
+                egui::Event::Copy
+            } else {
+                egui::Event::Cut
+            };
+            harness.event(event);
+            harness.step();
+            let commands = &harness.output().platform_output.commands;
+            assert!(commands.iter().any(
+                |c| matches!(c, egui::OutputCommand::CopyText(text) if text == "@Ada Lovelace")
+            ));
+        }
+        harness.run_steps(2);
+        assert_eq!(state.borrow().draft, "a  b");
+        // A right click inside a mention pastes beside it.
+        state.borrow_mut().draft = draft.into();
+        harness.run_steps(2);
+        let pos = place_of(&harness, draft, 4);
+        right_click_at(&mut harness, pos);
+        pick(&mut harness, "Einfügen");
+        harness.event(egui::Event::Paste("x".into()));
+        harness.run_steps(2);
+        assert_eq!(state.borrow().draft, "a x@Ada Lovelace b");
+    }
+
+    /// What an input method composes is left alone, also while it reads as
+    /// a name.
+    #[test]
+    fn a_composition_may_pass_a_name() {
+        let (covered, sent) = Default::default();
+        let members = ada();
+        let state = focused();
+        let mut harness = drafting(&state, &members, &covered, &sent, "@", 1);
+        for text in ["A", "Ada", "Adan", "Ada"] {
+            harness.event(egui::Event::Ime(egui::ImeEvent::Preedit {
+                text: text.into(),
+                active_range_chars: None,
+            }));
+            harness.run_steps(2);
+            assert_eq!(state.borrow().draft, format!("@{text}"));
+        }
+        harness.event(egui::Event::Ime(egui::ImeEvent::Commit("Ada".into())));
+        harness.run_steps(2);
+        assert_eq!(state.borrow().draft, "@Ada");
+        harness.key_press(egui::Key::Backspace);
+        harness.run_steps(2);
+        assert_eq!(state.borrow().draft, "");
     }
 
     /// GEL-143: the draft is as tall as its lines, up to half the page
