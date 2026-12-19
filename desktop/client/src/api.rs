@@ -399,8 +399,7 @@ impl Http {
         self.send_keeping_refusal(
             Method::POST,
             "/auth/oidc/desktop/exchange",
-            // `mfa` as in `post_sign_in`; remove in v0.24.
-            &json!({"code": code, "verifier": verifier, "mfa": true}),
+            &json!({"code": code, "verifier": verifier}),
         )
         .await
     }
@@ -1366,13 +1365,9 @@ impl Http {
         .await
     }
 
-    /// The scheduled messages (GEL-96); `None` from a server before v0.23,
-    /// which has none (remove in v0.24).
-    pub async fn scheduled(&self) -> Result<Option<ScheduledList>> {
-        match self.get("/me/scheduled").await {
-            Err(error) if error.code() == "not_found" => Ok(None),
-            list => list.map(Some),
-        }
+    /// The scheduled messages (GEL-96).
+    pub async fn scheduled(&self) -> Result<ScheduledList> {
+        self.get("/me/scheduled").await
     }
 
     pub async fn schedule_message(&self, body: &NewScheduled) -> Result<Scheduled> {

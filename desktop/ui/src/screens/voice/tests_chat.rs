@@ -173,7 +173,7 @@ fn the_chat_opens_beside_the_stage_which_keeps_its_minimum() {
         .expect("the composer")
         .rect();
     assert!(composer.left() > split && composer.right() <= 1280.0 - 248.0);
-    assert!(composer.width() >= CHAT_MIN - 2.0 * 16.0 - 80.0);
+    assert!(composer.width() >= CHAT_MIN - 2.0 * 16.0 - 120.0);
     // The way into the call is on screen, before the room's cards (design
     // review F21).
     let join = harness
@@ -187,10 +187,11 @@ fn the_chat_opens_beside_the_stage_which_keeps_its_minimum() {
     assert!(layout::sidebars(&harness.ctx).chat_open);
     // The web's insets in the narrow column (design review F12): rows 16
     // in (the text after the avatar 36 and the gap 12), the composer's
-    // field 12 from the sides (its text 6 further in) and the bottom.
+    // field 12 from the sides (its text after the button 36 and the gap 6)
+    // and the bottom.
     let text = harness.get_by_label("Wer kommt heute?").rect();
     assert_eq!(text.left() - split, 16.0 + 36.0 + 12.0);
-    assert_eq!(composer.left() - split, 12.0 + 6.0);
+    assert_eq!(composer.left() - split, 12.0 + 36.0 + 6.0);
     assert_eq!(800.0 - composer.bottom(), 12.0 + 4.0);
 
     // The stage's button closes the column again; nothing is unread now.
@@ -296,7 +297,7 @@ fn on_a_narrow_page_the_chat_takes_the_stages_place() {
         .query_by_label("Nachricht an Wohnzimmer")
         .expect("the composer")
         .rect();
-    assert!(composer.width() > 464.0 - 2.0 * 24.0 - 80.0);
+    assert!(composer.width() > 464.0 - 2.0 * 24.0 - 120.0);
     // Not the device's choice: a narrow window opens a voice channel on
     // its stage.
     assert!(!layout::sidebars(&harness.ctx).chat_open);

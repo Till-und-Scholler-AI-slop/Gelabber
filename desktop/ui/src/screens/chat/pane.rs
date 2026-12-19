@@ -532,7 +532,7 @@ fn pending_message(p: &gelabber_client::PendingMessage, state: &State) -> Messag
             })
             .collect(),
         reactions: Vec::new(),
-        gif: p.gif.as_ref().and_then(|g| g.gif.clone()),
+        gif: p.gif.as_ref().map(|g| g.gif.clone()),
         mentions: Vec::new(),
         mention_everyone: false,
         mention_roles: Vec::new(),

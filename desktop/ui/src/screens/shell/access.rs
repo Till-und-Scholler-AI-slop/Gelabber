@@ -946,7 +946,7 @@ mod tests {
                  "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
                  "accent_color": null, "avatar_decoration": null, "role": "member",
                  "role_ids": []},
-            ],
+            ], "emoji": [],
         }))
         .expect("detail");
         detail.roles = vec![role(2, "Stammgäste", 1), role(1, "Moderation", 0)];

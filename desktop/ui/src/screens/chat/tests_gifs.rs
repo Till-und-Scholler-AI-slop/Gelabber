@@ -106,7 +106,7 @@ fn message(author: &str, author_id: &str, n: usize) -> Value {
 
 /// What a server of this version answers.
 fn now() -> Value {
-    json!({"enabled": true, "provider": "klipy", "favourites": true})
+    json!({"enabled": true, "provider": "klipy"})
 }
 
 fn open(api: &FakeApi) -> Harness<'static, Launcher> {
@@ -256,28 +256,4 @@ fn a_topic_runs_its_search() {
     wait_for_label(&mut harness, "GIF: Applaus");
     assert!(api.asked("GET /api/gifs/search?q=Danke"));
     assert!(harness.query_by_label("Themen").is_none());
-}
-
-/// Remove in v0.24, with `GifStatus::favourites`.
-#[test]
-fn a_server_before_favourites_gets_the_gif_alone_and_no_stars() {
-    let _config = TempConfig::new("gif-v0-22");
-    let kept = Kept::default();
-    let api = gif_api(json!({"enabled": true, "provider": "klipy"}), 100, &kept);
-    let mut harness = open(&api);
-    assert!(stars(&harness, "Katze").is_empty());
-    write(&mut harness, "Schau mal");
-    open_picker(&mut harness);
-    assert!(stars(&harness, "Hund").is_empty());
-    click(&mut harness, "GIF: Hund");
-    wait_for(&mut harness, "the message", |_| {
-        !kept.sent.lock().is_empty()
-    });
-    wait_until_idle(&mut harness);
-    assert_eq!(kept.sent.lock()[0]["content"], "");
-    assert!(!api.asked_starting("GET /api/gifs/favourites"));
-    // The text waits in the composer.
-    harness.key_press(egui::Key::Enter);
-    wait_for(&mut harness, "the text", |_| kept.sent.lock().len() == 2);
-    assert_eq!(kept.sent.lock()[1]["content"], "Schau mal");
 }

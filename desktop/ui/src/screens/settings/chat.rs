@@ -3,7 +3,7 @@
 //! (GEL-112).
 
 use egui::{Ui, vec2};
-use gelabber_client::{OpState, TypingStyle, User};
+use gelabber_client::{TypingStyle, User};
 use gelabber_i18n::{common, settings as texts, shell};
 
 use super::controls::{self, Scope, Status};
@@ -62,17 +62,7 @@ fn spoilers(ui: &mut Ui) {
 /// while only this account types, with the line they see below.
 fn typing_style(ui: &mut Ui, app: &AppCtx, user: &User, s: &mut State) {
     const STYLES: [TypingStyle; 3] = [TypingStyle::Dots, TypingStyle::Pulse, TypingStyle::Still];
-    let (known, none_here) = app.client.with_state(|st| {
-        let failed = match st.op("typing_style") {
-            Some(OpState::Failed(error)) => error.code() == "not_found",
-            _ => false,
-        };
-        (st.typing_style, failed)
-    });
-    // A v0.22 server has no styles; remove in v0.24.
-    if none_here {
-        return;
-    }
+    let known = app.client.with_state(|st| st.typing_style);
     if s.saving.is_some()
         && let Some(result) = settled(app, "set_typing_style")
     {
@@ -200,20 +190,5 @@ mod tests {
         wait_for_label(&mut harness, "Gespeichert.");
         assert!(chosen(&harness, "Pulsieren") && !chosen(&harness, "Stehende Punkte"));
         assert_eq!(*sent.lock(), [json!({"style": "pulse"})]);
-    }
-
-    /// A v0.22 server has no styles: no setting (remove in v0.24).
-    #[test]
-    fn a_v0_22_server_shows_no_typing_style() {
-        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
-        let _config = TempConfig::new("typing-style-v022");
-        let (api, mut harness) = chat_area(|_, _| Reply::error(404, "not_found"));
-        wait_for(&mut harness, "the area without the styles", |h| {
-            api.saw("GET /me/typing-style")
-                && h.query_all_by_label(texts::chat_emoticons())
-                    .next()
-                    .is_some()
-                && h.query_by_label("Pulsieren").is_none()
-        });
     }
 }

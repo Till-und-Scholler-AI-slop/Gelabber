@@ -391,7 +391,7 @@ fn a_drop_on_the_dialog_does_not_reach_the_composer_under_it() {
         &api,
         &format!("/s/{HOME}/c/{}", crate::app::testkit::ALLGEMEIN),
     );
-    wait_for_label(&mut harness, "Datei anhängen");
+    wait_for_label(&mut harness, "Anhängen");
     open_dialog(&mut harness);
     let png = config.dir.join("bild.png");
     image::RgbaImage::from_pixel(40, 20, image::Rgba([200, 40, 40, 255]))

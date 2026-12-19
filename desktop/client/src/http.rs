@@ -448,11 +448,9 @@ pub struct Http {
     /// The version the server named last (`server_version`, the `ok`
     /// frame's `v`); `None` from servers before v0.15.
     server_version: Arc<RwLock<Option<String>>>,
-    /// The server creates polls (`polls` beside `server_version`, GEL-90);
-    /// one before v0.23 does not say it (remove in v0.24).
-    polls: Arc<AtomicBool>,
-    /// An edit can remove attachments (`attachment_removal`, GEL-108); a
-    /// v0.23 server does not say it (remove in v0.25).
+    /// An edit can remove attachments (`attachment_removal` beside
+    /// `server_version`, GEL-108); a v0.23 server does not say it (remove in
+    /// v0.25).
     attachment_removal: Arc<AtomicBool>,
     /// Attachments can be spoilers (`attachment_spoilers`, GEL-112); a
     /// v0.23 server does not say it (remove in v0.25).
@@ -574,7 +572,6 @@ impl Http {
             clock_offset: Arc::new(AtomicI64::new(0)),
             unauthenticated: Arc::new(RwLock::new(None)),
             server_version: Arc::new(RwLock::new(None)),
-            polls: Arc::new(AtomicBool::new(false)),
             attachment_removal: Arc::new(AtomicBool::new(false)),
             attachment_spoilers: Arc::new(AtomicBool::new(false)),
             pins: Arc::new(AtomicBool::new(false)),
@@ -1113,9 +1110,6 @@ impl Http {
         mut body: serde_json::Value,
         restore: Restore,
     ) -> Result<(SignIn, serde_json::Value), ApiError> {
-        // This app can ask for the account's code; without the field a
-        // v0.22 server refuses an account that needs one. Remove in v0.24.
-        body["mfa"] = true.into();
         if restore == Restore::Yes {
             body["restore"] = true.into();
         }
@@ -1258,7 +1252,6 @@ impl Http {
         if let Some(version) = answer.get("server_version").and_then(|v| v.as_str()) {
             self.note_server_version(version);
             let can = |what: &str| answer.get(what).and_then(|can| can.as_bool()) == Some(true);
-            self.polls.store(can("polls"), Ordering::Relaxed);
             self.attachment_removal
                 .store(can("attachment_removal"), Ordering::Relaxed);
             self.attachment_spoilers
@@ -1270,11 +1263,6 @@ impl Http {
             self.shared_lists
                 .store(can("shared_lists"), Ordering::Relaxed);
         }
-    }
-
-    /// Whether the server takes new polls.
-    pub fn polls(&self) -> bool {
-        self.polls.load(Ordering::Relaxed)
     }
 
     /// Whether an edit can remove single attachments.
@@ -1812,7 +1800,6 @@ mod tests {
         let http = Http::new(&new).unwrap();
         runtime.block_on(http.session()).unwrap();
         assert_eq!(http.server_version().as_deref(), Some("0.15.0"));
-        assert!(!http.polls());
         assert!(!http.attachment_removal());
         assert!(!http.attachment_spoilers());
         assert!(!http.can_pin());
@@ -1821,7 +1808,7 @@ mod tests {
         assert!(!http.shared_lists());
         // Any other answer that carries a session, a sign-in say.
         let (login, _) = serve(answer(
-            r#"{"user":null,"csrf_token":"d","operator":false,"server_version":"0.16.1","polls":true,"attachment_removal":true,"attachment_spoilers":true,"pins":true,"message_forwards":true,"bookmarks":true,"shared_lists":true}"#,
+            r#"{"user":null,"csrf_token":"d","operator":false,"server_version":"0.16.1","attachment_removal":true,"attachment_spoilers":true,"pins":true,"message_forwards":true,"bookmarks":true,"shared_lists":true}"#,
         ));
         let http = Http::new(&login).unwrap();
         runtime
@@ -1832,7 +1819,6 @@ mod tests {
             ))
             .unwrap();
         assert_eq!(http.server_version().as_deref(), Some("0.16.1"));
-        assert!(http.polls());
         assert!(http.attachment_removal());
         assert!(http.attachment_spoilers());
         assert!(http.can_pin());

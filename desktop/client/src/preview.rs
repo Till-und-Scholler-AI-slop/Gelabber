@@ -166,7 +166,7 @@ mod tests {
                 role(ADMINS, &["administrator"], 0),
                 role(MODS, &["manage_messages", "moderate_members", "mention_everyone"], 1),
                 role(GUESTS, &[], 2)
-            ]
+            ], "emoji": []
         }))
         .expect("server detail")
     }
