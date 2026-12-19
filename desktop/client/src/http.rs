@@ -1261,6 +1261,13 @@ impl Http {
         self.attachment_spoilers.load(Ordering::Relaxed)
     }
 
+    /// Whether the search covers a whole server and filters by author
+    /// (GEL-137, GEL-141). A v0.23 server's does not, and that server does
+    /// not say `attachment_removal` either (remove in v0.25).
+    pub fn search_filters(&self) -> bool {
+        self.attachment_removal()
+    }
+
     /// The version the server named last; `None` before it named one.
     pub fn server_version(&self) -> Option<String> {
         self.server_version.read().clone()

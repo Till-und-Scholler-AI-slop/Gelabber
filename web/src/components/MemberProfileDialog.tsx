@@ -11,6 +11,7 @@ import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { members } from "../i18n/catalogs/members.ts";
 import { formatDate } from "../i18n/format.ts";
+import { useMemberMessages } from "../messages/useMemberMessages.ts";
 import { useUserProfile } from "../profile/queries.ts";
 import { can } from "../servers/permissions.ts";
 import { rolesOf } from "../servers/roles.ts";
@@ -24,6 +25,7 @@ import { MemberRoleChips, MemberRolePicker } from "./MemberRoles.tsx";
 import { GhostButton, Modal } from "./Modal.tsx";
 import { ProfileCardView, type CardPerson } from "./ProfileCard.tsx";
 import { withCard } from "./profileStyle.ts";
+import { Button } from "./ui/Button.tsx";
 import { UserVolumeControl } from "./UserVolumeControl.tsx";
 
 export function MemberProfileDialog({
@@ -52,6 +54,7 @@ export function MemberProfileDialog({
   const client = useQueryClient();
   const navigate = useNavigate();
   const openDm = useOpenDm();
+  const showMessages = useMemberMessages(server);
   const request = useRef(0);
   useEffect(
     () => () => {
@@ -198,6 +201,16 @@ export function MemberProfileDialog({
                 {openDm.isPending ? t("profile.opening") : t("profile.message")}
               </button>
             )}
+            {showMessages ? (
+              <Button
+                onClick={() => {
+                  close();
+                  showMessages(member);
+                }}
+              >
+                {t("profile.messages", { name: member.name })}
+              </Button>
+            ) : null}
             {self ? null : <FriendButton userId={member.user_id} />}
             {self ? null : (
               <>

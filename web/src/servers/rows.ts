@@ -133,7 +133,7 @@ export function channelOrder(server: ServerDetail): Channel[] {
 
 /** First text channel, preferring the remembered one if it still exists. */
 export function pickChannel(
-  server: ServerDetail,
+  server: Pick<ServerDetail, "channels">,
   remembered: string | undefined,
 ): Channel | undefined {
   if (remembered) {

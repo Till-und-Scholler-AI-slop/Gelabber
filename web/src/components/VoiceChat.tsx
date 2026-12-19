@@ -64,7 +64,7 @@ export function VoiceChatFrame({
 }: {
   channelId: string;
   channelName: string;
-  /** A message to open the chat at waits for its pane. */
+  /** A message or a search to open the chat at waits for its pane. */
   wanted?: boolean;
   /** The stage; `toggle` is the chat's button for its header. */
   stage: (toggle: ReactNode) => ReactNode;

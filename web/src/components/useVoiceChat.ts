@@ -42,7 +42,7 @@ export type VoiceChatView = {
  */
 export function useVoiceChat(
   channelId: string,
-  /** A message to open the chat at waits for its pane. */
+  /** A message or a search to open the chat at waits for its pane. */
   wanted: boolean,
 ): VoiceChatView {
   const chosen = useVoiceChatState((state) => state.width) ?? CHAT_DEFAULT;

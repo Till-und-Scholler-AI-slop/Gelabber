@@ -21,6 +21,11 @@ import {
   useSearchesWide,
 } from "../messages/searchScope.ts";
 import { looksFor, readSearch } from "../messages/searchFilters.ts";
+import {
+  clearSearchRequest,
+  peekSearchRequest,
+  useSearchRequest,
+} from "../messages/searchRequest.ts";
 import { MessageContextView } from "../messages/MessageContext.tsx";
 import {
   clearMessageJump,
@@ -238,16 +243,18 @@ export function MessagePane({
   useEffect(() => stopVoicePlayback, [channelId]);
   // What the header's search field holds, per channel and account; the
   // list shows its hits as soon as typing pauses (#377).
-  const [search, setSearch] = useState<{ scope: string; text: string }>({
+  const [search, setSearch] = useState<{ scope: string; text: string }>(() => ({
     scope: searchScope,
-    text: "",
-  });
+    text: peekSearchRequest(channelId) ?? "",
+  }));
   const searchText = search.scope === searchScope ? search.text : "";
   const setSearchText = useCallback(
     (text: string) => setSearch({ scope: searchScope, text }),
     [searchScope],
   );
-  const [askedWide, setAskedWide] = useState<boolean | null>(null);
+  const [askedWide, setAskedWide] = useState<boolean | null>(() =>
+    peekSearchRequest(channelId) === null ? null : true,
+  );
   const rememberedWide = useSearchesWide();
   const searchesWide =
     wideSearch !== undefined && (askedWide ?? rememberedWide);
@@ -577,6 +584,29 @@ export function MessagePane({
     jumpTo(id);
   });
   useEffect(() => useMessageJump.subscribe(() => takeJump()), []);
+  // A search asked for elsewhere (GEL-144): the pane opened with it, or is
+  // open already. The focus follows once the dialog or menu it was asked
+  // from has closed, and only once the pane holds the text: focusing the
+  // empty field drops the scope.
+  const [searchesTaken, setSearchesTaken] = useState(() =>
+    peekSearchRequest(channelId) === null ? 0 : 1,
+  );
+  useEffect(() => {
+    if (searchesTaken === 0) return;
+    clearSearchRequest(channelId);
+    const frame = requestAnimationFrame(() =>
+      searchField.current?.focus({ preventScroll: true }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [channelId, searchesTaken]);
+  const takeSearch = useEffectEvent(() => {
+    const text = peekSearchRequest(channelId);
+    if (text === null) return;
+    setSearchText(text);
+    setAskedWide(true);
+    setSearchesTaken((n) => n + 1);
+  });
+  useEffect(() => useSearchRequest.subscribe(() => takeSearch()), []);
   const serverEmoji = useServerEmoji();
   // ↑ in the empty composer.
   const editLastOwn = () => {

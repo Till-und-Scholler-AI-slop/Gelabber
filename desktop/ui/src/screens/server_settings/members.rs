@@ -1,7 +1,9 @@
 //! Server settings › Mitglieder: the search, sort and filters over the
 //! member list (GEL-166), and a row per member with its join date, for
-//! moderators how it joined, its roles and the moderation menu.
+//! moderators how it joined, its roles and the moderation menu, with the
+//! member's messages (GEL-144).
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use egui::{Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
@@ -19,6 +21,7 @@ use crate::app::AppCtx;
 use crate::icons::Icon;
 use crate::screens::settings::controls::{self, Confirm};
 use crate::screens::settings::me;
+use crate::screens::shell::member_messages;
 use crate::screens::shell::overlays::confirm::Moderation;
 use crate::task::{Pending, poll};
 use crate::text::{self, Block};
@@ -467,10 +470,26 @@ fn row(
         .presence(Some(presence(status)))
         .paint(ui, av);
     let owner = m.role == Role::Owner;
-    let allowed = moderate && ranked_below;
-    // Without a "…" (the owner, oneself) its column stays, so the badge
-    // and the chips line up.
-    let menu_w = if moderate { 32.0 + 12.0 } else { 0.0 };
+    let search_in = member_messages::channel(ui.ctx(), app, detail);
+    let mut picks = Vec::new();
+    if search_in.is_some() {
+        picks.push(Pick::Messages);
+    }
+    if moderate && ranked_below {
+        picks.push(Pick::Timeout);
+        let now = app.client.http().server_now();
+        if crate::timeout::active(ui.ctx(), m.timeout_until, now).is_some() {
+            picks.push(Pick::Lift);
+        }
+        picks.extend([Pick::Kick, Pick::Ban]);
+    }
+    // Without a "…" its column stays for a moderator, so the badge and the
+    // chips line up.
+    let menu_w = if moderate || !picks.is_empty() {
+        32.0 + 12.0
+    } else {
+        0.0
+    };
     let mid = rect.top() + 27.5;
     let mut right = rect.right() - menu_w;
     // A blocked word in the name (GEL-154), right of the name.
@@ -532,28 +551,78 @@ fn row(
         pos2(name_left, y),
     );
     join_line(ui, m, joined, pos2(name_left, y + nb.height() + 2.0), width);
-    if allowed {
-        let now = app.client.http().server_now();
-        let timed_out = crate::timeout::active(ui.ctx(), m.timeout_until, now).is_some();
-        if menu(ui, s, detail.server.id, m, rect, timed_out) {
-            app.client.lift_timeout(detail.server.id, m.user_id);
+    if picks.is_empty() {
+        return;
+    }
+    let server = detail.server.id;
+    match menu(ui, s, m, rect, &picks) {
+        Some(Pick::Messages) => {
+            if let Some(channel) = search_in {
+                member_messages::open(ui.ctx(), app, server, channel, m);
+            }
         }
+        Some(Pick::Lift) => app.client.lift_timeout(server, m.user_id),
+        Some(Pick::Timeout) => crate::screens::shell::overlays::ask(
+            ui.ctx(),
+            crate::screens::shell::overlays::Question::timeout(server, m.user_id, &m.name),
+        ),
+        Some(Pick::Kick) => {
+            s.target = Some(m.user_id);
+            controls::ask(
+                ui.ctx(),
+                Confirm::moderation(
+                    &format!("kick:{}", m.user_id),
+                    texts::moderation_kick_title(&m.name),
+                    Some(texts::moderation_kick_message()),
+                    common::remove(),
+                    Moderation::kick(),
+                ),
+            );
+        }
+        Some(Pick::Ban) => {
+            s.target = Some(m.user_id);
+            controls::ask(
+                ui.ctx(),
+                Confirm::moderation(
+                    &format!("ban:{}", m.user_id),
+                    texts::moderation_ban_title(&m.name),
+                    Some(texts::moderation_ban_message()),
+                    texts::moderation_ban(),
+                    Moderation::ban(),
+                ),
+            );
+        }
+        None => {}
     }
 }
 
-/// A choice of the moderation menu.
+/// A choice of the row's menu.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pick {
+    /// What the member wrote on the server (GEL-144).
+    Messages,
     Timeout,
+    /// While a timeout runs.
     Lift,
     Kick,
     Ban,
 }
 
-/// The "…" at the row's end and its menu: "Auszeit …" (GEL-113), while one
-/// runs (`timed_out`) "Auszeit aufheben", Entfernen, Sperren. Whether
-/// "Auszeit aufheben" was chosen.
-fn menu(ui: &mut Ui, s: &mut State, server: Uuid, m: &Member, rect: Rect, timed_out: bool) -> bool {
+impl Pick {
+    fn label(self, name: &str) -> Cow<'static, str> {
+        match self {
+            Self::Messages => members::profile_messages(name).into(),
+            Self::Timeout => members::moderation_timeout().into(),
+            Self::Lift => members::moderation_timeout_lift().into(),
+            Self::Kick => texts::moderation_kick().into(),
+            Self::Ban => texts::moderation_ban().into(),
+        }
+    }
+}
+
+/// The "…" at the row's end and its menu of `picks`; the one chosen, which
+/// closes it.
+fn menu(ui: &mut Ui, s: &mut State, m: &Member, rect: Rect, picks: &[Pick]) -> Option<Pick> {
     let br = Rect::from_min_size(
         pos2(rect.right() - 32.0, rect.top() + 11.5),
         vec2(32.0, 32.0),
@@ -573,7 +642,7 @@ fn menu(ui: &mut Ui, s: &mut State, server: Uuid, m: &Member, rect: Rect, timed_
         };
     }
     if s.menu != Some(m.user_id) {
-        return false;
+        return None;
     }
     let shown = Popover::new(("member-menu", m.user_id), br)
         .align_end()
@@ -582,64 +651,18 @@ fn menu(ui: &mut Ui, s: &mut State, server: Uuid, m: &Member, rect: Rect, timed_
         .show(ui.ctx(), |ui| {
             use crate::screens::shell::overlays::profile::member_menu_item;
             ui.spacing_mut().item_spacing.y = 0.0;
-            let mut items = vec![(Pick::Timeout, members::moderation_timeout(), false)];
-            if timed_out {
-                items.push((Pick::Lift, members::moderation_timeout_lift(), false));
-            }
-            items.push((Pick::Kick, texts::moderation_kick(), false));
-            items.push((Pick::Ban, texts::moderation_ban(), true));
             let mut picked = None;
-            for (pick, label, danger) in items {
-                if member_menu_item(ui, label, danger).clicked() {
+            for &pick in picks {
+                if member_menu_item(ui, &pick.label(&m.name), pick == Pick::Ban).clicked() {
                     picked = Some(pick);
                 }
             }
             picked
         });
-    match shown {
-        Some(Some(Pick::Timeout)) => {
-            s.menu = None;
-            crate::screens::shell::overlays::ask(
-                ui.ctx(),
-                crate::screens::shell::overlays::Question::timeout(server, m.user_id, &m.name),
-            );
-        }
-        Some(Some(Pick::Lift)) => {
-            s.menu = None;
-            return true;
-        }
-        Some(Some(Pick::Kick)) => {
-            s.menu = None;
-            s.target = Some(m.user_id);
-            controls::ask(
-                ui.ctx(),
-                Confirm::moderation(
-                    &format!("kick:{}", m.user_id),
-                    texts::moderation_kick_title(&m.name),
-                    Some(texts::moderation_kick_message()),
-                    common::remove(),
-                    Moderation::kick(),
-                ),
-            );
-        }
-        Some(Some(Pick::Ban)) => {
-            s.menu = None;
-            s.target = Some(m.user_id);
-            controls::ask(
-                ui.ctx(),
-                Confirm::moderation(
-                    &format!("ban:{}", m.user_id),
-                    texts::moderation_ban_title(&m.name),
-                    Some(texts::moderation_ban_message()),
-                    texts::moderation_ban(),
-                    Moderation::ban(),
-                ),
-            );
-        }
-        Some(None) => {}
-        None => s.menu = None,
+    if shown.is_none_or(|picked| picked.is_some()) {
+        s.menu = None;
     }
-    false
+    shown.flatten()
 }
 
 #[cfg(test)]

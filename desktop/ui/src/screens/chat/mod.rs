@@ -131,6 +131,9 @@ struct ChatState {
     /// "Geteilt"), per conversation.
     /// channel → the message to open at, and when it was asked for.
     jumps: HashMap<Uuid, (Uuid, std::time::Instant)>,
+    /// The search of the whole server a channel opens with, asked for
+    /// outside the chat (GEL-144): the channel, the field's text and when.
+    search_asked: Option<(Uuid, String, std::time::Instant)>,
     /// The channel a message link asked for that this account does not
     /// see, and the frame its notice was shown in.
     denied: Option<(Uuid, u64)>,
@@ -404,6 +407,13 @@ pub fn open_at(ctx: &egui::Context, channel: Uuid, message: Uuid) {
         .insert(channel, (message, std::time::Instant::now()));
 }
 
+/// Opens `channel` with the search of its whole server for what the member
+/// `username` wrote, when its page shows next (`requestSearch`).
+pub fn search_from(ctx: &egui::Context, channel: Uuid, username: &str) {
+    let text = search_filters::put("", search_filters::Key::From, username);
+    chat_state(ctx).lock().search_asked = Some((channel, text, std::time::Instant::now()));
+}
+
 /// Whether the page of `channel`, which the server does not list, says
 /// "Kein Zugriff": a message link asked for it, in this opening.
 fn denied(chat: &mut ChatState, channel: Uuid, frame: u64) -> bool {
@@ -419,14 +429,18 @@ fn denied(chat: &mut ChatState, channel: Uuid, frame: u64) -> bool {
     shown
 }
 
-/// Whether a request to open `channel` at a message waits (`peekMessageJump`):
-/// a voice channel's chat opens for it.
-pub fn jump_pending(ctx: &egui::Context, channel: Uuid) -> bool {
-    chat_state(ctx)
-        .lock()
-        .jumps
-        .get(&channel)
-        .is_some_and(|(_, at)| at.elapsed() < JUMP_TTL)
+/// Whether a request to open `channel` at a message (`peekMessageJump`) or
+/// with a search (`peekSearchRequest`) waits: a voice channel's chat opens
+/// for it.
+pub fn open_pending(ctx: &egui::Context, channel: Uuid) -> bool {
+    let chat = chat_state(ctx);
+    let chat = chat.lock();
+    let jump = chat.jumps.get(&channel).map(|(_, at)| at);
+    let search = chat.search_asked.as_ref();
+    let search = search.filter(|(c, ..)| *c == channel).map(|(.., at)| at);
+    jump.into_iter()
+        .chain(search)
+        .any(|at| at.elapsed() < JUMP_TTL)
 }
 
 /// Requests since the last call, for whoever draws those dialogs.
@@ -617,6 +631,14 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     let search_state = chat.searches.entry(channel).or_default();
     search_state.settle();
     let field = header::search_id(channel);
+    if let Some((_, text, at)) = chat.search_asked.take_if(|(c, ..)| *c == channel)
+        && at.elapsed() < JUMP_TTL
+    {
+        search_state.open(ui, channel, text);
+        // The field takes what is typed next, not the composer.
+        chat.composers.entry(channel).or_default().open_focus = false;
+    }
+    search_state.focus_opened(ui.ctx(), channel);
     let people = search_people(client, &conv);
     let mut written = search_state.has_filters()
         && search_state
