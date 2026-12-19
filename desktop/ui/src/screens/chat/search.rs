@@ -257,9 +257,9 @@ fn day_label(key: Key, day: chrono::NaiveDate) -> String {
     format!("{} {day}", key.label())
 }
 
-/// The filters of the search from `at` on, in rows up to `right` (`.lr-search-filters`):
-/// a press sets or changes one, its cross drops it. Where the row ends, and
-/// the field's new text.
+/// The search's filters from `at` on, in rows up to `right`
+/// (`.lr-search-filters`): a press sets or changes one, its cross drops it.
+/// Returns where the rows end, and the field's new text.
 fn filter_row(
     ui: &Ui,
     at: egui::Pos2,
