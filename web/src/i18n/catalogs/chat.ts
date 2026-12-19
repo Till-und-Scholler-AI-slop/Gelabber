@@ -388,6 +388,25 @@ export const chat = defineCatalog(
     "system.pollTie": "Gleichstand zwischen {answers}.",
     "system.pollNoVotes": "Niemand hat abgestimmt.",
 
+    // Voice messages (GEL-309): the recorder in the composer and the player
+    // in the chat. `excerpt` stands wherever another file is named.
+    "voiceMessage.record": "Sprachnachricht aufnehmen",
+    "voiceMessage.inCall":
+      "Während eines Anrufs kannst du keine Sprachnachricht aufnehmen.",
+    "voiceMessage.recording": "Aufnahme läuft",
+    "voiceMessage.limit": "Das Limit von 10 Minuten ist erreicht.",
+    "voiceMessage.failed": "Die Aufnahme ist fehlgeschlagen.",
+    "voiceMessage.discard": "Verwerfen",
+    // A finger on the microphone button.
+    "voiceMessage.holdHint": "Zum Aufnehmen gedrückt halten",
+    "voiceMessage.slideHint": "Zum Verwerfen wegziehen",
+    "voiceMessage.releaseHint": "Loslassen zum Verwerfen",
+    "voiceMessage.fileName": "Sprachnachricht",
+    "voiceMessage.excerpt": "Sprachnachricht ({length})",
+    "voiceMessage.play": "Abspielen",
+    "voiceMessage.pause": "Pausieren",
+    "voiceMessage.position": "Position",
+
     // Link previews.
     "preview.label": "Vorschau: {name}",
     "preview.enlargeLabel": "Bild vergrößern: {name}",
@@ -897,6 +916,21 @@ export const chat = defineCatalog(
     "system.pollWinner": "The winner is {answer}.",
     "system.pollTie": "It is a tie between {answers}.",
     "system.pollNoVotes": "Nobody voted.",
+
+    "voiceMessage.record": "Record voice message",
+    "voiceMessage.inCall": "You can’t record a voice message during a call.",
+    "voiceMessage.recording": "Recording",
+    "voiceMessage.limit": "You’ve reached the 10-minute limit.",
+    "voiceMessage.failed": "The recording failed.",
+    "voiceMessage.discard": "Discard",
+    "voiceMessage.holdHint": "Press and hold to record",
+    "voiceMessage.slideHint": "Slide away to discard",
+    "voiceMessage.releaseHint": "Release to discard",
+    "voiceMessage.fileName": "Voice message",
+    "voiceMessage.excerpt": "Voice message ({length})",
+    "voiceMessage.play": "Play",
+    "voiceMessage.pause": "Pause",
+    "voiceMessage.position": "Position",
 
     "preview.label": "Preview: {name}",
     "preview.enlargeLabel": "Enlarge image: {name}",

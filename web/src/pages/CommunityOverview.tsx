@@ -57,7 +57,7 @@ import {
   type MentionMember,
   type MentionRole,
 } from "../messages/mentions.ts";
-import { previewText } from "../messages/notify.ts";
+import { messagePreview } from "../messages/notify.ts";
 import { useKnownChannels } from "../servers/knownChannels.ts";
 import { ReportNotices } from "../reports/ReportNotices.tsx";
 import { requestMessageJump } from "../messages/messageJump.ts";
@@ -66,6 +66,8 @@ import { useMarkManyRead, useReadState } from "../messages/readState.ts";
 import { formatSize } from "../messages/rules.ts";
 import { plainLine } from "../messages/system.ts";
 import type { Message } from "../messages/types.ts";
+import { attachmentLabel } from "../messages/voiceMessage.ts";
+import { stopVoicePlayback } from "../messages/voicePlayer.ts";
 import { useBadges } from "../messages/useBadge.ts";
 import {
   CALL_PEOPLE_SHOWN,
@@ -117,6 +119,7 @@ import { personName } from "../components/personName.ts";
 export function CommunityOverview({ server }: { server: ServerDetail }) {
   const t = useT(servers);
   const missed = useMissed(server);
+  useEffect(() => stopVoicePlayback, [server.id]);
   return (
     <div className="community-overview-layout">
       <section className="community-overview" aria-label={t("overview.label")}>
@@ -846,7 +849,8 @@ function linePreview(
   channels: readonly LinkedChannel[],
   emoji: readonly ServerEmoji[],
 ): string {
-  return previewText(
+  return messagePreview(
+    message,
     plainLine(message) ??
       readableMentions(
         plainText(message.content),
@@ -855,8 +859,6 @@ function linePreview(
         channels,
         emoji,
       ),
-    (message.attachments ?? []).length > 0,
-    Boolean(message.gif),
   );
 }
 
@@ -1101,7 +1103,9 @@ function SharedItem({
         <span className="overview-shared__file">
           <FileIcon size={22} />
           <span className="overview-shared__text">
-            <span className="overview-shared__filename">{file.filename}</span>
+            <span className="overview-shared__filename">
+              {attachmentLabel(file)}
+            </span>
             <span className="overview-shared__meta">
               {channel
                 ? t("overview.fileMeta", {

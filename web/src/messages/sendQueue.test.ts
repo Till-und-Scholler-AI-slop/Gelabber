@@ -18,6 +18,7 @@ import {
 } from "./pending.ts";
 import { sendMessageAttempt, watchOutbox } from "./queries.ts";
 import type { Message } from "./types.ts";
+import { setVoice } from "./voiceMessage.ts";
 
 const ada = {
   id: "a",
@@ -499,6 +500,23 @@ describe("an upload stopped with 'Abbrechen' (GEL-307)", () => {
     await sendMessageAttempt("c", author, { content: "A", files });
     expect(presigned.slice(3)).toEqual(["neu.txt", "zwei.txt"]);
     expect(bound).toEqual([["upload-1", "upload-4", "upload-5"]]);
+  });
+});
+
+describe("a voice message (GEL-309)", () => {
+  it("is announced to the server with its length and waveform", async () => {
+    await login(ada.email, "password");
+    const voice = { duration_ms: 42_000, waveform: btoa("x".repeat(100)) };
+    const file = new File(["a"], "Sprachnachricht.webm", {
+      type: "audio/webm",
+    });
+    setVoice(file, voice);
+    await sendMessageAttempt("c", author, { content: "", files: [file] });
+    const [, init] = vi
+      .mocked(fetch)
+      .mock.calls.find(([url]) => String(url).endsWith("/attachments"))!;
+    expect(JSON.parse(String(init!.body))).toMatchObject({ voice });
+    expect(bound).toEqual([["upload-1"]]);
   });
 });
 

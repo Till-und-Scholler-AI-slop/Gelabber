@@ -29,6 +29,7 @@ import { channelOptions } from "../messages/channelLinks.ts";
 import { MessageContent } from "../messages/MessageContent.tsx";
 import { mentionRoles } from "../messages/mentions.ts";
 import { VOICE_CHAT_FRAGMENT } from "../messages/notify.ts";
+import { attachmentLabel } from "../messages/voiceMessage.ts";
 import { can } from "../servers/permissions.ts";
 import { useServerDetails } from "../servers/queries.ts";
 import { membersWhoSee } from "../servers/roles.ts";
@@ -271,7 +272,7 @@ function ScheduledRow({
               {message.attachments.map((file) => (
                 <li key={file.id}>
                   <PaperclipIcon size={13} />
-                  <span>{file.filename}</span>
+                  <span>{attachmentLabel(file)}</span>
                 </li>
               ))}
             </ul>

@@ -109,6 +109,7 @@ import { useScheduling } from "../scheduled/schedule.ts";
 import { ScheduleSend } from "../scheduled/ScheduleSend.tsx";
 import { TimeDialog as ScheduleDialog } from "../scheduled/TimeDialog.tsx";
 import { SchedulingProgress } from "../scheduled/SchedulingProgress.tsx";
+import { VoiceRecorder } from "./VoiceRecorder.tsx";
 
 export function Composer({
   handle,
@@ -1082,6 +1083,17 @@ export function Composer({
               >
                 <span aria-hidden="true">GIF{/* i18n-ok */}</span>
               </button>
+            ) : null}
+            {canSendFiles && author ? (
+              <VoiceRecorder
+                key={channelId}
+                channelId={channelId}
+                author={author}
+                offered={isEmpty(draft) && files.length === 0 && !attachedGif}
+                replyTo={replyTarget}
+                field={composerInput}
+                onSent={onSent}
+              />
             ) : null}
             <ScheduleSend
               disabled={unschedulable}

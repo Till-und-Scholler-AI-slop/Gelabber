@@ -24,11 +24,11 @@ import { useMarkUnread } from "../messages/readState.ts";
 import { quickReactionsFor } from "../messages/quickReactions.ts";
 import { setReplyTarget } from "../messages/replyTarget.ts";
 import {
+  hasText,
   setEditDraft,
   takeEditFocus,
   useEditDraft,
   useEditDrafts,
-  hasText,
 } from "./editDrafts.ts";
 import { fieldMessage } from "../auth/rules.ts";
 import { type Arrival } from "../messages/arrivals.ts";
@@ -42,6 +42,11 @@ import { validateContent } from "../messages/rules.ts";
 import type { Gif, Message, Reply } from "../messages/types.ts";
 import { asGif, asPreviewList, asReply } from "../messages/types.ts";
 import { plainLine, pollLine } from "../messages/system.ts";
+import {
+  attachmentLabel,
+  voiceExcerpt,
+  voiceOf,
+} from "../messages/voiceMessage.ts";
 import { hidesLinkText } from "../messages/previews.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { GifMessageButton, GifStar } from "./GifPicker.tsx";
@@ -441,9 +446,7 @@ function MessageRowContent({
                   excerpt:
                     plainLine(message) ??
                     (readable(message.content) ||
-                      message.attachments
-                        .map((file) => file.filename)
-                        .join(", ")),
+                      message.attachments.map(attachmentLabel).join(", ")),
                 })
             : undefined,
           report: canReport
@@ -1005,8 +1008,11 @@ function SendFailure({ attempt }: { attempt: SendAttempt }) {
             {t("row.resend")}
           </Button>
         ) : null}
-        {/* A GIF alone has nothing to write on; its text comes back with it. */}
-        {(attempt.gif && !attempt.content) || !actions ? null : (
+        {/* A GIF alone has nothing to write on; its text comes back with it.
+            A voice message takes no text. */}
+        {(attempt.gif && !attempt.content) ||
+        attempt.files.some(voiceOf) ||
+        !actions ? null : (
           <Button
             size="sm"
             variant="ghost"
@@ -1054,9 +1060,11 @@ function ReplyHeader({ reply }: { reply: Reply }) {
         )) ||
       (reply.has_gif
         ? "GIF" // i18n-ok
-        : reply.has_attachment
-          ? t("row.replyAttachment")
-          : "");
+        : reply.voice_ms !== undefined
+          ? voiceExcerpt(reply.voice_ms)
+          : reply.has_attachment
+            ? t("row.replyAttachment")
+            : "");
   return (
     <button
       type="button"

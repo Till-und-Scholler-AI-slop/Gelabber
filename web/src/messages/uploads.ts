@@ -7,6 +7,7 @@ import { altTextOf } from "./altText.ts";
 import * as remote from "./api.ts";
 import { fileNameOf } from "./fileName.ts";
 import { inferContentType, isImageType } from "./rules.ts";
+import { fileLabel, voiceOf } from "./voiceMessage.ts";
 
 /** Uploads that arrived, by file. A retry, or a draft taken back from a
  *  failed send, binds them again instead of uploading (and reserving
@@ -48,6 +49,7 @@ export async function uploadFile(
     filename: name,
     content_type: inferContentType(file),
     size: file.size,
+    voice: voiceOf(file),
   });
   check();
   onStage("upload");
@@ -133,7 +135,7 @@ export function rejectedUploads(
     const at = /^attachment_ids\.(\d+)$/.exec(field);
     const file = at ? files[Number(at[1])] : undefined;
     return file && code
-      ? [`${fileNameOf(file)}: ${fieldMessage(field, code)}`]
+      ? [`${fileLabel(file)}: ${fieldMessage(field, code)}`]
       : [];
   });
 }

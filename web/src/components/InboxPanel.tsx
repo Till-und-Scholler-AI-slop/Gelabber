@@ -20,7 +20,7 @@ import { shell } from "../i18n/catalogs/shell.ts";
 import { MessageContent } from "../messages/MessageContent.tsx";
 import { mentionRoles, type MentionMember } from "../messages/mentions.ts";
 import { useMuteClock } from "../messages/notificationSettings.ts";
-import { previewText, VOICE_CHAT_FRAGMENT } from "../messages/notify.ts";
+import { messagePreview, VOICE_CHAT_FRAGMENT } from "../messages/notify.ts";
 import { useMentions } from "../messages/queries.ts";
 import { useMarkManyRead, useReadState } from "../messages/readState.ts";
 import { plainLine } from "../messages/system.ts";
@@ -308,11 +308,7 @@ function MentionRow({
                   />
                 </ServerEmojiContext.Provider>
               ) : (
-                previewText(
-                  "",
-                  (message.attachments ?? []).length > 0,
-                  Boolean(message.gif),
-                )
+                messagePreview(message, "")
               ))}
           </span>
         </span>

@@ -9,7 +9,6 @@ import type { GifPick } from "../gifs/api.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 
-import { fileNameOf } from "./fileName.ts";
 import {
   storedSends,
   storeSend,
@@ -17,6 +16,7 @@ import {
   type StoredSend,
 } from "./outbox.ts";
 import type { Message, Reply } from "./types.ts";
+import { fileLabel } from "./voiceMessage.ts";
 
 /** Stable empty list so a Zustand selector does not return a new `[]` every
  *  time a channel has no in-flight send (that looped MessagePane on mount). */
@@ -328,7 +328,7 @@ export function saveAttempt(attempt: SendAttempt): void {
       stage: attempt.stage,
       error: attempt.error,
       retry: attempt.retry,
-      files: attempt.files.map(fileNameOf),
+      files: attempt.files.map(fileLabel),
     });
 }
 
