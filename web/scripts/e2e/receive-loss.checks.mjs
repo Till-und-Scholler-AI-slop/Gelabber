@@ -5,13 +5,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as pause } from "node:timers/promises";
 import {
+  SETTLED_MS,
   STALL_MS,
   lossyWatch,
   pollWindow,
+  rampedUp,
+  rampUpMs,
   steadyWatch,
 } from "./receive-loss.mjs";
 
-const TOP = { spatial: 2, width: 1280 };
+const TOP = { spatial: 2, temporal: 2, width: 1280 };
 const LAYER_1 = { spatial: 1, width: 640 };
 
 /** A viewer's samples every 200 ms, its frames advancing by 2 each unless
@@ -105,6 +108,47 @@ test("the other viewer still fails when it leaves the top layer", () => {
     codeOf(steadyWatch(TOP, "loss"), left),
     "other-viewer-left-top-layer",
   );
+});
+
+/** A viewer on `layer` since `heldMs` ago. */
+function viewer(layer, heldMs) {
+  const [s] = samples(1, layer);
+  return {
+    ...s,
+    layerHistory: [
+      [0, 2, s.at - heldMs - 5_000],
+      [layer.spatial, layer.temporal, s.at - heldMs],
+    ],
+  };
+}
+
+test("the loss waits for a viewer that is on the top spatial layer but not yet on the top temporal one", () => {
+  // Extended E2E run 50359556381, attempt 1: the other viewer sat at (2,0),
+  // then settled at (1,2) without any loss of its own (GEL-652).
+  const ramping = viewer({ ...TOP, temporal: 0 }, 2 * SETTLED_MS);
+  assert.equal(rampedUp(ramping, TOP), false);
+});
+
+test("the loss waits until the other viewer has held the top layer, which it can leave 3.6 s after it got there", () => {
+  // Run 50413977185, sample 5 (GEL-652).
+  assert.equal(rampedUp(viewer(TOP, 3_598), TOP, SETTLED_MS), false);
+  assert.equal(rampedUp(viewer(TOP, SETTLED_MS), TOP, SETTLED_MS), true);
+});
+
+test("the loss starts as soon as the lossy viewer is on the top layer", () => {
+  assert.equal(rampedUp(viewer(TOP, 0), TOP), true);
+});
+
+test("the ramp-up runs from the first layer report to the first on the top spatial and temporal layer", () => {
+  const history = [
+    [0, 2, 1_000],
+    [1, 2, 3_300],
+    [2, 0, 4_400],
+    [2, 2, 5_900],
+  ];
+  assert.equal(rampUpMs(history, TOP), 4_900);
+  assert.equal(rampUpMs([[2, 2, 1_000]], TOP), 0);
+  assert.equal(rampUpMs(history.slice(0, 3), TOP), null);
 });
 
 test("a poll that runs past the window's end finishes, and none starts after it", async () => {
