@@ -573,7 +573,7 @@ Area heading (margin-bottom 24): title row flex wrap gap 8/12: h2 label 600 **20
 | Profil | Für dein Konto | Name, Bild und Profilkarte: so sehen dich andere. |
 | Sicherheit | Für dein Konto | Passwort ändern und überall abmelden. |
 | Darstellung | — (per group) | Farbschema, Textgröße und Bewegung. |
-| Chat (`chat`, v0.23) | Nur dieses Gerät | Nachrichten schreiben. (Group **"Beim Schreiben"** with the switch **"Emoticons wie :) in Emojis umwandeln"**, off by default, hint "Beim Senden, für :) :D ;) :( und <3.") |
+| Chat (`chat`, v0.23) | none, its groups say it | Nachrichten schreiben. (Group **"Beim Schreiben"**, Nur dieses Gerät, with the switch **"Emoticons wie :) in Emojis umwandeln"**, off by default, hint "Beim Senden, für :) :D ;) :( und <3."; group **"Meine Tippanzeige"** (GEL-81), Für dein Konto: "Punkte" / "Pulsieren" / "Stehende Punkte", below them the line others see, "{name} tippt…" with its dots, and the hint "So sehen andere, dass du schreibst."; not shown on a v0.22 server) |
 | Themes | Für dein Konto | Farbpaletten und eigene Themes. |
 | Audio | Nur dieses Gerät | Mikrofon, Lautsprecher und Lautstärke. |
 | Video | Nur dieses Gerät | Kamera, Live gehen und Bildqualität. |

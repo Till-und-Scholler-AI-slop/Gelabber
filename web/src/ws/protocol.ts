@@ -121,6 +121,9 @@ export type TypingFrame = {
   c: string;
   u: string;
   on: boolean;
+  /** The typist's style (`typingStyleOf`), absent for the default and from
+   * a server before v0.23. */
+  st?: number;
 };
 
 /** Frames for every socket of the account, whatever it subscribed to. */

@@ -14,6 +14,8 @@ import {
   presenceOf,
   pruneTyping,
   resetLiveStores,
+  shownTypingStyle,
+  typingStyleOf,
   typingUserIds,
   usePresenceStore,
   useTypingStore,
@@ -108,6 +110,32 @@ describe("typing store", () => {
     expect(
       typingUserIds(useTypingStore.getState().byChannel, "ch", 20, "me"),
     ).toEqual(["u1"]);
+  });
+
+  // GEL-81.
+  it("shows someone's own style while only they type", () => {
+    const shown = () => {
+      const { byChannel } = useTypingStore.getState();
+      const ids = typingUserIds(byChannel, "ch", 20);
+      return shownTypingStyle(byChannel, "ch", ids);
+    };
+    expect(shown()).toBe("dots");
+    applyTyping("ch", "u1", true, 10, 100, "pulse");
+    applyTyping("other", "u3", true, 10, 100, "still");
+    expect(shown()).toBe("pulse");
+    applyTyping("ch", "u2", true, 10, 100, "still");
+    expect(shown()).toBe("dots");
+    applyTyping("ch", "u1", false, 10);
+    expect(shown()).toBe("still");
+  });
+
+  it("reads the style of a typing frame, an unknown one as the default", () => {
+    expect([undefined, 1, 2, 9].map(typingStyleOf)).toEqual([
+      "dots",
+      "pulse",
+      "still",
+      "dots",
+    ]);
   });
 });
 

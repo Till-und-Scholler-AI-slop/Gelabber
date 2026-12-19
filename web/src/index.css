@@ -1535,6 +1535,11 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.dm-row-typing {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--lr-muted);
+}
 .dm-row.is-active {
   background: var(--lr-selected);
   color: var(--lr-text);

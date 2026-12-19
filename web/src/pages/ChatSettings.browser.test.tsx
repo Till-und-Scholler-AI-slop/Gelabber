@@ -1,9 +1,13 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { useInterfacePreferences } from "../interface/preferences.ts";
 import { ChatSettings } from "./ChatSettings.tsx";
+
+vi.mock("../components/TypingStyleSetting.tsx", () => ({
+  TypingStyleSetting: () => null,
+}));
 
 afterEach(() => useInterfacePreferences.getState().patch({ emoticons: false }));
 

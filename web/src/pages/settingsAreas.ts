@@ -39,7 +39,6 @@ export const SETTINGS_AREAS = [
   },
   {
     id: "chat",
-    scope: "device",
     group: "app",
   },
   {
