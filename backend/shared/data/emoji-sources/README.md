@@ -13,6 +13,6 @@ read when the interface is in English) use English CLDR.
 Run `python3 web/scripts/generate-emoji-data.py` from any directory to reproduce
 `backend/shared/data/emoji-18.0.json`. It also writes `emoji-codes.json` for both
 clients: the common short codes and emoticons, which the script lists itself. The source corpus is data, not executable code.
-Custom uploaded emoji are not supported by this version.
+A server's own emoji are pictures people upload (GEL-349) and are not in this data.
 
 Use `--check` for a read-only parity/hash check (also run in CI).

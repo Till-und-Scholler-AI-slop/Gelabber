@@ -91,6 +91,11 @@ pub enum Action {
     /// An icon set or replaced.
     ServerIcon,
     ServerIconRemove,
+    /// One of the server's own emoji (GEL-349): the target, by its name. A
+    /// new name is among the changes.
+    ServerEmojiAdd,
+    ServerEmojiRename,
+    ServerEmojiDelete,
     ServerTransfer,
     /// The directory listing (GEL-219).
     ServerListing,
@@ -110,7 +115,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 37] = [
+    pub const ALL: [Action; 40] = [
         Self::MemberKick,
         Self::MemberBan,
         Self::MemberUnban,
@@ -141,6 +146,9 @@ impl Action {
         Self::ServerUpdate,
         Self::ServerIcon,
         Self::ServerIconRemove,
+        Self::ServerEmojiAdd,
+        Self::ServerEmojiRename,
+        Self::ServerEmojiDelete,
         Self::ServerTransfer,
         Self::ServerListing,
         Self::ServerSafety,
@@ -182,6 +190,9 @@ impl Action {
             Self::ServerUpdate => "server.update",
             Self::ServerIcon => "server.icon",
             Self::ServerIconRemove => "server.icon_remove",
+            Self::ServerEmojiAdd => "server.emoji_add",
+            Self::ServerEmojiRename => "server.emoji_rename",
+            Self::ServerEmojiDelete => "server.emoji_delete",
             Self::ServerTransfer => "server.transfer",
             Self::ServerListing => "server.listing",
             Self::ServerSafety => "server.safety",

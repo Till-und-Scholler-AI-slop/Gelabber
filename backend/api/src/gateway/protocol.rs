@@ -862,7 +862,8 @@ pub struct ReactionNotice {
     /// None in a DM.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<Uuid>,
-    /// The emoji just added, in its canonical form.
+    /// The emoji just added, in its canonical form; a server's own emoji as
+    /// `:name:`.
     pub emoji: String,
     /// Who added it.
     pub from: crate::messages::Author,

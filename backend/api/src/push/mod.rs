@@ -1951,7 +1951,8 @@ fn title_part(text: &str) -> String {
 }
 
 /// The text with the mentions of people still around, of the server's roles
-/// (GEL-107) and of its channels that every member sees (GEL-338) as names;
+/// (GEL-107) and of its channels that every member sees (GEL-338) as names,
+/// and a server's own emoji as `:name:` (GEL-349);
 /// the same for every recipient, so it is read once. Reports keep it too
 /// (`operator::reports`).
 pub(crate) async fn with_names(
@@ -2005,6 +2006,12 @@ pub(crate) async fn with_names(
             _ => None,
         });
     }
+    if text.contains("<:") {
+        text = tokens::replace(&text, |token| match token {
+            Token::Emoji { name, .. } => Some(format!(":{name}:")),
+            _ => None,
+        });
+    }
     Ok(text)
 }
 
@@ -2046,6 +2053,7 @@ fn readable(text: &str, locale: Locale) -> String {
             Token::Role(_) => format!("@{}", i18n::unknown_role(locale)),
             Token::Channel(_) => format!("#{}", i18n::unknown_channel(locale)),
             Token::Time(at) => i18n::time(locale, at),
+            Token::Emoji { name, .. } => format!(":{name}:"),
         })
     });
     words.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -2315,6 +2323,13 @@ mod tests {
         assert_eq!(
             readable(both, Locale::En),
             "#unknown channel 21/11/2026, 19:00 UTC"
+        );
+        assert_eq!(
+            readable(
+                "Fest <:party:0190f7a2-0000-7000-8000-00000000000a>!",
+                Locale::De
+            ),
+            "Fest :party:!"
         );
         let long = "x".repeat(400);
         assert_eq!(cut(&long).chars().count(), PREVIEW_CHARS);

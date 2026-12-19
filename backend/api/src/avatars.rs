@@ -355,7 +355,20 @@ async fn download(
     if kind == ImageKind::Banner && !user::card_visible(&state.db, viewer.id, user).await? {
         return Err(ApiError::NotFound);
     }
-    let (_, bytes) = match state.store.fetch(&kind.object_key(user, file)).await {
+    let (width, height) = kind.max_size();
+    stored_image(&state, &kind.object_key(user, file), width, height).await
+}
+
+/// Serves the image at `key`, whose bytes never change, unless it is larger
+/// than `max_width`×`max_height`: uploads stored before the size check
+/// (avatars since v0.6.1) are not trusted either.
+pub(crate) async fn stored_image(
+    state: &AppState,
+    key: &str,
+    max_width: u32,
+    max_height: u32,
+) -> Result<Response, ApiError> {
+    let (_, bytes) = match state.store.fetch(key).await {
         Ok(object) => object,
         Err(StoreError::NotFound) => return Err(ApiError::NotFound),
         Err(err) => return Err(store_internal(err)),
@@ -363,9 +376,7 @@ async fn download(
     // Served under our own origin: only what the bytes prove, never the
     // stored header, and no sniffing by the browser.
     let content_type = sniff(&bytes).ok_or(ApiError::NotFound)?;
-    // Uploads stored before the size check (avatars since v0.6.1) are not
-    // trusted either.
-    if !kind.fits(&bytes) {
+    if !crate::image_size::fits(&bytes, max_width, max_height) {
         return Err(ApiError::NotFound);
     }
     Ok((
