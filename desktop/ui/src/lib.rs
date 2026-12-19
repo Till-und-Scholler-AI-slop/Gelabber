@@ -2,6 +2,7 @@
 //! (web/src) screen by screen; `desktop/parity` compares both.
 
 pub mod app;
+pub mod drops;
 pub mod fonts;
 pub mod icons;
 mod icons_generated;

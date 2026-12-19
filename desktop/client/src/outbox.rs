@@ -5,12 +5,15 @@
 //! socket is blocked still sends. The app keeps every unsent row across a
 //! restart ([`State::outbox`], [`Client::restore_outbox`]).
 
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::Client;
-use crate::store::{PendingMessage, SendStatus, State, StoredSend};
+use crate::store::{PendingMessage, SendError, SendStatus, State, StoredSend};
 
 /// The backoff timer's first wait; it doubles up to [`RETRY_MAX`], and a
 /// send that goes through starts it over.
@@ -37,9 +40,50 @@ pub(crate) struct Outbox {
     timer: bool,
     /// The timer's next wait; `None`: [`RETRY_FIRST`].
     wait: Option<Duration>,
+    /// Wakes the delivery that uploads a row's files, by nonce.
+    uploads: HashMap<Uuid, Arc<Notify>>,
 }
 
 impl Client {
+    /// A delivery begins to upload the files of `nonce`: what
+    /// [`Self::stop_upload`] wakes it with.
+    pub(crate) fn upload_started(&self, nonce: Uuid) -> Arc<Notify> {
+        let stop = Arc::new(Notify::new());
+        self.inner.outbox.lock().uploads.insert(nonce, stop.clone());
+        stop
+    }
+
+    pub(crate) fn upload_ended(&self, nonce: Uuid, stop: &Arc<Notify>) {
+        let mut outbox = self.inner.outbox.lock();
+        // A stopped row sent again has a delivery of its own by now.
+        if outbox
+            .uploads
+            .get(&nonce)
+            .is_some_and(|s| Arc::ptr_eq(s, stop))
+        {
+            outbox.uploads.remove(&nonce);
+        }
+    }
+
+    /// "Abbrechen" while files go up or wait to: the row stays, stopped,
+    /// and nothing of it is sent; the request is dropped at once. Answers
+    /// the row; `None` when it is not uploading (any more).
+    pub fn stop_upload(&self, channel: Uuid, nonce: Uuid) -> Option<PendingMessage> {
+        let stopped = self.write(|s| {
+            let row = s
+                .channel_mut(channel)
+                .pending
+                .iter_mut()
+                .find(|p| p.nonce == nonce && p.uploading())?;
+            row.status = SendStatus::Failed(SendError::Stopped);
+            Some(row.clone())
+        })?;
+        if let Some(stop) = self.inner.outbox.lock().uploads.remove(&nonce) {
+            stop.notify_one();
+        }
+        Some(stopped)
+    }
+
     /// Sends the queued rows one after another. One the connection stops
     /// again ends the round: the rest stay queued for the next.
     pub(crate) fn flush_outbox(&self) {
@@ -144,7 +188,9 @@ mod tests {
 
     use super::*;
     use crate::GatewayEvent;
-    use crate::store::{OutgoingFile, SendError, Session, View};
+    use crate::gateway::GatewayStatus;
+    use crate::models::{ReplyAuthor, ReplyTo};
+    use crate::store::{OutgoingFile, SendError, Session, UploadState, View};
 
     const ME: Uuid = Uuid::from_u128(1);
     const DM: Uuid = Uuid::from_u128(5);
@@ -159,43 +205,82 @@ mod tests {
         status: u16,
     }
 
+    /// What becomes of an attachment's bytes.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Upload {
+        Taken,
+        /// The connection ends without an answer.
+        Breaks,
+        /// Half of them are read, the rest once the test releases it.
+        Stalls,
+    }
+
+    /// One `PUT` of an attachment, read to its end.
+    #[derive(Clone)]
+    struct Put {
+        name: String,
+        head: String,
+        body: Vec<u8>,
+    }
+
+    #[derive(Default)]
+    struct Answers {
+        version: Option<&'static str>,
+        status: Mutex<u16>,
+        attempts: Mutex<Vec<Attempt>>,
+        /// By file name; any other is taken.
+        uploads: Mutex<HashMap<String, Upload>>,
+        puts: Mutex<Vec<Put>>,
+        released: Mutex<bool>,
+        /// Requests the app hung up on.
+        dropped: Mutex<usize>,
+    }
+
     /// A fake API whose `POST`s under `/api/channels/` answer `status`:
-    /// 201 with the message (nonce echoed), or the error that status
-    /// stands for. The session answer names `version`.
+    /// 201 with the message (nonce echoed) or an upload address, or the
+    /// error that status stands for. The session answer names `version`.
     struct Api {
         url: String,
-        status: Arc<Mutex<u16>>,
-        attempts: Arc<Mutex<Vec<Attempt>>>,
+        answers: Arc<Answers>,
     }
 
     impl Api {
         fn start(version: Option<&'static str>, status: u16) -> Self {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let url = format!("http://{}", listener.local_addr().unwrap());
-            let status = Arc::new(Mutex::new(status));
-            let attempts = Arc::new(Mutex::new(Vec::new()));
-            let (answer, log) = (status.clone(), attempts.clone());
+            let answers = Arc::new(Answers {
+                version,
+                status: Mutex::new(status),
+                ..Default::default()
+            });
+            let (shared, origin) = (answers.clone(), url.clone());
             std::thread::spawn(move || {
                 for stream in listener.incoming() {
                     let Ok(mut stream) = stream else { return };
-                    let (answer, log) = (answer.clone(), log.clone());
-                    std::thread::spawn(move || serve(&mut stream, version, &answer, &log));
+                    let (answers, origin) = (shared.clone(), origin.clone());
+                    std::thread::spawn(move || serve(&mut stream, &origin, &answers));
                 }
             });
-            Self {
-                url,
-                status,
-                attempts,
-            }
+            Self { url, answers }
         }
 
         fn answer(&self, status: u16) {
-            *self.status.lock() = status;
+            *self.answers.status.lock() = status;
+        }
+
+        fn upload(&self, name: &str, answer: Upload) {
+            self.answers.uploads.lock().insert(name.into(), answer);
+        }
+
+        fn puts(&self, name: &str) -> Vec<Put> {
+            let puts = self.answers.puts.lock();
+            puts.iter().filter(|p| p.name == name).cloned().collect()
         }
 
         /// The messages' `POST`s so far.
         fn binds(&self) -> Vec<Attempt> {
-            self.attempts
+            self.answers
+                .attempts
                 .lock()
                 .iter()
                 .filter(|a| a.path.ends_with("/messages"))
@@ -204,12 +289,7 @@ mod tests {
         }
     }
 
-    fn serve(
-        stream: &mut std::net::TcpStream,
-        version: Option<&str>,
-        answer: &Mutex<u16>,
-        log: &Mutex<Vec<Attempt>>,
-    ) {
+    fn serve(stream: &mut std::net::TcpStream, origin: &str, answers: &Answers) {
         let mut data = Vec::new();
         let mut buf = [0u8; 8192];
         let (head, body) = loop {
@@ -230,34 +310,73 @@ mod tests {
                         .then(|| value.trim().parse::<usize>().ok())?
                 })
                 .unwrap_or(0);
+            let upload = head
+                .strip_prefix("PUT /upload/")
+                .and_then(|l| l.split(' ').next())
+                .map(|name| {
+                    let uploads = answers.uploads.lock();
+                    let answer = uploads.get(name).copied().unwrap_or(Upload::Taken);
+                    (name.to_owned(), answer)
+                });
             while data.len() < end + 4 + length {
+                if matches!(upload, Some((_, Upload::Stalls))) && data.len() >= end + 4 + length / 2
+                {
+                    wait("the rest is read", || *answers.released.lock());
+                }
                 let n = stream.read(&mut buf).unwrap_or(0);
                 if n == 0 {
+                    *answers.dropped.lock() += 1;
                     return;
                 }
                 data.extend_from_slice(&buf[..n]);
             }
-            break (head, data[end + 4..end + 4 + length].to_vec());
+            let body = data[end + 4..].to_vec();
+            let Some((name, answer)) = upload else {
+                break (head, body);
+            };
+            answers.puts.lock().push(Put { name, head, body });
+            if answer == Upload::Taken {
+                let _ = stream
+                    .write_all(b"HTTP/1.1 200 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            }
+            return;
         };
         let line = head.lines().next().unwrap_or("");
         let path = line.split(' ').nth(1).unwrap_or("").to_owned();
         let (status, body) = if line.starts_with("GET /api/auth/session ") {
             let session = serde_json::json!({
-                "user": null, "csrf_token": "t", "server_version": version,
+                "user": null, "csrf_token": "t", "server_version": answers.version,
             });
             (200, session.to_string())
         } else if line.starts_with("POST /api/channels/") {
             let sent: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
             let nonce = sent["nonce"].as_str().and_then(|n| n.parse().ok());
             let content = sent["content"].as_str().map(str::to_owned);
-            let status = *answer.lock();
-            log.lock().push(Attempt {
+            let status = *answers.status.lock();
+            answers.attempts.lock().push(Attempt {
                 path: path.clone(),
                 nonce,
                 content: content.clone(),
                 status,
             });
             let body = match status {
+                201 if path.ends_with("/attachments") => {
+                    let id = Uuid::new_v4();
+                    let name = sent["filename"].as_str().unwrap_or_default();
+                    serde_json::json!({
+                        "id": id,
+                        "upload_url": format!("{origin}/upload/{name}"),
+                        "headers": {
+                            "content-type": sent["content_type"],
+                            "content-length": sent["size"].to_string(),
+                        },
+                        "expires_in": 900,
+                        "attachment": {
+                            "id": id, "filename": name,
+                            "content_type": sent["content_type"], "size": sent["size"],
+                        },
+                    })
+                }
                 201 => serde_json::json!({
                     "id": Uuid::new_v4(), "channel_id": DM,
                     "author": {"id": ME, "name": "Ich"},
@@ -476,7 +595,7 @@ mod tests {
             .nonce;
         let kept = serde_json::to_string(&before.with_state(State::outbox)).unwrap();
         drop(before);
-        let tried = api.attempts.lock().len();
+        let tried = api.answers.attempts.lock().len();
 
         api.answer(201);
         let after = signed_in(&api.url);
@@ -495,6 +614,199 @@ mod tests {
             )]
         );
         // Only the text's bind went after the restart.
-        assert_eq!(api.attempts.lock().len(), tried + 1);
+        assert_eq!(api.answers.attempts.lock().len(), tried + 1);
+    }
+
+    fn file(name: &str, size: usize) -> OutgoingFile {
+        OutgoingFile {
+            filename: name.into(),
+            content_type: "application/octet-stream".into(),
+            data: Arc::new((0..size).map(|i| (i % 251) as u8).collect()),
+            description: None,
+        }
+    }
+
+    fn failed(client: &Client) -> bool {
+        pending(client).iter().any(PendingMessage::stopped)
+    }
+
+    /// The row waits after its upload broke off `puts` times.
+    fn waits_after(client: &Client, api: &Api, name: &str, puts: usize) {
+        wait(&format!("it waits after {puts}"), || {
+            api.puts(name).len() >= puts && pending(client)[0].status == SendStatus::Queued
+        });
+    }
+
+    /// GEL-307: an upload that breaks off goes again by itself, twice,
+    /// without the files that arrived; then the user sends it again, with
+    /// the same nonce and as many tries.
+    #[test]
+    fn a_broken_upload_goes_again_twice_by_itself() {
+        let api = Api::start(Some("0.23.0"), 201);
+        api.upload("b.bin", Upload::Breaks);
+        let client = signed_in(&api.url);
+        client.write(|s| s.gateway = GatewayStatus::Open);
+        client.send_files(DM, "zwei", vec![file("a.bin", 10), file("b.bin", 10)], None);
+        waits_after(&client, &api, "b.bin", 1);
+        let nonce = pending(&client)[0].nonce;
+        // The second by the timer, the third as when the gateway is ready.
+        waits_after(&client, &api, "b.bin", 2);
+        client.flush_outbox();
+        wait("it gives up", || failed(&client));
+        assert_eq!(api.puts("b.bin").len(), 3);
+        assert!(matches!(
+            &pending(&client)[0].status,
+            SendStatus::Failed(SendError::Request { error, .. })
+                if crate::store::connection_lost(error)
+        ));
+        assert!(api.binds().is_empty(), "{:?}", api.binds());
+
+        client.retry_send(DM, nonce);
+        waits_after(&client, &api, "b.bin", 4);
+        api.upload("b.bin", Upload::Taken);
+        client.flush_outbox();
+        wait("it went", || pending(&client).is_empty());
+        assert_eq!(sent(&api), [(Some("zwei".into()), Some(nonce))]);
+        assert_eq!(api.puts("a.bin").len(), 1);
+    }
+
+    /// GEL-306: breaks while the gateway is not open, and an upload the
+    /// server could not prepare, wait without a limit.
+    #[test]
+    fn breaks_without_a_connection_do_not_count() {
+        let api = Api::start(Some("0.23.0"), 201);
+        api.upload("a.bin", Upload::Breaks);
+        let client = signed_in(&api.url);
+        client.write(|s| s.gateway = GatewayStatus::Reconnecting);
+        client.send_files(DM, "", vec![file("a.bin", 10)], None);
+        for puts in 1..=4 {
+            waits_after(&client, &api, "a.bin", puts);
+            client.flush_outbox();
+        }
+        waits_after(&client, &api, "a.bin", 5);
+
+        client.write(|s| s.gateway = GatewayStatus::Open);
+        api.answer(503);
+        for _ in 0..4 {
+            let asked = api.answers.attempts.lock().len();
+            client.flush_outbox();
+            wait("it asked again and waits", || {
+                api.answers.attempts.lock().len() > asked
+                    && pending(&client)[0].status == SendStatus::Queued
+            });
+        }
+        assert!(!failed(&client));
+    }
+
+    /// GEL-307: "Abbrechen" ends the request at once. The row keeps what
+    /// was written, nothing of it is sent until the user says so.
+    #[test]
+    fn a_stopped_upload_is_dropped_and_kept() {
+        let api = Api::start(Some("0.23.0"), 201);
+        api.upload("film.bin", Upload::Stalls);
+        let client = signed_in(&api.url);
+        // Far more than the sockets between them hold.
+        let files = vec![OutgoingFile {
+            data: Arc::new(vec![7; 32 * 1024 * 1024]),
+            ..file("film.bin", 0)
+        }];
+        let reply = ReplyTo {
+            id: Uuid::from_u128(50),
+            mention: false,
+            author: ReplyAuthor {
+                name: "Jonas".into(),
+                ..Default::default()
+            },
+        };
+        client.send_files(DM, "Schau", files.clone(), Some(reply.clone()));
+        wait("half of it is up", || {
+            pending(&client).first().is_some_and(
+                |p| matches!(p.upload_state(0), UploadState::Uploading { percent } if percent >= 50),
+            )
+        });
+        assert!(matches!(
+            pending(&client)[0].upload_state(0),
+            UploadState::Uploading { percent } if percent < 100
+        ));
+        let nonce = pending(&client)[0].nonce;
+        let stopped = client.stop_upload(DM, nonce).expect("uploading");
+        assert_eq!(
+            (&stopped.content, &stopped.files, &stopped.reply),
+            (&"Schau".to_owned(), &files, &Some(reply))
+        );
+        assert!(client.stop_upload(DM, nonce).is_none(), "stopped already");
+        settle(&client);
+        *api.answers.released.lock() = true;
+        wait("the app hung up", || *api.answers.dropped.lock() == 1);
+        client.on_gateway(GatewayEvent::Ready);
+        settle(&client);
+        assert!(api.binds().is_empty(), "{:?}", api.binds());
+        assert_eq!(pending(&client), [stopped]);
+
+        api.upload("film.bin", Upload::Taken);
+        client.retry_send(DM, nonce);
+        wait("it went", || pending(&client).is_empty());
+        assert_eq!(sent(&api), [(Some("Schau".into()), Some(nonce))]);
+    }
+
+    /// Stopped while it waits for the next try, it does not go either.
+    #[test]
+    fn a_stopped_upload_that_waited_stays() {
+        let api = Api::start(Some("0.23.0"), 201);
+        api.upload("a.bin", Upload::Breaks);
+        let client = signed_in(&api.url);
+        client.send_files(DM, "", vec![file("a.bin", 10)], None);
+        waits_after(&client, &api, "a.bin", 1);
+        let nonce = pending(&client)[0].nonce;
+        assert!(client.stop_upload(DM, nonce).is_some());
+        api.upload("a.bin", Upload::Taken);
+        client.on_gateway(GatewayEvent::Ready);
+        settle(&client);
+        assert_eq!(api.puts("a.bin").len(), 1);
+        assert!(api.binds().is_empty());
+    }
+
+    /// The last file arrived as "Abbrechen" came: the delivery finds the
+    /// row stopped, or taken back and gone, and sends no message.
+    #[test]
+    fn a_delivery_whose_row_is_stopped_sends_nothing() {
+        let api = Api::start(Some("0.23.0"), 201);
+        let client = signed_in(&api.url);
+        let on_its_way = PendingMessage {
+            files: vec![file("a.bin", 10)],
+            uploaded: vec![Uuid::from_u128(9)],
+            ..PendingMessage::new(DM, "eins".into(), chrono::Utc::now())
+        };
+        let deliver = || {
+            let delivery = client.deliver(on_its_way.clone());
+            assert_eq!(client.runtime().block_on(delivery), Delivery::Stopped);
+            assert!(api.binds().is_empty(), "{:?}", api.binds());
+        };
+        deliver();
+        let stopped = PendingMessage {
+            status: SendStatus::Failed(SendError::Stopped),
+            ..on_its_way.clone()
+        };
+        client.write(|s| s.channel_mut(DM).pending.push(stopped.clone()));
+        deliver();
+        assert_eq!(pending(&client), [stopped]);
+    }
+
+    /// A signed upload address takes the bytes only with their length:
+    /// storage refuses a chunked body.
+    #[test]
+    fn an_upload_goes_out_whole_with_its_length() {
+        let api = Api::start(Some("0.23.0"), 201);
+        let client = signed_in(&api.url);
+        let sent = file("a.bin", 300_000);
+        client.send_files(DM, "", vec![sent.clone()], None);
+        wait("it went", || !api.binds().is_empty());
+        let puts = api.puts("a.bin");
+        assert_eq!(puts.len(), 1);
+        let head = puts[0].head.to_lowercase();
+        assert_eq!(head.matches("content-length:").count(), 1, "{head}");
+        assert!(head.contains("content-length: 300000"), "{head}");
+        assert!(!head.contains("transfer-encoding"), "{head}");
+        assert!(puts[0].body == *sent.data, "the bytes differ");
     }
 }

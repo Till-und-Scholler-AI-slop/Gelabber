@@ -27,8 +27,8 @@ import { fieldMessage } from "../auth/rules.ts";
 import { discardAttempt, type SendAttempt } from "../messages/pending.ts";
 import { useSendMessage } from "../messages/queries.ts";
 import { useAttachmentLimits } from "../messages/attachmentLimits.ts";
-import { altTextOf, setAltText } from "../messages/altText.ts";
-import { AltTextDialog } from "./AltTextDialog.tsx";
+import { fileNameOf } from "../messages/fileName.ts";
+import { AttachmentDialog } from "./AttachmentDialog.tsx";
 import {
   carriesFiles,
   droppedFiles,
@@ -57,6 +57,7 @@ import {
   CloseIcon,
   FileIcon,
   PaperclipIcon,
+  PencilIcon,
   ReplyIcon,
   SendIcon,
   SmileIcon,
@@ -299,15 +300,19 @@ export function Composer({
     const notes: string[] = folders > 0 ? [t("composer.folder")] : [];
     const over = new Map<string, string[]>();
     for (const candidate of next) {
+      const name = fileNameOf(candidate);
       // Before any upload: the server would refuse it as a missing size.
       if (candidate.size === 0) {
-        notes.push(t("composer.empty", { name: candidate.name }));
+        notes.push(t("composer.empty", { name }));
         continue;
       }
-      const invalid = validateAttachment(candidate, limits);
+      const invalid = validateAttachment(
+        { name, size: candidate.size },
+        limits,
+      );
       if (invalid) {
         notes.push(
-          `${candidate.name}: ${fieldMessage(invalid.field, invalid.code, limits)}`,
+          `${name}: ${fieldMessage(invalid.field, invalid.code, limits)}`,
         );
         continue;
       }
@@ -315,7 +320,7 @@ export function Composer({
       const limit = validateAttachmentSet([...kept, candidate], limits);
       if (limit) {
         const reason = fieldMessage(limit.field, limit.code, limits);
-        over.set(reason, [...(over.get(reason) ?? []), candidate.name]);
+        over.set(reason, [...(over.get(reason) ?? []), name]);
         continue;
       }
       kept = [...kept, candidate];
@@ -341,8 +346,8 @@ export function Composer({
     onDraftStop?.();
     composerInput.current?.focus();
   };
-  // The picture whose alt text is being written (#575).
-  const [describing, setDescribing] = useState<File | null>(null);
+  // The file whose name or alt text is being written.
+  const [editing, setEditing] = useState<File | null>(null);
 
   // Files dropped anywhere on the conversation attach like the paperclip.
   const [dropping, setDropping] = useState(false);
@@ -436,14 +441,20 @@ export function Composer({
     setReplyTarget(channelId, null);
     composerInput.current?.focus();
   };
-  // "Bearbeiten" on a row that was not sent: its text and files come back
-  // here, after anything written since, which must not be lost.
+  // "Bearbeiten" on a row that was not sent, and "Abbrechen" of its upload:
+  // its text, files and reply come back here, after anything written since,
+  // which must not be lost.
   useImperativeHandle(handle, () => ({
     takeBack: (attempt) => {
-      // A message takes one GIF or files: what is here must not be lost.
+      // A message takes one GIF or files, and only so many: neither what
+      // is here nor what comes back must be lost.
       const taken = attempt.gif
         ? attachedGif !== undefined || files.length > 0
-        : attempt.files.length > 0 && attachedGif !== undefined;
+        : attempt.files.length > 0 &&
+          (attachedGif !== undefined ||
+            (files.length > 0 &&
+              validateAttachmentSet([...files, ...attempt.files], limits) !==
+                null));
       if (taken) {
         fileNote.show(t("composer.takeBackBlocked"));
         return;
@@ -453,6 +464,16 @@ export function Composer({
       setPasted(null);
       addFiles(attempt.files);
       if (attempt.gif) updateDraft({ gif: attempt.gif });
+      const { reply } = attempt;
+      if (reply?.author && !replyTarget)
+        updateDraft({
+          reply: {
+            original: { ...reply, author: reply.author },
+            notify: attempt.replyMention,
+            // It may be deleted since (`useReplyCheck`).
+            unchecked: true,
+          },
+        });
       discardAttempt(attempt.id);
       composerInput.current?.focus();
     },
@@ -663,6 +684,7 @@ export function Composer({
             >
               {files.map((attached, index) => {
                 const preview = previews.get(attached);
+                const name = fileNameOf(attached);
                 return (
                   <li
                     key={`${index}:${attached.name}:${attached.size}:${attached.lastModified}`}
@@ -670,34 +692,21 @@ export function Composer({
                   >
                     {preview ? <img src={preview} alt="" /> : null}
                     <div>
-                      <p>{attached.name}</p>
+                      <p>{name}</p>
                       <p>{formatSize(attached.size)}</p>
                     </div>
-                    {preview ? (
-                      <button
-                        type="button"
-                        className={
-                          altTextOf(attached)
-                            ? "lr-composer-alt is-set"
-                            : "lr-composer-alt"
-                        }
-                        onClick={() => setDescribing(attached)}
-                        aria-label={`${
-                          altTextOf(attached)
-                            ? t("altText.edit")
-                            : t("altText.add")
-                        }: ${attached.name}`}
-                        title={altTextOf(attached) ?? t("altText.add")}
-                      >
-                        {t("altText.badge")}
-                      </button>
-                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => setEditing(attached)}
+                      aria-label={`${t("composer.editFile")}: ${name}`}
+                      title={t("composer.editFile")}
+                    >
+                      <PencilIcon size={14} />
+                    </button>
                     <button
                       type="button"
                       onClick={() => removeFile(index)}
-                      aria-label={t("composer.removeFileLabel", {
-                        name: attached.name,
-                      })}
+                      aria-label={t("composer.removeFileLabel", { name })}
                       title={t("composer.removeFile")}
                     >
                       <CloseIcon size={14} />
@@ -921,18 +930,11 @@ export function Composer({
           {gifOpen ? <GifPicker onSelect={pickGif} /> : null}
         </Modal>
       ) : null}
-      {describing ? (
-        <AltTextDialog
-          key={`${describing.name}:${describing.lastModified}`}
-          open
-          name={describing.name}
-          preview={previews.get(describing)}
-          initial={altTextOf(describing) ?? ""}
-          onSave={(text) => {
-            setAltText(describing, text);
-            setDescribing(null);
-          }}
-          onClose={() => setDescribing(null)}
+      {editing ? (
+        <AttachmentDialog
+          file={editing}
+          preview={previews.get(editing)}
+          onClose={() => setEditing(null)}
         />
       ) : null}
     </>

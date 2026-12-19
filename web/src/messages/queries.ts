@@ -20,6 +20,7 @@ import { useEffect } from "react";
 
 import { ApiError } from "../api/client.ts";
 import { altTextOf } from "./altText.ts";
+import { fileNameOf } from "./fileName.ts";
 import { notifyDroppedMentions } from "./droppedMentions.ts";
 import { fieldMessage } from "../auth/rules.ts";
 import type { ReplyTarget } from "./drafts.ts";
@@ -431,7 +432,7 @@ function localAttachment(file: File): Attachment {
   const contentType = inferContentType(file);
   return {
     id: `tmp:${randomUuid()}`,
-    filename: file.name.replace(/^.*[/\\]/, ""),
+    filename: fileNameOf(file).replace(/^.*[/\\]/, ""),
     content_type: contentType,
     size: file.size,
     preview_url: isImageType(contentType)
@@ -441,9 +442,14 @@ function localAttachment(file: File): Attachment {
   };
 }
 
+/** Whether the try still owns its attempt: the account is the same, and
+ *  nobody stopped it (`stopUpload`). */
+function holds(attempt: SendAttempt): boolean {
+  return stampHolds(attempt.stamp) && !attempt.controller.signal.aborted;
+}
+
 function requireAttempt(attempt: SendAttempt): void {
-  if (!stampHolds(attempt.stamp) || attempt.controller.signal.aborted)
-    throw new DOMException("Session changed", "AbortError");
+  if (!holds(attempt)) throw new DOMException("Session changed", "AbortError");
 }
 
 /** The attempt owns its file/status even when the mutation observer
@@ -475,6 +481,7 @@ export async function sendMessageAttempt(
       content: normaliseContent(input.content),
       files: input.gif ? [] : (input.files ?? []),
       uploadedIds: [],
+      uploadBreaks: 0,
       gif: input.gif,
       reply: input.replyTo?.original,
       replyMention: input.replyTo?.notify ?? true,
@@ -502,6 +509,9 @@ export async function sendMessageAttempt(
       mentions: [],
       mention_everyone: false,
     });
+  } else {
+    // "Erneut senden" starts over.
+    attempt = { ...attempt, uploadBreaks: 0 };
   }
   requireAttempt(attempt);
   if (attempt.channelId !== channelId)
@@ -518,7 +528,7 @@ export async function sendMessageAttempt(
   try {
     return await deliver(attempt);
   } catch (error) {
-    if (statusOf(attempt.id) !== "queued") throw error;
+    if (!holds(attempt) || statusOf(attempt.id) !== "queued") throw error;
     flushLater();
     return awaitAttempt(attempt.id);
   }
@@ -540,11 +550,13 @@ async function deliver(attempt: SendAttempt): Promise<Message> {
       index++
     ) {
       const file = attempt.files[index]!;
+      const filename = fileNameOf(file);
       const known = arrived.get(file);
       if (
         known &&
         known.userId === attempt.stamp.userId &&
-        known.channelId === channelId
+        known.channelId === channelId &&
+        known.name === filename
       ) {
         attempt = {
           ...attempt,
@@ -558,7 +570,7 @@ async function deliver(attempt: SendAttempt): Promise<Message> {
       saveAttempt(attempt);
       markUpload(channelId, attempt.id, index, "uploading");
       const presign = await remote.presignAttachment(channelId, {
-        filename: file.name,
+        filename,
         content_type: inferContentType(file),
         size: file.size,
       });
@@ -585,6 +597,7 @@ async function deliver(attempt: SendAttempt): Promise<Message> {
         userId: attempt.stamp.userId,
         channelId,
         id: presign.id,
+        name: filename,
       });
       attempt = {
         ...attempt,
@@ -626,52 +639,62 @@ async function deliver(attempt: SendAttempt): Promise<Message> {
     forgetAttempt(attempt.id);
     return message;
   } catch (error) {
+    // Stopped, or the account left: the attempt is not this try's any more.
+    if (!holds(attempt)) throw error;
     // The live event showed it saved: only the answer did not come back.
-    const echo = stampHolds(attempt.stamp) ? takeEcho(attempt.id) : undefined;
+    const echo = takeEcho(attempt.id);
     if (echo) {
       for (const file of attempt.files) arrived.delete(file);
       forgetAttempt(attempt.id);
       return echo;
     }
-    takeEcho(attempt.id);
-    if (stampHolds(attempt.stamp) && blockedPeer(error)) {
+    if (blockedPeer(error)) {
       // The user blocked the peer elsewhere meanwhile (#619): no failed
       // row; the DM reloads to its "blocked" bar (`useSendMessage`).
       removePending(channelId, attempt.id);
       forgetAttempt(attempt.id);
       throw error;
     }
-    if (stampHolds(attempt.stamp)) {
-      const status = sendOutcome(error);
-      const rejected = rejectedUploads(error, attempt.files);
-      if (rejected)
-        for (const file of rejectedFiles(error, attempt.files))
-          arrived.delete(file);
-      const failure =
-        status === "queued"
-          ? // The row says it waits for the connection.
-            { text: undefined, retry: false }
-          : rejected
-            ? // A rejection naming its files says why itself.
-              {
-                text: sendFailure(null, attempt.stage, false).text,
-                retry: uploadRetryHelps(error),
-              }
-            : sendFailure(error, attempt.stage, attempt.gif !== undefined);
-      saveAttempt({
-        ...attempt,
-        // Uploads the server turned down (expired, gone, wrong size or
-        // content) go up again on a retry; the others bind as they are.
-        uploadedIds: rejected ? [] : attempt.uploadedIds,
-        status,
-        error:
-          failure.text === undefined
-            ? undefined
-            : [failure.text, ...(rejected ?? [])].join(" "),
-        retry: failure.retry,
-      });
-      // No toast: the row itself says it was not sent and offers the retry.
-    }
+    // An upload that breaks off while the gateway is connected does not
+    // break for want of a connection: it gets a few more tries, not all.
+    const broke =
+      sendOutcome(error) === "queued" &&
+      attempt.stage === "upload" &&
+      watched?.status === "open";
+    const uploadBreaks = attempt.uploadBreaks + (broke ? 1 : 0);
+    const status =
+      broke && uploadBreaks > UPLOAD_RETRIES ? "failed" : sendOutcome(error);
+    const rejected = rejectedUploads(error, attempt.files);
+    if (rejected)
+      for (const file of rejectedFiles(error, attempt.files))
+        arrived.delete(file);
+    const failure =
+      status === "queued"
+        ? // The row says it waits for the connection.
+          { text: undefined, retry: false }
+        : rejected
+          ? // A rejection naming its files says why itself.
+            {
+              text: sendFailure(null, attempt.stage, false).text,
+              retry: uploadRetryHelps(error),
+            }
+          : sendFailure(error, attempt.stage, attempt.gif !== undefined);
+    saveAttempt({
+      ...attempt,
+      // Uploads the server turned down (expired, gone, wrong size or
+      // content) go up again on a retry; the others bind as they are.
+      uploadedIds: rejected ? [] : attempt.uploadedIds,
+      uploadBreaks,
+      status,
+      error:
+        failure.text === undefined
+          ? undefined
+          : [failure.text, ...(rejected ?? [])].join(" "),
+      retry: failure.retry,
+    });
+    // The file it broke on is not going up now.
+    markUpload(channelId, attempt.id, attempt.uploadedIds.length, "waiting");
+    // No toast: the row itself says it was not sent and offers the retry.
     throw error;
   }
 }
@@ -796,9 +819,18 @@ async function drain(run: Runner): Promise<void> {
   if (!nextQueued()) run.delay = FLUSH_RETRY_MS.first;
 }
 
+/** How often an upload that breaks off while connected goes again by itself
+ *  (GEL-307). */
+const UPLOAD_RETRIES = 2;
+
+type WatchedGateway = Pick<Gateway, "onStatus" | "status">;
+/** The gateway `watchOutbox` follows: without one, nothing is connected. */
+let watched: WatchedGateway | null = null;
+
 /** What starts a run of the queue: the gateway connecting, and the device
  *  going online. Returns the unsubscribe. */
-export function watchOutbox(gateway: Pick<Gateway, "onStatus">): () => void {
+export function watchOutbox(gateway: WatchedGateway): () => void {
+  watched = gateway;
   const offStatus = gateway.onStatus((status) => {
     if (status === "open") flushOutbox();
   });
@@ -808,6 +840,7 @@ export function watchOutbox(gateway: Pick<Gateway, "onStatus">): () => void {
   // Sends that came back with the account go now.
   flushOutbox();
   return () => {
+    if (watched === gateway) watched = null;
     offStatus();
     offOnline();
   };
@@ -821,10 +854,11 @@ export function useOutbox(userId: string | null): void {
 /** Uploads that arrived, by file. A retry, or a draft taken back from a
  *  failed send, binds them again instead of uploading (and reserving
  *  quota for) the same file twice; an upload waits an hour for its
- *  message on the server. One the bind turns down is forgotten. */
+ *  message on the server, under the name it went up with. One the bind
+ *  turns down is forgotten. */
 const arrived = new WeakMap<
   File,
-  { userId: string; channelId: string; id: string }
+  { userId: string; channelId: string; id: string; name: string }
 >();
 
 /** The files a rejection is about: those the server pointed at, or all of
@@ -867,7 +901,9 @@ export function rejectedUploads(
   return fields.flatMap(([field, code]) => {
     const at = /^attachment_ids\.(\d+)$/.exec(field);
     const file = at ? files[Number(at[1])] : undefined;
-    return file && code ? [`${file.name}: ${fieldMessage(field, code)}`] : [];
+    return file && code
+      ? [`${fileNameOf(file)}: ${fieldMessage(field, code)}`]
+      : [];
   });
 }
 

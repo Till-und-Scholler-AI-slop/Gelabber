@@ -590,6 +590,9 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
             }
         }
     }
+    if !crate::widgets::modal::any_open(ui.ctx()) {
+        crate::drops::form_takes(ui.ctx());
+    }
     if s.running.is_none()
         && let Some(file) = controls::dropped_image_on_page(ui.ctx())
     {

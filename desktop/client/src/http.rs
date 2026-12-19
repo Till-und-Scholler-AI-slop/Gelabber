@@ -23,12 +23,14 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// An attachment upload's whole time (web `uploadTimeoutMs`): two minutes
-/// plus what `size` bytes take at 256 kbit/s, 32 bytes a millisecond. The
-/// request reports no progress, so a stall cannot be told from a slow
-/// line, and the server allows files up to 1 GiB (GEL-614).
+/// plus what `size` bytes take at 256 kbit/s, 32 bytes a millisecond: the
+/// server allows files up to 1 GiB (GEL-614).
 pub fn upload_timeout(size: usize) -> Duration {
     UPLOAD_TIMEOUT + Duration::from_millis((size as u64).div_ceil(32))
 }
+
+/// The pieces an attachment goes out in ([`Http::put_upload`]).
+const UPLOAD_CHUNK: usize = 64 * 1024;
 
 /// A rare text of an [`ApiError`] behind one pointer, not two as a
 /// `Box<str>`: so `ApiError`, and the errors that wrap it, stay small
@@ -898,12 +900,14 @@ impl Http {
 
     /// PUT of attachment bytes to a presigned URL with exactly the headers
     /// the presign answer listed. Absolute URLs (MinIO) go without cookies;
-    /// the relative proxy URL goes with the session.
+    /// the relative proxy URL goes with the session. `progress` hears how
+    /// many bytes were handed to the connection, piece by piece.
     pub async fn put_upload(
         &self,
         upload_url: &str,
         headers: &std::collections::BTreeMap<String, String>,
-        data: Vec<u8>,
+        data: Arc<Vec<u8>>,
+        mut progress: impl FnMut(usize) + Send + 'static,
     ) -> Result<(), ApiError> {
         let same_origin = upload_url.starts_with('/');
         let client = if same_origin {
@@ -916,12 +920,27 @@ impl Http {
         } else {
             upload_url.to_owned()
         };
-        let mut req = client.put(target).timeout(upload_timeout(data.len()));
+        let size = data.len();
+        // A body in pieces goes out chunked unless its length is named, and
+        // storage refuses a chunked one under a signed URL.
+        let mut req = client
+            .put(target)
+            .timeout(upload_timeout(size))
+            .header(header::CONTENT_LENGTH, size);
         for (name, value) in headers {
-            req = req.header(name.as_str(), value.as_str());
+            if !name.eq_ignore_ascii_case("content-length") {
+                req = req.header(name.as_str(), value.as_str());
+            }
         }
+        let pieces = (0..size).step_by(UPLOAD_CHUNK).map(move |start| {
+            let end = (start + UPLOAD_CHUNK).min(size);
+            progress(end);
+            Ok::<_, std::convert::Infallible>(data[start..end].to_vec())
+        });
         let res = req
-            .body(data)
+            .body(reqwest::Body::wrap_stream(futures_util::stream::iter(
+                pieces,
+            )))
             .send()
             .await
             .map_err(ApiError::from_reqwest)?;

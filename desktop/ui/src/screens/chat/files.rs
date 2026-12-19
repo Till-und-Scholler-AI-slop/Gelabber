@@ -84,6 +84,58 @@ pub fn validate_attachment(
     None
 }
 
+/// `extensionOf` (messages/fileName.ts): the extension with its dot, ""
+/// without one: short, with a letter ("v1.2" has none) and after a name
+/// (".gitignore" has none).
+fn extension(name: &str) -> &str {
+    let Some((stem, ext)) = name.rsplit_once('.') else {
+        return "";
+    };
+    let short = (1..=10).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric());
+    if stem.is_empty() || !short || !ext.contains(|c: char| c.is_ascii_alphabetic()) {
+        return "";
+    }
+    let tar = stem.len().checked_sub(4).filter(|at| {
+        *at > 0
+            && stem
+                .get(*at..)
+                .is_some_and(|tar| tar.eq_ignore_ascii_case(".tar"))
+    });
+    &name[tar.unwrap_or(stem.len())..]
+}
+
+/// Where the extension of a file called `name` starts, in characters.
+pub fn stem_chars(name: &str) -> usize {
+    name.chars().count() - extension(name).len()
+}
+
+/// `typedName`: what becomes of the name typed for a file called `current`,
+/// or the field code. Without an extension it keeps the current one;
+/// another one is the person's choice.
+pub fn typed_name(current: &str, typed: &str) -> Result<String, &'static str> {
+    // As the server's `filename`: characters that turn the reading
+    // direction would hide the real extension (GEL-305).
+    let plain = typed.replace(
+        |c: char| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'),
+        "",
+    );
+    let name = plain.rsplit(['/', '\\']).next().unwrap_or_default().trim();
+    let ext = extension(current);
+    let name = if !ext.is_empty() && name != ext && extension(name).is_empty() {
+        let stem = name.trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+        format!("{stem}{ext}")
+    } else {
+        name.to_owned()
+    };
+    if ["", ".", "..", ext].contains(&name.as_str()) {
+        return Err("required");
+    }
+    if name.chars().count() > FILENAME_MAX {
+        return Err("too_long");
+    }
+    Ok(name)
+}
+
 /// `validateAttachmentSet`: one message's files together.
 pub fn validate_attachment_set(
     sizes: &[usize],
@@ -285,6 +337,51 @@ mod tests {
         assert_eq!(content_type("Foto.JPG"), "image/jpeg");
         assert_eq!(content_type("a.mov"), "video/quicktime");
         assert_eq!(content_type("IMG_1.HEIC"), "image/heic");
+    }
+
+    /// GEL-307: the rule of messages/fileName.ts.
+    #[test]
+    fn a_typed_name_keeps_the_extension_unless_another_is_typed() {
+        for (current, typed, name) in [
+            ("foto.png", "Strand", Ok("Strand.png")),
+            ("foto.png", "Strand.png", Ok("Strand.png")),
+            ("foto.png", " Strand . ", Ok("Strand.png")),
+            ("foto.png", "Strand.jpg", Ok("Strand.jpg")),
+            ("foto.PNG", "Strand", Ok("Strand.PNG")),
+            // A version, a date or a long word is no extension.
+            ("plan.pdf", "Plan v1.2", Ok("Plan v1.2.pdf")),
+            ("plan.pdf", "Stand.Donnerstags", Ok("Stand.Donnerstags.pdf")),
+            ("plan.pdf", ".gitignore", Ok(".gitignore.pdf")),
+            ("video.mp4", "Film", Ok("Film.mp4")),
+            ("archiv.tar.gz", "Sicherung", Ok("Sicherung.tar.gz")),
+            ("archiv.tar.gz", "Sicherung.zip", Ok("Sicherung.zip")),
+            ("Makefile", "Bauplan", Ok("Bauplan")),
+            ("Makefile", "Bauplan.", Ok("Bauplan.")),
+            (".gitignore", "regeln", Ok("regeln")),
+            // As the server takes it: no folders, no hidden characters.
+            ("foto.png", "C:\\Bilder\\Strand.png", Ok("Strand.png")),
+            ("foto.png", "a/b/Strand", Ok("Strand.png")),
+            ("foto.png", "Stra\u{7}nd\n", Ok("Strand.png")),
+            ("foto.png", "\u{202e}gnp\u{2066}.exe", Ok("gnp.exe")),
+            ("foto.png", "", Err("required")),
+            ("foto.png", "  ", Err("required")),
+            ("foto.png", ".png", Err("required")),
+            ("archiv.tar.gz", ".tar.gz", Err("required")),
+            ("foto.png", "..", Err("required")),
+            ("foto.png", "Bilder/", Err("required")),
+            ("Makefile", ".", Err("required")),
+        ] {
+            assert_eq!(
+                typed_name(current, typed),
+                name.map(str::to_owned),
+                "{typed:?} for {current}"
+            );
+        }
+        // The limit counts characters, the extension with them.
+        let long = "ä".repeat(251);
+        assert_eq!(typed_name("a.png", &long), Ok(format!("{long}.png")));
+        assert_eq!(typed_name("a.png", &format!("{long}ä")), Err("too_long"));
+        assert_eq!(stem_chars("Fähre.tar.gz"), 5);
     }
 
     /// GEL-305: HTML, SVG and XML among them, so they are never shown as a

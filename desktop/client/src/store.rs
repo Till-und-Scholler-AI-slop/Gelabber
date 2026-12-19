@@ -536,6 +536,18 @@ impl State {
             .any(|h| h.pending.iter().any(|p| p.status == SendStatus::Queued))
     }
 
+    /// The pending row `nonce` of `channel` while it is on its way.
+    pub(crate) fn sending_mut(
+        &mut self,
+        channel: Uuid,
+        nonce: Uuid,
+    ) -> Option<&mut PendingMessage> {
+        self.channel_mut(channel)
+            .pending
+            .iter_mut()
+            .find(|p| p.nonce == nonce && p.status == SendStatus::Sending)
+    }
+
     /// The next queued send, marked as on its way for the flush: the first
     /// in its conversation's order, of the conversation that waits longest.
     pub(crate) fn take_queued(&mut self) -> Option<PendingMessage> {

@@ -30,7 +30,11 @@ import {
 } from "./editDrafts.ts";
 import { fieldMessage } from "../auth/rules.ts";
 import { type Arrival } from "../messages/arrivals.ts";
-import { discardAttempt, type SendAttempt } from "../messages/pending.ts";
+import {
+  discardAttempt,
+  isUploading,
+  type SendAttempt,
+} from "../messages/pending.ts";
 import { isPendingId } from "../messages/queries.ts";
 import { validateContent } from "../messages/rules.ts";
 import type { Gif, Message, Reply } from "../messages/types.ts";
@@ -617,10 +621,7 @@ function MessageRowContent({
     />
   ) : null;
   const status = sendState ? <SendStatus state={sendState} /> : null;
-  const failure =
-    attempt && attempt.status !== "sending" ? (
-      <SendFailure attempt={attempt} />
-    ) : null;
+  const failure = attempt ? <SendFailure attempt={attempt} /> : null;
   const edited = message.edited_at ? (
     <span
       className="lr-message-edited"
@@ -904,18 +905,23 @@ function SendStatus({ state }: { state: SendAttempt["status"] }) {
   );
 }
 
-/** Why a message was not sent, and what to do about it, on its row. A
- *  queued one goes by itself: it can only be cancelled. */
+/** Why a message was not sent, and what to do about it, on its row. One
+ *  whose files go up, or that waits and goes by itself, can only be
+ *  cancelled; the message itself on its way cannot. */
 function SendFailure({ attempt }: { attempt: SendAttempt }) {
   const t = useT(chat);
   const actions = useContext(AttemptActionsContext);
-  if (attempt.status === "queued")
+  const uploading = actions !== null && isUploading(attempt);
+  if (attempt.status === "sending" && !uploading) return null;
+  if (attempt.status !== "failed")
     return (
       <div className="lr-message-failure-actions">
         <Button
           size="sm"
           variant="ghost"
-          onClick={() => discardAttempt(attempt.id)}
+          onClick={() =>
+            uploading ? actions.cancel(attempt) : discardAttempt(attempt.id)
+          }
         >
           {t("row.cancel")}
         </Button>
@@ -925,7 +931,7 @@ function SendFailure({ attempt }: { attempt: SendAttempt }) {
     <div className="lr-message-failure">
       <p>{attempt.error}</p>
       <div className="lr-message-failure-actions">
-        {attempt.status === "failed" && attempt.retry && actions ? (
+        {attempt.retry && actions ? (
           <Button
             size="sm"
             variant="secondary"

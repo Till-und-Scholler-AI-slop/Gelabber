@@ -39,6 +39,7 @@ import { RouteErrorPage } from "../pages/RouteErrorPage.tsx";
 import { useWhatsNewNotice } from "../whatsNew/useWhatsNewNotice.ts";
 import { ConfirmHost } from "./ConfirmHost.tsx";
 import { ConnectionNotice } from "./ConnectionNotice.tsx";
+import { DropHint } from "./DropHint.tsx";
 import { NotificationOffer } from "./NotificationOffer.tsx";
 import { useOfferAtBottom } from "./offerPlacement.ts";
 import { VersionGate, VersionNotice } from "./VersionNotice.tsx";
@@ -163,6 +164,7 @@ export function AppShell() {
       <Toasts>{offerAtBottom ? offer : null}</Toasts>
       <MessageToasts />
       <ConfirmHost />
+      <DropHint signedIn={user !== null} />
       {user ? (
         <NotificationSettingsHost key={`notifications-${user.id}`} />
       ) : null}

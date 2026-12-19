@@ -50,8 +50,9 @@ const EDIT_ERROR: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
 /// The state of my own row that the server has not confirmed.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SendState {
-    /// Still on its way; the status shows after 400ms.
-    Sending { visible: bool },
+    /// Still on its way; the status shows after 400ms. `uploading`: its
+    /// files are not all up, "Abbrechen" stops it (GEL-307).
+    Sending { visible: bool, uploading: bool },
     /// Waits for the connection and goes by itself; "Abbrechen" takes it
     /// back (GEL-306).
     Queued,
@@ -77,6 +78,17 @@ impl SendState {
         }
     }
 
+    fn cancellable(&self) -> bool {
+        matches!(
+            self,
+            Self::Queued
+                | Self::Sending {
+                    uploading: true,
+                    ..
+                }
+        )
+    }
+
     /// It stopped and waits for the user: drawn as a failure.
     fn stopped(&self) -> bool {
         matches!(self, Self::Failed { .. })
@@ -95,6 +107,12 @@ pub fn failure_line(pending: &gelabber_client::PendingMessage) -> crate::rules::
             return crate::rules::SendFailure {
                 text: texts::send_files_lost(&names.join(", ")),
                 retry: false,
+            };
+        }
+        SendStatus::Failed(SendError::Stopped) => {
+            return crate::rules::SendFailure {
+                text: texts::send_upload_stopped().to_owned(),
+                retry: true,
             };
         }
         SendStatus::Sending | SendStatus::Queued => {
@@ -465,7 +483,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
             },
         ));
     }
-    if cx.send == Some(SendState::Queued) {
+    if cx.send.as_ref().is_some_and(SendState::cancellable) {
         out.cancel = Some(stack.add(6.0, 32.0, 0.0));
     }
     let column_h = stack.end();
@@ -981,7 +999,7 @@ pub fn paint(
             tx += 6.0 + 8.0;
         }
         match (&head.status, &cx.send) {
-            (Some(status), Some(SendState::Sending { visible })) => {
+            (Some(status), Some(SendState::Sending { visible, .. })) => {
                 if *visible {
                     paint_spinner(ui, pos2(tx, y + 5.0 + 1.5), c.muted);
                     status.paint(ui.painter(), pos2(tx + 15.0, y + 3.0));
@@ -1109,7 +1127,7 @@ pub fn paint(
                 c.danger,
             );
             block.paint(ui.painter(), pos2(p.x + 18.0, p.y));
-        } else if matches!(cx.send, Some(SendState::Sending { visible: true })) {
+        } else if matches!(cx.send, Some(SendState::Sending { visible: true, .. })) {
             paint_spinner(ui, pos2(p.x, p.y + 3.8), c.muted);
             block.paint(ui.painter(), pos2(p.x + 15.0, p.y));
         } else if cx.send == Some(SendState::Queued) {
@@ -2388,6 +2406,11 @@ mod tests {
             "Die Anhänge gingen beim Neustart verloren: liste.txt, foto.png."
         );
         assert!(!failure.retry);
+        // GEL-307: stopped, and the composer had no room for it.
+        p.status = gelabber_client::SendStatus::Failed(gelabber_client::SendError::Stopped);
+        let failure = failure_line(&p);
+        assert_eq!(failure.text, "Der Upload wurde abgebrochen.");
+        assert!(failure.retry);
     }
 
     fn failed(error: gelabber_client::ApiError) -> gelabber_client::SendStatus {
@@ -2433,6 +2456,45 @@ mod tests {
             );
             assert_eq!(harness.query_all_by_label("Bearbeiten").count(), 1);
             assert_eq!(harness.query_all_by_label("Verwerfen").count(), 1);
+        }
+    }
+
+    /// GEL-307: "Abbrechen" while files go up, and only then.
+    #[test]
+    fn a_row_offers_cancel_while_it_uploads() {
+        use egui_kittest::kittest::Queryable as _;
+        let me = Uuid::from_u128(1);
+        let msg: Message = serde_json::from_value(serde_json::json!({
+            "id": Uuid::from_u128(2),
+            "channel_id": Uuid::nil(),
+            "author": {"id": me, "name": "Lena", "avatar_url": null},
+            "content": "Hallo",
+            "created_at": "2026-11-05T16:21:00Z",
+            "edited_at": null,
+            "revision": 0,
+            "created_order": 1,
+        }))
+        .expect("message");
+        let names = HashMap::new();
+        let revealed = HashSet::new();
+        let images =
+            Images::new(gelabber_client::Client::new("http://127.0.0.1:9").expect("client"));
+        let quick = quick_reactions(Vec::new());
+        for uploading in [true, false] {
+            let send = SendState::Sending {
+                visible: true,
+                uploading,
+            };
+            let mut harness = drawn(&msg, me, send, &names, &revealed, &images, &quick);
+            harness.run_steps(2);
+            assert_eq!(harness.query_by_label("Abbrechen").is_some(), uploading);
+            if uploading {
+                harness.get_by_label("Abbrechen").click();
+                harness.run_steps(2);
+                assert!(
+                    matches!(harness.state().as_slice(), [RowAction::Cancel(id)] if *id == msg.id)
+                );
+            }
         }
     }
 

@@ -518,8 +518,8 @@ pub(super) fn overlays(
             pane.lightbox = None;
         }
     }
-    // An alt text being written (#575): for a composer file, or one of my
-    // sent pictures.
+    // An alt text being written for one of my sent pictures (#575), or a
+    // composer file being edited (GEL-307).
     let pane = chat.panes.entry(channel).or_default();
     // A save in flight keeps the dialog open: it closes once the server took
     // the text, and stays with the text (and a toast) when it did not.
@@ -544,8 +544,8 @@ pub(super) fn overlays(
         match alt_text::show(&ctx, dialog) {
             alt_text::AltOutcome::Open => {}
             alt_text::AltOutcome::Close => pane.alt = None,
-            alt_text::AltOutcome::Save(_) if dialog.saving => {}
-            alt_text::AltOutcome::Save(text) => {
+            alt_text::AltOutcome::Save { .. } if dialog.saving => {}
+            alt_text::AltOutcome::Save { text, .. } => {
                 if let alt_text::AltTarget::Sent {
                     message,
                     attachment,
@@ -566,10 +566,11 @@ pub(super) fn overlays(
         match alt_text::show(&ctx, dialog) {
             alt_text::AltOutcome::Open => {}
             alt_text::AltOutcome::Close => composer.alt = None,
-            alt_text::AltOutcome::Save(text) => {
+            alt_text::AltOutcome::Save { name, text } => {
                 if let alt_text::AltTarget::Composer(i) = dialog.target
                     && let Some(file) = composer.files.get_mut(i)
                 {
+                    file.filename = name;
                     file.description = alt_text::normalised(&text);
                 }
                 composer.alt = None;

@@ -449,6 +449,9 @@ impl GelabberApp {
         screens::shell::version_notice::show(&ctx, &self.client);
         // A file choice that no desktop chooser took: the path field.
         crate::platform::files::show_in_app(&ctx);
+        if signed_in {
+            crate::drops::show(ui, &mut self.toasts);
+        }
         self.show_toasts(ui);
         crate::widgets::opener::restore(&ctx);
     }
