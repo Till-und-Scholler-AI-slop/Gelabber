@@ -23,6 +23,7 @@ pub mod mail;
 pub mod media;
 pub mod messages;
 pub mod metrics;
+mod migrations;
 pub mod notifications;
 pub mod operator;
 pub mod password;
