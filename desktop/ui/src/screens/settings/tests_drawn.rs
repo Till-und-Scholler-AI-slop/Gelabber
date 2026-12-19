@@ -45,7 +45,7 @@ pub fn harness(
     session.adopt(&serde_json::json!({ "user": {
         "id": USER,
         "email": "lena@example.org",
-        "name": "Lena",
+        "name": "Lena", "username": "lena", "username_chosen": true,
         "avatar_url": null,
         "created_at": "2025-01-01T00:00:00Z",
         "bio": null,
@@ -428,7 +428,9 @@ fn sign_in_methods(password: bool, connected: bool) -> gelabber_client::SignInMe
             "connected": connected.then(|| serde_json::json!({
                 "email": "lena@example.test", "since": "2026-11-10T10:00:00Z"
             }))
-        }]
+        }],
+        "two_factor": {"available": false, "since": null, "recovery_codes_left": 0},
+        "passkeys": {"available": false, "registered": []}
     }))
     .expect("methods")
 }
@@ -682,11 +684,11 @@ fn the_last_way_to_sign_in_stays() {
 fn removing_a_passkey_with_two_factor_asks_for_the_code() {
     with_config("sign-in-passkey-code", || {
         let mut methods = with_passkeys(true, false, true, 2);
-        methods.two_factor = Some(gelabber_client::TwoFactor {
+        methods.two_factor = gelabber_client::TwoFactor {
             available: true,
             since: Some("2026-12-10T12:00:00Z".parse().expect("time")),
             recovery_codes_left: 10,
-        });
+        };
         let mut h = security_with(methods);
         h.query_all_by_label("Entfernen")
             .find(|n| n.accesskit_node().role() == egui::accesskit::Role::Button)

@@ -1535,7 +1535,7 @@ mod tests {
         let _config = TempConfig::new("rail-requests");
         let person = |n: u32| {
             json!({"id": format!("00000000-0000-4000-8000-0000000000{n:02x}"),
-                   "name": "Jonas", "avatar_url": null})
+                   "name": "Jonas", "username": "jonas", "avatar_url": null})
         };
         let api = FakeApi::start(true, move |method, path, _| match (method, path) {
             ("GET", "/friends") => Some(Reply::json(json!({
@@ -1805,7 +1805,8 @@ mod tests {
                            "limited": false, "role_ids": []})
                 };
                 let member = |id: &str, name: &str| {
-                    json!({"user_id": id, "name": name, "avatar_url": null,
+                    json!({"user_id": id, "name": name, "username": name.to_lowercase(), "deactivated": false,
+                        "avatar_url": null,
                            "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
                            "accent_color": null, "avatar_decoration": null, "role": "member",
                            "role_ids": []})

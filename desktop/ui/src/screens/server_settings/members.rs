@@ -652,7 +652,8 @@ mod tests {
 
     fn member(n: u128, name: &str, joined: &str, roles: &[Uuid]) -> Member {
         serde_json::from_value(serde_json::json!({
-            "user_id": Uuid::from_u128(n), "name": name, "avatar_url": null,
+            "user_id": Uuid::from_u128(n), "name": name, "username": name.to_lowercase(), "deactivated": false,
+            "avatar_url": null,
             "joined_at": joined, "status_text": null, "accent_color": null,
             "avatar_decoration": null, "role": if n == 1 { "owner" } else { "member" },
             "role_ids": roles

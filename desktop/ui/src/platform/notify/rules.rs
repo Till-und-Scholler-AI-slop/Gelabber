@@ -731,7 +731,7 @@ mod tests {
             let mut s = State::default();
             s.session = Session::Authenticated(Box::new(
                 serde_json::from_value(serde_json::json!({
-                    "id": id(ME), "email": "ich@example.test", "name": "Ich",
+                    "id": id(ME), "email": "ich@example.test", "name": "Ich", "username": "ich", "username_chosen": true,
                     "created_at": "2026-10-01T00:00:00Z", "locale": "de",
                 }))
                 .unwrap(),
@@ -750,7 +750,8 @@ mod tests {
                 "roles": [], "categories": [],
                 "channels": [channel(LOUNGE, "Lounge", "voice"), channel(CHAT, "allgemein", "text")],
                 "members": [{
-                    "user_id": id(ADA), "name": "Ada", "avatar_url": null,
+                    "user_id": id(ADA), "name": "Ada", "username": "ada", "deactivated": false,
+                    "avatar_url": null,
                     "role_ids": [], "joined_at": "2026-10-01T00:00:00Z", "role": "member",
                 }],
             }))
@@ -1010,7 +1011,8 @@ mod tests {
             let mut s = state("member", &["join_voice"]);
             let detail = s.server_details.get_mut(&id(SRV)).unwrap();
             let bob = serde_json::from_value(serde_json::json!({
-                "user_id": id(BOB), "name": "Bob", "avatar_url": null,
+                "user_id": id(BOB), "name": "Bob", "username": "bob", "deactivated": false,
+                "avatar_url": null,
                 "role_ids": [], "joined_at": "2026-10-01T00:00:00Z", "role": "member",
             }))
             .unwrap();

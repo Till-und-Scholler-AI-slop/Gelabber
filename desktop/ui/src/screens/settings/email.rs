@@ -112,10 +112,7 @@ pub(super) fn line(
     } else {
         mask_email(&user.email)
     };
-    // A server before v0.22 has no address change (`404`) and leaves
-    // `two_factor` out of `/auth/methods`: no button until the methods say
-    // otherwise. Remove in v0.23.
-    let offered = methods.is_some_and(|m| m.two_factor.is_some());
+    let offered = methods.is_some();
     let mut toggle = false;
     let mut change = false;
     ui.horizontal(|ui| {
@@ -383,8 +380,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::app::testkit::{
-        FakeApi, Reply, click_last, click_role, launcher, launcher_with, lena, wait_for_label,
-        wait_for_text, wait_until, workspace,
+        FakeApi, Reply, click_last, click_role, launcher, launcher_with, lena, password_only,
+        wait_for_label, wait_for_text, wait_until, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::screens::auth::tests::{painted, type_into, wait_for_painted};
@@ -403,9 +400,6 @@ mod tests {
         Mail,
         /// `200` with the changed user.
         NoMail,
-        /// A v0.21 server: `/auth/methods` without `two_factor`, and no
-        /// `POST /auth/email` (`404`). Remove in v0.23.
-        V021,
     }
 
     fn refused(status: u16, error: &str, fields: Value) -> Reply {
@@ -430,19 +424,7 @@ mod tests {
                         json!({"enabled": matches!(instance, Instance::Mail)}),
                     ));
                 }
-                ("GET", "/auth/methods") if matches!(instance, Instance::V021) => {
-                    return Some(Reply::json(json!({"password": true, "providers": []})));
-                }
-                ("GET", "/auth/methods") => {
-                    return Some(Reply::json(json!({
-                        "password": true,
-                        "providers": [],
-                        "two_factor": {"available": false, "since": null, "recovery_codes_left": 0},
-                    })));
-                }
-                ("POST", "/auth/email") if matches!(instance, Instance::V021) => {
-                    return Some(refused(404, "not_found", json!({})));
-                }
+                ("GET", "/auth/methods") => return Some(Reply::json(password_only())),
                 ("POST", "/auth/email") => {}
                 _ => return workspace(method, at),
             }
@@ -460,9 +442,7 @@ mod tests {
                 refused(422, "validation_failed", json!({"code": "required"}))
             } else {
                 match instance {
-                    Instance::Mail | Instance::V021 => {
-                        Reply::status(202, json!({"confirmation_sent": true}))
-                    }
+                    Instance::Mail => Reply::status(202, json!({"confirmation_sent": true})),
                     Instance::NoMail if email == "taken@example.test" => {
                         refused(409, "email_taken", json!({"email": "taken"}))
                     }
@@ -516,22 +496,6 @@ mod tests {
         click_role(&mut h, Role::Button, "Verbergen");
         wait_for_label(&mut h, "Angemeldet als l•••@example.test");
         assert!(!painted(&h, "lena@example.test"));
-    }
-
-    /// A v0.21 server has no address change: the address still shows
-    /// masked, but there is no "E-Mail ändern". Remove in v0.23.
-    #[test]
-    fn a_server_before_v0_22_offers_no_change() {
-        let _config = TempConfig::new("email-v021");
-        let (api, sent) = server(Instance::V021, false);
-        let h = security(&api);
-        h.get_by_label("Angemeldet als l•••@example.test");
-        h.get_by_role_and_label(Role::Button, "Anzeigen");
-        assert!(
-            h.query_by_role_and_label(Role::Button, "E-Mail ändern")
-                .is_none()
-        );
-        assert!(sent.lock().is_empty());
     }
 
     /// With account mail the dialog sends the address and the password and

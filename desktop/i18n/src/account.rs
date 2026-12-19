@@ -78,7 +78,8 @@ crate::strings! {
         | "You still own these servers. Hand them over to another member or delete them before you delete your account.";
     delete_owned_settings = "Servereinstellungen" | "Server settings";
     delete_confirm_title = "Konto endgültig löschen?" | "Delete your account for good?";
-    /// What a server without a grace period does (v0.21: remove in v0.23).
+    /// Where the terms of the deletion could not be read: no choice, and
+    /// the messages go too.
     delete_confirm_lead = "Deine Nachrichten, Dateien, Direktnachrichten und Reaktionen werden gelöscht. Du verlässt alle Server. Das lässt sich nicht rückgängig machen."
         | "Your messages, files, direct messages and reactions will be deleted. You will leave every server. This cannot be undone.";
     /// GEL-291: an instance that deletes at once (`grace_days` 0).

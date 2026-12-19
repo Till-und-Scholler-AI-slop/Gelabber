@@ -207,7 +207,8 @@ mod tests {
     fn server() -> ServerDetail {
         let member = |user: u128, role: &str, roles: &[u128]| {
             json!({
-                "user_id": id(user), "name": format!("m{user}"), "avatar_url": null,
+                "user_id": id(user), "name": format!("m{user}"), "username": format!("m{user}"), "deactivated": false,
+                "avatar_url": null,
                 "joined_at": "2026-10-01T00:00:00Z", "status_text": null,
                 "accent_color": null, "avatar_decoration": null, "role": role,
                 "role_ids": roles.iter().map(|r| id(*r)).collect::<Vec<_>>(),

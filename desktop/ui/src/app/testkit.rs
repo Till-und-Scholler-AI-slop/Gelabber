@@ -95,14 +95,13 @@ pub fn lena() -> Value {
     })
 }
 
-/// [`lena`] as a v0.21 server sends her, without a username (remove in
-/// v0.23).
-pub fn lena_without_username() -> Value {
-    let mut user = lena();
-    for key in ["username", "username_chosen"] {
-        user.as_object_mut().expect("a user").remove(key);
-    }
-    user
+/// `GET /auth/methods` of an account that signs in with its password alone.
+pub fn password_only() -> Value {
+    json!({
+        "password": true, "providers": [],
+        "two_factor": {"available": false, "since": null, "recovery_codes_left": 0},
+        "passkeys": {"available": false, "registered": []}
+    })
 }
 
 /// `/auth/session` and `/me` of `user`.
@@ -681,7 +680,8 @@ pub fn workspace(method: &str, path: &str) -> Option<Reply> {
                 channel(4, 3, "musik", "text")
             ]);
             detail["members"] = json!([{
-                "user_id": LENA, "name": "Lena", "avatar_url": null,
+                "user_id": LENA, "name": "Lena", "username": "lena", "deactivated": false,
+                "avatar_url": null,
                 "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
                 "accent_color": null, "avatar_decoration": null, "role": "owner",
                 "role_ids": []

@@ -221,7 +221,8 @@ mod tests {
 
     fn member(id: &str, name: &str, role: &str) -> Value {
         json!({
-            "user_id": id, "name": name, "avatar_url": null,
+            "user_id": id, "name": name, "username": name.to_lowercase(), "deactivated": false,
+            "avatar_url": null,
             "role_ids": [], "joined_at": "2026-01-02T00:00:00Z", "status_text": null,
             "accent_color": null, "avatar_decoration": null, "role": role
         })

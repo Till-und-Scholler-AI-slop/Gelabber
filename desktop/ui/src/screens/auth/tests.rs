@@ -654,7 +654,7 @@ fn the_first_page_draws_before_its_artwork_is_decoded() {
 /// `GET /auth/providers` listing Google.
 fn google(method: &str, at: &str) -> Option<Reply> {
     (method == "GET" && at == "/auth/providers").then(|| {
-        Reply::json(serde_json::json!({"providers": [{"id": "google", "name": "Google"}]}))
+        Reply::json(serde_json::json!({"providers": [{"id": "google", "name": "Google"}], "passkeys": false}))
     })
 }
 
@@ -870,7 +870,7 @@ fn the_passkey_button_shows_when_the_server_takes_passkeys() {
     let _config = TempConfig::new("auth-passkey-button");
     let older = FakeApi::start(false, |method, at, _| {
         (method == "GET" && at == "/auth/providers")
-            .then(|| Reply::json(serde_json::json!({"providers": []})))
+            .then(|| Reply::json(serde_json::json!({"providers": [], "passkeys": false})))
     });
     let mut harness = launcher(&older, "/login");
     wait_for_label(&mut harness, "E-Mail-Adresse");

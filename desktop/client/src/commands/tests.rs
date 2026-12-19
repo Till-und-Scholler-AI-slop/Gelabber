@@ -34,7 +34,7 @@ pub(super) fn signed_in(client: &Client, dm: Uuid) {
     client.write(|s| {
         s.session = Session::Authenticated(Box::new(
             serde_json::from_value(serde_json::json!({
-                "id": Uuid::from_u128(1), "email": "ich@example.test", "name": "Ich",
+                "id": Uuid::from_u128(1), "email": "ich@example.test", "name": "Ich", "username": "ich", "username_chosen": true,
                 "created_at": "2026-10-01T00:00:00Z", "locale": "de",
             }))
             .unwrap(),
@@ -1090,7 +1090,8 @@ fn a_role_members_write_puts_the_holders_into_the_detail() {
     let role = Uuid::from_u128(2);
     let member = |n: u128, roles: &[u128]| {
         serde_json::json!({
-            "user_id": Uuid::from_u128(n), "name": format!("m{n}"), "avatar_url": null,
+            "user_id": Uuid::from_u128(n), "name": format!("m{n}"), "username": format!("m{n}"), "deactivated": false,
+            "avatar_url": null,
             "joined_at": "2026-10-01T00:00:00Z", "status_text": null, "accent_color": null,
             "avatar_decoration": null, "role": "member",
             "role_ids": roles.iter().map(|r| Uuid::from_u128(*r)).collect::<Vec<_>>(),
@@ -1468,13 +1469,13 @@ fn devices_and_the_export_land_in_the_state() {
         } else if line.starts_with("GET /api/auth/sessions ") {
             (
                 "200 OK",
-                r#"{"sessions":[{"id":"00000000-0000-0000-0000-000000000001","client":"desktop","os":"linux","created_at":"2026-11-01T18:00:00Z","last_used_at":"2026-11-10T19:02:00Z","current":true}]}"#
+                r#"{"sessions":[{"id":"00000000-0000-0000-0000-000000000001","client":"desktop","os":"linux","created_at":"2026-11-01T18:00:00Z","last_used_at":"2026-11-10T19:02:00Z","current":true,"new":false}]}"#
                     .to_owned(),
             )
         } else if line.starts_with("POST /api/me/export ") {
             (
                 "202 Accepted",
-                r#"{"export":{"state":"pending","requested_at":"2026-11-11T10:00:00Z","finished_at":null,"expires_at":null,"size_bytes":null},"mail":false}"#
+                r#"{"export":{"state":"pending","requested_at":"2026-11-11T10:00:00Z","finished_at":null,"expires_at":null,"size_bytes":null,"options":{"account":true,"messages":true,"files":true,"servers":true},"failure":null,"can_request_at":null},"mail":false,"max_bytes":1}"#
                     .to_owned(),
             )
         } else {
@@ -2284,7 +2285,7 @@ fn a_dm_list_read_answered_late_does_not_drop_a_newer_dm() {
                 u: FriendPerson {
                     id: Uuid::from_u128(5),
                     name: "Jonas".into(),
-                    username: None,
+                    username: "jonas".into(),
                     avatar_url: None,
                 },
                 c: None,

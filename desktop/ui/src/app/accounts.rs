@@ -40,7 +40,7 @@ fn summary(user: &User) -> accounts::Account {
     accounts::Account {
         id: user.id,
         name: user.name.clone(),
-        username: user.username.clone(),
+        username: Some(user.username.clone()),
         avatar_url: user.avatar_url.clone(),
     }
 }

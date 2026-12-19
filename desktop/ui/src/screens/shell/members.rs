@@ -27,8 +27,7 @@ struct Entry {
     role: Option<RoleColor>,
     owner: bool,
     name: String,
-    /// None from a v0.21 server (remove in v0.23).
-    username: Option<String>,
+    username: String,
     avatar: Option<String>,
     status: Option<String>,
     voice: Option<(String, bool, bool)>,
@@ -336,10 +335,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                     if !ui.is_rect_visible(row) {
                         continue;
                     }
-                    let response = response.on_hover_text(match &e.username {
-                        Some(username) => format!("{label} · @{username}"),
-                        None => label,
-                    });
+                    let response = response.on_hover_text(format!("{label} · @{}", e.username));
                     let under = if response.hovered() {
                         common::fill(ui.painter(), row, theme.radius.md, c.hover);
                         c.hover
@@ -572,7 +568,7 @@ mod tests {
             if path == format!("/servers/{HOME}") {
                 let members = reply.body["members"].as_array_mut()?;
                 members.push(serde_json::json!({
-                    "user_id": "00000000-0000-4000-8000-00000000007d", "name": "Kai",
+                    "user_id": "00000000-0000-4000-8000-00000000007d", "name": "Kai", "username": "kai",
                     "avatar_url": null, "joined_at": "2026-01-02T00:00:00Z",
                     "status_text": null, "accent_color": null, "avatar_decoration": null,
                     "role": "member", "role_ids": [], "deactivated": true
@@ -607,7 +603,8 @@ mod tests {
             if path == format!("/servers/{HOME}") {
                 let member = |id: &str, name: &str, until: chrono::DateTime<chrono::Utc>| {
                     serde_json::json!({
-                        "user_id": id, "name": name, "avatar_url": null,
+                        "user_id": id, "name": name, "username": name.to_lowercase(), "deactivated": false,
+                        "avatar_url": null,
                         "joined_at": "2026-01-02T00:00:00Z", "status_text": null,
                         "accent_color": null, "avatar_decoration": null, "role": "member",
                         "role_ids": [], "timeout_until": until
@@ -664,7 +661,8 @@ mod tests {
                     ),
                 ] {
                     members.push(serde_json::json!({
-                        "user_id": user, "name": name, "avatar_url": null,
+                        "user_id": user, "name": name, "username": name.to_lowercase(), "deactivated": false,
+                        "avatar_url": null,
                         "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
                         "accent_color": null, "avatar_decoration": null, "role": "member",
                         "role_ids": roles
@@ -694,7 +692,7 @@ mod tests {
             role: None,
             owner: false,
             name: "Rafi".into(),
-            username: None,
+            username: "rafi".into(),
             avatar: None,
             status: Some("Viben".into()),
             voice: Some(("Lernen 1 a bubensahne".into(), false, false)),

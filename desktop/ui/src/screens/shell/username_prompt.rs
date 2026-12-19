@@ -31,8 +31,7 @@ pub struct State {
 }
 
 /// Shows the dialog once the workspace is there and while `ready` (no call,
-/// as for the notice after an update), and not over another dialog. A v0.21
-/// server sends no username, so there is nothing to ask (remove in v0.23).
+/// as for the notice after an update), and not over another dialog.
 pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut State, ready: bool) {
     let ctx = ui.ctx().clone();
     let asked = app.client.with_state(|st| {
@@ -160,8 +159,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::app::testkit::{
-        FakeApi, Reply, account, click_role, launcher, lena, lena_without_username, wait_for,
-        wait_for_label, wait_until_idle,
+        FakeApi, Reply, account, click_role, launcher, lena, wait_for, wait_for_label,
+        wait_until_idle,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::screens::auth::tests::{input, type_into};
@@ -301,15 +300,11 @@ mod tests {
         assert_eq!(user.lock()["username"], "lena");
     }
 
-    /// A chosen one is not asked about, nor is a v0.21 server's account,
-    /// which has none (remove in v0.23).
     #[test]
-    fn a_chosen_or_missing_username_is_not_asked_for() {
-        for user in [lena(), lena_without_username()] {
-            let _config = TempConfig::new("username-prompt-none");
-            let (api, _, _) = api(user);
-            assert_not_asked_again(&api);
-        }
+    fn a_chosen_username_is_not_asked_for() {
+        let _config = TempConfig::new("username-prompt-none");
+        let (api, _, _) = api(lena());
+        assert_not_asked_again(&api);
     }
 
     #[test]

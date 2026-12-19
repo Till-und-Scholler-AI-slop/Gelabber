@@ -1988,7 +1988,8 @@ mod tests {
                     }
                     if !is_banned {
                         let jonas = json!({
-                            "user_id": JONAS, "name": "Jonas", "avatar_url": null,
+                            "user_id": JONAS, "name": "Jonas", "username": "jonas", "deactivated": false,
+                            "avatar_url": null,
                             "role_ids": [], "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
                             "accent_color": null, "avatar_decoration": null, "role": "member"
                         });
@@ -2351,7 +2352,8 @@ mod tests {
     /// Kai's member row, as the join event and the server's detail carry it.
     fn kai_member() -> serde_json::Value {
         serde_json::json!({
-            "user_id": KAI, "name": "Kai", "avatar_url": null,
+            "user_id": KAI, "name": "Kai", "username": "kai", "deactivated": false,
+            "avatar_url": null,
             "joined_at": "2026-11-17T10:00:00Z", "status_text": null,
             "accent_color": null, "avatar_decoration": null,
             "role": "member", "role_ids": []

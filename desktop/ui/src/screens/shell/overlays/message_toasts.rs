@@ -1418,7 +1418,7 @@ mod tests {
         const DM: &str = "00000000-0000-4000-8000-0000000000d1";
 
         fn jonas() -> Value {
-            json!({"id": JONAS, "name": "Jonas", "avatar_url": null})
+            json!({"id": JONAS, "name": "Jonas", "username": "jonas", "avatar_url": null})
         }
 
         /// A stand-in API with a gateway that takes both accepts; the app

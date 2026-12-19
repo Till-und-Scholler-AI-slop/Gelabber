@@ -144,10 +144,16 @@ fn empty(ui: &mut Ui, message: &str, width: f32) {
     controls::paragraph(ui, message, text::BODY.line_height(1.6), c.muted, width);
 }
 
-/// One person's row: avatar, name, under it their username and an optional
-/// detail ("@lena · Online"), then the buttons from the right. Returns the
-/// index of the button clicked.
-pub(crate) fn person_row(
+/// Who a [`person_row`] shows.
+pub(crate) struct RowPerson<'a> {
+    pub name: &'a str,
+    pub avatar_url: Option<&'a str>,
+    /// The line under the name ("@lena · Online").
+    pub under: Option<&'a str>,
+}
+
+/// The row of a person the friends list carries, under their username.
+fn friend_row(
     ui: &mut Ui,
     app: &AppCtx,
     person: &FriendPerson,
@@ -156,12 +162,34 @@ pub(crate) fn person_row(
     buttons: Vec<Button<'_>>,
     width: f32,
 ) -> Option<usize> {
+    let under = match detail {
+        Some(detail) => format!("@{} · {detail}", person.username),
+        None => format!("@{}", person.username),
+    };
+    let person = RowPerson {
+        name: &person.name,
+        avatar_url: person.avatar_url.as_deref(),
+        under: Some(&under),
+    };
+    person_row(ui, app, &person, presence, buttons, width)
+}
+
+/// One person's row: avatar, name, the line under it, then the buttons from
+/// the right. Returns the index of the button clicked.
+pub(crate) fn person_row(
+    ui: &mut Ui,
+    app: &AppCtx,
+    person: &RowPerson<'_>,
+    presence: Option<crate::widgets::Presence>,
+    buttons: Vec<Button<'_>>,
+    width: f32,
+) -> Option<usize> {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let (rect, _) = ui.allocate_exact_size(vec2(width, ROW), Sense::hover());
     let avatar = Rect::from_min_size(pos2(rect.left(), rect.center().y - 18.0), Vec2::splat(36.0));
-    Avatar::new(&person.name)
-        .image(person.avatar_url.as_deref(), app.images)
+    Avatar::new(person.name)
+        .image(person.avatar_url, app.images)
         .size(AvatarSize::Md)
         .presence(presence)
         .ring(c.bg)
@@ -179,17 +207,12 @@ pub(crate) fn person_row(
     let left = avatar.right() + 12.0;
     let name = line(
         ui,
-        &person.name,
+        person.name,
         text::BODY.weight(600.0),
         c.text,
         right - left,
     );
-    let username = person.username.as_ref().map(|name| format!("@{name}"));
-    let under = match (username, detail) {
-        (Some(username), Some(detail)) => Some(format!("{username} · {detail}")),
-        (username, detail) => username.or(detail.map(str::to_owned)),
-    };
-    match &under {
+    match person.under {
         Some(detail) => {
             let detail = line(ui, detail, text::META, c.muted, right - left);
             paint_mid(ui.painter(), &name, left, rect.center().y - 9.0);
@@ -235,7 +258,7 @@ fn friend_rows(ui: &mut Ui, app: &mut AppCtx, list: &FriendList, width: f32) {
                 .ghost()
                 .disabled(removing),
         ];
-        match person_row(ui, app, &friend.user, detail, presence, buttons, width) {
+        match friend_row(ui, app, &friend.user, detail, presence, buttons, width) {
             Some(0) => message(app, user),
             Some(1) => overlays::ask(
                 ui.ctx(),
@@ -289,7 +312,7 @@ fn pending_rows(ui: &mut Ui, app: &mut AppCtx, list: &FriendList, width: f32) {
                     .ghost()
                     .disabled(pending_op(app, &FriendAction::Decline.op(user))),
             ];
-            match person_row(ui, app, &request.user, None, None, buttons, width) {
+            match friend_row(ui, app, &request.user, None, None, buttons, width) {
                 Some(0) => app.client.friend_action(FriendAction::Accept, user),
                 Some(1) => app.client.friend_action(FriendAction::Decline, user),
                 _ => {}
@@ -307,7 +330,7 @@ fn pending_rows(ui: &mut Ui, app: &mut AppCtx, list: &FriendList, width: f32) {
                     .ghost()
                     .disabled(pending_op(app, &FriendAction::Withdraw.op(user))),
             ];
-            if person_row(ui, app, &request.user, None, None, buttons, width).is_some() {
+            if friend_row(ui, app, &request.user, None, None, buttons, width).is_some() {
                 app.client.friend_action(FriendAction::Withdraw, user);
             }
         }
@@ -330,11 +353,10 @@ fn add_id() -> Id {
 
 /// Whom `typed` names: a username holds no dash and no space, so either
 /// makes it a friend code. A code typed without its dash goes as a username,
-/// which the server reads too. A v0.21 server takes only codes (`usernames`:
-/// remove in v0.23).
-fn target(typed: &str, usernames: bool) -> FriendTarget {
+/// which the server reads too.
+fn target(typed: &str) -> FriendTarget {
     let typed = typed.trim();
-    if !usernames || typed.contains(|c: char| c == '-' || c.is_whitespace()) {
+    if typed.contains(|c: char| c == '-' || c.is_whitespace()) {
         FriendTarget::Code(typed.to_owned())
     } else {
         FriendTarget::Username(username::normalise(typed))
@@ -347,11 +369,10 @@ fn add_friend(ui: &mut Ui, app: &mut AppCtx, width: f32) {
     let mut form = ui
         .data(|d| d.get_temp::<AddForm>(add_id()))
         .unwrap_or_default();
-    let (op, failures, usernames) = app.client.with_state(|s| {
+    let (op, failures) = app.client.with_state(|s| {
         (
             s.op("friend_send").cloned(),
             s.failures.get("friend_send").copied().unwrap_or(0),
-            s.me().is_some_and(|me| me.username.is_some()),
         )
     });
     let pending = matches!(op, Some(OpState::Pending));
@@ -373,8 +394,8 @@ fn add_friend(ui: &mut Ui, app: &mut AppCtx, width: f32) {
         .label(t::add_label())
         .hint(Some(t::add_hint()))
         .error(form.error.as_deref())
-        // i18n-ok: the shape of a username, or of a code for a v0.21 server.
-        .placeholder(if usernames { "@lena" } else { "K7QX-M2PD" })
+        // i18n-ok: the shape of a username.
+        .placeholder("@lena")
         .char_limit(64)
         .show(ui);
     if form.typed != before {
@@ -390,7 +411,7 @@ fn add_friend(ui: &mut Ui, app: &mut AppCtx, width: f32) {
         )
         .clicked();
     if (send || out.submitted) && !pending && !blank {
-        let target = target(&form.typed, usernames);
+        let target = target(&form.typed);
         // Each lookup counts against a limit: none for what cannot be one.
         let invalid = match &target {
             FriendTarget::Username(username) => username::validate(username),
@@ -530,12 +551,6 @@ pub fn requests_page(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
 }
 
 fn request_row(ui: &mut Ui, app: &mut AppCtx, dm: &DirectMessage, width: f32) {
-    let person = FriendPerson {
-        id: dm.peer.id,
-        name: dm.peer.shown_name().to_owned(),
-        username: None,
-        avatar_url: dm.peer.avatar_url.clone(),
-    };
     let buttons = vec![
         Button::new(t::requests_open()).small(),
         Button::new(t::action_accept())
@@ -547,7 +562,12 @@ fn request_row(ui: &mut Ui, app: &mut AppCtx, dm: &DirectMessage, width: f32) {
             .ghost()
             .disabled(pending_op(app, &format!("dm_decline:{}", dm.id))),
     ];
-    match person_row(ui, app, &person, None, None, buttons, width) {
+    let person = RowPerson {
+        name: dm.peer.shown_name(),
+        avatar_url: dm.peer.avatar_url.as_deref(),
+        under: None,
+    };
+    match person_row(ui, app, &person, None, buttons, width) {
         Some(0) => app.nav.navigate(&format!("/d/{}", dm.id)),
         Some(1) => app.client.accept_dm_request(dm.id),
         Some(2) => app.client.decline_dm_request(dm.id),
@@ -637,8 +657,8 @@ mod tests {
     use parking_lot::Mutex;
 
     use crate::app::testkit::{
-        FakeApi, Reply, account, click_role, launcher, lena, lena_without_username, wait_for,
-        wait_for_label, wait_until_idle,
+        FakeApi, Reply, account, click_role, launcher, lena, wait_for, wait_for_label,
+        wait_until_idle,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::screens::auth::tests::{input, type_into};
@@ -705,12 +725,9 @@ mod tests {
         });
     }
 
-    /// GEL-269: a username and a friend code go in the one field; a v0.21
-    /// server, which knows no usernames, gets a code whatever is typed
-    /// (remove in v0.23).
+    /// GEL-269: a username and a friend code go in the one field.
     #[test]
     fn the_field_sends_a_username_or_a_code() {
-        let old = lena_without_username();
         for (n, (user, typed, request)) in [
             (
                 lena(),
@@ -727,7 +744,6 @@ mod tests {
                 "k7qx m2pd",
                 serde_json::json!({"code": "k7qx m2pd"}),
             ),
-            (old, "K7QXM2PD", serde_json::json!({"code": "K7QXM2PD"})),
         ]
         .into_iter()
         .enumerate()

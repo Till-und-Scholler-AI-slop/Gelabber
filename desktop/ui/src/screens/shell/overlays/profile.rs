@@ -75,7 +75,7 @@ fn card_of(s: &gelabber_client::State, user: Uuid, known: CardPerson) -> CardPer
         // Your own card comes from the session, which every save updates.
         return CardPerson {
             name: me.name.clone(),
-            username: me.username.clone(),
+            username: Some(me.username.clone()),
             avatar_url: me.avatar_url.clone(),
             banner_url: me.banner_url.clone(),
             banner_color: me.banner_color.clone(),
@@ -92,7 +92,7 @@ fn card_of(s: &gelabber_client::State, user: Uuid, known: CardPerson) -> CardPer
     };
     CardPerson {
         name: p.name.clone(),
-        username: p.username.clone(),
+        username: Some(p.username.clone()),
         avatar_url: p.avatar_url.clone(),
         banner_url: p.banner_url.clone(),
         banner_color: p.banner_color.clone(),
@@ -463,7 +463,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 m.user_id,
                 CardPerson {
                     name: m.name.clone(),
-                    username: m.username.clone(),
+                    username: Some(m.username.clone()),
                     avatar_url: m.avatar_url.clone(),
                     accent_color: m.accent_color.clone(),
                     status_text: m.status_text.clone(),
@@ -840,7 +840,8 @@ mod tests {
                 ("GET", p) if p == format!("/servers/{HOME}") => {
                     let mut detail = base(method, path)?.body;
                     detail["members"].as_array_mut()?.push(json!({
-                        "user_id": JONAS, "name": "Jonas", "avatar_url": null,
+                        "user_id": JONAS, "name": "Jonas", "username": "jonas", "deactivated": false,
+                        "avatar_url": null,
                         "joined_at": "2026-01-02T00:00:00Z", "status_text": null,
                         "accent_color": null, "avatar_decoration": null, "role": "member",
                         "role_ids": [MODERATION]
@@ -848,7 +849,8 @@ mod tests {
                     Some(Reply::json(detail))
                 }
                 ("GET", p) if p == format!("/users/{JONAS}") => Some(Reply::json(json!({
-                    "id": JONAS, "name": "Jonas", "avatar_url": null,
+                    "id": JONAS, "name": "Jonas", "username": "jonas", "deactivated": false,
+                    "avatar_url": null,
                     "created_at": "2025-03-04T12:00:00Z", "bio": null, "pronouns": null,
                     "status_text": null, "accent_color": null, "banner_color": null,
                     "banner_url": null, "avatar_decoration": null
@@ -953,48 +955,27 @@ mod tests {
         static COPIED: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     }
 
-    /// GEL-269: the card shows the username and copies it without the "@";
-    /// from a v0.21 server, which sends none, it has neither (remove in
-    /// v0.23).
+    /// GEL-269: the card shows the username and copies it without the "@".
     #[test]
     fn the_profile_shows_and_copies_the_username() {
         use crate::app::testkit::{click_role, wait_for_label};
-        for username in [Some("jonas.b"), None] {
-            let _config = TempConfig::new("member-profile-username");
-            let base = jonas_route(false, Log::default());
-            let api = FakeApi::start(true, move |method, path, body| {
-                let mut reply = base(method, path, body)?;
-                let (server, user) = (format!("/servers/{HOME}"), format!("/users/{JONAS}"));
-                if let Some(username) = username {
-                    if path == server {
-                        reply.body["members"][1]["username"] = username.into();
-                    } else if path == user {
-                        reply.body["username"] = username.into();
-                    }
-                }
-                Some(reply)
-            });
-            let mut harness = launcher(&api, &format!("/s/{HOME}"));
-            let ctx = harness.ctx.clone();
-            wait_until_idle(&mut harness);
-            super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
-            wait_for(&mut harness, "his account's date", |h| {
-                dd_of(h, "Konto erstellt").is_some()
-            });
-            if username.is_none() {
-                assert!(harness.query_by_label("Benutzernamen kopieren").is_none());
-                assert!(harness.query_by_label_contains("@").is_none());
-                continue;
-            }
-            harness.get_by_role_and_label(Role::Label, "@jonas.b");
-            crate::screens::chat::clipboard::set_copier(&ctx, |_, text| {
-                COPIED.with(|c| text.clone_into(&mut c.borrow_mut()));
-                true
-            });
-            click_role(&mut harness, Role::Button, "Benutzernamen kopieren");
-            wait_for_label(&mut harness, "Kopiert");
-            assert_eq!(COPIED.with(std::cell::RefCell::take), "jonas.b");
-        }
+        let _config = TempConfig::new("member-profile-username");
+        let api = FakeApi::start(true, jonas_route(false, Log::default()));
+        let mut harness = launcher(&api, &format!("/s/{HOME}"));
+        let ctx = harness.ctx.clone();
+        wait_until_idle(&mut harness);
+        super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+        wait_for(&mut harness, "his account's date", |h| {
+            dd_of(h, "Konto erstellt").is_some()
+        });
+        harness.get_by_role_and_label(Role::Label, "@jonas");
+        crate::screens::chat::clipboard::set_copier(&ctx, |_, text| {
+            COPIED.with(|c| text.clone_into(&mut c.borrow_mut()));
+            true
+        });
+        click_role(&mut harness, Role::Button, "Benutzernamen kopieren");
+        wait_for_label(&mut harness, "Kopiert");
+        assert_eq!(COPIED.with(std::cell::RefCell::take), "jonas");
     }
 
     /// GEL-287: the card of a deactivated account says "Deaktiviert" in
@@ -1062,7 +1043,8 @@ mod tests {
             ("GET", p) if p == format!("/servers/{HOME}") => {
                 let mut detail = workspace(method, path)?.body;
                 detail["members"].as_array_mut()?.push(json!({
-                    "user_id": JONAS, "name": "Jonas", "avatar_url": null,
+                    "user_id": JONAS, "name": "Jonas", "username": "jonas", "deactivated": false,
+                    "avatar_url": null,
                     "joined_at": "2026-01-02T00:00:00Z", "status_text": null,
                     "accent_color": null, "avatar_decoration": null, "role": "member",
                     "role_ids": []

@@ -2130,7 +2130,8 @@ mod tests {
             let person = |n: u8, name: &str| {
                 serde_json::json!({
                     "user_id": format!("00000000-0000-4000-8000-00000000007{n}"),
-                    "name": name, "avatar_url": null,
+                    "name": name, "username": name.to_lowercase(), "deactivated": false,
+                    "avatar_url": null,
                     "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
                     "accent_color": null, "avatar_decoration": null, "role": "member",
                     "role_ids": []
@@ -3075,7 +3076,8 @@ mod tests {
                     (ADA, "Ada", serde_json::json!([])),
                 ] {
                     members.push(serde_json::json!({
-                        "user_id": user, "name": name, "avatar_url": null,
+                        "user_id": user, "name": name, "username": name.to_lowercase(), "deactivated": false,
+                        "avatar_url": null,
                         "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
                         "accent_color": null, "avatar_decoration": null, "role": "member",
                         "role_ids": roles
