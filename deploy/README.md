@@ -243,6 +243,8 @@ How the bytes travel: see "MinIO on 443" (`ATTACHMENT_DELIVERY=redirect`, the de
 
 A message carries up to 10 files, by default at most 25 MiB each and 100 MiB together.
 
+**File types.** Users can share files of any type, programs included. Gelabber does not scan them for viruses and has no setting to block a type. It shows pictures (JPEG, PNG, GIF, WebP), common audio and video formats and small text files in the chat. Every other file is only a download, shown with its full name and size. HTML, SVG and XML are never shown in the browser. Gelabber removes location and other metadata from JPEG, PNG, GIF, WebP and HEIC/HEIF pictures only; other formats, such as AVIF or TIFF, keep it.
+
 **Largest file.** `API_ATTACHMENT_MAX_MB` sets the largest file in MiB, from 1 to 1024 (default `25`; other values stop the API at start). A message may then hold 100 MiB or one file of that size, whichever is larger: with `API_ATTACHMENT_MAX_MB=500` a message takes up to 500 MiB. Change it in `.env` and recreate the API (`docker compose up -d --no-deps --force-recreate api`). The web and desktop apps read the limit from the server when a chat opens, refuse a larger file before uploading it and name the limit ("Die Datei ist zu groß (max. 500 MB)."); apps older than v0.20 still check against 25 MiB, so they refuse a larger file before the server is asked. Keep in mind:
 
 - A proxy in front of Gelabber must let a request body of that size through on `/api` (Nginx: `client_max_body_size` one MiB above the setting) with `ATTACHMENT_DELIVERY=proxy`, and on the MinIO host with `redirect`, where the browser uploads to MinIO directly. Caddy, including the bundled one, has no limit.

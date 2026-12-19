@@ -424,7 +424,7 @@ Example: 1920x1080 → s = min(1, 0.1865, 0.2204) = 0.18646 → 358 x 201.4 (+2 
 
 ### 13.5 Generic file `.lr-attachment-file`
 
-inline-flex, max-width 100%, align center, gap 8, padding 7 12 7 10, border 1px `--lr-border`, radius 7, bg `--lr-panel`, 13px text; `PaperclipIcon` 15 accent-text; filename 600 single-line ellipsis; size 11px muted, no shrink. Hover bg `--lr-hover`. Height 35.5. Clicking downloads; then icon → `CheckIcon` 15 and size text → "Download gestartet" (`components/download.ts:12`).
+inline-flex, max-width 100%, align center, gap 8, padding 7 12 7 10, border 1px `--lr-border`, radius 7, bg `--lr-panel`, 13px text; `PaperclipIcon` 15 accent-text; filename 600, whole: a long one wraps so that its extension shows (GEL-305); size 11px muted, no shrink. Hover bg `--lr-hover`. Height 35.5 with a one-line name. Every type not shown as picture, player or text preview lands here. Clicking downloads; then icon → `CheckIcon` 15 and size text → "Download gestartet" (`components/download.ts:12`).
 Size format (`messages/rules.ts:263-267`): ≥1 MiB → "{x,y} MB" (one decimal, comma), else "{max(1, round(kB))} KB".
 
 ### 13.6 Video / audio

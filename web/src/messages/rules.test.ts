@@ -34,33 +34,17 @@ describe("attachment limits (mirror of backend/api/src/attachments/validate.rs)"
     );
   });
 
-  it("rejects type and size the API would reject", () => {
-    expect(
-      validateAttachment(
-        {
-          name: "x.exe",
-          type: "application/x-msdownload",
-          size: 10,
-        },
-        limits,
-      ),
-    ).toEqual({ field: "content_type", code: "invalid" });
+  it("rejects the size the API would reject", () => {
     expect(
       validateAttachment(
         {
           name: "big.png",
-          type: "image/png",
           size: limits.file + 1,
         },
         limits,
       ),
     ).toEqual({ field: "size", code: "too_long" });
-    expect(
-      validateAttachment(
-        { name: "ok.png", type: "image/png", size: 12 },
-        limits,
-      ),
-    ).toBeNull();
+    expect(validateAttachment({ name: "ok.png", size: 12 }, limits)).toBeNull();
   });
 });
 
@@ -84,13 +68,34 @@ describe("attachment types and limits (#255)", () => {
     ).toBe("application/gzip");
   });
 
-  it("never accepts HTML or SVG", () => {
+  it("attaches any other type as a plain download (GEL-305)", () => {
     for (const file of [
-      { name: "page.html", type: "text/html", size: 4 },
-      { name: "logo.svg", type: "image/svg+xml", size: 4 },
-      { name: "page.htm", type: "", size: 4 },
-    ])
-      expect(validateAttachment(file, limits)?.field).toBe("content_type");
+      { name: "setup.exe", type: "application/x-msdownload" },
+      { name: "film.mkv", type: "video/x-matroska" },
+      { name: "bild.avif", type: "image/avif" },
+      { name: "notiz.xyz", type: "" },
+      { name: "Makefile", type: "" },
+      { name: "a.constructor", type: "" },
+      // Never a picture and never a text preview.
+      { name: "page.html", type: "text/html" },
+      { name: "page.htm", type: "" },
+      { name: "logo.svg", type: "image/svg+xml" },
+      { name: "daten.xml", type: "text/xml" },
+    ]) {
+      expect(inferContentType(file), file.name).toBe(
+        "application/octet-stream",
+      );
+      expect(validateAttachment({ ...file, size: 4 }, limits)).toBeNull();
+    }
+  });
+
+  it("names HEIC photos, also where the browser does not", () => {
+    expect(inferContentType({ name: "IMG_1.HEIC", type: "" })).toBe(
+      "image/heic",
+    );
+    expect(inferContentType({ name: "a.heif", type: "image/heif" })).toBe(
+      "image/heif",
+    );
   });
 
   it("limits a message to ten files and 100 MB together", () => {

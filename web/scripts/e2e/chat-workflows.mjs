@@ -413,9 +413,9 @@ try {
           .setInputFiles({
             name: "setup.exe",
             mimeType: "application/x-msdownload",
-            buffer: Buffer.from("MZ"),
+            buffer: Buffer.alloc(0),
           });
-      const text = "setup.exe: Dieser Dateityp ist nicht erlaubt.";
+      const text = "setup.exe ist leer.";
       await refuse();
       await note.getByText(text, { exact: true }).waitFor();
       await page.screenshot({ path: `${output}/file-note.png` });
