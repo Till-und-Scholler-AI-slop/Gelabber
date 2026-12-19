@@ -44,6 +44,8 @@ utilities.textContent = `
 document.head.append(utilities);
 
 const COUNT = 200;
+/** The newest messages the list loads. */
+const LOADED = 50;
 const author = (i: number) =>
   i % 2 === 0
     ? { id: "u1", name: "Ada", avatar_url: null }
@@ -51,16 +53,16 @@ const author = (i: number) =>
 // Every fifth of the loaded messages answers one far up, which the list
 // does not have; the newest answers one it has; one in the middle of the
 // history answers one at its start.
-const repliesTo = (i: number): number | null =>
-  i === COUNT - 1
-    ? 170
-    : i >= 150 && i % 5 === 0
-      ? i - 150
+const repliesTo = (i: number, count: number): number | null =>
+  i === count - 1
+    ? count - 30
+    : i >= count - LOADED && i % 5 === 0
+      ? i - (count - LOADED)
       : i === 60
         ? 5
         : null;
-const message = (i: number): Message => {
-  const original = repliesTo(i);
+const message = (i: number, count: number): Message => {
+  const original = repliesTo(i, count);
   return {
     id: `m${i}`,
     channel_id: "c1",
@@ -85,7 +87,11 @@ const message = (i: number): Message => {
         }),
   };
 };
-const all = Array.from({ length: COUNT }, (_, i) => message(i));
+const history = (count: number) =>
+  Array.from({ length: count }, (_, i) => message(i, count));
+const full = history(COUNT);
+/** The server's messages, oldest first. */
+let all = full;
 const cursor = (m: Message) => `${m.created_at}|${m.id}`;
 const indexOf = (value: string) =>
   all.findIndex((m) => m.id === value.slice(value.lastIndexOf("|") + 1));
@@ -111,7 +117,7 @@ function answer(url: URL): unknown {
   }
   if (url.pathname === "/api/messages/unread") return unread;
   if (url.pathname !== "/api/channels/c1/messages") return [];
-  const limit = Number(url.searchParams.get("limit") ?? 50);
+  const limit = Number(url.searchParams.get("limit") ?? LOADED);
   const before = url.searchParams.get("before");
   const after = url.searchParams.get("after");
   if (before) {
@@ -125,13 +131,14 @@ function answer(url: URL): unknown {
     const at = indexOf(after) + 1;
     return {
       messages: all.slice(at, at + limit),
-      has_more: at + limit < COUNT,
+      has_more: at + limit < all.length,
     };
   }
-  return { messages: all.slice(COUNT - limit), has_more: true };
+  return { messages: all.slice(-limit), has_more: true };
 }
 
 beforeEach(() => {
+  all = full;
   reads = [];
   unread = [];
   useSession.setState({
@@ -163,6 +170,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   // Drafts outlive the pane: a test that stops midway leaves its text in
   // the composer of the next one.
@@ -319,8 +327,45 @@ describe("jumping in a conversation", () => {
     expect(reads.some((read) => read.includes("before="))).toBe(true);
   });
 
+  it("draws a row once, not again for each page it reads (GEL-659)", async () => {
+    const drawn = new Map<string, number>();
+    const draw = (row: Message) => {
+      drawn.set(row.id, (drawn.get(row.id) ?? 0) + 1);
+      return <div style={{ height: 40 }}>{row.content}</div>;
+    };
+    const screen = await render(
+      <QueryClientProvider client={new QueryClient()}>
+        <div style={{ height: 400, display: "flex", flexDirection: "column" }}>
+          <MessageContextView
+            channelId="c1"
+            messageId="m100"
+            renderMessage={draw}
+          />
+        </div>
+      </QueryClientProvider>,
+    );
+    await expect.element(screen.getByText("Nachricht 100")).toBeVisible();
+    await scrollTo(contextList()!, 0);
+    await expect
+      .element(screen.getByText("Nachricht 69", { exact: true }))
+      .toBeInTheDocument();
+    expect(drawn.size).toBe(111);
+    expect([...drawn].filter(([, times]) => times > 1)).toEqual([]);
+
+    // The next day they are drawn again: their times get a date.
+    vi.useFakeTimers({
+      toFake: ["Date"],
+      now: Date.now() + 24 * 60 * 60 * 1000,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await expect.poll(() => drawn.get("m100")).toBe(2);
+  });
+
   it("reads on above and below a jumped-to message until it joins the list", async () => {
-    const screen = await renderPane();
+    // Enough for each kind of page: around message 40 (10 to 70), the older
+    // one, a full newer one (71 to 120) and the last.
+    all = history(125);
+    const screen = await renderPane("Nachricht 124");
     await screen
       .getByRole("button", { name: /Antwort auf Ada: Nachricht 40\./ })
       .click();
@@ -354,7 +399,8 @@ describe("jumping in a conversation", () => {
     // reader's scroll events have arrived: one that arrives after that page
     // joins the list at the row the reader stood on, above the newest
     // message (GEL-611).
-    let askedNewest = false;
+    let newestAsked = () => {};
+    const askedNewest = new Promise<void>((resolve) => (newestAsked = resolve));
     let serveNewest = () => {};
     const newest = new Promise<void>((resolve) => (serveNewest = resolve));
     const served = globalThis.fetch;
@@ -365,28 +411,29 @@ describe("jumping in a conversation", () => {
         url.searchParams.has("after") &&
         !((await response.clone().json()) as { has_more: boolean }).has_more
       ) {
-        askedNewest = true;
+        newestAsked();
         await newest;
       }
       return response;
     });
-    await vi.waitFor(
-      async () => {
-        await scrollTo(scroller, scroller.scrollHeight);
-        if (!askedNewest) throw new Error("the newest page is not read yet");
-      },
-      { timeout: 5000 },
-    );
-    serveNewest();
+    // Each step waits for what the last one brought, none for a time of its
+    // own (GEL-659).
+    await scrollTo(scroller, scroller.scrollHeight);
     await expect
-      .element(region.getByText("Nachricht 199", { exact: true }))
+      .element(region.getByText("Nachricht 120", { exact: true }))
       .toBeInTheDocument();
     await scrollTo(scroller, scroller.scrollHeight);
-    await expect.poll(contextShown).toBe(false);
-    await expect.element(screen.getByText("Nachricht 199")).toBeVisible();
+    await askedNewest;
+    serveNewest();
+    await expect
+      .element(region.getByText("Nachricht 124", { exact: true }))
+      .toBeInTheDocument();
+    await scrollTo(scroller, scroller.scrollHeight);
+    await expect.element(region).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Nachricht 124")).toBeVisible();
     // The list shows where the context stood: the reader is not taken to
     // anywhere else, and can go on reading the live list.
-    expect(listTop()?.text).toMatch(/Nachricht 1[5-9]\d/);
+    expect(listTop()?.text).toMatch(/Nachricht (7[5-9]|[89]\d|1[012]\d)/);
     // There it is at the newest message, and follows it.
     await expect
       .element(
