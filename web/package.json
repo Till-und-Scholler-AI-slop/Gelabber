@@ -37,7 +37,8 @@
     "test:field-gallery": "node scripts/field-gallery.mjs",
     "test:load-chat": "node scripts/load/chat.mjs",
     "test:load-connections": "node scripts/load/connections.mjs",
-    "test:load-call": "node scripts/load/call.mjs"
+    "test:load-call": "node scripts/load/call.mjs",
+    "test:load-search": "node scripts/load/search.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "5.108.7",
