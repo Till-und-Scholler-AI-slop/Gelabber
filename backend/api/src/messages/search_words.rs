@@ -233,14 +233,15 @@ fn push_any(sql: &mut QueryBuilder<Postgres>, alternatives: &[Alternative], colu
     sql.push("(false");
     for Alternative { forms, exact } in alternatives {
         sql.push(" OR (true");
-        if let Some(query) = forms {
-            sql.push(format_args!(" AND message_words({column}) @@ "));
-            sql.push_bind(query.clone()).push("::tsquery");
-        }
+        // Where no index helps the cheaper one goes first.
         if let Some(query) = exact {
             sql.push(format_args!(
                 " AND to_tsvector('pg_catalog.simple', {column}) @@ "
             ));
+            sql.push_bind(query.clone()).push("::tsquery");
+        }
+        if let Some(query) = forms {
+            sql.push(format_args!(" AND message_words({column}) @@ "));
             sql.push_bind(query.clone()).push("::tsquery");
         }
         sql.push(")");

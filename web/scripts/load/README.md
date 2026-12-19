@@ -11,7 +11,7 @@ the same scenarios before and after a change to compare.
 | `chat.mjs`                                | Steps of connected users in one channel; per step idle, a message burst, then waiting for the deliveries                                                                                      |
 | `connections.mjs`                         | Open WebSockets only, from users signed in beforehand                                                                                                                                         |
 | `call.mjs`                                | The real web client in Chromium joins one voice channel step by step, with fake microphone and, for video, fake camera                                                                        |
-| `search.mjs`                              | Server-wide message search on a server with a million messages: `seed` fills it, then the time of each kind of search                                                                         |
+| `search.mjs`                              | Server-wide message search on a server with a million messages: `seed` fills it, then the time of each kind of search, filter and order                                                       |
 | `summarize.py`                            | Averages per phase from the sampler's file                                                                                                                                                    |
 | `client.mjs`, `phases.mjs`, `browser.mjs` | Shared code: API/gateway client without a browser, phase labels, Chromium launch                                                                                                              |
 

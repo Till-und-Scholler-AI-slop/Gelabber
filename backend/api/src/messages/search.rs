@@ -254,14 +254,27 @@ async fn in_dms(
     across(&state.db, &channels, params.checked()?, reader).await
 }
 
-/// The condition that message `m` is a hit in `channels`, as `reader` reads
-/// it: an author who edited a message for themselves (GEL-21) finds their
-/// own text, not the one others read.
-fn push_is_hit(
+/// The condition that `reader` reads the words in message `m`: an author who
+/// edited a message for themselves (GEL-21) finds their own text, not the one
+/// others read. The texts are two sides, so that each can use its index.
+fn push_words(sql: &mut QueryBuilder<Postgres>, words: &Words, reader: Reader, own: bool) {
+    let (is, author, column) = if own {
+        ("NOT NULL AND", "=", "m.sender_only_content")
+    } else {
+        ("NULL OR", "<>", "m.content")
+    };
+    sql.push(format_args!(
+        "(m.sender_only_content IS {is} m.author_id {author} "
+    ));
+    sql.push_bind(reader.id).push(") AND ");
+    words.push(sql, column);
+}
+
+/// The other conditions that message `m` is a hit in `channels`.
+fn push_filters(
     sql: &mut QueryBuilder<Postgres>,
     channels: &[Uuid],
     search: &Search,
-    words: Option<&Words>,
     reader: Reader,
 ) {
     sql.push("m.channel_id = ANY(").push_bind(channels.to_vec());
@@ -269,16 +282,6 @@ fn push_is_hit(
     sql.push_bind(reader.id).push(")");
     if let Some(from) = reader.from {
         sql.push(" AND m.created_at >= ").push_bind(from);
-    }
-    if let Some(words) = words {
-        // Two sides, so that each can use its index.
-        sql.push(" AND (((m.sender_only_content IS NULL OR m.author_id <> ");
-        sql.push_bind(reader.id).push(") AND ");
-        words.push(sql, "m.content");
-        sql.push(") OR (m.sender_only_content IS NOT NULL AND m.author_id = ");
-        sql.push_bind(reader.id).push(" AND ");
-        words.push(sql, "m.sender_only_content");
-        sql.push("))");
     }
     if let Some(author) = search.author {
         sql.push(" AND m.author_id = ").push_bind(author);
@@ -361,14 +364,17 @@ async fn across(
         }),
         None => None,
     };
-    let is_hit = |sql: &mut QueryBuilder<Postgres>| {
-        push_is_hit(sql, channels, &search, words.as_ref(), reader);
+    let query = HitQuery {
+        channels,
+        search: &search,
+        words: words.as_ref(),
+        reader,
+        cursor,
     };
 
     // Any hits up to the count: for most searches that is all of them.
-    let mut sql = QueryBuilder::new("SELECT m.created_at, m.id FROM messages m WHERE ");
-    is_hit(&mut sql);
-    push_bounds(&mut sql, &search, cursor);
+    let mut sql = QueryBuilder::new("");
+    query.push_all(&mut sql);
     sql.push(" LIMIT ").push_bind(COUNTED as i64);
     let mut found = hits(db, &mut sql).await?;
     let total = search.cursor.is_none().then_some(found.len());
@@ -380,7 +386,7 @@ async fn across(
         }
         found.truncate(take);
     } else {
-        found = first_of_many(db, channels, &search, cursor, is_hit).await?;
+        found = query.first_of_many(db).await?;
     }
 
     let has_more = found.len() == take;
@@ -401,44 +407,76 @@ async fn across(
     }))
 }
 
-/// The first page of a search with many hits, and one hit more: from the
-/// messages next to the bound if they have that many, else from all.
-async fn first_of_many(
-    db: &PgPool,
-    channels: &[Uuid],
-    search: &Search,
+struct HitQuery<'a> {
+    channels: &'a [Uuid],
+    search: &'a Search,
+    words: Option<&'a Words>,
+    reader: Reader,
     cursor: Option<At>,
-    is_hit: impl Fn(&mut QueryBuilder<Postgres>),
-) -> Result<Vec<At>, ApiError> {
-    let order = match search.sort {
-        Sort::Newest => " ORDER BY m.created_at DESC, m.id DESC LIMIT ",
-        Sort::Oldest => " ORDER BY m.created_at, m.id LIMIT ",
-    };
-    let take = search.limit + 1;
-    let mut sql =
-        QueryBuilder::new("SELECT m.created_at, m.id FROM (SELECT * FROM messages m WHERE true");
-    if let [channel] = channels {
-        sql.push(" AND m.channel_id = ").push_bind(*channel);
+}
+
+impl HitQuery<'_> {
+    /// Selects every hit past the bounds. One half per text and not an `OR`
+    /// of both: what the index found is then not worked out again for each
+    /// hit, 20 µs each.
+    fn push_all(&self, sql: &mut QueryBuilder<Postgres>) {
+        let texts: &[bool] = if self.words.is_some() {
+            &[false, true]
+        } else {
+            &[false]
+        };
+        for own in texts {
+            if *own {
+                sql.push(" UNION ALL ");
+            }
+            sql.push("SELECT m.created_at, m.id FROM messages m WHERE ");
+            push_filters(sql, self.channels, self.search, self.reader);
+            push_bounds(sql, self.search, self.cursor);
+            if let Some(words) = self.words {
+                sql.push(" AND ");
+                push_words(sql, words, self.reader, *own);
+            }
+        }
     }
-    push_bounds(&mut sql, search, cursor);
-    sql.push(order).push_bind(WINDOW).push(") m WHERE ");
-    is_hit(&mut sql);
-    sql.push(order).push_bind(take);
-    let found = hits(db, &mut sql).await?;
-    if found.len() as i64 == take {
-        return Ok(found);
+
+    /// The first page of a search with many hits, and one hit more: from the
+    /// messages next to the bound if they have that many, else from all.
+    async fn first_of_many(&self, db: &PgPool) -> Result<Vec<At>, ApiError> {
+        let order = match self.search.sort {
+            Sort::Newest => " ORDER BY m.created_at DESC, m.id DESC LIMIT ",
+            Sort::Oldest => " ORDER BY m.created_at, m.id LIMIT ",
+        };
+        let take = self.search.limit + 1;
+        let mut sql = QueryBuilder::new(
+            "SELECT m.created_at, m.id FROM (SELECT * FROM messages m WHERE true",
+        );
+        if let [channel] = self.channels {
+            sql.push(" AND m.channel_id = ").push_bind(*channel);
+        }
+        push_bounds(&mut sql, self.search, self.cursor);
+        sql.push(order).push_bind(WINDOW).push(") m WHERE ");
+        push_filters(&mut sql, self.channels, self.search, self.reader);
+        if let Some(words) = self.words {
+            sql.push(" AND ((");
+            push_words(&mut sql, words, self.reader, false);
+            sql.push(") OR (");
+            push_words(&mut sql, words, self.reader, true);
+            sql.push("))");
+        }
+        sql.push(order).push_bind(take);
+        let found = hits(db, &mut sql).await?;
+        if found.len() as i64 == take {
+            return Ok(found);
+        }
+        // Without the materialized list the planner walks the messages in
+        // order of time: 1.9 s among 1 million for a word that was common
+        // only long ago.
+        let mut sql = QueryBuilder::new("WITH m AS MATERIALIZED (");
+        self.push_all(&mut sql);
+        sql.push(") SELECT m.created_at, m.id FROM m");
+        sql.push(order).push_bind(take);
+        hits(db, &mut sql).await
     }
-    // Without the materialized list the planner walks the messages in order
-    // of time: 1.9 s among 1 million for a word that was common only long
-    // ago.
-    let mut sql = QueryBuilder::new(
-        "WITH m AS MATERIALIZED (SELECT m.created_at, m.id FROM messages m WHERE ",
-    );
-    is_hit(&mut sql);
-    push_bounds(&mut sql, search, cursor);
-    sql.push(") SELECT m.created_at, m.id FROM m");
-    sql.push(order).push_bind(take);
-    hits(db, &mut sql).await
 }
 
 /// The messages `ids`, oldest first.
