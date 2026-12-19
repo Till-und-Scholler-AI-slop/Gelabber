@@ -827,7 +827,7 @@ describe("channel links and times (GEL-338)", () => {
     await expect.element(dialog).not.toBeInTheDocument();
     await expect.element(field).toHaveValue(`Um <t:${at}:${mark}> `);
     expect(sent.mutate).not.toHaveBeenCalled();
-    await userEvent.click(field);
+    await expect.element(field).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     expect(content()).toBe(`Um <t:${at}:${mark}> `);
   });
@@ -839,6 +839,7 @@ describe("channel links and times (GEL-338)", () => {
     await userEvent.click(dialog.getByRole("button", { name: "Abbrechen" }));
     await expect.element(dialog).not.toBeInTheDocument();
     await expect.element(field).toHaveValue("Um @zeit");
+    await expect.element(field).toHaveFocus();
     await expect.element(insertTime).not.toBeInTheDocument();
   });
 });

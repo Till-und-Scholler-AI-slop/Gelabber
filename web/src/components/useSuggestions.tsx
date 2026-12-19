@@ -2,8 +2,10 @@
 // (issue #241) and `@time` for a time, `#…` for a channel (GEL-338), `:…`
 // for an emoji by name (GEL-344).
 import {
+  useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   type KeyboardEvent,
   type ReactNode,
@@ -218,6 +220,13 @@ export function useSuggestions(
   );
   // Where the time goes that the dialog asks for.
   const [askingTime, setAskingTime] = useState<Typed | null>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  // Once the dialog is gone, writing goes on where it was.
+  useEffect(() => {
+    if (!askingTime) return;
+    const input = field.current;
+    return () => input?.focus();
+  }, [askingTime]);
   const listId = useId();
   const trigger = useTrigger(draft, caret, (name, id) =>
     setPicked((was) => new Map(was).set(name, id)),
@@ -265,6 +274,7 @@ export function useSuggestions(
   };
 
   const track = (input: HTMLTextAreaElement) => {
+    field.current = input;
     setCaret(
       input.selectionStart === input.selectionEnd ? input.selectionStart : null,
     );

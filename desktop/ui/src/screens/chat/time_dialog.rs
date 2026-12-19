@@ -4,7 +4,7 @@
 use std::cell::Cell;
 
 use chrono::{DateTime, Datelike, Days, Local, Months, NaiveDate, NaiveTime, TimeZone, Timelike};
-use egui::{EventFilter, Id, Key, Modifiers, Rect, Sense, Ui, Vec2, pos2, vec2};
+use egui::{Align, EventFilter, Id, Key, Layout, Modifiers, Rect, Sense, Ui, Vec2, pos2, vec2};
 use gelabber_i18n::{chat as texts, common, intl};
 
 use super::markdown::TimeStyle;
@@ -84,17 +84,23 @@ pub fn show(ctx: &egui::Context, dialog: &mut TimeDialog) -> TimeOutcome {
             valid.set(dialog.at().is_some());
         },
         Some(&mut |ui: &mut Ui| {
-            overlays::row(ui, 36.0, 8.0, |ui| {
-                if ui.add(Button::new(common::cancel()).ghost()).clicked() {
-                    cancel.set(true);
-                }
-                let button = Button::new(texts::time_insert_button())
-                    .primary()
-                    .disabled(!valid.get());
-                if ui.add(button).clicked() {
-                    insert.set(true);
-                }
-            });
+            let no = Button::new(common::cancel()).ghost();
+            let yes = Button::new(texts::time_insert_button())
+                .primary()
+                .disabled(!valid.get());
+            // As wide as the two: the dialog sets it at the right end.
+            let width = no.natural_width(ui) + space::S2 + yes.natural_width(ui);
+            ui.allocate_ui_with_layout(
+                vec2(width, 36.0),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = space::S2;
+                    cancel.set(ui.add(no).clicked());
+                    if ui.add(yes).clicked() {
+                        insert.set(true);
+                    }
+                },
+            );
         }),
     );
     match dialog.at() {
@@ -150,7 +156,7 @@ fn calendar(ui: &mut Ui, day: &mut NaiveDate) {
         };
         IconButton::new(Icon::Chevron, label)
             .size(32.0)
-            .turned(if right { 0 } else { 2 })
+            .turned(if right { 3 } else { 1 })
             .at(Rect::from_min_size(pos2(x, head.top()), Vec2::splat(32.0)))
     };
     let mut to = None;
