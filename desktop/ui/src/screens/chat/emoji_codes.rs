@@ -1,0 +1,521 @@
+//! Emoji by name in a draft (GEL-344; web/src/messages/emojiCodes.ts): the
+//! search behind the `:…` suggestions, and what a draft's `:name:` and
+//! emoticons are sent as. The names are the picker's, in German and
+//! English, as short codes, and the common codes of other chat apps
+//! (assets/emoji/emoji-codes.json, the web's too).
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use gelabber_i18n::Locale;
+use serde_json::Value;
+use uuid::Uuid;
+
+use super::mentions::{self, Member};
+use super::{composer, emoji, markdown};
+use crate::screens::settings::prefs;
+
+/// `SUGGESTED_MAX`: how many emoji the list shows.
+const SUGGESTED_MAX: usize = 8;
+
+pub struct Entry {
+    pub emoji: String,
+    german: String,
+    english: String,
+    /// Its codes and its names in both languages as short codes, and its
+    /// search words, each between line breaks: "\nfire\nfeuer\n".
+    names: String,
+    keywords: String,
+    /// A variant in a skin tone, named after the emoji without one.
+    toned: bool,
+}
+
+impl Entry {
+    pub fn label(&self) -> &str {
+        match gelabber_i18n::get() {
+            Locale::De => &self.german,
+            Locale::En => &self.english,
+        }
+    }
+}
+
+/// What a `:name:` stands for, by position in the entries; `None` where it
+/// names more than one emoji.
+type Names = HashMap<String, Option<usize>>;
+
+struct Index {
+    entries: Vec<Entry>,
+    /// The common codes and the names in German and in English.
+    german: Names,
+    /// The common codes and the English names.
+    english: Names,
+    /// `:)` → 🙂.
+    emoticons: Vec<(String, String)>,
+}
+
+/// "thumbs up" → "thumbs_up".
+fn name_of(label: &str) -> String {
+    emoji::short_name(label).trim_matches(':').to_owned()
+}
+
+fn lines(words: impl IntoIterator<Item = String>) -> String {
+    let mut out = String::from("\n");
+    for word in words {
+        out.push_str(&word);
+        out.push('\n');
+    }
+    out
+}
+
+fn pairs(object: &Value) -> Vec<(String, String)> {
+    object
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
+        .collect()
+}
+
+fn index() -> &'static Index {
+    static INDEX: OnceLock<Index> = OnceLock::new();
+    INDEX.get_or_init(build)
+}
+
+fn build() -> Index {
+    let data = emoji::data_json();
+    let names = emoji::english_json();
+    let codes: Value = serde_json::from_str(include_str!("../../../assets/emoji/emoji-codes.json"))
+        .unwrap_or(Value::Null);
+    let mut codes_of: HashMap<String, Vec<String>> = HashMap::new();
+    for (code, emoji) in pairs(&codes["codes"]) {
+        codes_of.entry(emoji).or_default().push(code);
+    }
+    let (mut german, mut english) = (Names::new(), Names::new());
+    let name = |map: &mut Names, word: &str, i: usize| {
+        if !word.is_empty() {
+            map.entry(word.to_owned())
+                .and_modify(|known| *known = known.filter(|k| *k == i))
+                .or_insert(Some(i));
+        }
+    };
+    let words = |value: &Value| -> Vec<String> {
+        let words = value.as_array().into_iter().flatten();
+        words.filter_map(Value::as_str).map(name_of).collect()
+    };
+    let mut entries = Vec::new();
+    for (i, e) in data["emoji"].as_array().into_iter().flatten().enumerate() {
+        let emoji = e["emoji"].as_str().unwrap_or_default().to_owned();
+        let label = e["label"].as_str().unwrap_or_default().to_owned();
+        let in_english = &names["emoji"][emoji.as_str()];
+        let label_en = in_english[0].as_str().unwrap_or(&label).to_owned();
+        let (de, en) = (name_of(&label), name_of(&label_en));
+        let codes = codes_of.remove(&emoji).unwrap_or_default();
+        for word in codes.iter().chain([&en]) {
+            name(&mut german, word, i);
+            name(&mut english, word, i);
+        }
+        name(&mut german, &de, i);
+        let mut keywords = words(&e["keywords"]);
+        keywords.extend(words(&in_english[1]));
+        entries.push(Entry {
+            toned: emoji
+                .chars()
+                .any(|c| ('\u{1f3fb}'..='\u{1f3ff}').contains(&c)),
+            names: lines(codes.into_iter().chain([de, en])),
+            keywords: lines(keywords),
+            german: label,
+            english: label_en,
+            emoji,
+        });
+    }
+    Index {
+        entries,
+        german,
+        english,
+        emoticons: pairs(&codes["emoticons"]),
+    }
+}
+
+/// `emojiAt`: the `:…` typed at the caret (char index), where it starts and
+/// the query. A colon after a space or at the start of a line, and at least
+/// two letters, so "12:30" is none. None in code and after a backslash,
+/// where nothing is converted either.
+pub fn emoji_at(text: &str, caret: usize) -> Option<(usize, String)> {
+    let chars: Vec<char> = text.chars().collect();
+    let caret = caret.min(chars.len());
+    let word = chars[..caret]
+        .iter()
+        .rev()
+        .take_while(|c| c.is_alphanumeric() || **c == '_')
+        .count();
+    let start = (caret - word).checked_sub(1)?;
+    let letters = chars.get(start + 1..start + 3)?;
+    let free = start == 0 || chars[start - 1].is_whitespace() || chars[start - 1] == '(';
+    if chars[start] != ':' || word < 2 || !letters.iter().all(|c| c.is_alphabetic()) || !free {
+        return None;
+    }
+    let prose = markdown::prose_spans(&chars)
+        .iter()
+        .any(|span| span.contains(&start));
+    (prose && !composer::in_open_fence(text, caret))
+        .then(|| (start, chars[start + 1..caret].iter().collect()))
+}
+
+/// `searchEmoji`: the emoji whose names or search words start with `query`,
+/// as far as `shown` takes them: those in `used` first and in its order,
+/// then by exact name, start of a name and search word. Skin tones come
+/// after every other match.
+pub fn search(
+    query: &str,
+    used: &[String],
+    mut shown: impl FnMut(&str) -> bool,
+) -> Vec<&'static Entry> {
+    let word = format!("\n{}", query.to_lowercase());
+    let exact = format!("{word}\n");
+    let order: HashMap<&str, usize> = used
+        .iter()
+        .enumerate()
+        .map(|(at, emoji)| (emoji.as_str(), at))
+        .collect();
+    let mut found: Vec<_> = index()
+        .entries
+        .iter()
+        .filter_map(|entry| {
+            let rank = if entry.names.contains(&exact) {
+                0
+            } else if entry.names.contains(&word) {
+                1
+            } else if entry.keywords.contains(&word) {
+                2
+            } else {
+                return None;
+            };
+            let used = order.get(entry.emoji.as_str()).copied();
+            Some(((used.unwrap_or(usize::MAX), entry.toned, rank), entry))
+        })
+        .collect();
+    found.sort_by_key(|(rank, _)| *rank);
+    found
+        .into_iter()
+        .map(|(_, entry)| entry)
+        .filter(|entry| shown(&entry.emoji))
+        .take(SUGGESTED_MAX)
+        .collect()
+}
+
+fn word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// The `:name:` at `i` that stands for one emoji: the emoji and its chars.
+fn code_at(src: &[char], i: usize) -> Option<(&'static str, usize)> {
+    let name: String = src[i + 1..]
+        .iter()
+        .take_while(|c| word_char(**c) || "+-".contains(**c))
+        .collect();
+    let end = i + 1 + name.chars().count();
+    if name.is_empty() || src.get(end) != Some(&':') {
+        return None;
+    }
+    let index = index();
+    let names = match gelabber_i18n::get() {
+        Locale::De => &index.german,
+        Locale::En => &index.english,
+    };
+    let entry = (*names.get(&name.to_lowercase())?)?;
+    Some((&index.entries[entry].emoji, end + 1 - i))
+}
+
+/// The emoticon at `i` with a space, the end or punctuation behind it.
+fn emoticon_at(src: &[char], i: usize) -> Option<(&'static str, usize)> {
+    index().emoticons.iter().find_map(|(typed, emoji)| {
+        let len = typed.chars().count();
+        let there = src.len() >= i + len && src[i..i + len].iter().copied().eq(typed.chars());
+        let ends = src
+            .get(i + len)
+            .is_none_or(|c| c.is_whitespace() || ".,!?".contains(*c));
+        (there && ends).then_some((emoji.as_str(), len))
+    })
+}
+
+/// `convertEmoji`: `text` as it is sent. Every `:name:` that stands for one
+/// emoji becomes it, and with `emoticons` so do ":)" and its like between
+/// spaces. Code, links and what a backslash escapes stay as typed.
+pub fn convert(text: &str, emoticons: bool) -> String {
+    if !text.contains([':', ';', '<']) {
+        return text.to_owned();
+    }
+    let src: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    for span in markdown::prose_spans(&src) {
+        let mut i = span.start;
+        while i < span.end {
+            let before = i.checked_sub(1).map(|b| src[b]);
+            // Before the colon of a `:name:` is no word ("12:30:45") and no
+            // other colon ("std::ring::x"), unless that closed one.
+            let free = copied == i || !before.is_some_and(|c| word_char(c) || c == ':');
+            let code = (src[i] == ':' && free)
+                .then(|| code_at(&src, i))
+                .flatten()
+                .filter(|(_, len)| i + len <= span.end);
+            let found = code.or_else(|| {
+                (emoticons && before.is_none_or(char::is_whitespace))
+                    .then(|| emoticon_at(&src, i))
+                    .flatten()
+            });
+            match found {
+                Some((emoji, len)) => {
+                    out.extend(&src[copied..i]);
+                    out.push_str(emoji);
+                    i += len;
+                    copied = i;
+                }
+                None => i += 1,
+            }
+        }
+    }
+    out.extend(&src[copied..]);
+    out
+}
+
+/// What a draft is sent as, in every field that sends message text: its
+/// `@Name`s as tokens (`mentions::to_wire`), its `:name:`s as emoji.
+pub fn draft_to_wire(
+    ctx: &egui::Context,
+    draft: &str,
+    members: &[Member],
+    picked: &HashMap<String, Uuid>,
+) -> String {
+    let wire = mentions::to_wire(draft, members, picked);
+    convert(&wire, prefs::get(ctx).emoticons)
+}
+
+#[cfg(test)]
+mod tests {
+    use gelabber_i18n::on_this_thread;
+
+    use super::*;
+    use crate::screens::chat::markdown::{Block, Inline, parse_message};
+
+    fn found(query: &str, used: &[&str]) -> Vec<&'static str> {
+        let used: Vec<String> = used.iter().map(|e| (*e).to_owned()).collect();
+        search(query, &used, |_| true)
+            .into_iter()
+            .map(|e| e.emoji.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn typed_after_a_colon() {
+        let at = |text: &str| emoji_at(text, text.chars().count());
+        assert_eq!(at(":gr"), Some((0, "gr".into())));
+        assert_eq!(at("Hi :grü"), Some((3, "grü".into())));
+        assert_eq!(at("Hi\n:daumen_h"), Some((3, "daumen_h".into())));
+        assert_eq!(at("`a` :gri"), Some((4, "gri".into())));
+        for none in [
+            "", ":", ":g", "12:30", "um :30", "a:gri", ":gri:", ":gri n", "\\:gri",
+        ] {
+            assert_eq!(at(none), None, "{none}");
+        }
+        // In code nothing is converted, so nothing is offered either.
+        assert_eq!(emoji_at("`a :gri`", 7), None);
+        assert_eq!(at("```\n :gri"), None);
+    }
+
+    #[test]
+    fn the_search_knows_both_languages() {
+        for locale in [Locale::De, Locale::En] {
+            let _locale = on_this_thread(locale);
+            assert_eq!(found("gri", &[])[..2], ["😀", "😃"]);
+            assert_eq!(found("gri", &[]).len(), SUGGESTED_MAX);
+            assert!(found("daumen_h", &[]).contains(&"👍"));
+            assert!(found("thumbs_u", &[]).contains(&"👍"));
+            assert!(found("Konfetti", &[]).contains(&"🎉"));
+            assert!(found("tad", &[]).contains(&"🎉"));
+            assert!(found("qqq", &[]).is_empty());
+        }
+    }
+
+    /// Used ones, then the exact name, the start of a name, search words;
+    /// skin tones last.
+    #[test]
+    fn the_search_ranks_its_matches() {
+        let fire = found("fire", &[]);
+        let at = |emoji| fire.iter().position(|e| *e == emoji).expect(emoji);
+        assert_eq!(at("🔥"), 0);
+        assert!(at("🚒") < at("🎆"));
+        assert_eq!(found("fire", &["🧨", "🍎", "🚒"])[..3], ["🧨", "🚒", "🔥"]);
+        assert_eq!(found("wave", &[])[0], "👋");
+        assert!(!found("wave", &[])[..3].contains(&"👋🏻"));
+        assert_eq!(found("waving_hand_light", &[]), ["👋🏻"]);
+        let shown = search("fire", &[], |emoji| emoji != "🔥");
+        assert!(shown.iter().all(|e| e.emoji != "🔥"));
+    }
+
+    #[test]
+    fn a_complete_name_is_sent_as_its_emoji() {
+        let _locale = on_this_thread(Locale::De);
+        for (typed, sent) in [
+            ("Hi :smile:", "Hi 😄"),
+            (":smile::heart: :+1:!", "😄❤️ 👍!"),
+            ("(:Daumen_Hoch:) :thumbs_up:", "(👍) 👍"),
+            ("> :fire:\n||:fire:||", "> 🔥\n||🔥||"),
+        ] {
+            assert_eq!(convert(typed, false), sent);
+        }
+        for kept in [
+            ":gibtsnicht:",
+            ":smil:",
+            ":smile",
+            // A search word, not a name.
+            ":fröhlich:",
+            // 👨‍🚀 in German, 🧑‍🚀 in English.
+            ":astronaut:",
+            "10:100:20",
+            "std::ring::x",
+            "\\:smile:",
+            "https://example.org/:smile:/a",
+            // No address as typed; with the emoji it would be one, code
+            // and all.
+            "https://a.de)```:smile:`_`",
+        ] {
+            assert_eq!(convert(kept, false), kept);
+        }
+        drop(_locale);
+        // German names count only in the German interface.
+        let _locale = on_this_thread(Locale::En);
+        assert_eq!(convert(":daumen_hoch:", false), ":daumen_hoch:");
+        assert_eq!(convert(":astronaut:", false), "🧑‍🚀");
+    }
+
+    #[test]
+    fn the_common_codes_stand_for_one_emoji_in_both_languages() {
+        let codes: Value =
+            serde_json::from_str(include_str!("../../../assets/emoji/emoji-codes.json"))
+                .expect("codes");
+        let codes = pairs(&codes["codes"]);
+        assert!(codes.len() > 100);
+        for locale in [Locale::De, Locale::En] {
+            let _locale = on_this_thread(locale);
+            for (code, emoji) in &codes {
+                assert_eq!(&convert(&format!(":{code}:"), false), emoji, "{code}");
+            }
+        }
+    }
+
+    #[test]
+    fn emoticons_convert_between_spaces_where_that_is_on() {
+        let text = ":) :D ;) :( <3";
+        assert_eq!(convert(text, false), text);
+        assert_eq!(convert(text, true), "🙂 😄 😉 🙁 ❤️");
+        assert_eq!(
+            convert("Ja :). Nein :(\nund <3!", true),
+            "Ja 🙂. Nein 🙁\nund ❤️!"
+        );
+        for kept in ["(siehe 1:)", "x<3", "<30", ":Da", ":))", "\\:)", "`:)`"] {
+            assert_eq!(convert(kept, true), kept);
+        }
+    }
+
+    /// The line marks and a link's own text (GEL-333) read as they are
+    /// drawn.
+    #[test]
+    fn lists_headings_and_link_texts_are_prose() {
+        let _locale = on_this_thread(Locale::De);
+        for (typed, sent) in [
+            (
+                "# :fire:\n- :tada:\n  1. :+1:\n-# :heart:",
+                "# 🔥\n- 🎉\n  1. 👍\n-# ❤️",
+            ),
+            // Lines that share a code span are no list.
+            ("- a ` b\n- :fire: ` c", "- a ` b\n- :fire: ` c"),
+            ("# a ` b\nc\n\n:fire:", "# a ` b\nc\n\n🔥"),
+            (
+                "[:fire: `:fire:`](https://a.de/:fire:/b)",
+                "[🔥 `:fire:`](https://a.de/:fire:/b)",
+            ),
+        ] {
+            assert_eq!(convert(typed, false), sent);
+        }
+    }
+
+    /// The texts of the code in `text`, as it is drawn.
+    fn code_in(text: &str) -> Vec<String> {
+        fn inline(nodes: &[Inline], out: &mut Vec<String>) {
+            for node in nodes {
+                match node {
+                    Inline::Code(code) => out.push(code.clone()),
+                    Inline::Strong(c)
+                    | Inline::Em(c)
+                    | Inline::Underline(c)
+                    | Inline::Strike(c)
+                    | Inline::Spoiler(c) => inline(c, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for block in parse_message(text) {
+            if let Block::CodeBlock { text, .. } = &block {
+                out.push(text.clone());
+            }
+            for nodes in block.inline_runs() {
+                inline(nodes, &mut out);
+            }
+        }
+        out
+    }
+
+    /// Code stays as typed, however it is nested, quoted or left open.
+    #[test]
+    fn code_is_never_converted() {
+        assert_eq!(
+            convert("`:smile:` ```\n:smile:\n``` :smile:", true),
+            "`:smile:` ```\n:smile:\n``` 😄"
+        );
+        let pieces = [
+            "- ",
+            "# ",
+            "1. ",
+            "-# ",
+            "[",
+            "](https://a.de)",
+            "`",
+            "``",
+            "```",
+            "\n",
+            "> ",
+            ">>> ",
+            "\\",
+            "**",
+            "_",
+            " ",
+            "a",
+            ":smile:",
+            ":)",
+            "||",
+            "https://a.de/`",
+        ];
+        // A fixed sequence (a linear congruential generator), so a failure
+        // comes back.
+        let mut seed: u64 = 344;
+        let mut next = |below: usize| {
+            seed = (seed * 1_103_515_245 + 12_345) % (1 << 31);
+            (seed >> 8) as usize % below
+        };
+        let mut with_code = 0;
+        for _ in 0..5_000 {
+            let text: String = (0..=next(24)).map(|_| pieces[next(pieces.len())]).collect();
+            let before = code_in(&text);
+            if before
+                .iter()
+                .any(|c| c.contains(":smile:") || c.contains(":)"))
+            {
+                with_code += 1;
+            }
+            assert_eq!(code_in(&convert(&text, true)), before, "{text:?}");
+        }
+        assert!(with_code > 250, "{with_code}");
+    }
+}

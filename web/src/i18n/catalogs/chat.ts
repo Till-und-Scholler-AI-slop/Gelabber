@@ -277,6 +277,7 @@ export const chat = defineCatalog(
     "reactions.notRemoved": "Reaktion nicht entfernt.",
 
     // Mentions and typing.
+    "emojiSuggestions.listLabel": "Emojis",
     "mention.listLabel": "Erwähnen",
     "mention.everyone": "Alle Mitglieder",
     "mention.here": "Alle, die gerade online sind",
@@ -607,6 +608,7 @@ export const chat = defineCatalog(
     "reactions.remove": "Remove",
     "reactions.notRemoved": "Reaction not removed.",
 
+    "emojiSuggestions.listLabel": "Emoji",
     "mention.listLabel": "Mention",
     "mention.everyone": "All members",
     "mention.here": "Everyone online right now",

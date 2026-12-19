@@ -25,8 +25,9 @@ use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::images::{Fit, ImageState, cover_uv};
 use crate::platform::notify::rules as notify_rules;
+use crate::screens::chat::emoji_codes::draft_to_wire;
 use crate::screens::chat::markdown as chat_markdown;
-use crate::screens::chat::mentions::{self, Member, to_wire};
+use crate::screens::chat::mentions::{self, Member};
 use crate::screens::chat::{self, attachments, content, pictures, time};
 use crate::screens::voice;
 use crate::task::Pending;
@@ -2101,9 +2102,9 @@ fn reply_field(
     let sent = response.lost_focus()
         && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
     if sent && !draft.trim().is_empty() {
-        // A typed `@Name` of a member is sent as their mention, as the
-        // composer sends it.
-        let wire = to_wire(draft.trim(), members, &HashMap::new());
+        // A typed `@Name` of a member is sent as their mention and a
+        // `:name:` as its emoji, as the composer sends them.
+        let wire = draft_to_wire(ui.ctx(), draft.trim(), members, &HashMap::new());
         app.client.send_message(channel, &wire, None);
         draft.clear();
     }

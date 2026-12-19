@@ -629,6 +629,29 @@ describe("formatting (GEL-333)", () => {
   });
 });
 
+describe("emoji by name in the editor (GEL-344)", () => {
+  it("offers them after a colon, and saves a :name: as its emoji", async () => {
+    const { screen, onEdit } = await renderRow();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Nachricht bearbeiten" }),
+    );
+    const editor = screen.getByRole("combobox", {
+      name: "Nachricht bearbeiten",
+    });
+    await expect.element(editor).toHaveFocus();
+    await userEvent.keyboard(" :gri");
+    const list = screen.getByRole("listbox", { name: "Emojis" });
+    await expect.element(list).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(editor).toHaveValue("Treffen wir uns um acht? 😀 ");
+    expect(onEdit).not.toHaveBeenCalled();
+    await userEvent.keyboard(":tada: `:tada:`{Enter}");
+    expect(onEdit.mock.calls[0]?.[0]).toBe(
+      "Treffen wir uns um acht? 😀 🎉 `:tada:`",
+    );
+  });
+});
+
 describe("the editor's emoji button (GEL-188)", () => {
   const picker = page.getByRole("dialog", { name: "Emoji einfügen" });
 

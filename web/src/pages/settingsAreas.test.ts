@@ -11,6 +11,10 @@ describe("settings areas", () => {
     expect(ids(true)).toContain("feedback");
   });
 
+  it("lists Chat after Appearance", () => {
+    expect(ids(false)[ids(false).indexOf("appearance") + 1]).toBe("chat");
+  });
+
   it("always lists App, installed or not", () => {
     // Once installed it still offers the desktop app and says it is installed.
     expect(ids(false)).toContain("app");

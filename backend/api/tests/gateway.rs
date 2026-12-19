@@ -1350,7 +1350,7 @@ async fn typing_broadcasts_fast_and_clears_on_stop(pool: PgPool) {
     })
     .await;
     // The bound is the requirement itself (typing shows within 100 ms);
-    // CI runs this test alone.
+    // nextest runs this test alone (backend/.config/nextest.toml).
     assert!(
         start.elapsed() < Duration::from_millis(100),
         "typing must be visible in under 100ms, took {:?}",

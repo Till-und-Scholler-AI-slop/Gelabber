@@ -34,6 +34,10 @@ import { formatFull, formatWhen } from "../components/messageTime.ts";
 import { isMac, keyNames } from "../components/shellShortcuts.ts";
 import { showInbox } from "../components/inboxView.ts";
 import { openSwitcher } from "../components/switcherOpen.ts";
+import {
+  useEmojiConversion,
+  useWhenReady,
+} from "../components/useEmojiConversion.ts";
 import { Button } from "../components/ui/Button.tsx";
 import { FieldShell } from "../components/ui/FieldShell.tsx";
 import { Input } from "../components/ui/Input.tsx";
@@ -908,6 +912,21 @@ function ReplyField({
     avatar_url: user?.avatar_url ?? null,
   });
   const label = t("overview.reply", { channel: channelName });
+  const emojiCodes = useEmojiConversion(text);
+  const sendReady = useWhenReady(
+    emojiCodes.ready,
+    `${channelId} ${text}`,
+    () => {
+      const content = text.trim();
+      if (!content || !user) return;
+      // A typed `@Name` of a member or role is sent as its mention and a
+      // `:name:` as its emoji, as the composer sends them.
+      send.mutate({
+        content: emojiCodes.convert(toWire(content, members, roles)),
+      });
+      setText("");
+    },
+  );
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (
       event.key !== "Enter" ||
@@ -916,12 +935,7 @@ function ReplyField({
     )
       return;
     event.preventDefault();
-    const content = text.trim();
-    if (!content || !user) return;
-    // A typed `@Name` of a member or role is sent as its mention, as the
-    // composer sends it.
-    send.mutate({ content: toWire(content, members, roles) });
-    setText("");
+    sendReady();
   };
   return (
     <FieldShell as="label" className="overview-reply">

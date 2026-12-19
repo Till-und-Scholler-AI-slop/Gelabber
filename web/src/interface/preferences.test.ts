@@ -10,6 +10,12 @@ describe("interface preferences", () => {
     expect(parsePreferences({ uiScale: "large" }).uiScale).toBe("large");
   });
 
+  it("converts emoticons only once switched on (GEL-344)", () => {
+    expect(parsePreferences(null).emoticons).toBe(false);
+    expect(parsePreferences({ compactRooms: true }).emoticons).toBe(false);
+    expect(parsePreferences({ emoticons: true }).emoticons).toBe(true);
+  });
+
   it("scales the interface by an eighth per step", () => {
     expect(UI_SCALES).toEqual({ compact: 1, standard: 1.125, large: 1.25 });
   });

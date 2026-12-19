@@ -8,6 +8,7 @@ import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import type { RoleColor, ServerDetail } from "../servers/types.ts";
 import { linkLengthAt } from "./markdown.ts";
+import type { Typed } from "./typed.ts";
 import type { Message } from "./types.ts";
 
 export type MentionMember = { id: string; name: string };
@@ -281,10 +282,7 @@ export function toWire(
 
 /** The `@…` being typed at the caret, if any: where it starts and what
  * follows the `@` so far. */
-export function mentionAt(
-  text: string,
-  caret: number,
-): { start: number; query: string } | null {
+export function mentionAt(text: string, caret: number): Typed | null {
   const before = text.slice(0, caret);
   const match = /(^|[\s(])@([^\s@]{0,32})$/u.exec(before);
   if (!match) return null;
@@ -339,21 +337,4 @@ export function mentionSuggestions(
         .map((kind) => ({ kind }))
     : [];
   return [...users, ...roles, ...keywords].slice(0, options.limit ?? 8);
-}
-
-/** The draft after picking `pick` for the `@…` at `start`, and the caret. */
-export function insertMention(
-  text: string,
-  at: { start: number; query: string },
-  pick: Suggestion,
-): { text: string; caret: number } {
-  const word =
-    pick.kind === "user" || pick.kind === "role" ? pick.name : pick.kind;
-  const end = at.start + 1 + at.query.length;
-  const inserted = `@${word} `;
-  const rest = text.slice(end).replace(/^ /, "");
-  return {
-    text: text.slice(0, at.start) + inserted + rest,
-    caret: at.start + inserted.length,
-  };
 }

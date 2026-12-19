@@ -29,6 +29,8 @@ export const settings = defineCatalog(
     "area.appearance.label": "Darstellung",
     "area.appearance.description":
       "Sprache, Farbschema, Textgröße und Bewegung.",
+    "area.chat.label": "Chat",
+    "area.chat.description": "Nachrichten schreiben.",
     "area.themes.label": "Themes",
     "area.themes.description": "Farbpaletten und eigene Themes.",
     "area.audio.label": "Audio",
@@ -66,6 +68,10 @@ export const settings = defineCatalog(
     "appearance.reducedMotion": "Bewegung reduzieren",
     "appearance.reducedMotionHint":
       "Berücksichtigt auch die Einstellung deines Geräts.",
+
+    "chat.writing": "Beim Schreiben",
+    "chat.emoticons": "Emoticons wie :) in Emojis umwandeln",
+    "chat.emoticonsHint": "Beim Senden, für :) :D ;) :( und <3.",
 
     "profile.upload": "Bild hochladen",
     "profile.uploading": "Lädt hoch…",
@@ -317,6 +323,8 @@ export const settings = defineCatalog(
     "area.appearance.label": "Appearance",
     "area.appearance.description":
       "Language, colour scheme, text size and motion.",
+    "area.chat.label": "Chat",
+    "area.chat.description": "Writing messages.",
     "area.themes.label": "Themes",
     "area.themes.description": "Colour palettes and custom themes.",
     "area.audio.label": "Audio",
@@ -353,6 +361,10 @@ export const settings = defineCatalog(
     "appearance.compactRoomsHint": "Smaller avatars and less spacing.",
     "appearance.reducedMotion": "Reduce motion",
     "appearance.reducedMotionHint": "Also follows your device’s setting.",
+
+    "chat.writing": "While writing",
+    "chat.emoticons": "Convert emoticons like :) to emoji",
+    "chat.emoticonsHint": "When sending, for :) :D ;) :( and <3.",
 
     "profile.upload": "Upload picture",
     "profile.uploading": "Uploading…",

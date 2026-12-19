@@ -1,5 +1,6 @@
 use super::composer::ComposerState;
 use super::content::ContentAction;
+use super::emoji_codes::draft_to_wire;
 use super::pane::PaneState;
 use super::row::RowAction;
 use super::{
@@ -16,6 +17,7 @@ use uuid::Uuid;
 /// Why the edit `draft` of `id` cannot be saved (`validateContent`); an
 /// emptied text is fine while the message keeps files.
 fn edit_error(
+    ctx: &egui::Context,
     client: &Client,
     conv: &Conversation,
     id: Uuid,
@@ -29,13 +31,18 @@ fn edit_error(
     if draft.is_empty() && files {
         return None;
     }
-    let wire = mentions::to_wire(draft, &conv.members, picked);
+    let wire = draft_to_wire(ctx, draft, &conv.members, picked);
     composer::validate_content(&wire).map(|code| crate::rules::field_message("content", code))
 }
 
 /// The editor's error for this frame, and an edit on its way: saved, it is
 /// forgotten; turned down, the editor opens again with what was typed.
-pub(super) fn settle_edit(pane: &mut PaneState, client: &Client, conv: &Conversation) {
+pub(super) fn settle_edit(
+    ctx: &egui::Context,
+    pane: &mut PaneState,
+    client: &Client,
+    conv: &Conversation,
+) {
     if let Some((id, typed, wire, failures)) = pane.saving.clone() {
         let (failed, saved) = client.with_state(|s| {
             (
@@ -56,7 +63,7 @@ pub(super) fn settle_edit(pane: &mut PaneState, client: &Client, conv: &Conversa
     pane.edit_error = pane
         .editing
         .as_ref()
-        .and_then(|(id, draft)| edit_error(client, conv, *id, draft, &pane.edit_ui.picked));
+        .and_then(|(id, draft)| edit_error(ctx, client, conv, *id, draft, &pane.edit_ui.picked));
 }
 
 /// The answered message was deleted, here or while a stored draft waited
@@ -325,11 +332,11 @@ pub(super) fn row_action(
         }
         RowAction::SaveEdit(id) => {
             let valid = pane.editing.as_ref().is_some_and(|(_, draft)| {
-                edit_error(client, conv, id, draft, &pane.edit_ui.picked).is_none()
+                edit_error(ui.ctx(), client, conv, id, draft, &pane.edit_ui.picked).is_none()
             });
             if valid && let Some((_, draft)) = pane.editing.take() {
                 pane.keys.edit_closed(id);
-                let wire = mentions::to_wire(&draft, &conv.members, &pane.edit_ui.picked);
+                let wire = draft_to_wire(ui.ctx(), &draft, &conv.members, &pane.edit_ui.picked);
                 let failures = client.with_state(|s| s.failures(&format!("edit:{id}")));
                 // Kept until the server has it: turned down, the editor
                 // opens again with what was typed.

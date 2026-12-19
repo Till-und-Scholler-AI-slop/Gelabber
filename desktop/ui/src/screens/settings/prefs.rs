@@ -61,6 +61,8 @@ pub struct Prefs {
     pub ui_scale: UiScale,
     pub compact_rooms: bool,
     pub reduced_motion: bool,
+    /// ":)" and its like are sent as emoji (GEL-344).
+    pub emoticons: bool,
     pub audio_input_id: String,
     pub audio_output_id: String,
     pub video_input_id: String,
@@ -152,6 +154,7 @@ impl Default for Prefs {
             ui_scale: UiScale::Compact,
             compact_rooms: false,
             reduced_motion: false,
+            emoticons: false,
             audio_input_id: String::new(),
             audio_output_id: String::new(),
             video_input_id: String::new(),
@@ -219,6 +222,7 @@ impl Prefs {
             ui_scale: UiScale::parse(&s("uiScale", "compact")),
             compact_rooms: b("compactRooms", d.compact_rooms),
             reduced_motion: b("reducedMotion", d.reduced_motion),
+            emoticons: b("emoticons", d.emoticons),
             audio_input_id: s("audioInputId", ""),
             audio_output_id: s("audioOutputId", ""),
             video_input_id: s("videoInputId", ""),
@@ -325,6 +329,7 @@ impl Prefs {
         put("uiScale", json!(self.ui_scale.key()));
         put("compactRooms", json!(self.compact_rooms));
         put("reducedMotion", json!(self.reduced_motion));
+        put("emoticons", json!(self.emoticons));
         put("audioInputId", json!(self.audio_input_id));
         put("audioOutputId", json!(self.audio_output_id));
         put("videoInputId", json!(self.video_input_id));
@@ -535,6 +540,7 @@ mod tests {
             notice_dismissed: Some(uuid::Uuid::from_u128(7)),
             trusted_domains: vec!["a.example".into(), "example.org".into()],
             sign_out_unasked: true,
+            emoticons: true,
             ..Prefs::default()
         };
         assert_eq!(Prefs::from_json(&p.to_json()), p);
@@ -566,6 +572,7 @@ mod tests {
         assert!(partial.voice_chat_preview);
         assert!(partial.trusted_domains.is_empty());
         assert!(!partial.sign_out_unasked);
+        assert!(!partial.emoticons);
     }
 
     /// GEL-161: a stored list reads sorted and without repeats; what is not

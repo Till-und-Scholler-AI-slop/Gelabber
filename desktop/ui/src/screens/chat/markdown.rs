@@ -5,6 +5,7 @@
 //! astral characters, which no rule here looks at.
 
 use std::collections::HashSet;
+use std::ops::Range;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Inline {
@@ -171,34 +172,68 @@ fn string(src: &[char]) -> String {
 pub fn parse_message(src: &str) -> Vec<Block> {
     let src: Vec<char> = src.chars().collect();
     let mut blocks = Vec::new();
-    let mut text = String::new();
+    for part in message_parts(&src) {
+        match part.code {
+            Some(code) => blocks.push(code),
+            None => push_text(&mut blocks, &string(&src[part.from..part.to])),
+        }
+    }
+    blocks
+}
+
+/// A ``` block of a message, or the text between two of them.
+struct Part {
+    code: Option<Block>,
+    from: usize,
+    to: usize,
+}
+
+/// `src` cut at its ``` blocks: each one, and the text between them (its
+/// line breaks beside a block left out).
+fn message_parts(src: &[char]) -> Vec<Part> {
+    let mut parts = Vec::new();
+    let mut from = 0;
     let mut i = 0;
     while i < src.len() {
-        if src[i] == '\\' && i + 1 < src.len() {
-            text.push(src[i]);
-            text.push(src[i + 1]);
+        if src[i] == '\\' {
+            // The inline pass drops the backslash.
             i += 2;
             continue;
         }
-        if starts_with(&src, i, "```")
-            && let Some(close) = find(&src, i + 3, "```")
+        if starts_with(src, i, "```")
+            && let Some(close) = find(src, i + 3, "```")
             && let Some(code) = code_block(&src[i + 3..close])
         {
-            let before = text.strip_suffix('\n').unwrap_or(&text).to_owned();
-            push_text(&mut blocks, &before);
-            blocks.push(code);
-            text.clear();
+            let end = if i > from && src[i - 1] == '\n' {
+                i - 1
+            } else {
+                i
+            };
+            parts.push(Part {
+                code: None,
+                from,
+                to: end,
+            });
             i = close + 3;
+            parts.push(Part {
+                code: Some(code),
+                from: end,
+                to: i,
+            });
             if src.get(i) == Some(&'\n') {
                 i += 1;
             }
+            from = i;
             continue;
         }
-        text.push(src[i]);
         i += 1;
     }
-    push_text(&mut blocks, &text);
-    blocks
+    parts.push(Part {
+        code: None,
+        from,
+        to: src.len(),
+    });
+    parts
 }
 
 fn code_block(body: &[char]) -> Option<Block> {
@@ -228,101 +263,148 @@ fn code_block(body: &[char]) -> Option<Block> {
     })
 }
 
-/// Text between code blocks, line by line.
+/// Text between code blocks, run by run.
 fn push_text(blocks: &mut Vec<Block>, text: &str) {
-    if text.is_empty() {
-        return;
-    }
-    fn flush(blocks: &mut Vec<Block>, plain: &mut Vec<&str>, quoted: &mut Vec<&str>) {
-        let joined = plain.join("\n");
-        if !joined.is_empty() {
-            blocks.push(Block::Paragraph(parse_inline(&joined)));
-        }
-        if !quoted.is_empty() {
-            blocks.push(Block::Quote(parse_inline(&quoted.join("\n"))));
-        }
-        plain.clear();
-        quoted.clear();
-    }
-    let lines: Vec<&str> = text.split('\n').collect();
-    let held = held_lines(text);
-    let mut plain: Vec<&str> = Vec::new();
-    let mut quoted: Vec<&str> = Vec::new();
-    // Whether the last line went into the list that ends `blocks`.
+    // Whether the last run went into the list that ends `blocks`.
     let mut in_list = false;
-    for (n, line) in lines.iter().enumerate() {
-        let rest = line.strip_prefix(">>> ");
-        if let Some(first) = rest.or_else(|| line.strip_prefix("> ")) {
-            if quoted.is_empty() {
-                flush(blocks, &mut plain, &mut quoted);
-            }
-            in_list = false;
-            quoted.push(first);
-            if rest.is_none() {
+    for run in line_runs(text) {
+        let open = std::mem::replace(&mut in_list, run.is_item());
+        let (nested, start, text) = match run.content {
+            Content::Paragraph(lines) => {
+                let joined = lines.join("\n");
+                if !joined.is_empty() {
+                    blocks.push(Block::Paragraph(parse_inline(&joined)));
+                }
                 continue;
             }
-            quoted.extend(&lines[n + 1..]);
-            break;
-        }
-        if !quoted.is_empty() {
-            flush(blocks, &mut plain, &mut quoted);
-        }
-        let marked = marked_line(line).filter(|marked| {
-            !held.contains(&n)
-                && (in_list || !matches!(marked, MarkedLine::Item { nested: true, .. }))
-        });
-        let Some(marked) = marked else {
-            in_list = false;
-            plain.push(line);
-            continue;
-        };
-        flush(blocks, &mut plain, &mut quoted);
-        let open = std::mem::replace(&mut in_list, matches!(marked, MarkedLine::Item { .. }));
-        match marked {
-            MarkedLine::Heading(level, text) => {
-                blocks.push(Block::Heading(level, parse_inline(text)));
+            Content::Quote(lines) => {
+                blocks.push(Block::Quote(parse_inline(&lines.join("\n"))));
+                continue;
             }
-            MarkedLine::Subtext(text) => blocks.push(Block::Subtext(parse_inline(text))),
-            MarkedLine::Item {
+            Content::Marked(MarkedLine::Heading(level, text)) => {
+                blocks.push(Block::Heading(level, parse_inline(text)));
+                continue;
+            }
+            Content::Marked(MarkedLine::Subtext(text)) => {
+                blocks.push(Block::Subtext(parse_inline(text)));
+                continue;
+            }
+            Content::Marked(MarkedLine::Item {
                 nested,
                 start,
                 text,
-            } => {
-                let children = parse_inline(text);
-                let same_kind = |other: ListStart| other.is_some() == start.is_some();
-                let list = match blocks.last_mut() {
-                    Some(Block::List(list)) if open => Some(list),
-                    _ => None,
+            }) => (nested, start, text),
+        };
+        let children = parse_inline(text);
+        let same_kind = |other: ListStart| other.is_some() == start.is_some();
+        let list = match blocks.last_mut() {
+            Some(Block::List(list)) if open => Some(list),
+            _ => None,
+        };
+        match list {
+            Some(list) if nested => {
+                let Some(item) = list.items.last_mut() else {
+                    continue;
                 };
-                match list {
-                    Some(list) if nested => {
-                        let Some(item) = list.items.last_mut() else {
-                            continue;
-                        };
-                        match item.lists.last_mut() {
-                            Some(sub) if same_kind(sub.start) => sub.items.push(children),
-                            _ => item.lists.push(SubList {
-                                start,
-                                items: vec![children],
-                            }),
-                        }
-                    }
-                    Some(list) if same_kind(list.start) => list.items.push(ListItem {
-                        children,
-                        lists: Vec::new(),
-                    }),
-                    _ => blocks.push(Block::List(List {
+                match item.lists.last_mut() {
+                    Some(sub) if same_kind(sub.start) => sub.items.push(children),
+                    _ => item.lists.push(SubList {
                         start,
-                        items: vec![ListItem {
-                            children,
-                            lists: Vec::new(),
-                        }],
-                    })),
+                        items: vec![children],
+                    }),
                 }
+            }
+            Some(list) if same_kind(list.start) => list.items.push(ListItem {
+                children,
+                lists: Vec::new(),
+            }),
+            _ => blocks.push(Block::List(List {
+                start,
+                items: vec![ListItem {
+                    children,
+                    lists: Vec::new(),
+                }],
+            })),
+        }
+    }
+}
+
+/// Lines that inline formatting reads as one.
+struct Run<'a> {
+    content: Content<'a>,
+    /// Their chars as written, with the line breaks between them.
+    length: usize,
+}
+
+/// A run's text, without the line marks.
+enum Content<'a> {
+    Paragraph(Vec<&'a str>),
+    Quote(Vec<&'a str>),
+    Marked(MarkedLine<'a>),
+}
+
+impl Run<'_> {
+    fn is_item(&self) -> bool {
+        matches!(self.content, Content::Marked(MarkedLine::Item { .. }))
+    }
+}
+
+fn line_runs(text: &str) -> Vec<Run<'_>> {
+    let mut runs: Vec<Run> = Vec::new();
+    if text.is_empty() {
+        return runs;
+    }
+    let held = held_lines(text);
+    let mut rest = Some(text);
+    let mut n = 0;
+    while let Some(text) = rest {
+        let (mut line, after) = match text.split_once('\n') {
+            Some((line, after)) => (line, Some(after)),
+            None => (text, None),
+        };
+        rest = after;
+        let mut quoted = line.strip_prefix("> ");
+        if let Some(all) = text.strip_prefix(">>> ") {
+            // The rest of the message.
+            (line, quoted, rest) = (text, Some(all), None);
+        }
+        let length = line.chars().count();
+        let in_list = runs.last().is_some_and(Run::is_item);
+        let marked = marked_line(line).filter(|marked| {
+            quoted.is_none()
+                && !held.contains(&n)
+                && (in_list || !matches!(marked, MarkedLine::Item { nested: true, .. }))
+        });
+        n += 1;
+        if let Some(marked) = marked {
+            let content = Content::Marked(marked);
+            runs.push(Run { content, length });
+            continue;
+        }
+        let shown = quoted.unwrap_or(line);
+        match runs
+            .last_mut()
+            .map(|run| (&mut run.content, &mut run.length))
+        {
+            Some((Content::Quote(lines), so_far)) if quoted.is_some() => {
+                lines.push(shown);
+                *so_far += 1 + length;
+            }
+            Some((Content::Paragraph(lines), so_far)) if quoted.is_none() => {
+                lines.push(shown);
+                *so_far += 1 + length;
+            }
+            _ => {
+                let content = if quoted.is_some() {
+                    Content::Quote(vec![shown])
+                } else {
+                    Content::Paragraph(vec![shown])
+                };
+                runs.push(Run { content, length });
             }
         }
     }
-    flush(blocks, &mut plain, &mut quoted);
+    runs
 }
 
 enum MarkedLine<'a> {
@@ -413,6 +495,101 @@ fn held_lines(src: &str) -> HashSet<usize> {
     held
 }
 
+/// Where `src` is prose (`proseSpans`): the stretches, in chars, outside
+/// code blocks, code spans, links and characters escaped with a backslash.
+/// The text of a `[text](url)` is prose too.
+pub fn prose_spans(src: &[char]) -> Vec<Range<usize>> {
+    let mut spans = Vec::new();
+    for part in message_parts(src) {
+        if part.code.is_some() {
+            continue;
+        }
+        let mut at = part.from;
+        // A code span ends within its run.
+        for run in line_runs(&string(&src[part.from..part.to])) {
+            for span in prose_inline(&src[at..at + run.length]) {
+                spans.push(at + span.start..at + span.end);
+            }
+            at += run.length + 1;
+        }
+    }
+    spans
+}
+
+/// `prose_spans` of one run.
+fn prose_inline(src: &[char]) -> Vec<Range<usize>> {
+    let mut spans = Vec::new();
+    let mut from = 0;
+    let mut i = 0;
+    while i < src.len() {
+        let masked = masked_link_at(src, i);
+        let skipped = if escapes(src, i) {
+            Some(2)
+        } else if src[i] == '`' {
+            let run = run_length(src, i, '`');
+            match code_span_end(src, i, run) {
+                Some(end) => Some(end - i),
+                None => {
+                    i += run;
+                    continue;
+                }
+            }
+        } else {
+            masked
+                .as_ref()
+                .map(|link| link.len)
+                .or_else(|| link_length_at(src, i))
+        };
+        match skipped {
+            Some(length) => {
+                if i > from {
+                    spans.push(from..i);
+                }
+                let label = masked.iter().filter(|_| i >= from);
+                for span in label.flat_map(|link| prose_inline(link.label)) {
+                    spans.push(i + 1 + span.start..i + 1 + span.end);
+                }
+                i += length;
+                from = from.max(i);
+            }
+            None => {
+                // What only looks like an address stays as typed too: a
+                // change could make it one.
+                if let Some(end) = url_run_end(src, i) {
+                    if i > from {
+                        spans.push(from..i);
+                    }
+                    from = from.max(end);
+                }
+                i += 1;
+            }
+        }
+    }
+    if src.len() > from {
+        spans.push(from..src.len());
+    }
+    spans
+}
+
+/// The length of the link without a text of its own at `i`, bare or
+/// `<url>`.
+fn link_length_at(src: &[char], i: usize) -> Option<usize> {
+    let angle = (src[i] == '<')
+        .then(|| angle_link_at(src, i))
+        .flatten()
+        .filter(|(raw, _)| safe_href(raw).is_some())
+        .map(|(_, len)| len);
+    angle.or_else(|| bare_url_at(src, i).map(|(raw, _)| raw.chars().count()))
+}
+
+/// Whether the backslash at `i` escapes the character after it.
+fn escapes(src: &[char], i: usize) -> bool {
+    src[i] == '\\'
+        && src
+            .get(i + 1)
+            .is_some_and(|c| !is_alnum(*c) && !is_space(*c))
+}
+
 pub fn parse_inline(src: &str) -> Vec<Inline> {
     let chars: Vec<char> = src.chars().collect();
     inline(&chars, 0)
@@ -431,7 +608,7 @@ fn inline(src: &[char], depth: usize) -> Vec<Inline> {
     let mut i = 0;
     'outer: while i < src.len() {
         let c = src[i];
-        if c == '\\' && i + 1 < src.len() && !is_alnum(src[i + 1]) && !is_space(src[i + 1]) {
+        if escapes(src, i) {
             text.push(src[i + 1]);
             i += 2;
             continue;
@@ -779,8 +956,8 @@ fn masked_link_at(src: &[char], i: usize) -> Option<Masked<'_>> {
     })
 }
 
-/// A bare http(s) URL at `i`, trailing punctuation left out: raw text, href.
-fn bare_url_at(src: &[char], i: usize) -> Option<(String, String)> {
+/// Where what starts like a bare http(s) URL at `i` ends: at the next space.
+fn url_run_end(src: &[char], i: usize) -> Option<usize> {
     let c = *src.get(i)?;
     if c != 'h' && c != 'H' {
         return None;
@@ -796,10 +973,13 @@ fn bare_url_at(src: &[char], i: usize) -> Option<(String, String)> {
     while j < src.len() && j - i < 2048 && url_char(src[j]) {
         j += 1;
     }
-    if j == body {
-        return None;
-    }
-    let text = trim_url(&src[i..j]);
+    (j > body).then_some(j)
+}
+
+/// A bare http(s) URL at `i`, trailing punctuation left out: raw text, href.
+fn bare_url_at(src: &[char], i: usize) -> Option<(String, String)> {
+    let end = url_run_end(src, i)?;
+    let text = trim_url(&src[i..end]);
     let href = safe_href(&text)?;
     Some((text, href))
 }
