@@ -182,16 +182,18 @@ export const VOICE_CHAT_FRAGMENT = "chat";
 /**
  * Where a tap on a message notification leads, as the router spells it. A
  * message of a voice channel's chat leads to the channel's page with the
- * chat open.
+ * chat open, a reminder (GEL-120) to its message (`messageId`).
  */
 export function conversationPath(
   dm: boolean,
   serverId: string,
   channelId: string,
   voiceChat = false,
+  messageId?: string,
 ): string {
-  if (dm) return `/d/${encodeURIComponent(channelId)}`;
-  const page = `/s/${encodeURIComponent(serverId)}/c/${encodeURIComponent(channelId)}`;
+  const at = messageId ? `?m=${encodeURIComponent(messageId)}` : "";
+  if (dm) return `/d/${encodeURIComponent(channelId)}${at}`;
+  const page = `/s/${encodeURIComponent(serverId)}/c/${encodeURIComponent(channelId)}${at}`;
   return voiceChat ? `${page}#${VOICE_CHAT_FRAGMENT}` : page;
 }
 
@@ -202,7 +204,9 @@ export function conversationPath(
 export function isConversationPath(value: unknown): value is string {
   return (
     typeof value === "string" &&
-    /^\/(?:d\/[^/?#]+|s\/[^/?#]+\/c\/[^/?#]+(?:#chat)?)$/.test(value)
+    /^\/(?:d\/[^/?#]+(?:\?m=[\w-]+)?|s\/[^/?#]+\/c\/[^/?#]+(?:\?m=[\w-]+)?(?:#chat)?)$/.test(
+      value,
+    )
   );
 }
 
@@ -214,7 +218,7 @@ export function isConversationPath(value: unknown): value is string {
 export function voiceChatTarget(
   path: string,
 ): { page: string; channelId: string } | null {
-  const match = /^(\/s\/[^/?#]+\/c\/([^/?#]+))#chat$/.exec(path);
+  const match = /^(\/s\/[^/?#]+\/c\/([^/?#]+)(?:\?m=[\w-]+)?)#chat$/.exec(path);
   if (!match) return null;
   try {
     return { page: match[1], channelId: decodeURIComponent(match[2]) };

@@ -50,8 +50,9 @@ export function MessageToasts() {
               })
             : toast.channelLabel;
         const live = toast.live;
-        // Reactions open the conversation at the message (GEL-231).
-        const search = { m: toast.reaction?.message };
+        // Reactions (GEL-231) and reminders (GEL-120) open the conversation
+        // at the message.
+        const search = { m: toast.about?.message };
         const open = () =>
           void navigate({
             to: "/s/$serverId/c/$channelId",
@@ -80,7 +81,7 @@ export function MessageToasts() {
             }}
           >
             <Avatar
-              name={toast.reaction?.by ?? toast.author}
+              name={toast.about?.by ?? toast.author}
               url={toast.authorAvatar ?? null}
               decorative
             />

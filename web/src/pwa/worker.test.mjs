@@ -387,6 +387,23 @@ describe("PWA notification taps", () => {
     }
   });
 
+  // GEL-120: a reminder leads to its message; no other parameter is
+  // passed on.
+  it("keeps the message a reminder leads to", async () => {
+    const w = worker();
+    for (const [path, target] of [
+      ["/d/dm-1?m=m-1", "/d/dm-1?m=m-1"],
+      ["/s/srv/c/chan?m=m-1", "/s/srv/c/chan?m=m-1"],
+      ["/s/srv/c/lounge?m=m-1#chat", "/s/srv/c/lounge?m=m-1#chat"],
+      ["/d/dm-1?m=m-1&next=%2Fx", "/d/dm-1?m=m-1"],
+      ["/d/dm-1?m=%2Fx", "/d/dm-1"],
+      ["/settings?m=m-1", "/settings"],
+    ]) {
+      await w.tap({ path, user: "user-1" });
+      expect(w.openWindow, path).toHaveBeenLastCalledWith(target);
+    }
+  });
+
   it("never opens an address outside the app from notification data", async () => {
     for (const bad of [
       { path: "https://evil.example/d/x" },

@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { setLocale } from "../i18n/locale.ts";
+import type { NoticeDevice } from "./messageNotices.ts";
 import {
   reactionNotice,
   reactionNoticeDecision,
   reactionNotificationText,
   reactionSentence,
   type ReactionNotice,
-  type ReactionNoticeDevice,
 } from "./reactionNotices.ts";
 
 const AT = "2026-12-17T10:00:00.000Z";
@@ -124,7 +124,7 @@ describe("the sentence of a notice", () => {
 });
 
 describe("announcing a notice", () => {
-  const inFront: ReactionNoticeDevice = {
+  const inFront: NoticeDevice = {
     toasts: true,
     desktop: true,
     openConversationSound: false,

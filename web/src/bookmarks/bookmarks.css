@@ -1,0 +1,117 @@
+/* Saved messages (GEL-120): the list, and the question when to remind.
+   Imported by each. The mark on a message's row is in chat.css. */
+
+.reminder {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lr-space-4);
+}
+.reminder-presets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.saved {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lr-space-3);
+  outline: none;
+}
+.saved-note {
+  padding: var(--lr-space-4) 0;
+  color: var(--lr-muted);
+  font: var(--lr-type-ui);
+  text-align: center;
+}
+.saved-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.saved-list > li + li {
+  border-top: 1px solid var(--lr-border);
+}
+.saved-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--lr-space-3) 0;
+}
+.saved-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+.saved-place {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--lr-muted);
+  font: var(--lr-type-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.saved-reminder,
+.saved-files li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
+}
+.saved-reminder.is-due {
+  color: var(--lr-text);
+  font-weight: 600;
+}
+.saved-author {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  color: var(--lr-text);
+  font: var(--lr-type-ui);
+}
+.saved-author time {
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
+}
+.saved-text {
+  font: var(--lr-type-body);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.saved-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.saved-files li {
+  min-width: 0;
+}
+.saved-files svg {
+  flex-shrink: 0;
+}
+.saved-files span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.saved-error {
+  color: var(--lr-danger);
+  font: var(--lr-type-meta);
+}
+.saved-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}

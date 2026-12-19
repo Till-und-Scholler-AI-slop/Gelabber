@@ -323,6 +323,34 @@ export const chat = defineCatalog(
     "error.scheduledFull":
       "Du hast schon 25 geplante Nachrichten. Sende oder lösche zuerst eine.",
 
+    // Saved messages and their reminders (GEL-120): the entries of a
+    // message's menu, the question when to remind, and the list.
+    "bookmarks.save": "Für später speichern",
+    "bookmarks.unsave": "Aus „Gespeichert“ entfernen",
+    "bookmarks.remindMe": "Erinnern…",
+    "bookmarks.changeReminder": "Erinnerung ändern…",
+    "bookmarks.remindTitle": "Erinnerung",
+    "bookmarks.in30Minutes": "In 30 Minuten",
+    "bookmarks.in3Hours": "In 3 Stunden",
+    "bookmarks.remind": "Erinnern",
+    "bookmarks.tooLate":
+      "Du kannst dich höchstens ein Jahr im Voraus erinnern lassen.",
+    "bookmarks.reminderSet": "Erinnerung: {when}",
+    "bookmarks.title": "Gespeichert",
+    "bookmarks.titleDue": {
+      one: "Gespeichert, {count} Erinnerung fällig",
+      other: "Gespeichert, {count} Erinnerungen fällig",
+    },
+    "bookmarks.empty": "Keine gespeicherten Nachrichten.",
+    "bookmarks.due": "Fällig seit: {when}",
+    "bookmarks.done": "Erledigt",
+    "bookmarks.remove": "Entfernen",
+    "bookmarks.gone": "Nachricht nicht mehr verfügbar",
+    "bookmarks.notSaved": "Nachricht nicht gespeichert.",
+    "bookmarks.notRemoved": "Nachricht nicht entfernt.",
+    "error.bookmarksFull":
+      "Du kannst bis zu 500 Nachrichten speichern. Entferne zuerst einige.",
+
     // Attachments and the picture viewer.
     "attachment.download": "Herunterladen",
     "attachment.downloadStarted": "Download gestartet",
@@ -954,6 +982,31 @@ export const chat = defineCatalog(
     "schedule.reason.rejected": "The server refused it.",
     "error.scheduledFull":
       "You already have 25 scheduled messages. Send or delete one first.",
+
+    "bookmarks.save": "Save for later",
+    "bookmarks.unsave": "Remove from Saved",
+    "bookmarks.remindMe": "Remind me…",
+    "bookmarks.changeReminder": "Change reminder…",
+    "bookmarks.remindTitle": "Reminder",
+    "bookmarks.in30Minutes": "In 30 minutes",
+    "bookmarks.in3Hours": "In 3 hours",
+    "bookmarks.remind": "Remind me",
+    "bookmarks.tooLate": "You can set a reminder up to one year ahead.",
+    "bookmarks.reminderSet": "Reminder: {when}",
+    "bookmarks.title": "Saved",
+    "bookmarks.titleDue": {
+      one: "Saved, {count} reminder due",
+      other: "Saved, {count} reminders due",
+    },
+    "bookmarks.empty": "No saved messages.",
+    "bookmarks.due": "Due since: {when}",
+    "bookmarks.done": "Done",
+    "bookmarks.remove": "Remove",
+    "bookmarks.gone": "Message no longer available",
+    "bookmarks.notSaved": "Message not saved.",
+    "bookmarks.notRemoved": "Message not removed.",
+    "error.bookmarksFull":
+      "You can save up to 500 messages. Remove some first.",
 
     "attachment.download": "Download",
     "attachment.downloadStarted": "Download started",

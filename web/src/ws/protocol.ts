@@ -208,6 +208,13 @@ export type AccountFrame =
       op: "sc";
     }
   | {
+      /** The account's bookmarks changed (GEL-120): fetch them again. With
+       * `n` the reminder of one is due, to be announced; its fields are
+       * checked where it is applied (bookmarks/reminderNotices.ts). */
+      op: "bm";
+      n?: unknown;
+    }
+  | {
       /** Who announces the account's messages (GEL-125): the conversations
        * its clients show in front, and whether the desktop app (with its
        * notifications on) is connected. */
@@ -345,6 +352,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "mr" ||
     op === "bl" ||
     op === "sc" ||
+    op === "bm" ||
     op === "nf" ||
     op === "pf" ||
     op === "nt" ||

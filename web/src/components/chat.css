@@ -355,6 +355,16 @@ button.dm-peer-button:hover {
   height: 36px;
   margin-top: 2px;
 }
+/* Saved by the account (GEL-120), in the row's margin: it moves nothing. */
+.lr-message-saved {
+  position: absolute;
+  top: 9px;
+  left: 5px;
+  color: var(--lr-accent);
+}
+.lr-message-continued > .lr-message-saved {
+  top: 7px;
+}
 /* A grouped message's time sits in the avatar column, shown on hover or
    focus, so it costs no height. */
 .lr-message-gutter {
