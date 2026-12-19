@@ -1,4 +1,5 @@
-// Files pasted or dropped into the composer. Screenshots arrive as
+// Pictures copied out of the app, and files pasted or dropped into the
+// composer. Screenshots arrive as
 // clipboard items, copied files as `files`; WebKit may leave the name empty.
 // Office apps put a picture of the selection next to its text: on paste, text
 // wins then.
@@ -74,6 +75,50 @@ export function carriesFiles(
   data: { types?: ArrayLike<string> } | null | undefined,
 ): boolean {
   return Array.from(data?.types ?? []).includes("Files");
+}
+
+/** Whether this browser takes pictures on its clipboard: not outside a
+ *  secure context, nor Firefox before 127. */
+export function canCopyImages(): boolean {
+  return (
+    typeof ClipboardItem !== "undefined" &&
+    typeof navigator.clipboard?.write === "function"
+  );
+}
+
+/** Puts the picture at `src` on the clipboard; false when that failed. */
+export async function copyImage(src: string): Promise<boolean> {
+  try {
+    // The item takes the promise: Safari refuses a write that only starts
+    // once the picture is here, after the click.
+    await navigator.clipboard.write([
+      new ClipboardItem({ "image/png": fetchPng(src) }),
+    ]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** PNG is the only picture type every browser's clipboard takes. An
+ *  animation becomes its first frame. */
+async function fetchPng(src: string): Promise<Blob> {
+  const response = await fetch(src, { credentials: "same-origin" });
+  if (!response.ok) throw new Error(String(response.status));
+  const original = await response.blob();
+  if (original.type === "image/png") return original;
+  const bitmap = await createImageBitmap(original);
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  canvas.getContext("2d")?.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  return new Promise((resolve, reject) =>
+    canvas.toBlob(
+      (png) => (png ? resolve(png) : reject(new Error("no picture"))),
+      "image/png",
+    ),
+  );
 }
 
 function named(file: File, now: Date): File {

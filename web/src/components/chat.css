@@ -1673,7 +1673,9 @@ video.lr-preview-media {
   height: var(--lr-100dvh);
   max-height: var(--lr-100dvh);
   margin: 0;
-  padding: 56px 16px 16px;
+  /* The bar's height: the picture starts under it. */
+  --lr-lightbox-bar: 56px;
+  padding: var(--lr-lightbox-bar) 16px 16px;
   border: 0;
   background: transparent;
   color: #fff;
@@ -1698,7 +1700,7 @@ video.lr-preview-media {
    the picture closes it. */
 .lr-lightbox-stage {
   position: absolute;
-  inset: 56px 0 0;
+  inset: var(--lr-lightbox-bar) 0 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1781,24 +1783,41 @@ video.lr-preview-media {
   inset: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 10px 16px;
+  gap: 8px;
+  padding: 8px 16px;
   font-size: 14px;
 }
-.lr-lightbox-bar > span:first-child {
+/* Who sent it and when over the file's name, each cut to its line. */
+.lr-lightbox-about {
   flex: 1;
   min-width: 0;
+  line-height: 1.35;
+}
+.lr-lightbox-about > p {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.lr-lightbox-bar a {
-  color: inherit;
-  text-decoration: underline;
-  text-underline-offset: 2px;
+.lr-lightbox-about time {
+  margin-left: 4px;
+  font-size: 12px;
+  color: rgb(255 255 255 / 0.75);
 }
-.lr-lightbox-bar button {
+.lr-lightbox-about > p + p {
+  font-size: 12px;
+}
+.lr-lightbox-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lr-lightbox-count {
+  margin-right: 8px;
+}
+.lr-lightbox-bar button,
+.lr-lightbox-bar a {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
   width: 40px;
@@ -1806,6 +1825,43 @@ video.lr-preview-media {
   border-radius: 999px;
   background: rgb(255 255 255 / 0.12);
   color: inherit;
+}
+.lr-lightbox-bar button:hover,
+.lr-lightbox-bar a:hover {
+  background: rgb(255 255 255 / 0.24);
+}
+/* What copying came to, under the bar. */
+.lr-lightbox-said {
+  position: fixed;
+  top: var(--lr-lightbox-bar);
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 32px);
+  padding: 8px 12px;
+  border-radius: var(--lr-radius);
+  background: rgb(0 0 0 / 0.7);
+  color: #fff;
+  font-size: 14px;
+}
+.lr-lightbox-said:empty {
+  padding: 0;
+}
+/* A phone has no room for the buttons beside the sender: under it. */
+@media (max-width: 640px) {
+  .lr-lightbox {
+    --lr-lightbox-bar: 104px;
+  }
+  .lr-lightbox-bar {
+    flex-wrap: wrap;
+  }
+  .lr-lightbox-about {
+    flex-basis: calc(100% - 100px);
+  }
+  .lr-lightbox-actions {
+    order: 1;
+    width: 100%;
+    justify-content: flex-end;
+  }
 }
 /* Holds the upload's bar at its bottom edge, as the text file's summary. */
 .lr-attachment-file {

@@ -3,14 +3,29 @@ import {
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from "react";
 
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { formatSize } from "../messages/rules.ts";
-import { DownloadLink } from "./Attachments.tsx";
-import { CloseIcon } from "./Icons.tsx";
+import type { Message } from "../messages/types.ts";
+import { Avatar } from "./Avatar.tsx";
+import { useDownload } from "./download.ts";
+import {
+  ChatIcon,
+  CheckIcon,
+  CloseIcon,
+  CopyIcon,
+  DownloadIcon,
+  ExternalIcon,
+  LinkIcon,
+} from "./Icons.tsx";
+import { hasTabs, imageActions, type Copied } from "./imageActions.ts";
+import { formatFull, formatWhen } from "./messageTime.ts";
+import { personName } from "./personName.ts";
+import { ERROR_MS, INFO_MS } from "./toasts.ts";
 
 export type LightboxImage = {
   id: string;
@@ -26,7 +41,8 @@ export type LightboxImage = {
   /** Saves the file (`?download=1`), see `attachmentDownloadUrl`. Absent
    *  for a link preview's picture, which the API serves only for display. */
   download?: string;
-  /** "Open original" in a new tab, where tabs exist. */
+  /** The file's address: "Open original" in a new tab, where tabs exist,
+   *  and "Copy link". Absent like `download`. */
   open?: string;
   /** The original's size as shown, from the API: the box the thumbnail
    *  and the original fill alike, and what "actual size" means. */
@@ -36,6 +52,8 @@ export type LightboxImage = {
 
 /** The most a picture is enlarged, relative to fitting the screen. */
 const ZOOM_MAX = 8;
+/** One press of + or −, as in the desktop app. */
+const ZOOM_STEP = 1.25;
 /** Pixels a finger moves before a touch counts as a swipe, not a tap. */
 const SWIPE_MIN = 60;
 const DOUBLE_TAP_MS = 300;
@@ -43,20 +61,13 @@ const DOUBLE_TAP_MS = 300;
 type View = { scale: number; x: number; y: number };
 const FIT: View = { scale: 1, x: 0, y: 0 };
 
-/** Tabs exist outside the installed web app. */
-function hasTabs(): boolean {
-  try {
-    return !window.matchMedia("(display-mode: standalone)").matches;
-  } catch {
-    return true;
-  }
-}
-
 /**
  * Chat pictures at full size, inside the app: a new tab does not exist in
  * the desktop app or the installed web app. `gallery` holds every picture
  * of the message; ← / →, the arrow buttons or a swipe step through them.
- * Wheel, pinch, double tap or a click zoom in, a drag pans. Esc,
+ * Wheel, pinch, double tap, a click or + / − / 0 zoom, a drag pans. The
+ * bar says who sent it and when (`from`), and "Zur Nachricht springen"
+ * closes the viewer and calls `onJump` with that message. Esc,
  * "Schließen", a click next to the picture, a swipe down or the back
  * button (a history entry while open) close it; focus starts on
  * "Schließen" and returns to the opener, or, when that is gone (its row
@@ -65,12 +76,16 @@ function hasTabs(): boolean {
 export function ImageLightbox({
   image,
   gallery,
+  from,
   onClose,
+  onJump,
   fallbackFocus,
 }: {
   image: LightboxImage;
   gallery?: LightboxImage[];
+  from?: Pick<Message, "id" | "author" | "created_at">;
   onClose: () => void;
+  onJump?: (messageId: string) => void;
   fallbackFocus?: () => void;
 }) {
   const t = useT(common);
@@ -91,6 +106,17 @@ export function ImageLightbox({
   const [gesturing, setGesturing] = useState(false);
   // The stage's size, for the box a picture of known size fills.
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>();
+  // What copying came to, for as long as a toast: those are under the
+  // viewer, where nobody sees or hears them.
+  const [copied, setCopied] = useState<Copied | null>(null);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(
+      () => setCopied(null),
+      copied.failed ? ERROR_MS : INFO_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [copied]);
 
   const fallback = useRef(fallbackFocus);
   const close = useRef(onClose);
@@ -186,16 +212,15 @@ export function ImageLightbox({
     setDrag({ x: 0, y: 0 });
   };
 
-  /** Zoom to `scale` with the point `at` (client coordinates) kept where
-   *  it is on screen. */
+  /** Zoom to `scale` with the point `at` (client coordinates), or the
+   *  stage's centre, kept where it is on screen. */
   const zoomTo = (scale: number, at?: { x: number; y: number }) => {
     const next = Math.min(ZOOM_MAX, Math.max(1, scale));
     setView((was) => {
       if (next === 1) return FIT;
       const box = stage.current?.getBoundingClientRect();
-      if (!at || !box) return { ...was, scale: next };
-      const px = at.x - (box.left + box.width / 2);
-      const py = at.y - (box.top + box.height / 2);
+      const px = at && box ? at.x - (box.left + box.width / 2) : 0;
+      const py = at && box ? at.y - (box.top + box.height / 2) : 0;
       const ratio = next / was.scale;
       return {
         scale: next,
@@ -401,6 +426,7 @@ export function ImageLightbox({
   const box = fitted
     ? { width: current.width! * fitted, height: current.height! * fitted }
     : undefined;
+  const actions = imageActions(current);
   const fading = drag.y > 0 ? Math.max(0.3, 1 - drag.y / 400) : undefined;
   const label = many
     ? tc("lightbox.label", {
@@ -426,6 +452,17 @@ export function ImageLightbox({
         } else if (event.key === "ArrowLeft") {
           event.preventDefault();
           go(-1);
+        } else if (event.ctrlKey || event.metaKey || event.altKey) {
+          // The browser's own zoom.
+        } else if (event.key === "+" || event.key === "=") {
+          event.preventDefault();
+          zoomTo(view.scale * ZOOM_STEP);
+        } else if (event.key === "-") {
+          event.preventDefault();
+          zoomTo(view.scale / ZOOM_STEP);
+        } else if (event.key === "0") {
+          event.preventDefault();
+          zoomTo(1);
         }
       }}
     >
@@ -481,38 +518,94 @@ export function ImageLightbox({
         </>
       ) : null}
       <div className="lr-lightbox-bar">
-        <span title={current.filename}>
-          {current.filename}
-          {current.size ? (
-            <span className="lr-lightbox-size">
-              {" "}
-              {formatSize(current.size)}
-            </span>
-          ) : null}
-        </span>
-        {many ? (
-          <span className="lr-lightbox-count" aria-hidden="true">
-            {tc("lightbox.count", {
-              n: String(index + 1),
-              total: String(images.length),
-            })}
-          </span>
-        ) : null}
-        {current.open && hasTabs() ? (
-          <a href={current.open} target="_blank" rel="noreferrer">
-            {tc("lightbox.openOriginal")}
-          </a>
-        ) : null}
-        {/* The API answers this link with `Content-Disposition: attachment`
-            (from MinIO after its redirect too), so the file is saved and the
-            app, with a running call, stays where it is. */}
-        {current.download ? (
-          <DownloadLink
-            key={current.id}
-            href={current.download}
-            filename={current.filename}
+        {from ? (
+          <Avatar
+            name={personName(from.author)}
+            url={from.author.avatar_url}
+            size="md"
+            decorative
           />
         ) : null}
+        <div className="lr-lightbox-about">
+          {from ? (
+            <p>
+              <strong>{personName(from.author)}</strong>{" "}
+              <time
+                dateTime={from.created_at}
+                title={formatFull(from.created_at)}
+              >
+                {formatWhen(from.created_at)}
+              </time>
+            </p>
+          ) : null}
+          <p title={current.filename}>
+            {current.filename}
+            {current.size ? (
+              <span className="lr-lightbox-size">
+                {" "}
+                {formatSize(current.size)}
+              </span>
+            ) : null}
+          </p>
+        </div>
+        <div className="lr-lightbox-actions">
+          {many ? (
+            <span className="lr-lightbox-count" aria-hidden="true">
+              {tc("lightbox.count", {
+                n: String(index + 1),
+                total: String(images.length),
+              })}
+            </span>
+          ) : null}
+          {from && onJump ? (
+            <BarButton
+              label={tc("lightbox.jump")}
+              onClick={() => {
+                onClose();
+                onJump(from.id);
+              }}
+            >
+              <ChatIcon size={18} />
+            </BarButton>
+          ) : null}
+          {actions.copy ? (
+            <BarButton
+              label={tc("image.copy")}
+              onClick={() => void actions.copy?.().then(setCopied)}
+            >
+              <CopyIcon size={18} />
+            </BarButton>
+          ) : null}
+          {actions.copyLink ? (
+            <BarButton
+              label={tc("link.copy")}
+              onClick={() => void actions.copyLink?.().then(setCopied)}
+            >
+              <LinkIcon size={18} />
+            </BarButton>
+          ) : null}
+          {current.open && hasTabs() ? (
+            <a
+              href={current.open}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={tc("lightbox.openOriginal")}
+              title={tc("lightbox.openOriginal")}
+            >
+              <ExternalIcon size={18} />
+            </a>
+          ) : null}
+          {/* The API answers this link with `Content-Disposition: attachment`
+              (from MinIO after its redirect too), so the file is saved and the
+              app, with a running call, stays where it is. */}
+          {current.download ? (
+            <BarDownload
+              key={current.id}
+              href={current.download}
+              filename={current.filename}
+            />
+          ) : null}
+        </div>
         <button
           ref={closeButton}
           type="button"
@@ -522,6 +615,48 @@ export function ImageLightbox({
           <CloseIcon size={18} />
         </button>
       </div>
+      <p className="lr-lightbox-said" role="status">
+        {copied?.text}
+      </p>
     </dialog>
+  );
+}
+
+function BarButton({
+  label,
+  onClick,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button type="button" aria-label={label} title={label} onClick={onClick}>
+      {children}
+    </button>
+  );
+}
+
+/** "Herunterladen" as a button of the bar: a check once it started (#391). */
+function BarDownload({ href, filename }: { href: string; filename: string }) {
+  const t = useT(chat);
+  const { started, link } = useDownload();
+  const label = t("attachment.download");
+  return (
+    <a
+      href={href}
+      download={filename}
+      aria-label={label}
+      title={label}
+      {...link}
+    >
+      {started ? <CheckIcon size={18} /> : <DownloadIcon size={18} />}
+      {started ? (
+        <span role="status" className="sr-only">
+          {t("attachment.downloadStarted")}
+        </span>
+      ) : null}
+    </a>
   );
 }

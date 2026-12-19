@@ -52,6 +52,7 @@ import {
   FlagsToModerators,
 } from "./messagePaneContext.ts";
 import { MessageRow } from "./MessageRow.tsx";
+import { OpenImage } from "./openImage.ts";
 import { releaseUnreadHold } from "../messages/unreadHold.ts";
 
 const message: Message = {
@@ -65,6 +66,22 @@ const message: Message = {
   reactions: [],
   mentions: [],
   mention_everyone: false,
+};
+
+const withPictures: Message = {
+  ...message,
+  content: "",
+  attachments: ["eins", "zwei"].map((id) => ({
+    id,
+    filename: `${id}.png`,
+    content_type: "image/png",
+    size: 1000,
+    width: 400,
+    height: 300,
+    // Loads here, so the picture is drawn.
+    preview_url:
+      "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==",
+  })),
 };
 
 beforeEach(() => {
@@ -289,6 +306,73 @@ describe("message menu", () => {
     );
     expect(clipboard.copyText).toHaveBeenCalledExactlyOnceWith(
       `${location.origin}/s/s1/c/c1?m=m1`,
+    );
+  });
+
+  it("offers a right-clicked picture's own entries beside the message's (GEL-132)", async () => {
+    const write = vi.spyOn(navigator.clipboard, "write").mockResolvedValue();
+    const screen = await render(
+      <ConversationPath.Provider value="/s/s1/c/c1">
+        {rowElement(withPictures, () => {})}
+      </ConversationPath.Provider>,
+    );
+    const menu = page.getByRole("menu", { name: "Nachricht von Ada" });
+    const entry = (name: string) =>
+      menu.getByRole("menuitem", { name, exact: true });
+    const rightClick = () => {
+      const event = new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+      });
+      screen
+        .getByRole("link", { name: "zwei.png vergrößern" })
+        .element()
+        .dispatchEvent(event);
+      // The browser's own menu stays away.
+      expect(event.defaultPrevented).toBe(true);
+    };
+
+    rightClick();
+    await expect.element(entry("Bild speichern")).toBeVisible();
+    await expect.element(entry("Original öffnen")).toBeVisible();
+    await userEvent.click(entry("Link kopieren"));
+    expect(clipboard.copyText).toHaveBeenLastCalledWith(
+      `${location.origin}/api/attachments/zwei`,
+    );
+    rightClick();
+    await userEvent.click(entry("Nachrichtenlink kopieren"));
+    expect(clipboard.copyText).toHaveBeenLastCalledWith(
+      `${location.origin}/s/s1/c/c1?m=m1`,
+    );
+    rightClick();
+    await userEvent.click(entry("Bild kopieren"));
+    expect(write).toHaveBeenCalledOnce();
+    write.mockRestore();
+
+    // From "Weitere Aktionen" the menu is about the message alone.
+    await userEvent.click(
+      screen.getByRole("button", { name: "Weitere Aktionen" }),
+    );
+    await expect.element(entry("Link kopieren")).toBeVisible();
+    await expect.element(entry("Bild kopieren")).not.toBeInTheDocument();
+  });
+
+  it("opens a picture with the message it belongs to", async () => {
+    const openImage = vi.fn();
+    const screen = await render(
+      <OpenImage.Provider value={openImage}>
+        {rowElement(withPictures, () => {})}
+      </OpenImage.Provider>,
+    );
+    const link = screen.getByRole("link", { name: "zwei.png vergrößern" });
+    (link.element() as HTMLElement).click();
+    expect(openImage).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: "zwei" }),
+      [
+        expect.objectContaining({ id: "eins" }),
+        expect.objectContaining({ id: "zwei" }),
+      ],
+      withPictures,
     );
   });
 

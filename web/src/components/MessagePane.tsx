@@ -246,12 +246,13 @@ export function MessagePane({
     scope: string;
     image: LightboxImage;
     gallery?: LightboxImage[];
+    from?: Message;
     /** Its message was in the list; gone from it again means deleted. */
     listed?: boolean;
   } | null>(null);
   const openImage = useCallback(
-    (image: LightboxImage, gallery?: LightboxImage[]) =>
-      setLightbox({ scope: searchScope, image, gallery }),
+    (image: LightboxImage, gallery?: LightboxImage[], from?: Message) =>
+      setLightbox({ scope: searchScope, image, gallery, from }),
     [searchScope],
   );
   const panesRef = useRef<HTMLDivElement>(null);
@@ -968,7 +969,9 @@ export function MessagePane({
             key={lightbox.image.id}
             image={lightbox.image}
             gallery={lightbox.gallery}
+            from={lightbox.from}
             onClose={() => setLightbox(null)}
+            onJump={jumpTo}
             fallbackFocus={focusList}
           />
         ) : null}
