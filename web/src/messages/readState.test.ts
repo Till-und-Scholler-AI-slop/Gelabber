@@ -179,7 +179,12 @@ describe("read eligibility and recovery", () => {
     const observer = new QueryObserver(client, {
       queryKey: key,
       queryFn: ({ signal }) =>
-        searchMessages("channel", "red fox", undefined, signal),
+        searchMessages(
+          { in: "channel", channelId: "channel" },
+          "red fox",
+          undefined,
+          signal,
+        ),
       retry: false,
     });
     const unsubscribe = observer.subscribe(() => {});

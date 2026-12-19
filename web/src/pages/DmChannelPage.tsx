@@ -28,6 +28,9 @@ import { RequestBar } from "../friends/RequestsPage.tsx";
 import { translate, useT } from "../i18n/catalog.ts";
 import { dms as dmsCatalog } from "../i18n/catalogs/dms.ts";
 import { conversationPath } from "../messages/appLinks.ts";
+import type { WideSearch } from "../messages/MessageSearch.tsx";
+
+const NO_DMS: readonly DirectMessage[] = [];
 
 export function DmChannelPage() {
   const t = useT(dmsCatalog);
@@ -85,10 +88,16 @@ export function DmChannelPage() {
   }
   if (!shown) return <MainSkeleton kind="chat" />;
 
-  return <DmChat dm={shown} />;
+  return <DmChat dm={shown} dms={dms ?? NO_DMS} />;
 }
 
-function DmChat({ dm }: { dm: DirectMessage }) {
+function DmChat({
+  dm,
+  dms,
+}: {
+  dm: DirectMessage;
+  dms: readonly DirectMessage[];
+}) {
   const t = useT(dmsCatalog);
   const typing = useTypingInput(dm.id, dm.id, true);
   // A deleted peer (GEL-291): the conversation stays readable, without a
@@ -117,6 +126,25 @@ function DmChat({ dm }: { dm: DirectMessage }) {
     ],
     [gone, dm.peer.id, dm.peer.name, dm.peer.avatar_url, me],
   );
+  const navigate = useNavigate();
+  const wideSearch: WideSearch = {
+    scope: { in: "dms" },
+    place: (message) =>
+      personName(
+        dms.find((row) => row.id === message.channel_id)?.peer ??
+          message.author,
+      ),
+    open: (message) =>
+      void navigate({
+        to: "/d/$channelId",
+        params: { channelId: message.channel_id },
+        search: { m: message.id },
+      }),
+    members: [
+      ...mentionable,
+      ...dms.map((row) => ({ id: row.peer.id, name: row.peer.name })),
+    ],
+  };
   const face = (
     <>
       <PresenceAvatar
@@ -180,6 +208,7 @@ function DmChat({ dm }: { dm: DirectMessage }) {
               mention="@"
               members={mentionable}
               peer={dm.peer}
+              wideSearch={wideSearch}
               notify={{
                 scope: "channel",
                 id: dm.id,

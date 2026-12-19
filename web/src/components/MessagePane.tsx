@@ -13,8 +13,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { blockedRuns, type BlockedRuns } from "../blocks/runs.ts";
-import { MessageSearch } from "../messages/MessageSearch.tsx";
+import { BlockedFold } from "../blocks/BlockedFold.tsx";
+import { useBlockedRuns } from "../blocks/useBlockedRuns.ts";
+import { MessageSearch, type WideSearch } from "../messages/MessageSearch.tsx";
+import {
+  rememberSearchesWide,
+  useSearchesWide,
+} from "../messages/searchScope.ts";
 import { MessageContextView } from "../messages/MessageContext.tsx";
 import {
   clearMessageJump,
@@ -103,9 +108,7 @@ import { useMuteClock } from "../messages/notificationSettings.ts";
 import { isMuted } from "../messages/notifyLevel.ts";
 import "./chat.css";
 import { Composer } from "./Composer.tsx";
-import { useBlockedIds } from "../blocks/queries.ts";
 import { ScheduledLine } from "../scheduled/ScheduledLine.tsx";
-import { blocks as blocksCatalog } from "../i18n/catalogs/blocks.ts";
 import { MessageRow } from "./MessageRow.tsx";
 import { clearEditDrafts, editLast, openEdit, saveEdit } from "./editDrafts.ts";
 import {
@@ -160,6 +163,7 @@ export function MessagePane({
   notify,
   peer,
   start,
+  wideSearch,
   footer,
   composer: composerSlot,
   onDraftChange,
@@ -211,6 +215,9 @@ export function MessagePane({
   /** Under the line where a server channel's history begins (GEL-103):
    * whom it is for and the next step; `empty` while it has no messages. */
   start?: (empty: boolean) => ReactNode;
+  /** What the search covers beyond this conversation (GEL-137); without it
+   * the search stays in the conversation. */
+  wideSearch?: WideSearch;
   footer?: ReactNode;
   /** In place of the composer: a message request's answer bar (#563). */
   composer?: ReactNode;
@@ -237,6 +244,12 @@ export function MessagePane({
     (text: string) => setSearch({ scope: searchScope, text }),
     [searchScope],
   );
+  // What a shortcut asked for, until the field is left empty; else the
+  // remembered choice.
+  const [askedWide, setAskedWide] = useState<boolean | null>(null);
+  const rememberedWide = useSearchesWide();
+  const searchesWide =
+    wideSearch !== undefined && (askedWide ?? rememberedWide);
   const typed = useDebouncedValue(search, 250);
   const searchQuery =
     searchText.trim() && typed.scope === searchScope ? typed.text.trim() : "";
@@ -317,23 +330,33 @@ export function MessagePane({
     setSearchText("");
     searchField.current?.focus({ preventScroll: true });
   }, [setSearchText]);
-  // Strg/⌘+F searches this conversation instead of the page; Strg+K stays
-  // the quick switcher (#324). Only a modal dialog blocks it: the desktop
-  // drawers are dialogs that stay open. Pressed again in the search field,
-  // it is the browser's page search (GEL-89).
+  const leaveSearchEmpty = () => {
+    if (!searchText) setAskedWide(null);
+  };
+  // Strg/⌘+F searches this conversation instead of the page, with Umschalt
+  // the whole server or all DMs; Strg+K stays the quick switcher (#324).
+  // Only a modal dialog blocks it: the desktop drawers are dialogs that
+  // stay open.
+  const searchByKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
+    const field = searchField.current;
+    const asked = searchKey(event, {
+      modal: document.querySelector("dialog:modal") !== null,
+      inSearch:
+        document.activeElement !== field
+          ? null
+          : searchesWide
+            ? "wide"
+            : "conversation",
+    });
+    if (!asked || !field) return;
+    event.preventDefault();
+    field.focus();
+    field.select();
+    // After the focus, which starts with the remembered choice.
+    setAskedWide(asked === "wide");
+  });
   useEffect(() => {
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (
-        searchKey(event, {
-          modal: document.querySelector("dialog:modal") !== null,
-          inSearch: document.activeElement === searchField.current,
-        })
-      ) {
-        event.preventDefault();
-        searchField.current?.focus();
-        searchField.current?.select();
-      }
-    };
+    const onKey = (event: globalThis.KeyboardEvent) => searchByKey(event);
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
@@ -727,6 +750,8 @@ export function MessagePane({
               value={searchText}
               maxLength={200}
               onChange={(event) => setSearchText(event.target.value)}
+              onFocus={leaveSearchEmpty}
+              onBlur={leaveSearchEmpty}
               onKeyDown={(event) => {
                 if (event.key !== "Escape" || event.nativeEvent.isComposing)
                   return;
@@ -736,8 +761,14 @@ export function MessagePane({
                 else event.currentTarget.blur();
               }}
               placeholder={t("pane.searchPlaceholder")}
-              aria-label={t("pane.searchLabel")}
-              aria-keyshortcuts="Control+F Meta+F"
+              aria-label={t(
+                !searchesWide
+                  ? "pane.searchLabel"
+                  : wideSearch.scope.in === "dms"
+                    ? "pane.searchLabelDms"
+                    : "pane.searchLabelServer",
+              )}
+              aria-keyshortcuts="Control+F Meta+F Control+Shift+F Meta+Shift+F"
             />
             {searchText ? null : (
               <kbd aria-hidden="true">
@@ -865,6 +896,13 @@ export function MessagePane({
                         key={searchScope}
                         channelId={channelId}
                         q={searchQuery}
+                        wide={wideSearch}
+                        searchesWide={searchesWide}
+                        onScope={(wide) => {
+                          setAskedWide(null);
+                          rememberSearchesWide(wide);
+                        }}
+                        fold={!peer}
                         onClose={closeSearch}
                         listed={listed}
                         onJoin={showInList}
@@ -1335,32 +1373,6 @@ const ListRow = memo(function ListRow(props: {
     />
   );
 });
-
-/** Blocked runs to fold, in server channels only (#565). */
-function useBlockedRuns(
-  items: readonly Message[],
-  fold: boolean,
-): BlockedRuns | null {
-  const blocked = useBlockedIds();
-  return useMemo(
-    () => (fold ? blockedRuns(items, blocked) : null),
-    [blocked, fold, items],
-  );
-}
-
-/** "Blockierte Nachricht · Anzeigen" in place of a blocked run. */
-function BlockedFold({ count, onShow }: { count: number; onShow: () => void }) {
-  const t = useT(blocksCatalog);
-  return (
-    <p className="lr-blocked-fold">
-      <span>{t("folded", { count })}</span>
-      {" · "}
-      <button type="button" className="lr-blocked-fold__show" onClick={onShow}>
-        {t("folded.show")}
-      </button>
-    </p>
-  );
-}
 
 function confirmDelete(message: Message, meId: string | undefined) {
   const own = message.author.id === meId;
