@@ -92,6 +92,20 @@ test("actual heldMedia rejects partial counter disappearance and replacement aft
   ]);
   await assert.rejects(heldMedia(r.actor), (e) => e.metrics?.frames === null);
 });
+test("actual heldMedia leaves out a probation stream that appears after the first sample, and only that", async () => {
+  let stats = report(20);
+  const late = (ssrc) =>
+    new Map([
+      ...report(20),
+      ["late", { type: "inbound-rtp", kind: "video", ssrc, framesDecoded: 0 }],
+    ]);
+  const r = actorFor(async () => stats);
+  await heldMedia(r.actor);
+  stats = late(1234);
+  assert.equal((await heldMedia(r.actor)).frames, 20);
+  stats = late(9001);
+  await assert.rejects(heldMedia(r.actor), (e) => e.metrics?.frames === null);
+});
 test("actual heldMedia preserves available numeric zero and known stagnant counters", async () => {
   const zero = await heldMedia(actorFor(async () => report(0)).actor);
   assert.equal(zero.frames, 0);
