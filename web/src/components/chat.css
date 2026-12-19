@@ -1383,7 +1383,7 @@ video.lr-preview-media {
 .lr-message-edit .lr-draft-look {
   border: 1px solid transparent;
 }
-.lr-message-edit-files {
+.lr-composer-attachments.lr-message-edit-files {
   margin: 0;
 }
 .lr-composer-attachment.is-removed :is(img, p:first-child) {
