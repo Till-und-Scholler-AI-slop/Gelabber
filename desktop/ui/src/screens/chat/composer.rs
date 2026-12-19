@@ -1783,7 +1783,14 @@ fn gif_chip(
 }
 
 /// A round button of an attached file's chip; whether it was clicked.
-fn chip_button(ui: &Ui, rect: Rect, icon: Icon, label: &str, tooltip: &str, id: egui::Id) -> bool {
+pub(super) fn chip_button(
+    ui: &Ui,
+    rect: Rect,
+    icon: Icon,
+    label: &str,
+    tooltip: &str,
+    id: egui::Id,
+) -> bool {
     let c = Theme::of(ui.ctx()).c;
     let resp = ui.interact(rect, id, Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));

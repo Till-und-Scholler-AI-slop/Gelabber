@@ -1282,13 +1282,14 @@ impl Http {
             .await
     }
 
-    pub async fn edit_message(&self, id: Uuid, content: &str) -> Result<Sent> {
-        self.send(
-            Method::PATCH,
-            &format!("/messages/{id}"),
-            &json!({"content": content}),
-        )
-        .await
+    /// `removed` are the attachments the edit takes off the message.
+    pub async fn edit_message(&self, id: Uuid, content: &str, removed: &[Uuid]) -> Result<Sent> {
+        let mut body = json!({"content": content});
+        if !removed.is_empty() {
+            body["remove_attachment_ids"] = json!(removed);
+        }
+        self.send(Method::PATCH, &format!("/messages/{id}"), &body)
+            .await
     }
 
     /// `PATCH` with only `attachment_descriptions`, which leaves the text

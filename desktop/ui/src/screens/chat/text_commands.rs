@@ -47,7 +47,7 @@ pub(super) fn replace(
     by: &str,
 ) -> Result<Uuid, Refusal> {
     // An edit on its way is what the message says next.
-    let saving = pane.saving.as_ref().map(|(id, _, wire, _)| (*id, &**wire));
+    let saving = pane.saving.as_ref().map(|s| (s.id, &*s.wire));
     let (id, content) = client.with_state(|s| {
         let history = s.messages(conv.channel).ok_or(Refusal::NoOwn)?;
         replaced(history, saving, me, &conv.members, find, by)
@@ -55,7 +55,7 @@ pub(super) fn replace(
     if let Some(content) = content {
         let draft = mentions::from_wire(&content, &conv.members);
         let picked = mentions::names_in(&content, &conv.members);
-        actions::save_edit(client, pane, id, draft, picked, &content);
+        actions::save_edit(client, pane, id, draft, picked, Vec::new(), content);
     }
     Ok(id)
 }

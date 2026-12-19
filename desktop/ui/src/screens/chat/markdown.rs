@@ -1283,21 +1283,31 @@ fn text_of(nodes: &[Inline], out: &mut String) {
     }
 }
 
-/// `plainText`: the message as one line for a reply line, a preview or a
-/// notification. The formatting marks go, as `text_of` reads them.
-pub fn plain_text(src: &str) -> String {
+/// `plainLines`: the message's lines as plain text. The formatting marks go,
+/// as `text_of` reads them, and so do empty lines.
+pub fn plain_lines(src: &str) -> Vec<String> {
     let mut out = String::with_capacity(src.len());
     for block in parse_message(src) {
         if let Block::CodeBlock { text, .. } = &block {
-            out.push(' ');
+            out.push('\n');
             out.push_str(text);
         }
         for nodes in block.inline_runs() {
-            out.push(' ');
+            out.push('\n');
             text_of(nodes, &mut out);
         }
     }
-    let words = out.split_whitespace();
+    out.lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+/// `plainText`: the message as one line for a reply line, a preview or a
+/// notification.
+pub fn plain_text(src: &str) -> String {
+    let lines = plain_lines(src);
+    let words = lines.iter().flat_map(|line| line.split(' '));
     // The server cuts a reply's excerpt with "…", maybe inside a mark that
     // then stays unclosed ("so **halb…"): what is left of it goes too.
     if src.ends_with('…') {
