@@ -922,8 +922,9 @@ impl Notifier {
         let own = message.author.id == me;
         // Someone blocked raises nothing, not even a mention (#565): no
         // notification, no cue, no flash. The popup is held back where it
-        // is made (gelabber-client `commands.rs`).
-        if !own && state.blocks_user(message.author.id) {
+        // is made (gelabber-client `commands.rs`). Nor does a line of the
+        // server's (GEL-90).
+        if message.system.is_some() || (!own && state.blocks_user(message.author.id)) {
             return None;
         }
         let dm = event.s == channel;
@@ -1012,8 +1013,8 @@ impl Notifier {
         }
         let missed = self.missed.remove(&tag).unwrap_or(0);
         let label = label(state, event.s, channel, dm);
-        let text = crate::screens::chat::mentions::readable(
-            &crate::screens::chat::markdown::plain_text(&message.content),
+        let text = crate::screens::chat::poll::one_line(
+            &message,
             &names(state, event.s, channel, dm),
             &crate::screens::chat::mentions::known_channels(state),
         );

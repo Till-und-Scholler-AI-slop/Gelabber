@@ -7,8 +7,8 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use gelabber_client::{Message, RoleColor};
-use gelabber_i18n::{chat as texts, common};
+use gelabber_client::{Message, Poll, RoleColor};
+use gelabber_i18n::{chat as texts, common, polls};
 use uuid::Uuid;
 
 use super::attachments::{self, Media, MediaAction, Previews};
@@ -17,9 +17,10 @@ use super::draft_field::DraftField;
 use super::draft_look::{Draft, Names};
 use super::mentions;
 use super::own_emoji::OwnEmoji;
+use super::poll::{self, PollAction};
 use super::reactions::{self, ChipAction, Chips, Shown};
 use super::suggest::{self, Suggestions, Took};
-use super::time;
+use super::{system, time};
 use crate::icons::{self, Icon};
 use crate::images::{ImageState, Images, cover_uv};
 use crate::initials::{initials, person_tone};
@@ -160,6 +161,8 @@ pub struct RowCx<'a> {
     /// A right click on a reaction chip opens the moderator's menu of its
     /// reactions (GEL-149).
     pub moderate_reactions: bool,
+    /// End the poll: its author, or who manages messages (GEL-90).
+    pub can_end_poll: bool,
     pub me: Uuid,
     /// Name by token key (`mentions::Member::key`), for mentions.
     pub names: &'a HashMap<String, String>,
@@ -174,6 +177,8 @@ pub struct RowCx<'a> {
     pub copied: Option<(usize, bool)>,
     pub images: &'a Images,
     pub reactions: Vec<Shown>,
+    /// The message's poll with my votes that are on their way.
+    pub poll: Option<Poll>,
     /// The draft while this row is being edited.
     pub edit: Option<Draft<'a>>,
     /// Why that draft cannot be saved.
@@ -251,6 +256,7 @@ pub enum RowAction {
     EditEmoji(Uuid),
     /// An invite card's button.
     Invite(super::invite_card::InviteAction),
+    Poll(Uuid, PollAction),
 }
 
 struct Head {
@@ -281,6 +287,9 @@ pub struct RowLayout {
     head: Option<Head>,
     gutter: Option<Block>,
     content: Option<(f32, Laid)>,
+    poll: Option<(f32, poll::Card)>,
+    /// A line of the server's, in place of the head and the content.
+    system: Option<system::Line>,
     gif: Option<(f32, Vec2)>,
     media: Option<(f32, Media)>,
     previews: Option<(f32, Previews)>,
@@ -339,6 +348,8 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         head: None,
         gutter: None,
         content: None,
+        poll: None,
+        system: None,
         gif: None,
         media: None,
         previews: None,
@@ -354,8 +365,12 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         y: 0.0,
         pending: 0.0,
     };
-    let head = !cx.continued || cx.edit.is_some();
-    if head {
+    let head = msg.system.is_none() && (!cx.continued || cx.edit.is_some());
+    if msg.system.is_some() {
+        let line = system::Line::layout(ui, msg, &when, column);
+        stack.add(0.0, line.height(), 0.0);
+        out.system = Some(line);
+    } else if head {
         let reply = msg.reply.as_ref().map(|r| {
             let deleted = r.deleted || r.author.is_none();
             if deleted {
@@ -373,23 +388,21 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                     .as_ref()
                     .map(|a| a.shown_name().to_owned())
                     .unwrap_or_default();
-                let summary = r
-                    .excerpt
-                    .as_deref()
-                    .filter(|e| !e.is_empty())
-                    .map(|e| {
-                        let text = super::markdown::plain_text(e);
-                        mentions::readable(&text, cx.names, cx.channels)
-                    })
-                    .unwrap_or_else(|| {
-                        if r.has_gif {
-                            "GIF".into()
-                        } else if r.has_attachment {
-                            texts::row_reply_attachment().into()
-                        } else {
-                            String::new()
-                        }
-                    });
+                let excerpt = r.excerpt.as_deref();
+                let question = excerpt.filter(|_| r.has_poll).map(polls::summary);
+                let written = excerpt.filter(|e| !e.is_empty()).map(|e| {
+                    let text = super::markdown::plain_text(e);
+                    mentions::readable(&text, cx.names, cx.channels)
+                });
+                let summary = question.or(written).unwrap_or_else(|| {
+                    if r.has_gif {
+                        "GIF".into()
+                    } else if r.has_attachment {
+                        texts::row_reply_attachment().into()
+                    } else {
+                        String::new()
+                    }
+                });
                 let author_block =
                     Block::single(ui, &author, REPLY.weight(600.0), mix(c.muted, c.text, 0.85));
                 let room = (column - 13.0 - 6.0 - author_block.width() - 6.0).max(10.0);
@@ -448,7 +461,16 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         let h = list + editor + 6.0 + error + 26.0;
         let top = stack.add(4.0, h, 0.0);
         out.edit = Some((top + list, editor));
-    } else if (!msg.content.is_empty() || msg.gif.is_none())
+    } else if let Some(poll) = &cx.poll {
+        let rights = poll::Rights {
+            actions: cx.actions && !cx.pending(),
+            vote: cx.can_react,
+            end: cx.can_end_poll,
+        };
+        let card = poll::layout(ui, &msg.content, poll, rights, cx.now, column);
+        out.poll = Some((stack.add(4.0, card.height, 0.0), card));
+    } else if msg.system.is_none()
+        && (!msg.content.is_empty() || msg.gif.is_none())
         // A message that is only a picture link shows the picture alone,
         // as an image upload does (GEL-159). Its "(bearbeitet)" stays, on a
         // line without text, as under an upload.
@@ -496,6 +518,8 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
     let column_h = stack.end();
     out.height = if head {
         6.0 + column_h.max(2.0 + AVATAR) + 4.0
+    } else if out.system.is_some() {
+        6.0 + column_h + 4.0
     } else {
         1.0 + column_h.max(18.0 + 4.0) + 1.0
     };
@@ -797,7 +821,13 @@ pub fn spoken(cx: &RowCx, layout: &RowLayout) -> (String, String) {
         Some(send) => send.status().to_owned(),
         None => time::format_when(cx.msg.created_at, cx.now),
     };
+    if let Some(line) = &layout.system {
+        return (line.spoken(cx.msg, &when), String::new());
+    }
     let who = cx.msg.author.shown_name().to_owned();
+    if cx.poll.is_some() {
+        return (texts::row_article(&who, &when), cx.msg.content.clone());
+    }
     let text = layout
         .content
         .as_ref()
@@ -962,7 +992,7 @@ pub fn paint(
     let column = rect.width() - column_x(cx.pad_x) - cx.pad_x;
     // Not sent yet: the text and files show faded.
     let sending = matches!(cx.send, Some(SendState::Sending { .. } | SendState::Queued));
-    let top = if layout.head.is_some() {
+    let top = if layout.head.is_some() || layout.system.is_some() {
         rect.top() + 6.0
     } else {
         rect.top() + 1.0
@@ -1066,6 +1096,26 @@ pub fn paint(
         }
     };
     let mut link_menu = None;
+    let mut card_menu = false;
+    if let Some(line) = &layout.system {
+        let mark = Rect::from_min_size(
+            pos2(rect.left() + cx.pad_x, top),
+            vec2(AVATAR, line.line_height()),
+        );
+        icons::paint_centered(ui.painter(), Icon::Poll, mark, 14.0, c.muted);
+        if line.paint(ui, msg, pos2(x, top), id, &mut text)
+            && let Some(reply) = &msg.reply
+        {
+            actions.push(RowAction::JumpTo(reply.id));
+        }
+    }
+    if let Some((y, card)) = &layout.poll
+        && let Some(poll) = &cx.poll
+    {
+        let painted = card.paint(ui, poll, pos2(x, top + y), id, cx.now, &mut text);
+        card_menu = painted.menu;
+        actions.extend(painted.action.map(|a| RowAction::Poll(msg.id, a)));
+    }
     if let Some((y, laid)) = &layout.content {
         let origin = pos2(x, top + y);
         fade(ui, &mut |ui| {
@@ -1218,7 +1268,7 @@ pub fn paint(
     }
     Painted {
         actions,
-        text_menu: text.is_some_and(|r| r.secondary_clicked()),
+        text_menu: card_menu || text.is_some_and(|r| r.secondary_clicked()),
         link_menu,
     }
 }
@@ -1617,6 +1667,8 @@ mod tests {
             can_react: true,
             can_delete: true,
             moderate_reactions: false,
+            poll: None,
+            can_end_poll: false,
             me,
             names: &names,
             roles: crate::screens::chat::content::no_roles(),
@@ -1700,6 +1752,8 @@ mod tests {
                 can_react: true,
                 can_delete: true,
                 moderate_reactions: false,
+                poll: None,
+                can_end_poll: false,
                 me: self.me,
                 names: &self.names,
                 roles: crate::screens::chat::content::no_roles(),
@@ -1843,6 +1897,8 @@ mod tests {
             mine: false,
             can_delete: true,
             moderate_reactions: false,
+            poll: None,
+            can_end_poll: false,
             shift: true,
             ..f.cx()
         };
@@ -1962,6 +2018,8 @@ mod tests {
                     can_react: true,
                     can_delete: true,
                     moderate_reactions: false,
+                    poll: None,
+                    can_end_poll: false,
                     me,
                     names: &names,
                     roles: crate::screens::chat::content::no_roles(),
@@ -2068,6 +2126,8 @@ mod tests {
                         can_react: true,
                         can_delete: true,
                         moderate_reactions: false,
+                        poll: None,
+                        can_end_poll: false,
                         me: ME,
                         names: &names,
                         roles: crate::screens::chat::content::no_roles(),
@@ -2416,6 +2476,8 @@ mod tests {
                     can_react: true,
                     can_delete: true,
                     moderate_reactions: false,
+                    poll: None,
+                    can_end_poll: false,
                     me,
                     names: &names,
                     roles: crate::screens::chat::content::no_roles(),
@@ -2742,6 +2804,8 @@ mod tests {
                         can_react: true,
                         can_delete: true,
                         moderate_reactions: false,
+                        poll: None,
+                        can_end_poll: false,
                         me,
                         names,
                         roles: crate::screens::chat::content::no_roles(),

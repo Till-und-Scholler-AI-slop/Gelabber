@@ -6,7 +6,7 @@
 //! an emoji reacts to the newest one.
 
 use gelabber_client::parse_emoji_token;
-use gelabber_i18n::chat as texts;
+use gelabber_i18n::{chat as texts, polls};
 
 use super::emoji;
 use super::markdown::{self, Block, Inline};
@@ -27,6 +27,8 @@ pub enum Plan {
     },
     /// The emoji goes on the newest message.
     React(String),
+    /// Opens "Umfrage erstellen" with this question.
+    Poll(String),
     /// A command that lacks the text it needs.
     Incomplete,
     Unknown,
@@ -36,6 +38,7 @@ pub enum Plan {
 #[derive(Clone, Copy, Debug)]
 pub struct CommandContext {
     pub gifs: bool,
+    pub polls: bool,
 }
 
 /// Turns the names and emoji codes of a text into what is sent.
@@ -53,12 +56,18 @@ pub struct Command {
 /// ¯\_(ツ)_/¯ as the message markdown reads it.
 const SHRUG: &str = r"¯\\\_(ツ)\_/¯";
 
-const COMMANDS: [Command; 5] = [
+const COMMANDS: [Command; 6] = [
     Command {
         name: "gif",
         about: texts::commands_about_gif,
         available: |context| context.gifs,
         run: |args, _| Plan::Gif(args.to_owned()),
+    },
+    Command {
+        name: "poll",
+        about: polls::command_about,
+        available: |context| context.polls,
+        run: |args, _| Plan::Poll(args.to_owned()),
     },
     Command {
         name: "spoiler",
@@ -263,10 +272,13 @@ mod tests {
 
     use super::*;
 
-    const GIFS: CommandContext = CommandContext { gifs: true };
+    const ALL: CommandContext = CommandContext {
+        gifs: true,
+        polls: true,
+    };
 
     fn planned(draft: &str) -> Plan {
-        plan(draft, GIFS, &str::to_owned, false)
+        plan(draft, ALL, &str::to_owned, false)
     }
 
     #[derive(Deserialize)]
@@ -280,6 +292,7 @@ mod tests {
         /// Files or a GIF wait beside the draft.
         #[serde(default)]
         attached: bool,
+        poll: Option<String>,
         #[serde(default)]
         incomplete: bool,
         #[serde(default)]
@@ -300,9 +313,10 @@ mod tests {
                 .or(case.message.map(Plan::Message))
                 .or(case.replace.map(|(find, by)| Plan::Replace { find, by }))
                 .or(case.react.map(Plan::React))
+                .or(case.poll.map(Plan::Poll))
                 .or(case.incomplete.then_some(Plan::Incomplete))
                 .or(case.unknown.then_some(Plan::Unknown));
-            let planned = plan(&case.draft, GIFS, &str::to_owned, case.attached);
+            let planned = plan(&case.draft, ALL, &str::to_owned, case.attached);
             assert_eq!(Some(planned), wanted, "{}", case.draft);
         }
     }
@@ -375,13 +389,15 @@ mod tests {
     }
 
     #[test]
-    fn without_gifs_there_is_no_gif_command() {
-        let without = CommandContext { gifs: false };
-        assert!(suggestions("", without).all(|c| c.name != "gif"));
-        assert_eq!(
-            plan("/gif cats", without, &str::to_owned, false),
-            Plan::Unknown
-        );
+    fn a_server_without_gifs_or_polls_has_no_command_for_them() {
+        let without = CommandContext {
+            gifs: false,
+            polls: false,
+        };
+        assert!(suggestions("", without).all(|c| !matches!(c.name, "gif" | "poll")));
+        for draft in ["/gif cats", "/poll Pizza?"] {
+            assert_eq!(plan(draft, without, &str::to_owned, false), Plan::Unknown);
+        }
     }
 
     #[test]
@@ -390,7 +406,7 @@ mod tests {
         let wire = |text: &str| text.replace(":party:", token);
         let draft = literal_draft("+:party:".to_owned());
         assert_eq!(
-            plan(&draft, GIFS, &wire, false),
+            plan(&draft, ALL, &wire, false),
             Plan::Send(format!(" +{token}"))
         );
     }

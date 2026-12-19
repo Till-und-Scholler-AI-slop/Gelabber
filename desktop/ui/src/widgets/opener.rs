@@ -31,10 +31,13 @@ pub fn dialog_shown(ctx: &Context, layer: LayerId) {
     let opener = (!known).then(|| {
         let last = ctx
             .data(|d| d.get_temp::<(Id, u64)>(clicked_key()))
-            .filter(|(_, f)| f + 1 >= frame)
-            .map(|(id, _)| id);
-        ctx.interaction_snapshot(|s| s.clicked)
-            .or(last)
+            .filter(|(_, f)| f + 1 >= frame);
+        // Named in this frame, it is the menu's button, not the item clicked.
+        let named = last.filter(|(_, f)| *f > frame);
+        named
+            .map(|(id, _)| id)
+            .or_else(|| ctx.interaction_snapshot(|s| s.clicked))
+            .or(last.map(|(id, _)| id))
             .or_else(|| ctx.memory(|m| m.focused()))
     });
     ctx.data_mut(|d| {

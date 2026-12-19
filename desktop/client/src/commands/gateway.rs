@@ -123,8 +123,8 @@ impl Client {
                     let created = me
                         .and_then(|me| event.announced(me))
                         // Someone blocked raises nothing, not even a
-                        // mention (#565).
-                        .filter(|m| !s.blocks_user(m.author.id));
+                        // mention (#565), nor does a line of the server's.
+                        .filter(|m| !s.blocks_user(m.author.id) && m.system.is_none());
                     (removed, created, closed)
                 });
                 if let Some((server, banned)) = removed {

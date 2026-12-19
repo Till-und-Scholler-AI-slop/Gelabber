@@ -28,7 +28,7 @@ pub use requests::{RequestArrival, RequestKind};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use gelabber_i18n::{chat, dms, friends, servers, shell};
+use gelabber_i18n::{chat, dms, friends, polls, servers, shell};
 use uuid::Uuid;
 
 use crate::gateway::GatewayStatus;
@@ -116,6 +116,8 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "delete" => chat::delete_failed(),
         "react" => chat::reactions_not_saved(),
         "react_remove" => chat::reactions_not_removed(),
+        "poll_vote" => polls::vote_failed(),
+        "poll_end" => polls::end_failed(),
         "alt" => chat::alt_save_failed(),
         "gif_star" => chat::gif_star_failed(),
         "dm" => dms::open_failed(),
@@ -151,7 +153,7 @@ pub fn gone_text(op: &str) -> Option<&'static str> {
     let kind = op.split_once(':').map_or(op, |(kind, _)| kind);
     match kind {
         // The message, its conversation or your access to it is gone.
-        "react" | "react_remove" => Some(chat::reactions_gone()),
+        "react" | "react_remove" | "poll_vote" | "poll_end" => Some(chat::reactions_gone()),
         "gif_star" => Some(chat::send_gif_gone()),
         _ => None,
     }
@@ -532,6 +534,9 @@ pub struct State {
     /// The server as a role would see it (GEL-110), while that preview
     /// runs; never kept, and gone with the account's data.
     pub(crate) preview: Option<Preview>,
+    /// The answers the reader wants in a poll, by message, until the server
+    /// has them all: what the poll shows meanwhile.
+    pub(crate) poll_votes: HashMap<Uuid, Vec<usize>>,
 }
 
 impl State {
@@ -748,6 +753,51 @@ impl State {
     /// Finds a loaded message in any conversation.
     pub fn find_message(&self, id: Uuid) -> Option<&Message> {
         self.channels.values().find_map(|c| c.get(id))
+    }
+
+    /// The message's poll as the reader sees it, with their own votes that
+    /// are still on their way.
+    pub fn shown_poll(&self, message: &Message) -> Option<Poll> {
+        let poll = message.poll.as_ref()?;
+        Some(match self.poll_votes.get(&message.id) {
+            Some(wanted) => poll.with_mine(wanted),
+            None => poll.clone(),
+        })
+    }
+
+    /// A click on an answer of `message`'s poll. Whether requests have to
+    /// start: those on their way take the new choice along.
+    pub(crate) fn toggle_vote(&mut self, message: Uuid, answer: usize) -> bool {
+        let Some(poll) = self.find_message(message).and_then(|m| self.shown_poll(m)) else {
+            return false;
+        };
+        self.poll_votes
+            .insert(message, poll.toggled(answer))
+            .is_none()
+    }
+
+    /// The next vote to set or take back: an answer and whether it counts.
+    /// `None` once the server has what the reader wants, which ends the wait.
+    /// `last` was sent already: asked for again, the server does not do it.
+    pub(crate) fn next_vote(
+        &mut self,
+        message: Uuid,
+        last: Option<(usize, bool)>,
+    ) -> Option<(usize, bool)> {
+        let wanted = self.poll_votes.get(&message)?;
+        let poll = self.find_message(message).and_then(|m| m.poll.as_ref());
+        let next = poll.and_then(|poll| {
+            // A single choice moves with one request, so adding goes first.
+            let add = wanted.iter().find(|&&a| !poll.voted(a));
+            let mine = poll.mine.iter().flatten();
+            let remove = mine.copied().find(|a| !wanted.contains(a));
+            add.map(|&a| (a, true)).or(remove.map(|a| (a, false)))
+        });
+        let next = next.filter(|_| next != last);
+        if next.is_none() {
+            self.poll_votes.remove(&message);
+        }
+        next
     }
 
     /// Bumped by every reset of the account data: answers asked for before
@@ -1183,3 +1233,5 @@ fn group_of(status: PresenceStatus) -> PresenceStatus {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_polls;

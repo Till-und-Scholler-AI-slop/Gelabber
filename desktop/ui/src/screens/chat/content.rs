@@ -757,7 +757,17 @@ pub fn layout(
     revealed: &HashSet<usize>,
     edited: bool,
 ) -> Laid {
-    layout_as(ui, content, width, mentions, revealed, edited, None, None)
+    let blocks = parse_message(content);
+    layout_as(ui, &blocks, width, mentions, revealed, edited, None, None)
+}
+
+/// What a message says outside its conversation: its text, or the one plain
+/// line of a poll or of the server's.
+pub fn blocks_of(message: &gelabber_client::Message) -> Vec<MdBlock> {
+    match super::poll::plain_line(message) {
+        Some(line) => vec![MdBlock::Paragraph(vec![Inline::Text(line)])],
+        None => parse_message(&message.content),
+    }
 }
 
 /// A search hit's content (`MessageContent interactive={false}` in
@@ -765,14 +775,14 @@ pub fn layout(
 /// `terms` are the searched words, marked in the text (`highlight`).
 pub fn layout_hit(
     ui: &Ui,
-    content: &str,
+    blocks: &[MdBlock],
     width: f32,
     mentions: &Mentions,
     terms: &[String],
 ) -> Laid {
     layout_as(
         ui,
-        content,
+        blocks,
         width,
         mentions,
         &HashSet::new(),
@@ -786,14 +796,14 @@ pub fn layout_hit(
 /// laid out like a search hit, 14px, in `color`, nothing to click.
 pub fn layout_plain(
     ui: &Ui,
-    content: &str,
+    blocks: &[MdBlock],
     width: f32,
     mentions: &Mentions,
     color: Color32,
 ) -> Laid {
     layout_as(
         ui,
-        content,
+        blocks,
         width,
         mentions,
         &HashSet::new(),
@@ -806,7 +816,7 @@ pub fn layout_plain(
 #[allow(clippy::too_many_arguments)]
 fn layout_as(
     ui: &Ui,
-    content: &str,
+    blocks: &[MdBlock],
     width: f32,
     mentions: &Mentions,
     revealed: &HashSet<usize>,
@@ -819,15 +829,14 @@ fn layout_as(
     let theme = Theme::of(ui.ctx());
     let terms = hit.unwrap_or_default();
     let hit = hit.is_some();
-    let blocks = parse_message(content);
     // A message of only emoji is large in the chat's rows only (GEL-177);
     // hits and the overview's cards keep their size.
     let body = if hit {
         HIT_BODY
     } else {
-        jumbo(&blocks, mentions.own).unwrap_or(BODY)
+        jumbo(blocks, mentions.own).unwrap_or(BODY)
     };
-    let named = named_tokens(&blocks, mentions);
+    let named = named_tokens(blocks, mentions);
     let hereish = mentions.everyone
         || mentions
             .mentions
@@ -2023,7 +2032,7 @@ mod tests {
             };
             let laid = layout_hit(
                 ui,
-                "**Snacks** ||snacks|| `snacks` https://snacks.example snacksbar",
+                &parse_message("**Snacks** ||snacks|| `snacks` https://snacks.example snacksbar"),
                 600.0,
                 &mentions,
                 &["snacks".to_owned()],
@@ -2076,7 +2085,7 @@ mod tests {
                     own: Some(party(&images)),
                 };
                 let laid = if hit {
-                    layout_hit(ui, content, 2000.0, &mentions, &[])
+                    layout_hit(ui, &parse_message(content), 2000.0, &mentions, &[])
                 } else {
                     layout(ui, content, 2000.0, &mentions, &revealed, edited)
                 };

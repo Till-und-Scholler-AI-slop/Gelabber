@@ -74,6 +74,16 @@ where
     Ok(serde_json::from_value(serde_json::Value::deserialize(de)?).unwrap_or_default())
 }
 
+/// A list that may be absent and, when empty in a live event, is `{}` (see
+/// [`lenient_vec`]).
+fn lenient_indexes<'de, D: Deserializer<'de>>(de: D) -> Result<Option<Vec<usize>>, D::Error> {
+    Ok(match Option::<serde_json::Value>::deserialize(de)? {
+        Some(serde_json::Value::Array(items)) => Some(lenient_items(items)),
+        Some(serde_json::Value::Object(_)) => Some(Vec::new()),
+        _ => None,
+    })
+}
+
 /// A whole answer that is a list (`GET /api/servers`, `/dms`, …), read
 /// element by element.
 #[derive(Clone, Debug, PartialEq)]
@@ -1948,12 +1958,55 @@ pub struct Message {
     /// Echo of the sender's attempt, on the create response and its event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nonce: Option<Uuid>,
+    /// The message is a poll (GEL-90); its `content` is the question.
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub poll: Option<Poll>,
+    /// The server wrote the message (GEL-90), not its author.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<SystemMessage>,
 }
 
 impl Message {
-    /// There is text to edit: a GIF alone has none.
+    /// There is text to edit: a GIF alone has none, and nobody edits a poll
+    /// or a line of the server's.
     pub fn text_editable(&self) -> bool {
-        self.gif.is_none() || !self.content.is_empty()
+        (self.gif.is_none() || !self.content.is_empty()) && !self.is_plain()
+    }
+
+    /// `content` is plain text: no formatting, mentions or links in it.
+    pub fn is_plain(&self) -> bool {
+        self.poll.is_some() || self.system.is_some()
+    }
+
+    /// Takes a copy of this message from an answer or an event unless it is
+    /// older. An event for everyone leaves out which answers of a poll the
+    /// reader voted for: the known ones stay.
+    pub(crate) fn update(&mut self, mut incoming: Message) {
+        if incoming.is_newer_than(self) {
+            if let (Some(held), Some(poll)) = (&self.poll, &mut incoming.poll)
+                && poll.mine.is_none()
+            {
+                poll.mine = held.mine.clone();
+            }
+            *self = incoming;
+            return;
+        }
+        let same = incoming.revision == self.revision;
+        if let (Some(held), Some(poll)) = (&mut self.poll, incoming.poll)
+            && poll.mine.is_some()
+        {
+            // A vote hidden from everyone else (the peer blocked the voter)
+            // raises no revision.
+            if same {
+                *held = poll;
+            } else if held.mine.is_none() {
+                held.mine = poll.mine;
+            }
+        }
     }
 
     /// The web's `newerMessage`: higher revision, else the later edit/create.
@@ -1983,6 +2036,127 @@ impl Message {
         self.reactions
             .iter()
             .any(|r| same_reaction(&r.emoji, emoji) && r.user_ids.contains(&user))
+    }
+}
+
+/// A message's poll (GEL-90). The question is the message's `content`.
+#[derive(Clone, Debug, PartialEq, Hash, Serialize, Deserialize)]
+pub struct Poll {
+    pub answers: Vec<PollAnswer>,
+    pub multiple: bool,
+    /// How many people voted: what an answer's share is taken of.
+    pub voters: i64,
+    pub ends_at: Timestamp,
+    pub ended_at: Option<Timestamp>,
+    /// The answers the reader voted for, by index; absent on what goes to
+    /// everyone, see [`Message::update`].
+    #[serde(
+        default,
+        deserialize_with = "lenient_indexes",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub mine: Option<Vec<usize>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Hash, Serialize, Deserialize)]
+pub struct PollAnswer {
+    pub text: String,
+    pub votes: i64,
+}
+
+impl Poll {
+    pub fn voted(&self, answer: usize) -> bool {
+        self.mine.as_ref().is_some_and(|m| m.contains(&answer))
+    }
+
+    /// Ended by someone, or its time is over.
+    pub fn ended(&self, now: Timestamp) -> bool {
+        self.ended_at.is_some() || self.ends_at <= now
+    }
+
+    /// `answer` has the most votes: several on a tie, none without votes.
+    pub fn leads(&self, answer: usize) -> bool {
+        let votes = self.answers.get(answer).map_or(0, |a| a.votes);
+        votes > 0 && self.answers.iter().all(|a| a.votes <= votes)
+    }
+
+    /// The share of the voters who chose `answer`, in whole percent.
+    pub fn percent(&self, answer: usize) -> u32 {
+        let votes = self.answers.get(answer).map_or(0, |a| a.votes);
+        if self.voters <= 0 {
+            return 0;
+        }
+        (100.0 * votes as f64 / self.voters as f64)
+            .round()
+            .clamp(0.0, 100.0) as u32
+    }
+
+    /// The reader's answers after a click on `answer`: it goes when they
+    /// have it, and takes the place of the other in a single choice.
+    pub fn toggled(&self, answer: usize) -> Vec<usize> {
+        let mut mine = self.mine.clone().unwrap_or_default();
+        if self.voted(answer) {
+            mine.retain(|&a| a != answer);
+        } else {
+            if !self.multiple {
+                mine.clear();
+            }
+            mine.push(answer);
+            mine.sort_unstable();
+        }
+        mine
+    }
+
+    /// The poll as it reads once the reader's answers are `wanted`.
+    pub fn with_mine(&self, wanted: &[usize]) -> Poll {
+        let mut poll = self.clone();
+        for (index, answer) in poll.answers.iter_mut().enumerate() {
+            answer.votes += i64::from(wanted.contains(&index)) - i64::from(self.voted(index));
+        }
+        let voted = self.mine.as_ref().is_some_and(|m| !m.is_empty());
+        poll.voters += i64::from(!wanted.is_empty()) - i64::from(voted);
+        poll.mine = Some(wanted.to_vec());
+        poll
+    }
+}
+
+/// The poll of a new message, as its author sends it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NewPoll {
+    pub question: String,
+    pub answers: Vec<String>,
+    pub multiple: bool,
+    pub duration_hours: u32,
+}
+
+/// `GET /api/messages/{id}/poll/votes/{answer}`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PollVoters {
+    #[serde(deserialize_with = "lenient_list")]
+    pub voters: Vec<Author>,
+}
+
+/// What a message of the server's tells. A kind this client does not know
+/// shows the message's `content`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SystemMessage {
+    pub kind: String,
+    #[serde(default)]
+    pub params: serde_json::Value,
+}
+
+impl SystemMessage {
+    /// `poll_ended`: the question and the answers that won, several on a
+    /// tie and none without votes.
+    pub fn poll_ended(&self) -> Option<(&str, Vec<&str>)> {
+        if self.kind != "poll_ended" {
+            return None;
+        }
+        let question = self.params.get("question")?.as_str()?;
+        // Not a list when empty in a live event, see `lenient_vec`.
+        let winners = self.params.get("winners").and_then(|w| w.as_array());
+        let winners = winners.into_iter().flatten().filter_map(|w| w.as_str());
+        Some((question, winners.collect()))
     }
 }
 
@@ -2060,6 +2234,9 @@ pub struct Reply {
     pub has_attachment: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_gif: bool,
+    /// The original is a poll, its question the excerpt.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_poll: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -2186,6 +2363,9 @@ pub struct NewMessage {
     pub reply_mention: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nonce: Option<Uuid>,
+    /// A poll goes alone: no text, files or GIF with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<NewPoll>,
 }
 
 /// `POST /api/me/scheduled` (GEL-96): what a send would carry, without a

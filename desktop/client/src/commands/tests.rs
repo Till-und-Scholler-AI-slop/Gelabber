@@ -30,7 +30,7 @@ fn broken_server() -> (String, Arc<parking_lot::Mutex<Vec<String>>>) {
     (format!("http://{addr}"), seen)
 }
 
-fn signed_in(client: &Client, dm: Uuid) {
+pub(super) fn signed_in(client: &Client, dm: Uuid) {
     client.write(|s| {
         s.session = Session::Authenticated(Box::new(
             serde_json::from_value(serde_json::json!({
@@ -716,7 +716,7 @@ fn report_frames_set_the_flag_count_and_add_a_notice() {
 
 /// A fake API: the session route hands out a CSRF token, `answer`
 /// gives status and body for the rest by request line, which is kept.
-fn routes(
+pub(super) fn routes(
     answer: fn(&str) -> (&'static str, String),
 ) -> (String, Arc<parking_lot::Mutex<Vec<String>>>) {
     use std::io::{Read, Write};
@@ -752,7 +752,7 @@ fn routes(
     (format!("http://{addr}"), seen)
 }
 
-fn wait(what: &str, done: impl Fn() -> bool) {
+pub(super) fn wait(what: &str, done: impl Fn() -> bool) {
     let start = std::time::Instant::now();
     while !done() {
         assert!(start.elapsed() < Duration::from_secs(5), "{what}");

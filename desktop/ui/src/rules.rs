@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use gelabber_client::store::SendStage;
 use gelabber_client::{ApiError, AttachmentLimits, Measure, NetworkFault};
-use gelabber_i18n::{auth, chat, server_settings};
+use gelabber_i18n::{auth, chat, polls, server_settings};
 
 use crate::screens::chat::time::format_clock;
 
@@ -145,6 +145,9 @@ fn field_label(field: &str) -> Option<&'static str> {
         "language" => auth::field_label_language(),
         "note" => auth::field_label_note(),
         "expires_in_days" => auth::field_label_expires_in_days(),
+        "question" => polls::question(),
+        "answers" => polls::answers(),
+        "duration_hours" => polls::duration(),
         _ => return None,
     })
 }
@@ -233,6 +236,8 @@ pub fn field_message(field: &str, code: &str) -> String {
         "used" => auth::field_error_code_used().into(),
         "wrong" => auth::field_error_wrong().into(),
         "stale" => auth::field_error_stale().into(),
+        "count" => polls::answer_count().into(),
+        "ended" => polls::has_ended().into(),
         "exclusive" => auth::field_error_exclusive().into(),
         "unavailable" => auth::field_error_unavailable().into(),
         "not_editable" => auth::field_error_not_editable().into(),

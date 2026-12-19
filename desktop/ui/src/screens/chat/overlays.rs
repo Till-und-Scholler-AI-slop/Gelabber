@@ -317,7 +317,7 @@ pub(super) fn overlays(
                     pane.edit_message(id, &message.content, &conv.members);
                 }
                 MenuChoice::Entry(MenuEntry::CopyText) => {
-                    let text = mentions::copied(&message.content, &conv.members);
+                    let text = written(&message, conv);
                     clipboard::copy_message(&ctx, &text, app.toasts);
                 }
                 MenuChoice::Entry(MenuEntry::MarkUnread) => {
@@ -332,7 +332,7 @@ pub(super) fn overlays(
                     });
                 }
                 MenuChoice::Entry(MenuEntry::Flag) => {
-                    let text = mentions::copied(&message.content, &conv.members);
+                    let text = written(&message, conv);
                     chat.requests.push(super::ChatRequest::Flag {
                         message: id,
                         name: message.author.shown_name().to_owned(),
@@ -361,6 +361,7 @@ pub(super) fn overlays(
             }
         }
     }
+    super::poll_dialogs::show(&ctx, client, app.images, chat, channel);
     let pane = chat.panes.entry(channel).or_default();
 
     // Delete confirmation.
@@ -661,6 +662,18 @@ pub(super) fn overlays(
         !settled && !refused && now_t - *since < 8.0
     });
     failures.retain(|id, _| pane.intents.keys().any(|(i, _)| i == id));
+}
+
+/// The message's text as its author typed it: a poll's question, a line of
+/// the server's as it reads.
+fn written(message: &gelabber_client::Message, conv: &Conversation) -> String {
+    if message.system.is_some() {
+        super::system::text(message)
+    } else if message.is_plain() {
+        message.content.clone()
+    } else {
+        mentions::copied(&message.content, &conv.members)
+    }
 }
 
 enum MenuChoice {
