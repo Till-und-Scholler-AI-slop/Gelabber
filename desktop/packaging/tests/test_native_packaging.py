@@ -297,6 +297,46 @@ class CoreCheck(unittest.TestCase):
 
 
 
+class OldestGlibc(unittest.TestCase):
+    """check-glibc.sh, with which tarball.sh refuses a package that would not
+    start on glibc 2.31 (GEL-649). The libraries here only name the version a
+    symbol comes from, so any machine can build them."""
+
+    def library(self, symbol):
+        compiler = shutil.which('cc')
+        if not compiler or not shutil.which('readelf'):
+            prerequisites.missing('cc or readelf')
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        folder = Path(tmp.name)
+        name, version = symbol.split('@')
+        (folder / 'libc.c').write_text(f'void {name}(void) {{}}\n')
+        (folder / 'libc.map').write_text(f'{version} {{ global: {name}; }};\n')
+        (folder / 'app.c').write_text(f'void {name}(void);\nvoid app(void) {{ {name}(); }}\n')
+        stub, app = folder / 'libstub.so', folder / 'libapp.so'
+        build = [compiler, '-shared', '-fPIC', '-nostdlib']
+        subprocess.run([*build, f'-Wl,--version-script={folder / "libc.map"}', '-o', stub, folder / 'libc.c'], check=True)
+        subprocess.run([*build, '-o', app, folder / 'app.c', stub], check=True)
+        return app
+
+    def check(self, *files):
+        return subprocess.run(['bash', NATIVE / 'check-glibc.sh', *files], capture_output=True, text=True)
+
+    def test_symbols_up_to_2_31_pass(self):
+        for symbol in ('gelabber_a@GLIBC_2.2.5', 'gelabber_b@GLIBC_2.4', 'gelabber_c@GLIBC_2.31'):
+            with self.subTest(symbol=symbol):
+                result = self.check(self.library(symbol))
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_newer_symbol_fails_and_is_named(self):
+        for symbol in ('gelabber_a@GLIBC_2.32', 'gelabber_b@GLIBC_2.43', 'gelabber_c@GLIBC_3.0'):
+            with self.subTest(symbol=symbol):
+                result = self.check(self.library('gelabber_old@GLIBC_2.31'), self.library(symbol))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(symbol, result.stderr)
+                self.assertNotIn('gelabber_old', result.stderr)
+
+
 class VersionScript(unittest.TestCase):
     """version.sh, from which the workflows and the Windows scripts take the
     app's version (desktop-native.yml, release.yml)."""

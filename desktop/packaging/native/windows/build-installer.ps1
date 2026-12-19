@@ -2,15 +2,16 @@
 # staged (GELABBER_INSTALLER_STAGE): writes gelabber-native-windows-x64-setup.exe
 # into the current directory (the repository root). An uninstall.exe in the
 # stage becomes the installed uninstaller, as it is; -ExportUninstaller (from
-# stage-installer.ps1) only writes it there. NSIS from the machine, else from
-# Chocolatey. DESKTOP_VERSION is the app's version (version.sh).
+# stage-installer.ps1) only writes it there. NSIS from the machine, else 3.10
+# from Chocolatey (CI: windows-2025 has none). DESKTOP_VERSION is the app's
+# version (version.sh).
 param([switch]$ExportUninstaller)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $makensis = (Get-Command makensis.exe -ErrorAction SilentlyContinue).Source
 if (-not $makensis) { $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe' }
 if (-not (Test-Path $makensis)) {
-  choco install nsis --yes --no-progress
+  choco install nsis --version 3.10.0 --yes --no-progress
   $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
 }
 & $makensis /VERSION

@@ -25,7 +25,7 @@ jobs:
   linux:
     name: Store libwebrtc (Linux x64)
     if: inputs.linux-key != ''
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: write
@@ -67,7 +67,7 @@ jobs:
   windows:
     name: Store libwebrtc (Windows x64)
     if: inputs.windows-key != ''
-    runs-on: windows-2022
+    runs-on: windows-2025
     timeout-minutes: 30
     permissions:
       contents: write

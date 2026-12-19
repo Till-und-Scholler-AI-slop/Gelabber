@@ -1,10 +1,11 @@
 """Caches that hand a build output from one job to another (GEL-394).
 
 The libwebrtc jobs of desktop-native.yml look the package up, fetch or build
-it on a miss, and save it under its key; the core jobs restore that key with
-fail-on-cache-miss. So the save must run for every event the core jobs run
-for, pull requests included, or a pull request that changes the key can
-never pass.
+it on a miss, and save it under its key; the core jobs restore that key. So
+the save must run for every event the core jobs run for, pull requests
+included, or a pull request that changes the key can never pass. The entry
+can be gone before a core job reads it (cache-cleanup.yml deletes those of
+pull requests), so the core jobs then fetch the stored package (GEL-649).
 """
 import os
 from pathlib import Path
@@ -37,14 +38,19 @@ def excludes(condition, event):
 
 
 class HandOver(unittest.TestCase):
+    def handed_over(self):
+        """(job id, index of the step) for each restore of a cache another job saves."""
+        jobs = workflow_data.load('desktop-native.yml')['jobs']
+        found = [(job_id, index) for job_id, job in jobs.items() for index, step in enumerate(job.get('steps', []))
+                 if step.get('uses', '').startswith('actions/cache/restore@')
+                 and step['with']['key'].startswith('${{ needs.')]
+        self.assertEqual([job_id for job_id, _ in found], ['core-linux', 'core-windows'])
+        return jobs, found
+
     def test_every_required_cache_is_saved_for_the_events_that_need_it(self):
-        workflow = yaml.safe_load((ROOT / '.github/workflows/desktop-native.yml').read_text())
-        jobs = workflow['jobs']
-        required = [(job_id, step) for job_id, job in jobs.items() for step in job.get('steps', [])
-                    if step.get('uses', '').startswith('actions/cache/restore@')
-                    and (step.get('with') or {}).get('fail-on-cache-miss') is True]
-        self.assertTrue(required, 'no step restores a cache with fail-on-cache-miss')
-        for job_id, step in required:
+        jobs, required = self.handed_over()
+        for job_id, index in required:
+            step = jobs[job_id]['steps'][index]
             with self.subTest(job=job_id):
                 producer, output = re.fullmatch(r'\$\{\{ needs\.([\w-]+)\.outputs\.([\w-]+) \}\}',
                                                 step['with']['key']).groups()
@@ -60,6 +66,23 @@ class HandOver(unittest.TestCase):
                         self.assertFalse(excludes(saves[0].get('if'), event),
                                          f'{job_id} restores {key} for {event}, but {producer} '
                                          'does not save it then')
+
+    def test_a_cache_deleted_since_is_replaced_by_the_stored_package(self):
+        jobs, required = self.handed_over()
+        for job_id, index in required:
+            restore, fetch = jobs[job_id]['steps'][index:index + 2]
+            with self.subTest(job=job_id):
+                self.assertIsNot(restore['with'].get('fail-on-cache-miss', False), True)
+                self.assertIn('scripts/libwebrtc-fetch.', fetch['run'])
+                self.assertIn(restore['with']['path'], fetch['run'])
+                self.assertEqual(fetch['env']['KEY'], restore['with']['key'])
+                # Nothing builds it here: a package that is nowhere fails the job.
+                self.assertNotRegex(fetch['run'], '(?i)-or-?build')
+                for outcome, hit, fetches in (('success', '', True), ('success', 'true', False), ('skipped', '', False)):
+                    state = {f'steps.{restore["id"]}.outcome': outcome,
+                             f'steps.{restore["id"]}.outputs.cache-hit': hit}
+                    with self.subTest(outcome=outcome, hit=hit):
+                        self.assertIs(bool(condition(fetch['if'], state.__getitem__)), fetches)
 
 
 def hashed_environment(job, index, env_vars):

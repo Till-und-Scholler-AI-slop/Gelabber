@@ -3,7 +3,8 @@
 #
 #   pwsh desktop/native/scripts/build-libwebrtc-windows.ps1 <work-dir> <package-dir>
 #
-# Uses the local Visual Studio 2022 + Windows SDK (DEPOT_TOOLS_WIN_TOOLCHAIN=0),
+# Uses the newest local Visual Studio, with MSVC's v143 toolset (msvc-v143.ps1),
+# and the Windows SDK (DEPOT_TOOLS_WIN_TOOLCHAIN=0),
 # Chromium's clang-cl and the MSVC STL (use_custom_libcxx=false) with the
 # static CRT (/MT), so MSVC-built code links against it directly.
 param(
@@ -28,6 +29,8 @@ if (-not (Test-Path depot_tools)) {
 }
 $env:PATH = "$Work\depot_tools;$env:PATH"
 $env:DEPOT_TOOLS_WIN_TOOLCHAIN = '0'
+# Chromium's scripts of this branch know no Visual Studio after 2022, but take
+# the path of a newer one under its name.
 $env:vs2022_install = (& "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath)
 
 # First run bootstraps depot_tools on Windows (git.bat, python3.bat via CIPD);

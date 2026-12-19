@@ -26,7 +26,7 @@ env:
 jobs:
   arch-repo:
     name: Arch package and repository
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # AWS's copy of the official image: Docker Hub limits the runners (GEL-621).
     container: public.ecr.aws/docker/library/archlinux:base-devel
     timeout-minutes: 30
