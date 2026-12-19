@@ -707,6 +707,34 @@ async fn an_attachment_the_blocked_one_removes_is_gone_for_both(pool: PgPool) {
     assert_eq!(kept, None);
 }
 
+/// GEL-112: the blocker keeps the picture she has seen, so a spoiler mark
+/// the blocked one sets covers it for both, as a removal counts for both.
+#[sqlx::test]
+async fn a_spoiler_the_blocked_one_marks_is_covered_for_both(pool: PgPool) {
+    let mut w = world(common::state(pool)).await;
+    let bob = w.bob.user_id().to_owned();
+    w.ada.befriend(&bob).await;
+    let dm = open_dm(&mut w.ada, &bob).await;
+    let dm = dm.body["id"].as_str().unwrap().to_owned();
+    let (photo, picture) = picture_message(&mut w.bob, &dm).await;
+    block(&mut w.ada, &bob).await;
+
+    let marked = edit(
+        &mut w.bob,
+        &photo,
+        json!({ "content": "nur für mich", "attachment_spoilers": { &picture: true } }),
+    )
+    .await;
+    assert_eq!(marked.status, StatusCode::OK, "{}", marked.body);
+    assert_eq!(marked.body["attachments"][0]["spoiler"], true);
+    let his = read(&mut w.bob, &dm, &photo).await;
+    assert_eq!(his["content"], "nur für mich", "{his}");
+    assert_eq!(his["attachments"][0]["spoiler"], true, "{his}");
+    let hers = read(&mut w.ada, &dm, &photo).await;
+    assert_eq!(hers["content"], "", "{hers}");
+    assert_eq!(hers["attachments"][0]["spoiler"], true, "{hers}");
+}
+
 #[sqlx::test]
 async fn blocking_ends_friendship_and_requests(pool: PgPool) {
     let state = common::state(pool);

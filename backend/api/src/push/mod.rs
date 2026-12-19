@@ -81,7 +81,7 @@ use crate::{
         tokens::{self, Token},
     },
     operator::{self, messages::Arrived},
-    previews::urls::unmarked,
+    previews::urls::{mask_spoilers, unmarked},
     servers::{
         DefaultLevel,
         permissions::{Permission, Permissions},
@@ -2026,6 +2026,8 @@ fn preview(locale: Locale, message: &Message, named: &str) -> String {
         cut(&text)
     } else if message.gif.is_some() {
         i18n::gif(locale).into()
+    } else if message.attachments.iter().any(|a| a.spoiler) {
+        i18n::spoiler(locale).into()
     } else if let Some(voice) = message.attachments.iter().find_map(|a| a.voice.as_ref()) {
         i18n::voice_message(locale, voice.duration_ms)
     } else if !message.attachments.is_empty() {
@@ -2050,9 +2052,9 @@ pub(crate) async fn excerpt(
 /// roles not of the server as "@unbekannte Rolle", channels not everyone
 /// sees as "#unbekannter Kanal", and times in UTC, since no reader's time
 /// zone is known. Without line marks and addresses behind a link's text
-/// ([`unmarked`]), whitespace folded.
+/// ([`unmarked`]), spoilers as ▒▒▒, whitespace folded.
 fn readable(text: &str, locale: Locale) -> String {
-    let words = tokens::replace(&unmarked(text), |token| {
+    let words = tokens::replace(&mask_spoilers(&unmarked(text)), |token| {
         Some(match token {
             Token::User(_) => format!("@{}", i18n::unknown_user(locale)),
             Token::Role(_) => format!("@{}", i18n::unknown_role(locale)),
@@ -2305,6 +2307,8 @@ mod tests {
             "hi @Unbekannt !"
         );
         assert_eq!(readable("a <@x> b", Locale::De), "a <@x> b");
+        // GEL-112: a lock screen reveals no spoiler.
+        assert_eq!(readable("Ende: ||Snape||!", Locale::De), "Ende: ▒▒▒!");
         assert_eq!(
             readable("## Plan\n1. [Regeln](https://a.example/r)", Locale::De),
             "Plan Regeln"

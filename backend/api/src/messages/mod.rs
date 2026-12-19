@@ -179,7 +179,7 @@ pub struct Message {
     #[serde(skip)]
     pub own_descriptions: Option<BTreeMap<Uuid, Option<String>>>,
     /// `content` is its author's own text (GEL-21): only the previews of
-    /// links still in it show ([`previews::own_text_only`]).
+    /// links still in it show ([`previews::as_written`]).
     #[serde(skip)]
     pub own_text: bool,
     /// On an edit's answer and event only: the people of a server channel
@@ -377,6 +377,9 @@ pub struct CreateBody {
     /// Alt texts of pictures among `attachment_ids` (#575), by id.
     #[serde(default)]
     pub attachment_descriptions: BTreeMap<Uuid, Option<String>>,
+    /// Whether a file among `attachment_ids` is a spoiler (GEL-112), by id.
+    #[serde(default)]
+    pub attachment_spoilers: BTreeMap<Uuid, bool>,
     /// Post this GIF, below the text if there is any. Not with files.
     #[serde(default)]
     pub gif: Option<GifPick>,
@@ -403,6 +406,10 @@ pub struct UpdateBody {
     /// Alt texts to set or (empty, `null`) clear, by attachment id (#575).
     #[serde(default)]
     pub attachment_descriptions: BTreeMap<Uuid, Option<String>>,
+    /// Attachments to mark as spoilers or not (GEL-112), by id. An id the
+    /// message does not have is ignored, as in `remove_attachment_ids`.
+    #[serde(default)]
+    pub attachment_spoilers: BTreeMap<Uuid, bool>,
     /// Attachments to take off the message for good (GEL-108). Text, a GIF
     /// or another attachment has to remain. An id the message does not have
     /// is ignored: another device may have removed it already.
@@ -414,6 +421,8 @@ pub struct UpdateBody {
 struct FileEdit {
     /// The alt texts it sets (#575), of attachments that stay.
     descriptions: Vec<(Uuid, Option<String>)>,
+    /// The spoiler marks it changes (GEL-112).
+    spoilers: BTreeMap<Uuid, bool>,
     /// The attachments it removes (GEL-108).
     removed: Vec<Uuid>,
 }
@@ -560,6 +569,16 @@ async fn check_draft(
     {
         return Err(ApiError::Validation(FieldErrors::from([(
             "attachment_descriptions",
+            "invalid",
+        )])));
+    }
+    if body
+        .attachment_spoilers
+        .keys()
+        .any(|id| !attachment_ids.contains(id))
+    {
+        return Err(ApiError::Validation(FieldErrors::from([(
+            "attachment_spoilers",
             "invalid",
         )])));
     }
@@ -750,12 +769,19 @@ async fn send_message(
     };
     // Alt texts only for pictures; a text on another file fails the send
     // but keeps the uploads, which are fine.
-    let bound = if descriptions.is_empty() {
+    let mut bound = if descriptions.is_empty() {
         bound
     } else {
         attachments::describe(&mut tx, row.id, descriptions).await?;
         with_descriptions(bound, descriptions)
     };
+    if attachments::mark_spoilers(&mut tx, row.id, &body.attachment_spoilers).await? {
+        for attachment in &mut bound {
+            if let Some(spoiler) = body.attachment_spoilers.get(&attachment.id) {
+                attachment.spoiler = *spoiler;
+            }
+        }
+    }
     if let Some(due) = due {
         due.remove(&mut tx).await?;
     }
@@ -959,11 +985,20 @@ async fn update_message(
             .any(|a| a.id == *id && a.description != *text)
     });
 
-    if content == current.content && !texts_change && removed.is_empty() {
+    let spoilers: BTreeMap<Uuid, bool> = kept
+        .iter()
+        .filter_map(|a| {
+            let spoiler = *body.attachment_spoilers.get(&a.id)?;
+            (spoiler != a.spoiler).then_some((a.id, spoiler))
+        })
+        .collect();
+
+    if content == current.content && !texts_change && spoilers.is_empty() && removed.is_empty() {
         return Ok(Json(current).into_response());
     }
     let files = FileEdit {
         descriptions,
+        spoilers,
         removed: removed.iter().map(|a| a.id).collect(),
     };
     // Attachments only, also with the text sent along unchanged (the desktop
@@ -1129,6 +1164,7 @@ async fn update_message(
         .fetch_one(&mut *tx)
         .await?;
     attachments::describe(&mut tx, message_id, &files.descriptions).await?;
+    attachments::mark_spoilers(&mut tx, message_id, &files.spoilers).await?;
     if let Some(edited_at) = remove_files(&mut tx, message_id, &files.removed).await? {
         row.edited_at = Some(edited_at);
     }
@@ -1255,6 +1291,7 @@ async fn edit_files_only(
         return own_edit(state, tx, server, user_id, message_id, None, files).await;
     }
     let described = attachments::describe(&mut tx, message_id, &files.descriptions).await?;
+    let marked = attachments::mark_spoilers(&mut tx, message_id, &files.spoilers).await?;
     // The texts set are everyone's now, also the author's (GEL-21).
     let own_changed = sqlx::query(
         "UPDATE messages \
@@ -1273,7 +1310,7 @@ async fn edit_files_only(
     if removed {
         require_something_left(&mut tx, message_id).await?;
     }
-    if described || removed {
+    if described || marked || removed {
         let reader = access.reader(user_id);
         let message = publish_shared(&mut tx, access.event_server_id(), reader, message_id).await?;
         tx.commit().await?;
@@ -1337,8 +1374,9 @@ async fn publish_shared(
 /// sender-only message it brings no mentions, pushes or link previews.
 ///
 /// A removed attachment (GEL-108) is gone for both, as a deleted message is
-/// under a block: its file no longer exists. That event goes to both, each
-/// side with its own text.
+/// under a block: its file no longer exists. A spoiler mark (GEL-112) is
+/// shared as well: the blocker keeps the file, only covered or not. That
+/// event goes to both, each side with its own text.
 async fn own_edit(
     state: &AppState,
     mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
@@ -1371,7 +1409,8 @@ async fn own_edit(
     if removed || content == Some("") {
         require_something_left(&mut tx, message_id).await?;
     }
-    let message = if removed {
+    let marked = attachments::mark_spoilers(&mut tx, message_id, &files.spoilers).await?;
+    let message = if removed || marked {
         // DMs show their whole history.
         let reader = Reader {
             id: user_id,
@@ -1736,7 +1775,7 @@ async fn shared_view(
     own.edited_at = views.own_edited_at.or(views.edited_at);
     own.own_descriptions = views.own_descriptions.map(|texts| texts.0);
     own.own_descriptions();
-    previews::own_text_only(&mut own);
+    previews::as_written(&mut own);
     Ok(Some(serde_json::json!({
         "content": own.content,
         "edited_at": own.edited_at,

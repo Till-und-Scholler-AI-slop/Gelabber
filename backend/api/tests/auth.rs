@@ -31,6 +31,7 @@ async fn session_bootstrap_issues_csrf_cookie_without_user(pool: PgPool) {
     assert_eq!(first.body["server_version"], gelabber_api::SERVER_VERSION);
     assert_eq!(first.body["polls"], true);
     assert_eq!(first.body["attachment_removal"], true);
+    assert_eq!(first.body["attachment_spoilers"], true);
     let token = first.body["csrf_token"].as_str().unwrap().to_owned();
     assert_eq!(token.len(), 64);
     let cookie = first.set_cookie(CSRF).expect("csrf cookie issued");

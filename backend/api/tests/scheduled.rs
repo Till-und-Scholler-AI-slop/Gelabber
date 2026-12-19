@@ -495,6 +495,28 @@ async fn expire_uploads(state: &AppState) {
     cleanup::expire_pending(state, 32).await.unwrap();
 }
 
+/// GEL-112: a file scheduled as a spoiler is listed and sent as one.
+#[sqlx::test]
+async fn a_spoiler_waits_and_goes_out_as_one(pool: PgPool) {
+    let mut w = world(common::state(pool)).await;
+    let file = uploaded(&mut w.ada, &w.channel).await;
+    let entry = post(
+        &mut w.ada,
+        json!({
+            "channel_id": w.channel,
+            "attachment_ids": [file],
+            "attachment_spoilers": { &file: true },
+            "send_at": in_an_hour(),
+        }),
+    )
+    .await;
+    assert_eq!(entry.status, StatusCode::CREATED, "{}", entry.body);
+    assert_eq!(entry.body["attachments"][0]["spoiler"], true);
+    run_due(&w.state).await;
+    let sent = history(&mut w.bob, &w.channel).await;
+    assert_eq!(sent[0]["attachments"][0]["spoiler"], true, "{}", sent[0]);
+}
+
 #[sqlx::test]
 async fn files_wait_with_the_message_and_go_out_with_it(pool: PgPool) {
     let mut w = world(common::state(pool)).await;

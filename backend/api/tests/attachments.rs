@@ -1387,3 +1387,93 @@ async fn a_voice_message_takes_no_text_and_no_other_file(pool: PgPool) {
     );
     assert_eq!(edit.body["fields"]["attachment_ids"], "exclusive");
 }
+
+/// GEL-112: the sender marks a file as a spoiler, everyone reads the mark,
+/// and only the author changes it. That is no edit of the text: the message
+/// is not marked edited, but its revision goes up, so every client takes it.
+#[sqlx::test]
+async fn the_author_marks_files_as_spoilers(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let channel = text_channel_id(&server);
+    let ending = upload(&mut owner, &channel, "ending.png", "image/png", PNG).await;
+    let poster = upload(&mut owner, &channel, "poster.png", "image/png", PNG).await;
+    let path = format!("/api/channels/{channel}/messages");
+
+    let stranger = owner
+        .send(
+            Method::POST,
+            &path,
+            Some(json!({
+                "attachment_ids": [&ending],
+                "attachment_spoilers": { &poster: true },
+            })),
+        )
+        .await;
+    assert_eq!(stranger.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(stranger.body["fields"]["attachment_spoilers"], "invalid");
+
+    let sent = owner
+        .send(
+            Method::POST,
+            &path,
+            Some(json!({
+                "attachment_ids": [&ending, &poster],
+                "attachment_spoilers": { &ending: true, &poster: false },
+            })),
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
+    let marks = |message: &Value| {
+        let files = message["attachments"].as_array().unwrap();
+        files
+            .iter()
+            .map(|file| file.get("spoiler") == Some(&json!(true)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(marks(&sent.body), [true, false], "{}", sent.body);
+    let page = member.send(Method::GET, &path, None).await;
+    assert_eq!(marks(&page.body["messages"][0]), [true, false]);
+    let shared = member
+        .send(
+            Method::GET,
+            &format!(
+                "/api/servers/{}/attachments",
+                server["id"].as_str().unwrap()
+            ),
+            None,
+        )
+        .await;
+    assert_eq!(shared.body[0]["spoiler"], true, "{}", shared.body);
+    assert!(shared.body[1].get("spoiler").is_none(), "{}", shared.body);
+
+    let message = format!("/api/messages/{}", sent.body["id"].as_str().unwrap());
+    let swap = json!({ "attachment_spoilers": { &ending: false, &poster: true } });
+    let refused = member
+        .send(Method::PATCH, &message, Some(swap.clone()))
+        .await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    let edited = owner.send(Method::PATCH, &message, Some(swap)).await;
+    assert_eq!(edited.status, StatusCode::OK, "{}", edited.body);
+    assert_eq!(marks(&edited.body), [false, true], "{}", edited.body);
+    assert!(edited.body["edited_at"].is_null(), "{}", edited.body);
+    assert!(edited.body["revision"].as_i64() > sent.body["revision"].as_i64());
+
+    // With a new text, and for a file that goes with the same edit.
+    let both = owner
+        .send(
+            Method::PATCH,
+            &message,
+            Some(json!({
+                "content": "Das Ende",
+                "attachment_spoilers": { &ending: true, &poster: false },
+                "remove_attachment_ids": [&poster],
+            })),
+        )
+        .await;
+    assert_eq!(both.status, StatusCode::OK, "{}", both.body);
+    assert_eq!(both.body["content"], "Das Ende");
+    assert_eq!(marks(&both.body), [true], "{}", both.body);
+    let page = member.send(Method::GET, &path, None).await;
+    assert_eq!(marks(&page.body["messages"][0]), [true]);
+}
