@@ -12,6 +12,7 @@ import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
 import { emojiAt, searchEmoji, useEmojiIndex } from "../messages/emojiCodes.ts";
+import { skinIn, useEmojiTone } from "../messages/emojiTone.ts";
 import {
   emojiByUse,
   recordEmojiUse,
@@ -112,6 +113,7 @@ function useEmojiTrigger(draft: string, caret: number | null): Trigger | null {
   const typed = caret === null ? null : emojiAt(draft, caret);
   const query = typed?.query;
   const { index } = useEmojiIndex(typed !== null);
+  const tone = useEmojiTone((state) => state.tone);
   const usage = useEmojiUsage((state) => (typed ? state.usage : NO_USAGE));
   const missing = useMissingEmoji(index?.all ?? null, index?.version ?? "");
   const found = useMemo(
@@ -125,19 +127,22 @@ function useEmojiTrigger(draft: string, caret: number | null): Trigger | null {
   return {
     typed,
     label: t("emojiSuggestions.listLabel"),
-    options: found.map(({ emoji, label }) => ({
-      key: emoji,
-      inserts: emoji,
-      row: (
-        <>
-          <span className="lr-mention-emoji" aria-hidden="true">
-            {emoji}
-          </span>
-          <span>{label[locale]}</span>
-        </>
-      ),
-      onPick: () => recordEmojiUse(emoji, "insert"),
-    })),
+    options: found.map((entry) => {
+      const emoji = skinIn(entry.skins, tone, missing)?.emoji ?? entry.emoji;
+      return {
+        key: entry.emoji,
+        inserts: emoji,
+        row: (
+          <>
+            <span className="lr-mention-emoji" aria-hidden="true">
+              {emoji}
+            </span>
+            <span>{entry.label[locale]}</span>
+          </>
+        ),
+        onPick: () => recordEmojiUse(emoji, "insert"),
+      };
+    }),
   };
 }
 

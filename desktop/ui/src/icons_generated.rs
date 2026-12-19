@@ -86,10 +86,16 @@ pub enum Icon {
     Code,
     Quote,
     Format,
+    Leaf,
+    Cup,
+    Car,
+    Ball,
+    Bulb,
+    Heart,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 82] = [
+    pub const ALL: [Icon; 88] = [
         Icon::Hash,
         Icon::Speaker,
         Icon::Plus,
@@ -172,6 +178,12 @@ impl Icon {
         Icon::Code,
         Icon::Quote,
         Icon::Format,
+        Icon::Leaf,
+        Icon::Cup,
+        Icon::Car,
+        Icon::Ball,
+        Icon::Bulb,
+        Icon::Heart,
     ];
 
     /// The SVG source, drawn in white so a tint gives it its colour.
@@ -259,6 +271,12 @@ impl Icon {
             Icon::Code => include_bytes!("../assets/icons/code.svg"),
             Icon::Quote => include_bytes!("../assets/icons/quote.svg"),
             Icon::Format => include_bytes!("../assets/icons/format.svg"),
+            Icon::Leaf => include_bytes!("../assets/icons/leaf.svg"),
+            Icon::Cup => include_bytes!("../assets/icons/cup.svg"),
+            Icon::Car => include_bytes!("../assets/icons/car.svg"),
+            Icon::Ball => include_bytes!("../assets/icons/ball.svg"),
+            Icon::Bulb => include_bytes!("../assets/icons/bulb.svg"),
+            Icon::Heart => include_bytes!("../assets/icons/heart.svg"),
         }
     }
 }

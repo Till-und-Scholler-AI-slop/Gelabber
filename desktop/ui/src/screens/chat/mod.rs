@@ -11,6 +11,7 @@ pub(crate) mod content;
 mod context;
 mod emoji;
 pub(crate) mod emoji_codes;
+mod emoji_tone;
 mod emoji_usage;
 mod field_menu;
 mod files;

@@ -770,3 +770,62 @@ export function FormatIcon(props: IconProps) {
     </svg>
   );
 }
+
+/** Emoji categories (GEL-347): animals and nature. */
+export function LeafIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M5 19C4 10 10 4 20 4c0 10-6 16-15 15Z" />
+      <path d="M5 19l8-8" />
+    </svg>
+  );
+}
+
+/** Food and drink. */
+export function CupIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M5 9h11v6a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5V9Z" />
+      <path d="M16 10h1.5a2.5 2.5 0 0 1 0 5H16M8 3v2.5M12.5 3v2.5" />
+    </svg>
+  );
+}
+
+/** Travel and places. */
+export function CarIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M5 16.5H3V13l3-1.5L8 7h6l3.5 4.5L21 13v3.5h-2M9 16.5h6" />
+      <circle cx="7" cy="16.5" r="2" />
+      <circle cx="17" cy="16.5" r="2" />
+    </svg>
+  );
+}
+
+/** Activities. */
+export function BallIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3 12h18M12 3v18M5.6 5.6a9 9 0 0 1 0 12.8M18.4 5.6a9 9 0 0 0 0 12.8" />
+    </svg>
+  );
+}
+
+/** Objects. */
+export function BulbIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M9 17c0-2-3-3.5-3-7.5a6 6 0 0 1 12 0c0 4-3 5.5-3 7.5H9ZM10 21h4" />
+    </svg>
+  );
+}
+
+/** Symbols. */
+export function HeartIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12 20S4 15 4 9a4.2 4.2 0 0 1 8-1.7A4.2 4.2 0 0 1 20 9c0 6-8 11-8 11Z" />
+    </svg>
+  );
+}

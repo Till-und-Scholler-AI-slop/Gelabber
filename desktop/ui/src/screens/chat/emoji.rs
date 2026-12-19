@@ -1,10 +1,12 @@
 //! The emoji picker (components/EmojiPicker.tsx in a wide `Modal`):
-//! search, category, "Häufig verwendet" (emoji_usage.rs), the 8-column
-//! grid of 80 at a time, "Weitere Emojis anzeigen". Arrow keys move over
-//! both parts (components/emojiGrid.ts), Enter picks, Shift keeps it open.
-//! The data is web/src/messages/emoji-data.json; in English the names,
-//! search words and categories come from emoji-names.en.json
-//! (components/emojiNames.ts), German where it has no entry.
+//! search, skin tone (emoji_tone.rs), a bar of categories and one 8-column
+//! grid through all of them after "Häufig verwendet" (emoji_usage.rs), of
+//! which only the rows in view are drawn. Arrow keys move over the sections
+//! (components/emojiGrid.ts), Enter picks, Shift keeps it open.
+//! The data is web/src/messages/emoji-data.json, one entry per emoji with
+//! its skin tones inside; in English the names, search words and categories
+//! come from emoji-names.en.json (components/emojiNames.ts), German where it
+//! has no entry.
 //! The same data finds the emoji in a message's text (GEL-177): a message
 //! of only emoji is drawn large, and each emoji names itself on hover
 //! (messages/emojiText.ts, messages/emojiTitles.ts).
@@ -17,18 +19,44 @@ use gelabber_i18n::{Locale, emoji as texts};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::emoji_usage;
-
+use super::{emoji_tone, emoji_usage};
+use crate::icons::{self, Icon};
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::{Modal, ModalWidth};
 
-struct Entry {
+/// An emoji as it is drawn and inserted.
+struct Glyph {
     emoji: String,
+    label: String,
+}
+
+/// One emoji with its variants in a skin tone.
+struct Entry {
+    /// Its position in `glyphs`. The five skin tones, light to dark, and
+    /// then the variants in two tones follow it.
+    glyph: usize,
+    variants: usize,
     /// Emoji, label and keywords, lower-cased, for the search.
     haystack: String,
-    label: String,
     group: usize,
+}
+
+impl Entry {
+    fn variants(&self) -> std::ops::RangeInclusive<usize> {
+        self.glyph + 1..=self.glyph + self.variants
+    }
+
+    /// `skinIn`: its glyph in `tone`, where it has tones and the fonts here
+    /// draw that one.
+    fn in_tone(&self, tone: usize, drawable: &[bool]) -> usize {
+        let toned = self.glyph + tone;
+        if self.variants > 0 && drawable[toned] {
+            toned
+        } else {
+            self.glyph
+        }
+    }
 }
 
 struct Data {
@@ -36,7 +64,9 @@ struct Data {
     cldr: String,
     groups: Vec<String>,
     entries: Vec<Entry>,
-    /// Emoji → position in `entries`.
+    /// Every emoji, the toned ones too.
+    glyphs: Vec<Glyph>,
+    /// Emoji → position in `glyphs`.
     index: HashMap<String, usize>,
     /// The longest emoji, in chars: a lookup tries no longer prefix.
     longest: usize,
@@ -44,9 +74,9 @@ struct Data {
     starts: HashSet<char>,
 }
 
-/// The picker's data in the interface's language. The entries and groups
-/// are in the same order in both, so a chosen group and the drawable
-/// check carry over a language switch.
+/// The picker's data in the interface's language. The glyphs and groups
+/// are in the same order in both, so the drawable check carries over a
+/// language switch.
 fn data() -> &'static Data {
     static GERMAN: OnceLock<Data> = OnceLock::new();
     static ENGLISH: OnceLock<Data> = OnceLock::new();
@@ -68,20 +98,40 @@ pub(super) fn english_json() -> Value {
         .unwrap_or(Value::Null)
 }
 
+/// `variantsOf`: an entry of emoji-data.json's skin tones, light to dark,
+/// then its variants in two tones.
+pub(super) fn variants(entry: &Value) -> impl Iterator<Item = &Value> {
+    ["skins", "mixed"]
+        .into_iter()
+        .flat_map(|kind| entry[kind].as_array().into_iter().flatten())
+}
+
 /// `names`: emoji-names.en.json (`{groups: {de: en}, emoji: {e: [label,
 /// keywords]}}`), or null for German.
 fn load(names: &Value) -> Data {
     let raw = data_json();
     let mut groups: Vec<String> = Vec::new();
     let mut entries = Vec::new();
+    let mut glyphs = Vec::new();
+    let glyph = |of: &Value| {
+        let emoji = of["emoji"].as_str().unwrap_or_default();
+        let label = names["emoji"][emoji][0].as_str();
+        Glyph {
+            label: label
+                .or(of["label"].as_str())
+                .unwrap_or_default()
+                .to_owned(),
+            emoji: emoji.to_owned(),
+        }
+    };
     for e in raw["emoji"].as_array().into_iter().flatten() {
-        let emoji = e["emoji"].as_str().unwrap_or_default().to_owned();
-        let english = &names["emoji"][emoji.as_str()];
-        let (label, keywords) = match english.as_array() {
-            Some(pair) => (&pair[0], &pair[1]),
-            None => (&e["label"], &e["keywords"]),
+        let base = glyph(e);
+        let english = &names["emoji"][base.emoji.as_str()][1];
+        let keywords = if english.is_array() {
+            english
+        } else {
+            &e["keywords"]
         };
-        let label = label.as_str().unwrap_or_default().to_owned();
         let group_name = e["group"].as_str().unwrap_or_default();
         let group_name = names["groups"][group_name]
             .as_str()
@@ -100,27 +150,30 @@ fn load(names: &Value) -> Data {
             .flatten()
             .filter_map(Value::as_str)
             .collect();
-        let haystack = format!("{emoji} {label} {}", keywords.join(" ")).to_lowercase();
+        let haystack =
+            format!("{} {} {}", base.emoji, base.label, keywords.join(" ")).to_lowercase();
         entries.push(Entry {
-            emoji,
+            glyph: glyphs.len(),
+            variants: variants(e).count(),
             haystack,
-            label,
             group,
         });
+        glyphs.push(base);
+        glyphs.extend(variants(e).map(glyph));
     }
-    let index = entries
+    let index = glyphs
         .iter()
         .enumerate()
-        .map(|(i, e)| (e.emoji.clone(), i))
+        .map(|(i, g)| (g.emoji.clone(), i))
         .collect();
-    let longest = entries
+    let longest = glyphs
         .iter()
-        .map(|e| e.emoji.chars().count())
+        .map(|g| g.emoji.chars().count())
         .max()
         .unwrap_or(0);
-    let starts = entries
+    let starts = glyphs
         .iter()
-        .filter_map(|e| e.emoji.chars().next())
+        .filter_map(|g| g.emoji.chars().next())
         .collect();
     Data {
         index,
@@ -130,13 +183,14 @@ fn load(names: &Value) -> Data {
         cldr: raw["cldr"].as_str().unwrap_or_default().to_owned(),
         groups,
         entries,
+        glyphs,
     }
 }
 
 /// The emoji's name in the interface's language, if the data knows it.
 pub(super) fn label_of(emoji: &str) -> Option<&'static str> {
     let d = data();
-    d.index.get(emoji).map(|&i| d.entries[i].label.as_str())
+    d.index.get(emoji).map(|&i| d.glyphs[i].label.as_str())
 }
 
 /// The most emoji a message may hold and still be drawn large (web
@@ -227,19 +281,186 @@ pub enum PickerEvent {
 #[derive(Default)]
 pub struct PickerState {
     query: String,
-    group: Option<usize>,
-    limit: usize,
-    group_open: bool,
+    tone_open: bool,
     mounted: bool,
-    /// Which entries the fonts here can draw, checked once.
+    /// Which glyphs the fonts here can draw, checked once.
     drawable: Vec<bool>,
     /// The frequently used emoji, taken once when the picker opens: with
     /// Shift it stays open, and a section that reordered under the pointer
     /// would send the next click to another emoji.
     frequent: Option<Vec<String>>,
-    /// The focused cell, counted across both sections; `None`: the search
+    /// The focused cell, counted across the sections; `None`: the search
     /// field.
     active: Option<usize>,
+    /// Where the grid is scrolled to, and how far it goes.
+    scrolled: f32,
+    scroll_end: f32,
+}
+
+/// One section of the grid.
+struct Section<'a> {
+    /// Its icon in the bar and its heading; a search's matches have none.
+    heading: Option<(Icon, &'a str)>,
+    cells: Vec<&'a Glyph>,
+}
+
+/// The icons of the data's groups, in their order.
+const GROUP_ICONS: [Icon; 9] = [
+    Icon::Smile,
+    Icon::Users,
+    Icon::Leaf,
+    Icon::Cup,
+    Icon::Car,
+    Icon::Ball,
+    Icon::Bulb,
+    Icon::Heart,
+    Icon::Flag,
+];
+
+/// What the grid shows without a search: the frequently used emoji as they
+/// were used, in their own tone, then every group in `tone`. Only emoji the
+/// data knows and this device draws: a history from older data or another
+/// emoji font leaves no empty box.
+fn browse<'a>(
+    d: &'a Data,
+    frequent: &[String],
+    tone: usize,
+    drawable: &[bool],
+) -> Vec<Section<'a>> {
+    let used = frequent
+        .iter()
+        .filter_map(|e| d.index.get(e))
+        .filter(|&&i| drawable[i])
+        .map(|&i| &d.glyphs[i])
+        .collect();
+    let mut sections = vec![Section {
+        heading: Some((Icon::Clock, texts::picker_frequent())),
+        cells: used,
+    }];
+    sections.extend(
+        GROUP_ICONS
+            .into_iter()
+            .zip(&d.groups)
+            .map(|(icon, name)| Section {
+                heading: Some((icon, name)),
+                cells: Vec::new(),
+            }),
+    );
+    for e in d.entries.iter().filter(|e| drawable[e.glyph]) {
+        sections[1 + e.group]
+            .cells
+            .push(&d.glyphs[e.in_tone(tone, drawable)]);
+    }
+    sections.retain(|section| !section.cells.is_empty());
+    sections
+}
+
+/// `findGlyphs`: every emoji whose name and search words hold all terms of
+/// `query`, in `tone`. Where a term is a word of a skin tone's name ("winken
+/// dunkle"), the variants named so, the ones in two tones too.
+fn find<'a>(d: &'a Data, query: &str, tone: usize, drawable: &[bool]) -> Vec<&'a Glyph> {
+    let query = query.to_lowercase();
+    let terms: Vec<&str> = query.split_whitespace().collect();
+    let mut found = Vec::new();
+    for e in d.entries.iter().filter(|e| drawable[e.glyph]) {
+        let others: Vec<&str> = terms
+            .iter()
+            .copied()
+            .filter(|term| !e.haystack.contains(term))
+            .collect();
+        if others.is_empty() {
+            found.push(&d.glyphs[e.in_tone(tone, drawable)]);
+            continue;
+        }
+        found.extend(
+            e.variants()
+                .filter(|&i| drawable[i])
+                .map(|i| &d.glyphs[i])
+                .filter(|glyph| {
+                    let name = format!("{} {}", glyph.emoji, glyph.label).to_lowercase();
+                    let words: Vec<&str> = name
+                        .split(|c: char| c.is_whitespace() || ",:".contains(c))
+                        .collect();
+                    others
+                        .iter()
+                        .all(|term| words.iter().any(|word| word.starts_with(term)))
+                        && others.iter().any(|term| words.contains(term))
+                }),
+        );
+    }
+    found
+}
+
+/// Cells per row.
+const COLS: usize = 8;
+/// Cells of 44px with the gap of 4px under them (web `ROW_HEIGHT`).
+const ROW_HEIGHT: f32 = 48.0;
+/// A line of 16px, 4px above it and 8px below (web `HEADING_HEIGHT`).
+const HEADING_HEIGHT: f32 = 28.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowKind {
+    Heading,
+    /// The cells from `first` on.
+    Cells {
+        first: usize,
+        len: usize,
+    },
+}
+
+/// One row of the grid: of which section, and how far down.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Row {
+    section: usize,
+    top: f32,
+    kind: RowKind,
+}
+
+impl Row {
+    fn height(self) -> f32 {
+        match self.kind {
+            RowKind::Heading => HEADING_HEIGHT,
+            RowKind::Cells { .. } => ROW_HEIGHT,
+        }
+    }
+
+    fn bottom(self) -> f32 {
+        self.top + self.height()
+    }
+
+    fn holds(self, index: usize) -> bool {
+        matches!(self.kind, RowKind::Cells { first, len } if (first..first + len).contains(&index))
+    }
+}
+
+/// `gridRows` (components/emojiGrid.ts): the rows of `sections` (with a
+/// heading or not, and their cells), which each start a new row.
+fn grid_rows(sections: impl IntoIterator<Item = (bool, usize)>) -> Vec<Row> {
+    let mut rows: Vec<Row> = Vec::new();
+    let mut start = 0;
+    for (section, (heading, size)) in sections.into_iter().enumerate() {
+        let cells = (0..size).step_by(COLS).map(|offset| RowKind::Cells {
+            first: start + offset,
+            len: COLS.min(size - offset),
+        });
+        for kind in heading.then_some(RowKind::Heading).into_iter().chain(cells) {
+            let top = rows.last().map_or(0.0, |row| row.bottom());
+            rows.push(Row { section, top, kind });
+        }
+        start += size;
+    }
+    rows
+}
+
+/// The section at the top edge of the grid scrolled to `scrolled`; at its
+/// end the last one, which may be too short to get there.
+fn section_in_view(rows: &[Row], scrolled: f32, scroll_end: f32) -> Option<usize> {
+    if scroll_end > 0.0 && scrolled >= scroll_end - 1.0 {
+        return rows.last().map(|row| row.section);
+    }
+    rows.iter()
+        .find(|row| row.bottom() > scrolled + 1.0)
+        .map(|row| row.section)
 }
 
 /// Where an arrow key moves the focused cell.
@@ -251,50 +472,52 @@ enum Step {
     Stay,
 }
 
-/// `gridStep` (components/emojiGrid.ts): cells are numbered across
-/// `sections` (cells per section, in order); each section starts a new row
-/// and fills rows of `cols`, its last row may be short. Up or down goes to
-/// the same column of the next row, or to its last cell when that row is
-/// shorter.
-fn grid_step(key: egui::Key, index: usize, sections: &[usize], cols: usize) -> Step {
-    let total: usize = sections.iter().sum();
-    if index >= total || cols == 0 {
+/// `gridStep` (components/emojiGrid.ts): up or down goes to the same column
+/// of the next row of cells, or to its last cell when that row is shorter.
+fn grid_step(key: egui::Key, index: usize, rows: &[Row]) -> Step {
+    let lines: Vec<(usize, usize)> = rows
+        .iter()
+        .filter_map(|row| match row.kind {
+            RowKind::Cells { first, len } => Some((first, len)),
+            RowKind::Heading => None,
+        })
+        .collect();
+    let Some(at) = lines
+        .iter()
+        .position(|&(first, len)| (first..first + len).contains(&index))
+    else {
         return Step::Stay;
-    }
-    match key {
-        egui::Key::ArrowLeft if index > 0 => Step::To(index - 1),
-        egui::Key::ArrowRight if index + 1 < total => Step::To(index + 1),
-        egui::Key::ArrowUp | egui::Key::ArrowDown => {
-            // Every row as its first cell and its length; an empty section
-            // has none.
-            let mut rows = Vec::new();
-            let mut start = 0;
-            for &size in sections {
-                for offset in (0..size).step_by(cols) {
-                    rows.push((start + offset, cols.min(size - offset)));
-                }
-                start += size;
-            }
-            let Some(row) = rows
-                .iter()
-                .position(|&(first, len)| (first..first + len).contains(&index))
-            else {
-                return Step::Stay;
-            };
-            let column = index - rows[row].0;
-            let target = if key == egui::Key::ArrowUp {
-                row.checked_sub(1)
-            } else {
-                Some(row + 1)
-            };
-            match target.and_then(|t| rows.get(t)) {
-                Some(&(first, len)) => Step::To(first + column.min(len - 1)),
-                None if key == egui::Key::ArrowUp => Step::Search,
-                None => Step::Stay,
-            }
-        }
-        _ => Step::Stay,
-    }
+    };
+    let total = lines.last().map_or(0, |(first, len)| first + len);
+    let target = match key {
+        egui::Key::ArrowLeft if index > 0 => return Step::To(index - 1),
+        egui::Key::ArrowRight if index + 1 < total => return Step::To(index + 1),
+        egui::Key::ArrowUp if at == 0 => return Step::Search,
+        egui::Key::ArrowUp => at - 1,
+        egui::Key::ArrowDown => at + 1,
+        _ => return Step::Stay,
+    };
+    lines.get(target).map_or(Step::Stay, |&(first, len)| {
+        Step::To(first + (index - lines[at].0).min(len - 1))
+    })
+}
+
+/// Where the grid scrolls to for the cell `at`, reached from `from`: no
+/// further than it takes to see its row, and the heading over it except on
+/// the way down, where that came first.
+fn reveal(rows: &[Row], at: usize, from: Option<usize>, scrolled: f32, height: f32) -> f32 {
+    let Some(row) = rows.iter().position(|row| row.holds(at)) else {
+        return scrolled;
+    };
+    let down = from
+        .and_then(|from| rows.iter().position(|row| row.holds(from)))
+        .is_some_and(|from| from < row);
+    let over = row.checked_sub(1).map(|above| rows[above]);
+    let top = match over {
+        Some(over) if !down && over.kind == RowKind::Heading => over.top,
+        _ => rows[row].top,
+    };
+    scrolled.min(top).max(rows[row].bottom() - height)
 }
 
 /// Emoji newer than the system font draws as boxes: those stay out.
@@ -309,9 +532,162 @@ pub(super) fn drawable(ctx: &egui::Context, emoji: &str) -> bool {
     ctx.fonts_mut(|f| f.has_glyph(&font, first))
 }
 
+/// A section's heading with its text at `min`.
+fn heading(ui: &Ui, min: egui::Pos2, name: &str) {
+    let style = TextStyle::new(12.0, 500.0, 16.0 / 12.0);
+    let block = Block::single(ui, name, style, Theme::of(ui.ctx()).c.muted);
+    block.paint(ui.painter(), min);
+    let rect = Rect::from_min_size(min, block.size());
+    let resp = ui.interact(rect, ui.scope_id().with(("heading", name)), Sense::hover());
+    crate::widgets::announce(&resp, egui::Role::Heading, name);
+}
+
+/// A cell of the grid or of the skin tones: the emoji in the middle of `r`,
+/// with the fill and the pointer of a button under it.
+fn paint_cell(ui: &Ui, r: Rect, resp: &egui::Response, emoji: &str, fill: Color32) {
+    let theme = Theme::of(ui.ctx());
+    let fill = if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        theme.c.hover
+    } else {
+        fill
+    };
+    ui.painter().rect_filled(r, corner(4.0), fill);
+    let glyph = Block::single(ui, emoji, GLYPH, theme.c.text);
+    glyph.paint(ui.painter(), r.center() - glyph.size() / 2.0);
+}
+
+/// The picker's hand in every skin tone.
+const HANDS: [&str; 1 + emoji_tone::TONES] = ["👋", "👋🏻", "👋🏼", "👋🏽", "👋🏾", "👋🏿"];
+
+/// `EmojiToneButton`: a hand in the chosen tone, which opens all six.
+fn tone_button(ui: &mut Ui, rect: Rect, id: egui::Id, me: Uuid, open: &mut bool) {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let tone = emoji_tone::get(ui.ctx(), me);
+    let name = format!("{}: {}", texts::picker_tone(), texts::tones()[tone]);
+    let button = ui.interact(rect, id, Sense::click());
+    button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+    let fill = if button.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        c.hover
+    } else {
+        Color32::TRANSPARENT
+    };
+    let radius = theme.radius.sm;
+    ui.painter().rect(
+        rect,
+        corner(radius),
+        fill,
+        Stroke::new(1.0, c.border_strong),
+        StrokeKind::Inside,
+    );
+    let hand = Block::single(ui, HANDS[tone], TextStyle::new(20.0, 400.0, 1.0), c.text);
+    hand.paint(ui.painter(), rect.center() - hand.size() / 2.0);
+    if button.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+        crate::widgets::focus_ring(ui.painter(), rect, radius, &theme);
+    }
+    if button.clicked() {
+        *open = !*open;
+    }
+    if !*open {
+        button.on_hover_text(texts::picker_tone());
+        return;
+    }
+    let chosen = crate::widgets::Popover::new(("emoji-tone", id), rect)
+        .align_end()
+        .show(ui.ctx(), |ui| {
+            let mut chosen = None;
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.horizontal(|ui| {
+                for (option, (hand, label)) in HANDS.into_iter().zip(texts::tones()).enumerate() {
+                    let (r, resp) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::click());
+                    let current = option == tone;
+                    resp.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::Role::Button, true, current, label)
+                    });
+                    if current {
+                        crate::widgets::popover::autofocus(&resp);
+                    }
+                    let fill = if current {
+                        c.selected
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    paint_cell(ui, r, &resp, hand, fill);
+                    if resp.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+                        crate::widgets::focus_ring_edge(ui.painter(), r, 4.0, &theme);
+                    }
+                    if resp.on_hover_text(label).clicked() {
+                        chosen = Some(option);
+                    }
+                }
+            });
+            chosen
+        });
+    // A choice closes it, as Esc and a press outside do.
+    if chosen == Some(None) {
+        return;
+    }
+    if let Some(Some(tone)) = chosen {
+        emoji_tone::choose(ui.ctx(), me, tone);
+    }
+    *open = false;
+    ui.memory_mut(|m| m.request_focus(id));
+}
+
+/// The category buttons side by side in `bar`; returns the one clicked.
+fn group_buttons(
+    ui: &Ui,
+    bar: Rect,
+    id: egui::Id,
+    sections: &[Section],
+    in_view: Option<usize>,
+) -> Option<usize> {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    crate::widgets::rule_h(ui.painter(), c.border, bar.x_range(), bar.bottom() - 1.0);
+    let width = bar.width() / sections.len() as f32;
+    let mut clicked = None;
+    for (n, section) in sections.iter().enumerate() {
+        let Some((icon, name)) = section.heading else {
+            continue;
+        };
+        let rect = Rect::from_min_size(
+            pos2(bar.left() + n as f32 * width, bar.top()),
+            vec2(width, bar.height()),
+        );
+        let resp = ui.interact(rect, id.with(icon), Sense::click());
+        let current = in_view == Some(n);
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, current, name));
+        let color = if current || resp.hovered() {
+            c.text
+        } else {
+            c.muted
+        };
+        icons::paint_centered(ui.painter(), icon, rect, 20.0, color);
+        if current {
+            let mark = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 2.0), rect.max);
+            ui.painter().rect_filled(mark, 0.0, c.accent);
+        }
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if resp.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+            crate::widgets::focus_ring_edge(ui.painter(), rect, 4.0, &theme);
+        }
+        if resp.on_hover_text(name).clicked() {
+            clicked = Some(n);
+        }
+    }
+    clicked
+}
+
 /// Tailwind `text-sm font-medium`: 14px / 20px.
 const LABEL: TextStyle = TextStyle::new(14.0, 500.0, 20.0 / 14.0);
 const INPUT: TextStyle = TextStyle::new(14.0, 400.0, 1.5);
+const NOTE: TextStyle = TextStyle::new(12.0, 400.0, 16.0 / 12.0);
+const GLYPH: TextStyle = TextStyle::new(24.0, 400.0, 32.0 / 24.0);
 
 /// Enter (`Some(false)`) or Shift+Enter (`Some(true)`), consumed.
 fn consume_enter(input: &mut egui::InputState) -> Option<bool> {
@@ -336,14 +712,13 @@ pub fn show(
 ) -> Option<PickerEvent> {
     let theme = Theme::of(ctx);
     let c = theme.c;
-    if state.limit == 0 {
-        state.limit = 80;
-    }
     let ranked = state
         .frequent
         .get_or_insert_with(|| emoji_usage::ranked(ctx, me, None, emoji_usage::FREQUENT_MAX))
         .clone();
     let mut picked: Option<(String, bool)> = None;
+    // Its Esc closes the skin tones, not the picker.
+    let tone_open = state.tone_open;
     let output = Modal::new(("emoji", id), title)
         .width(ModalWidth::Wide)
         .show(
@@ -368,8 +743,8 @@ pub fn show(
                         search_down = i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown);
                         search_enter = consume_enter(i);
                     });
-                } else if state.active.is_some() && focused.is_none() && !state.group_open {
-                    // Not while the category list is open: its keys are its own.
+                } else if state.active.is_some() && focused.is_none() && !state.tone_open {
+                    // Not while the skin tones are open: their keys are their own.
                     ui.input_mut(|i| {
                         for key in [
                             egui::Key::ArrowLeft,
@@ -389,7 +764,8 @@ pub fn show(
                     // keyboard to the next widget that way at the frame's end.
                     ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
                 }
-                let (r, _) = ui.allocate_exact_size(vec2(width, 39.0), Sense::hover());
+                let (line, _) = ui.allocate_exact_size(vec2(width, 37.0), Sense::hover());
+                let r = Rect::from_min_max(line.min, pos2(line.right() - 52.0, line.bottom()));
                 let search_focused = ui.memory(|m| m.has_focus(input_id));
                 crate::widgets::field_box(ui.painter(), r, &theme, search_focused, false);
                 let color = c.text;
@@ -402,7 +778,7 @@ pub fn show(
                 ui.scope_builder(egui::UiBuilder::new().max_rect(r.shrink(1.0)), |ui| {
                     egui::TextEdit::singleline(&mut state.query)
                         .id(input_id)
-                        .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(8)))
+                        .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 7)))
                         .desired_width(r.width() - 2.0)
                         .layouter(&mut layouter)
                         .show(ui)
@@ -415,111 +791,81 @@ pub fn show(
                     state.mounted = true;
                     ui.memory_mut(|m| m.request_focus(input_id));
                 }
+                tone_button(
+                    ui,
+                    Rect::from_min_max(pos2(line.right() - 44.0, line.top()), line.max),
+                    egui::Id::unique(("gelabber-emoji-tone-button", id)),
+                    me,
+                    &mut state.tone_open,
+                );
+                if state.drawable.len() != d.glyphs.len() {
+                    state.drawable = d.glyphs.iter().map(|g| drawable(ui, &g.emoji)).collect();
+                }
+                let tone = emoji_tone::get(ui.ctx(), me);
+                let browsed = browse(d, &ranked, tone, &state.drawable);
+                let browsed_rows =
+                    grid_rows(browsed.iter().map(|section| (true, section.cells.len())));
+                let mut scroll_to = None;
                 if state.query != before {
-                    state.limit = 80;
+                    // Another search starts at its first match.
                     state.active = None;
+                    scroll_to = Some(0.0);
                 }
-                crate::text::label(ui, texts::picker_group(), LABEL, c.text);
-                let (sel, _) = ui.allocate_exact_size(vec2(width, 37.0), Sense::hover());
-                let resp = ui.interact(
-                    sel,
-                    egui::Id::unique(("gelabber-emoji-group", id)),
-                    Sense::click(),
-                );
-                let sel_focused = resp.has_focus() && crate::widgets::keyboard_focus(ui.ctx());
-                crate::widgets::field_box(ui.painter(), sel, &theme, sel_focused, false);
-                let current = state
-                    .group
-                    .map_or(texts::picker_all_groups(), |g| d.groups[g].as_str());
-                Block::single(ui, current, INPUT, c.text)
-                    .paint(ui.painter(), pos2(sel.left() + 13.0, sel.top() + 8.0));
-                crate::icons::paint(
-                    ui.painter(),
-                    crate::icons::Icon::Chevron,
-                    pos2(sel.right() - 18.0, sel.center().y - 6.0),
-                    12.0,
-                    c.text,
-                );
-                if resp.clicked() {
-                    state.group_open = !state.group_open;
+                let (bar, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
+                let in_view = if state.query.trim().is_empty() {
+                    section_in_view(&browsed_rows, state.scrolled, state.scroll_end)
+                } else {
+                    None
+                };
+                let bar_id = egui::Id::unique(("gelabber-emoji-groups", id));
+                let jump = group_buttons(ui, bar, bar_id, &browsed, in_view);
+                if let Some(section) = jump {
+                    // A category ends a search, and the arrows go on there.
+                    state.query.clear();
+                    scroll_to = browsed_rows
+                        .iter()
+                        .find(|row| row.section == section)
+                        .map(|row| row.top);
                 }
-                if state.group_open {
-                    let mut choose = None;
-                    let options: Vec<Option<usize>> = std::iter::once(None)
-                        .chain((0..d.groups.len()).map(Some))
-                        .collect();
-                    if let Some(()) = crate::widgets::Popover::new(("emoji-group", id), sel)
-                        .min_width(width)
-                        .select_list()
-                        .show(ctx, |ui| {
-                            for option in &options {
-                                let label = option
-                                    .map_or(texts::picker_all_groups(), |g| d.groups[g].as_str());
-                                if crate::widgets::menu_item(ui, None, label, false).clicked() {
-                                    choose = Some(*option);
-                                }
-                            }
-                        })
-                    {
-                    } else {
-                        state.group_open = false;
-                    }
-                    if let Some(g) = choose {
-                        state.group = g;
-                        state.limit = 80;
-                        state.group_open = false;
-                        state.active = None;
-                    }
-                }
-                if state.drawable.len() != d.entries.len() {
-                    state.drawable = d.entries.iter().map(|e| drawable(ui, &e.emoji)).collect();
-                }
-                let terms: Vec<String> = state
-                    .query
-                    .trim()
-                    .to_lowercase()
-                    .split_whitespace()
-                    .map(str::to_owned)
-                    .collect();
-                let matches: Vec<&Entry> = d
-                    .entries
+                let (sections, rows) = if state.query.trim().is_empty() {
+                    (browsed, browsed_rows)
+                } else {
+                    let cells = find(d, &state.query, tone, &state.drawable);
+                    let rows = grid_rows([(false, cells.len())]);
+                    let found = Section {
+                        heading: None,
+                        cells,
+                    };
+                    (vec![found], rows)
+                };
+                let cells: Vec<&Glyph> = sections
                     .iter()
-                    .zip(&state.drawable)
-                    .filter(|(_, ok)| **ok)
-                    .map(|(e, _)| e)
-                    .filter(|e| state.group.is_none_or(|g| e.group == g))
-                    .filter(|e| terms.iter().all(|t| e.haystack.contains(t.as_str())))
+                    .flat_map(|section| section.cells.iter().copied())
                     .collect();
+                let used = sections
+                    .iter()
+                    .filter(|section| matches!(section.heading, Some((Icon::Clock, _))))
+                    .map(|section| section.cells.len())
+                    .sum::<usize>();
                 crate::text::label(
                     ui,
-                    &texts::picker_found(matches.len() as u64),
-                    TextStyle::new(12.0, 400.0, 16.0 / 12.0),
+                    &texts::picker_found((cells.len() - used) as u64),
+                    NOTE,
                     c.muted,
                 );
-                let cols = 8usize;
-                let cell = vec2((width - 7.0 * 4.0) / cols as f32, 44.0);
-                let shown = &matches[..matches.len().min(state.limit)];
-                // Only emoji the data knows and this device draws: a history
-                // from older data or another emoji font leaves no empty box.
-                // A search or a category asks for something else.
-                let frequent: Vec<&Entry> =
-                    if state.query.trim().is_empty() && state.group.is_none() {
-                        ranked
-                            .iter()
-                            .filter_map(|e| d.index.get(e))
-                            .filter(|&&i| state.drawable.get(i).copied().unwrap_or(false))
-                            .map(|&i| &d.entries[i])
-                            .collect()
-                    } else {
-                        Vec::new()
-                    };
-                let cells: Vec<&Entry> = frequent.iter().chain(shown).copied().collect();
                 // The keys read above, now that the cells are known.
                 state.active = state.active.filter(|&i| i < cells.len());
-                let mut scroll_to = None;
+                let was_active = state.active;
+                if let Some(section) = jump {
+                    state.active = Some(sections[..section].iter().map(|s| s.cells.len()).sum());
+                    ui.memory_mut(|m| {
+                        if let Some(focused) = m.focused() {
+                            m.surrender_focus(focused);
+                        }
+                    });
+                }
                 if search_down && !cells.is_empty() {
                     state.active = Some(0);
-                    scroll_to = Some(0);
                     ui.memory_mut(|m| m.surrender_focus(input_id));
                 }
                 if let (Some(shift), Some(first)) = (search_enter, cells.first()) {
@@ -527,11 +873,8 @@ pub fn show(
                 }
                 for key in grid_keys {
                     let Some(at) = state.active else { break };
-                    match grid_step(key, at, &[frequent.len(), shown.len()], cols) {
-                        Step::To(n) => {
-                            state.active = Some(n);
-                            scroll_to = Some(n);
-                        }
+                    match grid_step(key, at, &rows) {
+                        Step::To(n) => state.active = Some(n),
                         Step::Search => {
                             state.active = None;
                             ui.memory_mut(|m| m.request_focus(input_id));
@@ -542,128 +885,95 @@ pub fn show(
                 if let (Some(shift), Some(at)) = (grid_enter, state.active) {
                     picked = Some((cells[at].emoji.clone(), shift));
                 }
-                let rows_h = |n: usize| {
-                    let rows = n.div_ceil(cols);
-                    rows as f32 * 44.0 + rows.saturating_sub(1) as f32 * 4.0
-                };
-                let max_h = (ctx.content_rect().height() * 0.4).floor();
+                // One height whatever is found, so nothing moves while typing.
+                let height = (ctx.content_rect().height() * 0.4).floor();
+                let total = rows.last().map_or(0.0, |row| row.bottom());
+                state.scroll_end = (total - height).max(0.0);
+                if let Some(at) = state.active
+                    && state.active != was_active
+                    && jump.is_none()
+                {
+                    scroll_to = Some(reveal(&rows, at, was_active, state.scrolled, height));
+                }
+                let mut area = egui::ScrollArea::vertical()
+                    .id_salt(("gelabber-emoji-grid", id))
+                    .max_height(height)
+                    .auto_shrink(false)
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
+                if let Some(offset) = scroll_to {
+                    area = area.vertical_scroll_offset(offset.clamp(0.0, state.scroll_end));
+                }
                 let cell_id = egui::Id::unique(("gelabber-emoji", id));
                 let active = state.active;
                 let mut clicked_cell = None;
-                egui::ScrollArea::vertical()
-                    .id_salt(("gelabber-emoji-grid", id))
-                    .max_height(max_h)
-                    .auto_shrink([false, true])
-                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        let mut section = |ui: &mut Ui, part: &[&Entry], first: usize| {
-                            let (grid, _) = ui.allocate_exact_size(
-                                vec2(width, rows_h(part.len())),
-                                Sense::hover(),
-                            );
-                            for (i, e) in part.iter().enumerate() {
-                                let n = first + i;
-                                let col = (i % cols) as f32;
-                                let row = (i / cols) as f32;
-                                let r = Rect::from_min_size(
-                                    pos2(
-                                        grid.left() + col * (cell.x + 4.0),
-                                        grid.top() + row * 48.0,
-                                    ),
-                                    cell,
-                                );
-                                if scroll_to == Some(n) {
-                                    ui.scroll_to_rect(r, None);
+                let scrolled = area
+                    .show_viewport(ui, |ui, viewport| {
+                        ui.set_height(total);
+                        let origin = ui.max_rect().min;
+                        let first = rows.partition_point(|row| row.bottom() <= viewport.top());
+                        for row in rows[first..]
+                            .iter()
+                            .take_while(|row| row.top < viewport.bottom())
+                        {
+                            let top = origin.y + row.top;
+                            match row.kind {
+                                RowKind::Heading => {
+                                    if let Some((_, name)) = sections[row.section].heading {
+                                        heading(ui, pos2(origin.x, top + 4.0), name);
+                                    }
                                 }
-                                if !ui.is_rect_visible(r) {
-                                    continue;
-                                }
-                                // An emoji can be in both sections.
-                                let resp = ui.interact(r, cell_id.with(n), Sense::click());
-                                resp.widget_info(|| {
-                                    egui::WidgetInfo::labeled(egui::Role::Button, true, &e.label)
-                                });
-                                if resp.hovered() {
-                                    let fill = if theme.is_dark() { c.surface } else { c.panel };
-                                    ui.painter().rect_filled(r, corner(4.0), fill);
-                                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                                }
-                                let glyph = Block::single(
-                                    ui,
-                                    &e.emoji,
-                                    TextStyle::new(24.0, 400.0, 32.0 / 24.0),
-                                    c.text,
-                                );
-                                glyph.paint(ui.painter(), r.center() - glyph.size() / 2.0);
-                                if active == Some(n) {
-                                    crate::widgets::focus_ring_edge(ui.painter(), r, 4.0, &theme);
-                                }
-                                let resp = resp.on_hover_text(&e.label);
-                                if resp.clicked() {
-                                    picked = Some((e.emoji.clone(), clicked_with_shift(ui)));
-                                    clicked_cell = Some(n);
+                                RowKind::Cells { first, len } => {
+                                    for (column, glyph) in
+                                        cells[first..first + len].iter().enumerate()
+                                    {
+                                        let n = first + column;
+                                        let cell = vec2((width - 7.0 * 4.0) / COLS as f32, 44.0);
+                                        let left = column as f32 * (cell.x + 4.0);
+                                        let r =
+                                            Rect::from_min_size(pos2(origin.x + left, top), cell);
+                                        let resp = ui.interact(r, cell_id.with(n), Sense::click());
+                                        let Glyph { emoji, label } = glyph;
+                                        resp.widget_info(|| {
+                                            let role = egui::Role::Button;
+                                            egui::WidgetInfo::labeled(role, true, label)
+                                        });
+                                        paint_cell(ui, r, &resp, emoji, Color32::TRANSPARENT);
+                                        if active == Some(n) {
+                                            let painter = ui.painter();
+                                            crate::widgets::focus_ring_edge(
+                                                painter, r, 4.0, &theme,
+                                            );
+                                        }
+                                        if resp.on_hover_text(label).clicked() {
+                                            picked = Some((emoji.clone(), clicked_with_shift(ui)));
+                                            clicked_cell = Some(n);
+                                        }
+                                    }
                                 }
                             }
-                        };
-                        if !frequent.is_empty() {
-                            let heading = crate::text::label(
-                                ui,
-                                texts::picker_frequent(),
-                                TextStyle::new(12.0, 500.0, 16.0 / 12.0),
-                                c.muted,
-                            );
-                            crate::widgets::announce(
-                                &heading,
-                                egui::Role::Heading,
-                                texts::picker_frequent(),
-                            );
-                            ui.add_space(8.0);
-                            section(ui, &frequent, 0);
-                            ui.add_space(8.0);
                         }
-                        section(ui, shown, frequent.len());
-                    });
+                    })
+                    .state
+                    .clamped_offset()
+                    .y;
+                if scrolled != state.scrolled {
+                    // The bar above was drawn for the place before.
+                    state.scrolled = scrolled;
+                    ui.ctx().request_repaint();
+                }
                 if clicked_cell.is_some() {
                     // The click took the keyboard from the search field: the
                     // arrows go on from the clicked cell (Shift kept it open).
                     state.active = clicked_cell;
                 }
-                if matches.len() > state.limit {
-                    let label = Block::single(
-                        ui,
-                        texts::picker_more(),
-                        TextStyle::new(14.0, 400.0, 20.0 / 14.0),
-                        c.text,
-                    );
-                    let (r, resp) = ui.allocate_exact_size(vec2(width, 38.0), Sense::click());
-                    ui.painter().rect(
-                        r,
-                        corner(4.0),
-                        Color32::TRANSPARENT,
-                        Stroke::new(1.0, c.text),
-                        StrokeKind::Inside,
-                    );
-                    label.paint(
-                        ui.painter(),
-                        pos2(r.center().x - label.width() / 2.0, r.top() + 9.0),
-                    );
-                    if resp.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if resp.clicked() {
-                        state.limit += 80;
-                    }
-                }
                 let note = texts::picker_licence(&d.version, &d.cldr);
-                let block =
-                    Block::single(ui, &note, TextStyle::new(12.0, 400.0, 16.0 / 12.0), c.muted);
+                let block = Block::single(ui, &note, NOTE, c.muted);
                 let (r, resp) = ui
                     .allocate_exact_size(Vec2::new(block.width(), block.height()), Sense::click());
                 block.paint(ui.painter(), r.min);
                 crate::widgets::link::underline(
                     ui.painter(),
-                    TextStyle::new(12.0, 400.0, 16.0 / 12.0),
+                    NOTE,
                     r.top(),
                     r.left(),
                     r.right(),
@@ -678,7 +988,7 @@ pub fn show(
     if let Some((emoji, keep_open)) = picked {
         return Some(PickerEvent::Picked { emoji, keep_open });
     }
-    if output.close_requested && !state.group_open {
+    if output.close_requested && !tone_open {
         return Some(PickerEvent::Closed);
     }
     None
@@ -709,7 +1019,7 @@ fn clicked_with_shift(ui: &Ui) -> bool {
 mod tests {
     use egui::{Key, Modifiers};
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
     use gelabber_i18n::{Locale, on_this_thread};
     use uuid::Uuid;
 
@@ -722,7 +1032,7 @@ mod tests {
     fn picker(frequent: &[&str], query: &str) -> Harness<'static, Picker> {
         let state = PickerState {
             query: query.to_owned(),
-            drawable: vec![true; data().entries.len()],
+            drawable: vec![true; data().glyphs.len()],
             frequent: Some(frequent.iter().map(|e| (*e).to_owned()).collect()),
             ..PickerState::default()
         };
@@ -762,8 +1072,13 @@ mod tests {
         }
     }
 
+    fn rows_of(sizes: &[usize], heading: bool) -> Vec<Row> {
+        grid_rows(sizes.iter().map(|size| (heading, *size)))
+    }
+
+    /// The web runs the same table (components/emojiGrid.test.ts).
     #[test]
-    fn grid_steps_by_rows_across_both_sections() {
+    fn grid_steps_by_rows_across_the_sections() {
         use Step::{Search, Stay, To};
         let table = [
             (&[3, 20][..], Key::ArrowDown, 1, To(4)),
@@ -781,21 +1096,87 @@ mod tests {
             (&[0, 20], Key::ArrowDown, 5, To(13)),
             (&[3, 20], Key::Enter, 1, Stay),
             (&[0, 0], Key::ArrowDown, 0, Stay),
+            (&[8, 3, 8], Key::ArrowDown, 7, To(10)),
+            (&[8, 3, 8], Key::ArrowDown, 10, To(13)),
         ];
-        for (sections, key, index, step) in table {
-            assert_eq!(
-                grid_step(key, index, sections, 8),
-                step,
-                "{sections:?} {key:?} {index}"
-            );
+        for (sizes, key, index, step) in table {
+            for heading in [false, true] {
+                assert_eq!(
+                    grid_step(key, index, &rows_of(sizes, heading)),
+                    step,
+                    "{sizes:?} {key:?} {index}"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn the_section_at_the_top_edge_is_in_view() {
+        // Headings at 0, 76 and 152; the end at 232.
+        let rows = rows_of(&[3, 8, 1], true);
+        let at = |scrolled| section_in_view(&rows, scrolled, 200.0);
+        assert_eq!(at(0.0), Some(0));
+        assert_eq!(at(74.0), Some(0));
+        assert_eq!(at(76.0), Some(1));
+        // The last one though its heading is not at the top.
+        assert_eq!(at(200.0), Some(2));
+        assert_eq!(section_in_view(&[], 0.0, 0.0), None);
+    }
+
+    /// The web runs the same cases (messages/emojiData.test.ts).
+    #[test]
+    fn each_emoji_is_listed_once_with_its_skin_tones() {
+        let _german = on_this_thread(Locale::De);
+        let d = data();
+        let toned = |emoji: &str| {
+            emoji
+                .chars()
+                .any(|c| ('\u{1f3fb}'..='\u{1f3ff}').contains(&c))
+        };
+        assert!(d.entries.iter().all(|e| !toned(&d.glyphs[e.glyph].emoji)));
+        let people = d.groups.iter().position(|g| g == "Menschen und Körper");
+        let people = d.entries.iter().filter(|e| Some(e.group) == people);
+        assert_eq!(people.count(), 390);
+        assert_eq!((d.glyphs.len(), d.index.len()), (3963, 3963));
+        assert_eq!(d.groups.len(), GROUP_ICONS.len());
+    }
+
+    #[test]
+    fn the_search() {
+        let _german = on_this_thread(Locale::De);
+        let d = data();
+        let without = |query: &str, tone: usize, missing: &str| -> Vec<&str> {
+            let drawable: Vec<bool> = d.glyphs.iter().map(|g| g.emoji != missing).collect();
+            let found = find(d, query, tone, &drawable);
+            found.iter().map(|g| g.emoji.as_str()).collect()
+        };
+        let found = |query: &str, tone: usize| without(query, tone, "");
+        // Once, in the chosen tone.
+        assert_eq!(found("winkende hand", 0), ["👋"]);
+        assert_eq!(found("winkende hand", 4), ["👋🏾"]);
+        assert_eq!(found("konfettibombe", 4), ["🎉"]);
+        assert_eq!(without("winkende hand", 4, "👋🏾"), ["👋"]);
+        assert!(without("winkende hand", 4, "👋").is_empty());
+        // The variant a skin tone's name asks for, two tones too.
+        assert_eq!(found("winkende hand dunkle", 2), ["👋🏿"]);
+        assert_eq!(found("👋🏿", 0), ["👋🏿"]);
+        assert_eq!(found("handschlag mittlere dunkle", 2), ["🫱🏽‍🫲🏿", "🫱🏿‍🫲🏽"]);
+        // A part of "Hautfarbe" on the way to another word asks for none.
+        assert!(found("ha", 0).iter().all(|e| !e.contains('\u{1f3fb}')));
+    }
+
+    /// Whether the grid has the frequently used emoji.
+    fn has_section(harness: &Harness<'static, Picker>) -> bool {
+        harness
+            .query_by_role_and_label(egui::accesskit::Role::Heading, "Häufig verwendet")
+            .is_some()
     }
 
     #[test]
     fn a_new_user_has_no_section() {
         let _german = on_this_thread(Locale::De);
         let harness = picker(&[], "");
-        assert!(harness.query_by_label("Häufig verwendet").is_none());
+        assert!(!has_section(&harness));
         assert!(
             harness
                 .query_by_role_and_label(egui::accesskit::Role::Button, "grinsendes Gesicht")
@@ -807,7 +1188,7 @@ mod tests {
     fn the_section_comes_first_in_the_order_given() {
         let _german = on_this_thread(Locale::De);
         let mut harness = picker(&["🎉", "👍"], "");
-        assert!(harness.query_by_label("Häufig verwendet").is_some());
+        assert!(has_section(&harness));
         press(&mut harness, &[Key::ArrowDown, Key::Enter]);
         assert_eq!(harness.state().1, [picked("🎉", false)]);
         press(&mut harness, &[Key::ArrowRight, Key::Enter]);
@@ -824,10 +1205,10 @@ mod tests {
         let mut harness = picker(&["nope", "👍"], "");
         harness.state_mut().0.drawable[thumbs] = false;
         harness.run();
-        assert!(harness.query_by_label("Häufig verwendet").is_none());
+        assert!(!has_section(&harness));
         harness.state_mut().0.drawable[thumbs] = true;
         harness.run();
-        assert!(harness.query_by_label("Häufig verwendet").is_some());
+        assert!(has_section(&harness));
         press(&mut harness, &[Key::ArrowDown, Key::Enter]);
         press(&mut harness, &[Key::ArrowRight, Key::Enter]);
         assert_eq!(
@@ -840,7 +1221,7 @@ mod tests {
     fn the_section_hides_while_filtering() {
         let _german = on_this_thread(Locale::De);
         let harness = picker(&["👍"], "herz");
-        assert!(harness.query_by_label("Häufig verwendet").is_none());
+        assert!(!has_section(&harness));
     }
 
     #[test]
@@ -962,10 +1343,102 @@ mod tests {
         assert_eq!(harness.state().1, [PickerEvent::Closed]);
     }
 
+    fn button<'a>(harness: &'a Harness<'static, Picker>, name: &'a str) -> egui_kittest::Node<'a> {
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, name)
+    }
+
+    /// The marked category.
+    fn in_view(harness: &Harness<'static, Picker>) -> Option<&'static str> {
+        data().groups.iter().map(String::as_str).find(|name| {
+            button(harness, name).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+        })
+    }
+
+    #[test]
+    fn a_category_is_one_click_away_and_marked() {
+        let _german = on_this_thread(Locale::De);
+        let mut harness = picker(&[], "herz");
+        assert_eq!(in_view(&harness), None);
+        button(&harness, "Essen und Trinken").click();
+        harness.run();
+        // It ended the search, and the arrows go on there.
+        assert_eq!(in_view(&harness), Some("Essen und Trinken"));
+        press(&mut harness, &[Key::ArrowRight, Key::Enter]);
+        assert_eq!(harness.state().1, [picked("🍈", false)]);
+        press(&mut harness, &[Key::ArrowUp]);
+        assert_eq!(in_view(&harness), Some("Tiere und Natur"));
+        button(&harness, "Flaggen").click();
+        harness.run();
+        assert_eq!(in_view(&harness), Some("Flaggen"));
+    }
+
+    #[test]
+    fn the_grid_scrolls_through_every_category() {
+        let _german = on_this_thread(Locale::De);
+        let mut harness = picker(&["🎉"], "");
+        press(&mut harness, &[Key::ArrowDown]);
+        let cells = data().entries.len() + 1;
+        let seen = |h: &Harness<'static, Picker>, name: &str| {
+            let role = egui::accesskit::Role::Button;
+            h.query_by_role_and_label(role, name).is_some()
+        };
+        assert!(!seen(&harness, "Flagge: Wales"));
+        // Every row down, and the focused cell stays in view.
+        for _ in 0..cells.div_ceil(COLS) + 10 {
+            press(&mut harness, &[Key::ArrowDown]);
+            let (state, _) = harness.state();
+            let rows = state.active.expect("a cell");
+            assert!(rows < cells);
+        }
+        assert!(seen(&harness, "Flagge: Wales"));
+        assert_eq!(in_view(&harness), Some("Flaggen"));
+    }
+
+    #[test]
+    fn the_chosen_tone_applies_and_is_kept() {
+        let config = crate::platform::paths::testing::TempConfig::new("picker-tone");
+        let _german = on_this_thread(Locale::De);
+        let mut harness = picker(&["👍🏿"], "");
+        button(&harness, "Hautfarbe: Standard").click();
+        harness.run();
+        // Esc closes the six tones first.
+        press(&mut harness, &[Key::Escape]);
+        assert!(harness.query_by_label("Mittel").is_none());
+        assert_eq!(harness.state().1, []);
+        button(&harness, "Hautfarbe: Standard").click();
+        harness.run();
+        button(&harness, "Mittel").click();
+        harness.run();
+        button(&harness, "Hautfarbe: Mittel");
+        assert!(harness.query_by_label("Mitteldunkel").is_none());
+        harness.state_mut().0.query = "winkende".into();
+        harness.run();
+        button(&harness, "winkende Hand: mittlere Hautfarbe").click();
+        harness.run();
+        // What was used most stays as it was used.
+        harness.state_mut().0.query.clear();
+        harness.run();
+        button(&harness, "Daumen hoch: dunkle Hautfarbe").click();
+        harness.run();
+        assert_eq!(
+            harness.state().1,
+            [picked("👋🏽", false), picked("👍🏿", false)]
+        );
+        assert_eq!(
+            emoji_tone::get(&egui::Context::default(), Uuid::from_u128(1)),
+            3
+        );
+        drop(config);
+    }
+
     #[test]
     fn emoji_have_their_names() {
         let _german = on_this_thread(Locale::De);
         assert_eq!(label_of("👍"), Some("Daumen hoch"));
+        assert_eq!(
+            label_of("🫱🏽‍🫲🏿"),
+            Some("Handschlag: mittlere Hautfarbe, dunkle Hautfarbe")
+        );
         assert_eq!(label_of("nope"), None);
     }
 
@@ -976,16 +1449,16 @@ mod tests {
         let (de_groups, de_label) = {
             let _german = on_this_thread(Locale::De);
             let d = data();
-            (d.groups.clone(), d.entries[0].label.clone())
+            (d.groups.clone(), d.glyphs[0].label.clone())
         };
         let _english = on_this_thread(Locale::En);
         let d = data();
         assert_eq!(de_groups[0], "Gesichter und Gefühle");
         assert_eq!(d.groups[0], "Smileys & Emotion");
         assert_eq!(d.groups.len(), de_groups.len());
-        assert_eq!(d.entries[0].emoji, "😀");
+        assert_eq!(d.glyphs[0].emoji, "😀");
         assert_eq!(de_label, "grinsendes Gesicht");
-        assert_eq!(d.entries[0].label, "grinning face");
+        assert_eq!(d.glyphs[0].label, "grinning face");
         assert!(d.entries[0].haystack.contains("happy"));
     }
 

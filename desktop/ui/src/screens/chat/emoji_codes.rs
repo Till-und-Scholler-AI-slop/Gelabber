@@ -19,15 +19,15 @@ use crate::screens::settings::prefs;
 const SUGGESTED_MAX: usize = 8;
 
 pub struct Entry {
-    pub emoji: String,
+    emoji: String,
+    /// In the five skin tones, light to dark; empty without any.
+    skins: Vec<String>,
     german: String,
     english: String,
     /// Its codes and its names in both languages as short codes, and its
     /// search words, each between line breaks: "\nfire\nfeuer\n".
     names: String,
     keywords: String,
-    /// A variant in a skin tone, named after the emoji without one.
-    toned: bool,
 }
 
 impl Entry {
@@ -37,14 +37,25 @@ impl Entry {
             Locale::En => &self.english,
         }
     }
+
+    /// `skinIn`: the emoji in `tone`, where it has tones and `shown` takes
+    /// that one.
+    pub fn in_tone(&self, tone: usize, shown: impl Fn(&str) -> bool) -> &str {
+        tone.checked_sub(1)
+            .and_then(|at| self.skins.get(at))
+            .filter(|skin| shown(skin))
+            .unwrap_or(&self.emoji)
+    }
 }
 
-/// What a `:name:` stands for, by position in the entries; `None` where it
-/// names more than one emoji.
-type Names = HashMap<String, Option<usize>>;
+/// What a `:name:` stands for; `None` where it names more than one emoji.
+type Names = HashMap<String, Option<String>>;
 
 struct Index {
+    /// One per emoji, without the variants in a skin tone.
     entries: Vec<Entry>,
+    /// A toned emoji → the one without a tone.
+    base_of: HashMap<String, String>,
     /// The common codes and the names in German and in English.
     german: Names,
     /// The common codes and the English names.
@@ -91,45 +102,59 @@ fn build() -> Index {
         codes_of.entry(emoji).or_default().push(code);
     }
     let (mut german, mut english) = (Names::new(), Names::new());
-    let name = |map: &mut Names, word: &str, i: usize| {
+    let name = |map: &mut Names, word: &str, emoji: &str| {
         if !word.is_empty() {
             map.entry(word.to_owned())
-                .and_modify(|known| *known = known.filter(|k| *k == i))
-                .or_insert(Some(i));
+                .and_modify(|known| *known = known.take().filter(|k| k == emoji))
+                .or_insert_with(|| Some(emoji.to_owned()));
         }
     };
     let words = |value: &Value| -> Vec<String> {
         let words = value.as_array().into_iter().flatten();
         words.filter_map(Value::as_str).map(name_of).collect()
     };
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let label_en = |glyph: &Value| {
+        let label = &names["emoji"][glyph["emoji"].as_str().unwrap_or_default()][0];
+        text(if label.is_string() {
+            label
+        } else {
+            &glyph["label"]
+        })
+    };
     let mut entries = Vec::new();
-    for (i, e) in data["emoji"].as_array().into_iter().flatten().enumerate() {
-        let emoji = e["emoji"].as_str().unwrap_or_default().to_owned();
-        let label = e["label"].as_str().unwrap_or_default().to_owned();
-        let in_english = &names["emoji"][emoji.as_str()];
-        let label_en = in_english[0].as_str().unwrap_or(&label).to_owned();
-        let (de, en) = (name_of(&label), name_of(&label_en));
-        let codes = codes_of.remove(&emoji).unwrap_or_default();
-        for word in codes.iter().chain([&en]) {
-            name(&mut german, word, i);
-            name(&mut english, word, i);
+    let mut base_of = HashMap::new();
+    for e in data["emoji"].as_array().into_iter().flatten() {
+        let (emoji, label, english_label) = (text(&e["emoji"]), text(&e["label"]), label_en(e));
+        for glyph in std::iter::once(e).chain(emoji::variants(e)) {
+            let toned = text(&glyph["emoji"]);
+            let (de, en) = (name_of(&text(&glyph["label"])), name_of(&label_en(glyph)));
+            name(&mut german, &de, &toned);
+            name(&mut german, &en, &toned);
+            name(&mut english, &en, &toned);
+            base_of.insert(toned, emoji.clone());
         }
-        name(&mut german, &de, i);
+        let (de, en) = (name_of(&label), name_of(&english_label));
+        let codes = codes_of.remove(&emoji).unwrap_or_default();
+        for word in &codes {
+            name(&mut german, word, &emoji);
+            name(&mut english, word, &emoji);
+        }
         let mut keywords = words(&e["keywords"]);
-        keywords.extend(words(&in_english[1]));
+        keywords.extend(words(&names["emoji"][emoji.as_str()][1]));
+        let skins = e["skins"].as_array().into_iter().flatten();
         entries.push(Entry {
-            toned: emoji
-                .chars()
-                .any(|c| ('\u{1f3fb}'..='\u{1f3ff}').contains(&c)),
+            skins: skins.map(|skin| text(&skin["emoji"])).collect(),
             names: lines(codes.into_iter().chain([de, en])),
             keywords: lines(keywords),
             german: label,
-            english: label_en,
+            english: english_label,
             emoji,
         });
     }
     Index {
         entries,
+        base_of,
         german,
         english,
         emoticons: pairs(&codes["emoticons"]),
@@ -162,9 +187,8 @@ pub fn emoji_at(text: &str, caret: usize) -> Option<(usize, String)> {
 }
 
 /// `searchEmoji`: the emoji whose names or search words start with `query`,
-/// as far as `shown` takes them: those in `used` first and in its order,
-/// then by exact name, start of a name and search word. Skin tones come
-/// after every other match.
+/// as far as `shown` takes them: those in `used`, in any skin tone, first
+/// and in its order, then by exact name, start of a name and search word.
 pub fn search(
     query: &str,
     used: &[String],
@@ -172,12 +196,13 @@ pub fn search(
 ) -> Vec<&'static Entry> {
     let word = format!("\n{}", query.to_lowercase());
     let exact = format!("{word}\n");
-    let order: HashMap<&str, usize> = used
-        .iter()
-        .enumerate()
-        .map(|(at, emoji)| (emoji.as_str(), at))
-        .collect();
-    let mut found: Vec<_> = index()
+    let index = index();
+    let mut order: HashMap<&str, usize> = HashMap::new();
+    for (at, emoji) in used.iter().enumerate() {
+        let base = index.base_of.get(emoji).unwrap_or(emoji);
+        order.entry(base).or_insert(at);
+    }
+    let mut found: Vec<_> = index
         .entries
         .iter()
         .filter_map(|entry| {
@@ -191,7 +216,7 @@ pub fn search(
                 return None;
             };
             let used = order.get(entry.emoji.as_str()).copied();
-            Some(((used.unwrap_or(usize::MAX), entry.toned, rank), entry))
+            Some(((used.unwrap_or(usize::MAX), rank), entry))
         })
         .collect();
     found.sort_by_key(|(rank, _)| *rank);
@@ -222,8 +247,8 @@ fn code_at(src: &[char], i: usize) -> Option<(&'static str, usize)> {
         Locale::De => &index.german,
         Locale::En => &index.english,
     };
-    let entry = (*names.get(&name.to_lowercase())?)?;
-    Some((&index.entries[entry].emoji, end + 1 - i))
+    let emoji = names.get(&name.to_lowercase())?.as_deref()?;
+    Some((emoji, end + 1 - i))
 }
 
 /// The emoticon at `i` with a space, the end or punctuation behind it.
@@ -337,8 +362,8 @@ mod tests {
         }
     }
 
-    /// Used ones, then the exact name, the start of a name, search words;
-    /// skin tones last.
+    /// Used ones in any skin tone, then the exact name, the start of a
+    /// name, search words; each emoji once.
     #[test]
     fn the_search_ranks_its_matches() {
         let fire = found("fire", &[]);
@@ -346,9 +371,9 @@ mod tests {
         assert_eq!(at("🔥"), 0);
         assert!(at("🚒") < at("🎆"));
         assert_eq!(found("fire", &["🧨", "🍎", "🚒"])[..3], ["🧨", "🚒", "🔥"]);
-        assert_eq!(found("wave", &[])[0], "👋");
-        assert!(!found("wave", &[])[..3].contains(&"👋🏻"));
-        assert_eq!(found("waving_hand_light", &[]), ["👋🏻"]);
+        let wave = found("wave", &[]);
+        assert_eq!(wave.iter().filter(|e| e.starts_with('👋')).count(), 1);
+        assert_eq!(found("hand", &["👏🏽", "👋🏿", "👏"])[..2], ["👏", "👋"]);
         let shown = search("fire", &[], |emoji| emoji != "🔥");
         assert!(shown.iter().all(|e| e.emoji != "🔥"));
     }
@@ -387,6 +412,7 @@ mod tests {
         let _locale = on_this_thread(Locale::En);
         assert_eq!(convert(":daumen_hoch:", false), ":daumen_hoch:");
         assert_eq!(convert(":astronaut:", false), "🧑‍🚀");
+        assert_eq!(convert(":waving_hand_light_skin_tone:", false), "👋🏻");
     }
 
     #[test]
