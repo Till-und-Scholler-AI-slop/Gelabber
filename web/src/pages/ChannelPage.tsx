@@ -46,6 +46,7 @@ import { conversationPath } from "../messages/appLinks.ts";
 import { channelOptions } from "../messages/channelLinks.ts";
 import type { WideSearch } from "../messages/MessageSearch.tsx";
 import { mentionRoles } from "../messages/mentions.ts";
+import { useSearchRequest } from "../messages/searchRequest.ts";
 import { peekMessageJump, useMessageJump } from "../messages/messageJump.ts";
 import { ModeratesHere } from "../messages/spoilers.ts";
 import { channelPlace, usePlaceTitle } from "../messages/unreadIndicators.ts";
@@ -188,15 +189,17 @@ function VoiceChannel({
   pill: ReactNode;
 }) {
   useVoiceChatLink(channel.id);
-  const wanted = useMessageJump(
+  const jumpWanted = useMessageJump(
     (state) => state.jump?.channelId === channel.id,
+  );
+  const searchWanted = useSearchRequest(
+    (state) => state.request?.channelId === channel.id,
   );
   return (
     <VoiceChatFrame
       channelId={channel.id}
       channelName={channel.name}
-      // A message asked for from outside opens the chat at it.
-      wanted={wanted}
+      wanted={jumpWanted || searchWanted}
       stage={(toggle) => {
         const actions = (
           <>

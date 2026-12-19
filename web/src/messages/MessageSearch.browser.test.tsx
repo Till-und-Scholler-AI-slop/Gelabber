@@ -13,6 +13,7 @@ vi.mock("../blocks/queries.ts", async (importOriginal) => ({
 import { useSession } from "../auth/store.ts";
 import { MessagePane } from "../components/MessagePane.tsx";
 import type { WideSearch } from "./MessageSearch.tsx";
+import { requestSearch } from "./searchRequest.ts";
 import { rememberSearchesWide } from "./searchScope.ts";
 import type { Message } from "./types.ts";
 
@@ -297,6 +298,43 @@ describe("search across conversations", () => {
       page.getByRole("radiogroup", { name: "Wo gesucht wird" }).elements(),
     ).toHaveLength(0);
     expect(searches).toEqual(["/api/channels/c1/messages/search"]);
+  });
+});
+
+describe("a member's messages (GEL-144)", () => {
+  const ofServer = page.getByRole("searchbox", {
+    name: "Auf diesem Server suchen",
+  });
+  const shown = async () => {
+    await expect.element(ofServer).toHaveValue("from:bea ");
+    await expect.element(ofServer).toHaveFocus();
+    await expect.element(page.getByText("4 Treffer")).toBeVisible();
+    // Never limited to the channel, whatever this device remembers.
+    expect(searches).toEqual(["/api/servers/s1/messages/search"]);
+    expect(asked).toEqual([{ author: "p-bea", sort: "newest" }]);
+    // What a blocked person wrote stays folded.
+    await expect.element(page.getByText("Anzeigen")).toBeVisible();
+  };
+
+  it("opens the server's search with the channel", async () => {
+    rememberSearchesWide(false);
+    requestSearch("c1", "from:bea ");
+    await renderPane({ in: "server", serverId: "s1" });
+    await shown();
+  });
+
+  it("opens the server's search in the open channel", async () => {
+    rememberSearchesWide(false);
+    await renderPane({ in: "server", serverId: "s1" });
+    requestSearch("c2", "from:cem ");
+    requestSearch("c1", "from:bea ");
+    await shown();
+  });
+
+  it("leaves a search asked for in another channel alone", async () => {
+    requestSearch("c2", "from:bea ");
+    await renderPane({ in: "server", serverId: "s1" });
+    await expect.element(ofServer).toHaveValue("");
   });
 });
 

@@ -42,6 +42,8 @@ export const members = defineCatalog(
     "profile.edit": "Profil bearbeiten",
     "profile.message": "Nachricht senden",
     "profile.opening": "Unterhaltung wird geöffnet…",
+    // For moderators: the server's search for what the member wrote (GEL-144).
+    "profile.messages": "Nachrichten von {name}",
 
     "moderation.title": "Moderation",
     "moderation.kick": "Vom Server entfernen",
@@ -114,6 +116,7 @@ export const members = defineCatalog(
     "profile.edit": "Edit profile",
     "profile.message": "Send message",
     "profile.opening": "Opening conversation…",
+    "profile.messages": "Messages by {name}",
 
     "moderation.title": "Moderation",
     "moderation.kick": "Remove from server",

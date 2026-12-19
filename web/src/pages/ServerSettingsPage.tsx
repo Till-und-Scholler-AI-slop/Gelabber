@@ -97,7 +97,7 @@ import {
   useUnbanMember,
   useUpdateServer,
 } from "../servers/queries.ts";
-import { SELECTION_MAX, mayModerate, maySelect } from "../servers/roles.ts";
+import { SELECTION_MAX, maySelect } from "../servers/roles.ts";
 import { safetyFormOf, safetyInput, validateName } from "../servers/rules.ts";
 import { TransferDialog } from "../servers/TransferDialog.tsx";
 import type { DirectoryLanguage } from "../discover/types.ts";
@@ -1231,12 +1231,20 @@ function MembersSection({
                   ) : null}
                 </>
               )}
-              {moderate && !mayModerate(server, me ?? "", member) ? (
-                // No "…" here: keep its column, so the badge and chips line up.
-                <span className="server-settings-row__menu-slot" aria-hidden />
-              ) : (
-                <MemberActionsMenu server={server} member={member} />
-              )}
+              <MemberActionsMenu
+                server={server}
+                member={member}
+                fallback={
+                  // Keeps the column of the "…", so the badge and chips
+                  // line up.
+                  moderate ? (
+                    <span
+                      className="server-settings-row__menu-slot"
+                      aria-hidden
+                    />
+                  ) : null
+                }
+              />
             </li>
           ))}
         </ul>

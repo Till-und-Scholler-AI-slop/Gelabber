@@ -52,6 +52,7 @@
   border-radius: var(--lr-radius-sm);
   font: var(--lr-type-ui);
   text-align: left;
+  overflow-wrap: anywhere;
   color: var(--lr-text);
   cursor: pointer;
 }
