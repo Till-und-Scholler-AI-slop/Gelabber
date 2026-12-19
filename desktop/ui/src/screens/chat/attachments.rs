@@ -14,7 +14,7 @@ use std::sync::Arc;
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use gelabber_call::Call;
 use gelabber_client::store::UploadState;
-use gelabber_client::{Attachment, Gif, LinkPreview, PreviewKind};
+use gelabber_client::{Attachment, Gif, LinkPreview, Message, PreviewKind, Timestamp};
 use gelabber_i18n::{chat as texts, common};
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -23,6 +23,7 @@ use crate::icons::{self, Icon};
 use crate::images::{Fit, ImageState, Images, MAX_PIXELS, TextState, cover_uv};
 use crate::text::{Block, TextStyle};
 use crate::theme::{Colors, Theme, contrast, corner, mix};
+use crate::widgets::tooltip::{Side, Tooltip};
 
 use super::pictures::{self, PICTURE_BOX, UNKNOWN_BOX_HEIGHT};
 use super::player::{self, AudioAction, FilePlayer, VoiceRow};
@@ -143,10 +144,11 @@ fn paint_progress(ui: &Ui, rect: Rect, radius: f32, state: UploadState) {
 
 /// What a click on a piece asks for.
 pub enum MediaAction {
-    /// Open a picture large (a URL the image cache knows).
-    Open(String, String),
-    /// Open a message's pictures large, at the one clicked.
-    Gallery(Vec<Picture>, usize),
+    /// Open a picture large, with the message's others to step through.
+    Open(Lightbox),
+    /// A right click on a file: the message's menu, with what it offers for
+    /// the file (GEL-132).
+    Menu(Box<Attachment>),
     /// Write or change the alt text of a picture of my message (#575).
     EditAlt {
         message: Uuid,
@@ -171,6 +173,39 @@ impl MediaAction {
             name: att.filename.clone(),
         }
     }
+
+    /// As asked for in `message`, which the viewer's bar is about.
+    pub fn of(mut self, message: &Message) -> Self {
+        if let Self::Open(view) = &mut self {
+            view.from = Some(Sender {
+                channel: message.channel_id,
+                message: message.id,
+                name: message.author.shown_name().to_owned(),
+                avatar: message.author.avatar_url.clone(),
+                at: message.created_at,
+            });
+        }
+        self
+    }
+}
+
+/// A right click on the file drawn in `rect`, also on what lies over it; one
+/// still on its way up has nothing to copy or save.
+pub(super) fn file_menu(ui: &Ui, rect: Rect, att: &Attachment) -> Option<MediaAction> {
+    (!att.id.is_nil()
+        && ui.input(|i| i.pointer.secondary_clicked())
+        && ui.rect_contains_pointer(rect))
+    .then(|| MediaAction::Menu(Box::new(att.clone())))
+}
+
+/// Who sent the pictures of the viewer, when, and with which message.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sender {
+    pub channel: Uuid,
+    pub message: Uuid,
+    pub name: String,
+    pub avatar: Option<String>,
+    pub at: Timestamp,
 }
 
 /// A picture the lightbox shows: the original, the 800 thumbnail to show
@@ -187,6 +222,14 @@ pub struct Picture {
     pub alt: Option<String>,
 }
 
+impl Picture {
+    /// Whether it is a file of a message, whose address can be copied and
+    /// which is served as a download; a preview's picture is neither.
+    fn is_attachment(&self) -> bool {
+        self.url.starts_with("/api/attachments/")
+    }
+}
+
 /// The lightbox (components/ImageLightbox.tsx): the pictures it steps
 /// through, the one shown, and how far it is zoomed in (1 = fitted).
 #[derive(Clone, Debug, PartialEq)]
@@ -196,6 +239,8 @@ pub struct Lightbox {
     pub zoom: f32,
     /// The picture's centre moved away from the stage's, in points.
     pub pan: Vec2,
+    /// The message it was opened in; none outside messages.
+    pub from: Option<Sender>,
 }
 
 impl Lightbox {
@@ -206,6 +251,7 @@ impl Lightbox {
             index,
             zoom: 1.0,
             pan: Vec2::ZERO,
+            from: None,
         }
     }
 
@@ -1240,17 +1286,19 @@ impl Media {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::ZoomIn);
                     }
                     if response.clicked() && !att.id.is_nil() {
-                        action = Some(MediaAction::Gallery(
+                        action = Some(MediaAction::Open(Lightbox::new(
                             gallery.clone(),
                             gallery_index(gallery, att),
-                        ));
+                        )));
                     }
+                    action = file_menu(ui, rect, att).or(action);
                 }
                 Piece::Failed { att, size } => {
                     let rect = Rect::from_min_size(pos2(origin.x, top), *size);
                     if let Some(a) = paint_failed(ui, images, att, rect, id.with(("failed", n))) {
                         action = Some(a);
                     }
+                    action = file_menu(ui, rect, att).or(action);
                 }
                 Piece::Grid {
                     cells,
@@ -1267,6 +1315,7 @@ impl Media {
                         } = cell;
                         let rect = rect.translate(vec2(origin.x, top));
                         let hidden = if i == last { *more } else { 0 };
+                        action = file_menu(ui, rect, att).or(action);
                         if failed(ui, images, att, url) {
                             let cell_id = id.with(("cell-failed", n, i));
                             if let Some(a) = paint_failed(ui, images, att, rect, cell_id) {
@@ -1313,10 +1362,10 @@ impl Media {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::ZoomIn);
                         }
                         if response.clicked() && !att.id.is_nil() {
-                            action = Some(MediaAction::Gallery(
+                            action = Some(MediaAction::Open(Lightbox::new(
                                 gallery.clone(),
                                 gallery_index(gallery, att),
-                            ));
+                            )));
                         }
                     }
                 }
@@ -1403,7 +1452,7 @@ fn paint_file(ui: &Ui, file: &FilePiece, at: Pos2, id: egui::Id) -> Option<Media
     if response.clicked() && !att.id.is_nil() && start_download(ui.ctx(), att.id) {
         action = Some(MediaAction::download(att));
     }
-    action
+    file_menu(ui, row, att).or(action)
 }
 
 /// `AttachmentText`: a `<details>` whose summary is the file line; open,
@@ -1534,23 +1583,88 @@ fn paint_text(
             link(ui, pos2(at.x + 1.0 + 12.0, pre.bottom() + 6.0), &mut action);
         }
     }
-    action
+    file_menu(ui, rect, &piece.att).or(action)
 }
+
 /// The largest zoom, as a multiple of the picture's actual size.
 const ZOOM_MAX: f32 = 4.0;
 
-/// The picture large over the window (components/ImageLightbox.tsx):
-/// filename, "n / m", "Herunterladen", close; Esc or a click beside it
-/// closes, ← and → (or the buttons at the sides) step through the
-/// message's pictures, the wheel zooms at the pointer, a click toggles
-/// the actual size and a drag moves a zoomed picture. The 800 thumbnail
-/// stands in until the original has loaded. Returns (close, download).
-pub fn lightbox(ctx: &egui::Context, images: &Images, view: &mut Lightbox) -> (bool, bool) {
+/// What the viewer's bar asks for, in the order of its buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ViewerAction {
+    Jump,
+    CopyImage,
+    CopyLink,
+    Download,
+    Close,
+}
+
+impl ViewerAction {
+    fn look(self) -> (Icon, &'static str) {
+        match self {
+            Self::Jump => (Icon::Chat, texts::lightbox_jump()),
+            Self::CopyImage => (Icon::Copy, texts::image_copy()),
+            Self::CopyLink => (Icon::Link, texts::place_link_copy()),
+            Self::Download => (Icon::Download, texts::attachment_download()),
+            Self::Close => (Icon::Close, common::close()),
+        }
+    }
+}
+
+/// Shows the viewer `slot` holds and does what its bar asks for. It closes
+/// for "Zur Nachricht springen", and the caller opens the message returned.
+pub fn show_lightbox(
+    ctx: &egui::Context,
+    app: &mut crate::app::AppCtx,
+    slot: &mut Option<Lightbox>,
+) -> Option<Sender> {
+    let view = slot.as_mut()?;
+    let action = lightbox(ctx, app.images, view)?;
+    let Some(shown) = view.current() else {
+        *slot = None;
+        return None;
+    };
+    let client = app.client;
+    match action {
+        ViewerAction::Close => *slot = None,
+        ViewerAction::Jump => return slot.take().and_then(|view| view.from),
+        ViewerAction::CopyImage => super::clipboard::copy_image(ctx, client, &shown.url),
+        ViewerAction::CopyLink => {
+            let address = client.http().url(&shown.url);
+            super::clipboard::copy_place_link(ctx, &address, app.toasts);
+        }
+        ViewerAction::Download => {
+            // An attachment as a download; a preview's picture as it is.
+            let url = if shown.is_attachment() {
+                format!("{}?download=1", shown.url)
+            } else {
+                shown.url.clone()
+            };
+            let name = if shown.name.is_empty() {
+                let file = shown.url.rsplit('/').next().unwrap_or("");
+                file.split('?').next().unwrap_or("")
+            } else {
+                &shown.name
+            };
+            download(ctx, client, &url, name);
+        }
+    }
+    None
+}
+
+/// The picture large over the window (components/ImageLightbox.tsx), under
+/// a bar with the sender, the time, the filename, "n / m" and the buttons
+/// of [`ViewerAction`]; Esc or a click beside it closes, ← and → (or the
+/// buttons at the sides) step through the message's pictures, the wheel zooms
+/// at the pointer, a click toggles the actual size and a drag moves a zoomed
+/// picture. The 800 thumbnail stands in until the original has loaded.
+fn lightbox(ctx: &egui::Context, images: &Images, view: &mut Lightbox) -> Option<ViewerAction> {
     let screen = ctx.content_rect();
-    let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-    let mut download = false;
+    let mut action = ctx
+        .input(|i| i.key_pressed(egui::Key::Escape))
+        .then_some(ViewerAction::Close);
     let Some(item) = view.current().cloned() else {
-        return (true, false);
+        return Some(ViewerAction::Close);
     };
     let many = view.items.len() > 1;
     let (left, right, zoom_in, zoom_out, reset) = ctx.input(|i| {
@@ -1719,73 +1833,97 @@ pub fn lightbox(ctx: &egui::Context, images: &Images, view: &mut Lightbox) -> (b
             ctx.data_mut(|d| d.insert_temp(caption_id, caption));
         }
         let white = Color32::WHITE;
+        let quiet = Color32::from_white_alpha(200);
         let style = TextStyle::new(14.0, 400.0, 1.5);
-        let close_rect = Rect::from_min_size(
-            pos2(screen.right() - 16.0 - 40.0, screen.top() + 10.0),
-            vec2(40.0, 40.0),
-        );
-        let dl = Block::single(ui, texts::attachment_download(), style, white);
-        let dl_rect = Rect::from_min_size(
-            pos2(
-                close_rect.left() - 16.0 - dl.width(),
-                close_rect.center().y - dl.height() / 2.0,
-            ),
-            dl.size(),
-        );
-        let mut title_right = dl_rect.left() - 16.0;
+        // The buttons, right-aligned in the order of the keys.
+        let buttons: Vec<ViewerAction> = [
+            (view.from.is_some(), ViewerAction::Jump),
+            (true, ViewerAction::CopyImage),
+            (item.is_attachment(), ViewerAction::CopyLink),
+            (true, ViewerAction::Download),
+            (true, ViewerAction::Close),
+        ]
+        .into_iter()
+        .filter_map(|(shown, button)| shown.then_some(button))
+        .collect();
+        let bar = Rect::from_min_size(screen.min, vec2(screen.width(), 56.0));
+        let mut x = bar.right() - 16.0 - buttons.len() as f32 * 48.0 + 8.0;
+        let mut title_right = x - 8.0;
+        let mut rings = Vec::new();
+        let mut hovered = false;
+        for button in buttons {
+            let (icon, label) = button.look();
+            let rect = Rect::from_min_size(pos2(x, bar.center().y - 20.0), Vec2::splat(40.0));
+            x += 48.0;
+            let id = egui::Id::unique("gelabber-lightbox-bar").with(label);
+            let response = ui.interact(rect, id, Sense::click());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+            let fill = if response.hovered() { 61 } else { 31 };
+            ui.painter()
+                .circle_filled(rect.center(), 20.0, Color32::from_white_alpha(fill));
+            icons::paint_centered(ui.painter(), icon, rect, 18.0, white);
+            Tooltip::new(label).on_hover(&response, Side::Below);
+            // The close button has the focus, not the first one.
+            if first && button == ViewerAction::Close {
+                response.request_focus();
+            }
+            rings.push((rect, response.has_focus(), 20.0));
+            hovered |= response.hovered();
+            if response.clicked() {
+                action = Some(button);
+            }
+        }
         if many {
             let count = Block::single(
                 ui,
                 &texts::lightbox_count(view.index + 1, view.items.len()),
                 style,
-                Color32::from_white_alpha(200),
+                quiet,
             );
-            let at = pos2(title_right - count.width(), dl_rect.top());
+            title_right -= count.width() + 8.0;
+            let at = pos2(title_right, bar.center().y - count.height() / 2.0);
             count.paint(ui.painter(), at);
-            title_right = at.x - 16.0;
+            title_right -= 8.0;
         }
-        let title_w = (title_right - screen.left() - 16.0).max(10.0);
-        let mut job = crate::text::job(&item.name, style, white, Some(title_w));
-        job.wrap.max_rows = 1;
-        job.wrap.break_anywhere = true;
-        Block::new(ui, job, style).paint(ui.painter(), pos2(screen.left() + 16.0, dl_rect.top()));
-        dl.paint(ui.painter(), dl_rect.min);
-        crate::widgets::link::underline(
-            ui.painter(),
-            style,
-            dl_rect.top(),
-            dl_rect.left(),
-            dl_rect.right(),
-            white,
-        );
-        let dl_resp = ui.interact(
-            dl_rect,
-            egui::Id::unique("gelabber-lightbox-dl"),
-            Sense::click(),
-        );
-        let close_resp = ui.interact(
-            close_rect,
-            egui::Id::unique("gelabber-lightbox-close"),
-            Sense::click(),
-        );
-        dl_resp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Link, true, texts::attachment_download())
-        });
-        close_resp
-            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, common::close()));
-        // The close button has the focus, not the download link.
-        if first {
-            close_resp.request_focus();
+        let mut left_edge = bar.left() + 16.0;
+        let line = |text: &str, style: TextStyle, color: Color32, width: f32| {
+            let mut job = crate::text::job(text, style, color, Some(width.max(10.0)));
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            Block::new(ui, job, style)
+        };
+        if let Some(from) = &view.from {
+            let avatar =
+                Rect::from_center_size(pos2(left_edge + 18.0, bar.center().y), Vec2::splat(36.0));
+            let url = from.avatar.as_deref();
+            super::row::paint_avatar(ui, images, avatar, &from.name, url, 14.0);
+            left_edge = avatar.right() + 8.0;
+            let width = title_right - left_edge;
+            let small = TextStyle::new(12.0, 400.0, 1.35);
+            let when = super::time::format_when(from.at, chrono::Utc::now());
+            let when = Block::single(ui, &when, small, quiet);
+            let name_style = TextStyle::new(14.0, 700.0, 1.35);
+            let name = line(&from.name, name_style, white, width - when.width() - 8.0);
+            let file = line(&item.name, small, white, width);
+            let top = bar.center().y - (name.height() + file.height()) / 2.0;
+            name.paint(ui.painter(), pos2(left_edge, top));
+            let beside = pos2(
+                left_edge + name.width() + 8.0,
+                top + name.height() - when.height() - 1.0,
+            );
+            when.paint(ui.painter(), beside);
+            file.paint(ui.painter(), pos2(left_edge, top + name.height()));
+            let text = Rect::from_min_size(pos2(left_edge, top), vec2(width.max(10.0), 36.0));
+            let sender = egui::Id::unique("gelabber-lightbox-sender");
+            let response = ui.interact(text, sender, Sense::hover());
+            let said = format!("{}, {}", from.name, super::time::format_full(from.at));
+            crate::widgets::announce(&response, egui::Role::Label, &said);
+        } else {
+            let name = line(&item.name, style, white, title_right - left_edge);
+            let at = pos2(left_edge, bar.center().y - name.height() / 2.0);
+            name.paint(ui.painter(), at);
         }
-        ui.painter()
-            .circle_filled(close_rect.center(), 20.0, Color32::from_white_alpha(31));
-        icons::paint_centered(ui.painter(), Icon::Close, close_rect, 18.0, white);
         let keyboard = crate::widgets::keyboard_focus(ui.ctx());
-        let mut rings = vec![
-            (close_rect, close_resp.has_focus(), 20.0),
-            (dl_rect, dl_resp.has_focus(), 3.0),
-        ];
-        let mut hovered = dl_resp.hovered() || close_resp.hovered();
         let mut stepped = 0;
         if many {
             for (by, label, x) in [
@@ -1839,18 +1977,17 @@ pub fn lightbox(ctx: &egui::Context, images: &Images, view: &mut Lightbox) -> (b
         if hovered {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        download = dl_resp.clicked();
         let on_image = ui
             .input(|i| i.pointer.interact_pos())
             .is_some_and(|p| image_rect.is_some_and(|r| r.contains(p)));
-        if close_resp.clicked() || (backdrop.clicked() && !on_image) {
-            close = true;
+        if backdrop.clicked() && !on_image {
+            action = Some(ViewerAction::Close);
         }
         if stepped != 0 {
             view.step(stepped);
         }
     });
-    (close, download)
+    action
 }
 
 /// `gifBox`: at most 320×240, rounded.
@@ -2463,7 +2600,7 @@ impl Card {
                         size: None,
                         alt: None,
                     };
-                    MediaAction::Gallery(self.images.iter().map(picture).collect(), n)
+                    MediaAction::Open(Lightbox::new(self.images.iter().map(picture).collect(), n))
                 });
             }
         }
@@ -2554,7 +2691,7 @@ impl PictureCard {
         }
         response
             .clicked()
-            .then(|| MediaAction::Open(self.image.clone(), self.name.clone()))
+            .then(|| MediaAction::Open(Lightbox::single(self.image.clone(), self.name.clone())))
     }
 }
 
@@ -2889,7 +3026,9 @@ mod tests {
             .click();
         harness.run_steps(2);
         match clicked.lock().take() {
-            Some(MediaAction::Gallery(items, 2)) => {
+            Some(MediaAction::Open(Lightbox {
+                items, index: 2, ..
+            })) => {
                 let urls: Vec<_> = items.iter().map(|item| item.url.as_str()).collect();
                 assert_eq!(urls, [0, 1, 2, 3].map(|n| format!("/api/previews/x/{n}")));
                 assert!(items.iter().all(|item| item.name == "Artikel"));
@@ -2978,9 +3117,10 @@ mod tests {
         harness.get_by_label("foto.png vergrößern").click();
         harness.run_steps(2);
         match clicked.lock().take() {
-            Some(MediaAction::Open(picture, name)) => {
-                assert_eq!(picture, "/api/previews/x/y");
-                assert_eq!(name, "foto.png");
+            Some(MediaAction::Open(view)) => {
+                let picture = view.current().expect("a picture");
+                assert_eq!(picture.url, "/api/previews/x/y");
+                assert_eq!(picture.name, "foto.png");
             }
             _ => panic!("the picture does not open large"),
         }

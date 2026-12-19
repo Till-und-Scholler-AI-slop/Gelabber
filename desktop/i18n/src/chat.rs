@@ -81,6 +81,10 @@ crate::strings! {
     /// kopieren" is the message's own link).
     menu_copy_link = "Linkadresse kopieren" | "Copy link address";
     menu_open_link = "Link öffnen" | "Open link";
+    /// The message's own link, beside "Link kopieren" of the file that was
+    /// right-clicked (GEL-132).
+    menu_copy_message_link = "Nachrichtenlink kopieren" | "Copy message link";
+    menu_open_original = "Original öffnen" | "Open original";
     menu_delete_hint = "Löschen (Umschalt: ohne Nachfrage)" | "Delete (Shift: without asking)";
 
     // The question before a link to another site opens (GEL-161).
@@ -256,6 +260,11 @@ crate::strings! {
     attachment_animated = "GIF" | "GIF";
     lightbox_previous = "Vorheriges Bild" | "Previous picture";
     lightbox_next = "Nächstes Bild" | "Next picture";
+    lightbox_jump = "Zur Nachricht springen" | "Jump to message";
+    image_copy = "Bild kopieren" | "Copy image";
+    image_copied = "Bild kopiert." | "Image copied.";
+    image_copy_failed = "Das Bild konnte nicht kopiert werden." | "Could not copy the image.";
+    image_save = "Bild speichern" | "Save image";
     alt_badge = "ALT" | "ALT";
     alt_show = "Alt-Text anzeigen" | "Show alt text";
     alt_add = "Alt-Text hinzufügen" | "Add alt text";

@@ -1262,14 +1262,18 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         if hovered || menu_open {
             new_bar = row::bar_rect(&cx, row_rect).map(|b| (item.msg.id, b));
         }
-        // The text lies over the row, and links over the text: a right click
-        // on them opens the menu too.
-        if (row_resp.secondary_clicked() || painted.text_menu || painted.link_menu.is_some())
+        // The text and files lie over the row, and links over the text: a
+        // right click on them opens the menu too.
+        if (row_resp.secondary_clicked()
+            || painted.text_menu
+            || painted.link_menu.is_some()
+            || painted.file_menu.is_some())
             && let Some(anchor) = row::more_rect(&cx, row_rect)
         {
             let target = row::MenuTarget {
                 link: painted.link_menu,
                 selection: crate::selection::at_press(ui.ctx()),
+                file: painted.file_menu,
             };
             actions.push(ListAction::Row(RowAction::Menu(
                 item.msg.id,

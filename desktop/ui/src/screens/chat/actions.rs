@@ -285,12 +285,9 @@ pub(super) fn row_action(
             }
         },
         RowAction::Media(media) => match media {
-            attachments::MediaAction::Open(url, name) => {
-                pane.lightbox = Some(attachments::Lightbox::single(url, name));
-            }
-            attachments::MediaAction::Gallery(items, index) => {
-                pane.lightbox = Some(attachments::Lightbox::new(items, index));
-            }
+            attachments::MediaAction::Open(view) => pane.lightbox = Some(view),
+            // The row's menu (`row::Painted::file_menu`).
+            attachments::MediaAction::Menu(_) => {}
             attachments::MediaAction::EditAlt {
                 message,
                 attachment,

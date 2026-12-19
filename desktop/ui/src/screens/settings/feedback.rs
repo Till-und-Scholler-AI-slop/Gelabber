@@ -351,15 +351,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         }
     }
 
-    if let Some(view) = s.lightbox.as_mut() {
-        let (close, download) = crate::screens::chat::attachments::lightbox(&ctx, app.images, view);
-        if let Some(url) = view.current().filter(|_| download).map(|i| i.url.clone()) {
-            crate::screens::chat::attachments::download(&ctx, app.client, &url, texts::image_alt());
-        }
-        if close {
-            s.lightbox = None;
-        }
-    }
+    crate::screens::chat::attachments::show_lightbox(&ctx, app, &mut s.lightbox);
 }
 
 /// A wrapped paragraph at the cursor, read out as it shows.

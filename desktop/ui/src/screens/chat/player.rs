@@ -295,7 +295,7 @@ impl VoiceRow {
                 }
             }
         }
-        action
+        attachments::file_menu(ui, rect, &self.att).or(action)
     }
 
     fn play_button(

@@ -281,7 +281,7 @@ Fixed panel: min-width 180, max-width `min(360px, 100vw − 16px)`, max-height `
 
 ### 2.5 Image lightbox (`components/ImageLightbox.tsx:22-87`, `components/chat.css:1081-1156`)
 
-Full-viewport modal dialog, transparent, padding `56px 16px 16px`, image centred: `max-width/height 100%`, `object-fit: contain`, radius 7. Backdrop `rgba(0,0,0,.85)`. Top bar fixed across the top: flex, centre, gap 16, padding `10px 16px`, 14px, colour `#fff`: filename (flex 1, ellipsis, title tooltip) → link **"Herunterladen"** (underlined, offset 2; after click shows "Download gestartet") only when downloadable → close button 40×40 circle, bg `rgba(255,255,255,.12)`, `CloseIcon 18`, aria "Schließen" (initial focus). Esc / click outside the image closes. Enter: opacity 0→1 240ms, image scale .97→1.
+Full-viewport modal dialog, transparent, padding `56px 16px 16px`, image centred: `max-width/height 100%`, `object-fit: contain`, radius 7. Backdrop `rgba(0,0,0,.85)`. Top bar: ui-chat.md §13.8 (GEL-132); "Herunterladen" shows "Download gestartet" after the click, and the initial focus is on "Schließen". Esc / click outside the image closes. Enter: opacity 0→1 240ms, image scale .97→1.
 
 ---
 

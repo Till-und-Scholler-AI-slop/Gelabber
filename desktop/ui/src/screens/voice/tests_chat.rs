@@ -569,6 +569,39 @@ fn a_voice_chats_file_in_shared_opens_the_chat() {
     });
 }
 
+/// GEL-132: "Zur Nachricht springen" of a picture opened from a card of the
+/// overview goes to the message's channel.
+#[test]
+fn a_cards_picture_jumps_to_its_message() {
+    let _config = TempConfig::new("voice-chat-overview-jump");
+    let mut png = Vec::new();
+    image::RgbaImage::new(300, 200)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .expect("png");
+    let rows = unread(json!([chat_row(2, 0)]));
+    let chat = replies(&rows);
+    let api = FakeApi::with_gateway(true, move |method, path, body| {
+        if path.starts_with("/attachments/") {
+            return Some(Reply::file(png.clone()));
+        }
+        let mut reply = chat(method, path, body)?;
+        if path == format!("/channels/{LOUNGE}/messages") {
+            reply.body["messages"][0]["attachments"] = json!([{
+                "id": "00000000-0000-4000-8000-0000000003f1", "filename": "strand.png",
+                "content_type": "image/png", "size": 2048, "width": 300, "height": 200,
+            }]);
+        }
+        Some(reply)
+    });
+    let mut harness = launcher(&api, &format!("/s/{HOME}"));
+    wait_for_label(&mut harness, "strand.png vergrößern");
+    wait_until_idle(&mut harness);
+    click(&mut harness, "strand.png vergrößern");
+    click_role(&mut harness, Role::Button, "Zur Nachricht springen");
+    wait_for(&mut harness, "the chat", chat_open);
+    assert!(harness.query_by_label("Zur Nachricht springen").is_none());
+}
+
 /// Design review F8: C shows and hides the chat, but not while typing.
 #[test]
 fn c_shows_and_hides_the_chat_but_not_while_typing() {
