@@ -620,7 +620,13 @@ export async function heldMedia(actor) {
         }
         window.__e2e.samplePhase = "native-stats-resolved";
         for (const [key, r] of stats.entries())
-          if (r.type === "inbound-rtp" && (r.kind ?? r.mediaType) === "video") {
+          // mediasoup's probation stream (SSRC 1234) is no publication, and its
+          // report appears only with its first packet.
+          if (
+            r.type === "inbound-rtp" &&
+            (r.kind ?? r.mediaType) === "video" &&
+            r.ssrc !== 1234
+          ) {
             videoRtpEntries++;
             if (Number.isInteger(r.framesDecoded) && r.framesDecoded >= 0) {
               availableKeys.push(`${peerIndex}:${key}`);
