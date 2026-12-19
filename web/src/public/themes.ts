@@ -6,9 +6,9 @@
 import { mix, themeVariables } from "../theme/model.ts";
 import { BUILTIN_THEMES, builtinTheme } from "../theme/presets.ts";
 
-/** What the public pages use of a theme: not Tailwind's names, and not the
- * font, which only the landing page's app takes over (`--app-font`). */
-const unused = /^(--color-|--font-|--radius-|--lr-role-|--lr-font$)/;
+/** What the public pages use of a theme: not Tailwind's names, not the
+ * colours of roles and code, and not the font, which only the landing page's app takes over (`--app-font`). */
+const unused = /^(--color-|--font-|--radius-|--lr-role-|--lr-code-|--lr-font$)/;
 
 function rules(id: string): string {
   const theme = builtinTheme(id);

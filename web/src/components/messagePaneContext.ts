@@ -28,11 +28,13 @@ export const BanAuthor = createContext<
   ((author: { id: string; name: string }) => void) | null
 >(null);
 
-/** What a row that was not sent offers besides "Verwerfen". */
+/** What a row that is not sent yet offers besides "Verwerfen". */
 export type AttemptActions = {
   retry: (attempt: SendAttempt) => void;
   /** Back into the composer, to change it before sending again. */
   edit: (attempt: SendAttempt) => void;
+  /** Stops its upload, and back into the composer. */
+  cancel: (attempt: SendAttempt) => void;
   canSendFiles: boolean;
 };
 export const AttemptActionsContext = createContext<AttemptActions | null>(null);

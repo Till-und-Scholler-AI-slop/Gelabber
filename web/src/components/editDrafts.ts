@@ -5,7 +5,12 @@
 import { create } from "zustand";
 
 import { scopeGeneration } from "../auth/scope.ts";
-import { fromWire, type MentionMember } from "../messages/mentions.ts";
+import {
+  fromWire,
+  type LinkedChannel,
+  type MentionMember,
+} from "../messages/mentions.ts";
+import type { ServerEmoji } from "../servers/types.ts";
 import { asGif, type Message } from "../messages/types.ts";
 
 type EditDraftState = {
@@ -44,7 +49,19 @@ export function setEditDraft(
   });
 }
 
-/** The newest message `meId` may edit: own, sent, not a GIF. */
+/** Whether an edit can change the message's text: not where it is a GIF
+ *  alone, a voice message, a poll or a line the server wrote. */
+export function hasText(message: Message): boolean {
+  return (
+    !message.poll &&
+    !message.system &&
+    (message.content !== "" ||
+      !(asGif(message.gif) || message.attachments.some((file) => file.voice)))
+  );
+}
+
+/** The newest message `meId` may edit: own, sent, with text to
+ *  change. */
 export function lastEditable(
   items: readonly Message[],
   meId: string | undefined,
@@ -54,20 +71,22 @@ export function lastEditable(
     (message) =>
       message.author.id === meId &&
       !message.id.startsWith("tmp:") &&
-      !asGif(message.gif),
+      hasText(message),
   );
 }
 
-/** Opens the message's edit from outside its row and gives it the keyboard.
- *  An edit that is already open keeps its text. */
+/** Opens the message's edit from outside its row and, unless `focus` is
+ *  false, gives it the keyboard. An edit that is already open keeps its
+ *  text. */
 export function openEdit(
   channelId: string,
   messageId: string,
   text: string,
+  focus = true,
 ): void {
   useEditDrafts.setState((state) => ({
     byMessage: { [messageId]: { channelId, text }, ...state.byMessage },
-    focus: messageId,
+    focus: focus ? messageId : state.focus,
   }));
 }
 
@@ -79,18 +98,25 @@ export function takeEditFocus(messageId: string): boolean {
   return true;
 }
 
-/** Opens the edit of the last message `meId` may edit, its mentions readable;
- *  returns its id, or null when there is none. */
+/** Opens the edit of the last message `meId` may edit, its mentions,
+ *  channels and the server's `emoji` readable; returns its id, or null when
+ *  there is none. */
 export function editLast(
   channelId: string,
   items: readonly Message[],
   meId: string | undefined,
   members: readonly MentionMember[],
   roles: readonly MentionMember[] = [],
+  channels: readonly LinkedChannel[] = [],
+  emoji: readonly ServerEmoji[] = [],
 ): string | null {
   const message = lastEditable(items, meId);
   if (!message) return null;
-  openEdit(channelId, message.id, fromWire(message.content, members, roles));
+  openEdit(
+    channelId,
+    message.id,
+    fromWire(message.content, members, roles, channels, emoji),
+  );
   return message.id;
 }
 

@@ -129,6 +129,37 @@ pub struct Colors {
     /// names sit on, rows on hover included; `None` keeps the name's own
     /// colour and shows the role's dot (GEL-321).
     pub role_names: [Option<Color32>; 12],
+    pub code: CodeColors,
+}
+
+/// `--lr-code-*`: code in messages (GEL-334), by the theme's mode. Every
+/// built-in theme takes them as they are; a custom one keeps them readable
+/// on its panel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CodeColors {
+    pub keyword: Color32,
+    pub string: Color32,
+    pub comment: Color32,
+    pub number: Color32,
+    pub function: Color32,
+    pub punctuation: Color32,
+}
+
+impl CodeColors {
+    fn on(panel: Color32, mode: Mode) -> Self {
+        let readable = |dark: u32, light: u32| {
+            let color = hex(if mode == Mode::Dark { dark } else { light });
+            ensure_contrast(color, &[panel], 4.5)
+        };
+        Self {
+            keyword: readable(0xc9a8f5, 0x7a3fb0),
+            string: readable(0x9bd18b, 0x2f6b2a),
+            comment: readable(0x9fa8ae, 0x5f666c),
+            number: readable(0xf2ab78, 0x9a4510),
+            function: readable(0x82bdf2, 0x1f5fa8),
+            punctuation: readable(0xb3bcc2, 0x50575d),
+        }
+    }
 }
 
 /// `--lr-radius-*` in px.
@@ -296,6 +327,7 @@ impl Theme {
             speaking: online,
             tiles,
             role_names,
+            code: CodeColors::on(c.panel, definition.mode),
         };
         let [xs, sm, md, lg, xl] = match definition.style {
             Style::Clear => [3.0, 5.0, 7.0, 10.0, 14.0],
@@ -753,6 +785,12 @@ mod tests {
             ("surface", h(c.surface)),
             ("text", h(c.text)),
             ("warning", h(c.warning)),
+            ("code-keyword", h(c.code.keyword)),
+            ("code-string", h(c.code.string)),
+            ("code-comment", h(c.code.comment)),
+            ("code-number", h(c.code.number)),
+            ("code-function", h(c.code.function)),
+            ("code-punctuation", h(c.code.punctuation)),
             ("radius", px(t.radius.md)),
             ("radius-xs", px(t.radius.xs)),
             ("radius-sm", px(t.radius.sm)),
@@ -898,6 +936,25 @@ mod tests {
             [c.live, c.on_live, c.live_text].map(h),
             ["#ac5642", "#ffffff", "#824335"]
         );
+    }
+
+    // web model.test.ts "keeps code readable on a custom theme's panel".
+    #[test]
+    fn code_reads_on_a_custom_panel() {
+        let mut definition = Definition::dark();
+        definition.colors.panel = hex(0x8a7f76);
+        let theme = Theme::from_definition(definition);
+        let c = theme.c.code;
+        for color in [
+            c.keyword,
+            c.string,
+            c.comment,
+            c.number,
+            c.function,
+            c.punctuation,
+        ] {
+            assert!(contrast(color, theme.c.panel) >= 4.5, "{}", h(color));
+        }
     }
 
     // Ristretto's accent is a salmon: Live turns pinker, past it, as in

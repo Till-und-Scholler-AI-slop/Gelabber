@@ -43,18 +43,37 @@ import {
 
 export { isUser, reportMalformed, resetMalformedReports } from "./shapes.ts";
 
-function isAttachment(value: unknown): boolean {
+const isVoice = (value: unknown) =>
+  record(value) && count(value.duration_ms) && text(value.waveform);
+
+export function isAttachment(value: unknown): boolean {
   return (
     record(value) &&
     text(value.id) &&
     text(value.filename) &&
     text(value.content_type) &&
-    count(value.size)
+    count(value.size) &&
+    absentOr(value.voice, isVoice)
   );
 }
 
 function isReaction(value: unknown): boolean {
   return record(value) && text(value.emoji) && texts(value.user_ids);
+}
+
+function isPoll(value: unknown): boolean {
+  return (
+    record(value) &&
+    listOf(
+      value.answers,
+      (answer) => record(answer) && text(answer.text) && count(answer.votes),
+    ) &&
+    flag(value.multiple) &&
+    count(value.voters) &&
+    text(value.ends_at) &&
+    textOrNull(value.ended_at) &&
+    absentOr(value.mine, (mine) => listOf(mine, count))
+  );
 }
 
 export const isMessage: Check<Message> = (value): value is Message =>
@@ -73,6 +92,11 @@ export const isMessage: Check<Message> = (value): value is Message =>
   texts(value.mentions) &&
   flag(value.mention_everyone) &&
   absentOr(value.mention_roles, texts) &&
+  absentOr(value.poll, isPoll) &&
+  absentOr(
+    value.system,
+    (line) => record(line) && text(line.kind) && record(line.params),
+  ) &&
   // Every message the server sends carries its revision, which orders it
   // against edits and events; only an unsent message lacks one, and that is
   // built here, never checked.
@@ -139,6 +163,7 @@ export const isMember: Check<Member> = (value): value is Member =>
   text(value.joined_at) &&
   text(value.role) &&
   texts(value.role_ids) &&
+  flag(value.deactivated) &&
   absentOr(value.status_text, textOrNull) &&
   absentOr(value.accent_color, textOrNull) &&
   absentOr(value.avatar_decoration, textOrNull) &&
@@ -171,6 +196,14 @@ const isRole: Check<ServerRole> = (value): value is ServerRole =>
   flag(value.mentionable) &&
   text(value.created_at);
 
+const isServerEmoji = (value: unknown) =>
+  record(value) &&
+  text(value.id) &&
+  text(value.name) &&
+  text(value.url) &&
+  textOrNull(value.uploader_id) &&
+  text(value.created_at);
+
 export const isServerDetail: Check<ServerDetail> = (
   value,
 ): value is ServerDetail =>
@@ -178,7 +211,9 @@ export const isServerDetail: Check<ServerDetail> = (
   listOf((value as Fields).categories, isCategory) &&
   listOf((value as Fields).channels, isChannel) &&
   listOf((value as Fields).members, isMember) &&
-  listOf((value as Fields).roles, isRole);
+  listOf((value as Fields).roles, isRole) &&
+  ((value as Fields).emoji === undefined ||
+    listOf((value as Fields).emoji, isServerEmoji));
 
 const isAuditPerson = (value: unknown) =>
   value === null ||

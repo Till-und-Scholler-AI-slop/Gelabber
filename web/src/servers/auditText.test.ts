@@ -38,6 +38,28 @@ describe("an audit entry's text", () => {
     expect(auditText(renamed).sentence).toBe("Ada renamed #allgemein to #chat");
   });
 
+  it("names the emoji added, renamed and deleted (GEL-349)", () => {
+    const of = (
+      action: string,
+      name: string,
+      changes: AuditEntry["changes"] = null,
+    ) => auditText(entry({ action, target: { id: "e1", name }, changes }));
+    expect(of("server.emoji_add", "party").sentence).toBe(
+      "Ada hat das Emoji party hinzugefügt",
+    );
+    expect(
+      of("server.emoji_rename", "fest", {
+        name: { old: "party", new: "fest" },
+      }),
+    ).toEqual({
+      sentence: "Ada hat das Emoji party in fest umbenannt",
+      changes: [],
+    });
+    expect(of("server.emoji_delete", "fest").sentence).toBe(
+      "Ada hat das Emoji fest gelöscht",
+    );
+  });
+
   it("names the role after the change and lists each other field", () => {
     const changed = auditText(
       entry({

@@ -86,6 +86,7 @@ const person = (
   username: user_id.toLowerCase(),
   avatar_url: null,
   joined_at: created_at,
+  deactivated: false,
   role,
   role_ids,
 });

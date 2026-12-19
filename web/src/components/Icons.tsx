@@ -506,6 +506,22 @@ export function PinIcon(props: IconProps) {
   );
 }
 
+export function StarIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9Z" />
+    </svg>
+  );
+}
+
+export function PollIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M5 21V10M12 21V4M19 21v-7" />
+    </svg>
+  );
+}
+
 export function CheckIcon(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -538,6 +554,14 @@ export function WarningIcon(props: IconProps) {
     <svg {...base(props)}>
       <path d="M10.3 3.9 2.4 17.6A2 2 0 0 0 4.1 20.6h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" />
       <path d="M12 9v4M12 17h.01" />
+    </svg>
+  );
+}
+
+export function PlayIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M7 5v14l12-7Z" fill="currentColor" />
     </svg>
   );
 }
@@ -695,6 +719,129 @@ export function ClockIcon(props: IconProps) {
     <svg {...base(props)}>
       <circle cx="12" cy="12" r="9" />
       <path d="M12 7v5l3 2" />
+    </svg>
+  );
+}
+
+export function BoldIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z" />
+    </svg>
+  );
+}
+
+export function ItalicIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M19 4h-9M14 20H5M15 4 9 20" />
+    </svg>
+  );
+}
+
+export function UnderlineIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M6 4v6a6 6 0 0 0 12 0V4M4 20h16" />
+    </svg>
+  );
+}
+
+export function StrikeIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M16 5.5C15 4.5 13.6 4 12 4c-2.8 0-5 1.5-5 4 0 1.6.9 2.7 2.3 3.4M8 18.5c1 1 2.4 1.5 4 1.5 2.8 0 5-1.5 5-4 0-.7-.2-1.4-.5-2M4 12h16" />
+    </svg>
+  );
+}
+
+export function SpoilerIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4 4l16 16M9.9 5.2A9.7 9.7 0 0 1 12 5c5 0 8.5 4 9.5 7a13 13 0 0 1-2.6 4M6.2 7.2A13 13 0 0 0 2.5 12c1 3 4.5 7 9.5 7 1.5 0 2.9-.4 4.1-1" />
+    </svg>
+  );
+}
+
+export function CodeIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="m8 7-5 5 5 5M16 7l5 5-5 5" />
+    </svg>
+  );
+}
+
+export function QuoteIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4 5v14M9 7h11M9 12h11M9 17h7" />
+    </svg>
+  );
+}
+
+export function FormatIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="m3 18 5-13 5 13M4.7 14h6.6M20.5 18v-7M20.5 14.5a3 3.5 0 1 1-6 0 3 3.5 0 0 1 6 0Z" />
+    </svg>
+  );
+}
+
+/** Emoji categories (GEL-347): animals and nature. */
+export function LeafIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M5 19C4 10 10 4 20 4c0 10-6 16-15 15Z" />
+      <path d="M5 19l8-8" />
+    </svg>
+  );
+}
+
+/** Food and drink. */
+export function CupIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M5 9h11v6a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5V9Z" />
+      <path d="M16 10h1.5a2.5 2.5 0 0 1 0 5H16M8 3v2.5M12.5 3v2.5" />
+    </svg>
+  );
+}
+
+/** Travel and places. */
+export function CarIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M5 16.5H3V13l3-1.5L8 7h6l3.5 4.5L21 13v3.5h-2M9 16.5h6" />
+      <circle cx="7" cy="16.5" r="2" />
+      <circle cx="17" cy="16.5" r="2" />
+    </svg>
+  );
+}
+
+/** Activities. */
+export function BallIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3 12h18M12 3v18M5.6 5.6a9 9 0 0 1 0 12.8M18.4 5.6a9 9 0 0 0 0 12.8" />
+    </svg>
+  );
+}
+
+/** Objects. */
+export function BulbIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M9 17c0-2-3-3.5-3-7.5a6 6 0 0 1 12 0c0 4-3 5.5-3 7.5H9ZM10 21h4" />
+    </svg>
+  );
+}
+
+/** Symbols. */
+export function HeartIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12 20S4 15 4 9a4.2 4.2 0 0 1 8-1.7A4.2 4.2 0 0 1 20 9c0 6-8 11-8 11Z" />
     </svg>
   );
 }

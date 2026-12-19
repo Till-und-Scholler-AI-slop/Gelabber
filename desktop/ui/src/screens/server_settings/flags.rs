@@ -12,6 +12,7 @@ use uuid::Uuid;
 use super::Load;
 use crate::app::AppCtx;
 use crate::rules::{Failure, failure_message};
+use crate::screens::chat::mentions;
 use crate::screens::settings::controls::{self, Status};
 use crate::task::{Pending, poll};
 use crate::text::{self, Block};
@@ -230,7 +231,7 @@ fn row(
         ui.set_width(inner);
         ui.spacing_mut().item_spacing = vec2(space::S2, space::S1_5);
         let at = flag.created_at.min(now);
-        let when = gelabber_i18n::intl::format_when((at - now).num_milliseconds());
+        let when = crate::screens::chat::time::format_from_now(at, now);
         let reason = crate::screens::shell::overlays::report::reason_label(flag.reason);
         let by = match &flag.reporter {
             Some(reporter) => texts::flags_by(&reporter.name),
@@ -256,7 +257,12 @@ fn row(
             ui.set_width(w);
             paragraph(ui, &place, text::UI.weight(600.0), c.text, w);
             if !snapshot.content.is_empty() {
-                paragraph(ui, &snapshot.content, text::BODY, c.text, w);
+                let content = app.client.with_state(|s| {
+                    let names = s.detail(server).map(mentions::server_names);
+                    let channels = mentions::known_channels(s);
+                    mentions::readable(&snapshot.content, &names.unwrap_or_default(), &channels)
+                });
+                paragraph(ui, &content, text::BODY, c.text, w);
             }
             for file in &snapshot.attachments {
                 paragraph(ui, file, text::META, c.muted, w);

@@ -243,6 +243,8 @@ How the bytes travel: see "MinIO on 443" (`ATTACHMENT_DELIVERY=redirect`, the de
 
 A message carries up to 10 files, by default at most 25 MiB each and 100 MiB together.
 
+**File types.** Users can share files of any type, programs included. Gelabber does not scan them for viruses and has no setting to block a type. It shows pictures (JPEG, PNG, GIF, WebP), common audio and video formats and small text files in the chat. Every other file is only a download, shown with its full name and size. HTML, SVG and XML are never shown in the browser. Gelabber removes location and other metadata from JPEG, PNG, GIF, WebP and HEIC/HEIF pictures only; other formats, such as AVIF or TIFF, keep it.
+
 **Largest file.** `API_ATTACHMENT_MAX_MB` sets the largest file in MiB, from 1 to 1024 (default `25`; other values stop the API at start). A message may then hold 100 MiB or one file of that size, whichever is larger: with `API_ATTACHMENT_MAX_MB=500` a message takes up to 500 MiB. Change it in `.env` and recreate the API (`docker compose up -d --no-deps --force-recreate api`). The web and desktop apps read the limit from the server when a chat opens, refuse a larger file before uploading it and name the limit ("Die Datei ist zu groß (max. 500 MB)."); apps older than v0.20 still check against 25 MiB, so they refuse a larger file before the server is asked. Keep in mind:
 
 - A proxy in front of Gelabber must let a request body of that size through on `/api` (Nginx: `client_max_body_size` one MiB above the setting) with `ATTACHMENT_DELIVERY=proxy`, and on the MinIO host with `redirect`, where the browser uploads to MinIO directly. Caddy, including the bundled one, has no limit.
@@ -289,17 +291,17 @@ A card whose image could not be fetched keeps its text (`link preview: card with
 
 ## GIFs
 
-GIF search and trending in chat and direct messages come from [KLIPY](https://klipy.com) and are off until `KLIPY_API_KEY` is set in `.env`. Without it `GET /api/gifs` reports `enabled: false`, the composer shows no GIF button and the search, trending and media routes answer 404.
+GIF search and trending in chat and direct messages come from [KLIPY](https://klipy.com) and are off until `KLIPY_API_KEY` is set in `.env`. Without it `GET /api/gifs` reports `enabled: false`, the composer shows no GIF button and the search, trending and media routes answer 404. Favourites and their stars are hidden, and kept for when the key is back.
 
-The API makes every KLIPY call itself and relays the GIF images from KLIPY's media hosts (`static*.klipy.com`) under `/api/gifs/media`; browsers and the desktop app talk only to Gelabber and never see the key. KLIPY sees each user only as a hash of the account ID and the key, not as a name or address. A sent GIF is an ordinary chat message that stores KLIPY's slug, size and media URLs; it does not touch voice signaling or the SFU.
+The API makes every KLIPY call itself and relays the GIF images from KLIPY's media hosts (`static*.klipy.com`) under `/api/gifs/media`; browsers and the desktop app talk only to Gelabber and never see the key. KLIPY sees each user only as a hash of the account ID and the key, not as a name or address. A sent GIF is an ordinary chat message that stores KLIPY's slug, title, size and media URLs; it does not touch voice signaling or the SFU. A favourite (at most 100 per account) stores the same in `gif_favourites`, never the picture; opening the list asks KLIPY nothing.
 
 KLIPY's terms require their written approval for server-side requests and for proxying or caching their media (developers@klipy.com). Get it before you set the key.
 
-Testing keys are limited to 100 requests per hour, shared by every user of the instance. Every search page, trending page and sent GIF is one request, so a handful of people looking for GIFs uses that up within minutes, and the picker then stays empty until the hour is over. A testing key is fine for trying GIFs out; for regular use, ask KLIPY for a production key.
+Testing keys are limited to 100 requests per hour, shared by every user of the instance. Every search page, trending page, sent GIF and new favourite is one request, so a handful of people looking for GIFs uses that up within minutes, and the picker then stays empty until the hour is over. A testing key is fine for trying GIFs out; for regular use, ask KLIPY for a production key.
 
 - `KLIPY_CONTENT_FILTER`: `off`, `low`, `medium` (default) or `high`.
 - `KLIPY_CACHE_SECS`: how long a search or trending page stays in Redis (default 600, `0` turns the cache off, at most 86400). The cache is shared by all users: the same search (case and extra spaces do not count) or trending page within that time costs no request and answers without waiting for KLIPY. Trending is then the same for everyone instead of KLIPY's per-user order. Only the result lists are cached, not the images.
-- `API_RATE_GIF_PER_MIN`: search, trending and sent GIFs (each a KLIPY API request) per user per minute (default 30, `0` turns the limit off). It is per user; it does not keep the whole instance under a testing key's 100 per hour.
+- `API_RATE_GIF_PER_MIN`: search, trending, sent GIFs and new favourites (each a KLIPY API request) per user per minute (default 30, `0` turns the limit off). It is per user; it does not keep the whole instance under a testing key's 100 per hour.
 - `API_RATE_GIF_MEDIA_PER_MIN`: image loads through the relay per user per minute (default 240, `0` turns the limit off). They go to KLIPY's media hosts, not its API. At most 128 relay streams run at once across all users; past that the relay answers 502.
 
 When KLIPY itself answers 429, the key's quota is used up for every user. The API logs it once, counts it as `gelabber_rate_limited_total{bucket="klipy"}` and stops asking KLIPY for as long as its `Retry-After` says (60 s without one, at most an hour). Meanwhile search, trending and sending a GIF answer at once with 503 `upstream_quota` and a `Retry-After`, and the picker says that the server's GIF quota is used up and when to try again, instead of loading. Cached pages are still served.
@@ -431,7 +433,6 @@ docker compose exec postgres psql -U gelabber gelabber -c "
 ```
 
 - **Password reset:** a reset link sets a new password, but signing in still takes the code.
-- **Older clients:** a v0.21 client cannot ask for the code. For an account with two-factor sign-in on, the v0.21 desktop app says that it needs an update, and a browser tab still open from before the upgrade shows an error until it is reloaded. Accounts without it sign in as before.
 
 Migration 0091 adds `user_totp` and `user_recovery_codes`. As with every migration, an older API binary does not start against the migrated database.
 
@@ -558,7 +559,7 @@ API_OPERATOR_CONTACT=mailto:abuse@example.org
 
 The page shows the mode but cannot change it; change `.env` and recreate the API.
 
-**Minimum age** is off by default. With `API_MIN_AGE` set to a whole number from `1` to `99` (for example `16`), "Registrieren" and the name step of a provider sign-in show a required checkbox "Ich bin mindestens 16 Jahre alt", and the API refuses a registration without it (`422 {"age_confirmed":"required"}`). No birth date is asked or stored; the account stores when it confirmed (`users.age_confirmed_at`). Any other value stops the API at start. Clients of v0.21 do not show the checkbox and still register until v0.23.
+**Minimum age** is off by default. With `API_MIN_AGE` set to a whole number from `1` to `99` (for example `16`), "Registrieren" and the name step of a provider sign-in show a required checkbox "Ich bin mindestens 16 Jahre alt", and the API refuses a registration without it (`422 {"age_confirmed":"required"}`). No birth date is asked or stored; the account stores when it confirmed (`users.age_confirmed_at`). Any other value stops the API at start.
 
 **Terms and privacy policy:** while terms or a privacy policy are published (see "Public pages"), both registration forms say "Wenn du ein Konto anlegst, akzeptierst du die Nutzungsbedingungen und die Datenschutzerklärung" with links, and the account stores when it registered so (`users.terms_accepted_at`, also in its data export). Without published pages the line is not shown and nothing is stored. Migration 0092 adds both columns.
 
@@ -698,7 +699,7 @@ Other people's messages, push keys, the password hash and session tokens are not
 
 **Deactivating an account** (Einstellungen → Sicherheit → Kontodaten) is the reversible step before deletion. It asks for the same confirmation and is refused while the account owns a server. Every session ends at once; messages, files, memberships and friends stay. Others see the account as deactivated on its profile card and in member lists, and cannot open a new DM with it, send it a friend request or hand it a server. Signing in again offers "Konto wiederherstellen", and then everything is as before. The operator account list shows it as "Deaktiviert" (filter "deactivated"). An operator's block wins: a disabled account cannot restore itself. With `API_ACCOUNT_RETENTION_DAYS` set, a deactivated account counts as unused like any other and is warned and deleted after that time.
 
-**Deleting an account** needs the account's password (wrong guesses count like failed sign-ins), or for an account without a password its address, typed within 10 minutes of signing in. Someone who owns a server must hand it to another member or delete it first; the deletion dialog offers both for each server ("Übergeben…", "Server löschen"), and the API answers `409 owns_servers` with those servers until then, blocked ones included. The person also chooses what becomes of their messages: they stay for the others without the name (the default), or they are deleted too. Clients before v0.22 offer no choice and promise full deletion, so their deletions delete the messages.
+**Deleting an account** needs the account's password (wrong guesses count like failed sign-ins), or for an account without a password its address, typed within 10 minutes of signing in. Someone who owns a server must hand it to another member or delete it first; the deletion dialog offers both for each server ("Übergeben…", "Server löschen"), and the API answers `409 owns_servers` with those servers until then, blocked ones included. The person also chooses what becomes of their messages: they stay for the others without the name (the default), or they are deleted too.
 
 What happens and when:
 
@@ -871,7 +872,7 @@ Each image keeps two layer caches in the registry: `buildcache`, which `publish-
 
 The slow local cache acceptance starts with `python3 backend/build/check-rust-cache.py --baseline-ref <commit-before-cache-change> --output /tmp/gelabber-rust-cache`. It checks source, shared, version, feature and test-only changes in buildx caches of their own and compares three different source rebuilds with the previous Dockerfiles. JSON and full logs contain the cache hits and the measured run times of the build stage, without image export; at least 20 percent improvement is checked. `--keep-images` then exports images from the unchanged source state for a separate readiness check. This runner belongs to local acceptance and does not run in CI.
 
-The Compose default is the published version `v0.22.0`. Existing release tags are not overwritten. MinIO independently uses the existing CE pin `RELEASE.2025-10-15T17-29-55Z`. Org packages can be private: `docker login ghcr.io` or build locally. All stack pins stay. The source build sets `CARGO_HTTP_CAINFO`. Behind a TLS-inspecting proxy the build stops when crates.io's certificate does not verify; `docker build --build-arg TRUST_PRESENTED_CRATES_CA=true` (or `docker compose build --build-arg TRUST_PRESENTED_CRATES_CA=true api media`) makes `backend/build/rust-build-ca.sh` trust the chain the proxy presents, for the build stage only.
+The Compose default is the published version `v0.23.0`. Existing release tags are not overwritten. MinIO independently uses the existing CE pin `RELEASE.2025-10-15T17-29-55Z`. Org packages can be private: `docker login ghcr.io` or build locally. All stack pins stay. The source build sets `CARGO_HTTP_CAINFO`. Behind a TLS-inspecting proxy the build stops when crates.io's certificate does not verify; `docker build --build-arg TRUST_PRESENTED_CRATES_CA=true` (or `docker compose build --build-arg TRUST_PRESENTED_CRATES_CA=true api media`) makes `backend/build/rust-build-ca.sh` trust the chain the proxy presents, for the build stage only.
 
 CI runs every area for each push to main, so that deploy/workflow changes have a definite CI SHA too. Pushes that arrive while a run is going wait in one queue, and GitHub keeps only the newest waiting run: the commits in between get no CI run and no images. A pull request runs only the areas its files touch (`.github/workflows/scripts/changes.py`); `ci-ok` sums them up. CI builds the touched images for a PR without pushing. The image workflow starts on main only after a successful `CI` push run of the same SHA; failed/cancelled CI starts no publish job.
 

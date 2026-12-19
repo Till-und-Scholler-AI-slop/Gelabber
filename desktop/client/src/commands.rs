@@ -12,10 +12,12 @@ mod mentions;
 mod messages;
 mod operator;
 mod reports;
+mod scheduled;
 mod servers;
 mod session;
 mod voice;
 
+pub use scheduled::ScheduledChange;
 use uuid::Uuid;
 
 use crate::Client;
@@ -195,3 +197,5 @@ pub(crate) fn record_locale(state: &mut State, locale: String) {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_polls;

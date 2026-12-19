@@ -13,13 +13,16 @@ use gelabber_client::{ChannelMessages, Message, ReadState, SendStatus, State};
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
+use super::draft_look::Names;
 use super::hold::{self, UnreadHold};
 use super::list_keys::{self, Drawn, Keys, Scroll};
-use super::mentions::{Member, Suggestion};
+use super::mentions::{self, Channels, Member};
+use super::own_emoji::OwnEmoji;
 use super::place::Place;
 use super::reactions;
 use super::row::{self, RowAction, RowCx, SendState};
 use super::start_note::{Audience, StartAction, StartNote};
+use super::suggest::{Source, Suggestions};
 use super::time;
 use crate::icons::{self, Icon};
 use crate::images::Images;
@@ -156,6 +159,9 @@ pub struct PaneState {
     pub menu_target: row::MenuTarget,
     pub picker: Option<Uuid>,
     pub confirm_delete: Option<Uuid>,
+    /// "Umfrage beenden?" is asked for this poll (GEL-90).
+    pub confirm_end_poll: Option<Uuid>,
+    pub poll_voters: Option<super::poll_dialogs::Voters>,
     pub revealed: HashMap<Uuid, HashSet<usize>>,
     pub copied: Option<(Uuid, usize, bool, f64)>,
     /// My optimistic reaction votes: (message, emoji) → (add, since).
@@ -206,6 +212,12 @@ pub struct PaneState {
 }
 
 impl PaneState {
+    /// Opens the editor on the message `id` with its `content`.
+    pub fn edit_message(&mut self, id: Uuid, content: &str, members: &[Member]) {
+        self.start_edit(id, mentions::from_wire(content, members));
+        self.edit_ui.picked = mentions::names_in(content, members);
+    }
+
     pub fn start_edit(&mut self, id: Uuid, draft: String) {
         self.editing = Some((id, draft));
         self.edit_ui = row::EditUi::default();
@@ -238,6 +250,10 @@ pub struct ListInput<'a> {
     pub names: &'a HashMap<String, String>,
     /// The server's roles, for their mentions (GEL-107); none in a DM.
     pub roles: &'a HashMap<Uuid, super::content::RoleTag>,
+    /// The channels the reader knows (GEL-338).
+    pub channels: &'a Channels,
+    /// The server's own emoji (GEL-349); none in a DM.
+    pub own: OwnEmoji<'a>,
     pub can_send: bool,
     pub can_react: bool,
     pub can_moderate: bool,
@@ -247,6 +263,7 @@ pub struct ListInput<'a> {
     pub start: Start,
     pub now: DateTime<Utc>,
     pub images: &'a Images,
+    pub call: &'a gelabber_call::Call,
     pub http: &'a gelabber_client::Http,
     /// For the invite cards' requests.
     pub client: &'a gelabber_client::Client,
@@ -259,6 +276,8 @@ pub struct ListInput<'a> {
     /// Shift is held and no message menu is open: my own messages' bars
     /// offer "Löschen".
     pub shift: bool,
+    /// Who the names of an edited message may stand for.
+    pub members: &'a [Member],
     /// Who the editor's `@…` suggestions offer, as the composer's.
     pub mentionable: &'a [Member],
     /// The colour of each author's highest role, by user id: a server
@@ -369,12 +388,13 @@ fn paint_fold(ui: &mut Ui, at: egui::Pos2, count: u64) -> egui::Response {
     )
 }
 
-/// `isContinued`: same author within 5 minutes, no reply.
+/// `isContinued`: same author within 5 minutes, no reply, and no line of the
+/// server's on either side.
 pub fn is_continued(previous: Option<&Message>, message: &Message) -> bool {
     let Some(previous) = previous else {
         return false;
     };
-    if message.reply.is_some() {
+    if message.reply.is_some() || message.system.is_some() || previous.system.is_some() {
         return false;
     }
     if previous.author.id != message.author.id {
@@ -476,17 +496,20 @@ fn pending_message(p: &gelabber_client::PendingMessage, state: &State) -> Messag
                 content_type: f.content_type.clone(),
                 size: f.data.len() as i64,
                 description: f.description.clone(),
+                voice: f.voice.clone(),
                 ..Default::default()
             })
             .collect(),
         reactions: Vec::new(),
-        gif: None,
+        gif: p.gif.as_ref().and_then(|g| g.gif.clone()),
         mentions: Vec::new(),
         mention_everyone: false,
         mention_roles: Vec::new(),
         reply: None,
         previews: Vec::new(),
         nonce: Some(p.nonce),
+        poll: None,
+        system: None,
     }
 }
 
@@ -495,8 +518,10 @@ struct Snap {
     intents: HashMap<(Uuid, String), (bool, f64)>,
     revealed: HashMap<Uuid, HashSet<usize>>,
     editing: Option<(Uuid, String)>,
+    /// Who was picked for the names of the draft being edited.
+    edit_picked: HashMap<String, Uuid>,
     edit_error: Option<String>,
-    edit_suggestions: Vec<Suggestion>,
+    edit_suggestions: Suggestions,
     copied: Option<(Uuid, usize, bool, f64)>,
     highlight: Option<(Uuid, f64)>,
     empty: HashSet<usize>,
@@ -522,8 +547,11 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         can_react: input.can_react,
         can_delete: mine || input.can_moderate,
         moderate_reactions: input.can_moderate,
+        can_end_poll: mine || input.can_moderate,
         me: input.me,
         names: input.names,
+        channels: input.channels,
+        own: input.own,
         roles: input.roles,
         now: input.now,
         revealed: snap.revealed.get(&m.id).unwrap_or(&snap.empty),
@@ -532,10 +560,19 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
             .filter(|(id, _, _, at)| *id == m.id && snap.now_t - at < 1.5)
             .map(|(_, i, ok, _)| (i, ok)),
         images: input.images,
-        reactions: reactions::displayed(&m.reactions, input.me, intent),
-        edit: edited.map(|(_, d)| d.as_str()),
+        call: input.call,
+        reactions: reactions::displayed(&m.reactions, input.me, intent, input.own.list),
+        poll: input.state.shown_poll(m),
+        edit: edited.map(|(_, text)| {
+            let names = Names {
+                members: input.members,
+                picked: &snap.edit_picked,
+                keywords: input.keywords,
+            };
+            names.of(text)
+        }),
         edit_error: snap.edit_error.as_deref().filter(|_| edited.is_some()),
-        edit_suggestions: edited.map_or(&[], |_| &snap.edit_suggestions),
+        edit_suggestions: edited.map_or(&super::suggest::NONE, |_| &snap.edit_suggestions),
         highlight: snap
             .highlight
             .filter(|(id, _)| *id == m.id)
@@ -554,12 +591,18 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
                 .http
                 .gif_media_url(g.still.as_deref().unwrap_or(&g.url))
         }),
+        // Not for a GIF still on its way.
+        star: m
+            .gif
+            .as_ref()
+            .filter(|_| input.actions && item.send.is_none())
+            .and_then(|g| super::gif::Star::of(input.state.gif_favourites.as_ref(), g)),
         actions: input.actions,
         quick: input.quick,
         shift: input.shift,
         pad_x: input.pad_x,
-        // Not for a message still on its way.
-        invites: if item.send.is_none() {
+        // Not for a message still on its way, nor for plain text.
+        invites: if item.send.is_none() && !m.is_plain() {
             input.invites.cards(input.client, &m.content)
         } else {
             Vec::new()
@@ -568,7 +611,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
     }
 }
 
-fn row_key(cx: &RowCx, item: &Item, width: f32) -> u64 {
+fn row_key(ctx: &egui::Context, cx: &RowCx, item: &Item, width: f32) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     width.to_bits().hash(&mut h);
     cx.pad_x.to_bits().hash(&mut h);
@@ -579,11 +622,29 @@ fn row_key(cx: &RowCx, item: &Item, width: f32) -> u64 {
     cx.msg.revision.hash(&mut h);
     cx.msg.edited_at.hash(&mut h);
     cx.msg.content.hash(&mut h);
+    cx.own.widths(ctx, &cx.msg.content).hash(&mut h);
+    if let Some(poll) = &cx.poll {
+        poll.hash(&mut h);
+        super::poll::foot(poll, cx.now).hash(&mut h);
+    }
+    cx.can_end_poll.hash(&mut h);
     for r in &cx.reactions {
         r.emoji.hash(&mut h);
         r.users.len().hash(&mut h);
+        cx.own.widths(ctx, &r.emoji).hash(&mut h);
     }
     cx.msg.attachments.len().hash(&mut h);
+    for att in &cx.msg.attachments {
+        // A file that plays is taller, and one that failed to play lower.
+        (
+            super::player::plays(cx.call, att),
+            cx.call.playback(att.id).is_some(),
+        )
+            .hash(&mut h);
+    }
+    for upload in cx.uploads.iter().flatten() {
+        std::mem::discriminant(upload).hash(&mut h);
+    }
     cx.msg.previews.len().hash(&mut h);
     cx.invites.len().hash(&mut h);
     format!("{:?}", cx.send).hash(&mut h);
@@ -592,6 +653,14 @@ fn row_key(cx: &RowCx, item: &Item, width: f32) -> u64 {
     cx.edit_error.is_some().hash(&mut h);
     cx.edit_suggestions.len().hash(&mut h);
     cx.revealed.len().hash(&mut h);
+    // A linked channel may get another name, and a relative time another
+    // text, while the row stays the same.
+    if cx.msg.content.contains("<#") {
+        cx.channels.len().hash(&mut h);
+    }
+    if cx.msg.content.contains("<t:") {
+        (cx.now.timestamp() / 60).hash(&mut h);
+    }
     h.finish()
 }
 
@@ -661,6 +730,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         let state = match &p.status {
             SendStatus::Sending => SendState::Sending {
                 visible: (input.now - p.created_at).num_milliseconds() >= 400,
+                uploading: p.uploading(),
             },
             SendStatus::Queued => SendState::Queued,
             SendStatus::Failed(_) => {
@@ -675,9 +745,10 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(100));
         }
-        // Only a send on its way shows its files' upload states; a failed
-        // row hides them (`.is-failed`).
-        let uploads = sending.then(|| (0..p.files.len()).map(|i| p.upload_state(i)).collect());
+        // Only a send that goes by itself shows its files' upload states; a
+        // failed row hides them (`.is-failed`).
+        let uploads =
+            (!p.stopped()).then(|| (0..p.files.len()).map(|i| p.upload_state(i)).collect());
         all.push((m, Some(state), uploads));
     }
     let refs: Vec<&Message> = all.iter().map(|(m, _, _)| *m).collect();
@@ -717,11 +788,20 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         intents: pane.intents.clone(),
         revealed: pane.revealed.clone(),
         editing: pane.editing.clone(),
+        edit_picked: pane.edit_ui.picked.clone(),
         edit_error: pane.edit_error.clone(),
-        edit_suggestions: pane.editing.as_ref().map_or_else(Vec::new, |(_, draft)| {
-            pane.edit_ui
-                .suggestions(draft, input.mentionable, input.me, input.keywords)
-        }),
+        edit_suggestions: pane
+            .editing
+            .as_ref()
+            .map_or_else(Suggestions::default, |(_, draft)| {
+                let source = Source {
+                    mentionable: input.mentionable,
+                    me: input.me,
+                    keywords: input.keywords,
+                    commands: None,
+                };
+                pane.edit_ui.suggestions(ui.ctx(), draft, &source)
+            }),
         copied: pane.copied,
         highlight: pane.highlight,
         empty: HashSet::new(),
@@ -736,7 +816,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             continue;
         }
         let cx = make_cx(item);
-        let key = row_key(&cx, item, width);
+        let key = row_key(ui.ctx(), &cx, item, width);
         let h = match pane.heights.get(&item.msg.id) {
             Some((k, h)) if *k == key => *h,
             _ => {
@@ -1121,7 +1201,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             .unwrap_or_else(|| row::layout(&child, &cx, width));
         if (layout.height - raw[i]).abs() > 0.01 {
             // An image arrived or the row changed under the cache key.
-            let key = row_key(&cx, item, width);
+            let key = row_key(ui.ctx(), &cx, item, width);
             pane.heights.insert(item.msg.id, (key, layout.height));
             ui.ctx().request_repaint();
         }
@@ -1807,8 +1887,9 @@ pub fn context_rows(
         intents: HashMap::new(),
         revealed: revealed.clone(),
         editing: None,
+        edit_picked: HashMap::new(),
         edit_error: None,
-        edit_suggestions: Vec::new(),
+        edit_suggestions: Suggestions::default(),
         copied: None,
         highlight: None,
         empty: HashSet::new(),

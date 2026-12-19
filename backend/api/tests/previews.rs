@@ -360,6 +360,22 @@ async fn wait_settled(pool: &PgPool, count: i64) {
     }
 }
 
+/// GEL-333: the address behind a link's own text, not one in that text.
+#[sqlx::test]
+async fn a_link_behind_its_own_text_gets_a_card(pool: PgPool) {
+    let (site, policy) = serve_site().await;
+    let (mut client, channel) = signed_in(pool, Some(LinkPreviews::with_policy(policy))).await;
+    let url = format!("{}/page", site.origin);
+    let text = format!("- Lies [das https://other.example/ hier]({url})");
+    let sent = post(&mut client, &channel, &text).await;
+    let id = sent["id"].as_str().unwrap();
+    let message = wait_previews(&mut client, &channel, id, Duration::from_secs(10)).await;
+    let previews = message["previews"].as_array().expect("previews");
+    assert_eq!(previews.len(), 1);
+    assert_eq!(previews[0]["url"], url);
+    assert_eq!(previews[0]["title"], "Kaffee & Kuchen");
+}
+
 #[sqlx::test]
 async fn a_link_gets_a_card_with_an_image_from_the_api(pool: PgPool) {
     let (site, policy) = serve_site().await;

@@ -1,4 +1,4 @@
-import type { KeyboardEvent, ReactNode, RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
@@ -15,6 +15,7 @@ import {
   TrashIcon,
   UnreadIcon,
 } from "./Icons.tsx";
+import { moveFocus } from "./menuKeys.ts";
 import { Popover } from "./ui/Popover.tsx";
 
 /** The quick row of the sheet, in this order. */
@@ -45,42 +46,22 @@ export type MessageActions = {
   remove?: (skipConfirm: boolean) => void;
 };
 
-/** Moves between the entries with the arrow keys, Pos1 and Ende. */
-function moveFocus(event: KeyboardEvent<HTMLElement>) {
-  const entries = [
-    ...event.currentTarget.querySelectorAll<HTMLElement>(
-      '[role="menuitem"]:not(:disabled)',
-    ),
-  ];
-  const at = entries.indexOf(document.activeElement as HTMLElement);
-  const next =
-    event.key === "ArrowDown" || event.key === "ArrowRight"
-      ? (at + 1) % entries.length
-      : event.key === "ArrowUp" || event.key === "ArrowLeft"
-        ? (at - 1 + entries.length) % entries.length
-        : event.key === "Home"
-          ? 0
-          : event.key === "End"
-            ? entries.length - 1
-            : null;
-  if (next === null || entries.length === 0) return;
-  event.preventDefault();
-  entries[next]?.focus();
-}
-
 /**
  * The entries: a row of quick reactions, then reply, edit, copy the text
  * and the link, mark unread, then flag, report, ban the author and delete
  * last. `mine`
  * marks the reactions the viewer already gave; picking one of those takes it
- * back. Every entry closes the menu through `onDone`.
+ * back. `link` is where the pressed link goes whose text is its own
+ * (GEL-333). Every entry closes the menu through `onDone`.
  */
 export function MessageActionItems({
   actions,
+  link,
   mine = [],
   onDone,
 }: {
   actions: MessageActions;
+  link?: string;
   mine?: readonly string[];
   onDone: () => void;
 }) {
@@ -110,6 +91,7 @@ export function MessageActionItems({
     ) : null;
   return (
     <div className="lr-message-menu" onKeyDown={moveFocus}>
+      {link ? <p className="lr-message-menu-address">{link}</p> : null}
       {actions.react ? (
         <div
           className="lr-message-menu-reactions"
@@ -201,6 +183,7 @@ export function MessageActionSheet({
   anchor,
   author,
   actions,
+  link,
   mine,
 }: {
   open: boolean;
@@ -208,6 +191,7 @@ export function MessageActionSheet({
   anchor: RefObject<HTMLElement | null>;
   author: string;
   actions: MessageActions;
+  link?: string;
   mine?: readonly string[];
 }) {
   const t = useT(chat);
@@ -221,7 +205,12 @@ export function MessageActionSheet({
       role="menu"
       className="lr-message-menu-host"
     >
-      <MessageActionItems actions={actions} mine={mine} onDone={onClose} />
+      <MessageActionItems
+        actions={actions}
+        link={link}
+        mine={mine}
+        onDone={onClose}
+      />
     </Popover>
   );
 }

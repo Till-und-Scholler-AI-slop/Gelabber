@@ -9,6 +9,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
 
+use crate::Voice;
+
 pub type Timestamp = DateTime<Utc>;
 
 /// The elements of a list that decode; the others are logged and left
@@ -65,6 +67,25 @@ where
     Ok(Option::<serde_json::Value>::deserialize(de)?.and_then(|v| serde_json::from_value(v).ok()))
 }
 
+/// A value this client cannot read is the type's default.
+fn lenient_default<'de, D, T>(de: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned + Default,
+{
+    Ok(serde_json::from_value(serde_json::Value::deserialize(de)?).unwrap_or_default())
+}
+
+/// A list that may be absent and, when empty in a live event, is `{}` (see
+/// [`lenient_vec`]).
+fn lenient_indexes<'de, D: Deserializer<'de>>(de: D) -> Result<Option<Vec<usize>>, D::Error> {
+    Ok(match Option::<serde_json::Value>::deserialize(de)? {
+        Some(serde_json::Value::Array(items)) => Some(lenient_items(items)),
+        Some(serde_json::Value::Object(_)) => Some(Vec::new()),
+        _ => None,
+    })
+}
+
 /// A whole answer that is a list (`GET /api/servers`, `/dms`, …), read
 /// element by element.
 #[derive(Clone, Debug, PartialEq)]
@@ -84,14 +105,11 @@ pub struct User {
     pub id: Uuid,
     pub email: String,
     pub name: String,
-    /// Unique on the instance, shown as `@lena` (GEL-269). `None` from a
-    /// v0.21 server (`Option`: remove in v0.23).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub username: Option<String>,
-    /// The person picked their username; `Some(false)`: the server made it
-    /// up, see [`User::username_to_pick`] (`Option`: remove in v0.23).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub username_chosen: Option<bool>,
+    /// Unique on the instance, shown as `@lena` (GEL-269).
+    pub username: String,
+    /// The person picked their username; `false`: the server made it up, see
+    /// [`User::username_to_pick`].
+    pub username_chosen: bool,
     pub avatar_url: Option<String>,
     pub created_at: Timestamp,
     pub bio: Option<String>,
@@ -109,9 +127,7 @@ impl User {
     /// The generated username of an account whose owner has not picked one
     /// yet (GEL-269).
     pub fn username_to_pick(&self) -> Option<&str> {
-        self.username
-            .as_deref()
-            .filter(|_| self.username_chosen == Some(false))
+        (!self.username_chosen).then_some(self.username.as_str())
     }
 }
 
@@ -146,9 +162,8 @@ pub enum EmailChange {
 pub struct PublicProfile {
     pub id: Uuid,
     pub name: String,
-    /// As [`User::username`] (`Option`: remove in v0.23).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub username: Option<String>,
+    /// As [`User::username`].
+    pub username: String,
     pub avatar_url: Option<String>,
     pub created_at: Timestamp,
     pub bio: Option<String>,
@@ -158,8 +173,7 @@ pub struct PublicProfile {
     pub banner_color: Option<String>,
     pub banner_url: Option<String>,
     pub avatar_decoration: Option<String>,
-    /// The account is deactivated (GEL-287); a v0.22 server leaves it out.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// The account is deactivated (GEL-287).
     pub deactivated: bool,
 }
 
@@ -243,8 +257,6 @@ pub struct AuthProviders {
     #[serde(deserialize_with = "lenient_list")]
     pub providers: Vec<AuthProvider>,
     /// Whether the instance takes passkeys ("Mit Passkey anmelden").
-    /// `false` from a server before v0.22; remove the default in v0.23.
-    #[serde(default)]
     pub passkeys: bool,
 }
 
@@ -255,25 +267,19 @@ pub struct SignInMethods {
     pub password: bool,
     #[serde(deserialize_with = "lenient_list")]
     pub providers: Vec<SignInProvider>,
-    /// `None` from a server before v0.22, which has no two-factor sign-in;
-    /// remove the option in v0.23.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub two_factor: Option<TwoFactor>,
-    /// Unavailable and none from a server before v0.22, which has no
-    /// passkeys; remove the default in v0.23.
-    #[serde(default, skip_serializing_if = "Passkeys::is_none")]
+    pub two_factor: TwoFactor,
     pub passkeys: Passkeys,
 }
 
 impl SignInMethods {
     /// Whether the account's changes ask for a code too.
     pub fn two_factor_on(&self) -> bool {
-        self.two_factor.as_ref().is_some_and(|t| t.since.is_some())
+        self.two_factor.since.is_some()
     }
 }
 
 /// The account's authenticator app ([`SignInMethods::two_factor`]).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TwoFactor {
     /// Whether this server can set one up (the operator gave it a key).
     pub available: bool,
@@ -290,13 +296,6 @@ pub struct Passkeys {
     /// Oldest first.
     #[serde(deserialize_with = "lenient_list")]
     pub registered: Vec<Passkey>,
-}
-
-impl Passkeys {
-    /// What a server without passkeys stands for.
-    pub fn is_none(&self) -> bool {
-        *self == Self::default()
-    }
 }
 
 /// One passkey or security key of the account.
@@ -507,7 +506,6 @@ pub struct RegistrationStatus {
     pub mode: RegistrationMode,
     /// `API_MIN_AGE` (GEL-251): a new account confirms it is at least this
     /// old; `None` asks nobody.
-    #[serde(default)]
     pub min_age: Option<u8>,
 }
 
@@ -945,9 +943,72 @@ pub struct ServerDetail {
     /// "Alle Mitglieder" is `member_permissions`, the owner is fixed.
     #[serde(deserialize_with = "lenient_list")]
     pub roles: Vec<ServerRole>,
+    /// The server's own emoji (GEL-349), by name. A v0.22 server has none
+    /// and leaves the field out; an `Option` until then, remove in v0.24.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_opt_list"
+    )]
+    pub emoji: Option<Vec<ServerEmoji>>,
+}
+
+/// A server's own emoji (GEL-349).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServerEmoji {
+    pub id: Uuid,
+    pub name: String,
+    /// Where its picture is, as a server icon's: loaded with the session.
+    pub url: String,
+    /// Absent once the uploader left the server.
+    pub uploader_id: Option<Uuid>,
+    pub created_at: Timestamp,
+}
+
+impl ServerEmoji {
+    /// What stands for it in a message's text and as a reaction. The id
+    /// says which; the name is the one it had then, for readers who do not
+    /// have it.
+    pub fn token(&self) -> String {
+        format!("<:{}:{}>", self.name, self.id)
+    }
+
+    /// `:name:`, what it is called wherever text names it.
+    pub fn code(&self) -> String {
+        format!(":{}:", self.name)
+    }
+}
+
+/// The id and the name in the token of a server's emoji ([`ServerEmoji::token`]);
+/// `None` for any other emoji.
+pub fn parse_emoji_token(emoji: &str) -> Option<(Uuid, &str)> {
+    let (name, id) = emoji
+        .strip_prefix("<:")?
+        .strip_suffix('>')?
+        .split_once(':')?;
+    let named = (2..=32).contains(&name.len())
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    // `parse_str` takes other spellings of an id too.
+    let id = Uuid::parse_str(id).ok().filter(|_| id.len() == 36)?;
+    named.then_some((id, name))
+}
+
+/// Whether two reactions are one: the same emoji, or the same one of a
+/// server under two names.
+pub fn same_reaction(a: &str, b: &str) -> bool {
+    a == b
+        || matches!(
+            (parse_emoji_token(a), parse_emoji_token(b)),
+            (Some((a, _)), Some((b, _))) if a == b
+        )
 }
 
 impl ServerDetail {
+    /// The server's own emoji; none from a server without the field.
+    pub fn own_emoji(&self) -> &[ServerEmoji] {
+        self.emoji.as_deref().unwrap_or_default()
+    }
+
     pub fn role(&self, id: Uuid) -> Option<&ServerRole> {
         self.roles.iter().find(|r| r.id == id)
     }
@@ -1177,9 +1238,8 @@ pub struct Channel {
 pub struct Member {
     pub user_id: Uuid,
     pub name: String,
-    /// As [`User::username`] (`Option`: remove in v0.23).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub username: Option<String>,
+    /// As [`User::username`].
+    pub username: String,
     pub avatar_url: Option<String>,
     pub joined_at: Timestamp,
     pub status_text: Option<String>,
@@ -1193,8 +1253,7 @@ pub struct Member {
     /// one's own row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_until: Option<Timestamp>,
-    /// The account is deactivated (GEL-287); a v0.22 server leaves it out.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// The account is deactivated (GEL-287).
     pub deactivated: bool,
 }
 
@@ -1710,9 +1769,8 @@ pub struct BlockedUser {
 pub struct FriendPerson {
     pub id: Uuid,
     pub name: String,
-    /// As [`User::username`] (`Option`: remove in v0.23).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub username: Option<String>,
+    /// As [`User::username`].
+    pub username: String,
     #[serde(default)]
     pub avatar_url: Option<String>,
 }
@@ -1813,9 +1871,8 @@ pub fn deleted_name(name: &str, deleted: bool) -> &str {
 pub struct ProfileUpdate {
     pub user_id: Uuid,
     pub name: String,
-    /// As [`User::username`] (`Option`: remove in v0.23).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub username: Option<String>,
+    /// As [`User::username`].
+    pub username: String,
     pub avatar_url: Option<String>,
     pub status_text: Option<String>,
     pub accent_color: Option<String>,
@@ -1876,9 +1933,64 @@ pub struct Message {
     /// Echo of the sender's attempt, on the create response and its event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nonce: Option<Uuid>,
+    /// The message is a poll (GEL-90); its `content` is the question.
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub poll: Option<Poll>,
+    /// The server wrote the message (GEL-90), not its author.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<SystemMessage>,
 }
 
 impl Message {
+    /// There is text to edit: a GIF alone has none, a voice message takes
+    /// none, and nobody edits a poll or a line of the server's.
+    pub fn text_editable(&self) -> bool {
+        self.voice().is_none()
+            && (self.gif.is_none() || !self.content.is_empty())
+            && !self.is_plain()
+    }
+
+    /// The voice message this is.
+    pub fn voice(&self) -> Option<&Voice> {
+        self.attachments.first()?.voice.as_ref()
+    }
+
+    /// `content` is plain text: no formatting, mentions or links in it.
+    pub fn is_plain(&self) -> bool {
+        self.poll.is_some() || self.system.is_some()
+    }
+
+    /// Takes a copy of this message from an answer or an event unless it is
+    /// older. An event for everyone leaves out which answers of a poll the
+    /// reader voted for: the known ones stay.
+    pub(crate) fn update(&mut self, mut incoming: Message) {
+        if incoming.is_newer_than(self) {
+            if let (Some(held), Some(poll)) = (&self.poll, &mut incoming.poll)
+                && poll.mine.is_none()
+            {
+                poll.mine = held.mine.clone();
+            }
+            *self = incoming;
+            return;
+        }
+        let same = incoming.revision == self.revision;
+        if let (Some(held), Some(poll)) = (&mut self.poll, incoming.poll)
+            && poll.mine.is_some()
+        {
+            // A vote hidden from everyone else (the peer blocked the voter)
+            // raises no revision.
+            if same {
+                *held = poll;
+            } else if held.mine.is_none() {
+                held.mine = poll.mine;
+            }
+        }
+    }
+
     /// The web's `newerMessage`: higher revision, else the later edit/create.
     pub fn is_newer_than(&self, other: &Message) -> bool {
         if self.revision != other.revision {
@@ -1905,7 +2017,128 @@ impl Message {
     pub fn reacted(&self, emoji: &str, user: Uuid) -> bool {
         self.reactions
             .iter()
-            .any(|r| r.emoji == emoji && r.user_ids.contains(&user))
+            .any(|r| same_reaction(&r.emoji, emoji) && r.user_ids.contains(&user))
+    }
+}
+
+/// A message's poll (GEL-90). The question is the message's `content`.
+#[derive(Clone, Debug, PartialEq, Hash, Serialize, Deserialize)]
+pub struct Poll {
+    pub answers: Vec<PollAnswer>,
+    pub multiple: bool,
+    /// How many people voted: what an answer's share is taken of.
+    pub voters: i64,
+    pub ends_at: Timestamp,
+    pub ended_at: Option<Timestamp>,
+    /// The answers the reader voted for, by index; absent on what goes to
+    /// everyone, see [`Message::update`].
+    #[serde(
+        default,
+        deserialize_with = "lenient_indexes",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub mine: Option<Vec<usize>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Hash, Serialize, Deserialize)]
+pub struct PollAnswer {
+    pub text: String,
+    pub votes: i64,
+}
+
+impl Poll {
+    pub fn voted(&self, answer: usize) -> bool {
+        self.mine.as_ref().is_some_and(|m| m.contains(&answer))
+    }
+
+    /// Ended by someone, or its time is over.
+    pub fn ended(&self, now: Timestamp) -> bool {
+        self.ended_at.is_some() || self.ends_at <= now
+    }
+
+    /// `answer` has the most votes: several on a tie, none without votes.
+    pub fn leads(&self, answer: usize) -> bool {
+        let votes = self.answers.get(answer).map_or(0, |a| a.votes);
+        votes > 0 && self.answers.iter().all(|a| a.votes <= votes)
+    }
+
+    /// The share of the voters who chose `answer`, in whole percent.
+    pub fn percent(&self, answer: usize) -> u32 {
+        let votes = self.answers.get(answer).map_or(0, |a| a.votes);
+        if self.voters <= 0 {
+            return 0;
+        }
+        (100.0 * votes as f64 / self.voters as f64)
+            .round()
+            .clamp(0.0, 100.0) as u32
+    }
+
+    /// The reader's answers after a click on `answer`: it goes when they
+    /// have it, and takes the place of the other in a single choice.
+    pub fn toggled(&self, answer: usize) -> Vec<usize> {
+        let mut mine = self.mine.clone().unwrap_or_default();
+        if self.voted(answer) {
+            mine.retain(|&a| a != answer);
+        } else {
+            if !self.multiple {
+                mine.clear();
+            }
+            mine.push(answer);
+            mine.sort_unstable();
+        }
+        mine
+    }
+
+    /// The poll as it reads once the reader's answers are `wanted`.
+    pub fn with_mine(&self, wanted: &[usize]) -> Poll {
+        let mut poll = self.clone();
+        for (index, answer) in poll.answers.iter_mut().enumerate() {
+            answer.votes += i64::from(wanted.contains(&index)) - i64::from(self.voted(index));
+        }
+        let voted = self.mine.as_ref().is_some_and(|m| !m.is_empty());
+        poll.voters += i64::from(!wanted.is_empty()) - i64::from(voted);
+        poll.mine = Some(wanted.to_vec());
+        poll
+    }
+}
+
+/// The poll of a new message, as its author sends it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NewPoll {
+    pub question: String,
+    pub answers: Vec<String>,
+    pub multiple: bool,
+    pub duration_hours: u32,
+}
+
+/// `GET /api/messages/{id}/poll/votes/{answer}`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PollVoters {
+    #[serde(deserialize_with = "lenient_list")]
+    pub voters: Vec<Author>,
+}
+
+/// What a message of the server's tells. A kind this client does not know
+/// shows the message's `content`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SystemMessage {
+    pub kind: String,
+    #[serde(default)]
+    pub params: serde_json::Value,
+}
+
+impl SystemMessage {
+    /// `poll_ended`: the question and the answers that won, several on a
+    /// tie and none without votes.
+    pub fn poll_ended(&self) -> Option<(&str, Vec<&str>)> {
+        if self.kind != "poll_ended" {
+            return None;
+        }
+        let question = self.params.get("question")?.as_str()?;
+        // Not a list when empty in a live event, see `lenient_vec`.
+        let winners = self.params.get("winners").and_then(|w| w.as_array());
+        let winners = winners.into_iter().flatten().filter_map(|w| w.as_str());
+        Some((question, winners.collect()))
     }
 }
 
@@ -1935,6 +2168,9 @@ pub struct Attachment {
     /// The uploader's alt text (#575).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// A voice message (v0.23, GEL-309); absent on every other file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<Voice>,
 }
 
 /// One file of `GET /api/servers/{id}/attachments` (the overview's
@@ -1981,11 +2217,17 @@ pub struct Reply {
     pub excerpt: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_attachment: bool,
+    /// The original is a voice message of that length (v0.23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_ms: Option<u32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_gif: bool,
+    /// The original is a poll, its question the excerpt.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_poll: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReplyAuthor {
     pub id: Uuid,
     pub name: String,
@@ -2089,8 +2331,8 @@ pub struct MentionPage {
     pub has_more: bool,
 }
 
-/// `POST /api/channels/{id}/messages`. A GIF goes alone: empty content and
-/// no attachments.
+/// `POST /api/channels/{id}/messages`. A GIF takes text with it, but no
+/// attachments.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct NewMessage {
     pub content: String,
@@ -2109,14 +2351,118 @@ pub struct NewMessage {
     pub reply_mention: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nonce: Option<Uuid>,
+    /// A poll goes alone: no text, files or GIF with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<NewPoll>,
+}
+
+/// `POST /api/me/scheduled` (GEL-96): what a send would carry, without a
+/// GIF and a nonce, and when it goes out.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct NewScheduled {
+    pub channel_id: Uuid,
+    pub send_at: Timestamp,
+    #[serde(flatten)]
+    pub message: NewMessage,
+}
+
+/// `GET /api/me/scheduled`: the account's messages that are still to go out
+/// or could not, over all conversations.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct ScheduledList {
+    #[serde(deserialize_with = "lenient_list")]
+    pub messages: Vec<Scheduled>,
+    pub max: usize,
+}
+
+impl ScheduledList {
+    pub fn get(&self, id: Uuid) -> Option<&Scheduled> {
+        self.messages.iter().find(|m| m.id == id)
+    }
+
+    /// How many of `channel` wait, and how many could not be sent.
+    pub fn counts(&self, channel: Uuid) -> (usize, usize) {
+        let of = || {
+            self.messages
+                .iter()
+                .filter(move |m| m.channel_id == Some(channel))
+        };
+        let failed = of().filter(|m| m.failure.is_some()).count();
+        (of().count() - failed, failed)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Scheduled {
+    pub id: Uuid,
+    /// `None` once the conversation is deleted.
+    pub channel_id: Option<Uuid>,
+    #[serde(deserialize_with = "lenient_default")]
+    pub target: ScheduledTarget,
+    pub content: String,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub attachments: Vec<Attachment>,
+    pub reply_to: Option<Uuid>,
+    pub send_at: Timestamp,
+    pub created_at: Timestamp,
+    /// Why it could not be sent; it then stays in the list.
+    #[serde(default, deserialize_with = "scheduled_failure")]
+    pub failure: Option<ScheduledFailure>,
+}
+
+/// Where a scheduled message goes, as the server names it: the author may
+/// not see the conversation any more.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ScheduledTarget {
+    Channel {
+        /// `None` when the author no longer sees the channel.
+        server_id: Option<Uuid>,
+        server_name: String,
+        channel_name: String,
+    },
+    Dm {
+        /// `None` once the DM is gone.
+        peer: Option<Author>,
+    },
+    /// A kind this client does not know.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduledFailure {
+    NoAccess,
+    NoPermission,
+    Blocked,
+    PeerDeleted,
+    ServerBlocked,
+    MessageRequest,
+    AccountInactive,
+    Files,
+    TooLate,
+    /// Also any reason this client does not know.
+    Rejected,
+}
+
+fn scheduled_failure<'de, D>(de: D) -> Result<Option<ScheduledFailure>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Option::<serde_json::Value>::deserialize(de)?
+        .map(|v| serde_json::from_value(v).unwrap_or(ScheduledFailure::Rejected)))
 }
 
 /// The message a send answers, and whether the answer mentions its author
 /// like an @mention (GEL-228).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReplyTo {
     pub id: Uuid,
     pub mention: bool,
+    /// Not sent: the composer names it when an unsent reply comes back.
+    pub author: ReplyAuthor,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2124,6 +2470,18 @@ pub struct GifPick {
     pub slug: String,
     #[serde(default)]
     pub query: String,
+}
+
+/// A GIF picked to send: what the server needs, and what is shown until it
+/// answers.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PickedGif {
+    #[serde(flatten)]
+    pub pick: GifPick,
+    /// `None` in an unsent message an app before v0.23 stored, remove in
+    /// v0.24.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gif: Option<Gif>,
 }
 
 // ------------------------------------------------------- unread / read state
@@ -2395,6 +2753,35 @@ pub enum ReactionNotices {
     All,
 }
 
+/// How someone's typing looks to others (GEL-81): dots that bounce one
+/// after the other, all three brightening together, or standing still.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TypingStyle {
+    #[default]
+    Dots,
+    Pulse,
+    Still,
+}
+
+impl TypingStyle {
+    /// The style of a typing frame's `st`. Absent, or from a newer server
+    /// and unknown here, it is the default.
+    pub fn from_wire(st: Option<u8>) -> Self {
+        match st {
+            Some(1) => Self::Pulse,
+            Some(2) => Self::Still,
+            _ => Self::Dots,
+        }
+    }
+}
+
+/// `GET` and `PUT /api/me/typing-style`, both ways.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TypingStyleBody {
+    pub style: TypingStyle,
+}
+
 // ------------------------------------------------------ attachments, media
 
 /// `POST /api/channels/{id}/attachments`.
@@ -2403,6 +2790,9 @@ pub struct PresignRequest {
     pub filename: String,
     pub content_type: String,
     pub size: i64,
+    /// Makes the file a voice message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<Voice>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2439,6 +2829,46 @@ pub struct IceServer {
 pub struct GifStatus {
     pub enabled: bool,
     pub provider: Option<String>,
+    /// This server keeps favourites and takes a GIF together with text
+    /// (GEL-351). Absent from a server before v0.23, remove in v0.24.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub favourites: bool,
+}
+
+/// The GIFs the account keeps, newest first, and how many it may keep.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GifFavourites {
+    #[serde(deserialize_with = "lenient_list")]
+    pub gifs: Vec<Gif>,
+    pub max: usize,
+}
+
+impl GifFavourites {
+    /// The favourite that is `gif`, from a search, a message or the list.
+    pub fn kept(&self, gif: &Gif) -> Option<&Gif> {
+        let find = |slug: &str| self.gifs.iter().find(|kept| kept.slug == slug);
+        find(&gif.slug).or_else(|| find(base_slug(&gif.slug)))
+    }
+
+    pub fn full(&self) -> bool {
+        self.gifs.len() >= self.max
+    }
+}
+
+/// A GIF's lasting name, which messages and favourites have: Klipy's search
+/// appends a token of its own (`hello-hi-662--kgmD1VZja`). As the server's
+/// `klipy::base_slug`.
+pub(crate) fn base_slug(slug: &str) -> &str {
+    match slug.rsplit_once("--") {
+        Some((base, token))
+            if !base.is_empty()
+                && !token.is_empty()
+                && token.bytes().all(|b| b.is_ascii_alphanumeric()) =>
+        {
+            base
+        }
+        _ => slug,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2717,16 +3147,14 @@ pub struct DeviceSession {
     pub client: DeviceClient,
     pub os: DeviceOs,
     /// "133" of a browser, "0.22" of this app; `None` when the server does
-    /// not know it or is older than v0.22.
+    /// not know it.
     pub version: Option<String>,
     pub created_at: Timestamp,
     /// Moves with the session's renewal: right to the day, not the minute.
     pub last_used_at: Timestamp,
     /// The session of this app.
     pub current: bool,
-    /// A device the account did not use before, for a day after its sign-in;
-    /// a server older than v0.22 does not say.
-    #[serde(default)]
+    /// A device the account did not use before, for a day after its sign-in.
     pub new: bool,
 }
 
@@ -2753,7 +3181,7 @@ pub struct ExportOptions {
     pub servers: bool,
 }
 
-/// Everything, as the dialog starts and as servers before v0.22 build it.
+/// Everything, as the dialog starts.
 impl Default for ExportOptions {
     fn default() -> Self {
         Self {
@@ -2789,9 +3217,6 @@ pub struct ExportView {
     pub finished_at: Option<Timestamp>,
     pub expires_at: Option<Timestamp>,
     pub size_bytes: Option<u64>,
-    /// Servers before v0.22 send none of the fields below (the `default`:
-    /// remove in v0.23).
-    #[serde(default)]
     pub options: ExportOptions,
     pub failure: Option<ExportFailure>,
     /// From when on a new one can be requested, while this one is ready.
@@ -2813,17 +3238,10 @@ impl ExportView {
 pub struct ExportStatus {
     pub export: Option<ExportView>,
     pub mail: bool,
-    /// Servers before v0.22 send none (`Option`: remove in v0.23).
-    pub max_bytes: Option<u64>,
+    pub max_bytes: u64,
 }
 
 impl ExportStatus {
-    /// Whether the server builds only what a request chooses. One before
-    /// v0.22 ignores the choice and builds everything (remove in v0.23).
-    pub fn takes_options(&self) -> bool {
-        self.max_bytes.is_some()
-    }
-
     /// Pending or running: the page asks again every 10 s
     /// ([`EXPORT_POLL`]).
     pub fn building(&self) -> bool {
@@ -3617,7 +4035,16 @@ pub enum ServerFrame {
         snap: Option<Vec<PresenceEntry>>,
     },
     #[serde(rename = "y")]
-    Typing { s: Uuid, c: Uuid, u: Uuid, on: bool },
+    Typing {
+        s: Uuid,
+        c: Uuid,
+        u: Uuid,
+        on: bool,
+        /// The typist's style ([`TypingStyle::from_wire`]), absent for the
+        /// default and from a server before v0.23.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        st: Option<u8>,
+    },
     #[serde(rename = "ns")]
     NotificationSettings,
     #[serde(rename = "rd")]
@@ -3677,6 +4104,9 @@ pub enum ServerFrame {
     /// The user blocked or unblocked someone (#565): fetch the blocks.
     #[serde(rename = "bl")]
     Blocks,
+    /// The account's scheduled messages changed (GEL-96): fetch them.
+    #[serde(rename = "sc")]
+    Scheduled,
     /// What waits for the operators changed (GEL-172): fetch
     /// `/operator` again. Only operator accounts get it.
     #[serde(rename = "oc")]
@@ -4036,7 +4466,7 @@ mod tests {
 
     /// GEL-291: an author, a reply's author and a DM's other person whose
     /// account was deleted carry `deleted` and read as "Gelöschtes Konto";
-    /// without the field (every other person, and servers before v0.22)
+    /// without the field (every other person)
     /// they keep their name, and it is not written back.
     #[test]
     fn a_deleted_person_reads_as_a_deleted_account() {
@@ -4062,5 +4492,62 @@ mod tests {
         drop(_german);
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(peer.shown_name(), "Deleted user");
+    }
+
+    /// GEL-349: a server without emoji of its own and a v0.22 server, which
+    /// has no such field, are two things.
+    #[test]
+    fn a_server_tells_of_its_emoji_or_does_not() {
+        let mut detail = serde_json::json!({
+            "id": Uuid::nil(), "name": "W", "owner_id": Uuid::nil(), "icon_url": null,
+            "created_at": "2026-01-01T00:00:00Z", "role": "member", "permissions": [],
+            "default_notify_level": "all", "blocked": false, "member_permissions": [], "categories": [],
+            "channels": [], "members": [], "roles": []
+        });
+        let read = |detail: &serde_json::Value| -> ServerDetail {
+            serde_json::from_value(detail.clone()).unwrap()
+        };
+        assert_eq!(read(&detail).emoji, None);
+        assert!(read(&detail).own_emoji().is_empty());
+        detail["emoji"] = serde_json::json!([]);
+        assert_eq!(read(&detail).emoji, Some(Vec::new()));
+        let id = "00000000-0000-4000-8000-0000000000e1";
+        detail["emoji"] = serde_json::json!([{
+            "id": id, "name": "party", "url": "/api/server-emoji/s/e", "uploader_id": null,
+            "created_at": "2026-01-01T00:00:00Z"
+        }]);
+        let detail = read(&detail);
+        let token = format!("<:party:{id}>");
+        assert_eq!(detail.own_emoji()[0].token(), token);
+        // What the client writes, it reads again.
+        let written = serde_json::to_value(&detail).unwrap();
+        assert_eq!(read(&written), detail);
+    }
+
+    #[test]
+    fn an_emoji_token_is_read_by_its_id() {
+        let id = "0a000000-0000-4000-8000-0000000000e1";
+        let read = |token: String| {
+            parse_emoji_token(&token).map(|(id, name)| (id.to_string(), name.to_owned()))
+        };
+        let party = Some((id.to_owned(), "party".to_owned()));
+        assert_eq!(read(format!("<:party:{id}>")), party);
+        assert_eq!(read(format!("<:party:{}>", id.to_uppercase())), party);
+        for none in [
+            "\u{1f389}".to_owned(),
+            format!("<:p:{id}>"),
+            format!("<:{}:{id}>", "p".repeat(33)),
+            format!("<:par-ty:{id}>"),
+            format!("<:party:{}>", id.replace('-', "")),
+            format!("<:party:{id}> "),
+        ] {
+            assert_eq!(read(none.clone()), None, "{none}");
+        }
+        // A reaction is the same one under an older name.
+        assert!(same_reaction(
+            &format!("<:party:{id}>"),
+            &format!("<:fest:{id}>")
+        ));
+        assert!(!same_reaction(&format!("<:party:{id}>"), "\u{1f389}"));
     }
 }

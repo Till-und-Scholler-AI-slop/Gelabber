@@ -555,6 +555,10 @@ mod tests {
         assert!(!parse("<mailto:x.@here>").here);
         assert!(!parse("https://x`c`@here").here);
         assert!(!parse("(https://example.org/@here)").here);
+        // A link's own text is the link's, too (GEL-333).
+        assert!(!parse("[@here](https://example.org/)").here);
+        assert!(!parse("- [an @everyone](<https://example.org/>)").everyone);
+        assert!(parse("[@here](javascript:alert(1))").here);
         assert!(parse("ftp://x/?q=@here").here);
         assert!(parse("https://x.org\"@here").here);
         assert!(parse("xhttps://x.org?q=@here").here);

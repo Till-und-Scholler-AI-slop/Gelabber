@@ -3,7 +3,7 @@
 // U+1FAE8). The picker leaves out what the fonts here cannot draw.
 // Measured once per browser and emoji list, then remembered.
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 const STORAGE_KEY = "gelabber.emoji-missing";
 const SIZE = 24;
@@ -96,14 +96,18 @@ function saveMissing(version: string, missing: ReadonlySet<string>): void {
 }
 
 /** The emoji from `list` this device cannot draw. Empty until measured; the
- *  first measurement runs in slices after the picker opened. */
+ *  first measurement runs in slices once `list` is there. */
 export function useMissingEmoji(
-  list: readonly string[],
+  list: readonly string[] | null,
   version: string,
 ): ReadonlySet<string> {
-  const [missing, setMissing] = useState(() => readMissing(version) ?? NONE);
+  const known = useMemo(
+    () => (list ? readMissing(version) : null),
+    [list, version],
+  );
+  const [measured, setMeasured] = useState<ReadonlySet<string> | null>(null);
   useEffect(() => {
-    if (readMissing(version)) return;
+    if (!list || readMissing(version)) return;
     const probe = createProbe();
     if (!probe) return;
     const found = new Set<string>();
@@ -120,10 +124,10 @@ export function useMissingEmoji(
         return;
       }
       saveMissing(version, found);
-      setMissing(found);
+      setMeasured(found);
     };
     timer = setTimeout(slice, 0);
     return () => clearTimeout(timer);
   }, [list, version]);
-  return missing;
+  return measured ?? known ?? NONE;
 }

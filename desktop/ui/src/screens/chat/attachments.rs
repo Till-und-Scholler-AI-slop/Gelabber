@@ -2,15 +2,17 @@
 //! imageBox.ts, download.ts, GifPicker.tsx `GifMessageButton`,
 //! LinkPreviews.tsx; chat.css `.lr-attachments`, `.lr-gif`, `.lr-preview`):
 //! pictures (or the box saying one did not load), text files as a preview
-//! to open, every other file as a download, GIFs and link previews, each
-//! sized before its image arrives. Video and audio have no player here:
-//! they are downloads, as on the web where the browser cannot play them,
-//! and a direct video or audio link (GEL-159) opens in the system browser.
+//! to open, audio with a player (`player`), every other file as a download,
+//! GIFs and link previews, each sized before its image arrives. Video has no
+//! player here: it is a download, as on the web where the browser cannot
+//! play it, and a direct video or audio link (GEL-159) opens in the system
+//! browser.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use gelabber_call::Call;
 use gelabber_client::store::UploadState;
 use gelabber_client::{Attachment, Gif, LinkPreview, PreviewKind};
 use gelabber_i18n::{chat as texts, common};
@@ -23,6 +25,7 @@ use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 
 use super::pictures::{self, PICTURE_BOX, UNKNOWN_BOX_HEIGHT};
+use super::player::{self, AudioAction, FilePlayer, VoiceRow};
 
 /// `TEXT_PREVIEW_MAX`: larger text files are plain downloads.
 const TEXT_PREVIEW_MAX: i64 = 100 * 1024;
@@ -30,6 +33,11 @@ const TEXT_PREVIEW_MAX: i64 = 100 * 1024;
 const DOWNLOAD_STARTED: f64 = 4.0;
 /// `.lr-attachment-file` and the text summary: padding 7, a 13px line.
 const FILE_H: f32 = 35.5;
+/// What [`FILE_H`] adds to the name's line or lines.
+const FILE_PAD: f32 = FILE_H - 13.0 * 1.5;
+/// How much further in the name of an audio file starts: its button is
+/// wider than the paperclip.
+const PLAYER_INDENT: f32 = 6.0;
 const FILE_STYLE: TextStyle = TextStyle::new(13.0, 600.0, 1.5);
 const SIZE_STYLE: TextStyle = TextStyle::new(11.0, 400.0, 1.5);
 const STATE_STYLE: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
@@ -64,12 +72,73 @@ pub fn download_url(id: Uuid) -> String {
 }
 
 /// The upload state's words (`UploadState`), none once it arrived.
-pub fn upload_text(state: Option<UploadState>) -> Option<&'static str> {
-    match state? {
-        UploadState::Uploading => Some(texts::attachment_uploading()),
-        UploadState::Waiting => Some(texts::attachment_waiting()),
+pub fn upload_text(state: UploadState) -> Option<String> {
+    match state {
+        UploadState::Uploading { percent } => Some(texts::attachment_uploading(percent)),
+        UploadState::Waiting => Some(texts::attachment_waiting().to_owned()),
         UploadState::Done => None,
     }
+}
+
+pub(super) struct Upload {
+    state: UploadState,
+    text: String,
+    block: Block,
+    /// Room for "100 %" from the start: the line keeps its width, and the
+    /// name its line breaks, while the percents grow.
+    room: f32,
+}
+
+impl Upload {
+    fn layout(ui: &Ui, state: UploadState, color: Color32) -> Option<Self> {
+        let text = upload_text(state)?;
+        let block = Block::single(ui, &text, SIZE_STYLE, color);
+        let room = match state {
+            UploadState::Uploading { .. } => {
+                let full = texts::attachment_uploading(100);
+                Block::single(ui, &full, SIZE_STYLE, color).width()
+            }
+            _ => block.width(),
+        };
+        Some(Self {
+            state,
+            text,
+            block,
+            room,
+        })
+    }
+
+    pub(super) fn room(&self) -> f32 {
+        self.room
+    }
+
+    pub(super) fn height(&self) -> f32 {
+        self.block.height()
+    }
+
+    /// The words at `at`, and the bar along the bottom of the file's `row`.
+    pub(super) fn paint(&self, ui: &Ui, at: Pos2, row: Rect) {
+        let inner = row.shrink(1.0);
+        let clip = ui.painter().with_clip_rect(inner.intersect(ui.clip_rect()));
+        self.block.paint(&clip, at);
+        status(ui, Rect::from_min_size(at, self.block.size()), &self.text);
+        paint_progress(ui, inner, 6.0, self.state);
+    }
+}
+
+/// The share of a file that is up (`.lr-attachment-progress`): a 3px bar
+/// along the bottom of `rect`, inside its rounded corners.
+fn paint_progress(ui: &Ui, rect: Rect, radius: f32, state: UploadState) {
+    let UploadState::Uploading { percent } = state else {
+        return;
+    };
+    let bar = Rect::from_min_size(
+        pos2(rect.left(), rect.bottom() - 3.0),
+        vec2(rect.width() * f32::from(percent) / 100.0, 3.0),
+    );
+    ui.painter()
+        .with_clip_rect(bar.intersect(ui.clip_rect()))
+        .rect_filled(rect, corner(radius), Theme::of(ui.ctx()).c.accent);
 }
 
 /// What a click on a piece asks for.
@@ -89,10 +158,12 @@ pub enum MediaAction {
     External(String),
     /// Fetch through the app's session and save where the user says, as `name`.
     Download { url: String, name: String },
+    /// Play, pause or go through an audio file.
+    Audio(Uuid, AudioAction),
 }
 
 impl MediaAction {
-    fn download(att: &Attachment) -> Self {
+    pub(super) fn download(att: &Attachment) -> Self {
         Self::Download {
             url: download_url(att.id),
             name: att.filename.clone(),
@@ -281,7 +352,7 @@ fn shown(ctx: &egui::Context) -> Arc<Mutex<Shown>> {
 }
 
 /// `useDownload`: whether the link of `id` says "Download gestartet".
-fn download_started(ctx: &egui::Context, id: Uuid) -> bool {
+pub(super) fn download_started(ctx: &egui::Context, id: Uuid) -> bool {
     let now = ctx.input(|i| i.time);
     let at = shown(ctx).lock().started.get(&id).copied();
     match at {
@@ -296,7 +367,7 @@ fn download_started(ctx: &egui::Context, id: Uuid) -> bool {
 }
 
 /// A press on a download link: it starts once, then rests for 4s.
-fn start_download(ctx: &egui::Context, id: Uuid) -> bool {
+pub(super) fn start_download(ctx: &egui::Context, id: Uuid) -> bool {
     if download_started(ctx, id) {
         return false;
     }
@@ -329,6 +400,7 @@ enum Piece {
         size: Vec2,
     },
     File(Box<FilePiece>),
+    Voice(Box<VoiceRow>),
     Text(Box<TextPiece>),
 }
 
@@ -337,24 +409,27 @@ struct Cell {
     url: String,
     /// Relative to the mosaic's top left corner.
     rect: Rect,
+    upload: Option<UploadState>,
 }
 
 struct FilePiece {
     att: Attachment,
     name: Block,
     size: Block,
-    upload: Option<(Block, &'static str)>,
+    upload: Option<Upload>,
     started: bool,
     width: f32,
     /// The link's name: what it shows.
     label: String,
+    /// Plays it; the name is the download.
+    player: Option<FilePlayer>,
 }
 
 struct TextPiece {
     att: Attachment,
     name: Block,
     size: Block,
-    upload: Option<(Block, &'static str)>,
+    upload: Option<Upload>,
     width: f32,
     open: bool,
     body: TextBody,
@@ -420,6 +495,7 @@ fn failed(ui: &Ui, images: &Images, att: &Attachment, url: &str) -> bool {
 pub fn layout(
     ui: &Ui,
     images: &Images,
+    call: &Call,
     attachments: &[Attachment],
     width: f32,
     uploads: Option<&[UploadState]>,
@@ -490,6 +566,7 @@ pub fn layout(
                 att: (*a).clone(),
                 url: pictures::inline_url(a, rect.size(), ppp),
                 rect,
+                upload: upload_of(a),
             })
             .collect();
         push(
@@ -504,10 +581,20 @@ pub fn layout(
     }
     let state = shown(ui.ctx());
     for a in attachments.iter().filter(|a| !is_image(&a.content_type)) {
-        let upload =
-            upload_text(upload_of(a)).map(|t| (Block::single(ui, t, SIZE_STYLE, c.muted), t));
-        let name = Block::single(ui, &a.filename, FILE_STYLE, c.text);
+        let upload = upload_of(a).and_then(|state| Upload::layout(ui, state, c.muted));
+        if let Some(voice) = &a.voice
+            && player::plays(call, a)
+        {
+            let row = VoiceRow::layout(ui, call, a, voice, upload, width);
+            push(
+                &mut pieces,
+                player::VOICE_HEIGHT,
+                Piece::Voice(Box::new(row)),
+            );
+            continue;
+        }
         if is_text(&a.content_type) && a.size <= TEXT_PREVIEW_MAX {
+            let name = Block::single(ui, &a.filename, FILE_STYLE, c.text);
             let size = Block::single(ui, &format_size(a.size), SIZE_STYLE, c.muted);
             let open = state.lock().open.get(&a.id).copied().unwrap_or(false);
             let width = width.min(560.0);
@@ -585,12 +672,34 @@ pub fn layout(
         } else {
             Block::single(ui, &format_size(a.size), SIZE_STYLE, c.muted)
         };
-        let upload_w = upload.as_ref().map_or(0.0, |(u, _)| 8.0 + u.width());
-        let w = (10.0 + 15.0 + 8.0 + name.width() + 8.0 + size.width() + upload_w + 12.0 + 2.0)
-            .min(width);
+        let upload_w = upload.as_ref().map_or(0.0, |u| 8.0 + u.room);
+        let player = FilePlayer::of(call, a);
+        // The button in the paperclip's place, and the download's arrow.
+        let player_w = if player.is_some() {
+            PLAYER_INDENT + 8.0 + 15.0
+        } else {
+            0.0
+        };
+        let around = 10.0 + 15.0 + 8.0 + 8.0 + size.width() + upload_w + player_w + 12.0 + 2.0;
+        let file_name = a.shown_name();
+        // The whole name, its extension too: a file can be a program
+        // (GEL-305).
+        let name = Block::wrapped(
+            ui,
+            &file_name,
+            FILE_STYLE,
+            c.text,
+            (width - around).max(FILE_STYLE.size),
+        );
+        let least = if player.is_some() {
+            player::FILE_WIDTH
+        } else {
+            0.0
+        };
+        let w = (around + name.width()).max(least).min(width);
         push(
             &mut pieces,
-            FILE_H,
+            FILE_PAD + name.height() + player.as_ref().map_or(0.0, FilePlayer::extra_height),
             Piece::File(Box::new(FilePiece {
                 att: a.clone(),
                 name,
@@ -600,13 +709,14 @@ pub fn layout(
                 width: w,
                 label: format!(
                     "{} {}",
-                    a.filename,
+                    file_name,
                     if started {
                         texts::attachment_download_started().to_owned()
                     } else {
                         format_size(a.size)
                     }
                 ),
+                player,
             })),
         );
     }
@@ -997,22 +1107,30 @@ fn paint_failed(
     action
 }
 
-/// The upload state over a picture's bottom-left corner.
-fn paint_upload_badge(ui: &Ui, rect: Rect, text: &str) {
+/// The upload state over a picture's bottom-left corner; the one going up
+/// takes the picture's width, with its bar (`.has-progress`).
+fn paint_upload_badge(ui: &Ui, rect: Rect, state: Option<UploadState>) {
+    let Some((state, text)) = state.and_then(|s| Some((s, upload_text(s)?))) else {
+        return;
+    };
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let block = Block::single(ui, text, SIZE_STYLE, c.muted);
-    let badge = Rect::from_min_size(
-        pos2(
-            rect.left() + 6.0,
-            rect.bottom() - 6.0 - block.height() - 4.0,
-        ),
-        vec2(block.width() + 12.0, block.height() + 4.0),
-    );
+    let block = Block::single(ui, &text, SIZE_STYLE, c.muted);
+    let room = rect.width() - 12.0;
+    let (width, below) = match state {
+        UploadState::Uploading { .. } => (room, 5.0),
+        _ => ((block.width() + 12.0).min(room), 2.0),
+    };
+    let size = vec2(width, 2.0 + block.height() + below);
+    let badge = Rect::from_min_size(pos2(rect.left() + 6.0, rect.bottom() - 6.0 - size.y), size);
     ui.painter()
         .rect_filled(badge, corner(theme.radius.xs), c.panel.gamma_multiply(0.85));
-    block.paint(ui.painter(), pos2(badge.left() + 6.0, badge.top() + 2.0));
-    status(ui, badge, text);
+    block.paint(
+        &ui.painter().with_clip_rect(badge.intersect(ui.clip_rect())),
+        pos2(badge.left() + 6.0, badge.top() + 2.0),
+    );
+    paint_progress(ui, badge, theme.radius.xs, state);
+    status(ui, badge, &text);
 }
 
 /// `role="status"`: the words are read out (and found by tests).
@@ -1034,29 +1152,39 @@ fn paint_file_line(
     icon: Icon,
     name: &Block,
     size: &Block,
-    upload: Option<&(Block, &'static str)>,
+    upload: Option<&Upload>,
 ) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     icons::paint(
         ui.painter(),
         icon,
-        pos2(rect.left() + 11.0, rect.top() + FILE_H / 2.0 - 7.5),
+        pos2(rect.left() + 11.0, rect.center().y - 7.5),
         15.0,
         c.accent_text,
     );
-    let x = rect.left() + 11.0 + 15.0 + 8.0;
+    paint_file_words(ui, rect, 11.0 + 15.0 + 8.0, name, size, upload);
+}
+
+fn paint_file_words(
+    ui: &Ui,
+    rect: Rect,
+    indent: f32,
+    name: &Block,
+    size: &Block,
+    upload: Option<&Upload>,
+) {
+    let x = rect.left() + indent;
     let clip = ui
         .painter()
         .with_clip_rect(rect.shrink(1.0).intersect(ui.clip_rect()));
-    let mid = rect.top() + FILE_H / 2.0;
+    let mid = rect.center().y;
     name.paint(&clip, pos2(x, mid - name.height() / 2.0));
     let sx = x + name.width() + 8.0;
     size.paint(&clip, pos2(sx, mid - size.height() / 2.0 + 0.5));
-    if let Some((upload, text)) = upload {
+    if let Some(upload) = upload {
         let at = pos2(sx + size.width() + 8.0, mid - upload.height() / 2.0 + 0.5);
-        upload.paint(&clip, at);
-        status(ui, Rect::from_min_size(at, upload.size()), text);
+        upload.paint(ui, at, rect);
     }
 }
 
@@ -1071,8 +1199,6 @@ impl Media {
         id: egui::Id,
         text: &mut Option<egui::Response>,
     ) -> Option<MediaAction> {
-        let theme = Theme::of(ui.ctx());
-        let c = theme.c;
         let play = animate(ui);
         let mut action = None;
         for (n, (y, piece)) in self.pieces.iter().enumerate() {
@@ -1091,9 +1217,7 @@ impl Media {
                     paint_animated_badge(ui, att, url, rect);
                     paint_capped_badge(ui, images, url, Fit::Inline, rect);
                     let hovered = ui.rect_contains_pointer(rect);
-                    if let Some(text) = upload_text(*upload) {
-                        paint_upload_badge(ui, rect, text);
-                    }
+                    paint_upload_badge(ui, rect, *upload);
                     let response = ui.interact(rect, id.with(("image", n)), Sense::click());
                     response.widget_info(|| {
                         egui::WidgetInfo::labeled(
@@ -1133,7 +1257,12 @@ impl Media {
                 } => {
                     let last = cells.len().saturating_sub(1);
                     for (i, cell) in cells.iter().enumerate() {
-                        let Cell { att, url, rect } = cell;
+                        let Cell {
+                            att,
+                            url,
+                            rect,
+                            upload,
+                        } = cell;
                         let rect = rect.translate(vec2(origin.x, top));
                         let hidden = if i == last { *more } else { 0 };
                         if failed(ui, images, att, url) {
@@ -1155,6 +1284,7 @@ impl Media {
                         if hidden > 0 {
                             paint_more(ui, rect, hidden);
                         }
+                        paint_upload_badge(ui, rect, *upload);
                         let response = ui.interact(rect, id.with(("cell", n, i)), Sense::click());
                         response.widget_info(|| {
                             let label = if hidden > 0 {
@@ -1189,39 +1319,14 @@ impl Media {
                     }
                 }
                 Piece::File(file) => {
-                    let FilePiece {
-                        att,
-                        name,
-                        size,
-                        upload,
-                        started,
-                        width,
-                        label,
-                    } = &**file;
-                    let rect = Rect::from_min_size(pos2(origin.x, top), vec2(*width, FILE_H));
-                    let response = ui.interact(rect, id.with(("file", n)), Sense::click());
-                    response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Link, true, label.clone())
-                    });
-                    let fill = if response.hovered() { c.hover } else { c.panel };
-                    ui.painter().rect(
-                        rect,
-                        corner(7.0),
-                        fill,
-                        Stroke::new(1.0, c.border),
-                        StrokeKind::Inside,
-                    );
-                    let icon = if *started {
-                        Icon::Check
-                    } else {
-                        Icon::Paperclip
-                    };
-                    paint_file_line(ui, rect, icon, name, size, upload.as_ref());
-                    if response.hovered() && !started {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    if let Some(a) = paint_file(ui, file, pos2(origin.x, top), id.with(("file", n)))
+                    {
+                        action = Some(a);
                     }
-                    if response.clicked() && !att.id.is_nil() && start_download(ui.ctx(), att.id) {
-                        action = Some(MediaAction::download(att));
+                }
+                Piece::Voice(row) => {
+                    if let Some(a) = row.paint(ui, pos2(origin.x, top), id.with(("voice", n))) {
+                        action = Some(a);
                     }
                 }
                 Piece::Text(piece) => {
@@ -1234,6 +1339,69 @@ impl Media {
         }
         action
     }
+}
+
+/// A file's row, a download; an audio file also plays in it.
+fn paint_file(ui: &Ui, file: &FilePiece, at: Pos2, id: egui::Id) -> Option<MediaAction> {
+    let c = Theme::of(ui.ctx()).c;
+    let FilePiece {
+        att,
+        name,
+        size,
+        upload,
+        started,
+        width,
+        label,
+        player,
+    } = file;
+    let line = Rect::from_min_size(at, vec2(*width, FILE_PAD + name.height()));
+    let mut row = line;
+    row.max.y += player.as_ref().map_or(0.0, FilePlayer::extra_height);
+    let response = ui.interact(line, id, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, label.clone()));
+    let fill = if response.hovered() { c.hover } else { c.panel };
+    ui.painter().rect(
+        row,
+        corner(7.0),
+        fill,
+        Stroke::new(1.0, c.border),
+        StrokeKind::Inside,
+    );
+    if response.hovered() && !started {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let mut action = None;
+    if let Some(player) = player {
+        paint_file_words(
+            ui,
+            line,
+            11.0 + 15.0 + 8.0 + PLAYER_INDENT,
+            name,
+            size,
+            None,
+        );
+        let icon = if *started {
+            Icon::Check
+        } else {
+            Icon::Download
+        };
+        let end = pos2(line.right() - 12.0 - 15.0, line.center().y - 7.5);
+        icons::paint(ui.painter(), icon, end, 15.0, c.muted);
+        let button =
+            Rect::from_center_size(pos2(line.left() + 20.0, line.center().y), vec2(28.0, 28.0));
+        action = player.paint(ui, row, button, id);
+    } else {
+        let icon = if *started {
+            Icon::Check
+        } else {
+            Icon::Paperclip
+        };
+        paint_file_line(ui, line, icon, name, size, upload.as_ref());
+    }
+    if response.clicked() && !att.id.is_nil() && start_download(ui.ctx(), att.id) {
+        action = Some(MediaAction::download(att));
+    }
+    action
 }
 
 /// `AttachmentText`: a `<details>` whose summary is the file line; open,
@@ -1705,11 +1873,7 @@ pub fn paint_gif(
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let response = ui.interact(rect, id.with("gif"), Sense::click());
-    let label = if gif.title.is_empty() {
-        "GIF".to_owned()
-    } else {
-        texts::attachment_gif_title(&gif.title)
-    };
+    let label = super::gif::label(gif);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::Role::Button, true, texts::gif_animation_label(&label))
     });
@@ -2431,7 +2595,15 @@ mod tests {
             .build_ui(move |ui| {
                 crate::fonts::install(ui.ctx());
                 crate::theme::set(ui.ctx(), Theme::dark());
-                let media = layout(ui, &drawn, &attachments, 600.0, uploads.as_deref(), None);
+                let media = layout(
+                    ui,
+                    &drawn,
+                    player::tests::no_call(),
+                    &attachments,
+                    600.0,
+                    uploads.as_deref(),
+                    None,
+                );
                 if let Some(media) = media {
                     let mut text = None;
                     let _ = media.paint(
@@ -2758,13 +2930,23 @@ mod tests {
             attachment(0, "c.png", "image/png"),
         ];
         let uploads = vec![
-            UploadState::Uploading,
+            UploadState::Uploading { percent: 40 },
             UploadState::Waiting,
             UploadState::Waiting,
         ];
         let (mut harness, images) = harness(files, Some(uploads));
         settle(&mut harness, &images);
-        harness.get_by_label("Wird hochgeladen…");
+        harness.get_by_label("Wird hochgeladen … 40 %");
+        let file = harness.get_by_label("a.pdf 2 KB").rect();
+        let bar = bar(&harness);
+        assert_eq!(
+            (bar.left(), bar.bottom()),
+            (file.left() + 1.0, file.bottom() - 1.0)
+        );
+        assert!(
+            (bar.width() - (file.width() - 2.0) * 0.4).abs() < 0.5,
+            "{bar:?}"
+        );
         assert_eq!(harness.query_all_by_label("Wartet").count(), 2);
         // A picture still uploading is no failed picture.
         assert!(
@@ -2772,7 +2954,72 @@ mod tests {
                 .query_by_label("Bild konnte nicht geladen werden.")
                 .is_none()
         );
-        assert_eq!(upload_text(Some(UploadState::Done)), None);
+        assert_eq!(upload_text(UploadState::Done), None);
+    }
+
+    /// The painted progress bar: the only accent strip 3px high.
+    fn bar(harness: &egui_kittest::Harness<'_>) -> Rect {
+        let accent = Theme::dark().c.accent;
+        let bars: Vec<Rect> = harness
+            .output()
+            .shapes
+            .iter()
+            .filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == accent))
+            .map(|s| s.clip_rect)
+            .filter(|r| (r.height() - 3.0).abs() < 0.01)
+            .collect();
+        assert_eq!(bars.len(), 1, "{bars:?}");
+        bars[0]
+    }
+
+    /// GEL-307: over a picture, also a tile of several, the state has the
+    /// picture's width, and its bar the share that is up.
+    #[test]
+    fn a_picture_going_up_shows_its_percents_and_a_bar() {
+        for count in [1, 3] {
+            let files = (0..count)
+                .map(|n| attachment(0, &format!("{n}.png"), "image/png"))
+                .collect();
+            let mut uploads = vec![UploadState::Done; count];
+            uploads[count - 1] = UploadState::Uploading { percent: 75 };
+            let (mut harness, images) = harness(files, Some(uploads));
+            settle(&mut harness, &images);
+            let picture = harness
+                .get_by_label(&format!("{}.png vergrößern", count - 1))
+                .rect();
+            harness.get_by_label("Wird hochgeladen … 75 %");
+            let bar = bar(&harness);
+            assert_eq!(bar.left(), picture.left() + 6.0);
+            assert!(
+                (bar.width() - (picture.width() - 12.0) * 0.75).abs() < 0.5,
+                "{bar:?}"
+            );
+            assert_eq!(bar.bottom(), picture.bottom() - 6.0);
+            assert_eq!(
+                harness
+                    .query_all_by_label_contains("Wird hochgeladen")
+                    .count(),
+                1
+            );
+        }
+    }
+
+    /// GEL-305: a file of any type may be a program, so the end of its name
+    /// must show however long it is.
+    #[test]
+    fn a_long_name_wraps_and_shows_its_extension() {
+        let long = format!("{}.pdf.exe", "Rechnung".repeat(20));
+        let files = vec![
+            attachment(1, "a.exe", "application/octet-stream"),
+            attachment(2, &long, "application/octet-stream"),
+        ];
+        let (mut harness, images) = harness(files, None);
+        settle(&mut harness, &images);
+        let short = harness.get_by_label("a.exe 2 KB").rect();
+        let row = harness.get_by_label(&format!("{long} 2 KB")).rect();
+        assert_eq!(short.height(), FILE_H);
+        assert!(row.height() > FILE_H, "{row:?}");
+        assert!(row.width() <= 600.0, "{row:?}");
     }
 
     #[test]
@@ -2852,9 +3099,15 @@ mod tests {
                 crate::fonts::install(ui.ctx());
                 crate::theme::set(ui.ctx(), Theme::dark());
                 shown(ui.ctx()).lock().open.insert(id, true);
-                if let Some(media) =
-                    layout(ui, &drawn, std::slice::from_ref(&file), 600.0, None, None)
-                {
+                if let Some(media) = layout(
+                    ui,
+                    &drawn,
+                    player::tests::no_call(),
+                    std::slice::from_ref(&file),
+                    600.0,
+                    None,
+                    None,
+                ) {
                     let mut text = None;
                     let _ = media.paint(
                         ui,
@@ -2899,7 +3152,15 @@ mod tests {
         let ctx = egui::Context::default();
         let mut out = None;
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            out = layout(ui, &images, attachments, 600.0, None, None);
+            out = layout(
+                ui,
+                &images,
+                player::tests::no_call(),
+                attachments,
+                600.0,
+                None,
+                None,
+            );
         });
         output.textures_delta.clear();
         out.expect("laid out")

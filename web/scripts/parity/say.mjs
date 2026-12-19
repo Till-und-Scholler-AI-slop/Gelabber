@@ -12,8 +12,11 @@
 //   node scripts/parity/say.mjs oidc-pending   → the token of a first Google sign-in's name step
 //   node scripts/parity/say.mjs oidc-link <user> [nopassword]  (Google connected; reset.mjs undoes it)
 //   node scripts/parity/say.mjs export <user> ready   (a ready data export; reset.mjs undoes it)
+//   node scripts/parity/say.mjs emoji <user> <server-key> <name>   (files/<name>.png becomes
+//                                                  the server's own emoji; reset.mjs undoes it)
 // <channel-key> is "dm" or a channel name of fixture.json; "{lena}" (any
-// user key) in the text becomes that user's mention token.
+// user key) in the text becomes that user's mention token, and ":party:" (any
+// of Wohnzimmer's own emoji) its emoji token.
 /* global process, console, fetch, URL, setTimeout */
 import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
@@ -93,7 +96,7 @@ values ('${owner.id}', 'ready', now() - interval '2 days', 1, now() - interval '
 }
 
 const user = fixture.users[who];
-const COMMANDS = ["post", "delete", "revoke-unused", "theme", "unmute", "invite-code"];
+const COMMANDS = ["post", "delete", "revoke-unused", "theme", "unmute", "invite-code", "emoji"];
 if (!user || !COMMANDS.includes(command) || !target)
   throw new Error(`usage: say.mjs ${COMMANDS.join("|")} <user> …`);
 
@@ -102,12 +105,13 @@ let csrf = null;
 async function call(method, path, body) {
   const headers = { Accept: "application/json" };
   if (cookies.size) headers.Cookie = [...cookies].map(([k, v]) => `${k}=${v}`).join("; ");
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const raw = body instanceof Uint8Array;
+  if (body !== undefined) headers["Content-Type"] = raw ? "image/png" : "application/json";
   if (method !== "GET" && csrf) headers["X-CSRF-Token"] = csrf;
   const res = await fetch(`${fixture.base}/api${path}`, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined || raw ? body : JSON.stringify(body),
   });
   for (const line of res.headers.getSetCookie()) {
     const [pair] = line.split(";");
@@ -130,10 +134,23 @@ if (command === "post") {
   // "file=<file>" the text file scripts/parity/files/<file>. A leading
   // "ghost=<emoji>" reacts with it and then deletes the row in the database,
   // without an event: open clients keep showing a message the server no
-  // longer has, so whatever they write to it fails.
+  // longer has, so whatever they write to it fails. A leading "react=<emoji>"
+  // leaves the writer's reaction on the message.
   const attachment_ids = [];
-  let text = words.join(" ");
+  const own = /:\w+:/.test(words.join(" "))
+    ? (await call("GET", `/servers/${fixture.servers.home.id}`)).emoji
+    : [];
+  let text = own.reduce(
+    (all, { id, name }) => all.replaceAll(`:${name}:`, `<:${name}:${id}>`),
+    words.join(" "),
+  );
   let ghost = null;
+  let reaction = null;
+  if (text.startsWith("react=")) {
+    const [spec, ...rest] = text.split(" ");
+    reaction = spec.slice("react=".length);
+    text = rest.join(" ");
+  }
   if (text.startsWith("ghost=")) {
     const [spec, ...rest] = text.split(" ");
     ghost = spec.slice("ghost=".length);
@@ -171,6 +188,8 @@ if (command === "post") {
     content,
     ...(attachment_ids.length ? { attachment_ids } : {}),
   });
+  if (reaction)
+    await call("PUT", `/messages/${message.id}/reactions/${encodeURIComponent(reaction)}`);
   if (ghost) {
     await call("PUT", `/messages/${message.id}/reactions/${encodeURIComponent(ghost)}`);
     // Time for the open clients to show the reaction first.
@@ -199,6 +218,12 @@ if (command === "post") {
   invites.sort((a, b) => a.created_at.localeCompare(b.created_at));
   if (!invites[0]) throw new Error(`no invite on ${target}`);
   console.log(invites[0].code);
+} else if (command === "emoji") {
+  const server = fixture.servers[target]?.id;
+  if (!server) throw new Error(`unknown server ${target}`);
+  const [name] = words;
+  const picture = await readFile(join(here, "files", `${name}.png`));
+  await call("POST", `/servers/${server}/emoji?name=${name}`, new Uint8Array(picture));
 } else if (command === "theme") {
   // A built-in id, or a whole custom theme (theme/model.ts ThemeDefinition)
   // that becomes the active one.

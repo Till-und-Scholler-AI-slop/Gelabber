@@ -34,6 +34,10 @@ import { formatFull, formatWhen } from "../components/messageTime.ts";
 import { isMac, keyNames } from "../components/shellShortcuts.ts";
 import { showInbox } from "../components/inboxView.ts";
 import { openSwitcher } from "../components/switcherOpen.ts";
+import {
+  useEmojiConversion,
+  useWhenReady,
+} from "../components/useEmojiConversion.ts";
 import { Button } from "../components/ui/Button.tsx";
 import { FieldShell } from "../components/ui/FieldShell.tsx";
 import { Input } from "../components/ui/Input.tsx";
@@ -49,16 +53,21 @@ import {
   mentionRoles,
   readableMentions,
   toWire,
+  type LinkedChannel,
   type MentionMember,
   type MentionRole,
 } from "../messages/mentions.ts";
-import { previewText } from "../messages/notify.ts";
+import { messagePreview } from "../messages/notify.ts";
+import { useKnownChannels } from "../servers/knownChannels.ts";
 import { ReportNotices } from "../reports/ReportNotices.tsx";
 import { requestMessageJump } from "../messages/messageJump.ts";
 import { useSendMessage } from "../messages/queries.ts";
 import { useMarkManyRead, useReadState } from "../messages/readState.ts";
 import { formatSize } from "../messages/rules.ts";
+import { plainLine } from "../messages/system.ts";
 import type { Message } from "../messages/types.ts";
+import { attachmentLabel } from "../messages/voiceMessage.ts";
+import { stopVoicePlayback } from "../messages/voicePlayer.ts";
 import { useBadges } from "../messages/useBadge.ts";
 import {
   CALL_PEOPLE_SHOWN,
@@ -82,7 +91,12 @@ import { can } from "../servers/permissions.ts";
 import { channelOrder } from "../servers/rows.ts";
 import { listSharedFiles, type SharedFile } from "../servers/sharedFiles.ts";
 import { useActiveHold } from "../servers/timeout.ts";
-import type { ServerDetail } from "../servers/types.ts";
+import type { ServerDetail, ServerEmoji } from "../servers/types.ts";
+import {
+  NO_SERVER_EMOJI,
+  ServerEmojiContext,
+  useServerEmoji,
+} from "../components/serverEmojiContext.ts";
 import {
   EMPTY_LIVE,
   EMPTY_OCCUPANCY,
@@ -105,6 +119,7 @@ import { personName } from "../components/personName.ts";
 export function CommunityOverview({ server }: { server: ServerDetail }) {
   const t = useT(servers);
   const missed = useMissed(server);
+  useEffect(() => stopVoicePlayback, [server.id]);
   return (
     <div className="community-overview-layout">
       <section className="community-overview" aria-label={t("overview.label")}>
@@ -123,7 +138,11 @@ export function CommunityOverview({ server }: { server: ServerDetail }) {
             <Calls server={server} />
             <Streams server={server} />
             {missed.cards.length > 0 ? (
-              <Missed server={server} missed={missed} />
+              <ServerEmojiContext.Provider
+                value={server.emoji ?? NO_SERVER_EMOJI}
+              >
+                <Missed server={server} missed={missed} />
+              </ServerEmojiContext.Provider>
             ) : null}
           </div>
           <Shared server={server} shownMessages={missed.shownMessages} />
@@ -689,6 +708,7 @@ export function MissedChannel({
   roles: readonly MentionRole[];
 }) {
   const t = useT(servers);
+  const knownChannels = useKnownChannels();
   const markRead = useMarkManyRead();
   const heading = useId();
   // No reply field during a timeout (GEL-113) or a waiting period
@@ -759,7 +779,13 @@ export function MissedChannel({
                 <span className="overview-card__preview-author">
                   {personName(last.author)}:
                 </span>{" "}
-                {linePreview(last, members, roles)}
+                {linePreview(
+                  last,
+                  members,
+                  roles,
+                  knownChannels,
+                  server.emoji ?? NO_SERVER_EMOJI,
+                )}
               </>
             ) : null}
           </span>
@@ -806,6 +832,7 @@ export function MissedChannel({
           channelName={channelTag(channel)}
           members={members}
           roles={roles}
+          channels={server.channels}
           text={reply.text}
           setText={reply.setText}
         />
@@ -819,11 +846,19 @@ function linePreview(
   message: Message,
   members: readonly MentionMember[],
   roles: readonly MentionRole[],
+  channels: readonly LinkedChannel[],
+  emoji: readonly ServerEmoji[],
 ): string {
-  return previewText(
-    readableMentions(plainText(message.content), members, roles),
-    (message.attachments ?? []).length > 0,
-    Boolean(message.gif),
+  return messagePreview(
+    message,
+    plainLine(message) ??
+      readableMentions(
+        plainText(message.content),
+        members,
+        roles,
+        channels,
+        emoji,
+      ),
   );
 }
 
@@ -851,6 +886,7 @@ function OverviewMessage({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `locale` remakes it
     [members, roles, me, message, locale],
   );
+  const line = plainLine(message);
   return (
     <article
       className="overview-message"
@@ -869,7 +905,9 @@ function OverviewMessage({
             {formatWhen(message.created_at)}
           </time>
         </div>
-        {message.content ? (
+        {line ? (
+          <div className="overview-message__text">{line}</div>
+        ) : message.content ? (
           <div className="overview-message__text">
             <MessageContent
               content={message.content}
@@ -889,6 +927,7 @@ function ReplyField({
   channelName,
   members,
   roles,
+  channels,
   text,
   setText,
 }: {
@@ -897,6 +936,7 @@ function ReplyField({
   channelName: string;
   members: readonly MentionMember[];
   roles: readonly MentionRole[];
+  channels: readonly LinkedChannel[];
   text: string;
   setText: (text: string) => void;
 }) {
@@ -908,6 +948,23 @@ function ReplyField({
     avatar_url: user?.avatar_url ?? null,
   });
   const label = t("overview.reply", { channel: channelName });
+  const emojiCodes = useEmojiConversion(text, useServerEmoji());
+  const sendReady = useWhenReady(
+    emojiCodes.ready,
+    `${channelId} ${text}`,
+    () => {
+      const content = text.trim();
+      if (!content || !user) return;
+      // A typed `@Name` of a member or role is sent as its mention, a
+      // `#name` of a channel as its link and a `:name:` as its emoji, as the composer sends them.
+      send.mutate({
+        content: emojiCodes.convert(
+          toWire(content, members, roles, undefined, channels),
+        ),
+      });
+      setText("");
+    },
+  );
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (
       event.key !== "Enter" ||
@@ -916,12 +973,7 @@ function ReplyField({
     )
       return;
     event.preventDefault();
-    const content = text.trim();
-    if (!content || !user) return;
-    // A typed `@Name` of a member or role is sent as its mention, as the
-    // composer sends it.
-    send.mutate({ content: toWire(content, members, roles) });
-    setText("");
+    sendReady();
   };
   return (
     <FieldShell as="label" className="overview-reply">
@@ -1051,7 +1103,9 @@ function SharedItem({
         <span className="overview-shared__file">
           <FileIcon size={22} />
           <span className="overview-shared__text">
-            <span className="overview-shared__filename">{file.filename}</span>
+            <span className="overview-shared__filename">
+              {attachmentLabel(file)}
+            </span>
             <span className="overview-shared__meta">
               {channel
                 ? t("overview.fileMeta", {

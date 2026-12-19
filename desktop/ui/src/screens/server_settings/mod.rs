@@ -1,10 +1,12 @@
 //! Server settings (web pages/ServerSettingsPage.tsx, settings.css): name
-//! and icon, roles, invites, safety, members, bans, the audit log and the
-//! danger zone, each for whom [`sections`] shows it.
+//! and icon, the server's own emoji, roles, invites, safety, members, bans,
+//! the audit log and the danger zone, each for whom [`sections`] shows it.
 
 mod audit;
 mod bulk;
 mod directory;
+mod emoji;
+mod emoji_image;
 mod flags;
 mod hierarchy;
 mod members;
@@ -134,8 +136,9 @@ const PERMISSIONS: [(Permission, Text, Text); 18] = [
 ];
 
 /// Each section's label; the ids stay German, as the web's URL fragments.
-const SECTIONS: [(&str, Text); 10] = [
+const SECTIONS: [(&str, Text); 11] = [
     ("allgemein", texts::section_general),
+    ("emojis", texts::section_emoji),
     ("rollen", texts::section_roles),
     ("einladungen", texts::section_invites),
     ("sicherheit", texts::section_safety),
@@ -159,13 +162,21 @@ const SECTIONS: [(&str, Text); 10] = [
 /// `directory` is that answer. Either right shows the audit log (GEL-140).
 /// The owner holds every right, as the web's `can`. Flag moderators
 /// (GEL-136: the owner, `moderate_members` or `manage_messages`) see
-/// Gemeldete Nachrichten, after Verzeichnis.
-fn sections(server: &Server, directory: Option<bool>) -> Vec<&'static str> {
+/// Gemeldete Nachrichten, after Verzeichnis. Every member sees the server's
+/// own emoji (GEL-349), unless it has none to tell of: `emoji` is whether it
+/// does; a v0.22 server does not (remove in v0.24).
+fn sections(server: &Server, emoji: bool, directory: Option<bool>) -> Vec<&'static str> {
     let manage = server.can(Permission::ManageServer);
     let moderate = server.role == Role::Owner || server.can(Permission::ModerateMembers);
     let mut out = Vec::new();
     if manage {
-        out.extend(["allgemein", "rollen", "einladungen", "sicherheit"]);
+        out.push("allgemein");
+    }
+    if emoji {
+        out.push("emojis");
+    }
+    if manage {
+        out.extend(["rollen", "einladungen", "sicherheit"]);
     }
     if directory.is_some() && moderate {
         out.push("verzeichnis");
@@ -187,7 +198,7 @@ fn sections(server: &Server, directory: Option<bool>) -> Vec<&'static str> {
 /// Where the channel dialog's "Rollen legst du in den Servereinstellungen
 /// an." leads (GEL-99): Rollen, for whom [`sections`] shows it.
 pub(crate) fn roles_href(server: &Server) -> Option<String> {
-    sections(server, None)
+    sections(server, false, None)
         .contains(&"rollen")
         .then(|| format!("/s/{}/settings#server-settings-rollen", server.id))
 }
@@ -209,6 +220,8 @@ struct State {
     picking: Option<Picked>,
     /// The picked icon, read and cropped off the UI thread.
     preparing: Option<controls::Prepared>,
+    /// Emoji: adding, renaming and deleting the server's own.
+    emoji: emoji::Emoji,
     /// The Rollen editor, the member rows' chips and pickers.
     roles: roles::Roles,
     invites: Option<Result<Vec<Invite>, ApiError>>,
@@ -416,7 +429,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     let owner = detail.server.role == Role::Owner;
     let directory = crate::screens::discover::answered(&ctx, app);
     let directory_on = directory == Some(true);
-    let mut shown = sections(&detail.server, directory);
+    let mut shown = sections(&detail.server, detail.emoji.is_some(), directory);
     // A preview of the server as a role (GEL-110) shows a member's
     // settings, which change nothing: no "Server verlassen".
     if app.client.with_state(|s| s.previewing(server)) {
@@ -580,6 +593,15 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
                 st,
             );
             general(&mut col, app, st, &detail);
+        }
+        if let Some(list) = &detail.emoji {
+            let hint = if manage {
+                texts::emoji_hint_manage()
+            } else {
+                texts::emoji_hint()
+            };
+            section(&mut col, "emojis", texts::section_emoji(), Some(hint), st);
+            emoji::section(&mut col, app, &mut st.emoji, &detail, list);
         }
         if shows("rollen") {
             section(
@@ -750,6 +772,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     {
         st.prune = None;
     }
+    st.emoji.dialog(&ctx, app, server);
     st.members.bulk.dialog(&ctx, app, &detail);
     drop(s);
     if closing || close::escape(&ctx) {
@@ -1965,7 +1988,8 @@ mod tests {
                     }
                     if !is_banned {
                         let jonas = json!({
-                            "user_id": JONAS, "name": "Jonas", "avatar_url": null,
+                            "user_id": JONAS, "name": "Jonas", "username": "jonas", "deactivated": false,
+                            "avatar_url": null,
                             "role_ids": [], "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
                             "accent_color": null, "avatar_decoration": null, "role": "member"
                         });
@@ -2328,7 +2352,8 @@ mod tests {
     /// Kai's member row, as the join event and the server's detail carry it.
     fn kai_member() -> serde_json::Value {
         serde_json::json!({
-            "user_id": KAI, "name": "Kai", "avatar_url": null,
+            "user_id": KAI, "name": "Kai", "username": "kai", "deactivated": false,
+            "avatar_url": null,
             "joined_at": "2026-11-17T10:00:00Z", "status_text": null,
             "accent_color": null, "avatar_decoration": null,
             "role": "member", "role_ids": []
@@ -3479,7 +3504,7 @@ mod tests {
         };
         let member = |perms: &[&str]| server("member", perms);
         assert_eq!(
-            sections(&member(&["manage_server", "moderate_members"]), None),
+            sections(&member(&["manage_server", "moderate_members"]), false, None),
             [
                 "allgemein",
                 "rollen",
@@ -3493,7 +3518,11 @@ mod tests {
             ]
         );
         assert_eq!(
-            sections(&member(&["manage_server", "moderate_members"]), Some(true)),
+            sections(
+                &member(&["manage_server", "moderate_members"]),
+                false,
+                Some(true)
+            ),
             [
                 "allgemein",
                 "rollen",
@@ -3506,10 +3535,19 @@ mod tests {
                 "protokoll",
                 "gefahrenzone"
             ]
+        );
+        // The server's own emoji, for everyone (GEL-349).
+        assert_eq!(
+            sections(&member(&[]), true, None),
+            ["emojis", "mitglieder", "gefahrenzone"]
+        );
+        assert_eq!(
+            sections(&member(&["manage_server"]), true, None)[..3],
+            ["allgemein", "emojis", "rollen"]
         );
         // Either right shows the audit log (GEL-140).
         assert_eq!(
-            sections(&member(&["manage_server"]), Some(true)),
+            sections(&member(&["manage_server"]), false, Some(true)),
             [
                 "allgemein",
                 "rollen",
@@ -3521,7 +3559,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            sections(&member(&["moderate_members"]), Some(true)),
+            sections(&member(&["moderate_members"]), false, Some(true)),
             [
                 "verzeichnis",
                 "gemeldet",
@@ -3532,7 +3570,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            sections(&member(&["moderate_members"]), None),
+            sections(&member(&["moderate_members"]), false, None),
             [
                 "gemeldet",
                 "mitglieder",
@@ -3543,7 +3581,7 @@ mod tests {
         );
         // Switched off, it stays to say so (GEL-219); unknown, it waits.
         assert_eq!(
-            sections(&member(&["moderate_members"]), Some(false)),
+            sections(&member(&["moderate_members"]), false, Some(false)),
             [
                 "verzeichnis",
                 "gemeldet",
@@ -3554,17 +3592,17 @@ mod tests {
             ]
         );
         assert_eq!(
-            sections(&member(&[]), Some(false)),
+            sections(&member(&[]), false, Some(false)),
             ["mitglieder", "gefahrenzone"]
         );
         assert_eq!(
-            sections(&member(&[]), Some(true)),
+            sections(&member(&[]), false, Some(true)),
             ["mitglieder", "gefahrenzone"]
         );
         // The owner holds every right, as the web's `can`, even before the
         // list says so.
         assert_eq!(
-            sections(&server("owner", &[]), Some(true)),
+            sections(&server("owner", &[]), false, Some(true)),
             [
                 "verzeichnis",
                 "gemeldet",
@@ -3577,10 +3615,10 @@ mod tests {
         // Flagged messages (GEL-136): `manage_messages` alone is enough;
         // `manage_server` alone is not.
         assert_eq!(
-            sections(&member(&["manage_messages"]), Some(true)),
+            sections(&member(&["manage_messages"]), false, Some(true)),
             ["gemeldet", "mitglieder", "gefahrenzone"]
         );
-        assert!(!sections(&member(&["manage_server"]), None).contains(&"gemeldet"));
+        assert!(!sections(&member(&["manage_server"]), false, None).contains(&"gemeldet"));
     }
 
     /// The page is called what the server menu's entry to it says

@@ -333,7 +333,7 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | `sig` | `{"op":"sig","t":"j","s":"<srv>",["c":"<chan>",]["u":"<user>",]["k":"a",]["on":true,]["m":false,]["d":false,]["snap":[…],]["replay":true,]["w":["<owner>",…]]}` | voice presence, see §5 | `protocol.rs:469-489` |
 | `err` | `{"op":"err","e":"not_found",["s":"<uuid>",]["c":"<uuid>"]}` | see §3.1 | `protocol.rs:490-497` |
 | `p` | update `{"op":"p","s":"<srv>","u":"<user>","st":"o"}`; snapshot `{"op":"p","s":"<srv>","snap":[{"u":"<user>","st":"i"},…]}` | `st` ∈ `o` online, `i` idle, `d` do not disturb (#590; servers before v0.14.1 send it only to sockets opened with `caps=dnd`, see §1.1), `x` offline. A client should count a letter it does not know as `o` | `protocol.rs:96-129,498-508,829-844` |
-| `y` | `{"op":"y","s":"<srv>","c":"<chan>","u":"<user>","on":true}` | typing; delivered only to sockets subscribed to channel topic `c` | `protocol.rs:509-511`, `hub/fanout.rs:206-221` |
+| `y` | `{"op":"y","s":"<srv>","c":"<chan>","u":"<user>","on":true[,"st":1]}` | typing; delivered only to sockets subscribed to channel topic `c`. `st` (v0.23, GEL-81): the typist's style, `1` pulse, `2` still; absent for the default dots, on a stop and from older servers; an unknown value is the default | `protocol.rs:509-511`, `hub/fanout.rs:206-221` |
 | `ns` | `{"op":"ns"}` | notification settings changed on some device, or (v0.21, GEL-203) the default level of one of the account's servers changed → refetch them and the unread rows | `protocol.rs:512-515` |
 | `rd` | `{"op":"rd","d":[ReadSync,…]}` | read positions moved on another device | `protocol.rs:516-534` |
 | `pm` | `{"op":"pm","m":"dnd","u":"2026-11-15T18:30:00Z"}` | the account's manual presence (#590) changed on some device (`PUT /api/me/presence`) or ran out → show `m` (`auto` \| `idle` \| `dnd` \| `invisible`) until `u` (absent: until changed). Servers older than v0.11 never send it; older clients ignore it | `protocol.rs` (`ServerFrame::PresenceMode`, `UserFrame::PresenceMode`), `presence.rs` |
@@ -345,10 +345,11 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | `fr` | `{"op":"fr"}` | v0.11 (#563): friends or friend requests of this account changed (a new, accepted, declined or withdrawn request, a removed friend) → refetch `GET /api/friends` | `protocol.rs` (`ServerFrame::Friends`, `UserFrame::Friends`), `friends/mod.rs` (`announce`) |
 | `mr` | `{"op":"mr"}` | v0.11: the incoming message requests of this account changed (a first message, an accept, a decline) → refetch `GET /api/dms/requests` | `protocol.rs` (`ServerFrame::MessageRequests`), `dms/mod.rs`, `messages/mod.rs` |
 | `bl` | `{"op":"bl"}` | v0.11 (#565): this account blocked or unblocked someone, on any device → refetch `GET /api/users/me/blocks` and `GET /api/dms` (their `blocked`). Only to the blocker | `protocol.rs` (`ServerFrame::Blocks`, `UserFrame::Blocks`), `blocks/mod.rs` |
+| `sc` | `{"op":"sc"}` | v0.23 (GEL-96): this account's scheduled messages changed (one was added, edited, deleted, sent or failed) → refetch `GET /api/me/scheduled`. Older clients ignore it | `protocol.rs` (`ServerFrame::Scheduled`, `UserFrame::Scheduled`), `messages/scheduled.rs` |
 | `nf` | `{"op":"nf","front":["<chan>"],"native":true}` | v0.15 (GEL-125): who announces this account's messages. `front`: the conversations its clients show in front (from their `f` with `c`), `native`: a client with `n:true` is connected. Sent to every socket of the account when that changes, and to a socket right after it connects while either is set; a socket that hears none has the empty state. A client shows no system notification for a conversation in `front`, and a browser tab none while `native` is true: the native app announces | `protocol.rs` (`ServerFrame::Notifiers`, `UserFrame::Notifiers`), `live.rs` (`set_notifier`, `publish_notifiers`), `conn.rs` |
 | `vr` | `{"op":"vr","s":"<srv>","c":"<chan>"[,"to":"<chan>"]}` | v0.20 (GEL-145): a moderator took this socket's seat in `c`; the server dropped it already. Without `to`: disconnected → end the call without `l`, notice "A moderator disconnected you from {channel}". With `to`: moved → end the call without `l` and send `j` for `to` at once, keeping the own mute and deafen. Only to the sockets that held the seat. Older clients ignore it | `protocol.rs` (`ServerFrame::VoiceRemoved`), `hub/fanout.rs`, `servers/voice_moderation.rs` |
 
-`ns`, `rd`, `lc`, `pm`, `jn`, `jq`, `fl`, `rh`, `fr`, `mr`, `bl`, `nf`, `dm`, `resync` go to every socket of the account regardless of subscriptions (`hub.rs:659-665`, `hub/fanout.rs:123-161`). `jn` and `jq` are best effort: they are not replayed, `n` is read after the change commits (two quick changes can both carry the final count), and a client that missed one catches up on its next REST read. Servers older than v0.10 never send them; `fr`, `mr` and `bl` are best effort the same way and come from v0.11 on. `fl` and `rh` (v0.20) are best effort the same way: `fl` carries the count read after the commit, and a missed `rh` shows up in `GET /api/report-notices`.
+`ns`, `rd`, `lc`, `pm`, `jn`, `jq`, `fl`, `rh`, `fr`, `mr`, `bl`, `sc`, `nf`, `dm`, `resync` go to every socket of the account regardless of subscriptions (`hub.rs:659-665`, `hub/fanout.rs:123-161`). `jn` and `jq` are best effort: they are not replayed, `n` is read after the change commits (two quick changes can both carry the final count), and a client that missed one catches up on its next REST read. Servers older than v0.10 never send them; `fr`, `mr` and `bl` are best effort the same way and come from v0.11 on. `fl` and `rh` (v0.20) are best effort the same way: `fl` carries the count read after the commit, and a missed `rh` shows up in `GET /api/report-notices`.
 
 ### 3.1 Error codes on `/ws`
 
@@ -413,6 +414,8 @@ without orders compare `read_at`. Never move a cached read position backwards.
 | message edited | channel | `e` | message id | full `Message` | yes | `messages/mod.rs:488-491` |
 | message edited in a DM by the one blocked, of a message the blocker has seen (v0.13, GEL-21) | channel | `e` | message id | full `Message` as its author reads it | yes | **only to the author's sockets**; the blocker gets no event and keeps the text they saw, also after an unblock. `messages/mod.rs` (`own_edit`) |
 | reaction added/removed | channel | `e` | message id | full `Message` with new `reactions` | yes | `messages/reactions.rs:145-148` |
+| poll vote given or taken back (v0.23, GEL-90) | channel | `e` | message id | full `Message` with new `poll` counts | yes | `messages/polls.rs` |
+| poll ended, by its time or early (v0.23) | channel | `e`, then `c` | poll's id, then the line's | full `Message` with `poll.ended_at`, then the line with `system` | yes | `messages/polls.rs` (`close`) |
 | link previews resolved after send (background job) | channel | `e` | message id | full `Message` with `previews` | yes | `messages/mod.rs:720` |
 | previews removed by the author (`DELETE /api/messages/{id}/previews`) | channel | `e` | message id | full `Message` without `previews` (key omitted) | yes | `messages/mod.rs:641-659` |
 | message deleted | channel | `d` | message id | omitted | yes | `messages/mod.rs:542-556` |
@@ -446,17 +449,19 @@ Rust: `backend/api/src/messages/mod.rs:64-108`; TS: `web/src/messages/types.ts:5
 | `id` | uuid | |
 | `channel_id` | uuid | |
 | `author` | `{id: uuid, name: string, avatar_url: string\|null}` | |
-| `content` | string | empty for a GIF. As this socket's user reads it: the author of a message they edited for themselves under a block (v0.13, GEL-21) reads their own text on every event of it, everyone else the shared one; `edited_at`, the alt texts and `previews` (only those of links in the text read) likewise |
+| `content` | string | empty for a GIF alone or files alone. As this socket's user reads it: the author of a message they edited for themselves under a block (v0.13, GEL-21) reads their own text on every event of it, everyone else the shared one; `edited_at`, the alt texts and `previews` (only those of links in the text read) likewise |
 | `created_at` | RFC 3339 (µs precision) | |
 | `edited_at` | RFC 3339 \| `null` | |
 | `revision` | i64 | |
 | `created_order` | i64 | immutable insert order |
-| `attachments` | `[{id, filename, content_type, size}]` | |
+| `attachments` | `[{id, filename, content_type, size, voice?: {duration_ms, waveform}}]` | `voice`: a voice message (v0.23, protocol-rest-auth §9.1b) |
 | `reactions` | `[{emoji: string, user_ids: [uuid]}]` | |
 | `gif` | omitted or `{provider, slug, title, width, height, url, still: string\|null}` | |
+| `poll` | omitted or `{answers: [{text, votes}], multiple, voters, ends_at, ended_at, [mine: [int]]}` (v0.23, GEL-90) | counts only, never who voted. `mine` is there on the sockets of the person whose request the event is, and on every event replayed by a resume; **where it is missing, keep the `mine` you have** |
+| `system` | omitted or `{kind, params}` (v0.23, GEL-90) | a line the server wrote, see protocol-rest-auth.md §6.5 |
 | `mentions` | `[uuid]` | as this socket's user may see them: an invisible member `@here` reached is in it only for themselves (messages sent from v0.13 on, GEL-43; older ones keep everyone `@here` reached) |
 | `mention_everyone` | bool | |
-| `reply` | omitted or `{id, deleted, [author:{id,name}], [excerpt], [has_attachment:true], [has_gif:true]}`; deleted original = `{id, deleted:true}` | `excerpt` as this socket's user reads it: the quoted message's author reads their own text of it (v0.13, GEL-21) |
+| `reply` | omitted or `{id, deleted, [author:{id,name}], [excerpt], [has_attachment:true], [voice_ms: int], [has_gif:true], [has_poll:true]}`; deleted original = `{id, deleted:true}` | `excerpt` as this socket's user reads it: the quoted message's author reads their own text of it (v0.13, GEL-21) |
 | `previews` | omitted when empty; `[{url, kind?, title?, description?, site_name?, image?:{url,width,height,animated?}, youtube_id?}]` | image url always `/api/previews/…`; `kind` (`"image"`, `"video"`, `"audio"`, GEL-159) absent = a page card; `animated` only when true |
 | `nonce` | omitted or uuid | only on create response + its event: the sender swaps its pending `tmp:<nonce>` row |
 
@@ -668,7 +673,16 @@ Send rules: on input change with non-empty text and not yet typing → send
 `{"op":"y","s","c","on":true}` and start the 3 s refresh; empty text, message
 sent, or channel change → `{"op":"y",…,"on":false}` once (to the channel it
 was started in). Receive: `on:true` → `byChannel[c][u] = now+6000`; `on:false`
-→ delete. Display excludes the own user.
+→ delete. Display excludes the own user and people the user blocks.
+
+Style (v0.23, GEL-81): the server adds the account's own style
+(`users.typing_style`, `GET`/`PUT /api/me/typing-style`) to each `on:true` as
+`st`; a client does not send it. While one person types their style is drawn,
+with several the default. With "Reduce motion" every style stands still at
+full opacity. The same dots stand in a DM's row of the DM list
+(`DmRowTyping` in `web/src/components/DmSidebar.tsx`; native
+`screens/shell/dm_sidebar.rs`), from the events of the listed DMs that both
+clients get anyway.
 
 Strings (`live.ts:145-150`), German verbatim:
 - 1: `"{name} tippt…"`
@@ -686,7 +700,7 @@ Typing bar visual (`web/src/components/TypingBar.tsx:31-46`, `web/src/components
 | padding | `0 22px`; at viewport width ≤ 800 px `padding-inline: 18px` (1280 / 1600 px: 22 px) |
 | text | 12 px, weight inherited (400), font `"Gelabber Inter"`, colour `--lr-muted` = dark `#a4abb1`, light `#5c646b`; single line, truncated with ellipsis (`truncate`) |
 | dots | shown only when ≥1 typer; inline-flex, gap 3 px; three 4×4 px circles (`border-radius: 50%`), fill `currentColor` (= muted) |
-| dot animation | `lr-typing` 1.2 s infinite ease-in-out; delays 0 / 0.15 s / 0.3 s; keyframes 0 %/60 %/100 % opacity 0.35, translateY 0; 30 % opacity 1, translateY −2 px |
+| dot animation (`typingDots.css`; native `widgets/typing.rs`) | "dots": `typing-dots-bounce` 1.2 s infinite ease-in-out; delays 0 / 0.15 s / 0.3 s; keyframes 0 %/60 %/100 % opacity 0.35, translateY 0; 30 % opacity 1, translateY −2 px. "pulse": all three together, 1.6 s, opacity 0.3 → 1 at 50 %. "still": none, opacity 1 |
 
 ### 6.3 Kicked / banned
 

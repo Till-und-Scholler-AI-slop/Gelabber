@@ -72,7 +72,7 @@ struct Upload {
 pub async fn expire_pending(state: &AppState, limit: i64) -> Result<(), ApiError> {
     let uploads = sqlx::query_as::<_, Upload>(
         "SELECT id, object_key, size_bytes, stripped_size, clock_timestamp() >= expires_at + interval '15 minutes' AS grace_over FROM attachments \
-         WHERE message_id IS NULL AND expires_at <= now() AND expiry_retry_at <= now() \
+         WHERE message_id IS NULL AND scheduled_id IS NULL AND expires_at <= now() AND expiry_retry_at <= now() \
          ORDER BY expiry_retry_at, expires_at, id LIMIT $1",
     )
     .bind(limit.clamp(0, BATCH))
@@ -94,7 +94,8 @@ pub async fn discard_mismatches(
 ) -> Result<(), ApiError> {
     let uploads = sqlx::query_as::<_, Upload>(
         "SELECT id, object_key, size_bytes, stripped_size, clock_timestamp() >= expires_at + interval '15 minutes' AS grace_over FROM attachments \
-         WHERE id=ANY($1) AND channel_id=$2 AND uploader_id=$3 AND message_id IS NULL",
+         WHERE id=ANY($1) AND channel_id=$2 AND uploader_id=$3 AND message_id IS NULL \
+         AND scheduled_id IS NULL",
     )
     .bind(ids)
     .bind(channel)
@@ -124,7 +125,7 @@ async fn retire(state: &AppState, upload: &Upload, expired: bool) -> Result<(), 
             // are needed during that wait. Bind/download already reject expiry.
             sqlx::query(
                 "UPDATE attachments SET expiry_retry_at=GREATEST(expiry_retry_at, expires_at + interval '15 minutes') \
-                 WHERE id=$1 AND object_key=$2 AND message_id IS NULL",
+                 WHERE id=$1 AND object_key=$2 AND message_id IS NULL AND scheduled_id IS NULL",
             ).bind(upload.id).bind(&upload.object_key).execute(&state.db).await?;
             return Ok(());
         }
@@ -133,7 +134,7 @@ async fn retire(state: &AppState, upload: &Upload, expired: bool) -> Result<(), 
         Err(StoreError::NotFound) if expired => "unused",
         Err(StoreError::NotFound) => return Ok(()),
         Err(err) => {
-            sqlx::query("UPDATE attachments SET expiry_retry_at=now()+interval '1 minute' WHERE id=$1 AND message_id IS NULL")
+            sqlx::query("UPDATE attachments SET expiry_retry_at=now()+interval '1 minute' WHERE id=$1 AND message_id IS NULL AND scheduled_id IS NULL")
                 .bind(upload.id).execute(&state.db).await?;
             tracing::warn!(error=%err, attachment=%upload.id, "upload HEAD failed; retaining reservation");
             return Ok(());
@@ -142,7 +143,7 @@ async fn retire(state: &AppState, upload: &Upload, expired: bool) -> Result<(), 
     let mut tx = state.db.begin().await?;
     let id: Option<Uuid> = sqlx::query_scalar(
         "SELECT id FROM attachments WHERE id=$1 AND object_key=$2 AND message_id IS NULL \
-         AND (NOT $3 OR expires_at <= now()) FOR UPDATE",
+         AND scheduled_id IS NULL AND (NOT $3 OR expires_at <= now()) FOR UPDATE",
     )
     .bind(upload.id)
     .bind(&upload.object_key)

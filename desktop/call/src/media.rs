@@ -9,6 +9,8 @@
 //! transport's lock would stay held; a consumer gets its video sink before
 //! it is resumed (`consumerReady`), so its first key frame is not lost.
 
+mod voice;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
@@ -27,6 +29,8 @@ use crate::{
     CallSettings, CallState, CallStatus, Device, Devices, Frame, Inner, LiveSound, LiveSource,
     MicStatus, MicTestPhase, Participant, Sound, VideoKey, VideoRequest,
 };
+
+pub(crate) use voice::{EngineMicrophone, opus_decoder};
 
 /// What a sink gets until a tile says how large it draws.
 const DEFAULT_REQUEST: VideoRequest = VideoRequest {
@@ -59,6 +63,37 @@ pub(crate) struct Media {
     /// AV1 decodes smoothly here; asked once (it scans GStreamer).
     av1_decoding: OnceLock<bool>,
     hardware: OnceLock<logic::HardwareVideo>,
+    /// Who has the microphone run without a call.
+    monitoring: Mutex<HashSet<MonitorUser>>,
+}
+
+/// See [`monitor`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum MonitorUser {
+    Test,
+    Recording,
+}
+
+/// Has the microphone run for `user` with `options`, or no longer. It stops
+/// once nobody wants it: ending the test late does not cut off a recording
+/// that began meanwhile.
+fn monitor(
+    media: &Media,
+    engine: &core::Engine,
+    user: MonitorUser,
+    options: Option<&Value>,
+) -> Result<(), core::Error> {
+    let mut monitoring = media.monitoring.lock();
+    if options.is_some() {
+        engine.monitor_audio(options)?;
+        monitoring.insert(user);
+    } else {
+        monitoring.remove(&user);
+        if monitoring.is_empty() {
+            engine.monitor_audio(None)?;
+        }
+    }
+    Ok(())
 }
 
 impl Media {
@@ -702,8 +737,7 @@ pub(crate) fn start_mic_test(inner: &Arc<Inner>, turn: u64) {
                 select_input(&engine, &chosen)
             };
             Some(input.and_then(|input| {
-                engine
-                    .monitor_audio(Some(&options))
+                monitor(&inner.media, &engine, MonitorUser::Test, Some(&options))
                     .map(|()| (engine, input))
                     .map_err(|e| e.to_string())
             }))
@@ -715,7 +749,7 @@ pub(crate) fn start_mic_test(inner: &Arc<Inner>, turn: u64) {
             _ => return fail(&inner, logic::mic_test_failed()),
         };
         if inner.mic_test_turn() != turn {
-            let _ = blocking(move || engine.monitor_audio(None)).await;
+            end_mic_test(inner, engine).await;
             return;
         }
         inner.set_mic_test(|t| {
@@ -736,9 +770,7 @@ pub(crate) fn start_mic_test(inner: &Arc<Inner>, turn: u64) {
             let levels = blocking(move || reader.audio_levels()).await;
             let Some(Ok(levels)) = levels else {
                 fail(&inner, logic::mic_test_no_levels());
-                let engine = engine.clone();
-                let _ = blocking(move || engine.monitor_audio(None)).await;
-                return;
+                return end_mic_test(inner, engine).await;
             };
             let now = Instant::now();
             let count = levels["blocks"].as_u64();
@@ -756,12 +788,14 @@ pub(crate) fn start_mic_test(inner: &Arc<Inner>, turn: u64) {
                 });
             } else if now.duration_since(moved) >= MIC_TEST_STALL {
                 fail(&inner, logic::mic_test_stalled());
-                let engine = engine.clone();
-                let _ = blocking(move || engine.monitor_audio(None)).await;
-                return;
+                return end_mic_test(inner, engine).await;
             }
         }
     });
+}
+
+async fn end_mic_test(inner: Arc<Inner>, engine: core::Engine) {
+    let _ = blocking(move || monitor(&inner.media, &engine, MonitorUser::Test, None)).await;
 }
 
 /// Ends the monitor; a call's own capture is not touched by it.
@@ -771,7 +805,7 @@ pub(crate) fn stop_mic_test(inner: &Arc<Inner>) {
         let _ = blocking(move || {
             let inner = call.upgrade()?;
             let engine = inner.media.engine.lock().clone()?;
-            engine.monitor_audio(None).ok()
+            monitor(&inner.media, &engine, MonitorUser::Test, None).ok()
         })
         .await;
     });

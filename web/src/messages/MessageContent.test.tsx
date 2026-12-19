@@ -50,6 +50,20 @@ describe("message content", () => {
     );
   });
 
+  it("colours code in a known language, in search hits too", () => {
+    const code = '<span class="lr-code-keyword">const </span>a';
+    expect(html("```js\nconst a\n```")).toContain(
+      `<code data-lang="js">${code}</code>`,
+    );
+    expect(html("```js\nconst a\n```", false)).toContain(
+      `<code>${code}</code>`,
+    );
+    for (const lang of ["brainfuck\n", ""])
+      expect(html(`\`\`\`${lang}const a\`\`\``)).toMatch(
+        /<code[^>]*>const a<\/code>/,
+      );
+  });
+
   it("escapes HTML instead of rendering it", () => {
     const out = html('<img src=x onerror="alert(1)"> **<b>x</b>**');
     expect(out).not.toContain("<img");
@@ -60,7 +74,8 @@ describe("message content", () => {
 
   it("renders code blocks with a copy button and keeps their text as is", () => {
     const out = html("```js\n**x** https://a.example\n```");
-    expect(out).toContain(
+    // Besides its colours.
+    expect(out.replace(/<span class="lr-code-\w+">|<\/span>/g, "")).toContain(
       '<code data-lang="js">**x** https://a.example</code>',
     );
     expect(out).toMatch(/<button[^>]*>.*<span>Kopieren<\/span>.*<\/button>/);
@@ -119,6 +134,46 @@ describe("message content", () => {
     expect(html("||secret||")).toContain(
       '<span class="lr-md-spoiler" role="button" tabindex="0" aria-label="Spoiler anzeigen"><span aria-hidden="true" inert="">secret</span></span>',
     );
+  });
+});
+
+describe("headings, lists and links with their own text (GEL-333)", () => {
+  it("draws headings below the page's own, and small text", () => {
+    expect(html("# Eins\n### **Drei**\n-# klein")).toBe(
+      '<h3 class="lr-md-heading lr-md-h1">Eins</h3>' +
+        '<h5 class="lr-md-heading lr-md-h3"><strong>Drei</strong></h5>' +
+        '<span class="lr-md-subtext">klein</span>',
+    );
+  });
+
+  it("draws lists, with a list in an item, from the number typed", () => {
+    expect(html("- a\n  3. b\n  4. c\n- d")).toBe(
+      '<ul class="lr-md-list"><li class="lr-md-item">a' +
+        '<ol class="lr-md-list lr-md-numbers" start="3">' +
+        '<li class="lr-md-item">b</li><li class="lr-md-item">c</li></ol></li>' +
+        '<li class="lr-md-item">d</li></ul>',
+    );
+  });
+
+  it("names the address of a link with its own text on hover", () => {
+    expect(html("[die Regeln](https://a.example/rules)")).toContain(
+      '<a href="https://a.example/rules" target="_blank" rel="noopener noreferrer nofollow" class="lr-md-link" title="https://a.example/rules">die Regeln</a>',
+    );
+  });
+
+  it("shows the real address beside a text that names another one", () => {
+    const out = html("[https://bank.example](https://evil.example/login)");
+    expect(out).toContain(
+      '<span class="lr-md-address"> (https://evil.example/login)</span>',
+    );
+    // In a search hit, too.
+    expect(
+      html("[https://bank.example](https://evil.example/login)", false),
+    ).toContain("(https://evil.example/login)");
+  });
+
+  it("has no block elements when it sits inside a button", () => {
+    expect(html("# a\n2. b\n-# c", false)).not.toMatch(/<(h\d|ul|ol|li)\b/);
   });
 });
 

@@ -19,13 +19,12 @@ import { SkeletonRows } from "../../components/ui/Skeleton.tsx";
 import { Switch } from "../../components/ui/Switch.tsx";
 import { useT } from "../../i18n/catalog.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
-import { formatDate } from "../../i18n/format.ts";
+import { formatDate, formatFromNow } from "../../i18n/format.ts";
 import { OperatorPageFrame } from "../OperatorPageFrame.tsx";
 import * as remote from "../api.ts";
 import {
   conversationPath,
   formatLanguage,
-  formatWhen,
   reportedServerPath,
 } from "../format.ts";
 import { usePaging } from "../paging.ts";
@@ -292,7 +291,7 @@ export function ReportTable({
                   timeStyle: "short",
                 })}
               >
-                {formatWhen(report.created_at)}
+                {formatFromNow(report.created_at)}
               </time>
               {report.status === "open" ? null : (
                 <Resolution report={report} outcome={report.status} />
@@ -551,7 +550,7 @@ function Resolution({
                 timeStyle: "short",
               })}
             >
-              {formatWhen(report.resolved_at)}
+              {formatFromNow(report.resolved_at)}
             </time>
           </>
         ) : null}

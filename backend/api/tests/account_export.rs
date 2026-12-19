@@ -50,7 +50,9 @@ fn uuid(value: &str) -> Uuid {
 }
 
 async fn request(client: &mut Client) -> common::Response {
-    client.send(Method::POST, "/api/me/export", None).await
+    client
+        .send(Method::POST, "/api/me/export", Some(json!({})))
+        .await
 }
 
 /// Requests an export of the parts in `options` and expects it queued.
@@ -171,7 +173,6 @@ async fn a_request_is_queued_once_and_needs_a_session(pool: PgPool) {
     ] {
         assert!(queued[field].is_null(), "{field}");
     }
-    // Without a body, as clients before v0.22 ask: everything.
     assert_eq!(
         queued["options"],
         json!({ "account": true, "messages": true, "files": true, "servers": true })
@@ -200,6 +201,14 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     sqlx::query(
         "INSERT INTO user_passkeys (id, user_id, credential_id, name, credential) \
          VALUES (gen_random_uuid(), $1, '\\x01', 'MacBook', '{\"cred\": \"secret\"}')",
+    )
+    .bind(ada_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO gif_favourites (user_id, slug, gif) VALUES \
+         ($1, 'hammer', '{\"slug\": \"hammer\", \"title\": \"Hammer\"}')",
     )
     .bind(ada_id)
     .execute(&pool)
@@ -299,6 +308,16 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let dm = id_of(&res.body);
     let in_dm = post(&mut ada, &dm, json!({ "content": "hallo bob" })).await;
+    let poll = json!({ "question": "Kino?", "answers": ["ja", "nein"], "duration_hours": 24 });
+    let own_poll = post(&mut ada, &dm, json!({ "poll": poll })).await;
+    let voted = ada
+        .send(
+            Method::PUT,
+            &format!("/api/messages/{}/poll/votes/1", id_of(&own_poll)),
+            None,
+        )
+        .await;
+    assert_eq!(voted.status, StatusCode::OK, "{}", voted.body);
     post(&mut bob, &dm, json!({ "content": "bobs antwort" })).await;
     // Whom Ada blocks goes with the account (#565). Blocking ends a
     // friendship, so the block goes to someone else than Bob.
@@ -341,6 +360,7 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
         attachment_path.as_str(),
         dm_file.as_str(),
         "reactions.json",
+        "poll_votes.json",
         "feedback.json",
         "operator_messages.json",
     ];
@@ -369,6 +389,7 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     );
     assert_eq!(account["locale"], "de");
     assert_eq!(account["live_notices"], true);
+    assert_eq!(account["typing_style"], "dots");
     assert_eq!(account["servers"].as_array().unwrap().len(), 1);
     assert_eq!(account["servers"][0]["id"], server_id.as_str());
     assert_eq!(account["servers"][0]["owner"], false);
@@ -390,6 +411,9 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     assert_eq!(passkey["name"], "MacBook", "{account}");
     assert!(passkey["created_at"].is_string() && passkey["last_used_at"].is_null());
     assert_eq!(passkey.as_object().unwrap().len(), 3, "{passkey}");
+    let favourite = &account["gif_favourites"][0];
+    assert_eq!(favourite["gif"]["title"], "Hammer", "{account}");
+    assert!(favourite["created_at"].is_string(), "{favourite}");
     assert!(!account.to_string().contains("secret"));
     assert_eq!(account["invites"], json!([]));
     assert_eq!(account["blocks"].as_array().unwrap().len(), 1);
@@ -416,6 +440,7 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
             "content_type": "image/png",
             "size_bytes": PNG.len(),
             "description": "Eine graue Katze",
+            "voice": null,
             "path": attachment_path,
         }])
     );
@@ -426,8 +451,19 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     assert_eq!(dm_channel["channel"]["peer"]["id"], bob.user_id());
     assert_eq!(dm_channel["channel"]["peer"]["name"], "Bob");
     let dm_messages = dm_channel["messages"].as_array().unwrap();
-    assert_eq!(dm_messages.len(), 1);
+    assert_eq!(dm_messages.len(), 2);
     assert_eq!(dm_messages[0]["id"], id_of(&in_dm).as_str());
+    assert_eq!(dm_messages[0]["poll"], Value::Null);
+    assert_eq!(dm_messages[1]["content"], "Kino?");
+    assert_eq!(
+        dm_messages[1]["poll"]["answers"],
+        json!([{ "text": "ja", "votes": 0 }, { "text": "nein", "votes": 1 }])
+    );
+
+    let votes = json_entry(&entries, "poll_votes.json");
+    assert_eq!(votes.as_array().unwrap().len(), 1);
+    assert_eq!(votes[0]["message_id"], id_of(&own_poll).as_str());
+    assert_eq!(votes[0]["answer"], "nein");
 
     assert_eq!(
         json_entry(&entries, "reactions.json"),
@@ -685,6 +721,7 @@ async fn the_archive_holds_only_the_chosen_parts(pool: PgPool) {
             "messages",
             vec![
                 format!("messages/servers/{server_id}/{channel_id}.json"),
+                "poll_votes.json".to_owned(),
                 "reactions.json".to_owned(),
             ],
         ),
@@ -1195,4 +1232,65 @@ async fn the_archive_holds_the_operators_messages_to_the_person(pool: PgPool) {
         !String::from_utf8_lossy(&entries["operator_messages.json"]).contains("lena"),
         "{messages}"
     );
+}
+
+/// Messages that wait for their time are the person's too (GEL-96).
+#[sqlx::test]
+async fn scheduled_messages_and_their_files_are_in_the_archive(pool: PgPool) {
+    let mut state = common::state(pool);
+    state.workers.account_export = None;
+    state.workers.storage_cleanup = None;
+    state.workers.scheduled_messages = None;
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let ada_id = uuid(ada.user_id());
+    let res = ada
+        .send(
+            Method::POST,
+            "/api/servers",
+            Some(json!({ "name": "Team" })),
+        )
+        .await;
+    let channel_id = res.body["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|ch| ch["kind"] == "text")
+        .map(id_of)
+        .unwrap();
+    let signed = ada
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel_id}/attachments"),
+            Some(json!({ "filename": "plan.txt", "content_type": "text/plain", "size": 4 })),
+        )
+        .await;
+    let file_id = id_of(&signed.body);
+    ada.store
+        .put(&format!("att/{file_id}"), "text/plain", b"Plan".to_vec())
+        .await
+        .unwrap();
+    let res = ada
+        .send(
+            Method::POST,
+            "/api/me/scheduled",
+            Some(json!({
+                "channel_id": channel_id,
+                "content": "Morgen früh",
+                "attachment_ids": [file_id],
+                "send_at": chrono::Utc::now() + chrono::TimeDelta::days(1),
+            })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+
+    assert_eq!(request(&mut ada).await.status, StatusCode::ACCEPTED);
+    assert_eq!(built(&state, ada_id).await, "ready");
+    let entries = download(&mut ada).await;
+    let message = json_entry(&entries, "scheduled_messages.json")["messages"][0].clone();
+    assert_eq!(message["content"], "Morgen früh");
+    assert_eq!(message["target"]["server_name"], "Team");
+    let path = format!("files/{file_id}/plan.txt");
+    assert_eq!(message["attachments"][0]["path"], path.as_str());
+    assert_eq!(message["attachments"][0]["voice"], Value::Null);
+    assert_eq!(entries[&path], b"Plan");
 }

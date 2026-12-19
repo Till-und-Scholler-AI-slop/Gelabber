@@ -489,7 +489,7 @@ mod tests {
             exchange: OidcExchange::Linked(crate::models::SignInMethods {
                 password: true,
                 providers: Vec::new(),
-                two_factor: None,
+                two_factor: Default::default(),
                 passkeys: Default::default(),
             }),
             code: "one-time-code".into(),

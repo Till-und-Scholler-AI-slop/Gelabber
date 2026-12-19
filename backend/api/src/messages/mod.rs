@@ -30,7 +30,7 @@ macro_rules! message_columns {
                   ELSE m.edited_at END AS edited_at, \
              CASE WHEN m.author_id = $", $n, " THEN GREATEST(m.revision, m.sender_only_revision) \
                   ELSE m.revision END AS revision, \
-             m.created_order, m.gif, \
+             m.created_order, m.gif, m.system, ", $crate::messages::polls::poll_json!($n), " AS poll, \
              mentions_seen_by(m.mentions, m.hidden_mentions, $", $n, ") AS mentions, \
              m.mentions_everyone, m.mention_roles, \
              CASE WHEN m.author_id = $", $n, " THEN m.sender_only_descriptions END AS own_descriptions, \
@@ -46,8 +46,12 @@ macro_rules! message_columns {
 
 mod inbox;
 pub mod mentions;
+pub mod polls;
 pub mod reactions;
 pub mod replies;
+pub mod scheduled;
+pub mod system;
+pub mod tokens;
 pub mod validate;
 mod workflows;
 
@@ -80,11 +84,14 @@ use crate::servers::permissions::Permission;
 use crate::servers::safety::{self, Safety};
 use crate::state::AppState;
 
+use self::polls::Poll;
 use self::replies::Reader;
+use self::system::SystemMessage;
 use self::validate::Cursor;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .merge(polls::router())
         .merge(reactions::router())
         .route(
             "/api/channels/{id}/messages",
@@ -97,6 +104,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/messages/{id}/previews", delete(suppress_previews))
         .merge(workflows::router())
         .merge(inbox::router())
+        .merge(scheduled::router())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -125,9 +133,17 @@ pub struct Message {
     pub attachments: Vec<Attachment>,
     #[serde(default)]
     pub reactions: Vec<reactions::Reaction>,
-    /// A GIF message: empty content, no attachments.
+    /// A GIF, with or without text, never with attachments.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gif: Option<Gif>,
+    /// A poll (GEL-90): `content` is its question, plain text. Never with a
+    /// GIF or attachments.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poll: Option<Poll>,
+    /// A line the server wrote (GEL-90, `system.rs`): clients say it in their
+    /// own words instead of showing `content`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system: Option<SystemMessage>,
     /// Users the message mentions, resolved when it was written (`mentions.rs`),
     /// as its reader may see them: without anyone else's hidden mention.
     pub mentions: Vec<Uuid>,
@@ -205,6 +221,8 @@ struct MessageRow {
     created_order: i64,
     reactions: sqlx::types::Json<Vec<reactions::Reaction>>,
     gif: Option<sqlx::types::Json<Gif>>,
+    poll: Option<sqlx::types::Json<Poll>>,
+    system: Option<sqlx::types::Json<SystemMessage>>,
     /// As the viewer reads them: every query selects
     /// `mentions_seen_by(m.mentions, m.hidden_mentions, <viewer>)` (GEL-43).
     mentions: Vec<Uuid>,
@@ -239,6 +257,8 @@ impl From<MessageRow> for Message {
             attachments: Vec::new(),
             reactions: row.reactions.0,
             gif: row.gif.map(|gif| gif.0),
+            poll: row.poll.map(|poll| poll.0),
+            system: row.system.map(|system| system.0),
             mentions: row.mentions,
             hidden_mentions: row.hidden_mentions,
             mention_everyone: row.mentions_everyone,
@@ -328,6 +348,8 @@ impl MessageInsert {
             attachments: Vec::new(),
             reactions: Vec::new(),
             gif: self.gif.map(|gif| gif.0),
+            poll: None,
+            system: None,
             mentions,
             hidden_mentions: hidden,
             mention_everyone: self.mentions_everyone,
@@ -352,9 +374,12 @@ pub struct CreateBody {
     /// Alt texts of pictures among `attachment_ids` (#575), by id.
     #[serde(default)]
     pub attachment_descriptions: BTreeMap<Uuid, Option<String>>,
-    /// Post this GIF instead of text or files.
+    /// Post this GIF, below the text if there is any. Not with files.
     #[serde(default)]
     pub gif: Option<GifPick>,
+    /// Post a poll (GEL-90): nothing else beside it but `reply_to`.
+    #[serde(default)]
+    pub poll: Option<polls::PollBody>,
     /// Answer this message of the same channel.
     #[serde(default)]
     pub reply_to: Option<Uuid>,
@@ -425,8 +450,10 @@ async fn create_message(
 ) -> Result<Response, ApiError> {
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
     access.require_send()?;
+    let own_host = previews::request_host(&headers);
     let Some(nonce) = body.nonce else {
-        return send_message(state, user, channel_id, access, headers, body).await;
+        let sent = send_message(state, user, channel_id, access, own_host, body, None).await?;
+        return Ok((StatusCode::CREATED, Json(sent)).into_response());
     };
     // A send repeated by a client that could not tell whether the first
     // one arrived (GEL-306) answers with that message, before the checks
@@ -435,7 +462,7 @@ async fn create_message(
     if let Some(sent) = sent_before(&db, channel_id, author, nonce).await? {
         return Ok(Json(sent).into_response());
     }
-    match send_message(state, user, channel_id, access, headers, body).await {
+    match send_message(state, user, channel_id, access, own_host, body, None).await {
         // The same attempt, sent again while this one ran, was written
         // first; the unique index fails this insert, or its uploads are
         // bound already.
@@ -443,19 +470,51 @@ async fn create_message(
             Some(sent) => Ok(Json(sent).into_response()),
             None => Err(err),
         },
-        created => created,
+        Ok(sent) => Ok((StatusCode::CREATED, Json(sent)).into_response()),
     }
 }
 
-/// A new message: `201 Created`.
-async fn send_message(
-    state: AppState,
-    user: User,
+/// The parts of a [`CreateBody`] that [`check_draft`] let through.
+struct Checked {
+    /// The text as it is stored; a poll's is its question.
+    content: String,
+    poll: Option<polls::NewPoll>,
+    attachment_ids: Vec<Uuid>,
+    descriptions: Vec<(Uuid, Option<String>)>,
+    gif: Option<Gif>,
+}
+
+impl Checked {
+    /// What mentions people and links pages: a poll's question is plain text.
+    fn formatted(&self) -> &str {
+        if self.poll.is_some() {
+            ""
+        } else {
+            &self.content
+        }
+    }
+
+    fn draft(&self) -> crate::dms::request::Draft<'_> {
+        crate::dms::request::Draft {
+            content: &self.content,
+            files: !self.attachment_ids.is_empty(),
+            gif: self.gif.is_some(),
+            poll: self.poll.is_some(),
+        }
+    }
+}
+
+/// What a new message has to pass before anything is written or a limit is
+/// used up, for one sent now and for one to be scheduled (GEL-96). `held`
+/// is the scheduled message whose files these are, when it is being sent.
+async fn check_draft(
+    state: &AppState,
+    user: &User,
     channel_id: Uuid,
-    access: MessagingChannel,
-    headers: HeaderMap,
-    body: CreateBody,
-) -> Result<Response, ApiError> {
+    access: &MessagingChannel,
+    body: &CreateBody,
+    held: Option<Uuid>,
+) -> Result<Checked, ApiError> {
     let mut errors = FieldErrors::new();
     let content = validate::content_optional(&body.content, &mut errors);
     let attachment_ids =
@@ -466,8 +525,19 @@ async fn send_message(
     let content = content.expect("validated");
     let attachment_ids = attachment_ids.expect("validated");
     let descriptions = descriptions.expect("validated");
+    let poll = match &body.poll {
+        Some(_) if !content.is_empty() || !attachment_ids.is_empty() || body.gif.is_some() => {
+            return Err(ApiError::Validation(FieldErrors::from([(
+                "poll",
+                "exclusive",
+            )])));
+        }
+        Some(poll) => Some(polls::validate(poll)?),
+        None => None,
+    };
     // Before anything is spent: the uploads stay, no `@everyone` is used.
-    within_mention_limit(&state.db, &access, &content).await?;
+    within_mention_limit(&state.db, access, &content).await?;
+    let content = poll.as_ref().map_or(content, |poll| poll.question.clone());
     if descriptions
         .iter()
         .any(|(id, _)| !attachment_ids.contains(id))
@@ -481,6 +551,7 @@ async fn send_message(
         content: &content,
         files: !attachment_ids.is_empty(),
         gif: body.gif.is_some(),
+        poll: poll.is_some(),
     };
     if let MessagingChannel::Dm { .. } = access {
         crate::dms::request::precheck(&state.db, channel_id, user.id, &draft).await?;
@@ -488,7 +559,7 @@ async fn send_message(
     // Resolving asks Klipy (up to its 8 s timeout) before the channel lock
     // is taken, so a slow provider holds only this request, not the channel.
     let gif = match &body.gif {
-        Some(pick) => Some(resolve_gif(&state, user.id, pick, &content, &attachment_ids).await?),
+        Some(pick) => Some(resolve_gif(state, user.id, pick, &attachment_ids).await?),
         None => None,
     };
     if content.is_empty() && attachment_ids.is_empty() && gif.is_none() {
@@ -499,6 +570,12 @@ async fn send_message(
     if !attachment_ids.is_empty() {
         access.require_send_files()?;
     }
+    // A voice message is a message of its own (GEL-309).
+    if (attachment_ids.len() > 1 || !content.is_empty())
+        && attachments::voice::any(&state.db, &attachment_ids).await?
+    {
+        return Err(voice_stands_alone());
+    }
 
     // The store is asked before the channel lock (see `check_uploads`).
     if let Err(err) = attachments::check_uploads(
@@ -508,10 +585,11 @@ async fn send_message(
         channel_id,
         user.id,
         &attachment_ids,
+        held,
     )
     .await
     {
-        discard_uploads(&state, channel_id, user.id, &attachment_ids).await;
+        discard_uploads(state, channel_id, user.id, &attachment_ids).await;
         return Err(err);
     }
     // Alt texts only for pictures, also before the mentions, so a send that
@@ -532,6 +610,36 @@ async fn send_message(
             )])));
         }
     }
+    Ok(Checked {
+        content,
+        poll,
+        attachment_ids,
+        descriptions,
+        gif,
+    })
+}
+
+/// Writes a new message and tells everyone. `own_host` is the instance's
+/// host name, whose links get no preview. `due` is the scheduled message
+/// this one is (GEL-96): its row goes in the same transaction.
+async fn send_message(
+    state: AppState,
+    user: User,
+    channel_id: Uuid,
+    access: MessagingChannel,
+    own_host: Option<String>,
+    body: CreateBody,
+    due: Option<&scheduled::Due>,
+) -> Result<Written, ApiError> {
+    let held = due.map(|due| due.id);
+    let checked = check_draft(&state, &user, channel_id, &access, &body, held).await?;
+    let Checked {
+        content,
+        poll,
+        attachment_ids,
+        descriptions,
+        gif,
+    } = &checked;
     let reply_mention = body.reply_mention.unwrap_or(true);
     let replied = match body.reply_to {
         Some(id) if reply_mention => {
@@ -545,7 +653,7 @@ async fn send_message(
         &state,
         &access,
         user.id,
-        &content,
+        checked.formatted(),
         mentions::Granted::default(),
         replied,
     )
@@ -553,7 +661,7 @@ async fn send_message(
     {
         Ok(mentioned) => mentioned,
         Err(err) => {
-            discard_uploads(&state, channel_id, user.id, &attachment_ids).await;
+            discard_uploads(&state, channel_id, user.id, attachment_ids).await;
             return Err(err);
         }
     };
@@ -564,13 +672,16 @@ async fn send_message(
     if !attachment_ids.is_empty() {
         access.require_send_files()?;
     }
+    if let Some(due) = due {
+        due.claim(&mut tx).await?;
+    }
     let gate = match &access {
         MessagingChannel::Dm { .. } => {
-            match crate::dms::request::gate(&mut tx, channel_id, user.id, &draft).await {
+            match crate::dms::request::gate(&mut tx, channel_id, user.id, &checked.draft()).await {
                 Ok(gate) => gate,
                 Err(err) => {
                     tx.rollback().await?;
-                    discard_uploads(&state, channel_id, user.id, &attachment_ids).await;
+                    discard_uploads(&state, channel_id, user.id, attachment_ids).await;
                     return Err(err);
                 }
             }
@@ -597,7 +708,7 @@ async fn send_message(
     )
     .bind(channel_id)
     .bind(user.id)
-    .bind(&content)
+    .bind(content)
     .bind(gif.as_ref().map(sqlx::types::Json))
     .bind(&mentioned.users)
     .bind(mentioned.everyone)
@@ -611,12 +722,13 @@ async fn send_message(
     .fetch_one(&mut *tx)
     .await?;
     let bound =
-        attachments::bind_to_message(&mut tx, row.id, channel_id, user.id, &attachment_ids).await;
+        attachments::bind_to_message(&mut tx, row.id, channel_id, user.id, attachment_ids, held)
+            .await;
     let bound = match bound {
         Ok(bound) => bound,
         Err(err) => {
             tx.rollback().await?;
-            discard_uploads(&state, channel_id, user.id, &attachment_ids).await;
+            discard_uploads(&state, channel_id, user.id, attachment_ids).await;
             return Err(err);
         }
     };
@@ -625,15 +737,21 @@ async fn send_message(
     let bound = if descriptions.is_empty() {
         bound
     } else {
-        attachments::describe(&mut tx, row.id, &descriptions).await?;
-        with_descriptions(bound, &descriptions)
+        attachments::describe(&mut tx, row.id, descriptions).await?;
+        with_descriptions(bound, descriptions)
     };
+    if let Some(due) = due {
+        due.remove(&mut tx).await?;
+    }
     if let MessagingChannel::Server { member, .. } = &access {
         crate::servers::membership::touch(&mut tx, member.server.id, user.id).await?;
     }
     let mut message = row.into_message(&user);
     message.attachments = bound;
     message.nonce = body.nonce;
+    if let Some(poll) = poll {
+        message.poll = polls::insert(&mut tx, message.id, user.id, poll).await?;
+    }
     message.sender_only = sender_only;
     persist_event(
         &mut tx,
@@ -697,16 +815,15 @@ async fn send_message(
                 message_id: message.id,
                 channel_id,
                 server_id: access.event_server_id(),
-                urls: preview_urls(&message.content),
-                own_host: previews::request_host(&headers),
+                urls: preview_urls(checked.formatted()),
+                own_host,
             },
         );
     }
-    let written = Written {
+    Ok(Written {
         message,
         dropped_mentions: mentioned.dropped,
-    };
-    Ok((StatusCode::CREATED, Json(written)).into_response())
+    })
 }
 
 /// `422 too_many_mentions` for a server message naming more users and
@@ -727,6 +844,11 @@ async fn within_mention_limit(
     Safety::load(db, member.server.id)
         .await?
         .allow_mentions(named, safety::exempt(member))
+}
+
+/// A voice message takes no text and no other file (GEL-309).
+fn voice_stands_alone() -> ApiError {
+    ApiError::Validation(FieldErrors::from([("attachment_ids", "exclusive")]))
 }
 
 /// `attachments` with the alt texts just written.
@@ -763,13 +885,18 @@ async fn update_message(
     if current.author.id != user.id {
         return Err(ApiError::Forbidden("You can only edit your own messages."));
     }
-    access.require_send()?;
-    if current.gif.is_some() {
-        return Err(ApiError::Validation(FieldErrors::from([(
-            "gif",
-            "not_editable",
-        )])));
+    for (field, fixed) in [
+        ("poll", current.poll.is_some()),
+        ("system", current.system.is_some()),
+    ] {
+        if fixed {
+            return Err(ApiError::Validation(FieldErrors::from([(
+                field,
+                "not_editable",
+            )])));
+        }
     }
+    access.require_send()?;
 
     let mut errors = FieldErrors::new();
     let content = match &body.content {
@@ -782,10 +909,13 @@ async fn update_message(
     let content = content.expect("validated");
     let descriptions = descriptions.expect("validated");
 
-    if content.is_empty() && current.attachments.is_empty() {
+    if content.is_empty() && current.attachments.is_empty() && current.gif.is_none() {
         return Err(ApiError::Validation(FieldErrors::from([(
             "content", "required",
         )])));
+    }
+    if !content.is_empty() && current.attachments.iter().any(|a| a.voice.is_some()) {
+        return Err(voice_stands_alone());
     }
     if descriptions.iter().any(|(id, _)| {
         !current
@@ -873,6 +1003,7 @@ async fn update_message(
                 content: &content,
                 files: false,
                 gif: false,
+                poll: false,
             },
         )
         .await?;
@@ -1361,6 +1492,10 @@ async fn persist_event(
         .execute(&mut *db)
         .await?;
     let mut shared = message.clone();
+    // The counts everyone reads; whom the event is about keeps their own view.
+    if shared.poll.is_some() {
+        shared.poll = polls::read(&mut *db, shared.id, None).await?;
+    }
     if let (Some(reply), Some(reader)) = (&mut message.reply, reader) {
         reply.read_by(reader);
     }
@@ -1388,6 +1523,14 @@ async fn persist_event(
         .and_then(|reply| reply.own_excerpt.clone())
     {
         delta[crate::gateway::protocol::REPLY_AUTHOR_VIEW] = serde_json::json!(excerpt);
+    }
+    // The one whose request this is reads their own choice (GEL-90).
+    if let (Some(mine), Some(reader)) = (
+        message.poll.as_ref().and_then(|poll| poll.mine.as_ref()),
+        reader,
+    ) {
+        delta[crate::gateway::protocol::POLL_VOTER] =
+            serde_json::json!({ "user": reader.id, "mine": mine });
     }
     let message = &shared;
     // Everyone reads the message without the hidden mentions, also when it
@@ -1478,7 +1621,7 @@ async fn shared_view(
     })))
 }
 
-/// A picked GIF as stored: alone in its message, resolved by Klipy so its
+/// A picked GIF as stored: without files beside it, resolved by Klipy so its
 /// URLs and size are Klipy's and not the client's. The lookup is a Klipy API
 /// request, so it counts against the sender's `gif` bucket like a search,
 /// on top of the `msg` bucket the gate already charged.
@@ -1486,11 +1629,10 @@ async fn resolve_gif(
     state: &AppState,
     user_id: Uuid,
     pick: &GifPick,
-    content: &str,
     attachment_ids: &[Uuid],
 ) -> Result<Gif, ApiError> {
     let fail = |code: &'static str| ApiError::Validation(FieldErrors::from([("gif", code)]));
-    if !content.is_empty() || !attachment_ids.is_empty() {
+    if !attachment_ids.is_empty() {
         return Err(fail("exclusive"));
     }
     let gifs = state.gifs.as_ref().ok_or_else(|| fail("unavailable"))?;
@@ -1499,7 +1641,9 @@ async fn resolve_gif(
         return Err(fail("invalid"));
     }
     gifs::rate_limit(state, user_id)?;
-    gifs.resolve(slug).await?.ok_or_else(|| fail("invalid"))
+    gifs.resolve(slug, gifs::klipy::Size::Message)
+        .await?
+        .ok_or_else(|| fail("invalid"))
 }
 
 /// `DELETE /api/messages/{id}/previews`: the author (or, on a server,

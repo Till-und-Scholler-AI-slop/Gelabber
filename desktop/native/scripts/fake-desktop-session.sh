@@ -20,7 +20,7 @@
 # cameras to the desktop's own (WirePlumber 0.5 or newer; 0.4 does not know
 # the setting).
 #
-# Ubuntu 24.04 packages: pipewire wireplumber pipewire-pulse pulseaudio-utils
+# Ubuntu 26.04 packages: pipewire wireplumber pipewire-pulse pulseaudio-utils
 # xdg-desktop-portal libpipewire-0.3-dev gcc python3-gi (dbus-run-session
 # comes with dbus). Arch: pipewire pipewire-audio pipewire-pulse wireplumber
 # libpulse xdg-desktop-portal python-gobject gcc.

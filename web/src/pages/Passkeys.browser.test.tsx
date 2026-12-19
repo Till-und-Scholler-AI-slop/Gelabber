@@ -90,7 +90,7 @@ const server = (path: string, { method = "GET", body }: Request = {}) => {
       if (body?.name === "x".repeat(64) + "!")
         return refused({ name: "too_long" });
       methods = withPasskeys([
-        ...(methods.passkeys?.registered ?? []),
+        ...methods.passkeys.registered,
         {
           id: "33333333-3333-3333-3333-333333333333",
           name: String(body?.name),
@@ -128,7 +128,12 @@ const create = () => vi.spyOn(navigator.credentials, "create");
 beforeEach(() => {
   setLocale("de", { persist: false });
   search.now = {};
-  methods = { password: true, providers: [] };
+  methods = {
+    password: true,
+    providers: [],
+    two_factor: { available: false, since: null, recovery_codes_left: 0 },
+    passkeys: { available: false, registered: [] },
+  };
   methods = withPasskeys([MACBOOK, YUBIKEY]);
   api.mockReset();
   api.mockImplementation(server);

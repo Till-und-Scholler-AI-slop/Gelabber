@@ -156,6 +156,9 @@ pub enum Dialog {
         waiting: Option<Uuid>,
         /// The servers without a loaded member list were asked for.
         loaded: bool,
+        /// Who to write to (GEL-85), until everyone is known: the DM opens
+        /// when exactly one person has that name.
+        to: Option<String>,
     },
 }
 

@@ -11,6 +11,7 @@ import type {
 } from "../api/client.ts";
 import { translate } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
+import { chat } from "../i18n/catalogs/chat.ts";
 import {
   formatDate,
   formatRelative,
@@ -356,6 +357,9 @@ type FieldName =
   | "size"
   | "attachment_ids"
   | "gif"
+  | "question"
+  | "answers"
+  | "duration_hours"
   | "q"
   | "token"
   | "color"
@@ -402,6 +406,9 @@ const FIELD_LABEL: Record<FieldName, LabelKey> = {
   size: "fieldLabel.size",
   attachment_ids: "fieldLabel.attachmentIds",
   gif: "fieldLabel.gif",
+  question: "fieldLabel.question",
+  answers: "fieldLabel.answers",
+  duration_hours: "fieldLabel.durationHours",
   q: "fieldLabel.q",
   token: "fieldLabel.token",
   color: "fieldLabel.color",
@@ -544,12 +551,20 @@ export function fieldMessage(
       return field === "until"
         ? translate(auth, "fieldError.untilPast")
         : labelled(field, "fieldError.invalid");
+    case "too_soon":
+      return translate(chat, "schedule.tooSoon");
+    case "too_late":
+      return translate(chat, "schedule.tooLate");
     case "reserved":
       return translate(auth, "fieldError.nameReserved");
     case "too_common":
       return field === "password"
         ? translate(auth, "fieldError.passwordTooCommon")
         : labelled(field, "fieldError.invalid");
+    case "count":
+      return translate(auth, "fieldError.pollAnswers");
+    case "ended":
+      return translate(auth, "fieldError.pollEnded");
     case "unchanged":
       return translate(auth, "fieldError.emailUnchanged");
     case "limit":
@@ -712,6 +727,10 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.dmClosed");
     case "blocks_full":
       return translate(auth, "error.blocksFull");
+    case "gif_favourites_full":
+      return translate(auth, "error.gifFavouritesFull");
+    case "scheduled_full":
+      return translate(chat, "error.scheduledFull");
     case "accounts_full":
       return translate(auth, "error.accountsFull");
     case "role_hierarchy":

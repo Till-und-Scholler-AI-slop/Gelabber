@@ -1,40 +1,49 @@
 use super::composer::ComposerState;
 use super::content::ContentAction;
+use super::emoji_codes::draft_to_wire;
 use super::pane::PaneState;
+use super::poll::PollAction;
 use super::row::RowAction;
 use super::{
     ChatState, Conversation, alt_text, attachments, clipboard, composer, context, emoji_usage,
-    mentions, place, row,
+    mentions, place, player, poll_dialogs, row,
 };
 use crate::app::AppCtx;
+use crate::task::{Pending, poll};
 use egui::Ui;
-use gelabber_client::Client;
+use gelabber_client::{Client, same_reaction};
 use std::collections::HashMap;
 use uuid::Uuid;
 
 /// Why the edit `draft` of `id` cannot be saved (`validateContent`); an
-/// emptied text is fine while the message keeps files.
+/// emptied text is fine while the message keeps files or a GIF.
 fn edit_error(
+    ctx: &egui::Context,
     client: &Client,
     conv: &Conversation,
     id: Uuid,
     draft: &str,
     picked: &HashMap<String, Uuid>,
 ) -> Option<String> {
-    let files = client.with_state(|s| {
+    let keeps = client.with_state(|s| {
         s.find_message(id)
-            .is_some_and(|m| !m.attachments.is_empty())
+            .is_some_and(|m| !m.attachments.is_empty() || m.gif.is_some())
     });
-    if draft.is_empty() && files {
+    if draft.is_empty() && keeps {
         return None;
     }
-    let wire = mentions::to_wire(draft, &conv.members, picked);
+    let wire = draft_to_wire(ctx, draft, &conv.members, picked);
     composer::validate_content(&wire).map(|code| crate::rules::field_message("content", code))
 }
 
 /// The editor's error for this frame, and an edit on its way: saved, it is
 /// forgotten; turned down, the editor opens again with what was typed.
-pub(super) fn settle_edit(pane: &mut PaneState, client: &Client, conv: &Conversation) {
+pub(super) fn settle_edit(
+    ctx: &egui::Context,
+    pane: &mut PaneState,
+    client: &Client,
+    conv: &Conversation,
+) {
     if let Some((id, typed, wire, failures)) = pane.saving.clone() {
         let (failed, saved) = client.with_state(|s| {
             (
@@ -55,7 +64,55 @@ pub(super) fn settle_edit(pane: &mut PaneState, client: &Client, conv: &Conversa
     pane.edit_error = pane
         .editing
         .as_ref()
-        .and_then(|(id, draft)| edit_error(client, conv, *id, draft, &pane.edit_ui.picked));
+        .and_then(|(id, draft)| edit_error(ctx, client, conv, *id, draft, &pane.edit_ui.picked));
+}
+
+/// The answered message was deleted, here or while a stored draft waited
+/// for the next start: the draft is a normal message then
+/// (`refreshReplyTarget`, `useReplyCheck`).
+pub(super) fn settle_reply(
+    ctx: &egui::Context,
+    composer: &mut ComposerState,
+    client: &Client,
+    channel: Uuid,
+) {
+    let Some(reply) = &mut composer.reply else {
+        composer.reply_check = None;
+        return;
+    };
+    let id = reply.id;
+    if client.with_state(|s| s.messages(channel).is_some_and(|h| h.was_deleted(id))) {
+        composer.reply = None;
+        return;
+    }
+    let Some(check) = composer.reply_check.as_mut().filter(|c| c.message == id) else {
+        composer.reply_check = None;
+        return;
+    };
+    let now = std::time::Instant::now();
+    match poll(&mut check.request) {
+        Some(Ok(context)) => {
+            if let Some(original) = context.messages.iter().find(|m| m.id == id) {
+                *reply = composer::Replying::to(original, reply.notify);
+            }
+            composer.reply_check = None;
+        }
+        Some(Err(error)) if matches!(error.status(), Some(403 | 404)) => composer.reply = None,
+        Some(Err(_)) => {
+            check.again_at = Some(now + super::ASK_RETRY);
+            ctx.request_repaint_after(super::ASK_RETRY);
+        }
+        None if check.request.is_some() => {}
+        None => match check.again_at.filter(|at| *at > now) {
+            Some(at) => ctx.request_repaint_after(at - now),
+            None => {
+                let http = client.http().clone();
+                check.request = Some(Pending::spawn(client, async move {
+                    http.message_context(channel, id).await
+                }));
+            }
+        },
+    }
 }
 
 /// A link in a message: a page of this instance opens in the app
@@ -178,7 +235,7 @@ pub(super) fn row_action(
         RowAction::StartEdit(id) => {
             let content = client.with_state(|s| s.find_message(id).map(|m| m.content.clone()));
             if let Some(content) = content {
-                pane.start_edit(id, mentions::from_wire(&content, &conv.members));
+                pane.edit_message(id, &content, &conv.members);
                 // Back to the edit button afterwards (GEL-401).
                 pane.keys.edit_opened(ui.ctx(), id);
             }
@@ -203,11 +260,22 @@ pub(super) fn row_action(
                 pane.confirm_delete = Some(id);
             }
         }
+        RowAction::Poll(id, action) => match action {
+            PollAction::Vote(answer) => client.toggle_poll_vote(id, answer),
+            PollAction::Voters(answer, text) => {
+                pane.poll_voters = Some(poll_dialogs::Voters::new(id, answer, text));
+            }
+            PollAction::End => pane.confirm_end_poll = Some(id),
+        },
         // Taken before the rows' actions get here.
         RowAction::JumpTo(_) | RowAction::Invite(_) => {}
         RowAction::Content(id, content) => match content {
             ContentAction::OpenLink(href) => open_message_link(ui.ctx(), app, &href),
             ContentAction::RoleCard(role, anchor) => pane.role_card = Some((role, anchor)),
+            ContentAction::OpenChannel(server, channel) => {
+                let route = crate::route::Route::Channel(server, channel);
+                app.nav.navigate(&route.path());
+            }
             ContentAction::RevealSpoiler(n) => {
                 pane.revealed.entry(id).or_default().insert(n);
             }
@@ -229,11 +297,9 @@ pub(super) fn row_action(
                 name,
                 text,
             } => {
-                pane.alt = Some(alt_text::AltDialog::new(
-                    alt_text::AltTarget::Sent {
-                        message,
-                        attachment,
-                    },
+                pane.alt = Some(alt_text::AltDialog::sent(
+                    message,
+                    attachment,
                     &name,
                     text.as_deref(),
                 ));
@@ -249,44 +315,33 @@ pub(super) fn row_action(
             attachments::MediaAction::Download { url, name } => {
                 attachments::download(ui.ctx(), client, &url, &name);
             }
+            attachments::MediaAction::Audio(id, action) => player::run(app.call, id, action),
         },
+        RowAction::Star(gif, keep) => client.star_gif(&gif, keep),
         RowAction::Retry(nonce) => client.retry_send(conv.channel, nonce),
         RowAction::Discard(nonce) => client.discard_pending(conv.channel, nonce),
-        RowAction::Cancel(nonce) => client.cancel_queued(conv.channel, nonce),
+        RowAction::Cancel(nonce) => match client.stop_upload(conv.channel, nonce) {
+            Some(row) => take_back(client, conv, composer, row),
+            None => client.cancel_queued(conv.channel, nonce),
+        },
         RowAction::TakeBack(nonce) => {
-            let content = client.with_state(|s| {
-                s.messages(conv.channel).and_then(|h| {
-                    h.pending
-                        .iter()
-                        .find(|p| p.nonce == nonce)
-                        .map(|p| (p.content.clone(), p.files.clone()))
-                })
+            let row = client.with_state(|s| {
+                let history = s.messages(conv.channel)?;
+                history.pending.iter().find(|p| p.nonce == nonce).cloned()
             });
-            if let Some((text, files)) = content {
-                let text = mentions::from_wire(&text, &conv.members);
-                composer.draft = if composer.draft.trim().is_empty() {
-                    text
-                } else {
-                    format!("{}\n{text}", composer.draft)
-                };
-                composer.files.extend(files);
-                composer.focus = true;
-                client.discard_pending(conv.channel, nonce);
+            if let Some(row) = row {
+                take_back(client, conv, composer, row);
             }
         }
         RowAction::SaveEdit(id) => {
             let valid = pane.editing.as_ref().is_some_and(|(_, draft)| {
-                edit_error(client, conv, id, draft, &pane.edit_ui.picked).is_none()
+                edit_error(ui.ctx(), client, conv, id, draft, &pane.edit_ui.picked).is_none()
             });
             if valid && let Some((_, draft)) = pane.editing.take() {
                 pane.keys.edit_closed(id);
-                let wire = mentions::to_wire(&draft, &conv.members, &pane.edit_ui.picked);
-                let failures = client.with_state(|s| s.failures(&format!("edit:{id}")));
-                // Kept until the server has it: turned down, the editor
-                // opens again with what was typed.
-                pane.saving = Some((id, draft, wire.clone(), failures));
-                pane.saving_picked = std::mem::take(&mut pane.edit_ui.picked);
-                client.edit_message(id, &wire);
+                let wire = draft_to_wire(ui.ctx(), &draft, &conv.members, &pane.edit_ui.picked);
+                let picked = std::mem::take(&mut pane.edit_ui.picked);
+                save_edit(client, pane, id, draft, picked, &wire);
             }
         }
         RowAction::EditEmoji(id) => {
@@ -297,6 +352,61 @@ pub(super) fn row_action(
                 pane.keys.edit_closed(id);
             }
         }
+    }
+}
+
+/// Sends the edit `wire` of `id`, kept as `draft` until the server has it:
+/// turned down, the editor opens with it.
+pub(super) fn save_edit(
+    client: &Client,
+    pane: &mut PaneState,
+    id: Uuid,
+    draft: String,
+    picked: HashMap<String, Uuid>,
+    wire: &str,
+) {
+    let failures = client.with_state(|s| s.failures(&format!("edit:{id}")));
+    pane.saving = Some((id, draft, wire.to_owned(), failures));
+    pane.saving_picked = picked;
+    client.edit_message(id, wire);
+}
+
+/// Puts an unsent message back into the composer; without room for it
+/// there, it stays in the list. So does a voice message, which the composer
+/// cannot hold.
+fn take_back(
+    client: &Client,
+    conv: &Conversation,
+    composer: &mut ComposerState,
+    row: gelabber_client::PendingMessage,
+) {
+    if row.files.iter().any(|f| f.voice.is_some()) {
+        return;
+    }
+    let text = mentions::from_wire(&row.content, &conv.members);
+    let names = mentions::names_in(&row.content, &conv.members);
+    let (nonce, limits) = (row.nonce, client.with_state(super::attachment_limits));
+    if composer.take_back(text, row, limits) {
+        composer.picked.extend(names);
+        client.discard_pending(conv.channel, nonce);
+    }
+}
+
+/// A recording as the file of its message.
+pub(super) fn voice_file(
+    recording: gelabber_call::VoiceRecording,
+) -> gelabber_client::OutgoingFile {
+    let gelabber_call::VoiceRecording {
+        data,
+        duration_ms,
+        waveform,
+    } = recording;
+    gelabber_client::OutgoingFile {
+        filename: format!("{}.ogg", gelabber_i18n::chat::voice_message_file_name()),
+        content_type: "audio/ogg".into(),
+        data: data.into(),
+        description: None,
+        voice: Some(gelabber_client::Voice::new(duration_ms, &waveform)),
     }
 }
 
@@ -336,6 +446,13 @@ pub(super) fn react(
     add: bool,
     now_t: f64,
 ) {
+    // A server's emoji stays the reaction it is under an older name.
+    let given = client.with_state(|s| {
+        let given = &s.find_message(id)?.reactions;
+        let same = given.iter().find(|r| same_reaction(&r.emoji, emoji))?;
+        Some(same.emoji.clone())
+    });
+    let emoji = given.as_deref().unwrap_or(emoji);
     pane.intents.insert((id, emoji.to_owned()), (add, now_t));
     client.set_reaction(id, emoji, add);
     note_reaction(ctx, me, emoji, add);

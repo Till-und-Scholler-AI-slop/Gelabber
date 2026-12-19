@@ -1,34 +1,120 @@
-import { type KeyboardEvent, useId, useMemo, useRef, useState } from "react";
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import {
+  type KeyboardEvent,
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { flushSync } from "react-dom";
+
 import { useT } from "../i18n/catalog.ts";
 import { emoji as catalog } from "../i18n/catalogs/emoji.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
-import data from "../messages/emoji-data.json";
+import {
+  allEmoji,
+  cldr,
+  emojiEntries,
+  findGlyphs,
+  variantsOf,
+  version,
+  type EmojiEntry,
+  type Glyph,
+} from "../messages/emojiData.ts";
+import { skinIn, useEmojiTone } from "../messages/emojiTone.ts";
 import {
   FREQUENT_MAX,
   rankEmoji,
   useEmojiUsage,
 } from "../messages/emojiUsage.ts";
-import { gridStep } from "./emojiGrid.ts";
-import { useEmojiNames } from "./emojiNames.ts";
+import { searchServerEmoji } from "../messages/emojiCodes.ts";
+import { emojiToken } from "../messages/serverEmoji.ts";
+import type { ServerEmoji } from "../servers/types.ts";
+import { dialogFocusWhen } from "./dialogFocus.ts";
+import {
+  gridRows,
+  gridStep,
+  HEADING_HEIGHT,
+  ROW_HEIGHT,
+  rowOfCell,
+} from "./emojiGrid.ts";
+import { useEmojiNames, type EmojiNames } from "./emojiNames.ts";
 import { useMissingEmoji } from "./emojiSupport.ts";
+import { EmojiToneButton } from "./EmojiToneButton.tsx";
+import {
+  BallIcon,
+  BulbIcon,
+  CarIcon,
+  ClockIcon,
+  CupIcon,
+  FlagIcon,
+  HeartIcon,
+  ImageIcon,
+  LeafIcon,
+  SmileIcon,
+  UsersIcon,
+} from "./Icons.tsx";
+import { useServerEmoji } from "./serverEmojiContext.ts";
 import { Input } from "./ui/Input.tsx";
-import { Select } from "./ui/Select.tsx";
+import { useMediaQuery } from "./useMediaQuery.ts";
+import "./emojiPicker.css";
 
-const groups = [...new Set(data.emoji.map((entry) => entry.group))];
-const allEmoji = data.emoji.map((entry) => entry.emoji);
+const SERVER = "server";
+const FREQUENT = "frequent";
 
-/** Columns of a CSS grid as laid out now (the classes change them by width). */
-function columnsOf(grid: HTMLElement | null): number {
-  if (!grid) return 1;
-  const tracks = getComputedStyle(grid).gridTemplateColumns;
-  return tracks === "none" ? 1 : tracks.split(" ").length;
+/** By section: the server's own emoji, those used most and the data's
+ * groups. */
+const ICONS: Record<string, typeof SmileIcon> = {
+  [SERVER]: ImageIcon,
+  [FREQUENT]: ClockIcon,
+  "Gesichter und Gefühle": SmileIcon,
+  "Menschen und Körper": UsersIcon,
+  "Tiere und Natur": LeafIcon,
+  "Essen und Trinken": CupIcon,
+  "Reisen und Orte": CarIcon,
+  Aktivitäten: BallIcon,
+  Dinge: BulbIcon,
+  Symbole: HeartIcon,
+  Flaggen: FlagIcon,
+};
+
+const groups = [...new Set(emojiEntries.map((entry) => entry.group))];
+
+/** A server's own emoji has a picture; its `emoji` is the token. */
+type Cell = Glyph & { picture?: string };
+/** `title` null: a search's matches, under no heading. */
+type Section = { id: string; title: string | null; cells: Cell[] };
+
+const ownCell = (emoji: ServerEmoji): Cell => ({
+  emoji: emojiToken(emoji),
+  label: `:${emoji.name}:`,
+  picture: emoji.url,
+});
+
+function inLanguage(names: EmojiNames | null): readonly EmojiEntry[] {
+  if (!names) return emojiEntries;
+  const named = (glyph: Glyph): Glyph => ({
+    emoji: glyph.emoji,
+    label: names.emoji[glyph.emoji]?.[0] ?? glyph.label,
+  });
+  return emojiEntries.map((entry) => ({
+    ...named(entry),
+    group: entry.group,
+    keywords: names.emoji[entry.emoji]?.[1] ?? entry.keywords,
+    skins: entry.skins?.map(named),
+    mixed: entry.mixed?.map(named),
+  }));
 }
 
 /**
- * The emoji picker of the composer and of the reactions. `keepOpen` is true
- * for a pick with Shift held (click or Enter): the caller then leaves the
- * picker open for the next one. The picker counts no use itself; the caller
- * knows whether a pick inserts, adds a reaction or takes one back.
+ * The emoji picker of the composer and of the reactions: one grid through
+ * all categories, each emoji once and in the chosen skin tone. `keepOpen` is
+ * true for a pick with Shift held (click or Enter): the caller then leaves
+ * the picker open for the next one. The server's own emoji come first and
+ * are picked as their token `<:name:id>`. The picker counts no use itself;
+ * the caller knows whether a pick inserts, adds a reaction or takes one back.
  */
 export default function EmojiPicker({
   onSelect,
@@ -38,23 +124,11 @@ export default function EmojiPicker({
   const t = useT(catalog);
   // English names once they are loaded; German until then.
   const names = useEmojiNames(useCurrentLocale());
-  const entries = useMemo(
-    () =>
-      names
-        ? data.emoji.map((entry) => {
-            const [label, keywords] = names.emoji[entry.emoji] ?? [
-              entry.label,
-              entry.keywords,
-            ];
-            return { ...entry, label, keywords };
-          })
-        : data.emoji,
-    [names],
-  );
+  const entries = useMemo(() => inLanguage(names), [names]);
+  const tone = useEmojiTone((state) => state.tone);
+  const serverEmoji = useServerEmoji();
   const id = useId();
   const [query, setQuery] = useState("");
-  const [group, setGroup] = useState("");
-  const [limit, setLimit] = useState(80);
   // Taken once when the picker opens: with Shift it stays open, and a
   // section that reordered under the pointer would send the next click to
   // another emoji.
@@ -62,46 +136,147 @@ export default function EmojiPicker({
     rankEmoji(useEmojiUsage.getState().usage, "all", FREQUENT_MAX, Date.now()),
   );
   // The cell that is in the tab order (roving tabindex), counted across the
-  // section and the grid.
+  // sections.
   const [active, setActive] = useState(0);
   const searchRef = useRef<HTMLInputElement>(null);
-  const wrapperRef = useRef<HTMLDivElement>(null);
-  const gridRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   // Emoji newer than this device's emoji font would show as empty boxes.
-  const missing = useMissingEmoji(allEmoji, data.version);
-  const matches = useMemo(() => {
-    const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-    return entries.filter(
-      (entry) =>
-        !missing.has(entry.emoji) &&
-        (!group || entry.group === group) &&
-        terms.every((term) =>
-          `${entry.emoji} ${entry.label} ${entry.keywords.join(" ")}`
-            .toLocaleLowerCase()
-            .includes(term),
-        ),
+  const missing = useMissingEmoji(allEmoji, version);
+
+  const browsed = useMemo((): Section[] => {
+    // As they were used, in their own tone. Only emoji the data knows and
+    // this device draws: a history from older data or another emoji font
+    // must not leave an empty box.
+    const byEmoji = new Map(
+      entries
+        .flatMap((entry) => [entry, ...variantsOf(entry)])
+        .map((glyph) => [glyph.emoji, glyph]),
     );
-  }, [entries, query, group, missing]);
-  // Only emoji the data knows and this device draws: a history from older
-  // data or another emoji font must not leave an empty box.
-  const frequent = useMemo(() => {
-    const byEmoji = new Map(entries.map((entry) => [entry.emoji, entry]));
-    return ranked.flatMap((emoji) => {
-      const entry = byEmoji.get(emoji);
-      return entry && !missing.has(emoji) ? [entry] : [];
+    const frequent = ranked.flatMap((emoji) => {
+      const glyph = byEmoji.get(emoji);
+      return glyph && !missing.has(emoji) ? [glyph] : [];
     });
-  }, [entries, ranked, missing]);
-  // A search or a category asks for something else.
-  const shownFrequent = query.trim() === "" && group === "" ? frequent : [];
-  const shown = matches.slice(0, limit);
-  const cells = [...shownFrequent, ...shown];
+    return [
+      {
+        id: SERVER,
+        title: t("picker.server"),
+        cells: serverEmoji.map(ownCell),
+      },
+      { id: FREQUENT, title: t("picker.frequent"), cells: frequent },
+      ...groups.map((group) => ({
+        id: group,
+        title: names?.groups[group] ?? group,
+        cells: entries
+          .filter((entry) => entry.group === group && !missing.has(entry.emoji))
+          .map((entry) => skinIn(entry.skins, tone, missing) ?? entry),
+      })),
+    ].filter((section) => section.cells.length > 0);
+  }, [serverEmoji, entries, names, ranked, tone, missing, t]);
+  const searching = query.trim() !== "";
+  const sections = useMemo(
+    (): Section[] =>
+      searching
+        ? [
+            {
+              id: "found",
+              title: null,
+              cells: [
+                ...searchServerEmoji(serverEmoji, query).map(ownCell),
+                ...findGlyphs(entries, query, tone, missing),
+              ],
+            },
+          ]
+        : browsed,
+    [searching, serverEmoji, entries, query, tone, missing, browsed],
+  );
+  const cells = useMemo(
+    () => sections.flatMap((section) => section.cells),
+    [sections],
+  );
   const current = Math.min(active, Math.max(0, cells.length - 1));
 
+  const wide = useMediaQuery("(min-width: 640px)");
+  const medium = useMediaQuery("(min-width: 380px)");
+  const cols = wide ? 8 : medium ? 6 : 5;
+  const rows = useMemo(
+    () =>
+      gridRows(
+        sections.map(({ title, cells }) => ({
+          heading: title !== null,
+          size: cells.length,
+        })),
+        cols,
+      ),
+    [sections, cols],
+  );
+  const currentRow = rowOfCell(rows, current);
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: (index) =>
+      rows[index].kind === "heading" ? HEADING_HEIGHT : ROW_HEIGHT,
+    // Another function for other rows: their heights are taken anew.
+    getItemKey: useCallback(
+      (index: number) => {
+        const row = rows[index];
+        return row.kind === "heading" ? `h${row.section}` : row.first;
+      },
+      [rows],
+    ),
+    overscan: 4,
+    // The row in the tab order stays, so scrolling never drops the focus.
+    rangeExtractor: (range) => {
+      const shown = defaultRangeExtractor(range);
+      if (currentRow < 0 || shown.includes(currentRow)) return shown;
+      return [...shown, currentRow].sort((a, b) => a - b);
+    },
+    // The first rows render before the grid is measured.
+    initialRect: { width: 0, height: 400 },
+  });
+
+  // Another search starts at its first match.
+  useLayoutEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [query]);
+
+  // The category at the top edge; at the end the last one, which may be too
+  // short to get there.
+  const top = virtualizer.scrollOffset ?? 0;
+  const end = top + (virtualizer.scrollRect?.height ?? 0);
+  const topRow =
+    end >= virtualizer.getTotalSize() - 1
+      ? rows.length - 1
+      : virtualizer.getVirtualItemForOffset(top + 1)?.index;
+  const inView =
+    searching || topRow === undefined
+      ? undefined
+      : sections[rows[topRow]?.section]?.id;
+
+  const openSection = (index: number) => {
+    const before = browsed.slice(0, index);
+    flushSync(() => {
+      setQuery("");
+      setActive(before.reduce((sum, { cells }) => sum + cells.length, 0));
+    });
+    // In the rows without a search: a heading and the cells per section.
+    const row = before.reduce(
+      (sum, { cells }) => sum + 1 + Math.ceil(cells.length / cols),
+      0,
+    );
+    virtualizer.scrollToIndex(row, { align: "start" });
+  };
   const focusCell = (index: number) => {
-    setActive(index);
-    wrapperRef.current
+    // Rendered first, where it was out of view.
+    flushSync(() => setActive(index));
+    const row = rowOfCell(rows, index);
+    // A section's first row brings its heading along, except on the way
+    // down, where the heading comes first.
+    const heading = row <= currentRow && rows[row - 1]?.kind === "heading";
+    virtualizer.scrollToIndex(heading ? row - 1 : row);
+    scrollRef.current
       ?.querySelector<HTMLElement>(`[data-cell="${index}"]`)
-      ?.focus();
+      ?.focus({ preventScroll: true });
   };
   const onGridKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.ctrlKey || event.altKey || event.metaKey) return;
@@ -112,12 +287,7 @@ export default function EmojiPicker({
       onSelect(cells[index].emoji, event.shiftKey);
       return;
     }
-    const next = gridStep(
-      event.key,
-      index,
-      [shownFrequent.length, shown.length],
-      columnsOf(gridRef.current),
-    );
+    const next = gridStep(event.key, index, rows);
     if (next === null) return;
     event.preventDefault();
     if (next < 0) searchRef.current?.focus();
@@ -135,111 +305,144 @@ export default function EmojiPicker({
       if (cells.length > 0) onSelect(cells[0].emoji, event.shiftKey);
     }
   };
-  const cell = (entry: (typeof cells)[number], index: number) => (
-    <button
-      key={`${index < shownFrequent.length ? "f" : "g"}-${entry.emoji}`}
-      type="button"
-      title={entry.label}
-      aria-label={entry.label}
-      data-cell={index}
-      tabIndex={index === current ? 0 : -1}
-      onClick={(event) => {
-        setActive(index);
-        onSelect(entry.emoji, event.shiftKey);
-      }}
-      className="min-h-11 min-w-11 rounded text-2xl hover:bg-neutral-100 focus-visible:outline-2 dark:hover:bg-neutral-800"
-    >
-      <span aria-hidden="true">{entry.emoji}</span>
-    </button>
-  );
-  return (
-    <div className="flex flex-col gap-3">
-      <label htmlFor={`${id}-search`} className="text-sm font-medium">
-        {t("picker.search")}
-      </label>
-      <Input
-        id={`${id}-search`}
-        type="search"
-        value={query}
-        ref={searchRef}
-        onChange={(event) => {
-          setQuery(event.target.value);
-          setLimit(80);
-          setActive(0);
+
+  const cell = (index: number) => {
+    const { emoji, label, picture } = cells[index];
+    return (
+      <button
+        key={index}
+        type="button"
+        title={label}
+        aria-label={label}
+        data-cell={index}
+        tabIndex={index === current ? 0 : -1}
+        onClick={(event) => {
+          setActive(index);
+          onSelect(emoji, event.shiftKey);
         }}
-        onKeyDown={onSearchKey}
-        autoFocus
-      />
-      <label htmlFor={`${id}-group`} className="text-sm font-medium">
-        {t("picker.group")}
-      </label>
-      <Select
-        id={`${id}-group`}
-        value={group}
-        onChange={(event) => {
-          setGroup(event.target.value);
-          setLimit(80);
-          setActive(0);
-        }}
+        className="lr-emoji-cell"
       >
-        <option value="">{t("picker.allGroups")}</option>
-        {groups.map((value) => (
-          <option key={value} value={value}>
-            {names?.groups[value] ?? value}
-          </option>
-        ))}
-      </Select>
-      <p role="status" className="text-xs text-neutral-500">
-        {t("picker.found", { count: matches.length })}
+        {picture ? (
+          <img src={picture} alt="" draggable={false} loading="lazy" />
+        ) : (
+          <span aria-hidden="true">{emoji}</span>
+        )}
+      </button>
+    );
+  };
+  const items = virtualizer.getVirtualItems();
+  // On a touch screen the keyboard would cover the grid: the focus starts on
+  // the picker, not in the search field.
+  const touch = useMediaQuery("(pointer: coarse)");
+  return (
+    <div
+      className="lr-emoji-picker"
+      tabIndex={-1}
+      ref={dialogFocusWhen(touch).ref}
+    >
+      <label htmlFor={`${id}-search`}>{t("picker.search")}</label>
+      <div className="lr-emoji-search">
+        <Input
+          id={`${id}-search`}
+          type="search"
+          value={query}
+          ref={searchRef}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setActive(0);
+          }}
+          onKeyDown={onSearchKey}
+          autoFocus={!touch}
+        />
+        <EmojiToneButton />
+      </div>
+      <nav className="lr-emoji-groups" aria-label={t("picker.groups")}>
+        {browsed.map((section, index) => {
+          const Icon = ICONS[section.id];
+          return (
+            <button
+              key={section.id}
+              type="button"
+              aria-label={section.title ?? undefined}
+              title={section.title ?? undefined}
+              aria-current={section.id === inView || undefined}
+              onClick={() => openSection(index)}
+            >
+              <Icon size={20} />
+            </button>
+          );
+        })}
+      </nav>
+      <p role="status" className="lr-emoji-note">
+        {t("picker.found", {
+          count: sections
+            .filter((section) => section.id !== FREQUENT)
+            .reduce((sum, section) => sum + section.cells.length, 0),
+        })}
       </p>
       <div
-        ref={wrapperRef}
-        className="flex max-h-[40dvh] flex-col gap-2 overflow-y-auto"
+        ref={scrollRef}
+        role="group"
+        aria-label={t("picker.gridLabel")}
+        className="lr-emoji-grid"
         onKeyDown={onGridKey}
       >
-        {shownFrequent.length > 0 && (
-          <>
-            <h3
-              id={`${id}-frequent`}
-              className="text-xs font-medium text-neutral-500"
-            >
-              {t("picker.frequent")}
-            </h3>
-            <div
-              role="group"
-              aria-labelledby={`${id}-frequent`}
-              className="grid grid-cols-5 gap-1 min-[380px]:grid-cols-6 sm:grid-cols-8"
-            >
-              {shownFrequent.map((entry, index) => cell(entry, index))}
-            </div>
-          </>
-        )}
-        <div
-          ref={gridRef}
-          className="grid grid-cols-5 gap-1 min-[380px]:grid-cols-6 sm:grid-cols-8"
-          aria-label={t("picker.gridLabel")}
-        >
-          {shown.map((entry, index) =>
-            cell(entry, shownFrequent.length + index),
-          )}
+        <div style={{ height: virtualizer.getTotalSize() }}>
+          {sections.map(({ id, title }, section) => {
+            const shown = items.filter(
+              (item) => rows[item.index]?.section === section,
+            );
+            if (shown.length === 0) return null;
+            const { start } = shown[0];
+            return (
+              <div
+                key={id}
+                role={title === null ? undefined : "group"}
+                aria-label={title ?? undefined}
+                className="lr-emoji-section"
+                style={{
+                  top: start,
+                  height: shown[shown.length - 1].end - start,
+                }}
+              >
+                {shown.map((item) => {
+                  const row = rows[item.index];
+                  const style = { translate: `0 ${item.start - start}px` };
+                  return row.kind === "heading" ? (
+                    <h3
+                      key={item.key}
+                      className="lr-emoji-heading"
+                      style={style}
+                    >
+                      {title}
+                    </h3>
+                  ) : (
+                    <div
+                      key={item.key}
+                      className="lr-emoji-row"
+                      style={{
+                        ...style,
+                        gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+                      }}
+                    >
+                      {Array.from({ length: row.length }, (_, n) =>
+                        cell(row.first + n),
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })}
         </div>
       </div>
-      {matches.length > limit && (
-        <button
-          type="button"
-          onClick={() => setLimit(limit + 80)}
-          className="rounded border px-3 py-2 text-sm"
-        >
-          {t("picker.more")}
-        </button>
-      )}
       <a
         href="/emoji-license.txt"
         target="_blank"
         rel="noreferrer"
-        className="text-xs text-neutral-500 underline"
+        className="lr-emoji-note"
       >
-        {t("picker.licence", { version: data.version, cldr: data.cldr })}
+        {t("picker.licence", { version, cldr })}
       </a>
     </div>
   );

@@ -288,6 +288,7 @@ fn profile_id() -> Id {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum MenuItem {
     Profile,
+    Scheduled,
     /// While the instance takes feedback: the "Feedback geben" dialog.
     Feedback,
     /// Operators only: the operator area, in the system browser.
@@ -313,13 +314,15 @@ impl MenuItem {
 }
 
 /// The account menu's entries, in the web's order (`AccountMenu`):
-/// "Profil bearbeiten", "Feedback geben" while the instance takes feedback,
+/// "Profil bearbeiten", "Geplante Nachrichten" where the server has them
+/// (GEL-96), "Feedback geben" while the instance takes feedback,
 /// "Betrieb" for operators (`Some` with what is open there), the app's own
 /// update that waits, under "Konto wechseln" the `others` signed in on this
 /// instance and "Konto hinzufügen", "Instanz wechseln …", and after a line
 /// "Abmelden", with others "Von allen Konten abmelden". No
 /// "Einstellungen": the gear is beside the avatar.
 fn menu_items(
+    scheduled: bool,
     operator: Option<i64>,
     feedback: bool,
     update: Option<&Notice>,
@@ -329,6 +332,10 @@ fn menu_items(
         MenuItem::Profile,
         shell::user_panel_edit_profile().to_owned(),
     )];
+    if scheduled {
+        let label = gelabber_i18n::chat::schedule_title().to_owned();
+        items.push((MenuItem::Scheduled, label));
+    }
     if feedback {
         items.push((MenuItem::Feedback, shell::user_panel_feedback().to_owned()));
     }
@@ -904,6 +911,11 @@ fn pick(ui: &Ui, app: &mut AppCtx, item: MenuItem, update: Option<&Notice>) {
             }
         }
         MenuItem::Profile => app.nav.navigate("/settings/profile"),
+        MenuItem::Scheduled => {
+            // The avatar takes the focus back, as after the feedback.
+            crate::widgets::opener::opened_from(ui.ctx(), profile_id());
+            super::overlays::open_scheduled(ui.ctx());
+        }
         MenuItem::Operator => {
             super::operator::open_in_browser(ui.ctx(), app, &super::operator::web_path(None))
         }
@@ -1046,6 +1058,7 @@ fn account_popover(
     }
     let changed = draft.text.trim() != current;
     let items = menu_items(
+        app.client.with_state(|s| s.scheduled.is_some()),
         app.session.operator().then_some(entries.open),
         entries.feedback,
         entries.update.as_ref(),
@@ -1708,7 +1721,7 @@ mod tests {
     fn the_menu_keeps_the_web_order() {
         use super::MenuItem::*;
         let order = |operator: bool, feedback, others: &[super::Account]| {
-            super::menu_items(operator.then_some(0), feedback, None, others)
+            super::menu_items(false, operator.then_some(0), feedback, None, others)
                 .into_iter()
                 .map(|(item, _)| item)
                 .collect::<Vec<_>>()
@@ -1756,7 +1769,7 @@ mod tests {
     fn betrieb_counts_what_is_open() {
         let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         let label = |open| {
-            super::menu_items(Some(open), false, None, &[])
+            super::menu_items(false, Some(open), false, None, &[])
                 .into_iter()
                 .find(|(item, _)| *item == super::MenuItem::Operator)
                 .map(|(_, label)| label)

@@ -26,6 +26,9 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   person's profile card for the operator. The copy stays after the message
   is edited or deleted or the account is deleted. Your privacy text should
   say so.
+- **Scheduled messages:** a message someone schedules is stored on the
+  server with its files before it is sent, for up to 30 days, and for 30
+  more if it could not be sent.
 - **The Impressum itself** comes from the `GELABBER_OPERATOR_*` values in
   `.env`, not from a file. Without name, street, city and email it is not
   published.

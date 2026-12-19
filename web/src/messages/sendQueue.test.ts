@@ -7,14 +7,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { login, resetSessionForTests } from "../auth/session.ts";
 import { clearToasts } from "../components/toasts.ts";
 import type { GatewayStatus } from "../ws/client.ts";
+import { setFileName } from "./fileName.ts";
 import {
   discardAttempt,
   displayPending,
+  isUploading,
   resetPendingMessages,
+  stopUpload,
   usePendingMessages,
 } from "./pending.ts";
 import { sendMessageAttempt, watchOutbox } from "./queries.ts";
 import type { Message } from "./types.ts";
+import { setVoice } from "./voiceMessage.ts";
 
 const ada = {
   id: "a",
@@ -49,6 +53,14 @@ const json = (status: number, body: unknown) =>
     headers: { "Content-Type": "application/json" },
   });
 
+/** A presign's answer. */
+const link = (id: string) =>
+  json(200, {
+    id,
+    upload_url: "https://objects.test/put",
+    headers: {},
+  });
+
 type Post = { content: string; nonce: string };
 /** Message POSTs as the server saw them, in order. */
 let posts: Post[];
@@ -56,12 +68,26 @@ let posts: Post[];
 let up: boolean;
 /** The answer of a reachable API to a message POST. */
 let answer: (post: Post) => Response;
+/** The uploads each message POST bound. */
+let bound: string[][];
+/** The file names upload links were asked for, in order. */
+let presigned: string[];
+/** The answer to a presign; null for the usual one. */
+let presign: ((id: string) => Promise<Response>) | null;
+/** The bytes that arrived, and the storage's answer to a PUT of them. */
+let stores: string[];
+let store: (bytes: string, signal: AbortSignal) => Promise<Response>;
 
 /** What `localStorage` holds: it survives a reload, the tab's memory not. */
 let stored: Record<string, string>;
 
 beforeEach(() => {
   posts = [];
+  bound = [];
+  presigned = [];
+  presign = null;
+  stores = [];
+  store = () => Promise.resolve(new Response(null, { status: 200 }));
   up = true;
   answer = (post) =>
     json(201, saved(`server-${post.content}`, post.content, post.nonce));
@@ -99,21 +125,26 @@ beforeEach(() => {
       }
       if (!up) return Promise.reject(new TypeError("Failed to fetch"));
       if (key === "POST /api/channels/c/messages") {
-        const body = JSON.parse(String(init.body)) as Post;
+        const body = JSON.parse(String(init.body)) as Post & {
+          attachment_ids?: string[];
+        };
+        bound.push(body.attachment_ids ?? []);
         const post = { content: body.content, nonce: body.nonce };
         posts.push(post);
         return Promise.resolve(answer(post));
       }
-      if (key.endsWith("/attachments"))
-        return Promise.resolve(
-          json(200, {
-            id: "upload",
-            upload_url: "https://objects.test/put",
-            headers: {},
-          }),
-        );
+      if (key.endsWith("/attachments")) {
+        const { filename } = JSON.parse(String(init.body)) as {
+          filename: string;
+        };
+        const id = `upload-${presigned.push(filename)}`;
+        return presign ? presign(id) : Promise.resolve(link(id));
+      }
       if (key.startsWith("PUT"))
-        return Promise.resolve(new Response(null, { status: 200 }));
+        return (init.body as File).text().then((bytes) => {
+          stores.push(bytes);
+          return store(bytes, init.signal!);
+        });
       return Promise.resolve(json(200, null));
     }),
   );
@@ -133,6 +164,7 @@ afterEach(() => {
 function gateway() {
   const listeners = new Set<(status: GatewayStatus) => void>();
   return {
+    status: "connecting" as GatewayStatus,
     onStatus(listener: (status: GatewayStatus) => void) {
       listeners.add(listener);
       return () => {
@@ -140,6 +172,7 @@ function gateway() {
       };
     },
     connect() {
+      this.status = "open";
       for (const listener of listeners) listener("open");
     },
   };
@@ -231,6 +264,259 @@ describe("sends kept from going by the connection", () => {
     expect(posts.map((post) => post.content)).toEqual(["marker"]);
     expect(stored).toEqual({});
     stop();
+  });
+});
+
+/** The connection drops in the middle of a PUT. */
+const broken = () => Promise.reject(new TypeError("Failed to fetch"));
+/** A PUT that goes on until it is stopped. */
+const stalled = (_bytes: string, signal: AbortSignal) =>
+  new Promise<Response>((_resolve, reject) => {
+    signal.addEventListener("abort", () =>
+      reject(new DOMException("Aborted", "AbortError")),
+    );
+  });
+const two = () => [
+  new File(["eins"], "eins.txt", { type: "text/plain" }),
+  new File(["zwei"], "zwei.txt", { type: "text/plain" }),
+];
+const uploads = () =>
+  usePendingMessages
+    .getState()
+    .byChannel.c?.flatMap((row) => row.attachments.map((file) => file.upload));
+
+describe("an upload that breaks off (GEL-307)", () => {
+  /** Only the queue's own timer brings the next try. */
+  async function connected() {
+    await login(ada.email, "password");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const socket = gateway();
+    const stop = watchOutbox(socket);
+    socket.connect();
+    return { socket, stop };
+  }
+  async function nextTry() {
+    const before = stores.length;
+    await vi.advanceTimersToNextTimerAsync();
+    await vi.waitFor(() => {
+      expect(stores.length).toBeGreaterThan(before);
+      expect(attempts()[0]?.status).not.toBe("sending");
+    });
+  }
+
+  it("goes again by itself while connected, without the files already up", async () => {
+    const { stop } = await connected();
+    store = (bytes) =>
+      bytes === "zwei" && stores.length < 4
+        ? broken()
+        : Promise.resolve(new Response(null, { status: 200 }));
+    const send = settled(
+      sendMessageAttempt("c", author, { content: "A", files: two() }),
+    );
+    await vi.waitFor(() =>
+      expect(attempts()).toMatchObject([{ status: "queued" }]),
+    );
+    const nonce = nonceOf("A");
+    // Nothing goes up while it waits.
+    expect(uploads()).toEqual(["done", "waiting"]);
+    await nextTry();
+    expect(attempts()).toMatchObject([{ status: "queued" }]);
+    await nextTry();
+    expect(await send).toMatchObject({ message: { id: "server-A" } });
+    expect(stores).toEqual(["eins", "zwei", "zwei", "zwei"]);
+    expect(posts).toEqual([{ content: "A", nonce }]);
+    expect(bound).toEqual([["upload-1", "upload-4"]]);
+    stop();
+  });
+
+  it("is not sent after the third break, and 'Erneut senden' starts over", async () => {
+    const { stop } = await connected();
+    store = broken;
+    const send = settled(
+      sendMessageAttempt("c", author, { content: "A", files: two() }),
+    );
+    await vi.waitFor(() =>
+      expect(attempts()).toMatchObject([{ status: "queued" }]),
+    );
+    await nextTry();
+    await nextTry();
+    expect(await send).toMatchObject({ error: { name: "ApiError" } });
+    const failed = {
+      status: "failed",
+      error: "Dateiübertragung fehlgeschlagen.",
+      retry: true,
+    };
+    expect(attempts()).toMatchObject([failed]);
+    // No further try is due.
+    expect(vi.getTimerCount()).toBe(0);
+    expect(stores).toHaveLength(3);
+
+    const again = settled(
+      sendMessageAttempt("c", author, {
+        content: "",
+        attemptId: attempts()[0]!.id,
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(attempts()).toMatchObject([{ status: "queued" }]),
+    );
+    await nextTry();
+    expect(attempts()).toMatchObject([{ status: "queued" }]);
+    await nextTry();
+    await again;
+    expect(attempts()).toMatchObject([failed]);
+    expect(stores).toHaveLength(6);
+    expect(posts).toEqual([]);
+    stop();
+  });
+
+  it("goes again without a limit while nothing is connected (GEL-306)", async () => {
+    const { socket, stop } = await connected();
+    socket.status = "reconnecting";
+    store = broken;
+    const send = settled(
+      sendMessageAttempt("c", author, { content: "A", files: two() }),
+    );
+    await vi.waitFor(() =>
+      expect(attempts()).toMatchObject([{ status: "queued" }]),
+    );
+    for (let tries = 2; tries <= 5; tries += 1) {
+      await nextTry();
+      expect(stores).toHaveLength(tries);
+      expect(attempts()).toMatchObject([{ status: "queued" }]);
+    }
+    store = () => Promise.resolve(new Response(null, { status: 200 }));
+    socket.connect();
+    expect(await send).toMatchObject({ message: { id: "server-A" } });
+    stop();
+  });
+});
+
+describe("an upload stopped with 'Abbrechen' (GEL-307)", () => {
+  it("sends nothing, and sent again it keeps the files already up", async () => {
+    await login(ada.email, "password");
+    store = (bytes, signal) =>
+      bytes === "zwei"
+        ? stalled(bytes, signal)
+        : Promise.resolve(new Response(null, { status: 200 }));
+    const files = two();
+    const send = settled(
+      sendMessageAttempt("c", author, { content: "A", files }),
+    );
+    await vi.waitFor(() => expect(stores).toEqual(["eins", "zwei"]));
+    const stopped = stopUpload(attempts()[0]!.id);
+    expect(stopped).toMatchObject({ content: "A", files, status: "failed" });
+    expect(await send).toHaveProperty("error");
+    expect(attempts()).toEqual([stopped]);
+    expect(stopped).toMatchObject({
+      error: "Der Upload wurde abgebrochen.",
+      retry: true,
+    });
+    expect(posts).toEqual([]);
+
+    store = () => Promise.resolve(new Response(null, { status: 200 }));
+    await sendMessageAttempt("c", author, {
+      content: "",
+      attemptId: stopped!.id,
+    });
+    expect(stores).toEqual(["eins", "zwei", "zwei"]);
+    expect(bound).toEqual([["upload-1", "upload-3"]]);
+  });
+
+  it("stays gone when the upload link arrives after it was discarded", async () => {
+    await login(ada.email, "password");
+    let arrive!: () => void;
+    presign = (id) =>
+      new Promise((resolve) => {
+        arrive = () => resolve(link(id));
+      });
+    const send = settled(
+      sendMessageAttempt("c", author, { content: "A", files: two() }),
+    );
+    await vi.waitFor(() => expect(presigned).toEqual(["eins.txt"]));
+    const { id } = stopUpload(attempts()[0]!.id)!;
+    discardAttempt(id);
+    arrive();
+    expect(await send).toMatchObject({ error: { name: "AbortError" } });
+    expect(attempts()).toEqual([]);
+    expect(usePendingMessages.getState().byChannel.c).toEqual([]);
+    expect(stored).toEqual({});
+    expect(stores).toEqual([]);
+    expect(posts).toEqual([]);
+  });
+
+  it("also ends one that waits for the connection", async () => {
+    await login(ada.email, "password");
+    const socket = gateway();
+    const stop = watchOutbox(socket);
+    up = false;
+    const send = settled(
+      sendMessageAttempt("c", author, { content: "A", files: two() }),
+    );
+    await vi.waitFor(() =>
+      expect(attempts()).toMatchObject([{ status: "queued" }]),
+    );
+    expect(stopUpload(attempts()[0]!.id)).toMatchObject({ content: "A" });
+    expect(await send).toMatchObject({ error: { name: "AbortError" } });
+    up = true;
+    socket.connect();
+    await marker();
+    expect(posts.map((post) => post.content)).toEqual(["marker"]);
+    stop();
+  });
+
+  it("is refused once the files are up and the message itself goes", async () => {
+    await login(ada.email, "password");
+    const open: boolean[] = [];
+    answer = (post) => {
+      open.push(isUploading(attempts()[0]!));
+      expect(stopUpload(attempts()[0]!.id)).toBeUndefined();
+      return json(201, saved("server-A", post.content, post.nonce));
+    };
+    await expect(
+      sendMessageAttempt("c", author, { content: "A", files: two() }),
+    ).resolves.toMatchObject({ id: "server-A" });
+    expect(open).toEqual([false]);
+  });
+
+  it("uploads a file again that got another name since", async () => {
+    await login(ada.email, "password");
+    store = (bytes, signal) =>
+      bytes === "zwei"
+        ? stalled(bytes, signal)
+        : Promise.resolve(new Response(null, { status: 200 }));
+    const files = [
+      new File(["null"], "null.txt", { type: "text/plain" }),
+      ...two(),
+    ];
+    const send = settled(
+      sendMessageAttempt("c", author, { content: "A", files }),
+    );
+    await vi.waitFor(() => expect(stores).toEqual(["null", "eins", "zwei"]));
+    discardAttempt(stopUpload(attempts()[0]!.id)!.id);
+    await send;
+    setFileName(files[1]!, "neu.txt");
+    store = () => Promise.resolve(new Response(null, { status: 200 }));
+    await sendMessageAttempt("c", author, { content: "A", files });
+    expect(presigned.slice(3)).toEqual(["neu.txt", "zwei.txt"]);
+    expect(bound).toEqual([["upload-1", "upload-4", "upload-5"]]);
+  });
+});
+
+describe("a voice message (GEL-309)", () => {
+  it("is announced to the server with its length and waveform", async () => {
+    await login(ada.email, "password");
+    const voice = { duration_ms: 42_000, waveform: btoa("x".repeat(100)) };
+    const file = new File(["a"], "Sprachnachricht.webm", {
+      type: "audio/webm",
+    });
+    setVoice(file, voice);
+    await sendMessageAttempt("c", author, { content: "", files: [file] });
+    const [, init] = vi
+      .mocked(fetch)
+      .mock.calls.find(([url]) => String(url).endsWith("/attachments"))!;
+    expect(JSON.parse(String(init!.body))).toMatchObject({ voice });
+    expect(bound).toEqual([["upload-1"]]);
   });
 });
 

@@ -25,9 +25,10 @@ use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::images::{Fit, ImageState, cover_uv};
 use crate::platform::notify::rules as notify_rules;
-use crate::screens::chat::markdown as chat_markdown;
-use crate::screens::chat::mentions::{self, Member, to_wire};
-use crate::screens::chat::{self, attachments, content, pictures, time};
+use crate::screens::chat::emoji_codes::draft_to_wire;
+use crate::screens::chat::mentions::{self, Member};
+use crate::screens::chat::own_emoji::OwnEmoji;
+use crate::screens::chat::{self, attachments, content, pictures, poll, time};
 use crate::screens::voice;
 use crate::task::Pending;
 use crate::text::{self, Block, TextStyle};
@@ -1413,7 +1414,12 @@ fn missed(
     let mut y = top + h2.height() + 10.0;
     let names = mentions::server_names(detail);
     let roles = content::role_tags(detail);
+    let channels = app.client.with_state(mentions::known_channels);
     let me = app.client.with_state(|s| s.me().map(|m| m.id));
+    let own = OwnEmoji {
+        list: detail.own_emoji(),
+        images: app.images,
+    };
     for (i, card) in cards.iter().enumerate() {
         let messages = fetched.get(i).cloned().flatten();
         y = missed_card(
@@ -1426,7 +1432,7 @@ fn missed(
             messages.as_deref(),
             i == 0 && detail.server.can(Permission::SendMessages),
             single,
-            (&names, &roles, me),
+            (&names, &roles, &channels, own, me),
         );
         y += 8.0;
     }
@@ -1477,10 +1483,13 @@ fn more_channels_button(
     rect.bottom()
 }
 
-/// Who the missed messages name: by token key, the server's roles, and me.
+/// Who the missed messages name: by token key, the server's roles, the
+/// channels the reader knows, the server's own emoji, and me.
 type People<'a> = (
     &'a HashMap<String, String>,
     &'a HashMap<Uuid, content::RoleTag>,
+    &'a mentions::Channels,
+    OwnEmoji<'a>,
     Option<Uuid>,
 );
 
@@ -1504,7 +1513,7 @@ fn missed_card(
     let channel = card.channel;
     let (count, dim) = card_look(card.unread, card.mentions, single);
     if dim {
-        return missed_line(ui, app, theme, server, at, card, messages, people.0);
+        return missed_line(ui, app, theme, server, at, card, messages, people);
     }
     // The fill goes under what follows; its height is known at the end.
     let fill = ui.painter().add(egui::Shape::Noop);
@@ -1612,7 +1621,7 @@ fn missed_card(
     // The first card answers in place: Enter sends.
     if first {
         y += 12.0;
-        // Its people and roles, as the chat names them (GEL-107).
+        // Its people, roles, channels and emoji, as the chat names them.
         let members: Vec<Member> = people
             .0
             .iter()
@@ -1622,6 +1631,21 @@ fn missed_card(
                 name: r.name.clone(),
                 kind: mentions::Kind::Role(r.color),
             }))
+            .chain(
+                people
+                    .2
+                    .iter()
+                    .filter(|(_, channel)| channel.server == server)
+                    .map(|(id, channel)| Member {
+                        id: *id,
+                        name: channel.name.clone(),
+                        kind: mentions::Kind::Channel {
+                            voice: channel.voice,
+                            category: None,
+                        },
+                    }),
+            )
+            .chain(people.3.list.iter().map(Member::emoji))
             .collect();
         y = reply_field(
             ui,
@@ -1802,7 +1826,7 @@ fn missed_line(
     (left, top, width): (f32, f32, f32),
     card: &Unread,
     messages: Option<&[Message]>,
-    names: &HashMap<String, String>,
+    (names, _, channels, ..): People<'_>,
 ) -> f32 {
     let c = theme.c;
     let rect = Rect::from_min_size(pos2(left, top), vec2(width, 44.0));
@@ -1841,9 +1865,8 @@ fn missed_line(
     if let Some(last) = messages.and_then(<[Message]>::last)
         && preview_w > 40.0
     {
-        let text = mentions::readable(&chat_markdown::plain_text(&last.content), names);
-        let preview =
-            notify_rules::preview_text(&text, !last.attachments.is_empty(), last.gif.is_some());
+        let text = poll::one_line(last, names, channels);
+        let preview = notify_rules::preview_text(&text, &last.attachments, last.gif.is_some());
         let style = TextStyle::new(13.0, 400.0, 1.3);
         let author = format!("{}:", last.author.shown_name());
         let who = line(ui, &author, style.weight(500.0), c.text, preview_w);
@@ -1871,7 +1894,7 @@ fn message_row(
 ) -> (f32, Option<attachments::MediaAction>) {
     let c = theme.c;
     let (left, top, width) = at;
-    let (names, roles, me) = people;
+    let (names, roles, channels, own, me) = people;
     let mut action = None;
     let fill = ui.painter().add(egui::Shape::Noop);
     let col_left = left + 32.0 + 12.0;
@@ -1911,6 +1934,7 @@ fn message_row(
         let mentions = content::Mentions {
             names,
             roles,
+            channels,
             me,
             everyone: m.mention_everyone,
             mentions: &m.mentions,
@@ -1920,8 +1944,9 @@ fn message_row(
                 .as_ref()
                 .and_then(|r| r.author.as_ref())
                 .map(|a| a.id),
+            own: Some(own),
         };
-        let laid = content::layout_plain(ui, &m.content, col_w, &mentions, color);
+        let laid = content::layout_plain(ui, &content::blocks_of(m), col_w, &mentions, color);
         laid.paint(
             ui,
             pos2(col_left, y),
@@ -1937,7 +1962,9 @@ fn message_row(
         y += block.height();
     }
     // `AttachmentList`: the chat's pictures and files.
-    if let Some(media) = attachments::layout(ui, app.images, &m.attachments, col_w, None, None) {
+    if let Some(media) =
+        attachments::layout(ui, app.images, app.call, &m.attachments, col_w, None, None)
+    {
         y += 8.0;
         let mut text = None;
         action = media.paint(
@@ -1988,6 +2015,10 @@ fn media_action(ui: &Ui, app: &AppCtx, action: attachments::MediaAction) {
         }
         // Only the own messages' alt texts, which the chat edits.
         MediaAction::EditAlt { .. } => None,
+        MediaAction::Audio(id, action) => {
+            crate::screens::chat::player::run(app.call, id, action);
+            None
+        }
     };
     if lightbox.is_some() {
         state::with(ui.ctx(), |s| s.lightbox = lightbox);
@@ -2101,9 +2132,9 @@ fn reply_field(
     let sent = response.lost_focus()
         && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
     if sent && !draft.trim().is_empty() {
-        // A typed `@Name` of a member is sent as their mention, as the
-        // composer sends it.
-        let wire = to_wire(draft.trim(), members, &HashMap::new());
+        // A typed `@Name` of a member is sent as their mention and a
+        // `:name:` as its emoji, as the composer sends them.
+        let wire = draft_to_wire(ui.ctx(), draft.trim(), members, &HashMap::new());
         app.client.send_message(channel, &wire, None);
         draft.clear();
     }
@@ -2318,7 +2349,8 @@ fn shared_column(
                 paint_mid(ui.painter(), &tag, t.left() + 6.0, t.center().y);
             }
         } else {
-            crate::widgets::announce(&response, egui::Role::Button, &f.attachment.filename);
+            let name = f.attachment.shown_name();
+            crate::widgets::announce(&response, egui::Role::Button, &name);
             ui.painter().rect_filled(tile, corner(radius), c.surface);
             // `.overview-shared__file`: padding 12, the icon 22 at the top,
             // name and size at the bottom.
@@ -2336,13 +2368,7 @@ fn shared_column(
             };
             let w = TILE.x - 24.0;
             let second = line(ui, &meta, TextStyle::new(12.0, 400.0, 1.4), c.muted, w);
-            let first = line(
-                ui,
-                &f.attachment.filename,
-                TextStyle::new(13.0, 600.0, 1.3),
-                c.text,
-                w,
-            );
+            let first = line(ui, &name, TextStyle::new(13.0, 600.0, 1.3), c.text, w);
             let bottom = tile.bottom() - 12.0;
             second.paint(
                 ui.painter(),

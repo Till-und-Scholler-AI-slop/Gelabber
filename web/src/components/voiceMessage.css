@@ -1,0 +1,210 @@
+/* Voice messages (GEL-309): the recorder in the composer (VoiceRecorder.tsx)
+   and the player in the chat (VoiceMessage.tsx). */
+.lr-waveform {
+  position: relative;
+  display: block;
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  color: color-mix(in srgb, var(--lr-muted) 60%, transparent);
+}
+.lr-waveform svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+}
+.lr-waveform-played {
+  position: absolute;
+  inset: 0;
+  color: var(--lr-accent-text);
+}
+.lr-voice-time {
+  flex-shrink: 0;
+  min-width: 34px;
+  color: var(--lr-muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* While one is recorded, the bar takes the place of everything in the row.
+   The rest stays mounted: the composer holds on to its field. */
+.lr-composer-row:has(> .lr-voice-bar)
+  > :not(.lr-voice-bar, .lr-voice-button, .sr-only) {
+  display: none;
+}
+/* With a finger down a focused field stays focused, or the on-screen keyboard
+   would go and move the button from under the finger. */
+.lr-composer-row:has(> .lr-voice-bar + .lr-voice-button)
+  > .lr-draft:focus-within {
+  display: block;
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.lr-voice-bar {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  outline: none;
+}
+/* A finger has no buttons at its ends, only the one it holds. */
+.lr-voice-bar:has(+ .lr-voice-button) {
+  padding-inline: 10px 6px;
+}
+.lr-voice-bar .lr-voice-time {
+  color: var(--lr-text);
+  font-size: 14px;
+}
+/* The newest levels, as many as there is room for. */
+.lr-voice-bar .lr-waveform {
+  overflow: hidden;
+  max-width: 320px;
+  color: var(--lr-accent-text);
+}
+.lr-voice-bar .lr-waveform svg {
+  position: absolute;
+  right: 0;
+  width: 320px;
+}
+.lr-voice-bar .lr-composer-send {
+  margin-left: auto;
+}
+.lr-voice-bar .lr-composer-send[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+.lr-voice-dot {
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--lr-radius-full);
+  background: var(--lr-muted);
+}
+.lr-voice-dot.is-on {
+  background: var(--lr-danger);
+}
+.lr-voice-note {
+  min-width: 0;
+  margin: 0;
+  color: var(--lr-muted);
+  font-size: 13px;
+}
+.lr-voice-bar:not(:has(.lr-waveform)) .lr-voice-note {
+  flex: 1;
+}
+.lr-voice-bar.is-away .lr-voice-note {
+  color: var(--lr-danger);
+  font-weight: 600;
+}
+/* A finger rests on it: no scrolling, no selection, no system menu. */
+.lr-voice-button {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.lr-voice-bar + .lr-voice-button {
+  border-radius: var(--lr-radius-full);
+  background: var(--lr-accent);
+  color: var(--lr-accent-ink);
+}
+.lr-voice-bar.is-away + .lr-voice-button {
+  background: var(--lr-danger-bg);
+  color: var(--lr-on-danger);
+}
+.lr-voice-hint {
+  position: absolute;
+  right: 4px;
+  bottom: calc(100% + 6px);
+  z-index: 20;
+  max-width: min(280px, calc(100% - 8px));
+  padding: 6px 10px;
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius);
+  background: var(--lr-elevated);
+  box-shadow: var(--lr-shadow-1);
+  font-size: 13px;
+}
+/* With a finger the microphone stands where "Senden" does, which has nothing
+   to send. */
+@media (pointer: coarse), (max-width: 480px) {
+  .lr-voice-button ~ .lr-composer-send-group:has(> .lr-composer-send:disabled) {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .lr-voice-bar {
+    min-height: 44px;
+  }
+}
+
+.lr-voice-message {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  width: min(100%, 340px);
+  align-items: center;
+  gap: 10px;
+  padding: 5px 8px 5px 6px;
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius);
+  background: var(--lr-panel);
+}
+.lr-voice-play,
+.lr-voice-download {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--lr-radius-full);
+}
+.lr-voice-play {
+  background: var(--lr-accent);
+  color: var(--lr-accent-ink);
+}
+.lr-voice-play:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.lr-voice-play:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+/* In the document it comes before the slider, see VoiceMessage.tsx. */
+.lr-voice-download {
+  order: 1;
+  color: var(--lr-muted);
+}
+.lr-voice-download:hover {
+  background: var(--lr-hover);
+  color: var(--lr-text);
+}
+.lr-voice-track {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  height: 32px;
+  border-radius: var(--lr-radius-small);
+}
+.lr-voice-track[role="slider"] {
+  cursor: pointer;
+}
+.lr-voice-message .lr-voice-time {
+  text-align: right;
+}
+@media (pointer: coarse) {
+  .lr-voice-play,
+  .lr-voice-download,
+  .lr-voice-track {
+    height: 44px;
+  }
+  .lr-voice-play,
+  .lr-voice-download {
+    width: 44px;
+  }
+}

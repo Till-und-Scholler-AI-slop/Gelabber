@@ -321,7 +321,7 @@ If content is empty and there is no GIF, an empty `.lr-message-text` is still re
 `MessageRow.tsx:600-632`, `chat.css:342-383`.
 - Button (or `p` if deleted): flex, align center, gap 6, max-width 100%, margin-bottom 2, no padding/border/bg, colour muted, 12.5px, line height 20, left-aligned.
 - Children: `ReplyIcon` 13px; author name (600, colour reply-author mix, no shrink); excerpt (single line, ellipsis, shrinks). If the excerpt exists and the original had an attachment or GIF, a `PaperclipIcon` 12px follows inline (margin-left 4, vertical-align -1px).
-- Excerpt = `reply.excerpt` with `<@id>` tokens shown as `@Name`; else "GIF" or "Anhang".
+- Excerpt = `reply.excerpt` with `<@id>` and `<#id>` tokens shown as `@Name` and `#name`, and times as date and time; else "GIF", "Sprachnachricht (0:42)" (`voice_ms`, §13.9) or "Anhang".
 - Hover/focus: excerpt colour → `--lr-text`. Click jumps to the original (scroll + highlight, or opens the context view).
 - Deleted original: italic, default cursor: icon + "Die ursprüngliche Nachricht wurde gelöscht."
 - Avatar aligns with the reply header line (row `align-items: flex-start`).
@@ -335,7 +335,7 @@ If content is empty and there is no GIF, an empty `.lr-message-text` is still re
 - Absolute: top **-14** (continued rows **-16**), right **16**, z 2. Flex row, gap 2, padding 2, border 1px `--lr-border`, radius 7, bg `--lr-panel`, shadow `0 4px 14px rgba(0,0,0,.16)`.
 - Opacity 0 + no hit-testing until row hover/focus-within; fades 120ms.
 - Buttons `.lr-message-action`: 30x28, radius 5, centred icon, colour muted; hover or menu-open: bg `--lr-hover`, colour text. `aria-disabled` → opacity 0.5.
-- Order (each only if allowed): 1-3) the three quick reactions (if can react: `add_reactions` on a server, also without `send_messages`, in a DM no flag; GEL-177, GEL-329): the emoji as text 16px, line height 1; pressed (my reaction is on the message): `aria-pressed`, bg `--lr-selected`; labels "Mit {e} reagieren" / "Reaktion {e} entfernen"; a click toggles that reaction at once. The three are the account's most used reactions on this device (GEL-181's usage, kind `reaction`), filled up from 👍 ❤️ 😂, taken once when the conversation opens so the bar never reorders under the pointer (`messages/quickReactions.ts`, `chat/row.rs` `quick_reactions`) 4) "Reaktion hinzufügen" `SmileIcon` **16** (if can react) 5) "Antworten" `ReplyIcon` 14 (if can send) 6) "Nachricht bearbeiten" `PencilIcon` 14 (own, not GIF/system) 7) "Löschen" `TrashIcon` 14 in `--lr-danger`, only while Shift is held on an own message that may be deleted and no message menu is open; no tab stop (`tabIndex=-1`), tooltip "Löschen (Umschalt: ohne Nachfrage)"; a click with Shift still held deletes without asking, otherwise the confirmation opens (`components/shiftHeld.ts`) 8) "Weitere Aktionen" `MoreIcon` 14 (always, always last). Tooltips = labels, but "Nachricht bearbeiten" shows "Bearbeiten" as the message menu names it (GEL-250).
+- Order (each only if allowed): 1-3) the three quick reactions (if can react: `add_reactions` on a server, also without `send_messages`, in a DM no flag; GEL-177, GEL-329): the emoji as text 16px, line height 1; pressed (my reaction is on the message): `aria-pressed`, bg `--lr-selected`; labels "Mit {e} reagieren" / "Reaktion {e} entfernen"; a click toggles that reaction at once. The three are the account's most used reactions on this device (GEL-181's usage, kind `reaction`), filled up from 👍 ❤️ 😂, taken once when the conversation opens so the bar never reorders under the pointer (`messages/quickReactions.ts`, `chat/row.rs` `quick_reactions`) 4) "Reaktion hinzufügen" `SmileIcon` **16** (if can react) 5) "Antworten" `ReplyIcon` 14 (if can send) 6) "Nachricht bearbeiten" `PencilIcon` 14 (own, not a GIF without text, not system) 7) "Löschen" `TrashIcon` 14 in `--lr-danger`, only while Shift is held on an own message that may be deleted and no message menu is open; no tab stop (`tabIndex=-1`), tooltip "Löschen (Umschalt: ohne Nachfrage)"; a click with Shift still held deletes without asking, otherwise the confirmation opens (`components/shiftHeld.ts`) 8) "Weitere Aktionen" `MoreIcon` 14 (always, always last). Tooltips = labels, but "Nachricht bearbeiten" shows "Bearbeiten" as the message menu names it (GEL-250).
 - Size: width = n × 32 + 4: 7 buttons (own message) → 228x34; 8 (with "Löschen") → 260x34; 6 (someone else's message) → 196x34; 1 (cannot send) → 36x34. Overlaps the previous row by 14 (16) px.
 - Bar exists only when the row is not pending/editing and something is possible.
 
@@ -363,7 +363,7 @@ Parser `messages/markdown.ts` (port 1:1), renderer `messages/MessageContent.tsx`
 ### 11.1 Parser rules
 
 - Blocks (`markdown.ts:57-132`): fenced code ```` ```lang\n…``` ```` (lang `[A-Za-z0-9_+#.-]{1,32}` followed by newline, lower-cased; empty/whitespace body → not a code block); a newline right before the opening fence and right after the closing fence is dropped. Lines starting `"> "` are quote lines (consecutive ones join); a line starting `">>> "` quotes the rest of the message. Everything else: paragraph(s) — consecutive plain lines join with "\n".
-- Inline (`markdown.ts:135-229`): `\x` escapes (x not alphanumeric/space); `` `code` `` (n-backtick runs, one surrounding space stripped when length>2); `<@uuid>` mention; `<http(s)://…>` / `<mailto:…>` link without preview; `@everyone` / `@here` (not after a letter/digit/`_@/-`, not followed by letter/digit/`_@-`); bare `http(s)://` URLs (not after an alphanumeric; trailing `.,:;!?'"*_~|` and unbalanced `)`/`]` trimmed); marks, longest first: `**` bold, `__` underline, `~~` strike, `||` spoiler, `*` / `_` italic (with the open/close rules in `opens`/`findCloser`, `markdown.ts:231-294`); nesting depth max 8. No headings, lists, tables, images.
+- Inline (`markdown.ts:135-229`): `\x` escapes (x not alphanumeric/space); `` `code` `` (n-backtick runs, one surrounding space stripped when length>2); `<@uuid>` mention; `<#uuid>` channel and `<t:unix>` / `<t:unix:style>` time (v0.23, GEL-338); `<http(s)://…>` / `<mailto:…>` link without preview; `@everyone` / `@here` (not after a letter/digit/`_@/-`, not followed by letter/digit/`_@-`); bare `http(s)://` URLs (not after an alphanumeric; trailing `.,:;!?'"*_~|` and unbalanced `)`/`]` trimmed); marks, longest first: `**` bold, `__` underline, `~~` strike, `||` spoiler, `*` / `_` italic (with the open/close rules in `opens`/`findCloser`, `markdown.ts:231-294`); nesting depth max 8. No headings, lists, tables, images.
 - Only http/https (with host) and mailto (with path) become links (`markdown.ts:364-375`).
 
 ### 11.2 Rendering (all inside `.lr-message-text`: 14.5px/1.5, pre-wrap)
@@ -382,6 +382,7 @@ Parser `messages/markdown.ts` (port 1:1), renderer `messages/MessageContent.tsx`
 | Spoiler | inline, radius 5, bg mix(text 22%, bg), all text inside transparent (links not clickable). Click/Enter/Space reveals: bg alpha text 8%, normal colour. a11y label "Spoiler anzeigen" (`MessageContent.tsx:126-165`) |
 | Mention / @everyone / @here | §12 |
 | Emoji | text at 14.5px in the colour emoji font; a message of only emoji is drawn at 29px, and an emoji in the text names itself on hover (§20) |
+| Server emoji `<:name:id>` | the picture, or `:name:` (§20.1) |
 
 ---
 
@@ -391,6 +392,13 @@ Parser `messages/markdown.ts` (port 1:1), renderer `messages/MessageContent.tsx`
 - `<@id>` renders `@{member name}` ("@Unbekannt" if not a member) as chip `.lr-mention`: radius 4, padding 0 2, bg alpha accent 18%, colour `--lr-accent-text`, weight 600 (same 14.5px).
 - Own mention (token is me and the server kept it, or `@everyone`/reached `@here` and I was pinged): `.is-me` bg alpha warning 26%, colour `--lr-text`.
 - `@everyone` renders as chip only if `mention_everyone`; `@here` only if it reached someone beyond named users; otherwise plain text "@everyone"/"@here". `@here` tooltip "Alle, die gerade online waren".
+
+### 12.1 Channels and times (v0.23, GEL-338)
+
+`components/ChannelMention.tsx`, `components/TimeMention.tsx`, `messages/channelLinks.ts`, `servers/knownChannels.ts`; desktop `chat/mentions.rs`, `chat/content.rs`, `chat/time.rs`.
+- `<#id>` renders as a chip with the `#` or speaker icon and the channel's current name, a link to its page; a voice channel's page opens without joining. Names come only from the channels this client has loaded, so a channel the reader does not see is "#unbekannter Kanal", muted and no link.
+- `<t:unix>` and `<t:unix:style>` render in the reader's time zone and the interface's language: `t` "20:00"; `R` "in 2 Stunden", again every minute (days count by the calendar: "morgen"); `f`, and Discord's `d`, `D`, `T`, `F`, "Fr., 20. Nov., 20:00", with the year outside this one. Hover shows the full date with the time zone (web: its name, desktop: the offset from GMT); on the web a click or a long press opens it.
+- Plain text (notifications, reply excerpts, search) always has a time as date and time. A push names a channel only where every member sees it, and writes a time in UTC.
 
 ---
 
@@ -420,16 +428,18 @@ Example: 1920x1080 → s = min(1, 0.1865, 0.2204) = 0.18646 → 358 x 201.4 (+2 
 
 ### 13.4 Upload state badge
 
-"Wird hochgeladen…" / "Wartet" — 11px muted. On images: absolute left 6 bottom 6, padding 2 6, radius 5, bg alpha panel 85% (`chat.css:1214-1217,1270-1277`).
+"Wird hochgeladen … {n} %" for the file going up, with a 3px `--lr-accent` bar as wide as its share at the bottom, "Wartet" for the ones after it and for one whose upload broke off and waits for the next try (GEL-307) — 11px muted. On images: absolute left 6 bottom 6, padding 2 6, radius 5, bg alpha panel 85% (`chat.css:1214-1217,1270-1277`).
 
 ### 13.5 Generic file `.lr-attachment-file`
 
-inline-flex, max-width 100%, align center, gap 8, padding 7 12 7 10, border 1px `--lr-border`, radius 7, bg `--lr-panel`, 13px text; `PaperclipIcon` 15 accent-text; filename 600 single-line ellipsis; size 11px muted, no shrink. Hover bg `--lr-hover`. Height 35.5. Clicking downloads; then icon → `CheckIcon` 15 and size text → "Download gestartet" (`components/download.ts:12`).
+inline-flex, max-width 100%, align center, gap 8, padding 7 12 7 10, border 1px `--lr-border`, radius 7, bg `--lr-panel`, 13px text; `PaperclipIcon` 15 accent-text; filename 600, whole: a long one wraps so that its extension shows (GEL-305); size 11px muted, no shrink. Hover bg `--lr-hover`. Height 35.5 with a one-line name. Every type not shown as picture, player or text preview lands here. Clicking downloads; then icon → `CheckIcon` 15 and size text → "Download gestartet" (`components/download.ts:12`).
 Size format (`messages/rules.ts:263-267`): ≥1 MiB → "{x,y} MB" (one decimal, comma), else "{max(1, round(kB))} KB".
 
 ### 13.6 Video / audio
 
 `chat.css:1278-1310`. Figure column gap 4, max-width min(100%, 420). Video: width 100%, max-height 240, border 1px, radius 7, bg #000, native controls. Audio: width min(100%, 360), native controls. Caption: flex gap 8, 12px muted: filename link (600, text colour, ellipsis) + size. Unplayable types fall back to the file chip.
+
+Desktop (GEL-309, `chat/player.rs`): no video player. An audio file keeps the row of §13.5, min(100%, 300) wide. In the paperclip's place is a button, `PlayIcon`/`PauseIcon` 17 accent-text, "Abspielen"/"Pausieren"; the name stays the download, with `DownloadIcon` at its side. Once begun, a second line (26 high) has the place, a 4px bar with a 10px thumb and the length, 12.5px muted; keys as in §13.9. It plays MP3, AAC (no HE-AAC), FLAC, WAV and Ogg Vorbis, with the media core also Opus. A file it cannot read becomes the plain download row, with the toast "Die Datei konnte nicht abgespielt werden."; one that could not be loaded keeps its button.
 
 ### 13.7 Text file preview (≤100 KiB text types)
 
@@ -438,6 +448,17 @@ Size format (`messages/rules.ts:263-267`): ≥1 MiB → "{x,y} MB" (one decimal,
 ### 13.8 Lightbox
 
 `components/ImageLightbox.tsx:53-95`, `chat.css:1081-1156`. Full-window, backdrop rgba(0,0,0,.85), padding 56 16 16, image centred contain, radius 7. Top bar fixed: padding 10 16, gap 16, 14px white: filename (ellipsis, flex 1), "Herunterladen" link (underlined), close 40x40 round bg rgba(255,255,255,.12) `CloseIcon` 18. Fade in 240ms, image scale 0.97→1.
+
+### 13.9 Voice message (v0.23, GEL-309)
+
+`components/VoiceMessage.tsx`, `voiceMessage.css`; desktop `chat/player.rs`. An attachment with `voice` (protocol-rest-auth §9.1b).
+- Box: width min(100%, 340), height 44, padding 5 8 5 6, gap 10, border 1px `--lr-border`, radius 7, bg `--lr-panel`, a group named "Sprachnachricht (0:42)".
+- Play: 32x32 circle, bg `--lr-accent`, `PlayIcon`/`PauseIcon` 18 in `--lr-accent-ink`, "Abspielen"/"Pausieren". Then the waveform (flex 1, height 24, 50 bars, muted 60%, the played part accent-text), the time (12.5px muted, right-aligned, min-width 34: the length until it is begun, then the place) and the download (32x32 circle, `DownloadIcon` 16).
+- The waveform is a slider "Position": click or drag; ←/→ 5 s, Home/End. The download comes before it in the focus order.
+- One plays at a time; starting another pauses it. It goes on while its row is scrolled out of the list, and stops when the conversation is left. Moved before it was started, it starts at that place.
+- While it is being sent, the play button is off and there is no slider or download.
+- It has no "Bearbeiten". Wherever another attachment is named (reply quote, notification, toast, search hit, inbox, overview) it reads "Sprachnachricht (0:42)": whole seconds, rounded, at least one.
+- Desktop: it plays on the speakers chosen for calls. Without the media core (feature `media`) there is no decoder for it: the row is a file's (§13.5) with that name.
 
 ---
 
@@ -449,7 +470,23 @@ Size format (`messages/rules.ts:263-267`): ≥1 MiB → "{x,y} MB" (one decimal,
 - Paused: badge "GIF" bottom-left 6/6, padding 1 6, radius 5, bg rgba(0,0,0,.65), white 11px/700, letter-spacing 0.04em.
 - No image URL: placeholder centred "GIF" 13px/700, letter-spacing 0.04em, muted (`chat.css:1036-1043`).
 - Keyboard focus: outline 2px `--lr-focus`, offset 2 (`chat.css:1018-1022`). Accessible label "GIF: {title}, Animation" (or "GIF, Animation"); tooltip = title.
-- A GIF message has no body text block when content is empty.
+- A GIF message has no body text block when content is empty; with text (GEL-351), the text stands above the GIF.
+- Star (GEL-351) top-right, 28 x 28, radius 5, bg rgba(0,0,0,.65), `StarIcon` 16: white outline, set `#ffd24a` filled, with a full list white 55%. A set star always shows, another one with the pointer or the keyboard on the GIF; none on a pending row, in a message's context or on a server without favourites. Label "{GIF label}, Favorit" (toggle), tooltip "Zu Favoriten hinzufügen" / "Aus Favoriten entfernen", or why a full list takes no more.
+
+### 14.1 Poll (v0.23, GEL-90)
+
+Web `components/PollCard.tsx`; desktop `chat/poll.rs`. In place of the message text, below the reply header and author line:
+
+- Card: width min(100%, 420), margin-top 4, padding 12, border 1px `--lr-border`, radius 7, bg `--lr-panel`, column, gap 8.
+- Question: 15px/1.4, weight 650, text colour, plain text, wraps anywhere. Below it, while the poll runs, 12px muted: "Wähle eine Antwort" or "Mehrere Antworten möglich".
+- Answers: column, gap 6. Each is a row of min-height 38, border 1px `--lr-border`, radius 5, with the bar behind it: from the left edge, as wide as the share, `--lr-accent` 16 % (mine and winners 28 %). Left the answer (14px, padding 8 10, wraps), right the count, "{n} Stimmen · {p} %" 12px muted (text colour on my answers and winners, where the bar is stronger). My answers: border `--lr-accent` and `CheckIcon` 14 before the text.
+- A click on the row votes, or takes the vote back; my own change shows at once. The count is a button of its own once someone voted: it opens "Stimmen für „{answer}“", the list of voters with avatar and name, which closes with Esc. People I blocked are folded at its end as in the chat, and open on a click. Share = votes / voters, rounded; 0 % without votes.
+- Without the right to react the rows are quiet, except to take my own vote back. A pending or failed vote leaves the counts of the server and says so in a toast.
+- Foot: 12px muted, "{n} Personen haben abgestimmt" (none: "Noch keine Stimmen", after the end nothing) + " · " + the time left. The time left rounds up: under an hour "Noch {n} Minuten", under a day "Noch {n} Stunden", else "Noch {n} Tage"; in the last minute "Endet gleich". It counts down by itself. For its author and whoever manages messages follows the text button "Umfrage beenden", which asks first.
+- Ended (`ended_at` is set or `ends_at` has passed): no votes, no hint, foot "Beendet". The answers with the most votes are set in weight 650 with the tag "Gewonnen"; on a tie all of them.
+- The row has no edit. Reply headers, toasts, notifications and other one-line places say "Umfrage: {question}".
+
+**Creating one.** The composer's paperclip opens a menu: "Datei" (focused first) and "Umfrage"; without the right to send files only "Umfrage". On a server before v0.23 (its session answer has no `polls`, remove in v0.24) the paperclip opens the file dialog as before. A message request takes no poll. `/poll {question}` opens the same dialog with the question filled in. Dialog "Umfrage erstellen": question (300, counter in the last 50), answers (55 each; two fields to start with, "Antwort hinzufügen" up to 10, × from the third on), the switch "Mehrere Antworten erlauben", the duration (1 Stunde, 1 Tag, 3 Tage, 1 Woche; 1 Tag chosen), "Abbrechen" and "Erstellen". Enter in a field moves on to the next answer. Empty answer fields are left out; "Erstellen" is quiet until there is a question and two answers. An error stays in the dialog. The draft, its files, GIF and reply stay in the composer.
 
 ---
 
@@ -491,7 +528,7 @@ Size format (`messages/rules.ts:263-267`): ≥1 MiB → "{x,y} MB" (one decimal,
 
 `components/ReactionBar.tsx:50-161`, `messages/reactions.ts:20-60`, `chat.css:1758-1808`.
 - Container `.lr-reactions`: flex wrap, align center, gap 6, margin-top 6. With no reactions it takes no space (the add button lives in the hover bar).
-- Chip `.lr-reaction`: inline-flex, align center, gap 4, min-height 26, padding 0 9, border 1px `--lr-border`, radius 13, bg `--lr-panel`, colour text, 13px. Content text "{emoji} {count}" (one space). Height 26.
+- Chip `.lr-reaction`: inline-flex, align center, gap 4, min-height 26, padding 0 9, border 1px `--lr-border`, radius 13, bg `--lr-panel`, colour text, 13px. Content text "{emoji} {count}" (one space). Height 26. For a server's own emoji its picture, as large as the emoji beside it; in labels, menus and tooltips it is `:name:`. One the server does not have (deleted) is not shown (§20.1).
 - Hover: border `#575a5b`/`#b4b0a8`. Mine: border `#a38145`/`#e3b973`, bg `--lr-selected`. Disabled (cannot send & not mine)/busy: opacity 0.5.
 - Newly added: pop scale 1 → 1.14 (at 40%) → 1 over 260ms.
 - Tooltip: reactor names, first letter upper-cased: up to 3 names ("du" for me), "A, B und C", "A, B, C und 2 weitere".
@@ -502,10 +539,11 @@ Size format (`messages/rules.ts:263-267`): ≥1 MiB → "{x,y} MB" (one decimal,
 
 ## 17. System messages
 
-None since v0.15 (GEL-418): the only kind, the Live notices that servers
-v0.8.0 to v0.8.6 wrote (`live_started`), is deleted by migration 0049, and
-the API sends no `system` any more. The native app stopped showing those of
-v0.14 servers in v0.16.
+Lines the server writes (v0.23, GEL-90): `system` of the message, one kind, `poll_ended`. One muted line in the text column (13.5px/1.5, `overflow-wrap: anywhere`), `PollIcon` 14 centred in the avatar's 36 px, the time at the end; no author, no reply header, never part of a group. Reactions, reply, delete and the menu are those of a message; there is no edit. From someone blocked it folds like their messages.
+
+- Text: "Die Umfrage „{question}“ ist beendet." and then "Gewonnen hat „{answer}“.", on a tie "Gleichstand zwischen „{a}“ und „{b}“." (more: commas, "und" before the last), without votes "Niemand hat abgestimmt.". A kind the client does not know shows `content`.
+- Behind it the link "Umfrage ansehen" jumps to the poll (as a reply header does); it is missing when the poll was deleted or is unavailable.
+- It counts as unread. It raises no toast, sound or system notification.
 
 ---
 
@@ -513,8 +551,10 @@ v0.14 servers in v0.16.
 
 `MessageRow.tsx:540-598`, `chat.css:452-510`.
 - Sending: in place of the time: inline-flex gap 5, font 400 12px/1.4 muted: spinner (10x10 circle, 2px border currentColor with transparent right side, rotating 0.8s linear) + "Wird gesendet…". Appears only after 400ms.
+- Uploading (GEL-307): while files of the message are still missing on the server, the row has `sm ghost` "Abbrechen", also while it waits for the connection. It stops the upload and puts the text (below newer text), the files and the reply back into the composer; where the composer has no room, the row stays as "Nicht gesendet". It goes once the files are up.
+- An upload that breaks off while the gateway is connected goes again by itself, twice; then the row is "Nicht gesendet". Breaks without a connection do not count (GEL-306).
 - Failed: `WarningIcon` 13 + "Nicht gesendet", colour `--lr-danger`, 600.
-- Failure block (margin-top 6, 500→400 13px/1.35 muted): error text; buttons row (wrap, gap 6, margin-top 6): `sm secondary` "Erneut senden" (failed only, and only where the attempt's `retry` says sending the same again can help: not after a refusal that would repeat, such as no permission, a channel that is gone, a message too long or a file the server refused), `sm ghost` "Bearbeiten" (not GIF), `sm ghost` "Verwerfen".
+- Failure block (margin-top 6, 500→400 13px/1.35 muted): error text; buttons row (wrap, gap 6, margin-top 6): `sm secondary` "Erneut senden" (failed only, and only where the attempt's `retry` says sending the same again can help: not after a refusal that would repeat, such as no permission, a channel that is gone, a message too long or a file the server refused), `sm ghost` "Bearbeiten" (not GIF; the reply comes back too), `sm ghost` "Verwerfen".
 - Above the composer field, `.lr-send-summary` (alert): flex gap 8, margin-bottom 8, padding 6 10, radius 5, bg send-summary mix, inset left bar 3px `--lr-danger-bg`, font 500 13px/1.35 text: `WarningIcon` 14 (danger) + "1 Nachricht nicht gesendet" / "{n} Nachrichten nicht gesendet" + button "Anzeigen" (600, underlined offset 2) (`Composer.tsx:341-353`, `chat.css:1623-1648`).
 
 ---
@@ -524,7 +564,7 @@ v0.14 servers in v0.16.
 `MessageRow.tsx:454-503`, `chat.css:910-962`.
 - Replaces the body in the group head: form column gap 6, margin-top 4.
 - Textarea: width 100%, `field-sizing: content` (NOT only under `pointer: coarse` — this one sizes on desktop too, `chat.css:921-937`), min-height 3.5em = **50.75px**, max-height 50% of the window height (**400 @800**, **450 @900**), then scrolls; no resize, padding 8 10, border 1px `--lr-accent`, radius 7, bg `--lr-panel`, text colour, 14.5px/1.5 (21.75 per line). Height = max(50.75, lines*21.75 + 16 + 2): 1 line → 50.75, 2 lines → 61.5, 3 lines → 83.25. (`rows={2}` only matters in engines without field-sizing, e.g. Firefox/WebKitGTK: fixed 61.5. Match Chromium.) Content shown with `@Name` instead of `<@id>`.
-- Mention suggestions list above it (§21.6).
+- Command, mention and emoji suggestions above it (§21.6).
 - Error line `.lr-field-error` 12px danger.
 - Actions row: flex wrap, align center, gap 4 6, 12px muted: "Esc bricht ab · Enter speichert" (margin-right auto), "Abbrechen" (padding 4 10, radius 5, 600, text colour, hover `--lr-hover`), "Speichern" (accent bg, accent-ink; disabled opacity .5).
 - Enter saves, Shift+Enter newline, Esc cancels.
@@ -539,6 +579,16 @@ Emoji inside messages render at the surrounding font size (14.5px body, 13px in 
 - **What counts as an emoji:** a fully-qualified emoji of the shipped data (Unicode 18); ZWJ sequences, skin tones, flags, keycaps and tag flags are one emoji each, a lone skin-tone modifier, a lone regional indicator or `❤` without U+FE0F are not. The desktop app takes the longest match against `emoji-data.json`; the web uses the engine's `\p{RGI_Emoji}` (regex flag `v`) without lone skin-tone modifiers, so an emoji newer than the browser's Unicode is text there, and an engine without the `v` flag finds no emoji (text size, no names). `messages/emojiText.ts`, `chat/emoji.rs`.
 - **Names on hover:** hovering an emoji in a message's plain text (also bold, italic, underline, strike and revealed spoilers; not code, links, mentions, hidden spoilers or search hits) shows its CLDR name in the interface's language as a short code: lower-cased, every run of other characters than letters and digits replaced by `_`, wrapped in colons (`:thumbs_up:`, `:daumen_hoch:`). The web loads the names on the first hover over an emoji (`messages/emojiTitles.ts`, `title` on `span.lr-emoji`); the desktop app shows a tooltip above the emoji's box (`chat/content.rs` `emoji_at`).
 
+### 20.1 A server's own emoji (v0.23, GEL-349)
+
+Tokens: protocol-rest-auth §4.8. Web `messages/serverEmoji.ts`, `messages/MessageContent.tsx`, `.lr-server-emoji` in `chat.css`; desktop `chat/own_emoji.rs`, `content.rs`.
+
+- One rule: the token's id is looked up in the emoji of the server the conversation belongs to. Found, the picture shows, named `:name:` as the server calls it now, so a rename shows in old messages. Not found (deleted, another server's, a direct message), the text `:name:` shows with the token's name.
+- Picture: **1.35em** high in its own proportions, 0.3em of it below the baseline; hovering it shows `:name:`. The desktop app draws it at most four times as wide as high, a blank square while it loads, and `:name:` when the picture cannot be loaded.
+- It counts in an emoji-only message (above) when it is found. The line then is 1.35 instead of 1.25 high (39.15).
+- Wherever a message becomes a line of text (reply line, notification, toast, inbox, the flagged messages) and when text is copied, it is `:name:`. A search hit shows the picture.
+- The quick reactions and "Häufig verwendet" never have one: it means nothing in another server.
+
 ---
 
 ## 21. Composer
@@ -547,31 +597,35 @@ Emoji inside messages render at the surrounding font size (14.5px body, 13px in 
 
 ### 21.1 Structure (top to bottom inside `form.lr-composer`, padding **0 16 14**)
 
-1. Send summary (§18) if unsent attempts.
-2. Field `.lr-composer-field`: border 1px `--lr-border-strong`, radius **11** (7+4), bg `--lr-panel`; focus-within border `#b78f48`/`#e4b464` (120ms). File dragged over pane: border `--lr-accent`, pane outline 2px dashed alpha accent 70% inset 6px.
+1. Send summary (§18) if unsent attempts. Above the form: the scheduled messages' line (§21.10).
+2. The question before `@everyone` (§21.9) while it waits for an answer.
+3. Field `.lr-composer-field`: border 1px `--lr-border-strong`, radius **11** (7+4), bg `--lr-panel`; focus-within border `#b78f48`/`#e4b464` (120ms). File dragged over pane: border `--lr-accent`, pane outline 2px dashed alpha accent 70% inset 6px.
    1. Reply bar (§21.4)
    2. Drop hint "Loslassen zum Anhängen" (padding 10 14 0, 13px/600, accent-text) while dragging files
    3. Pending attachments (§21.5)
-   4. Mention suggestions (§21.6)
+   4. Command, mention and emoji suggestions (§21.6)
    5. Row `.lr-composer-row`
-3. Status line (§21.7)
-4. File error `p` (padding 4 6 0, 12px danger)
+4. Status line (§21.7)
+5. File error `p` (padding 4 6 0, 12px danger)
 
 ### 21.2 Row
 
-Flex, `align-items: flex-end`, gap **2**, padding **5**. Children:
+Flex, `align-items: flex-end`, gap **2**, padding **5**. While a voice message is recorded, §21.11 takes its place. Children:
 
 | # | Element | Spec |
 |---|---|---|
-| 1 | Attach (only if can send files) | `.lr-composer-icon` 34x34, radius 7, muted; hover bg `--lr-hover` + text. `PaperclipIcon` 18. Tooltip/label "Datei anhängen" |
+| 1 | Attach (only if can send files or, v0.23, polls) | `.lr-composer-icon` 34x34, radius 7, muted; hover bg `--lr-hover` + text. `PaperclipIcon` 18. Tooltip/label "Anhängen"; opens the menu of §14.1 |
 | 2 | Textarea | flex 1, min-width 0, min-height 34, max-height 160, rows 1, padding 6 6, no border/outline, transparent, text colour, 14.5px, line height **22**. Placeholder `Nachricht an #{channel}` (server) / `Nachricht an @{peer name}` (DM) in placeholder colour `#74797c`/`#868889` |
 | 3 | Emoji | 34x34 icon button, `SmileIcon` 18, "Emoji einfügen" |
-| 4 | GIF (only if server GIFs enabled) | 34x34 icon button with text "GIF" 11px / 800 / letter-spacing 0.04em, "GIF senden" |
-| 5 | Send | 34x34, radius 7, bg `--lr-accent`, colour `--lr-accent-ink`, `SendIcon` 17, "Senden". Hover brightness 1.08; press scale 0.97. Disabled (empty draft and no files, over limit, cannot send): bg transparent, colour muted, opacity 0.55 |
+| 4 | GIF (only if server GIFs enabled) | 34x34 icon button with text "GIF" 11px / 800 / letter-spacing 0.04em, "GIF senden"; quiet with its reason while files are attached ("Ein GIF geht nicht zusammen mit Dateien."). A GIF picked beside text waits as a chip like a file's (40 x 40 picture, its label, ×) and goes with the text (GEL-351) |
+| 5 | Microphone (v0.23, GEL-309; only while nothing is written or attached, with the right to send files) | 34x34 icon button, `MicIcon` 18, "Sprachnachricht aufnehmen". During a call it is off (opacity 0.55), still in the focus order, with the reason "Während eines Anrufs kannst du keine Sprachnachricht aufnehmen." |
+| 6 | Send | 34x34, radius 7, bg `--lr-accent`, colour `--lr-accent-ink`, `SendIcon` 17, "Senden". Hover brightness 1.08; press scale 0.97. Disabled (empty draft and no files, over limit, cannot send): bg transparent, colour muted, opacity 0.55 |
+| 7 | Schedule (v0.23, GEL-96; only where the server has it, §21.10) | a narrow button, `ChevronIcon` 14, "Planen…". Off with the send button; quiet with a GIF attached, with its reason "Ein GIF lässt sich nicht planen." |
 
 Desktop height: the textarea is ONE line (34px) and scrolls internally for longer drafts — auto-grow (`field-sizing: content`, up to 160) applies only under `pointer: coarse` (`chat.css:1447-1459`, `composerHeight.ts`). So idle field = 1 + 5 + 34 + 5 + 1 = **46**; composer = **60**.
-Horizontal: field inner width = pane - 32 - 2; textarea width = inner - 10 - 2*gaps - buttons (e.g. server 744: 710 - 10 - 4*34 - 4*2 = 556 with attach+emoji+GIF+send).
+Horizontal: field inner width = pane - 32 - 2; textarea width = inner - 10 - 2*gaps - buttons (e.g. server 744: 710 - 10 - 4*34 - 4*2 = 556 with attach+emoji+GIF+send; 520 with the microphone).
 Keys: Enter sends, Shift+Enter newline, Esc cancels a reply (`Composer.tsx:309-324`). Paste/drop of files attaches.
+Files dragged over what does not take them (GEL-307): the hint "Zieh Dateien auf den Chat, um sie anzuhängen.", and a drop there says "Nichts angehängt. Zieh Dateien auf den Chat." in a toast. Web: a banner while the pointer is off the pane. Desktop: the window system names no position during a drag, so a drop anywhere in the window attaches while a chat that takes files is open; the hint shows beside the pane, or on the whole window where nothing takes files.
 
 ### 21.3 Read-only
 
@@ -583,19 +637,71 @@ Keys: Enter sends, Shift+Enter newline, Esc cancels a reply (`Composer.tsx:309-3
 
 ### 21.5 Pending attachments
 
-`Composer.tsx:384-410`, `chat.css:1509-1520,1563-1606`. List: flex wrap gap 8, margin 10 10 0. Item: inline-flex align center gap 10, max-width min(100%, 260), padding 8 12 8 8, radius 7, bg `--lr-surface`; image thumbnail 40x40 radius 5 cover (images only); text: name 13px/600 ellipsis, size 11px muted; remove 26x26 circle (margin-left 4) muted `CloseIcon` 14, hover `--lr-hover` + text, tooltip "Anhang entfernen".
+`Composer.tsx:384-410`, `chat.css:1509-1520,1563-1606`. List: flex wrap gap 8, margin 10 10 0. Item: inline-flex align center gap 10, max-width min(100%, 260), padding 8 12 8 8, radius 7, bg `--lr-surface`; image thumbnail 40x40 radius 5 cover (images only); text: name 13px/600 ellipsis, size 11px muted; remove 26x26 circle (margin-left 4) muted `CloseIcon` 14, hover `--lr-hover` + text, tooltip "Anhang entfernen". Before it, the same circle with `PencilIcon` 14, "Anhang bearbeiten" (GEL-307): a dialog with "Dateiname" and, for pictures, "Beschreibung (Alt-Text)". A name without an extension keeps the old one, an empty name is refused, and the file's type never changes (`messages/fileName.ts`, `chat/files.rs` `typed_name`).
 
-### 21.6 Mention suggestions (inline list, not a floating popup)
+### 21.6 Command, mention and emoji suggestions (inline list, not a floating popup)
 
-`components/useMentionSuggestions.tsx`, `messages/mentions.ts:192-231`, `chat.css:2080-2103`.
-- Trigger: caret right after `@` + up to 32 non-space, non-@ chars, at start or after whitespace/`(`.
+`components/useSuggestions.tsx`, `messages/mentions.ts`, `messages/emojiCodes.ts`, `.lr-mention-list` in `chat.css`; desktop `chat/suggest.rs`, `chat/mentions.rs`, `chat/emoji_codes.rs`. A trigger is one entry in `useTrigger` (web) and `TRIGGERS` (desktop). The message editor has the same list, without the commands.
+- `@` trigger: caret right after `@` + up to 32 non-space, non-@ chars, at start or after whitespace/`(`.
 - Candidates: members (not me) whose name starts with the query (case-insensitive), then those containing it; then `@everyone`, `@here` (server channels with permission) whose keyword starts with the query; max 8.
-- Rendered inside the composer field above the row (pushes the field taller; the list area shrinks): `ul` padding 4, max-height 240 (scroll), border-bottom 1px `--lr-border`. `li`: flex, baseline, gap 8, padding 6 10, radius 5, 14px (21px line → 33px rows). Active (keyboard or hover): bg `--lr-hover`. User: "@{name}". Keyword: "@everyone" + small "Alle Mitglieder" / "@here" + "Alle, die gerade online sind" (12px muted).
+- Rendered inside the composer field above the row (pushes the field taller; the list area shrinks): `ul` padding 4, as tall as its eight rows (273 with the rule), border-bottom 1px `--lr-border`. `li`: flex, baseline, gap 8, padding 6 10, radius 5, 14px (21px line → 33px rows). Active (keyboard or hover): bg `--lr-hover`. User: avatar 21px (initials 9px), gap 8, "@{name}"; where another member who can be named here has the same name, also the username as small "@{username}" (12px muted, GEL-340). Keyword: "@everyone" + small "Alle Mitglieder" / "@here" + "Alle, die gerade online sind" (12px muted).
 - Keys: ↑/↓ cycle, Enter/Tab pick, Esc dismiss. Picking inserts "@{name} ". Sent as `<@id>`.
+- `#` trigger (v0.23, GEL-338), only in a server: caret right after `#` + a letter. Text and voice channels the writer sees, by the start of the name, then containing it; max 8. Row: icon, name, category (12px muted). Picking inserts "#{name} ". Sent as `<#id>`; of channels with one name, the one picked.
+- `@time` (German also `@zeit`) offers "Zeit einfügen", which opens a dialog: day and time, and how the message shows it ("Datum und Uhrzeit" first). It inserts the token, `<t:1795287600:f>`; the field shows it as that.
+- `:` trigger (v0.23, GEL-344): caret right after `:` + at least two letters (then letters, digits, `_`), at start or after whitespace/`(`, not in code and not after `\`. Up to 8 emoji: those this account used (best first, "Häufig verwendet"), then exact name, start of a name, start of a search word; each emoji once, in the skin tone chosen in the emoji picker (§22, GEL-347); none this device cannot draw. German and English names and search words match in either language. Row: emoji 16px in a box 20 wide, gap 8, name in the interface's language. The server's own emoji (GEL-349) come first, with their picture: names that start with the query, then those that contain it; they also match two digits or `_`. Picking one inserts `:name: ` and does not count as a use. Picking inserts the emoji and a space and counts as a use. A name typed in full (`:waving_hand:`) stays the emoji it names; the toned ones have names of their own.
+- On send and on saving an edit, `:name:` becomes its emoji when the name stands for exactly one: the common codes (`emoji-codes.json`, shared by both clients) and the names in the interface's language and English. A name of the server's own emoji (GEL-349), in any case, becomes its token and comes before a Unicode emoji of the same name; a token in the text stays as it is. Editing a message shows known tokens as `:name:`. Code, addresses and `\:name:` stay as typed; the text of a `[text](url)` converts. With the switch in Einstellungen › Chat (off by default), `:)` `:D` `;)` `:(` `<3` between spaces convert too.
+- `/` trigger (v0.23, GEL-85), composer only: "/" as the draft's first character and the caret in the name after it. A command is "/" and letters up to a space or the end, in any case; "/home/x" and "/ text" are text. Row: "/{name}" + small description. Tab and a click complete the name; Enter runs the lit command, or only completes it while it lacks its text. Each client has one registry, `COMMANDS` in `messages/commands.ts` and `chat/commands.rs`; `commands.cases.json` holds both to the same behaviour. A command whose `available` is false for the user is not listed and counts as unknown.
+  - `/gif {search}` opens the GIF picker with the search (only where GIFs are on). `/msg {name}` opens the DM when exactly one person in reach has that name, in any case, else "Neue Nachricht" with the name filled in. Both leave the files, the waiting GIF and the reply in the composer, and so does `/poll {question}` (GEL-90), which opens "Umfrage erstellen" (§14.1).
+  - `/spoiler {text}`, `/me {text}` (italics) and `/shrug {text}` send a message with the reply and the files or the waiting GIF. Marks in the text that would end the spoiler or the italics early are escaped; `/spoiler` and `/me` without a text send nothing.
+  - An unknown command is not sent. In place of the list: "Diesen Befehl gibt es nicht" + small "Mit // am Anfang wird der Text gesendet"; Esc closes it, sending shows it again. "//" at the start is sent as one "/". An unsent message taken back that would read as a command gets the second "/".
+- Text commands (v0.23, GEL-340), composer only. The whole draft is the command; nothing is sent. With files or a GIF attached, or with a space in front, the draft is normal text. The shared cases are `commands.cases.json` and `replace.cases.json`; what the commands do is in `components/useTextCommands.ts` and `chat/text_commands.rs`.
+  - `s/old/new` (`^s/[^/]+/[^/]*$`) edits my last message with text in this conversation: the first "old" becomes "new", compared letter by letter against the sent text. A match that would cut a mention, a channel or a time does not count. `s/old/` removes the text. The edit is refused if the message would be empty and has neither files nor a GIF.
+  - `+` and one emoji, or a name that stands for one (`+:tada:`), reacts to the newest message, whoever wrote it. In a server, folded messages of blocked people are skipped. A reaction I gave before stays. "+1" is text.
+  - When the server refuses the edit, the message's editor opens with the new text.
+  - When a command cannot run (no match, none of my messages loaded, an empty result, no message, no right to react, or the last message not sent yet), a toast says why and the draft stays.
 
 ### 21.7 Status line
 
 `Composer.tsx:528-545`, `chat.css:1607-1618`. Under the field: flex wrap, justify end, gap 4 12, padding 4 6 0, 12px muted; zero height when empty. Shows "{n} Zeichen übrig" when fewer than 200 of 2000 remain; "{n} Zeichen zu viel" in danger when over; plus validation error.
+
+### 21.8 The look of a draft (v0.23, GEL-336)
+
+The composer and the message editor (§19, also in the list of §21.10) show the draft's formatting and take each mention as one unit; what is sent stays plain Markdown. `messages/draftLook.ts` and `chat/draft_look.rs` turn a draft into styled runs with the message's own parser, both held to `draftLook.cases.json`.
+- Marks (inline marks, backticks, fences with their language, and what starts a heading, subtext, quote or list line) stay in sight, muted. The text between them is bold, italic, underlined, struck through, or tinted for a spoiler and code; a heading's text is bold. Size and line height never change. Links stay plain. A draft over 8000 characters stays plain as a whole.
+- A unit is what is sent as a mention or a channel link, a time or another token, and `@everyone` / `@here` for who may use them: accent text on the accent's tint.
+- The caret never stands inside a unit: ← and → and typing go on to its far end, a click, ↑ and ↓ to the nearer one; a selection covers it whole. Every deletion that cuts it, Cut and Paste too, removes all of it, and one undo brings it back. An input method's composition is left alone until it ends.
+- Web: the field stays a `<textarea>`, its own letters transparent over a styled copy (`components/DraftField.tsx`, `draftLayer.ts`). No look changes a letter's width: bold is a stroke, italic the upright Inter slanted by the browser (other fonts' letters are only coloured), a unit has no padding, and kerning and ligatures are off in both. Where the copy does not match the field, and in forced colours, the field shows its own text.
+- Desktop: one `TextEdit` for both (`chat/draft_field.rs`) with the fonts a message has.
+
+### 21.9 The question before `@everyone` (v0.23, GEL-340)
+
+`MassMentionBar` in `components/Composer.tsx`, `messages/massMention.ts`, `.lr-composer-ask` in `chat.css`; desktop `chat/mass_mention.rs`. In a server with more than 25 members, a message with `@everyone` or `@here` asks first, if its writer may use them. Role mentions ask nothing, and neither does a message that reaches nobody else.
+- Bar above the field, 8px under it: padding 6 6 6 10, radius 7, bg `--lr-panel`, 3px `--lr-accent` on the left, 13px/500. Text "Das benachrichtigt {n} Personen.", then "Bearbeiten" (ghost) and "Senden" (primary), both small. The buttons go under the text where the bar is too narrow.
+- {n} is everyone else who can see the channel; for `@here`, those online as far as the client knows. While it does not know who is online, the text says "Das benachrichtigt bis zu {n} Personen."
+- "Senden" has the focus, so Enter sends; a held Enter does not. Esc and "Bearbeiten" go back to the draft. An edit drops the question.
+- Scheduling such a message (§21.10) asks too, as nobody can answer once it goes out: "Planen" in the place of "Senden", and for `@here` always "bis zu {n}", as who will be online then is not known. Changing the text in the list asks nothing.
+
+### 21.10 Scheduled messages (v0.23, GEL-96)
+
+Web `scheduled/`; desktop `chat/schedule/`, `shell/overlays/scheduled.rs`, `commands/scheduled.rs`. Protocol: protocol-rest-auth.md §6.3a. Where `GET /api/me/scheduled` answers 404 (a server before v0.23, remove in v0.24), and until its first answer, nothing of this shows.
+
+- **Menu:** the arrow, or a right click on "Senden". "In 1 Stunde", "Morgen um 9:00", "Montag um 9:00" (the next Monday after today; left out on a Sunday, where it is tomorrow), each with its day and time muted at the right ("Mo., 21. Dez., 09:00"), then "Datum und Uhrzeit wählen…". Times are by calendar day in the device's zone, so 9:00 stays 9:00 over a clock change.
+- **Time dialog** "Nachricht planen", from the list "Nachricht verschieben": web a `datetime-local` field, desktop the calendar and time field of "Zeit einfügen". Starts at the next full hour at least an hour ahead, or at the message's time while that is ahead. From 1 minute to 30 days ahead; otherwise the field says why.
+- **Scheduling:** text, files and reply, as a send would carry them. A slash command that writes a message ("/me", "/shrug") schedules that message; "/gif", "/msg" and the text commands (§21.6) turn the arrow off. Meanwhile the composer neither sends nor schedules; files show their progress with "Abbrechen". Then what was scheduled leaves the composer. On an error everything stays and the reason shows like a file error.
+- **Line above the composer**, also above the read-only note: this conversation's messages, "1 Nachricht geplant", and in danger "Geplant: 1 Nachricht konnte nicht gesendet werden", with "Anzeigen".
+- **List** "Geplante Nachrichten", from the line and from the account menu: all conversations, failed ones first, then by time. A row: "#channel · Server" or "@Name" (a link while it opens), the time ("Heute, 15:02", "Morgen, 09:00", else "Mo., 21. Dez., 09:00"), "Antwort", the text, the files, why it failed. Then "Jetzt senden" (not once the conversation is gone), "Bearbeiten" (the text, with the message editor's field (§21.8) and limit), "Verschieben" (a failed one waits again), "Löschen" (asks first). A row that went meanwhile: "Die Nachricht wurde inzwischen gesendet oder gelöscht."
+- Reloads on the frame `sc`, on a reconnect and after own changes.
+
+### 21.11 Recording a voice message (v0.23, GEL-309)
+
+`components/VoiceRecorder.tsx`, `voiceMessage.css`; desktop `chat/recorder_bar.rs`. The bar takes the place of the row (§21.2), 34 high, gap 10; a reply bar above it stays, and the reply goes with the recording.
+- From the left: "Verwerfen" (34x34 icon button, `TrashIcon` 18), a 10px dot (`--lr-danger` while it records, else muted), the time (14px, min-width 34), the waveform of the last 5 s (a bar each 100 ms, accent-text, max-width 320), "Senden" at the right end.
+- "Senden" has the keyboard from the start: Enter or Space sends, Esc discards. Enter held down on the microphone button does not send. Until the microphone is open, "Senden" has opacity 0.55 and does nothing.
+- It ends by itself after ten minutes, when a call is joined, and when the microphone is lost. What was recorded stays; the reason stands in the waveform's place (13px muted): "Das Limit von 10 Minuten ist erreicht.", "Während eines Anrufs kannst du keine Sprachnachricht aufnehmen." or "Mikrofon nicht gefunden oder belegt.". On the desktop it wraps to two lines, and a tooltip has all of it.
+- Leaving the conversation discards the recording. So does anything that takes the bar away: losing the right to write or to send files, a timeout, a closed DM. Starting one pauses a voice message that plays.
+- A microphone that is blocked or missing gives a toast, and the row comes back.
+- Web, with a finger: the button is held to record and let go to send; dragged 80px away, letting go discards. The desktop app only clicks.
+- Desktop: the microphone, its volume, noise suppression, echo cancellation and gain are the ones chosen for calls. Without the media core (feature `media`) there is no microphone button.
 
 ---
 
@@ -605,16 +711,22 @@ Modal (`components/Modal.tsx`, `ui.css:737-812`), `wide`: width min(100%-32, 512
 Tailwind notes for both pickers: bare `rounded` = `--radius` = **4px** (Tailwind theme default; not overridden by `themeVariables`); a bare `border` class has **no colour utility, so it is `currentColor`** (= `--lr-text`, Tailwind 4 preflight `border: 0 solid`). `text-sm` = 14px/20px, `text-xs` = 12px/16px, `text-2xl` = 24px/32px, `font-medium` = 500, `p-2` = 8, `px-3 py-2` = 12/8, `gap-1` = 4, `gap-3` = 12. Body: column gap 20, padding 8 24 24, 400 14px/1.5, scrolls. Open: fade + scale 0.97→1 over 240ms.
 
 Emoji picker (`components/EmojiPicker.tsx`, titles "Emoji einfügen" / "Reaktion auswählen"):
-- Column gap 12 (inside body). Label "Emoji suchen" 14px/500; search input radius 4, border 1px (light `#dcd6cc`, dark `#a4abb1`), padding 8, autofocus. Label "Kategorie"; select same style, first option "Alle Kategorien" then the Unicode groups from `messages/emoji-data.json`.
-- Status "{n} Emojis gefunden" 12px muted.
-- "Häufig verwendet" / "Frequently used" (GEL-181; `messages/emojiUsage.ts`, desktop `screens/chat/emoji_usage.rs`): the emoji this account inserted or reacted with most on this device, ranked by use with a 30-day half-life, up to 16. Heading 12px/500 muted, line 16; then the cells in the grid's columns, cells and gaps; 8 px above and below the cells. It sits inside the grid's scroll box (that box, not the grid, has the max-height). Shown only with an empty search and "Alle Kategorien", and only emoji the data knows and this device draws; absent for a new user (the picker then looks as before). Taken once when the picker opens; it does not reorder while open.
-- Keys (`components/emojiGrid.ts`, desktop `grid_step` in `emoji.rs`): ArrowDown in the search field enters the grid at its first cell; arrow keys move by rows across the section and the grid (to the last cell of a shorter row); ArrowUp in the first row returns to the search field. Enter picks the focused cell; Enter in the search field picks the first cell shown (the first frequent emoji, else the first match; nothing without a match). Shift+Enter and Shift+click pick and keep the picker open, in the composer and for reactions. Esc closes. Web: one cell in the Tab order (roving `tabindex`); desktop: the focused cell draws the focus ring.
-- Grid (`EmojiPicker.tsx`): max-height 40% window height (320 @800, 360 @900), scroll; columns 5 / 6 (≥380px window) / **8 (≥640px window: active at both sizes)**, gap 4 → cells (462 - 7*4)/8 = **54.25 wide x 44 high**; button min 44x44, radius 4, transparent, emoji 24px (line 32) centred; hover bg light `#f4f0e9`, dark `#272b2d`. 80 emoji = 10 rows = 10*44 + 9*4 = 476 > max-height, so the grid scrolls. Shows 80, then "Weitere Emojis anzeigen" (+80; border 1px **currentColor**, radius 4, padding 8 12, 14px/20px → height 38).
+- Column gap 12 (inside body). Label "Emoji suchen" 14px/500; search input radius 4, border 1px (light `#dcd6cc`, dark `#a4abb1`), padding 8, autofocus (not with a coarse pointer, where the keyboard would cover the grid). Right of it after 8 px the skin tone button.
+- Skin tone (GEL-347; `components/EmojiToneButton.tsx`, `messages/emojiTone.ts`, desktop `screens/chat/emoji_tone.rs`): button 44 wide, as high as the field, radius 4, border 1px `--lr-border-strong`, 👋 in the chosen tone at 20px, named "Hautfarbe: {tone}". It opens a popover (right edges aligned) with six 44x44 cells, gap 4: the yellow default, then light to dark; the chosen one has bg `--lr-selected`. A choice closes it, applies to the whole grid, the search and the `:…` suggestions, and is kept per account on this device. Esc closes the popover, not the picker.
+- Category bar (GEL-347): one equally wide button per category in the order of the data, "Häufig verwendet" (`ClockIcon`) first when there is one; 36 high (44 with a coarse pointer), icon 20 muted, hover `--lr-text`, border-bottom 1px `--lr-border` under the whole bar. The category at the grid's top edge (at the grid's end the last one) has `--lr-text` and a 2px line in `--lr-accent`; none during a search. A click ends a search, puts the category's heading at the top edge, and the arrow keys go on from its first emoji.
+- The server's own emoji (GEL-349) are the first section, "Emojis dieses Servers", with the first button of the category bar (`ImageIcon`); pictures at most 28x28, whole. A search finds them by a part of the name, before the Unicode matches. In the composer a pick inserts `:name:`. No section in a direct message and where the server has none.
+- Status "{n} Emojis gefunden" 12px muted; the frequently used ones are not counted twice.
+- "Häufig verwendet" / "Frequently used" (GEL-181; `messages/emojiUsage.ts`, desktop `screens/chat/emoji_usage.rs`): the emoji this account inserted or reacted with most on this device, ranked by use with a 30-day half-life, up to 16. The first section of the grid, each emoji in the tone it was used in. Not shown during a search, and only emoji the data knows and this device draws; absent for a new user. Taken once when the picker opens; it does not reorder while open.
+- Keys (`components/emojiGrid.ts`, desktop `grid_step` in `emoji.rs`): ArrowDown in the search field enters the grid at its first cell; arrow keys move by rows across all sections (to the last cell of a shorter row); ArrowUp in the first row returns to the search field. Enter picks the focused cell; Enter in the search field picks the first cell shown (the first frequent emoji, else the first match; nothing without a match). Shift+Enter and Shift+click pick and keep the picker open, in the composer and for reactions. Esc closes. Web: one cell in the Tab order (roving `tabindex`); desktop: the focused cell draws the focus ring.
+- Grid (GEL-347): one scroll box through all categories, 40% of the window height (320 @800, 360 @900) whatever is found; only the rows in view are drawn (web `@tanstack/react-virtual`, desktop `show_viewport`). A category is a heading 12px/500 muted (28 high: 4 above, line 16, 8 below) and its rows; every category starts a new row, and a row is 48 high (cell 44, gap 4). Columns 5 / 6 (≥380px window) / **8 (≥640px window: active at both sizes)**, gap 4 → cells (462 - 7*4)/8 = **54.25 wide x 44 high**; radius 4, transparent, emoji 24px (line 32) centred; hover bg light `#f4f0e9`, dark `#272b2d`. A search shows its matches without headings.
+- Skin tones in the grid: the data (`emoji-data.json`) has one entry per emoji with its five tones in `skins` and those in two tones in `mixed`. The grid and the search show an emoji once, in the chosen tone (in the default where this device cannot draw that one). A search that names a skin tone ("winkende hand dunkle") finds that variant, and this way also those in two tones.
+- Below 640px window width the modal is a sheet at the bottom (web), and the grid takes 55% of the height at most.
 - Load failure (`ReactionBar.tsx:30-47`): "Die Emoji-Auswahl konnte nicht geladen werden." + button "Seite neu laden" (rounded 4, border currentColor, padding 8 12).
 - Footer link "Unicode {version} / CLDR {cldr} – Lizenz" 12px muted underlined.
 - Emoji not supported by the local emoji font are hidden. Loading text "Emoji-Auswahl wird geladen…".
 
 GIF picker (`components/GifPicker.tsx:106-189`, title "GIF senden"): label "GIF suchen"; input placeholder "Search KLIPY" (max 100 chars, 550ms debounce); status 12px muted ("GIFs werden geladen …", "{n} angesagte GIFs", "{n} GIFs zu „{q}“", "Keine GIFs gefunden.", errors per `gifs/api.ts:63-91`); input like the emoji search (radius 4, border 1px light `#dcd6cc` / dark `#a4abb1`, padding 8); on an error with no GIFs a button "Erneut versuchen" (radius 4, border currentColor, padding 8 12, 14px); grid 3 columns (≥480px window), gap 6, max-height 50% window (400 @800, 450 @900), tiles (462-12)/3 = **150 x 112**, radius 7, bg panel, image cover, hover brightness 1.08, focus outline 2px `--lr-focus` offset 2; animates unless reduced motion (then only the hovered/focused tile); "Weitere GIFs anzeigen"/"Lädt …" (same button style); footer "Powered by KLIPY" 11px muted right-aligned. Column gap of the whole picker 12 (`GifPicker.tsx:122-189`, `chat.css:1044-1072`).
+With an empty search (GEL-351) three headed sections (13px/600) in that scroll area: "Favoriten" (if any; 6, then "Alle {n} Favoriten anzeigen" / "Weniger anzeigen"), "Themen" (8 tiles, 4 columns, 44 high, radius 7, `--lr-surface`, 14px/600; a click searches the word at once) and "Angesagt". Every tile has the star of §14.
 
 ---
 
@@ -622,7 +734,7 @@ GIF picker (`components/GifPicker.tsx:106-189`, title "GIF senden"): label "GIF 
 
 `components/TypingBar.tsx`, `ws/live.ts:20-23,145-150`, `chat.css:1810-1852`.
 - Always 28px tall (reserved, no relayout), flex, align center, gap 7, padding 0 **22**, 12px muted.
-- When someone types: three dots (4x4 circles, gap 3, currentColor) animating 1.2s ease-in-out infinite: opacity .35 → 1 and translateY -2px at 30%, delays 0 / 0.15s / 0.3s. Then text (single line, ellipsis).
+- When someone types: three dots (4x4 circles, gap 3, currentColor) animating 1.2s ease-in-out infinite: opacity .35 → 1 and translateY -2px at 30%, delays 0 / 0.15s / 0.3s. Then text (single line, ellipsis). Since v0.23 (GEL-81) that is the style "dots"; a typist may have chosen "pulse" or "still" (protocol-gateway §6.2).
 - Text: "{A} tippt…", "{A} und {B} tippen…", "{A}, {B} und {n} weitere tippen…"; unknown member "Jemand". Entries expire 6s after the last typing event; own typing excluded.
 
 ---
@@ -676,7 +788,8 @@ All: viewBox 24x24, `fill none`, `stroke currentColor`, stroke-width 2 (in viewB
 | SendIcon | composer 17 | `M4 12 20 4l-6 16-3-7-7-1Z`; `m11 13 9-9` |
 | CloseIcon | reply cancel 14, attachment remove 14, preview remove 12, modal/lightbox 18 | `M6 6l12 12M18 6 6 18` |
 | ArrowDownIcon | jump pill 15 | `M12 5v14M6 13l6 6 6-6` |
-| LiveIcon | system row 14 | filled circle (12,12) r3 (no stroke); `M5 12a7 7 0 0 1 2-4.9M19 12a7 7 0 0 0-2-4.9M8.5 7.5a9 9 0 0 1 7 0M8.5 16.5a9 9 0 0 0 7 0` |
+| PollIcon | system row 14, composer menu 16 | `M5 21V10M12 21V4M19 21v-7` |
+| LiveIcon | voice | filled circle (12,12) r3 (no stroke); `M5 12a7 7 0 0 1 2-4.9M19 12a7 7 0 0 0-2-4.9M8.5 7.5a9 9 0 0 1 7 0M8.5 16.5a9 9 0 0 0 7 0` |
 | WarningIcon | send status 13, summary 14 | `M10.3 3.9 2.4 17.6A2 2 0 0 0 4.1 20.6h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z`; `M12 9v4M12 17h.01` |
 | CheckIcon | download started 15, copied 13 | `m5 12.5 4.5 4.5L19 7` |
 | BellIcon | header 16 | `M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9`; `M10.3 21a1.94 1.94 0 0 0 3.4 0` (`Icons.tsx:364-371`) |
@@ -692,11 +805,12 @@ Pane/list: "Suchen", "In dieser Unterhaltung suchen", "Wörter oder eine Phrase 
 Row: "(bearbeitet)", "Bearbeitet am {full}", "Antworten", "Nachricht bearbeiten", "Weitere Aktionen", "Reaktion hinzufügen", "Wird gesendet…", "Nicht gesendet", "Erneut senden", "Bearbeiten", "Verwerfen", "Diesen Kanal oder diese Unterhaltung gibt es nicht mehr, oder du hast keinen Zugriff mehr.", "Die Nachricht ist zu lang.", "Referenz: {reference}", "Die ursprüngliche Nachricht wurde gelöscht.", "GIF", "Anhang", "Esc bricht ab · Enter speichert", "Abbrechen", "Speichern".
 Menu: "Reagieren", "Mit {e} reagieren", "Reaktion {e} entfernen", "Andere Reaktion auswählen", "Text kopieren", "Löschen", "Löschen (Umschalt: ohne Nachfrage)", "Nachricht von {author}", "Text kopiert.", "Der Text konnte nicht kopiert werden.", "Nachricht löschen?", "Nachricht von {name} löschen?", "Das lässt sich nicht rückgängig machen.".
 Content: "Kopieren", "Kopiert", "Kopieren nicht möglich", "Spoiler anzeigen", "@Unbekannt", "Alle, die gerade online waren".
-Attachments/previews: "{file} vergrößern", "Bild konnte nicht geladen werden.", "Herunterladen", "Download gestartet", "Wird hochgeladen…", "Wartet", "Vorschau wird geladen…", "Vorschau nicht verfügbar.", "Vorschau: {name}", "Bild vergrößern", "Vorschauen entfernen", "Video abspielen", "▶", "Schließen".
+Attachments/previews: "{file} vergrößern", "Bild konnte nicht geladen werden.", "Herunterladen", "Download gestartet", "Wird hochgeladen … {n} %", "Wartet", "Vorschau wird geladen…", "Vorschau nicht verfügbar.", "Vorschau: {name}", "Bild vergrößern", "Vorschauen entfernen", "Video abspielen", "▶", "Schließen".
 Reactions: "Reaktionen", "{e}: {n} Reaktion(en), du hast reagiert", "du", "{a} und {b}", "und {n} weitere", "Reaktion auswählen".
-Composer: "Nachricht an #{channel}", "Nachricht an @{peer}", "Datei anhängen", "Emoji einfügen", "GIF senden", "Senden", "Antwort an {name}", " · Esc bricht ab", "Antworten abbrechen", "Loslassen zum Anhängen", "Anhänge", "{file} entfernen", "Anhang entfernen", "{n} Zeichen übrig", "{n} Zeichen zu viel", "1 Nachricht nicht gesendet", "{n} Nachrichten nicht gesendet", "Anzeigen", "Du kannst in diesem Kanal nicht schreiben.", "Nur {Rollen} können hier schreiben.", "Nur Administratoren können hier schreiben.", "Erwähnen", "Alle Mitglieder", "Alle, die gerade online sind", "Nicht angehängt: {names}. {reason}".
+Composer: "Nachricht an #{channel}", "Nachricht an @{peer}", "Datei anhängen", "Emoji einfügen", "GIF senden", "Senden", "Antwort an {name}", " · Esc bricht ab", "Antworten abbrechen", "Loslassen zum Anhängen", "Anhänge", "{file} entfernen", "Anhang entfernen", "Anhang bearbeiten", "Dateiname", "Beschreibung (Alt-Text)", "Gib einen Dateinamen ein.", "Zieh Dateien auf den Chat, um sie anzuhängen.", "Nichts angehängt. Zieh Dateien auf den Chat.", "{n} Zeichen übrig", "{n} Zeichen zu viel", "1 Nachricht nicht gesendet", "{n} Nachrichten nicht gesendet", "Anzeigen", "Du kannst in diesem Kanal nicht schreiben.", "Nur {Rollen} können hier schreiben.", "Nur Administratoren können hier schreiben.", "Erwähnen", "Alle Mitglieder", "Alle, die gerade online sind", "Nicht angehängt: {names}. {reason}".
+Voice messages: "Sprachnachricht aufnehmen", "Während eines Anrufs kannst du keine Sprachnachricht aufnehmen.", "Aufnahme läuft", "Das Limit von 10 Minuten ist erreicht.", "Die Aufnahme ist fehlgeschlagen.", "Verwerfen", "Sprachnachricht ({length})", "Abspielen", "Pausieren", "Position", "Die Datei konnte nicht abgespielt werden." (desktop).
 Typing: "{a} tippt…", "{a} und {b} tippen…", "{a}, {b} und {n} weitere tippen…", "Jemand".
-Pickers: "Emoji suchen", "Kategorie", "Alle Kategorien", "{n} Emojis gefunden", "Emoji-Auswahl", "Häufig verwendet", "Weitere Emojis anzeigen", "Unicode {v} / CLDR {c} – Lizenz", "Emoji-Auswahl wird geladen…", "Die Emoji-Auswahl konnte nicht geladen werden.", "Seite neu laden", "GIF suchen", "Search KLIPY", "GIF-Auswahl", "Weitere GIFs anzeigen", "Lädt …", "Powered by KLIPY", "GIFs werden geladen …", "{n} angesagte GIFs", "{n} GIFs zu „{q}“", "Keine GIFs gefunden.".
+Pickers: "Emoji suchen", "Kategorien", "Hautfarbe", "Standard", "Hell", "Mittelhell", "Mittel", "Mitteldunkel", "Dunkel", "{n} Emojis gefunden", "Emoji-Auswahl", "Häufig verwendet", "Unicode {v} / CLDR {c} – Lizenz", "Emoji-Auswahl wird geladen…", "Die Emoji-Auswahl konnte nicht geladen werden.", "Seite neu laden", "GIF suchen", "Search KLIPY", "GIF-Auswahl", "Weitere GIFs anzeigen", "Lädt …", "Powered by KLIPY", "GIFs werden geladen …", "{n} angesagte GIFs", "{n} GIFs zu „{q}“", "Keine GIFs gefunden.".
 Header: "Profil von {peer}", "Online", "Abwesend", "Offline", "Benachrichtigungen", "Stummgeschaltet", "Benachrichtigungen für {name}", " (stumm)", "Mitgliederliste", "Mitgliederliste einblenden", "Mitgliederliste ausblenden", "Live", "Du", "Jemand", "{a} und {b}", "{a}, {b} und {c}", "{a}, {b} und {n} weitere", " in {channel}", " +{n}", "{names} ist live" / "sind live" / "Du bist live" / "seid live", "Zuschauen", "Zum Kanal".
 Context view: "Nachrichtenkontext", "Zurück zu den Treffern", "Zurück zum Chat", "Nachrichtenkontext wird geladen…", "Diese Nachricht ist nicht mehr verfügbar oder du hast keinen Zugriff mehr.", "Der Nachrichtenkontext konnte nicht geladen werden.", "Erneut laden", "Gefundene Nachricht von {author}", "Zur Nachricht von {author}: {text}", "Datei".
 Search: "Nachrichten suchen", "Treffer in dieser Unterhaltung", "Zurück zum Chat", "Suche läuft…", "Die Suche konnte nicht geladen werden.", "Keine Nachrichten gefunden.", "Nachricht im Kontext öffnen", "Ältere Treffer", "Lädt…".
@@ -705,7 +819,7 @@ Search: "Nachrichten suchen", "Treffer in dieser Unterhaltung", "Zurück zum Cha
 
 ## 28. Data the UI reads (`messages/types.ts`)
 
-Message (`messages/types.ts:22-54`): `id` (`tmp:` prefix = pending local), `revision?` (number), `created_order?` (number), `channel_id`, `author {id, name, avatar_url: string|null}`, `content` (wire text with `<@uuid>` tokens; empty for a GIF), `created_at` (ISO), `edited_at` (ISO|null), `attachments[] {id, filename, content_type, size}` (client-only `preview_url`, `upload: "waiting"|"uploading"|"done"`), `reactions?[] {emoji, user_ids[]}`, `gif? {provider (default "klipy"), slug, title, width, height, url, still|null}` (dropped unless slug/url strings and width/height > 0), `mentions?[]` (user ids), `mention_everyone?`, `reply? {id, deleted, author?{id,name}, excerpt?, has_attachment?, has_gif?}` (a deleted original is only `{id, deleted:true}`), `previews?[] {url, site_name?, title?, description?, image?{url,width,height}, youtube_id?}`, `nonce?` (echo of the sender's attempt uuid).
+Message (`messages/types.ts:22-54`): `id` (`tmp:` prefix = pending local), `revision?` (number), `created_order?` (number), `channel_id`, `author {id, name, avatar_url: string|null}`, `content` (wire text with `<@uuid>` tokens; empty for a GIF), `created_at` (ISO), `edited_at` (ISO|null), `attachments[] {id, filename, content_type, size, voice?: {duration_ms, waveform}}` (client-only `preview_url`, `upload: "waiting"|"uploading"|"done"`), `reactions?[] {emoji, user_ids[]}`, `gif? {provider (default "klipy"), slug, title, width, height, url, still|null}` (dropped unless slug/url strings and width/height > 0), `mentions?[]` (user ids), `mention_everyone?`, `reply? {id, deleted, author?{id,name}, excerpt?, has_attachment?, voice_ms?, has_gif?}` (a deleted original is only `{id, deleted:true}`), `previews?[] {url, site_name?, title?, description?, image?{url,width,height}, youtube_id?}`, `nonce?` (echo of the sender's attempt uuid).
 Normalisation the UI relies on: Redis cjson may send `{}` for an empty array — treat any non-array `attachments`/`reactions`/`mentions`/`previews` as empty. A preview is kept only if `url` is http(s); its `image` only if `image.url` starts with `/api/previews/` and width/height > 0; `youtube_id` only if it matches `^[A-Za-z0-9_-]{11}$` (`types.ts:143-174`). Reply excerpt ≤ 100 chars, server-made (`REPLY_EXCERPT_MAX`).
 Page: `{messages (oldest → newest), has_more}`; older page cursor = `"{created_at}|{id}"` of the oldest row; page size 50 (`rules.ts:7`). Content limit 2000 chars (`messages/rules.ts:6`).
 

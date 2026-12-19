@@ -62,9 +62,8 @@ pub fn router() -> Router<AppState> {
 /// account's password, or for an account without one (it signs in through
 /// a provider) its e-mail address. `code` is a two-factor code, asked for
 /// while that is on. A deletion's `keep_messages` keeps the person's
-/// messages in servers for the others, without their name (GEL-291);
-/// clients before v0.22 send none and promised that everything goes, so
-/// none deletes them.
+/// messages in servers for the others, without their name (GEL-291), or
+/// deletes them; without a choice the deletion is refused.
 #[derive(Default, Deserialize)]
 pub struct DeleteAccountBody {
     #[serde(default)]
@@ -126,7 +125,9 @@ async fn delete_me(
     Body(body): Body<DeleteAccountBody>,
 ) -> Result<Response, ApiError> {
     let user_id = current.user.id;
-    let keep_messages = body.keep_messages.unwrap_or(false);
+    let Some(keep_messages) = body.keep_messages else {
+        return Err(field("keep_messages", "required"));
+    };
     let mut tx = confirmed(&state, &current, body).await?;
     match due_at(state.account_deletion_grace_days) {
         Some(due) => {
@@ -253,17 +254,14 @@ async fn export_status(
 }
 
 /// Requests a data export of the parts the body names: `202` with it queued.
-/// Without a body it holds everything, as clients before v0.22 ask for it
-/// (remove in v0.23). One that is queued or being built answers
-/// `409 export_pending`; a ready one younger than 24 h answers `429` until
-/// then. A failed one, an older one or one past its retention is replaced,
-/// and its archive deleted.
+/// One that is queued or being built answers `409 export_pending`; a ready
+/// one younger than 24 h answers `429` until then. A failed one, an older one
+/// or one past its retention is replaced, and its archive deleted.
 async fn request_export(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-    body: Option<Body<ExportOptions>>,
+    Body(options): Body<ExportOptions>,
 ) -> Result<(StatusCode, Json<ExportResponse>), ApiError> {
-    let options = body.map(|Body(options)| options).unwrap_or_default();
     if options.is_empty() {
         return Err(field("options", "required"));
     }

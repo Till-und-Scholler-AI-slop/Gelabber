@@ -413,10 +413,186 @@ button.lr-reply-header:focus-visible .lr-reply-excerpt {
   font-size: 29px;
   line-height: 1.25;
 }
+/* A server's own emoji (GEL-349): as large as the Unicode emoji of the text
+   around it, and as wide as its picture. */
+.lr-server-emoji {
+  display: inline-block;
+  width: auto;
+  max-width: none;
+  height: 1.35em;
+  vertical-align: -0.3em;
+}
 .lr-message-edited {
   margin-left: 4px;
   font-size: 11px;
   color: var(--lr-muted);
+}
+/* A line the server wrote (GEL-90): muted, in the text column, its icon
+   where the avatar would be. */
+.lr-message-system-icon {
+  display: flex;
+  justify-content: center;
+  width: 36px;
+  flex-shrink: 0;
+  padding-top: 3px;
+  color: var(--lr-muted);
+}
+.lr-message-system-text {
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--lr-muted);
+  overflow-wrap: anywhere;
+}
+/* A poll (GEL-90). The vote button covers its whole row, under the count. */
+.lr-poll {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(100%, 420px);
+  margin-top: 4px;
+  padding: 12px;
+  border: 1px solid var(--lr-border);
+  border-radius: 7px;
+  background: var(--lr-panel);
+}
+.lr-poll-question {
+  font-size: 15px;
+  line-height: 1.4;
+  font-weight: 650;
+  color: var(--lr-text);
+  overflow-wrap: anywhere;
+}
+.lr-poll-note,
+.lr-poll-foot,
+.lr-poll-count {
+  font-size: 12px;
+  color: var(--lr-muted);
+}
+.lr-poll-note {
+  margin-top: -6px;
+}
+.lr-poll-answers {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lr-poll-answer {
+  position: relative;
+  display: flex;
+  min-height: 38px;
+  overflow: hidden;
+  border: 1px solid var(--lr-border);
+  border-radius: 5px;
+}
+.lr-poll-answer[data-mine] {
+  border-color: var(--lr-accent);
+}
+.lr-poll-answer[data-open]:hover {
+  background: var(--lr-hover);
+}
+.lr-poll-answer:has(> .lr-poll-vote:focus-visible) {
+  outline: 2px solid var(--lr-focus);
+  outline-offset: 1px;
+}
+.lr-poll-bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: color-mix(in srgb, var(--lr-accent) 16%, transparent);
+  transition: width 0.2s ease-out;
+}
+.lr-poll-answer[data-mine] > .lr-poll-bar,
+.lr-poll-answer[data-won] > .lr-poll-bar {
+  background: color-mix(in srgb, var(--lr-accent) 28%, transparent);
+}
+.lr-poll-vote {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 10px;
+  font-size: 14px;
+  color: var(--lr-text);
+  text-align: left;
+  overflow-wrap: anywhere;
+  outline: none;
+}
+.lr-poll-vote::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.lr-poll-vote[aria-disabled] {
+  cursor: default;
+}
+.lr-poll-vote > span {
+  position: relative;
+  min-width: 0;
+}
+.lr-poll-vote > svg {
+  position: relative;
+  flex-shrink: 0;
+}
+.lr-poll-answer[data-won] > .lr-poll-vote {
+  font-weight: 650;
+}
+.lr-poll-vote > .lr-poll-won {
+  flex-shrink: 0;
+  font-size: 12px;
+}
+.lr-poll-count {
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
+  align-self: stretch;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+/* Muted or accent text is too faint on the stronger bar in some themes. */
+.lr-poll-answer:is([data-mine], [data-won]) > .lr-poll-count {
+  color: var(--lr-text);
+}
+span.lr-poll-count {
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+button.lr-poll-count:hover {
+  color: var(--lr-text);
+  text-decoration: underline;
+}
+button.lr-poll-count:focus-visible {
+  outline-offset: -2px;
+}
+.lr-poll-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+.lr-poll-voters > li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 0;
+  overflow-wrap: anywhere;
+}
+.lr-poll-blocked {
+  padding: 5px 0;
+  font-size: 13px;
+  color: var(--lr-muted);
+}
+.lr-poll-form {
+  display: grid;
+  gap: 12px;
+}
+.lr-poll-form-answer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.lr-poll-form-add {
+  justify-self: start;
 }
 /* A row that could not be drawn (GEL-420): one muted line and its retry. */
 .lr-message-failed {
@@ -556,6 +732,52 @@ html[data-reduced-motion="true"] .lr-message-spinner {
   padding-left: 10px;
   border-left: 3px solid color-mix(in srgb, var(--lr-text) 25%, transparent);
 }
+.lr-md-heading {
+  display: block;
+  margin: 4px 0 2px;
+  font-weight: 600;
+}
+h3.lr-md-h1 {
+  font: var(--lr-type-title);
+}
+h4.lr-md-h2 {
+  font: var(--lr-type-title-sm);
+}
+h5.lr-md-h3 {
+  font-size: inherit;
+}
+.lr-md-heading strong {
+  font-weight: 700;
+}
+.lr-md-subtext {
+  display: block;
+  font: var(--lr-type-meta);
+  color: var(--lr-muted);
+}
+.lr-md-list {
+  display: block;
+  margin: 2px 0;
+  /* Room for markers of two digits, and for each digit more. */
+  padding-left: calc(24px + 9px * var(--lr-md-more-digits, 0));
+  list-style: disc;
+}
+.lr-md-list .lr-md-list {
+  --lr-md-more-digits: 0;
+  margin: 0;
+  list-style: circle;
+}
+.lr-md-list.lr-md-numbers {
+  list-style: decimal;
+}
+.lr-md-item {
+  display: list-item;
+}
+.lr-md-item::marker {
+  color: var(--lr-muted);
+}
+.lr-md-address {
+  color: var(--lr-muted);
+}
 .lr-md-codeblock {
   display: block;
   max-width: 100%;
@@ -576,6 +798,30 @@ span.lr-md-codeblock {
   white-space: pre;
   max-height: 8em;
   overflow: hidden;
+}
+.lr-code-keyword {
+  color: var(--lr-code-keyword);
+}
+.lr-code-string {
+  color: var(--lr-code-string);
+}
+.lr-code-comment {
+  color: var(--lr-code-comment);
+}
+.lr-code-number {
+  color: var(--lr-code-number);
+}
+.lr-code-function {
+  color: var(--lr-code-function);
+}
+.lr-code-punctuation {
+  color: var(--lr-code-punctuation);
+}
+.lr-code-inserted {
+  color: var(--lr-online-text);
+}
+.lr-code-deleted {
+  color: var(--lr-danger);
 }
 .lr-md-codeblock-bar {
   display: flex;
@@ -607,6 +853,9 @@ span.lr-md-codeblock {
 .lr-md-spoiler:not(.lr-md-spoiler-shown) * {
   color: transparent;
   pointer-events: none;
+}
+.lr-md-spoiler:not(.lr-md-spoiler-shown) .lr-server-emoji {
+  visibility: hidden;
 }
 .lr-md-spoiler-shown {
   background: color-mix(in srgb, var(--lr-text) 8%, transparent);
@@ -1022,6 +1271,12 @@ video.lr-preview-media {
   box-shadow: inset 0 0 0 1px var(--lr-accent);
   background: var(--lr-selected);
 }
+.lr-message-menu-address {
+  padding: 4px 10px 8px;
+  font: var(--lr-type-meta);
+  color: var(--lr-muted);
+  overflow-wrap: anywhere;
+}
 .lr-message-menu-item {
   display: flex;
   align-items: center;
@@ -1068,20 +1323,32 @@ video.lr-preview-media {
 }
 
 .lr-message-edit {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
   margin-top: 4px;
 }
-/* A .ui-field (#561); only its size differs. */
+/* A .ui-field (#561); only its size differs, and its colour lies behind the
+   draft's look. */
+.lr-message-edit .lr-draft {
+  border-radius: var(--lr-field-radius);
+  background: var(--lr-field-bg);
+}
 .lr-message-edit textarea {
   min-height: 3.5em;
   max-height: calc(var(--lr-100dvh) * 0.5);
   field-sizing: content;
   resize: none;
+  background: transparent;
+}
+.lr-message-edit :is(textarea, .lr-draft-look) {
   padding: 8px 10px;
   font-size: 14.5px;
   line-height: 1.5;
+}
+.lr-message-edit .lr-draft-look {
+  border: 1px solid transparent;
 }
 .lr-message-edit-actions {
   display: flex;
@@ -1228,12 +1495,25 @@ video.lr-preview-media {
   font-weight: 700;
   letter-spacing: 0.04em;
 }
+.lr-gif-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-height: calc(var(--lr-100dvh) * 0.5);
+  overflow-y: auto;
+}
+.lr-gif-heading {
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.lr-gif-star-failure:empty {
+  display: none;
+}
 .lr-gif-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
-  max-height: calc(var(--lr-100dvh) * 0.5);
-  overflow-y: auto;
 }
 @media (min-width: 480px) {
   .lr-gif-grid {
@@ -1254,6 +1534,95 @@ video.lr-preview-media {
 }
 .lr-gif-tile:hover {
   filter: brightness(1.08);
+}
+.lr-gif-cell {
+  position: relative;
+}
+.lr-gif-cell .lr-gif-tile {
+  width: 100%;
+}
+.lr-message-gif-cell {
+  width: fit-content;
+  max-width: 100%;
+}
+/* The star (GEL-351): always there once it is set, else with the pointer or
+   the keyboard on the GIF, and always without a pointer that hovers. */
+.lr-gif-star {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--lr-radius-small);
+  background: rgb(0 0 0 / 0.65);
+  color: #fff;
+}
+.lr-message-gif-cell .lr-gif-star {
+  top: 10px;
+}
+.lr-gif-star.is-kept {
+  color: #ffd24a;
+}
+.lr-gif-star[aria-disabled="true"] {
+  color: rgb(255 255 255 / 0.55);
+}
+.lr-gif-star:focus-visible {
+  outline: 2px solid var(--lr-focus);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .lr-gif-cell:not(:hover, :focus-within) .lr-gif-star:not(.is-kept) {
+    opacity: 0;
+  }
+}
+@media (pointer: coarse) {
+  .lr-gif-star {
+    width: 44px;
+    height: 44px;
+  }
+}
+.lr-gif-topics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+@media (min-width: 480px) {
+  .lr-gif-topics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.lr-gif-topic {
+  min-height: 44px;
+  padding: 0 12px;
+  overflow: hidden;
+  border-radius: var(--lr-radius);
+  background: var(--lr-surface);
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lr-gif-topic:hover {
+  background: var(--lr-hover);
+}
+.lr-gif-topic:focus-visible,
+.lr-gif-more:focus-visible {
+  outline: 2px solid var(--lr-focus);
+  outline-offset: -2px;
+}
+.lr-gif-more {
+  width: 100%;
+  min-height: 36px;
+  margin-top: 6px;
+  border-radius: var(--lr-radius);
+  color: var(--lr-muted);
+  font-size: 13px;
+}
+.lr-gif-more:hover {
+  background: var(--lr-hover);
+  color: var(--lr-text);
 }
 .lr-gif-attribution {
   color: var(--lr-muted);
@@ -1405,7 +1774,10 @@ video.lr-preview-media {
   background: rgb(255 255 255 / 0.12);
   color: inherit;
 }
+/* Holds the upload's bar at its bottom edge, as the text file's summary. */
 .lr-attachment-file {
+  position: relative;
+  overflow: hidden;
   display: inline-flex;
   max-width: 100%;
   align-items: center;
@@ -1429,11 +1801,10 @@ video.lr-preview-media {
   flex-shrink: 0;
   color: var(--lr-accent-text);
 }
+/* The whole name, its extension too: a file can be a program (GEL-305). */
 .lr-attachment-file > span:first-of-type {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font-weight: 600;
 }
 .lr-attachment-file > span:last-child {
@@ -1622,6 +1993,9 @@ video.lr-preview-media {
   font-size: 13px;
 }
 .lr-attachment-text summary {
+  position: relative;
+  overflow: hidden;
+  border-radius: calc(var(--lr-radius) - 1px);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1704,6 +2078,7 @@ video.lr-preview-media {
    the field radius plus the row's padding, so the 34px buttons inside sit
    concentric with it. */
 .lr-composer-field {
+  position: relative;
   border-radius: calc(var(--lr-field-radius) + 4px);
 }
 /* A file dragged over the conversation: the pane outlines, the field says
@@ -1731,15 +2106,119 @@ video.lr-preview-media {
 /* The field shows the whole draft, up to max-height, and scrolls from there.
    Browsers without field-sizing get the height from the Composer instead
    (composerHeight.ts). */
-.lr-composer-row textarea {
+.lr-composer-row > :is(textarea, .lr-draft) {
   flex: 1;
+}
+.lr-composer-row textarea {
   field-sizing: content;
   max-height: 160px;
   min-height: 34px;
   resize: none;
-  padding: 6px 6px;
+}
+.lr-composer-row :is(textarea, .lr-draft-look) {
+  padding: 6px;
   font-size: 14.5px;
   line-height: 22px;
+}
+/* The look of a draft (DraftField.tsx, GEL-336): a copy of its text behind
+   the field, which shows its own text only where the copy does not match it
+   (draftLayer.ts). Every letter stays where the field has it, so a look
+   changes no width: no padding, no other weight, size or font, and kerning
+   and ligatures, which end where a look does, are off in both. */
+.lr-draft {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.lr-draft > * {
+  grid-area: 1 / 1;
+  width: 100%;
+  font-kerning: none;
+  font-variant-ligatures: none;
+}
+.lr-draft-look {
+  contain: strict;
+  overflow: auto;
+  visibility: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  /* Its scrollbar only takes the room the field's does. */
+  scrollbar-color: transparent transparent;
+  pointer-events: none;
+}
+/* A line that draftLayer.ts measures. */
+.lr-draft > .lr-draft-probe {
+  position: absolute;
+  visibility: hidden;
+  box-sizing: content-box;
+  width: max-content;
+  height: 0;
+  min-height: 0;
+  border: 0;
+  overflow: hidden;
+  field-sizing: fixed;
+  white-space: pre;
+}
+@media not (forced-colors: active) {
+  .lr-draft.is-styled > .lr-draft-look {
+    visibility: visible;
+  }
+  /* Only the letters: the caret and an accent's underline keep the colour. */
+  .lr-draft.is-styled > textarea {
+    -webkit-text-fill-color: transparent;
+  }
+  .lr-draft.is-styled > textarea::placeholder {
+    -webkit-text-fill-color: currentColor;
+  }
+  .lr-draft.is-styled > textarea::selection {
+    background: color-mix(in srgb, var(--lr-accent) 28%, transparent);
+    color: transparent;
+  }
+}
+.lr-draft [data-look~="strong"] {
+  -webkit-text-stroke: 0.035em;
+}
+.lr-draft [data-look~="underline"] {
+  text-decoration: underline;
+}
+.lr-draft [data-look~="strike"] {
+  text-decoration: line-through;
+}
+.lr-draft [data-look~="underline"][data-look~="strike"] {
+  text-decoration: underline line-through;
+}
+.lr-draft [data-slant],
+.lr-draft [data-upright] {
+  color: color-mix(in srgb, var(--lr-text) 50%, var(--lr-accent-text));
+}
+.lr-draft .is-slanted [data-slant],
+.lr-draft.is-slanted [data-slant] {
+  color: inherit;
+  font-family: "Gelabber Inter Slant", var(--lr-font);
+  font-style: italic;
+  font-synthesis: style;
+}
+.lr-draft [data-look~="spoiler"] {
+  border-radius: var(--lr-radius-small);
+  background: color-mix(in srgb, var(--lr-text) 22%, transparent);
+}
+.lr-draft [data-look~="code"] {
+  border-radius: var(--lr-radius-small);
+  background: color-mix(in srgb, var(--lr-muted) 18%, transparent);
+}
+.lr-draft [data-look="mark"] {
+  color: var(--lr-muted);
+}
+.lr-draft [data-look~="unit"] {
+  --lr-draft-unit: color-mix(in srgb, var(--lr-accent) 18%, transparent);
+  border-radius: 3px;
+  box-decoration-break: clone;
+  box-shadow: 0 0 0 1px var(--lr-draft-unit);
+  background: var(--lr-draft-unit);
+  color: var(--lr-accent-text);
+}
+.lr-draft [data-look~="unit"] > * {
+  color: inherit;
 }
 /* With a mouse: up to half the conversation (the Composer measures it), at
    least 160px (GEL-143). */
@@ -1807,7 +2286,68 @@ video.lr-preview-media {
   }
   .lr-composer-row textarea {
     min-height: 44px;
+  }
+  .lr-composer-row :is(textarea, .lr-draft-look) {
     padding-block: 11px;
+  }
+}
+/* Formatting (useFormatting.tsx): above the selection with a mouse, above
+   the field on a touch screen. */
+.lr-format-float {
+  position: absolute;
+  z-index: 20;
+  width: max-content;
+  padding: 3px;
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius);
+  background: var(--lr-elevated);
+  box-shadow: var(--lr-shadow-1);
+}
+.lr-format-dock {
+  padding: 5px 5px 0;
+}
+.lr-message-edit .lr-format-dock {
+  padding: 0;
+}
+.lr-format-buttons {
+  display: flex;
+  gap: 1px;
+}
+.lr-format-buttons button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--lr-radius-small);
+  color: var(--lr-muted);
+}
+.lr-format-buttons button:hover {
+  background: var(--lr-hover);
+  color: var(--lr-text);
+}
+.lr-format-buttons button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--lr-accent) 18%, transparent);
+  color: var(--lr-accent-text);
+}
+@media (pointer: coarse) {
+  .lr-format-buttons button {
+    flex: 1;
+    max-width: 52px;
+    height: 44px;
+  }
+}
+/* A phone's row has no room for a text beside all the buttons: it goes above
+   them. */
+@media (max-width: 480px) {
+  .lr-composer-row.has-text:has(.lr-format-toggle) {
+    flex-wrap: wrap;
+  }
+  .lr-composer-row.has-text:has(.lr-format-toggle) .lr-draft {
+    order: -1;
+    flex-basis: 100%;
+  }
+  .lr-composer-row.has-text .lr-format-toggle {
+    margin-left: auto;
   }
 }
 .lr-composer-attachments {
@@ -1919,22 +2459,6 @@ video.lr-preview-media {
   background: var(--lr-hover);
   color: var(--lr-text);
 }
-/* Alt text (#575): "ALT" on a picture chip, filled once written. */
-.lr-composer-attachment > .lr-composer-alt {
-  width: auto;
-  height: 24px;
-  padding: 0 7px;
-  border: 1px solid var(--lr-border);
-  border-radius: var(--lr-radius-small);
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-}
-.lr-composer-attachment > .lr-composer-alt.is-set {
-  border-color: transparent;
-  background: var(--lr-accent);
-  color: var(--lr-accent-ink);
-}
 .lr-composer-status {
   display: flex;
   flex-wrap: wrap;
@@ -1974,6 +2498,24 @@ video.lr-preview-media {
   flex-wrap: wrap;
   gap: 4px;
   margin-left: auto;
+}
+/* The question before @everyone or @here in a large server (GEL-340). */
+.lr-composer-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-bottom: 8px;
+  padding: 6px 6px 6px 10px;
+  border-radius: var(--lr-radius);
+  background: var(--lr-panel);
+  box-shadow: inset 3px 0 0 var(--lr-accent);
+  color: var(--lr-text);
+  font: var(--lr-type-ui);
+}
+.lr-composer-ask p {
+  flex: 1 1 12em;
+  min-width: 0;
 }
 /* The files left out, with a × like the reply bar's (GEL-8). */
 .lr-composer-file-error {
@@ -2128,7 +2670,7 @@ video.lr-preview-media {
   .lr-composer {
     padding: 0 12px 12px;
   }
-  .lr-composer-row textarea {
+  .lr-composer-row :is(textarea, .lr-draft-look) {
     font-size: 16px;
   }
   .lr-live-hint {
@@ -2232,35 +2774,6 @@ video.lr-preview-media {
   padding: 0 22px;
   font-size: 12px;
   color: var(--lr-muted);
-}
-.lr-typing-dots {
-  display: inline-flex;
-  gap: 3px;
-}
-.lr-typing-dots > i {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: currentColor;
-  animation: lr-typing 1.2s infinite ease-in-out;
-}
-.lr-typing-dots > i:nth-child(2) {
-  animation-delay: 0.15s;
-}
-.lr-typing-dots > i:nth-child(3) {
-  animation-delay: 0.3s;
-}
-@keyframes lr-typing {
-  0%,
-  60%,
-  100% {
-    opacity: 0.35;
-    transform: none;
-  }
-  30% {
-    opacity: 1;
-    transform: translateY(-2px);
-  }
 }
 @media (max-width: 800px) {
   .lr-typing-bar {
@@ -2513,6 +3026,57 @@ button.lr-mention--role:focus-visible {
 .lr-mention--role.is-me .role-name__dot {
   display: inline-block;
 }
+/* A channel linked in a message (GEL-338): its icon and name. */
+.lr-mention--channel {
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.lr-mention--channel svg {
+  display: inline-block;
+  margin: 0 2px 0 1px;
+  vertical-align: -0.13em;
+}
+a.lr-mention--channel:hover {
+  background: color-mix(in srgb, var(--lr-accent) 30%, transparent);
+}
+a.lr-mention--channel:focus-visible,
+button.lr-md-time:focus-visible {
+  outline: 2px solid var(--lr-accent);
+  outline-offset: 1px;
+}
+.lr-mention--channel.is-unknown {
+  background: color-mix(in srgb, var(--lr-muted) 16%, transparent);
+  color: var(--lr-muted);
+}
+/* A time in a message (GEL-338). */
+.lr-md-time {
+  display: inline;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--lr-muted) 16%, transparent);
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: inherit;
+}
+button.lr-md-time {
+  cursor: pointer;
+}
+button.lr-md-time:hover {
+  background: color-mix(in srgb, var(--lr-muted) 28%, transparent);
+}
+.lr-time-form {
+  display: grid;
+  gap: 16px;
+}
+.lr-time-styles {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
 .lr-role-card__name {
   margin: 0;
   font-weight: 600;
@@ -2534,7 +3098,8 @@ button.lr-mention--role:focus-visible {
   margin: 0;
   padding: 4px;
   list-style: none;
-  max-height: 240px;
+  /* Eight rows of 33px, the most it holds. */
+  max-height: 273px;
   overflow-y: auto;
   border-bottom: 1px solid var(--lr-border);
 }
@@ -2550,9 +3115,43 @@ button.lr-mention--role:focus-visible {
 .lr-mention-list li.is-active {
   background: var(--lr-hover);
 }
-.lr-mention-list small {
+.lr-mention-emoji {
+  width: 20px;
+  font-size: 16px;
+  line-height: 21px;
+  text-align: center;
+}
+.lr-mention-list .gel-avatar {
+  --avatar-size: 21px;
+  align-self: center;
+  font-size: 9px;
+}
+.lr-mention-list svg {
+  flex-shrink: 0;
+  align-self: center;
+  color: var(--lr-muted);
+}
+.lr-mention-list small,
+.lr-mention-note small {
+  min-width: 0;
+  overflow: hidden;
   color: var(--lr-muted);
   font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* An unknown command (GEL-85), in the place of the list's first row. */
+.lr-mention-note {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--lr-border);
+  font-size: 14px;
+}
+.lr-mention-note span {
+  flex-shrink: 0;
 }
 
 /* Muted conversations (#242), and the crossed bell that says so beside

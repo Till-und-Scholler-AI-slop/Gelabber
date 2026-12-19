@@ -239,6 +239,31 @@ describe("a new message", () => {
     expect(w.sound).toHaveBeenCalledOnce();
   });
 
+  // GEL-90
+  it("names a poll by its plain question and never announces a line the server wrote", async () => {
+    const w = world({ desktop: true, hidden: true, focused: false });
+    const line = created("dm1", "dm1");
+    Object.assign(line.d as object, {
+      system: { kind: "poll_ended", params: { question: "Q", winners: [] } },
+    });
+    await w.hear(line);
+    expect(w.notified).toEqual([]);
+    expect(w.sound).not.toHaveBeenCalled();
+    expect(w.addressed).not.toHaveBeenCalled();
+    const poll = created("dm1", "dm1", { content: "**Pizza** <@me>?" });
+    Object.assign(poll.d as object, {
+      poll: {
+        answers: [],
+        multiple: false,
+        voters: 0,
+        ends_at: new Date(NOW).toISOString(),
+        ended_at: null,
+      },
+    });
+    await w.hear(poll);
+    expect(w.notified[0]).toMatchObject({ body: "Umfrage: **Pizza** <@me>?" });
+  });
+
   it("stays quiet for the conversation being read, unless its switch is on", async () => {
     const quiet = world();
     await quiet.hear(created("srv", "lesen", { mentions: ["me"] }));

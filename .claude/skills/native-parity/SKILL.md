@@ -29,7 +29,7 @@ app", the parity part). What the README does not say:
   earlier tool call may be gone by the next one.
 - **Render.** Build `gelabber-parity` once and run the binary directly, with
   `LD_LIBRARY_PATH` set to the media core's build output
-  (`desktop/target/debug/build/gelabber-media-core-*/out/build`) and
+  (`desktop/target/debug/build/gelabber-media-core/*/out/build`) and
   `GELABBER_FAKE_MEDIA=1`. Without a GPU, install a software Vulkan driver
   (`mesa-vulkan-drivers`).
 - **Rate limit.** Shots and render sign the same users in often; a scene can

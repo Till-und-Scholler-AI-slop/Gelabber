@@ -21,6 +21,17 @@ import type { SignInMethods } from "./types.ts";
 
 afterEach(() => setLocale("de", { persist: false }));
 
+/** The methods of an account without a second factor or a passkey. */
+const methodsOf = (
+  password: boolean,
+  providers: SignInMethods["providers"],
+): SignInMethods => ({
+  password,
+  providers,
+  two_factor: { available: false, since: null, recovery_codes_left: 0 },
+  passkeys: { available: false, registered: [] },
+});
+
 const google = (connected: boolean, configured = true) => ({
   id: "google",
   name: "Google",
@@ -138,44 +149,37 @@ describe("whether a step wants a fresh sign-in before anything is typed", () => 
 
 describe("the provider a password-less account signs in with", () => {
   it("is a connected one, preferring one still configured", () => {
-    const methods: SignInMethods = {
-      password: false,
-      providers: [
-        { ...google(true, false), id: "old", name: "Alt" },
-        google(true),
-      ],
-    };
+    const methods = methodsOf(false, [
+      { ...google(true, false), id: "old", name: "Alt" },
+      google(true),
+    ]);
     expect(signInProvider(methods)).toEqual({ id: "google", name: "Google" });
   });
 
   it("falls back to one the operator turned off", () => {
-    expect(
-      signInProvider({ password: false, providers: [google(true, false)] }),
-    ).toEqual({ id: "google", name: "Google" });
+    expect(signInProvider(methodsOf(false, [google(true, false)]))).toEqual({
+      id: "google",
+      name: "Google",
+    });
   });
 
   it("is none while nothing is connected", () => {
-    expect(
-      signInProvider({ password: true, providers: [google(false)] }),
-    ).toBeNull();
+    expect(signInProvider(methodsOf(true, [google(false)]))).toBeNull();
   });
 });
 
 describe("the rows an oidc_error shows on", () => {
   it("is the rows that could have started a link", () => {
     expect(
-      oidcErrorRows({
-        password: true,
-        providers: [{ ...google(true), id: "a" }, google(false)],
-      }),
+      oidcErrorRows(
+        methodsOf(true, [{ ...google(true), id: "a" }, google(false)]),
+      ),
     ).toEqual(["google"]);
   });
 
   it("is the first row when every provider is connected", () => {
-    expect(
-      oidcErrorRows({ password: true, providers: [google(true)] }),
-    ).toEqual(["google"]);
-    expect(oidcErrorRows({ password: true, providers: [] })).toEqual([]);
+    expect(oidcErrorRows(methodsOf(true, [google(true)]))).toEqual(["google"]);
+    expect(oidcErrorRows(methodsOf(true, []))).toEqual([]);
   });
 });
 
@@ -200,14 +204,9 @@ describe("setting a first password", () => {
   });
 
   it("marks the password set and keeps the providers", () => {
-    const methods: SignInMethods = {
-      password: false,
-      providers: [google(true)],
-    };
-    expect(withPassword(methods)).toEqual({
-      password: true,
-      providers: [google(true)],
-    });
+    expect(withPassword(methodsOf(false, [google(true)]))).toEqual(
+      methodsOf(true, [google(true)]),
+    );
     expect(withPassword(undefined)).toBeUndefined();
   });
 });
@@ -224,8 +223,7 @@ describe("the last way to sign in (GEL-262)", () => {
     providers: ReturnType<typeof google>[],
     passkeys: string[],
   ): SignInMethods => ({
-    password,
-    providers,
+    ...methodsOf(password, providers),
     passkeys: { available: true, registered: passkeys.map(passkey) },
   });
 
@@ -254,14 +252,5 @@ describe("the last way to sign in (GEL-262)", () => {
       keepsASignIn(account(false, [google(false)], ["a"]), { passkey: "a" }),
     ).toBe(false);
     expect(keepsASignIn(account(true, [], ["a"]), { passkey: "a" })).toBe(true);
-  });
-
-  it("counts no passkeys from a server that sends none", () => {
-    expect(
-      keepsASignIn(
-        { password: false, providers: [google(true)] },
-        { provider: "google" },
-      ),
-    ).toBe(false);
   });
 });

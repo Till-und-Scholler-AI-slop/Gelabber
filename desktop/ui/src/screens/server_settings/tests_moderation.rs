@@ -37,7 +37,8 @@ enum Lena {
 
 fn member(id: &str, name: &str, role: &str, roles: Value) -> Value {
     json!({
-        "user_id": id, "name": name, "avatar_url": null,
+        "user_id": id, "name": name, "username": name.to_lowercase(), "deactivated": false,
+        "avatar_url": null,
         "joined_at": "2026-02-01T00:00:00Z", "status_text": null,
         "accent_color": null, "avatar_decoration": null,
         "role": role, "role_ids": roles

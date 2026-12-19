@@ -7,7 +7,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use chrono::{DateTime, Utc};
 use gelabber_client::store::RequestKind;
 use gelabber_client::{
-    Message, NotificationLevel, NotificationSetting, ReadState, RequestEvent, SettingScope, State,
+    Attachment, Message, NotificationLevel, NotificationSetting, ReadState, RequestEvent,
+    SettingScope, State,
 };
 use uuid::Uuid;
 
@@ -264,8 +265,8 @@ pub fn tag_of(user: Uuid, channel: Option<Uuid>) -> String {
     }
 }
 
-/// `previewText`.
-pub fn preview_text(content: &str, has_attachment: bool, gif: bool) -> String {
+/// `messagePreview`.
+pub fn preview_text(content: &str, files: &[Attachment], gif: bool) -> String {
     let trimmed = content.split_whitespace().collect::<Vec<_>>().join(" ");
     if !trimmed.is_empty() {
         // UTF-16 units, as `String.length` counts them.
@@ -277,7 +278,9 @@ pub fn preview_text(content: &str, has_attachment: bool, gif: bool) -> String {
     }
     if gif {
         "GIF".into()
-    } else if has_attachment {
+    } else if let Some(voice) = files.iter().find_map(|f| f.voice.as_ref()) {
+        voice.name()
+    } else if !files.is_empty() {
         gelabber_i18n::app::notify_file().into()
     } else {
         gelabber_i18n::app::notify_new_message().into()
@@ -378,7 +381,7 @@ pub fn operator_text(hide: bool, instance: &str, content: &str) -> NotificationT
     } else {
         preview_text(
             &crate::screens::chat::markdown::plain_text(content),
-            false,
+            &[],
             false,
         )
     };
@@ -728,7 +731,7 @@ mod tests {
             let mut s = State::default();
             s.session = Session::Authenticated(Box::new(
                 serde_json::from_value(serde_json::json!({
-                    "id": id(ME), "email": "ich@example.test", "name": "Ich",
+                    "id": id(ME), "email": "ich@example.test", "name": "Ich", "username": "ich", "username_chosen": true,
                     "created_at": "2026-10-01T00:00:00Z", "locale": "de",
                 }))
                 .unwrap(),
@@ -747,7 +750,8 @@ mod tests {
                 "roles": [], "categories": [],
                 "channels": [channel(LOUNGE, "Lounge", "voice"), channel(CHAT, "allgemein", "text")],
                 "members": [{
-                    "user_id": id(ADA), "name": "Ada", "avatar_url": null,
+                    "user_id": id(ADA), "name": "Ada", "username": "ada", "deactivated": false,
+                    "avatar_url": null,
                     "role_ids": [], "joined_at": "2026-10-01T00:00:00Z", "role": "member",
                 }],
             }))
@@ -1007,7 +1011,8 @@ mod tests {
             let mut s = state("member", &["join_voice"]);
             let detail = s.server_details.get_mut(&id(SRV)).unwrap();
             let bob = serde_json::from_value(serde_json::json!({
-                "user_id": id(BOB), "name": "Bob", "avatar_url": null,
+                "user_id": id(BOB), "name": "Bob", "username": "bob", "deactivated": false,
+                "avatar_url": null,
                 "role_ids": [], "joined_at": "2026-10-01T00:00:00Z", "role": "member",
             }))
             .unwrap();
@@ -1301,12 +1306,17 @@ mod tests {
 
     #[test]
     fn texts_previews_and_paths() {
-        assert_eq!(preview_text("  hallo \n  du ", false, false), "hallo du");
-        assert_eq!(preview_text("", true, false), "Datei");
-        assert_eq!(preview_text(" ", true, true), "GIF");
-        assert_eq!(preview_text("", false, false), "Neue Nachricht");
+        assert_eq!(preview_text("  hallo \n  du ", &[], false), "hallo du");
+        assert_eq!(preview_text("", &[Attachment::default()], false), "Datei");
+        assert_eq!(preview_text(" ", &[Attachment::default()], true), "GIF");
+        assert_eq!(preview_text("", &[], false), "Neue Nachricht");
+        let voice = Attachment {
+            voice: Some(gelabber_client::Voice::new(42_000, &[0; 100])),
+            ..Attachment::default()
+        };
+        assert_eq!(preview_text("", &[voice], false), "Sprachnachricht (0:42)");
         let long = "ä".repeat(200);
-        let cut = preview_text(&long, false, false);
+        let cut = preview_text(&long, &[], false);
         assert_eq!(cut.chars().count(), 138);
         assert!(cut.ends_with('…'));
         // GEL-514, Rafi's decisions: a mention's title is the person, the

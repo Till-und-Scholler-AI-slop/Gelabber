@@ -8,8 +8,9 @@ import { scopeGeneration, stampHolds } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { dmKeys } from "../dms/queries.ts";
 import type { DirectMessage } from "../dms/types.ts";
+import { knownChannels } from "../servers/knownChannels.ts";
 import { readDefaultLevel, serverKeys } from "../servers/queries.ts";
-import type { Channel, ServerDetail } from "../servers/types.ts";
+import type { Channel, ServerDetail, ServerEmoji } from "../servers/types.ts";
 import { playMessageSound } from "../voice/callSounds.ts";
 import { isDoNotDisturb } from "../presence/mode.ts";
 import { useMediaSettings } from "../voice/settings.ts";
@@ -34,8 +35,8 @@ import {
   createNotificationPacing,
   isDmTopic,
   messageNotificationDecision,
+  messagePreview,
   messageSoundInFront,
-  previewText,
 } from "./notify.ts";
 import {
   countsAsMention,
@@ -43,6 +44,7 @@ import {
   type MentionMember,
 } from "./mentions.ts";
 import { plainText } from "./markdown.ts";
+import { plainLine } from "./system.ts";
 import { wantsNotification } from "./notifyLevel.ts";
 import {
   messageNotificationText,
@@ -84,7 +86,8 @@ function announcedMessage(
 ): { message: Message; at: string; key: string } | null {
   if (!event.c || (event.t !== "c" && event.t !== "e")) return null;
   const message = asCreated(event.d);
-  if (!message) return null;
+  // A line the server wrote only counts as unread (GEL-90).
+  if (!message || message.system) return null;
   if (event.t === "c")
     return { message, at: message.created_at, key: message.id };
   if (!message.mentioned_now?.includes(userId)) return null;
@@ -149,7 +152,11 @@ function conversationNames(
   generation: number,
   event: ChatEvent,
   dm: boolean,
-): { members: MentionMember[]; roles: MentionMember[] } {
+): {
+  members: MentionMember[];
+  roles: MentionMember[];
+  emoji?: ServerEmoji[];
+} {
   const me = useSession.getState().user;
   const own = me ? [{ id: me.id, name: me.name }] : [];
   if (dm) {
@@ -170,6 +177,7 @@ function conversationNames(
       name: m.name,
     })),
     roles: (server?.roles ?? []).map((r) => ({ id: r.id, name: r.name })),
+    emoji: server?.emoji,
   };
 }
 
@@ -383,10 +391,16 @@ export function createMessageNotices(
       ? `${titlePart(where)} · ${titlePart(server)}`
       : titlePart(where);
     const names = conversationNames(client, userId, generation, event, dm);
-    const preview = previewText(
-      readableMentions(plainText(message.content), names.members, names.roles),
-      message.attachments.length > 0,
-      Boolean(message.gif),
+    const preview = messagePreview(
+      message,
+      plainLine(message) ??
+        readableMentions(
+          plainText(message.content),
+          names.members,
+          names.roles,
+          knownChannels(client, userId, generation),
+          names.emoji,
+        ),
     );
     const voiceChat =
       !dm && channelOf(client, userId, generation, event)?.kind === "voice";

@@ -63,6 +63,9 @@ vi.mock("@tanstack/react-router", () => ({
   useParams: () => ({ serverId: "s1" }),
   useRouterState: () => undefined,
 }));
+vi.mock("../servers/knownChannels.ts", () => ({
+  useKnownChannels: () => [],
+}));
 vi.mock("../servers/queries.ts", () => {
   const mutation = () => ({ isPending: false, mutate: vi.fn() });
   return {
@@ -175,6 +178,7 @@ const member = (
   username: name.toLowerCase(),
   avatar_url: null,
   joined_at: created_at,
+  deactivated: false,
   role: user_id === "lena" ? "owner" : "member",
   role_ids,
 });
@@ -326,6 +330,20 @@ describe("server settings sections", () => {
     expect(sections([], true)).toEqual(
       sections(["manage_server", "moderate_members"]),
     );
+  });
+
+  // GEL-349: a v0.22 server has no `emoji`; remove in v0.24.
+  it("show Emoji to every member where the server has it", () => {
+    const emoji: ServerDetail["emoji"] = [];
+    const of = (permissions: Permission[]) =>
+      serverSettingsSections({ role: "member", permissions, emoji }, undefined);
+    expect(of([])).toEqual(["emojis", "mitglieder", "gefahrenzone"]);
+    expect(of(["manage_server"]).slice(0, 3)).toEqual([
+      "allgemein",
+      "emojis",
+      "rollen",
+    ]);
+    expect(sections(["manage_server"])).not.toContain("emojis");
   });
 
   it("show in the anchor row, with Rollen where Rechte was", () => {

@@ -13,6 +13,7 @@ pub mod metadata;
 pub mod quota;
 pub mod sniff;
 pub mod validate;
+pub mod voice;
 
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
@@ -43,6 +44,7 @@ use crate::state::AppState;
 use crate::storage::{self, ObjectBody, ObjectStore, PUT_TTL, StoreError, StoredObject};
 
 use self::validate::{is_inline, is_text};
+use self::voice::{Voice, VoiceBody, VoiceColumns};
 
 /// How long an upload may wait for its message. Up to ten files go up one
 /// after another, so the first one must outlive the whole set on a slow
@@ -122,7 +124,7 @@ async fn shared_in_server(
         // with every file the server has.
         "SELECT a.id, a.message_id, a.filename, a.content_type, a.size_bytes, a.width, \
                 a.height, a.placeholder, a.placeholder_version, a.animated, a.thumb_type, \
-                a.description, c.id AS channel_id, m.author_id, u.name AS author_name, \
+                a.description, a.duration_ms, a.waveform, c.id AS channel_id, m.author_id, u.name AS author_name, \
                 u.avatar_url AS author_avatar_url, \
                 u.deleted_at IS NOT NULL AS author_deleted, m.created_at AS sent_at \
          FROM channels c \
@@ -205,13 +207,17 @@ pub struct Attachment {
     /// The picture's alt text (#575), set by the uploader.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// A voice message (GEL-309).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice: Option<Voice>,
 }
 
 /// The attachment columns the JSON is made from.
 macro_rules! row_columns {
     () => {
         "id, message_id, filename, content_type, size_bytes, width, height, \
-         placeholder, placeholder_version, animated, thumb_type, description"
+         placeholder, placeholder_version, animated, thumb_type, description, \
+         duration_ms, waveform"
     };
 }
 
@@ -229,6 +235,8 @@ struct AttachmentRow {
     animated: bool,
     thumb_type: Option<String>,
     description: Option<String>,
+    #[sqlx(flatten)]
+    voice: VoiceColumns,
 }
 
 impl From<AttachmentRow> for Attachment {
@@ -245,6 +253,7 @@ impl From<AttachmentRow> for Attachment {
             animated: row.animated,
             thumbnail: row.thumb_type.is_some(),
             description: row.description,
+            voice: row.voice.into(),
         }
     }
 }
@@ -260,9 +269,24 @@ struct PendingRow {
     content_type: String,
     size_bytes: i64,
     message_id: Option<Uuid>,
+    /// The scheduled message that holds it (GEL-96); it then does not expire.
+    scheduled_id: Option<Uuid>,
     expired: bool,
     /// Set once `check_uploads` has prepared the picture (`media::prepare`).
     stripped_size: Option<i64>,
+}
+
+impl PendingRow {
+    /// Whether `uploader_id` may send it in `channel_id`: not sent yet, and
+    /// either held by the scheduled message `held` that is being sent, or
+    /// by none and not expired.
+    fn usable(&self, channel_id: Uuid, uploader_id: Uuid, held: Option<Uuid>) -> bool {
+        self.channel_id == channel_id
+            && self.uploader_id == uploader_id
+            && self.message_id.is_none()
+            && self.scheduled_id == held
+            && (held.is_some() || !self.expired)
+    }
 }
 
 #[derive(Debug, FromRow)]
@@ -294,6 +318,9 @@ pub struct PresignBody {
     pub content_type: String,
     #[serde(default)]
     pub size: i64,
+    /// Makes the file a voice message (GEL-309).
+    #[serde(default)]
+    pub voice: Option<VoiceBody>,
 }
 
 #[derive(Debug, Serialize)]
@@ -319,6 +346,10 @@ async fn presign(
     let filename = validate::filename(&body.filename, &mut errors);
     let content_type = validate::content_type(&body.content_type, &mut errors);
     let size = validate::size(body.size, state.limits.attachments, &mut errors);
+    let voice = body
+        .voice
+        .as_ref()
+        .and_then(|raw| voice::validate(raw, content_type.as_deref(), &mut errors));
     validate::finish(errors)?;
     let filename = filename.expect("validated");
     let content_type = content_type.expect("validated");
@@ -367,8 +398,8 @@ async fn presign(
     sqlx::query(
         "INSERT INTO attachments \
          (id, channel_id, uploader_id, object_key, filename, content_type, size_bytes, quota_day, \
-          expires_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(secs => $9))",
+          expires_at, voice, duration_ms, waveform) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(secs => $9), $10, $11, $12)",
     )
     .bind(id)
     .bind(channel_id)
@@ -379,6 +410,9 @@ async fn presign(
     .bind(size)
     .bind(quota_day)
     .bind(PENDING_TTL.as_secs_f64())
+    .bind(voice.is_some())
+    .bind(voice.as_ref().map(|voice| voice.duration_ms))
+    .bind(voice.as_ref().map(|voice| &voice.waveform))
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -411,6 +445,7 @@ async fn presign(
                 animated: false,
                 thumbnail: false,
                 description: None,
+                voice,
             },
         }),
     ))
@@ -455,7 +490,8 @@ async fn download(
     let DownloadRow { row, thumb_type } = sqlx::query_as::<_, DownloadRow>(
         "SELECT id, message_id, channel_id, uploader_id, object_key, \
                 filename, content_type, size_bytes, thumb_type \
-         FROM attachments WHERE id = $1 AND (message_id IS NOT NULL OR expires_at > now())",
+         FROM attachments WHERE id = $1 \
+           AND (message_id IS NOT NULL OR scheduled_id IS NOT NULL OR expires_at > now())",
     )
     .bind(attachment_id)
     .fetch_optional(&state.db)
@@ -627,7 +663,7 @@ async fn upload(
                 EXTRACT(EPOCH FROM expires_at + interval '14 minutes' - now())::float8 \
                   AS transfer_secs \
          FROM attachments \
-         WHERE id = $1 AND uploader_id = $2 AND message_id IS NULL \
+         WHERE id = $1 AND uploader_id = $2 AND message_id IS NULL AND scheduled_id IS NULL \
            AND expires_at > now() AND created_at > now() - make_interval(secs => $3)",
     )
     .bind(attachment_id)
@@ -806,6 +842,8 @@ pub(super) fn invalid() -> ApiError {
 /// text), `nosniff` and the download link's signed `identity` coding stop
 /// swapped bytes from running as another type, but not e.g. an image too
 /// large to decode: this check catches mistakes, not a determined uploader.
+///
+/// `held` is the scheduled message being sent, which holds the files.
 pub async fn check_uploads(
     db: &PgPool,
     store: &ObjectStore,
@@ -813,14 +851,15 @@ pub async fn check_uploads(
     channel_id: Uuid,
     uploader_id: Uuid,
     ids: &[Uuid],
+    held: Option<Uuid>,
 ) -> Result<(), ApiError> {
     if ids.is_empty() {
         return Ok(());
     }
     let rows = sqlx::query_as::<_, PendingRow>(
         "SELECT id, channel_id, uploader_id, object_key, filename, \
-                content_type, size_bytes, message_id, expires_at <= now() AS expired, \
-                stripped_size \
+                content_type, size_bytes, message_id, scheduled_id, \
+                expires_at <= now() AS expired, stripped_size \
          FROM attachments WHERE id = ANY($1)",
     )
     .bind(ids)
@@ -830,11 +869,7 @@ pub async fn check_uploads(
     let mut total: i64 = 0;
     for id in ids {
         let row = rows.iter().find(|row| row.id == *id).ok_or_else(invalid)?;
-        if row.channel_id != channel_id
-            || row.uploader_id != uploader_id
-            || row.message_id.is_some()
-            || row.expired
-        {
+        if !row.usable(channel_id, uploader_id, held) {
             return Err(invalid());
         }
         total += row.size_bytes;
@@ -913,39 +948,39 @@ pub async fn check_uploads(
 
 /// Bind pending uploads to a new message, under the channel lock. Each id
 /// must still belong to this channel and uploader, be unbound and not
-/// expired. `check_uploads` has already asked the store.
+/// expired, or be held by the scheduled message `held` that this one sends.
+/// `check_uploads` has already asked the store.
 pub async fn bind_to_message(
     tx: &mut Transaction<'_, Postgres>,
     message_id: Uuid,
     channel_id: Uuid,
     uploader_id: Uuid,
     ids: &[Uuid],
+    held: Option<Uuid>,
 ) -> Result<Vec<Attachment>, ApiError> {
     let mut bound = Vec::with_capacity(ids.len());
     for id in ids {
         let row = sqlx::query_as::<_, PendingRow>(
             "SELECT id, channel_id, uploader_id, object_key, filename, \
-                    content_type, size_bytes, message_id, expires_at <= now() AS expired, \
-                    stripped_size \
+                    content_type, size_bytes, message_id, scheduled_id, \
+                    expires_at <= now() AS expired, stripped_size \
              FROM attachments WHERE id = $1 FOR UPDATE",
         )
         .bind(id)
         .fetch_optional(&mut **tx)
         .await?
         .ok_or_else(invalid)?;
-        if row.channel_id != channel_id
-            || row.uploader_id != uploader_id
-            || row.message_id.is_some()
-            || row.expired
-        {
+        if !row.usable(channel_id, uploader_id, held) {
             return Err(invalid());
         }
         // The quota triggers account the size as reserved (the upload's);
         // from now on the file is the one without metadata.
         let updated = sqlx::query_as::<_, AttachmentRow>(concat!(
-            "UPDATE attachments SET message_id = $2, quota_state='consumed', \
+            "UPDATE attachments SET message_id = $2, scheduled_id = NULL, \
+                 quota_state='consumed', \
                  size_bytes = COALESCE(stripped_size, size_bytes) \
-             WHERE id = $1 AND message_id IS NULL AND expires_at > clock_timestamp() \
+             WHERE id = $1 AND message_id IS NULL \
+               AND (scheduled_id IS NOT NULL OR expires_at > clock_timestamp()) \
              RETURNING ",
             row_columns!()
         ))
@@ -957,6 +992,75 @@ pub async fn bind_to_message(
         bound.push(updated.into());
     }
     Ok(bound)
+}
+
+/// Gives pending uploads to the new scheduled message `scheduled_id`
+/// (GEL-96), in its transaction: they stay until it is sent or deleted.
+/// They count as used, like those of a sent message. `check_uploads` has
+/// already asked the store.
+pub async fn hold(
+    tx: &mut Transaction<'_, Postgres>,
+    scheduled_id: Uuid,
+    channel_id: Uuid,
+    uploader_id: Uuid,
+    ids: &[Uuid],
+    texts: &[(Uuid, Option<String>)],
+) -> Result<(), ApiError> {
+    for id in ids {
+        let text = texts
+            .iter()
+            .find(|(described, _)| described == id)
+            .and_then(|(_, text)| text.as_deref());
+        let held = sqlx::query(
+            "UPDATE attachments SET scheduled_id = $2, quota_state = 'consumed', \
+                 description = $5 \
+             WHERE id = $1 AND channel_id = $3 AND uploader_id = $4 AND message_id IS NULL \
+               AND scheduled_id IS NULL AND expires_at > clock_timestamp()",
+        )
+        .bind(id)
+        .bind(scheduled_id)
+        .bind(channel_id)
+        .bind(uploader_id)
+        .bind(text)
+        .execute(&mut **tx)
+        .await?
+        .rows_affected();
+        if held == 0 {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+
+/// The files of scheduled messages, by the message that holds them, with
+/// the size they will be sent with.
+pub async fn for_scheduled(
+    db: &PgPool,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<Attachment>>, ApiError> {
+    #[derive(FromRow)]
+    struct Held {
+        scheduled_id: Uuid,
+        #[sqlx(flatten)]
+        file: AttachmentRow,
+    }
+    let rows = sqlx::query_as::<_, Held>(
+        "SELECT scheduled_id, id, message_id, filename, content_type, \
+                COALESCE(stripped_size, size_bytes) AS size_bytes, width, height, \
+                placeholder, placeholder_version, animated, thumb_type, description, \
+                duration_ms, waveform \
+         FROM attachments WHERE scheduled_id = ANY($1) ORDER BY created_at, id",
+    )
+    .bind(ids)
+    .fetch_all(db)
+    .await?;
+    let mut held: HashMap<Uuid, Vec<Attachment>> = HashMap::new();
+    for row in rows {
+        held.entry(row.scheduled_id)
+            .or_default()
+            .push(row.file.into());
+    }
+    Ok(held)
 }
 
 /// Sets the alt texts (#575) of pictures of `message_id`, which the caller

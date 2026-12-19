@@ -18,8 +18,8 @@ use serde::Serialize;
 use sqlx::{FromRow, PgExecutor};
 use uuid::Uuid;
 
-use super::Message;
-use crate::error::ApiError;
+use super::{Message, tokens::token_at};
+use crate::{error::ApiError, previews::urls::unmarked};
 
 /// Characters of the original shown above the reply.
 pub const EXCERPT_MAX: usize = 100;
@@ -53,8 +53,15 @@ pub struct Reply {
     pub excerpt: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub has_attachment: bool,
+    /// The original is a voice message of this length (GEL-309): a client
+    /// names it in place of the empty excerpt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_ms: Option<i32>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub has_gif: bool,
+    /// The original is a poll (GEL-90), `excerpt` its question.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub has_poll: bool,
     /// The excerpt of the text the original's author keeps for themselves
     /// (GEL-21), which they read instead ([`Reply::read_by`]). Never sent as
     /// is: an event carries it under
@@ -86,7 +93,10 @@ struct ReplyRow {
     content: Option<String>,
     own_content: Option<String>,
     has_attachment: bool,
+    voice_ms: Option<i32>,
     has_gif: bool,
+    has_poll: bool,
+    is_system: bool,
 }
 
 impl From<ReplyRow> for Reply {
@@ -106,9 +116,15 @@ impl From<ReplyRow> for Reply {
                 name,
                 deleted: row.author_deleted.unwrap_or(false),
             }),
-            excerpt: Some(excerpt(&content)),
+            excerpt: Some(if row.has_poll || row.is_system {
+                plain_excerpt(&content)
+            } else {
+                excerpt(&content)
+            }),
             has_attachment: row.has_attachment,
+            voice_ms: row.voice_ms,
             has_gif: row.has_gif,
+            has_poll: row.has_poll,
             own_excerpt: row.own_content.as_deref().map(excerpt),
         }
     }
@@ -124,7 +140,9 @@ impl Reply {
             author: None,
             excerpt: None,
             has_attachment: false,
+            voice_ms: None,
             has_gif: false,
+            has_poll: false,
             own_excerpt: None,
         }
     }
@@ -154,16 +172,32 @@ impl Reply {
     }
 }
 
-/// First [`EXCERPT_MAX`] characters on one line. Spoilers (`||text||`) stay
-/// hidden, and the cut never splits a mention token (`<@id>`), so the
+/// First [`EXCERPT_MAX`] characters on one line, without the marks of
+/// headings and lists and with links as their text (GEL-333). Spoilers (`||text||`) stay
+/// hidden, and the cut never splits a token ([`super::tokens`]), so the
 /// client can still render what it shows.
 pub fn excerpt(content: &str) -> String {
-    let line = mask_spoilers(&content.split_whitespace().collect::<Vec<_>>().join(" "));
+    let line = unmarked(content);
+    cut(&mask_spoilers(&fold(&line)))
+}
+
+/// [`excerpt`] of text without formatting: nothing in it is a mark, and only
+/// the cut is the same.
+fn plain_excerpt(content: &str) -> String {
+    cut(&fold(content))
+}
+
+fn fold(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn cut(line: &str) -> String {
     let mut chars = line.chars();
     let mut out: String = chars.by_ref().take(EXCERPT_MAX).collect();
     if chars.next().is_some() {
-        if let Some(start) = out.rfind("<@")
-            && !out[start..].contains('>')
+        if let Some(start) = out.rfind('<')
+            && let Some((_, len)) = token_at(&line[start..])
+            && start + len > out.len()
         {
             out.truncate(start);
         }
@@ -198,7 +232,10 @@ const REPLIES_SQL: &str = "SELECT m.id AS message_id, m.reply_to, o.id AS origin
         u.deleted_at IS NOT NULL AS author_deleted, o.content, \
         o.sender_only_content AS own_content, \
         EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = o.id) AS has_attachment, \
-        o.gif IS NOT NULL AS has_gif \
+        (SELECT a.duration_ms FROM attachments a WHERE a.message_id = o.id AND a.voice LIMIT 1) \
+          AS voice_ms, \
+        o.gif IS NOT NULL AS has_gif, o.system IS NOT NULL AS is_system, \
+        EXISTS (SELECT 1 FROM polls p WHERE p.message_id = o.id) AS has_poll \
      FROM messages m \
      LEFT JOIN messages o ON o.id = m.reply_to AND o.channel_id = m.channel_id \
      LEFT JOIN users u ON u.id = o.author_id \
@@ -265,6 +302,10 @@ mod tests {
     #[test]
     fn excerpt_is_one_short_line() {
         assert_eq!(excerpt("hallo\n  welt"), "hallo welt");
+        assert_eq!(
+            excerpt("# Plan\n- [Regeln](https://a.example/r)\n- ||geheim||"),
+            "Plan Regeln ▒▒▒"
+        );
         let long = "a".repeat(EXCERPT_MAX + 5);
         let cut = excerpt(&long);
         assert_eq!(cut.chars().count(), EXCERPT_MAX + 1);
@@ -276,14 +317,21 @@ mod tests {
     }
 
     #[test]
-    fn spoilers_stay_hidden_and_mentions_stay_whole() {
+    fn spoilers_stay_hidden_and_tokens_stay_whole() {
         assert_eq!(excerpt("sag ||Snape stirbt|| nicht"), "sag ▒▒▒ nicht");
         assert_eq!(excerpt("a || b"), "a || b");
         assert_eq!(excerpt("||x|| und ||y"), "▒▒▒ und ||y");
-        let id = "<@00000000-0000-0000-0000-000000000001>";
-        let cut = excerpt(&format!("{} {id} danach", "a".repeat(EXCERPT_MAX - 10)));
-        assert!(!cut.contains("<@"), "{cut}");
-        assert!(cut.ends_with('…'));
-        assert_eq!(excerpt(&format!("hi {id}")), format!("hi {id}"));
+        for token in [
+            "<@00000000-0000-0000-0000-000000000001>",
+            "<@&00000000-0000-0000-0000-000000000001>",
+            "<#00000000-0000-0000-0000-000000000001>",
+            "<t:1795287600:R>",
+            "<:party:00000000-0000-0000-0000-000000000001>",
+        ] {
+            let before = "a".repeat(EXCERPT_MAX - 10);
+            let cut = excerpt(&format!("{before} {token} danach"));
+            assert_eq!(cut, format!("{before} …"));
+            assert_eq!(excerpt(&format!("hi {token}")), format!("hi {token}"));
+        }
     }
 }

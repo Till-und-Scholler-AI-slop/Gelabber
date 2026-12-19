@@ -57,6 +57,9 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
 vi.mock("../feedback/queries.ts", () => ({
   useFeedbackStatus: () => ({ data: fixture.feedback }),
 }));
+vi.mock("../scheduled/queries.ts", () => ({
+  useScheduled: () => ({ data: null }),
+}));
 vi.mock("../operator/queries.ts", () => ({
   useOperatorOverview: () => ({ data: fixture.overview }),
 }));
@@ -152,6 +155,7 @@ describe("logging out", () => {
     stage: "bind",
     retry: false,
     uploadedIds: [],
+    uploadBreaks: 0,
     controller: new AbortController(),
   });
 
@@ -250,14 +254,20 @@ describe("user panel subtitle", () => {
 });
 
 /** The account menu's entries (the popover's lower part), as rendered. */
-const menuMarkup = (feedback = false, unread = false, waiting = 0) =>
+const menuMarkup = (
+  feedback = false,
+  unread = false,
+  waiting = 0,
+  schedules = false,
+) =>
   renderToStaticMarkup(
     <AccountMenu
       feedback={feedback}
       unread={unread}
       waiting={waiting}
+      schedules={schedules}
       onDone={() => undefined}
-      onFeedback={() => undefined}
+      onDialog={() => undefined}
     />,
   );
 const menuLabels = (markup: string) =>
@@ -428,6 +438,16 @@ describe("account menu", () => {
     expect(menuMarkup(true, true)).toContain(
       'Feedback geben<span class="sr-only">, neue Antwort auf dein Feedback</span><span class="unread-dot" aria-hidden="true"></span></button>',
     );
+  });
+
+  it("leads to the scheduled messages where the server has them (GEL-96)", () => {
+    fixture.session = { user: lena, operator: false };
+    expect(menuLabels(menuMarkup(true, false, 0, true))).toEqual([
+      "Profil bearbeiten",
+      "Geplante Nachrichten",
+      "Feedback geben",
+      "Abmelden",
+    ]);
   });
 
   it("opens Settings › App for the desktop app on Windows and Linux (GEL-274)", () => {

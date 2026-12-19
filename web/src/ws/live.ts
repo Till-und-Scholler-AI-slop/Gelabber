@@ -80,7 +80,19 @@ export function presenceOf(
   return byServer[serverId]?.[userId] ?? "x";
 }
 
-export type TypingMap = Record<string, number>;
+/** How someone's typing looks to others (GEL-81): dots that bounce one
+ * after the other, all three brightening together, or standing still. */
+export const TYPING_STYLES = ["dots", "pulse", "still"] as const;
+export type TypingStyle = (typeof TYPING_STYLES)[number];
+
+/** The style of a typing frame's `st`. Absent, or from a newer server and
+ * unknown here, it is the default. */
+export function typingStyleOf(st: number | undefined): TypingStyle {
+  return TYPING_STYLES[st ?? 0] ?? "dots";
+}
+
+export type Typist = { until: number; style: TypingStyle };
+export type TypingMap = Record<string, Typist>;
 
 type TypingState = {
   byChannel: Record<string, TypingMap>;
@@ -98,6 +110,7 @@ export function applyTyping(
   on: boolean,
   now: number,
   ttl = TYPING_TTL_MS,
+  style: TypingStyle = "dots",
 ): void {
   useTypingStore.setState((state) => {
     const current = state.byChannel[channelId] ?? {};
@@ -110,7 +123,7 @@ export function applyTyping(
     return {
       byChannel: {
         ...state.byChannel,
-        [channelId]: { ...current, [userId]: now + ttl },
+        [channelId]: { ...current, [userId]: { until: now + ttl, style } },
       },
       now,
     };
@@ -123,8 +136,8 @@ export function pruneTyping(now: number): void {
     const byChannel: Record<string, TypingMap> = {};
     for (const [channelId, users] of Object.entries(state.byChannel)) {
       const next: TypingMap = {};
-      for (const [userId, until] of Object.entries(users)) {
-        if (until > now) next[userId] = until;
+      for (const [userId, typist] of Object.entries(users)) {
+        if (typist.until > now) next[userId] = typist;
         else changed = true;
       }
       byChannel[channelId] = next;
@@ -188,8 +201,20 @@ export function typingUserIds(
   const users = byChannel[channelId];
   if (!users) return [];
   return Object.entries(users)
-    .filter(([userId, until]) => until > now && userId !== exceptUserId)
+    .filter(([userId, { until }]) => until > now && userId !== exceptUserId)
     .map(([userId]) => userId);
+}
+
+/** The style to draw for those typing in a channel: their own while one
+ * person types, the default for several. */
+export function shownTypingStyle(
+  byChannel: Record<string, TypingMap>,
+  channelId: string,
+  userIds: readonly string[],
+): TypingStyle {
+  const [only] = userIds;
+  if (only === undefined || userIds.length > 1) return "dots";
+  return byChannel[channelId]?.[only]?.style ?? "dots";
 }
 
 export function formatTyping(names: string[]): string {

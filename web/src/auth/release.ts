@@ -2,17 +2,18 @@
 // interface preferences stay; account themes switch with the identity.
 
 import { bindDraftAccount } from "../messages/drafts.ts";
+import { bindEmojiToneAccount } from "../messages/emojiTone.ts";
 import { bindEmojiUsageAccount } from "../messages/emojiUsage.ts";
 import { bindThemeAccount } from "../theme/account.ts";
 import { resetEditDrafts } from "../components/editDrafts.ts";
 import { clearToasts } from "../components/toasts.ts";
 import { clearMessageToasts } from "../messages/toasts.ts";
+import { stopVoicePlayback } from "../messages/voicePlayer.ts";
 import { bindOutboxAccount } from "../messages/outbox.ts";
 import {
   resetPendingMessages,
   restorePendingMessages,
 } from "../messages/pending.ts";
-import { resetReplyTargets } from "../messages/replyTarget.ts";
 import { dropForeignUserQueries, setQueryScope } from "../queryClient.ts";
 import { endPreview } from "../servers/preview.ts";
 import { stopCallSounds } from "../voice/callSounds.ts";
@@ -34,17 +35,18 @@ export function releaseUserScope(nextUserId: string | null): void {
   bindOutboxAccount(nextUserId);
   bindUserVolumeAccount(nextUserId);
   bindEmojiUsageAccount(nextUserId);
+  bindEmojiToneAccount(nextUserId);
   setQueryScope(nextUserId, generation);
   // Stop local media first so a still-open socket can send leave, then drop
   // topics and resume cursors so the next account cannot resume A's seq.
   leaveVoice();
   stopCallSounds();
+  stopVoicePlayback();
   getGateway().resetSession();
   dropForeignUserQueries();
   resetPendingMessages();
   // The account's sends a reload interrupted (GEL-306).
   restorePendingMessages();
-  resetReplyTargets();
   endPreview();
   resetEditDrafts();
   clearMessageToasts();

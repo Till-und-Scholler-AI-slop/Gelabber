@@ -7,13 +7,35 @@ use crate::{Locale, get};
 
 crate::strings! {
     picker_search = "Emoji suchen" | "Search emoji";
-    picker_group = "Kategorie" | "Category";
-    picker_all_groups = "Alle Kategorien" | "All categories";
+    picker_groups = "Kategorien" | "Categories";
+    picker_tone = "Hautfarbe" | "Skin tone";
     picker_grid_label = "Emoji-Auswahl" | "Emoji picker";
+    picker_server = "Emojis dieses Servers" | "This server’s emoji";
     picker_frequent = "Häufig verwendet" | "Frequently used";
-    picker_more = "Weitere Emojis anzeigen" | "Show more emoji";
     picker_loading = "Emoji-Auswahl wird geladen…" | "Loading emoji picker…";
     picker_load_failed = "Die Emoji-Auswahl konnte nicht geladen werden." | "Couldn’t load the emoji picker.";
+}
+
+/// The skin tones: the default, then light to dark.
+pub fn tones() -> [&'static str; 6] {
+    match get() {
+        Locale::De => [
+            "Standard",
+            "Hell",
+            "Mittelhell",
+            "Mittel",
+            "Mitteldunkel",
+            "Dunkel",
+        ],
+        Locale::En => [
+            "Default",
+            "Light",
+            "Medium-light",
+            "Medium",
+            "Medium-dark",
+            "Dark",
+        ],
+    }
 }
 
 /// "{count} Emojis gefunden" (one and other read the same in both).

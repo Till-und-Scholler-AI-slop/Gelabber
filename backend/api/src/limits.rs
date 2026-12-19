@@ -58,8 +58,9 @@ pub const KNOWN_ADDRESS_GRACE: Duration = Duration::from_secs(30 * 24 * 3600);
 /// `API_SESSION_TTL_HOURS` sets none (GEL-83): the 30 days that were the
 /// default before, so an address stays known for 60 days by default.
 pub const KNOWN_ADDRESS_LIFETIME: Duration = Duration::from_secs(30 * 24 * 3600);
-/// GIF search, trending and sends per user. Each one is a request against
-/// the operator's Klipy key, whose testing tier allows 100 per hour in total.
+/// GIF search, trending, sends and new favourites per user. Each one is a
+/// request against the operator's Klipy key, whose testing tier allows 100
+/// per hour in total.
 pub const GIF_PER_MIN: u32 = 30;
 /// GIF image loads through `/api/gifs/media` per user. Far above
 /// [`GIF_PER_MIN`]: one picker page is 24 tiles and a chat history can hold
@@ -599,6 +600,22 @@ fn session_buckets(
         state.limits.api_per_min,
         MINUTE,
     )
+}
+
+/// Counts one message of `user_id` that [`gate`] did not see as one: a
+/// scheduled one (`messages::scheduled`).
+pub fn message(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
+    check(
+        &state.limiter,
+        "msg",
+        &actor_key(Some(user_id), ""),
+        state.limits.msg_per_min,
+        MINUTE,
+    )
+    .map_err(|(bucket, retry_after)| {
+        state.metrics.rate_limited(bucket);
+        ApiError::RateLimited { retry_after }
+    })
 }
 
 /// Requests that store a file and count in the `up` bucket.

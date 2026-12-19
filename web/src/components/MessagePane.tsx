@@ -4,6 +4,7 @@
 // error retains an independently recoverable send attempt.
 
 import {
+  memo,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -55,6 +56,7 @@ import {
   displayPending,
   type SendAttempt,
   removePending,
+  stopUpload,
   usePendingMessages,
 } from "../messages/pending.ts";
 import {
@@ -66,6 +68,8 @@ import {
 import { isAudioType, isImageType, isVideoType } from "../messages/rules.ts";
 import type { Message } from "../messages/types.ts";
 import { asGif } from "../messages/types.ts";
+import { voiceOf } from "../messages/voiceMessage.ts";
+import { stopVoicePlayback } from "../messages/voicePlayer.ts";
 import { gifBox } from "../gifs/api.ts";
 import { Avatar } from "./Avatar.tsx";
 import { confirmAction } from "./confirm.ts";
@@ -85,8 +89,14 @@ import { Input } from "./ui/Input.tsx";
 import { SkeletonRows } from "./ui/Skeleton.tsx";
 import { useAfterSkeleton } from "./ui/useAfterSkeleton.ts";
 import { OpenImage } from "./openImage.ts";
+import { useServerEmoji } from "./serverEmojiContext.ts";
 import { MentionContext } from "./mentionContext.ts";
-import { type MentionMember, type MentionRole } from "../messages/mentions.ts";
+import type { ChannelOption } from "../messages/channelLinks.ts";
+import {
+  fromWire,
+  type MentionMember,
+  type MentionRole,
+} from "../messages/mentions.ts";
 import { NotificationBell } from "./NotificationSettingsDialog.tsx";
 import type { NotificationTarget } from "./notificationTarget.ts";
 import { useMuteClock } from "../messages/notificationSettings.ts";
@@ -94,9 +104,10 @@ import { isMuted } from "../messages/notifyLevel.ts";
 import "./chat.css";
 import { Composer } from "./Composer.tsx";
 import { useBlockedIds } from "../blocks/queries.ts";
+import { ScheduledLine } from "../scheduled/ScheduledLine.tsx";
 import { blocks as blocksCatalog } from "../i18n/catalogs/blocks.ts";
 import { MessageRow } from "./MessageRow.tsx";
-import { clearEditDrafts, editLast, saveEdit } from "./editDrafts.ts";
+import { clearEditDrafts, editLast, openEdit, saveEdit } from "./editDrafts.ts";
 import {
   AttemptActionsContext,
   ConversationPath,
@@ -108,6 +119,7 @@ import { dayBreak, dayLabel, formatWhen } from "./messageTime.ts";
 import { translate, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
+import { useTextCommands } from "./useTextCommands.ts";
 import { useMessageScroll } from "./useMessageScroll.ts";
 import { useMessageListKeys } from "./messageListKeys.ts";
 import { useDebouncedValue } from "./useDebouncedValue.ts";
@@ -116,6 +128,7 @@ import { holdsText } from "./composerFocus.ts";
 
 const NO_MEMBERS: readonly MentionMember[] = [];
 const NO_ROLES: readonly MentionRole[] = [];
+const NO_CHANNELS: readonly ChannelOption[] = [];
 const NO_PLACES: readonly Place[] = [];
 // The key names follow the language, so they are read at render time.
 const mac = isMac();
@@ -135,6 +148,7 @@ export function MessagePane({
   preview,
   canReact,
   canSendFiles = false,
+  canPoll,
   canModerate = false,
   canMentionEveryone = false,
   mention = "#",
@@ -142,6 +156,7 @@ export function MessagePane({
   members = NO_MEMBERS,
   mentionable,
   roles = NO_ROLES,
+  channels = NO_CHANNELS,
   notify,
   peer,
   start,
@@ -172,6 +187,7 @@ export function MessagePane({
    * member can hold without `send_messages` (GEL-329). */
   canReact: boolean;
   canSendFiles?: boolean;
+  canPoll?: boolean;
   canModerate?: boolean;
   /** Offer `@everyone` / `@here` in a server channel's suggestions. */
   canMentionEveryone?: boolean;
@@ -186,6 +202,8 @@ export function MessagePane({
   mentionable?: readonly MentionMember[];
   /** The server's roles, for role mentions (GEL-107). */
   roles?: readonly MentionRole[];
+  /** The server's channels, for `#name` links (GEL-338). */
+  channels?: readonly ChannelOption[];
   /** The bell in the header: notification settings of this conversation. */
   notify?: NotificationTarget;
   /** A DM's other person, shown where its history begins. */
@@ -207,6 +225,7 @@ export function MessagePane({
   // Open edits stay while their rows scroll out of view, not past the
   // conversation or the account.
   useEffect(() => () => clearEditDrafts(channelId), [channelId, user?.id]);
+  useEffect(() => stopVoicePlayback, [channelId]);
   // What the header's search field holds, per channel and account; the
   // list shows its hits as soon as typing pauses (#377).
   const [search, setSearch] = useState<{ scope: string; text: string }>({
@@ -431,6 +450,13 @@ export function MessagePane({
       retry: (attempt) =>
         resend({ content: attempt.content, attemptId: attempt.id }),
       edit: (attempt) => composer.current?.takeBack(attempt),
+      cancel: (attempt) => {
+        const stopped = stopUpload(attempt.id);
+        // A voice message has no draft to go back to: its row offers to send
+        // it again or drop it.
+        if (stopped && !stopped.files.some(voiceOf))
+          composer.current?.takeBack(stopped);
+      },
       canSendFiles,
     }),
     [resend, canSendFiles],
@@ -526,14 +552,38 @@ export function MessagePane({
     jumpTo(id);
   });
   useEffect(() => useMessageJump.subscribe(() => takeJump()), []);
+  const serverEmoji = useServerEmoji();
   // ↑ in the empty composer.
   const editLastOwn = () => {
     const id = canSend
-      ? editLast(channelId, items, user?.id, members, roles)
+      ? editLast(
+          channelId,
+          items,
+          user?.id,
+          members,
+          roles,
+          channels,
+          serverEmoji,
+        )
       : null;
     if (id) goTo(id);
     return id !== null;
   };
+  const textCommands = useTextCommands({
+    // Turned down, its result waits in the message's editor, as a row's
+    // own save does.
+    edit: (id, content) =>
+      saveEdit(contextEdit, id)(content, () => {
+        const text = fromWire(content, members, roles, channels, serverEmoji);
+        openEdit(channelId, id, text, false);
+      }),
+    items,
+    me: user?.id,
+    canReact,
+    folds: !peer,
+    onEdited: goTo,
+    onReacted: toLatest,
+  });
   const overlay = searching || showingContext;
   const pills =
     !searching &&
@@ -643,10 +693,19 @@ export function MessagePane({
       members,
       mentionable: mentionable ?? members,
       roles,
+      channels,
       me: user?.id,
       keywords: mention === "#" && canMentionEveryone,
     }),
-    [members, mentionable, roles, user?.id, mention, canMentionEveryone],
+    [
+      members,
+      mentionable,
+      roles,
+      channels,
+      user?.id,
+      mention,
+      canMentionEveryone,
+    ],
   );
 
   return (
@@ -914,6 +973,7 @@ export function MessagePane({
           />
         ) : null}
         {footer}
+        <ScheduledLine channelId={channelId} />
         <div className="lr-toast-space" />
         {composerSlot ?? (
           <Composer
@@ -925,6 +985,7 @@ export function MessagePane({
             readOnlyNote={readOnlyNote}
             preview={preview?.writes ?? false}
             canSendFiles={canSendFiles}
+            canPoll={canPoll}
             mention={voice ? "" : mention}
             voice={voice}
             author={author}
@@ -932,6 +993,8 @@ export function MessagePane({
             onSent={toLatest}
             onShowAttempt={showAttempt}
             onEditLast={editLastOwn}
+            textCommands={textCommands}
+            serverId={notify?.serverId}
             onDraftChange={onDraftChange}
             onDraftStop={onDraftStop}
           />
@@ -1022,7 +1085,7 @@ export function MessageList({
   const remove = useDeleteMessage(channelId);
   // Day dividers and the times beside the rows read the clock as they
   // render; this renders them again when the date changes.
-  useLocalDay();
+  const day = useLocalDay();
   // Rows that just came in live fade in (arrivals.ts); each row keeps what
   // it was told when it mounted.
   const [shownItems, setShownItems] = useState(items);
@@ -1068,7 +1131,7 @@ export function MessageList({
             sum +
             (isVideoType(a.content_type)
               ? 280
-              : isAudioType(a.content_type)
+              : isAudioType(a.content_type) && !a.voice
                 ? 84
                 : isImageType(a.content_type)
                   ? 0
@@ -1080,21 +1143,21 @@ export function MessageList({
           (dayBreak(items[index - 1], message) ? 40 : 0) +
           (index === newIndex ? 28 : 0) +
           extra +
-          (message.reply ? 22 : 0);
+          (message.reply && !message.system ? 22 : 0);
+        const head = isContinued(items[index - 1], message) ? 16 : 60;
+        if (message.system) return breaks + 30;
+        if (message.poll)
+          return breaks + head + 70 + message.poll.answers.length * 45;
         const gif = asGif(message.gif);
         if (gif)
           return (
-            breaks +
-            gifBox(gif).height +
-            (isContinued(items[index - 1], message) ? 16 : 60)
+            breaks + gifBox(gif).height + (message.content ? 28 : 0) + head
           );
         // One picture's box is at most 400 px, several pictures a mosaic
         // of known shape (imageBox.ts), plus header and gaps.
         if (image) {
           const box = picturesHeight(pictures);
-          return (
-            breaks + box + (isContinued(items[index - 1], message) ? 16 : 60)
-          );
+          return breaks + box + head;
         }
         return breaks + (isContinued(items[index - 1], message) ? 28 : 72);
       },
@@ -1200,22 +1263,19 @@ export function MessageList({
                   }
                 />
               ) : (
-                <MessageRow
+                <ListRow
                   message={message}
                   continued={continued}
                   arrival={arrived.get(message.id)}
-                  mine={message.author.id === meId}
+                  meId={meId}
                   canSend={canSend}
                   canReact={canReact}
-                  canDelete={message.author.id === meId || canModerate}
                   canModerate={canModerate}
                   readOnly={readOnly}
                   attempt={attempts.get(message.id)}
-                  onEdit={saveEdit(edit, message.id)}
-                  onDelete={async (skipConfirm) => {
-                    if (skipConfirm || (await confirmDelete(message, meId)))
-                      remove.mutate(message.id);
-                  }}
+                  day={day}
+                  edit={edit.mutateAsync}
+                  remove={remove.mutate}
                 />
               )}
             </div>
@@ -1235,6 +1295,46 @@ export function MessageList({
     </div>
   );
 }
+
+/** A row of the list. Memoised: the list renders on every step of a scroll
+ * and every measured height, the rows in it mostly unchanged. */
+const ListRow = memo(function ListRow(props: {
+  message: Message;
+  continued: boolean;
+  arrival: Arrival | undefined;
+  meId: string | undefined;
+  canSend: boolean;
+  canReact: boolean;
+  canModerate: boolean;
+  readOnly: boolean;
+  attempt: SendAttempt | undefined;
+  /** Only to render the row's times again when the date changes. */
+  day: string;
+  edit: (input: { id: string; content: string }) => Promise<unknown>;
+  remove: (id: string) => void;
+}) {
+  const { message, meId, canModerate, edit, remove } = props;
+  const mine = message.author.id === meId;
+  return (
+    <MessageRow
+      message={message}
+      continued={props.continued}
+      arrival={props.arrival}
+      mine={mine}
+      canSend={props.canSend}
+      canReact={props.canReact}
+      canDelete={mine || canModerate}
+      canModerate={canModerate}
+      readOnly={props.readOnly}
+      attempt={props.attempt}
+      onEdit={saveEdit({ mutateAsync: edit }, message.id)}
+      onDelete={async (skipConfirm) => {
+        if (skipConfirm || (await confirmDelete(message, meId)))
+          remove(message.id);
+      }}
+    />
+  );
+});
 
 /** Blocked runs to fold, in server channels only (#565). */
 function useBlockedRuns(

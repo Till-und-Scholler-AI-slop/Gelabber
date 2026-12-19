@@ -772,29 +772,30 @@ export async function mediaScenarios(h, f) {
         const metrics = await until(
           () =>
             nativeEvaluate(f.owner, () => {
-              const send = document.querySelector(
-                'button[aria-label="Senden"]',
-              );
-              const rect = send.getBoundingClientRect();
-              const hit = document.elementFromPoint(
-                rect.x + rect.width / 2,
-                rect.y + rect.height / 2,
-              );
-              // The call bar sits at the bottom at every width.
-              const dock = document.querySelector(".voice-session-dock");
-              const dockBounds = dock.getBoundingClientRect();
-              const callControlsUncovered = [
-                ...dock.querySelectorAll("button"),
-              ].every((button) => {
+              const uncovered = (button) => {
                 const bounds = button.getBoundingClientRect();
                 const target = document.elementFromPoint(
                   bounds.x + bounds.width / 2,
                   bounds.y + bounds.height / 2,
                 );
                 return target === button || button.contains(target);
-              });
+              };
+              // Beside an empty field a narrow screen shows the microphone
+              // in the place of "Senden" (GEL-309).
+              const composerEnd = [
+                ...document.querySelectorAll(
+                  'button[aria-label="Senden"], .lr-voice-button',
+                ),
+              ].filter((button) => button.checkVisibility());
+              // The call bar sits at the bottom at every width.
+              const dock = document.querySelector(".voice-session-dock");
+              const dockBounds = dock.getBoundingClientRect();
+              const callControlsUncovered = [
+                ...dock.querySelectorAll("button"),
+              ].every(uncovered);
               return {
-                sendUncovered: hit === send || send.contains(hit),
+                composerUncovered:
+                  composerEnd.length > 0 && composerEnd.every(uncovered),
                 callControlsUncovered,
                 dockAtBottom:
                   Math.abs(dockBounds.bottom - window.innerHeight) <= 1,
@@ -805,7 +806,7 @@ export async function mediaScenarios(h, f) {
               };
             }),
           (state) =>
-            state.sendUncovered &&
+            state.composerUncovered &&
             state.callControlsUncovered &&
             state.dockAtBottom &&
             !state.overflow,

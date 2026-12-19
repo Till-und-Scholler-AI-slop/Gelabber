@@ -3,7 +3,7 @@ use crate::Client;
 use crate::api::HistoryQuery;
 use crate::gateway::{FocusClaim, Gateway, GatewayEvent, GatewayStatus};
 use crate::models::{
-    ClientFrame, EventKind, ModeState, Notifiers, PresenceStatus, ServerFrame, Topic,
+    ClientFrame, EventKind, ModeState, Notifiers, PresenceStatus, ServerFrame, Topic, TypingStyle,
 };
 use crate::store::{Notice, PAGE_SIZE, SessionEnd};
 use futures_util::future::join_all;
@@ -123,8 +123,8 @@ impl Client {
                     let created = me
                         .and_then(|me| event.announced(me))
                         // Someone blocked raises nothing, not even a
-                        // mention (#565).
-                        .filter(|m| !s.blocks_user(m.author.id));
+                        // mention (#565), nor does a line of the server's.
+                        .filter(|m| !s.blocks_user(m.author.id) && m.system.is_none());
                     (removed, created, closed)
                 });
                 if let Some((server, banned)) = removed {
@@ -199,9 +199,10 @@ impl Client {
             ServerFrame::Presence { s, u, st, snap } => {
                 self.write(|state| state.apply_presence(s, u, st, snap.as_deref()));
             }
-            ServerFrame::Typing { c, u, on, .. } => {
+            ServerFrame::Typing { c, u, on, st, .. } => {
                 let now = Instant::now();
-                self.write(|s| s.apply_typing(c, u, on, now));
+                let typing = on.then(|| TypingStyle::from_wire(st));
+                self.write(|s| s.apply_typing(c, u, typing, now));
             }
             ServerFrame::Err { e, s, c } => {
                 self.write(|st| st.gateway_error = Some((e.clone(), s, c)));
@@ -243,6 +244,7 @@ impl Client {
             ServerFrame::Friends { n } => self.friends_changed(n),
             ServerFrame::MessageRequests { n } => self.dm_requests_changed(n),
             ServerFrame::Blocks => self.blocks_changed(),
+            ServerFrame::Scheduled => self.load_scheduled(),
             ServerFrame::Notifiers { front, native } => {
                 self.write(|s| s.notifiers = Notifiers { front, native });
             }
@@ -423,6 +425,8 @@ impl Client {
         self.write(|s| s.operator_changes += 1);
         // So were handled reports and new flags.
         self.load_report_notices();
+        // Likewise `sc`: scheduled messages went out or failed (GEL-96).
+        self.load_scheduled();
         self.reload_flag_counts();
         let http = self.http().clone();
         let epoch = self.epoch();

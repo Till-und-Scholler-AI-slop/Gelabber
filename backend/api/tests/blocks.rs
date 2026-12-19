@@ -951,7 +951,7 @@ async fn account_deletion_takes_its_blocks_both_ways(pool: PgPool) {
         .send(
             Method::DELETE,
             "/api/me",
-            Some(json!({ "password": PASSWORD })),
+            Some(json!({ "password": PASSWORD, "keep_messages": false })),
         )
         .await;
     assert!(res.status.is_success(), "{}", res.body);

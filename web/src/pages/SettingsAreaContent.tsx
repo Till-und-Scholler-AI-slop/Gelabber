@@ -17,6 +17,7 @@ import { MediaSettingsForm } from "../voice/VoiceSettings.tsx";
 import { AboutArea } from "./AboutArea.tsx";
 import { AdvancedArea } from "./AdvancedArea.tsx";
 import { AppearanceSettings } from "./AppearanceSettings.tsx";
+import { ChatSettings } from "./ChatSettings.tsx";
 import { PrivacyArea } from "./PrivacyArea.tsx";
 import { ProfileArea } from "./ProfilePage.tsx";
 import { SecurityArea } from "./SecurityArea.tsx";
@@ -34,6 +35,8 @@ export function SettingsAreaContent({ area }: { area: SettingsArea }) {
       return <FeedbackArea />;
     case "appearance":
       return <AppearanceSettings />;
+    case "chat":
+      return <ChatSettings />;
     case "themes":
       return <ThemesPanel />;
     case "audio":

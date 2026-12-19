@@ -8,12 +8,15 @@ import {
 } from "react";
 import { searchMessages } from "./search.ts";
 import { scopeGeneration, useUserId } from "../auth/scope.ts";
+import { messagePreview } from "./notify.ts";
 import type { Message } from "./types.ts";
 import { MessageContent } from "./MessageContent.tsx";
 import { MessageContextView } from "./MessageContext.tsx";
 import type { Anchor } from "./messageJump.ts";
+import { useKnownChannels } from "../servers/knownChannels.ts";
 import { readableMentions } from "./mentions.ts";
 import { plainText } from "./markdown.ts";
+import { plainLine } from "./system.ts";
 import { searchTerms } from "./searchTerms.ts";
 import { formatWhen } from "../components/messageTime.ts";
 import {
@@ -21,6 +24,7 @@ import {
   messagePing,
 } from "../components/mentionRenderer.tsx";
 import { useMentions } from "../components/mentionContext.ts";
+import { useServerEmoji } from "../components/serverEmojiContext.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { personName } from "../components/personName.ts";
@@ -48,6 +52,8 @@ export function MessageSearch({
   const t = useT(chat);
   const userId = useUserId();
   const { members, roles, me } = useMentions();
+  const channels = useKnownChannels();
+  const serverEmoji = useServerEmoji();
   const generation = scopeGeneration();
   // The hit opened in its context, until the query changes underneath it.
   const [opened, setOpened] = useState<{ q: string; id: string } | null>(null);
@@ -141,11 +147,15 @@ export function MessageSearch({
               aria-label={t("search.hitLabel", {
                 name: personName(message.author),
                 text:
-                  readableMentions(
+                  plainLine(message) ??
+                  (readableMentions(
                     plainText(message.content),
                     members,
                     roles,
-                  ) || t("notify.file"),
+                    channels,
+                    serverEmoji,
+                  ) ||
+                    messagePreview(message, "")),
               })}
               className="lr-search-hit"
             >
@@ -156,18 +166,20 @@ export function MessageSearch({
                 </time>
               </p>
               <p>
-                <MessageContent
-                  content={message.content}
-                  renderMention={mentionRenderer(
-                    members,
-                    roles,
-                    me,
-                    message.content,
-                    messagePing(message),
-                  )}
-                  interactive={false}
-                  highlight={terms}
-                />
+                {plainLine(message) ?? (
+                  <MessageContent
+                    content={message.content}
+                    renderMention={mentionRenderer(
+                      members,
+                      roles,
+                      me,
+                      message.content,
+                      messagePing(message),
+                    )}
+                    interactive={false}
+                    highlight={terms}
+                  />
+                )}
               </p>
               <span>{t("search.openInContext")}</span>
             </button>

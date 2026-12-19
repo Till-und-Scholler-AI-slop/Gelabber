@@ -20,9 +20,11 @@ import { useEffect } from "react";
 
 import { ApiError } from "../api/client.ts";
 import { altTextOf } from "./altText.ts";
+import { fileNameOf } from "./fileName.ts";
+import { voiceOf } from "./voiceMessage.ts";
 import { notifyDroppedMentions } from "./droppedMentions.ts";
-import { fieldMessage } from "../auth/rules.ts";
-import { refreshReplyTarget, type ReplyTarget } from "./replyTarget.ts";
+import type { ReplyTarget } from "./drafts.ts";
+import { refreshReplyTarget } from "./replyTarget.ts";
 import { refreshBlocks } from "../blocks/queries.ts";
 import { countRequestSend } from "../dms/queries.ts";
 import {
@@ -43,6 +45,12 @@ import { refreshChatWorkflows } from "./readState.ts";
 import { sendFailure, sendOutcome, uploadRetryHelps } from "./sendFailure.ts";
 import { getGateway, type Gateway } from "../ws/client.ts";
 import * as remote from "./api.ts";
+import {
+  altTextsById,
+  forgetUploads,
+  rejectedUploads,
+  uploadFile,
+} from "./uploads.ts";
 import {
   applyMessageChanges,
   combineMessageChange,
@@ -80,7 +88,7 @@ import type {
   MessagePage,
 } from "./types.ts";
 import { isMessage, reportMalformed } from "../api/wire.ts";
-import { asPreviewList, asReply, replyTo } from "./types.ts";
+import { asPreviewList, asReply } from "./types.ts";
 
 export const messageKeys = {
   channel: (userId: string, generation: number, channelId: string) =>
@@ -420,7 +428,7 @@ export type SendInput = {
   content: string;
   /** Up to ATTACHMENTS_MAX files, uploaded in this order. */
   files?: File[];
-  /** Sent alone: no text, no file. */
+  /** Sent without files. */
   gif?: GifPick;
   /** Answer this message of the channel. */
   replyTo?: ReplyTarget;
@@ -430,19 +438,25 @@ function localAttachment(file: File): Attachment {
   const contentType = inferContentType(file);
   return {
     id: `tmp:${randomUuid()}`,
-    filename: file.name.replace(/^.*[/\\]/, ""),
+    filename: fileNameOf(file).replace(/^.*[/\\]/, ""),
     content_type: contentType,
     size: file.size,
     preview_url: isImageType(contentType)
       ? URL.createObjectURL(file)
       : undefined,
     description: isImageType(contentType) ? altTextOf(file) : undefined,
+    voice: voiceOf(file),
   };
 }
 
+/** Whether the try still owns its attempt: the account is the same, and
+ *  nobody stopped it (`stopUpload`). */
+function holds(attempt: SendAttempt): boolean {
+  return stampHolds(attempt.stamp) && !attempt.controller.signal.aborted;
+}
+
 function requireAttempt(attempt: SendAttempt): void {
-  if (!stampHolds(attempt.stamp) || attempt.controller.signal.aborted)
-    throw new DOMException("Session changed", "AbortError");
+  if (!holds(attempt)) throw new DOMException("Session changed", "AbortError");
 }
 
 /** The attempt owns its file/status even when the mutation observer
@@ -471,11 +485,12 @@ export async function sendMessageAttempt(
       id,
       channelId,
       stamp,
-      content: input.gif ? "" : normaliseContent(input.content),
+      content: normaliseContent(input.content),
       files: input.gif ? [] : (input.files ?? []),
       uploadedIds: [],
+      uploadBreaks: 0,
       gif: input.gif,
-      reply: input.replyTo ? replyTo(input.replyTo.message) : undefined,
+      reply: input.replyTo?.original,
       replyMention: input.replyTo?.notify ?? true,
       createdAt: Date.now(),
       status: "sending",
@@ -501,6 +516,9 @@ export async function sendMessageAttempt(
       mentions: [],
       mention_everyone: false,
     });
+  } else {
+    // "Erneut senden" starts over.
+    attempt = { ...attempt, uploadBreaks: 0 };
   }
   requireAttempt(attempt);
   if (attempt.channelId !== channelId)
@@ -517,7 +535,7 @@ export async function sendMessageAttempt(
   try {
     return await deliver(attempt);
   } catch (error) {
-    if (statusOf(attempt.id) !== "queued") throw error;
+    if (!holds(attempt) || statusOf(attempt.id) !== "queued") throw error;
     flushLater();
     return awaitAttempt(attempt.id);
   }
@@ -538,56 +556,23 @@ async function deliver(attempt: SendAttempt): Promise<Message> {
       index < attempt.files.length;
       index++
     ) {
-      const file = attempt.files[index]!;
-      const known = arrived.get(file);
-      if (
-        known &&
-        known.userId === attempt.stamp.userId &&
-        known.channelId === channelId
-      ) {
-        attempt = {
-          ...attempt,
-          uploadedIds: [...attempt.uploadedIds, known.id],
-        };
-        saveAttempt(attempt);
-        markUpload(channelId, attempt.id, index, "done");
-        continue;
-      }
-      attempt = { ...attempt, stage: "presign" };
-      saveAttempt(attempt);
-      markUpload(channelId, attempt.id, index, "uploading");
-      const presign = await remote.presignAttachment(channelId, {
-        filename: file.name,
-        content_type: inferContentType(file),
-        size: file.size,
-      });
-      requireAttempt(attempt);
-      attempt = { ...attempt, stage: "upload" };
-      saveAttempt(attempt);
-      // Whole percents only: every step re-renders the row.
-      let shown = -1;
       const uploading = attempt.id;
-      await remote.putPresigned(
-        presign.upload_url,
-        file,
-        presign.headers,
-        attempt.controller.signal,
-        (share) => {
-          const percent = Math.floor(share * 100);
-          if (percent === shown) return;
-          shown = percent;
-          markUpload(channelId, uploading, index, "uploading", percent / 100);
-        },
-      );
-      requireAttempt(attempt);
-      arrived.set(file, {
+      const id = await uploadFile(channelId, attempt.files[index]!, {
         userId: attempt.stamp.userId,
-        channelId,
-        id: presign.id,
+        signal: attempt.controller.signal,
+        check: () => requireAttempt(attempt),
+        onStage: (stage) => {
+          attempt = { ...attempt, stage };
+          saveAttempt(attempt);
+          if (stage === "presign")
+            markUpload(channelId, uploading, index, "uploading");
+        },
+        onPercent: (percent) =>
+          markUpload(channelId, uploading, index, "uploading", percent / 100),
       });
       attempt = {
         ...attempt,
-        uploadedIds: [...attempt.uploadedIds, presign.id],
+        uploadedIds: [...attempt.uploadedIds, id],
       };
       saveAttempt(attempt);
       markUpload(channelId, attempt.id, index, "done");
@@ -595,14 +580,6 @@ async function deliver(attempt: SendAttempt): Promise<Message> {
     requireAttempt(attempt);
     attempt = { ...attempt, stage: "bind" };
     saveAttempt(attempt);
-    const descriptions: Record<string, string> = {};
-    const uploadedIds = attempt.uploadedIds;
-    attempt.files.forEach((file, index) => {
-      const text = altTextOf(file);
-      const id = uploadedIds[index];
-      if (text && id && isImageType(inferContentType(file)))
-        descriptions[id] = text;
-    });
     // A repeat carries the same nonce: a v0.18 server answers it with the
     // message it saved the first time.
     const message = await remote.createMessage(
@@ -614,63 +591,70 @@ async function deliver(attempt: SendAttempt): Promise<Message> {
         ? { id: attempt.reply.id, mention: attempt.replyMention }
         : undefined,
       attemptNonce(attempt.id),
-      descriptions,
+      altTextsById(attempt.files, attempt.uploadedIds),
     );
     requireAttempt(attempt);
     // Bound now; attaching the same file again needs a new upload.
-    for (const file of attempt.files) arrived.delete(file);
+    forgetUploads(attempt.files);
     // A no-op when the live event took over the row already (#355).
     confirmPending(channelId, attempt.id, message);
     takeEcho(attempt.id);
     forgetAttempt(attempt.id);
     return message;
   } catch (error) {
+    // Stopped, or the account left: the attempt is not this try's any more.
+    if (!holds(attempt)) throw error;
     // The live event showed it saved: only the answer did not come back.
-    const echo = stampHolds(attempt.stamp) ? takeEcho(attempt.id) : undefined;
+    const echo = takeEcho(attempt.id);
     if (echo) {
-      for (const file of attempt.files) arrived.delete(file);
+      forgetUploads(attempt.files);
       forgetAttempt(attempt.id);
       return echo;
     }
-    takeEcho(attempt.id);
-    if (stampHolds(attempt.stamp) && blockedPeer(error)) {
+    if (blockedPeer(error)) {
       // The user blocked the peer elsewhere meanwhile (#619): no failed
       // row; the DM reloads to its "blocked" bar (`useSendMessage`).
       removePending(channelId, attempt.id);
       forgetAttempt(attempt.id);
       throw error;
     }
-    if (stampHolds(attempt.stamp)) {
-      const status = sendOutcome(error);
-      const rejected = rejectedUploads(error, attempt.files);
-      if (rejected)
-        for (const file of rejectedFiles(error, attempt.files))
-          arrived.delete(file);
-      const failure =
-        status === "queued"
-          ? // The row says it waits for the connection.
-            { text: undefined, retry: false }
-          : rejected
-            ? // A rejection naming its files says why itself.
-              {
-                text: sendFailure(null, attempt.stage, false).text,
-                retry: uploadRetryHelps(error),
-              }
-            : sendFailure(error, attempt.stage, attempt.gif !== undefined);
-      saveAttempt({
-        ...attempt,
-        // Uploads the server turned down (expired, gone, wrong size or
-        // content) go up again on a retry; the others bind as they are.
-        uploadedIds: rejected ? [] : attempt.uploadedIds,
-        status,
-        error:
-          failure.text === undefined
-            ? undefined
-            : [failure.text, ...(rejected ?? [])].join(" "),
-        retry: failure.retry,
-      });
-      // No toast: the row itself says it was not sent and offers the retry.
-    }
+    // An upload that breaks off while the gateway is connected does not
+    // break for want of a connection: it gets a few more tries, not all.
+    const broke =
+      sendOutcome(error) === "queued" &&
+      attempt.stage === "upload" &&
+      watched?.status === "open";
+    const uploadBreaks = attempt.uploadBreaks + (broke ? 1 : 0);
+    const status =
+      broke && uploadBreaks > UPLOAD_RETRIES ? "failed" : sendOutcome(error);
+    const rejected = rejectedUploads(error, attempt.files);
+    const failure =
+      status === "queued"
+        ? // The row says it waits for the connection.
+          { text: undefined, retry: false }
+        : rejected
+          ? // A rejection naming its files says why itself.
+            {
+              text: sendFailure(null, attempt.stage, false).text,
+              retry: uploadRetryHelps(error),
+            }
+          : sendFailure(error, attempt.stage, attempt.gif !== undefined);
+    saveAttempt({
+      ...attempt,
+      // Uploads the server turned down (expired, gone, wrong size or
+      // content) go up again on a retry; the others bind as they are.
+      uploadedIds: rejected ? [] : attempt.uploadedIds,
+      uploadBreaks,
+      status,
+      error:
+        failure.text === undefined
+          ? undefined
+          : [failure.text, ...(rejected ?? [])].join(" "),
+      retry: failure.retry,
+    });
+    // The file it broke on is not going up now.
+    markUpload(channelId, attempt.id, attempt.uploadedIds.length, "waiting");
+    // No toast: the row itself says it was not sent and offers the retry.
     throw error;
   }
 }
@@ -795,9 +779,18 @@ async function drain(run: Runner): Promise<void> {
   if (!nextQueued()) run.delay = FLUSH_RETRY_MS.first;
 }
 
+/** How often an upload that breaks off while connected goes again by itself
+ *  (GEL-307). */
+const UPLOAD_RETRIES = 2;
+
+type WatchedGateway = Pick<Gateway, "onStatus" | "status">;
+/** The gateway `watchOutbox` follows: without one, nothing is connected. */
+let watched: WatchedGateway | null = null;
+
 /** What starts a run of the queue: the gateway connecting, and the device
  *  going online. Returns the unsubscribe. */
-export function watchOutbox(gateway: Pick<Gateway, "onStatus">): () => void {
+export function watchOutbox(gateway: WatchedGateway): () => void {
+  watched = gateway;
   const offStatus = gateway.onStatus((status) => {
     if (status === "open") flushOutbox();
   });
@@ -807,6 +800,7 @@ export function watchOutbox(gateway: Pick<Gateway, "onStatus">): () => void {
   // Sends that came back with the account go now.
   flushOutbox();
   return () => {
+    if (watched === gateway) watched = null;
     offStatus();
     offOnline();
   };
@@ -815,59 +809,6 @@ export function watchOutbox(gateway: Pick<Gateway, "onStatus">): () => void {
 /** Mounted once per signed-in account (AppShell). */
 export function useOutbox(userId: string | null): void {
   useEffect(() => (userId ? watchOutbox(getGateway()) : undefined), [userId]);
-}
-
-/** Uploads that arrived, by file. A retry, or a draft taken back from a
- *  failed send, binds them again instead of uploading (and reserving
- *  quota for) the same file twice; an upload waits an hour for its
- *  message on the server. One the bind turns down is forgotten. */
-const arrived = new WeakMap<
-  File,
-  { userId: string; channelId: string; id: string }
->();
-
-/** The files a rejection is about: those the server pointed at, or all of
- *  them when it could not say which (expired, gone, wrong size). */
-function rejectedFiles(error: unknown, files: readonly File[]): File[] {
-  if (!(error instanceof ApiError)) return [];
-  const named = Object.keys(error.fields).flatMap((field) => {
-    const at = /^attachment_ids\.(\d+)$/.exec(field);
-    const file = at ? files[Number(at[1])] : undefined;
-    return file ? [file] : [];
-  });
-  const blanket = Object.entries(error.fields).some(
-    ([field, code]) =>
-      (field === "attachment_ids" && code === "invalid") ||
-      (field === "size" && code === "invalid"),
-  );
-  return blanket ? [...files] : named;
-}
-
-/** The bind's complaints about uploaded files, naming each file the
- *  server pointed at (`attachment_ids.<n>`); null when it had none. */
-export function rejectedUploads(
-  error: unknown,
-  files: readonly File[],
-): string[] | null {
-  if (!(error instanceof ApiError) || error.code !== "validation_failed")
-    return null;
-  const fields = Object.entries(error.fields);
-  if (
-    !fields.some(
-      ([field, code]) =>
-        field.startsWith("attachment_ids.") ||
-        (field === "attachment_ids" && code === "invalid") ||
-        // The bind's: an upload of another size than announced. The
-        // presign's `size` (empty, too large) is about the file itself.
-        (field === "size" && code === "invalid"),
-    )
-  )
-    return null;
-  return fields.flatMap(([field, code]) => {
-    const at = /^attachment_ids\.(\d+)$/.exec(field);
-    const file = at ? files[Number(at[1])] : undefined;
-    return file && code ? [`${file.name}: ${fieldMessage(field, code)}`] : [];
-  });
 }
 
 /** The send was refused because the user blocks the peer (#565). */
@@ -1162,7 +1103,7 @@ export function applyMessageEdited(
     message.id,
     message,
   );
-  refreshReplyTarget(channelId, message.id, message);
+  refreshReplyTarget(userId, channelId, message.id, message);
 }
 
 /** WS / optimistic delete: drop the row, keep page cursors. */
@@ -1185,7 +1126,7 @@ export function applyMessageDeleted(
     refreshReplies(applyMessageChanges(pages, [change]), messageId, null),
   );
   refreshSideReplies(client, userId, generation, channelId, messageId, null);
-  refreshReplyTarget(channelId, messageId, null);
+  refreshReplyTarget(userId, channelId, messageId, null);
 }
 
 /**

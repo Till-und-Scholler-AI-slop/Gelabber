@@ -6,6 +6,7 @@ import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import type { QueryClient, InfiniteData } from "@tanstack/react-query";
 import { applyMessageEdited, messageKeys } from "./queries.ts";
+import { newerMessage } from "./pages.ts";
 import { type Message, type Reaction } from "./types.ts";
 
 export type ReactionIntent = {
@@ -82,12 +83,33 @@ export function reactorNames(
   });
 }
 
+const reactionKey = (messageId: string) => ["reaction", messageId];
+
+/** Whether `userId`'s reaction is on the message, once the votes on their
+ * way are through. */
+export function hasReacted(
+  client: QueryClient,
+  message: Message,
+  emoji: string,
+  userId: string,
+): boolean {
+  const vote = client
+    .getMutationCache()
+    .findAll({ mutationKey: reactionKey(message.id), status: "pending" })
+    .map((mutation) => mutation.state.variables as ReactionIntent)
+    .findLast((intent) => intent.emoji === emoji && stampHolds(intent.scope));
+  if (vote) return vote.add;
+  const given = message.reactions.find((reaction) => reaction.emoji === emoji);
+  return given?.user_ids.includes(userId) ?? false;
+}
+
 export function reactionMutationOptions(
   client: QueryClient,
   channelId: string,
   messageId: string,
 ) {
   return {
+    mutationKey: reactionKey(messageId),
     mutationFn: async (intent: ReactionIntent) => {
       if (!stampHolds(intent.scope) || messageId.startsWith("tmp:"))
         throw new DOMException("Session changed", "AbortError");
@@ -100,6 +122,24 @@ export function reactionMutationOptions(
     },
     ...answered(client, channelId, "reactions.notSaved"),
   };
+}
+
+/** Adds my reaction from outside the message's row. */
+export function addReaction(
+  client: QueryClient,
+  message: Message,
+  emoji: string,
+  scope: ScopeStamp,
+): void {
+  // A failure is said and the messages are read again (`answered`).
+  client
+    .getMutationCache()
+    .build(
+      client,
+      reactionMutationOptions(client, message.channel_id, message.id),
+    )
+    .execute({ emoji, add: true, scope })
+    .catch(() => {});
 }
 
 /** A moderator's removal (`manage_messages`, GEL-149). */
@@ -124,12 +164,17 @@ export function removalMutationOptions(
   };
 }
 
-/** What a vote's or a removal's answer does to the cache: the message
- *  replaces its older revisions; a failure says `failed` and reloads. */
-function answered(
+/** What the answer to a reaction, its removal or a poll's vote does to the
+ *  cache: the message replaces its older revisions; a failure says `failed`
+ *  and reloads. */
+export function answered(
   client: QueryClient,
   channelId: string,
-  failed: "reactions.notSaved" | "reactions.notRemoved",
+  failed:
+    | "reactions.notSaved"
+    | "reactions.notRemoved"
+    | "poll.voteFailed"
+    | "poll.endFailed",
 ) {
   return {
     onSuccess: (message: Message, { scope }: { scope: ScopeStamp }) => {
@@ -143,10 +188,7 @@ function answered(
         );
         const prefix = ["user", scope.userId, scope.generation];
         const update = (row: Message) =>
-          row.id === message.id &&
-          (row.revision ?? 0) <= (message.revision ?? 0)
-            ? message
-            : row;
+          row.id === message.id ? newerMessage(row, message) : row;
         for (const kind of ["message-search", "message-context"])
           client.setQueriesData<InfiniteData<{ messages: Message[] }>>(
             { queryKey: [...prefix, kind, channelId] },

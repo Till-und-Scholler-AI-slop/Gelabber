@@ -735,7 +735,7 @@ fn request_row(
     let text_w = (width - 32.0 - 12.0 - 12.0 - actions_w).max(40.0);
     // A request that came in since the section opened is clamped to it.
     let at = request.created_at.min(now);
-    let when = gelabber_i18n::intl::format_when((at - now).num_milliseconds());
+    let when = crate::screens::chat::time::format_from_now(at, now);
     let name = Block::single(ui, &request.name, text::UI, c.text);
     let when = Block::single(ui, &format!(" · {when}"), text::UI.weight(400.0), c.muted);
     let message = (!request.message.is_empty())

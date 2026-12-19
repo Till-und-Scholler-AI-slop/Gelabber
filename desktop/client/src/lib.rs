@@ -19,6 +19,7 @@ pub mod preview;
 pub mod rank;
 pub mod store;
 pub mod version;
+mod voice;
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
@@ -27,7 +28,7 @@ use std::time::Instant;
 use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 
 pub use api::{FriendTarget, HistoryQuery};
-pub use commands::SettingTarget;
+pub use commands::{ScheduledChange, SettingTarget};
 pub use device_sign_in::{
     DeviceSignInCode, DeviceSignInLookup, DeviceSignInPoll, approve_device_url, format_device_code,
     normalize_device_code,
@@ -42,6 +43,7 @@ pub use store::{
     AccountClosed, ChannelMessages, Notice, OpState, OutgoingFile, PendingMessage, SendError,
     SendStatus, Session, SessionEnd, State, StoredSend, Undo, View, VoiceOccupant, VoiceSelf,
 };
+pub use voice::Voice;
 
 /// Called whenever the state changes, so the interface repaints.
 pub type Repaint = Arc<dyn Fn() + Send + Sync>;
@@ -127,6 +129,11 @@ struct Inner {
     /// What the server confirmed for an older change while a newer one was
     /// still on its way, with the account's epoch.
     locale_meanwhile: Mutex<Option<(u64, String)>>,
+    /// Counts stars set or taken (GEL-351): only the newest one's list is
+    /// the whole truth.
+    star_change: AtomicU64,
+    /// Stars reach the server in the order they were set.
+    star_turn: tokio::sync::Mutex<()>,
     frame_tap: RwLock<Option<FrameTap>>,
     /// The flush of the sends that wait for the connection.
     outbox: Mutex<outbox::Outbox>,
@@ -193,6 +200,8 @@ impl Client {
                 event_tap: RwLock::new(None),
                 locale_change: AtomicU64::new(0),
                 locale_meanwhile: Mutex::new(None),
+                star_change: AtomicU64::new(0),
+                star_turn: Default::default(),
                 frame_tap: RwLock::new(None),
                 outbox: Mutex::new(outbox::Outbox::default()),
             }),
@@ -768,7 +777,7 @@ mod tests {
         client.write(|s| {
             s.session = Session::Authenticated(Box::new(
                 serde_json::from_value(serde_json::json!({
-                    "id": me, "email": "ich@example.test", "name": "Ich",
+                    "id": me, "email": "ich@example.test", "name": "Ich", "username": "ich", "username_chosen": true,
                     "created_at": "2026-10-01T00:00:00Z", "locale": "de",
                 }))
                 .unwrap(),
@@ -1008,7 +1017,7 @@ mod tests {
         });
         let frame: ServerFrame = serde_json::from_value(serde_json::json!({
             "op": "pf",
-            "p": {"user_id": peer, "name": "Lena K.", "avatar_url": "/a/lena.png",
+            "p": {"user_id": peer, "name": "Lena K.", "username": "lena", "avatar_url": "/a/lena.png",
                   "status_text": null, "accent_color": null, "avatar_decoration": null},
         }))
         .unwrap();
@@ -1068,10 +1077,10 @@ mod tests {
         };
         let dm = uuid::Uuid::from_u128(0xd1);
         frame(
-            r#"{"op":"fr","n":{"k":"incoming","u":{"id":"00000000-0000-0000-0000-00000000007c","name":"Jonas","avatar_url":null}}}"#,
+            r#"{"op":"fr","n":{"k":"incoming","u":{"id":"00000000-0000-0000-0000-00000000007c","name":"Jonas","username":"jonas","avatar_url":null}}}"#,
         );
         frame(
-            r#"{"op":"mr","n":{"k":"accepted","u":{"id":"00000000-0000-0000-0000-00000000007d","name":"Mira","avatar_url":null},"c":"00000000-0000-0000-0000-0000000000d1"}}"#,
+            r#"{"op":"mr","n":{"k":"accepted","u":{"id":"00000000-0000-0000-0000-00000000007d","name":"Mira","username":"mira","avatar_url":null},"c":"00000000-0000-0000-0000-0000000000d1"}}"#,
         );
         assert_eq!(
             arrived(),
@@ -1111,10 +1120,10 @@ mod tests {
             }])
         });
         frame(
-            r#"{"op":"fr","n":{"k":"incoming","u":{"id":"00000000-0000-0000-0000-00000000007e","name":"Kai","avatar_url":null}}}"#,
+            r#"{"op":"fr","n":{"k":"incoming","u":{"id":"00000000-0000-0000-0000-00000000007e","name":"Kai","username":"kai","avatar_url":null}}}"#,
         );
         frame(
-            r#"{"op":"mr","n":{"k":"incoming","u":{"id":"00000000-0000-0000-0000-00000000007c","name":"Jonas","avatar_url":null}}}"#,
+            r#"{"op":"mr","n":{"k":"incoming","u":{"id":"00000000-0000-0000-0000-00000000007c","name":"Jonas","username":"jonas","avatar_url":null}}}"#,
         );
         frame(r#"{"op":"fr"}"#);
         frame(r#"{"op":"mr"}"#);

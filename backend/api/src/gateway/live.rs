@@ -12,6 +12,7 @@ use super::protocol::{
     LiveTopic, PresenceEntry, PresenceMode, PresenceStatus, REDIS_PREFIX, ServerFrame,
 };
 use crate::error::ApiError;
+use crate::typing_style::TypingStyle;
 
 /// A member connected to a server ([`Gateway::present_members`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1042,12 +1043,13 @@ impl Gateway {
         server_id: Uuid,
         channel_id: Uuid,
         user_id: Uuid,
-        on: bool,
+        typing: Option<TypingStyle>,
     ) -> Result<(), ApiError> {
-        self.note_typing(conn, server_id, channel_id, on).await;
+        self.note_typing(conn, server_id, channel_id, typing.is_some())
+            .await;
         self.publish_live(
             LiveTopic::Typing(channel_id),
-            &ServerFrame::typing(server_id, channel_id, user_id, on),
+            &ServerFrame::typing(server_id, channel_id, user_id, typing),
         )
         .await
     }
@@ -1112,7 +1114,7 @@ impl Gateway {
     ) -> Result<(), ApiError> {
         self.publish_live(
             LiveTopic::Typing(channel_id),
-            &ServerFrame::typing(server_id, channel_id, user_id, false),
+            &ServerFrame::typing(server_id, channel_id, user_id, None),
         )
         .await
     }

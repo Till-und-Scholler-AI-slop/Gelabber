@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useId,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -12,38 +13,49 @@ import {
   type ChangeEvent,
   type FormEvent,
   type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   type Ref,
   type RefObject,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   setReplyNotify,
   setReplyTarget,
+  useReplyCheck,
   useReplyTarget,
 } from "../messages/replyTarget.ts";
 import { useChatDraft } from "../messages/drafts.ts";
 import { recordEmojiUse } from "../messages/emojiUsage.ts";
 import { fieldMessage } from "../auth/rules.ts";
+import {
+  commandName,
+  commandsIn,
+  literalDraft,
+  planDraft,
+  type Plan,
+} from "../messages/commands.ts";
+import { massMentionReach, type Reach } from "../messages/massMention.ts";
 import { discardAttempt, type SendAttempt } from "../messages/pending.ts";
 import { useSendMessage } from "../messages/queries.ts";
 import { useAttachmentLimits } from "../messages/attachmentLimits.ts";
-import { altTextOf, setAltText } from "../messages/altText.ts";
-import { AltTextDialog } from "./AltTextDialog.tsx";
+import { fileNameOf } from "../messages/fileName.ts";
+import { AttachmentDialog } from "./AttachmentDialog.tsx";
 import {
   carriesFiles,
   droppedFiles,
   pastedFiles,
 } from "../messages/clipboard.ts";
 import {
-  ACCEPT,
   CONTENT_MAX,
   formatSize,
   validateAttachment,
   validateAttachmentSet,
   validateContent,
 } from "../messages/rules.ts";
-import { type GifPick } from "../gifs/api.ts";
+import { gifLabel, type GifPick } from "../gifs/api.ts";
 import { useGifStatus } from "../gifs/queries.ts";
-import GifPicker from "./GifPicker.tsx";
+import GifPicker, { GifImage } from "./GifPicker.tsx";
+import { NewMessageDialog } from "./NewMessageDialog.tsx";
 import { capByPane, sizeByDraft, type DraftHeight } from "./composerHeight.ts";
 import { enterSends } from "./composerEnter.ts";
 import {
@@ -51,21 +63,30 @@ import {
   mayFocusOnOpen,
   registerComposer,
 } from "./composerFocus.ts";
+import { DraftField } from "./DraftField.tsx";
 import { EmojiPickerLoader } from "./ReactionBar.tsx";
+import { useServerEmoji } from "./serverEmojiContext.ts";
+import { emojiForDraft } from "../messages/emojiCodes.ts";
 import { Modal } from "./Modal.tsx";
 import {
   CloseIcon,
   FileIcon,
   PaperclipIcon,
+  PencilIcon,
+  PollIcon,
   ReplyIcon,
   SendIcon,
   SmileIcon,
   WarningIcon,
 } from "./Icons.tsx";
-import { useMentions } from "./mentionContext.ts";
+import { useMentions, useNamed } from "./mentionContext.ts";
+import { moveFocus } from "./menuKeys.ts";
 import { personName } from "./personName.ts";
-import { useMentionSuggestions } from "./useMentionSuggestions.tsx";
-import { fromWire, toWire } from "../messages/mentions.ts";
+import { PollDialog } from "./PollDialog.tsx";
+import { useServerPolls } from "../serverVersion.ts";
+import { useEmojiConversion, useWhenReady } from "./useEmojiConversion.ts";
+import { useSuggestions } from "./useSuggestions.tsx";
+import { fromWire, toWire, withTokens } from "../messages/mentions.ts";
 import {
   pasteTooLong,
   plainLineBreaks,
@@ -78,8 +99,17 @@ import { Button } from "./ui/Button.tsx";
 import { Switch } from "./ui/Switch.tsx";
 import { FieldShell } from "./ui/FieldShell.tsx";
 import { Textarea } from "./ui/Textarea.tsx";
+import { useReducedMotion } from "../interface/useReducedMotion.ts";
+import { useFormatting } from "./useFormatting.tsx";
 import { useMediaQuery } from "./useMediaQuery.ts";
 import { useFileNote } from "./useFileNote.ts";
+import type { TextCommands } from "./useTextCommands.ts";
+import { usePresenceStore } from "../ws/live.ts";
+import { useScheduling } from "../scheduled/schedule.ts";
+import { ScheduleSend } from "../scheduled/ScheduleSend.tsx";
+import { TimeDialog as ScheduleDialog } from "../scheduled/TimeDialog.tsx";
+import { SchedulingProgress } from "../scheduled/SchedulingProgress.tsx";
+import { VoiceRecorder } from "./VoiceRecorder.tsx";
 
 export function Composer({
   handle,
@@ -89,6 +119,7 @@ export function Composer({
   readOnlyNote,
   preview = false,
   canSendFiles,
+  canPoll = true,
   mention,
   voice = false,
   author,
@@ -96,6 +127,8 @@ export function Composer({
   onSent,
   onShowAttempt,
   onEditLast,
+  textCommands,
+  serverId,
   onDraftChange,
   onDraftStop,
 }: {
@@ -110,6 +143,8 @@ export function Composer({
    * disabled, above `readOnlyNote`. Only where `canSend` is false. */
   preview?: boolean;
   canSendFiles: boolean;
+  /** A message request takes no poll. */
+  canPoll?: boolean;
   /** Before the name in "Message to …": nothing for a voice channel's chat. */
   mention: "#" | "@" | "";
   /** A voice channel's chat (GEL-512): its column is narrow, so the field
@@ -124,6 +159,10 @@ export function Composer({
   /** ↑ in the empty field: open my last message's editor; false when there
    *  is none. */
   onEditLast?: () => boolean;
+  /** What "s/old/new" and "+👍" do here. */
+  textCommands?: TextCommands;
+  /** The channel's server; none for a DM. */
+  serverId?: string;
   onDraftChange?: (value: string) => void;
   onDraftStop?: () => void;
 }) {
@@ -139,19 +178,35 @@ export function Composer({
   const limits = useAttachmentLimits(author?.id ?? "");
   const draft = savedDraft.text;
   const files = savedDraft.files;
+  const attachedGif = savedDraft.gif;
+  const reducedMotion = useReducedMotion();
   const setDraft = (text: string) => updateDraft({ text });
   const setFiles = (files: File[]) => updateDraft({ files });
   // The files left out last, and why (GEL-8: it does not stay for good).
   const fileNote = useFileNote();
   const [emojiOpen, setEmojiOpen] = useState(false);
-  const [gifOpen, setGifOpen] = useState(false);
+  /** What the GIF picker opens with in its search; null while closed. */
+  const [gifSearch, setGifSearch] = useState<string | null>(null);
+  /** Whom "/msg" names; null while its dialog is closed. */
+  const [writeTo, setWriteTo] = useState<string | null>(null);
+  /** "Umfrage erstellen": the question it opens with, and which opening. */
+  const [poll, setPoll] = useState({ question: "", open: false, times: 0 });
+  const openPoll = (question: string) =>
+    setPoll(({ times }) => ({ question, open: true, times: times + 1 }));
+  const polls = useServerPolls() && canPoll;
   const gifs = useGifStatus();
   const gifsEnabled = gifs.data?.enabled === true;
   // Hidden until the server answers; switched off, the button says so
   // (GEL-219).
   const gifsOff = gifs.data?.enabled === false;
+  const gifBlocked = gifsOff
+    ? t("composer.gifsOff")
+    : files.length > 0
+      ? t("composer.gifWithFiles")
+      : undefined;
   const replyTarget = useReplyTarget(channelId);
-  const replied = replyTarget?.message;
+  useReplyCheck(channelId);
+  const replied = replyTarget?.original;
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const composerForm = useRef<HTMLFormElement>(null);
   const keepKeyboard = useRef(false);
@@ -174,10 +229,16 @@ export function Composer({
     else if (target.top - focusMargin < boundary.top)
       pane.scrollTop -= boundary.top - target.top + focusMargin;
   }, []);
-  // "Antworten" moves the keyboard to the field it fills.
+  // "Antworten" moves the keyboard to the field it fills; a reply that comes
+  // back with a stored draft does not.
+  const focusReply = useEffectEvent(() => {
+    if (!replyTarget?.unchecked)
+      composerInput.current?.focus({ preventScroll: true });
+  });
+  const repliedId = replied?.id;
   useEffect(() => {
-    if (replied) composerInput.current?.focus({ preventScroll: true });
-  }, [replied]);
+    if (repliedId) focusReply();
+  }, [repliedId]);
   // The shell hands letters typed on the page to this field (GEL-143).
   useLayoutEffect(() => {
     const input = composerInput.current;
@@ -225,7 +286,7 @@ export function Composer({
     };
   }, [canSend]);
   useLayoutEffect(() => draftHeight.current?.fit(), [draft, canSend]);
-  const { members, roles } = useMentions();
+  const { members, mentionable, roles, channels, me, keywords } = useMentions();
   // A paste over the limit, held back until the user says what to do with
   // it. The next edit or send drops it, and so does another conversation.
   const [pasted, setPasted] = useState<{
@@ -233,32 +294,86 @@ export function Composer({
     text: string;
   } | null>(null);
   const longPaste = pasted?.channelId === channelId ? pasted.text : null;
-  const suggestions = useMentionSuggestions(draft, (text, caret) => {
-    setDraft(text);
-    setPasted(null);
-    onDraftChange?.(text);
-    requestAnimationFrame(() =>
-      composerInput.current?.setSelectionRange(caret, caret),
+  // The message that waits for "Senden" or "Planen" in the question whether
+  // it should notify so many people; the next edit drops it.
+  const [asked, setAsked] = useState<{
+    channelId: string;
+    draft: string;
+    plan: Plan;
+    reach: Reach;
+    /** When it is to go out; none sends it now. */
+    sendAt?: Date;
+    /** Counts the times it was asked. */
+    n: number;
+  } | null>(null);
+  if (asked && (asked.channelId !== channelId || asked.draft !== draft))
+    setAsked(null);
+  const commands = commandsIn({ gifs: gifsEnabled, polls });
+  const suggestions = useSuggestions(
+    draft,
+    (text, caret) => {
+      // At once: a key typed before the next frame would land first, and the
+      // caret then jump back before it.
+      flushSync(() => setDraft(text));
+      composerInput.current?.setSelectionRange(caret, caret);
+      setPasted(null);
+      onDraftChange?.(text);
+    },
+    commands,
+  );
+  // The field shows `@Name`, `#name` and `:name:`; what is sent and counted
+  // is `<@id>`, `<#id>` and the emoji.
+  const serverEmoji = useServerEmoji();
+  const emojiCodes = useEmojiConversion(draft, serverEmoji);
+  const named = useNamed(draft, suggestions.picked);
+  const planOf = (text: string) =>
+    planDraft(
+      text,
+      commands,
+      (typed) =>
+        emojiCodes.convert(
+          typed === draft
+            ? withTokens(draft, named)
+            : toWire(typed, members, roles, suggestions.picked, channels),
+        ),
+      files.length > 0 || attachedGif !== undefined,
     );
-  });
-  // The field shows `@Name`; what is sent and counted is `<@id>`.
-  const wire = toWire(draft, members, roles, suggestions.picked);
-  const error = draft.length === 0 ? null : validateContent(wire);
+  const isEmpty = (text: string) => text.trim().length === 0;
+  const errorOf = (plan: Plan) =>
+    plan.kind !== "send" ||
+    plan.text.length === 0 ||
+    (isEmpty(plan.text) && attachedGif)
+      ? null
+      : validateContent(plan.text);
+  const plan = planOf(draft);
+  const wire = plan.kind === "send" ? plan.text : "";
+  const error = errorOf(plan);
   const remaining = CONTENT_MAX - Array.from(normalisedLength(wire)).length;
-  const emptyText = draft.trim().length === 0;
   // One offer at a time: the paste just held back, else the draft.
   const offer =
     longPaste !== null
       ? "paste"
-      : error === "too_long" && canSendFiles
+      : error === "too_long" &&
+          canSendFiles &&
+          !attachedGif &&
+          !commandName(draft)
         ? "draft"
         : null;
-  const disabled =
+  const scheduling = useScheduling(channelId);
+  const [pickingTime, setPickingTime] = useState(false);
+  const blocked = (plan: Plan) =>
     !canSend ||
     !author ||
-    Boolean(error) ||
-    Boolean(files.length > 0 && !canSendFiles) ||
-    (emptyText && files.length === 0);
+    // What is here is being scheduled: it must not go out as well.
+    scheduling.running !== undefined ||
+    plan.kind === "incomplete" ||
+    (plan.kind === "send" &&
+      (Boolean(errorOf(plan)) ||
+        (files.length > 0 && !canSendFiles) ||
+        (isEmpty(plan.text) && files.length === 0 && !attachedGif)));
+  const disabled = blocked(plan);
+  // Only a message can wait, not what a command does.
+  const unschedulable = disabled || plan.kind !== "send";
 
   /** Add files to the composer's files: empty and invalid ones are left
    *  out, and so is whatever would go over the message's limits. One note
@@ -266,19 +381,28 @@ export function Composer({
    *  Returns the files the draft holds now. */
   const addFiles = (next: File[], folders = 0): File[] => {
     fileNote.close();
+    if (attachedGif) {
+      if (next.length > 0 || folders > 0)
+        fileNote.show(t("composer.filesWithGif"));
+      return files;
+    }
     let kept = [...files];
     const notes: string[] = folders > 0 ? [t("composer.folder")] : [];
     const over = new Map<string, string[]>();
     for (const candidate of next) {
+      const name = fileNameOf(candidate);
       // Before any upload: the server would refuse it as a missing size.
       if (candidate.size === 0) {
-        notes.push(t("composer.empty", { name: candidate.name }));
+        notes.push(t("composer.empty", { name }));
         continue;
       }
-      const invalid = validateAttachment(candidate, limits);
+      const invalid = validateAttachment(
+        { name, size: candidate.size },
+        limits,
+      );
       if (invalid) {
         notes.push(
-          `${candidate.name}: ${fieldMessage(invalid.field, invalid.code, limits)}`,
+          `${name}: ${fieldMessage(invalid.field, invalid.code, limits)}`,
         );
         continue;
       }
@@ -286,7 +410,7 @@ export function Composer({
       const limit = validateAttachmentSet([...kept, candidate], limits);
       if (limit) {
         const reason = fieldMessage(limit.field, limit.code, limits);
-        over.set(reason, [...(over.get(reason) ?? []), candidate.name]);
+        over.set(reason, [...(over.get(reason) ?? []), name]);
         continue;
       }
       kept = [...kept, candidate];
@@ -312,8 +436,8 @@ export function Composer({
     onDraftStop?.();
     composerInput.current?.focus();
   };
-  // The picture whose alt text is being written (#575).
-  const [describing, setDescribing] = useState<File | null>(null);
+  // The file whose name or alt text is being written.
+  const [editing, setEditing] = useState<File | null>(null);
 
   // Files dropped anywhere on the conversation attach like the paperclip.
   const [dropping, setDropping] = useState(false);
@@ -367,37 +491,199 @@ export function Composer({
     };
   }, [canSend, canSendFiles]);
 
-  const submit = (event?: FormEvent) => {
-    event?.preventDefault();
-    if (disabled) return;
-    const text = wire;
-    send.mutate({ content: text, files, replyTo: replyTarget });
-    onSent();
-    setReplyTarget(channelId, null);
-    updateDraft({ text: "", files: [] });
-    fileNote.close();
+  /** Whom `text` notifies all at once, where the user is asked first. Who
+   * will be online when it goes out `later` is not known. */
+  const reachOf = (text: string, later = false): Reach | null =>
+    keywords && serverId !== undefined
+      ? massMentionReach(text, {
+          memberCount: members.length,
+          audience: mentionable,
+          me,
+          online: later
+            ? undefined
+            : usePresenceStore.getState().byServer[serverId],
+        })
+      : null;
+  const ask = (plan: Plan, reach: Reach, sendAt?: Date) =>
+    setAsked((was) => ({
+      channelId,
+      draft,
+      plan,
+      reach,
+      sendAt,
+      n: (was?.n ?? 0) + 1,
+    }));
+  const submit = (plan: Plan, confirmed = false) => {
+    if (blocked(plan)) return;
+    const reach =
+      plan.kind === "send" && !confirmed ? reachOf(plan.text) : null;
+    if (reach) {
+      ask(plan, reach);
+      return;
+    }
+    setAsked(null);
+    switch (plan.kind) {
+      case "unknown":
+        if (!composerInput.current) return;
+        composerInput.current.focus();
+        suggestions.reopen(composerInput.current);
+        return;
+      case "send":
+        send.mutate({
+          content: plan.text,
+          files,
+          gif: attachedGif,
+          replyTo: replyTarget,
+        });
+        onSent();
+        updateDraft({ text: "", files: [], gif: undefined, reply: undefined });
+        fileNote.close();
+        break;
+      case "gif":
+        setGifSearch(plan.search);
+        setDraft("");
+        break;
+      case "message":
+        setWriteTo(plan.name);
+        setDraft("");
+        break;
+      case "replace":
+        if (!textCommands?.replace(plan.find, plan.by)) return;
+        setDraft("");
+        break;
+      case "react":
+        if (!textCommands?.react(plan.emoji)) return;
+        setDraft("");
+        break;
+      case "poll":
+        openPoll(plan.question);
+        setDraft("");
+        break;
+    }
     setPasted(null);
     onDraftStop?.();
     if (keepKeyboard.current) composerInput.current?.focus();
     keepKeyboard.current = false;
   };
 
-  const sendGif = (pick: GifPick) => {
-    setGifOpen(false);
+  // A tap on "Senden" would move focus to the button and close the on-screen
+  // keyboard after every message.
+  const holdKeyboard = (event: ReactPointerEvent) => {
+    keepKeyboard.current =
+      event.pointerType !== "mouse" &&
+      document.activeElement === composerInput.current;
+    if (keepKeyboard.current) event.preventDefault();
+  };
+
+  const submitReady = useWhenReady(
+    emojiCodes.ready,
+    `${channelId} ${draft}`,
+    () => submit(plan),
+  );
+  /** Enter on a command of the list. */
+  const runCommand = (text: string): boolean => {
+    const plan = planOf(text);
+    if (!emojiCodes.ready || blocked(plan)) return false;
+    submit(plan);
+    return true;
+  };
+
+  // Why the last scheduling failed, also one from before this composer.
+  const { failure, takeFailure } = scheduling;
+  const sayFailure = useEffectEvent((text: string) => {
+    fileNote.show(text);
+    takeFailure();
+  });
+  useEffect(() => {
+    if (failure !== undefined) sayFailure(failure);
+  }, [failure]);
+  const scheduleAt = useRef<Date>(null);
+  const schedule = (confirmed = false) => {
+    const sendAt = scheduleAt.current;
+    if (unschedulable || attachedGif || !sendAt) return;
+    const reach = confirmed ? null : reachOf(wire, true);
+    if (reach) {
+      // The menu or the dialog gives focus back first, see below.
+      requestAnimationFrame(() => ask(plan, reach, sendAt));
+      return;
+    }
+    setAsked(null);
+    void scheduling.schedule(wire, sendAt);
+    fileNote.close();
+    setPasted(null);
+    onDraftStop?.();
+    // The menu or the dialog gives focus back to its button first, which
+    // has nothing to schedule next.
+    if (keepKeyboard.current || !window.matchMedia("(pointer: coarse)").matches)
+      requestAnimationFrame(() => composerInput.current?.focus());
+    keepKeyboard.current = false;
+  };
+  const scheduleReady = useWhenReady(
+    emojiCodes.ready,
+    `${channelId} ${draft}`,
+    () => schedule(),
+  );
+
+  const scheduleFor = (sendAt: Date) => {
+    scheduleAt.current = sendAt;
+    scheduleReady();
+  };
+
+  const pickGif = (pick: GifPick) => {
+    setGifSearch(null);
     if (!canSend || !author) return;
+    // A server before v0.23 takes a GIF only on its own; remove in v0.24.
+    const takesText = gifs.data?.favourites === true;
+    if (takesText && (!isEmpty(draft) || attachedGif)) {
+      updateDraft({ gif: pick });
+      fileNote.close();
+      composerInput.current?.focus();
+      return;
+    }
     send.mutate({ content: "", gif: pick, replyTo: replyTarget });
     onSent();
     setReplyTarget(channelId, null);
     composerInput.current?.focus();
   };
-  // "Bearbeiten" on a row that was not sent: its text and files come back
-  // here, after anything written since, which must not be lost.
+  // "Bearbeiten" on a row that was not sent, and "Abbrechen" of its upload:
+  // its text, files and reply come back here, after anything written since,
+  // which must not be lost.
   useImperativeHandle(handle, () => ({
     takeBack: (attempt) => {
-      const text = fromWire(attempt.content, members, roles);
-      setDraft(draft.trim() ? `${draft}\n${text}` : text);
+      // A message takes one GIF or files, and only so many: neither what
+      // is here nor what comes back must be lost.
+      const taken = attempt.gif
+        ? attachedGif !== undefined || files.length > 0
+        : attempt.files.length > 0 &&
+          (attachedGif !== undefined ||
+            (files.length > 0 &&
+              validateAttachmentSet([...files, ...attempt.files], limits) !==
+                null));
+      if (taken) {
+        fileNote.show(t("composer.takeBackBlocked"));
+        return;
+      }
+      const text = fromWire(
+        attempt.content,
+        members,
+        roles,
+        channels,
+        serverEmoji,
+      );
+      setDraft(draft.trim() ? `${draft}\n${text}` : literalDraft(text));
       setPasted(null);
       addFiles(attempt.files);
+      if (attempt.gif) updateDraft({ gif: attempt.gif });
+      const { reply } = attempt;
+      if (reply?.author && !replyTarget)
+        updateDraft({
+          reply: {
+            original: { ...reply, author: reply.author },
+            notify: attempt.replyMention,
+            // It may be deleted since (`useReplyCheck`).
+            unchecked: true,
+          },
+        });
       discardAttempt(attempt.id);
       composerInput.current?.focus();
     },
@@ -405,10 +691,13 @@ export function Composer({
   // Queued ones go by themselves once the connection is back.
   const unsent = attempts.filter((attempt) => attempt.status === "failed");
 
-  const insertText = (text: string) => {
+  /** `inserted` gets the draft up to the caret. */
+  const insertText = (inserted: string | ((before: string) => string)) => {
     const input = composerInput.current;
     const start = input?.selectionStart ?? draft.length;
     const end = input?.selectionEnd ?? draft.length;
+    const text =
+      typeof inserted === "string" ? inserted : inserted(draft.slice(0, start));
     const next = draft.slice(0, start) + text + draft.slice(end);
     setDraft(next);
     fileNote.close();
@@ -423,6 +712,8 @@ export function Composer({
   const pasteToFile = () => {
     if (longPaste === null) return;
     addFiles([textFile(longPaste)]);
+    // A file has no room beside a GIF: the offer stays.
+    if (attachedGif) return;
     setPasted(null);
     composerInput.current?.focus();
   };
@@ -430,8 +721,10 @@ export function Composer({
     if (longPaste !== null) insertText(longPaste);
   };
 
+  const formatting = useFormatting(composerInput);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (suggestions.onKeyDown(event)) return;
+    if (suggestions.onKeyDown(event, runCommand) || formatting.onKeyDown(event))
+      return;
     if (
       event.key === "ArrowUp" &&
       !event.shiftKey &&
@@ -470,7 +763,7 @@ export function Composer({
       )
     ) {
       event.preventDefault();
-      submit();
+      submitReady();
     }
   };
 
@@ -509,7 +802,10 @@ export function Composer({
       <form
         ref={composerForm}
         onFocusCapture={revealComposerFocus}
-        onSubmit={submit}
+        onSubmit={(event: FormEvent) => {
+          event.preventDefault();
+          submitReady();
+        }}
         className="lr-composer"
       >
         {unsent.length > 0 ? (
@@ -520,6 +816,25 @@ export function Composer({
               {t("composer.showUnsent")}
             </button>
           </div>
+        ) : null}
+        {asked ? (
+          <MassMentionBar
+            // Asked again, it takes the keyboard again.
+            key={asked.n}
+            reach={asked.reach}
+            later={asked.sendAt !== undefined}
+            onSend={() => {
+              if (asked.sendAt) {
+                scheduleAt.current = asked.sendAt;
+                schedule(true);
+              } else submit(asked.plan, true);
+              composerInput.current?.focus();
+            }}
+            onEdit={() => {
+              setAsked(null);
+              composerInput.current?.focus();
+            }}
+          />
         ) : null}
         <label className="sr-only" htmlFor={`compose-${channelId}`}>
           {t("composer.messageTo", { target: `${mention}${channelName}` })}
@@ -602,6 +917,7 @@ export function Composer({
             >
               {files.map((attached, index) => {
                 const preview = previews.get(attached);
+                const name = fileNameOf(attached);
                 return (
                   <li
                     key={`${index}:${attached.name}:${attached.size}:${attached.lastModified}`}
@@ -609,34 +925,21 @@ export function Composer({
                   >
                     {preview ? <img src={preview} alt="" /> : null}
                     <div>
-                      <p>{attached.name}</p>
+                      <p>{name}</p>
                       <p>{formatSize(attached.size)}</p>
                     </div>
-                    {preview ? (
-                      <button
-                        type="button"
-                        className={
-                          altTextOf(attached)
-                            ? "lr-composer-alt is-set"
-                            : "lr-composer-alt"
-                        }
-                        onClick={() => setDescribing(attached)}
-                        aria-label={`${
-                          altTextOf(attached)
-                            ? t("altText.edit")
-                            : t("altText.add")
-                        }: ${attached.name}`}
-                        title={altTextOf(attached) ?? t("altText.add")}
-                      >
-                        {t("altText.badge")}
-                      </button>
-                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => setEditing(attached)}
+                      aria-label={`${t("composer.editFile")}: ${name}`}
+                      title={t("composer.editFile")}
+                    >
+                      <PencilIcon size={14} />
+                    </button>
                     <button
                       type="button"
                       onClick={() => removeFile(index)}
-                      aria-label={t("composer.removeFileLabel", {
-                        name: attached.name,
-                      })}
+                      aria-label={t("composer.removeFileLabel", { name })}
                       title={t("composer.removeFile")}
                     >
                       <CloseIcon size={14} />
@@ -646,21 +949,62 @@ export function Composer({
               })}
             </ul>
           ) : null}
+          {attachedGif ? (
+            <ul
+              className="lr-composer-attachments"
+              aria-label={t("composer.attachmentsLabel")}
+            >
+              <li className="lr-composer-attachment">
+                <GifImage
+                  gif={attachedGif.gif}
+                  playing={!reducedMotion}
+                  alt=""
+                  width={64}
+                  height={64}
+                  fit="cover"
+                />
+                <div>
+                  <p>{gifLabel(attachedGif.gif)}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateDraft({ gif: undefined });
+                    fileNote.close();
+                    composerInput.current?.focus();
+                  }}
+                  aria-label={t("composer.removeFileLabel", {
+                    name: gifLabel(attachedGif.gif),
+                  })}
+                  title={t("composer.removeGif")}
+                >
+                  <CloseIcon size={14} />
+                </button>
+              </li>
+            </ul>
+          ) : null}
           {suggestions.list}
-          <div className="lr-composer-row">
-            {canSendFiles ? (
+          {draft ? formatting.docked : null}
+          <div className={`lr-composer-row${draft ? " has-text" : ""}`}>
+            {canSendFiles || polls ? (
               <AttachPicker
-                onFiles={(selected) => {
-                  addFiles(selected);
-                  if (selected.length > 0) composerInput.current?.focus();
-                }}
+                onFiles={
+                  canSendFiles
+                    ? (selected) => {
+                        addFiles(selected);
+                        if (selected.length > 0) composerInput.current?.focus();
+                      }
+                    : undefined
+                }
+                onPoll={polls ? () => openPoll("") : undefined}
               />
             ) : null}
-            <Textarea
+            <DraftField
               bare
               ref={composerInput}
               id={`compose-${channelId}`}
               value={draft}
+              named={named}
               {...suggestions.fieldProps}
               onChange={(e) => {
                 setDraft(e.target.value);
@@ -669,9 +1013,15 @@ export function Composer({
                 setPasted(null);
                 onDraftChange?.(e.target.value);
                 suggestions.track(e.target);
+                formatting.track(e.target);
               }}
-              onBlur={() => {
+              onSelect={(event) => {
+                suggestions.fieldProps.onSelect(event);
+                formatting.track(event.currentTarget);
+              }}
+              onBlur={(event) => {
                 suggestions.fieldProps.onBlur();
+                formatting.onBlur(event);
                 onDraftStop?.();
               }}
               onKeyDown={onKeyDown}
@@ -683,6 +1033,8 @@ export function Composer({
                   addFiles(incoming);
                   return;
                 }
+                // A GIF is attached: the text could not become a file.
+                if (attachedGif) return;
                 // As the field will hold it: the caret goes after it.
                 const text = plainLineBreaks(
                   event.clipboardData.getData("text/plain"),
@@ -707,6 +1059,8 @@ export function Composer({
                     })
               }
             />
+            {formatting.floating}
+            {draft ? formatting.button : null}
             <button
               type="button"
               title={t("composer.insertEmoji")}
@@ -719,34 +1073,46 @@ export function Composer({
             {gifsEnabled || gifsOff ? (
               <button
                 type="button"
-                title={gifsOff ? t("composer.gifsOff") : t("composer.sendGif")}
+                title={gifBlocked ?? t("composer.sendGif")}
                 aria-label={t("composer.sendGif")}
                 // Focusable while off, so the reason can be read.
-                aria-disabled={gifsOff ? "true" : undefined}
-                aria-description={gifsOff ? t("composer.gifsOff") : undefined}
-                onClick={gifsOff ? undefined : () => setGifOpen(true)}
+                aria-disabled={gifBlocked ? "true" : undefined}
+                aria-description={gifBlocked}
+                onClick={gifBlocked ? undefined : () => setGifSearch("")}
                 className="lr-composer-icon lr-composer-gif"
               >
                 <span aria-hidden="true">GIF{/* i18n-ok */}</span>
               </button>
             ) : null}
-            <button
-              type="submit"
-              disabled={disabled}
-              aria-label={t("composer.send")}
-              title={t("composer.send")}
-              // A tap would move focus to the button and close the on-screen
-              // keyboard after every message.
-              onPointerDown={(event) => {
-                keepKeyboard.current =
-                  event.pointerType !== "mouse" &&
-                  document.activeElement === composerInput.current;
-                if (keepKeyboard.current) event.preventDefault();
-              }}
-              className="lr-composer-send"
+            {canSendFiles && author ? (
+              <VoiceRecorder
+                key={channelId}
+                channelId={channelId}
+                author={author}
+                offered={isEmpty(draft) && files.length === 0 && !attachedGif}
+                replyTo={replyTarget}
+                field={composerInput}
+                onSent={onSent}
+              />
+            ) : null}
+            <ScheduleSend
+              disabled={unschedulable}
+              withGif={attachedGif !== undefined}
+              onPointerDown={holdKeyboard}
+              onSchedule={scheduleFor}
+              onPick={() => setPickingTime(true)}
             >
-              <SendIcon size={17} />
-            </button>
+              <button
+                type="submit"
+                disabled={disabled}
+                aria-label={t("composer.send")}
+                title={t("composer.send")}
+                onPointerDown={holdKeyboard}
+                className="lr-composer-send"
+              >
+                <SendIcon size={17} />
+              </button>
+            </ScheduleSend>
           </div>
         </FieldShell>
         <div className="lr-composer-status" role="status">
@@ -768,6 +1134,9 @@ export function Composer({
             </span>
           ) : null}
         </div>
+        {scheduling.running ? (
+          <SchedulingProgress {...scheduling.running} />
+        ) : null}
         {fileNote.text !== null ? (
           <div className="lr-composer-file-error" {...fileNote.holdProps}>
             <p role="alert" className="lr-field-error">
@@ -787,6 +1156,7 @@ export function Composer({
           </div>
         ) : null}
       </form>
+      {suggestions.dialog}
       {/* Outside the form: Enter in a picker's search would submit it and
           send the half-written draft. */}
       <Modal
@@ -800,36 +1170,103 @@ export function Composer({
             onSelect={(emoji, keepOpen) => {
               if (!keepOpen) setEmojiOpen(false);
               recordEmojiUse(emoji, "insert");
-              insertText(emoji);
+              insertText((before) => emojiForDraft(emoji, before));
             }}
           />
         ) : null}
       </Modal>
       {gifsEnabled ? (
         <Modal
-          open={gifOpen}
-          onClose={() => setGifOpen(false)}
+          open={gifSearch !== null}
+          onClose={() => setGifSearch(null)}
           title={t("composer.sendGif")}
           wide
         >
-          {gifOpen ? <GifPicker onSelect={sendGif} /> : null}
+          {gifSearch !== null ? (
+            <GifPicker search={gifSearch} onSelect={pickGif} />
+          ) : null}
         </Modal>
       ) : null}
-      {describing ? (
-        <AltTextDialog
-          key={`${describing.name}:${describing.lastModified}`}
-          open
-          name={describing.name}
-          preview={previews.get(describing)}
-          initial={altTextOf(describing) ?? ""}
-          onSave={(text) => {
-            setAltText(describing, text);
-            setDescribing(null);
-          }}
-          onClose={() => setDescribing(null)}
+      <NewMessageDialog
+        open={writeTo !== null}
+        name={writeTo ?? undefined}
+        onClose={() => setWriteTo(null)}
+      />
+      <ScheduleDialog
+        open={pickingTime}
+        onClose={() => setPickingTime(false)}
+        title={t("schedule.menu")}
+        confirmLabel={t("schedule.confirm")}
+        onConfirm={scheduleFor}
+      />
+      {polls ? (
+        <PollDialog
+          key={poll.times}
+          open={poll.open}
+          channelId={channelId}
+          question={poll.question}
+          onCreated={onSent}
+          onClose={() => setPoll((was) => ({ ...was, open: false }))}
+        />
+      ) : null}
+      {editing ? (
+        <AttachmentDialog
+          file={editing}
+          preview={previews.get(editing)}
+          onClose={() => setEditing(null)}
         />
       ) : null}
     </>
+  );
+}
+
+/** "This notifies 40 people." above the field, before an `@everyone` or
+ * `@here` goes out (GEL-340) or is scheduled. It has the keyboard: Enter
+ * sends. */
+function MassMentionBar({
+  reach,
+  later,
+  onSend,
+  onEdit,
+}: {
+  reach: Reach;
+  /** It is scheduled, not sent. */
+  later: boolean;
+  onSend: () => void;
+  onEdit: () => void;
+}) {
+  const t = useT(chat);
+  const textId = useId();
+  const { count } = reach;
+  return (
+    <div
+      className="lr-composer-ask"
+      onKeyDown={(event) => {
+        // The Enter that asked, held down, does not answer.
+        if (event.key === "Enter" && event.repeat) event.preventDefault();
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        onEdit();
+      }}
+    >
+      <p id={textId}>
+        {reach.exact
+          ? t("composer.notifies", { count })
+          : t("composer.notifiesUpTo", { count })}
+      </p>
+      <Button size="sm" variant="ghost" onClick={onEdit}>
+        {t("composer.notifiesEdit")}
+      </Button>
+      <Button
+        size="sm"
+        variant="primary"
+        autoFocus
+        aria-describedby={textId}
+        onClick={onSend}
+      >
+        {later ? t("schedule.confirm") : t("composer.notifiesSend")}
+      </Button>
+    </div>
   );
 }
 
@@ -837,13 +1274,21 @@ function normalisedLength(raw: string): string {
   return raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 }
 
-/** The paperclip (#574). On touch screens a small menu: "Fotos & Videos"
+/** The paperclip (#574): a small menu. On touch screens "Fotos & Videos"
  *  opens the system photo picker (`image/*,video/*`, which Android gives
- *  its photo picker and not the file chooser), "Kamera" takes one picture,
- *  "Datei" is the full list of types. Elsewhere the one file dialog. */
-function AttachPicker({ onFiles }: { onFiles: (files: File[]) => void }) {
+ *  its photo picker and not the file chooser) and "Kamera" takes one picture;
+ *  "Datei" is the full list of types. With nothing else to offer, a mouse
+ *  opens the file dialog at once. */
+function AttachPicker({
+  onFiles,
+  onPoll,
+}: {
+  onFiles?: (files: File[]) => void;
+  onPoll?: () => void;
+}) {
   const t = useT(chat);
   const touch = useMediaQuery("(pointer: coarse)");
+  const asMenu = touch || onPoll !== undefined;
   const [open, setOpen] = useState(false);
   const files = useRef<HTMLInputElement>(null);
   const photos = useRef<HTMLInputElement>(null);
@@ -865,7 +1310,7 @@ function AttachPicker({ onFiles }: { onFiles: (files: File[]) => void }) {
   const picked = (event: ChangeEvent<HTMLInputElement>) => {
     const selected = Array.from(event.target.files ?? []);
     event.target.value = "";
-    onFiles(selected);
+    onFiles?.(selected);
   };
   const choose = (input: RefObject<HTMLInputElement | null>) => {
     setOpen(false);
@@ -876,7 +1321,6 @@ function AttachPicker({ onFiles }: { onFiles: (files: File[]) => void }) {
       <input
         ref={files}
         type="file"
-        accept={ACCEPT}
         multiple
         className="sr-only"
         tabIndex={-1}
@@ -905,11 +1349,11 @@ function AttachPicker({ onFiles }: { onFiles: (files: File[]) => void }) {
       <button
         ref={toggle}
         type="button"
-        title={t(touch ? "composer.attachMenu" : "composer.attachFile")}
-        aria-label={t(touch ? "composer.attachMenu" : "composer.attachFile")}
-        aria-haspopup={touch ? "menu" : undefined}
-        aria-expanded={touch ? open : undefined}
-        onClick={() => (touch ? setOpen((was) => !was) : choose(files))}
+        title={t(asMenu ? "composer.attachMenu" : "composer.attachFile")}
+        aria-label={t(asMenu ? "composer.attachMenu" : "composer.attachFile")}
+        aria-haspopup={asMenu ? "menu" : undefined}
+        aria-expanded={asMenu ? open : undefined}
+        onClick={() => (asMenu ? setOpen((was) => !was) : choose(files))}
         className="lr-composer-icon"
       >
         <PaperclipIcon size={18} />
@@ -926,21 +1370,53 @@ function AttachPicker({ onFiles }: { onFiles: (files: File[]) => void }) {
               event.stopPropagation();
               setOpen(false);
               toggle.current?.focus();
-            }
+            } else if (event.key === "Tab") {
+              toggle.current?.focus();
+              setOpen(false);
+            } else moveFocus(event);
           }}
         >
-          <button type="button" role="menuitem" onClick={() => choose(photos)}>
-            <span aria-hidden="true">🖼</span>
-            {t("composer.attachPhotos")}
-          </button>
-          <button type="button" role="menuitem" onClick={() => choose(camera)}>
-            <span aria-hidden="true">📷</span>
-            {t("composer.attachCamera")}
-          </button>
-          <button type="button" role="menuitem" onClick={() => choose(files)}>
-            <PaperclipIcon size={16} />
-            {t("composer.attachDocument")}
-          </button>
+          {onFiles && touch ? (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => choose(photos)}
+              >
+                <span aria-hidden="true">🖼</span>
+                {t("composer.attachPhotos")}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => choose(camera)}
+              >
+                <span aria-hidden="true">📷</span>
+                {t("composer.attachCamera")}
+              </button>
+            </>
+          ) : null}
+          {onFiles ? (
+            <button type="button" role="menuitem" onClick={() => choose(files)}>
+              <PaperclipIcon size={16} />
+              {t("composer.attachDocument")}
+            </button>
+          ) : null}
+          {onPoll ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                // The dialog gives the keyboard back to what had it.
+                toggle.current?.focus();
+                setOpen(false);
+                onPoll();
+              }}
+            >
+              <PollIcon size={16} />
+              {t("composer.attachPoll")}
+            </button>
+          ) : null}
         </div>
       ) : null}
     </span>

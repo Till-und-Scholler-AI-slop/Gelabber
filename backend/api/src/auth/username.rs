@@ -96,27 +96,9 @@ pub async fn claim(
     Ok(())
 }
 
-/// The username a new account is written with and whether its owner picked
-/// it: the one they typed, [`claim`]ed, or a generated one.
-pub async fn for_account(
-    conn: &mut PgConnection,
-    typed: Option<&str>,
-    name: &str,
-    account: Option<Uuid>,
-) -> Result<(String, bool), ApiError> {
-    match typed {
-        Some(username) => {
-            claim(conn, username, account).await?;
-            Ok((username.to_owned(), true))
-        }
-        // remove in v0.23: only v0.21 clients register without a username.
-        None => Ok((generate(conn, name).await?, false)),
-    }
-}
-
 /// A username nobody has or had lately: `name` in its characters, as the
 /// migration writes them (`username_base`), and some digits.
-async fn generate(conn: &mut PgConnection, name: &str) -> Result<String, ApiError> {
+pub(super) async fn generate(conn: &mut PgConnection, name: &str) -> Result<String, ApiError> {
     for digits in [4, 4, 4, 6, 6, 8, 8, 8] {
         let number = rand::rng().random_range(10_u32.pow(digits - 1)..10_u32.pow(digits));
         let free: Option<String> = sqlx::query_scalar(

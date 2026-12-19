@@ -18,11 +18,13 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import { flushSync } from "react-dom";
 import { MessageContent } from "../messages/MessageContent.tsx";
 import { useMarkUnread } from "../messages/readState.ts";
 import { quickReactionsFor } from "../messages/quickReactions.ts";
 import { setReplyTarget } from "../messages/replyTarget.ts";
 import {
+  hasText,
   setEditDraft,
   takeEditFocus,
   useEditDraft,
@@ -30,17 +32,30 @@ import {
 } from "./editDrafts.ts";
 import { fieldMessage } from "../auth/rules.ts";
 import { type Arrival } from "../messages/arrivals.ts";
-import { discardAttempt, type SendAttempt } from "../messages/pending.ts";
+import {
+  discardAttempt,
+  isUploading,
+  type SendAttempt,
+} from "../messages/pending.ts";
 import { isPendingId } from "../messages/queries.ts";
 import { validateContent } from "../messages/rules.ts";
 import type { Gif, Message, Reply } from "../messages/types.ts";
 import { asGif, asPreviewList, asReply } from "../messages/types.ts";
+import { plainLine, pollLine } from "../messages/system.ts";
+import {
+  attachmentLabel,
+  voiceExcerpt,
+  voiceOf,
+} from "../messages/voiceMessage.ts";
 import { hidesLinkText } from "../messages/previews.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
-import { GifMessageButton } from "./GifPicker.tsx";
+import { GifMessageButton, GifStar } from "./GifPicker.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { recordEmojiUse } from "../messages/emojiUsage.ts";
+import { DraftField } from "./DraftField.tsx";
 import { EmojiPickerLoader, ReactionBar } from "./ReactionBar.tsx";
+import { useServerEmoji } from "./serverEmojiContext.ts";
+import { emojiForDraft } from "../messages/emojiCodes.ts";
 import { useReaction } from "./useReaction.ts";
 import { useShiftHeld } from "./shiftHeld.ts";
 import { LinkPreviews } from "./LinkPreviews.tsx";
@@ -48,6 +63,7 @@ import {
   MoreIcon,
   PaperclipIcon,
   PencilIcon,
+  PollIcon,
   ReplyIcon,
   SmileIcon,
   TrashIcon,
@@ -60,19 +76,22 @@ import {
 import { longPressGesture, swallowNextClick } from "./longPress.ts";
 import { Modal } from "./Modal.tsx";
 import { Button } from "./ui/Button.tsx";
-import { Textarea } from "./ui/Textarea.tsx";
 import { copyText } from "../servers/clipboard.ts";
+import { useKnownChannels } from "../servers/knownChannels.ts";
 import { notify, notifyError } from "./toasts.ts";
 import { AttachmentList } from "./Attachments.tsx";
 import { useMentionRenderer } from "./mentionRenderer.tsx";
-import { useMentions } from "./mentionContext.ts";
-import { useMentionSuggestions } from "./useMentionSuggestions.tsx";
+import { useMentions, useNamed } from "./mentionContext.ts";
+import { useEmojiConversion, useWhenReady } from "./useEmojiConversion.ts";
+import { useFormatting } from "./useFormatting.tsx";
+import { useSuggestions } from "./useSuggestions.tsx";
 import {
   fromWire,
   namesIn,
   mentionsMe,
+  readableEmoji,
   readableMentions,
-  toWire,
+  withTokens,
 } from "../messages/mentions.ts";
 import { plainText } from "../messages/markdown.ts";
 import {
@@ -84,7 +103,9 @@ import {
   JumpTo,
 } from "./messagePaneContext.ts";
 import { personName } from "./personName.ts";
+import { PollCard } from "./PollCard.tsx";
 import { RoleName } from "./RoleDot.tsx";
+import { SystemLine } from "./SystemLine.tsx";
 import { copyLink } from "./copyLink.ts";
 import { openReport } from "../reports/reportTarget.ts";
 import { InviteCards } from "./InviteCard.tsx";
@@ -192,7 +213,8 @@ function MessageRowContent({
   // Kept from the mount: a later render, or the same row scrolled back
   // into view, does not play it again.
   const [arrivedAs] = useState(arrival);
-  const { members, roles, me } = useMentions();
+  const { members, roles, channels, me } = useMentions();
+  const serverEmoji = useServerEmoji();
   const mentioned = !mine && mentionsMe(message, me);
   const renderMention = useMentionRenderer(message);
   // Kept by message id outside the row (editDrafts.ts): the row unmounts
@@ -208,23 +230,24 @@ function MessageRowContent({
   /** The same, asked for from outside the row (↑ in the composer). */
   const focusAsked = useEditDrafts((state) => state.focus === message.id);
   const editInput = useRef<HTMLTextAreaElement>(null);
+  const formatting = useFormatting(editInput);
   const [editEmoji, setEditEmoji] = useState(false);
-  const editSuggestions = useMentionSuggestions(draft, (text, caret) => {
-    setDraft(text);
-    requestAnimationFrame(() =>
-      editInput.current?.setSelectionRange(caret, caret),
-    );
+  const editSuggestions = useSuggestions(draft, (text, caret) => {
+    // At once, as in the composer.
+    flushSync(() => setDraft(text));
+    editInput.current?.setSelectionRange(caret, caret);
   });
   const sentNames = useMemo(
-    () => namesIn(message.content, members, roles),
-    [message.content, members, roles],
+    () => namesIn(message.content, members, roles, channels),
+    [message.content, members, roles, channels],
   );
-  const wireDraft = toWire(
-    draft,
-    members,
-    roles,
-    new Map([...sentNames, ...editSuggestions.picked]),
+  const emojiCodes = useEmojiConversion(editing ? draft : "", serverEmoji);
+  const picked = useMemo(
+    () => new Map([...sentNames, ...editSuggestions.picked]),
+    [sentNames, editSuggestions.picked],
   );
+  const named = useNamed(editing ? draft : "", picked);
+  const wireDraft = emojiCodes.convert(withTokens(draft, named));
   const rowRef = useRef<HTMLDivElement>(null);
   // An article named by its author and time and described by its text, so
   // the list's arrow keys announce the message they land on (GEL-438).
@@ -268,6 +291,7 @@ function MessageRowContent({
     // The next opening says anew whether it takes the keyboard.
     setEditFocus(false);
     setEditEmoji(false);
+    formatting.close();
     setDraft(null);
   };
   // `keepOpen`: picked with Shift, the picker stays for the next one.
@@ -277,10 +301,12 @@ function MessageRowContent({
     const input = editInput.current;
     const start = input?.selectionStart ?? draft.length;
     const end = input?.selectionEnd ?? draft.length;
-    setDraft(draft.slice(0, start) + emoji + draft.slice(end));
+    const before = draft.slice(0, start);
+    const text = emojiForDraft(emoji, before);
+    setDraft(before + text + draft.slice(end));
     requestAnimationFrame(() => {
       if (!keepOpen) input?.focus();
-      input?.setSelectionRange(start + emoji.length, start + emoji.length);
+      input?.setSelectionRange(start + text.length, start + text.length);
     });
   };
 
@@ -297,7 +323,7 @@ function MessageRowContent({
         : rowRef.current;
     setEditFocus(true);
     setEditEmoji(false);
-    setDraft(fromWire(message.content, members, roles));
+    setDraft(fromWire(message.content, members, roles, channels, serverEmoji));
   };
   const cancelEdit = finishEditing;
   const saveEdit = () => {
@@ -317,14 +343,17 @@ function MessageRowContent({
     });
     finishEditing();
   };
+  const saveReady = useWhenReady(emojiCodes.ready, draft, saveEdit);
 
   const moreButton = useRef<HTMLButtonElement>(null);
   // The actions menu, at the "Mehr" button or for the whole row (sheet).
   const [menu, setMenu] = useState<"more" | "row" | null>(null);
+  const [menuLink, setMenuLink] = useState<string | undefined>(undefined);
   const [gesture] = useState(() =>
-    longPressGesture(() => {
+    longPressGesture(({ link }) => {
       navigator.vibrate?.(10);
       swallowNextClick();
+      setMenuLink(link);
       setMenu("row");
     }),
   );
@@ -334,7 +363,7 @@ function MessageRowContent({
   const fullWhen = formatFull(message.created_at);
   const error = editing
     ? draft.length === 0
-      ? message.attachments.length > 0
+      ? message.attachments.length > 0 || asGif(message.gif)
         ? null
         : validateContent(wireDraft)
       : validateContent(wireDraft)
@@ -352,7 +381,7 @@ function MessageRowContent({
     message.content,
     asPreviewList(message.previews),
   );
-  const showEdit = mine && canSend && !pending && !editing && !gif;
+  const showEdit = mine && canSend && !pending && !editing && hasText(message);
   const offerReactions = canReact && !pending && !editing;
   const canReply = canSend && !pending && !editing;
   // Someone else's message goes to the operator (GEL-131); a role preview
@@ -375,9 +404,14 @@ function MessageRowContent({
 
   const conversation = useContext(ConversationPath);
   const markUnread = useMarkUnread();
+  /** As its editor shows it, and every emoji of a server as `:name:`. */
+  const readable = (content: string) =>
+    readableEmoji(fromWire(content, members, roles, channels), serverEmoji);
   const copy = async () => {
-    if (await copyText(fromWire(message.content, members, roles)))
-      notify(translate(chat, "row.copied"));
+    const text = message.poll
+      ? message.content
+      : (plainLine(message) ?? readable(message.content));
+    if (await copyText(text)) notify(translate(chat, "row.copied"));
     else notifyError(new Error(translate(chat, "row.copyFailed")));
   };
   const menuActions: MessageActions =
@@ -410,8 +444,9 @@ function MessageRowContent({
                   id: message.id,
                   author: { id: message.author.id, name: authorName },
                   excerpt:
-                    fromWire(message.content, members, roles) ||
-                    message.attachments.map((file) => file.filename).join(", "),
+                    plainLine(message) ??
+                    (readable(message.content) ||
+                      message.attachments.map(attachmentLabel).join(", ")),
                 })
             : undefined,
           report: canReport
@@ -463,6 +498,9 @@ function MessageRowContent({
             isPrimary: event.isPrimary,
             x: event.clientX,
             y: event.clientY,
+            link: (event.target as Element).closest<HTMLAnchorElement>(
+              "a.lr-md-link[title]",
+            )?.title,
           });
         },
         // Alt+Enter on the message itself (GEL-225).
@@ -509,6 +547,7 @@ function MessageRowContent({
           )
             return;
           event.preventDefault();
+          setMenuLink(undefined);
           setMenu("more");
         },
       }
@@ -580,7 +619,10 @@ function MessageRowContent({
         buttonRef={moreButton}
         label={t("row.moreLabel")}
         menu={menu === "more"}
-        onClick={() => setMenu(menu === "more" ? null : "more")}
+        onClick={() => {
+          setMenuLink(undefined);
+          setMenu(menu === "more" ? null : "more");
+        }}
       >
         <MoreIcon size={14} />
       </IconButton>
@@ -593,14 +635,12 @@ function MessageRowContent({
       anchor={menu === "row" ? rowRef : moreButton}
       author={authorName}
       actions={menuActions}
+      link={menuLink}
       mine={myReactions}
     />
   ) : null;
   const status = sendState ? <SendStatus state={sendState} /> : null;
-  const failure =
-    attempt && attempt.status !== "sending" ? (
-      <SendFailure attempt={attempt} />
-    ) : null;
+  const failure = attempt ? <SendFailure attempt={attempt} /> : null;
   const edited = message.edited_at ? (
     <span
       className="lr-message-edited"
@@ -620,6 +660,49 @@ function MessageRowContent({
     sendState === "failed" ? "is-failed" : "",
     mentioned ? "is-mentioned" : "",
   ].join(" ");
+
+  if (message.system)
+    return (
+      <div
+        ref={rowRef}
+        tabIndex={-1}
+        role="article"
+        aria-labelledby={`${textId} ${whenId}`}
+        className={rowClass}
+        data-arrival={arrivedAs}
+        {...menuHandlers}
+      >
+        <span className="lr-message-system-icon">
+          <PollIcon size={14} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <SystemLine
+            message={{ ...message, system: message.system }}
+            textId={textId}
+            whenId={whenId}
+          />
+          <ReactionBar
+            message={message}
+            canReact={canReact}
+            canModerate={canModerate}
+            readOnly={readOnly}
+            reaction={reaction}
+            addSlot={reactionSlot}
+          />
+        </div>
+        {actions}
+        {sheet}
+      </div>
+    );
+  const poll = message.poll ? (
+    <PollCard
+      message={{ ...message, poll: message.poll }}
+      questionId={textId}
+      canVote={canReact}
+      canEnd={mine || canModerate}
+      readOnly={readOnly}
+    />
+  ) : null;
 
   if (continued && !editing) {
     return (
@@ -644,18 +727,21 @@ function MessageRowContent({
           <span id={whoId} className="sr-only">
             {authorName}, {when}
           </span>
-          {message.content && !linkOnly ? (
-            <div id={textId} className="lr-message-text">
-              <MessageContent
-                content={message.content}
-                renderMention={renderMention}
-              />
-              {edited}
-            </div>
-          ) : (
-            editedAlone
-          )}
-          {gif ? <GifMessage gif={gif} /> : null}
+          {poll ??
+            (message.content && !linkOnly ? (
+              <div id={textId} className="lr-message-text">
+                <MessageContent
+                  content={message.content}
+                  renderMention={renderMention}
+                />
+                {edited}
+              </div>
+            ) : (
+              editedAlone
+            ))}
+          {gif ? (
+            <GifMessage gif={gif} canStar={!pending && !readOnly} />
+          ) : null}
           <AttachmentList
             attachments={message.attachments ?? []}
             editAlt={
@@ -669,7 +755,7 @@ function MessageRowContent({
             previews={message.previews}
             canRemove={canDelete && !pending}
           />
-          {pending ? null : <InviteCards content={message.content} />}
+          {pending || poll ? null : <InviteCards content={message.content} />}
           <ReactionBar
             message={message}
             canReact={canReact}
@@ -725,21 +811,36 @@ function MessageRowContent({
             onSubmit={(event) => {
               event.preventDefault();
               if (error) return;
-              saveEdit();
+              saveReady();
             }}
           >
             {editSuggestions.list}
-            <Textarea
+            {formatting.docked}
+            <DraftField
               ref={editInput}
               invalid={Boolean(error)}
               value={draft}
+              named={named}
               {...editSuggestions.fieldProps}
               onChange={(e) => {
                 setDraft(e.target.value);
                 editSuggestions.track(e.target);
+                formatting.track(e.target);
+              }}
+              onSelect={(event) => {
+                editSuggestions.fieldProps.onSelect(event);
+                formatting.track(event.currentTarget);
+              }}
+              onBlur={(event) => {
+                editSuggestions.fieldProps.onBlur();
+                formatting.onBlur(event);
               }}
               onKeyDown={(event) => {
-                if (editSuggestions.onKeyDown(event)) return;
+                if (
+                  editSuggestions.onKeyDown(event) ||
+                  formatting.onKeyDown(event)
+                )
+                  return;
                 if (event.key === "Escape") {
                   event.preventDefault();
                   cancelEdit();
@@ -750,17 +851,19 @@ function MessageRowContent({
                   !event.nativeEvent.isComposing
                 ) {
                   event.preventDefault();
-                  if (!error) saveEdit();
+                  if (!error) saveReady();
                 }
               }}
               rows={2}
               aria-label={t("row.editLabel")}
             />
+            {formatting.floating}
             {error ? (
               <p className="lr-field-error">{fieldMessage("content", error)}</p>
             ) : null}
             <div className="lr-message-edit-actions">
               <span>{t("row.editHint")}</span>
+              {formatting.button}
               <button
                 type="button"
                 title={t("composer.insertEmoji")}
@@ -777,6 +880,8 @@ function MessageRowContent({
               </button>
             </div>
           </form>
+        ) : poll ? (
+          poll
         ) : (message.content || !gif) && !linkOnly ? (
           <div id={textId} className="lr-message-text">
             <MessageContent
@@ -800,7 +905,10 @@ function MessageRowContent({
             {editEmoji ? <EmojiPickerLoader onSelect={insertEmoji} /> : null}
           </Modal>
         ) : null}
-        {!editing && gif ? <GifMessage gif={gif} /> : null}
+        {editing ? editSuggestions.dialog : null}
+        {!editing && gif ? (
+          <GifMessage gif={gif} canStar={!pending && !readOnly} />
+        ) : null}
         {!editing ? (
           <AttachmentList
             attachments={message.attachments ?? []}
@@ -818,7 +926,7 @@ function MessageRowContent({
             canRemove={canDelete && !pending}
           />
         ) : null}
-        {!editing && !pending ? (
+        {!editing && !pending && !poll ? (
           <InviteCards content={message.content} />
         ) : null}
         {!editing && (
@@ -864,18 +972,23 @@ function SendStatus({ state }: { state: SendAttempt["status"] }) {
   );
 }
 
-/** Why a message was not sent, and what to do about it, on its row. A
- *  queued one goes by itself: it can only be cancelled. */
+/** Why a message was not sent, and what to do about it, on its row. One
+ *  whose files go up, or that waits and goes by itself, can only be
+ *  cancelled; the message itself on its way cannot. */
 function SendFailure({ attempt }: { attempt: SendAttempt }) {
   const t = useT(chat);
   const actions = useContext(AttemptActionsContext);
-  if (attempt.status === "queued")
+  const uploading = actions !== null && isUploading(attempt);
+  if (attempt.status === "sending" && !uploading) return null;
+  if (attempt.status !== "failed")
     return (
       <div className="lr-message-failure-actions">
         <Button
           size="sm"
           variant="ghost"
-          onClick={() => discardAttempt(attempt.id)}
+          onClick={() =>
+            uploading ? actions.cancel(attempt) : discardAttempt(attempt.id)
+          }
         >
           {t("row.cancel")}
         </Button>
@@ -885,7 +998,7 @@ function SendFailure({ attempt }: { attempt: SendAttempt }) {
     <div className="lr-message-failure">
       <p>{attempt.error}</p>
       <div className="lr-message-failure-actions">
-        {attempt.status === "failed" && attempt.retry && actions ? (
+        {attempt.retry && actions ? (
           <Button
             size="sm"
             variant="secondary"
@@ -895,7 +1008,11 @@ function SendFailure({ attempt }: { attempt: SendAttempt }) {
             {t("row.resend")}
           </Button>
         ) : null}
-        {attempt.gif || !actions ? null : (
+        {/* A GIF alone has nothing to write on; its text comes back with it.
+            A voice message takes no text. */}
+        {(attempt.gif && !attempt.content) ||
+        attempt.files.some(voiceOf) ||
+        !actions ? null : (
           <Button
             size="sm"
             variant="ghost"
@@ -920,6 +1037,8 @@ function ReplyHeader({ reply }: { reply: Reply }) {
   const t = useT(chat);
   const jumpTo = useContext(JumpTo);
   const { members, roles } = useMentions();
+  const serverEmoji = useServerEmoji();
+  const channels = useKnownChannels(reply.excerpt?.includes("<#") ?? false);
   if (reply.deleted || !reply.author)
     return (
       <p className="lr-reply-header is-deleted">
@@ -929,14 +1048,23 @@ function ReplyHeader({ reply }: { reply: Reply }) {
         </span>
       </p>
     );
-  const summary =
-    (reply.excerpt &&
-      readableMentions(plainText(reply.excerpt), members, roles)) ||
-    (reply.has_gif
-      ? "GIF" // i18n-ok
-      : reply.has_attachment
-        ? t("row.replyAttachment")
-        : "");
+  const summary = reply.has_poll
+    ? pollLine(reply.excerpt ?? "")
+    : (reply.excerpt &&
+        readableMentions(
+          plainText(reply.excerpt),
+          members,
+          roles,
+          channels,
+          serverEmoji,
+        )) ||
+      (reply.has_gif
+        ? "GIF" // i18n-ok
+        : reply.voice_ms !== undefined
+          ? voiceExcerpt(reply.voice_ms)
+          : reply.has_attachment
+            ? t("row.replyAttachment")
+            : "");
   return (
     <button
       type="button"
@@ -959,8 +1087,20 @@ function ReplyHeader({ reply }: { reply: Reply }) {
   );
 }
 
-function GifMessage({ gif }: { gif: Gif }) {
-  return <GifMessageButton gif={gif} reduced={useReducedMotion()} />;
+function GifMessage({ gif, canStar }: { gif: Gif; canStar: boolean }) {
+  return (
+    <div className="lr-gif-cell lr-message-gif-cell">
+      <GifMessageButton gif={gif} reduced={useReducedMotion()} />
+      {canStar ? (
+        <GifStar
+          gif={gif}
+          onFailed={(text) => {
+            if (text) notifyError(new Error(text));
+          }}
+        />
+      ) : null}
+    </div>
+  );
 }
 
 function IconButton({

@@ -2085,7 +2085,14 @@ mod tests {
         let spiele: Uuid = SPIELE.parse().expect("an id");
         crate::screens::chat::restore_drafts(
             &h.ctx.clone(),
-            std::iter::once((spiele, "Hallo".to_owned())).collect(),
+            std::iter::once((
+                spiele,
+                crate::screens::chat::Unsent {
+                    text: "Hallo".into(),
+                    reply: None,
+                },
+            ))
+            .collect(),
         );
         h.run_steps(4);
         // The pencil is drawn: its "Entwurf" has a size.

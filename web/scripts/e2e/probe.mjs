@@ -577,8 +577,9 @@ export async function samplePublicationFlow({ kind }) {
   };
 }
 // Count actual authenticated Consumers, keeping SSRCs and native track identities
-// in browser memory. SDK 3.24.1 also creates its own video probation receiver
-// (trackId "probator", SSRC 1234); it is never a Gelabber publication.
+// in browser memory. The SDK also creates its own video probation receiver
+// (MID "probator", SSRC 1234); it is never a Gelabber publication. Its track ID
+// says nothing: random from Chromium 160 on (GEL-648).
 export async function sampleVideoConsumers({ publisher, deadlineEpochMs }) {
   const state = window.__e2e;
   const result = {
@@ -676,13 +677,16 @@ export async function sampleVideoConsumers({ publisher, deadlineEpochMs }) {
         result.invalidBindings++;
       else sourceSsrcs.add(ssrc);
     }
-    const probators = receivers.filter(
-      (receiver) =>
-        receiver.track?.kind === "video" &&
-        receiver.track.readyState === "live" &&
-        receiver.track.id === "probator" &&
-        !sources.some((source) => source.receiver === receiver),
-    );
+    const probators = pc
+      .getTransceivers()
+      .filter(({ mid }) => mid === "probator")
+      .map(({ receiver }) => receiver)
+      .filter(
+        (receiver) =>
+          receiver.track?.kind === "video" &&
+          receiver.track.readyState === "live" &&
+          !sources.some((source) => source.receiver === receiver),
+      );
     let nativeProbator = false;
     if (probators.length === 1)
       nativeProbator = (await readStats(probators[0])).some(
@@ -898,7 +902,7 @@ export async function sample({ deadlineEpochMs } = {}) {
             ? {}
             : {
                 source:
-                  s.ssrc === 1234 || s.trackIdentifier === "probator"
+                  s.ssrc === 1234
                     ? "probator"
                     : (state.incomingTracks.find((source) =>
                         source.rtpParameters?.encodings?.some(

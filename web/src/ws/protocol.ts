@@ -121,6 +121,9 @@ export type TypingFrame = {
   c: string;
   u: string;
   on: boolean;
+  /** The typist's style (`typingStyleOf`), absent for the default and from
+   * a server before v0.23. */
+  st?: number;
 };
 
 /** Frames for every socket of the account, whatever it subscribed to. */
@@ -188,6 +191,11 @@ export type AccountFrame =
   | {
       /** The signed-in user blocked or unblocked someone (#565). */
       op: "bl";
+    }
+  | {
+      /** The account's scheduled messages changed (GEL-96): fetch them
+       * again. */
+      op: "sc";
     }
   | {
       /** Who announces the account's messages (GEL-125): the conversations
@@ -324,6 +332,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "fr" ||
     op === "mr" ||
     op === "bl" ||
+    op === "sc" ||
     op === "nf" ||
     op === "pf" ||
     op === "nt" ||

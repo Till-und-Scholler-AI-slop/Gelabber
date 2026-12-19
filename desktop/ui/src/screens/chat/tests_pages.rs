@@ -115,6 +115,45 @@ fn open_live(api: &FakeApi) -> egui_kittest::Harness<'static, crate::setup::Laun
     harness
 }
 
+/// GEL-338: a channel and a time go from the composer into the message.
+#[test]
+fn a_channel_and_a_time_are_sent_as_tokens() {
+    use crate::app::testkit::{wait_for_label, wait_until_idle};
+    let _config = TempConfig::new("send-tokens");
+    let kept = Kept::default();
+    let api = live_api(&kept);
+    let mut harness = open_live(&api);
+    click(&mut harness, "Nachricht an #allgemein");
+    let write = |harness: &mut egui_kittest::Harness<'_, _>, text: &str| {
+        harness.event(egui::Event::Text(text.into()));
+        harness.run_steps(3);
+    };
+    write(&mut harness, "#mus");
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(3);
+    write(&mut harness, "@zeit");
+    harness.key_press(egui::Key::Enter);
+    wait_for_label(&mut harness, "Einfügen");
+    click(&mut harness, "Einfügen");
+    wait_for(&mut harness, "the dialog closed", |h| {
+        h.query_by_label("Einfügen").is_none()
+    });
+    wait_until_idle(&mut harness);
+    harness.key_press(egui::Key::Enter);
+    wait_for(&mut harness, "the message at the API", |_| {
+        !kept.lock().is_empty()
+    });
+    let message = kept.lock()[0].clone();
+    let content = message["content"].as_str().expect("its text");
+    let at = content
+        .strip_prefix("<#00000000-0000-4000-8000-0000000000c4> <t:")
+        .and_then(|rest| rest.trim_end().strip_suffix(":f>"))
+        .and_then(|at| at.parse::<i64>().ok())
+        .unwrap_or_else(|| panic!("a channel and a time: {content}"));
+    let wait = at - chrono::Utc::now().timestamp();
+    assert!((0..=3600).contains(&wait), "the next full hour: {content}");
+}
+
 /// Text typed into the composer and sent with Enter goes to the API and
 /// shows once, also when the gateway brings it back to its author, as
 /// the real one does (GEL-376).
@@ -2281,4 +2320,177 @@ fn a_dm_with_a_deleted_account_stays_readable() {
     // Header, list row, the conversation's start, the message's author
     // and the reply's head.
     assert_eq!(painted_count(&harness), 5);
+}
+
+const ORIGINAL: &str = "00000000-0000-4000-8000-000000000101";
+
+/// #allgemein opened with a stored draft that answers [`ORIGINAL`], whose
+/// author was called Jona then.
+fn open_stored_reply(api: &FakeApi) -> egui_kittest::Harness<'static, crate::setup::Launcher> {
+    use crate::app::testkit::{ALLGEMEIN, HOME};
+    let mut harness = launcher(api, &format!("/s/{HOME}/c/{}", crate::app::testkit::SPIELE));
+    wait_for_label(&mut harness, "musik");
+    let stored = super::Unsent {
+        text: "Bin dabei".into(),
+        reply: Some(super::Replying {
+            id: ORIGINAL.parse().expect("an id"),
+            author_id: uuid::Uuid::from_u128(0x7c),
+            author_name: "Jona".into(),
+            notify: false,
+        }),
+    };
+    super::restore_drafts(
+        &harness.ctx.clone(),
+        std::iter::once((ALLGEMEIN.parse().expect("an id"), stored)).collect(),
+    );
+    click(&mut harness, "allgemein");
+    wait_for_label(&mut harness, "Nachricht an #allgemein");
+    harness
+}
+
+/// The API of [`live_api`] where asking for [`ORIGINAL`] gets `context`.
+fn reply_api(context: impl Fn() -> Reply + Send + Sync + 'static) -> FakeApi {
+    use crate::app::testkit::ALLGEMEIN;
+    FakeApi::with_gateway(true, move |method, path, _| {
+        if path == format!("/channels/{ALLGEMEIN}/messages/{ORIGINAL}/context") {
+            return Some(context());
+        }
+        let mut reply = workspace(method, path)?;
+        if let Some(list) = reply
+            .body
+            .get_mut("permissions")
+            .and_then(|p| p.as_array_mut())
+        {
+            list.push(json!("send_messages"));
+        }
+        Some(reply)
+    })
+}
+
+fn stored_drafts(ctx: &egui::Context) -> Vec<(String, Option<super::Replying>)> {
+    super::drafts(ctx)
+        .into_values()
+        .map(|unsent| (unsent.text, unsent.reply))
+        .collect()
+}
+
+/// The reply bar is there: its switch is, with any name.
+fn reply_bar(harness: &egui_kittest::Harness<'_, crate::setup::Launcher>) -> bool {
+    harness.query_by_label_contains("benachrichtigen").is_some()
+}
+
+/// GEL-342: a draft stored as a reply shows its reply bar again, with the
+/// author's name as it is now and the switch as it was. Esc drops only the
+/// reply, and what is stored follows.
+#[test]
+fn a_stored_reply_is_a_reply_again_until_escape() {
+    let _config = TempConfig::new("stored-reply");
+    let api = reply_api(|| {
+        Reply::json(json!({
+            "messages": [history_message(1, "Kommt ihr heute?")],
+            "target_id": ORIGINAL, "before": "", "after": ""
+        }))
+    });
+    let mut harness = open_stored_reply(&api);
+    wait_for_label(&mut harness, "@ Jonas benachrichtigen");
+    let drafts = stored_drafts(&harness.ctx);
+    let reply = drafts[0].1.as_ref().expect("the reply");
+    assert_eq!(reply.author_name, "Jonas");
+    assert!(!reply.notify);
+
+    click(&mut harness, "Nachricht an #allgemein");
+    harness.run_steps(2);
+    harness.key_press(egui::Key::Escape);
+    wait_for(&mut harness, "the reply bar to go", |h| !reply_bar(h));
+    assert_eq!(
+        stored_drafts(&harness.ctx),
+        [("Bin dabei".to_owned(), None)]
+    );
+}
+
+/// The answered message was deleted meanwhile: the draft stays, as a normal
+/// message.
+#[test]
+fn a_stored_reply_to_a_deleted_message_is_a_normal_draft() {
+    let _config = TempConfig::new("stored-reply-deleted");
+    let api = reply_api(|| Reply::error(404, "not_found"));
+    let mut harness = open_stored_reply(&api);
+    wait_for(&mut harness, "the reply bar to go", |h| {
+        api.saw(&format!(
+            "GET /channels/{}/messages/{ORIGINAL}/context",
+            crate::app::testkit::ALLGEMEIN
+        )) && !reply_bar(h)
+    });
+    assert_eq!(
+        stored_drafts(&harness.ctx),
+        [("Bin dabei".to_owned(), None)]
+    );
+}
+
+/// Without an answer from the server the bar stays with the stored name.
+/// The message deleted later, while the app runs, ends the reply.
+#[test]
+fn a_stored_reply_stays_while_the_server_cannot_say() {
+    use crate::app::testkit::{ALLGEMEIN, EPOCH, HOME, wait_until_idle};
+    let _config = TempConfig::new("stored-reply-offline");
+    let api = reply_api(|| Reply::error(503, "internal"));
+    let mut harness = open_stored_reply(&api);
+    wait_for(&mut harness, "the question and the subscription", |_| {
+        api.saw(&format!(
+            "GET /channels/{ALLGEMEIN}/messages/{ORIGINAL}/context"
+        )) && api.gateway.subscribed(HOME, Some(ALLGEMEIN))
+    });
+    wait_until_idle(&mut harness);
+    harness.get_by_label("@ Jona benachrichtigen");
+
+    api.gateway.push(json!({
+        "op": "e", "t": "d", "s": HOME, "c": ALLGEMEIN, "n": 1, "ep": EPOCH, "i": ORIGINAL
+    }));
+    wait_for(&mut harness, "the reply bar to go", |h| !reply_bar(h));
+    assert_eq!(
+        stored_drafts(&harness.ctx),
+        [("Bin dabei".to_owned(), None)]
+    );
+}
+
+/// GEL-85: "/gif cats" opens the picker with the search and the keyboard in
+/// it; closed again, the keyboard is back in the composer.
+#[test]
+fn the_gif_command_opens_the_picker_with_its_search() {
+    use crate::app::testkit::{ALLGEMEIN, HOME, wait_until_idle};
+    let _config = TempConfig::new("gif-command");
+    let api = FakeApi::start(true, |method, path, _| match (method, path) {
+        ("GET", "/gifs") => Some(Reply::json(json!({"enabled": true, "provider": "klipy"}))),
+        ("GET", p) if p.starts_with("/gifs/") => {
+            Some(Reply::json(json!({"gifs": [], "next_page": null})))
+        }
+        _ => {
+            let mut reply = workspace(method, path)?;
+            let rights = reply.body.get_mut("permissions");
+            if let Some(list) = rights.and_then(|p| p.as_array_mut()) {
+                list.push(json!("send_messages"));
+            }
+            Some(reply)
+        }
+    });
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, "GIF senden");
+    wait_until_idle(&mut harness);
+    let typed = |harness: &mut egui_kittest::Harness<'_, _>, text: &str| {
+        harness.event(egui::Event::Text(text.into()));
+        harness.run_steps(3);
+    };
+    let field = |h: &egui_kittest::Harness<'_, _>, value: &str| {
+        h.query_all_by_value(value).next().is_some()
+    };
+    typed(&mut harness, "/gif cats");
+    harness.key_press(egui::Key::Enter);
+    wait_until_idle(&mut harness);
+    assert!(api.asked_starting("GET /api/gifs/search?q=cats"));
+    typed(&mut harness, "!");
+    assert!(field(&harness, "cats!"));
+    harness.key_press(egui::Key::Escape);
+    wait_until_idle(&mut harness);
+    typed(&mut harness, "/m");
+    assert!(field(&harness, "/m"));
 }

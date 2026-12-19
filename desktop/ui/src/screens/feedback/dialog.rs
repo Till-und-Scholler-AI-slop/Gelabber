@@ -321,6 +321,7 @@ pub fn show(ctx: &egui::Context, app: &mut AppCtx) {
         return;
     }
     let State { dialog: d, .. } = &mut *s;
+    crate::drops::form_takes(ctx);
     if d.sending.is_none()
         && d.reading.is_none()
         && let Some(controls::ImageFile::Path(path)) = controls::dropped_image(ctx)

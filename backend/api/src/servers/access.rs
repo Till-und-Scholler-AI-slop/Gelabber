@@ -13,7 +13,7 @@
 //! [`after_change`] cuts voice that is no longer allowed before the commit;
 //! [`announce`] makes every socket of the server recheck its topics and seats
 //! and tells clients to refetch the server. Changes that alter no access
-//! (names, categories, the icon) send [`publish_changed`] alone.
+//! (names, categories, the icon, emoji) send [`publish_changed`] alone.
 
 use std::collections::{HashMap, HashSet};
 
@@ -169,8 +169,8 @@ pub async fn announce(state: &AppState, server_id: Uuid) {
 
 /// The `{"k": "a"}` event alone ("server detail changed"), for changes that
 /// alter no access: a role, category or channel created, renamed or
-/// recoloured, the server renamed or its icon changed. Members refetch the
-/// server detail and list. Best effort, after the commit.
+/// recoloured, the server renamed, its icon or its emoji changed. Members
+/// refetch the server detail and list. Best effort, after the commit.
 pub async fn publish_changed(state: &AppState, server_id: Uuid) {
     publish_detail(state, server_id, serde_json::json!({ "k": "a" })).await;
 }

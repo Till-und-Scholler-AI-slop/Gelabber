@@ -5,13 +5,15 @@
 //! `enabled: false`) and no request leaves the server.
 //!
 //! A sent GIF is an ordinary chat message (`messages.gif`, resolved here by
-//! slug at send time); nothing touches voice signaling or the SFU.
+//! slug at send time), with or without text; nothing touches voice signaling
+//! or the SFU. What an account keeps for later is in [`favourites`].
 //!
 //! Klipy's quota belongs to the key, so every user of the instance spends
 //! it. Search and trending pages are therefore kept in Redis for
 //! `KLIPY_CACHE_SECS` and shared by all users, and once Klipy answers 429
 //! the API stops asking it until the cooldown is over.
 
+pub mod favourites;
 pub mod klipy;
 
 use std::io;
@@ -27,7 +29,7 @@ use axum::http::header::{
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Json, Response};
-use axum::routing::get;
+use axum::routing::{get, put};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -79,6 +81,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/gifs/trending", get(trending))
         .route("/api/gifs/search", get(search))
         .route("/api/gifs/media", get(media))
+        .route("/api/gifs/favourites", get(favourites::list))
+        .route(
+            "/api/gifs/favourites/{slug}",
+            put(favourites::add).delete(favourites::remove),
+        )
 }
 
 /// One GIF as the client renders it. Search results carry the picker
@@ -327,12 +334,12 @@ impl Gifs {
         ))
     }
 
-    /// The message rendition of one slug, `None` if Klipy does not know it.
+    /// One slug in the rendition `size`, `None` if Klipy does not know it.
     /// A slug from a search result carries a search token (see
     /// [`klipy::base_slug`]); both forms are asked for in one call. The
     /// picked slug itself is taken when Klipy knows it, else the GIF comes
     /// back under its base slug, the one a message stores (#581).
-    pub async fn resolve(&self, slug: &str) -> Result<Option<Gif>, ApiError> {
+    pub async fn resolve(&self, slug: &str, size: Size) -> Result<Option<Gif>, ApiError> {
         let base = klipy::base_slug(slug);
         let slugs = if base == slug {
             slug.to_owned()
@@ -344,7 +351,7 @@ impl Gifs {
             .append_pair("slugs", &slugs)
             .append_pair("format_filter", FORMATS);
         let body = self.get_json("items", url).await?;
-        let found = klipy::items(&body, Size::Message, &self.inner.config.media_origins);
+        let found = klipy::items(&body, size, &self.inner.config.media_origins);
         let returned = found.len();
         // The picked slug itself wins: a real slug can contain `--` too
         // (`foo--bar`), and Klipy may also know `foo`.
@@ -521,8 +528,8 @@ fn enabled(state: &AppState) -> Result<&Gifs, ApiError> {
     state.gifs.as_ref().ok_or(ApiError::NotFound)
 }
 
-/// One Klipy API request (search, trending, or resolving a sent GIF) for
-/// this user.
+/// One Klipy API request (search, trending, or resolving a GIF to send or
+/// keep) for this user.
 pub(crate) fn rate_limit(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
     hit(state, "gif", user_id, state.limits.gif_per_min)
 }
@@ -597,6 +604,9 @@ fn locale(headers: &HeaderMap) -> Option<String> {
 struct Status {
     enabled: bool,
     provider: Option<&'static str>,
+    /// This server keeps favourites and takes a GIF together with text
+    /// (GEL-351). A v0.22 server leaves it out.
+    favourites: bool,
 }
 
 async fn status(State(state): State<AppState>, CurrentUser(_user): CurrentUser) -> Json<Status> {
@@ -604,6 +614,7 @@ async fn status(State(state): State<AppState>, CurrentUser(_user): CurrentUser) 
     Json(Status {
         enabled,
         provider: enabled.then_some(PROVIDER),
+        favourites: enabled,
     })
 }
 

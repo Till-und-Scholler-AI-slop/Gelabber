@@ -171,9 +171,8 @@ fn insert_error(err: sqlx::Error) -> ApiError {
     }
 }
 
-/// Inserts a new account with a generated username. `email` must already be
-/// normalised (trimmed, lower-cased). A unique-index hit maps to
-/// `ApiError::EmailTaken`.
+/// [`insert_in`] with a generated username.
+#[cfg(test)]
 pub async fn insert(
     db: &PgPool,
     email: &str,
@@ -182,24 +181,27 @@ pub async fn insert(
     locale: Locale,
 ) -> Result<User, ApiError> {
     let mut conn = db.acquire().await?;
-    insert_in(&mut conn, email, name, None, password_hash, locale).await
+    let username = username::generate(&mut conn, name).await?;
+    insert_in(&mut conn, email, name, &username, password_hash, locale).await
 }
 
-/// [`insert`] on the caller's connection, so registration can redeem its
-/// invitation in the same transaction (`operator::admission::redeem`), and
-/// with the `username` its owner typed ([`username::for_account`]).
+/// Inserts a new account with the `username` its owner typed
+/// ([`username::claim`]), on the caller's connection, so registration can
+/// redeem its invitation in the same transaction
+/// (`operator::admission::redeem`). `email` must already be normalised
+/// (trimmed, lower-cased). A unique-index hit maps to `ApiError::EmailTaken`.
 pub async fn insert_in(
     conn: &mut PgConnection,
     email: &str,
     name: &str,
-    username: Option<&str>,
+    username: &str,
     password_hash: &str,
     locale: Locale,
 ) -> Result<User, ApiError> {
-    let (username, chosen) = username::for_account(conn, username, name, None).await?;
+    username::claim(conn, username, None).await?;
     sqlx::query_as::<_, User>(
         "INSERT INTO users (email, name, password_hash, locale, username, username_chosen) \
-         VALUES ($1, $2, $3, $4, $5, $6) \
+         VALUES ($1, $2, $3, $4, $5, true) \
          RETURNING id, email, name, username, username_chosen, avatar_url, created_at, bio, pronouns, status_text, \
              accent_color, banner_color, banner_url, avatar_decoration, locale",
     )
@@ -208,7 +210,6 @@ pub async fn insert_in(
     .bind(password_hash)
     .bind(locale)
     .bind(username)
-    .bind(chosen)
     .fetch_one(&mut *conn)
     .await
     .map_err(insert_error)
@@ -222,14 +223,14 @@ pub async fn insert_oidc(
     conn: &mut PgConnection,
     email: &str,
     name: &str,
-    username: Option<&str>,
+    username: &str,
     locale: Locale,
 ) -> Result<User, ApiError> {
-    let (username, chosen) = username::for_account(conn, username, name, None).await?;
+    username::claim(conn, username, None).await?;
     sqlx::query_as::<_, User>(
         "INSERT INTO users (email, name, password_hash, email_verified_at, \
              registration_pending, locale, username, username_chosen) \
-         VALUES ($1, $2, NULL, now(), false, $3, $4, $5) \
+         VALUES ($1, $2, NULL, now(), false, $3, $4, true) \
          RETURNING id, email, name, username, username_chosen, avatar_url, created_at, bio, pronouns, status_text, \
              accent_color, banner_color, banner_url, avatar_decoration, locale",
     )
@@ -237,7 +238,6 @@ pub async fn insert_oidc(
     .bind(name)
     .bind(locale)
     .bind(username)
-    .bind(chosen)
     .fetch_one(&mut *conn)
     .await
     .map_err(insert_error)
@@ -258,15 +258,15 @@ pub async fn insert_unverified_in(
     conn: &mut PgConnection,
     email: &str,
     name: &str,
-    username: Option<&str>,
+    username: &str,
     password_hash: &str,
     locale: Locale,
 ) -> Result<Option<Uuid>, ApiError> {
-    let (username, chosen) = username::for_account(conn, username, name, None).await?;
+    username::claim(conn, username, None).await?;
     let id: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO users (email, name, password_hash, registration_pending, locale, \
              username, username_chosen) \
-         VALUES ($1, $2, $3, true, $4, $5, $6) \
+         VALUES ($1, $2, $3, true, $4, $5, true) \
          ON CONFLICT ((lower(email))) DO UPDATE \
          SET name = EXCLUDED.name, password_hash = EXCLUDED.password_hash, \
              username = EXCLUDED.username, username_chosen = EXCLUDED.username_chosen, \
@@ -281,7 +281,6 @@ pub async fn insert_unverified_in(
     .bind(password_hash)
     .bind(locale)
     .bind(username)
-    .bind(chosen)
     .fetch_optional(&mut *conn)
     .await
     .map_err(insert_error)?;

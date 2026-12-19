@@ -30,11 +30,11 @@ fn broken_server() -> (String, Arc<parking_lot::Mutex<Vec<String>>>) {
     (format!("http://{addr}"), seen)
 }
 
-fn signed_in(client: &Client, dm: Uuid) {
+pub(super) fn signed_in(client: &Client, dm: Uuid) {
     client.write(|s| {
         s.session = Session::Authenticated(Box::new(
             serde_json::from_value(serde_json::json!({
-                "id": Uuid::from_u128(1), "email": "ich@example.test", "name": "Ich",
+                "id": Uuid::from_u128(1), "email": "ich@example.test", "name": "Ich", "username": "ich", "username_chosen": true,
                 "created_at": "2026-10-01T00:00:00Z", "locale": "de",
             }))
             .unwrap(),
@@ -716,7 +716,7 @@ fn report_frames_set_the_flag_count_and_add_a_notice() {
 
 /// A fake API: the session route hands out a CSRF token, `answer`
 /// gives status and body for the rest by request line, which is kept.
-fn routes(
+pub(super) fn routes(
     answer: fn(&str) -> (&'static str, String),
 ) -> (String, Arc<parking_lot::Mutex<Vec<String>>>) {
     use std::io::{Read, Write};
@@ -752,7 +752,7 @@ fn routes(
     (format!("http://{addr}"), seen)
 }
 
-fn wait(what: &str, done: impl Fn() -> bool) {
+pub(super) fn wait(what: &str, done: impl Fn() -> bool) {
     let start = std::time::Instant::now();
     while !done() {
         assert!(start.elapsed() < Duration::from_secs(5), "{what}");
@@ -1090,7 +1090,8 @@ fn a_role_members_write_puts_the_holders_into_the_detail() {
     let role = Uuid::from_u128(2);
     let member = |n: u128, roles: &[u128]| {
         serde_json::json!({
-            "user_id": Uuid::from_u128(n), "name": format!("m{n}"), "avatar_url": null,
+            "user_id": Uuid::from_u128(n), "name": format!("m{n}"), "username": format!("m{n}"), "deactivated": false,
+            "avatar_url": null,
             "joined_at": "2026-10-01T00:00:00Z", "status_text": null, "accent_color": null,
             "avatar_decoration": null, "role": "member",
             "role_ids": roles.iter().map(|r| Uuid::from_u128(*r)).collect::<Vec<_>>(),
@@ -1468,13 +1469,13 @@ fn devices_and_the_export_land_in_the_state() {
         } else if line.starts_with("GET /api/auth/sessions ") {
             (
                 "200 OK",
-                r#"{"sessions":[{"id":"00000000-0000-0000-0000-000000000001","client":"desktop","os":"linux","created_at":"2026-11-01T18:00:00Z","last_used_at":"2026-11-10T19:02:00Z","current":true}]}"#
+                r#"{"sessions":[{"id":"00000000-0000-0000-0000-000000000001","client":"desktop","os":"linux","created_at":"2026-11-01T18:00:00Z","last_used_at":"2026-11-10T19:02:00Z","current":true,"new":false}]}"#
                     .to_owned(),
             )
         } else if line.starts_with("POST /api/me/export ") {
             (
                 "202 Accepted",
-                r#"{"export":{"state":"pending","requested_at":"2026-11-11T10:00:00Z","finished_at":null,"expires_at":null,"size_bytes":null},"mail":false}"#
+                r#"{"export":{"state":"pending","requested_at":"2026-11-11T10:00:00Z","finished_at":null,"expires_at":null,"size_bytes":null,"options":{"account":true,"messages":true,"files":true,"servers":true},"failure":null,"can_request_at":null},"mail":false,"max_bytes":1}"#
                     .to_owned(),
             )
         } else {
@@ -2284,7 +2285,7 @@ fn a_dm_list_read_answered_late_does_not_drop_a_newer_dm() {
                 u: FriendPerson {
                     id: Uuid::from_u128(5),
                     name: "Jonas".into(),
-                    username: None,
+                    username: "jonas".into(),
                     avatar_url: None,
                 },
                 c: None,
@@ -2495,4 +2496,37 @@ fn another_account_takes_over_the_jar_and_nothing_else() {
     assert_eq!(client.http().session_cookie(), None);
     assert_eq!(client.with_state(|s| s.session.clone()), Session::Anonymous);
     assert!(seen.lock().is_empty(), "the server is not asked");
+}
+
+/// GEL-351: a star shows at once; turned down, the list is again what the
+/// server has.
+#[test]
+fn a_star_turned_down_goes_again() {
+    let (url, seen) = routes(|line| {
+        if line.starts_with("PUT ") {
+            let full = r#"{"error":"gif_favourites_full","message":"Full"}"#;
+            ("409 Conflict", full.to_owned())
+        } else {
+            ("200 OK", r#"{"gifs":[],"max":100}"#.to_owned())
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    client.load_gif_favourites();
+    wait("the list", || {
+        client.with_state(|s| s.gif_favourites.is_some())
+    });
+    let gif: Gif = serde_json::from_value(serde_json::json!({
+        "provider": "klipy", "slug": "katze--a1", "width": 200, "height": 150,
+        "url": "https://static.klipy.com/katze.gif",
+    }))
+    .unwrap();
+    client.star_gif(&gif, true);
+    let kept = || client.with_state(|s| s.gif_favourites.as_ref().unwrap().kept(&gif).is_some());
+    assert!(kept(), "the star waits for nobody");
+    wait("the list again", || !kept());
+    assert!(client.with_state(|s| matches!(s.op("gif_star"), Some(OpState::Failed(_)))));
+    assert!(
+        seen.lock()
+            .contains(&"PUT /api/gifs/favourites/katze--a1 HTTP/1.1".to_owned())
+    );
 }

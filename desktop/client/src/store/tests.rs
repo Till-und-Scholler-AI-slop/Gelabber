@@ -1,10 +1,10 @@
 use super::*;
 
-fn id(n: u128) -> Uuid {
+pub(super) fn id(n: u128) -> Uuid {
     Uuid::from_u128(n)
 }
 
-fn message(n: u128, secs: i64, revision: i64) -> Message {
+pub(super) fn message(n: u128, secs: i64, revision: i64) -> Message {
     Message {
         id: id(n),
         channel_id: id(100),
@@ -28,6 +28,8 @@ fn message(n: u128, secs: i64, revision: i64) -> Message {
         reply: None,
         previews: vec![],
         nonce: None,
+        poll: None,
+        system: None,
     }
 }
 
@@ -72,7 +74,9 @@ fn nonce_confirms_pending_and_delete_marks_replies() {
         }),
         excerpt: Some("m1".into()),
         has_attachment: false,
+        voice_ms: None,
         has_gif: false,
+        has_poll: false,
     });
     c.upsert(reply);
     let mut edit = message(1, 10, 3);
@@ -179,6 +183,16 @@ fn an_edit_older_than_the_window_stays_out() {
     assert_eq!(s.channels[&id(100)].messages.len(), 3);
 }
 
+#[test]
+fn a_voice_message_has_no_text_to_edit() {
+    let mut voice = message(1, 1, 1);
+    voice.content.clear();
+    voice.attachments = vec![crate::Attachment::default()];
+    assert!(voice.text_editable(), "a text can join a file");
+    voice.attachments[0].voice = Some(crate::Voice::new(1_000, &[0; 100]));
+    assert!(!voice.text_editable());
+}
+
 /// A delete that came before the page holding the message (first page
 /// or an older one in flight) keeps it away.
 #[test]
@@ -208,7 +222,8 @@ fn a_deleted_message_does_not_come_back_with_a_page() {
 fn calls_state() -> State {
     let mut s = State::default();
     let member = |n: u128, name: &str| {
-        serde_json::json!({"user_id": id(n), "name": name, "avatar_url": null,
+        serde_json::json!({"user_id": id(n), "name": name, "username": name.to_lowercase(), "deactivated": false,
+            "avatar_url": null,
             "joined_at": "2026-10-01T00:00:00Z", "role": "member", "role_ids": []})
     };
     let voice = |n: u128, name: &str| {
@@ -320,7 +335,7 @@ fn a_calls_line_names_who_is_live_first() {
     // Bo is the one signed in, and live too.
     s.session = Session::Authenticated(Box::new(
         serde_json::from_value(serde_json::json!({
-            "id": id(2), "email": "bo@example.test", "name": "Bo",
+            "id": id(2), "email": "bo@example.test", "name": "Bo", "username": "bo", "username_chosen": true,
             "email_verified": true, "created_at": "2026-10-01T00:00:00Z",
             "locale": "de",
         }))
@@ -548,12 +563,18 @@ fn a_send_without_connection_waits_and_an_answer_is_final() {
 #[test]
 fn a_kept_send_comes_back_queued_or_as_it_was_and_without_its_files() {
     let at = chrono::Utc::now();
+    let jonas = ReplyAuthor {
+        id: id(60),
+        name: "Jonas".into(),
+        deleted: false,
+    };
     let row = |n: u128, status: SendStatus| PendingMessage {
         nonce: id(n),
         status,
         reply: Some(ReplyTo {
             id: id(50),
             mention: n != 2,
+            author: jonas.clone(),
         }),
         ..PendingMessage::new(id(100), format!("Nachricht {n}"), at)
     };
@@ -566,6 +587,7 @@ fn a_kept_send_comes_back_queued_or_as_it_was_and_without_its_files() {
             content_type: "application/octet-stream".into(),
             data: std::sync::Arc::new(vec![1, 2, 3]),
             description: None,
+            voice: None,
         })
         .to_vec();
     let rows = [
@@ -597,23 +619,57 @@ fn a_kept_send_comes_back_queued_or_as_it_was_and_without_its_files() {
     assert_eq!(again[2].content, "Nachricht 3");
     assert!(again[2].files.is_empty());
     assert_eq!(
-        (again[0].nonce, again[0].reply, again[0].channel_id),
+        (again[0].nonce, again[0].reply.clone(), again[0].channel_id),
         (
             id(1),
             Some(ReplyTo {
                 id: id(50),
-                mention: true
+                mention: true,
+                author: jonas.clone(),
             }),
             id(100)
         )
     );
     // GEL-228: the reply bar's switch comes back as it was, and a reply
     // kept before it existed mentions, as the server takes it.
-    assert_eq!(again[1].reply.map(|r| r.mention), Some(false));
+    assert_eq!(again[1].reply.as_ref().map(|r| r.mention), Some(false));
     let mut before = serde_json::to_value(&kept[0]).unwrap();
     before.as_object_mut().unwrap().remove("reply_mention");
+    before.as_object_mut().unwrap().remove("reply_author");
     let before: StoredSend = serde_json::from_value(before).unwrap();
     assert!(PendingMessage::restored(before).reply.unwrap().mention);
+}
+
+/// GEL-351: an unsent GIF keeps its text and what it shows; one an app
+/// before v0.23 stored has only what the server needs.
+#[test]
+fn an_unsent_gif_survives_a_restart() {
+    let gif: Gif = serde_json::from_value(serde_json::json!({
+        "provider": "klipy", "slug": "katze--a1", "width": 200, "height": 150,
+        "url": "https://static.klipy.com/katze.gif",
+    }))
+    .unwrap();
+    let pick = GifPick {
+        slug: "katze--a1".into(),
+        query: "katze".into(),
+    };
+    let row = PendingMessage {
+        gif: Some(PickedGif {
+            pick: pick.clone(),
+            gif: Some(gif),
+        }),
+        ..PendingMessage::new(id(100), "Schau mal".into(), chrono::Utc::now())
+    };
+    let json = serde_json::to_string(&row.stored()).unwrap();
+    let back = PendingMessage::restored(serde_json::from_str(&json).unwrap());
+    assert_eq!(
+        (back.content, back.gif),
+        (row.content.clone(), row.gif.clone())
+    );
+    let mut before = serde_json::to_value(row.stored()).unwrap();
+    before["gif"] = serde_json::json!({"slug": "katze--a1", "query": "katze"});
+    let back = PendingMessage::restored(serde_json::from_value(before).unwrap());
+    assert_eq!(back.gif, Some(PickedGif { pick, gif: None }));
 }
 
 /// The live echo of my own message settles the queued send it names.
@@ -646,29 +702,43 @@ fn a_pending_send_names_its_stage_and_its_uploads() {
             content_type: "text/plain".into(),
             data: Default::default(),
             description: None,
+            voice: None,
         };
         3
     ];
     p.stage = SendStage::Upload;
     p.uploaded = vec![id(1)];
+    p.percent = 40;
     assert_eq!(p.upload_state(0), UploadState::Done);
-    assert_eq!(p.upload_state(1), UploadState::Uploading);
+    assert_eq!(p.upload_state(1), UploadState::Uploading { percent: 40 });
     assert_eq!(p.upload_state(2), UploadState::Waiting);
+    assert!(p.uploading());
+    // Waiting for the next try nothing goes up.
+    p.status = SendStatus::Queued;
+    assert_eq!(p.upload_state(0), UploadState::Done);
+    assert_eq!(p.upload_state(1), UploadState::Waiting);
+    assert!(p.uploading());
     // Failed on the second file: it stays going up, the third waits.
     p.status = SendStatus::Failed(SendError::Request {
         error: api(500, "internal", none.clone()),
         at: chrono::Utc::now(),
     });
-    assert_eq!(p.upload_state(1), UploadState::Uploading);
+    assert_eq!(p.upload_state(1), UploadState::Uploading { percent: 40 });
     assert_eq!(p.upload_state(2), UploadState::Waiting);
+    assert!(!p.uploading());
     // A retry that uploads again keeps those that arrived before done.
     p.status = SendStatus::Sending;
     p.arrived = 2;
     p.uploaded.clear();
     p.stage = SendStage::Presign;
-    assert_eq!(p.upload_state(0), UploadState::Uploading);
+    p.percent = 0;
+    assert_eq!(p.upload_state(0), UploadState::Uploading { percent: 0 });
     assert_eq!(p.upload_state(1), UploadState::Done);
     assert_eq!(p.upload_state(2), UploadState::Waiting);
+    // All up, the message itself goes: too late to stop it.
+    p.uploaded = vec![id(1), id(2), id(3)];
+    p.stage = SendStage::Bind;
+    assert!(!p.uploading());
 
     let rejected = api(
         422,
@@ -802,7 +872,7 @@ fn frames_queue_only_new_lives_of_others() {
     };
     s.session = Session::Authenticated(Box::new(
         serde_json::from_value(serde_json::json!({
-            "id": me.id, "email": "ich@example.test", "name": "Ich",
+            "id": me.id, "email": "ich@example.test", "name": "Ich", "username": "ich", "username_chosen": true,
             "email_verified": true, "created_at": "2026-10-01T00:00:00Z",
             "locale": "de",
         }))
@@ -980,10 +1050,26 @@ fn typing_text_is_german() {
     );
     let mut s = State::default();
     let now = Instant::now();
-    s.apply_typing(id(5), id(6), true, now);
+    s.apply_typing(id(5), id(6), Some(TypingStyle::Dots), now);
     assert_eq!(s.typing_text(id(5), now), "Jemand tippt…");
     assert!(s.prune_typing(now + TYPING_TTL));
     assert_eq!(s.typing_text(id(5), now), "");
+}
+
+/// GEL-81: someone's own style shows while only they type.
+#[test]
+fn a_typing_style_shows_while_one_person_types() {
+    let mut s = State::default();
+    let now = Instant::now();
+    assert_eq!(s.typing_style_in(id(5), now), None);
+    s.apply_typing(id(5), id(6), Some(TypingStyle::Pulse), now);
+    s.apply_typing(id(4), id(8), Some(TypingStyle::Still), now);
+    assert_eq!(s.typing_style_in(id(5), now), Some(TypingStyle::Pulse));
+    s.apply_typing(id(5), id(7), Some(TypingStyle::Still), now);
+    assert_eq!(s.typing_style_in(id(5), now), Some(TypingStyle::Dots));
+    s.apply_typing(id(5), id(6), None, now);
+    assert_eq!(s.typing_style_in(id(5), now), Some(TypingStyle::Still));
+    assert_eq!(s.typing_style_in(id(5), now + TYPING_TTL), None);
 }
 
 #[test]
@@ -1044,7 +1130,7 @@ fn a_seat_elsewhere_is_the_own_one_outside_this_call() {
     assert_eq!(s.seat_elsewhere(None), None, "signed out");
     s.session = Session::Authenticated(Box::new(
         serde_json::from_value(serde_json::json!({
-            "id": me, "email": "ich@example.test", "name": "Ich",
+            "id": me, "email": "ich@example.test", "name": "Ich", "username": "ich", "username_chosen": true,
             "email_verified": true, "created_at": "2026-10-01T00:00:00Z",
             "locale": "de",
         }))
@@ -1597,7 +1683,8 @@ fn workspace() -> State {
     me.id = id(5);
     s.session = Session::Authenticated(Box::new(me));
     let member = |n: u128, name: &str| {
-        serde_json::json!({"user_id": id(n), "name": name, "avatar_url": null,
+        serde_json::json!({"user_id": id(n), "name": name, "username": name.to_lowercase(), "deactivated": false,
+            "avatar_url": null,
             "role_ids": [], "joined_at": "2026-10-01T00:00:00Z", "status_text": null,
             "accent_color": null, "avatar_decoration": null, "role": "member"})
     };
@@ -1627,7 +1714,9 @@ fn workspace() -> State {
         author: None,
         excerpt: Some("m1".into()),
         has_attachment: false,
+        voice_ms: None,
         has_gif: false,
+        has_poll: false,
     });
     reply.author.id = id(3);
     history.upsert(reply);
@@ -1719,7 +1808,7 @@ fn an_ownership_move_names_the_new_owner() {
 fn a_join_adds_the_member_once() {
     let mut s = workspace();
     let row = |n: u128, name: &str| {
-        serde_json::json!({"k": "j", "member": {"user_id": id(n), "name": name,
+        serde_json::json!({"k": "j", "member": {"user_id": id(n), "name": name, "username": name.to_lowercase(), "deactivated": false,
             "avatar_url": null, "joined_at": "2026-11-17T10:00:00Z",
             "status_text": "neu hier", "accent_color": null,
             "avatar_decoration": null, "role": "member", "role_ids": []}})
@@ -1822,7 +1911,8 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
     s.dm_requests = Some(vec![dm(202, jonas, "Jonas")]);
     let card = |user: Uuid, name: &str| -> PublicProfile {
         serde_json::from_value(serde_json::json!({
-            "id": user, "name": name, "avatar_url": null,
+            "id": user, "name": name, "username": name.to_lowercase(), "deactivated": false,
+            "avatar_url": null,
             "created_at": "2026-10-01T00:00:00Z", "bio": "alt", "pronouns": null,
             "status_text": null, "accent_color": null, "banner_color": null,
             "banner_url": null, "avatar_decoration": null,
@@ -1845,7 +1935,7 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
     let members = &s.server_details[&id(1)].members;
     let row = &members[0];
     assert_eq!(row.name, "Jonas B.");
-    assert_eq!(row.username.as_deref(), Some("jonas.b"));
+    assert_eq!(row.username, "jonas.b");
     assert_eq!(row.avatar_url.as_deref(), Some("/a/jonas.png"));
     assert_eq!(row.status_text.as_deref(), Some("unterwegs"));
     assert_eq!(row.accent_color.as_deref(), Some("#336699"));
@@ -1927,7 +2017,8 @@ fn member_groups_list_online_members_under_their_role_shown_apart() {
     use crate::store::{MemberGroup, MemberHeading};
     let mut s = State::default();
     let member = |n: u128, name: &str, roles: &[u128]| {
-        serde_json::json!({"user_id": id(n), "name": name, "avatar_url": null,
+        serde_json::json!({"user_id": id(n), "name": name, "username": name.to_lowercase(), "deactivated": false,
+            "avatar_url": null,
             "role_ids": roles.iter().map(|r| id(*r)).collect::<Vec<_>>(),
             "joined_at": "2026-10-01T00:00:00Z", "status_text": null,
             "accent_color": null, "avatar_decoration": null, "role": "member"})
@@ -2011,7 +2102,7 @@ fn member_groups_list_online_members_under_their_role_shown_apart() {
 #[test]
 fn pending_requests_count_outside_the_window() {
     let now = chrono::Utc::now();
-    let person = |n: u128| serde_json::json!({"id": id(n), "name": "Jonas", "avatar_url": null});
+    let person = |n: u128| serde_json::json!({"id": id(n), "name": "Jonas", "username": "jonas", "avatar_url": null});
     let mut s = State::default();
     assert_eq!(s.pending_requests(), 0);
     s.friends = Some(

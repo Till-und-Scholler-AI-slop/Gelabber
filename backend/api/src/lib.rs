@@ -38,6 +38,7 @@ pub mod storage;
 pub mod telemetry;
 pub mod themes;
 pub mod token;
+pub mod typing_style;
 
 use axum::Router;
 use axum::extract::State;
@@ -73,12 +74,15 @@ pub fn app(state: AppState) -> Router {
     servers::audit::start(state.clone());
     operator::report_mail::start(state.clone());
     operator::measure::start(state.clone());
+    messages::scheduled::start(state.clone());
+    messages::polls::start(state.clone());
     // Everything under /api is a browser-facing JSON route and goes through
     // the CSRF check; /health, /ready and /metrics stay outside (GET only).
     let api = Router::new()
         .merge(auth::router())
         .merge(profile::router())
         .merge(presence::router())
+        .merge(typing_style::router())
         .merge(avatars::router())
         .merge(themes::router())
         .merge(servers::router())

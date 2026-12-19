@@ -59,8 +59,7 @@ pub fn color_hex(c: Color32) -> String {
 #[derive(Clone, Debug, Default)]
 pub struct CardPerson {
     pub name: String,
-    /// `None` until the profile is there, and from a v0.21 server (`Option`:
-    /// remove in v0.23).
+    /// `None` until the profile is there.
     pub username: Option<String>,
     pub avatar_url: Option<String>,
     pub banner_url: Option<String>,
@@ -382,7 +381,7 @@ impl Form {
     fn of(u: &User) -> Self {
         Self {
             name: u.name.clone(),
-            username: u.username.clone().unwrap_or_default(),
+            username: u.username.clone(),
             avatar_url: u.avatar_url.clone().unwrap_or_default(),
             bio: u.bio.clone().unwrap_or_default(),
             pronouns: u.pronouns.clone().unwrap_or_default(),
@@ -404,10 +403,7 @@ impl Form {
         let username = username::normalise(&self.username);
         ProfilePatch {
             name: (name != saved.name).then_some(name),
-            username: saved
-                .username
-                .as_ref()
-                .and_then(|old| (username != *old).then_some(username)),
+            username: (username != saved.username).then_some(username),
             avatar_url: differ(self.avatar_url.trim().to_owned(), &saved.avatar_url),
             bio: differ(norm(&self.bio), &saved.bio),
             pronouns: differ(norm(&self.pronouns), &saved.pronouns),
@@ -419,7 +415,7 @@ impl Form {
         }
     }
 
-    fn validate(&self, saved: &User) -> Vec<(&'static str, String)> {
+    fn validate(&self) -> Vec<(&'static str, String)> {
         let mut out = Vec::new();
         let text = |raw: &str, max: usize, multiline: bool| -> Option<&'static str> {
             let v = raw.replace("\r\n", "\n");
@@ -436,14 +432,7 @@ impl Form {
         };
         for (field, code) in [
             ("name", validate_name(&self.name)),
-            (
-                "username",
-                // A v0.21 server knows none (remove in v0.23).
-                saved
-                    .username
-                    .as_ref()
-                    .and_then(|_| username::validate(&self.username)),
-            ),
+            ("username", username::validate(&self.username)),
             ("avatar_url", validate_avatar_url(&self.avatar_url)),
             ("bio", text(&self.bio, BIO_MAX, true)),
             ("pronouns", text(&self.pronouns, PRONOUNS_MAX, false)),
@@ -590,6 +579,9 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
             }
         }
     }
+    if !crate::widgets::modal::any_open(ui.ctx()) {
+        crate::drops::form_takes(ui.ctx());
+    }
     if s.running.is_none()
         && let Some(file) = controls::dropped_image_on_page(ui.ctx())
     {
@@ -671,22 +663,19 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         save_clicked |= name.submitted;
         ui.add_space(20.0);
 
-        // A v0.21 server knows no usernames (remove in v0.23).
-        if user.username.is_some() {
-            let username = TextField::new("username", &mut form.username)
-                .label(auth::field_label_username())
-                // And an "@" typed before it.
-                .char_limit(username::USERNAME_MAX + 1)
-                .error(s.errors.field("username"))
-                .hint(Some(texts::profile_username_hint()))
-                .show(ui);
-            if username.response.changed() {
-                s.saved = false;
-                s.errors.clear_field("username");
-            }
-            save_clicked |= username.submitted;
-            ui.add_space(20.0);
+        let username = TextField::new("username", &mut form.username)
+            .label(auth::field_label_username())
+            // And an "@" typed before it.
+            .char_limit(username::USERNAME_MAX + 1)
+            .error(s.errors.field("username"))
+            .hint(Some(texts::profile_username_hint()))
+            .show(ui);
+        if username.response.changed() {
+            s.saved = false;
+            s.errors.clear_field("username");
         }
+        save_clicked |= username.submitted;
+        ui.add_space(20.0);
 
         // The picture: an lg avatar and its actions.
         controls::paint(
@@ -1088,7 +1077,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
     }
     if save_clicked && dirty && !busy {
         s.saved = false;
-        let fields = form.validate(&user);
+        let fields = form.validate();
         if fields.is_empty() {
             s.running = Some("save");
             app.client.update_profile(form.patch(&user));
@@ -1102,14 +1091,9 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
     // The preview sticks 24px under the top while the form scrolls.
     let person = CardPerson {
         name: preview_name,
-        username: user.username.as_ref().map(|saved| {
-            let typed = username::normalise(&form.username);
-            if typed.is_empty() {
-                saved.clone()
-            } else {
-                typed
-            }
-        }),
+        username: Some(username::normalise(&form.username))
+            .filter(|typed| !typed.is_empty())
+            .or_else(|| Some(user.username.clone())),
         avatar_url: preview_avatar,
         banner_url: user.banner_url.clone(),
         banner_color: Some(form.banner_color.clone()).filter(|v| !v.is_empty()),
@@ -1270,8 +1254,7 @@ mod tests {
     use parking_lot::Mutex;
 
     use crate::app::testkit::{
-        FakeApi, Reply, account, click, launcher, lena, lena_without_username, wait_for,
-        wait_for_path, wait_for_text,
+        FakeApi, Reply, click, launcher, lena, wait_for, wait_for_path, wait_for_text,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::screens::auth::tests::{input, type_into};
@@ -1491,19 +1474,5 @@ mod tests {
                     .is_some_and(|d| d.contains(text))
             });
         }
-    }
-
-    /// A v0.21 server knows no usernames: no field (remove in v0.23).
-    #[test]
-    fn without_usernames_the_page_has_no_field_for_one() {
-        let _config = TempConfig::new("profile-no-username");
-        let api = FakeApi::start(true, |method, path, _| {
-            account(&lena_without_username(), method, path)
-        });
-        let mut harness = launcher(&api, "/settings/profile");
-        wait_for(&mut harness, "the page", |h| {
-            h.query_by_label("Pronomen").is_some()
-        });
-        assert!(harness.query_by_label("Benutzername").is_none());
     }
 }

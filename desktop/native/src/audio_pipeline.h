@@ -16,12 +16,15 @@
 #include <api/field_trials_view.h>
 #include <api/media_stream_interface.h>
 #include <api/notifier.h>
+#include <audio/remix_resample.h>
 #include <audio/utility/audio_frame_operations.h>
+#include <common_audio/resampler/include/push_resampler.h>
 #include <modules/audio_processing/audio_buffer.h>
 #include <modules/audio_processing/include/audio_frame_proxies.h>
 #include <rtc_base/logging.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -253,6 +256,9 @@ namespace gelabber
 	class CaptureTransport : public webrtc::AudioTransport
 	{
 	public:
+		// Blocks of 10 ms, mono, 48 kHz (gm_capture_fn).
+		using Sink = void (*)(void* user, const float* samples, size_t count);
+
 		CaptureTransport(
 		  webrtc::AudioProcessing* apm,
 		  std::shared_ptr<gelabber::CaptureDsp> dsp,
@@ -264,6 +270,15 @@ namespace gelabber
 		void SetRender(webrtc::AudioTransport* transport)
 		{
 			render.store(transport);
+		}
+
+		// The lock is held while the sink runs, so the previous one is done
+		// and not called again once this returns.
+		void SetSink(Sink fn, void* user)
+		{
+			std::lock_guard lock(sinkMutex);
+			sink     = fn;
+			sinkUser = user;
 		}
 
 		int32_t RecordedDataIsAvailable(
@@ -333,6 +348,7 @@ namespace gelabber
 			apm->set_stream_key_pressed(keyPressed);
 			webrtc::ProcessAudioFrame(apm, &frame);
 			hub->Deliver(frame, stereo ? &stereoFrame : nullptr);
+			DeliverToSink();
 			return 0;
 		}
 
@@ -388,6 +404,23 @@ namespace gelabber
 		}
 
 	private:
+		static constexpr int kSinkRate        = 48000;
+		static constexpr size_t kSinkSamples = kSinkRate / 100;
+
+		void DeliverToSink()
+		{
+			std::lock_guard lock(sinkMutex);
+			if (!sink)
+				return;
+			sinkFrame.SetSampleRateAndChannelSize(kSinkRate);
+			sinkFrame.num_channels_ = 1;
+			webrtc::voe::RemixAndResample(frame, &sinkResampler, &sinkFrame);
+			const int16_t* data = sinkFrame.data();
+			for (size_t i = 0; i < kSinkSamples; ++i)
+				sinkSamples[i] = static_cast<float>(data[i]) / 32768.0f;
+			sink(sinkUser, sinkSamples.data(), kSinkSamples);
+		}
+
 		static void ApplyGain(webrtc::AudioFrame& target, float gain)
 		{
 			if (gain == 1.0f || target.muted())
@@ -405,6 +438,12 @@ namespace gelabber
 		// Capture thread only.
 		webrtc::AudioFrame frame;
 		webrtc::AudioFrame stereoFrame;
+		std::mutex sinkMutex;
+		Sink sink{ nullptr };
+		void* sinkUser{ nullptr };
+		webrtc::AudioFrame sinkFrame;
+		webrtc::PushResampler<int16_t> sinkResampler;
+		std::array<float, kSinkSamples> sinkSamples{};
 	};
 
 	// The platform audio device module as the engine's voice pipeline sees

@@ -231,6 +231,26 @@ export const ROLE_HEX: Readonly<Record<PaletteColor, string>> = {
   indigo: "#8f9cf2",
   fuchsia: "#d77fe0",
 };
+/** Code in messages (GEL-334), by the theme's mode. Every built-in theme
+ * takes them as they are; a custom one keeps them readable on its panel. */
+const CODE_HEX = {
+  dark: {
+    keyword: "#c9a8f5",
+    string: "#9bd18b",
+    comment: "#9fa8ae",
+    number: "#f2ab78",
+    function: "#82bdf2",
+    punctuation: "#b3bcc2",
+  },
+  light: {
+    keyword: "#7a3fb0",
+    string: "#2f6b2a",
+    comment: "#5f666c",
+    number: "#9a4510",
+    function: "#1f5fa8",
+    punctuation: "#50575d",
+  },
+};
 export function derivedColors(theme: ThemeDefinition) {
   const c = theme.colors,
     dark = theme.mode === "dark";
@@ -303,6 +323,9 @@ export function derivedColors(theme: ThemeDefinition) {
           : null,
       ]),
     ) as Record<PaletteColor, string | null>,
+    code: Object.entries(CODE_HEX[theme.mode]).map(
+      ([kind, hex]) => [kind, ensureContrast(hex, [c.panel])] as const,
+    ),
     tiles: TILE_HUES.map((hue) => {
       const tile = dark ? hsl(hue, 0.3, 0.3) : hsl(hue, 0.45, 0.85);
       for (let step = 0; step <= 100; step += 5) {
@@ -420,6 +443,9 @@ export function themeVariables(theme: ThemeDefinition): Record<string, string> {
         [`--lr-role-${color}-name`, hex ?? "inherit"],
         [`--lr-role-${color}-dot`, hex ? "none" : "inline-block"],
       ]),
+    ),
+    ...Object.fromEntries(
+      d.code.map(([kind, hex]) => [`--lr-code-${kind}`, hex]),
     ),
     "--font-sans": "var(--lr-font)",
     // Tailwind's rounded-* utilities follow the theme style too.

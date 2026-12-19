@@ -180,7 +180,7 @@ pub async fn create(
     identity: &Identity<'_>,
     takeover: Option<Uuid>,
     name: &str,
-    username: Option<&str>,
+    username: &str,
     locale: Locale,
 ) -> Result<(User, Vec<Vec<u8>>), ApiError> {
     let email = identity.email.ok_or(ApiError::OidcEmailUnverified)?;
@@ -190,11 +190,11 @@ pub async fn create(
             Vec::new(),
         ),
         Some(id) => {
-            let (username, chosen) = username::for_account(conn, username, name, Some(id)).await?;
+            username::claim(conn, username, Some(id)).await?;
             let account = sqlx::query_as::<_, User>(
                 "UPDATE users SET name = $2, password_hash = NULL, registration_pending = false, \
                      email_verified_at = now(), locale = $3, username = $4, \
-                     username_chosen = $5, updated_at = now() \
+                     username_chosen = true, updated_at = now() \
                  WHERE id = $1 AND registration_pending AND email_verified_at IS NULL \
                      AND disabled_at IS NULL \
                  RETURNING id, email, name, username, username_chosen, avatar_url, created_at, \
@@ -204,7 +204,6 @@ pub async fn create(
             .bind(name)
             .bind(locale)
             .bind(username)
-            .bind(chosen)
             .fetch_optional(&mut *conn)
             .await
             .map_err(|err| {

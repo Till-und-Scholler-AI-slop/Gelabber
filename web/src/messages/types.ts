@@ -9,6 +9,14 @@ export type MessageAuthor = {
   deleted?: boolean;
 };
 
+/** What the sender's client says of a voice message (GEL-309). */
+export type Voice = {
+  /** 1 to 600 000. */
+  duration_ms: number;
+  /** Base64 of 64 to 128 bytes, each the loudness of an equal part. */
+  waveform: string;
+};
+
 export type Attachment = {
   id: string;
   filename: string;
@@ -26,6 +34,8 @@ export type Attachment = {
   thumbnail?: boolean;
   /** Alt text the uploader wrote (#575), 1–1000 characters. */
   description?: string;
+  /** A voice message; absent on every other file. */
+  voice?: Voice;
   /** Client-only: local object URL while the PUT is still in flight. */
   preview_url?: string;
   /** Client-only: where this file of an unsent message stands. */
@@ -47,7 +57,7 @@ export type Message = {
   edited_at: string | null;
   attachments: Attachment[];
   reactions: Reaction[];
-  /** A GIF message (empty content, no attachments). */
+  /** A GIF, shown below the text if there is any; never with attachments. */
   gif?: Gif | null;
   /** Users the message mentions, as the server resolved them (mentions.ts). */
   mentions: string[];
@@ -58,6 +68,12 @@ export type Message = {
   mention_roles?: string[];
   /** The message this one answers; absent when it answers none. */
   reply?: Reply | null;
+  /** A poll, its question in `content` (GEL-90). A server before v0.23 sends
+   *  none. */
+  poll?: Poll;
+  /** A line the server wrote itself (GEL-90); `content` says it for a client
+   *  that does not know its `kind`. */
+  system?: SystemMessage;
   /** Link previews (#254), added by an edit event after sending. */
   previews?: LinkPreview[];
   /** The sender's attempt id, echoed by the create response and its live
@@ -72,6 +88,30 @@ export type Message = {
   mentioned_now?: string[];
 };
 
+export type PollAnswer = { text: string; votes: number };
+
+export type Poll = {
+  answers: PollAnswer[];
+  multiple: boolean;
+  /** People who voted, whatever number of answers each chose. */
+  voters: number;
+  ends_at: string;
+  /** When it ended; null while it runs. */
+  ended_at: string | null;
+  /** The answers the reader chose, by index. Absent from an event that goes
+   *  to everyone: what is known stays (`newerMessage`). */
+  mine?: number[];
+  /** Client-only: the revision `mine` is from, once a newer message without
+   *  one took it over. */
+  mine_at?: number;
+};
+
+export type SystemMessage = {
+  kind: string;
+  /** Plain texts, by the kind's own names (`system.ts`). */
+  params: Record<string, unknown>;
+};
+
 /** Preview of an answered message. A deleted original is only
  *  `{ id, deleted: true }`. */
 export type Reply = {
@@ -84,7 +124,11 @@ export type Reply = {
   author?: { id: string; name: string; deleted?: boolean };
   excerpt?: string;
   has_attachment?: boolean;
+  /** The original is a voice message of this length. */
+  voice_ms?: number;
   has_gif?: boolean;
+  /** `excerpt` is a poll's question, plain text (GEL-90). */
+  has_poll?: boolean;
 };
 
 /** Characters of the original the server puts in `excerpt`. */
@@ -93,31 +137,48 @@ export const REPLY_EXCERPT_MAX = 100;
 /** Same rule as the server (`replies::excerpt`): one line, spoilers
  *  hidden, cut after REPLY_EXCERPT_MAX without splitting a mention token. */
 export function replyExcerpt(content: string): string {
-  const parts = content.split(/\s+/).filter(Boolean).join(" ").split("||");
+  const parts = oneLine(content).split("||");
   const line = parts
     .map((part, index) =>
       index % 2 === 0 ? part : index + 1 < parts.length ? "▒▒▒" : `||${part}`,
     )
     .join("");
-  const chars = Array.from(line);
-  if (chars.length <= REPLY_EXCERPT_MAX) return line;
-  let cut = chars.slice(0, REPLY_EXCERPT_MAX).join("");
+  let cut = Array.from(line).slice(0, REPLY_EXCERPT_MAX).join("");
+  if (cut === line) return line;
   const token = cut.lastIndexOf("<@");
   if (token >= 0 && !cut.slice(token).includes(">")) cut = cut.slice(0, token);
   return `${cut}…`;
 }
 
+const oneLine = (content: string) =>
+  content.split(/\s+/).filter(Boolean).join(" ");
+
+/** The same for text without markup, a poll's question or the server's own
+ *  line: nothing in it is a spoiler or a mention. */
+function plainExcerpt(content: string): string {
+  const line = oneLine(content);
+  const cut = Array.from(line).slice(0, REPLY_EXCERPT_MAX).join("");
+  return cut === line ? line : `${cut}…`;
+}
+
+/** The preview of a message that is there: its author is known. */
+export type AnsweredMessage = Reply & Required<Pick<Reply, "author">>;
+
 /** The preview a reply to `original` shows before the server answers. */
-export function replyTo(original: Message): Reply {
+export function replyTo(original: Message): AnsweredMessage {
   return {
     id: original.id,
     deleted: false,
     author: original.author.deleted
       ? { id: original.author.id, name: original.author.name, deleted: true }
       : { id: original.author.id, name: original.author.name },
-    excerpt: replyExcerpt(original.content),
+    excerpt: (original.poll || original.system ? plainExcerpt : replyExcerpt)(
+      original.content,
+    ),
     has_attachment: original.attachments.length > 0,
+    voice_ms: original.attachments[0]?.voice?.duration_ms,
     has_gif: Boolean(original.gif),
+    ...(original.poll ? { has_poll: true } : {}),
   };
 }
 
@@ -145,7 +206,9 @@ export function asReply(value: unknown): Reply | null {
     author,
     excerpt: typeof reply.excerpt === "string" ? reply.excerpt : "",
     has_attachment: reply.has_attachment === true,
+    voice_ms: typeof reply.voice_ms === "number" ? reply.voice_ms : undefined,
     has_gif: reply.has_gif === true,
+    ...(reply.has_poll === true ? { has_poll: true } : {}),
   };
 }
 
@@ -295,6 +358,7 @@ export type PresignRequest = {
   filename: string;
   content_type: string;
   size: number;
+  voice?: Voice;
 };
 
 export type PresignResponse = {

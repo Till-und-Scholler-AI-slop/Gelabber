@@ -11,7 +11,8 @@ use std::collections::HashMap;
 use egui::{Id, Order, Rangef, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::store::RequestKind;
 use gelabber_client::{
-    ChannelKind, FriendAction, Message, Notice, NotificationLevel, RequestEvent, SettingScope,
+    Attachment, ChannelKind, FriendAction, Message, Notice, NotificationLevel, RequestEvent,
+    SettingScope,
 };
 use gelabber_i18n::{chat, shell};
 use uuid::Uuid;
@@ -282,8 +283,8 @@ impl MessageToasts {
     }
 }
 
-/// `previewText`: whitespace collapsed, at most 140 characters.
-pub fn preview_text(content: &str, has_attachment: bool, gif: bool) -> String {
+/// `messagePreview`: whitespace collapsed, at most 140 characters.
+pub fn preview_text(content: &str, files: &[Attachment], gif: bool) -> String {
     let trimmed = content.split_whitespace().collect::<Vec<_>>().join(" ");
     if !trimmed.is_empty() {
         let chars: Vec<char> = trimmed.chars().collect();
@@ -295,7 +296,9 @@ pub fn preview_text(content: &str, has_attachment: bool, gif: bool) -> String {
     }
     if gif {
         "GIF".into()
-    } else if has_attachment {
+    } else if let Some(voice) = files.iter().find_map(|f| f.voice.as_ref()) {
+        voice.name()
+    } else if !files.is_empty() {
         chat::notify_file().into()
     } else {
         chat::notify_new_message().into()
@@ -546,7 +549,7 @@ fn operator_toasts(app: &AppCtx, seen: &mut u64) -> Vec<Incoming> {
                 mentioned: false,
                 preview: preview_text(
                     &crate::screens::chat::markdown::plain_text(&arrival.message.content),
-                    false,
+                    &[],
                     false,
                 ),
                 source: Source::Operator,
@@ -742,11 +745,8 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
             }
         };
         let preview = preview_text(
-            &mentions::readable(
-                &crate::screens::chat::markdown::plain_text(&message.content),
-                &names,
-            ),
-            !message.attachments.is_empty(),
+            &crate::screens::chat::poll::one_line(message, &names, &mentions::known_channels(s)),
+            &message.attachments,
             message.gif.is_some(),
         );
         Some(Incoming {
@@ -1378,16 +1378,25 @@ mod tests {
 
     #[test]
     fn previews_like_the_web() {
-        assert_eq!(preview_text("  a \n b ", false, false), "a b");
-        assert_eq!(preview_text("", true, false), "Datei");
-        assert_eq!(preview_text("", false, true), "GIF");
-        assert_eq!(preview_text("", false, false), "Neue Nachricht");
+        assert_eq!(preview_text("  a \n b ", &[], false), "a b");
+        assert_eq!(preview_text("", &[Attachment::default()], false), "Datei");
+        assert_eq!(preview_text("", &[], true), "GIF");
+        assert_eq!(preview_text("", &[], false), "Neue Nachricht");
+        let voice = Attachment {
+            voice: Some(gelabber_client::Voice::new(42_000, &[0; 100])),
+            ..Attachment::default()
+        };
+        assert_eq!(preview_text("", &[voice], false), "Sprachnachricht (0:42)");
         let long = "x".repeat(200);
-        assert_eq!(preview_text(&long, false, false).chars().count(), 138);
+        assert_eq!(preview_text(&long, &[], false).chars().count(), 138);
         let id = Uuid::from_u128(7);
         let names = HashMap::from([(id.to_string(), "Lena".to_owned())]);
         assert_eq!(
-            mentions::readable(&format!("hi <@{id}> <@{}>", Uuid::from_u128(8)), &names),
+            mentions::readable(
+                &format!("hi <@{id}> <@{}>", Uuid::from_u128(8)),
+                &names,
+                &HashMap::new()
+            ),
             "hi @Lena @Unbekannt"
         );
     }
@@ -1409,7 +1418,7 @@ mod tests {
         const DM: &str = "00000000-0000-4000-8000-0000000000d1";
 
         fn jonas() -> Value {
-            json!({"id": JONAS, "name": "Jonas", "avatar_url": null})
+            json!({"id": JONAS, "name": "Jonas", "username": "jonas", "avatar_url": null})
         }
 
         /// A stand-in API with a gateway that takes both accepts; the app

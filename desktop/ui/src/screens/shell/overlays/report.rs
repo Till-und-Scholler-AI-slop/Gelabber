@@ -478,7 +478,8 @@ mod tests {
                 ("GET", p) if p == format!("/servers/{HOME}") => {
                     let mut detail = workspace(method, path)?.body;
                     detail["members"].as_array_mut()?.push(json!({
-                        "user_id": JONAS, "name": "Jonas", "avatar_url": null,
+                        "user_id": JONAS, "name": "Jonas", "username": "jonas", "deactivated": false,
+                        "avatar_url": null,
                         "joined_at": "2026-01-02T00:00:00Z", "status_text": null,
                         "accent_color": null, "avatar_decoration": null, "role": "member",
                         "role_ids": []

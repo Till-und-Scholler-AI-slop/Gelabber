@@ -3,6 +3,8 @@
 //! The pages carry the same words (`web/src/messages/notificationPrivacy.ts`,
 //! `web/src/messages/mentions.ts`, `web/public/sw.js`).
 
+use chrono::{DateTime, Utc};
+
 use super::Locale;
 
 /// Title of a hidden notification (#268): who wrote, nothing else.
@@ -100,6 +102,14 @@ pub fn reacted(locale: Locale, who: &str, emoji: &str, others: i64) -> String {
         (Locale::En, 0) => format!("{who} reacted with {emoji} to your message"),
         (Locale::En, 1) => format!("{who} and 1 other reacted with {emoji} to your message"),
         (Locale::En, n) => format!("{who} and {n} others reacted with {emoji} to your message"),
+    }
+}
+
+/// A poll as a push previews it (GEL-90): as `row.poll` in both clients.
+pub fn poll(locale: Locale, question: &str) -> String {
+    match locale {
+        Locale::De => format!("Umfrage: {question}"),
+        Locale::En => format!("Poll: {question}"),
     }
 }
 
@@ -202,6 +212,24 @@ pub fn unknown_role(locale: Locale) -> &'static str {
     }
 }
 
+/// A linked channel that not everyone in the conversation sees (GEL-338),
+/// without the `#`.
+pub fn unknown_channel(locale: Locale) -> &'static str {
+    match locale {
+        Locale::De => "unbekannter Kanal",
+        Locale::En => "unknown channel",
+    }
+}
+
+/// A time written in a message (GEL-338).
+pub fn time(locale: Locale, at: DateTime<Utc>) -> String {
+    let format = match locale {
+        Locale::De => "%d.%m.%Y, %H:%M UTC",
+        Locale::En => "%d/%m/%Y, %H:%M UTC",
+    };
+    at.format(format).to_string()
+}
+
 /// A message that is only a GIF.
 pub fn gif(locale: Locale) -> &'static str {
     match locale {
@@ -215,6 +243,18 @@ pub fn file(locale: Locale) -> &'static str {
     match locale {
         Locale::De => "Datei",
         Locale::En => "File",
+    }
+}
+
+/// A voice message (GEL-309) with its length, as the pages say it
+/// (`voiceMessage.excerpt` in web/src/i18n/catalogs/chat.ts). Whole seconds,
+/// rounded, at least one.
+pub fn voice_message(locale: Locale, duration_ms: i32) -> String {
+    let seconds = ((duration_ms + 500) / 1000).max(1);
+    let length = format!("{}:{:02}", seconds / 60, seconds % 60);
+    match locale {
+        Locale::De => format!("Sprachnachricht ({length})"),
+        Locale::En => format!("Voice message ({length})"),
     }
 }
 
@@ -266,6 +306,23 @@ mod tests {
         assert_eq!(unknown_role(en), "unknown role");
         assert_eq!(gif(en), "GIF");
         assert_eq!(file(en), "File");
+    }
+
+    #[test]
+    fn a_voice_message_names_its_length() {
+        for (ms, length) in [
+            (1, "0:01"),
+            (41_499, "0:41"),
+            (41_500, "0:42"),
+            (59_600, "1:00"),
+            (600_000, "10:00"),
+        ] {
+            assert_eq!(
+                voice_message(Locale::De, ms),
+                format!("Sprachnachricht ({length})")
+            );
+        }
+        assert_eq!(voice_message(Locale::En, 42_000), "Voice message (0:42)");
     }
 
     #[test]

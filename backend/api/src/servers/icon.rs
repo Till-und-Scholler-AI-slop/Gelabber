@@ -13,9 +13,7 @@
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, State};
-use axum::http::HeaderValue;
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
-use axum::response::{IntoResponse, Json, Response};
+use axum::response::{Json, Response};
 use axum::routing::{get, put};
 use uuid::Uuid;
 
@@ -25,7 +23,6 @@ use crate::error::ApiError;
 use crate::limits;
 use crate::path::Id;
 use crate::state::AppState;
-use crate::storage::StoreError;
 
 use super::access;
 use super::audit::{self, Action, Entry};
@@ -233,28 +230,13 @@ async fn download(
     let (Ok(server), Ok(file)) = (Uuid::parse_str(&server), Uuid::parse_str(&file)) else {
         return Err(ApiError::NotFound);
     };
-    let (_, bytes) = match state.store.fetch(&object_key(server, file)).await {
-        Ok(object) => object,
-        Err(StoreError::NotFound) => return Err(ApiError::NotFound),
-        Err(err) => return Err(avatars::store_internal(err)),
-    };
-    // Only what the bytes prove, never the stored header.
-    let content_type = avatars::sniff(&bytes).ok_or(ApiError::NotFound)?;
-    if !crate::image_size::fits(&bytes, AVATAR_MAX_EDGE, AVATAR_MAX_EDGE) {
-        return Err(ApiError::NotFound);
-    }
-    Ok((
-        [
-            (CONTENT_TYPE, HeaderValue::from_static(content_type)),
-            (
-                CACHE_CONTROL,
-                HeaderValue::from_static("private, max-age=31536000, immutable"),
-            ),
-            (X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
-        ],
-        bytes,
+    avatars::stored_image(
+        &state,
+        &object_key(server, file),
+        AVATAR_MAX_EDGE,
+        AVATAR_MAX_EDGE,
     )
-        .into_response())
+    .await
 }
 
 #[cfg(test)]

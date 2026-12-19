@@ -1,5 +1,5 @@
 use crate::http::ApiError;
-use crate::models::{GifPick, ReplyTo, Timestamp};
+use crate::models::{NewMessage, PickedGif, ReplyAuthor, ReplyTo, Timestamp};
 use gelabber_i18n::chat;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -11,7 +11,7 @@ pub struct PendingMessage {
     pub channel_id: Uuid,
     pub content: String,
     pub reply: Option<ReplyTo>,
-    pub gif: Option<GifPick>,
+    pub gif: Option<PickedGif>,
     pub files: Vec<OutgoingFile>,
     pub created_at: Timestamp,
     pub status: SendStatus,
@@ -22,6 +22,11 @@ pub struct PendingMessage {
     /// How many files ever arrived: a retry that uploads them again keeps
     /// them marked as done until it gets there (`markUpload`).
     pub arrived: usize,
+    /// How much of the file going up has left, in whole percents.
+    pub percent: u8,
+    /// How often an upload broke off since the user last sent it, while the
+    /// gateway was open (GEL-307).
+    pub breaks: u8,
 }
 
 impl PendingMessage {
@@ -38,15 +43,58 @@ impl PendingMessage {
             stage: SendStage::Bind,
             uploaded: Vec::new(),
             arrived: 0,
+            percent: 0,
+            breaks: 0,
         }
     }
 
+    /// What its request says, with its files' ids and without its nonce.
+    pub(crate) fn body(&self, ids: Vec<Uuid>) -> NewMessage {
+        let attachment_descriptions = self
+            .files
+            .iter()
+            .zip(&ids)
+            .filter_map(|(file, id)| {
+                let text = file.description.as_deref()?.trim();
+                (!text.is_empty()).then(|| (*id, text.to_owned()))
+            })
+            .collect();
+        NewMessage {
+            content: self.content.clone(),
+            attachment_ids: self.gif.is_none().then_some(ids),
+            attachment_descriptions,
+            gif: self.gif.as_ref().map(|g| g.pick.clone()),
+            reply_to: self.reply.as_ref().map(|r| r.id),
+            reply_mention: self.reply.as_ref().map(|r| r.mention),
+            nonce: None,
+            poll: None,
+        }
+    }
+
+    /// [`crate::Message::text_editable`] once it is sent.
+    pub fn text_editable(&self) -> bool {
+        let voice = self.files.first().is_some_and(|f| f.voice.is_some());
+        !voice && (self.gif.is_none() || !self.content.is_empty())
+    }
+
+    /// Files are still missing on the server and it goes by itself: "Abbrechen"
+    /// stops it ([`crate::Client::stop_upload`]).
+    pub fn uploading(&self) -> bool {
+        !self.stopped() && self.gif.is_none() && self.uploaded.len() < self.files.len()
+    }
+
     /// File `index` (`attachment.upload`): arrived, going up now, or
-    /// waiting for the ones before it. A failure keeps the marks where it
-    /// stopped, as the web does: the file it failed on still goes up.
+    /// waiting for the ones before it or, queued, for the next try. A
+    /// failure keeps the marks where it stopped, as the web does: the file
+    /// it failed on still goes up.
     pub fn upload_state(&self, index: usize) -> UploadState {
         if index == self.uploaded.len() && self.stage != SendStage::Bind {
-            UploadState::Uploading
+            if self.status == SendStatus::Queued {
+                return UploadState::Waiting;
+            }
+            UploadState::Uploading {
+                percent: self.percent,
+            }
         } else if index < self.uploaded.len().max(self.arrived) {
             UploadState::Done
         } else {
@@ -66,13 +114,14 @@ impl PendingMessage {
             nonce: self.nonce,
             channel_id: self.channel_id,
             content: self.content.clone(),
-            reply_to: self.reply.map(|r| r.id),
-            reply_mention: self.reply.is_none_or(|r| r.mention),
+            reply_to: self.reply.as_ref().map(|r| r.id),
+            reply_mention: self.reply.as_ref().is_none_or(|r| r.mention),
+            reply_author: self.reply.as_ref().map(|r| r.author.clone()),
             gif: self.gif.clone(),
             created_at: self.created_at,
             stage: self.stage,
             status: self.status.clone(),
-            files: self.files.iter().map(|f| f.filename.clone()).collect(),
+            files: self.files.iter().map(OutgoingFile::shown_name).collect(),
         }
     }
 
@@ -98,6 +147,7 @@ impl PendingMessage {
             reply: stored.reply_to.map(|id| ReplyTo {
                 id,
                 mention: stored.reply_mention,
+                author: stored.reply_author.unwrap_or_default(),
             }),
             gif: stored.gif,
             files: Vec::new(),
@@ -106,6 +156,8 @@ impl PendingMessage {
             stage: stored.stage,
             uploaded: Vec::new(),
             arrived: 0,
+            percent: 0,
+            breaks: 0,
         }
     }
 }
@@ -149,6 +201,9 @@ pub enum SendError {
     /// Back after a restart without its files, whose bytes are not kept:
     /// their names.
     FilesLost(Vec<String>),
+    /// "Abbrechen" while its files went up, and the composer had no room
+    /// for them.
+    Stopped,
 }
 
 /// What the app keeps of an unsent message across a restart, per account:
@@ -164,8 +219,11 @@ pub struct StoredSend {
     /// before reads as one that does, as the server takes a missing one.
     #[serde(default = "mentions")]
     pub reply_mention: bool,
+    /// Whom the reply answers; none in a send stored before v0.23.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gif: Option<GifPick>,
+    pub reply_author: Option<ReplyAuthor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gif: Option<PickedGif>,
     pub created_at: Timestamp,
     #[serde(default)]
     pub stage: SendStage,
@@ -215,11 +273,12 @@ impl SendStage {
     }
 }
 
-/// One file of a pending send (`upload: "waiting" | "uploading" | "done"`).
+/// One file of a pending send (`upload: "waiting" | "uploading" | "done"`,
+/// `progress`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UploadState {
     Waiting,
-    Uploading,
+    Uploading { percent: u8 },
     Done,
 }
 
@@ -266,4 +325,6 @@ pub struct OutgoingFile {
     pub data: std::sync::Arc<Vec<u8>>,
     /// The picture's alt text (#575), written before sending.
     pub description: Option<String>,
+    /// The file is a voice message (GEL-309).
+    pub voice: Option<crate::Voice>,
 }

@@ -3,17 +3,17 @@
 //! as a reaction. The picker opens with the most used ones.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 use egui::Id;
+use gelabber_client::parse_emoji_token;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::screens::settings::prefs;
+use crate::platform::account_file::AccountFile;
 
 /// Per account, like `user-volumes.json`; not `settings.json`, which holds
 /// device settings without an account.
-pub(crate) const FILE: &str = "emoji-usage.json";
+static FILE: AccountFile = AccountFile::new("emoji-usage.json");
 /// `HALF_LIFE_MS`: a use counts half after 30 days, so one use today beats
 /// three two months ago.
 pub const HALF_LIFE_MS: f64 = 2_592_000_000.0;
@@ -162,9 +162,10 @@ fn now_ms() -> i64 {
 }
 
 /// `recordEmojiUse`: counts one use for `account` and queues the file's
-/// write. Nothing is counted for nobody (the nil id of a signed-out app).
+/// write. Nothing is counted for nobody (the nil id of a signed-out app),
+/// nor is a server's own emoji, which the other servers do not have.
 pub fn record(ctx: &egui::Context, account: Uuid, emoji: &str, kind: Use) {
-    if emoji.is_empty() || account.is_nil() {
+    if emoji.is_empty() || account.is_nil() || parse_emoji_token(emoji).is_some() {
         return;
     }
     let usage = with_usage(ctx, account, |usage| {
@@ -180,41 +181,11 @@ pub fn ranked(ctx: &egui::Context, account: Uuid, kind: Option<Use>, limit: usiz
     with_usage(ctx, account, |usage| rank(usage, kind, limit, now))
 }
 
-fn read_file() -> Map<String, Value> {
-    prefs::config_file(FILE)
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default()
-}
-
-/// The whole file as this process last queued it, so that a queued write of
-/// one account never drops another's, and an account read again before
-/// that write landed still finds its uses.
-static WRITTEN: parking_lot::Mutex<Option<(PathBuf, Map<String, Value>)>> =
-    parking_lot::Mutex::new(None);
-
 fn load(account: Uuid) -> Usage {
-    let key = account.to_string();
-    let path = prefs::config_file(FILE);
-    let written = WRITTEN.lock();
-    match &*written {
-        Some((at, all)) if Some(at) == path.as_ref() => {
-            parse(all.get(&key).unwrap_or(&Value::Null))
-        }
-        _ => parse(read_file().get(&key).unwrap_or(&Value::Null)),
-    }
+    parse(&FILE.load(account))
 }
 
 fn save(account: Uuid, usage: &Usage) {
-    let Some(path) = prefs::config_file(FILE) else {
-        return;
-    };
-    let mut written = WRITTEN.lock();
-    let all = match &mut *written {
-        Some((at, all)) if *at == path => all,
-        slot => &mut slot.insert((path.clone(), read_file())).1,
-    };
     let entries: Map<String, Value> = usage
         .iter()
         .map(|(emoji, e)| {
@@ -224,15 +195,7 @@ fn save(account: Uuid, usage: &Usage) {
             )
         })
         .collect();
-    if entries.is_empty() {
-        all.remove(&account.to_string());
-    } else {
-        all.insert(account.to_string(), Value::Object(entries));
-    }
-    let text = serde_json::to_vec_pretty(&Value::Object(all.clone())).unwrap_or_default();
-    // Off the UI thread and in order; a failed write only loses the history
-    // on restart.
-    crate::platform::paths::write_latest(path, text, false);
+    FILE.save(account, (!entries.is_empty()).then(|| entries.into()));
 }
 
 #[cfg(test)]
@@ -384,7 +347,8 @@ mod tests {
         // Both accounts are in the one file.
         while !crate::platform::paths::flush(Duration::from_secs(1)) {}
         let saved: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(config.dir.join(FILE)).unwrap()).unwrap();
+            serde_json::from_slice(&std::fs::read(config.dir.join("emoji-usage.json")).unwrap())
+                .unwrap();
         assert_eq!(
             parse(&saved[a.to_string()]).keys().collect::<Vec<_>>(),
             ["👍"]

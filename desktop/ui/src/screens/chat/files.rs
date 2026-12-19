@@ -9,34 +9,9 @@ use gelabber_client::{AttachmentLimits, OutgoingFile};
 const FILENAME_MAX: usize = 255;
 const ATTACHMENTS_MAX: usize = 10;
 
-const ALLOWED_TYPES: [&str; 23] = [
-    "image/jpeg",
-    "image/png",
-    "image/gif",
-    "image/webp",
-    "application/pdf",
-    "text/plain",
-    "text/markdown",
-    "text/csv",
-    "application/json",
-    "application/zip",
-    "application/gzip",
-    "application/x-tar",
-    "application/x-7z-compressed",
-    "audio/mpeg",
-    "audio/wav",
-    "audio/ogg",
-    "audio/flac",
-    "audio/mp4",
-    "audio/aac",
-    "audio/webm",
-    "video/mp4",
-    "video/webm",
-    "video/quicktime",
-];
-
 /// Source code and other text: stored as text/plain, the name keeps the
-/// extension. HTML and SVG are deliberately absent.
+/// extension. HTML, SVG and XML are deliberately absent: they are only ever a
+/// download, never a preview.
 const TEXT_EXTENSIONS: &[&str] = &[
     "txt", "log", "ini", "cfg", "conf", "toml", "yaml", "yml", "env", "rs", "py", "js", "mjs",
     "cjs", "ts", "tsx", "jsx", "c", "h", "cc", "cpp", "hpp", "cs", "java", "kt", "go", "rb", "php",
@@ -44,13 +19,21 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "nix", "zig", "hs", "ex", "exs", "dart", "r", "pl", "vue", "svelte", "gradle", "lock",
 ];
 
-/// `EXT_TYPE`.
-fn ext_type(ext: &str) -> Option<&'static str> {
-    Some(match ext {
+/// `inferContentType`: the type to declare for a file of this name. A type
+/// the API does not know is attached like any and only ever a download
+/// (GEL-305).
+fn content_type(name: &str) -> &'static str {
+    let ext = match name.rsplit_once('.') {
+        Some((_, ext)) => ext.to_lowercase(),
+        None => String::new(),
+    };
+    match ext.as_str() {
         "jpg" | "jpeg" => "image/jpeg",
         "png" => "image/png",
         "gif" => "image/gif",
         "webp" => "image/webp",
+        "heic" => "image/heic",
+        "heif" => "image/heif",
         "pdf" => "application/pdf",
         "md" | "markdown" => "text/markdown",
         "csv" => "text/csv",
@@ -70,50 +53,7 @@ fn ext_type(ext: &str) -> Option<&'static str> {
         "webm" => "video/webm",
         "mov" => "video/quicktime",
         other if TEXT_EXTENSIONS.contains(&other) => "text/plain",
-        _ => return None,
-    })
-}
-
-/// What a browser would say of a file it may not send: the system's type
-/// for common names, so the note says "nicht erlaubt", not "fehlt".
-fn system_type(name: &str) -> &'static str {
-    let ext = name.rsplit('.').next().unwrap_or_default().to_lowercase();
-    match ext.as_str() {
-        "html" | "htm" => "text/html",
-        "svg" => "image/svg+xml",
-        "bmp" => "image/bmp",
-        "tif" | "tiff" => "image/tiff",
-        "heic" => "image/heic",
-        "exe" => "application/x-msdownload",
-        "doc" => "application/msword",
-        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "xls" => "application/vnd.ms-excel",
-        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "odt" => "application/vnd.oasis.opendocument.text",
-        "iso" => "application/x-iso9660-image",
-        "avi" => "video/x-msvideo",
-        "mkv" => "video/x-matroska",
-        _ => "",
-    }
-}
-
-/// `inferContentType`: a known `given` type, else the extension's; a file
-/// from the disk carries no type, so the name decides.
-pub fn infer_content_type(name: &str, given: &str) -> String {
-    let given = if given.is_empty() {
-        system_type(name)
-    } else {
-        given
-    };
-    let raw = given.trim().to_lowercase();
-    let raw = raw.split(';').next().unwrap_or_default().trim();
-    if ALLOWED_TYPES.contains(&raw) {
-        return raw.to_owned();
-    }
-    let ext = name.rsplit('.').next().unwrap_or_default().to_lowercase();
-    match ext_type(&ext).filter(|_| name.contains('.')) {
-        Some(t) => t.to_owned(),
-        None => raw.to_owned(),
+        _ => "application/octet-stream",
     }
 }
 
@@ -134,13 +74,6 @@ pub fn validate_attachment(
     if name.chars().count() > FILENAME_MAX {
         return Some(("filename", "too_long"));
     }
-    let content_type = infer_content_type(&file.filename, &file.content_type);
-    if content_type.is_empty() {
-        return Some(("content_type", "required"));
-    }
-    if !ALLOWED_TYPES.contains(&content_type.as_str()) {
-        return Some(("content_type", "invalid"));
-    }
     let size = file.data.len();
     if size == 0 {
         return Some(("size", "required"));
@@ -149,6 +82,58 @@ pub fn validate_attachment(
         return Some(("size", "too_long"));
     }
     None
+}
+
+/// `extensionOf` (messages/fileName.ts): the extension with its dot, ""
+/// without one: short, with a letter ("v1.2" has none) and after a name
+/// (".gitignore" has none).
+fn extension(name: &str) -> &str {
+    let Some((stem, ext)) = name.rsplit_once('.') else {
+        return "";
+    };
+    let short = (1..=10).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric());
+    if stem.is_empty() || !short || !ext.contains(|c: char| c.is_ascii_alphabetic()) {
+        return "";
+    }
+    let tar = stem.len().checked_sub(4).filter(|at| {
+        *at > 0
+            && stem
+                .get(*at..)
+                .is_some_and(|tar| tar.eq_ignore_ascii_case(".tar"))
+    });
+    &name[tar.unwrap_or(stem.len())..]
+}
+
+/// Where the extension of a file called `name` starts, in characters.
+pub fn stem_chars(name: &str) -> usize {
+    name.chars().count() - extension(name).len()
+}
+
+/// `typedName`: what becomes of the name typed for a file called `current`,
+/// or the field code. Without an extension it keeps the current one;
+/// another one is the person's choice.
+pub fn typed_name(current: &str, typed: &str) -> Result<String, &'static str> {
+    // As the server's `filename`: characters that turn the reading
+    // direction would hide the real extension (GEL-305).
+    let plain = typed.replace(
+        |c: char| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'),
+        "",
+    );
+    let name = plain.rsplit(['/', '\\']).next().unwrap_or_default().trim();
+    let ext = extension(current);
+    let name = if !ext.is_empty() && name != ext && extension(name).is_empty() {
+        let stem = name.trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+        format!("{stem}{ext}")
+    } else {
+        name.to_owned()
+    };
+    if ["", ".", "..", ext].contains(&name.as_str()) {
+        return Err("required");
+    }
+    if name.chars().count() > FILENAME_MAX {
+        return Err("too_long");
+    }
+    Ok(name)
 }
 
 /// `validateAttachmentSet`: one message's files together.
@@ -176,7 +161,7 @@ pub fn add_files(
 ) -> Option<String> {
     let mut notes = Vec::new();
     let mut over: Vec<(String, Vec<String>)> = Vec::new();
-    for mut candidate in next {
+    for candidate in next {
         // Whatever its name or type: an empty file says so (GEL-227).
         if candidate.data.is_empty() {
             notes.push(gelabber_i18n::chat::composer_empty(&candidate.filename));
@@ -201,7 +186,6 @@ pub fn add_files(
             }
             continue;
         }
-        candidate.content_type = infer_content_type(&candidate.filename, &candidate.content_type);
         files.push(candidate);
     }
     for (reason, names) in over {
@@ -222,6 +206,7 @@ pub fn text_file(text: &str) -> OutgoingFile {
         content_type: "text/plain".into(),
         data: std::sync::Arc::new(text.into_bytes()),
         description: None,
+        voice: None,
     }
 }
 
@@ -269,10 +254,11 @@ pub fn load(
                         Ok(meta) if meta.is_file() => {
                             if let Ok(data) = std::fs::read(&path) {
                                 files.push(OutgoingFile {
-                                    content_type: infer_content_type(&filename, ""),
+                                    content_type: content_type(&filename).into(),
                                     filename,
                                     data: std::sync::Arc::new(data),
                                     description: None,
+                                    voice: None,
                                 });
                             }
                         }
@@ -325,6 +311,7 @@ pub fn pasted_image(
         content_type: "image/png".into(),
         data: std::sync::Arc::new(png),
         description: None,
+        voice: None,
     })
 }
 
@@ -341,20 +328,92 @@ mod tests {
     fn file(name: &str, size: usize) -> OutgoingFile {
         OutgoingFile {
             filename: name.into(),
-            content_type: String::new(),
+            content_type: content_type(name).into(),
             data: std::sync::Arc::new(vec![1; size]),
             description: None,
+            voice: None,
         }
     }
 
     #[test]
     fn types_come_from_the_name() {
-        assert_eq!(infer_content_type("main.rs", ""), "text/plain");
-        assert_eq!(infer_content_type("Foto.JPG", ""), "image/jpeg");
-        assert_eq!(infer_content_type("a.mov", ""), "video/quicktime");
-        assert_eq!(infer_content_type("seite.html", ""), "text/html");
-        assert_eq!(infer_content_type("notiz.xyz", ""), "");
-        assert_eq!(infer_content_type("x", "image/png"), "image/png");
+        assert_eq!(content_type("main.rs"), "text/plain");
+        assert_eq!(content_type("Foto.JPG"), "image/jpeg");
+        assert_eq!(content_type("a.mov"), "video/quicktime");
+        assert_eq!(content_type("IMG_1.HEIC"), "image/heic");
+    }
+
+    /// GEL-307: the rule of messages/fileName.ts.
+    #[test]
+    fn a_typed_name_keeps_the_extension_unless_another_is_typed() {
+        for (current, typed, name) in [
+            ("foto.png", "Strand", Ok("Strand.png")),
+            ("foto.png", "Strand.png", Ok("Strand.png")),
+            ("foto.png", " Strand . ", Ok("Strand.png")),
+            ("foto.png", "Strand.jpg", Ok("Strand.jpg")),
+            ("foto.PNG", "Strand", Ok("Strand.PNG")),
+            // A version, a date or a long word is no extension.
+            ("plan.pdf", "Plan v1.2", Ok("Plan v1.2.pdf")),
+            ("plan.pdf", "Stand.Donnerstags", Ok("Stand.Donnerstags.pdf")),
+            ("plan.pdf", ".gitignore", Ok(".gitignore.pdf")),
+            ("video.mp4", "Film", Ok("Film.mp4")),
+            ("archiv.tar.gz", "Sicherung", Ok("Sicherung.tar.gz")),
+            ("archiv.tar.gz", "Sicherung.zip", Ok("Sicherung.zip")),
+            ("Makefile", "Bauplan", Ok("Bauplan")),
+            ("Makefile", "Bauplan.", Ok("Bauplan.")),
+            (".gitignore", "regeln", Ok("regeln")),
+            // As the server takes it: no folders, no hidden characters.
+            ("foto.png", "C:\\Bilder\\Strand.png", Ok("Strand.png")),
+            ("foto.png", "a/b/Strand", Ok("Strand.png")),
+            ("foto.png", "Stra\u{7}nd\n", Ok("Strand.png")),
+            ("foto.png", "\u{202e}gnp\u{2066}.exe", Ok("gnp.exe")),
+            ("foto.png", "", Err("required")),
+            ("foto.png", "  ", Err("required")),
+            ("foto.png", ".png", Err("required")),
+            ("archiv.tar.gz", ".tar.gz", Err("required")),
+            ("foto.png", "..", Err("required")),
+            ("foto.png", "Bilder/", Err("required")),
+            ("Makefile", ".", Err("required")),
+        ] {
+            assert_eq!(
+                typed_name(current, typed),
+                name.map(str::to_owned),
+                "{typed:?} for {current}"
+            );
+        }
+        // The limit counts characters, the extension with them.
+        let long = "ä".repeat(251);
+        assert_eq!(typed_name("a.png", &long), Ok(format!("{long}.png")));
+        assert_eq!(typed_name("a.png", &format!("{long}ä")), Err("too_long"));
+        assert_eq!(stem_chars("Fähre.tar.gz"), 5);
+    }
+
+    /// GEL-305: HTML, SVG and XML among them, so they are never shown as a
+    /// picture or as a text preview.
+    #[test]
+    fn any_other_type_is_attached_as_a_plain_download() {
+        let names = [
+            "setup.exe",
+            "brief.docx",
+            "film.mkv",
+            "bild.avif",
+            "seite.html",
+            "logo.svg",
+            "daten.xml",
+            "notiz.xyz",
+            "Makefile",
+        ];
+        let mut files = Vec::new();
+        let next = names.map(|name| file(name, 10)).to_vec();
+        assert_eq!(add_files(&mut files, next, DEFAULT), None);
+        assert_eq!(files.len(), names.len());
+        for file in files {
+            assert_eq!(
+                file.content_type, "application/octet-stream",
+                "{}",
+                file.filename
+            );
+        }
     }
 
     #[test]
@@ -362,17 +421,10 @@ mod tests {
         let mut files = Vec::new();
         let note = add_files(
             &mut files,
-            vec![
-                file("seite.html", 10),
-                file("leer.txt", 0),
-                file("ok.txt", 10),
-            ],
+            vec![file("leer.txt", 0), file("ok.txt", 10)],
             DEFAULT,
         );
-        assert_eq!(
-            note.as_deref(),
-            Some("seite.html: Dieser Dateityp ist nicht erlaubt. leer.txt ist leer.")
-        );
+        assert_eq!(note.as_deref(), Some("leer.txt ist leer."));
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].content_type, "text/plain");
         let mut files = Vec::new();

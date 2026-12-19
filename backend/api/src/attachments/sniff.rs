@@ -118,6 +118,8 @@ pub fn matches(content_type: &str, head: &[u8]) -> bool {
             .iter()
             .any(|atom| at(4, *atom)),
         t if super::validate::is_text(t) => is_text(head),
+        // Claims nothing, and is only ever a download.
+        super::validate::OTHER_TYPE => true,
         _ => false,
     }
 }
@@ -165,6 +167,7 @@ mod tests {
         assert!(matches("application/x-tar", &tar));
         assert!(!matches("application/x-tar", &[0u8; 300]));
         assert!(!matches("image/jpeg", &[0xFF]));
+        assert!(matches("application/octet-stream", b"MZ\x90\0\x03"));
     }
 
     #[test]

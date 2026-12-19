@@ -25,6 +25,8 @@ crate::strings! {
     area_appearance_label = "Darstellung" | "Appearance";
     area_appearance_description = "Sprache, Farbschema, Textgröße und Bewegung."
         | "Language, colour scheme, text size and motion.";
+    area_chat_label = "Chat" | "Chat";
+    area_chat_description = "Nachrichten schreiben." | "Writing messages.";
     area_themes_label = "Themes" | "Themes";
     area_themes_description = "Farbpaletten und eigene Themes." | "Colour palettes and custom themes.";
     area_audio_label = "Audio" | "Audio";
@@ -89,6 +91,15 @@ crate::strings! {
     appearance_reduced_motion = "Bewegung reduzieren" | "Reduce motion";
     appearance_reduced_motion_hint = "Berücksichtigt auch die Einstellung deines Geräts."
         | "Also follows your device’s setting.";
+
+    chat_writing = "Beim Schreiben" | "While writing";
+    chat_emoticons = "Emoticons wie :) in Emojis umwandeln" | "Convert emoticons like :) to emoji";
+    chat_emoticons_hint = "Beim Senden, für :) :D ;) :( und <3." | "When sending, for :) :D ;) :( and <3.";
+    chat_typing_style = "Meine Tippanzeige" | "My typing indicator";
+    chat_typing_style_dots = "Punkte" | "Dots";
+    chat_typing_style_pulse = "Pulsieren" | "Pulse";
+    chat_typing_style_still = "Stehende Punkte" | "Still dots";
+    chat_typing_style_hint = "So sehen andere, dass du schreibst." | "How others see that you are typing.";
 
     profile_upload = "Bild hochladen" | "Upload picture";
     profile_uploading = "Lädt hoch…" | "Uploading…";

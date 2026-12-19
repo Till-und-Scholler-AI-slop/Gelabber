@@ -534,11 +534,78 @@ async fn a_dm_pushes_an_encrypted_preview(pool: PgPool) {
     assert_eq!(payload["user"], b.user_id());
     assert_eq!(payload["channel"], dm);
     assert_eq!(payload["message"], message["id"]);
+
+    // A poll says what it is; the line that names its result pushes nothing
+    // (GEL-90): the next push is the message after it.
+    let poll = json!({ "question": "Kino?", "answers": ["ja", "nein"], "duration_hours": 1 });
+    let path = format!("/api/channels/{dm}/messages");
+    let poll = a
+        .send(Method::POST, &path, Some(json!({ "poll": poll })))
+        .await;
+    assert_eq!(poll.status, StatusCode::CREATED, "{}", poll.body);
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "Umfrage: Kino?"
+    );
+    let path = format!(
+        "/api/messages/{}/poll/end",
+        poll.body["id"].as_str().unwrap()
+    );
+    assert_eq!(
+        a.send(Method::POST, &path, None).await.status,
+        StatusCode::OK
+    );
+    post(&mut a, &dm, "danach").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "danach");
+
     // Never to the author.
     let ada = Browser::new(&service, "sub/ada");
     subscribe(&mut a, &ada).await;
     post(&mut a, &dm, "noch was").await;
     assert_eq!(next(&mut hits).await.path, "sub/bob");
+}
+
+/// GEL-309: a voice message has no text; its push names it and its length.
+#[sqlx::test]
+async fn a_voice_message_is_named_with_its_length(pool: PgPool) {
+    let World {
+        mut a,
+        mut b,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let signed = a
+        .send(
+            Method::POST,
+            &format!("/api/channels/{dm}/attachments"),
+            Some(json!({
+                "filename": "Sprachnachricht.ogg",
+                "content_type": "audio/ogg",
+                "size": 4,
+                "voice": { "duration_ms": 42_000, "waveform": "A".repeat(88) },
+            })),
+        )
+        .await;
+    assert_eq!(signed.status, StatusCode::CREATED, "{}", signed.body);
+    let id = signed.body["id"].as_str().unwrap();
+    a.store
+        .put(&format!("att/{id}"), "audio/ogg", b"OggS".to_vec())
+        .await
+        .unwrap();
+    let sent = a
+        .send(
+            Method::POST,
+            &format!("/api/channels/{dm}/messages"),
+            Some(json!({ "content": "", "attachment_ids": [id] })),
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(payload["body"], "Sprachnachricht (0:42)");
 }
 
 async fn level(client: &mut Client, scope: &str, id: &str, level: Value) {
@@ -1667,6 +1734,66 @@ async fn a_push_speaks_the_recipient_language(pool: PgPool) {
     let payload = ada_browser.open(&next(&mut hits).await);
     assert_eq!(payload["title"], "Neue Nachricht von Bob");
     assert_eq!(payload["body"], "Nachricht gelöscht");
+}
+
+/// GEL-338: a push names a linked channel only where every member sees it,
+/// so no name of a hidden one leaks, and gives a time in UTC.
+#[sqlx::test]
+async fn a_push_names_a_linked_channel_only_if_everyone_sees_it(pool: PgPool) {
+    let World {
+        mut a,
+        mut b,
+        server,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let open = channel(&mut a, &server, "plaene").await;
+    let hidden = channel(&mut a, &server, "vorstand").await;
+    let place = channel(&mut a, &server, "treff").await;
+    sqlx::query("UPDATE channels SET limited=true WHERE id=$1::uuid")
+        .bind(&hidden)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let bob = b.user_id().to_owned();
+    let text = format!("<@{bob}> <#{open}> <#{hidden}> <t:1795287600:R>");
+    post(&mut a, &place, &text).await;
+    let body = browser.open(&next(&mut hits).await)["body"].to_string();
+    assert!(
+        body.contains("#plaene #unbekannter Kanal 21.11.2026, 19:00 UTC"),
+        "{body}"
+    );
+
+    // A direct message has no members who all see a server's channel.
+    post(&mut a, &dm, &format!("in <#{open}>")).await;
+    let body = browser.open(&next(&mut hits).await)["body"].clone();
+    assert_eq!(body, "in #unbekannter Kanal");
+
+    // Without `view_channels` for everyone no channel is open to all.
+    sqlx::query(
+        "UPDATE servers SET member_permissions=member_permissions & ~131072 WHERE id=$1::uuid",
+    )
+    .bind(&server)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "WITH r AS (INSERT INTO server_roles (id, server_id, name, color, position, permissions) \
+         VALUES (gen_random_uuid(), $1::uuid, 'Gäste', 'green', 1, 131072) RETURNING id) \
+         INSERT INTO server_member_roles SELECT $1::uuid, $2::uuid, id FROM r",
+    )
+    .bind(&server)
+    .bind(&bob)
+    .execute(&pool)
+    .await
+    .unwrap();
+    post(&mut a, &place, &format!("<@{bob}> in <#{open}>")).await;
+    let body = browser.open(&next(&mut hits).await)["body"].to_string();
+    assert!(body.contains("in #unbekannter Kanal"), "{body}");
 }
 
 #[sqlx::test]

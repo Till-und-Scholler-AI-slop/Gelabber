@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
-use crate::screens::chat::{markdown, mentions, time};
+use crate::screens::chat::{mentions, poll, time};
 use crate::screens::shell::{channel_sidebar, common};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::Theme;
@@ -188,6 +188,7 @@ struct MentionRow {
 /// The loaded mentions as rows, whoever the account blocks left out.
 fn mention_rows(s: &State, now: Timestamp) -> Vec<MentionRow> {
     let me = s.me().map(|m| (m.id, m.name.clone()));
+    let channels = mentions::known_channels(s);
     s.mentions
         .entries
         .iter()
@@ -220,10 +221,10 @@ fn mention_rows(s: &State, now: Timestamp) -> Vec<MentionRow> {
             if let Some(dm) = dm {
                 names.insert(dm.peer.id.to_string(), dm.peer.name.clone());
             }
-            let readable = mentions::readable(&markdown::plain_text(&message.content), &names);
+            let readable = poll::one_line(message, &names, &channels);
             let text = super::message_toasts::preview_text(
                 &readable,
-                !message.attachments.is_empty(),
+                &message.attachments,
                 message.gif.is_some(),
             );
             MentionRow {

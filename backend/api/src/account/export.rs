@@ -34,9 +34,10 @@
 //! - **account:** `account.json`, `profile/` images, their feedback with the
 //!   replies to it in `feedback.json`, and the official messages the
 //!   operators sent them in `operator_messages.json` (GEL-191);
-//! - **messages:** their own messages per channel under `messages/` and
-//!   `reactions.json`;
-//! - **files:** the files they sent under `files/` and the images of their
+//! - **messages:** their own messages per channel under `messages/`, those
+//!   not sent yet in `scheduled_messages.json` (GEL-96),
+//!   `reactions.json` and `poll_votes.json`;
+//! - **files:** the files they sent or scheduled under `files/` and the images of their
 //!   feedback under `feedback/` (#542);
 //! - **servers:** the servers they own under `servers/`
 //!   ([`crate::servers::export`]).
@@ -66,6 +67,7 @@ use uuid::Uuid;
 use zip::CompressionMethod;
 use zip::write::SimpleFileOptions;
 
+use crate::attachments::voice::{Voice, VoiceColumns};
 use crate::avatars::ImageKind;
 use crate::error::ApiError;
 use crate::i18n::{self, Locale};
@@ -289,13 +291,15 @@ pub async fn run_once(state: &AppState) -> Result<bool, ApiError> {
     Ok(true)
 }
 
-/// The bytes of the files the person sent and of their feedback images,
+/// The bytes of the files the person sent or scheduled and of their feedback images,
 /// all of which go into an archive with files.
 async fn sent_bytes(db: &PgPool, user_id: Uuid) -> Result<u64, ApiError> {
     let sum: i64 = sqlx::query_scalar(
         "SELECT (SELECT COALESCE(SUM(a.size_bytes), 0) \
                  FROM attachments a JOIN messages m ON m.id = a.message_id \
                  WHERE m.author_id = $1 AND a.uploader_id = $1)::bigint \
+              + (SELECT COALESCE(SUM(size_bytes), 0) FROM attachments \
+                 WHERE uploader_id = $1 AND scheduled_id IS NOT NULL)::bigint \
               + (SELECT COALESCE(SUM(image_bytes), 0) FROM feedback \
                  WHERE user_id = $1 AND image_key IS NOT NULL)::bigint",
     )
@@ -539,6 +543,7 @@ struct AccountRow {
     avatar_decoration: Option<String>,
     notifications_hide_content: bool,
     reaction_notices: String,
+    typing_style: String,
     live_notices: bool,
     locale: Locale,
     avatar_url: Option<String>,
@@ -565,6 +570,12 @@ struct PasskeyRow {
     name: String,
     created_at: DateTime<Utc>,
     last_used_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Serialize, FromRow)]
+struct GifFavouriteRow {
+    gif: sqlx::types::Json<Value>,
+    created_at: DateTime<Utc>,
 }
 
 #[derive(Serialize, FromRow)]
@@ -622,6 +633,8 @@ struct MessageRow {
     content: String,
     reply_to: Option<Uuid>,
     gif: Option<sqlx::types::Json<Value>>,
+    poll: Option<sqlx::types::Json<Value>>,
+    system: Option<sqlx::types::Json<Value>>,
 }
 
 #[derive(FromRow)]
@@ -632,6 +645,8 @@ struct AttachmentRow {
     content_type: String,
     size_bytes: i64,
     description: Option<String>,
+    #[sqlx(flatten)]
+    voice: VoiceColumns,
 }
 
 #[derive(FromRow)]
@@ -648,6 +663,16 @@ struct ReactionRow {
     message_id: Uuid,
     channel_id: Uuid,
     emoji: String,
+}
+
+#[derive(Serialize, FromRow)]
+struct PollVoteRow {
+    message_id: Uuid,
+    channel_id: Uuid,
+    #[serde(skip)]
+    idx: i16,
+    answer: String,
+    created_at: DateTime<Utc>,
 }
 
 impl Archive {
@@ -723,8 +748,12 @@ impl Archive {
         if self.options.messages || self.options.files {
             self.channels()?;
         }
+        if self.options.messages || self.options.files {
+            self.scheduled_messages()?;
+        }
         if self.options.messages {
             self.reactions()?;
+            self.poll_votes()?;
         }
         if self.options.servers {
             self.owned_servers()?;
@@ -770,8 +799,8 @@ impl Archive {
                 "SELECT id, email, name, username, created_at, email_verified_at, terms_accepted_at, \
                         age_confirmed_at, bio, pronouns, \
                         status_text, accent_color, banner_color, avatar_decoration, \
-                        notifications_hide_content, reaction_notices, live_notices, locale, \
-                        avatar_url, banner_url, presence_mode, presence_mode_until \
+                        notifications_hide_content, reaction_notices, typing_style, live_notices, \
+                        locale, avatar_url, banner_url, presence_mode, presence_mode_until \
                  FROM users WHERE id = $1",
             )
             .bind(user_id)
@@ -793,6 +822,14 @@ impl Archive {
             sqlx::query_as(
                 "SELECT name, created_at, last_used_at FROM user_passkeys \
                  WHERE user_id = $1 ORDER BY created_at, id",
+            )
+            .bind(user_id)
+            .fetch_all(&db),
+        )?;
+        let gif_favourites: Vec<GifFavouriteRow> = self.wait(
+            sqlx::query_as(
+                "SELECT gif, created_at FROM gif_favourites \
+                 WHERE user_id = $1 ORDER BY created_at, slug",
             )
             .bind(user_id)
             .fetch_all(&db),
@@ -893,11 +930,13 @@ impl Archive {
                 "notifications_hide_content": row.notifications_hide_content,
                 "reaction_notices": row.reaction_notices,
                 "live_notices": row.live_notices,
+                "typing_style": row.typing_style,
                 "locale": row.locale,
                 // The manual presence (#590) as set, end included.
                 "presence_mode": row.presence_mode,
                 "presence_mode_until": row.presence_mode_until,
                 "themes": themes.map(|document| document.0),
+                "gif_favourites": gif_favourites,
                 "notification_settings": notification_settings,
                 "sessions": sessions,
                 "servers": servers,
@@ -1046,6 +1085,69 @@ impl Archive {
         Ok(copied)
     }
 
+    /// The messages that wait for their time or could not be sent (GEL-96):
+    /// their files and `scheduled_messages.json`, each if the request chose
+    /// it.
+    fn scheduled_messages(&mut self) -> Result<(), ApiError> {
+        let db = self.db.clone();
+        let scheduled =
+            self.handle
+                .block_on(crate::messages::scheduled::load(&db, self.user_id, None))?;
+        let mut copied = HashSet::new();
+        if self.options.files {
+            let files: Vec<StoredFile> = self.wait(
+                sqlx::query_as(
+                    "SELECT id, created_at, object_key, filename, size_bytes FROM attachments \
+                     WHERE uploader_id = $1 AND scheduled_id IS NOT NULL ORDER BY created_at, id",
+                )
+                .bind(self.user_id)
+                .fetch_all(&db),
+            )?;
+            for file in files {
+                let size = u64::try_from(file.size_bytes).unwrap_or(0);
+                if self.object(&file_path(file.id, &file.filename), &file.object_key, size)? {
+                    copied.insert(file.id);
+                }
+            }
+        }
+        if !self.options.messages || scheduled.is_empty() {
+            return Ok(());
+        }
+        let messages: Vec<Value> = scheduled
+            .iter()
+            .map(|message| {
+                let attachments: Vec<Value> = message
+                    .attachments
+                    .iter()
+                    .map(|file| {
+                        let path = file_path(file.id, &file.filename);
+                        json!({
+                            "id": file.id,
+                            "filename": file.filename,
+                            "content_type": file.content_type,
+                            "size_bytes": file.size,
+                            "description": file.description,
+                            "voice": file.voice,
+                            "path": copied.contains(&file.id).then_some(path),
+                        })
+                    })
+                    .collect();
+                json!({
+                    "id": message.id,
+                    "channel_id": message.channel_id,
+                    "target": message.target,
+                    "created_at": message.created_at,
+                    "send_at": message.send_at,
+                    "failure": message.failure,
+                    "content": message.content,
+                    "reply_to": message.reply_to,
+                    "attachments": attachments,
+                })
+            })
+            .collect();
+        self.json("scheduled_messages.json", &json!({ "messages": messages }))
+    }
+
     /// `reactions.json`: every reaction the person gave.
     fn reactions(&mut self) -> Result<(), ApiError> {
         let reactions = ReactionPages {
@@ -1054,6 +1156,16 @@ impl Archive {
             user_id: self.user_id,
         };
         self.json_stream("reactions.json", &reactions)
+    }
+
+    /// `poll_votes.json`: every vote the person has in a poll.
+    fn poll_votes(&mut self) -> Result<(), ApiError> {
+        let votes = PollVotePages {
+            db: self.db.clone(),
+            handle: self.handle.clone(),
+            user_id: self.user_id,
+        };
+        self.json_stream("poll_votes.json", &votes)
     }
 
     /// `feedback.json`: the person's feedback and the replies to it.
@@ -1299,14 +1411,16 @@ impl Serialize for MessagePages<'_> {
                 .block_on(
                     // As the person reads them: with their own text of a
                     // message they edited for themselves under a block (GEL-21).
-                    sqlx::query_as(
+                    sqlx::query_as(concat!(
                         "SELECT id, created_at, COALESCE(sender_only_edited_at, edited_at) AS edited_at, \
-                                COALESCE(sender_only_content, content) AS content, reply_to, gif \
-                         FROM messages \
+                                COALESCE(sender_only_content, content) AS content, reply_to, gif, system, ",
+                        crate::messages::polls::poll_json!("1"),
+                        " AS poll \
+                         FROM messages m \
                          WHERE author_id = $1 AND channel_id = $2 \
                            AND ($3::timestamptz IS NULL OR (created_at, id) > ($3, $4)) \
                          ORDER BY created_at, id LIMIT $5",
-                    )
+                    ))
                     .bind(self.user_id)
                     .bind(self.channel_id)
                     .bind(after.map(|(at, _)| at))
@@ -1326,6 +1440,7 @@ impl Serialize for MessagePages<'_> {
                 .block_on(
                     sqlx::query_as(
                         "SELECT a.id, a.message_id, a.filename, a.content_type, a.size_bytes, \
+                                a.duration_ms, a.waveform, \
                                 CASE WHEN m.sender_only_descriptions ? a.id::text \
                                      THEN m.sender_only_descriptions ->> a.id::text \
                                      ELSE a.description END AS description \
@@ -1350,6 +1465,7 @@ impl Serialize for MessagePages<'_> {
                             "content_type": file.content_type,
                             "size_bytes": file.size_bytes,
                             "description": file.description,
+                            "voice": Option::<Voice>::from(file.voice.clone()),
                             "path": self.copied.contains(&file.id).then_some(path),
                         })
                     })
@@ -1361,6 +1477,8 @@ impl Serialize for MessagePages<'_> {
                     "content": message.content,
                     "reply_to": message.reply_to,
                     "gif": message.gif.map(|gif| gif.0),
+                    "poll": message.poll.map(|poll| poll.0),
+                    "system": message.system.map(|system| system.0),
                     "attachments": attachments,
                 }))?;
             }
@@ -1406,6 +1524,50 @@ impl Serialize for ReactionPages {
             }
             for reaction in &page {
                 seq.serialize_element(reaction)?;
+            }
+            if !full {
+                break;
+            }
+        }
+        seq.end()
+    }
+}
+
+/// Every vote the person has in a poll, read page by page while serialized.
+struct PollVotePages {
+    db: PgPool,
+    handle: Handle,
+    user_id: Uuid,
+}
+
+impl Serialize for PollVotePages {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(None)?;
+        let mut after = (Uuid::nil(), 0i16);
+        loop {
+            let page: Vec<PollVoteRow> = self
+                .handle
+                .block_on(
+                    sqlx::query_as(
+                        "SELECT v.message_id, m.channel_id, v.idx, a.text AS answer, v.created_at \
+                         FROM poll_votes v JOIN messages m ON m.id = v.message_id \
+                         JOIN poll_answers a ON a.message_id = v.message_id AND a.idx = v.idx \
+                         WHERE v.user_id = $1 AND (v.message_id, v.idx) > ($2, $3) \
+                         ORDER BY v.message_id, v.idx LIMIT $4",
+                    )
+                    .bind(self.user_id)
+                    .bind(after.0)
+                    .bind(after.1)
+                    .bind(PAGE)
+                    .fetch_all(&self.db),
+                )
+                .map_err(S::Error::custom)?;
+            let full = page.len() as i64 == PAGE;
+            if let Some(last) = page.last() {
+                after = (last.message_id, last.idx);
+            }
+            for vote in &page {
+                seq.serialize_element(vote)?;
             }
             if !full {
                 break;

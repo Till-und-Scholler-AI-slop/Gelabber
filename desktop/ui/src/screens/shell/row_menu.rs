@@ -648,7 +648,7 @@ fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
     out
 }
 
-fn item_id(level: usize, index: usize) -> Id {
+pub(crate) fn item_id(level: usize, index: usize) -> Id {
     Id::unique(("row-menu-item", level, index))
 }
 
@@ -664,7 +664,7 @@ fn focusable(entries: &[Leaf]) -> Vec<usize> {
 
 /// ↑/↓/Pos1/Ende within one level (focus wraps), when focus is on one of
 /// its entries; the arrows are the menu's, not egui's spatial moves.
-fn walk(ui: &Ui, level: usize, indices: &[usize]) {
+pub(crate) fn walk(ui: &Ui, level: usize, indices: &[usize]) {
     let focused = ui.memory(|m| m.focused());
     let Some(at) = indices
         .iter()
@@ -853,6 +853,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                                 label,
                                 icon: Some(*icon),
                                 hint: hint.as_deref(),
+                                aside: None,
                                 danger: false,
                                 disabled: false,
                                 checked: None,
@@ -1061,16 +1062,19 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
 }
 
 /// How an entry looks.
-struct RowLook<'a> {
-    label: &'a str,
-    icon: Option<Icon>,
-    hint: Option<&'a str>,
-    danger: bool,
-    disabled: bool,
+#[derive(Default)]
+pub(crate) struct RowLook<'a> {
+    pub label: &'a str,
+    pub icon: Option<Icon>,
+    pub hint: Option<&'a str>,
+    /// As `hint`, but small at the right of the label's line.
+    pub aside: Option<&'a str>,
+    pub danger: bool,
+    pub disabled: bool,
     /// A radio entry: whether it is the one set.
-    checked: Option<bool>,
+    pub checked: Option<bool>,
     /// A submenu's entry: whether it is open.
-    expanded: Option<bool>,
+    pub expanded: Option<bool>,
 }
 
 fn leaf_row(ui: &mut Ui, id: Id, leaf: &Leaf, width: f32) -> Option<egui::Response> {
@@ -1101,6 +1105,7 @@ fn leaf_row(ui: &mut Ui, id: Id, leaf: &Leaf, width: f32) -> Option<egui::Respon
                 label,
                 icon: *icon,
                 hint: hint.as_deref(),
+                aside: None,
                 danger: *danger,
                 disabled: *disabled,
                 checked: None,
@@ -1115,6 +1120,7 @@ fn leaf_row(ui: &mut Ui, id: Id, leaf: &Leaf, width: f32) -> Option<egui::Respon
                 label,
                 icon: None,
                 hint: None,
+                aside: None,
                 danger: false,
                 disabled: false,
                 checked: Some(*checked),
@@ -1129,7 +1135,7 @@ fn leaf_row(ui: &mut Ui, id: Id, leaf: &Leaf, width: f32) -> Option<egui::Respon
 /// lines), radius 5, 18px icon at 10, label at 38, hover fill; a radio's
 /// check in the accent's text colour, a submenu's chevron at the end. A
 /// disabled one is subtle, without hover, and still takes the arrow keys.
-fn row(ui: &mut Ui, id: Id, look: RowLook<'_>, width: f32) -> egui::Response {
+pub(crate) fn row(ui: &mut Ui, id: Id, look: RowLook<'_>, width: f32) -> egui::Response {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let color = if look.disabled {
@@ -1157,7 +1163,7 @@ fn row(ui: &mut Ui, id: Id, look: RowLook<'_>, width: f32) -> egui::Response {
         info
     });
     // The hint is the entry's description (`aria-describedby`), not its name.
-    if let Some(hint) = look.hint {
+    if let Some(hint) = look.hint.or(look.aside) {
         ui.ctx()
             .accesskit_node_builder(id, |node| node.set_description(hint));
     }
@@ -1202,6 +1208,11 @@ fn row(ui: &mut Ui, id: Id, look: RowLook<'_>, width: f32) -> egui::Response {
             h.paint(painter, pos2(x, top + label.height()));
         }
         None => paint_mid(painter, &label, x, rect.center().y),
+    }
+    if let Some(aside) = look.aside {
+        let aside = Block::single(ui, aside, text::META, c.muted);
+        let x = rect.right() - 10.0 - aside.width();
+        paint_mid(painter, &aside, x, rect.center().y);
     }
     if look.expanded.is_some() {
         icons::paint_turned(

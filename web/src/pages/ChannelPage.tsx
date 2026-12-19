@@ -1,6 +1,10 @@
 // `/s/$serverId/c/$channelId`: header, virtualised messages, members.
 // Voice uses the own-protocol room, not LiveKit.
 
+import {
+  NO_SERVER_EMOJI,
+  ServerEmojiContext,
+} from "../components/serverEmojiContext.ts";
 import { useParams } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
@@ -37,6 +41,7 @@ import { servers } from "../i18n/catalogs/servers.ts";
 import { VoiceRoomPart } from "../voice/voiceRoomPart.ts";
 import { LiveHint } from "../voice/LiveHint.tsx";
 import { conversationPath } from "../messages/appLinks.ts";
+import { channelOptions } from "../messages/channelLinks.ts";
 import { mentionRoles } from "../messages/mentions.ts";
 import { peekMessageJump, useMessageJump } from "../messages/messageJump.ts";
 import { channelPlace, usePlaceTitle } from "../messages/unreadIndicators.ts";
@@ -282,10 +287,13 @@ function TextChat({
       membersWhoSee(server, channel).map((m) => ({
         id: m.user_id,
         name: m.name,
+        username: m.username,
+        avatar_url: m.avatar_url,
       })),
     [server, channel],
   );
   const roles = useMemo(() => mentionRoles(server), [server]);
+  const channels = useMemo(() => channelOptions(server), [server]);
   // "Kanal bearbeiten" at the start opens the dialog the row menu opens.
   const [editing, setEditing] = useState(false);
   // "Konto sperren" on a former member's message (GEL-121).
@@ -318,41 +326,44 @@ function TextChat({
         <BanAuthor.Provider
           value={can(server, "moderate_members") ? setBanning : null}
         >
-          <MessagePane
-            key={channel.id}
-            title={title}
-            notice={notice}
-            actions={actions}
-            channelId={channel.id}
-            channelName={channel.name}
-            path={conversationPath({
-              serverId: server.id,
-              channelId: channel.id,
-            })}
-            voice={voice}
-            canSend={canWrite}
-            readOnlyNote={readOnlyNote}
-            preview={preview ? { writes } : undefined}
-            canReact={!preview && !hold && can(server, "add_reactions")}
-            canSendFiles={!preview && !hold && can(server, "send_files")}
-            canModerate={can(server, "manage_messages")}
-            canMentionEveryone={can(server, "mention_everyone")}
-            members={members}
-            mentionable={mentionable}
-            roles={roles}
-            notify={{
-              scope: "channel",
-              id: channel.id,
-              name: voice ? channel.name : `#${channel.name}`,
-              serverId: server.id,
-            }}
-            start={start}
-            footer={
-              <TypingBar channelId={channel.id} members={server.members} />
-            }
-            onDraftChange={typing.onChange}
-            onDraftStop={typing.stop}
-          />
+          <ServerEmojiContext.Provider value={server.emoji ?? NO_SERVER_EMOJI}>
+            <MessagePane
+              key={channel.id}
+              title={title}
+              notice={notice}
+              actions={actions}
+              channelId={channel.id}
+              channelName={channel.name}
+              path={conversationPath({
+                serverId: server.id,
+                channelId: channel.id,
+              })}
+              voice={voice}
+              canSend={canWrite}
+              readOnlyNote={readOnlyNote}
+              preview={preview ? { writes } : undefined}
+              canReact={!preview && !hold && can(server, "add_reactions")}
+              canSendFiles={!preview && !hold && can(server, "send_files")}
+              canModerate={can(server, "manage_messages")}
+              canMentionEveryone={can(server, "mention_everyone")}
+              members={members}
+              mentionable={mentionable}
+              roles={roles}
+              channels={channels}
+              notify={{
+                scope: "channel",
+                id: channel.id,
+                name: voice ? channel.name : `#${channel.name}`,
+                serverId: server.id,
+              }}
+              start={start}
+              footer={
+                <TypingBar channelId={channel.id} members={server.members} />
+              }
+              onDraftChange={typing.onChange}
+              onDraftStop={typing.stop}
+            />
+          </ServerEmojiContext.Provider>
         </BanAuthor.Provider>
       </FlagsToModerators.Provider>
       <ChannelDialog

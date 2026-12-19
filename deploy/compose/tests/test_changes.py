@@ -108,7 +108,7 @@ class Areas(unittest.TestCase):
         # Read by test_public_pages.py, test_update_signature.py,
         # test_e2e_faults_steps.py (web/Dockerfile), generate-emoji-data.py
         # --check, landingImage.test.mjs, the desktop app's members' notes
-        # (whats_new.rs) and the packaging tests
+        # (whats_new.rs) and code colours (code_tokens.rs) and the packaging tests
         # (prerequisites.py, workflow_data.py and its PyYAML). Also the
         # deployment tests' own inputs outside deploy/: the Claude Code hooks,
         # both versions, the backend's build.
@@ -124,7 +124,8 @@ class Areas(unittest.TestCase):
                            ('deploy/compose/tests/prerequisites.py', 'desktop'),
                            ('deploy/compose/tests/workflow_data.py', 'desktop'),
                            ('deploy/compose/tests/requirements.txt', 'desktop'),
-                           ('web/src/whatsNew/notes.json', 'desktop')):
+                           ('web/src/whatsNew/notes.json', 'desktop'),
+                           ('web/src/messages/codeLanguages.json', 'desktop')):
             with self.subTest(path=path):
                 self.assertTrue((ROOT / path).is_file())
                 self.assertIn(area, changes.areas([path]))

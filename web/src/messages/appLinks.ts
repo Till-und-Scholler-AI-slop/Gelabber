@@ -3,7 +3,7 @@
 // reads the same shapes.
 
 import { parseInvite } from "../servers/inviteCode.ts";
-import { parseMessage, type Inline } from "./markdown.ts";
+import { inlineRuns, parseMessage, type Inline } from "./markdown.ts";
 
 export type Conversation =
   { serverId: string; channelId: string } | { dmId: string };
@@ -91,7 +91,6 @@ export function inviteCodesIn(content: string, origin: string): string[] {
         visit(node.children);
     }
   };
-  for (const block of parseMessage(content))
-    if (block.type !== "codeblock") visit(block.children);
+  for (const block of parseMessage(content)) inlineRuns(block).forEach(visit);
   return [...codes].slice(0, MAX_INVITE_CARDS);
 }

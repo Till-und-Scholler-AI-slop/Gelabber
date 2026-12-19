@@ -44,13 +44,16 @@ export const LONG_PRESS_MS = 450;
 const LONG_PRESS_SLOP = 10;
 
 type Point = { x: number; y: number };
+/** The touch that may become a long press; `link` is the address behind a
+ * pressed link's own text (GEL-333). */
+type Press = Point & { pointerType: string; isPrimary: boolean; link?: string };
 
 /**
  * A long press from pointer events, which iOS Safari also sends (it has no
  * contextmenu event for a held finger). Touch and pen only: a mouse has its
  * right click.
  */
-export function longPressGesture(onLongPress: () => void) {
+export function longPressGesture(onLongPress: (press: Press) => void) {
   let start: Point | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const stop = () => {
@@ -59,14 +62,14 @@ export function longPressGesture(onLongPress: () => void) {
     start = null;
   };
   return {
-    down(event: { pointerType: string; isPrimary: boolean } & Point) {
+    down(event: Press) {
       stop();
       if (event.pointerType === "mouse" || !event.isPrimary) return;
       start = { x: event.x, y: event.y };
       timer = setTimeout(() => {
         timer = null;
         start = null;
-        onLongPress();
+        onLongPress(event);
       }, LONG_PRESS_MS);
     },
     move(event: Point) {

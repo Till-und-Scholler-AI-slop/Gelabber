@@ -6,6 +6,7 @@ pub mod about;
 pub mod advanced;
 pub mod appearance;
 pub mod card;
+mod chat;
 pub(crate) mod close;
 pub mod controls;
 pub mod desktop_app;
@@ -49,7 +50,7 @@ pub struct Area {
     pub scope: Option<Scope>,
 }
 
-pub const AREAS: [Area; 13] = [
+pub const AREAS: [Area; 14] = [
     Area {
         id: "profile",
         group: "account",
@@ -84,6 +85,13 @@ pub const AREAS: [Area; 13] = [
         group: "app",
         label: texts::area_appearance_label,
         description: texts::area_appearance_description,
+        scope: None,
+    },
+    Area {
+        id: "chat",
+        group: "app",
+        label: texts::area_chat_label,
+        description: texts::area_chat_description,
         scope: None,
     },
     Area {
@@ -253,6 +261,7 @@ pub(crate) struct PageState {
     pub themes: themes::PanelState,
     pub media: media::State,
     pub notifications: notifications::State,
+    pub chat: chat::State,
     pub advanced: advanced::State,
     pub desktop_app: desktop_app::State,
     pub about: about::State,
@@ -601,6 +610,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, area: Option<&str>) {
             "security" => security::area(&mut child, app, &user, &mut st.security),
             "blocked" => crate::screens::shell::blocks::area(&mut child, app),
             "appearance" => appearance::area(&mut child, app, &mut st.appearance),
+            "chat" => chat::area(&mut child, app, &user, &mut st.chat),
             "themes" => themes::area(&mut child, app, &mut st.themes, viewport),
             "audio" => {
                 media::audio(&mut child, app, &mut st.media);

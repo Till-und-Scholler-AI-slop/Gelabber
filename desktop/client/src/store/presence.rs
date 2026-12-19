@@ -1,5 +1,5 @@
-use super::{State, TYPING_TTL, collation_key, group_of, typing_text};
-use crate::models::{Member, PresenceEntry, PresenceMode, PresenceStatus, ServerRole};
+use super::{State, TYPING_TTL, Typist, collation_key, group_of, typing_text};
+use crate::models::{Member, PresenceEntry, PresenceMode, PresenceStatus, ServerRole, TypingStyle};
 use crate::rank::group_role;
 use gelabber_i18n::shell;
 use std::time::Instant;
@@ -113,12 +113,20 @@ impl State {
 
     // ------------------------------------------------------------- typing
 
-    pub fn apply_typing(&mut self, channel: Uuid, user: Uuid, on: bool, now: Instant) {
-        if on {
+    /// `user` types in their style, or has stopped (`None`).
+    pub fn apply_typing(
+        &mut self,
+        channel: Uuid,
+        user: Uuid,
+        typing: Option<TypingStyle>,
+        now: Instant,
+    ) {
+        if let Some(style) = typing {
+            let until = now + TYPING_TTL;
             self.typing
                 .entry(channel)
                 .or_default()
-                .insert(user, now + TYPING_TTL);
+                .insert(user, Typist { until, style });
         } else if let Some(map) = self.typing.get_mut(&channel) {
             map.remove(&user);
         }
@@ -129,14 +137,15 @@ impl State {
         let mut changed = false;
         for map in self.typing.values_mut() {
             let before = map.len();
-            map.retain(|_, until| *until > now);
+            map.retain(|_, typist| typist.until > now);
             changed |= map.len() != before;
         }
         self.typing.retain(|_, m| !m.is_empty());
         changed
     }
 
-    /// Who types in `channel`, without me, in a stable order.
+    /// Who types in `channel`, without me and those I block (#565: they type
+    /// unseen), in a stable order.
     pub fn typers(&self, channel: Uuid, now: Instant) -> Vec<Uuid> {
         let me = self.me().map(|u| u.id);
         let mut users: Vec<Uuid> = self
@@ -144,7 +153,9 @@ impl State {
             .get(&channel)
             .map(|m| {
                 m.iter()
-                    .filter(|(u, until)| Some(**u) != me && **until > now)
+                    .filter(|(u, typist)| {
+                        Some(**u) != me && typist.until > now && !self.blocks_user(**u)
+                    })
                     .map(|(u, _)| *u)
                     .collect()
             })
@@ -172,14 +183,22 @@ impl State {
         let names: Vec<String> = self
             .typers(channel, now)
             .into_iter()
-            // Someone the user blocks types unseen (#565).
-            .filter(|u| !self.blocks_user(*u))
             .map(|u| {
                 self.name_of(channel, u)
                     .unwrap_or_else(|| shell::someone().into())
             })
             .collect();
         typing_text(&names)
+    }
+
+    /// The style to draw for those typing in `channel`: their own while one
+    /// person types, the default for several. `None` when nobody types.
+    pub fn typing_style_in(&self, channel: Uuid, now: Instant) -> Option<TypingStyle> {
+        match self.typers(channel, now)[..] {
+            [] => None,
+            [only] => Some(self.typing[&channel][&only].style),
+            _ => Some(TypingStyle::default()),
+        }
     }
 
     // -------------------------------------------------------------- voice

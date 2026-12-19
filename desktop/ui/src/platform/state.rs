@@ -14,6 +14,7 @@ use gelabber_client::StoredSend;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::screens::chat::Unsent;
 use crate::screens::layout::Sidebars;
 use crate::screens::shell::{Memory, Place};
 
@@ -79,7 +80,8 @@ pub enum StoredPlace {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Draft {
-    pub text: String,
+    #[serde(flatten)]
+    pub unsent: Unsent,
     /// Milliseconds since 1970 of the last change.
     pub at: i64,
 }
@@ -267,23 +269,23 @@ impl Account {
     }
 
     /// The drafts that are not older than a week at `now`.
-    pub fn fresh_drafts(&self, now: i64) -> HashMap<Uuid, String> {
+    pub fn fresh_drafts(&self, now: i64) -> HashMap<Uuid, Unsent> {
         self.drafts
             .iter()
-            .filter(|(_, d)| now - d.at < DRAFT_MAX_AGE_MS && !d.text.is_empty())
-            .map(|(id, d)| (*id, d.text.clone()))
+            .filter(|(_, d)| now - d.at < DRAFT_MAX_AGE_MS && !d.unsent.text.is_empty())
+            .map(|(id, d)| (*id, d.unsent.clone()))
             .collect()
     }
 
-    /// Takes the texts on screen: a changed text gets `now`, a sent one goes;
+    /// Takes the drafts on screen: a changed one gets `now`, a sent one goes;
     /// expired ones are dropped.
-    pub fn set_drafts(&mut self, shown: &HashMap<Uuid, String>, now: i64) {
+    pub fn set_drafts(&mut self, shown: &HashMap<Uuid, Unsent>, now: i64) {
         self.drafts.retain(|id, d| {
-            shown.get(id).is_some_and(|t| *t == d.text) && now - d.at < DRAFT_MAX_AGE_MS
+            shown.get(id).is_some_and(|u| *u == d.unsent) && now - d.at < DRAFT_MAX_AGE_MS
         });
-        for (id, text) in shown {
+        for (id, unsent) in shown {
             self.drafts.entry(*id).or_insert_with(|| Draft {
-                text: text.clone(),
+                unsent: unsent.clone(),
                 at: now,
             });
         }
@@ -322,24 +324,67 @@ mod tests {
 
     #[test]
     fn drafts_keep_their_time_until_changed_and_expire_after_a_week() {
+        let text = |text: &str| Unsent {
+            text: text.into(),
+            reply: None,
+        };
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
         let mut account = Account::default();
-        account.set_drafts(&HashMap::from([(a, "hallo".into())]), 1_000);
-        account.set_drafts(
-            &HashMap::from([(a, "hallo".into()), (b, "x".into())]),
-            2_000,
-        );
+        account.set_drafts(&HashMap::from([(a, text("hallo"))]), 1_000);
+        account.set_drafts(&HashMap::from([(a, text("hallo")), (b, text("x"))]), 2_000);
         assert_eq!(account.drafts[&a].at, 1_000);
         account.set_drafts(
-            &HashMap::from([(a, "hallo du".into()), (b, "x".into())]),
+            &HashMap::from([(a, text("hallo du")), (b, text("x"))]),
             3_000,
         );
         assert_eq!(account.drafts[&a].at, 3_000);
         // Sent: gone.
-        account.set_drafts(&HashMap::from([(b, "x".into())]), 4_000);
+        account.set_drafts(&HashMap::from([(b, text("x"))]), 4_000);
         assert!(!account.drafts.contains_key(&a));
         assert_eq!(account.fresh_drafts(4_000).len(), 1);
         assert!(account.fresh_drafts(2_000 + DRAFT_MAX_AGE_MS).is_empty());
+    }
+
+    /// GEL-342: a draft comes back as the reply it was, with its switch, and
+    /// a reply started or dropped counts as a change.
+    #[test]
+    fn a_draft_keeps_what_it_answers() {
+        use crate::screens::chat::Replying;
+        let channel = Uuid::new_v4();
+        let plain = Unsent {
+            text: "bin dabei".into(),
+            reply: None,
+        };
+        let answer = Unsent {
+            reply: Some(Replying {
+                id: Uuid::new_v4(),
+                author_id: Uuid::new_v4(),
+                author_name: "Jonas".into(),
+                notify: false,
+            }),
+            ..plain.clone()
+        };
+        let mut account = Account::default();
+        account.set_drafts(&HashMap::from([(channel, plain.clone())]), 1_000);
+        account.set_drafts(&HashMap::from([(channel, answer.clone())]), 2_000);
+        assert_eq!(account.drafts[&channel].at, 2_000);
+        let stored = serde_json::to_string(&account).unwrap();
+        let back: Account = serde_json::from_str(&stored).unwrap();
+        assert_eq!(back.fresh_drafts(2_000)[&channel], answer);
+        account.set_drafts(&HashMap::from([(channel, plain.clone())]), 3_000);
+        assert_eq!(account.fresh_drafts(3_000)[&channel], plain);
+    }
+
+    /// The file of a version that kept only the text.
+    #[test]
+    fn a_draft_stored_without_a_reply_still_loads() {
+        let channel = Uuid::new_v4();
+        let mut old = serde_json::to_value(Account::default()).unwrap();
+        old["drafts"] = serde_json::json!({channel.to_string(): {"text": "hallo", "at": 1_000}});
+        let account: Account = serde_json::from_value(old).unwrap();
+        let drafts = account.fresh_drafts(1_000);
+        assert_eq!(drafts[&channel].text, "hallo");
+        assert_eq!(drafts[&channel].reply, None);
     }
 
     /// GEL-306: the unsent messages are kept per account; one this build

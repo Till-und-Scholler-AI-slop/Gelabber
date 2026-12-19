@@ -4,12 +4,13 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
 import { stampHolds, takeStamp, useUserId } from "../auth/scope.ts";
 import {
   dmCandidates,
   filterCandidates,
+  peopleNamed,
   type DmCandidate,
 } from "../dms/people.ts";
 import { useDirectoryStatus } from "../discover/queries.ts";
@@ -28,31 +29,41 @@ import { common } from "../i18n/catalogs/common.ts";
 
 export function NewMessageDialog({
   open,
+  name = "",
   onClose,
 }: {
   open: boolean;
+  /** Who to write to (GEL-85): opens the conversation when exactly one
+   *  person has that name, and else searches for it. */
+  name?: string;
   onClose: () => void;
 }) {
   const t = useT(dmsCatalog);
   return (
     <Modal open={open} onClose={onClose} title={t("newMessage")}>
-      {open ? <NewMessageBody onClose={onClose} /> : null}
+      {open ? <NewMessageBody name={name} onClose={onClose} /> : null}
     </Modal>
   );
 }
 
-function NewMessageBody({ onClose }: { onClose: () => void }) {
+function NewMessageBody({
+  name,
+  onClose,
+}: {
+  name: string;
+  onClose: () => void;
+}) {
   const t = useT(dmsCatalog);
   const tf = useT(friendsCatalog);
   const tc = useT(common);
   const client = useQueryClient();
-  const { data: friendList } = useFriends();
+  const { data: friendList, isPending: friendsPending } = useFriends();
   const navigate = useNavigate();
   const me = useUserId();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(name);
   const { data: servers, isPending } = useServers();
   const details = useServerDetails((servers ?? []).map((server) => server.id));
-  const { data: dms } = useDms();
+  const { data: dms, isPending: dmsPending } = useDms();
   const openDm = useOpenDm();
   const { data: directory } = useDirectoryStatus();
   // A pick still on its way when the dialog closed must not navigate.
@@ -87,6 +98,17 @@ function NewMessageBody({ onClose }: { onClose: () => void }) {
     if (cached) go(cached);
     else openDm.mutate(person.id, { onSuccess: (dm) => go(dm.id) });
   };
+
+  // Not before everyone is known: a second person may have the name.
+  const known = !loading && !friendsPending && !dmsPending;
+  const writeToNamed = useEffectEvent(() => {
+    if (!name || query !== name) return;
+    const named = peopleNamed(people, name);
+    if (named.length === 1) write(named[0]);
+  });
+  useEffect(() => {
+    if (known) writeToNamed();
+  }, [known]);
 
   return (
     <>

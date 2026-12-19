@@ -28,13 +28,21 @@ pub use requests::{RequestArrival, RequestKind};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use gelabber_i18n::{chat, dms, friends, servers, shell};
+use gelabber_i18n::{chat, dms, friends, polls, servers, shell};
 use uuid::Uuid;
 
 use crate::gateway::GatewayStatus;
 use crate::http::ApiError;
 use crate::models::*;
 use crate::preview::Preview;
+
+/// Someone typing in a conversation.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Typist {
+    /// When they stop, unless they type on.
+    pub until: Instant,
+    pub style: TypingStyle,
+}
 
 /// Remote typing entries expire after the last `on: true` (`TYPING_TTL_MS`).
 pub const TYPING_TTL: Duration = Duration::from_millis(6_000);
@@ -108,7 +116,10 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "delete" => chat::delete_failed(),
         "react" => chat::reactions_not_saved(),
         "react_remove" => chat::reactions_not_removed(),
+        "poll_vote" => polls::vote_failed(),
+        "poll_end" => polls::end_failed(),
         "alt" => chat::alt_save_failed(),
+        "gif_star" => chat::gif_star_failed(),
         "dm" => dms::open_failed(),
         "friend_send" => friends::send_failed(),
         "friend_accept" | "friend_decline" | "friend_withdraw" | "friend_remove" | "dm_accept"
@@ -140,8 +151,12 @@ pub fn form_fields(op: &str) -> &'static [&'static str] {
 /// (`notifyError(error, failed, gone)`).
 pub fn gone_text(op: &str) -> Option<&'static str> {
     let kind = op.split_once(':').map_or(op, |(kind, _)| kind);
-    // The message, its conversation or your access to it is gone.
-    matches!(kind, "react" | "react_remove").then(chat::reactions_gone)
+    match kind {
+        // The message, its conversation or your access to it is gone.
+        "react" | "react_remove" | "poll_vote" | "poll_end" => Some(chat::reactions_gone()),
+        "gif_star" => Some(chat::send_gif_gone()),
+        _ => None,
+    }
 }
 
 /// Where someone sits in voice (`voice/roster.ts`).
@@ -356,12 +371,24 @@ pub struct State {
     pub dm_requests: Option<Vec<DirectMessage>>,
     /// Whom the user blocks (#565), newest first; `None` until read.
     pub blocks: Option<Vec<BlockedUser>>,
+    /// The account's scheduled messages (GEL-96); `None` until read, and
+    /// from a server that has none: nothing of them shows then.
+    pub scheduled: Option<ScheduledList>,
+    /// Numbered reads of the list, as for `/notice`.
+    pub(crate) scheduled_reads_sent: u64,
+    pub(crate) scheduled_read_written: u64,
+    /// What [`crate::Client::schedule_message`] has on its way, by
+    /// conversation, or why the last one failed.
+    pub scheduling: HashMap<Uuid, PendingMessage>,
     /// The account's friend code; `None` until read.
     pub friend_code: Option<String>,
     pub channels: HashMap<Uuid, ChannelMessages>,
     pub read: HashMap<Uuid, ReadState>,
     pub notification_settings: Vec<NotificationSetting>,
     pub notification_privacy: Option<NotificationPrivacy>,
+    /// How the account's typing looks to others; read when the settings
+    /// show it.
+    pub typing_style: Option<TypingStyle>,
     /// The account's manual presence (#590), as the server last said.
     pub presence_mode: ModeState,
     /// Who announces the account's messages (GEL-125); empty until the
@@ -370,11 +397,14 @@ pub struct State {
     pub themes: Option<ThemeDocument>,
     pub mail: Option<MailStatus>,
     pub gifs: Option<GifStatus>,
+    /// The account's favourite GIFs; `None` until read, and from a server
+    /// that keeps none.
+    pub gif_favourites: Option<GifFavourites>,
     pub profiles: HashMap<Uuid, PublicProfile>,
     /// server (or DM id) → user → status; absent = offline.
     pub presence: HashMap<Uuid, HashMap<Uuid, PresenceStatus>>,
-    /// channel → user → expiry.
-    pub typing: HashMap<Uuid, HashMap<Uuid, Instant>>,
+    /// channel → user → their typing.
+    pub typing: HashMap<Uuid, HashMap<Uuid, Typist>>,
     /// server → user → seat.
     pub voice: HashMap<Uuid, HashMap<Uuid, VoiceOccupant>>,
     /// server → channel → users who are live, in the order they went live.
@@ -504,6 +534,9 @@ pub struct State {
     /// The server as a role would see it (GEL-110), while that preview
     /// runs; never kept, and gone with the account's data.
     pub(crate) preview: Option<Preview>,
+    /// The answers the reader wants in a poll, by message, until the server
+    /// has them all: what the poll shows meanwhile.
+    pub(crate) poll_votes: HashMap<Uuid, Vec<usize>>,
 }
 
 impl State {
@@ -526,6 +559,23 @@ impl State {
         self.channels
             .values()
             .any(|h| h.pending.iter().any(|p| p.status == SendStatus::Queued))
+    }
+
+    /// The pending row `nonce` of `channel`, or the message being scheduled
+    /// there, while it is on its way.
+    pub(crate) fn sending_mut(
+        &mut self,
+        channel: Uuid,
+        nonce: Uuid,
+    ) -> Option<&mut PendingMessage> {
+        let scheduling = self.scheduling.get_mut(&channel);
+        self.channels
+            .entry(channel)
+            .or_default()
+            .pending
+            .iter_mut()
+            .chain(scheduling)
+            .find(|p| p.nonce == nonce && p.status == SendStatus::Sending)
     }
 
     /// The next queued send, marked as on its way for the flush: the first
@@ -703,6 +753,51 @@ impl State {
     /// Finds a loaded message in any conversation.
     pub fn find_message(&self, id: Uuid) -> Option<&Message> {
         self.channels.values().find_map(|c| c.get(id))
+    }
+
+    /// The message's poll as the reader sees it, with their own votes that
+    /// are still on their way.
+    pub fn shown_poll(&self, message: &Message) -> Option<Poll> {
+        let poll = message.poll.as_ref()?;
+        Some(match self.poll_votes.get(&message.id) {
+            Some(wanted) => poll.with_mine(wanted),
+            None => poll.clone(),
+        })
+    }
+
+    /// A click on an answer of `message`'s poll. Whether requests have to
+    /// start: those on their way take the new choice along.
+    pub(crate) fn toggle_vote(&mut self, message: Uuid, answer: usize) -> bool {
+        let Some(poll) = self.find_message(message).and_then(|m| self.shown_poll(m)) else {
+            return false;
+        };
+        self.poll_votes
+            .insert(message, poll.toggled(answer))
+            .is_none()
+    }
+
+    /// The next vote to set or take back: an answer and whether it counts.
+    /// `None` once the server has what the reader wants, which ends the wait.
+    /// `last` was sent already: asked for again, the server does not do it.
+    pub(crate) fn next_vote(
+        &mut self,
+        message: Uuid,
+        last: Option<(usize, bool)>,
+    ) -> Option<(usize, bool)> {
+        let wanted = self.poll_votes.get(&message)?;
+        let poll = self.find_message(message).and_then(|m| m.poll.as_ref());
+        let next = poll.and_then(|poll| {
+            // A single choice moves with one request, so adding goes first.
+            let add = wanted.iter().find(|&&a| !poll.voted(a));
+            let mine = poll.mine.iter().flatten();
+            let remove = mine.copied().find(|a| !wanted.contains(a));
+            add.map(|&a| (a, true)).or(remove.map(|a| (a, false)))
+        });
+        let next = next.filter(|_| next != last);
+        if next.is_none() {
+            self.poll_votes.remove(&message);
+        }
+        next
     }
 
     /// Bumped by every reset of the account data: answers asked for before
@@ -1138,3 +1233,5 @@ fn group_of(status: PresenceStatus) -> PresenceStatus {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_polls;

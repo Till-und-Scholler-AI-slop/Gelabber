@@ -14,6 +14,7 @@ pub mod notify;
 pub mod picker;
 pub mod profile;
 pub mod report;
+pub mod scheduled;
 pub mod switcher;
 
 use std::sync::Arc;
@@ -38,6 +39,7 @@ pub enum Overlay {
     Notify(notify::NotifyDialog),
     Report(report::ReportDialog),
     Inbox(inbox::Inbox),
+    Scheduled(scheduled::ScheduledDialog),
 }
 
 #[derive(Default)]
@@ -166,6 +168,15 @@ pub fn open_inbox(ctx: &egui::Context, view: InboxView) {
     open(ctx, Overlay::Inbox(inbox::Inbox::new(view)));
 }
 
+/// The scheduled messages (GEL-96): the line over the composer and the
+/// account menu.
+pub fn open_scheduled(ctx: &egui::Context) {
+    open(
+        ctx,
+        Overlay::Scheduled(scheduled::ScheduledDialog::default()),
+    );
+}
+
 /// `MemberProfileDialog` for `member` of `server`.
 pub fn open_member(ctx: &egui::Context, server: Uuid, member: Uuid) {
     open(
@@ -209,10 +220,12 @@ pub fn is_open(ctx: &egui::Context) -> bool {
 
 /// Strg/⌘+K, Strg/⌘+/ (`shellShortcut`) and Strg/⌘+I, which opens and
 /// closes the inbox (GEL-221): taken before the pages see them, so a
-/// focused composer does not swallow them.
+/// focused composer does not swallow them. Strg/⌘+I over selected text in
+/// a message field is that field's (GEL-333).
 pub fn keys(ui: &Ui, other_dialog: bool) {
     let ctx = ui.ctx();
     let (mut switch, mut help, mut inbox) = (false, false, false);
+    let italic = chat::format_bar::takes_italic(ctx);
     ctx.input_mut(|i| {
         i.events.retain(|event| {
             let egui::Event::Key {
@@ -229,7 +242,7 @@ pub fn keys(ui: &Ui, other_dialog: bool) {
             }
             match key {
                 Key::K if !modifiers.shift => switch = true,
-                Key::I if !modifiers.shift => inbox = true,
+                Key::I if !modifiers.shift && !italic => inbox = true,
                 // "/" needs Umschalt on German keyboards.
                 Key::Slash => help = true,
                 _ => return true,
@@ -323,6 +336,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         Some(Overlay::Notify(n)) => notify::show(ui, app, n),
         Some(Overlay::Report(r)) => report::show(ui, app, r),
         Some(Overlay::Inbox(b)) => inbox::show(ui, app, b),
+        Some(Overlay::Scheduled(d)) => scheduled::show(ui, app, d),
         None => false,
     };
     let answered = match &mut question {

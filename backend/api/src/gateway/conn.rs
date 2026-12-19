@@ -23,6 +23,7 @@ use crate::error::ApiError;
 use crate::servers::channel::{self, ChannelKind};
 use crate::servers::membership;
 use crate::state::AppState;
+use crate::typing_style;
 
 /// Largest client message and frame. The upgrade hands it to the WebSocket
 /// layer, which refuses a bigger one before buffering it and ends the socket.
@@ -838,12 +839,25 @@ async fn subscribe(
         CatchUp::None => {}
         CatchUp::Replay(events) => {
             let from = state.gateway.history_from(conn, server_id).await;
-            for event in events {
-                if let Some(frame) = ServerFrame::event(event).for_user(user.id) {
-                    let json = to_json(&frame)?;
-                    if let Some((_, json)) = read_from(frame, json, from)? {
-                        texts.push(json);
+            let mut frames: Vec<ServerFrame> = events
+                .into_iter()
+                .filter_map(|event| ServerFrame::event(event).for_user(user.id))
+                .collect();
+            // A replayed poll carries the choice of whoever voted last; what
+            // this account chose meanwhile on another device is read anew.
+            let polls: Vec<Uuid> = frames.iter().filter_map(ServerFrame::poll).collect();
+            if !polls.is_empty() {
+                let votes = crate::messages::polls::own_votes(&mut *db, &polls, user.id).await?;
+                for frame in &mut frames {
+                    if let Some(id) = frame.poll() {
+                        frame.set_votes(votes.get(&id).map_or(&[], Vec::as_slice));
                     }
+                }
+            }
+            for frame in frames {
+                let json = to_json(&frame)?;
+                if let Some((_, json)) = read_from(frame, json, from)? {
+                    texts.push(json);
                 }
             }
         }
@@ -1027,9 +1041,14 @@ async fn typing(
     {
         return Ok(());
     }
+    let typing = if on {
+        typing_style::load(&mut *db, user.id).await?
+    } else {
+        None
+    };
     state
         .gateway
-        .set_typing(conn, server_id, channel_id, user.id, on)
+        .set_typing(conn, server_id, channel_id, user.id, typing)
         .await
 }
 
@@ -1360,6 +1379,7 @@ pub(super) async fn send(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::typing_style::TypingStyle;
 
     fn item(frame: ServerFrame) -> (ServerFrame, String) {
         let json = to_json(&frame).unwrap();
@@ -1377,7 +1397,7 @@ mod tests {
         let batch = vec![
             item(ServerFrame::Heartbeat),
             item(ServerFrame::presence(a, u, PresenceStatus::Online)),
-            item(ServerFrame::typing(a, c, u, true)),
+            item(ServerFrame::typing(a, c, u, Some(TypingStyle::Pulse))),
             item(ServerFrame::Heartbeat),
             item(ServerFrame::presence(b, u, PresenceStatus::Online)),
             item(ServerFrame::presence(a, u, PresenceStatus::Idle)),

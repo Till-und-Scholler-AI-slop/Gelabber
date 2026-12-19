@@ -17,7 +17,7 @@ use common::ws::{self, connect, until};
 const PASSWORD: &str = "test-pass-123";
 
 fn body(email: &str, locale: Option<&str>) -> Value {
-    let mut body = json!({ "email": email, "password": PASSWORD, "name": "Ada" });
+    let mut body = json!({ "email": email, "password": PASSWORD, "name": "Ada", "username": common::unused_username("Ada") });
     if let Some(locale) = locale {
         body["locale"] = json!(locale);
     }

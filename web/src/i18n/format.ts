@@ -84,6 +84,42 @@ export function formatRelative(
   ).format(value, unit);
 }
 
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+function midnight(at: Date): number {
+  return new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
+}
+
+/**
+ * How long ago (or until when) as words: "vor 5 Minuten", "gestern",
+ * "in 3 Tagen". Under a minute is "in dieser Minute" / "this minute".
+ */
+export function formatFromNow(
+  value: string | number | Date,
+  now: number = Date.now(),
+): string {
+  const at = new Date(value);
+  const diff = at.getTime() - now;
+  const auto = { numeric: "auto" } as const;
+  // Rounded, so an invitation made for 7 days reads "in 7 Tagen" at once;
+  // the unit is the first one whose rounded count stays below the next.
+  const steps = [
+    [diff / MINUTE, 60, "minute"],
+    [diff / HOUR, 24, "hour"],
+    // Up to 30 days in days: the longest invitation reads "in 30 Tagen".
+    // Midnights, not 24 hours: tomorrow evening is "morgen" already today.
+    [(midnight(at) - midnight(new Date(now))) / DAY, 31, "day"],
+    [diff / (30 * DAY), 12, "month"],
+  ] as const;
+  for (const [exact, below, unit] of steps) {
+    const count = Math.round(exact);
+    if (Math.abs(count) < below) return formatRelative(count, unit, auto);
+  }
+  return formatRelative(Math.round(diff / (365 * DAY)), "year", auto);
+}
+
 export function formatNumber(
   value: number,
   options?: Intl.NumberFormatOptions,

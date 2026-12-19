@@ -9,6 +9,7 @@ import {
   messageNotificationDecision,
   messageSoundInFront,
   notificationPermissionText,
+  messagePreview,
   previewText,
   shouldToastMessage,
   stackOnto,
@@ -181,6 +182,19 @@ describe("message toast rules", () => {
     expect(previewText("x".repeat(200), false).length).toBeLessThanOrEqual(140);
   });
 
+  it("names a voice message by its length", () => {
+    const voice = {
+      id: "a1",
+      filename: "Sprachnachricht.webm",
+      content_type: "audio/webm",
+      size: 9,
+      voice: { duration_ms: 42_000, waveform: "" },
+    };
+    expect(messagePreview({ attachments: [voice] }, "")).toBe(
+      "Sprachnachricht (0:42)",
+    );
+  });
+
   it("addresses a notification tap to the conversation and nothing else", () => {
     const channel = conversationPath(false, "srv-1", "c-1");
     const dm = conversationPath(true, "dm-1", "dm-1");
@@ -199,9 +213,10 @@ describe("message toast rules", () => {
       page: "/s/srv-1/c/v-1",
       channelId: "v-1",
     });
-    expect(voiceChatTarget(conversationPath(false, "s", "a b", true))).toEqual(
-      { page: "/s/s/c/a%20b", channelId: "a b" },
-    );
+    expect(voiceChatTarget(conversationPath(false, "s", "a b", true))).toEqual({
+      page: "/s/s/c/a%20b",
+      channelId: "a b",
+    });
     for (const other of [channel, dm, "/d/dm-1#chat", "/s/s/c/%E0%A4%A#chat"])
       expect(voiceChatTarget(other)).toBe(null);
     for (const other of [

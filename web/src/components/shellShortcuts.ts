@@ -3,6 +3,15 @@
 
 import { translate } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
+import type { Format } from "../messages/formatting.ts";
+
+/** Strg/⌘ and these format the selected text of a message field
+ * (useFormatting.tsx, GEL-333). */
+export const FORMAT_KEYS: Partial<Record<Format, string>> = {
+  bold: "B",
+  italic: "I",
+  underline: "U",
+};
 
 export type ShellShortcut =
   | { kind: "switcher" }
@@ -30,7 +39,8 @@ type Keys = {
  * a mention (GEL-213).
  *
  * Taken, so later shortcuts pick others: Strg/⌘+F (conversation
- * search, MessagePane), Strg/⌘+Umschalt+M and +D (mute and deafen,
+ * search, MessagePane), Strg/⌘+B, +I and +U on selected text in a message
+ * field (useFormatting.tsx, GEL-333), Strg/⌘+Umschalt+M and +D (mute and deafen,
  * voice/pushToTalk.ts callShortcut), Strg+Umschalt+L (Go Live, GEL-234),
  * Strg+Umschalt+S (the desktop app's instance switch). Strg+Alt+S is in
  * none of the shortcut lists of Chrome, Edge and Firefox (GEL-89; GNOME's
@@ -171,8 +181,8 @@ export type Shortcut = { keys: string[]; label: string };
 export type ShortcutGroup = { title: string; shortcuts: Shortcut[] };
 
 /** What the shortcut sheet shows, in its order: the workspace's keys, the
- * call's (voice/callShortcuts.ts, kinoKey, VoiceTile), then the message
- * list's (messageListKeys.ts). `pushToTalk` is
+ * call's (voice/callShortcuts.ts, kinoKey, VoiceTile), the message fields'
+ * (useFormatting.tsx), then the message list's (messageListKeys.ts). `pushToTalk` is
  * the key push-to-talk holds, as the settings name it, when it is on. */
 export function shortcutGroups(
   mac: boolean,
@@ -234,6 +244,14 @@ export function shortcutGroups(
           keys: [translate(shell, "shortcuts.fullscreenMuteKeys")],
           label: translate(shell, "shortcuts.fullscreenMute"),
         },
+      ],
+    },
+    {
+      title: translate(shell, "shortcuts.writing"),
+      shortcuts: [
+        { keys: [mod, "B"], label: translate(shell, "shortcuts.bold") },
+        { keys: [mod, "I"], label: translate(shell, "shortcuts.italic") },
+        { keys: [mod, "U"], label: translate(shell, "shortcuts.underline") },
       ],
     },
     {

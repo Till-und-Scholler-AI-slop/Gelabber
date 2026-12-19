@@ -1,0 +1,49 @@
+[
+  {
+    "in": "helo du, helo",
+    "find": "helo",
+    "by": "hallo",
+    "out": "hallo du, helo"
+  },
+  { "in": "Hallo hallo", "find": "hallo", "by": "ja", "out": "Hallo ja" },
+  { "in": "Hallo", "find": "hallo", "by": "ja", "out": null },
+  { "in": "a.c abc", "find": "abc", "by": "$&", "out": "a.c $&" },
+  { "in": "eins zwei", "find": " zwei", "by": "", "out": "eins" },
+  { "in": "weg", "find": "weg", "by": "", "out": "" },
+  {
+    "in": "<@0190f7a2-0000-7000-8000-00000000000a> war da",
+    "find": "a",
+    "by": "o",
+    "out": "<@0190f7a2-0000-7000-8000-00000000000a> wor da"
+  },
+  {
+    "in": "<@&0190f7a2-0000-7000-8000-00000000000a>",
+    "find": "0190",
+    "by": "x",
+    "out": null
+  },
+  {
+    "in": "um <t:1795374000:t> in <#0190f7a2-0000-7000-8000-0000000000c1>",
+    "find": "t",
+    "by": "x",
+    "out": null
+  },
+  {
+    "in": "Hallo <@0190f7a2-0000-7000-8000-00000000000a>!",
+    "find": "Hallo <@0190f7a2-0000-7000-8000-00000000000a>",
+    "by": "Hi",
+    "out": "Hi!"
+  },
+  {
+    "in": "<:party:0190f7a2-0000-7000-8000-0000000000e1> party",
+    "find": "party",
+    "by": "fest",
+    "out": "<:party:0190f7a2-0000-7000-8000-0000000000e1> fest"
+  },
+  {
+    "in": "ja <:party:0190f7a2-0000-7000-8000-0000000000e1>",
+    "find": "<:party:0190f7a2-0000-7000-8000-0000000000e1>",
+    "by": "🎉",
+    "out": "ja 🎉"
+  }
+]

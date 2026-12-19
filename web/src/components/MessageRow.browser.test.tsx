@@ -34,7 +34,7 @@ import {
   useEmojiUsage,
 } from "../messages/emojiUsage.ts";
 import { resetQuickReactionsForTests } from "../messages/quickReactions.ts";
-import { resetReplyTargets, useReplyTargets } from "../messages/replyTarget.ts";
+import { bindDraftAccount, loadDraft } from "../messages/drafts.ts";
 import type { Message } from "../messages/types.ts";
 import {
   resetPendingMessages,
@@ -70,7 +70,7 @@ const message: Message = {
 beforeEach(() => {
   clipboard.copyText.mockClear();
   // Both outlive the row, as they do when it scrolls out of view.
-  resetReplyTargets();
+  bindDraftAccount(null);
   resetEditDrafts();
   useSession.setState({
     status: "authenticated",
@@ -172,8 +172,8 @@ describe("message menu", () => {
     await userEvent.click(more);
     await userEvent.click(menu.getByRole("menuitem", { name: "Antworten" }));
     await expect.element(menu).not.toBeInTheDocument();
-    expect(useReplyTargets.getState().byChannel.c1).toMatchObject({
-      message: { id: "m1" },
+    expect(loadDraft("u1", "c1").reply).toMatchObject({
+      original: { id: "m1" },
       notify: true,
     });
   });
@@ -184,8 +184,8 @@ describe("message menu", () => {
     await userEvent.keyboard("{Shift>}");
     await userEvent.click(menu.getByRole("menuitem", { name: "Antworten" }));
     await userEvent.keyboard("{/Shift}");
-    expect(useReplyTargets.getState().byChannel.c1).toMatchObject({
-      message: { id: "m1" },
+    expect(loadDraft("u1", "c1").reply).toMatchObject({
+      original: { id: "m1" },
       notify: false,
     });
   });
@@ -254,7 +254,7 @@ describe("message menu", () => {
     expect(clipboard.copyText).toHaveBeenCalledExactlyOnceWith(
       "Treffen wir uns um acht?",
     );
-    expect(useReplyTargets.getState().byChannel.c1).toBeUndefined();
+    expect(loadDraft("u1", "c1").reply).toBeUndefined();
   });
 
   it("copies a link to the message from „Link kopieren“, also where nothing else is offered", async () => {
@@ -458,6 +458,7 @@ describe("„Konto sperren“ for a former member (GEL-121)", () => {
             members: members.map((id) => ({ id, name: id })),
             mentionable: [],
             roles: [],
+            channels: [],
             me: "u1",
             keywords: true,
           }}
@@ -543,6 +544,7 @@ describe("a message of a deleted account", () => {
             members: [{ id: "u1", name: "u1" }],
             mentionable: [],
             roles: [],
+            channels: [],
             me: "u1",
             keywords: true,
           }}
@@ -586,6 +588,97 @@ describe("a message of a deleted account", () => {
     await expect
       .element(menu.getByRole("menuitem", { name: "Konto sperren" }))
       .not.toBeInTheDocument();
+  });
+});
+
+describe("formatting (GEL-333)", () => {
+  it("sets and takes the marks in the editor, from the keys and the bar", async () => {
+    const { screen } = await renderRow();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Nachricht bearbeiten" }),
+    );
+    const editor = screen.getByRole("combobox");
+    await expect.element(editor).toHaveFocus();
+    (editor.element() as HTMLTextAreaElement).setSelectionRange(0, 7);
+    await userEvent.keyboard("{ControlOrMeta>}b{/ControlOrMeta}");
+    await expect.element(editor).toHaveValue("**Treffen** wir uns um acht?");
+    await userEvent.click(
+      screen.getByRole("toolbar").getByRole("button", { name: "Fett" }),
+    );
+    await expect.element(editor).toHaveValue("Treffen wir uns um acht?");
+  });
+
+  it("shows where a link with its own text goes on a long press", async () => {
+    const { screen, menu } = await renderRow({
+      ...message,
+      content: "Lies [die Regeln](https://a.example/rules)",
+    });
+    const link = screen.getByRole("link", { name: "die Regeln" });
+    const box = link.element().getBoundingClientRect();
+    link.element().dispatchEvent(
+      new PointerEvent("pointerdown", {
+        pointerType: "touch",
+        isPrimary: true,
+        bubbles: true,
+        clientX: box.left + 2,
+        clientY: box.top + 2,
+      }),
+    );
+    await expect.element(menu).toBeVisible();
+    await expect
+      .element(menu.getByText("https://a.example/rules"))
+      .toBeVisible();
+  });
+});
+
+describe("emoji by name in the editor (GEL-344)", () => {
+  it("offers them after a colon, and saves a :name: as its emoji", async () => {
+    const { screen, onEdit } = await renderRow();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Nachricht bearbeiten" }),
+    );
+    const editor = screen.getByRole("combobox", {
+      name: "Nachricht bearbeiten",
+    });
+    await expect.element(editor).toHaveFocus();
+    await userEvent.keyboard(" :gri");
+    const list = screen.getByRole("listbox", { name: "Emojis" });
+    await expect.element(list).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(editor).toHaveValue("Treffen wir uns um acht? 😀 ");
+    expect(onEdit).not.toHaveBeenCalled();
+    await userEvent.keyboard(":tada: `:tada:`{Enter}");
+    expect(onEdit.mock.calls[0]?.[0]).toBe(
+      "Treffen wir uns um acht? 😀 🎉 `:tada:`",
+    );
+  });
+
+  it("keeps the order of what is typed right after a pick", async () => {
+    const { screen } = await renderRow();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Nachricht bearbeiten" }),
+    );
+    const editor = screen.getByRole("combobox", {
+      name: "Nachricht bearbeiten",
+    });
+    await expect.element(editor).toHaveFocus();
+    await userEvent.keyboard(" :grinsendes_g");
+    await expect
+      .element(screen.getByRole("listbox", { name: "Emojis" }))
+      .toBeVisible();
+    // No frame is drawn between the pick and the next key.
+    const held: FrameRequestCallback[] = [];
+    const frame = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback) => held.push(callback));
+    try {
+      await userEvent.keyboard("{Tab}a");
+    } finally {
+      frame.mockRestore();
+    }
+    for (const callback of held) callback(performance.now());
+    await userEvent.keyboard("b");
+    await expect.element(editor).toHaveValue("Treffen wir uns um acht? 😀 ab");
   });
 });
 
@@ -697,6 +790,7 @@ describe("a row that cannot be drawn", () => {
           members: [],
           mentionable: [],
           roles: [],
+          channels: [],
           me: "u1",
           keywords: false,
         }}
@@ -831,6 +925,7 @@ describe("removing others' reactions (GEL-149)", () => {
         ],
         mentionable: [],
         roles: [],
+        channels: [],
         me: "u1",
         keywords: false,
       }}
@@ -919,18 +1014,17 @@ describe("hover bar", () => {
     barButtons().map((button) => button.getAttribute("aria-label"));
 
   it("answers from the bar, without notifying with Shift held (GEL-228)", async () => {
-    resetReplyTargets();
     const { screen } = await renderRow();
     const reply = screen.getByRole("button", { name: "Antworten" });
     await expect
       .element(reply)
       .toHaveAttribute("title", "Antworten (Umschalt: ohne Benachrichtigung)");
     await userEvent.click(reply);
-    expect(useReplyTargets.getState().byChannel.c1?.notify).toBe(true);
+    expect(loadDraft("u1", "c1").reply?.notify).toBe(true);
     await userEvent.keyboard("{Shift>}");
     await userEvent.click(reply);
     await userEvent.keyboard("{/Shift}");
-    expect(useReplyTargets.getState().byChannel.c1?.notify).toBe(false);
+    expect(loadDraft("u1", "c1").reply?.notify).toBe(false);
   });
 
   it("starts with three quick reactions", async () => {
@@ -1253,13 +1347,15 @@ describe("a message that was not sent (GEL-216)", () => {
     retry,
     replyMention: true,
     uploadedIds: [],
+    uploadBreaks: 0,
     controller: new AbortController(),
   });
 
+  const cancel = vi.fn();
   const failedRow = (attempt: SendAttempt) => (
     <QueryClientProvider client={new QueryClient()}>
       <AttemptActionsContext.Provider
-        value={{ retry: vi.fn(), edit: vi.fn(), canSendFiles: true }}
+        value={{ retry: vi.fn(), edit: vi.fn(), cancel, canSendFiles: true }}
       >
         <MessageRow
           message={{ ...message, id: attempt.id }}
@@ -1322,9 +1418,33 @@ describe("a message that was not sent (GEL-216)", () => {
           .not.toBeInTheDocument();
       await screen.getByRole("button", { name: "Abbrechen" }).click();
       expect(usePendingMessages.getState().attempts).toEqual({});
+      expect(cancel).not.toHaveBeenCalled();
     } finally {
       resetPendingMessages();
     }
+  });
+
+  it("offers to cancel while files go up, not once the message itself goes (GEL-307)", async () => {
+    const button = page.getByRole("button", { name: "Abbrechen" });
+    const sending: SendAttempt = {
+      ...failed(true),
+      files: [new File(["a"], "a.txt", { type: "text/plain" })],
+      status: "sending",
+      stage: "upload",
+      error: undefined,
+    };
+    const screen = await render(failedRow(sending));
+    await button.click();
+    expect(cancel).toHaveBeenLastCalledWith(sending);
+    // Between two tries too.
+    const queued: SendAttempt = { ...sending, status: "queued" };
+    await screen.rerender(failedRow(queued));
+    await button.click();
+    expect(cancel).toHaveBeenLastCalledWith(queued);
+    await screen.rerender(
+      failedRow({ ...sending, stage: "bind", uploadedIds: ["u1"] }),
+    );
+    await expect.element(button).not.toBeInTheDocument();
   });
 });
 
@@ -1380,6 +1500,7 @@ describe("role mentions (GEL-107)", () => {
             holders,
           },
         ],
+        channels: [],
         me: "u1",
         keywords: false,
       }}

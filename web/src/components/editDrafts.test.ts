@@ -79,29 +79,55 @@ describe("editing from outside the row", () => {
   const members = [{ id: bea, name: "Bea" }];
 
   it("finds the newest own message that can be edited", () => {
+    const gif = {
+      provider: "klipy",
+      slug: "hallo",
+      title: "Hallo",
+      width: 200,
+      height: 100,
+      url: "https://example.org/hallo.webp",
+      still: null,
+    };
     const items = [
       message("m1", "u1", "alt"),
       theirs,
-      message("m3", "u1", "", {
-        gif: {
-          provider: "klipy",
-          slug: "hallo",
-          title: "Hallo",
-          width: 200,
-          height: 100,
-          url: "https://example.org/hallo.webp",
-          still: null,
-        },
-      }),
+      message("m3", "u1", "", { gif }),
       message("tmp:9", "u1", "unterwegs"),
     ];
     expect(lastEditable(items, "u1")?.id).toBe("m1");
+    const withText = message("m5", "u1", "Schau mal", { gif });
+    expect(lastEditable([...items, withText], "u1")?.id).toBe("m5");
     const withFile = message("m4", "u1", "", {
       attachments: [
         { id: "a1", filename: "plan.txt", content_type: "text/plain", size: 4 },
       ],
     });
     expect(lastEditable([...items, withFile], "u1")?.id).toBe("m4");
+    const poll = message("m6", "u1", "Pizza?", {
+      poll: {
+        answers: [],
+        multiple: false,
+        voters: 0,
+        ends_at: "2026-12-20T10:00:00Z",
+        ended_at: null,
+      },
+    });
+    const line = message("m7", "u1", "Beendet", {
+      system: { kind: "poll_ended", params: {} },
+    });
+    expect(lastEditable([...items, poll, line], "u1")?.id).toBe("m1");
+    const voice = message("m8", "u1", "", {
+      attachments: [
+        {
+          id: "a2",
+          filename: "Sprachnachricht.webm",
+          content_type: "audio/webm",
+          size: 4,
+          voice: { duration_ms: 1_000, waveform: "" },
+        },
+      ],
+    });
+    expect(lastEditable([...items, voice], "u1")?.id).toBe("m1");
     expect(lastEditable(items, undefined)).toBeUndefined();
     expect(lastEditable([theirs], "u1")).toBeUndefined();
   });

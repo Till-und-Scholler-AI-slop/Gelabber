@@ -71,7 +71,11 @@ fn another_account_gets_none_of_the_chat_state() {
     let ctx = egui::Context::default();
     let (a, b, channel) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
     switch_account(&ctx, a);
-    restore_drafts(&ctx, HashMap::from([(channel, "Geheim".to_owned())]));
+    let secret = Unsent {
+        text: "Geheim".into(),
+        reply: None,
+    };
+    restore_drafts(&ctx, HashMap::from([(channel, secret.clone())]));
     chat_state(&ctx)
         .lock()
         .searches
@@ -80,10 +84,7 @@ fn another_account_gets_none_of_the_chat_state() {
         .text = "Urlaub".into();
     // The same account again keeps it.
     switch_account(&ctx, a);
-    assert_eq!(
-        drafts(&ctx).get(&channel).map(String::as_str),
-        Some("Geheim")
-    );
+    assert_eq!(drafts(&ctx).get(&channel), Some(&secret));
     switch_account(&ctx, b);
     assert!(drafts(&ctx).is_empty());
     assert!(with_drafts(&ctx).is_empty());

@@ -13,7 +13,7 @@ the licence texts it ships.
       --webrtc-src <work-dir>/src --core-build <cmake build dir of the core>
       Everything afresh. <work-dir> is the one of build-libwebrtc-linux.sh
       (a finished Linux build, out/gelabber); the CMake build directory is
-      <target>/<profile>/build/gelabber-media-core-*/out/build and holds
+      <target>/<profile>/build/gelabber-media-core/*/out/build and holds
       the unstripped libgelabber_media.so of that build. --core-build alone
       renews only the part that does not need the libwebrtc checkout.
   desktop/packaging/third-party-notices.py --check
@@ -201,6 +201,10 @@ COPYLEFT = re.compile(r"\b(MPL|LGPL|GPL|AGPL|EPL|CDDL|EUPL)\b")
 # table to the sentence, "note" and "skip" print the sentence only. A finding
 # without an entry is reported as not looked at, and reproduced if it is text.
 REVIEWED = {
+    ("minijinja", "src/vendor/self_cell/"): (
+        "text",
+        "A copy of the self_cell crate that is compiled into the crate.",
+    ),
     ("regex-syntax", "src/unicode_tables/"): (
         "text",
         "Unicode character tables that are compiled into the crate.",

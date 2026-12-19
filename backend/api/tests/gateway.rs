@@ -1350,7 +1350,7 @@ async fn typing_broadcasts_fast_and_clears_on_stop(pool: PgPool) {
     })
     .await;
     // The bound is the requirement itself (typing shows within 100 ms);
-    // CI runs this test alone.
+    // nextest runs this test alone (backend/.config/nextest.toml).
     assert!(
         start.elapsed() < Duration::from_millis(100),
         "typing must be visible in under 100ms, took {:?}",
@@ -1385,6 +1385,56 @@ async fn typing_broadcasts_fast_and_clears_on_stop(pool: PgPool) {
 
     let n = publish(&state, server_id, channel_id, EventKind::C, "hi").await;
     assert_eq!(n, 1, "typing must not increment the chat seq");
+}
+
+/// GEL-81: the server adds the account's own style to its typing, and leaves
+/// the default out, as it leaves it out of a stop.
+#[sqlx::test]
+async fn typing_carries_the_style_the_account_chose(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = create_server(&mut owner, "Style").await;
+    let (server_id, channel_id) = ids(&server);
+    join_member(&mut owner, &mut member, &server_id.to_string()).await;
+    let (addr, _state) = common::serve_ws(pool).await;
+    let mut owner_ws = connect(addr, &session_cookie(&owner), None).await;
+    let mut member_ws = connect(addr, &session_cookie(&member), None).await;
+    for ws in [&mut owner_ws, &mut member_ws] {
+        send(ws, json!({ "op": "s", "s": server_id, "c": channel_id })).await;
+        until(ws, |f| f["op"] == "ok").await;
+    }
+
+    let path = "/api/me/typing-style";
+    let chosen = member.send(Method::GET, path, None).await;
+    assert_eq!(chosen.body, json!({ "style": "dots" }));
+    for (style, st) in [("dots", None), ("pulse", Some(1)), ("still", Some(2))] {
+        let body = json!({ "style": style });
+        let saved = member.send(Method::PUT, path, Some(body.clone())).await;
+        assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+        assert_eq!(saved.body, body);
+        assert_eq!(member.send(Method::GET, path, None).await.body, body);
+        for on in [true, false] {
+            // A style the client names is not what the others get.
+            let frame = json!({ "op": "y", "s": server_id, "c": channel_id, "on": on, "st": 9 });
+            send(&mut member_ws, frame).await;
+            let seen = until(&mut owner_ws, |f| f["op"] == "y").await;
+            assert_eq!(seen["on"], on, "{seen}");
+            assert_eq!(
+                seen.get("st"),
+                st.filter(|_| on).map(|st| json!(st)).as_ref()
+            );
+        }
+    }
+
+    for (body, error) in [
+        (json!({}), "required"),
+        (json!({ "style": "rainbow" }), "invalid"),
+    ] {
+        let refused = member.send(Method::PUT, path, Some(body)).await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(refused.body["fields"]["style"], error, "{}", refused.body);
+    }
+    let kept = member.send(Method::GET, path, None).await;
+    assert_eq!(kept.body, json!({ "style": "still" }));
 }
 
 #[sqlx::test]
@@ -2799,7 +2849,7 @@ async fn deleting_the_account_says_deleted(pool: PgPool) {
         .send(
             Method::DELETE,
             "/api/me",
-            Some(json!({ "password": ADA_PASSWORD })),
+            Some(json!({ "password": ADA_PASSWORD, "keep_messages": false })),
         )
         .await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);

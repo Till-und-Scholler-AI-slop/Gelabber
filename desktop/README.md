@@ -19,7 +19,7 @@ client dropped its Tauri code.
 |---|---|
 | `native/` | C++ media core: libmediasoupclient + libwebrtc behind a C ABI (`include/gelabber_media.h`), built as one shared library |
 | `native/libwebrtc.env` | Pins: libwebrtc M140 commit, libmediasoupclient commit, libsdptransform tag |
-| `native/scripts/` | Reproducible libwebrtc builds (Linux, Windows), the check whether the `libwebrtc-packages` release holds a package (`libwebrtc-stored.sh`) and the fetch of a stored Linux package against its listed SHA-256 (`libwebrtc-fetch.sh`, used by `desktop-native.yml` and `e2e-extended.yml`); a test desktop session with a ScreenCast portal |
+| `native/scripts/` | Reproducible libwebrtc builds (Linux, Windows), the check whether the `libwebrtc-packages` release holds a package (`libwebrtc-stored.sh`) and the fetch of a stored package against its listed SHA-256 (`libwebrtc-fetch.sh` for Linux, `libwebrtc-fetch.ps1` for Windows, used by `desktop-native.yml` and `e2e-extended.yml`); a test desktop session with a ScreenCast portal |
 | `native/patches/` | Patches applied to libwebrtc; `libmediasoupclient/` to libmediasoupclient |
 | `native/tests/app_audio_mix_test.cc` | The source-audio mix against simulated sound cards whose clocks are off; plain C++, built and run by `core/tests/voice.rs` with the host's compiler |
 | `native/tests/pipewire_chunk_test.cc` | Application sound on Linux stays inside PipeWire's buffer whatever offset and size a chunk carries; plain C++, built and run by `core/tests/voice.rs` like the mix test |
@@ -33,12 +33,13 @@ client dropped its Tauri code.
 | `core/tests/mediasoup_loopback.rs` | Loopback call against mediasoup 0.36 with the server's router codecs (VP8 and H264 in three layers, VP9 as SVC, AV1 as one stream); on Windows also application sound through process loopback |
 | `core/tests/source_preview.rs` | Video sinks for views in the app: a local source without a producer, scaling and rate limits, sinks going away mid-frame |
 | `core/tests/screen_capture.rs` | Screen capture through the portal, H264, mediasoup, native decode, and the screen as the web client shares it: VP8 in two simulcast layers (`GELABBER_TEST_SCREEN=1`); on Windows the primary monitor through Windows.Graphics.Capture as VP8 in two layers (`GELABBER_TEST_SCREEN_MONITOR=1`) |
-| `core/tests/voice.rs` | Microphone modes, RNNoise, DeepFilterNet3, device selection, Opus through mediasoup, playout (`GELABBER_TEST_AUDIO=1`) |
+| `core/tests/voice.rs` | Microphone modes, RNNoise, DeepFilterNet3, device selection, Opus through mediasoup, playout, the microphone's sound as a voice message's recorder gets it (`GELABBER_TEST_AUDIO=1`) |
+| `core/tests/opus.rs` | The Opus encoder and decoder of voice messages; needs no device |
 | `i18n/` | Rust crate `gelabber-i18n`: the interface text in German and English, one catalog per namespace, and the check that no text is left outside them |
 | `testing/` | Rust crate `gelabber-testing`, for tests only: `missing` skips a test whose tool or service the machine lacks, and fails it in CI (GEL-375) |
 | `client/`, `call/`, `ui/`, `gelabber/` | The app (egui, no web view): REST and gateway, calls, the interface with `ui/src/platform/` (docs/native/platform.md), the binary; see "Native app" below |
 | `parity/` | Renders the native scenes headless and scores them against the web client's screenshots; `parity/reference/` keeps the setup page (in the sign-in pages' frame), the Tauri app's update notice, its "Server wechseln …" (now "Instanz wechseln …") in the user menu and the install offers it left out, the references of the scenes `setup*`, `update-*` and those with `desktop` |
-| `packaging/native/` | The packages: `tarball.sh` and `check-core.sh` (Linux), `windows/installer.nsi` (NSIS) and the scripts `desktop-native.yml` runs on Windows (`windows/*.ps1`: `updater-key.ps1`, `stage-installer.ps1`, `authenticode.ps1`, `build-installer.ps1`, `checksum-installer.ps1`, `sign-update.ps1`, `install-test.ps1`, `check-binaries.ps1`, `loopback-address.ps1`, `smoke.ps1`), `version.sh` (the app's version for them and `release.yml`), `smoke.sh`, desktop entry, READMEs, `THIRD-PARTY-NOTICES.txt` (generated) |
+| `packaging/native/` | The packages: `tarball.sh`, `check-core.sh`, `check-glibc.sh` and `sysroot-cc.sh` (Linux), `windows/installer.nsi` (NSIS) and the scripts `desktop-native.yml` runs on Windows (`windows/*.ps1`: `updater-key.ps1`, `stage-installer.ps1`, `authenticode.ps1`, `build-installer.ps1`, `checksum-installer.ps1`, `sign-update.ps1`, `install-test.ps1`, `check-binaries.ps1`, `loopback-address.ps1`, `smoke.ps1`), `version.sh` (the app's version for them and `release.yml`), `smoke.sh`, desktop entry, READMEs, `THIRD-PARTY-NOTICES.txt` (generated) |
 | `packaging/lint.sh` | shellcheck and PSScriptAnalyzer over the packaging scripts, as CI runs them (`--install <dir>` fetches the pinned versions) |
 | `packaging/arch/` | The pacman package `gelabber-desktop` (`arch/native/PKGBUILD`) and repository; see its README |
 | `packaging/icons/` | The app icon (`icon.png`, `icon.ico`) for the packages and the installer |
@@ -116,7 +117,8 @@ under the card, in both clients; the native app reads the same
 Packages, built by `desktop-native.yml` after merge and for releases:
 
 ```sh
-# Linux: builds the release binary, checks both files, writes gelabber-native-linux-x64.tar.gz
+# Linux, with GELABBER_LIBWEBRTC_DIR set (see "Building (Linux)"): builds the
+# release binary, checks both files, writes gelabber-native-linux-x64.tar.gz
 desktop/packaging/native/tarball.sh <dir>/libgelabber_media.so [<out-dir>]
 # The notices it ships (after a change to desktop/Cargo.lock):
 python3 desktop/packaging/third-party-notices.py
@@ -164,7 +166,9 @@ cargo test --manifest-path desktop/Cargo.toml -- --nocapture
 
 The package carries its own clang, lld, sysroot (Debian bullseye, glibc 2.31)
 and libc++ headers, so the core builds the same on Ubuntu and Arch and runs on
-any glibc ≥ 2.31 system. PipeWire is loaded at runtime (`dlopen`), X11 is off.
+any glibc ≥ 2.31 system. The release binary is built with the same clang and
+sysroot (`packaging/native/sysroot-cc.sh`), and `tarball.sh` refuses a package
+that needs a newer glibc. PipeWire is loaded at runtime (`dlopen`), X11 is off.
 
 `GELABBER_MEDIA_LIB_DIR` points the Rust crate at an already built
 `libgelabber_media.so` instead of building it.
@@ -176,7 +180,8 @@ CI builds, installs and tests the Windows app in the job `core-windows` of
 beside it in `app-tests-windows`; what follows is `core-windows` by hand.
 Needed: Visual Studio 2022 with the C++ workload and a Windows SDK, and on
 `PATH` `clang-cl` (LLVM), CMake, Ninja, Python, Node and the Rust toolchain
-of `rust-toolchain.toml`.
+of `rust-toolchain.toml`. CI's Visual Studio 2026 builds with the toolset of
+2022 (v143), which `desktop/native/scripts/msvc-v143.ps1` makes its default.
 
 ```powershell
 git config --global core.longpaths true
@@ -578,6 +583,15 @@ and the installed uninstaller (`authenticode.ps1 verify`).
   ten minutes from the session's start; the test says so when it is started
   too late in it, so build it before the session
   (`cargo test --no-run`).
+- Voice messages and audio files (GEL-309, `call/src/voice_message.rs`): a
+  recording is the microphone test with a sink
+  (`gm_audio_monitor`), so it has the devices and the voice processing of
+  calls. The core only hands out the sound and wraps libwebrtc's Opus
+  encoder and decoder; the Ogg file, the waveform, the limits and the
+  player are Rust. Opus plays through the core; MP3, AAC, FLAC, WAV and Ogg
+  Vorbis are decoded by [symphonia](https://crates.io/crates/symphonia),
+  pinned to one version, also in a build without the `media` feature. Such
+  a build records nothing, and voice messages are files to download there.
 - Microphone routing: libwebrtc's device module hands its capture to every
   audio send stream, which would mix the microphone into source audio. The
   device module's callback is therefore our `CaptureTransport`: it runs the

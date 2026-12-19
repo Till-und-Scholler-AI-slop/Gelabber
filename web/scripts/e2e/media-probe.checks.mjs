@@ -1,6 +1,7 @@
 /* global URL, setTimeout, clearTimeout, setImmediate */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { createContext, runInContext } from "node:vm";
 import {
   instrument,
@@ -477,14 +478,20 @@ function nativeVideoInventoryFixture() {
     getStats: async () => new Map([["live", video(9001)]]),
   };
   const probator = {
-    track: { id: "probator", kind: "video", readyState: "live" },
+    track: { id: randomUUID(), kind: "video", readyState: "live" },
     getStats: async () => new Map([["probator", video(1234)]]),
   };
   const receivers = [receiver, probator];
+  const mids = new Map([
+    [receiver, "0"],
+    [probator, "probator"],
+  ]);
   const rows = [video(9001), video(1234)];
   const peer = {
     connectionState: "connected",
     getReceivers: () => receivers,
+    getTransceivers: () =>
+      receivers.map((receiver) => ({ receiver, mid: mids.get(receiver) })),
     getStats: async () => new Map(rows.map((row, index) => [index, row])),
   };
   const source = {
@@ -510,6 +517,7 @@ function nativeVideoInventoryFixture() {
     peer,
     rows,
     receivers,
+    mids,
     source,
     receiver,
     probator,
@@ -522,22 +530,29 @@ function nativeVideoInventoryFixture() {
   };
 }
 
-test("late Watch inventory binds the actual Consumer SSRC and excludes only the native SDK probation receiver", async () => {
-  const f = nativeVideoInventoryFixture();
-  const inventory = await f.read();
-  assert.deepEqual(JSON.parse(JSON.stringify(inventory)), {
-    sources: 1,
-    selectedLiveSources: 1,
-    foreignSources: 0,
-    sourceRtpRows: 1,
-    probatorRtpRows: 1,
-    unexpectedRtpRows: 0,
-    invalidBindings: 0,
-    identitiesBound: 1,
+// Chromium named a received track after the SDP's msid up to version 159; from
+// 160 on its ID is random (GEL-648).
+for (const [browser, id] of [
+  ["Chromium 159", "probator"],
+  ["Chromium 160", randomUUID()],
+])
+  test(`late Watch inventory binds the actual Consumer SSRC and excludes only the native SDK probation receiver: ${browser}`, async () => {
+    const f = nativeVideoInventoryFixture();
+    f.probator.track.id = id;
+    const inventory = await f.read();
+    assert.deepEqual(JSON.parse(JSON.stringify(inventory)), {
+      sources: 1,
+      selectedLiveSources: 1,
+      foreignSources: 0,
+      sourceRtpRows: 1,
+      probatorRtpRows: 1,
+      unexpectedRtpRows: 0,
+      invalidBindings: 0,
+      identitiesBound: 1,
+    });
+    assert.ok(!JSON.stringify(inventory).includes("9001"));
+    assert.ok(!JSON.stringify(inventory).includes("private"));
   });
-  assert.ok(!JSON.stringify(inventory).includes("9001"));
-  assert.ok(!JSON.stringify(inventory).includes("private"));
-});
 
 test("late Watch rejects an extra stale source instead of allowing two generic video streams", async () => {
   const f = nativeVideoInventoryFixture();
@@ -568,12 +583,16 @@ for (const malformed of [
   "unknown",
   "unbound-probator",
   "wrong-probator-ssrc",
+  "wrong-probator-mid",
 ]) {
   test(`late Watch cannot exempt an unproved extra RTP stream: ${malformed}`, async () => {
     const f = nativeVideoInventoryFixture();
     if (malformed === "unknown") f.rows.push(f.video(9002));
     else if (malformed === "unbound-probator") f.receivers.pop();
-    else {
+    else if (malformed === "wrong-probator-mid") {
+      f.mids.set(f.probator, "1");
+      f.probator.track.id = "probator";
+    } else {
       f.rows[1] = f.video(1235);
       f.probator.getStats = async () => new Map([["probator", f.video(1235)]]);
     }
@@ -899,7 +918,7 @@ test("received streams say which source they are, and consumers when they came a
         {
           kind: "video",
           ssrc: 1234,
-          trackIdentifier: "probator",
+          trackIdentifier: randomUUID(),
           packetsReceived: 123,
         },
         { kind: "video", ssrc: 111, packetsReceived: 4, framesDecoded: 4 },

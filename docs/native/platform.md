@@ -25,6 +25,7 @@ renamed, so a crash never leaves half a file.
 | `native-state.json` (0600) | per account: last place, last channel per server, last DM, drafts (7 days); window size, position, maximized | no |
 | `user-volumes.json` | per account: each person's playback volume and local mute (`screens/voice/volume.rs`) | no |
 | `emoji-usage.json` | per account: how often and how recently each emoji was inserted or given as a reaction (`screens/chat/emoji_usage.rs`) | no |
+| `emoji-tone.json` | per account: the skin tone chosen in the emoji picker, 0 (default) to 5 (`screens/chat/emoji_tone.rs`) | no |
 
 Up to 0.14.0 the app took over the Tauri app's settings on its first start
 (`legacy-settings.json` or the WebView's storage) and moved the per-person

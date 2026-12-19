@@ -1,7 +1,7 @@
 use super::actions::{message_path, open_message_link, react};
 use super::{
     ChatState, Conversation, alt_text, attachments, clipboard, emoji, emoji_usage, gif, mentions,
-    row,
+    own_emoji, own_emoji::OwnEmoji, row, time_dialog, time_dialog::TimeOutcome,
 };
 use crate::app::AppCtx;
 use crate::text::{Block, TextStyle};
@@ -83,7 +83,7 @@ pub(super) fn overlays(
     if let Some((id, emoji, anchor)) = pane.reaction_menu.clone() {
         let users = client.with_state(|s| {
             let message = s.messages(channel)?.get(id)?;
-            super::reactions::displayed(&message.reactions, me, None)
+            super::reactions::displayed(&message.reactions, me, None, &conv.emoji)
                 .into_iter()
                 .find(|r| r.emoji == emoji)
                 .map(|r| r.users)
@@ -91,7 +91,7 @@ pub(super) fn overlays(
         let name_of = |user: Uuid| {
             conv.members
                 .iter()
-                .find(|m| m.id == user && m.kind == mentions::Kind::Person)
+                .find(|m| m.id == user && m.is_person())
                 .map(|m| m.name.clone())
         };
         let mut chosen: Option<Option<Uuid>> = None;
@@ -100,7 +100,8 @@ pub(super) fn overlays(
                 .min_width(220.0)
                 .show(&ctx, |ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                    let all = texts::reactions_remove_all(&emoji);
+                    let all =
+                        texts::reactions_remove_all(&own_emoji::in_words(&emoji, &conv.emoji));
                     if crate::widgets::menu_item(ui, Some(crate::icons::Icon::Trash), &all, true)
                         .clicked()
                     {
@@ -144,7 +145,7 @@ pub(super) fn overlays(
         };
         let mine = message.author.id == me;
         let can_react = conv.can_react;
-        let can_edit = mine && conv.can_send && message.gif.is_none();
+        let can_edit = mine && conv.can_send && message.text_editable();
         let can_delete = (mine || conv.can_moderate) && !conv.preview;
         let can_report = !mine && !conv.preview;
         // To the server's moderators: server channels only (GEL-136).
@@ -313,10 +314,10 @@ pub(super) fn overlays(
                     composer.focus = true;
                 }
                 MenuChoice::Entry(MenuEntry::Edit) => {
-                    pane.start_edit(id, mentions::from_wire(&message.content, &conv.members));
+                    pane.edit_message(id, &message.content, &conv.members);
                 }
                 MenuChoice::Entry(MenuEntry::CopyText) => {
-                    let text = mentions::from_wire(&message.content, &conv.members);
+                    let text = written(&message, conv);
                     clipboard::copy_message(&ctx, &text, app.toasts);
                 }
                 MenuChoice::Entry(MenuEntry::MarkUnread) => {
@@ -331,7 +332,12 @@ pub(super) fn overlays(
                     });
                 }
                 MenuChoice::Entry(MenuEntry::Flag) => {
-                    let text = mentions::from_wire(&message.content, &conv.members);
+                    let text = if message.content.is_empty() {
+                        let names = message.attachments.iter().map(|f| f.shown_name());
+                        names.collect::<Vec<_>>().join(", ")
+                    } else {
+                        written(&message, conv)
+                    };
                     chat.requests.push(super::ChatRequest::Flag {
                         message: id,
                         name: message.author.shown_name().to_owned(),
@@ -360,6 +366,7 @@ pub(super) fn overlays(
             }
         }
     }
+    super::poll_dialogs::show(&ctx, client, app.images, chat, channel);
     let pane = chat.panes.entry(channel).or_default();
 
     // Delete confirmation.
@@ -402,6 +409,10 @@ pub(super) fn overlays(
         }
     }
 
+    let own = OwnEmoji {
+        list: &conv.emoji,
+        images: app.images,
+    };
     // The reaction picker.
     if let Some(id) = pane.picker {
         match emoji::show(
@@ -409,6 +420,7 @@ pub(super) fn overlays(
             ("reaction", id),
             texts::reactions_pick(),
             me,
+            own,
             &mut chat.picker,
         ) {
             Some(emoji::PickerEvent::Picked { emoji, keep_open }) => {
@@ -437,6 +449,7 @@ pub(super) fn overlays(
             ("composer", channel),
             texts::composer_insert_emoji(),
             me,
+            own,
             &mut chat.picker,
         ) {
             Some(emoji::PickerEvent::Picked { emoji, keep_open }) => {
@@ -470,6 +483,7 @@ pub(super) fn overlays(
                 ("edit", *id),
                 texts::composer_insert_emoji(),
                 me,
+                own,
                 &mut chat.picker,
             ),
             // The edit closed under it.
@@ -518,8 +532,8 @@ pub(super) fn overlays(
             pane.lightbox = None;
         }
     }
-    // An alt text being written (#575): for a composer file, or one of my
-    // sent pictures.
+    // An alt text being written for one of my sent pictures (#575), or a
+    // composer file being edited (GEL-307).
     let pane = chat.panes.entry(channel).or_default();
     // A save in flight keeps the dialog open: it closes once the server took
     // the text, and stays with the text (and a toast) when it did not.
@@ -544,8 +558,8 @@ pub(super) fn overlays(
         match alt_text::show(&ctx, dialog) {
             alt_text::AltOutcome::Open => {}
             alt_text::AltOutcome::Close => pane.alt = None,
-            alt_text::AltOutcome::Save(_) if dialog.saving => {}
-            alt_text::AltOutcome::Save(text) => {
+            alt_text::AltOutcome::Save { .. } if dialog.saving => {}
+            alt_text::AltOutcome::Save { text, .. } => {
                 if let alt_text::AltTarget::Sent {
                     message,
                     attachment,
@@ -566,31 +580,72 @@ pub(super) fn overlays(
         match alt_text::show(&ctx, dialog) {
             alt_text::AltOutcome::Open => {}
             alt_text::AltOutcome::Close => composer.alt = None,
-            alt_text::AltOutcome::Save(text) => {
+            alt_text::AltOutcome::Save { name, text } => {
                 if let alt_text::AltTarget::Composer(i) = dialog.target
                     && let Some(file) = composer.files.get_mut(i)
                 {
+                    file.filename = name;
                     file.description = alt_text::normalised(&text);
                 }
                 composer.alt = None;
             }
         }
     }
+    // The time to insert into the composer's draft or the open editor's.
+    if let Some(composer) = chat.composers.get_mut(&channel)
+        && let Some(dialog) = composer.time.as_mut()
+    {
+        match time_dialog::show(&ctx, dialog) {
+            TimeOutcome::Open => {}
+            TimeOutcome::Close => {
+                composer.time = None;
+                composer.focus = true;
+            }
+            TimeOutcome::Insert(token) => {
+                composer.insert_time(&token);
+                client.typing_input(channel, &composer.draft);
+            }
+        }
+    }
+    let pane = chat.panes.entry(channel).or_default();
+    if let Some((id, draft)) = pane.editing.as_mut()
+        && let Some(dialog) = pane.edit_ui.time.as_mut()
+    {
+        match time_dialog::show(&ctx, dialog) {
+            TimeOutcome::Open => {}
+            TimeOutcome::Close => {
+                pane.edit_ui.time = None;
+                ctx.memory_mut(|m| m.request_focus(row::editor_id(*id)));
+            }
+            TimeOutcome::Insert(token) => pane.edit_ui.insert_time(draft, &token),
+        }
+    }
     // The composer's GIF picker.
     let open = chat.composers.get(&channel).is_some_and(|c| c.gif_open);
     if open {
         match gif::show(&ctx, client, app.images, &mut chat.gif) {
-            Some(Some(pick)) => {
+            Some(Some(picked)) => {
+                // A server before v0.23 takes a GIF only on its own; remove
+                // in v0.24.
+                let takes_text =
+                    client.with_state(|s| s.gifs.as_ref().is_some_and(|g| g.favourites));
                 let composer = chat.composers.entry(channel).or_default();
                 composer.gif_open = false;
-                let reply = composer.reply.take().map(super::composer::Replying::sent);
                 composer.focus = true;
-                client.send_gif(channel, pick, reply);
-                chat.panes.entry(channel).or_default().to_latest = true;
+                if takes_text && composer.holds_gifs() {
+                    composer.gif = Some(picked);
+                    composer.set_file_error(None);
+                } else {
+                    let reply = composer.reply.take().map(super::composer::Replying::sent);
+                    client.send_gif(channel, "", picked, reply);
+                    chat.panes.entry(channel).or_default().to_latest = true;
+                }
                 chat.gif = Default::default();
             }
             Some(None) => {
-                chat.composers.entry(channel).or_default().gif_open = false;
+                let composer = chat.composers.entry(channel).or_default();
+                composer.gif_open = false;
+                composer.focus = true;
                 chat.gif = Default::default();
             }
             None => {}
@@ -612,6 +667,18 @@ pub(super) fn overlays(
         !settled && !refused && now_t - *since < 8.0
     });
     failures.retain(|id, _| pane.intents.keys().any(|(i, _)| i == id));
+}
+
+/// The message's text as its author typed it: a poll's question, a line of
+/// the server's as it reads.
+fn written(message: &gelabber_client::Message, conv: &Conversation) -> String {
+    if message.system.is_some() {
+        super::system::text(message)
+    } else if message.is_plain() {
+        message.content.clone()
+    } else {
+        mentions::copied(&message.content, &conv.members)
+    }
 }
 
 enum MenuChoice {

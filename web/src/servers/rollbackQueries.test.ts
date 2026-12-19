@@ -54,6 +54,7 @@ const member = (user_id: string): Member => ({
   username: user_id.toLowerCase(),
   avatar_url: null,
   joined_at: created_at,
+  deactivated: false,
   role: user_id === "lena" ? "owner" : "member",
   role_ids: [],
 });

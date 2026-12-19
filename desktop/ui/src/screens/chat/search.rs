@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::content::{self, Mentions, RoleTag};
 use super::mentions;
+use super::own_emoji::OwnEmoji;
 use super::time;
 use crate::task::{Pending, poll};
 use crate::text::{Block, Rich, TextStyle};
@@ -148,8 +149,14 @@ pub fn show(
     client: &Client,
     channel: Uuid,
     state: &mut SearchState,
-    // Who mentions name: by token key, and the server's roles (GEL-107).
-    (names, roles): (&HashMap<String, String>, &HashMap<Uuid, RoleTag>),
+    // Who mentions name: by token key, and the server's roles (GEL-107);
+    // the channels the reader knows and the server's own emoji.
+    (names, roles, channels, own): (
+        &HashMap<String, String>,
+        &HashMap<Uuid, RoleTag>,
+        &mentions::Channels,
+        OwnEmoji,
+    ),
     me: Uuid,
     now: DateTime<Utc>,
 ) -> Option<SearchAction> {
@@ -298,6 +305,7 @@ pub fn show(
         let mentions = Mentions {
             names,
             roles,
+            channels,
             me: Some(me),
             everyone: m.mention_everyone,
             mentions: &m.mentions,
@@ -307,8 +315,9 @@ pub fn show(
                 .as_ref()
                 .and_then(|r| r.author.as_ref())
                 .map(|a| a.id),
+            own: Some(own),
         };
-        let laid = content::layout_hit(ui, &m.content, width, &mentions, &terms);
+        let laid = content::layout_hit(ui, &content::blocks_of(m), width, &mentions, &terms);
         let open = Block::single(
             ui,
             texts::search_open_in_context(),
@@ -327,11 +336,12 @@ pub fn show(
                 egui::Id::unique(("gelabber-search-hit", m.id)),
                 Sense::click(),
             );
-            let text = mentions::readable(&super::markdown::plain_text(&m.content), names);
+            let text = super::poll::one_line(m, names, channels);
+            let voice = m.voice().map(gelabber_client::Voice::name);
             let label = texts::search_hit_label(
                 m.author.shown_name(),
                 if text.is_empty() {
-                    texts::notify_file()
+                    voice.as_deref().unwrap_or_else(|| texts::notify_file())
                 } else {
                     &text
                 },
@@ -561,7 +571,12 @@ mod tests {
                     &client,
                     Uuid::nil(),
                     &mut state.borrow_mut(),
-                    (&names, crate::screens::chat::content::no_roles()),
+                    (
+                        &names,
+                        crate::screens::chat::content::no_roles(),
+                        crate::screens::chat::content::no_channels(),
+                        crate::screens::chat::own_emoji::tests::none(),
+                    ),
                     Uuid::nil(),
                     Utc::now(),
                 );

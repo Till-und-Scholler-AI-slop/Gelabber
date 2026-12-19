@@ -1,0 +1,132 @@
+/* The emoji picker (EmojiPicker, EmojiToneButton). Imported by the component
+   itself. The row heights are also in emojiGrid.ts. */
+
+.lr-emoji-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lr-space-3);
+  min-width: 0;
+  outline: none;
+}
+.lr-emoji-picker > label {
+  font: 500 14px/20px var(--lr-font);
+}
+.lr-emoji-search {
+  display: flex;
+  gap: var(--lr-space-2);
+}
+.lr-emoji-tone {
+  flex-shrink: 0;
+  width: 44px;
+  border: 1px solid var(--lr-border-strong);
+  border-radius: var(--lr-radius-sm);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+.lr-emoji-tone:hover {
+  background: var(--lr-hover);
+}
+.lr-emoji-tones {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+}
+.lr-emoji-tones > button {
+  width: 44px;
+}
+.lr-emoji-groups {
+  display: flex;
+  border-bottom: 1px solid var(--lr-border);
+}
+.lr-emoji-groups > button {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-width: 0;
+  height: 36px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  color: var(--lr-muted);
+  cursor: pointer;
+}
+.lr-emoji-groups > button:hover {
+  color: var(--lr-text);
+}
+.lr-emoji-groups > button[aria-current] {
+  border-bottom-color: var(--lr-accent);
+  color: var(--lr-text);
+}
+.lr-emoji-note {
+  color: var(--lr-muted);
+  font: 400 12px/16px var(--lr-font);
+}
+a.lr-emoji-note {
+  text-decoration: underline;
+}
+
+/* One height whatever is found, so nothing moves while typing. */
+.lr-emoji-grid {
+  height: calc(var(--lr-100dvh, 100dvh) * 0.4);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.lr-emoji-grid > div {
+  position: relative;
+}
+.lr-emoji-section,
+.lr-emoji-heading,
+.lr-emoji-row {
+  position: absolute;
+  inset: 0 0 auto;
+  margin: 0;
+}
+.lr-emoji-heading {
+  padding-top: 4px;
+  color: var(--lr-muted);
+  font: 500 12px/16px var(--lr-font);
+}
+.lr-emoji-row {
+  display: grid;
+  gap: 4px;
+}
+.lr-emoji-cell {
+  min-width: 0;
+  height: 44px;
+  border-radius: 4px;
+  font-size: 24px;
+  line-height: 32px;
+  cursor: pointer;
+}
+.lr-emoji-cell > img {
+  width: 28px;
+  height: 28px;
+  margin: auto;
+  object-fit: contain;
+}
+.lr-emoji-cell:hover {
+  background: var(--lr-hover);
+}
+.lr-emoji-cell[aria-pressed="true"] {
+  background: var(--lr-selected);
+}
+.lr-emoji-cell:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (pointer: coarse) {
+  .lr-emoji-groups > button {
+    height: 44px;
+  }
+}
+/* A sheet at the bottom: the grid takes what its 90% of the screen leaves
+   beside the 330px of everything else. */
+@media (max-width: 639px) {
+  .lr-emoji-grid {
+    height: clamp(
+      160px,
+      calc(var(--lr-100dvh, 100dvh) * 0.9 - 330px - var(--lr-safe-bottom, 0px)),
+      calc(var(--lr-100dvh, 100dvh) * 0.55)
+    );
+  }
+}

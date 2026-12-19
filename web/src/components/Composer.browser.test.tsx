@@ -11,21 +11,43 @@ vi.mock("../messages/queries.ts", async (importOriginal) => ({
 vi.mock("../gifs/queries.ts", () => ({
   useGifStatus: () => ({ data: { enabled: false } }),
 }));
+const server = vi.hoisted(() => ({ messageContext: vi.fn() }));
+vi.mock("../messages/search.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../messages/search.ts")>()),
+  messageContext: server.messageContext,
+}));
 // The real check measures this machine's emoji font.
 vi.mock("./emojiSupport.ts", () => ({ useMissingEmoji: () => new Set() }));
 
 import { createRef } from "react";
+import { ApiError } from "../api/client.ts";
 import { useSession } from "../auth/store.ts";
 import {
   bindEmojiUsageAccount,
+  recordEmojiUse,
   resetEmojiUsageForTests,
   useEmojiUsage,
 } from "../messages/emojiUsage.ts";
+import { useInterfacePreferences } from "../interface/preferences.ts";
+import {
+  chooseEmojiTone,
+  resetEmojiToneForTests,
+} from "../messages/emojiTone.ts";
 import { altTextOf } from "../messages/altText.ts";
+import { fileNameOf } from "../messages/fileName.ts";
+import {
+  resetPendingMessages,
+  saveAttempt,
+  usePendingMessages,
+  type SendAttempt,
+} from "../messages/pending.ts";
 import { setReplyTarget } from "../messages/replyTarget.ts";
-import type { Message } from "../messages/types.ts";
+import { replyTo, type Message } from "../messages/types.ts";
 import { Composer } from "./Composer.tsx";
 import { forwardTypingToComposer } from "./composerFocus.ts";
+import { MentionContext } from "./mentionContext.ts";
+import { ServerEmojiContext } from "./serverEmojiContext.ts";
+import type { ServerEmoji } from "../servers/types.ts";
 import type { ComposerHandle } from "./messagePaneContext.ts";
 // The field's height comes from the stylesheet, with the app's box model
 // (Tailwind's preflight).
@@ -36,7 +58,9 @@ boxes.textContent = "*, ::before, ::after { box-sizing: border-box; }";
 document.head.append(boxes);
 
 let channel = 0;
+let serverEmoji: readonly ServerEmoji[] = [];
 beforeEach(() => {
+  serverEmoji = [];
   sent.mutate.mockReset();
   // Drafts are kept per signed-in account.
   useSession.setState({
@@ -87,19 +111,21 @@ function Page({
         }
       >
         {height === undefined ? null : <div style={{ flex: 1 }} />}
-        <Composer
-          handle={handle}
-          channelId={channelId}
-          channelName="allgemein"
-          canSend
-          canSendFiles={canSendFiles}
-          mention="#"
-          author={{ id: "u1", name: "Ada", avatar_url: null }}
-          attempts={[]}
-          onSent={onSent}
-          onShowAttempt={() => {}}
-          onEditLast={onEditLast}
-        />
+        <ServerEmojiContext.Provider value={serverEmoji}>
+          <Composer
+            handle={handle}
+            channelId={channelId}
+            channelName="allgemein"
+            canSend
+            canSendFiles={canSendFiles}
+            mention="#"
+            author={{ id: "u1", name: "Ada", avatar_url: null }}
+            attempts={[]}
+            onSent={onSent}
+            onShowAttempt={() => {}}
+            onEditLast={onEditLast}
+          />
+        </ServerEmojiContext.Provider>
       </div>
     </QueryClientProvider>
   );
@@ -152,6 +178,38 @@ function carrying(files: File[]): DataTransfer {
   for (const file of files) data.items.add(file);
   return data;
 }
+
+// The store is keyed by the composer's channel, not this one.
+const answered: Message = {
+  id: "m1",
+  channel_id: "c0",
+  author: { id: "u2", name: "Bea", avatar_url: null },
+  content: "Wer kommt mit?",
+  created_at: "2026-11-27T18:00:00Z",
+  edited_at: null,
+  attachments: [],
+  reactions: [],
+  mentions: [],
+  mention_everyone: false,
+};
+
+/** A send that failed, or whose upload was cancelled. */
+const unsent = (changes: Partial<SendAttempt>): SendAttempt => ({
+  id: "tmp:a1",
+  channelId: `c${channel}`,
+  stamp: { generation: 0, userId: "u1" },
+  content: "",
+  files: [],
+  createdAt: 0,
+  status: "failed",
+  stage: "upload",
+  retry: true,
+  replyMention: true,
+  uploadedIds: [],
+  uploadBreaks: 0,
+  controller: new AbortController(),
+  ...changes,
+});
 
 /** The files the one send carried, by name. */
 function sentFiles(): string[] {
@@ -211,20 +269,6 @@ describe("composer sending", () => {
     expect(sent.mutate).toHaveBeenCalledOnce();
   });
 
-  // The store is keyed by the composer's channel, not this one.
-  const answered: Message = {
-    id: "m1",
-    channel_id: "c0",
-    author: { id: "u2", name: "Bea", avatar_url: null },
-    content: "Wer kommt mit?",
-    created_at: "2026-11-27T18:00:00Z",
-    edited_at: null,
-    attachments: [],
-    reactions: [],
-    mentions: [],
-    mention_everyone: false,
-  };
-
   it("sends a reply to the message answered and closes its banner", async () => {
     setReplyTarget(`c${channel}`, answered);
     const { screen, field } = await renderComposer();
@@ -235,7 +279,7 @@ describe("composer sending", () => {
     await userEvent.keyboard("Ich{Enter}");
     expect(sent.mutate.mock.calls[0]![0]).toMatchObject({
       content: "Ich",
-      replyTo: { message: answered, notify: true },
+      replyTo: { original: { id: "m1" }, notify: true },
     });
     await expect.element(banner).not.toBeInTheDocument();
   });
@@ -253,7 +297,7 @@ describe("composer sending", () => {
     await userEvent.keyboard("Leise{Enter}");
     expect(sent.mutate.mock.calls[0]![0]).toMatchObject({
       content: "Leise",
-      replyTo: { message: answered, notify: false },
+      replyTo: { original: { id: "m1" }, notify: false },
     });
   });
 
@@ -270,6 +314,83 @@ describe("composer sending", () => {
     });
     await expect.element(screen.getByText(/^Antwort an Ada/)).toBeVisible();
     expect(screen.getByRole("switch").query()).toBeNull();
+  });
+
+  // GEL-342: the draft as a reload finds it in the storage.
+  describe("a stored reply draft", () => {
+    const stored = () => `gelabber:chat-draft:u1:c${channel}`;
+    const bar = (name = "") =>
+      page.getByText(new RegExp(`^Antwort an ${name}`));
+    const keep = (name = "Bea") =>
+      localStorage.setItem(
+        stored(),
+        JSON.stringify({
+          text: "Ich",
+          at: Date.now(),
+          reply: { id: "m1", author: { id: "u2", name }, notify: false },
+        }),
+      );
+    beforeEach(() => {
+      server.messageContext.mockReset();
+    });
+
+    it("comes back as a reply with its switch, under the author's current name", async () => {
+      server.messageContext.mockResolvedValue({
+        target_id: "m1",
+        messages: [answered],
+        before: "",
+        after: "",
+      });
+      keep("Beate");
+      const { field } = await renderComposer();
+      await expect.element(field).toHaveValue("Ich");
+      await expect.element(bar("Bea ")).toBeVisible();
+      await expect.element(page.getByRole("switch")).not.toBeChecked();
+      await userEvent.click(field);
+      await userEvent.keyboard("{Enter}");
+      expect(sent.mutate.mock.calls[0]![0]).toMatchObject({
+        content: "Ich",
+        replyTo: {
+          original: { id: "m1", excerpt: "Wer kommt mit?" },
+          notify: false,
+        },
+      });
+      expect(localStorage.getItem(stored())).toBeNull();
+    });
+
+    it.each([
+      ["deleted", new ApiError("not_found", 404, "")],
+      ["not readable", new ApiError("forbidden", 403, "")],
+    ])("is a normal message once the original is %s", async (_, gone) => {
+      server.messageContext.mockRejectedValue(gone);
+      keep();
+      const { field } = await renderComposer();
+      await expect.element(bar()).not.toBeInTheDocument();
+      await expect.element(field).toHaveValue("Ich");
+      expect(localStorage.getItem(stored())).not.toContain("reply");
+    });
+
+    it("stays a reply while the server cannot be asked", async () => {
+      server.messageContext.mockRejectedValue(new ApiError("network", 0, ""));
+      keep();
+      await renderComposer();
+      await vi.waitFor(() => expect(server.messageContext).toHaveBeenCalled());
+      await expect.element(bar("Bea ")).toBeVisible();
+    });
+
+    it("drops only the reply on Escape, in the storage too", async () => {
+      server.messageContext.mockReturnValue(new Promise(() => {}));
+      keep();
+      const { field } = await renderComposer();
+      await userEvent.click(field);
+      await userEvent.keyboard("{Escape}");
+      await expect.element(bar()).not.toBeInTheDocument();
+      await expect.element(field).toHaveValue("Ich");
+      expect(JSON.parse(localStorage.getItem(stored())!)).toEqual({
+        text: "Ich",
+        at: expect.any(Number) as number,
+      });
+    });
   });
 
   it("sends nothing while the field is empty or blank", async () => {
@@ -598,6 +719,340 @@ describe("emoji picker (GEL-181)", () => {
   });
 });
 
+it("inserts a picked role and sends its mention (GEL-107)", async () => {
+  const role = {
+    id: "0190f7a2-0000-7000-8000-00000000000d",
+    name: "Artists",
+    color: "blue" as const,
+    mentionable: true,
+    holders: [],
+  };
+  client = new QueryClient();
+  const screen = await render(
+    <MentionContext.Provider
+      value={{
+        members: [],
+        mentionable: [],
+        roles: [role],
+        channels: [],
+        me: "u1",
+        keywords: false,
+      }}
+    >
+      <Page channelId={`c${channel}`} />
+    </MentionContext.Provider>,
+  );
+  const field = screen.getByRole("combobox", {
+    name: "Nachricht an #allgemein",
+  });
+  await frames();
+  await userEvent.click(field);
+  await userEvent.keyboard("Hi @art");
+  await expect
+    .element(page.getByRole("listbox", { name: "Erwähnen" }))
+    .toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(field).toHaveValue("Hi @Artists ");
+  await userEvent.keyboard("{Enter}");
+  expect(sent.mutate.mock.calls[0]![0]).toMatchObject({
+    content: `Hi <@&${role.id}> `,
+  });
+});
+
+describe("channel links and times (GEL-338)", () => {
+  const PLANS = "0190f7a2-0000-7000-8000-0000000000c1";
+  const PLANS_OLD = "0190f7a2-0000-7000-8000-0000000000c2";
+
+  async function renderInServer() {
+    client = new QueryClient();
+    const screen = await render(
+      <MentionContext.Provider
+        value={{
+          members: [],
+          mentionable: [],
+          roles: [],
+          channels: [
+            { id: PLANS, name: "pläne", kind: "text", category: "Projekte" },
+            { id: PLANS_OLD, name: "pläne", kind: "text", category: "Archiv" },
+          ],
+          me: "u1",
+          keywords: false,
+        }}
+      >
+        <Page channelId={`c${channel}`} />
+      </MentionContext.Provider>,
+    );
+    const field = screen.getByRole("combobox", {
+      name: "Nachricht an #allgemein",
+    });
+    await frames();
+    await userEvent.click(field);
+    return field;
+  }
+  const content = () =>
+    (sent.mutate.mock.calls[0]![0] as { content: string }).content;
+
+  it("inserts the picked one of two channels with one name and sends its link", async () => {
+    const field = await renderInServer();
+    await userEvent.keyboard("Siehe #pl");
+    const list = page.getByRole("listbox", { name: "Kanal verlinken" });
+    await userEvent.click(list.getByRole("option", { name: "pläne Archiv" }));
+    await expect.element(field).toHaveValue("Siehe #pläne ");
+    await userEvent.keyboard("{Enter}");
+    expect(content()).toBe(`Siehe <#${PLANS_OLD}> `);
+  });
+
+  it("offers no channels in a direct message", async () => {
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("#pl");
+    await expect.element(field).toHaveValue("#pl");
+    await expect.element(page.getByRole("listbox")).not.toBeInTheDocument();
+  });
+
+  const insertTime = page.getByRole("option", { name: "Zeit einfügen" });
+  const dialog = page.getByRole("dialog", { name: "Zeit einfügen" });
+
+  it.each([
+    ["@zeit", "Datum und Uhrzeit", "f"],
+    ["@time", "Abstand zu jetzt", "R"],
+  ])("asks for a time after %s and inserts it", async (typed, style, mark) => {
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard(`Um ${typed}`);
+    await userEvent.click(insertTime);
+    await userEvent.fill(
+      dialog.getByLabelText("Datum und Uhrzeit").first(),
+      "2030-11-22T20:00",
+    );
+    const radio = dialog.getByRole("radio", { name: new RegExp(`^${style}`) });
+    if (mark === "f") await expect.element(radio).toBeChecked();
+    else await userEvent.click(radio);
+    await userEvent.click(dialog.getByRole("button", { name: "Einfügen" }));
+    const at = new Date(2030, 10, 22, 20, 0).getTime() / 1000;
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(field).toHaveValue(`Um <t:${at}:${mark}> `);
+    expect(sent.mutate).not.toHaveBeenCalled();
+    await expect.element(field).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(content()).toBe(`Um <t:${at}:${mark}> `);
+  });
+
+  it("keeps the draft when the time is cancelled", async () => {
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("Um @zeit{Enter}");
+    await userEvent.click(dialog.getByRole("button", { name: "Abbrechen" }));
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(field).toHaveValue("Um @zeit");
+    await expect.element(field).toHaveFocus();
+    await expect.element(insertTime).not.toBeInTheDocument();
+  });
+});
+
+describe("emoji by name (GEL-344)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    resetEmojiUsageForTests();
+    resetEmojiToneForTests();
+    bindEmojiUsageAccount("u1");
+    useInterfacePreferences.setState({ emoticons: false });
+  });
+
+  const list = page.getByRole("listbox", { name: "Emojis" });
+  const option = (name: string) => list.getByRole("option", { name });
+  const content = () =>
+    (sent.mutate.mock.calls[0]![0] as { content: string }).content;
+
+  it("lists up to 8 emoji after a colon and two letters, and Tab inserts one", async () => {
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("Hi :g");
+    await expect.element(list).not.toBeInTheDocument();
+    await userEvent.keyboard("ri");
+    await expect
+      .element(option("grinsendes Gesicht").first())
+      .toHaveAttribute("aria-selected", "true");
+    expect(list.getByRole("option").elements()).toHaveLength(8);
+    await userEvent.keyboard("{ArrowDown}{Tab}");
+    await expect.element(field).toHaveValue("Hi 😃 ");
+    await expect.element(field).toHaveFocus();
+    await expect.element(list).not.toBeInTheDocument();
+    expect(sent.mutate).not.toHaveBeenCalled();
+    expect(useEmojiUsage.getState().usage["😃"]).toMatchObject({ insert: 1 });
+  });
+
+  it("keeps the arrow key's row where the list opens under a resting pointer (GEL-658)", async () => {
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard(":gri");
+    await expect.element(list).toBeVisible();
+    const third = list.getByRole("option").nth(2).element();
+    const { left, top, height } = third.getBoundingClientRect();
+    await field.fill("");
+    await expect.element(list).not.toBeInTheDocument();
+    await userEvent.hover(page.elementLocator(document.documentElement), {
+      position: { x: left + 20 + scrollX, y: top + height / 2 + scrollY },
+    });
+    // The row the browser reports the pointer in, without a move.
+    const entered = new Promise<string | null>((resolve) =>
+      document.addEventListener("pointerover", ({ target }) => {
+        const row = (target as Element).closest('[role="option"]');
+        if (row) resolve(row.textContent);
+      }),
+    );
+    // Shown only after the key, so that report always comes behind it.
+    const hidden = document.createElement("style");
+    hidden.textContent = ".lr-mention-list { display: none }";
+    document.head.append(hidden);
+    await userEvent.keyboard(":gri{ArrowDown}");
+    hidden.remove();
+    expect(await entered).toBe(third.textContent);
+    await userEvent.keyboard("{Tab}");
+    await expect.element(field).toHaveValue("😃 ");
+  });
+
+  it("lights the row the mouse moves over, and a click inserts it", async () => {
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard(":gri");
+    const second = option("grinsendes Gesicht mit großen Augen");
+    await userEvent.hover(second);
+    await expect.element(second).toHaveAttribute("aria-selected", "true");
+    await userEvent.click(second);
+    await expect.element(field).toHaveValue("😃 ");
+  });
+
+  it("shows all eight rows without scrolling", async () => {
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard(":gri");
+    await expect.element(list).toBeVisible();
+    const element = list.element();
+    expect(element.scrollHeight).toBe(element.clientHeight);
+  });
+
+  it("Escape closes the list, and Enter then sends", async () => {
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("so :gri");
+    await expect.element(list).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(list).not.toBeInTheDocument();
+    await userEvent.keyboard("{Enter}");
+    expect(content()).toBe("so :gri");
+  });
+
+  it("offers what was used lately first", async () => {
+    recordEmojiUse("😸", "reaction");
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard(":gri");
+    await expect.element(list).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(field).toHaveValue("😸 ");
+  });
+
+  it("offers an emoji once, in the skin tone chosen in the picker", async () => {
+    chooseEmojiTone(4);
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard(":waving_h");
+    await expect.element(list).toBeVisible();
+    expect(list.getByRole("option").elements()).toHaveLength(1);
+    await userEvent.keyboard("{Tab}");
+    await expect.element(field).toHaveValue("👋🏾 ");
+    // A whole name typed out stays the emoji it names.
+    await userEvent.keyboard(":waving_hand:{Enter}");
+    expect(content()).toBe("👋🏾 👋");
+  });
+
+  it("keeps the order of what is typed right after a pick", async () => {
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard(":grinsendes_g");
+    await expect.element(list).toBeVisible();
+    // No frame is drawn between the pick and the next key, as when someone
+    // types fast or the browser is busy.
+    const held: FrameRequestCallback[] = [];
+    const frame = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback) => held.push(callback));
+    try {
+      await userEvent.keyboard("{Tab}a");
+    } finally {
+      frame.mockRestore();
+    }
+    for (const callback of held) callback(performance.now());
+    await userEvent.keyboard("b");
+    await expect.element(field).toHaveValue("😀 ab");
+  });
+
+  it("opens no list for a time or in code", async () => {
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("12:30 a:gri `x :gri");
+    await frames();
+    await userEvent.keyboard("` ");
+    await expect.element(list).not.toBeInTheDocument();
+    await userEvent.keyboard("```{Shift>}{Enter}{/Shift} :gri");
+    await frames();
+    await expect.element(list).not.toBeInTheDocument();
+  });
+
+  it("sends a :name: as its emoji, also right after it was pasted", async () => {
+    const { field } = await renderComposer();
+    await field.fill("Hi :smile: `:smile:`");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(sent.mutate).toHaveBeenCalledOnce());
+    expect(content()).toBe("Hi 😄 `:smile:`");
+    await expect.element(field).toHaveValue("");
+  });
+
+  it("offers the server's own emoji first, and sends it as its token (GEL-349)", async () => {
+    const id = "0b9cbb7a-5f10-4a6e-8b1c-1f6f3f0a9d01";
+    serverEmoji = [
+      {
+        id,
+        name: "Grillen",
+        url: "data:,",
+        uploader_id: null,
+        created_at: "2026-12-19T10:00:00Z",
+      },
+    ];
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard(":gri");
+    await expect
+      .element(option(":Grillen:"))
+      .toHaveAttribute("aria-selected", "true");
+    expect(list.getByRole("option").elements()).toHaveLength(8);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(field).toHaveValue(":Grillen: ");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(sent.mutate).toHaveBeenCalledOnce());
+    expect(content()).toBe(`<:Grillen:${id}> `);
+    expect(useEmojiUsage.getState().usage).toEqual({});
+
+    sent.mutate.mockReset();
+    await field.fill("/spoiler heute :Grillen:");
+    await userEvent.keyboard("{Enter}");
+    expect(content()).toBe(`||heute <:Grillen:${id}>||`);
+  });
+
+  it("converts emoticons only where the setting is on", async () => {
+    const { field } = await renderComposer();
+    await field.fill("Hi :)");
+    await userEvent.keyboard("{Enter}");
+    expect(content()).toBe("Hi :)");
+    sent.mutate.mockReset();
+    useInterfacePreferences.setState({ emoticons: true });
+    await field.fill("Hi :)");
+    await userEvent.keyboard("{Enter}");
+    expect(content()).toBe("Hi 🙂");
+  });
+});
+
 describe("composer on a touch device (GEL-185)", () => {
   /** Runs `act` with a touch screen as the main pointer. */
   async function onTouch(act: () => unknown) {
@@ -642,6 +1097,142 @@ describe("composer on a touch device (GEL-185)", () => {
     await onTouch(() => userEvent.keyboard("{Enter}"));
     expect(sent.mutate).toHaveBeenCalledOnce();
     expect(sent.mutate.mock.calls[0]![0]).toMatchObject({ content: "Hallo" });
+  });
+});
+
+describe("formatting the selected text (GEL-333)", () => {
+  const bar = page.getByRole("toolbar", { name: "Text formatieren" });
+  const press = (key: string) =>
+    userEvent.keyboard(`{ControlOrMeta>}${key}{/ControlOrMeta}`);
+
+  /** The composer holding `text`, with `word` selected. */
+  async function withSelection(text: string, word: string) {
+    const composer = await renderComposer(400);
+    const input = composer.field.element() as HTMLTextAreaElement;
+    await userEvent.fill(composer.field, text);
+    const at = text.indexOf(word);
+    input.setSelectionRange(at, at);
+    await userEvent.keyboard(
+      `{Shift>}${"{ArrowRight}".repeat(word.length)}{/Shift}`,
+    );
+    return { ...composer, input };
+  }
+  const selected = (input: HTMLTextAreaElement) =>
+    input.value.slice(input.selectionStart, input.selectionEnd);
+
+  it.each([
+    ["b", "ein **Wort** mehr"],
+    ["i", "ein *Wort* mehr"],
+    ["u", "ein __Wort__ mehr"],
+  ])("sets and takes the marks with Strg/⌘+%s", async (key, marked) => {
+    const { field, input } = await withSelection("ein Wort mehr", "Wort");
+    await press(key);
+    await expect.element(field).toHaveValue(marked);
+    expect(selected(input)).toBe("Wort");
+    await press(key);
+    await expect.element(field).toHaveValue("ein Wort mehr");
+  });
+
+  it("is taken back by the field's undo", async () => {
+    const { field } = await withSelection("ein Wort mehr", "Wort");
+    await press("b");
+    await expect.element(field).toHaveValue("ein **Wort** mehr");
+    await press("z");
+    await expect.element(field).toHaveValue("ein Wort mehr");
+  });
+
+  it("without a selection leaves the text alone, and Strg/⌘+I to the inbox", async () => {
+    const { field, input } = await withSelection("Wort", "");
+    const reached: string[] = [];
+    const listen = (event: KeyboardEvent) => {
+      if (event.key.length === 1 && !event.defaultPrevented)
+        reached.push(event.key);
+    };
+    window.addEventListener("keydown", listen);
+    try {
+      for (const key of ["b", "u", "i"]) await press(key);
+      input.setSelectionRange(0, 4);
+      await press("i");
+    } finally {
+      window.removeEventListener("keydown", listen);
+    }
+    expect(reached).toEqual(["i"]);
+    await expect.element(field).toHaveValue("*Wort*");
+  });
+
+  it("shows the bar above the selected text while there is some", async () => {
+    const { input } = await withSelection("ein Wort mehr", "Wort");
+    await expect.element(bar).toBeVisible();
+    const field = input.getBoundingClientRect();
+    const shown = bar.element().getBoundingClientRect();
+    expect(shown.bottom).toBeLessThan(field.top + 11);
+    expect(shown.left).toBeGreaterThan(field.left);
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect.element(bar).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["Fett", "**a b**"],
+    ["Kursiv", "*a b*"],
+    ["Unterstrichen", "__a b__"],
+    ["Durchgestrichen", "~~a b~~"],
+    ["Spoiler", "||a b||"],
+    ["Code", "`a b`"],
+    ["Zitat", "> a b"],
+  ])(
+    "sets and takes %s from the bar, with the keyboard still in the field",
+    async (name, marked) => {
+      const { field } = await withSelection("a b", "a b");
+      const button = bar.getByRole("button", { name });
+      await expect.element(button).toHaveAttribute("aria-pressed", "false");
+      await userEvent.click(button);
+      await expect.element(field).toHaveValue(marked);
+      await expect.element(field).toHaveFocus();
+      await expect.element(button).toHaveAttribute("aria-pressed", "true");
+      await userEvent.click(button);
+      await expect.element(field).toHaveValue("a b");
+    },
+  );
+
+  it("is reached with Tab and moved through with the arrow keys", async () => {
+    const { field } = await withSelection("a b", "a b");
+    await expect.element(bar).toBeVisible();
+    await userEvent.keyboard("{Tab}{ArrowLeft}");
+    await expect
+      .element(bar.getByRole("button", { name: "Zitat" }))
+      .toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(field).toHaveValue("> a b");
+    await expect.element(field).toHaveFocus();
+  });
+
+  it("opens from a button on a touch screen, above the field", async () => {
+    const real = window.matchMedia.bind(window);
+    const touch = vi.spyOn(window, "matchMedia").mockImplementation((query) =>
+      query === "(pointer: coarse)"
+        ? ({
+            matches: true,
+            addEventListener: () => {},
+            removeEventListener: () => {},
+          } as unknown as MediaQueryList)
+        : real(query),
+    );
+    try {
+      const { screen, field, input } = await withSelection("a b", "b");
+      await expect.element(bar).not.toBeInTheDocument();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Text formatieren" }),
+      );
+      await userEvent.click(bar.getByRole("button", { name: "Fett" }));
+      await expect.element(field).toHaveValue("a **b**");
+      // At a caret the marks go around what is typed next.
+      input.setSelectionRange(0, 0);
+      await userEvent.click(bar.getByRole("button", { name: "Kursiv" }));
+      await userEvent.keyboard("x");
+      await expect.element(field).toHaveValue("*x*a **b**");
+    } finally {
+      touch.mockRestore();
+    }
   });
 });
 
@@ -850,20 +1441,7 @@ describe("composer long text (GEL-185)", () => {
     await userEvent.click(field);
     pasteText(field.element(), long);
     await expect.element(screen.getByText(offer)).toBeVisible();
-    handle.current!.takeBack({
-      id: "a1",
-      channelId: `c${channel}`,
-      stamp: { generation: 0, userId: "u1" },
-      content: "Nochmal",
-      files: [],
-      createdAt: 0,
-      status: "failed",
-      stage: "bind",
-      retry: true,
-      replyMention: true,
-      uploadedIds: [],
-      controller: new AbortController(),
-    });
+    handle.current!.takeBack(unsent({ content: "Nochmal" }));
     await expect.element(field).toHaveValue("Nochmal");
     await expect.element(screen.getByText(offer)).not.toBeInTheDocument();
   });
@@ -890,7 +1468,7 @@ describe("composer alt text (GEL-185)", () => {
       }),
     );
     const list = screen.getByRole("list", { name: "Anhänge" });
-    const dialog = screen.getByRole("dialog", { name: "Bild beschreiben" });
+    const dialog = screen.getByRole("dialog", { name: "Anhang bearbeiten" });
     // A form inside the composer's form: Chromium ends its submit event
     // there, React never sees it, and the page loads anew. That would also
     // take the test page away.
@@ -902,10 +1480,10 @@ describe("composer alt text (GEL-185)", () => {
     window.navigation.addEventListener("navigate", onNavigate);
     try {
       await userEvent.click(
-        screen.getByRole("button", { name: "Alt-Text hinzufügen: foto.png" }),
+        screen.getByRole("button", { name: "Anhang bearbeiten: foto.png" }),
       );
       await userEvent.fill(
-        dialog.getByRole("textbox", { name: "Alt-Text für foto.png" }),
+        dialog.getByRole("textbox", { name: "Beschreibung (Alt-Text)" }),
         "Ein Hund am Strand",
       );
       await userEvent.click(dialog.getByRole("button", { name: "Speichern" }));
@@ -917,12 +1495,6 @@ describe("composer alt text (GEL-185)", () => {
     expect(sent.mutate).not.toHaveBeenCalled();
     await expect.element(list.getByText("foto.png")).toBeVisible();
     await expect.element(field).toHaveValue("Schau");
-    await expect
-      .element(
-        screen.getByRole("button", { name: "Alt-Text bearbeiten: foto.png" }),
-      )
-      .toBeVisible();
-
     await userEvent.click(screen.getByRole("button", { name: "Senden" }));
     expect(sentFiles()).toEqual(["foto.png"]);
     const [input] = sent.mutate.mock.calls[0]! as [
@@ -930,5 +1502,136 @@ describe("composer alt text (GEL-185)", () => {
     ];
     expect(input.content).toBe("Schau");
     expect(altTextOf(input.files[0]!)).toBe("Ein Hund am Strand");
+  });
+});
+
+describe("composer attachment names (GEL-307)", () => {
+  const dialog = () => page.getByRole("dialog", { name: "Anhang bearbeiten" });
+  const nameField = () => dialog().getByRole("textbox", { name: "Dateiname" });
+  const attach = (...files: File[]) =>
+    userEvent.upload(document.querySelector("input[type=file]")!, files);
+  const edit = (name: string) =>
+    page.getByRole("button", { name: `Anhang bearbeiten: ${name}` });
+
+  it("types over the name, keeps the extension and saves on Enter", async () => {
+    const { screen } = await renderComposer();
+    await attach(new File(["Text"], "IMG_0815.pdf"));
+    await edit("IMG_0815.pdf").click();
+    await expect.element(nameField()).toHaveFocus();
+    // No picture, so nothing to describe.
+    await expect
+      .element(
+        dialog().getByRole("textbox", { name: "Beschreibung (Alt-Text)" }),
+      )
+      .not.toBeInTheDocument();
+    await userEvent.keyboard("Rechnung{Enter}");
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await expect
+      .element(screen.getByText("Rechnung.pdf", { exact: true }))
+      .toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Senden" }));
+    const [input] = sent.mutate.mock.calls[0]! as [{ files: File[] }];
+    expect(input.files.map(fileNameOf)).toEqual(["Rechnung.pdf"]);
+  });
+
+  it("refuses an empty name and says so", async () => {
+    await renderComposer();
+    await attach(new File(["Text"], "IMG_0815.pdf"));
+    await edit("IMG_0815.pdf").click();
+    const save = dialog().getByRole("button", { name: "Speichern" });
+    await expect.element(nameField()).toHaveFocus();
+    await userEvent.keyboard("{Backspace}");
+    await expect.element(nameField()).toHaveValue(".pdf");
+    await expect.element(nameField()).toBeInvalid();
+    await expect
+      .element(nameField())
+      .toHaveAccessibleDescription("Gib einen Dateinamen ein.");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(save).toBeDisabled();
+    await userEvent.keyboard("{Home}Rechnung{Enter}");
+    await expect.element(edit("Rechnung.pdf")).toBeVisible();
+  });
+});
+
+describe("a message that was not sent coming back (GEL-307)", () => {
+  const list = () => page.getByRole("list", { name: "Anhänge" });
+  beforeEach(() => {
+    server.messageContext.mockReset();
+    server.messageContext.mockResolvedValue({
+      target_id: "m1",
+      messages: [answered],
+      before: "",
+      after: "",
+    });
+    resetPendingMessages();
+  });
+  const reply = { ...replyTo(answered), excerpt: "Wer?" };
+
+  it("puts its text below a newer one, with its files and its reply", async () => {
+    const { field } = await renderComposer();
+    await field.fill("Neuer");
+    const attempt = unsent({
+      content: "Älter",
+      files: [picture("a.png")],
+      reply,
+      replyMention: false,
+    });
+    saveAttempt(attempt);
+    handle.current!.takeBack(attempt);
+    await expect.element(field).toHaveValue("Neuer\nÄlter");
+    await expect.element(list().getByText("a.png")).toBeVisible();
+    await expect.element(page.getByText(/^Antwort an Bea/)).toBeVisible();
+    await expect.element(page.getByRole("switch")).not.toBeChecked();
+    expect(usePendingMessages.getState().attempts).toEqual({});
+  });
+
+  it("drops the reply once the server says the original is gone", async () => {
+    server.messageContext.mockRejectedValue(new ApiError("not_found", 404, ""));
+    const { field } = await renderComposer();
+    handle.current!.takeBack(unsent({ content: "Älter", reply }));
+    await expect.element(field).toHaveValue("Älter");
+    await vi.waitFor(() =>
+      expect(server.messageContext).toHaveBeenCalledWith(
+        `c${channel}`,
+        "m1",
+        expect.anything(),
+      ),
+    );
+    await expect.element(page.getByText(/^Antwort an/)).not.toBeInTheDocument();
+  });
+
+  it("keeps a reply chosen since", async () => {
+    setReplyTarget(`c${channel}`, {
+      ...answered,
+      id: "m2",
+      author: { id: "u3", name: "Cem", avatar_url: null },
+    });
+    const { field } = await renderComposer();
+    handle.current!.takeBack(unsent({ content: "Älter", reply }));
+    await expect.element(field).toHaveValue("Älter");
+    await expect.element(page.getByText(/^Antwort an Cem/)).toBeVisible();
+  });
+
+  it("stays where it is when its files have no room here", async () => {
+    const { field } = await renderComposer();
+    await userEvent.upload(
+      document.querySelector("input[type=file]")!,
+      Array.from({ length: 9 }, (_, n) => picture(`${n}.png`)),
+    );
+    await expect.element(list().getByRole("listitem")).toHaveLength(9);
+    const attempt = unsent({
+      content: "Älter",
+      files: [picture("a.png"), picture("b.png")],
+    });
+    saveAttempt(attempt);
+    handle.current!.takeBack(attempt);
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent("Sende oder entferne zuerst, was hier angehängt ist.");
+    await expect.element(list().getByRole("listitem")).toHaveLength(9);
+    await expect.element(field).toHaveValue("");
+    expect(Object.keys(usePendingMessages.getState().attempts)).toEqual([
+      attempt.id,
+    ]);
   });
 });

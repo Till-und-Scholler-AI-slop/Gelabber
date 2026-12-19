@@ -7,15 +7,20 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use gelabber_client::{Message, RoleColor};
-use gelabber_i18n::{chat as texts, common};
+use gelabber_client::{Message, Poll, RoleColor};
+use gelabber_i18n::{chat as texts, common, polls};
 use uuid::Uuid;
 
 use super::attachments::{self, Media, MediaAction, Previews};
 use super::content::{self, ContentAction, Laid, Mentions};
-use super::mentions::{self, Member, Suggestion};
+use super::draft_field::DraftField;
+use super::draft_look::{Draft, Names};
+use super::mentions;
+use super::own_emoji::OwnEmoji;
+use super::poll::{self, PollAction};
 use super::reactions::{self, ChipAction, Chips, Shown};
-use super::time;
+use super::suggest::{self, Suggestions, Took};
+use super::{system, time};
 use crate::icons::{self, Icon};
 use crate::images::{ImageState, Images, cover_uv};
 use crate::initials::{initials, person_tone};
@@ -49,8 +54,9 @@ const EDIT_ERROR: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
 /// The state of my own row that the server has not confirmed.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SendState {
-    /// Still on its way; the status shows after 400ms.
-    Sending { visible: bool },
+    /// Still on its way; the status shows after 400ms. `uploading`: its
+    /// files are not all up, "Abbrechen" stops it (GEL-307).
+    Sending { visible: bool, uploading: bool },
     /// Waits for the connection and goes by itself; "Abbrechen" takes it
     /// back (GEL-306).
     Queued,
@@ -76,6 +82,17 @@ impl SendState {
         }
     }
 
+    fn cancellable(&self) -> bool {
+        matches!(
+            self,
+            Self::Queued
+                | Self::Sending {
+                    uploading: true,
+                    ..
+                }
+        )
+    }
+
     /// It stopped and waits for the user: drawn as a failure.
     fn stopped(&self) -> bool {
         matches!(self, Self::Failed { .. })
@@ -96,6 +113,12 @@ pub fn failure_line(pending: &gelabber_client::PendingMessage) -> crate::rules::
                 retry: false,
             };
         }
+        SendStatus::Failed(SendError::Stopped) => {
+            return crate::rules::SendFailure {
+                text: texts::send_upload_stopped().to_owned(),
+                retry: true,
+            };
+        }
         SendStatus::Sending | SendStatus::Queued => {
             return crate::rules::SendFailure {
                 text: line,
@@ -111,7 +134,7 @@ pub fn failure_line(pending: &gelabber_client::PendingMessage) -> crate::rules::
                     line.push(' ');
                     line.push_str(&format!(
                         "{}: {}",
-                        file.filename,
+                        file.shown_name(),
                         crate::rules::field_message(&field, &code)
                     ));
                 }
@@ -138,26 +161,38 @@ pub struct RowCx<'a> {
     /// A right click on a reaction chip opens the moderator's menu of its
     /// reactions (GEL-149).
     pub moderate_reactions: bool,
+    /// End the poll: its author, or who manages messages (GEL-90).
+    pub can_end_poll: bool,
     pub me: Uuid,
     /// Name by token key (`mentions::Member::key`), for mentions.
     pub names: &'a HashMap<String, String>,
     /// The server's roles, for their mentions (GEL-107).
     pub roles: &'a HashMap<Uuid, super::content::RoleTag>,
+    /// The channels the reader knows (GEL-338).
+    pub channels: &'a mentions::Channels,
+    /// The server's own emoji (GEL-349); none in a DM.
+    pub own: OwnEmoji<'a>,
     pub now: DateTime<Utc>,
     pub revealed: &'a HashSet<usize>,
     pub copied: Option<(usize, bool)>,
     pub images: &'a Images,
+    /// What plays the audio attachments.
+    pub call: &'a gelabber_call::Call,
     pub reactions: Vec<Shown>,
+    /// The message's poll with my votes that are on their way.
+    pub poll: Option<Poll>,
     /// The draft while this row is being edited.
-    pub edit: Option<&'a str>,
+    pub edit: Option<Draft<'a>>,
     /// Why that draft cannot be saved.
     pub edit_error: Option<&'a str>,
     /// The editor's `@…` suggestions; empty unless this row is edited.
-    pub edit_suggestions: &'a [Suggestion],
+    pub edit_suggestions: &'a Suggestions,
     /// 0..1: the jump highlight fading out.
     pub highlight: f32,
     /// The GIF's picture through the server's media proxy.
     pub gif_url: Option<String>,
+    /// The GIF's star; `None` where there is nothing to keep it in.
+    pub star: Option<super::gif::Star>,
     /// My files' upload states while the message is on its way.
     pub uploads: Option<Vec<gelabber_client::store::UploadState>>,
     /// False for a message's context: its rows are not in the loaded
@@ -208,6 +243,8 @@ pub enum RowAction {
     JumpTo(Uuid),
     Content(Uuid, ContentAction),
     Media(MediaAction),
+    /// Keep the GIF (`true`) or let the favourite go.
+    Star(gelabber_client::Gif, bool),
     Retry(Uuid),
     Discard(Uuid),
     TakeBack(Uuid),
@@ -221,6 +258,7 @@ pub enum RowAction {
     EditEmoji(Uuid),
     /// An invite card's button.
     Invite(super::invite_card::InviteAction),
+    Poll(Uuid, PollAction),
 }
 
 struct Head {
@@ -251,6 +289,9 @@ pub struct RowLayout {
     head: Option<Head>,
     gutter: Option<Block>,
     content: Option<(f32, Laid)>,
+    poll: Option<(f32, poll::Card)>,
+    /// A line of the server's, in place of the head and the content.
+    system: Option<system::Line>,
     gif: Option<(f32, Vec2)>,
     media: Option<(f32, Media)>,
     previews: Option<(f32, Previews)>,
@@ -292,6 +333,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
     let mentions = Mentions {
         names: cx.names,
         roles: cx.roles,
+        channels: cx.channels,
         me: Some(cx.me),
         everyone: msg.mention_everyone,
         mentions: &msg.mentions,
@@ -301,12 +343,15 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
             .as_ref()
             .and_then(|r| r.author.as_ref())
             .map(|a| a.id),
+        own: Some(cx.own),
     };
     let mut out = RowLayout {
         height: 0.0,
         head: None,
         gutter: None,
         content: None,
+        poll: None,
+        system: None,
         gif: None,
         media: None,
         previews: None,
@@ -322,8 +367,12 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         y: 0.0,
         pending: 0.0,
     };
-    let head = !cx.continued || cx.edit.is_some();
-    if head {
+    let head = msg.system.is_none() && (!cx.continued || cx.edit.is_some());
+    if msg.system.is_some() {
+        let line = system::Line::layout(ui, msg, &when, column);
+        stack.add(0.0, line.height(), 0.0);
+        out.system = Some(line);
+    } else if head {
         let reply = msg.reply.as_ref().map(|r| {
             let deleted = r.deleted || r.author.is_none();
             if deleted {
@@ -341,20 +390,23 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                     .as_ref()
                     .map(|a| a.shown_name().to_owned())
                     .unwrap_or_default();
-                let summary = r
-                    .excerpt
-                    .as_deref()
-                    .filter(|e| !e.is_empty())
-                    .map(|e| mentions::readable(&super::markdown::plain_text(e), cx.names))
-                    .unwrap_or_else(|| {
-                        if r.has_gif {
-                            "GIF".into()
-                        } else if r.has_attachment {
-                            texts::row_reply_attachment().into()
-                        } else {
-                            String::new()
-                        }
-                    });
+                let excerpt = r.excerpt.as_deref();
+                let question = excerpt.filter(|_| r.has_poll).map(polls::summary);
+                let written = excerpt.filter(|e| !e.is_empty()).map(|e| {
+                    let text = super::markdown::plain_text(e);
+                    mentions::readable(&text, cx.names, cx.channels)
+                });
+                let summary = question.or(written).unwrap_or_else(|| {
+                    if r.has_gif {
+                        "GIF".into()
+                    } else if let Some(millis) = r.voice_ms {
+                        texts::voice_message(millis)
+                    } else if r.has_attachment {
+                        texts::row_reply_attachment().into()
+                    } else {
+                        String::new()
+                    }
+                });
                 let author_block =
                     Block::single(ui, &author, REPLY.weight(600.0), mix(c.muted, c.text, 0.85));
                 let room = (column - 13.0 - 6.0 - author_block.width() - 6.0).max(10.0);
@@ -400,12 +452,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
     }
     let link_only = attachments::hides_link_text(&msg.content, &msg.previews);
     if let Some(draft) = cx.edit {
-        // As many lines as the draft wraps to inside the field's padding;
-        // past 400 the field scrolls.
-        let mut job = crate::text::job(draft, EDIT, c.text, Some(column - 2.0 - 18.0));
-        job.keep_trailing_whitespace = true;
-        let lines = ui.fonts_mut(|f| f.layout_job(job)).rows.len().max(1) as f32;
-        let editor = (lines * EDIT.line_px() + 18.0).clamp(50.75, 400.0);
+        let editor = edit_field_height(ui, draft, column);
         // Form: margin-top 4, gap 6, then the actions line: its buttons
         // (padding 4, 12px/1.5) make it 26 tall; an error line above it.
         let error = if cx.edit_error.is_some() {
@@ -418,7 +465,16 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         let h = list + editor + 6.0 + error + 26.0;
         let top = stack.add(4.0, h, 0.0);
         out.edit = Some((top + list, editor));
-    } else if (!msg.content.is_empty() || msg.gif.is_none())
+    } else if let Some(poll) = &cx.poll {
+        let rights = poll::Rights {
+            actions: cx.actions && !cx.pending(),
+            vote: cx.can_react,
+            end: cx.can_end_poll,
+        };
+        let card = poll::layout(ui, &msg.content, poll, rights, cx.now, column);
+        out.poll = Some((stack.add(4.0, card.height, 0.0), card));
+    } else if msg.system.is_none()
+        && (!msg.content.is_empty() || msg.gif.is_none())
         // A message that is only a picture link shows the picture alone,
         // as an image upload does (GEL-159). Its "(bearbeitet)" stays, on a
         // line without text, as under an upload.
@@ -456,16 +512,18 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                 text,
                 // Sending again could save it twice, or fail the same.
                 retry: matches!(send, SendState::Failed { retry: true, .. }),
-                edit: msg.gif.is_none(),
+                edit: msg.text_editable(),
             },
         ));
     }
-    if cx.send == Some(SendState::Queued) {
+    if cx.send.as_ref().is_some_and(SendState::cancellable) {
         out.cancel = Some(stack.add(6.0, 32.0, 0.0));
     }
     let column_h = stack.end();
     out.height = if head {
         6.0 + column_h.max(2.0 + AVATAR) + 4.0
+    } else if out.system.is_some() {
+        6.0 + column_h + 4.0
     } else {
         1.0 + column_h.max(18.0 + 4.0) + 1.0
     };
@@ -491,6 +549,7 @@ fn add_extras(ui: &Ui, cx: &RowCx, out: &mut RowLayout, stack: &mut Stack, colum
     if let Some(media) = attachments::layout(
         ui,
         cx.images,
+        cx.call,
         &msg.attachments,
         column,
         cx.uploads.as_deref(),
@@ -508,7 +567,7 @@ fn add_extras(ui: &Ui, cx: &RowCx, out: &mut RowLayout, stack: &mut Stack, colum
         out.invites = Some(top);
     }
     if !cx.pending() && !cx.reactions.is_empty() {
-        let chips = reactions::layout(ui, &cx.reactions, column);
+        let chips = reactions::layout(ui, &cx.reactions, cx.own, column);
         let top = stack.add(6.0, chips.height, 0.0);
         out.reactions = Some((top, chips));
     }
@@ -685,7 +744,7 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
     let editing = cx.edit.is_some();
     let can_react = cx.can_react && !cx.pending() && !editing;
     let can_reply = cx.can_send && !cx.pending() && !editing;
-    let show_edit = cx.mine && cx.can_send && !cx.pending() && !editing && cx.msg.gif.is_none();
+    let show_edit = cx.mine && cx.can_send && !cx.pending() && !editing && cx.msg.text_editable();
     let show_delete = cx.can_delete && !cx.pending() && !editing;
     let has_menu = !cx.pending()
         && !editing
@@ -767,7 +826,13 @@ pub fn spoken(cx: &RowCx, layout: &RowLayout) -> (String, String) {
         Some(send) => send.status().to_owned(),
         None => time::format_when(cx.msg.created_at, cx.now),
     };
+    if let Some(line) = &layout.system {
+        return (line.spoken(cx.msg, &when), String::new());
+    }
     let who = cx.msg.author.shown_name().to_owned();
+    if cx.poll.is_some() {
+        return (texts::row_article(&who, &when), cx.msg.content.clone());
+    }
     let text = layout
         .content
         .as_ref()
@@ -830,42 +895,45 @@ pub struct EditUi {
     caret_seen: Option<usize>,
     /// Put the caret here and give the field the keyboard (after an insert).
     caret: Option<usize>,
-    active: usize,
-    dismissed: Option<(usize, String)>,
+    list: suggest::List,
     /// Who was picked for a name (`to_wire`).
     pub picked: HashMap<String, Uuid>,
     pub emoji_open: bool,
+    /// The time to insert being asked for (GEL-338).
+    pub time: Option<super::time_dialog::TimeDialog>,
 }
 
 impl EditUi {
-    fn mention(&self, draft: &str) -> Option<(usize, String)> {
-        let at = mentions::mention_at(draft, self.last_caret?)?;
-        (self.dismissed.as_ref() != Some(&at)).then_some(at)
-    }
-
-    /// The `@…` suggestions for the caret in `draft`; none after Esc closed
-    /// them for this `@…`.
+    /// The suggestions for the caret in `draft`.
     pub fn suggestions(
         &self,
+        ctx: &egui::Context,
         draft: &str,
-        mentionable: &[Member],
-        me: Uuid,
-        keywords: bool,
-    ) -> Vec<Suggestion> {
-        self.mention(draft).map_or_else(Vec::new, |(_, query)| {
-            mentions::suggestions(&query, mentionable, Some(me), keywords)
-        })
+        source: &suggest::Source,
+    ) -> Suggestions {
+        self.list.suggestions(ctx, draft, self.last_caret, source)
     }
 
-    /// Inserts `text` into `draft` at the caret the field last had (its end
+    /// Puts `token`, the time asked for, in the place of what was typed.
+    pub fn insert_time(&mut self, draft: &mut String, token: &str) {
+        if let Some(dialog) = self.time.take() {
+            let (text, caret) = suggest::replace_typed(draft, &dialog.typed, token);
+            *draft = text;
+            self.caret = Some(caret);
+        }
+    }
+
+    /// Inserts `emoji` into `draft` at the caret the field last had (its end
     /// if it had none); the caret goes behind it. Nothing is deleted.
-    pub fn insert(&mut self, draft: &mut String, text: &str) {
+    pub fn insert(&mut self, draft: &mut String, emoji: &str) {
         let end = draft.chars().count();
         let at = self.caret_seen.unwrap_or(end).min(end);
         let byte = draft
             .char_indices()
             .nth(at)
             .map_or(draft.len(), |(byte, _)| byte);
+        let before = draft[..byte].chars().next_back();
+        let text = &super::emoji_codes::for_draft(emoji, before);
         draft.insert_str(byte, text);
         self.caret = Some(at + text.chars().count());
         // The next one, picked before the field is drawn again, goes behind
@@ -874,9 +942,9 @@ impl EditUi {
     }
 }
 
-/// The room the editor's `@…` list takes above the field, with its gap.
-fn list_space(n: usize) -> f32 {
-    mentions::list_height(n) + if n > 0 { 6.0 } else { 0.0 }
+/// The room the editor's suggestions take above the field, with its gap.
+pub fn list_space(n: usize) -> f32 {
+    suggest::list_height(n) + if n > 0 { 6.0 } else { 0.0 }
 }
 
 pub struct Painted {
@@ -929,7 +997,7 @@ pub fn paint(
     let column = rect.width() - column_x(cx.pad_x) - cx.pad_x;
     // Not sent yet: the text and files show faded.
     let sending = matches!(cx.send, Some(SendState::Sending { .. } | SendState::Queued));
-    let top = if layout.head.is_some() {
+    let top = if layout.head.is_some() || layout.system.is_some() {
         rect.top() + 6.0
     } else {
         rect.top() + 1.0
@@ -986,7 +1054,7 @@ pub fn paint(
             tx += 6.0 + 8.0;
         }
         match (&head.status, &cx.send) {
-            (Some(status), Some(SendState::Sending { visible })) => {
+            (Some(status), Some(SendState::Sending { visible, .. })) => {
                 if *visible {
                     paint_spinner(ui, pos2(tx, y + 5.0 + 1.5), c.muted);
                     status.paint(ui.painter(), pos2(tx + 15.0, y + 3.0));
@@ -1033,6 +1101,26 @@ pub fn paint(
         }
     };
     let mut link_menu = None;
+    let mut card_menu = false;
+    if let Some(line) = &layout.system {
+        let mark = Rect::from_min_size(
+            pos2(rect.left() + cx.pad_x, top),
+            vec2(AVATAR, line.line_height()),
+        );
+        icons::paint_centered(ui.painter(), Icon::Poll, mark, 14.0, c.muted);
+        if line.paint(ui, msg, pos2(x, top), id, &mut text)
+            && let Some(reply) = &msg.reply
+        {
+            actions.push(RowAction::JumpTo(reply.id));
+        }
+    }
+    if let Some((y, card)) = &layout.poll
+        && let Some(poll) = &cx.poll
+    {
+        let painted = card.paint(ui, poll, pos2(x, top + y), id, cx.now, &mut text);
+        card_menu = painted.menu;
+        actions.extend(painted.action.map(|a| RowAction::Poll(msg.id, a)));
+    }
     if let Some((y, laid)) = &layout.content {
         let origin = pos2(x, top + y);
         fade(ui, &mut |ui| {
@@ -1052,6 +1140,11 @@ pub fn paint(
         let r = Rect::from_min_size(pos2(x, top + y), *size);
         if let Some(a) = attachments::paint_gif(ui, cx.images, gif, url, msg.id, r, id) {
             actions.push(RowAction::Media(a));
+        }
+        if let Some(star) = cx.star
+            && star.show(ui, r, gif, id.with("gif"))
+        {
+            actions.push(RowAction::Star(gif.clone(), star == super::gif::Star::Add));
         }
     }
     if let Some((y, media)) = &layout.media {
@@ -1109,7 +1202,7 @@ pub fn paint(
                 c.danger,
             );
             block.paint(ui.painter(), pos2(p.x + 18.0, p.y));
-        } else if matches!(cx.send, Some(SendState::Sending { visible: true })) {
+        } else if matches!(cx.send, Some(SendState::Sending { visible: true, .. })) {
             paint_spinner(ui, pos2(p.x, p.y + 3.8), c.muted);
             block.paint(ui.painter(), pos2(p.x + 15.0, p.y));
         } else if cx.send == Some(SendState::Queued) {
@@ -1168,9 +1261,9 @@ pub fn paint(
             actions.push(RowAction::Cancel(msg.id));
         }
     }
-    if let (Some((y, editor_h)), Some(edit)) = (layout.edit, edit) {
+    if let (Some((y, editor_h)), Some(edit), Some(drawn)) = (layout.edit, edit, cx.edit) {
         let rect = Rect::from_min_size(pos2(x, top + y), vec2(column, editor_h));
-        paint_editor(ui, cx, rect, edit, &mut actions);
+        paint_editor(ui, cx, rect, edit, drawn.names, &mut actions);
     }
     // The hover bar sits over the row's top edge, above the previous row.
     if (hovered || menu_open)
@@ -1180,7 +1273,7 @@ pub fn paint(
     }
     Painted {
         actions,
-        text_menu: text.is_some_and(|r| r.secondary_clicked()),
+        text_menu: card_menu || text.is_some_and(|r| r.secondary_clicked()),
         link_menu,
     }
 }
@@ -1283,68 +1376,82 @@ fn paint_bar(
     }
 }
 
-fn editor_id(message: Uuid) -> egui::Id {
+pub(super) fn editor_id(message: Uuid) -> egui::Id {
     egui::Id::unique(("gelabber-edit", message))
 }
 
-/// The editor with its field at `rect`, its `@…` list above it and its
-/// actions below.
-fn paint_editor(ui: &mut Ui, cx: &RowCx, rect: Rect, edit: Editing, actions: &mut Vec<RowAction>) {
+/// What a key in an editor's field asks for.
+pub enum EditKey {
+    Save,
+    Cancel,
+}
+
+/// The text field of an editor (a message's, a scheduled message's) at
+/// `rect`, its suggestions `list` above it.
+#[allow(clippy::too_many_arguments)]
+pub fn edit_field(
+    ui: &mut Ui,
+    images: &Images,
+    edit_id: egui::Id,
+    rect: Rect,
+    list: &Suggestions,
+    invalid: bool,
+    me: Uuid,
+    edit: Editing,
+    names: Names,
+) -> Option<EditKey> {
     let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let (id, error) = (cx.msg.id, cx.edit_error);
     let Editing {
         draft,
         autofocus,
         ui: state,
     } = edit;
-    let edit_id = editor_id(id);
+    let mut asked = None;
     // The list's keys before the editor's own.
-    let list = cx.edit_suggestions;
     if !list.is_empty() {
         let had_focus = ui.memory(|m| m.has_focus(edit_id) || m.had_focus_last_frame(edit_id));
         let list_rect = Rect::from_min_size(
             pos2(rect.left(), rect.top() - list_space(list.len())),
-            vec2(rect.width(), mentions::list_height(list.len())),
+            vec2(rect.width(), suggest::list_height(list.len())),
         );
-        let took = mentions::show_list(ui, list_rect, edit_id, list, &mut state.active, had_focus);
-        if took.dismissed {
-            state.dismissed = state.mention(draft);
-            ui.memory_mut(|m| m.request_focus(edit_id));
-        }
-        if let Some(pick) = took.pick
-            && let Some((start, query)) = state.mention(draft)
-        {
-            let (text, caret) = mentions::insert_mention(draft, start, &query, &pick);
-            if let Suggestion::Named(m) = pick {
-                state.picked.insert(m.name, m.id);
+        let took = state.list.show(
+            ui,
+            images,
+            list_rect,
+            edit_id,
+            list,
+            had_focus,
+            draft,
+            &mut state.picked,
+            me,
+        );
+        match took {
+            Some(Took::Dismissed) => ui.memory_mut(|m| m.request_focus(edit_id)),
+            Some(Took::Picked(caret) | Took::Run(caret)) => state.caret = Some(caret),
+            Some(Took::AsksTime(typed)) => {
+                state.time = Some(super::time_dialog::TimeDialog::new(typed));
             }
-            *draft = text;
-            state.caret = Some(caret);
-            state.active = 0;
+            None => {}
         }
     }
     let focused = ui.memory(|m| m.has_focus(edit_id));
     // `.ui-field` (#561), the danger frame while the edit is not valid.
-    crate::widgets::field_box(ui.painter(), rect, &theme, focused, error.is_some());
+    crate::widgets::field_box(ui.painter(), rect, &theme, focused, invalid);
     // Enter saves only what may be saved; it never breaks the line.
-    if focused && ui.input_mut(|i| super::consume_plain(i, egui::Key::Enter)) && error.is_none() {
-        actions.push(RowAction::SaveEdit(id));
+    if focused && ui.input_mut(|i| super::consume_plain(i, egui::Key::Enter)) && !invalid {
+        asked = Some(EditKey::Save);
     }
     // Esc drops egui's focus before the frame runs; it was the editor's.
     if (focused || ui.memory(|m| m.had_focus_last_frame(edit_id)))
         && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
     {
-        actions.push(RowAction::CancelEdit);
+        asked = Some(EditKey::Cancel);
     }
-    let color = c.text;
-    let mut layouter = move |ui: &Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
-        let mut job = crate::text::job(buf.as_str(), EDIT, color, Some(wrap));
-        job.keep_trailing_whitespace = true;
-        ui.fonts_mut(|f| f.layout_job(job))
-    };
+    if focused {
+        super::format_bar::keys(ui.ctx(), edit_id, draft);
+    }
     let inner = rect.shrink(1.0);
-    let output = ui
+    let shown = ui
         .scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
             ui.set_clip_rect(inner.intersect(ui.clip_rect()));
             egui::ScrollArea::vertical()
@@ -1352,9 +1459,16 @@ fn paint_editor(ui: &mut Ui, cx: &RowCx, rect: Rect, edit: Editing, actions: &mu
                 .max_height(inner.height())
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    egui::TextEdit::multiline(draft)
-                        .id(edit_id)
-                        .frame(egui::Frame::NONE.inner_margin(egui::Margin {
+                    let field = DraftField {
+                        id: edit_id,
+                        style: EDIT,
+                        names: Names {
+                            picked: &state.picked,
+                            ..names
+                        },
+                    };
+                    field.show(ui, draft, |edit| {
+                        edit.frame(egui::Frame::NONE.inner_margin(egui::Margin {
                             left: 9,
                             right: 9,
                             top: 7,
@@ -1362,16 +1476,17 @@ fn paint_editor(ui: &mut Ui, cx: &RowCx, rect: Rect, edit: Editing, actions: &mu
                         }))
                         .desired_width(inner.width())
                         .min_size(inner.size())
-                        .layouter(&mut layouter)
-                        .show(ui)
+                    })
                 })
                 .inner
         })
         .inner;
+    super::field_menu::show(ui, &shown);
+    let output = shown.output;
     if let Some(range) = output.cursor_range {
         let caret = (range.primary.index == range.secondary.index).then_some(range.primary.index.0);
         if caret != state.last_caret {
-            state.active = 0;
+            state.list.reset();
         }
         state.last_caret = caret;
         state.caret_seen = Some(range.primary.index.0);
@@ -1389,6 +1504,48 @@ fn paint_editor(ui: &mut Ui, cx: &RowCx, rect: Rect, edit: Editing, actions: &mu
         field.store(ui.ctx(), edit_id);
         state.last_caret = Some(caret);
         state.caret_seen = Some(caret);
+    }
+    super::format_bar::show(ui, edit_id, inner, &output, draft);
+    asked
+}
+
+/// How tall an editor's field `width` wide is: as many lines as `draft`
+/// wraps to inside its padding; past 400 it scrolls.
+pub fn edit_field_height(ui: &Ui, draft: Draft, width: f32) -> f32 {
+    let theme = Theme::of(ui.ctx());
+    let job = draft.look(ui.ctx()).job(&theme, EDIT, width - 2.0 - 18.0);
+    let lines = ui.fonts_mut(|f| f.layout_job(job)).rows.len().max(1) as f32;
+    (lines * EDIT.line_px() + 18.0).clamp(50.75, 400.0)
+}
+
+/// The editor with its field at `rect`, its suggestions above it and its
+/// actions below.
+fn paint_editor(
+    ui: &mut Ui,
+    cx: &RowCx,
+    rect: Rect,
+    edit: Editing,
+    names: Names,
+    actions: &mut Vec<RowAction>,
+) {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let (id, error) = (cx.msg.id, cx.edit_error);
+    let edit_id = editor_id(id);
+    match edit_field(
+        ui,
+        cx.images,
+        edit_id,
+        rect,
+        cx.edit_suggestions,
+        error.is_some(),
+        cx.me,
+        edit,
+        names,
+    ) {
+        Some(EditKey::Save) => actions.push(RowAction::SaveEdit(id)),
+        Some(EditKey::Cancel) => actions.push(RowAction::CancelEdit),
+        None => {}
     }
     // "Esc bricht ab · Enter speichert" · Abbrechen · Speichern: the
     // actions line starts 6 below the field; its text sits 4 below that.
@@ -1515,19 +1672,25 @@ mod tests {
             can_react: true,
             can_delete: true,
             moderate_reactions: false,
+            poll: None,
+            can_end_poll: false,
             me,
             names: &names,
             roles: crate::screens::chat::content::no_roles(),
+            channels: crate::screens::chat::content::no_channels(),
+            own: crate::screens::chat::own_emoji::tests::none(),
             now: chrono::Utc::now(),
             revealed: &revealed,
             copied: None,
             images: &images,
+            call: super::super::player::tests::no_call(),
             reactions: Vec::new(),
             edit: None,
             edit_error: None,
-            edit_suggestions: &[],
+            edit_suggestions: &suggest::NONE,
             highlight: 0.0,
             gif_url: None,
+            star: None,
             uploads: None,
             actions: true,
             quick: &quick,
@@ -1595,19 +1758,25 @@ mod tests {
                 can_react: true,
                 can_delete: true,
                 moderate_reactions: false,
+                poll: None,
+                can_end_poll: false,
                 me: self.me,
                 names: &self.names,
                 roles: crate::screens::chat::content::no_roles(),
+                channels: crate::screens::chat::content::no_channels(),
+                own: crate::screens::chat::own_emoji::tests::none(),
                 now: chrono::Utc::now(),
                 revealed: &self.revealed,
                 copied: None,
                 images: &self.images,
+                call: super::super::player::tests::no_call(),
                 reactions: Vec::new(),
                 edit: None,
                 edit_error: None,
-                edit_suggestions: &[],
+                edit_suggestions: &suggest::NONE,
                 highlight: 0.0,
                 gif_url: None,
+                star: None,
                 uploads: None,
                 actions: true,
                 quick: &self.quick,
@@ -1735,6 +1904,8 @@ mod tests {
             mine: false,
             can_delete: true,
             moderate_reactions: false,
+            poll: None,
+            can_end_poll: false,
             shift: true,
             ..f.cx()
         };
@@ -1830,6 +2001,11 @@ mod tests {
         let images =
             Images::new(gelabber_client::Client::new("http://127.0.0.1:9").expect("client"));
         let long = "Wort ".repeat(80);
+        let plain_names = Names {
+            members: &[],
+            picked: &HashMap::new(),
+            keywords: false,
+        };
         let ctx = egui::Context::default();
         crate::fonts::install(&ctx);
         let mut heights = Vec::new();
@@ -1849,19 +2025,25 @@ mod tests {
                     can_react: true,
                     can_delete: true,
                     moderate_reactions: false,
+                    poll: None,
+                    can_end_poll: false,
                     me,
                     names: &names,
                     roles: crate::screens::chat::content::no_roles(),
+                    channels: crate::screens::chat::content::no_channels(),
+                    own: crate::screens::chat::own_emoji::tests::none(),
                     now: chrono::Utc::now(),
                     revealed: &revealed,
                     copied: None,
                     images: &images,
+                    call: super::super::player::tests::no_call(),
                     reactions: Vec::new(),
-                    edit: Some(draft),
+                    edit: Some(plain_names.of(draft)),
                     edit_error: error,
-                    edit_suggestions: &[],
+                    edit_suggestions: &suggest::NONE,
                     highlight: 0.0,
                     gif_url: None,
+                    star: None,
                     uploads: None,
                     actions: true,
                     quick: &[],
@@ -1889,12 +2071,18 @@ mod tests {
         actions: Vec<RowAction>,
         height: f32,
         autofocus: bool,
-        members: Vec<Member>,
+        members: Vec<mentions::Member>,
     }
 
     impl EditorState {
-        fn suggestions(&self) -> Vec<Suggestion> {
-            self.ui.suggestions(&self.draft, &self.members, ME, false)
+        fn suggestions(&self, ctx: &egui::Context) -> Suggestions {
+            let source = suggest::Source {
+                mentionable: &self.members,
+                me: ME,
+                keywords: false,
+                commands: None,
+            };
+            self.ui.suggestions(ctx, &self.draft, &source)
         }
 
         fn saves(&self) -> usize {
@@ -1933,8 +2121,9 @@ mod tests {
                     crate::fonts::install(ui.ctx());
                     crate::theme::ensure(ui.ctx());
                     let (names, revealed) = Default::default();
-                    let suggestions = state.suggestions();
+                    let suggestions = state.suggestions(ui.ctx());
                     let mut draft = state.draft.clone();
+                    let picked = state.ui.picked.clone();
                     let cx = RowCx {
                         msg: &msg,
                         continued: false,
@@ -1945,15 +2134,27 @@ mod tests {
                         can_react: true,
                         can_delete: true,
                         moderate_reactions: false,
+                        poll: None,
+                        can_end_poll: false,
                         me: ME,
                         names: &names,
                         roles: crate::screens::chat::content::no_roles(),
+                        channels: crate::screens::chat::content::no_channels(),
+                        own: crate::screens::chat::own_emoji::tests::none(),
                         now: chrono::Utc::now(),
                         revealed: &revealed,
                         copied: None,
                         images: &images,
+                        call: super::super::player::tests::no_call(),
                         reactions: Vec::new(),
-                        edit: Some(&state.draft),
+                        edit: Some(
+                            Names {
+                                members: &state.members,
+                                picked: &picked,
+                                keywords: false,
+                            }
+                            .of(&state.draft),
+                        ),
                         edit_error: None,
                         edit_suggestions: &suggestions,
                         quick: &[],
@@ -1962,6 +2163,7 @@ mod tests {
                         invites: Vec::new(),
                         highlight: 0.0,
                         gif_url: None,
+                        star: None,
                         uploads: None,
                         actions: true,
                         author_role: None,
@@ -1985,7 +2187,7 @@ mod tests {
                     height: 0.0,
                     autofocus: true,
                     members: [(2, "Tom"), (3, "Atom")]
-                        .map(|(id, name)| Member::person(Uuid::from_u128(id), name))
+                        .map(|(id, name)| mentions::Member::person(Uuid::from_u128(id), name))
                         .into(),
                 },
             );
@@ -2003,13 +2205,76 @@ mod tests {
         harness.run_steps(3);
     }
 
+    /// GEL-333: Strg/⌘+B and the bar format the selected text in the editor.
+    #[test]
+    fn the_editor_formats_the_selected_text() {
+        use egui_kittest::kittest::Queryable as _;
+        let mut harness = editor();
+        type_text(&mut harness, "Welt");
+        for _ in 0.."Welt".len() {
+            harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowLeft);
+        }
+        harness.run_steps(3);
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::B);
+        harness.run_steps(3);
+        assert_eq!(harness.state().draft, "Hallo **Welt**");
+        harness.get_by_label("Fett").click();
+        harness.run_steps(3);
+        assert_eq!(harness.state().draft, "Hallo Welt");
+    }
+
+    /// GEL-336: the editor takes a mention as one, as the composer does.
+    #[test]
+    fn the_editor_deletes_a_mention_as_one() {
+        let mut harness = editor();
+        type_text(&mut harness, "@Tom");
+        press(&mut harness, egui::Key::ArrowLeft);
+        type_text(&mut harness, "x ");
+        assert_eq!(harness.state().draft, "Hallo x @Tom");
+        press(&mut harness, egui::Key::Delete);
+        assert_eq!(harness.state().draft, "Hallo x ");
+    }
+
     #[test]
     fn the_editor_grows_by_its_mention_list() {
         let mut harness = editor();
         let before = harness.state().height;
         type_text(&mut harness, "@to");
-        assert_eq!(harness.state().suggestions().len(), 2);
+        assert_eq!(harness.state().suggestions(&harness.ctx).len(), 2);
         assert_eq!(harness.state().height, before + 75.0 + 6.0);
+    }
+
+    /// GEL-342: the editor has the text field's menu too.
+    #[test]
+    fn a_right_click_in_the_editor_opens_its_menu() {
+        use egui_kittest::kittest::Queryable as _;
+        let mut harness = editor();
+        let field = harness
+            .ctx
+            .read_response(editor_id(Uuid::from_u128(9)))
+            .expect("the field");
+        harness.hover_at(field.rect.center());
+        harness.step();
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos: field.rect.center(),
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.step();
+        }
+        harness.run_steps(2);
+        for label in ["Ausschneiden", "Kopieren", "Einfügen"] {
+            harness.get_by_label(label);
+        }
+        harness.get_by_label("Alles auswählen").click();
+        harness.run_steps(3);
+        // Selected, and the keyboard is back: what is pasted replaces it.
+        harness.event(egui::Event::Paste("Tschüss".into()));
+        harness.run_steps(2);
+        assert_eq!(harness.state().draft, "Tschüss");
+        assert_eq!(harness.state().saves(), 0);
     }
 
     #[test]
@@ -2037,6 +2302,76 @@ mod tests {
         assert_eq!(harness.state().draft, "Hallo @Atom ");
         type_text(&mut harness, "und");
         assert_eq!(harness.state().draft, "Hallo @Atom und");
+    }
+
+    /// GEL-344: the editor offers emoji as the composer does; the pick
+    /// counts as a use, so it leads the next list.
+    #[test]
+    fn the_editor_picks_an_emoji_by_name() {
+        let mut harness = editor();
+        type_text(&mut harness, ":gri");
+        press(&mut harness, egui::Key::ArrowDown);
+        press(&mut harness, egui::Key::Tab);
+        assert_eq!(harness.state().draft, "Hallo 😃 ");
+        type_text(&mut harness, ":gri");
+        press(&mut harness, egui::Key::Enter);
+        assert_eq!(harness.state().draft, "Hallo 😃 😃 ");
+        assert_eq!(harness.state().saves(), 0);
+    }
+
+    /// Where row `i` of the open list is.
+    fn suggestion_at(harness: &egui_kittest::Harness<'_, EditorState>, i: usize) -> egui::Pos2 {
+        let id = editor_id(Uuid::from_u128(9)).with(("mention", i));
+        let row = harness.ctx.read_response(id).expect("the row");
+        row.rect.center()
+    }
+
+    /// GEL-658: a list that opens under a resting pointer leaves the arrow
+    /// keys their row.
+    #[test]
+    fn a_resting_pointer_does_not_undo_the_arrow_key() {
+        let mut harness = editor();
+        type_text(&mut harness, ":gri");
+        let third = suggestion_at(&harness, 2);
+        let mut harness = editor();
+        harness.hover_at(third);
+        harness.run_steps(3);
+        type_text(&mut harness, ":gri");
+        press(&mut harness, egui::Key::ArrowDown);
+        press(&mut harness, egui::Key::Tab);
+        assert_eq!(harness.state().draft, "Hallo 😃 ");
+    }
+
+    #[test]
+    fn a_moving_pointer_lights_a_suggestion() {
+        let mut harness = editor();
+        type_text(&mut harness, ":gri");
+        for row in [2, 1] {
+            harness.hover_at(suggestion_at(&harness, row));
+            harness.run_steps(3);
+        }
+        press(&mut harness, egui::Key::Tab);
+        assert_eq!(harness.state().draft, "Hallo 😃 ");
+    }
+
+    #[test]
+    fn a_click_picks_a_suggestion() {
+        let mut harness = editor();
+        type_text(&mut harness, ":gri");
+        let pos = suggestion_at(&harness, 1);
+        harness.hover_at(pos);
+        harness.run_steps(3);
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.step();
+        }
+        harness.run_steps(3);
+        assert_eq!(harness.state().draft, "Hallo 😃 ");
     }
 
     /// From the picker, which has the keyboard by then.
@@ -2096,7 +2431,7 @@ mod tests {
         type_text(&mut harness, "@to");
         press(&mut harness, egui::Key::Escape);
         assert_eq!(harness.state().cancels(), 0);
-        assert!(harness.state().suggestions().is_empty());
+        assert!(harness.state().suggestions(&harness.ctx).is_empty());
         assert_eq!(harness.state().draft, "Hallo @to");
         press(&mut harness, egui::Key::Escape);
         assert_eq!(harness.state().cancels(), 1);
@@ -2150,23 +2485,29 @@ mod tests {
                     can_react: true,
                     can_delete: true,
                     moderate_reactions: false,
+                    poll: None,
+                    can_end_poll: false,
                     me,
                     names: &names,
                     roles: crate::screens::chat::content::no_roles(),
+                    channels: crate::screens::chat::content::no_channels(),
+                    own: crate::screens::chat::own_emoji::tests::none(),
                     now: chrono::Utc::now(),
                     revealed: &revealed,
                     copied: None,
                     images: &images,
+                    call: super::super::player::tests::no_call(),
                     reactions: Vec::new(),
                     edit: None,
                     edit_error: None,
-                    edit_suggestions: &[],
+                    edit_suggestions: &suggest::NONE,
                     quick: &[],
                     shift: false,
                     pad_x: PAD_X,
                     invites: Vec::new(),
                     highlight: 0.0,
                     gif_url: None,
+                    star: None,
                     uploads: None,
                     actions: true,
                     author_role: None,
@@ -2187,9 +2528,12 @@ mod tests {
     fn a_refused_gif_says_why() {
         let mut p =
             gelabber_client::PendingMessage::new(Uuid::nil(), String::new(), chrono::Utc::now());
-        p.gif = Some(gelabber_client::GifPick {
-            slug: "hello-hi-662--kgmD1VZja".into(),
-            query: "hallo".into(),
+        p.gif = Some(gelabber_client::PickedGif {
+            pick: gelabber_client::GifPick {
+                slug: "hello-hi-662--kgmD1VZja".into(),
+                query: "hallo".into(),
+            },
+            gif: None,
         });
         p.status = failed(gelabber_client::ApiError::Api {
             status: 422,
@@ -2259,6 +2603,7 @@ mod tests {
             content_type: "text/plain".into(),
             data: Default::default(),
             description: None,
+            voice: None,
         }];
         p.status = failed(gelabber_client::ApiError::Api {
             status: 422,
@@ -2304,6 +2649,11 @@ mod tests {
             "Die Anhänge gingen beim Neustart verloren: liste.txt, foto.png."
         );
         assert!(!failure.retry);
+        // GEL-307: stopped, and the composer had no room for it.
+        p.status = gelabber_client::SendStatus::Failed(gelabber_client::SendError::Stopped);
+        let failure = failure_line(&p);
+        assert_eq!(failure.text, "Der Upload wurde abgebrochen.");
+        assert!(failure.retry);
     }
 
     fn failed(error: gelabber_client::ApiError) -> gelabber_client::SendStatus {
@@ -2349,6 +2699,45 @@ mod tests {
             );
             assert_eq!(harness.query_all_by_label("Bearbeiten").count(), 1);
             assert_eq!(harness.query_all_by_label("Verwerfen").count(), 1);
+        }
+    }
+
+    /// GEL-307: "Abbrechen" while files go up, and only then.
+    #[test]
+    fn a_row_offers_cancel_while_it_uploads() {
+        use egui_kittest::kittest::Queryable as _;
+        let me = Uuid::from_u128(1);
+        let msg: Message = serde_json::from_value(serde_json::json!({
+            "id": Uuid::from_u128(2),
+            "channel_id": Uuid::nil(),
+            "author": {"id": me, "name": "Lena", "avatar_url": null},
+            "content": "Hallo",
+            "created_at": "2026-11-05T16:21:00Z",
+            "edited_at": null,
+            "revision": 0,
+            "created_order": 1,
+        }))
+        .expect("message");
+        let names = HashMap::new();
+        let revealed = HashSet::new();
+        let images =
+            Images::new(gelabber_client::Client::new("http://127.0.0.1:9").expect("client"));
+        let quick = quick_reactions(Vec::new());
+        for uploading in [true, false] {
+            let send = SendState::Sending {
+                visible: true,
+                uploading,
+            };
+            let mut harness = drawn(&msg, me, send, &names, &revealed, &images, &quick);
+            harness.run_steps(2);
+            assert_eq!(harness.query_by_label("Abbrechen").is_some(), uploading);
+            if uploading {
+                harness.get_by_label("Abbrechen").click();
+                harness.run_steps(2);
+                assert!(
+                    matches!(harness.state().as_slice(), [RowAction::Cancel(id)] if *id == msg.id)
+                );
+            }
         }
     }
 
@@ -2426,19 +2815,25 @@ mod tests {
                         can_react: true,
                         can_delete: true,
                         moderate_reactions: false,
+                        poll: None,
+                        can_end_poll: false,
                         me,
                         names,
                         roles: crate::screens::chat::content::no_roles(),
+                        channels: crate::screens::chat::content::no_channels(),
+                        own: crate::screens::chat::own_emoji::tests::none(),
                         now: chrono::Utc::now(),
                         revealed,
                         copied: None,
                         images,
+                        call: super::super::player::tests::no_call(),
                         reactions: Vec::new(),
                         edit: None,
                         edit_error: None,
-                        edit_suggestions: &[],
+                        edit_suggestions: &suggest::NONE,
                         highlight: 0.0,
                         gif_url: None,
+                        star: None,
                         uploads: None,
                         actions: true,
                         quick,

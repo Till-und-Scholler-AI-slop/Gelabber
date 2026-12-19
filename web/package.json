@@ -1,7 +1,7 @@
 {
   "name": "gelabber-web",
   "private": true,
-  "version": "0.22.0",
+  "version": "0.23.0",
   "type": "module",
   "engines": {
     "node": ">=26.8.2"
@@ -60,7 +60,7 @@
     "eslint": "10.16.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "eslint-plugin-react-refresh": "0.5.8",
-    "playwright": "1.65.1",
+    "playwright": "1.66.0",
     "prettier": "3.10.2",
     "tailwindcss": "4.3.5",
     "typescript": "7.0.2",

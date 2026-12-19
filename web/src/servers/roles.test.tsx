@@ -104,6 +104,7 @@ function member(
     username: user_id.toLowerCase(),
     avatar_url: null,
     joined_at: created_at,
+    deactivated: false,
     role: memberRole,
     role_ids,
   };

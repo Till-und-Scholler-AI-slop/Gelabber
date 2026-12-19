@@ -198,6 +198,20 @@ export function useMessageScroll({
     [active, onAtLatest, placeRef, virtualizer],
   );
 
+  // Whether the list is still pinned after a move since the last recording.
+  const observeIntent = useCallback((element: HTMLElement) => {
+    stickToBottom.current = scrollEndIntent(
+      stickToBottom.current,
+      lastPosition.current,
+      {
+        top: element.scrollTop,
+        height: element.scrollHeight,
+        viewport: element.clientHeight,
+      },
+      scrollbarHeld.current,
+    );
+  }, []);
+
   useLayoutEffect(() => {
     const element = scrollRef.current,
       content = contentRef.current;
@@ -454,10 +468,15 @@ export function useMessageScroll({
   useEffect(() => {
     if (!active || !ready || !hasOlder || loadingOlder || reading || loadError)
       return;
+    if (firstVisible > 4) return;
+    // The virtualizer reads the position also when a scroll came to rest, so
+    // it may render a move to the first rows before that move's own scroll
+    // event. That event then changes no first row, and this would not run
+    // again: the move counts already here.
+    if (scrollRef.current) observeIntent(scrollRef.current);
     // First paint is pinned to the newest row; do not walk older pages
     // until the user actually scrolls up.
     if (stickToBottom.current) return;
-    if (firstVisible > 4) return;
     olderAnchor.current = true;
     onLoadOlder();
   }, [
@@ -468,6 +487,7 @@ export function useMessageScroll({
     loadingOlder,
     reading,
     onLoadOlder,
+    observeIntent,
     ready,
     loadError,
   ]);
@@ -618,16 +638,7 @@ export function useMessageScroll({
         // Momentum or a scrollbar drag moved it away from the held anchor.
         if (movedByReader(element.scrollTop)) release();
         // Observe intent before virtualizer measurement adjusts the geometry.
-        stickToBottom.current = scrollEndIntent(
-          stickToBottom.current,
-          lastPosition.current,
-          {
-            top: element.scrollTop,
-            height: element.scrollHeight,
-            viewport: element.clientHeight,
-          },
-          scrollbarHeld.current,
-        );
+        observeIntent(element);
         updateLatest(false);
       },
     },

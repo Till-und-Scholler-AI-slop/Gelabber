@@ -1,10 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
-import { parseMessage, plainText, type Inline } from "./markdown.ts";
+import { setLocale } from "../i18n/locale.ts";
+import {
+  inlineRuns,
+  parseMessage,
+  plainText,
+  type Inline,
+} from "./markdown.ts";
 import {
   countsAsMention,
   fromWire,
-  insertMention,
   mentionAt,
   mentionRoles,
   mentionSuggestions,
@@ -15,6 +20,7 @@ import {
   toWire,
   type MentionRole,
 } from "./mentions.ts";
+import { replaceTyped } from "./typed.ts";
 
 const ADA = "0190f7a2-0000-7000-8000-00000000000a";
 const BOB = "0190f7a2-0000-7000-8000-00000000000b";
@@ -180,7 +186,7 @@ describe("mentions", () => {
         }
       };
       for (const block of parseMessage(content))
-        if (block.type !== "codeblock") walk(block.children);
+        inlineRuns(block).forEach(walk);
       return found.length > 0;
     };
     for (const content of [
@@ -191,6 +197,8 @@ describe("mentions", () => {
       "<mailto:x.@here>",
       "https://x`c`@here",
       "(https://example.org/@here)",
+      "[@here](https://example.org/)",
+      "- [an @everyone](<https://example.org/>)",
     ])
       expect(pings(content), content).toBe(false);
     for (const content of [
@@ -249,18 +257,16 @@ describe("mentions", () => {
     expect(mentionAt("mail a@b", 8)).toBeNull();
     expect(mentionAt("hi @Bo there", 12)).toBeNull();
     const at = mentionAt("hi @Bo und", 6)!;
-    expect(
-      insertMention("hi @Bo und", at, { kind: "user", id: BOB, name: "Bob" }),
-    ).toEqual({
+    expect(replaceTyped("hi @Bo und", at, "@Bob")).toEqual({
       text: "hi @Bob und",
       caret: 8,
     });
-    expect(
-      insertMention("@ev", { start: 0, query: "ev" }, { kind: "everyone" }),
-    ).toEqual({
-      text: "@everyone ",
-      caret: 10,
-    });
+    expect(replaceTyped("@ev", { start: 0, query: "ev" }, "@everyone")).toEqual(
+      {
+        text: "@everyone ",
+        caret: 10,
+      },
+    );
   });
 
   it("suggests members by prefix, then by part of the name", () => {
@@ -275,6 +281,21 @@ describe("mentions", () => {
     expect(names("e")).toEqual(["Ada Lovelace", "@everyone"]);
     expect(names("h")).toEqual(["@here"]);
     expect(names("h", false)).toEqual([]);
+  });
+
+  it("gives the username where two members share a name", () => {
+    const people = [
+      { id: "1", name: "Lena", username: "lena" },
+      { id: "2", name: "Lena", username: "lena.b" },
+      { id: "3", name: "Lenard", username: "lenard" },
+    ];
+    const usernames = (me: string) =>
+      mentionSuggestions("len", people, { me, keywords: false }).map(
+        (s) => s.kind === "user" && s.username,
+      );
+    expect(usernames("3")).toEqual(["lena", "lena.b"]);
+    // One of the two is me, and not offered.
+    expect(usernames("1")).toEqual(["lena.b", undefined]);
   });
 });
 
@@ -398,11 +419,9 @@ describe("role mentions (GEL-107)", () => {
       "role Moderation",
       "@everyone",
     ]);
-    const [pick] = mentionSuggestions("art", members, {
-      keywords: false,
-      roles: team,
-    });
-    expect(insertMention("hi @art", { start: 3, query: "art" }, pick)).toEqual({
+    expect(
+      replaceTyped("hi @art", { start: 3, query: "art" }, "@Artists"),
+    ).toEqual({
       text: "hi @Artists ",
       caret: 12,
     });
@@ -443,5 +462,77 @@ describe("role mentions (GEL-107)", () => {
         holders: [ADA, LOVELACE],
       },
     ]);
+  });
+});
+
+describe("channel links (GEL-338)", () => {
+  const GENERAL = "0190f7a2-0000-7000-8000-0000000000c1";
+  const PLANS = "0190f7a2-0000-7000-8000-0000000000c2";
+  const PLANS_OLD = "0190f7a2-0000-7000-8000-0000000000c3";
+  const HIDDEN = "0190f7a2-0000-7000-8000-0000000000cf";
+  const general = { id: GENERAL, name: "allgemein" };
+  const channels = [general, { id: PLANS, name: "allgemein-plan" }];
+  const twice = [
+    { id: PLANS, name: "pläne" },
+    { id: PLANS_OLD, name: "pläne" },
+  ];
+  const wire = (
+    text: string,
+    list = channels,
+    picked?: ReadonlyMap<string, string>,
+  ) => toWire(text, members, [], picked, list);
+
+  afterEach(() => setLocale("de", { persist: false }));
+
+  it("swaps names and tokens both ways", () => {
+    const draft = "@Ada schau in #allgemein, dann (#allgemein-plan).";
+    const sent = `<@${ADA}> schau in <#${GENERAL}>, dann (<#${PLANS}>).`;
+    expect(wire(draft)).toBe(sent);
+    expect(fromWire(sent, members, [], channels)).toBe(draft);
+  });
+
+  it("leaves a # alone that names no channel", () => {
+    for (const text of [
+      "#allgemeines",
+      "#unbekannt",
+      "x#allgemein",
+      "`#allgemein`",
+      "```\n#allgemein\n```",
+      "\\#allgemein",
+      "https://example.org/a#allgemein",
+      "https://example.org/#allgemein",
+    ])
+      expect(wire(text)).toBe(text);
+  });
+
+  it("leaves a name two channels share as text unless one was picked", () => {
+    expect(wire("#pläne", twice)).toBe("#pläne");
+    expect(wire("#pläne", twice, new Map([["#pläne", PLANS_OLD]]))).toBe(
+      `<#${PLANS_OLD}>`,
+    );
+    // An edit keeps the channel the message linked.
+    const content = `siehe <#${PLANS_OLD}>`;
+    const draft = fromWire(content, members, [], twice);
+    expect(draft).toBe("siehe #pläne");
+    expect(wire(draft, twice, namesIn(content, members, [], twice))).toBe(
+      content,
+    );
+  });
+
+  it("keeps a person and a channel of one name apart", () => {
+    const list = [{ id: PLANS, name: "Ada" }];
+    const content = `<@${ADA}> <#${PLANS}>`;
+    const picked = namesIn(content, members, [], list);
+    expect(wire("@Ada #Ada", list, picked)).toBe(content);
+  });
+
+  it("names channels and times in a preview, and no channel the reader does not see", () => {
+    const at = Math.floor(new Date(2030, 10, 22, 20, 0).getTime() / 1000);
+    const content = `<#${GENERAL}> <#${HIDDEN}> <t:${at}:R>`;
+    expect(readableMentions(content, members, [], channels)).toBe(
+      "#allgemein #unbekannter Kanal Fr., 22. Nov. 2030, 20:00",
+    );
+    setLocale("en", { persist: false });
+    expect(readableMentions(`<#${HIDDEN}>`, members)).toBe("#unknown channel");
   });
 });

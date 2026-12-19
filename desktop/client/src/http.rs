@@ -3,7 +3,7 @@
 //! non-safe request).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use parking_lot::RwLock;
@@ -23,12 +23,14 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// An attachment upload's whole time (web `uploadTimeoutMs`): two minutes
-/// plus what `size` bytes take at 256 kbit/s, 32 bytes a millisecond. The
-/// request reports no progress, so a stall cannot be told from a slow
-/// line, and the server allows files up to 1 GiB (GEL-614).
+/// plus what `size` bytes take at 256 kbit/s, 32 bytes a millisecond: the
+/// server allows files up to 1 GiB (GEL-614).
 pub fn upload_timeout(size: usize) -> Duration {
     UPLOAD_TIMEOUT + Duration::from_millis((size as u64).div_ceil(32))
 }
+
+/// The pieces an attachment goes out in ([`Http::put_upload`]).
+const UPLOAD_CHUNK: usize = 64 * 1024;
 
 /// A rare text of an [`ApiError`] behind one pointer, not two as a
 /// `Box<str>`: so `ApiError`, and the errors that wrap it, stay small
@@ -252,7 +254,7 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 62] = [
+const KNOWN_CODES: [&str; 64] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -308,6 +310,8 @@ const KNOWN_CODES: [&str; 62] = [
     "blocked",
     "dm_closed",
     "blocks_full",
+    "gif_favourites_full",
+    "scheduled_full",
     "update_required",
     "too_many_mentions",
     "name_blocked",
@@ -378,6 +382,8 @@ pub fn error_message(code: &str) -> &'static str {
         "blocked" => auth::error_blocked(),
         "dm_closed" => auth::error_dm_closed(),
         "blocks_full" => auth::error_blocks_full(),
+        "gif_favourites_full" => auth::error_gif_favourites_full(),
+        "scheduled_full" => gelabber_i18n::chat::error_scheduled_full(),
         "update_required" => auth::error_update_required(),
         "owns_servers" => auth::error_owns_servers(),
         "export_pending" => auth::error_export_pending(),
@@ -438,6 +444,9 @@ pub struct Http {
     /// The version the server named last (`server_version`, the `ok`
     /// frame's `v`); `None` from servers before v0.15.
     server_version: Arc<RwLock<Option<String>>>,
+    /// The server creates polls (`polls` beside `server_version`, GEL-90);
+    /// one before v0.23 does not say it (remove in v0.24).
+    polls: Arc<AtomicBool>,
     update_required: Arc<RwLock<Option<Hook>>>,
     /// A sign-out the server has not confirmed yet; see [`Http::sign_out`].
     held: Arc<RwLock<Option<HeldSignOut>>>,
@@ -543,6 +552,7 @@ impl Http {
             clock_offset: Arc::new(AtomicI64::new(0)),
             unauthenticated: Arc::new(RwLock::new(None)),
             server_version: Arc::new(RwLock::new(None)),
+            polls: Arc::new(AtomicBool::new(false)),
             update_required: Arc::new(RwLock::new(None)),
             held: Arc::new(RwLock::new(None)),
             signing_out,
@@ -896,12 +906,14 @@ impl Http {
 
     /// PUT of attachment bytes to a presigned URL with exactly the headers
     /// the presign answer listed. Absolute URLs (MinIO) go without cookies;
-    /// the relative proxy URL goes with the session.
+    /// the relative proxy URL goes with the session. `progress` hears how
+    /// many bytes were handed to the connection, piece by piece.
     pub async fn put_upload(
         &self,
         upload_url: &str,
         headers: &std::collections::BTreeMap<String, String>,
-        data: Vec<u8>,
+        data: Arc<Vec<u8>>,
+        mut progress: impl FnMut(usize) + Send + 'static,
     ) -> Result<(), ApiError> {
         let same_origin = upload_url.starts_with('/');
         let client = if same_origin {
@@ -914,12 +926,27 @@ impl Http {
         } else {
             upload_url.to_owned()
         };
-        let mut req = client.put(target).timeout(upload_timeout(data.len()));
+        let size = data.len();
+        // A body in pieces goes out chunked unless its length is named, and
+        // storage refuses a chunked one under a signed URL.
+        let mut req = client
+            .put(target)
+            .timeout(upload_timeout(size))
+            .header(header::CONTENT_LENGTH, size);
         for (name, value) in headers {
-            req = req.header(name.as_str(), value.as_str());
+            if !name.eq_ignore_ascii_case("content-length") {
+                req = req.header(name.as_str(), value.as_str());
+            }
         }
+        let pieces = (0..size).step_by(UPLOAD_CHUNK).map(move |start| {
+            let end = (start + UPLOAD_CHUNK).min(size);
+            progress(end);
+            Ok::<_, std::convert::Infallible>(data[start..end].to_vec())
+        });
         let res = req
-            .body(data)
+            .body(reqwest::Body::wrap_stream(futures_util::stream::iter(
+                pieces,
+            )))
             .send()
             .await
             .map_err(ApiError::from_reqwest)?;
@@ -959,9 +986,7 @@ impl Http {
         if let Some(token) = session.get("csrf_token").and_then(|t| t.as_str()) {
             *self.csrf.write() = Some(token.to_owned());
         }
-        if let Some(version) = session.get("server_version").and_then(|v| v.as_str()) {
-            self.note_server_version(version);
-        }
+        self.note_server(&session);
         Ok(session)
     }
 
@@ -1197,10 +1222,21 @@ impl Http {
         {
             *self.csrf.write() = Some(token.to_owned());
         }
-        // Session answers name the server's version (GEL-283).
-        if let Some(version) = value.get("server_version").and_then(|v| v.as_str()) {
+        self.note_server(&value);
+    }
+
+    /// Session answers name the server's version (GEL-283) and what it can.
+    fn note_server(&self, answer: &serde_json::Value) {
+        if let Some(version) = answer.get("server_version").and_then(|v| v.as_str()) {
             self.note_server_version(version);
+            let polls = answer.get("polls").and_then(|p| p.as_bool());
+            self.polls.store(polls == Some(true), Ordering::Relaxed);
         }
+    }
+
+    /// Whether the server takes new polls.
+    pub fn polls(&self) -> bool {
+        self.polls.load(Ordering::Relaxed)
     }
 
     /// The version the server named last; `None` before it named one.
@@ -1701,9 +1737,10 @@ mod tests {
         let http = Http::new(&new).unwrap();
         runtime.block_on(http.session()).unwrap();
         assert_eq!(http.server_version().as_deref(), Some("0.15.0"));
+        assert!(!http.polls());
         // Any other answer that carries a session, a sign-in say.
         let (login, _) = serve(answer(
-            r#"{"user":null,"csrf_token":"d","operator":false,"server_version":"0.16.1"}"#,
+            r#"{"user":null,"csrf_token":"d","operator":false,"server_version":"0.16.1","polls":true}"#,
         ));
         let http = Http::new(&login).unwrap();
         runtime
@@ -1714,6 +1751,7 @@ mod tests {
             ))
             .unwrap();
         assert_eq!(http.server_version().as_deref(), Some("0.16.1"));
+        assert!(http.polls());
     }
 
     /// A server that no longer supports this version answers `426

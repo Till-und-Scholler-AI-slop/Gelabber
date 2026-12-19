@@ -1,13 +1,14 @@
 // Puts the read state of the parity fixture back to the reference: Lena has
-// read allgemein and nothing else, so spiele, musik and the DM stay unread.
+// read allgemein and the polls in Spieleabend and nothing else, so spiele,
+// musik and the DM stay unread.
 // Opening a channel marks it read, so both shot tools call this before every
 // scene; otherwise each run would change what the next one sees. Themes
-// (say.mjs theme), notification settings, the language (a scene's
-// `locale`) and Google sign-in (say.mjs oidc-*) go back to the seeded ones too,
-// Lena's and Kai's signed-in devices to the reference's fixed ones, and no
+// (say.mjs theme), notification settings, the servers' own emoji (say.mjs
+// emoji), the language (a scene's `locale`) and Google sign-in (say.mjs oidc-*)
+// go back to the seeded ones too, Lena's and Kai's signed-in devices to the reference's fixed ones, and no
 // fixture account has a data export (say.mjs export). Feedback goes back to the
 // seeded entries and threads: anything a scene added is deleted, and Tom's
-// reply is unread again.
+// reply is unread again. The seeded running poll has its time again.
 // Run in web/: node scripts/parity/reset.mjs
 // GELABBER_PARITY_PSQL is the psql command line (default: the gnative-pg
 // container of the local stack).
@@ -30,6 +31,8 @@ const tom = uuid(fixture.users.tom.id);
 const kai = uuid(fixture.users.kai.id);
 const jonas = uuid(fixture.users.jonas.id);
 const allgemein = uuid(fixture.servers.home.channels.allgemein);
+const polls = uuid(fixture.servers.evening.polls);
+const poll = uuid(fixture.servers.evening.poll);
 const people = Object.values(fixture.users)
   .map((u) => uuid(u.id))
   .join(", ");
@@ -43,11 +46,15 @@ delete from notification_settings where user_id in (${people});
 update users set notifications_hide_content = false
 where id in (${people}) and notifications_hide_content;
 update users set locale = 'de' where id in (${people}) and locale <> 'de';
-delete from channel_read_state where user_id = ${lena} and channel_id <> ${allgemein};
+delete from channel_read_state where user_id = ${lena} and channel_id not in (${allgemein}, ${polls});
 update channel_read_state r set message_id = m.id, message_at = m.created_at, created_order = m.created_order
 from (select id, created_at, created_order from messages where channel_id = ${allgemein}
       order by created_order desc limit 1) m
 where r.user_id = ${lena} and r.channel_id = ${allgemein};
+-- The running poll always has the same time left, also after it ran out.
+delete from messages where reply_to = ${poll} and system is not null;
+update polls set ended_at = null, ends_at = now() + interval '6 days 12 hours'
+where message_id = ${poll};
 set client_min_messages = warning;
 drop trigger if exists parity_drop_password on sessions;
 drop function if exists parity_drop_password();
@@ -56,6 +63,8 @@ update users set password_hash = (select password_hash from users
                                   where id in (${people}) and password_hash is not null limit 1)
 where id in (${people}) and password_hash is null;
 delete from user_identities where user_id in (${people});
+-- A server's own emoji (say.mjs emoji); the trigger queues its picture.
+delete from server_emoji;
 delete from oidc_results where subject = 'parity-neu';
 -- Signed-in devices: Lena's two other devices of the reference, and nothing
 -- else; the scene's own sign-in adds the current one.

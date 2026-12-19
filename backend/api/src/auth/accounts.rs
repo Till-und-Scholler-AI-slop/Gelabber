@@ -237,6 +237,7 @@ async fn switch(
         csrf_token,
         operator,
         server_version: crate::SERVER_VERSION,
+        polls: true,
     };
     Ok((AppendHeaders(cookies), Json(body)).into_response())
 }

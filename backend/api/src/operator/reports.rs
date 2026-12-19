@@ -375,7 +375,18 @@ pub(crate) async fn message_snapshot(
         MessagingChannel::Server { member, .. } => Some(member.server.id),
         MessagingChannel::Dm { .. } => None,
     };
-    let content = crate::push::with_names(state, &message, server).await?;
+    let content = match &message.poll {
+        // The question and what there was to choose from, plain text.
+        Some(poll) => std::iter::once(message.content.clone())
+            .chain(
+                poll.answers
+                    .iter()
+                    .map(|answer| format!("- {}", answer.text)),
+            )
+            .collect::<Vec<_>>()
+            .join("\n"),
+        None => crate::push::with_names(state, &message, server).await?,
+    };
     Ok(
         serde_json::to_value(MessageSnapshot::new(access, message, content))
             .expect("a snapshot is plain JSON"),

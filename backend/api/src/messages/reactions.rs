@@ -3,10 +3,12 @@
 //! events. In a server, members with `manage_messages` remove other people's
 //! reactions too (GEL-149), on routes of their own.
 //!
+//! A server's own emoji reacts as `<:name:id>` (GEL-349, [`key_for`]).
+//!
 //! A reaction that appears openly may notify the message's author (GEL-231,
 //! [`notify`]): by the author's `reaction_notices`, at most once per message
 //! in [`NOTICE_WINDOW`].
-use std::{collections::HashMap, sync::OnceLock, time::Duration};
+use std::{borrow::Cow, collections::HashMap, sync::OnceLock, time::Duration};
 
 use axum::{
     Json, Router,
@@ -17,7 +19,10 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::{Message, MessageRow, MessagingChannel, lock_access, message_for, persist_event};
+use super::{
+    Message, MessageRow, MessagingChannel, lock_access, message_for, persist_event,
+    tokens::{Token, token_at},
+};
 use crate::{
     AppState,
     auth::session::CurrentUser,
@@ -29,6 +34,7 @@ use crate::{
     i18n::Locale,
     servers::{
         audit::{self, Action, Entry},
+        emoji,
         permissions::Permission,
     },
 };
@@ -65,6 +71,73 @@ fn canonical(value: &str) -> Option<&'static str> {
         map
     });
     emoji.get(value).map(String::as_str)
+}
+
+/// What a request reacts with, not yet looked up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked<'a> {
+    Unicode(&'static str),
+    Server { name: &'a str, id: Uuid },
+}
+
+fn asked(value: &str) -> Result<Asked<'_>, ApiError> {
+    if let Some(emoji) = canonical(value) {
+        return Ok(Asked::Unicode(emoji));
+    }
+    match token_at(value) {
+        Some((Token::Emoji { name, id }, len)) if len == value.len() => {
+            Ok(Asked::Server { name, id })
+        }
+        _ => Err(invalid()),
+    }
+}
+
+fn invalid() -> ApiError {
+    ApiError::Validation(FieldErrors::from([("emoji", "invalid")]))
+}
+
+/// The text a reaction on `message` is stored under. A server emoji keeps the
+/// text its first reaction there got, so that a rename makes no second one.
+/// To `add` one, the emoji must be of the message's server. Under the
+/// server's lock.
+async fn key_for(
+    tx: &mut PgConnection,
+    message: Uuid,
+    access: &MessagingChannel,
+    asked: Asked<'_>,
+    add: bool,
+) -> Result<String, ApiError> {
+    let (name, id) = match asked {
+        Asked::Unicode(emoji) => return Ok(emoji.to_owned()),
+        Asked::Server { name, id } => (name, id),
+    };
+    let given: Option<String> = sqlx::query_scalar(
+        "SELECT emoji FROM message_reactions \
+         WHERE message_id=$1 AND emoji LIKE '<:%' AND right(emoji, 37) = $2 || '>' LIMIT 1",
+    )
+    .bind(message)
+    .bind(id.to_string())
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(given) = given {
+        return Ok(given);
+    }
+    let MessagingChannel::Server { member, .. } = access else {
+        return Err(invalid());
+    };
+    match emoji::name_of(tx, member.server.id, id).await? {
+        Some(current) => Ok(format!("<:{current}:{id}>")),
+        None if add => Err(invalid()),
+        // Deleted meanwhile, and its reactions with it.
+        None => Ok(format!("<:{name}:{id}>")),
+    }
+}
+
+fn in_words(emoji: &str) -> Cow<'_, str> {
+    match token_at(emoji) {
+        Some((Token::Emoji { name, .. }, _)) => format!(":{name}:").into(),
+        _ => emoji.into(),
+    }
 }
 
 pub(super) fn router() -> Router<AppState> {
@@ -127,31 +200,16 @@ async fn mutate(
     add: bool,
 ) -> Result<Message, ApiError> {
     let (_, initial) = message_for(&state.db, id, user).await?;
-    let emoji = canonical(emoji)
-        .ok_or_else(|| ApiError::Validation(FieldErrors::from([("emoji", "invalid")])))?;
+    let asked = asked(emoji)?;
     let mut tx = state.db.begin().await?;
     let access = lock_access(&mut tx, initial.channel_id, user).await?;
-    // The one blocked reacts on as before (#619): on the peer's messages the
-    // reaction is stored for them alone, like a sender-only message. The
-    // blocker gets `blocked` from the precheck.
-    let mut hidden = false;
-    if add {
-        access.require_react()?;
-        // A reaction answers too: not before a message request is accepted,
-        // and not by someone who blocks the peer (#565).
-        if let MessagingChannel::Dm { .. } = &access {
-            hidden = crate::blocks::in_dm(&mut *tx, initial.channel_id, user).await?
-                == crate::blocks::Block::Theirs
-                && !initial.sender_only;
-            let draft = crate::dms::request::Draft {
-                content: "",
-                files: false,
-                gif: false,
-            };
-            crate::dms::request::precheck_in(&mut tx, initial.channel_id, user, &draft).await?;
-        }
-    }
+    let hidden = if add {
+        may_react(&mut tx, &access, &initial, user).await?
+    } else {
+        false
+    };
     let current = current(&mut tx, id, user, initial, &access).await?;
+    let emoji = key_for(&mut tx, id, &access, asked, add).await?;
     if add {
         // The channel lock serializes the limit check with every reaction write.
         // Existing emoji and idempotent retries remain valid at the limit.
@@ -165,7 +223,7 @@ async fn mutate(
         .bind(user)
         .fetch_all(&mut *tx)
         .await?;
-        if emojis.len() >= 20 && !emojis.iter().any(|existing| existing == emoji) {
+        if emojis.len() >= 20 && !emojis.contains(&emoji) {
             return Err(ApiError::Validation(FieldErrors::from([(
                 "emoji", "limit",
             )])));
@@ -181,7 +239,7 @@ async fn mutate(
         )
         .bind(id)
         .bind(user)
-        .bind(emoji)
+        .bind(&emoji)
         .bind(hidden)
         .fetch_optional(&mut *tx)
         .await?
@@ -192,7 +250,7 @@ async fn mutate(
         )
         .bind(id)
         .bind(user)
-        .bind(emoji)
+        .bind(&emoji)
         .fetch_optional(&mut *tx)
         .await?
     };
@@ -213,11 +271,41 @@ async fn mutate(
     .await?;
     if add
         && announce
-        && let Err(error) = notify(state, &message, user, emoji).await
+        && let Err(error) = notify(state, &message, user, &emoji).await
     {
         tracing::debug!(error = error.code(), "reaction notice not sent");
     }
     Ok(message)
+}
+
+/// Whether `user` may react to `message`, or vote in its poll, in the locked
+/// transaction; `true` when only they will read it. The one blocked reacts
+/// on as before (#619): on the peer's messages the reaction is stored for
+/// them alone, like a sender-only message. The blocker gets `blocked` from
+/// the precheck.
+pub(super) async fn may_react(
+    tx: &mut PgConnection,
+    access: &MessagingChannel,
+    message: &Message,
+    user: Uuid,
+) -> Result<bool, ApiError> {
+    access.require_react()?;
+    // A reaction answers too: not before a message request is accepted,
+    // and not by someone who blocks the peer (#565).
+    let MessagingChannel::Dm { .. } = access else {
+        return Ok(false);
+    };
+    let hidden = crate::blocks::in_dm(&mut *tx, message.channel_id, user).await?
+        == crate::blocks::Block::Theirs
+        && !message.sender_only;
+    let draft = crate::dms::request::Draft {
+        content: "",
+        files: false,
+        gif: false,
+        poll: false,
+    };
+    crate::dms::request::precheck_in(tx, message.channel_id, user, &draft).await?;
+    Ok(hidden)
 }
 
 /// A message's author hears of reactions to it at most once in this long;
@@ -301,7 +389,7 @@ async fn notify(
         message: message.id,
         channel: message.channel_id,
         server: heard.server,
-        emoji: emoji.to_owned(),
+        emoji: in_words(emoji).into_owned(),
         from: super::Author {
             id: reactor,
             name: heard.name,
@@ -333,8 +421,7 @@ async fn moderate(
     of: Option<Uuid>,
 ) -> Result<Message, ApiError> {
     let (_, initial) = message_for(&state.db, id, moderator).await?;
-    let emoji = canonical(emoji)
-        .ok_or_else(|| ApiError::Validation(FieldErrors::from([("emoji", "invalid")])))?;
+    let asked = asked(emoji)?;
     let mut tx = state.db.begin().await?;
     let access = lock_access(&mut tx, initial.channel_id, moderator).await?;
     let MessagingChannel::Server { member, .. } = &access else {
@@ -344,12 +431,13 @@ async fn moderate(
     };
     member.require(Permission::ManageMessages)?;
     let current = current(&mut tx, id, moderator, initial, &access).await?;
+    let emoji = key_for(&mut tx, id, &access, asked, false).await?;
     let removed: Vec<Uuid> = sqlx::query_scalar(
         "DELETE FROM message_reactions WHERE message_id=$1 AND emoji=$2 \
          AND ($3::uuid IS NULL OR user_id=$3) RETURNING user_id",
     )
     .bind(id)
-    .bind(emoji)
+    .bind(&emoji)
     .bind(of)
     .fetch_all(&mut *tx)
     .await?;
@@ -363,7 +451,7 @@ async fn moderate(
             &mut tx,
             member.server.id,
             moderator,
-            entry.target(id, emoji),
+            entry.target(id, &in_words(&emoji)),
         )
         .await?;
     }
@@ -372,7 +460,7 @@ async fn moderate(
 
 /// Message `id` as `caller` reads it in the locked transaction, its
 /// attachments taken from `initial`.
-async fn current(
+pub(super) async fn current(
     tx: &mut PgConnection,
     id: Uuid,
     caller: Uuid,
@@ -394,7 +482,7 @@ async fn current(
 
 /// Sends the event of an `announce`d change, commits and answers `caller`
 /// with the message as they see it.
-async fn settle(
+pub(super) async fn settle(
     state: &AppState,
     mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
     access: &MessagingChannel,
@@ -451,7 +539,7 @@ pub(super) async fn populate_for(
 
 #[cfg(test)]
 mod tests {
-    use super::canonical;
+    use super::{asked, canonical, in_words};
     #[test]
     fn canonical_unicode_sequences_and_variants() {
         assert_eq!(canonical("❤"), Some("❤️"));
@@ -460,5 +548,14 @@ mod tests {
         assert!(canonical("x").is_none());
         assert!(canonical("😀😀").is_none());
         assert!(canonical(&"x".repeat(129)).is_none());
+    }
+    #[test]
+    fn a_servers_emoji_is_one_whole_token() {
+        let token = "<:party:0190f7a2-0000-7000-8000-00000000000a>";
+        assert!(asked(token).is_ok());
+        assert!(asked(&format!("{token}{token}")).is_err());
+        assert!(asked(&token.replace("<:", "<@")).is_err());
+        assert_eq!(in_words(token), ":party:");
+        assert_eq!(in_words("👍"), "👍");
     }
 }

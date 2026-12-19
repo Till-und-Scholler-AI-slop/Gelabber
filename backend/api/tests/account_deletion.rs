@@ -40,7 +40,12 @@ async fn signed_in(state: &AppState, email: &str) -> Client {
     client
 }
 
-async fn delete_me(client: &mut Client, body: Value) -> common::Response {
+/// The messages go with the account unless `body` chooses otherwise.
+async fn delete_me(client: &mut Client, mut body: Value) -> common::Response {
+    body.as_object_mut()
+        .unwrap()
+        .entry("keep_messages")
+        .or_insert(json!(false));
     client.send(Method::DELETE, "/api/me", Some(body)).await
 }
 
@@ -489,6 +494,19 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
+    sqlx::query("INSERT INTO gif_favourites (user_id, slug, gif) VALUES ($1, 'hammer', '{}')")
+        .bind(ada_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO scheduled_messages (author_id, content, reply_mention, send_at, next_attempt) \
+         VALUES ($1, 'später', true, now() + interval '1 day', now() + interval '1 day')",
+    )
+    .bind(ada_id)
+    .execute(&pool)
+    .await
+    .unwrap();
     sqlx::query("INSERT INTO user_totp (user_id, secret_enc) VALUES ($1, '\\x00')")
         .bind(ada_id)
         .execute(&pool)
@@ -538,6 +556,14 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
         (
             "SELECT COUNT(*) FROM report_notices WHERE user_id = $1",
             "report notices",
+        ),
+        (
+            "SELECT COUNT(*) FROM gif_favourites WHERE user_id = $1",
+            "favourite GIFs",
+        ),
+        (
+            "SELECT COUNT(*) FROM scheduled_messages WHERE author_id = $1",
+            "scheduled messages",
         ),
     ] {
         assert_eq!(count(&pool, sql, ada_id).await, 0, "{what}");
@@ -1410,10 +1436,20 @@ async fn after_the_grace_period_kept_messages_show_a_deleted_user(pool: PgPool) 
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 }
 
-/// A client before v0.22 sends no choice and promised that everything
-/// goes: the messages are deleted. In the DM the peer keeps their own.
 #[sqlx::test]
-async fn without_a_choice_the_messages_go_after_the_grace_period(pool: PgPool) {
+async fn a_deletion_says_what_happens_to_the_messages(pool: PgPool) {
+    let state = grace_state(pool);
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let body = json!({ "password": PASSWORD });
+    let res = ada.send(Method::DELETE, "/api/me", Some(body)).await;
+    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+    assert_eq!(res.body["fields"], json!({ "keep_messages": "required" }));
+    let res = ada.send(Method::GET, "/api/me", None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+}
+
+#[sqlx::test]
+async fn the_messages_go_after_the_grace_period(pool: PgPool) {
     let state = grace_state(pool.clone());
     let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
     let mut bob = signed_up(&state, "bob@example.com", "Bob").await;

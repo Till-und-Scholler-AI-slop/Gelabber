@@ -69,7 +69,7 @@ async fn register(state: &AppState, ua: &'static str) -> Device {
         .send(
             Method::POST,
             "/api/auth/register",
-            Some(json!({ "email": "ada@example.com", "password": "test-pass-123", "name": "Ada" })),
+            Some(json!({ "email": "ada@example.com", "password": "test-pass-123", "name": "Ada", "username": "ada" })),
         )
         .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
@@ -692,7 +692,7 @@ async fn confirmed(pool: &PgPool, ua: &'static str) -> (AppState, Mailer, Device
         .send(
             Method::POST,
             "/api/auth/register",
-            Some(json!({ "email": "ada@example.com", "password": "test-pass-123", "name": "Ada" })),
+            Some(json!({ "email": "ada@example.com", "password": "test-pass-123", "name": "Ada", "username": "ada" })),
         )
         .await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);

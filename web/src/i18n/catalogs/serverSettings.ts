@@ -14,6 +14,7 @@ export const serverSettings = defineCatalog(
 
     // The section anchors; the URL fragments stay German.
     "section.general": "Allgemein",
+    "section.emoji": "Emoji",
     "section.roles": "Rollen",
     "section.invites": "Einladungen",
     "section.members": "Mitglieder",
@@ -31,6 +32,31 @@ export const serverSettings = defineCatalog(
     "icon.upload": "Bild hochladen",
     "icon.uploading": "Lädt hoch…",
     "icon.removing": "Entfernt…",
+    "emoji.hintManage":
+      "Eigene Emojis für Nachrichten und Reaktionen auf diesem Server. PNG, JPEG, WebP oder ein nicht animiertes GIF, höchstens 256 KiB.",
+    "emoji.hint":
+      "Eigene Emojis für Nachrichten und Reaktionen auf diesem Server.",
+    "emoji.empty": "Dieser Server hat noch keine eigenen Emojis.",
+    "emoji.count": "{count} von {max}",
+    "emoji.add": "Emoji hinzufügen",
+    "emoji.pickLabel": "Bild für das Emoji auswählen",
+    "emoji.nameLabel": "Name",
+    "emoji.nameHint": "2 bis 32 Buchstaben, Ziffern oder Unterstriche.",
+    "emoji.nameInvalid":
+      "Nur 2 bis 32 Buchstaben (a–z), Ziffern oder Unterstriche.",
+    "emoji.nameTaken": "Ein Emoji dieses Servers heißt schon so.",
+    "emoji.full": "Dieser Server hat schon {max} Emojis.",
+    "emoji.submit": "Hinzufügen",
+    "emoji.adding": "Wird hinzugefügt…",
+    "emoji.rename": "Emoji umbenennen",
+    "emoji.renameLabel": "{name} umbenennen",
+    "emoji.deleteLabel": "{name} löschen",
+    "emoji.deleteTitle": "{name} löschen?",
+    "emoji.deleteMessage":
+      "Reaktionen damit verschwinden, und in Nachrichten steht nur noch {name}.",
+    "emoji.tooLarge": "Das Bild darf höchstens 256 KiB groß sein.",
+    "emoji.animated":
+      "Animierte Bilder gehen nicht. Nimm ein Bild ohne Animation.",
     "icon.pickLabel": "Serverbild auswählen",
 
     "permission.administrator.label": "Administrator",
@@ -374,6 +400,12 @@ export const serverSettings = defineCatalog(
     "audit.action.server.update": "{actor} hat den Server geändert",
     "audit.action.server.icon": "{actor} hat das Serverbild geändert",
     "audit.action.server.iconRemove": "{actor} hat das Serverbild entfernt",
+    "audit.action.server.emojiAdd":
+      "{actor} hat das Emoji {target} hinzugefügt",
+    "audit.action.server.emojiRename":
+      "{actor} hat das Emoji {target} umbenannt",
+    "audit.action.server.emojiDelete":
+      "{actor} hat das Emoji {target} gelöscht",
     "audit.action.server.transfer":
       "{actor} hat den Server an {user} übergeben",
     "audit.action.server.listing":
@@ -393,6 +425,7 @@ export const serverSettings = defineCatalog(
     "audit.action.server.joinsPauseOpenDms":
       "{actor} hat Beitritte und neue Direktnachrichten pausiert, bis sie fortgesetzt werden",
     "audit.action.server.joinsResume": "{actor} hat Beitritte fortgesetzt",
+    "audit.renamed.emoji": "{actor} hat das Emoji {old} in {new} umbenannt",
     "audit.renamed.role": "{actor} hat die Rolle {old} in {new} umbenannt",
     "audit.renamed.category":
       "{actor} hat die Kategorie {old} in {new} umbenannt",
@@ -515,6 +548,7 @@ export const serverSettings = defineCatalog(
     navLabel: "Sections",
 
     "section.general": "General",
+    "section.emoji": "Emoji",
     "section.roles": "Roles",
     "section.invites": "Invites",
     "section.members": "Members",
@@ -532,6 +566,29 @@ export const serverSettings = defineCatalog(
     "icon.upload": "Upload picture",
     "icon.uploading": "Uploading…",
     "icon.removing": "Removing…",
+    "emoji.hintManage":
+      "Your own emoji for messages and reactions on this server. PNG, JPEG, WebP or a GIF that is not animated, 256 KiB at most.",
+    "emoji.hint": "Your own emoji for messages and reactions on this server.",
+    "emoji.empty": "This server has no emoji of its own yet.",
+    "emoji.count": "{count} of {max}",
+    "emoji.add": "Add emoji",
+    "emoji.pickLabel": "Choose a picture for the emoji",
+    "emoji.nameLabel": "Name",
+    "emoji.nameHint": "2 to 32 letters, digits or underscores.",
+    "emoji.nameInvalid": "Only 2 to 32 letters (a–z), digits or underscores.",
+    "emoji.nameTaken": "An emoji of this server already has this name.",
+    "emoji.full": "This server already has {max} emoji.",
+    "emoji.submit": "Add",
+    "emoji.adding": "Adding…",
+    "emoji.rename": "Rename emoji",
+    "emoji.renameLabel": "Rename {name}",
+    "emoji.deleteLabel": "Delete {name}",
+    "emoji.deleteTitle": "Delete {name}?",
+    "emoji.deleteMessage":
+      "Its reactions disappear, and messages show only {name}.",
+    "emoji.tooLarge": "The picture can be 256 KiB at most.",
+    "emoji.animated":
+      "Animated pictures don’t work. Choose one without animation.",
     "icon.pickLabel": "Choose server picture",
 
     "permission.administrator.label": "Administrator",
@@ -854,6 +911,9 @@ export const serverSettings = defineCatalog(
     "audit.action.server.update": "{actor} changed the server",
     "audit.action.server.icon": "{actor} changed the server picture",
     "audit.action.server.iconRemove": "{actor} removed the server picture",
+    "audit.action.server.emojiAdd": "{actor} added the emoji {target}",
+    "audit.action.server.emojiRename": "{actor} renamed the emoji {target}",
+    "audit.action.server.emojiDelete": "{actor} deleted the emoji {target}",
     "audit.action.server.transfer": "{actor} transferred the server to {user}",
     "audit.action.server.listing": "{actor} changed the directory listing",
     "audit.action.server.safety": "{actor} changed the safety settings",
@@ -869,6 +929,7 @@ export const serverSettings = defineCatalog(
     "audit.action.server.joinsPauseOpenDms":
       "{actor} paused joins and new direct messages until they are resumed",
     "audit.action.server.joinsResume": "{actor} resumed joins",
+    "audit.renamed.emoji": "{actor} renamed the emoji {old} to {new}",
     "audit.renamed.role": "{actor} renamed the role {old} to {new}",
     "audit.renamed.category": "{actor} renamed the category {old} to {new}",
     "audit.renamed.channel": "{actor} renamed #{old} to #{new}",

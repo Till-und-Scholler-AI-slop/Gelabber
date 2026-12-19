@@ -16,6 +16,7 @@ import {
   type StoredSend,
 } from "./outbox.ts";
 import type { Message, Reply } from "./types.ts";
+import { fileLabel } from "./voiceMessage.ts";
 
 /** Stable empty list so a Zustand selector does not return a new `[]` every
  *  time a channel has no in-flight send (that looped MessagePane on mount). */
@@ -51,8 +52,20 @@ export type SendAttempt = {
   retry: boolean;
   /** Ids of the files already uploaded, in order: a retry goes on after them. */
   uploadedIds: string[];
+  /** How often its upload broke off while connected (GEL-307). Not kept
+   *  over a reload, which loses the files. */
+  uploadBreaks: number;
   controller: AbortController;
 };
+
+/** Files of the send are still missing on the server: until then it can be
+ *  stopped. Once they are up the message itself goes, which cannot. */
+export function isUploading(attempt: SendAttempt): boolean {
+  return (
+    attempt.status !== "failed" &&
+    attempt.uploadedIds.length < attempt.files.length
+  );
+}
 
 export const noneAttempts: SendAttempt[] = [];
 
@@ -315,7 +328,7 @@ export function saveAttempt(attempt: SendAttempt): void {
       stage: attempt.stage,
       error: attempt.error,
       retry: attempt.retry,
-      files: attempt.files.map((file) => file.name),
+      files: attempt.files.map(fileLabel),
     });
 }
 
@@ -335,6 +348,26 @@ export function discardAttempt(id: string): void {
   removePending(attempt.channelId, id);
   forgetAttempt(id);
   settleAttempt(id, { error: dropped() });
+}
+
+/** "Abbrechen" while files go up (GEL-307): the send ends as failed, with
+ *  everything it holds, and the stopped attempt comes back. Nothing when
+ *  its files are up already. */
+export function stopUpload(id: string): SendAttempt | undefined {
+  const attempt = usePendingMessages.getState().attempts[id];
+  if (!attempt || !isUploading(attempt)) return undefined;
+  attempt.controller.abort();
+  const stopped: SendAttempt = {
+    ...attempt,
+    status: "failed",
+    error: translate(chat, "upload.aborted"),
+    retry: true,
+    controller: new AbortController(),
+  };
+  saveAttempt(stopped);
+  markUpload(attempt.channelId, id, attempt.uploadedIds.length, "waiting");
+  settleAttempt(id, { error: dropped() });
+  return stopped;
 }
 
 export function forgetAttempt(id: string): void {
@@ -403,6 +436,7 @@ export function restorePendingMessages(): void {
       createdAt: send.createdAt,
       stage: send.files.length > 0 ? send.stage : "bind",
       uploadedIds: [],
+      uploadBreaks: 0,
       controller: new AbortController(),
       ...restoredState(send),
     });

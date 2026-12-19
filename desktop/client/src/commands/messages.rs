@@ -1,11 +1,17 @@
 use crate::Client;
+use crate::gateway::GatewayStatus;
 use crate::http::ApiError;
-use crate::models::{DroppedMention, GifPick, NewMessage, PresignRequest, ReplyTo};
+use crate::models::{DroppedMention, NewMessage, NewPoll, PickedGif, PresignRequest, ReplyTo};
 use crate::outbox::Delivery;
 use crate::store::{
     Notice, OpState, OutgoingFile, PendingMessage, SendError, SendStage, SendStatus, State,
+    connection_lost,
 };
 use uuid::Uuid;
+
+/// How often an upload that breaks off goes again by itself while the
+/// gateway is open; breaks without a connection do not count (GEL-306).
+const UPLOAD_RETRIES: u8 = 2;
 
 impl Client {
     /// Sends text, optionally as a reply. A pending row with a fresh nonce
@@ -25,9 +31,9 @@ impl Client {
         self.send_with(channel, text, reply, None, files);
     }
 
-    /// A GIF goes alone: no text, no files.
-    pub fn send_gif(&self, channel: Uuid, gif: GifPick, reply: Option<ReplyTo>) {
-        self.send_with(channel, "", reply, Some(gif), Vec::new());
+    /// A GIF, with or without text above it.
+    pub fn send_gif(&self, channel: Uuid, text: &str, gif: PickedGif, reply: Option<ReplyTo>) {
+        self.send_with(channel, text, reply, Some(gif), Vec::new());
     }
 
     fn send_with(
@@ -35,7 +41,7 @@ impl Client {
         channel: Uuid,
         text: &str,
         reply: Option<ReplyTo>,
-        gif: Option<GifPick>,
+        gif: Option<PickedGif>,
         files: Vec<OutgoingFile>,
     ) {
         if text.trim().is_empty() && gif.is_none() && files.is_empty() {
@@ -74,93 +80,115 @@ impl Client {
         });
     }
 
-    /// Changes the pending row `nonce` of `channel`, if it is still there
-    /// (the live event may have confirmed it meanwhile).
-    fn update_pending(
+    /// Changes the pending row `nonce` of `channel` for the delivery that
+    /// has it on its way. `None`: it is not any more, the live event
+    /// confirmed it or the user stopped it meanwhile.
+    pub(super) fn update_pending(
         &self,
         epoch: u64,
         channel: Uuid,
         nonce: Uuid,
         f: impl FnOnce(&mut PendingMessage),
-    ) {
-        self.write_in(epoch, |s| {
-            if let Some(row) = s
-                .channel_mut(channel)
-                .pending
-                .iter_mut()
-                .find(|p| p.nonce == nonce)
-            {
-                f(row);
-            }
-        });
+    ) -> Option<()> {
+        self.write_in(epoch, |s| s.sending_mut(channel, nonce).map(f))?
     }
 
-    /// Uploads the files one after another (a retry continues after those
-    /// that arrived), then binds them: each stage is kept on the row, so a
-    /// failure names where it stopped (`sendMessageAttempt`). A send the
-    /// missing connection stopped is queued and goes again by itself.
+    /// Uploads the files one after another, after those that arrived, and
+    /// answers all their ids, or the stage and the error it ended with.
+    /// `None` once the row is not on its way any more.
+    async fn upload_files(
+        &self,
+        epoch: u64,
+        pending: &PendingMessage,
+    ) -> Option<Result<Vec<Uuid>, (SendStage, ApiError)>> {
+        let http = self.http();
+        let (channel, nonce) = (pending.channel_id, pending.nonce);
+        let mut ids = pending.uploaded.clone();
+        for file in pending.files.iter().skip(ids.len()) {
+            self.update_pending(epoch, channel, nonce, |p| p.stage = SendStage::Presign)?;
+            let size = file.data.len();
+            let request = PresignRequest {
+                filename: file.filename.clone(),
+                content_type: file.content_type.clone(),
+                size: size as i64,
+                voice: file.voice.clone(),
+            };
+            let presigned = match http.presign_attachment(channel, &request).await {
+                Ok(presigned) => presigned,
+                Err(error) => return Some(Err((SendStage::Presign, error))),
+            };
+            self.update_pending(epoch, channel, nonce, |p| p.stage = SendStage::Upload)?;
+            let this = self.clone();
+            let mut shown = 0;
+            let progress = move |sent: usize| {
+                let percent = (sent * 100 / size) as u8;
+                if percent != shown {
+                    shown = percent;
+                    this.update_pending(epoch, channel, nonce, |p| p.percent = percent);
+                }
+            };
+            let put = http
+                .put_upload(
+                    &presigned.upload_url,
+                    &presigned.headers,
+                    file.data.clone(),
+                    progress,
+                )
+                .await;
+            if let Err(error) = put {
+                return Some(Err((SendStage::Upload, error)));
+            }
+            ids.push(presigned.attachment.id);
+            self.update_pending(epoch, channel, nonce, |p| {
+                p.arrived = p.arrived.max(ids.len());
+                p.uploaded = ids.clone();
+                p.percent = 0;
+            })?;
+        }
+        Some(Ok(ids))
+    }
+
+    /// [`Self::upload_files`] until "Abbrechen" stops it: `None` then, as
+    /// once the row is not on its way any more.
+    pub(super) async fn uploads_of(
+        &self,
+        epoch: u64,
+        pending: &PendingMessage,
+    ) -> Option<Result<Vec<Uuid>, (SendStage, ApiError)>> {
+        if !pending.uploading() {
+            return Some(Ok(pending.uploaded.clone()));
+        }
+        let stop = self.upload_started(pending.nonce);
+        let uploaded = tokio::select! {
+            biased;
+            () = stop.notified() => None,
+            uploaded = self.upload_files(epoch, pending) => uploaded,
+        };
+        self.upload_ended(pending.nonce, &stop);
+        uploaded
+    }
+
+    /// Uploads the files (a retry continues after those that arrived),
+    /// then binds them: each stage is kept on the row, so a failure names
+    /// where it stopped (`sendMessageAttempt`). A send the missing
+    /// connection stopped is queued and goes again by itself.
     pub(crate) async fn deliver(&self, pending: PendingMessage) -> Delivery {
         let epoch = self.epoch();
         let http = self.http().clone();
         let (channel, nonce) = (pending.channel_id, pending.nonce);
-        let mut ids = pending.uploaded.clone();
-        let mut failure = None;
-        if pending.gif.is_none() {
-            for file in pending.files.iter().skip(ids.len()) {
-                self.update_pending(epoch, channel, nonce, |p| p.stage = SendStage::Presign);
-                let request = PresignRequest {
-                    filename: file.filename.clone(),
-                    content_type: file.content_type.clone(),
-                    size: file.data.len() as i64,
-                };
-                let presigned = match http.presign_attachment(channel, &request).await {
-                    Ok(presigned) => presigned,
-                    Err(error) => {
-                        failure = Some((SendStage::Presign, error));
-                        break;
-                    }
-                };
-                self.update_pending(epoch, channel, nonce, |p| p.stage = SendStage::Upload);
-                let put = http
-                    .put_upload(
-                        &presigned.upload_url,
-                        &presigned.headers,
-                        file.data.as_ref().clone(),
-                    )
-                    .await;
-                if let Err(error) = put {
-                    failure = Some((SendStage::Upload, error));
-                    break;
+        let result = match self.uploads_of(epoch, &pending).await {
+            None => return Delivery::Stopped,
+            Some(Err(failure)) => Err(failure),
+            Some(Ok(ids)) => {
+                // From here on nothing stops it, so a stopped one ends here.
+                let bound =
+                    self.update_pending(epoch, channel, nonce, |p| p.stage = SendStage::Bind);
+                if bound.is_none() {
+                    return Delivery::Stopped;
                 }
-                ids.push(presigned.attachment.id);
-                let uploaded = ids.clone();
-                self.update_pending(epoch, channel, nonce, |p| {
-                    p.arrived = p.arrived.max(uploaded.len());
-                    p.uploaded = uploaded;
-                });
-            }
-        }
-        let result = match failure {
-            Some(failure) => Err(failure),
-            None => {
-                self.update_pending(epoch, channel, nonce, |p| p.stage = SendStage::Bind);
-                let attachment_descriptions = pending
-                    .files
-                    .iter()
-                    .zip(&ids)
-                    .filter_map(|(file, id)| {
-                        let text = file.description.as_deref()?.trim();
-                        (!text.is_empty()).then(|| (*id, text.to_owned()))
-                    })
-                    .collect();
                 let body = NewMessage {
-                    content: pending.content.clone(),
-                    attachment_ids: pending.gif.is_none().then_some(ids),
-                    attachment_descriptions,
-                    gif: pending.gif.clone(),
-                    reply_to: pending.reply.map(|r| r.id),
-                    reply_mention: pending.reply.map(|r| r.mention),
                     nonce: Some(nonce),
+                    ..pending.body(ids)
                 };
                 // A repeated nonce answers 200 with the message saved
                 // before: the same as a 201 here.
@@ -190,7 +218,9 @@ impl Client {
             // failed row; the DM reloads to its "blocked" bar.
             Err((_, error)) if error.code() == "blocked" => {
                 let dropped = self.write_in(epoch, |s| {
-                    s.channel_mut(channel).pending.retain(|p| p.nonce != nonce);
+                    s.channel_mut(channel)
+                        .pending
+                        .retain(|p| p.nonce != nonce || p.status != SendStatus::Sending);
                 });
                 if dropped.is_some() {
                     self.blocks_changed();
@@ -201,16 +231,27 @@ impl Client {
                 // The server turned these ids down: a retry uploads the
                 // files again.
                 let rejected = crate::store::rejected_uploads(&error).is_some();
-                let status = SendStatus::after(error, chrono::Utc::now());
-                let queued = status == SendStatus::Queued;
-                self.update_pending(epoch, channel, nonce, |row| {
+                let broke = stage == SendStage::Upload && connection_lost(&error);
+                let at = chrono::Utc::now();
+                let queued = self.write_in(epoch, |s| {
+                    let connected = s.gateway == GatewayStatus::Open;
+                    let row = s.sending_mut(channel, nonce)?;
                     row.stage = stage;
+                    row.percent = 0;
                     if rejected {
                         row.uploaded.clear();
                     }
-                    row.status = status;
+                    if broke && connected {
+                        row.breaks += 1;
+                    }
+                    row.status = if row.breaks > UPLOAD_RETRIES {
+                        SendStatus::Failed(SendError::Request { error, at })
+                    } else {
+                        SendStatus::after(error, at)
+                    };
+                    (row.status == SendStatus::Queued).then_some(())
                 });
-                if queued {
+                if queued.flatten().is_some() {
                     self.schedule_outbox_retry();
                     Delivery::Queued
                 } else {
@@ -222,7 +263,7 @@ impl Client {
 
     /// Sends a failed pending row again with the same nonce; never one
     /// that lost its files. Behind the sends waiting for the connection in
-    /// its conversation.
+    /// its conversation. Its uploads may break off as often as at first.
     pub fn retry_send(&self, channel: Uuid, nonce: Uuid) {
         let this = self.clone();
         self.spawn(async move {
@@ -230,8 +271,12 @@ impl Client {
                 let behind = s.queue_ahead(channel);
                 let row = s.channel_mut(channel).pending.iter_mut().find(|p| {
                     p.nonce == nonce
-                        && matches!(p.status, SendStatus::Failed(SendError::Request { .. }))
+                        && matches!(
+                            p.status,
+                            SendStatus::Failed(SendError::Request { .. } | SendError::Stopped)
+                        )
                 })?;
+                row.breaks = 0;
                 row.status = if behind {
                     SendStatus::Queued
                 } else {
@@ -272,28 +317,30 @@ impl Client {
                 Some(value) => {
                     this.write_in(epoch, |s| apply(s, value));
                 }
-                None => {
-                    // Gone on the server: the newer-than-the-page rule of a
-                    // refetch would keep the row, so it goes here.
-                    let gone = this.with_state(|s| {
-                        matches!(s.op(&op), Some(OpState::Failed(e)) if e.code() == "not_found")
-                    });
-                    if let Some(channel) = channel
-                        && this.epoch() == epoch
-                    {
-                        if gone {
-                            this.write_in(epoch, |s| s.apply_delete(channel, id));
-                        }
-                        this.load_latest(channel, epoch).await;
-                    }
-                }
+                None => this.write_failed(&op, id, channel, epoch).await,
             }
         });
     }
 
+    async fn write_failed(&self, op: &str, id: Uuid, channel: Option<Uuid>, epoch: u64) {
+        // Gone on the server: the newer-than-the-page rule of a refetch
+        // would keep the row, so it goes here.
+        let gone = self.with_state(
+            |s| matches!(s.op(op), Some(OpState::Failed(e)) if e.code() == "not_found"),
+        );
+        if let Some(channel) = channel
+            && self.epoch() == epoch
+        {
+            if gone {
+                self.write_in(epoch, |s| s.apply_delete(channel, id));
+            }
+            self.load_latest(channel, epoch).await;
+        }
+    }
+
     /// One notice naming each instance cap the server applied to a
     /// message just sent or edited (GEL-154); none without one.
-    fn say_dropped(&self, dropped: &[DroppedMention]) {
+    pub(super) fn say_dropped(&self, dropped: &[DroppedMention]) {
         let said: Vec<&str> = [DroppedMention::Named, DroppedMention::Everyone]
             .into_iter()
             .filter(|cap| dropped.contains(cap))
@@ -382,6 +429,78 @@ impl Client {
             },
             |s, m| s.apply_message(m),
         );
+    }
+
+    /// A click on an answer of a poll (GEL-90): votes for it or takes the
+    /// vote back. It shows at once; the requests follow one at a time, so
+    /// quick clicks end in the last one. Op key `poll_vote:<id>`.
+    pub fn toggle_poll_vote(&self, id: Uuid, answer: usize) {
+        let (start, channel, epoch) = self.write(|s| {
+            let channel = s.find_message(id).map(|m| m.channel_id);
+            (s.toggle_vote(id, answer), channel, s.epoch())
+        });
+        if !start {
+            return;
+        }
+        let this = self.clone();
+        self.spawn(async move {
+            let op = format!("poll_vote:{id}");
+            let mut sent = None;
+            while let Some(Some(next)) = this.write_in(epoch, |s| s.next_vote(id, sent)) {
+                let http = this.http().clone();
+                let vote = async move {
+                    let (answer, on) = next;
+                    if on {
+                        http.add_poll_vote(id, answer).await
+                    } else {
+                        http.remove_poll_vote(id, answer).await
+                    }
+                };
+                let Some(message) = this.op_in(epoch, &op, vote).await else {
+                    this.write_in(epoch, |s| s.poll_votes.remove(&id));
+                    this.write_failed(&op, id, channel, epoch).await;
+                    return;
+                };
+                sent = Some(next);
+                this.write_in(epoch, |s| s.apply_message(message));
+            }
+        });
+    }
+
+    /// Ends a poll before its time. Op key `poll_end:<id>`.
+    pub fn end_poll(&self, id: Uuid) {
+        let http = self.http().clone();
+        self.message_write(
+            format!("poll_end:{id}"),
+            id,
+            async move { http.end_poll(id).await },
+            |s, m| s.apply_message(m),
+        );
+    }
+
+    /// Creates a poll; its dialog waits for the answer. The same `nonce`
+    /// creates it once, however often it is sent. Op key `poll_create`.
+    pub fn create_poll(&self, channel: Uuid, poll: NewPoll, nonce: Uuid) {
+        let op = "poll_create";
+        let epoch = self.write(|s| {
+            s.ops.insert(op.into(), OpState::Pending);
+            s.epoch()
+        });
+        let http = self.http().clone();
+        let this = self.clone();
+        self.spawn(async move {
+            let body = NewMessage {
+                poll: Some(poll),
+                nonce: Some(nonce),
+                ..NewMessage::default()
+            };
+            let create = async {
+                let sent = http.create_message(channel, &body).await?;
+                this.write_in(epoch, |s| s.apply_message(sent.message));
+                Ok(())
+            };
+            this.op_in(epoch, op, create).await;
+        });
     }
 
     /// A moderator takes reactions off a message (GEL-149): `user`'s, or

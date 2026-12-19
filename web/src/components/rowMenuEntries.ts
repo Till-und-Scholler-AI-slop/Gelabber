@@ -35,6 +35,8 @@ export type LeafEntry =
       icon?: MenuIcon;
       /** A second line, e.g. how long a mute still holds. */
       hint?: string;
+      /** Muted, at the end of the line, e.g. the time it stands for. */
+      detail?: string;
       danger?: boolean;
       /** Shown dimmed and does nothing, e.g. marking read with nothing
        * unread. */

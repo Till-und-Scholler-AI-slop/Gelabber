@@ -29,6 +29,11 @@ impl ChannelMessages {
         self.messages.iter().find(|m| m.id == id)
     }
 
+    /// Whether `id` was deleted here while the app ran.
+    pub fn was_deleted(&self, id: Uuid) -> bool {
+        self.deleted.contains(&id)
+    }
+
     /// Inserts or updates by id; a stale copy never replaces a newer one.
     /// Clears the pending row its nonce names.
     pub fn upsert(&mut self, message: Message) {
@@ -39,9 +44,7 @@ impl ChannelMessages {
             return;
         }
         if let Some(existing) = self.messages.iter_mut().find(|m| m.id == message.id) {
-            if message.is_newer_than(existing) {
-                *existing = message;
-            }
+            existing.update(message);
             let updated = existing.clone();
             self.refresh_replies(&updated);
             return;
@@ -70,7 +73,9 @@ impl ChannelMessages {
                     author: None,
                     excerpt: None,
                     has_attachment: false,
+                    voice_ms: None,
                     has_gif: false,
+                    has_poll: false,
                 };
             }
         }
@@ -84,9 +89,14 @@ impl ChannelMessages {
                 && reply.id == original.id
                 && !reply.deleted
             {
-                reply.excerpt = Some(excerpt(&original.content));
+                reply.excerpt = Some(if original.is_plain() {
+                    cut(&fold(&original.content))
+                } else {
+                    excerpt(&original.content)
+                });
                 reply.has_attachment = !original.attachments.is_empty();
                 reply.has_gif = original.gif.is_some();
+                reply.has_poll = original.poll.is_some();
             }
         }
     }
@@ -173,7 +183,7 @@ impl ChannelMessages {
 /// The server's reply excerpt (`messages/replies.rs`): one line, spoilers
 /// masked, at most 100 characters plus `…`, no cut mention token.
 pub fn excerpt(content: &str) -> String {
-    let line = content.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = fold(content);
     let parts: Vec<&str> = line.split("||").collect();
     let mut masked = String::with_capacity(line.len());
     for (index, part) in parts.iter().enumerate() {
@@ -187,7 +197,15 @@ pub fn excerpt(content: &str) -> String {
             masked.push_str(part);
         }
     }
-    let mut chars = masked.chars();
+    cut(&masked)
+}
+
+fn fold(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn cut(line: &str) -> String {
+    let mut chars = line.chars();
     let mut out: String = chars.by_ref().take(100).collect();
     if chars.next().is_some() {
         if let Some(start) = out.rfind("<@")

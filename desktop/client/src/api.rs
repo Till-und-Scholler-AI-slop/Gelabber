@@ -698,6 +698,43 @@ impl Http {
             .await
     }
 
+    /// Adds one of the server's own emoji (`manage_server`, GEL-349).
+    pub async fn add_server_emoji(
+        &self,
+        server: Uuid,
+        name: &str,
+        content_type: &str,
+        data: Vec<u8>,
+    ) -> Result<ServerEmoji> {
+        let query = query(&[("name", Some(name.to_owned()))]);
+        self.send_bytes(
+            Method::POST,
+            &format!("/servers/{server}/emoji{query}"),
+            content_type,
+            data,
+        )
+        .await
+    }
+
+    pub async fn rename_server_emoji(
+        &self,
+        server: Uuid,
+        emoji: Uuid,
+        name: &str,
+    ) -> Result<ServerEmoji> {
+        self.send(
+            Method::PATCH,
+            &format!("/servers/{server}/emoji/{emoji}"),
+            &json!({"name": name}),
+        )
+        .await
+    }
+
+    pub async fn delete_server_emoji(&self, server: Uuid, emoji: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/servers/{server}/emoji/{emoji}"))
+            .await
+    }
+
     /// `reason` goes to the audit log (GEL-140); blank is none and is
     /// left out.
     pub async fn kick(&self, server: Uuid, user: Uuid, reason: Option<&str>) -> Result<()> {
@@ -1266,6 +1303,47 @@ impl Http {
         .await
     }
 
+    /// The scheduled messages (GEL-96); `None` from a server before v0.23,
+    /// which has none (remove in v0.24).
+    pub async fn scheduled(&self) -> Result<Option<ScheduledList>> {
+        match self.get("/me/scheduled").await {
+            Err(error) if error.code() == "not_found" => Ok(None),
+            list => list.map(Some),
+        }
+    }
+
+    pub async fn schedule_message(&self, body: &NewScheduled) -> Result<Scheduled> {
+        self.send(Method::POST, "/me/scheduled", body).await
+    }
+
+    /// Changes what is given.
+    pub async fn edit_scheduled(
+        &self,
+        id: Uuid,
+        content: Option<&str>,
+        send_at: Option<Timestamp>,
+    ) -> Result<Scheduled> {
+        let mut body = serde_json::Map::new();
+        if let Some(content) = content {
+            body.insert("content".into(), json!(content));
+        }
+        if let Some(at) = send_at {
+            body.insert("send_at".into(), json!(at));
+        }
+        self.send(Method::PATCH, &format!("/me/scheduled/{id}"), &body)
+            .await
+    }
+
+    pub async fn delete_scheduled(&self, id: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/me/scheduled/{id}"))
+            .await
+    }
+
+    pub async fn send_scheduled(&self, id: Uuid) -> Result<Sent> {
+        self.send_empty(Method::POST, &format!("/me/scheduled/{id}/send"))
+            .await
+    }
+
     pub async fn delete_message(&self, id: Uuid) -> Result<()> {
         self.send_empty(Method::DELETE, &format!("/messages/{id}"))
             .await
@@ -1291,6 +1369,30 @@ impl Http {
             &format!("/messages/{id}/reactions/{}", encode_component(emoji)),
         )
         .await
+    }
+
+    pub async fn add_poll_vote(&self, id: Uuid, answer: usize) -> Result<Message> {
+        self.send_empty(Method::PUT, &format!("/messages/{id}/poll/votes/{answer}"))
+            .await
+    }
+
+    pub async fn remove_poll_vote(&self, id: Uuid, answer: usize) -> Result<Message> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/messages/{id}/poll/votes/{answer}"),
+        )
+        .await
+    }
+
+    pub async fn poll_voters(&self, id: Uuid, answer: usize) -> Result<PollVoters> {
+        self.get(&format!("/messages/{id}/poll/votes/{answer}"))
+            .await
+    }
+
+    /// The author or a moderator ends a poll before its time.
+    pub async fn end_poll(&self, id: Uuid) -> Result<Message> {
+        self.send_empty(Method::POST, &format!("/messages/{id}/poll/end"))
+            .await
     }
 
     /// Takes `user`'s reaction off a server message (`manage_messages`,
@@ -1434,6 +1536,15 @@ impl Http {
             .await
     }
 
+    pub async fn typing_style(&self) -> Result<TypingStyleBody> {
+        self.get("/me/typing-style").await
+    }
+
+    pub async fn set_typing_style(&self, style: TypingStyle) -> Result<TypingStyleBody> {
+        self.send(Method::PUT, "/me/typing-style", &TypingStyleBody { style })
+            .await
+    }
+
     // ------------------------------------------------------- attachments
 
     pub async fn presign_attachment(
@@ -1465,11 +1576,17 @@ impl Http {
                     filename: filename.to_owned(),
                     content_type: content_type.to_owned(),
                     size: data.len() as i64,
+                    voice: None,
                 },
             )
             .await?;
-        self.put_upload(&presigned.upload_url, &presigned.headers, data)
-            .await?;
+        self.put_upload(
+            &presigned.upload_url,
+            &presigned.headers,
+            data.into(),
+            |_| {},
+        )
+        .await?;
         Ok(presigned.attachment)
     }
 
@@ -1500,6 +1617,21 @@ impl Http {
             ("page", page.filter(|p| *p > 1).map(|p| p.to_string())),
         ]);
         self.get(&format!("/gifs/search{qs}")).await
+    }
+
+    pub async fn gif_favourites(&self) -> Result<GifFavourites> {
+        self.get("/gifs/favourites").await
+    }
+
+    /// Keeps the GIF; one kept already stays as it is.
+    pub async fn keep_gif(&self, slug: &str) -> Result<Gif> {
+        self.send_empty(Method::PUT, &format!("/gifs/favourites/{slug}"))
+            .await
+    }
+
+    pub async fn drop_gif(&self, slug: &str) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/gifs/favourites/{slug}"))
+            .await
     }
 
     /// Klipy media go through the server's proxy.
@@ -2825,11 +2957,11 @@ mod tests {
     fn the_account_calls_go_to_their_routes() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let (base, seen) = fake_api(|line| {
-            let export = r#"{"export":{"state":"pending","requested_at":"2026-11-11T10:00:00Z","finished_at":null,"expires_at":null,"size_bytes":null},"mail":true}"#;
+            let export = r#"{"export":{"state":"pending","requested_at":"2026-11-11T10:00:00Z","finished_at":null,"expires_at":null,"size_bytes":null,"options":{"account":true,"messages":true,"files":true,"servers":true},"failure":null,"can_request_at":null},"mail":true,"max_bytes":1}"#;
             match line.split(' ').take(2).collect::<Vec<_>>().as_slice() {
                 ["GET", "/api/auth/sessions"] => (
                     "200 OK",
-                    r#"{"sessions":[{"id":"00000000-0000-0000-0000-000000000001","client":"desktop","os":"windows","created_at":"2026-11-01T18:00:00Z","last_used_at":"2026-11-10T19:02:00Z","current":true},{"id":"x"}]}"#
+                    r#"{"sessions":[{"id":"00000000-0000-0000-0000-000000000001","client":"desktop","os":"windows","created_at":"2026-11-01T18:00:00Z","last_used_at":"2026-11-10T19:02:00Z","current":true,"new":false},{"id":"x"}]}"#
                         .to_owned(),
                 ),
                 ["DELETE", path] if path.starts_with("/api/auth/sessions/") => {
@@ -2838,7 +2970,7 @@ mod tests {
                 ["POST", "/api/auth/sessions/revoke-others"] => {
                     ("204 No Content", String::new())
                 }
-                ["GET", "/api/me/export"] => ("200 OK", r#"{"export":null,"mail":false}"#.to_owned()),
+                ["GET", "/api/me/export"] => ("200 OK", r#"{"export":null,"mail":false,"max_bytes":1}"#.to_owned()),
                 ["POST", "/api/me/export"] => ("202 Accepted", export.to_owned()),
                 ["GET", "/api/me/deletion"] => (
                     "200 OK",

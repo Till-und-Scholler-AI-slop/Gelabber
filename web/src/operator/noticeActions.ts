@@ -5,6 +5,7 @@
 import type { FieldErrors } from "../api/client.ts";
 import { translate } from "../i18n/catalog.ts";
 import { operator } from "../i18n/catalogs/operator.ts";
+import { localDateTime } from "../lib/localDateTime.ts";
 import type { Notice, NoticeKind } from "../notice/notice.ts";
 import * as remote from "./api.ts";
 import { utcInstant } from "./format.ts";
@@ -23,14 +24,9 @@ export type NoticeForm = {
   ends_at: string;
 };
 
-const pad = (value: number) => String(value).padStart(2, "0");
-
-/** An instant as a `datetime-local` value, in this device's time zone. */
-export function localDateTime(iso: string | null): string {
-  if (iso === null) return "";
-  const at = new Date(iso);
-  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}T${pad(at.getHours())}:${pad(at.getMinutes())}`;
-}
+/** An instant as a `datetime-local` value. */
+const fieldTime = (iso: string | null | undefined) =>
+  iso ? localDateTime(new Date(iso)) : "";
 
 /** The form for a new notice, or to change the active one. */
 export function noticeForm(notice: Notice | null): NoticeForm {
@@ -38,8 +34,8 @@ export function noticeForm(notice: Notice | null): NoticeForm {
     kind: notice?.kind ?? "maintenance",
     text_de: notice?.text_de ?? "",
     text_en: notice?.text_en ?? "",
-    starts_at: localDateTime(notice?.starts_at ?? null),
-    ends_at: localDateTime(notice?.ends_at ?? null),
+    starts_at: fieldTime(notice?.starts_at),
+    ends_at: fieldTime(notice?.ends_at),
   };
 }
 

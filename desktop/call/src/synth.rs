@@ -626,23 +626,38 @@ pub(crate) fn render(cue: Cue, rate: u32) -> Vec<f32> {
 /// The bytes before the samples in [`wave`]'s WAV.
 pub(crate) const WAVE_HEADER: usize = 44;
 
-/// 16-bit mono PCM WAV of `samples` at `rate`, scaled by `volume`
-/// (`callSoundWave`; the element volume of the web is applied here).
-pub(crate) fn wave(samples: &[f32], rate: u32, volume: f64) -> Vec<u8> {
-    let data = (samples.len() * 2) as u32;
-    let mut bytes = Vec::with_capacity(WAVE_HEADER + data as usize);
+/// The header of a WAV with `data` bytes of 16-bit PCM.
+fn wave_header(rate: u32, channels: u16, data: u32) -> Vec<u8> {
+    let frame = channels * 2;
+    let mut bytes = Vec::with_capacity(WAVE_HEADER);
     bytes.extend_from_slice(b"RIFF");
     bytes.extend_from_slice(&(36 + data).to_le_bytes());
     bytes.extend_from_slice(b"WAVEfmt ");
     bytes.extend_from_slice(&16u32.to_le_bytes());
     bytes.extend_from_slice(&1u16.to_le_bytes());
-    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&channels.to_le_bytes());
     bytes.extend_from_slice(&rate.to_le_bytes());
-    bytes.extend_from_slice(&(rate * 2).to_le_bytes());
-    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&(rate * u32::from(frame)).to_le_bytes());
+    bytes.extend_from_slice(&frame.to_le_bytes());
     bytes.extend_from_slice(&16u16.to_le_bytes());
     bytes.extend_from_slice(b"data");
     bytes.extend_from_slice(&data.to_le_bytes());
+    bytes
+}
+
+/// The header of a WAV that goes on until its pipe closes: 2 GiB, hours of
+/// stereo, and within what every player takes for a length.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) fn endless_wave(rate: u32, channels: u16) -> Vec<u8> {
+    wave_header(rate, channels, 0x7fff_ff00)
+}
+
+/// 16-bit mono PCM WAV of `samples` at `rate`, scaled by `volume`
+/// (`callSoundWave`; the element volume of the web is applied here).
+pub(crate) fn wave(samples: &[f32], rate: u32, volume: f64) -> Vec<u8> {
+    let data = (samples.len() * 2) as u32;
+    let mut bytes = wave_header(rate, 1, data);
+    bytes.reserve(data as usize);
     for sample in samples {
         let value = (f64::from(*sample) * volume).clamp(-1.0, 1.0);
         bytes.extend_from_slice(&((value * 32767.0).round() as i16).to_le_bytes());

@@ -43,6 +43,8 @@ use crate::setup::Launcher;
 pub struct Reply {
     pub status: u16,
     pub body: Value,
+    /// Sent instead of `body`: a file's bytes.
+    pub file: Option<Vec<u8>>,
     pub headers: Vec<(&'static str, String)>,
 }
 
@@ -55,7 +57,15 @@ impl Reply {
         Self {
             status,
             body,
+            file: None,
             headers: Vec::new(),
+        }
+    }
+
+    pub fn file(bytes: impl Into<Vec<u8>>) -> Self {
+        Self {
+            file: Some(bytes.into()),
+            ..Self::json(Value::Null)
         }
     }
 
@@ -85,14 +95,13 @@ pub fn lena() -> Value {
     })
 }
 
-/// [`lena`] as a v0.21 server sends her, without a username (remove in
-/// v0.23).
-pub fn lena_without_username() -> Value {
-    let mut user = lena();
-    for key in ["username", "username_chosen"] {
-        user.as_object_mut().expect("a user").remove(key);
-    }
-    user
+/// `GET /auth/methods` of an account that signs in with its password alone.
+pub fn password_only() -> Value {
+    json!({
+        "password": true, "providers": [],
+        "two_factor": {"available": false, "since": null, "recovery_codes_left": 0},
+        "passkeys": {"available": false, "registered": []}
+    })
 }
 
 /// `/auth/session` and `/me` of `user`.
@@ -553,21 +562,21 @@ fn serve(
         }
         // A 204 has no body (RFC 9110, 15.3.5): a client reads none, so a
         // `null` sent anyway would open the next answer on this connection.
-        let text = if reply.status == 204 {
-            String::new()
-        } else {
-            reply.body.to_string()
+        let sent = match reply.file {
+            _ if reply.status == 204 => Vec::new(),
+            Some(file) => file,
+            None => reply.body.to_string().into_bytes(),
         };
         let mut head = format!(
             "HTTP/1.1 {} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\n",
             reply.status,
-            text.len()
+            sent.len()
         );
         for (name, value) in &reply.headers {
             head.push_str(&format!("{name}: {value}\r\n"));
         }
         head.push_str("\r\n");
-        if out.write_all(head.as_bytes()).is_err() || out.write_all(text.as_bytes()).is_err() {
+        if out.write_all(head.as_bytes()).is_err() || out.write_all(&sent).is_err() {
             return;
         }
     }
@@ -671,7 +680,8 @@ pub fn workspace(method: &str, path: &str) -> Option<Reply> {
                 channel(4, 3, "musik", "text")
             ]);
             detail["members"] = json!([{
-                "user_id": LENA, "name": "Lena", "avatar_url": null,
+                "user_id": LENA, "name": "Lena", "username": "lena", "deactivated": false,
+                "avatar_url": null,
                 "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
                 "accent_color": null, "avatar_decoration": null, "role": "owner",
                 "role_ids": []

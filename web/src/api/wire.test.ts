@@ -58,6 +58,25 @@ describe("what the server hands over", () => {
     expect(isMessage({ ...message, mention_roles: [1] })).toBe(false);
   });
 
+  it("takes a poll and a line of the server whole or not at all (GEL-90)", () => {
+    const poll = {
+      answers: [{ text: "Pizza", votes: 1 }],
+      multiple: false,
+      voters: 1,
+      ends_at: "2026-12-20T10:00:00Z",
+      ended_at: null,
+    };
+    expect(isMessage({ ...message, poll })).toBe(true);
+    expect(isMessage({ ...message, poll: { ...poll, mine: [0] } })).toBe(true);
+    expect(isMessage({ ...message, poll: without(poll, "answers") })).toBe(
+      false,
+    );
+    expect(isMessage({ ...message, system: { kind: "x", params: {} } })).toBe(
+      true,
+    );
+    expect(isMessage({ ...message, system: { kind: "x" } })).toBe(false);
+  });
+
   it("leaves a malformed row out of a page and keeps the others", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const broken = { ...without(message, "mentions"), id: "m2" };
@@ -199,6 +218,13 @@ describe("everything a server sends, filled in", () => {
           thumbnail: true,
           description: "Ein Hund am Strand",
         },
+        {
+          id: "a2",
+          filename: "Sprachnachricht.webm",
+          content_type: "audio/webm",
+          size: 2048,
+          voice: { duration_ms: 42_000, waveform: "AAAA" },
+        },
       ],
       reactions: [{ emoji: "❤️", user_ids: ["u2", "u3"] }],
       mentions: ["u2"],
@@ -277,6 +303,7 @@ describe("everything a server sends, filled in", () => {
           username: "bea",
           avatar_url: "/api/avatars/u2",
           joined_at: "2026-01-02T00:00:00Z",
+          deactivated: false,
           status_text: "Im Urlaub",
           accent_color: "#336699",
           avatar_decoration: "ring",
@@ -299,6 +326,18 @@ describe("everything a server sends, filled in", () => {
       ],
     };
     expect(isServerDetail(full)).toBe(true);
+    // GEL-349; a v0.22 server sends none, remove in v0.24.
+    const emoji = {
+      id: "e1",
+      name: "party",
+      url: "/api/server-emoji/s1/e1",
+      uploader_id: null,
+      created_at: "2026-12-19T10:00:00Z",
+    };
+    expect(isServerDetail({ ...full, emoji: [emoji] })).toBe(true);
+    expect(isServerDetail({ ...full, emoji: [{ ...emoji, url: null }] })).toBe(
+      false,
+    );
   });
 
   it("takes a read row with its settings and an account with its card", () => {

@@ -104,10 +104,18 @@ function DmChat({ dm }: { dm: DirectMessage }) {
   usePlaceTitle(name);
   const mentionable = useMemo(
     () => [
-      ...(gone ? [] : [{ id: dm.peer.id, name: dm.peer.name }]),
+      ...(gone
+        ? []
+        : [
+            {
+              id: dm.peer.id,
+              name: dm.peer.name,
+              avatar_url: dm.peer.avatar_url,
+            },
+          ]),
       ...(me ? [{ id: me.id, name: me.name }] : []),
     ],
-    [gone, dm.peer.id, dm.peer.name, me],
+    [gone, dm.peer.id, dm.peer.name, dm.peer.avatar_url, me],
   );
   const face = (
     <>
@@ -151,6 +159,7 @@ function DmChat({ dm }: { dm: DirectMessage }) {
               canSend={!dm.request?.incoming && !dm.blocked && !gone}
               canReact={!dm.request?.incoming && !dm.blocked && !gone}
               canSendFiles={!dm.request && !gone}
+              canPoll={!dm.request}
               composer={
                 gone ? (
                   <p className="request-bar request-bar--note" role="status">

@@ -33,6 +33,7 @@ const FINAL: readonly ApiErrorCode[] = [
   "blocked",
   "dm_closed",
   "server_blocked",
+  "scheduled_full",
 ];
 
 /** Passing problems whose reason the copy names; a retry can work. */

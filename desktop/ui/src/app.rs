@@ -376,6 +376,7 @@ impl GelabberApp {
                 public_pages: self.client.with_state(|s| s.public_pages.clone()),
             };
             screens::auth::update_required::show(ui, &mut app);
+            screens::chat::voice_left(&ctx, &self.call, self.nav.route());
             self.show_toasts(ui);
             return;
         }
@@ -432,6 +433,7 @@ impl GelabberApp {
         let ready = signed_in && !in_call && is_workspace(app.nav.route());
         screens::shell::username_prompt::show(ui, &mut app, &mut self.username_prompt, ready);
         hand_over_jump(&ctx, &mut self.nav);
+        screens::chat::voice_left(&ctx, &self.call, self.nav.route());
         skip.paint(ui);
         if signed_in {
             let (status, refused) = self
@@ -449,6 +451,9 @@ impl GelabberApp {
         screens::shell::version_notice::show(&ctx, &self.client);
         // A file choice that no desktop chooser took: the path field.
         crate::platform::files::show_in_app(&ctx);
+        if signed_in {
+            crate::drops::show(ui, &mut self.toasts);
+        }
         self.show_toasts(ui);
         crate::widgets::opener::restore(&ctx);
     }

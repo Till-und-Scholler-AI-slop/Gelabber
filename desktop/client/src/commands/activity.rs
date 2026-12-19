@@ -312,7 +312,7 @@ impl Client {
         let expired = self.with_state(|s| {
             s.typing
                 .values()
-                .any(|m| m.values().any(|until| *until <= now))
+                .any(|m| m.values().any(|typist| typist.until <= now))
         });
         if expired {
             self.write(|s| s.prune_typing(now));

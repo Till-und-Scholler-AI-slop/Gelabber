@@ -5,23 +5,35 @@ import {
   useEffect,
   useMemo,
   useState,
+  type CSSProperties,
   type MouseEvent,
   type ReactNode,
 } from "react";
 
+import { ChannelMention } from "../components/ChannelMention.tsx";
+import { TimeMention } from "../components/TimeMention.tsx";
 import { CopyLabel } from "../components/ui/CopyButton.tsx";
 import { COPIED_MS, useCopied } from "../components/ui/useCopied.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
+import { useServerEmoji } from "../components/serverEmojiContext.ts";
+import type { ServerEmoji } from "../servers/types.ts";
 import { isPlainClick } from "../components/plainClick.ts";
 import { copyText } from "../servers/clipboard.ts";
 import { ownOrigin, parseAppLink } from "./appLinks.ts";
+import { codeTokens } from "./codeTokens.ts";
 import { emojiRuns, isJumbo } from "./emojiText.ts";
 import { confirmLeaving } from "./externalLinks.tsx";
 import { loadEmojiTitles, noTitle, useEmojiTitles } from "./emojiTitles.ts";
-import { parseMessage, type Block, type Inline } from "./markdown.ts";
+import { isMasked, realAddress } from "./linkText.ts";
+import {
+  parseMessage,
+  type Block,
+  type Inline,
+  type ListItem,
+} from "./markdown.ts";
 import { markMatches } from "./searchTerms.ts";
 
 export type MentionPart =
@@ -41,7 +53,9 @@ export type MentionRenderer = (
  * button turn into plain text there and spoilers stay hidden. `highlight`
  * marks these words (lower-cased, `searchTerms`) in the text outside
  * spoilers, code and links. Interactive content draws a message of only
- * emoji large and names each emoji in its text on hover (GEL-177).
+ * emoji large and names each emoji in its text on hover (GEL-177). A
+ * server's own emoji is a picture where the server around it has it
+ * (`useServerEmoji`), else `:name:`.
  */
 export function MessageContent({
   content,
@@ -55,9 +69,14 @@ export function MessageContent({
   highlight?: readonly string[];
 }) {
   const blocks = useMemo(() => parseMessage(content), [content]);
+  const serverEmoji = useServerEmoji();
+  const own = useMemo(
+    () => new Map(serverEmoji.map((emoji) => [emoji.id, emoji])),
+    [serverEmoji],
+  );
   const jumbo = useMemo(
-    () => interactive && isJumbo(blocks),
-    [interactive, blocks],
+    () => interactive && isJumbo(blocks, (id) => own.has(id)),
+    [interactive, blocks, own],
   );
   const locale = useCurrentLocale();
   const emojiTitle = useEmojiTitles();
@@ -86,6 +105,8 @@ export function MessageContent({
       interactive,
       highlight,
       jumbo,
+      own,
+      hidden: false,
       emojiTitle,
       loadTitles,
       origin: ownOrigin(),
@@ -98,6 +119,7 @@ export function MessageContent({
     interactive,
     highlight,
     jumbo,
+    own,
     emojiTitle,
     loadTitles,
     openInApp,
@@ -113,6 +135,10 @@ type Ctx = {
   highlight: readonly string[];
   /** A message of only emoji: its paragraph is drawn large. */
   jumbo: boolean;
+  /** The server's own emoji, by id. */
+  own: ReadonlyMap<string, ServerEmoji>;
+  /** Inside a spoiler not yet revealed. */
+  hidden: boolean;
   /** An emoji's name on hover; `noTitle` inside a hidden spoiler. */
   emojiTitle: (emoji: string) => string | undefined;
   /** Loads the names, on the first hover over an emoji. */
@@ -186,6 +212,25 @@ function renderBlock(block: Block, key: number, ctx: Ctx): ReactNode {
           {renderInline(block.children, ctx)}
         </span>
       );
+    case "heading": {
+      const className = `lr-md-heading lr-md-h${block.level}`;
+      const children = renderInline(block.children, ctx);
+      // Below the page's own headings.
+      const Tag = ctx.interactive ? (`h${block.level + 2}` as "h3") : "span";
+      return (
+        <Tag key={key} className={className}>
+          {children}
+        </Tag>
+      );
+    }
+    case "subtext":
+      return (
+        <span key={key} className="lr-md-subtext">
+          {renderInline(block.children, ctx)}
+        </span>
+      );
+    case "list":
+      return renderList(block.start, block.items, key, ctx);
     case "codeblock":
       return (
         <CodeBlock
@@ -196,6 +241,52 @@ function renderBlock(block: Block, key: number, ctx: Ctx): ReactNode {
         />
       );
   }
+}
+
+/** Lists outside interactive content are spans: a button holds no `<ul>`. */
+function renderList(
+  start: number | null,
+  items: ListItem[],
+  key: number,
+  ctx: Ctx,
+): ReactNode {
+  const Tag = !ctx.interactive ? "span" : start === null ? "ul" : "ol";
+  const Item = ctx.interactive ? "li" : "span";
+  const digits = String((start ?? 0) + items.length - 1).length;
+  return (
+    <Tag
+      key={key}
+      className={`lr-md-list${start === null ? "" : " lr-md-numbers"}`}
+      {...(Tag === "ol" && { start: start ?? undefined })}
+      style={
+        digits > 2
+          ? ({ "--lr-md-more-digits": digits - 2 } as CSSProperties)
+          : undefined
+      }
+    >
+      {items.map((item, n) => (
+        <Item
+          key={n}
+          className="lr-md-item"
+          style={
+            Item === "span" && start !== null
+              ? { counterReset: `list-item ${start + n - 1}` }
+              : undefined
+          }
+        >
+          {renderInline(item.children, ctx)}
+          {item.lists.map((list, m) =>
+            renderList(
+              list.start,
+              list.items.map((children) => ({ children, lists: [] })),
+              m,
+              ctx,
+            ),
+          )}
+        </Item>
+      ))}
+    </Tag>
+  );
 }
 
 function renderInline(nodes: Inline[], ctx: Ctx): ReactNode[] {
@@ -224,6 +315,7 @@ function renderInline(nodes: Inline[], ctx: Ctx): ReactNode[] {
               renderInline(node.children, {
                 ...ctx,
                 highlight: NO_TERMS,
+                hidden,
                 // Emoji stay unnamed until the spoiler is revealed.
                 emojiTitle: hidden ? noTitle : ctx.emojiTitle,
               })
@@ -237,19 +329,22 @@ function renderInline(nodes: Inline[], ctx: Ctx): ReactNode[] {
           </code>
         );
       case "link":
-        return ctx.interactive ? (
-          <a
-            key={key}
-            href={node.href}
-            {...linkTarget(node.href, ctx)}
-            className="lr-md-link"
-          >
-            {node.text}
-          </a>
-        ) : (
-          <span key={key} className="lr-md-link">
-            {node.text}
-          </span>
+        return (
+          <Fragment key={key}>
+            {ctx.interactive ? (
+              <a
+                href={node.href}
+                {...linkTarget(node.href, ctx)}
+                className="lr-md-link"
+                title={isMasked(node) ? node.href : undefined}
+              >
+                {node.text}
+              </a>
+            ) : (
+              <span className="lr-md-link">{node.text}</span>
+            )}
+            {withAddress(realAddress(node))}
+          </Fragment>
         );
       case "mention":
       case "role":
@@ -260,8 +355,46 @@ function renderInline(nodes: Inline[], ctx: Ctx): ReactNode[] {
             {ctx.renderMention?.(node, ctx.interactive) ?? rawMention(node)}
           </span>
         );
+      case "channel":
+        return (
+          <ChannelMention
+            key={key}
+            channelId={node.channelId}
+            interactive={ctx.interactive}
+            openInApp={ctx.openInApp}
+          />
+        );
+      case "emoji": {
+        const emoji = ctx.own.get(node.id);
+        if (!emoji) return marked(`:${node.name}:`, key, ctx);
+        const name = `:${emoji.name}:`;
+        return (
+          <img
+            key={key}
+            src={emoji.url}
+            alt={name}
+            title={ctx.hidden ? undefined : name}
+            draggable={false}
+            className="lr-server-emoji"
+          />
+        );
+      }
+      case "time":
+        return (
+          <TimeMention
+            key={key}
+            at={node.at}
+            style={node.style}
+            interactive={ctx.interactive}
+          />
+        );
     }
   });
+}
+
+/** Where a link whose text names another address really goes. */
+function withAddress(address: string | null): ReactNode {
+  return address && <span className="lr-md-address">{` (${address})`}</span>;
 }
 
 function rawMention(part: MentionPart): string {
@@ -354,6 +487,21 @@ function CodeBlock({
   const tc = useT(common);
   const { copied, flash } = useCopied();
   const [failed, setFailed] = useState(false);
+  // Plain spans, built again only when the code changes, as the rest of the
+  // message's text is.
+  const code = useMemo(
+    () =>
+      codeTokens(lang, text).map(({ kind, text }, n) =>
+        kind ? (
+          <span key={n} className={`lr-code-${kind}`}>
+            {text}
+          </span>
+        ) : (
+          text
+        ),
+      ),
+    [lang, text],
+  );
   useEffect(() => {
     if (!failed) return;
     const timer = window.setTimeout(() => setFailed(false), COPIED_MS);
@@ -362,7 +510,7 @@ function CodeBlock({
   if (!interactive)
     return (
       <span className="lr-md-codeblock">
-        <code>{text}</code>
+        <code>{code}</code>
       </span>
     );
   return (
@@ -390,7 +538,7 @@ function CodeBlock({
         </button>
       </div>
       <pre>
-        <code data-lang={lang ?? undefined}>{text}</code>
+        <code data-lang={lang ?? undefined}>{code}</code>
       </pre>
     </div>
   );

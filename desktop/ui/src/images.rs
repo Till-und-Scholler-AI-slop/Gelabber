@@ -491,6 +491,24 @@ impl Images {
             .max()
     }
 
+    /// A picture of `size` at `url`, there without a server.
+    #[cfg(test)]
+    pub(crate) fn put(&self, ctx: &egui::Context, url: &str, size: [usize; 2]) {
+        let image = egui::ColorImage::filled(size, egui::Color32::GOLD);
+        let entry = Entry {
+            kind: Kind::Ready {
+                texture: ctx.load_texture(url, image, PHOTO),
+                animation: None,
+                capped: false,
+                bytes: 0,
+            },
+            used: used_now(ctx),
+            size: None,
+        };
+        let key = (url.to_owned(), Fit::Full);
+        self.cache.lock().entries.entry(key).or_insert(entry);
+    }
+
     /// Bytes of decoded pictures held now.
     #[cfg(test)]
     fn held(&self) -> usize {
@@ -975,6 +993,12 @@ pub fn cover_uv(image: egui::Vec2, target: egui::Vec2) -> egui::Rect {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// Images of a server nobody answers for, for views that need some.
+    pub(crate) fn none() -> &'static Images {
+        static NONE: std::sync::OnceLock<Images> = std::sync::OnceLock::new();
+        NONE.get_or_init(|| Images::new(Client::new("http://127.0.0.1:9").expect("client")))
+    }
 
     const ANY: Limit = Limit {
         max_side: 16384,

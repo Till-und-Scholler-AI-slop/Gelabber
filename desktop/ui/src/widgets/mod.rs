@@ -19,6 +19,7 @@ pub mod skeleton;
 pub mod status;
 pub mod switch;
 pub mod tooltip;
+pub mod typing;
 
 pub use avatar::{Avatar, AvatarSize, Presence};
 pub use badge::{Badge, BadgeTone, count_badge, mention_badge};
@@ -31,6 +32,7 @@ pub use separator::{hairline_h, hairline_v, rule_h, rule_v};
 pub use status::{FormError, InlineStatus, StatusTone, copy_button, load_error};
 pub use switch::{Checkbox, Switch};
 pub use tooltip::Tooltip;
+pub use typing::{TYPING_DOTS, typing_dots};
 
 use egui::{Color32, Painter, Rect, Stroke, StrokeKind};
 

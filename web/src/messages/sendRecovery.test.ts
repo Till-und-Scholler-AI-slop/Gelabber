@@ -28,7 +28,7 @@ import {
   sendMessageOptions,
   watchOutbox,
 } from "./queries.ts";
-import type { Message, MessagePage } from "./types.ts";
+import { replyTo, type Message, type MessagePage } from "./types.ts";
 
 const user = {
   id: "a",
@@ -422,10 +422,10 @@ describe("durable send attempts with controlled HTTP responses", () => {
         : json(200, row("server-r", "leise"));
     });
     await login(user.email, "password");
-    const original = row("o", "frage");
+    const original = replyTo(row("o", "frage"));
     await sendMessageAttempt("c", author, {
       content: "leise",
-      replyTo: { message: original, notify: false },
+      replyTo: { original, notify: false },
     }).catch(() => undefined);
     await sendMessageAttempt("c", author, {
       content: "",
@@ -436,7 +436,7 @@ describe("durable send attempts with controlled HTTP responses", () => {
       expect(body).toMatchObject({ reply_to: "o", reply_mention: false });
     await sendMessageAttempt("c", author, {
       content: "laut",
-      replyTo: { message: original, notify: true },
+      replyTo: { original, notify: true },
     });
     expect(bodies[2]).toMatchObject({ reply_to: "o", reply_mention: true });
     await sendMessageAttempt("c", author, { content: "ohne" });
@@ -484,7 +484,10 @@ describe("durable send attempts with controlled HTTP responses", () => {
   it("shows a send made offline at once and sends it once the device is back", async () => {
     routes(() => json(200, row("server-o", "offline")));
     await login(user.email, "password");
-    const stop = watchOutbox({ onStatus: () => () => {} });
+    const stop = watchOutbox({
+      status: "connecting",
+      onStatus: () => () => {},
+    });
     onlineManager.setOnline(false);
     try {
       const sending = sendMessageAttempt("c", author, { content: "offline" });

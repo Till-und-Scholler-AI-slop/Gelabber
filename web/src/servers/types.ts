@@ -130,8 +130,8 @@ export type Member = Pick<
   /** The end of the member's timeout (GEL-113), as on `Server`: sent to
    * moderators for everyone, to anyone else only on their own row. */
   timeout_until?: string | null;
-  /** The member deactivated their account (GEL-287); absent before v0.22. */
-  deactivated?: boolean;
+  /** The member deactivated their account (GEL-287). */
+  deactivated: boolean;
 };
 
 /** The twelve colours a role can show (GEL-323). */
@@ -171,12 +171,26 @@ export type ServerRole = {
   created_at: string;
 };
 
+/** One of a server's own emoji (GEL-349). */
+export type ServerEmoji = {
+  id: string;
+  /** Two to 32 letters, digits and underscores; no other emoji of the server
+   * has it, whatever the case. */
+  name: string;
+  url: string;
+  /** Null once the uploader left the server. */
+  uploader_id: string | null;
+  created_at: string;
+};
+
 export type ServerDetail = Server & {
   categories: Category[];
   channels: Channel[];
   members: Member[];
   /** Custom roles, by position. */
   roles: ServerRole[];
+  /** By name. Absent from a v0.22 server, which has none: remove in v0.24. */
+  emoji?: ServerEmoji[];
 };
 
 export type Invite = {

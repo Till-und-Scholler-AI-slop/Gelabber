@@ -12,6 +12,8 @@ import {
   applyTyping,
   createTypingSender,
   pruneTyping,
+  TYPING_TTL_MS,
+  typingStyleOf,
   resetLiveStores,
 } from "./live.ts";
 import { createIdlePresence } from "./idlePresence.ts";
@@ -34,7 +36,14 @@ export function useLiveBridge(): void {
       }
     });
     const offTyping = gateway.onTyping((frame) => {
-      applyTyping(frame.c, frame.u, frame.on, Date.now());
+      applyTyping(
+        frame.c,
+        frame.u,
+        frame.on,
+        Date.now(),
+        TYPING_TTL_MS,
+        typingStyleOf(frame.st),
+      );
     });
     const offSig = gateway.onSig((event) => {
       applyVoiceSig(event);

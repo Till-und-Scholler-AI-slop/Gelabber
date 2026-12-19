@@ -12,14 +12,23 @@
 //! and a test pattern for the camera and a Live.
 #![cfg_attr(not(feature = "media"), allow(dead_code))]
 
+mod audio_file;
 pub mod diagnostics;
+#[cfg(any(test, feature = "testing"))]
+pub mod fakes;
 pub mod logic;
 #[cfg(feature = "media")]
 mod media;
+mod ogg_opus;
+mod playback;
 pub mod ptt;
+mod recorder;
 mod socket;
 mod sounds;
+mod speakers;
 mod synth;
+mod voice_message;
+mod waveform;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,6 +40,9 @@ use parking_lot::{Mutex, RwLock};
 use uuid::Uuid;
 
 pub use logic::{MAX_PLAYBACK_VOLUME, ProcessingMode};
+pub use playback::{Playback, PlaybackPhase};
+pub use recorder::{MAX_MILLIS as MAX_VOICE_MILLIS, RecorderState, RecordingEnd, VoiceRecording};
+pub use voice_message::in_call;
 
 /// Where a call stands, as the call bar shows it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -467,6 +479,7 @@ pub(crate) struct Inner {
     /// Bumped by every start and stop of the microphone test.
     mic_test_turn: std::sync::atomic::AtomicU64,
     player: sounds::Player,
+    voice_messages: voice_message::VoiceMessages,
     gate: Mutex<ptt::Gate>,
     #[cfg(feature = "testing")]
     retries: std::sync::atomic::AtomicU64,
@@ -695,6 +708,14 @@ pub(crate) fn release_elsewhere<T: Send + 'static>(arc: Arc<T>) {
     }
 }
 
+/// Opus for [`audio_file`]; none without the media core.
+#[cfg(not(feature = "media"))]
+fn opus_decoder(_channels: u8) -> Option<Box<dyn audio_file::OpusDecoder>> {
+    None
+}
+#[cfg(feature = "media")]
+use media::opus_decoder;
+
 /// Whether `GELABBER_FAKE_MEDIA=1` asks for a call without devices.
 pub fn fake_media() -> bool {
     std::env::var("GELABBER_FAKE_MEDIA").is_ok_and(|v| v == "1" || v == "true")
@@ -746,6 +767,7 @@ impl Call {
                 mic_test: Mutex::new(MicTest::default()),
                 mic_test_turn: std::sync::atomic::AtomicU64::new(0),
                 player: sounds::Player::default(),
+                voice_messages: voice_message::VoiceMessages::new(&client),
                 gate: Mutex::new(ptt::Gate::default()),
                 #[cfg(feature = "testing")]
                 retries: std::sync::atomic::AtomicU64::new(0),
@@ -803,7 +825,9 @@ impl Call {
     /// German messages for toasts since the last call (refused camera,
     /// lost connection, …).
     pub fn take_notices(&self) -> Vec<String> {
-        std::mem::take(&mut *self.inner.notices.lock())
+        let mut notices = std::mem::take(&mut *self.inner.notices.lock());
+        notices.extend(self.inner.voice_messages.take_notices());
+        notices
     }
 
     /// The person's settings, as [`Self::set_settings`] took them.
@@ -911,6 +935,7 @@ impl Call {
         kept: Option<(bool, bool)>,
         take_over: bool,
     ) {
+        self.inner.voice_messages.release_microphone();
         #[cfg(feature = "testing")]
         {
             self.inner.joins.fetch_add(1, Ordering::AcqRel);
@@ -1078,6 +1103,7 @@ impl Call {
     /// Starts the microphone test (`media_audio_monitor`): capture and
     /// processing without a call, the meters polled until [`Self::stop_mic_test`].
     pub fn start_mic_test(&self) {
+        self.inner.voice_messages.release_microphone();
         let turn = self.inner.mic_test_turn.fetch_add(1, Ordering::AcqRel) + 1;
         self.inner.set_mic_test(|t| {
             *t = MicTest {

@@ -1,0 +1,332 @@
+[
+  {
+    "what": "an empty draft",
+    "runs": []
+  },
+  {
+    "what": "bold",
+    "runs": [
+      ["", "ein "],
+      ["mark", "**"],
+      ["strong", "Wort"],
+      ["mark", "**"],
+      ["", " mehr"]
+    ]
+  },
+  {
+    "what": "both italics",
+    "runs": [
+      ["mark", "*"],
+      ["em", "a"],
+      ["mark", "*"],
+      ["", " "],
+      ["mark", "_"],
+      ["em", "b"],
+      ["mark", "_"]
+    ]
+  },
+  {
+    "what": "underline, strikethrough and spoiler",
+    "runs": [
+      ["mark", "__"],
+      ["underline", "a"],
+      ["mark", "__"],
+      ["", " "],
+      ["mark", "~~"],
+      ["strike", "b"],
+      ["mark", "~~"],
+      ["", " "],
+      ["mark", "||"],
+      ["spoiler", "c"],
+      ["mark", "||"]
+    ]
+  },
+  {
+    "what": "bold and italic at once",
+    "runs": [
+      ["mark", "***"],
+      ["strong em", "a"],
+      ["mark", "***"]
+    ]
+  },
+  {
+    "what": "italic inside bold",
+    "runs": [
+      ["mark", "**"],
+      ["strong", "a "],
+      ["mark", "*"],
+      ["strong em", "b"],
+      ["mark", "*"],
+      ["strong", " c"],
+      ["mark", "**"]
+    ]
+  },
+  {
+    "what": "marks that do not close are text",
+    "runs": [["", "**a *b __c"]]
+  },
+  {
+    "what": "escaped marks are text",
+    "runs": [["", "\\*a\\* \\**b"]]
+  },
+  {
+    "what": "code",
+    "runs": [
+      ["mark", "`"],
+      ["code", "a*b*"],
+      ["mark", "`"],
+      ["", " c"]
+    ]
+  },
+  {
+    "what": "code with a backtick",
+    "runs": [
+      ["mark", "``"],
+      ["code", " `x` "],
+      ["mark", "``"]
+    ]
+  },
+  {
+    "what": "a code block",
+    "runs": [
+      ["", "x\n"],
+      ["mark", "```rust"],
+      ["code", "\nlet a = *b*;\n"],
+      ["mark", "```"],
+      ["", "\ny"]
+    ]
+  },
+  {
+    "what": "a code block without a language",
+    "runs": [
+      ["mark", "```"],
+      ["code", "a"],
+      ["mark", "```"],
+      ["", " "],
+      ["mark", "**"],
+      ["strong", "b"],
+      ["mark", "**"]
+    ]
+  },
+  {
+    "what": "a heading",
+    "runs": [
+      ["mark", "## "],
+      ["strong", "Titel "],
+      ["mark", "*"],
+      ["strong em", "a"],
+      ["mark", "*"],
+      ["", "\nText"]
+    ]
+  },
+  {
+    "what": "subtext",
+    "runs": [
+      ["mark", "-# "],
+      ["", "klein"]
+    ]
+  },
+  {
+    "what": "a list",
+    "runs": [
+      ["mark", "- "],
+      ["", "a\n"],
+      ["mark", "  1. **"],
+      ["strong", "b"],
+      ["mark", "**"],
+      ["", "\n"],
+      ["mark", "* "],
+      ["", "c"]
+    ]
+  },
+  {
+    "what": "bold over two lines of a quote",
+    "runs": [
+      ["mark", "> **"],
+      ["strong", "a\n"],
+      ["mark", "> "],
+      ["strong", "b"],
+      ["mark", "**"],
+      ["", "\nc"]
+    ]
+  },
+  {
+    "what": "a quote to the end",
+    "runs": [
+      ["mark", ">>> "],
+      ["", "a\n"],
+      ["mark", "**"],
+      ["strong", "b"],
+      ["mark", "**"],
+      ["", "\n# c"]
+    ]
+  },
+  {
+    "what": "a spoiler over two lines holds its heading",
+    "runs": [
+      ["mark", "||"],
+      ["spoiler", "a\n# b"],
+      ["mark", "||"]
+    ]
+  },
+  {
+    "what": "an address keeps its underscores",
+    "runs": [
+      ["", "https://x.org/a_b_c* "],
+      ["mark", "*"],
+      ["em", "d"],
+      ["mark", "*"]
+    ]
+  },
+  {
+    "what": "a masked link is text",
+    "runs": [
+      ["", "[**a**](https://x.org/b) "],
+      ["mark", "**"],
+      ["strong", "c"],
+      ["mark", "**"]
+    ]
+  },
+  {
+    "what": "a mention",
+    "names": ["@Ada Lovelace"],
+    "runs": [
+      ["", "Hi "],
+      ["unit", "@Ada Lovelace"],
+      ["", "!"]
+    ]
+  },
+  {
+    "what": "marks in a name are part of it",
+    "names": ["@a_b_ *c"],
+    "runs": [
+      ["unit", "@a_b_ *c"],
+      ["", " d* "],
+      ["mark", "_"],
+      ["em", "e"],
+      ["mark", "_"]
+    ]
+  },
+  {
+    "what": "a mention in bold",
+    "names": ["@Ada"],
+    "runs": [
+      ["mark", "**"],
+      ["strong", "a "],
+      ["strong unit", "@Ada"],
+      ["mark", "**"]
+    ]
+  },
+  {
+    "what": "an italic that starts with a mention",
+    "names": ["@Ada"],
+    "runs": [
+      ["mark", "*"],
+      ["em unit", "@Ada"],
+      ["em", " a"],
+      ["mark", "*"]
+    ]
+  },
+  {
+    "what": "a mention in a heading",
+    "names": ["@Ada"],
+    "runs": [
+      ["mark", "# "],
+      ["strong unit", "@Ada"]
+    ]
+  },
+  {
+    "what": "a mention on the second line of a quote",
+    "names": ["@Ada"],
+    "runs": [
+      ["mark", "> "],
+      ["", "a\n"],
+      ["mark", "> "],
+      ["unit", "@Ada"]
+    ]
+  },
+  {
+    "what": "a channel",
+    "names": ["#all_gemein_"],
+    "runs": [
+      ["unit", "#all_gemein_"],
+      ["", " "],
+      ["mark", "_"],
+      ["em", "a"],
+      ["mark", "_"]
+    ]
+  },
+  {
+    "what": "a time",
+    "runs": [
+      ["", "um "],
+      ["unit", "<t:1700000000:t>"],
+      ["", "."]
+    ]
+  },
+  {
+    "what": "the token of a server's own emoji",
+    "runs": [
+      ["", "a "],
+      ["unit", "<:big_party:6f1c2a52-0a3e-4a54-9d7c-0d3c3f6f7a11>"],
+      ["", " b_"]
+    ]
+  },
+  {
+    "what": "the name of an emoji starts no italics",
+    "runs": [["", ":big_party: und :big_party:"]]
+  },
+  {
+    "what": "two units side by side stay two",
+    "runs": [
+      ["unit", "<t:1700000000:t>"],
+      ["unit", "<t:1700000000:R>"]
+    ]
+  },
+  {
+    "what": "the token of somebody unknown",
+    "runs": [
+      ["unit", "<@6f1c2a52-0a3e-4a54-9d7c-0d3c3f6f7a11>"],
+      ["", " a"]
+    ]
+  },
+  {
+    "what": "tokens in code and escaped are text",
+    "runs": [
+      ["mark", "`"],
+      ["code", "<t:1700000000:t>"],
+      ["mark", "`"],
+      ["", " \\<t:1700000000:t>"]
+    ]
+  },
+  {
+    "what": "everyone and here",
+    "runs": [
+      ["unit", "@everyone"],
+      ["", " und "],
+      ["unit", "@here"]
+    ]
+  },
+  {
+    "what": "without the right to mention everyone",
+    "keywords": false,
+    "runs": [
+      ["", "@everyone und "],
+      ["mark", "**"],
+      ["strong", "@here"],
+      ["mark", "**"]
+    ]
+  },
+  {
+    "what": "astral characters count as the client counts",
+    "names": ["@Ada"],
+    "runs": [
+      ["", "👍🏽 "],
+      ["mark", "**"],
+      ["strong", "👍"],
+      ["mark", "**"],
+      ["", " "],
+      ["unit", "@Ada"]
+    ]
+  }
+]

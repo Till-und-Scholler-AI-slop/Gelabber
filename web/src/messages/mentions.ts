@@ -3,14 +3,28 @@
 // composer shows `@Name` and swaps both ways. `@everyone` (all members) and
 // `@here` (members online) stay as written. The server decides who is
 // mentioned (backend/api/src/messages/mentions.rs) and sends the result with
-// the message as `mentions` / `mention_everyone` / `mention_roles`.
+// the message as `mentions` / `mention_everyone` / `mention_roles`. A
+// channel is `<#channel-id>` on the wire and `#name` in the composer
+// (GEL-338); it mentions nobody. A server's own emoji is `<:name:id>` and
+// `:name:` (GEL-349, serverEmoji.ts).
+import { formatMoment } from "../components/messageTime.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
-import type { RoleColor, ServerDetail } from "../servers/types.ts";
-import { linkLengthAt } from "./markdown.ts";
+import type { RoleColor, ServerDetail, ServerEmoji } from "../servers/types.ts";
+import { linkLengthAt, proseSpans } from "./markdown.ts";
+import { emojiToken } from "./serverEmoji.ts";
+import type { Typed } from "./typed.ts";
 import type { Message } from "./types.ts";
 
-export type MentionMember = { id: string; name: string };
+export type MentionMember = {
+  id: string;
+  name: string;
+  /** For the suggestions: what tells two people of one name apart. */
+  username?: string;
+  avatar_url?: string | null;
+};
+/** A channel a `#name` can name. */
+export type LinkedChannel = { id: string; name: string };
 
 /** A server role as mentions use it (GEL-107). */
 export type MentionRole = {
@@ -41,7 +55,27 @@ export function mentionRoles(
 /** `<@id>` of a user, `<@&id>` of a role. */
 const TOKEN =
   /<@(&?)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})>/gi;
+/** `TOKEN`, or `<#id>` of a channel. */
+const NAMED =
+  /<(@&?|#)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})>/gi;
+const TIME = /<t:(-?\d{1,12})(?::[tTdDfFR])?>/g;
+const EMOJI =
+  /<:([a-z0-9_]{2,32}):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})>/gi;
+/** Behind this a `:name:` is text, not an emoji: a word ("12:30:45") or
+ * another colon ("std::ring::x"). */
+export const BLOCKS_EMOJI_CODE = /[\p{L}\p{N}_:]$/u;
 const KEYWORD = /(^|[^\p{L}\p{N}_@/-])@(everyone|here)(?![\p{L}\p{N}_@-])/gu;
+
+/** Where `content` has tokens, as `[start, end)` pairs: each is shown as one
+ * piece with another text. */
+export function tokenSpans(content: string): [number, number][] {
+  return [NAMED, TIME, EMOJI].flatMap((token) =>
+    [...content.matchAll(token)].map(({ 0: text, index }): [number, number] => [
+      index,
+      index + text.length,
+    ]),
+  );
+}
 
 /** Whether the message mentions `me`, as the server resolved it. */
 export function mentionsMe(
@@ -178,58 +212,107 @@ function codeSegments(content: string): string[] {
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** The name of each token's user and role, by `<@id>` / `<@&id>`. */
+/** What the composer shows for each token, by the token: `@Name` for
+ * `<@id>` and `<@&id>`, `#name` for `<#id>`. */
 function tokenNames(
   members: readonly MentionMember[],
   roles: readonly MentionMember[],
+  channels: readonly LinkedChannel[],
 ): Map<string, string> {
   return new Map([
-    ...members.map((m) => [`<@${m.id.toLowerCase()}>`, m.name] as const),
-    ...roles.map((r) => [`<@&${r.id.toLowerCase()}>`, r.name] as const),
+    ...members.map((m) => [`<@${m.id.toLowerCase()}>`, `@${m.name}`] as const),
+    ...roles.map((r) => [`<@&${r.id.toLowerCase()}>`, `@${r.name}`] as const),
+    ...channels.map((c) => [`<#${c.id.toLowerCase()}>`, `#${c.name}`] as const),
   ]);
 }
 
+const emojiNames = (emoji: readonly ServerEmoji[]) =>
+  new Map(emoji.map(({ id, name }) => [id, `:${name}:`]));
+
 /** What the composer shows: `@Name` for every token of a known member or
- * role. */
+ * role, `#name` for a known channel, `:name:` for one of `emoji` unless it
+ * would be sent as text there. */
 export function fromWire(
   content: string,
   members: readonly MentionMember[],
   roles: readonly MentionMember[] = [],
+  channels: readonly LinkedChannel[] = [],
+  emoji: readonly ServerEmoji[] = [],
 ): string {
-  const names = tokenNames(members, roles);
-  return content.replace(TOKEN, (token) => {
-    const name = names.get(token.toLowerCase());
-    return name ? `@${name}` : token;
-  });
+  const names = tokenNames(members, roles, channels);
+  const codes = emojiNames(emoji);
+  return content
+    .replace(NAMED, (token) => names.get(token.toLowerCase()) ?? token)
+    .replace(EMOJI, (token, _, id: string, at: number, text: string) =>
+      BLOCKS_EMOJI_CODE.test(text.slice(0, at))
+        ? token
+        : (codes.get(id.toLowerCase()) ?? token),
+    );
+}
+
+/** `content` with the tokens of the server's own `emoji` as a pick writes
+ * them today: an emoji renamed since is the same one. */
+export function emojiOfToday(
+  content: string,
+  emoji: readonly ServerEmoji[],
+): string {
+  const tokens = new Map(emoji.map((own) => [own.id, emojiToken(own)]));
+  return content.replace(
+    EMOJI,
+    (token, _, id: string) => tokens.get(id.toLowerCase()) ?? token,
+  );
+}
+
+/** Every emoji of a server in `content` as `:name:`, under its name of today
+ * where it is in `emoji`. */
+export function readableEmoji(
+  content: string,
+  emoji: readonly ServerEmoji[],
+): string {
+  const codes = emojiNames(emoji);
+  return content.replace(
+    EMOJI,
+    (_, name: string, id: string) => codes.get(id.toLowerCase()) ?? `:${name}:`,
+  );
 }
 
 /** Text for a preview or a notification: every token as `@Name`, one
  * of somebody no longer around as "@Unbekannt", of a role no longer there
- * as "@unbekannte Rolle". */
+ * as "@unbekannte Rolle"; a channel as `#name`, one the reader does not
+ * see as "#unbekannter Kanal", a time in the reader's time zone, and a
+ * server's own emoji as `readableEmoji` does. */
 export function readableMentions(
   content: string,
   members: readonly MentionMember[],
   roles: readonly MentionMember[] = [],
+  channels: readonly LinkedChannel[] = [],
+  emoji: readonly ServerEmoji[] = [],
 ): string {
-  return fromWire(content, members, roles).replace(
-    TOKEN,
-    (_, role: string) =>
-      `@${translate(chat, role ? "mention.unknownRole" : "mention.unknown")}`,
-  );
+  const names = tokenNames(members, roles, channels);
+  return readableEmoji(content, emoji)
+    .replace(TIME, (_, at: string) => formatMoment(Number(at), "f"))
+    .replace(NAMED, (token, kind: string) => {
+      const name = names.get(token.toLowerCase());
+      if (name) return name;
+      if (kind === "#") return translate(chat, "channel.unknown");
+      return `@${translate(chat, kind === "@&" ? "mention.unknownRole" : "mention.unknown")}`;
+    });
 }
 
-/** Who each `@Name` of `content` names, from its tokens: an edit keeps the
- * person or role it mentioned even where two share the name. */
+/** Who each `@Name` and which channel each `#name` of `content` names, from
+ * its tokens: an edit keeps the person, role or channel it named even where
+ * two share the name. */
 export function namesIn(
   content: string,
   members: readonly MentionMember[],
   roles: readonly MentionMember[] = [],
+  channels: readonly LinkedChannel[] = [],
 ): Map<string, string> {
-  const names = tokenNames(members, roles);
+  const names = tokenNames(members, roles, channels);
   const picked = new Map<string, string>();
-  for (const [token, , id] of content.matchAll(TOKEN)) {
+  for (const [token, kind, id] of content.matchAll(NAMED)) {
     const name = names.get(token.toLowerCase());
-    if (name) picked.set(name, id);
+    if (name) picked.set(kind === "#" ? name : name.slice(1), id);
   }
   return picked;
 }
@@ -239,13 +322,64 @@ export function namesIn(
  * as typed. `picked` names who was chosen from the suggestions for a name; a
  * name two share (members, or a member and a role) that nobody picked stays
  * text rather than mention the wrong one. A member or role called
- * "everyone" or "here" never hides the keyword. */
+ * "everyone" or "here" never hides the keyword. `#name` of a channel goes
+ * the same way, picked as `#name`. */
 export function toWire(
+  text: string,
+  members: readonly MentionMember[],
+  roles?: readonly MentionMember[],
+  picked?: ReadonlyMap<string, string>,
+  channels?: readonly LinkedChannel[],
+): string {
+  return withTokens(text, namedIn(text, members, roles, picked, channels));
+}
+
+/** An `@Name` or `#name` at `[from, to)` of a draft that is sent as
+ * `token`. */
+export type Named = { from: number; to: number; token: string };
+
+/** The names `toWire` sends as tokens, in order. */
+export function namedIn(
   text: string,
   members: readonly MentionMember[],
   roles: readonly MentionMember[] = [],
   picked: ReadonlyMap<string, string> = new Map(),
-): string {
+  channels: readonly LinkedChannel[] = [],
+): Named[] {
+  const people = peopleIn(text, members, roles, picked);
+  // A channel is looked for beside their tokens: no mark in a name counts.
+  const wire = withTokens(text, people);
+  const named: Named[] = [];
+  let next = 0;
+  let shift = 0;
+  for (const { from, to, token } of channelsIn(wire, channels, picked)) {
+    while (next < people.length && people[next].from + shift < from) {
+      const person = people[next++];
+      shift += person.token.length - (person.to - person.from);
+      named.push(person);
+    }
+    named.push({ from: from - shift, to: to - shift, token });
+  }
+  return [...named, ...people.slice(next)];
+}
+
+/** `text` with each name as its token. */
+export function withTokens(text: string, named: readonly Named[]): string {
+  let out = "";
+  let at = 0;
+  for (const { from, to, token } of named) {
+    out += text.slice(at, from) + token;
+    at = to;
+  }
+  return out + text.slice(at);
+}
+
+function peopleIn(
+  text: string,
+  members: readonly MentionMember[],
+  roles: readonly MentionMember[],
+  picked: ReadonlyMap<string, string>,
+): Named[] {
   const named = [
     ...members.map((m) => ({ ...m, token: `<@${m.id}>` })),
     ...roles.map((r) => ({ ...r, token: `<@&${r.id}>` })),
@@ -253,7 +387,7 @@ export function toWire(
     .filter((m) => m.name.trim())
     .filter((m) => !/^(everyone|here)$/i.test(m.name))
     .sort((a, b) => b.name.length - a.name.length);
-  if (!named.length || !text.includes("@")) return text;
+  if (!named.length || !text.includes("@")) return [];
   const pattern = new RegExp(
     `(^|[^\\p{L}\\p{N}_@-])@(${named.map((m) => escape(m.name)).join("|")})(?![\\p{L}\\p{N}_-])`,
     "gu",
@@ -267,24 +401,55 @@ export function toWire(
     const entry = named.find((m) => m.id === id && m.name === name);
     if (entry) byName.set(name, entry.token);
   }
-  return codeSegments(text)
-    .map((segment, index) =>
-      index % 2
-        ? segment
-        : segment.replace(pattern, (whole, lead: string, name: string) => {
-            const token = byName.get(name);
-            return token ? `${lead}${token}` : whole;
-          }),
-    )
-    .join("");
+  const found: Named[] = [];
+  let at = 0;
+  for (const [index, segment] of codeSegments(text).entries()) {
+    if (index % 2 === 0)
+      for (const match of segment.matchAll(pattern)) {
+        const token = byName.get(match[2]);
+        const from = at + match.index + match[1].length;
+        const to = at + match.index + match[0].length;
+        if (token) found.push({ from, to, token });
+      }
+    at += segment.length;
+  }
+  return found;
+}
+
+/** Every `#name` of a channel, in prose only: the `#name` at the end of an
+ * address stays part of it. */
+function channelsIn(
+  text: string,
+  channels: readonly LinkedChannel[],
+  picked: ReadonlyMap<string, string>,
+): Named[] {
+  const named = channels
+    .filter((c) => c.name.trim())
+    .sort((a, b) => b.name.length - a.name.length);
+  if (!named.length || !text.includes("#")) return [];
+  const pattern = new RegExp(
+    `(^|[^\\p{L}\\p{N}_#&/<-])#(${named.map((c) => escape(c.name)).join("|")})(?![\\p{L}\\p{N}_-])`,
+    "gu",
+  );
+  const spans = proseSpans(text);
+  const found: Named[] = [];
+  for (const match of text.matchAll(pattern)) {
+    const [whole, lead, name] = match;
+    const from = match.index + lead.length;
+    const to = match.index + whole.length;
+    if (!spans.some(([start, end]) => from >= start && to <= end)) continue;
+    const same = named.filter((c) => c.name === name);
+    const channel =
+      same.find((c) => c.id === picked.get(`#${name}`)) ??
+      (same.length === 1 ? same[0] : null);
+    if (channel) found.push({ from, to, token: `<#${channel.id}>` });
+  }
+  return found;
 }
 
 /** The `@…` being typed at the caret, if any: where it starts and what
  * follows the `@` so far. */
-export function mentionAt(
-  text: string,
-  caret: number,
-): { start: number; query: string } | null {
+export function mentionAt(text: string, caret: number): Typed | null {
   const before = text.slice(0, caret);
   const match = /(^|[\s(])@([^\s@]{0,32})$/u.exec(before);
   if (!match) return null;
@@ -292,12 +457,19 @@ export function mentionAt(
 }
 
 export type Suggestion =
-  | { kind: "user"; id: string; name: string }
+  | {
+      kind: "user";
+      id: string;
+      name: string;
+      avatar_url: string | null;
+      /** Only where another member has the same name. */
+      username?: string;
+    }
   | { kind: "role"; id: string; name: string; color: RoleColor }
   | { kind: "everyone" | "here" };
 
 /** Names that start with the query first, then those that contain it. */
-function matching<T extends { name: string }>(
+export function matching<T extends { name: string }>(
   query: string,
   list: readonly T[],
 ): T[] {
@@ -321,14 +493,26 @@ export function mentionSuggestions(
     me?: string;
     keywords: boolean;
     roles?: readonly MentionRole[];
+    /** At most this many, 8 without it. */
     limit?: number;
   },
 ): Suggestion[] {
   const q = query.toLocaleLowerCase();
-  const users: Suggestion[] = matching(
+  const limit = options.limit ?? 8;
+  const shared = (member: MentionMember) =>
+    members.some((m) => m.id !== member.id && m.name === member.name);
+  const users = matching(
     query,
     members.filter((m) => m.id !== options.me),
-  ).map((m) => ({ kind: "user", id: m.id, name: m.name }));
+  )
+    .slice(0, limit)
+    .map((m): Suggestion => ({
+      kind: "user",
+      id: m.id,
+      name: m.name,
+      avatar_url: m.avatar_url ?? null,
+      username: shared(m) ? m.username : undefined,
+    }));
   const roles: Suggestion[] = matching(
     query,
     (options.roles ?? []).filter((r) => r.mentionable || options.keywords),
@@ -338,22 +522,5 @@ export function mentionSuggestions(
         .filter((word) => word.startsWith(q))
         .map((kind) => ({ kind }))
     : [];
-  return [...users, ...roles, ...keywords].slice(0, options.limit ?? 8);
-}
-
-/** The draft after picking `pick` for the `@…` at `start`, and the caret. */
-export function insertMention(
-  text: string,
-  at: { start: number; query: string },
-  pick: Suggestion,
-): { text: string; caret: number } {
-  const word =
-    pick.kind === "user" || pick.kind === "role" ? pick.name : pick.kind;
-  const end = at.start + 1 + at.query.length;
-  const inserted = `@${word} `;
-  const rest = text.slice(end).replace(/^ /, "");
-  return {
-    text: text.slice(0, at.start) + inserted + rest,
-    caret: at.start + inserted.length,
-  };
+  return [...users, ...roles, ...keywords].slice(0, limit);
 }

@@ -49,6 +49,9 @@ import { openFeedbackDialog } from "../feedback/dialogStore.ts";
 import { useInstallation } from "../pwa/install.ts";
 import { mayReload } from "./reload.ts";
 import { useFeedbackStatus } from "../feedback/queries.ts";
+import { chat } from "../i18n/catalogs/chat.ts";
+import { openScheduled } from "../scheduled/dialogStore.ts";
+import { useScheduled } from "../scheduled/queries.ts";
 import "../feedback/feedback.css";
 import "./shell.css";
 
@@ -72,6 +75,7 @@ export function UserPanel({ contextId }: { contextId?: string }) {
   const feedback = feedbackStatus?.enabled === true;
   const unread = feedback && feedbackStatus.unread > 0;
   const waiting = useOperatorWaiting();
+  const schedules = Boolean(useScheduled().data);
   if (!user) return null;
 
   return (
@@ -132,12 +136,13 @@ export function UserPanel({ contextId }: { contextId?: string }) {
               unread={unread}
               waiting={waiting}
               onDone={closeAccountMenu}
-              onFeedback={() => {
+              schedules={schedules}
+              onDialog={(open) => {
                 // The popover closes first, and the avatar holds the focus,
                 // so the dialog hands it back there when it closes.
                 closeAccountMenu();
                 profileButton.current?.focus({ preventScroll: true });
-                openFeedbackDialog();
+                open();
               }}
             />
           </div>
@@ -168,23 +173,28 @@ function useOperatorWaiting(): number {
 }
 
 /** The account's entries under the status card: the presence modes
- * (#590), then profile, feedback, the desktop app on Windows and Linux,
- * operator, then the accounts signed in here (GEL-281) and signing out,
+ * (#590), then profile, scheduled messages, feedback, the desktop app on
+ * Windows and Linux, operator, then the accounts signed in here (GEL-281) and signing out,
  * each after a line. `waiting`: what is open in Betrieb. */
 export function AccountMenu({
   feedback,
   unread,
   waiting,
+  schedules,
   onDone,
-  onFeedback,
+  onDialog,
 }: {
   feedback: boolean;
   unread: boolean;
   waiting: number;
+  /** The server schedules messages (GEL-96). */
+  schedules: boolean;
   onDone: () => void;
-  onFeedback: () => void;
+  /** Runs `open` once the menu is out of the way. */
+  onDialog: (open: () => void) => void;
 }) {
   const t = useT(shell);
+  const tChat = useT(chat);
   const operator = useSession((state) => state.operator);
   const standalone = useInstallation((state) => state.standalone);
   const desktop = useInstallation((state) => state.desktop);
@@ -207,12 +217,22 @@ export function AccountMenu({
       >
         {t("userPanel.editProfile")}
       </Link>
+      {schedules ? (
+        <button
+          type="button"
+          role="menuitem"
+          className="shell-menu-item"
+          onClick={() => onDialog(openScheduled)}
+        >
+          {tChat("schedule.title")}
+        </button>
+      ) : null}
       {feedback ? (
         <button
           type="button"
           role="menuitem"
           className="shell-menu-item"
-          onClick={onFeedback}
+          onClick={() => onDialog(openFeedbackDialog)}
         >
           {t("userPanel.feedback")}
           {unread ? (

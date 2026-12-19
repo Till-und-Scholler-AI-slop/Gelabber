@@ -39,6 +39,7 @@ import { RouteErrorPage } from "../pages/RouteErrorPage.tsx";
 import { useWhatsNewNotice } from "../whatsNew/useWhatsNewNotice.ts";
 import { ConfirmHost } from "./ConfirmHost.tsx";
 import { ConnectionNotice } from "./ConnectionNotice.tsx";
+import { DropHint } from "./DropHint.tsx";
 import { NotificationOffer } from "./NotificationOffer.tsx";
 import { useOfferAtBottom } from "./offerPlacement.ts";
 import { VersionGate, VersionNotice } from "./VersionNotice.tsx";
@@ -57,6 +58,8 @@ import { shell } from "../i18n/catalogs/shell.ts";
 import { useOutbox } from "../messages/queries.ts";
 import { ReportHost } from "../reports/ReportDialog.tsx";
 import { useReportBridge } from "../reports/queries.ts";
+import { useScheduledBridge } from "../scheduled/queries.ts";
+import { ScheduledDialog } from "../scheduled/ScheduledDialog.tsx";
 
 function AuthenticatedRealtime() {
   useAuthenticatedSubscriptions();
@@ -68,6 +71,7 @@ function AuthenticatedRealtime() {
   useFriendsBridge();
   useRequestNoticeBridge();
   useBlocksBridge();
+  useScheduledBridge();
   useNoticeBridge();
   useOperatorBridge();
   useOperatorInboxBridge();
@@ -163,12 +167,14 @@ export function AppShell() {
       <Toasts>{offerAtBottom ? offer : null}</Toasts>
       <MessageToasts />
       <ConfirmHost />
+      <DropHint signedIn={user !== null} />
       {user ? (
         <NotificationSettingsHost key={`notifications-${user.id}`} />
       ) : null}
       {user ? <InvitePromptHost /> : null}
       {user ? <ReportHost key={`report-${user.id}`} /> : null}
       {user ? <FeedbackDialog key={`feedback-${user.id}`} /> : null}
+      {user ? <ScheduledDialog key={`scheduled-${user.id}`} /> : null}
       {user && workspace ? (
         <UsernamePrompt key={`username-${user.id}`} user={user} />
       ) : null}

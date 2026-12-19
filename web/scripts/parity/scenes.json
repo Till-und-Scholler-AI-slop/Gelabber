@@ -45,9 +45,55 @@
       "actions": [{ "say": "tom spiele 🎲 🎉 👍" }, { "wait": 1500 }]
     },
     {
+      "name": "message-server-emoji",
+      "path": "/s/{home}/c/{spiele}",
+      "user": "lena",
+      "before": "emoji lena home party",
+      "actions": [
+        { "say": "tom spiele react=:party: Freitag :party: geht klar" },
+        { "say": "mira spiele :party: :party:" },
+        { "wait": 1500 }
+      ]
+    },
+    {
+      "name": "server-settings-emoji",
+      "path": "/s/{home}/settings",
+      "user": "lena",
+      "before": "emoji lena home party",
+      "actions": [{ "link": "Emoji" }, { "wait": 300 }]
+    },
+    {
+      "name": "message-formatted",
+      "path": "/s/{home}/c/{spiele}",
+      "user": "lena",
+      "actions": [
+        {
+          "say": "tom spiele # Spieleabend\n## Was wir **brauchen**\n- Chips\n- Getränke\n  - Wasser\n  - Cola\n### Ablauf\n9. Aufbauen\n10. [Die Regeln](https://example.org/regeln) lesen\n-# Wer später kommt, sagt *kurz* Bescheid"
+        },
+        { "wait": 1500 }
+      ]
+    },
+    {
+      "name": "message-code",
+      "path": "/s/{home}/c/{spiele}",
+      "user": "lena",
+      "actions": [
+        {
+          "say": "tom spiele ```js\n// Wer ist dran?\nconst namen = [\"Lena\", \"Tom\"];\nfunction naechster(runde) {\n  return namen[runde % 2] ?? null;\n}\n```\n```diff\n-Freitag um 19 Uhr\n+Freitag um 20 Uhr\n```"
+        },
+        { "wait": 1500 }
+      ]
+    },
+    {
       "name": "other-server",
       "path": "/s/{evening}",
       "user": "lena"
+    },
+    {
+      "name": "channel-polls",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "actions": [{ "link": "allgemein" }, { "wait": 1500 }]
     },
     {
       "name": "dm-list",
@@ -2284,6 +2330,58 @@
           "wait": 1000
         }
       ]
+    },
+    {
+      "name": "emoji-picker-tones",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "actions": [
+        {
+          "click": "Emoji einfügen"
+        },
+        {
+          "wait": 1000
+        },
+        {
+          "click": "Menschen und Körper"
+        },
+        {
+          "wait": 500
+        },
+        {
+          "click": "Hautfarbe: Standard"
+        },
+        {
+          "wait": 500
+        }
+      ]
+    },
+    {
+      "name": "emoji-picker-phone",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "actions": [
+        {
+          "click": "Emoji einfügen"
+        },
+        {
+          "wait": 1000
+        },
+        {
+          "click": "Hautfarbe: Standard"
+        },
+        {
+          "click": "Mittel"
+        },
+        {
+          "click": "Menschen und Körper"
+        },
+        {
+          "wait": 500
+        }
+      ],
+      "webOnly": true,
+      "size": [390, 844]
     },
     {
       "name": "home-en",

@@ -78,13 +78,15 @@
     {
       "user_id": "00000000-0000-4000-8000-000000000004",
       "name": "Lena",
+      "username": "lena",
       "avatar_url": null,
       "joined_at": "2030-01-01T00:00:33.000001Z",
       "status_text": null,
       "accent_color": null,
       "avatar_decoration": null,
       "role_ids": [],
-      "role": "owner"
+      "role": "owner",
+      "deactivated": false
     }
   ],
   "roles": []

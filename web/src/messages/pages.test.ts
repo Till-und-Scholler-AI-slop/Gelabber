@@ -85,6 +85,10 @@ describe("message pages", () => {
     expect(isContinued(first, later)).toBe(false);
     expect(isContinued(first, other)).toBe(false);
     expect(isContinued(undefined, first)).toBe(false);
+    // A line the server wrote carries an author, but is nobody's (GEL-90).
+    const line = { ...soon, system: { kind: "poll_ended", params: {} } };
+    expect(isContinued(first, line)).toBe(false);
+    expect(isContinued(line, { ...soon, id: "d" })).toBe(false);
   });
 });
 

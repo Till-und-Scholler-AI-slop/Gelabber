@@ -299,8 +299,8 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             ContentAction::CopyCode(_, text) => {
                 crate::screens::chat::clipboard::copy(ui.ctx(), &text);
             }
-            // No server, no roles.
-            ContentAction::RoleCard(..) => {}
+            // No server, no roles or channels.
+            ContentAction::RoleCard(..) | ContentAction::OpenChannel(..) => {}
         }
     }
     ui.ctx().data_mut(|d| d.insert_temp(page_id(), state));
@@ -365,14 +365,17 @@ fn row(
     let column = (width - PAD_X - MARK - GAP - PAD_X).max(40.0);
     let names = HashMap::new();
     let roles = HashMap::new();
+    let channels = HashMap::new();
     let mentions = Mentions {
         names: &names,
         roles: &roles,
+        channels: &channels,
         me: None,
         everyone: false,
         mentions: &[],
         mention_roles: &[],
         replied: None,
+        own: None,
     };
     let laid = content::layout(ui, &message.content, column, &mentions, revealed, false);
     let name = line(ui, title, NAME, c.text, column);

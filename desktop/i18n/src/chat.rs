@@ -38,6 +38,7 @@ crate::strings! {
     list_start_invite = "Leute einladen" | "Invite people";
     day_today = "Heute" | "Today";
     day_yesterday = "Gestern" | "Yesterday";
+    day_tomorrow = "Morgen" | "Tomorrow";
     delete_title_own = "Nachricht löschen?" | "Delete message?";
     delete_message = "Das lässt sich nicht rückgängig machen." | "This can’t be undone.";
     delete_failed = "Nachricht nicht gelöscht." | "Message not deleted.";
@@ -93,6 +94,9 @@ crate::strings! {
     /// nothing is sent during a preview.
     composer_preview = "Vorschau: Hier wird nichts gesendet." | "Preview: nothing is sent here.";
     composer_show_unsent = "Anzeigen" | "Show";
+    /// The question before `@everyone` in a large server (GEL-340).
+    composer_notifies_send = "Senden" | "Send";
+    composer_notifies_edit = "Bearbeiten" | "Edit";
     /// The reply strip: `{name}` goes into the `<b>` piece.
     composer_reply_to = "Antwort an <b>{name}</b>" | "Replying to <b>{name}</b>";
     composer_reply_hint = "· Esc bricht ab" | "· Esc cancels";
@@ -100,13 +104,55 @@ crate::strings! {
     composer_drop_hint = "Loslassen zum Anhängen" | "Drop to attach";
     composer_attachments_label = "Anhänge" | "Attachments";
     composer_remove_file = "Anhang entfernen" | "Remove attachment";
+    /// The pencil on an attached file (GEL-307): its name, a picture's alt
+    /// text.
+    composer_edit_file = "Anhang bearbeiten" | "Edit attachment";
+    composer_file_name = "Dateiname" | "File name";
+    composer_file_name_required = "Gib einen Dateinamen ein." | "Enter a file name.";
+    composer_alt_text = "Beschreibung (Alt-Text)" | "Description (alt text)";
+    /// Files dragged over, and dropped on, what does not take them
+    /// (GEL-307).
+    drop_hint = "Zieh Dateien auf den Chat, um sie anzuhängen." | "Drop files on the chat to attach them";
+    drop_not_attached = "Nichts angehängt. Zieh Dateien auf den Chat."
+        | "Nothing attached. Drop files on the chat.";
     composer_dismiss_file_error = "Hinweis schließen" | "Dismiss note";
     composer_attach_file = "Datei anhängen" | "Attach file";
+    format_bold = "Fett" | "Bold";
+    format_italic = "Kursiv" | "Italic";
+    format_underline = "Unterstrichen" | "Underline";
+    format_strike = "Durchgestrichen" | "Strikethrough";
+    format_spoiler = "Spoiler" | "Spoiler";
+    format_code = "Code" | "Code";
+    format_quote = "Zitat" | "Quote";
     composer_insert_emoji = "Emoji einfügen" | "Insert emoji";
     composer_send_gif = "GIF senden" | "Send GIF";
+    composer_gif_with_files = "Ein GIF geht nicht zusammen mit Dateien." | "A GIF can’t go together with files.";
+    composer_files_with_gif = "Dateien gehen nicht zusammen mit einem GIF. Entferne zuerst das GIF."
+        | "Files can’t go together with a GIF. Remove the GIF first.";
+    /// "Bearbeiten" on an unsent message whose GIF or files have no room
+    /// beside what the composer holds.
+    composer_take_back_blocked = "Sende oder entferne zuerst, was hier angehängt ist."
+        | "Send or remove what is attached here first.";
+    composer_remove_gif = "GIF entfernen" | "Remove GIF";
     composer_gifs_off = "GIFs sind auf dieser Instanz ausgeschaltet." | "GIFs are switched off on this instance.";
     composer_send = "Senden" | "Send";
     composer_attach_as_text_file = "Als Textdatei anhängen" | "Attach as text file";
+
+    // Voice messages (GEL-309): the recorder in the composer and the player
+    // in the chat.
+    voice_message_record = "Sprachnachricht aufnehmen" | "Record voice message";
+    voice_message_in_call = "Während eines Anrufs kannst du keine Sprachnachricht aufnehmen."
+        | "You can’t record a voice message during a call.";
+    voice_message_recording = "Aufnahme läuft" | "Recording";
+    voice_message_limit = "Das Limit von 10 Minuten ist erreicht." | "You’ve reached the 10-minute limit.";
+    voice_message_failed = "Die Aufnahme ist fehlgeschlagen." | "The recording failed.";
+    /// A recording's file name, before ".ogg".
+    voice_message_file_name = "Sprachnachricht" | "Voice message";
+    audio_play = "Abspielen" | "Play";
+    audio_pause = "Pausieren" | "Pause";
+    /// The slider of a voice message or an audio file.
+    audio_position = "Position" | "Position";
+    audio_play_failed = "Die Datei konnte nicht abgespielt werden." | "Couldn’t play the file.";
 
     // Sending.
     send_running = "Dieser Sendeversuch läuft bereits oder ist nicht mehr vorhanden."
@@ -114,6 +160,7 @@ crate::strings! {
     send_wrong_channel = "Falscher Kanal für den Sendeversuch." | "Wrong channel for this send.";
     send_presign_failed = "Dateifreigabe fehlgeschlagen." | "Preparing the upload failed.";
     send_upload_failed = "Dateiübertragung fehlgeschlagen." | "File upload failed.";
+    send_upload_stopped = "Der Upload wurde abgebrochen." | "The upload was cancelled.";
     send_bind_failed = "Nachricht speichern fehlgeschlagen." | "Saving the message failed.";
     send_gif_gone = "Dieses GIF ist nicht mehr verfügbar." | "This GIF is no longer available.";
     send_gif_rate_limited = "Zu viele GIFs. Warte einen Moment." | "Too many GIFs. Wait a moment.";
@@ -122,6 +169,18 @@ crate::strings! {
     send_gone = "Diesen Kanal oder diese Unterhaltung gibt es nicht mehr, oder du hast keinen Zugriff mehr."
         | "This channel or conversation no longer exists, or you no longer have access to it.";
     send_too_long = "Die Nachricht ist zu lang." | "The message is too long.";
+    /// Why "s/old/new" or "+👍" did nothing (GEL-340).
+    text_command_no_own = "Nichts geändert: In den geladenen Nachrichten ist keine von dir."
+        | "Nothing changed: none of the loaded messages is yours.";
+    text_command_no_match = "Nichts geändert: Dieser Text steht nicht in deiner letzten Nachricht."
+        | "Nothing changed: your last message does not contain this text.";
+    text_command_empty = "Nichts geändert: Die Nachricht wäre danach leer."
+        | "Nothing changed: the message would be empty.";
+    text_command_unsent = "Die letzte Nachricht ist noch nicht gesendet."
+        | "The last message has not been sent yet.";
+    text_command_no_message = "Hier ist noch keine Nachricht zum Reagieren."
+        | "There is no message to react to yet.";
+    text_command_no_reactions = "Du kannst hier nicht reagieren." | "You can't react here.";
     /// An instance cap the server applied to a sent or edited message
     /// (`dropped_mentions`, GEL-154).
     send_dropped_named = "Nur die ersten 100 Erwähnungen wurden gesendet."
@@ -139,10 +198,54 @@ crate::strings! {
     upload_aborted = "Der Upload wurde abgebrochen." | "The upload was cancelled.";
     upload_failed = "Der Upload ist fehlgeschlagen." | "The upload failed.";
 
+    // Scheduled messages (GEL-96).
+    schedule_open = "Planen…" | "Schedule…";
+    schedule_menu = "Nachricht planen" | "Schedule message";
+    schedule_in_hour = "In 1 Stunde" | "In 1 hour";
+    schedule_tomorrow = "Morgen um 9:00" | "Tomorrow at 9:00";
+    schedule_monday = "Montag um 9:00" | "Monday at 9:00";
+    schedule_pick = "Datum und Uhrzeit wählen…" | "Pick date and time…";
+    schedule_pick_title = "Nachricht planen" | "Schedule message";
+    schedule_confirm = "Planen" | "Schedule";
+    schedule_move_title = "Nachricht verschieben" | "Reschedule message";
+    schedule_move_confirm = "Verschieben" | "Reschedule";
+    schedule_too_soon = "Wähle eine Zeit, die mindestens eine Minute in der Zukunft liegt."
+        | "Choose a time at least one minute from now.";
+    schedule_too_late = "Du kannst höchstens 30 Tage im Voraus planen."
+        | "You can schedule up to 30 days ahead.";
+    schedule_no_gif = "Ein GIF lässt sich nicht planen." | "A GIF cannot be scheduled.";
+    schedule_title = "Geplante Nachrichten" | "Scheduled messages";
+    schedule_empty = "Keine geplanten Nachrichten." | "No scheduled messages.";
+    schedule_is_reply = "Antwort" | "Reply";
+    /// A conversation of a kind this client does not know.
+    schedule_conversation = "Unterhaltung" | "Conversation";
+    schedule_gone_dm = "Gelöschte Unterhaltung" | "Deleted conversation";
+    schedule_send_now = "Jetzt senden" | "Send now";
+    schedule_reschedule = "Verschieben" | "Reschedule";
+    schedule_delete_title = "Geplante Nachricht löschen?" | "Delete scheduled message?";
+    schedule_delete_message = "Sie wird nicht gesendet." | "It will not be sent.";
+    schedule_gone = "Die Nachricht wurde inzwischen gesendet oder gelöscht."
+        | "The message was sent or deleted in the meantime.";
+    schedule_reason_no_access = "Du hast keinen Zugriff mehr auf diese Unterhaltung."
+        | "You no longer have access to this conversation.";
+    schedule_reason_no_permission = "Du durftest dort nicht schreiben."
+        | "You were not allowed to write there.";
+    schedule_reason_blocked = "Du hast diese Person blockiert." | "You have blocked this person.";
+    schedule_reason_message_request = "Deine Nachrichtenanfrage wurde noch nicht angenommen."
+        | "Your message request has not been accepted yet.";
+    schedule_reason_account_inactive = "Dein Konto war zu dieser Zeit nicht aktiv."
+        | "Your account was not active at that time.";
+    schedule_reason_files = "Eine Datei fehlt oder ist nicht erlaubt."
+        | "A file is missing or not allowed.";
+    schedule_reason_too_late = "Der Server war zu lange nicht erreichbar."
+        | "The server was unavailable for too long.";
+    schedule_reason_rejected = "Der Server hat sie abgelehnt." | "The server refused it.";
+    error_scheduled_full = "Du hast schon 25 geplante Nachrichten. Sende oder lösche zuerst eine."
+        | "You already have 25 scheduled messages. Send or delete one first.";
+
     // Attachments and the picture viewer.
     attachment_download = "Herunterladen" | "Download";
     attachment_download_started = "Download gestartet" | "Download started";
-    attachment_uploading = "Wird hochgeladen…" | "Uploading…";
     attachment_waiting = "Wartet" | "Waiting";
     attachment_image_failed = "Bild konnte nicht geladen werden." | "Couldn’t load the image.";
     attachment_reload = "Erneut laden" | "Reload";
@@ -156,7 +259,6 @@ crate::strings! {
     alt_badge = "ALT" | "ALT";
     alt_show = "Alt-Text anzeigen" | "Show alt text";
     alt_add = "Alt-Text hinzufügen" | "Add alt text";
-    alt_edit = "Alt-Text bearbeiten" | "Edit alt text";
     alt_title = "Bild beschreiben" | "Describe this picture";
     alt_hint = "Für alle, die das Bild nicht sehen können, etwa mit Screenreader." | "For everyone who can’t see the picture, for example with a screen reader.";
     alt_save_failed = "Alt-Text nicht gespeichert." | "Alt text not saved.";
@@ -187,6 +289,13 @@ crate::strings! {
     reactions_remove_user = "Entfernen" | "Remove";
 
     // Mentions and typing.
+    commands_about_gif = "Nach einem GIF suchen" | "Search for a GIF";
+    commands_about_spoiler = "Text als Spoiler senden" | "Send text as a spoiler";
+    commands_about_me = "Text kursiv senden" | "Send text in italics";
+    commands_about_shrug = "¯\\_(ツ)_/¯ an den Text anhängen" | "Add ¯\\_(ツ)_/¯ to the text";
+    commands_about_msg = "Direktnachricht an eine Person öffnen" | "Open a direct message with someone";
+    commands_unknown = "Diesen Befehl gibt es nicht" | "No such command";
+    commands_literal = "Mit // am Anfang wird der Text gesendet" | "Start with // to send the text";
     mention_list_label = "Erwähnen" | "Mention";
     mention_everyone = "Alle Mitglieder" | "All members";
     mention_here = "Alle, die gerade online sind" | "Everyone online right now";
@@ -194,6 +303,20 @@ crate::strings! {
     mention_unknown = "Unbekannt" | "Unknown";
     /// A role token of a role the server no longer has (GEL-107).
     mention_unknown_role = "unbekannte Rolle" | "unknown role";
+    /// A channel a message links that the reader does not see (GEL-338).
+    channel_unknown = "#unbekannter Kanal" | "#unknown channel";
+    time_insert = "Zeit einfügen" | "Insert time";
+    time_insert_button = "Einfügen" | "Insert";
+    time_hint = "Alle sehen die Zeit in ihrer eigenen Zeitzone."
+        | "Everyone sees the time in their own time zone.";
+    time_date = "Datum" | "Date";
+    time_clock = "Uhrzeit" | "Time";
+    time_clock_invalid = "Schreib die Uhrzeit wie 20:00." | "Write the time like 20:00.";
+    time_previous_month = "Vorheriger Monat" | "Previous month";
+    time_next_month = "Nächster Monat" | "Next month";
+    time_style = "Anzeige" | "Shown as";
+    time_style_date = "Datum und Uhrzeit" | "Date and time";
+    time_style_relative = "Abstand zu jetzt" | "Time from now";
     typing_someone = "Jemand" | "Someone";
 
     // GIFs.
@@ -205,6 +328,23 @@ crate::strings! {
     gif_failed = "GIFs konnten nicht geladen werden." | "Couldn’t load GIFs.";
     gif_more_failed = "Weitere GIFs konnten nicht geladen werden." | "Couldn’t load more GIFs.";
     gif_none = "Keine GIFs gefunden." | "No GIFs found.";
+    // Favourites and topics (GEL-351).
+    gif_favourites = "Favoriten" | "Favourites";
+    gif_fewer_favourites = "Weniger anzeigen" | "Show fewer";
+    gif_topics = "Themen" | "Topics";
+    gif_trending_title = "Angesagt" | "Trending";
+    /// The topics: the word is the search it runs.
+    gif_topic_hello = "Hallo" | "Hello";
+    gif_topic_lol = "lol" | "lol";
+    gif_topic_love = "Liebe" | "Love";
+    gif_topic_yes = "Ja" | "Yes";
+    gif_topic_no = "Nein" | "No";
+    gif_topic_thanks = "Danke" | "Thanks";
+    gif_topic_party = "Party" | "Party";
+    gif_topic_sad = "Traurig" | "Sad";
+    gif_star = "Zu Favoriten hinzufügen" | "Add to favourites";
+    gif_unstar = "Aus Favoriten entfernen" | "Remove from favourites";
+    gif_star_failed = "Der Favorit wurde nicht gespeichert." | "Couldn’t save the favourite.";
 
     // Search in a conversation, and a found message in its context.
     search_label = "Nachrichten suchen" | "Search messages";
@@ -366,6 +506,47 @@ pub fn send_upload_rate_limited_wait(time: &str) -> String {
     }
 }
 
+/// `schedule.waiting`: the messages of this conversation still to go out
+/// (GEL-96).
+pub fn schedule_waiting(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            "1 Nachricht geplant".to_owned(),
+            format!("{count} Nachrichten geplant"),
+        ),
+        Locale::En => plural(
+            count,
+            "1 message scheduled".to_owned(),
+            format!("{count} messages scheduled"),
+        ),
+    }
+}
+
+/// `schedule.failedCount`: named as scheduled, to keep them apart from the
+/// sends the composer lists as not sent.
+pub fn schedule_failed_count(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            "Geplant: 1 Nachricht konnte nicht gesendet werden".to_owned(),
+            format!("Geplant: {count} Nachrichten konnten nicht gesendet werden"),
+        ),
+        Locale::En => plural(
+            count,
+            "Scheduled: 1 message could not be sent".to_owned(),
+            format!("Scheduled: {count} messages could not be sent"),
+        ),
+    }
+}
+
+pub fn schedule_failed(reason: &str) -> String {
+    match get() {
+        Locale::De => format!("Konnte nicht gesendet werden: {reason}"),
+        Locale::En => format!("Could not be sent: {reason}"),
+    }
+}
+
 /// A send kept across a restart without its files, whose bytes the app
 /// does not keep: their names, joined (GEL-306).
 pub fn send_files_lost(names: &str) -> String {
@@ -462,6 +643,38 @@ pub fn menu_remove_reaction(emoji: &str) -> String {
     }
 }
 
+/// "Das benachrichtigt {count} Personen.", before `@everyone` (GEL-340).
+pub fn composer_notifies(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("Das benachrichtigt {count} Person."),
+            format!("Das benachrichtigt {count} Personen."),
+        ),
+        Locale::En => plural(
+            count,
+            format!("This notifies {count} person."),
+            format!("This notifies {count} people."),
+        ),
+    }
+}
+
+/// [`composer_notifies`] where it is at most that many.
+pub fn composer_notifies_up_to(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("Das benachrichtigt höchstens {count} Person."),
+            format!("Das benachrichtigt bis zu {count} Personen."),
+        ),
+        Locale::En => plural(
+            count,
+            format!("This notifies up to {count} person."),
+            format!("This notifies up to {count} people."),
+        ),
+    }
+}
+
 /// "{count} Nachricht(en) nicht gesendet".
 pub fn composer_unsent(count: u64) -> String {
     match get() {
@@ -500,6 +713,11 @@ pub fn composer_remove_file_label(name: &str) -> String {
         Locale::De => format!("{name} entfernen"),
         Locale::En => format!("Remove {name}"),
     }
+}
+
+/// "Anhang bearbeiten: {name}", a picked file's pencil.
+pub fn composer_edit_file_label(name: &str) -> String {
+    format!("{}: {name}", composer_edit_file())
 }
 
 /// "{count} Zeichen übrig".
@@ -549,6 +767,14 @@ pub fn composer_pasted_image_name(stamp: &str) -> String {
     match get() {
         Locale::De => format!("Bild-{stamp}"),
         Locale::En => format!("Image-{stamp}"),
+    }
+}
+
+/// "Wird hochgeladen … {percent} %", the file going up.
+pub fn attachment_uploading(percent: u8) -> String {
+    match get() {
+        Locale::De => format!("Wird hochgeladen … {percent} %"),
+        Locale::En => format!("Uploading … {percent} %"),
     }
 }
 
@@ -668,6 +894,31 @@ pub fn preview_play_titled_label(title: &str) -> String {
     }
 }
 
+/// A voice message of `millis` where another file is named: "Sprachnachricht
+/// (0:42)".
+pub fn voice_message(millis: u32) -> String {
+    let length = audio_length(millis.into());
+    match get() {
+        Locale::De => format!("Sprachnachricht ({length})"),
+        Locale::En => format!("Voice message ({length})"),
+    }
+}
+
+/// How long a recording is, "0:42": to the nearest second, at least one.
+pub fn audio_length(millis: u64) -> String {
+    audio_clock(((millis + 500) / 1000).max(1))
+}
+
+/// A place in a recording, "0:42" or "1:02:03".
+pub fn audio_clock(seconds: u64) -> String {
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
 /// A reaction chip's accessible name; `mine`: I reacted too.
 pub fn reactions_chip_label(emoji: &str, count: u64, mine: bool) -> String {
     match (get(), mine) {
@@ -723,6 +974,22 @@ pub fn gif_animation_label(label: &str) -> String {
     match get() {
         Locale::De => format!("{label}, Animation"),
         Locale::En => format!("{label}, animation"),
+    }
+}
+
+/// "Alle {count} Favoriten anzeigen".
+pub fn gif_all_favourites(count: u64) -> String {
+    match get() {
+        Locale::De => format!("Alle {count} Favoriten anzeigen"),
+        Locale::En => format!("Show all {count} favourites"),
+    }
+}
+
+/// "{label}, Favorit", a star's accessible name.
+pub fn gif_star_label(label: &str) -> String {
+    match get() {
+        Locale::De => format!("{label}, Favorit"),
+        Locale::En => format!("{label}, favourite"),
     }
 }
 

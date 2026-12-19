@@ -922,8 +922,9 @@ impl Notifier {
         let own = message.author.id == me;
         // Someone blocked raises nothing, not even a mention (#565): no
         // notification, no cue, no flash. The popup is held back where it
-        // is made (gelabber-client `commands.rs`).
-        if !own && state.blocks_user(message.author.id) {
+        // is made (gelabber-client `commands.rs`). Nor does a line of the
+        // server's (GEL-90).
+        if message.system.is_some() || (!own && state.blocks_user(message.author.id)) {
             return None;
         }
         let dm = event.s == channel;
@@ -1012,15 +1013,12 @@ impl Notifier {
         }
         let missed = self.missed.remove(&tag).unwrap_or(0);
         let label = label(state, event.s, channel, dm);
-        let text = crate::screens::chat::mentions::readable(
-            &crate::screens::chat::markdown::plain_text(&message.content),
+        let text = crate::screens::chat::poll::one_line(
+            &message,
             &names(state, event.s, channel, dm),
+            &crate::screens::chat::mentions::known_channels(state),
         );
-        let preview = rules::preview_text(
-            &text,
-            !message.attachments.is_empty(),
-            message.gif.is_some(),
-        );
+        let preview = rules::preview_text(&text, &message.attachments, message.gif.is_some());
         let text = rules::notification_text(
             hides_content(state),
             &message.author.name,
@@ -1222,7 +1220,7 @@ mod tests {
 
     fn state(me: Uuid) -> State {
         let user: User = serde_json::from_value(json!({
-            "id": me, "email": "lena@example.org", "name": "Lena",
+            "id": me, "email": "lena@example.org", "name": "Lena", "username": "lena", "username_chosen": true,
             "created_at": "2026-01-01T00:00:00Z", "locale": "de",
         }))
         .unwrap();
@@ -1324,7 +1322,7 @@ mod tests {
         let jonas = gelabber_client::FriendPerson {
             id: Uuid::new_v4(),
             name: "Jonas".into(),
-            username: None,
+            username: "jonas".into(),
             avatar_url: None,
         };
         let dm = Uuid::new_v4();
@@ -1626,7 +1624,8 @@ mod tests {
                 "kind": "voice", "created_at": "2026-10-01T00:00:00Z",
             }],
             "members": [{
-                "user_id": ada, "name": "Ada", "avatar_url": null,
+                "user_id": ada, "name": "Ada", "username": "ada", "deactivated": false,
+                "avatar_url": null,
                 "role_ids": [], "joined_at": "2026-10-01T00:00:00Z", "role": "member",
             }],
         }))
@@ -1771,7 +1770,7 @@ mod tests {
         let jonas = gelabber_client::FriendPerson {
             id: Uuid::new_v4(),
             name: "Jonas".into(),
-            username: None,
+            username: "jonas".into(),
             avatar_url: None,
         };
         st.request_arrive(Incoming, RequestKind::Friend, jonas);
@@ -2143,7 +2142,8 @@ mod tests {
         let mut detail = detail(server, channel);
         detail.members = vec![
             serde_json::from_value(json!({
-                "user_id": me, "name": "Lena", "avatar_url": null,
+                "user_id": me, "name": "Lena", "username": "lena", "deactivated": false,
+                "avatar_url": null,
                 "joined_at": "2026-10-01T00:00:00Z", "status_text": null,
                 "accent_color": null, "avatar_decoration": null, "role": "member",
                 "role_ids": [role], "timeout_until": null,

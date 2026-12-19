@@ -346,7 +346,9 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
                 "\x20 messages/servers/       deine Nachrichten in Serverkanälen, je Server und\n\
                  \x20                         Kanal, auch in Servern, die du verlassen hast\n\
                  \x20 messages/dms/           deine Direktnachrichten, je Unterhaltung\n\
-                 \x20 reactions.json          deine Reaktionen\n",
+                 \x20 scheduled_messages.json deine geplanten Nachrichten, wenn du welche hast\n\
+                 \x20 reactions.json          deine Reaktionen\n\
+                 \x20 poll_votes.json         deine Stimmen in Umfragen\n",
             ),
             (
                 "Gesendete Dateien",
@@ -375,7 +377,9 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
                 "\x20 messages/servers/       your messages in server channels, per server and\n\
                  \x20                         channel, also in servers you have left\n\
                  \x20 messages/dms/           your direct messages, per conversation\n\
-                 \x20 reactions.json          your reactions\n",
+                 \x20 scheduled_messages.json your scheduled messages, if you have any\n\
+                 \x20 reactions.json          your reactions\n\
+                 \x20 poll_votes.json         your votes in polls\n",
             ),
             (
                 "Files you sent",
@@ -566,7 +570,9 @@ mod tests {
                 "profile/",
                 "messages/servers/",
                 "messages/dms/",
+                "scheduled_messages.json",
                 "reactions.json",
+                "poll_votes.json",
                 "files/",
                 "feedback.json",
                 "feedback/",

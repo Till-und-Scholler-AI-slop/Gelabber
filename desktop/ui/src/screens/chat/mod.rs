@@ -4,46 +4,70 @@
 
 pub(crate) mod alt_text;
 pub(crate) mod attachments;
+mod calendar;
 pub mod clipboard;
+mod code_tokens;
+mod commands;
 mod composer;
 pub(crate) mod content;
 mod context;
+mod draft_field;
+mod draft_look;
 mod emoji;
+pub(crate) mod emoji_codes;
+mod emoji_tone;
 mod emoji_usage;
+mod field_menu;
 mod files;
+pub(crate) mod format_bar;
+mod formatting;
 mod gif;
 mod header;
 mod hold;
 mod invite_card;
+mod link_text;
 pub(crate) use header::members_toggle;
 mod list_keys;
 pub mod markdown;
+mod mass_mention;
 pub(crate) mod mentions;
 mod notice;
+pub(crate) mod own_emoji;
 mod pane;
 pub(crate) mod pictures;
 mod place;
+pub(crate) mod player;
+pub(crate) mod poll;
+mod poll_dialogs;
 mod reactions;
+mod recorder_bar;
 mod row;
+pub(crate) mod schedule;
 mod search;
 mod start_note;
+mod suggest;
+mod system;
+mod text_commands;
 pub mod time;
+mod time_dialog;
 
 mod actions;
 mod overlays;
 mod pages;
 
-use actions::{go_back, here, jump_to, pane_quick, row_action, settle_edit};
+use actions::{
+    go_back, here, jump_to, pane_quick, row_action, settle_edit, settle_reply, voice_file,
+};
 use overlays::overlays;
 #[cfg(test)]
 use overlays::{MenuEntry, MenuRights, menu_entries};
 pub use pages::{channel_page, dm_page, voice_chat};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use egui::{Rect, Ui, pos2, vec2};
-use gelabber_client::Client;
+use gelabber_client::{Client, ServerEmoji, TypingStyle};
 use gelabber_i18n::{chat as texts, common};
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -51,12 +75,14 @@ use uuid::Uuid;
 use crate::app::AppCtx;
 use crate::text::{Block, TextStyle};
 use crate::theme::Theme;
-use crate::widgets::Presence;
+use crate::widgets::{Presence, TYPING_DOTS, typing_dots};
 /// The composer's text field in a channel (the floating view's tests).
 #[cfg(test)]
 pub(crate) use composer::edit_id as composer_field;
-use composer::{ComposerAction, ComposerInput, ComposerState};
+use composer::{ComposerAction, ComposerInput, ComposerState, ReplyCheck};
+pub use composer::{Replying, Unsent};
 use mentions::Member;
+use own_emoji::OwnEmoji;
 use pane::{ListAction, ListInput, PaneState, Start};
 use row::RowAction;
 
@@ -82,11 +108,15 @@ struct ChatState {
     /// The account data's epoch the GIF status was asked in, and when that
     /// ask was seen to fail.
     gifs_asked: Option<(u64, Option<std::time::Instant>)>,
+    /// As `gifs_asked`, for the favourite GIFs.
+    gif_favourites_asked: Option<(u64, Option<std::time::Instant>)>,
     /// As `gifs_asked`, for the upload quota with the server's attachment
     /// limits (GEL-614).
     limits_asked: Option<(u64, Option<std::time::Instant>)>,
     /// The conversation shown last and the frame it was shown in.
     shown: Option<(Uuid, u64)>,
+    /// The page a recording and what plays belong to (GEL-309).
+    voice_page: Option<VoicePage>,
     /// The signed-in account all of this belongs to.
     account: Option<Uuid>,
     /// A message to show when its conversation opens next (the overview's
@@ -138,6 +168,21 @@ fn ensure_workspace(client: &Client, chat: &mut ChatState) {
     let now = std::time::Instant::now();
     if ask_again(&mut chat.gifs_asked, epoch, unknown, failed, now) {
         client.load_gif_status();
+    }
+    let (unknown, failed) = client.with_state(|s| {
+        let on = s.gifs.as_ref().is_some_and(|g| g.favourites);
+        let unknown = on && s.gif_favourites.is_none();
+        (
+            unknown && s.op("gif_favourites").is_none(),
+            unknown
+                && matches!(
+                    s.op("gif_favourites"),
+                    Some(gelabber_client::OpState::Failed(_))
+                ),
+        )
+    });
+    if ask_again(&mut chat.gif_favourites_asked, epoch, unknown, failed, now) {
+        client.load_gif_favourites();
     }
     // The composer's limits come with the upload quota; until it is here,
     // or while it fails, the defaults, and the server refuses the rest.
@@ -199,6 +244,35 @@ fn ask_again(
     }
 }
 
+/// A page with players.
+#[derive(Clone, Debug, PartialEq)]
+enum VoicePage {
+    Conversation(Uuid),
+    /// Any page without a conversation, as a server's overview.
+    Other(crate::route::Route),
+}
+
+impl ChatState {
+    /// Leaving a page drops a recording and stops what plays.
+    fn voice_at(&mut self, call: &gelabber_call::Call, page: VoicePage) {
+        if self.voice_page.as_ref() != Some(&page) {
+            call.discard_recording();
+            call.stop_audio();
+            self.voice_page = Some(page);
+        }
+    }
+}
+
+/// After the pages of a pass: the one at `route` showed no conversation.
+pub fn voice_left(ctx: &egui::Context, call: &gelabber_call::Call, route: &crate::route::Route) {
+    let state = chat_state(ctx);
+    let mut chat = state.lock();
+    let frame = ctx.cumulative_frame_nr();
+    if chat.shown.is_none_or(|(_, at)| at != frame) {
+        chat.voice_at(call, VoicePage::Other(route.clone()));
+    }
+}
+
 /// Another account signed in: the chat's drafts, files, hits and lists of
 /// the one before are dropped, not shown to it or stored as its own.
 pub fn switch_account(ctx: &egui::Context, user: Uuid) {
@@ -220,26 +294,30 @@ pub fn switch_account(ctx: &egui::Context, user: Uuid) {
     }
 }
 
-/// The unsent texts per conversation (messages/drafts.ts keeps them across
-/// restarts; the desktop app stores them).
-pub fn drafts(ctx: &egui::Context) -> HashMap<Uuid, String> {
+/// The unsent texts per conversation with what they answer
+/// (messages/drafts.ts keeps them across restarts; the desktop app stores
+/// them).
+pub fn drafts(ctx: &egui::Context) -> HashMap<Uuid, Unsent> {
     chat_state(ctx)
         .lock()
         .composers
         .iter()
         .filter(|(_, c)| !c.draft.is_empty())
-        .map(|(id, c)| (*id, c.draft.clone()))
+        .map(|(id, c)| {
+            let (text, reply) = (c.draft.clone(), c.reply.clone());
+            (*id, Unsent { text, reply })
+        })
         .collect()
 }
 
 /// The conversations with an unsent draft (`hasDraft`: text beyond
-/// whitespace, or files), for the sidebars' pencil.
+/// whitespace, files or a GIF), for the sidebars' pencil.
 pub fn with_drafts(ctx: &egui::Context) -> std::collections::HashSet<Uuid> {
     chat_state(ctx)
         .lock()
         .composers
         .iter()
-        .filter(|(_, c)| !c.draft.trim().is_empty() || !c.files.is_empty())
+        .filter(|(_, c)| !c.draft.trim().is_empty() || !c.files.is_empty() || c.gif.is_some())
         .map(|(id, _)| *id)
         .collect()
 }
@@ -256,14 +334,25 @@ pub fn editing(ctx: &egui::Context) -> bool {
         .is_some_and(|pane| pane.editing.is_some())
 }
 
-/// Puts stored texts back where this run has none yet.
-pub fn restore_drafts(ctx: &egui::Context, drafts: HashMap<Uuid, String>) {
+/// The server's largest file and message (GEL-614); the defaults until the
+/// upload quota is read.
+fn attachment_limits(s: &gelabber_client::State) -> gelabber_client::AttachmentLimits {
+    s.upload_quota
+        .as_ref()
+        .map(gelabber_client::UploadQuota::attachment_limits)
+        .unwrap_or_default()
+}
+
+/// Puts stored drafts back where this run has none yet.
+pub fn restore_drafts(ctx: &egui::Context, drafts: HashMap<Uuid, Unsent>) {
     let state = chat_state(ctx);
     let mut chat = state.lock();
-    for (channel, text) in drafts {
+    for (channel, unsent) in drafts {
         let composer = chat.composers.entry(channel).or_default();
         if composer.draft.is_empty() {
-            composer.draft = text;
+            composer.draft = unsent.text;
+            composer.reply_check = unsent.reply.as_ref().map(ReplyCheck::of);
+            composer.reply = unsent.reply;
         }
     }
 }
@@ -373,6 +462,8 @@ struct Conversation {
     can_everyone: bool,
     /// The members and, in a server, its roles (GEL-107).
     members: Vec<Member>,
+    /// The server's own emoji (GEL-349); none in a DM.
+    emoji: Vec<ServerEmoji>,
     peer: Option<DmPeer>,
     muted: bool,
     /// Who the `@…` suggestions offer: `members`, or in a channel limited
@@ -409,6 +500,18 @@ enum Closed {
     PeerDeleted,
 }
 
+/// The list goes to its end; a context shown for a jump closes.
+fn show_latest(
+    pane: &mut PaneState,
+    contexts: &mut HashMap<Uuid, context::ContextState>,
+    channel: Uuid,
+) {
+    pane.go_latest();
+    if contexts.get(&channel).is_some_and(|x| x.query.is_none()) {
+        contexts.remove(&channel);
+    }
+}
+
 /// Whether the close button of a voice channel's chat was pressed.
 fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool {
     let theme = Theme::of(ui.ctx());
@@ -439,6 +542,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             // The note on files left out goes with the page, as on the
             // web, where the composer is mounted afresh (GEL-8).
             composer.set_file_error(None);
+            composer.asked = None;
         }
         // Opened, the conversation takes what is typed next (GEL-143).
         chat.composers.entry(channel).or_default().open_focus = true;
@@ -446,6 +550,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         chat.gif = Default::default();
     }
     chat.shown = Some((channel, frame));
+    chat.voice_at(app.call, VoicePage::Conversation(channel));
     // A request no page took up in time is dropped, as on the web: a
     // later visit opens as usual. A link within the open conversation
     // leaves a way back.
@@ -459,6 +564,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         .with_state(|s| s.me().map(|u| u.id))
         .unwrap_or_default();
     let names = mentions::names(&conv.members);
+    let channels = client.with_state(mentions::known_channels);
+    let own = OwnEmoji {
+        list: &conv.emoji,
+        images: app.images,
+    };
     // The server's roles for their mentions (GEL-107); a DM has none.
     let roles: HashMap<Uuid, content::RoleTag> = conv
         .server
@@ -591,6 +701,10 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     // The composer's field is 16 in from its pane: a pane 4 wider on each
     // side (clipped to the column) puts it 12 in.
     let composer_inset = if column { -4.0 } else { 0.0 };
+    let online: Option<HashSet<Uuid>> = conv
+        .server
+        .filter(|_| conv.can_everyone)
+        .and_then(|id| client.with_state(|s| Some(s.presence.get(&id)?.keys().copied().collect())));
     // Composer height first: the list gives way to it.
     let composer_input = ComposerInput {
         channel,
@@ -607,21 +721,29 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         held: conv.held.as_deref(),
         preview: conv.preview_writes,
         can_send_files: conv.can_send_files,
+        // A server before v0.23 has no polls; remove the flag in v0.24.
+        polls: client.http().polls() && conv.request.is_none(),
         gifs,
+        images: app.images,
         members: &conv.members,
         me: Some(me),
         keywords: conv.server.is_some() && conv.can_everyone,
+        online: online.as_ref(),
         unsent,
         mentionable: &conv.mentionable,
         page_height: page.height(),
-        limits: client.with_state(|s| {
-            s.upload_quota
-                .as_ref()
-                .map(gelabber_client::UploadQuota::attachment_limits)
-                .unwrap_or_default()
-        }),
+        limits: client.with_state(attachment_limits),
+        schedules: client
+            .with_state(|s| s.scheduled.is_some())
+            .then(|| client.http().server_now()),
+        recorder: app.call.has_voice_messages().then(|| app.call.recorder()),
+        in_call: app.call.with_state(gelabber_call::in_call),
     };
+    for (id, state) in &mut chat.composers {
+        schedule::settle(state, client, *id);
+    }
     let composer_state = chat.composers.entry(channel).or_default();
+    settle_reply(ui.ctx(), composer_state, client, channel);
     // A message request (#563): the peer's waits for an answer in a bar
     // instead of the composer; the user's own says what may still go.
     let incoming = conv
@@ -642,6 +764,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             );
             (block, note)
         });
+    // A recording ends with its bar, which alone can stop it: a right lost
+    // meanwhile, a timeout or a closed DM takes it away.
+    let records = conv.can_send && conv.can_send_files;
+    if !records || incoming.is_some() || conv.closed.is_some() {
+        app.call.discard_recording();
+    }
     let note_h = note.as_ref().map_or(0.0, |(b, _)| b.height() + 8.0);
     let composer_h = if incoming.is_some() || conv.closed.is_some() {
         crate::screens::shell::friends::BAR_HEIGHT
@@ -653,6 +781,13 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             page.width() - 2.0 * composer_inset,
         ) + note_h
     };
+    // How many messages are scheduled here, over whatever is below.
+    let scheduled = if conv.preview {
+        schedule::Line::default()
+    } else {
+        schedule::Line::of(client, channel)
+    };
+    let composer_h = composer_h + scheduled.height();
     // `.lr-toast-space` between the typing bar and the composer.
     let toasts = crate::toasts::space(ui.ctx());
     let room = toasts + toasts.min(12.0);
@@ -674,7 +809,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     let now = client.http().server_now();
     conversation_keys(ui, chat, channel);
     let pane_state = chat.panes.entry(channel).or_default();
-    settle_edit(pane_state, client, &conv);
+    settle_edit(ui.ctx(), pane_state, client, &conv);
     let searching = chat
         .searches
         .get_mut(&channel)
@@ -707,6 +842,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             me,
             names: &names,
             roles: &roles,
+            channels: &channels,
+            own,
             can_send: conv.can_send,
             can_react: conv.can_react,
             can_moderate: conv.can_moderate,
@@ -714,6 +851,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             start: conv.start.clone(),
             now,
             images: app.images,
+            call: app.call,
             http: client.http(),
             client,
             invites: &chat.invites,
@@ -721,6 +859,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             // A context's rows have no bar.
             quick: &[],
             shift: false,
+            members: &conv.members,
             mentionable: &conv.mentionable,
             author_roles: &author_roles,
             keywords: conv.server.is_some() && conv.can_everyone,
@@ -748,7 +887,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             client,
             channel,
             s,
-            (&names, &roles),
+            (&names, &roles, &channels, own),
             me,
             now,
         ) {
@@ -775,6 +914,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             me,
             names: &names,
             roles: &roles,
+            channels: &channels,
+            own,
             can_send: conv.can_send,
             can_react: conv.can_react,
             can_moderate: conv.can_moderate,
@@ -782,12 +923,14 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             start: conv.start.clone(),
             now,
             images: app.images,
+            call: app.call,
             http: client.http(),
             client,
             invites: &chat.invites,
             fold: conv.server.is_some(),
             quick: &quick,
             shift,
+            members: &conv.members,
             mentionable: &conv.mentionable,
             author_roles: &author_roles,
             keywords: conv.server.is_some() && conv.can_everyone,
@@ -797,8 +940,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     }
 
     // Typing bar.
-    let typing = client.with_state(|s| s.typing_text(channel, std::time::Instant::now()));
-    paint_typing(ui, typing_rect, &typing);
+    let (typing, style) = client.with_state(|s| {
+        let now = std::time::Instant::now();
+        (s.typing_text(channel, now), s.typing_style_in(channel, now))
+    });
+    ui.painter().rect_filled(typing_rect, 0.0, c.bg);
+    paint_typing(ui, typing_rect.shrink2(vec2(22.0, 0.0)), &typing, style);
     // The floating Live ends above it, clear of the toasts under it, and
     // hands its focus to the composer when it goes (GEL-147).
     let composer_field =
@@ -806,7 +953,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     crate::screens::voice::floating::set_floor(ui.ctx(), typing_rect.top(), composer_field);
 
     // Composer.
-    let composer_rect = Rect::from_min_max(pos2(page.left(), page.bottom() - composer_h), page.max);
+    let line_rect = Rect::from_min_size(
+        pos2(page.left(), page.bottom() - composer_h),
+        vec2(page.width(), scheduled.height()),
+    );
+    let composer_rect = Rect::from_min_max(line_rect.left_bottom(), page.max);
     let composer_state = chat.composers.entry(channel).or_default();
     let composer_actions = match (&conv.closed, incoming) {
         (Some(Closed::Blocked(dm)), _) => {
@@ -837,6 +988,9 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                     pos2(composer_rect.left() + 16.0, composer_rect.top() + 4.0),
                 );
             }
+            if composer::takes_files(ui.ctx(), &composer_input) {
+                crate::drops::chat_takes(ui.ctx(), page);
+            }
             composer::show(
                 ui,
                 composer_rect.shrink2(vec2(composer_inset, 0.0)),
@@ -845,6 +999,17 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             )
         }
     };
+    if scheduled.height() > 0.0 {
+        // The toasts sit above it, as above the composer.
+        crate::toasts::set_anchor(ui.ctx(), line_rect.union(composer_rect));
+        match scheduled.show(ui, line_rect.shrink2(vec2(composer_inset, 0.0)), channel) {
+            Some(schedule::Pressed::ShowList) => {
+                crate::screens::shell::overlays::open_scheduled(ui.ctx());
+            }
+            Some(schedule::Pressed::StopUpload) => client.stop_scheduling(channel),
+            None => {}
+        }
+    }
     // `.lr-message-pane.is-drop-target`: a dashed accent outline 6px inside.
     if composer::dropping(ui.ctx(), &composer_input) {
         let r = page.shrink(6.0 + 1.0);
@@ -948,22 +1113,59 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     }
     let pane_state = chat.panes.entry(channel).or_default();
     let composer_state = chat.composers.entry(channel).or_default();
+    let mut edited = None;
     for action in composer_actions {
         match action {
-            ComposerAction::Send { text, reply, files } => {
-                if files.is_empty() {
+            ComposerAction::Send {
+                text,
+                reply,
+                files,
+                gif,
+            } => {
+                if let Some(gif) = gif {
+                    client.send_gif(channel, &text, *gif, reply);
+                } else if files.is_empty() {
                     client.send_message(channel, &text, reply);
                 } else {
                     client.send_files(channel, &text, files, reply);
                 }
-                pane_state.go_latest();
-                if chat
-                    .contexts
-                    .get(&channel)
-                    .is_some_and(|x| x.query.is_none())
-                {
-                    chat.contexts.remove(&channel);
+                show_latest(pane_state, &mut chat.contexts, channel);
+            }
+            ComposerAction::Replace { find, by } => {
+                match text_commands::replace(client, pane_state, &conv, me, &find, &by) {
+                    Ok(id) => {
+                        edited = Some(id);
+                        composer_state.clear_draft();
+                        client.stop_typing();
+                    }
+                    Err(why) => app.toasts.notify(why.text()),
                 }
+            }
+            ComposerAction::React(emoji) => {
+                let now = ui.input(|i| i.time);
+                match text_commands::react(ui.ctx(), client, pane_state, &conv, me, &emoji, now) {
+                    Ok(()) => {
+                        show_latest(pane_state, &mut chat.contexts, channel);
+                        composer_state.clear_draft();
+                        client.stop_typing();
+                    }
+                    Err(why) => app.toasts.notify(why.text()),
+                }
+            }
+            ComposerAction::Schedule {
+                text,
+                reply,
+                files,
+                at,
+            } => client.schedule_message(channel, &text, files, reply, at),
+            ComposerAction::Record => app.call.start_recording(),
+            ComposerAction::DiscardRecording => app.call.discard_recording(),
+            ComposerAction::SendRecording(reply) => {
+                let sender = client.clone();
+                app.call.finish_recording(move |recording| {
+                    sender.send_files(channel, "", vec![voice_file(recording)], reply);
+                });
+                show_latest(pane_state, &mut chat.contexts, channel);
             }
             ComposerAction::Typing(text) => client.typing_input(channel, &text),
             ComposerAction::StopTyping => client.stop_typing(),
@@ -973,16 +1175,26 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                         h.messages
                             .iter()
                             .rev()
-                            .find(|m| m.author.id == me && m.gif.is_none())
+                            .find(|m| m.author.id == me && m.text_editable())
                             .map(|m| (m.id, m.content.clone()))
                     })
                 });
                 if let Some((id, content)) = last
                     && conv.can_send
                 {
-                    pane_state.start_edit(id, mentions::from_wire(&content, &conv.members));
+                    pane_state.edit_message(id, &content, &conv.members);
                     pane_state.focus = Some(id);
                 }
+            }
+            ComposerAction::Gif(search) => {
+                composer_state.gif_open = true;
+                chat.gif = gif::GifState::searching(&search);
+            }
+            ComposerAction::Message(name) => {
+                crate::screens::shell::dialogs::open_new_message_to(ui.ctx(), &name);
+            }
+            ComposerAction::Poll(question) => {
+                composer_state.poll = Some(poll_dialogs::CreatePoll::new(&question));
             }
             ComposerAction::ShowUnsent => {
                 let first = client.with_state(|s| {
@@ -995,7 +1207,10 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             }
         }
     }
-    let _ = composer_state;
+
+    if let Some(id) = edited {
+        jump_to(chat, client, channel, id, None);
+    }
 
     let overlay_open = overlay_open(ui.ctx(), chat, channel);
     overlays(ui, app, &conv, chat, me);
@@ -1010,7 +1225,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         let edit_id = egui::Id::unique(("gelabber-composer", channel));
         let was_in = ui.memory(|m| m.has_focus(edit_id) || m.had_focus_last_frame(edit_id));
         let empty = chat.composers.get(&channel).is_none_or(|c| {
-            c.draft.is_empty() && c.files.is_empty() && c.reply.is_none() && c.file_error.is_none()
+            c.draft.is_empty()
+                && c.files.is_empty()
+                && c.gif.is_none()
+                && c.reply.is_none()
+                && c.file_error.is_none()
         });
         if was_in
             && empty
@@ -1069,10 +1288,15 @@ fn overlay_open(ctx: &egui::Context, chat: &ChatState, channel: Uuid) -> bool {
         p.menu.is_some()
             || p.lightbox.is_some()
             || p.alt.is_some()
+            || p.edit_ui.time.is_some()
             || p.picker.is_some()
             || p.edit_ui.emoji_open
             || p.confirm_delete.is_some()
-    }) || composer.is_some_and(|c| c.alt.is_some() || c.gif_open || c.emoji_open)
+            || p.confirm_end_poll.is_some()
+            || p.poll_voters.is_some()
+    }) || composer.is_some_and(|c| {
+        c.alt.is_some() || c.time.is_some() || c.poll.is_some() || c.gif_open || c.emoji_open
+    })
         // A dialog over the page (quick switcher, profile…) owns Esc.
         || ctx.memory(|m| m.top_modal_layer().is_some())
         // So does a menu or popover, also one drawn after the page (the
@@ -1141,53 +1365,43 @@ fn consume_plain(input: &mut egui::InputState, key: egui::Key) -> bool {
     input.events.len() != before
 }
 
-fn paint_typing(ui: &Ui, rect: Rect, text: &str) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    ui.painter().rect_filled(rect, 0.0, c.bg);
-    if text.is_empty() {
-        return;
-    }
-    let t = ui.input(|i| i.time) as f32;
-    let mut x = rect.left() + 22.0;
-    for i in 0..3 {
-        // 1.2s: 0.35 → 1 and 2px up at 30%, staggered by 0.15s.
-        let phase = ((t - i as f32 * 0.15) / 1.2).rem_euclid(1.0);
-        let k = if phase < 0.3 {
-            phase / 0.3
-        } else if phase < 0.6 {
-            1.0 - (phase - 0.3) / 0.3
-        } else {
-            0.0
-        };
-        let alpha = 0.35 + 0.65 * k;
-        ui.painter().circle_filled(
-            pos2(x + 2.0, rect.center().y - 2.0 * k),
-            2.0,
-            c.muted.gamma_multiply(alpha),
-        );
-        x += 7.0;
-    }
-    x += 7.0 - 3.0;
+/// The typing line: the dots in `style` before `text`, nothing without one.
+pub(crate) fn paint_typing(ui: &Ui, rect: Rect, text: &str, style: Option<TypingStyle>) {
+    let Some(style) = style else { return };
+    let c = Theme::of(ui.ctx()).c;
+    let left = pos2(rect.left(), rect.center().y);
+    typing_dots(ui, left, style, c.muted);
+    let x = left.x + TYPING_DOTS.x + 7.0;
     let mut job = crate::text::job(
         text,
         TextStyle::new(12.0, 400.0, 1.5),
         c.muted,
-        Some(rect.right() - 22.0 - x),
+        Some(rect.right() - x),
     );
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     let block = Block::new(ui, job, TextStyle::new(12.0, 400.0, 1.5));
     block.paint(ui.painter(), pos2(x, rect.center().y - 9.0));
-    ui.ctx().request_repaint();
 }
 
+#[cfg(test)]
+mod tests_gifs;
+#[cfg(test)]
+mod tests_helpers;
 #[cfg(test)]
 mod tests_jumps;
 #[cfg(test)]
 mod tests_links;
 #[cfg(test)]
 mod tests_moderation;
+#[cfg(test)]
+mod tests_polls;
+#[cfg(test)]
+mod tests_schedule;
+#[cfg(test)]
+mod tests_uploads;
+#[cfg(test)]
+mod tests_voice;
 
 #[cfg(test)]
 mod tests;

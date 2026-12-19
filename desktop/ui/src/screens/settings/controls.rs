@@ -1302,7 +1302,7 @@ fn too_large() -> String {
     gelabber_i18n::settings::image_too_large().into()
 }
 
-fn unreadable() -> String {
+pub fn unreadable() -> String {
     gelabber_i18n::settings::image_unreadable().into()
 }
 
@@ -1347,16 +1347,21 @@ fn prepare_image(bytes: &[u8], w: u32, h: u32) -> Result<(Vec<u8>, &'static str)
     let resized = cropped
         .resize_exact(w, h, image::imageops::FilterType::Lanczos3)
         .to_rgba8();
-    let opaque = resized.pixels().all(|p| p[3] == 255);
+    encode_image(resized)
+}
+
+/// The picture as it is uploaded: JPEG when opaque, else PNG.
+pub fn encode_image(picture: image::RgbaImage) -> Result<(Vec<u8>, &'static str), String> {
+    let opaque = picture.pixels().all(|p| p[3] == 255);
     let mut out = std::io::Cursor::new(Vec::new());
     if opaque {
-        let rgb = image::DynamicImage::ImageRgba8(resized).to_rgb8();
+        let rgb = image::DynamicImage::ImageRgba8(picture).to_rgb8();
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85)
             .encode_image(&rgb)
             .map_err(|_| unreadable())?;
         Ok((out.into_inner(), "image/jpeg"))
     } else {
-        image::DynamicImage::ImageRgba8(resized)
+        image::DynamicImage::ImageRgba8(picture)
             .write_to(&mut out, image::ImageFormat::Png)
             .map_err(|_| unreadable())?;
         Ok((out.into_inner(), "image/png"))

@@ -29,6 +29,7 @@ async fn session_bootstrap_issues_csrf_cookie_without_user(pool: PgPool) {
     assert_eq!(first.body["user"], Value::Null);
     // Signed out too, the clients learn who has to update (GEL-283).
     assert_eq!(first.body["server_version"], gelabber_api::SERVER_VERSION);
+    assert_eq!(first.body["polls"], true);
     let token = first.body["csrf_token"].as_str().unwrap().to_owned();
     assert_eq!(token.len(), 64);
     let cookie = first.set_cookie(CSRF).expect("csrf cookie issued");
@@ -113,6 +114,7 @@ async fn register_validates_inline(pool: PgPool) {
     assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(res.body["fields"]["password"], "required");
     assert_eq!(res.body["fields"]["name"], "required");
+    assert_eq!(res.body["fields"]["username"], "required");
 }
 
 /// Display-name and quoted forms all reach one inbox; registration takes
@@ -599,7 +601,7 @@ async fn server_invite(founder: &mut Client, server: &str, body: Value) -> Strin
 }
 
 async fn register_with(client: &mut Client, email: &str, codes: Value) -> common::Response {
-    let mut body = json!({ "email": email, "password": INVITED_PASSWORD, "name": "Neu" });
+    let mut body = json!({ "email": email, "password": INVITED_PASSWORD, "name": "Neu", "username": common::unused_username("Neu") });
     for (key, value) in codes.as_object().unwrap() {
         body[key] = value.clone();
     }
@@ -906,12 +908,12 @@ fn register_bodies_print_their_codes_redacted() {
         email: "ada@example.com".into(),
         password: "geheim".into(),
         name: "Ada".into(),
-        username: None,
+        username: "ada".into(),
         locale: None,
         invitation: Some("k7m2p9qrs4tx".into()),
         server_invite: Some("kkkkkkkkkkkk".into()),
-        accept_terms: Some(true),
-        age_confirmed: None,
+        accept_terms: true,
+        age_confirmed: false,
     };
     let printed = format!("{body:?}");
     assert!(
@@ -960,7 +962,7 @@ async fn consent_of(pool: &PgPool, email: &str) -> (bool, bool) {
 }
 
 async fn register_agreeing(client: &mut Client, email: &str, agreed: Value) -> common::Response {
-    let mut body = json!({ "email": email, "password": INVITED_PASSWORD, "name": "Neu" });
+    let mut body = json!({ "email": email, "password": INVITED_PASSWORD, "name": "Neu", "username": common::unused_username("Neu") });
     for (key, value) in agreed.as_object().unwrap() {
         body[key] = value.clone();
     }
@@ -970,7 +972,7 @@ async fn register_agreeing(client: &mut Client, email: &str, agreed: Value) -> c
 }
 
 /// GEL-251: the account stores when it accepted the published terms; a
-/// client that showed no such line, or a v0.21 one, records nothing.
+/// client that showed no such line records nothing.
 #[sqlx::test]
 async fn registration_records_when_the_terms_were_accepted(pool: PgPool) {
     let mut client = Client::new(pool.clone());
@@ -997,8 +999,7 @@ async fn registration_records_when_the_terms_were_accepted(pool: PgPool) {
 }
 
 /// GEL-251: with `API_MIN_AGE` the instance names the age, refuses an
-/// unconfirmed one and stores when it was confirmed. A v0.21 client sends
-/// no answer and still registers, until v0.23.
+/// unconfirmed one and stores when it was confirmed.
 #[sqlx::test]
 async fn a_minimum_age_must_be_confirmed(pool: PgPool) {
     let state = common::state_with(pool.clone(), &[("API_MIN_AGE", "16")]);
@@ -1008,14 +1009,14 @@ async fn a_minimum_age_must_be_confirmed(pool: PgPool) {
         .await;
     assert_eq!(res.body, json!({ "mode": "open", "min_age": 16 }));
 
-    let res = register_agreeing(
-        &mut client,
-        "ada@example.com",
+    for unconfirmed in [
         json!({ "accept_terms": true, "age_confirmed": false }),
-    )
-    .await;
-    assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
-    assert_eq!(res.body["fields"], json!({ "age_confirmed": "required" }));
+        json!({}),
+    ] {
+        let res = register_agreeing(&mut client, "ada@example.com", unconfirmed).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(res.body["fields"], json!({ "age_confirmed": "required" }));
+    }
 
     let res = register_agreeing(
         &mut client,
@@ -1025,9 +1026,4 @@ async fn a_minimum_age_must_be_confirmed(pool: PgPool) {
     .await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     assert_eq!(consent_of(&pool, "ada@example.com").await, (true, true));
-
-    let mut older = fresh(&state).await;
-    let res = register_agreeing(&mut older, "bob@example.com", json!({})).await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    assert_eq!(consent_of(&pool, "bob@example.com").await, (false, false));
 }

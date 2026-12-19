@@ -29,6 +29,17 @@ export const STEP_DOWN_MS = 15_000;
 // build, PR #1337; a sixth failed in the fixture's first frames, before the
 // loss); one host and a fixed loss pattern, no WAN claim.
 export const RECOVERY_MS = 60_000;
+// How long the other viewer holds the top spatial and temporal layer before
+// the loss. A viewer without loss can still step down while its estimate
+// ramps up: one did 3.6 s after it got there, none did later
+// (docs/v0.23-receive-loss-ramp-up-measurement.md, GEL-652). The lossy viewer
+// does not hold it: its estimate would grow, and it then stepped down after
+// up to 11 s of loss, once not within STEP_DOWN_MS.
+export const SETTLED_MS = 5_000;
+// The window for each viewer's ramp-up, once it decodes: an allowance, not a
+// measured time. The slowest viewer got to the top layer 10.9 s after its
+// first layer report, and one that steps down climbs and holds again.
+const RAMP_UP_MS = 45_000;
 // An interruption, which the issue rules out ("without an interruption"):
 // a viewer's decoded frames stand still for longer than this. The fixture
 // sends 10 frames a second (probe.mjs).
@@ -99,19 +110,18 @@ async function viewerLayer() {
     (r) => r.type === "inbound-rtp" && r.kind === "video" && ssrcs.has(r.ssrc),
   );
   const layers = state.layers?.get(source.consumerId);
+  const forwarded = layers?.generation === source.generation ? layers : null;
   const row = rows.length === 1 ? rows[0] : null;
   // mediasoup probes for a higher estimate with padding on SSRC 1234, which
-  // mediasoup-client receives on its "probator" track.
+  // mediasoup-client receives on its "probator" MID.
   const probation = [...(await source.pc.getStats()).values()].find(
     (r) => r.type === "inbound-rtp" && r.ssrc === 1234,
   );
   return {
     present: true,
     at: Date.now(),
-    spatial:
-      layers?.generation === source.generation
-        ? (layers.spatialLayer ?? null)
-        : null,
+    spatial: forwarded?.spatialLayer ?? null,
+    temporal: forwarded?.temporalLayer ?? null,
     width: row?.frameWidth ?? null,
     frames: row?.framesDecoded ?? null,
     packets: row?.packetsReceived ?? null,
@@ -142,6 +152,23 @@ const read = (actor) => nativeEvaluate(actor, viewerLayer);
 
 const onTopLayer = (s, top) =>
   s.present && s.spatial === top.spatial && s.width === top.width;
+
+/** On the top spatial and temporal layer, and no other layer report for
+ * `heldMs`. */
+export const rampedUp = (s, top, heldMs = 0) =>
+  onTopLayer(s, top) &&
+  s.temporal === top.temporal &&
+  s.at - s.layerHistory.at(-1)[2] >= heldMs;
+
+/** Milliseconds from a viewer's first layer report to its first on the top
+ * spatial and temporal layer, null without one. */
+export function rampUpMs(history, top) {
+  const arrived = history.find(
+    ([spatial, temporal]) =>
+      spatial === top.spatial && temporal === top.temporal,
+  );
+  return arrived ? arrived[2] - history[0][2] : null;
+}
 
 /** Follows one viewer across a phase, sample by sample: `holds` must hold
  * of every sample, else it fails with `code`, and its decoded frames must
@@ -270,10 +297,11 @@ async function measure(h, f, options, viewers) {
   const steady = await relayedViewer(h, f, "SteadyWatch", viewers);
   await begin(f, { displaySize: SCREEN, watch: false });
   const sized = { ...options, widths: [320, 640, 1280] };
-  for (const viewer of [lossy, steady]) {
+  async function startWatching(viewer) {
     await click(viewer.actor, "Zuschauen");
     await progress(viewer.actor, sized);
   }
+  await startWatching(steady);
   const publisher = await nativeEvaluate(f.owner, publisherLayers);
   check(
     publisher?.encodings.length === 3 &&
@@ -282,26 +310,33 @@ async function measure(h, f, options, viewers) {
     { publisher },
   );
   // The full-size layer; the publisher turns it on once its upload allows.
-  const top = { spatial: 2, width: SCREEN[0] };
-  const onTop = (s) => onTopLayer(s, top);
+  const top = { spatial: 2, temporal: 2, width: SCREEN[0] };
+  const ready = (probe, accept, code) =>
+    until(probe, accept, code, RAMP_UP_MS).catch(async (error) => {
+      if (error instanceof CheckFailure)
+        error.metrics = {
+          ...error.metrics,
+          top,
+          publisher: await nativeEvaluate(f.owner, publisherLayers),
+        };
+      throw error;
+    });
+  const settled = (s) => rampedUp(s, top, SETTLED_MS);
   // mediasoup starts each viewer on the top layer (attach.rs).
-  const before = await until(
+  await ready(
+    () => read(steady.actor),
+    settled,
+    "fixture-other-viewer-not-settled-on-top-layer",
+  );
+  await startWatching(lossy);
+  const before = await ready(
     async () => ({
       lossy: await read(lossy.actor),
       other: await read(steady.actor),
     }),
-    (both) => onTop(both.lossy) && onTop(both.other),
+    (both) => rampedUp(both.lossy, top) && settled(both.other),
     "fixture-viewers-not-on-top-layer",
-    15_000,
-  ).catch(async (error) => {
-    if (error instanceof CheckFailure)
-      error.metrics = {
-        ...error.metrics,
-        top,
-        publisher: await nativeEvaluate(f.owner, publisherLayers),
-      };
-    throw error;
-  });
+  );
   check(
     before.lossy.relayedCandidates > 0 &&
       before.other.relayedCandidates > 0 &&
@@ -423,7 +458,7 @@ async function measure(h, f, options, viewers) {
   const back = await pollWindow(
     RECOVERY_MS,
     () => poll(otherAfter, lossyAfter),
-    (s) => onTop(s) && s.frames > stepped.frames,
+    (s) => onTopLayer(s, top) && s.frames > stepped.frames,
   ).catch((error) => evidence(error, recoveryEvidence()));
   // Reached only by a lossy viewer that kept decoding below the top layer
   // for the whole window (GEL-489).
@@ -438,6 +473,12 @@ async function measure(h, f, options, viewers) {
     codec: before.lossy.codec,
     top,
     before,
+    // The other viewer's includes the publisher's own ramp-up when
+    // `publisher` shows that its upper layers had not started yet.
+    rampUpMs: {
+      lossy: rampUpMs(before.lossy.layerHistory, top),
+      other: rampUpMs(before.other.layerHistory, top),
+    },
     stepped,
     steppedMs,
     recovered,

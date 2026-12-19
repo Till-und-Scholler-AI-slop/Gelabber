@@ -589,7 +589,7 @@ async fn malformed_links_are_refused_without_touching_accounts(pool: PgPool) {
 async fn mails_follow_the_account_language(pool: PgPool) {
     let (state, mailer) = mail_state(pool);
     let mut ada = client(&state).await;
-    let register = |locale: &'static str, password: &'static str| json!({ "email": ADA, "password": password, "name": "Ada", "locale": locale });
+    let register = |locale: &'static str, password: &'static str| json!({ "email": ADA, "password": password, "name": "Ada", "username": common::unused_username("Ada"), "locale": locale });
 
     let res = post(&mut ada, "/api/auth/register", register("en", PASSWORD)).await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
@@ -727,7 +727,7 @@ async fn with_mail_only_a_new_or_pending_account_uses_an_invitation(pool: PgPool
         let state = state.clone();
         async move {
             let mut client = client(&state).await;
-            let mut body = json!({ "email": email, "password": PASSWORD, "name": "Neu" });
+            let mut body = json!({ "email": email, "password": PASSWORD, "name": "Neu", "username": common::unused_username("Neu") });
             if let Some(code) = code {
                 body["invitation"] = json!(code);
             }

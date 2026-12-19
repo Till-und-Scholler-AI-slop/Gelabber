@@ -1,5 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import {
+  memo,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -11,6 +12,7 @@ import { ApiError } from "../api/client.ts";
 import { scopeGeneration, useUserId } from "../auth/scope.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import { useLocalDay } from "../lib/localDay.ts";
 import { contextPage, contextRows, type ContextParam } from "./contextPages.ts";
 import type { Anchor } from "./messageJump.ts";
 import type { Message } from "./types.ts";
@@ -58,6 +60,7 @@ export function MessageContextView({
   onJoin?: (anchor: Anchor) => void;
 }) {
   const t = useT(chat);
+  const day = useLocalDay();
   const userId = useUserId(),
     generation = scopeGeneration();
   const list = useRef<HTMLDivElement | null>(null);
@@ -285,34 +288,13 @@ export function MessageContextView({
             </p>
           ) : null}
           {rows?.map((message) => (
-            <article
+            <ContextRow
               key={message.id}
-              data-message-id={message.id}
-              tabIndex={message.id === target ? -1 : undefined}
-              aria-label={
-                message.id === target
-                  ? t("context.foundLabel", {
-                      name: personName(message.author),
-                    })
-                  : undefined
-              }
-              className={
-                message.id === target
-                  ? "mx-1 rounded border-2 outline-none"
-                  : ""
-              }
-              style={
-                message.id === target
-                  ? {
-                      borderColor: "var(--lr-accent)",
-                      background:
-                        "color-mix(in srgb, var(--lr-accent) 12%, transparent)",
-                    }
-                  : undefined
-              }
-            >
-              {renderMessage(message)}
-            </article>
+              message={message}
+              found={message.id === target}
+              day={day}
+              renderMessage={renderMessage}
+            />
           ))}
           {query.isFetchNextPageError ? (
             <PageFailed
@@ -329,6 +311,46 @@ export function MessageContextView({
     </section>
   );
 }
+
+/** Memoised: the view holds every row it has read, and renders each time it
+ * starts and ends reading a page. */
+const ContextRow = memo(function ContextRow({
+  message,
+  found,
+  renderMessage,
+}: {
+  message: Message;
+  /** The message the view frames. */
+  found: boolean;
+  /** Only to render the row's times again when the date changes. */
+  day: string;
+  renderMessage: (message: Message) => ReactNode;
+}) {
+  const t = useT(chat);
+  return (
+    <article
+      data-message-id={message.id}
+      tabIndex={found ? -1 : undefined}
+      aria-label={
+        found
+          ? t("context.foundLabel", { name: personName(message.author) })
+          : undefined
+      }
+      className={found ? "mx-1 rounded border-2 outline-none" : ""}
+      style={
+        found
+          ? {
+              borderColor: "var(--lr-accent)",
+              background:
+                "color-mix(in srgb, var(--lr-accent) 12%, transparent)",
+            }
+          : undefined
+      }
+    >
+      {renderMessage(message)}
+    </article>
+  );
+});
 
 function PageFailed({ text, retry }: { text: string; retry: () => void }) {
   const t = useT(chat);
