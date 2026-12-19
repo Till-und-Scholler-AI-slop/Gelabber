@@ -10,6 +10,7 @@ import {
   type LinkedChannel,
   type MentionMember,
 } from "../messages/mentions.ts";
+import type { ServerEmoji } from "../servers/types.ts";
 import { asGif, type Message } from "../messages/types.ts";
 
 type EditDraftState = {
@@ -91,8 +92,9 @@ export function takeEditFocus(messageId: string): boolean {
   return true;
 }
 
-/** Opens the edit of the last message `meId` may edit, its mentions and channels readable;
- *  returns its id, or null when there is none. */
+/** Opens the edit of the last message `meId` may edit, its mentions,
+ *  channels and the server's `emoji` readable; returns its id, or null when
+ *  there is none. */
 export function editLast(
   channelId: string,
   items: readonly Message[],
@@ -100,13 +102,14 @@ export function editLast(
   members: readonly MentionMember[],
   roles: readonly MentionMember[] = [],
   channels: readonly LinkedChannel[] = [],
+  emoji: readonly ServerEmoji[] = [],
 ): string | null {
   const message = lastEditable(items, meId);
   if (!message) return null;
   openEdit(
     channelId,
     message.id,
-    fromWire(message.content, members, roles, channels),
+    fromWire(message.content, members, roles, channels, emoji),
   );
   return message.id;
 }

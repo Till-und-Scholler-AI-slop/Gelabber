@@ -22,6 +22,7 @@ import {
   messagePing,
 } from "../components/mentionRenderer.tsx";
 import { useMentions } from "../components/mentionContext.ts";
+import { useServerEmoji } from "../components/serverEmojiContext.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { personName } from "../components/personName.ts";
@@ -50,6 +51,7 @@ export function MessageSearch({
   const userId = useUserId();
   const { members, roles, me } = useMentions();
   const channels = useKnownChannels();
+  const serverEmoji = useServerEmoji();
   const generation = scopeGeneration();
   // The hit opened in its context, until the query changes underneath it.
   const [opened, setOpened] = useState<{ q: string; id: string } | null>(null);
@@ -148,6 +150,7 @@ export function MessageSearch({
                     members,
                     roles,
                     channels,
+                    serverEmoji,
                   ) || t("notify.file"),
               })}
               className="lr-search-hit"

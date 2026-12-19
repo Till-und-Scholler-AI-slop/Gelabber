@@ -2,9 +2,9 @@
 // read allgemein and nothing else, so spiele, musik and the DM stay unread.
 // Opening a channel marks it read, so both shot tools call this before every
 // scene; otherwise each run would change what the next one sees. Themes
-// (say.mjs theme), notification settings, the language (a scene's
-// `locale`) and Google sign-in (say.mjs oidc-*) go back to the seeded ones too,
-// Lena's and Kai's signed-in devices to the reference's fixed ones, and no
+// (say.mjs theme), notification settings, the servers' own emoji (say.mjs
+// emoji), the language (a scene's `locale`) and Google sign-in (say.mjs oidc-*)
+// go back to the seeded ones too, Lena's and Kai's signed-in devices to the reference's fixed ones, and no
 // fixture account has a data export (say.mjs export). Feedback goes back to the
 // seeded entries and threads: anything a scene added is deleted, and Tom's
 // reply is unread again.
@@ -56,6 +56,8 @@ update users set password_hash = (select password_hash from users
                                   where id in (${people}) and password_hash is not null limit 1)
 where id in (${people}) and password_hash is null;
 delete from user_identities where user_id in (${people});
+-- A server's own emoji (say.mjs emoji); the trigger queues its picture.
+delete from server_emoji;
 delete from oidc_results where subject = 'parity-neu';
 -- Signed-in devices: Lena's two other devices of the reference, and nothing
 -- else; the scene's own sign-in adds the current one.

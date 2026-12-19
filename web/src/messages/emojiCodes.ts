@@ -10,10 +10,13 @@ import { create } from "zustand";
 import { inOpenFence } from "../components/composerEnter.ts";
 import { loadEnglishNames } from "../components/emojiNames.ts";
 import type { Locale } from "../i18n/locale.ts";
+import type { ServerEmoji } from "../servers/types.ts";
 import codes from "./emoji-codes.json";
 import type { EmojiEntry, Glyph } from "./emojiData.ts";
 import { shortName } from "./emojiTitles.ts";
 import { proseSpans } from "./markdown.ts";
+import { BLOCKS_EMOJI_CODE, matching } from "./mentions.ts";
+import { parseEmojiToken } from "./serverEmoji.ts";
 import type { Typed } from "./typed.ts";
 
 /** How many emoji the list shows. */
@@ -135,14 +138,22 @@ export function useEmojiIndex(wanted: boolean): Loaded {
   return useLoaded((state) => (wanted ? state : NOT_WANTED));
 }
 
+const TWO_LETTERS = /^\p{L}{2}/u;
+
 /** The `:…` being typed at the caret: a colon after a space or at the start
- * of a line, and at least two letters, so "12:30" is none. None in code and
- * after a backslash, where nothing is converted either. */
-export function emojiAt(text: string, caret: number): Typed | null {
-  const match = /(?:^|[\s(]):(\p{L}{2}[\p{L}\p{N}_]{0,80})$/u.exec(
+ * of a line, and at least two letters, so "12:30" is none. With `server` the
+ * names of a server's own emoji count too, which may start with a digit or
+ * an underscore. None in code and after a backslash, where nothing is
+ * converted either. */
+export function emojiAt(
+  text: string,
+  caret: number,
+  server = false,
+): Typed | null {
+  const match = /(?:^|[\s(]):([\p{L}\p{N}_]{2,82})$/u.exec(
     text.slice(0, caret),
   );
-  if (!match) return null;
+  if (!match || !(server || TWO_LETTERS.test(match[1]))) return null;
   const start = caret - match[1].length - 1;
   const prose = proseSpans(text).some(
     ([from, to]) => start >= from && start < to,
@@ -160,6 +171,7 @@ export function searchEmoji(
   used: readonly string[],
   missing: ReadonlySet<string>,
 ): Entry[] {
+  if (!TWO_LETTERS.test(query)) return [];
   const word = `\n${query.toLowerCase()}`;
   const rank = (entry: Entry) => {
     if (entry.names.includes(`${word}\n`)) return 0;
@@ -183,11 +195,17 @@ export function searchEmoji(
     .map(({ entry }) => entry);
 }
 
+/** The server's own emoji whose name starts with `query`, then those whose
+ * name contains it. */
+export function searchServerEmoji(
+  emoji: readonly ServerEmoji[],
+  query: string,
+): ServerEmoji[] {
+  return matching(query.trim().replaceAll(":", ""), emoji);
+}
+
 const NAME = "[\\p{L}\\p{N}_+-]+";
 const CODE = new RegExp(`:(${NAME}):`, "uy");
-/** Before the colon of a `:name:`: not a word ("12:30:45"), and no other
- * colon ("std::ring::x"). */
-const BLOCKS_CODE = /[\p{L}\p{N}_:]/u;
 const MAY_CONVERT = new RegExp(`(?:^|[^\\p{L}\\p{N}_:]):${NAME}:`, "u");
 
 /** Whether `text` may hold a `:name:`, which takes the index to tell. */
@@ -195,18 +213,33 @@ export function mayHaveEmojiCode(text: string): boolean {
   return MAY_CONVERT.test(text);
 }
 
+/** What a picked `emoji` puts into a draft behind `before`: a server's own
+ * as `:name:`, with a space where that would be sent as text. */
+export function emojiForDraft(emoji: string, before: string): string {
+  const own = parseEmojiToken(emoji);
+  if (!own) return emoji;
+  return `${BLOCKS_EMOJI_CODE.test(before) ? " " : ""}:${own.name}:`;
+}
+
+/** A server's own emoji in wire text: the `:name:` inside it is no code. */
+const EMOJI_TOKEN = /<:\w{2,32}:[0-9a-f-]{36}>/iy;
+
+const NONE: ReadonlyMap<string, string> = new Map();
 const EMOTICONS = Object.entries(codes.emoticons);
 const ENDS_EMOTICON = /^(?:$|[\s.,!?])/;
 
 /** `text` as it is sent: every `:name:` that stands for one emoji in
  * `names` becomes it, and with `emoticons` so do ":)" and its like between
- * spaces. Code, links and what a backslash escapes stay as typed. */
+ * spaces. `server` holds the server's own emoji by their name in lower case,
+ * which come before any other of the same name. Code, links and what a
+ * backslash escapes stay as typed. */
 export function convertEmoji(
   text: string,
   names: ReadonlyMap<string, string | null> | undefined,
   emoticons: boolean,
+  server: ReadonlyMap<string, string> = NONE,
 ): string {
-  if (!names && !emoticons) return text;
+  if (!names && !emoticons && server.size === 0) return text;
   if (!/[:;<]/.test(text)) return text;
   let out = "";
   let copied = 0;
@@ -219,11 +252,21 @@ export function convertEmoji(
     };
     while (i < to) {
       const before = text[i - 1] ?? "";
-      if (text[i] === ":" && (copied === i || !BLOCKS_CODE.test(before))) {
+      EMOJI_TOKEN.lastIndex = i;
+      const token = EMOJI_TOKEN.exec(text);
+      if (token) {
+        i += token[0].length;
+        continue;
+      }
+      if (
+        text[i] === ":" &&
+        (copied === i || !BLOCKS_EMOJI_CODE.test(before))
+      ) {
         CODE.lastIndex = i;
         const match = CODE.exec(text);
-        const emoji = match && names?.get(match[1].toLowerCase());
-        if (emoji && i + match[0].length <= to) {
+        const name = match?.[1].toLowerCase() ?? "";
+        const emoji = server.get(name) ?? names?.get(name);
+        if (match && emoji && i + match[0].length <= to) {
           put(emoji, match[0].length);
           continue;
         }

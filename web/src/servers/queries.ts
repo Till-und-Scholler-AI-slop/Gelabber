@@ -804,6 +804,57 @@ export function useServerIcon(serverId: string) {
   });
 }
 
+export type ServerEmojiChange =
+  | { kind: "add"; name: string; image: Blob }
+  | { kind: "rename"; id: string; name: string }
+  | { kind: "delete"; id: string };
+
+/** Adds, renames or deletes one of the server's own emoji (GEL-349). The
+ * others learn of it by the server's event; here it shows with the answer. */
+export function useChangeServerEmoji(serverId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (change: ServerEmojiChange) => {
+      const stamp = takeStamp();
+      switch (change.kind) {
+        case "add": {
+          const { name, image } = change;
+          const emoji = await remote.addServerEmoji(serverId, name, image);
+          return { emoji, stamp };
+        }
+        case "rename": {
+          const { id, name } = change;
+          const emoji = await remote.renameServerEmoji(serverId, id, name);
+          return { emoji, stamp };
+        }
+        case "delete":
+          await remote.deleteServerEmoji(serverId, change.id);
+          return { emoji: null, stamp };
+      }
+    },
+    onSuccess: ({ emoji, stamp }, change) => {
+      if (!stamp || !stampHolds(stamp)) return;
+      const id = change.kind === "add" ? emoji?.id : change.id;
+      refreshAudit(client, stamp, serverId);
+      patchDetail(
+        client,
+        stamp.userId,
+        stamp.generation,
+        serverId,
+        (detail) => ({
+          ...detail,
+          emoji: [
+            ...(detail.emoji ?? []).filter((other) => other.id !== id),
+            ...(emoji ? [emoji] : []),
+          ].sort((a, b) =>
+            a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1,
+          ),
+        }),
+      );
+    },
+  });
+}
+
 /** Deletes and leaves of servers share this key, so the list is read again
  * only once none of them is in flight. */
 const removeServerKey = ["servers", "remove"];

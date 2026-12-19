@@ -18,6 +18,14 @@ export function validateName(raw: string): FieldCode | null {
   return null;
 }
 
+export const EMOJI_NAME_MAX = 32;
+/** How many emoji of its own a server holds (GEL-349). */
+export const SERVER_EMOJI_MAX = 50;
+
+/** The name of a server's own emoji (GEL-349), without its colons. */
+export const validEmojiName = (name: string): boolean =>
+  /^[A-Za-z0-9_]{2,32}$/.test(name);
+
 /** The longest reason of a kick or ban, in characters (GEL-140). */
 export const REASON_MAX = 500;
 

@@ -15,8 +15,10 @@ import { useSession } from "../auth/store.ts";
 import type { MentionMember } from "../messages/mentions.ts";
 import { resetPendingMessages } from "../messages/pending.ts";
 import type { Message } from "../messages/types.ts";
+import type { ServerEmoji } from "../servers/types.ts";
 import { usePresenceStore } from "../ws/live.ts";
 import { MessagePane } from "./MessagePane.tsx";
+import { ServerEmojiContext } from "./serverEmojiContext.ts";
 import { useToasts } from "./toasts.ts";
 import "../index.css";
 import "./chat.css";
@@ -126,39 +128,44 @@ async function pane({
   members = [],
   canMentionEveryone = true,
   canReact = true,
+  serverEmoji = [],
 }: {
   members?: MentionMember[];
   canMentionEveryone?: boolean;
   canReact?: boolean;
+  serverEmoji?: ServerEmoji[];
 } = {}) {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   channels += 1;
   await render(
     <QueryClientProvider client={client}>
       <div style={{ height: 640, display: "flex", flexDirection: "column" }}>
-        <MessagePane
-          key={channels}
-          title={<h1>planung</h1>}
-          channelId="c1"
-          channelName="planung"
-          path="/s/s1/c/c1"
-          canSend
-          canSendFiles
-          canReact={canReact}
-          canMentionEveryone={canMentionEveryone}
-          members={members}
-          notify={{
-            scope: "channel",
-            id: "c1",
-            name: "#planung",
-            serverId: "s1",
-          }}
-        />
+        <ServerEmojiContext.Provider value={serverEmoji}>
+          <MessagePane
+            key={channels}
+            title={<h1>planung</h1>}
+            channelId="c1"
+            channelName="planung"
+            path="/s/s1/c/c1"
+            canSend
+            canSendFiles
+            canReact={canReact}
+            canMentionEveryone={canMentionEveryone}
+            members={members}
+            notify={{
+              scope: "channel",
+              id: "c1",
+              name: "#planung",
+              serverId: "s1",
+            }}
+          />
+        </ServerEmojiContext.Provider>
       </div>
     </QueryClientProvider>,
   );
   for (const { content } of history)
-    if (content) await expect.element(page.getByText(content)).toBeVisible();
+    if (content && !content.includes("<:"))
+      await expect.element(page.getByText(content)).toBeVisible();
   const field = page.getByRole("combobox", { name: "Nachricht an #planung" });
   await userEvent.fill(field, "");
   return field;
@@ -419,5 +426,57 @@ describe("+ and an emoji", () => {
     await expect.poll(notices).toEqual(["Du kannst hier nicht reagieren."]);
     await expect.element(field).toHaveValue("+👍");
     expect(requests).toEqual([]);
+  });
+});
+
+describe("a server's own emoji in a text command (GEL-349)", () => {
+  // Renamed from "party", which the messages still hold.
+  const id = "0190f7a2-0000-7000-8000-0000000000e1";
+  const serverEmoji = [
+    {
+      id,
+      name: "fest",
+      url: "data:,",
+      uploader_id: null,
+      created_at: "2026-12-19T10:00:00Z",
+    },
+  ];
+
+  it("reacts by its name, as the reaction that is there", async () => {
+    history = [
+      message("m1", "u2", "eins", {
+        reactions: [{ emoji: `<:party:${id}>`, user_ids: ["u2"] }],
+      }),
+    ];
+    const field = await pane({ serverEmoji });
+    await userEvent.fill(field, "+:fest:");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => requests.map(({ path }) => path))
+      .toEqual([`/api/messages/m1/reactions/<:party:${id}>`]);
+    await expect.element(field).toHaveValue("");
+  });
+
+  it("is replaced by its name", async () => {
+    history = [message("m1", "u1", `bis <:party:${id}>`)];
+    const field = await pane({ serverEmoji });
+    await userEvent.fill(field, "s/:fest:/dann");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() => requests.map(({ content }) => content))
+      .toEqual(["bis dann"]);
+  });
+
+  it("stays its name in the editor when the server refuses the edit", async () => {
+    history = [message("m1", "u1", `helo <:party:${id}>`)];
+    refuses = true;
+    const field = await pane({ serverEmoji });
+    await userEvent.fill(field, "s/helo/hallo");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .poll(() =>
+        [...document.querySelectorAll("textarea")].map(({ value }) => value),
+      )
+      .toContain("hallo :fest:");
   });
 });

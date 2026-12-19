@@ -139,6 +139,15 @@ it.each(["/me winkt", "/foo", "//x", "/home/x", "Hallo", "/"])(
   },
 );
 
+it("takes a message back as text that holds an emoji's name", () => {
+  const token = "<:party:0190f7a2-0000-7000-8000-0000000000e1>";
+  const wire = (text: string) => text.replace(":party:", token);
+  expect(planDraft(literalDraft("+:party:"), all, wire)).toEqual({
+    kind: "send",
+    text: ` +${token}`,
+  });
+});
+
 it.each(["s/alt/neu", "+👍"])("takes the message %s back as text", (text) => {
   const taken = plan(literalDraft(text));
   expect(taken.kind === "send" && taken.text.trim()).toBe(text);

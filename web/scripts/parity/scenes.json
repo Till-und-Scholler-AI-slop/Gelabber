@@ -45,6 +45,24 @@
       "actions": [{ "say": "tom spiele 🎲 🎉 👍" }, { "wait": 1500 }]
     },
     {
+      "name": "message-server-emoji",
+      "path": "/s/{home}/c/{spiele}",
+      "user": "lena",
+      "before": "emoji lena home party",
+      "actions": [
+        { "say": "tom spiele react=:party: Freitag :party: geht klar" },
+        { "say": "mira spiele :party: :party:" },
+        { "wait": 1500 }
+      ]
+    },
+    {
+      "name": "server-settings-emoji",
+      "path": "/s/{home}/settings",
+      "user": "lena",
+      "before": "emoji lena home party",
+      "actions": [{ "link": "Emoji" }, { "wait": 300 }]
+    },
+    {
       "name": "message-formatted",
       "path": "/s/{home}/c/{spiele}",
       "user": "lena",

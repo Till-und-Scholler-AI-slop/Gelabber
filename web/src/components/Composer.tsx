@@ -64,6 +64,8 @@ import {
 } from "./composerFocus.ts";
 import { DraftField } from "./DraftField.tsx";
 import { EmojiPickerLoader } from "./ReactionBar.tsx";
+import { useServerEmoji } from "./serverEmojiContext.ts";
+import { emojiForDraft } from "../messages/emojiCodes.ts";
 import { Modal } from "./Modal.tsx";
 import {
   CloseIcon,
@@ -301,7 +303,8 @@ export function Composer({
   );
   // The field shows `@Name`, `#name` and `:name:`; what is sent and counted
   // is `<@id>`, `<#id>` and the emoji.
-  const emojiCodes = useEmojiConversion(draft);
+  const serverEmoji = useServerEmoji();
+  const emojiCodes = useEmojiConversion(draft, serverEmoji);
   const named = useNamed(draft, suggestions.picked);
   const planOf = (text: string) =>
     planDraft(
@@ -574,7 +577,13 @@ export function Composer({
         fileNote.show(t("composer.takeBackBlocked"));
         return;
       }
-      const text = fromWire(attempt.content, members, roles, channels);
+      const text = fromWire(
+        attempt.content,
+        members,
+        roles,
+        channels,
+        serverEmoji,
+      );
       setDraft(draft.trim() ? `${draft}\n${text}` : literalDraft(text));
       setPasted(null);
       addFiles(attempt.files);
@@ -596,10 +605,13 @@ export function Composer({
   // Queued ones go by themselves once the connection is back.
   const unsent = attempts.filter((attempt) => attempt.status === "failed");
 
-  const insertText = (text: string) => {
+  /** `inserted` gets the draft up to the caret. */
+  const insertText = (inserted: string | ((before: string) => string)) => {
     const input = composerInput.current;
     const start = input?.selectionStart ?? draft.length;
     const end = input?.selectionEnd ?? draft.length;
+    const text =
+      typeof inserted === "string" ? inserted : inserted(draft.slice(0, start));
     const next = draft.slice(0, start) + text + draft.slice(end);
     setDraft(next);
     fileNote.close();
@@ -1048,7 +1060,7 @@ export function Composer({
             onSelect={(emoji, keepOpen) => {
               if (!keepOpen) setEmojiOpen(false);
               recordEmojiUse(emoji, "insert");
-              insertText(emoji);
+              insertText((before) => emojiForDraft(emoji, before));
             }}
           />
         ) : null}

@@ -171,6 +171,14 @@ const isRole: Check<ServerRole> = (value): value is ServerRole =>
   flag(value.mentionable) &&
   text(value.created_at);
 
+const isServerEmoji = (value: unknown) =>
+  record(value) &&
+  text(value.id) &&
+  text(value.name) &&
+  text(value.url) &&
+  textOrNull(value.uploader_id) &&
+  text(value.created_at);
+
 export const isServerDetail: Check<ServerDetail> = (
   value,
 ): value is ServerDetail =>
@@ -178,7 +186,9 @@ export const isServerDetail: Check<ServerDetail> = (
   listOf((value as Fields).categories, isCategory) &&
   listOf((value as Fields).channels, isChannel) &&
   listOf((value as Fields).members, isMember) &&
-  listOf((value as Fields).roles, isRole);
+  listOf((value as Fields).roles, isRole) &&
+  ((value as Fields).emoji === undefined ||
+    listOf((value as Fields).emoji, isServerEmoji));
 
 const isAuditPerson = (value: unknown) =>
   value === null ||

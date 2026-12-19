@@ -9,6 +9,7 @@ import type { chat } from "../i18n/catalogs/chat.ts";
 import { onlyEmojiCount } from "./emojiText.ts";
 import { linePrefix, parseInline, parseMessage } from "./markdown.ts";
 import { tokenSpans } from "./mentions.ts";
+import { parseEmojiToken } from "./serverEmoji.ts";
 import type { Typed } from "./typed.ts";
 
 /** What a draft does when it is sent. */
@@ -110,9 +111,8 @@ function textCommand(
     return { kind: "replace", find: wire(replace[1]), by: wire(replace[2]) };
   if (!draft.startsWith("+")) return null;
   const emoji = wire(draft).slice(1).trimEnd();
-  return emoji === emoji.trimStart() && onlyEmojiCount(emoji) === 1
-    ? { kind: "react", emoji }
-    : null;
+  const one = onlyEmojiCount(emoji) === 1 || parseEmojiToken(emoji) !== null;
+  return emoji === emoji.trimStart() && one ? { kind: "react", emoji } : null;
 }
 
 /** What sending `draft` does; with files or a GIF `attached`, a text command
@@ -139,13 +139,16 @@ export function planDraft(
 /** The draft that sends `text` as it is. */
 export function literalDraft(text: string): string {
   if (commandName(text)?.query || text.startsWith("//")) return `/${text}`;
-  // The space does not go out: a message is sent trimmed.
-  return textCommand(text, (typed) => typed) ? ` ${text}` : text;
+  // A `:name:` behind the "+" may become an emoji. The space does not go out:
+  // a message is sent trimmed.
+  return text.startsWith("+:") || textCommand(text, (typed) => typed)
+    ? ` ${text}`
+    : text;
 }
 
 /** `content` with `by` in the place of the first `find`, compared letter by
- * letter; null without one. What is only part of a mention's, a channel's or
- * a time's token is no match: nobody sees that text. */
+ * letter; null without one. What is only part of a mention's, a channel's,
+ * a time's or an emoji's token is no match: nobody sees that text. */
 export function replaceFirst(
   content: string,
   find: string,

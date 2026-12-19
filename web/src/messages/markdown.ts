@@ -9,8 +9,9 @@
 // outside quotes. Inline: **bold**, *italic* / _italic_, __underline__,
 // ~~strike~~, ||spoiler||, `code`, bare http(s) URLs, <url> (a link without
 // preview), [text](url) and [text](<url>), <@user-id> and <@&role-id>
-// mentions, <#channel-id>, times (<t:unix> and <t:unix:style>, GEL-338),
-// @everyone / @here and \-escapes. No tables or images.
+// mentions, <#channel-id>, times (<t:unix> and <t:unix:style>, GEL-338), a
+// server's own emoji (<:name:id>, GEL-349), @everyone / @here and
+// \-escapes. No tables or images.
 //
 // The desktop app has the same parser (desktop/ui/src/screens/chat/
 // markdown.rs); both are held to the trees in markdown.cases.json.
@@ -27,13 +28,17 @@ export type Inline =
   | { type: "role"; roleId: string }
   | { type: "everyone" | "here" }
   | { type: "channel"; channelId: string }
-  | TimeToken;
+  | TimeToken
+  | EmojiToken;
 
 /** How a time is written: the time of day, date and time, or the distance
  * from now. */
 export type TimeStyle = "t" | "f" | "R";
 /** A moment in Unix seconds, which every reader sees in their time zone. */
 export type TimeToken = { type: "time"; at: number; style: TimeStyle };
+
+/** A server's own emoji, with the name it had when it was written. */
+export type EmojiToken = { type: "emoji"; id: string; name: string };
 
 /** A list's first number as typed; null for bullets. */
 type ListStart = number | null;
@@ -68,6 +73,8 @@ const CHANNEL =
   /^<#([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})>/i;
 /** Discord's time, with each of its styles. */
 const TIME = /^<t:(-?\d{1,12})(?::([tTdDfFR]))?>/;
+const EMOJI =
+  /^<:([A-Za-z0-9_]{2,32}):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})>/i;
 // The word boundaries the server uses for mentions (#241).
 const KEYWORD = /^@(everyone|here)(?![\p{L}\p{N}_@-])/u;
 const KEYWORD_BEFORE = /[\p{L}\p{N}_@/-]/u;
@@ -514,15 +521,15 @@ export function parseInline(src: string, depth = 0, paint?: Paint): Inline[] {
   return out;
 }
 
-/** The mention, channel or time written in `<…>` at `i`. The server reads
- * the same (backend/api/src/messages/tokens.rs). */
+/** The mention, channel, time or server emoji written in `<…>` at `i`. The
+ * server reads the same (backend/api/src/messages/tokens.rs). */
 function tokenAt(
   src: string,
   i: number,
 ): { node: Inline; length: number } | null {
   if (src[i] !== "<") return null;
-  // Longer than the longest token, `<@&id>`.
-  const rest = src.slice(i, i + 48);
+  // As long as the longest token, `<:name:id>`.
+  const rest = src.slice(i, i + 72);
   const mention = MENTION.exec(rest);
   if (mention) {
     const id = mention[2].toLowerCase();
@@ -538,6 +545,12 @@ function tokenAt(
     return {
       node: { type: "channel", channelId: channel[1].toLowerCase() },
       length: channel[0].length,
+    };
+  const emoji = EMOJI.exec(rest);
+  if (emoji)
+    return {
+      node: { type: "emoji", id: emoji[2].toLowerCase(), name: emoji[1] },
+      length: emoji[0].length,
     };
   const time = TIME.exec(rest);
   if (!time) return null;
@@ -789,7 +802,8 @@ export function previewUrls(blocks: Block[], max = 3): string[] {
 }
 
 /** Inline text without its marks: a spoiler stays hidden as `▒▒▒`, and
- *  mentions, channels and times stay tokens for `readableMentions`. */
+ *  mentions, channels, times and server emoji stay tokens for
+ *  `readableMentions`. */
 function textOf(nodes: Inline[]): string {
   return nodes
     .map((node) => {
@@ -809,6 +823,8 @@ function textOf(nodes: Inline[]): string {
           return `<#${node.channelId}>`;
         case "time":
           return `<t:${node.at}:${node.style}>`;
+        case "emoji":
+          return `<:${node.name}:${node.id}>`;
         case "spoiler":
           return "▒▒▒";
         default:

@@ -3,6 +3,7 @@
 // into the conversation. Opened from the rail, with Strg/⌘+I and from the
 // overview's "{n} weitere Kanäle" (inboxView.ts).
 
+import { NO_SERVER_EMOJI, ServerEmojiContext } from "./serverEmojiContext.ts";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useId, useMemo, useRef } from "react";
 
@@ -295,11 +296,15 @@ function MentionRow({
           </span>
           <span className="inbox-mention__text">
             {message.content ? (
-              <MessageContent
-                content={message.content}
-                renderMention={renderMention}
-                interactive={false}
-              />
+              <ServerEmojiContext.Provider
+                value={detail?.emoji ?? NO_SERVER_EMOJI}
+              >
+                <MessageContent
+                  content={message.content}
+                  renderMention={renderMention}
+                  interactive={false}
+                />
+              </ServerEmojiContext.Provider>
             ) : (
               previewText(
                 "",

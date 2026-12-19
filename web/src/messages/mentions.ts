@@ -5,12 +5,14 @@
 // mentioned (backend/api/src/messages/mentions.rs) and sends the result with
 // the message as `mentions` / `mention_everyone` / `mention_roles`. A
 // channel is `<#channel-id>` on the wire and `#name` in the composer
-// (GEL-338); it mentions nobody.
+// (GEL-338); it mentions nobody. A server's own emoji is `<:name:id>` and
+// `:name:` (GEL-349, serverEmoji.ts).
 import { formatMoment } from "../components/messageTime.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
-import type { RoleColor, ServerDetail } from "../servers/types.ts";
+import type { RoleColor, ServerDetail, ServerEmoji } from "../servers/types.ts";
 import { linkLengthAt, proseSpans } from "./markdown.ts";
+import { emojiToken } from "./serverEmoji.ts";
 import type { Typed } from "./typed.ts";
 import type { Message } from "./types.ts";
 
@@ -57,12 +59,17 @@ const TOKEN =
 const NAMED =
   /<(@&?|#)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})>/gi;
 const TIME = /<t:(-?\d{1,12})(?::[tTdDfFR])?>/g;
+const EMOJI =
+  /<:([a-z0-9_]{2,32}):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})>/gi;
+/** Behind this a `:name:` is text, not an emoji: a word ("12:30:45") or
+ * another colon ("std::ring::x"). */
+export const BLOCKS_EMOJI_CODE = /[\p{L}\p{N}_:]$/u;
 const KEYWORD = /(^|[^\p{L}\p{N}_@/-])@(everyone|here)(?![\p{L}\p{N}_@-])/gu;
 
 /** Where `content` has tokens, as `[start, end)` pairs: each is shown as one
  * piece with another text. */
 export function tokenSpans(content: string): [number, number][] {
-  return [NAMED, TIME].flatMap((token) =>
+  return [NAMED, TIME, EMOJI].flatMap((token) =>
     [...content.matchAll(token)].map(({ 0: text, index }): [number, number] => [
       index,
       index + text.length,
@@ -219,33 +226,70 @@ function tokenNames(
   ]);
 }
 
+const emojiNames = (emoji: readonly ServerEmoji[]) =>
+  new Map(emoji.map(({ id, name }) => [id, `:${name}:`]));
+
 /** What the composer shows: `@Name` for every token of a known member or
- * role, `#name` for a known channel. */
+ * role, `#name` for a known channel, `:name:` for one of `emoji` unless it
+ * would be sent as text there. */
 export function fromWire(
   content: string,
   members: readonly MentionMember[],
   roles: readonly MentionMember[] = [],
   channels: readonly LinkedChannel[] = [],
+  emoji: readonly ServerEmoji[] = [],
 ): string {
   const names = tokenNames(members, roles, channels);
+  const codes = emojiNames(emoji);
+  return content
+    .replace(NAMED, (token) => names.get(token.toLowerCase()) ?? token)
+    .replace(EMOJI, (token, _, id: string, at: number, text: string) =>
+      BLOCKS_EMOJI_CODE.test(text.slice(0, at))
+        ? token
+        : (codes.get(id.toLowerCase()) ?? token),
+    );
+}
+
+/** `content` with the tokens of the server's own `emoji` as a pick writes
+ * them today: an emoji renamed since is the same one. */
+export function emojiOfToday(
+  content: string,
+  emoji: readonly ServerEmoji[],
+): string {
+  const tokens = new Map(emoji.map((own) => [own.id, emojiToken(own)]));
   return content.replace(
-    NAMED,
-    (token) => names.get(token.toLowerCase()) ?? token,
+    EMOJI,
+    (token, _, id: string) => tokens.get(id.toLowerCase()) ?? token,
+  );
+}
+
+/** Every emoji of a server in `content` as `:name:`, under its name of today
+ * where it is in `emoji`. */
+export function readableEmoji(
+  content: string,
+  emoji: readonly ServerEmoji[],
+): string {
+  const codes = emojiNames(emoji);
+  return content.replace(
+    EMOJI,
+    (_, name: string, id: string) => codes.get(id.toLowerCase()) ?? `:${name}:`,
   );
 }
 
 /** Text for a preview or a notification: every token as `@Name`, one
  * of somebody no longer around as "@Unbekannt", of a role no longer there
  * as "@unbekannte Rolle"; a channel as `#name`, one the reader does not
- * see as "#unbekannter Kanal", and a time in the reader's time zone. */
+ * see as "#unbekannter Kanal", a time in the reader's time zone, and a
+ * server's own emoji as `readableEmoji` does. */
 export function readableMentions(
   content: string,
   members: readonly MentionMember[],
   roles: readonly MentionMember[] = [],
   channels: readonly LinkedChannel[] = [],
+  emoji: readonly ServerEmoji[] = [],
 ): string {
   const names = tokenNames(members, roles, channels);
-  return content
+  return readableEmoji(content, emoji)
     .replace(TIME, (_, at: string) => formatMoment(Number(at), "f"))
     .replace(NAMED, (token, kind: string) => {
       const name = names.get(token.toLowerCase());

@@ -1,4 +1,4 @@
-// `/s/$serverId/settings`: name, roles, invites, spam limits, the
+// `/s/$serverId/settings`: name, emoji, roles, invites, spam limits, the
 // directory, flagged messages, members, bans, the audit log, leave,
 // transfer and delete.
 // Open to every member; `serverSettingsSections` says who sees which
@@ -117,6 +117,7 @@ import { AuditLog } from "./ServerAuditLog.tsx";
 import { JoinRequestQueue, ListingSettingsPanel } from "./ServerDirectory.tsx";
 import { MemberSelectionBar } from "./MemberSelection.tsx";
 import { PruneMembersButton } from "./PruneMembers.tsx";
+import { ServerEmojiList } from "./ServerEmoji.tsx";
 import { RolesEditor } from "./ServerRoles.tsx";
 import { SettingsCloseButton } from "./SettingsClose.tsx";
 import { serverSettingsFallback } from "./settingsClose.ts";
@@ -149,6 +150,7 @@ export function ServerSettingsPage() {
 /** Each section's label; the ids stay German, they are URL fragments. */
 const SECTION_LABEL = {
   allgemein: "section.general",
+  emojis: "section.emoji",
   rollen: "section.roles",
   einladungen: "section.invites",
   sicherheit: "section.safety",
@@ -361,6 +363,18 @@ function Settings({ server }: { server: ServerDetail }) {
         </nav>
         <div className="settings-area server-settings">
           {shows("allgemein") ? <NameSection server={server} /> : null}
+          {shows("emojis") && server.emoji ? (
+            <Section
+              id="emojis"
+              hint={t(
+                can(server, "manage_server")
+                  ? "emoji.hintManage"
+                  : "emoji.hint",
+              )}
+            >
+              <ServerEmojiList server={server} emoji={server.emoji} />
+            </Section>
+          ) : null}
           {shows("rollen") ? <RolesSection server={server} /> : null}
           {shows("einladungen") ? <InvitesSection server={server} /> : null}
           {shows("sicherheit") ? <SafetySection server={server} /> : null}

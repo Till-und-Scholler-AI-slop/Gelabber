@@ -6,6 +6,8 @@
 
 import { create } from "zustand";
 
+import { parseEmojiToken } from "./serverEmoji.ts";
+
 export type EmojiUse = "insert" | "reaction";
 /** Two scores that decay with one shared time; `at` is ms since the epoch. */
 export type EmojiUsageEntry = { insert: number; reaction: number; at: number };
@@ -171,14 +173,15 @@ export function bindEmojiUsageAccount(account: string | null): void {
 /**
  * Counts one use for the bound account and writes it at once. It reads the
  * stored usage first, so a use another tab wrote in between is kept.
- * Signed out, or for "", nothing is counted.
+ * Signed out, or for "", nothing is counted; nor is a server's own emoji,
+ * which the other servers do not have.
  */
 export function recordEmojiUse(
   emoji: string,
   kind: EmojiUse,
   now: number = Date.now(),
 ): void {
-  if (!owner || !emoji) return;
+  if (!owner || !emoji || parseEmojiToken(emoji)) return;
   let stored: EmojiUsage;
   try {
     const raw = localStorage.getItem(EMOJI_USAGE_PREFIX + owner);

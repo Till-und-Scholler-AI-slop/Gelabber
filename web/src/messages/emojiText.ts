@@ -58,20 +58,27 @@ export function onlyEmojiCount(text: string): number | null {
   return count > 0 ? count : null;
 }
 
-/** The message is exactly one `paragraph` block whose children are all
- * `text` nodes, and `onlyEmojiCount` of their texts joined is 1 to
- * JUMBO_MAX. Any markup keeps text size. */
-export function isJumbo(blocks: readonly Block[]): boolean {
+/** The message is exactly one `paragraph` block of `text` nodes that hold
+ * only emoji and of server emoji the reader has (`known`), 1 to JUMBO_MAX in
+ * all. Any markup keeps text size. */
+export function isJumbo(
+  blocks: readonly Block[],
+  known: (emojiId: string) => boolean = () => false,
+): boolean {
   if (blocks.length !== 1) return false;
   const [block] = blocks;
   if (block.type !== "paragraph") return false;
-  let text = "";
+  let count = 0;
   for (const child of block.children) {
-    if (child.type !== "text") return false;
-    text += child.text;
+    if (child.type === "emoji" && known(child.id)) count++;
+    else if (child.type === "text" && SPACE_ONLY.test(child.text)) continue;
+    else {
+      const found = child.type === "text" ? onlyEmojiCount(child.text) : null;
+      if (found === null) return false;
+      count += found;
+    }
   }
-  const count = onlyEmojiCount(text);
-  return count !== null && count <= JUMBO_MAX;
+  return count > 0 && count <= JUMBO_MAX;
 }
 
 /** Tests: build the tokenizer from another pattern source (null: as an
