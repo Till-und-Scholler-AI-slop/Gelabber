@@ -187,6 +187,12 @@ To turn it off, set `MEDIA_LAYER_PROBE=off` in `.env` and recreate `media` (`doc
 - `gelabber_media_layer_probes_lifted_late_total`: probes whose cap could only be lifted on a retry (the media log warns `the cap was lifted late`). It should stay 0.
 - `gelabber_media_layer_probe_waits_total{reason}`: seconds a connection that would be probed went without one, per connection: `losing` (its stream shows loss now), `limit` (its worker started 16 probes that second), `max_probes` (it had its 8), `off` (`MEDIA_LAYER_PROBE=off`, so with it off this shows how many probes it holds back).
 
+## Download estimate
+
+mediasoup measures how much a viewer's connection carries with a short burst of padding every 5 s. A burst that is merely late, without a lost packet, reads as a slow connection, and the viewer would get a smaller picture for up to a few seconds (GEL-668). The SFU takes back the first dip that follows a burst; a second one within 4 s stands. `/metrics` counts them in `gelabber_media_estimates_taken_back_total`.
+
+To see why a viewer's layer changed, set `RUST_LOG=info,gelabber_media::sfu::estimate=debug` for `media`: the log then has every estimate, score and layer of each viewer, up to about 20 lines a second per viewer.
+
 ## Behind TLS
 
 - `API_COOKIE_SECURE=true`. The API then accepts the WebSocket (`/ws`) only from `https://` pages; `http://` stays allowed for `localhost` only.

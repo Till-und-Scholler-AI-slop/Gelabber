@@ -1,0 +1,37 @@
+server	batch	result	step_down_ms	recovery_ms
+before	1	PASS	802	7822
+before	1	PASS	1002	7212
+before	1	PASS	1205	7026
+before	1	PASS	1203	6419
+before	1	PASS	1604	7411
+before	1	PASS	1204	8223
+before	1	PASS	1607	8817
+before	1	PASS	1405	8228
+before	1	PASS	1004	8215
+every dip taken back	1	PASS	2206	8416
+every dip taken back	1	PASS	1603	9026
+every dip taken back	1	PASS	1202	8611
+every dip taken back	1	PASS	2604	7820
+every dip taken back	1	PASS	2605	7019
+every dip taken back	1	PASS	2004	7215
+every dip taken back	1	PASS	2207	6809
+every dip taken back	1	PASS	2405	7410
+every dip taken back	1	PASS	2403	7215
+before	2	PASS	2030	7824
+before	2	PASS	1003	8470
+before	2	PASS	1231	6813
+before	2	PASS	1405	9219
+before	2	PASS	2011	8820
+before	2	PASS	1403	7014
+before	2	PASS	1856	6844
+before	2	PASS	1809	6832
+before	2	PASS	2259	7564
+only dips after a burst	2	PASS	1446	8024
+only dips after a burst	2	PASS	1025	7348
+only dips after a burst	2	PASS	1203	8470
+only dips after a burst	2	PASS	1205	8233
+only dips after a burst	2	PASS	3812	8028
+only dips after a burst	2	PASS	1203	8420
+only dips after a burst	2	PASS	1623	7617
+only dips after a burst	2	PASS	2430	7262
+only dips after a burst	2	PASS	1207	9642
