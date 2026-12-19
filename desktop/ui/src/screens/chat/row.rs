@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use gelabber_client::{Attachment, Message, Poll, RoleColor};
+use gelabber_client::{Attachment, FileEdit, Message, Poll, RoleColor};
 use gelabber_i18n::{chat as texts, common, polls};
 use uuid::Uuid;
 
@@ -176,6 +176,8 @@ pub struct RowCx<'a> {
     pub own: OwnEmoji<'a>,
     pub now: DateTime<Utc>,
     pub revealed: &'a HashSet<usize>,
+    /// Spoilers need no click here (`Spoilers::shown`, GEL-112).
+    pub spoilers_shown: bool,
     pub copied: Option<(usize, bool)>,
     pub images: &'a Images,
     /// What plays the audio attachments.
@@ -185,9 +187,11 @@ pub struct RowCx<'a> {
     pub poll: Option<Poll>,
     /// The draft while this row is being edited.
     pub edit: Option<Draft<'a>>,
-    /// The attachments that draft takes off the message (GEL-108); `None`
-    /// where the server can take none off.
-    pub edit_removed: Option<&'a [Uuid]>,
+    /// What that draft does to the message's files (GEL-108); `None` where
+    /// the server can take none off.
+    pub edit_files: Option<&'a FileEdit>,
+    /// The server knows spoiler files.
+    pub can_mark: bool,
     /// Why that draft cannot be saved.
     pub edit_error: Option<&'a str>,
     /// The editor's `@…` suggestions; empty unless this row is edited.
@@ -356,6 +360,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
             .and_then(|r| r.author.as_ref())
             .map(|a| a.id),
         own: Some(cx.own),
+        spoilers_shown: cx.spoilers_shown,
     };
     let mut out = RowLayout {
         height: 0.0,
@@ -467,9 +472,9 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
     if let Some(draft) = cx.edit {
         let editor = edit_field_height(ui, draft, column);
         let files = cx
-            .edit_removed
+            .edit_files
             .filter(|_| !msg.attachments.is_empty())
-            .map(|removed| EditFiles::layout(ui, &msg.attachments, removed, column));
+            .map(|edit| EditFiles::layout(ui, &msg.attachments, edit, cx.can_mark, column));
         let chips = files.as_ref().map_or(0.0, |files| 6.0 + files.height());
         // Form: margin-top 4, gap 6, then the actions line: its buttons
         // (padding 4, 12px/1.5) make it 26 tall; an error line above it.
@@ -571,13 +576,19 @@ fn add_extras(ui: &Ui, cx: &RowCx, out: &mut RowLayout, stack: &mut Stack, colum
         cx.call,
         &msg.attachments,
         column,
-        cx.uploads.as_deref(),
-        (cx.mine && !cx.pending()).then_some(msg.id),
+        attachments::Around {
+            uploads: cx.uploads.as_deref(),
+            editable: (cx.mine && !cx.pending()).then_some(msg.id),
+            spoilers_shown: cx.spoilers_shown,
+            small: false,
+        },
     ) {
         let top = stack.add(6.0, media.height, 0.0);
         out.media = Some((top, media));
     }
-    if let Some(previews) = attachments::layout_previews(ui, &msg.previews, column) {
+    if let Some(previews) =
+        attachments::layout_previews(ui, msg.id, &msg.previews, column, cx.spoilers_shown)
+    {
         let top = stack.add(6.0, previews.height, 0.0);
         out.previews = Some((top, previews));
     }
@@ -954,8 +965,8 @@ pub struct EditUi {
     list: suggest::List,
     /// Who was picked for a name (`to_wire`).
     pub picked: HashMap<String, Uuid>,
-    /// The attachments that go when the edit is saved.
-    pub removed: Vec<Uuid>,
+    /// What saving the edit does to the files.
+    pub files: FileEdit,
     pub emoji_open: bool,
     /// The time to insert being asked for (GEL-338).
     pub time: Option<super::time_dialog::TimeDialog>,
@@ -1631,7 +1642,7 @@ fn paint_editor(
     let mut line = rect.bottom() + 6.0;
     if let Some(files) = files {
         let at = pos2(rect.left(), line);
-        files.paint(ui, cx.images, at, edit_id, &mut edit.ui.removed);
+        files.paint(ui, cx.images, at, edit_id, &mut edit.ui.files);
         line += files.height() + 6.0;
     }
     if let Some(error) = error {
@@ -1765,12 +1776,14 @@ mod tests {
             own: crate::screens::chat::own_emoji::tests::none(),
             now: chrono::Utc::now(),
             revealed: &revealed,
+            spoilers_shown: false,
             copied: None,
             images: &images,
             call: super::super::player::tests::no_call(),
             reactions: Vec::new(),
             edit: None,
-            edit_removed: None,
+            edit_files: None,
+            can_mark: false,
             edit_error: None,
             edit_suggestions: &suggest::NONE,
             highlight: 0.0,
@@ -1852,12 +1865,14 @@ mod tests {
                 own: crate::screens::chat::own_emoji::tests::none(),
                 now: chrono::Utc::now(),
                 revealed: &self.revealed,
+                spoilers_shown: false,
                 copied: None,
                 images: &self.images,
                 call: super::super::player::tests::no_call(),
                 reactions: Vec::new(),
                 edit: None,
-                edit_removed: None,
+                edit_files: None,
+                can_mark: false,
                 edit_error: None,
                 edit_suggestions: &suggest::NONE,
                 highlight: 0.0,
@@ -2120,12 +2135,14 @@ mod tests {
                     own: crate::screens::chat::own_emoji::tests::none(),
                     now: chrono::Utc::now(),
                     revealed: &revealed,
+                    spoilers_shown: false,
                     copied: None,
                     images: &images,
                     call: super::super::player::tests::no_call(),
                     reactions: Vec::new(),
                     edit: Some(plain_names.of(draft)),
-                    edit_removed: None,
+                    edit_files: None,
+                    can_mark: false,
                     edit_error: error,
                     edit_suggestions: &suggest::NONE,
                     highlight: 0.0,
@@ -2230,6 +2247,7 @@ mod tests {
                         own: crate::screens::chat::own_emoji::tests::none(),
                         now: chrono::Utc::now(),
                         revealed: &revealed,
+                        spoilers_shown: false,
                         copied: None,
                         images: &images,
                         call: super::super::player::tests::no_call(),
@@ -2242,7 +2260,8 @@ mod tests {
                             }
                             .of(&state.draft),
                         ),
-                        edit_removed: None,
+                        edit_files: None,
+                        can_mark: false,
                         edit_error: None,
                         edit_suggestions: &suggestions,
                         quick: &[],
@@ -2582,12 +2601,14 @@ mod tests {
                     own: crate::screens::chat::own_emoji::tests::none(),
                     now: chrono::Utc::now(),
                     revealed: &revealed,
+                    spoilers_shown: false,
                     copied: None,
                     images: &images,
                     call: super::super::player::tests::no_call(),
                     reactions: Vec::new(),
                     edit: None,
-                    edit_removed: None,
+                    edit_files: None,
+                    can_mark: false,
                     edit_error: None,
                     edit_suggestions: &suggest::NONE,
                     quick: &[],
@@ -2693,6 +2714,7 @@ mod tests {
             data: Default::default(),
             description: None,
             voice: None,
+            spoiler: false,
         }];
         p.status = failed(gelabber_client::ApiError::Api {
             status: 422,
@@ -2913,12 +2935,14 @@ mod tests {
                         own: crate::screens::chat::own_emoji::tests::none(),
                         now: chrono::Utc::now(),
                         revealed,
+                        spoilers_shown: false,
                         copied: None,
                         images,
                         call: super::super::player::tests::no_call(),
                         reactions: Vec::new(),
                         edit: None,
-                        edit_removed: None,
+                        edit_files: None,
+                        can_mark: false,
                         edit_error: None,
                         edit_suggestions: &suggest::NONE,
                         highlight: 0.0,

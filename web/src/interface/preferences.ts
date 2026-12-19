@@ -13,6 +13,11 @@ export const UI_SCALES = {
 } as const;
 export type UiScale = keyof typeof UI_SCALES;
 
+/** When a spoiler shows without a click (GEL-112). `moderated`: on servers
+ * where the person has `manage_messages`. */
+export const SPOILER_CHOICES = ["click", "moderated", "always"] as const;
+export type SpoilerChoice = (typeof SPOILER_CHOICES)[number];
+
 type Preferences = {
   compactRooms: boolean;
   /** What a double tap on a message reacts with (GEL-100). */
@@ -20,6 +25,7 @@ type Preferences = {
   /** ":)" and its like are sent as emoji (GEL-344). */
   emoticons: boolean;
   reducedMotion: boolean;
+  spoilers: SpoilerChoice;
   uiScale: UiScale;
 };
 const defaults: Preferences = {
@@ -27,6 +33,7 @@ const defaults: Preferences = {
   defaultReaction: "👍",
   emoticons: false,
   reducedMotion: false,
+  spoilers: "click",
   uiScale: "compact",
 };
 
@@ -46,6 +53,10 @@ export function parsePreferences(saved: unknown): Preferences {
         : defaults.defaultReaction,
     emoticons: "emoticons" in saved && saved.emoticons === true,
     reducedMotion: "reducedMotion" in saved && saved.reducedMotion === true,
+    spoilers:
+      ("spoilers" in saved &&
+        SPOILER_CHOICES.find((choice) => choice === saved.spoilers)) ||
+      defaults.spoilers,
     uiScale:
       "uiScale" in saved && isUiScale(saved.uiScale)
         ? saved.uiScale
@@ -74,6 +85,7 @@ export const useInterfacePreferences = create<
         defaultReaction: next.defaultReaction ?? current.defaultReaction,
         emoticons: next.emoticons ?? current.emoticons,
         reducedMotion: next.reducedMotion ?? current.reducedMotion,
+        spoilers: next.spoilers ?? current.spoilers,
         uiScale: next.uiScale ?? current.uiScale,
       };
       try {

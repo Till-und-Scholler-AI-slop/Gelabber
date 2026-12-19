@@ -322,7 +322,7 @@ fn messages_typing_and_presence_arrive_over_the_gateway() {
         s.find_message(message.id)
             .is_some_and(|m| m.reacted("👍", lena_id))
     });
-    jonas.edit_message(message.id, "Hallo, geändert", &[]);
+    jonas.edit_message(message.id, "Hallo, geändert", &Default::default());
     wait(&lena, "edit arrives", |s| {
         s.find_message(message.id)
             .is_some_and(|m| m.content == "Hallo, geändert" && m.edited_at.is_some())
@@ -457,6 +457,7 @@ fn attachments_upload_bind_and_download() {
         data: Arc::new(b"Hallo Anhang".to_vec()),
         description: None,
         voice: None,
+        spoiler: false,
     };
     lena.send_files(text, "Mit Datei", vec![file], None);
     wait(&lena, "message with attachment", |s| {

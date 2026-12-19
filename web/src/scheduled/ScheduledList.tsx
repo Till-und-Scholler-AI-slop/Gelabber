@@ -273,6 +273,7 @@ function ScheduledRow({
                 <li key={file.id}>
                   <PaperclipIcon size={13} />
                   <span>{attachmentLabel(file)}</span>
+                  {file.spoiler ? <span>{t("attachment.spoiler")}</span> : null}
                 </li>
               ))}
             </ul>

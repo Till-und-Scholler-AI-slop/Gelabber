@@ -7,6 +7,7 @@ import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { removePreviews } from "../messages/api.ts";
 import { confirmLeaving } from "../messages/externalLinks.tsx";
 import { linkFileName } from "../messages/previews.ts";
+import { useSpoilersShown } from "../messages/spoilers.ts";
 import {
   asPreviewList,
   type LinkPreview,
@@ -17,6 +18,7 @@ import { useShownTheme } from "../theme/theme.ts";
 import { CloseIcon } from "./Icons.tsx";
 import { imageFit } from "./imageBox.ts";
 import { OpenViewer } from "./openViewer.ts";
+import { SpoilerCover } from "./SpoilerCover.tsx";
 import { notifyError } from "./toasts.ts";
 
 /** Below this width the image is a thumbnail beside the text; on phones
@@ -45,19 +47,22 @@ export function LinkPreviews({
   if (list.length === 0) return null;
   return (
     <div className="lr-previews">
-      {list.map((preview) => (
-        <PreviewCard
-          key={preview.url}
-          preview={preview}
-          onRemove={
-            canRemove
-              ? () => {
-                  removePreviews(messageId).catch(notifyError);
-                }
-              : null
-          }
-        />
-      ))}
+      {list.map((preview) => {
+        const Card = preview.spoiler ? CoveredCard : PreviewCard;
+        return (
+          <Card
+            key={preview.url}
+            preview={preview}
+            onRemove={
+              canRemove
+                ? () => {
+                    removePreviews(messageId).catch(notifyError);
+                  }
+                : null
+            }
+          />
+        );
+      })}
     </div>
   );
 }
@@ -68,6 +73,25 @@ function hostOf(url: string): string {
   } catch {
     return url;
   }
+}
+
+/** The card of a link in a spoiler (GEL-112): nothing of the page, and
+ *  nothing loaded, until it is revealed. */
+function CoveredCard(props: CardProps) {
+  const [revealed, setRevealed] = useState(false);
+  const shown = useSpoilersShown() || revealed;
+  return (
+    <div className="lr-preview-spoiler" tabIndex={-1}>
+      {shown ? (
+        <PreviewCard {...props} />
+      ) : (
+        <>
+          <SpoilerCover onReveal={() => setRevealed(true)} />
+          <RemoveButton onRemove={props.onRemove} />
+        </>
+      )}
+    </div>
+  );
 }
 
 type CardProps = { preview: LinkPreview; onRemove: (() => void) | null };

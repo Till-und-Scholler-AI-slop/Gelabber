@@ -212,6 +212,7 @@ fn write(harness: &mut App) -> Replying {
             data: Arc::new(vec![1; 2048]),
             description: None,
             voice: None,
+            spoiler: false,
         }];
     });
     harness.run_steps(2);

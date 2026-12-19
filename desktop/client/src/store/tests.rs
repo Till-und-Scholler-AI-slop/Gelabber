@@ -588,6 +588,7 @@ fn a_kept_send_comes_back_queued_or_as_it_was_and_without_its_files() {
             data: std::sync::Arc::new(vec![1, 2, 3]),
             description: None,
             voice: None,
+            spoiler: false,
         })
         .to_vec();
     let rows = [
@@ -703,6 +704,7 @@ fn a_pending_send_names_its_stage_and_its_uploads() {
             data: Default::default(),
             description: None,
             voice: None,
+            spoiler: false,
         };
         3
     ];
@@ -1032,6 +1034,8 @@ fn excerpt_matches_the_server() {
     assert!(e.ends_with('…'));
     assert_eq!(excerpt("x\n\ny  z"), "x y z");
     assert_eq!(excerpt("a || b"), "a || b");
+    assert_eq!(excerpt("||x|| und ||y"), "▒▒▒ und ||y");
+    assert_eq!(excerpt("so: ||```\na || b\n```|| c"), "so: ▒▒▒ c");
     // A role's token is not cut either (GEL-107).
     let role = "<@&00000000-0000-0000-0000-000000000001>";
     let cut = excerpt(&format!("{}{role}", "a".repeat(90)));

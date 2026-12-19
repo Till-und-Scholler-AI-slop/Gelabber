@@ -645,6 +645,7 @@ struct AttachmentRow {
     content_type: String,
     size_bytes: i64,
     description: Option<String>,
+    spoiler: bool,
     #[sqlx(flatten)]
     voice: VoiceColumns,
 }
@@ -1127,6 +1128,7 @@ impl Archive {
                             "content_type": file.content_type,
                             "size_bytes": file.size,
                             "description": file.description,
+                            "spoiler": file.spoiler,
                             "voice": file.voice,
                             "path": copied.contains(&file.id).then_some(path),
                         })
@@ -1440,7 +1442,7 @@ impl Serialize for MessagePages<'_> {
                 .block_on(
                     sqlx::query_as(
                         "SELECT a.id, a.message_id, a.filename, a.content_type, a.size_bytes, \
-                                a.duration_ms, a.waveform, \
+                                a.spoiler, a.duration_ms, a.waveform, \
                                 CASE WHEN m.sender_only_descriptions ? a.id::text \
                                      THEN m.sender_only_descriptions ->> a.id::text \
                                      ELSE a.description END AS description \
@@ -1465,6 +1467,7 @@ impl Serialize for MessagePages<'_> {
                             "content_type": file.content_type,
                             "size_bytes": file.size_bytes,
                             "description": file.description,
+                            "spoiler": file.spoiler,
                             "voice": Option::<Voice>::from(file.voice.clone()),
                             "path": self.copied.contains(&file.id).then_some(path),
                         })

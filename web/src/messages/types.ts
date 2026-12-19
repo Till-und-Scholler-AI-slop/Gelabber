@@ -1,5 +1,7 @@
 // Wire shapes of `/api/channels/{id}/messages` and `/api/messages/{id}`.
 
+import { maskSpoilers } from "./markdown.ts";
+
 export type MessageAuthor = {
   id: string;
   /** Empty for a deleted account. */
@@ -36,6 +38,8 @@ export type Attachment = {
   description?: string;
   /** A voice message; absent on every other file. */
   voice?: Voice;
+  /** Covered until clicked (GEL-112). */
+  spoiler?: boolean;
   /** Client-only: local object URL while the PUT is still in flight. */
   preview_url?: string;
   /** Client-only: where this file of an unsent message stands. */
@@ -137,12 +141,7 @@ export const REPLY_EXCERPT_MAX = 100;
 /** Same rule as the server (`replies::excerpt`): one line, spoilers
  *  hidden, cut after REPLY_EXCERPT_MAX without splitting a mention token. */
 export function replyExcerpt(content: string): string {
-  const parts = oneLine(content).split("||");
-  const line = parts
-    .map((part, index) =>
-      index % 2 === 0 ? part : index + 1 < parts.length ? "▒▒▒" : `||${part}`,
-    )
-    .join("");
+  const line = oneLine(maskSpoilers(content));
   let cut = Array.from(line).slice(0, REPLY_EXCERPT_MAX).join("");
   if (cut === line) return line;
   const token = cut.lastIndexOf("<@");
@@ -232,6 +231,8 @@ export type LinkPreview = {
   /** The page's colour, `#rrggbb`. */
   theme_color?: string;
   youtube_id?: string;
+  /** Its link stands in a spoiler (GEL-112). */
+  spoiler?: boolean;
 };
 
 /** `animated`: more than one frame (GIF, animated WebP). */
@@ -313,6 +314,7 @@ export function asPreviewList(value: unknown): LinkPreview[] {
           : undefined,
       theme_color: color && HEX_COLOR.test(color) ? color : undefined,
       youtube_id: youtube && YOUTUBE_ID.test(youtube) ? youtube : undefined,
+      ...(p.spoiler === true ? { spoiler: true } : {}),
     });
   }
   return out;

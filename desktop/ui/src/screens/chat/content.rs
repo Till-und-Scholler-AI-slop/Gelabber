@@ -3,6 +3,7 @@
 //! quotes and code blocks laid out as CSS boxes, inline chips (code, mentions,
 //! channels, times, spoilers) painted under the glyphs, links and spoilers clickable.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -81,6 +82,8 @@ pub struct Mentions<'a> {
     pub replied: Option<Uuid>,
     /// The server's own emoji (GEL-349); none where no server is at hand.
     pub own: Option<OwnEmoji<'a>>,
+    /// Spoilers here need no click (`Spoilers::shown`, GEL-112).
+    pub spoilers_shown: bool,
 }
 
 /// A role as its mentions show it (GEL-107).
@@ -217,9 +220,18 @@ pub struct CodePart {
     pub index: usize,
 }
 
+/// A spoiler around a code block (GEL-112).
+pub struct SpoilerPart {
+    laid: Laid,
+    /// Its number among the message's spoilers.
+    index: usize,
+    shown: bool,
+}
+
 pub enum PartKind {
     Text(TextPart),
     Code(CodePart),
+    Spoiler(SpoilerPart),
 }
 
 pub struct Part {
@@ -251,12 +263,13 @@ impl Laid {
     pub fn visible_text(&self) -> String {
         self.parts
             .iter()
-            .map(|part| match &part.kind {
-                PartKind::Text(t) => match &t.lead {
+            .filter_map(|part| match &part.kind {
+                PartKind::Text(t) => Some(match &t.lead {
                     Lead::Number(n) => format!("{}{}", n.visible_text(), t.block.visible_text()),
                     _ => t.block.visible_text().into_owned(),
-                },
-                PartKind::Code(code) => code.text.clone(),
+                }),
+                PartKind::Code(code) => Some(code.text.clone()),
+                PartKind::Spoiler(spoiler) => spoiler.shown.then(|| spoiler.laid.visible_text()),
             })
             .collect::<Vec<_>>()
             .join("\n")
@@ -266,6 +279,7 @@ impl Laid {
     /// box (one line high per row it spans) and tooltip.
     fn emoji_at(&self, origin: Pos2, pos: Pos2) -> Option<(Rect, &str)> {
         for part in &self.parts {
+            // What a spoiler block holds names its own.
             let PartKind::Text(t) = &part.kind else {
                 continue;
             };
@@ -520,7 +534,7 @@ impl Builder<'_> {
                 Inline::Spoiler(children) => {
                     let id = self.spoilers;
                     self.spoilers += 1;
-                    let shown = self.revealed.contains(&id);
+                    let shown = self.mentions.spoilers_shown || self.revealed.contains(&id);
                     self.inline(
                         children,
                         Marks {
@@ -697,7 +711,7 @@ fn named_tokens(blocks: &[MdBlock], mentions: &Mentions) -> HashSet<String> {
     }
     let mut out = HashSet::new();
     for run in blocks.iter().flat_map(MdBlock::inline_runs) {
-        walk(run, mentions, &mut out);
+        walk(&run, mentions, &mut out);
     }
     // Reached by the reply, not by `@here`.
     out.extend(mentions.replied.map(|id| id.to_string()));
@@ -849,10 +863,62 @@ fn layout_as(
     } else {
         body_color(&theme)
     });
-    let mut spoilers = 0;
+    let look = Look {
+        mentions,
+        revealed,
+        terms,
+        hit,
+        body,
+        color,
+        hereish,
+        theme: &theme,
+    };
+    layout_blocks(ui, blocks, width, edited, &look, &Counts::default())
+}
+
+/// What the parts of one message have in common.
+struct Look<'a> {
+    mentions: &'a Mentions<'a>,
+    revealed: &'a HashSet<usize>,
+    terms: &'a [String],
+    hit: bool,
+    body: TextStyle,
+    color: Color32,
+    hereish: bool,
+    theme: &'a Theme,
+}
+
+/// How many spoilers and code blocks of the message are laid out so far.
+#[derive(Default)]
+struct Counts {
+    spoilers: Cell<usize>,
+    codes: Cell<usize>,
+}
+
+/// The room around what a spoiler block holds (`.lr-md-spoiler.is-block`).
+const SPOILER_PAD: egui::Vec2 = egui::vec2(8.0, 2.0);
+
+fn layout_blocks(
+    ui: &Ui,
+    blocks: &[MdBlock],
+    width: f32,
+    edited: Option<DateTime<Utc>>,
+    look: &Look,
+    counts: &Counts,
+) -> Laid {
+    let Look {
+        mentions,
+        revealed,
+        terms,
+        hit,
+        body,
+        color,
+        hereish,
+        theme,
+    } = *look;
     // One text part, as wide as `inset` leaves it; `edited` appends
     // the "(bearbeitet)" marker.
-    let mut text_part =
+    let text_part =
         |nodes: &[Inline], style: TextStyle, color: Color32, inset: f32, edited: Option<_>| {
             let mut b = Builder {
                 job: LayoutJob::default(),
@@ -860,12 +926,12 @@ fn layout_as(
                 links: Vec::new(),
                 chars: 0,
                 pending_space: 0.0,
-                spoilers,
+                spoilers: counts.spoilers.get(),
                 revealed,
                 mentions,
                 hereish,
                 color,
-                theme: &theme,
+                theme,
                 body: style,
                 terms,
                 titles: !hit,
@@ -876,9 +942,9 @@ fn layout_as(
             };
             b.inline(nodes, Marks::default());
             if let Some(at) = edited {
-                push_edited(&mut b, &theme, at);
+                push_edited(&mut b, theme, at);
             }
-            spoilers = b.spoilers;
+            counts.spoilers.set(b.spoilers);
             if b.relative {
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_secs(60));
@@ -901,7 +967,6 @@ fn layout_as(
                 pictures,
             }
         };
-    let mut codes = 0;
     // (height, margin top, margin bottom) per block, stacked with collapsing.
     let mut boxes: Vec<(f32, f32, f32, PartKind)> = Vec::new();
     let boxed = |part: TextPart, above: f32, below: f32| {
@@ -968,7 +1033,7 @@ fn layout_as(
                     ..Default::default()
                 };
                 let tokens = highlighted(ui, lang.as_deref(), code);
-                let job = code_job(&theme, &tokens, &format);
+                let job = code_job(theme, &tokens, &format);
                 let lines = Block::new(ui, job, body.line_height(line / body.size));
                 let height = if hit {
                     // Border, padding 6 … 6, at most 8em of lines.
@@ -985,10 +1050,27 @@ fn layout_as(
                         lang: lang_block,
                         lines,
                         text: code.clone(),
-                        index: codes,
+                        index: counts.codes.replace(counts.codes.get() + 1),
                     }),
                 ));
-                codes += 1;
+            }
+            MdBlock::Spoiler(inside) => {
+                let index = counts.spoilers.replace(counts.spoilers.get() + 1);
+                let laid =
+                    layout_blocks(ui, inside, width - 2.0 * SPOILER_PAD.x, None, look, counts);
+                let part = SpoilerPart {
+                    index,
+                    shown: mentions.spoilers_shown || revealed.contains(&index),
+                    laid,
+                };
+                let Laid {
+                    height,
+                    margin_top,
+                    margin_bottom,
+                    ..
+                } = part.laid;
+                let height = margin_top + height + margin_bottom + 2.0 * SPOILER_PAD.y;
+                boxes.push((height, 4.0, 4.0, PartKind::Spoiler(part)));
             }
         }
     }
@@ -1684,6 +1766,40 @@ impl Laid {
                     code.lines.paint_selectable(&lines_ui, &lines, lines_at);
                     crate::text::join(&mut text, lines);
                 }
+                PartKind::Spoiler(spoiler) => {
+                    let rect = Rect::from_min_size(
+                        pos2(origin.x, top),
+                        egui::vec2(self.width, part.height),
+                    );
+                    let rect = crate::widgets::snap(ui.ctx(), rect);
+                    let fill = if spoiler.shown {
+                        Color32::from_rgba_unmultiplied(c.text.r(), c.text.g(), c.text.b(), 20)
+                    } else {
+                        mix(c.bg, c.text, 0.22)
+                    };
+                    ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
+                    if spoiler.shown {
+                        let at = pos2(origin.x, top + spoiler.laid.margin_top) + SPOILER_PAD;
+                        let id = id.with(("spoiler", p));
+                        let inside = spoiler.laid.paint(ui, at, id, interactive, copied);
+                        action = inside.action.or(action);
+                        link_menu = inside.link_menu.or(link_menu);
+                        if let Some(inside) = inside.text {
+                            crate::text::join(&mut text, inside);
+                        }
+                    } else if interactive {
+                        let response = ui
+                            .interact(rect, id.with(("spoiler", p)), Sense::click())
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        response.widget_info(|| {
+                            let label = texts::content_show_spoiler_label();
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, label)
+                        });
+                        if response.clicked() {
+                            action = Some(ContentAction::RevealSpoiler(spoiler.index));
+                        }
+                    }
+                }
             }
         }
         // The emoji under the pointer names itself (GEL-177). Sensing hover
@@ -1776,6 +1892,7 @@ mod tests {
                         mention_roles: &mention_roles,
                         replied: None,
                         own: Some(party(&images)),
+                        spoilers_shown: false,
                     };
                     let laid = layout(
                         ui,
@@ -1945,6 +2062,22 @@ mod tests {
         );
     }
 
+    /// Around a code block a spoiler hides the block with its copy button
+    /// until a click (GEL-112).
+    #[test]
+    fn a_spoiler_hides_a_whole_code_block() {
+        let mut harness = harness("||```rust\ngeheim\n```||".into());
+        harness.run_steps(2);
+        let copy = common::copy();
+        assert!(!mentions_secret(&harness));
+        assert!(harness.query_by_label(copy).is_none());
+        harness.get_by_label("Spoiler anzeigen").click();
+        harness.run_steps(2);
+        assert!(mentions_secret(&harness));
+        assert!(harness.query_by_label(copy).is_some());
+        assert!(harness.query_by_label("Spoiler anzeigen").is_none());
+    }
+
     /// GEL-108: "(bearbeitet)" says when, as on the web, and stays part of
     /// the text one can select.
     #[test]
@@ -2090,6 +2223,7 @@ mod tests {
                 mention_roles: &[],
                 replied: None,
                 own: None,
+                spoilers_shown: false,
             };
             let laid = layout_hit(
                 ui,
@@ -2144,6 +2278,7 @@ mod tests {
                     mention_roles: &[],
                     replied: None,
                     own: Some(party(&images)),
+                    spoilers_shown: false,
                 };
                 let laid = if hit {
                     layout_hit(ui, &parse_message(content), 2000.0, &mentions, &[])
@@ -2174,7 +2309,7 @@ mod tests {
                     .iter()
                     .map(|p| match &p.kind {
                         PartKind::Text(t) => (p.height, t.inset),
-                        PartKind::Code(_) => panic!("no code here"),
+                        _ => panic!("only text here"),
                     })
                     .collect::<Vec<_>>()
             })
@@ -2256,7 +2391,7 @@ mod tests {
                 .iter()
                 .map(|p| match &p.kind {
                     PartKind::Text(t) => t.block.rows(),
-                    PartKind::Code(_) => 0,
+                    _ => 0,
                 })
                 .collect();
             (l.height, rows)
@@ -2275,7 +2410,7 @@ mod tests {
                     .iter()
                     .flat_map(|p| match &p.kind {
                         PartKind::Text(t) => t.emoji.clone(),
-                        PartKind::Code(_) => Vec::new(),
+                        _ => Vec::new(),
                     })
                     .collect::<Vec<_>>()
             })
@@ -2359,6 +2494,7 @@ mod tests {
                 mention_roles,
                 replied,
                 own: None,
+                spoilers_shown: false,
             };
             let laid = layout(ui, content, 600.0, &m, &HashSet::new(), None);
             let Some(PartKind::Text(t)) = laid.parts.first().map(|p| &p.kind) else {

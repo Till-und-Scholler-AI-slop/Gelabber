@@ -23,6 +23,7 @@ use super::search_suggest::{self, Suggest};
 use super::{calendar, header, pane, time};
 use crate::icons::{self, Icon};
 use crate::images::Images;
+use crate::platform::notify::rules::preview_text;
 use crate::screens::settings::{controls, prefs};
 use crate::screens::shell::common::line;
 use crate::task::{Pending, poll};
@@ -217,6 +218,8 @@ pub struct Place {
     pub all: Option<SearchScope>,
     /// Fold the hits of people the user blocks, as the list does (#565).
     pub fold: bool,
+    /// Spoilers need no click here (`Spoilers::shown`, GEL-112).
+    pub spoilers_shown: bool,
 }
 
 /// Where a hit is: `channelTag`, or `@` and the DM's person.
@@ -671,6 +674,7 @@ pub fn show(
                 .and_then(|r| r.author.as_ref())
                 .map(|a| a.id),
             own: Some(own),
+            spoilers_shown: place.spoilers_shown,
         };
         let laid = content::layout_hit(ui, &content::blocks_of(m), width, &mentions, &state.marks);
         let open = Block::single(
@@ -692,16 +696,15 @@ pub fn show(
                 Sense::click(),
             );
             let text = super::poll::one_line(m, names, channels);
-            let voice = m.voice().map(gelabber_client::Voice::name);
             let text = if text.is_empty() {
-                voice.as_deref().unwrap_or_else(|| texts::notify_file())
+                preview_text("", &m.attachments, m.gif.is_some())
             } else {
-                &text
+                text
             };
             let author = m.author.shown_name();
             let label = match &conversation {
-                Some(place) => texts::search_hit_label_in(author, place, text),
-                None => texts::search_hit_label(author, text),
+                Some(place) => texts::search_hit_label_in(author, place, &text),
+                None => texts::search_hit_label(author, &text),
             };
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
             // The hit's text lies over it (selectable), so its hover is
@@ -739,7 +742,12 @@ pub fn show(
             }
         }
         y += h;
-        let files = attachments::layout_small(ui, images, call, &m.attachments, width);
+        let around = attachments::Around {
+            spoilers_shown: place.spoilers_shown,
+            small: true,
+            ..Default::default()
+        };
+        let files = attachments::layout(ui, images, call, &m.attachments, width, around);
         let gif = m.gif.as_ref().map(|gif| {
             let size = attachments::gif_box(gif);
             (gif, size * 1f32.min(GIF_HEIGHT / size.y))
@@ -1018,6 +1026,7 @@ mod tests {
                         channel: Uuid::nil(),
                         all: None,
                         fold: false,
+                        spoilers_shown: false,
                     },
                     &mut state.borrow_mut(),
                     (

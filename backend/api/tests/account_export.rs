@@ -440,6 +440,7 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
             "content_type": "image/png",
             "size_bytes": PNG.len(),
             "description": "Eine graue Katze",
+            "spoiler": false,
             "voice": null,
             "path": attachment_path,
         }])

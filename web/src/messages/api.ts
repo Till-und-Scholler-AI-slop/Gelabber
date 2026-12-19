@@ -59,6 +59,8 @@ export const createMessage = (
   nonce?: string,
   /** Alt texts by attachment id (#575). */
   descriptions: Record<string, string> = {},
+  /** Files sent as spoilers (GEL-112). */
+  spoilers: Record<string, true> = {},
 ) =>
   api<unknown>(`/channels/${channelId}/messages`, {
     method: "POST",
@@ -71,24 +73,39 @@ export const createMessage = (
             ...(Object.keys(descriptions).length > 0
               ? { attachment_descriptions: descriptions }
               : {}),
+            ...(Object.keys(spoilers).length > 0
+              ? { attachment_spoilers: spoilers }
+              : {}),
           }),
       ...(reply ? { reply_to: reply.id, reply_mention: reply.mention } : {}),
       ...(nonce ? { nonce } : {}),
     },
   }).then(wholeMessage);
 
-/** Changes the text and takes the attachments `removed` off the message for
- *  good (GEL-108). */
+/** What an edit changes about the message's files. */
+export type FileEdit = {
+  /** The ids of those that go for good (GEL-108). */
+  removed: readonly string[];
+  /** Those that become a spoiler or stop being one, by id (GEL-112). */
+  spoilers: Readonly<Record<string, boolean>>;
+};
+
+export const NO_FILE_EDIT: FileEdit = { removed: [], spoilers: {} };
+
+/** Changes the text and the files of a message. */
 export const updateMessage = (
   id: string,
   content: string,
-  removed: readonly string[] = [],
+  { removed, spoilers }: FileEdit = NO_FILE_EDIT,
 ) =>
   api<unknown>(`/messages/${id}`, {
     method: "PATCH",
     body: {
       content,
       ...(removed.length > 0 ? { remove_attachment_ids: removed } : {}),
+      ...(Object.keys(spoilers).length > 0
+        ? { attachment_spoilers: spoilers }
+        : {}),
     },
   }).then(wholeMessage);
 

@@ -88,6 +88,7 @@ export const createScheduled = (body: {
   content: string;
   attachment_ids: string[];
   attachment_descriptions: Record<string, string>;
+  attachment_spoilers: Record<string, true>;
   reply_to?: string;
   reply_mention?: boolean;
 }) => api<unknown>("/me/scheduled", { method: "POST", body }).then(one);

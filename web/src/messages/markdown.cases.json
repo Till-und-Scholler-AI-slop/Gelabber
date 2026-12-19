@@ -120,6 +120,36 @@
     "plain": "a - b c"
   },
   {
+    "what": "a spoiler around a code block holds it",
+    "source": "||```code```||",
+    "tree": "spoiler{codeblock( \"code\")}",
+    "plain": "▒▒▒"
+  },
+  {
+    "what": "its marks may stand on lines of their own",
+    "source": "Ende:\n||\n```js\nlet a = 1 || 2;\n```\n||\ndanach",
+    "tree": "paragraph[\"Ende:\"] spoiler{codeblock(js \"let a = 1 || 2;\")} paragraph[\"danach\"]",
+    "plain": "Ende: ▒▒▒ danach"
+  },
+  {
+    "what": "text beside the code block is hidden with it",
+    "source": "a ||**b** `||`\n```\nc\n```\n- d|| e",
+    "tree": "paragraph[\"a \"] spoiler{paragraph[strong[\"b\"] \" \" code(\"||\")] codeblock( \"c\") ul[[\"d\"]]} paragraph[\" e\"]",
+    "plain": "a ▒▒▒ e"
+  },
+  {
+    "what": "spoilers beside a code block stay their own",
+    "source": "||a||```b```||c||",
+    "tree": "paragraph[spoiler[\"a\"]] codeblock( \"b\") paragraph[spoiler[\"c\"]]",
+    "plain": "▒▒▒ b ▒▒▒"
+  },
+  {
+    "what": "an unclosed spoiler before a code block holds nothing",
+    "source": "||a ```b``` `||`",
+    "tree": "paragraph[\"||a \"] codeblock( \"b\") paragraph[\" \" code(\"||\")]",
+    "plain": "||a b ||"
+  },
+  {
     "what": "an unclosed spoiler holds nothing",
     "source": "||a\n- b",
     "tree": "paragraph[\"||a\"] ul[[\"b\"]]",

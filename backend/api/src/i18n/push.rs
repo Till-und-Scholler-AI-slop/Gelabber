@@ -246,6 +246,14 @@ pub fn file(locale: Locale) -> &'static str {
     }
 }
 
+/// A message that is only files, one of them a spoiler (GEL-112): as
+/// `attachment.spoiler` in web/src/i18n/catalogs/chat.ts.
+pub fn spoiler(locale: Locale) -> &'static str {
+    match locale {
+        Locale::De | Locale::En => "Spoiler",
+    }
+}
+
 /// A voice message (GEL-309) with its length, as the pages say it
 /// (`voiceMessage.excerpt` in web/src/i18n/catalogs/chat.ts). Whole seconds,
 /// rounded, at least one.

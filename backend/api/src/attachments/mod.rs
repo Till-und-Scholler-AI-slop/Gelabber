@@ -15,7 +15,7 @@ pub mod sniff;
 pub mod validate;
 pub mod voice;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, SystemTime};
 
 use axum::Router;
@@ -124,7 +124,7 @@ async fn shared_in_server(
         // with every file the server has.
         "SELECT a.id, a.message_id, a.filename, a.content_type, a.size_bytes, a.width, \
                 a.height, a.placeholder, a.placeholder_version, a.animated, a.thumb_type, \
-                a.description, a.duration_ms, a.waveform, c.id AS channel_id, m.author_id, u.name AS author_name, \
+                a.description, a.spoiler, a.duration_ms, a.waveform, c.id AS channel_id, m.author_id, u.name AS author_name, \
                 u.avatar_url AS author_avatar_url, \
                 u.deleted_at IS NOT NULL AS author_deleted, m.created_at AS sent_at \
          FROM channels c \
@@ -207,6 +207,9 @@ pub struct Attachment {
     /// The picture's alt text (#575), set by the uploader.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Covered until the reader reveals it (GEL-112), set by the uploader.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub spoiler: bool,
     /// A voice message (GEL-309).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub voice: Option<Voice>,
@@ -217,7 +220,7 @@ macro_rules! row_columns {
     () => {
         "id, message_id, filename, content_type, size_bytes, width, height, \
          placeholder, placeholder_version, animated, thumb_type, description, \
-         duration_ms, waveform"
+         spoiler, duration_ms, waveform"
     };
 }
 
@@ -235,6 +238,7 @@ struct AttachmentRow {
     animated: bool,
     thumb_type: Option<String>,
     description: Option<String>,
+    spoiler: bool,
     #[sqlx(flatten)]
     voice: VoiceColumns,
 }
@@ -253,6 +257,7 @@ impl From<AttachmentRow> for Attachment {
             animated: row.animated,
             thumbnail: row.thumb_type.is_some(),
             description: row.description,
+            spoiler: row.spoiler,
             voice: row.voice.into(),
         }
     }
@@ -445,6 +450,7 @@ async fn presign(
                 animated: false,
                 thumbnail: false,
                 description: None,
+                spoiler: false,
                 voice,
             },
         }),
@@ -1005,6 +1011,7 @@ pub async fn hold(
     uploader_id: Uuid,
     ids: &[Uuid],
     texts: &[(Uuid, Option<String>)],
+    spoilers: &BTreeMap<Uuid, bool>,
 ) -> Result<(), ApiError> {
     for id in ids {
         let text = texts
@@ -1013,7 +1020,7 @@ pub async fn hold(
             .and_then(|(_, text)| text.as_deref());
         let held = sqlx::query(
             "UPDATE attachments SET scheduled_id = $2, quota_state = 'consumed', \
-                 description = $5 \
+                 description = $5, spoiler = $6 \
              WHERE id = $1 AND channel_id = $3 AND uploader_id = $4 AND message_id IS NULL \
                AND scheduled_id IS NULL AND expires_at > clock_timestamp()",
         )
@@ -1022,6 +1029,7 @@ pub async fn hold(
         .bind(channel_id)
         .bind(uploader_id)
         .bind(text)
+        .bind(spoilers.get(id).copied().unwrap_or(false))
         .execute(&mut **tx)
         .await?
         .rows_affected();
@@ -1048,7 +1056,7 @@ pub async fn for_scheduled(
         "SELECT scheduled_id, id, message_id, filename, content_type, \
                 COALESCE(stripped_size, size_bytes) AS size_bytes, width, height, \
                 placeholder, placeholder_version, animated, thumb_type, description, \
-                duration_ms, waveform \
+                spoiler, duration_ms, waveform \
          FROM attachments WHERE scheduled_id = ANY($1) ORDER BY created_at, id",
     )
     .bind(ids)
@@ -1098,6 +1106,32 @@ pub async fn describe(
         }
     }
     Ok(changed)
+}
+
+/// Marks attachments of `message_id`, which the caller has checked is the
+/// author's, as spoilers or not (GEL-112). An id the message does not have is
+/// ignored. Returns whether a mark changed.
+pub async fn mark_spoilers(
+    tx: &mut sqlx::PgConnection,
+    message_id: Uuid,
+    spoilers: &BTreeMap<Uuid, bool>,
+) -> Result<bool, ApiError> {
+    if spoilers.is_empty() {
+        return Ok(false);
+    }
+    let (ids, marks): (Vec<Uuid>, Vec<bool>) = spoilers.iter().unzip();
+    let changed = sqlx::query(
+        "UPDATE attachments a SET spoiler = marked.spoiler \
+         FROM unnest($2::uuid[], $3::bool[]) AS marked (id, spoiler) \
+         WHERE a.message_id = $1 AND a.id = marked.id AND a.spoiler <> marked.spoiler",
+    )
+    .bind(message_id)
+    .bind(ids)
+    .bind(marks)
+    .execute(tx)
+    .await?
+    .rows_affected();
+    Ok(changed > 0)
 }
 
 /// The types shown as pictures ([`validate::is_image`]): only they take an

@@ -39,6 +39,7 @@ import { discardAttempt, type SendAttempt } from "../messages/pending.ts";
 import { useSendMessage } from "../messages/queries.ts";
 import { useAttachmentLimits } from "../messages/attachmentLimits.ts";
 import { fileNameOf } from "../messages/fileName.ts";
+import { isSpoiler } from "../messages/spoilers.ts";
 import { AttachmentDialog } from "./AttachmentDialog.tsx";
 import {
   carriesFiles,
@@ -926,7 +927,12 @@ export function Composer({
                     {preview ? <img src={preview} alt="" /> : null}
                     <div>
                       <p>{name}</p>
-                      <p>{formatSize(attached.size)}</p>
+                      <p>
+                        {formatSize(attached.size)}
+                        {isSpoiler(attached)
+                          ? ` · ${t("attachment.spoiler")}`
+                          : null}
+                      </p>
                     </div>
                     <button
                       type="button"

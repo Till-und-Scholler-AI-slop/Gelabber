@@ -23,8 +23,10 @@ import { useMuteClock } from "../messages/notificationSettings.ts";
 import { messagePreview, VOICE_CHAT_FRAGMENT } from "../messages/notify.ts";
 import { useMentions } from "../messages/queries.ts";
 import { useMarkManyRead, useReadState } from "../messages/readState.ts";
+import { ModeratesHere } from "../messages/spoilers.ts";
 import { plainLine } from "../messages/system.ts";
 import type { Mention } from "../messages/types.ts";
+import { can } from "../servers/permissions.ts";
 import { useServerDetails, useServers } from "../servers/queries.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { Avatar } from "./Avatar.tsx";
@@ -298,15 +300,19 @@ function MentionRow({
           <span className="inbox-mention__text">
             {plainLine(message) ??
               (message.content ? (
-                <ServerEmojiContext.Provider
-                  value={detail?.emoji ?? NO_SERVER_EMOJI}
+                <ModeratesHere.Provider
+                  value={Boolean(detail && can(detail, "manage_messages"))}
                 >
-                  <MessageContent
-                    content={message.content}
-                    renderMention={renderMention}
-                    interactive={false}
-                  />
-                </ServerEmojiContext.Provider>
+                  <ServerEmojiContext.Provider
+                    value={detail?.emoji ?? NO_SERVER_EMOJI}
+                  >
+                    <MessageContent
+                      content={message.content}
+                      renderMention={renderMention}
+                      interactive={false}
+                    />
+                  </ServerEmojiContext.Provider>
+                </ModeratesHere.Provider>
               ) : (
                 messagePreview(message, "")
               ))}

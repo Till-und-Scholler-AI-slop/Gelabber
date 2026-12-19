@@ -23,6 +23,7 @@ import { ApiError } from "../api/client.ts";
 import { sideViewKeys } from "./sideViews.ts";
 import { altTextOf } from "./altText.ts";
 import { fileNameOf } from "./fileName.ts";
+import { isSpoiler } from "./spoilers.ts";
 import { voiceOf } from "./voiceMessage.ts";
 import { notifyDroppedMentions } from "./droppedMentions.ts";
 import type { ReplyTarget } from "./drafts.ts";
@@ -49,6 +50,7 @@ import { getGateway, type Gateway } from "../ws/client.ts";
 import * as remote from "./api.ts";
 import {
   altTextsById,
+  spoilersById,
   forgetUploads,
   rejectedUploads,
   uploadFile,
@@ -470,6 +472,7 @@ function localAttachment(file: File): Attachment {
       : undefined,
     description: isImageType(contentType) ? altTextOf(file) : undefined,
     voice: voiceOf(file),
+    ...(isSpoiler(file) ? { spoiler: true } : {}),
   };
 }
 
@@ -616,6 +619,7 @@ async function deliver(attempt: SendAttempt): Promise<Message> {
         : undefined,
       attemptNonce(attempt.id),
       altTextsById(attempt.files, attempt.uploadedIds),
+      spoilersById(attempt.files, attempt.uploadedIds),
     );
     requireAttempt(attempt);
     // Bound now; attaching the same file again needs a new upload.
@@ -921,18 +925,18 @@ function bumpRowVersion(
   if (version !== undefined) state.versions.set(key, version + 1);
 }
 
-/** An edit of a message: its text, and the attachments it takes off. */
+/** An edit of a message: its text and its files. */
 export type MessageEdit = {
   id: string;
   content: string;
-  removed?: readonly string[];
+  files?: remote.FileEdit;
 };
 
 export function editMessageOptions(client: QueryClient, channelId: string) {
   return {
-    mutationFn: ({ id, content, removed }: MessageEdit) =>
-      remote.updateMessage(id, normaliseContent(content), removed),
-    onMutate: ({ id, content, removed = [] }: MessageEdit) => {
+    mutationFn: ({ id, content, files }: MessageEdit) =>
+      remote.updateMessage(id, normaliseContent(content), files),
+    onMutate: ({ id, content, files = remote.NO_FILE_EDIT }: MessageEdit) => {
       const stamp = takeStamp();
       if (!stamp) throw new DOMException("Session changed", "AbortError");
       const cache = client.getQueryData<Cache>(
@@ -944,10 +948,18 @@ export function editMessageOptions(client: QueryClient, channelId: string) {
       const optimistic = previous && {
         ...previous,
         content: normaliseContent(content),
-        attachments: previous.attachments.filter(
-          (file) => !removed.includes(file.id),
-        ),
-        edited_at: now(),
+        attachments: previous.attachments
+          .filter((file) => !files.removed.includes(file.id))
+          .map((file) => ({
+            ...file,
+            spoiler: files.spoilers[file.id] ?? file.spoiler,
+          })),
+        // A spoiler mark alone is no edit to the server.
+        edited_at:
+          files.removed.length > 0 ||
+          previous.content !== normaliseContent(content)
+            ? now()
+            : previous.edited_at,
       };
       const version = rowVersion(
         client,

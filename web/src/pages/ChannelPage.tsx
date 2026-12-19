@@ -47,6 +47,7 @@ import { channelOptions } from "../messages/channelLinks.ts";
 import type { WideSearch } from "../messages/MessageSearch.tsx";
 import { mentionRoles } from "../messages/mentions.ts";
 import { peekMessageJump, useMessageJump } from "../messages/messageJump.ts";
+import { ModeratesHere } from "../messages/spoilers.ts";
 import { channelPlace, usePlaceTitle } from "../messages/unreadIndicators.ts";
 import { channelTag, chatHash } from "../servers/overview.ts";
 import { channelStart, type ChannelStart } from "../servers/channelStart.ts";
@@ -355,47 +356,54 @@ function TextChat({
         <BanAuthor.Provider
           value={can(server, "moderate_members") ? setBanning : null}
         >
-          <ServerEmojiContext.Provider value={server.emoji ?? NO_SERVER_EMOJI}>
-            <OpenProfile.Provider value={setProfile}>
-              <MessagePane
-                key={channel.id}
-                title={title}
-                notice={notice}
-                actions={actions}
-                channelId={channel.id}
-                channelName={channel.name}
-                path={conversationPath({
-                  serverId: server.id,
-                  channelId: channel.id,
-                })}
-                voice={voice}
-                canSend={canWrite}
-                readOnlyNote={readOnlyNote}
-                preview={preview ? { writes } : undefined}
-                canReact={!preview && !hold && can(server, "add_reactions")}
-                canSendFiles={!preview && !hold && can(server, "send_files")}
-                canModerate={can(server, "manage_messages")}
-                canMentionEveryone={can(server, "mention_everyone")}
-                members={members}
-                mentionable={mentionable}
-                roles={roles}
-                channels={channels}
-                notify={{
-                  scope: "channel",
-                  id: channel.id,
-                  name: voice ? channel.name : `#${channel.name}`,
-                  serverId: server.id,
-                }}
-                start={start}
-                wideSearch={preview ? undefined : wideSearch}
-                footer={
-                  <TypingBar channelId={channel.id} members={server.members} />
-                }
-                onDraftChange={typing.onChange}
-                onDraftStop={typing.stop}
-              />
-            </OpenProfile.Provider>
-          </ServerEmojiContext.Provider>
+          <ModeratesHere.Provider value={can(server, "manage_messages")}>
+            <ServerEmojiContext.Provider
+              value={server.emoji ?? NO_SERVER_EMOJI}
+            >
+              <OpenProfile.Provider value={setProfile}>
+                <MessagePane
+                  key={channel.id}
+                  title={title}
+                  notice={notice}
+                  actions={actions}
+                  channelId={channel.id}
+                  channelName={channel.name}
+                  path={conversationPath({
+                    serverId: server.id,
+                    channelId: channel.id,
+                  })}
+                  voice={voice}
+                  canSend={canWrite}
+                  readOnlyNote={readOnlyNote}
+                  preview={preview ? { writes } : undefined}
+                  canReact={!preview && !hold && can(server, "add_reactions")}
+                  canSendFiles={!preview && !hold && can(server, "send_files")}
+                  canModerate={can(server, "manage_messages")}
+                  canMentionEveryone={can(server, "mention_everyone")}
+                  members={members}
+                  mentionable={mentionable}
+                  roles={roles}
+                  channels={channels}
+                  notify={{
+                    scope: "channel",
+                    id: channel.id,
+                    name: voice ? channel.name : `#${channel.name}`,
+                    serverId: server.id,
+                  }}
+                  start={start}
+                  wideSearch={preview ? undefined : wideSearch}
+                  footer={
+                    <TypingBar
+                      channelId={channel.id}
+                      members={server.members}
+                    />
+                  }
+                  onDraftChange={typing.onChange}
+                  onDraftStop={typing.stop}
+                />
+              </OpenProfile.Provider>
+            </ServerEmojiContext.Provider>
+          </ModeratesHere.Provider>
         </BanAuthor.Provider>
       </FlagsToModerators.Provider>
       <ChannelDialog

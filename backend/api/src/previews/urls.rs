@@ -1,9 +1,9 @@
 //! Which links of a message get a preview: the server's reading of the web
-//! client's `previewUrls` (`web/src/messages/markdown.ts`). Bare `http(s)`
-//! links count, and those behind a text (`[text](url)`, GEL-333); links in
-//! code, in `||spoilers||` and in `<url>` brackets (Discord's "no preview")
-//! do not. At most [`MAX_PER_MESSAGE`], in order,
-//! without duplicates.
+//! client's `previewLinks` (`web/src/messages/markdown.ts`). Bare `http(s)`
+//! links count, and those behind a text (`[text](url)`, GEL-333), also in
+//! `||spoilers||`, whose cards the clients cover (GEL-112); links in code and
+//! in `<url>` brackets (Discord's "no preview") do not. At most
+//! [`MAX_PER_MESSAGE`], in order, without duplicates.
 
 use url::Url;
 
@@ -11,58 +11,131 @@ use crate::messages::tokens::token_at;
 
 pub const MAX_PER_MESSAGE: usize = 3;
 
+/// A link that gets a preview.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreviewLink {
+    pub url: Url,
+    /// Every place it stands at is inside `||…||`.
+    pub spoiler: bool,
+}
+
 pub fn preview_urls(content: &str) -> Vec<Url> {
+    preview_links(content)
+        .into_iter()
+        .map(|link| link.url)
+        .collect()
+}
+
+pub fn preview_links(content: &str) -> Vec<PreviewLink> {
     let chars: Vec<char> = content.chars().collect();
-    let mut found: Vec<Url> = Vec::new();
+    let spoilers = spoiler_spans(&chars);
+    let mut found: Vec<PreviewLink> = Vec::new();
     let mut i = 0;
-    while i < chars.len() && found.len() < MAX_PER_MESSAGE {
-        let c = chars[i];
-        if c == '\\'
-            && chars
-                .get(i + 1)
-                .is_some_and(|n| !n.is_alphanumeric() && !n.is_whitespace())
-        {
-            i += 2;
+    while i < chars.len() {
+        if let Some(end) = plain_end(&chars, i) {
+            i = end;
             continue;
         }
-        if starts_with(&chars, i, "```")
-            && let Some(end) = find(&chars, i + 3, "```")
-        {
-            i = end + 3;
-            continue;
-        }
-        if c == '`' {
-            let run = run_length(&chars, i, '`');
-            i = code_span_end(&chars, i, run).unwrap_or(i + run);
-            continue;
-        }
-        if starts_with(&chars, i, "||")
-            && let Some(end) = find(&chars, i + 2, "||").filter(|end| *end > i + 2)
-        {
-            i = end + 2;
-            continue;
-        }
-        if c == '<'
-            && let Some(len) = angle_link(&chars, i)
-        {
-            i += len;
-            continue;
-        }
-        let link = match masked_link(&chars, i) {
-            Some(link) => {
-                let len = link.len;
-                Some((link.shown_target(), len))
-            }
-            None => bare_url(&chars, i).map(|(url, len)| (Some(url), len)),
-        };
-        let Some((url, len)) = link else {
+        let Some((url, len)) = link_at(&chars, i) else {
             i += 1;
             continue;
         };
-        found.extend(url.filter(|url| !found.contains(url)));
+        let spoiler = spoilers.iter().any(|(from, to)| (*from..*to).contains(&i));
         i += len;
+        let Some(url) = url else { continue };
+        if let Some(known) = found.iter_mut().find(|link| link.url == url) {
+            known.spoiler &= spoiler;
+        } else if found.len() < MAX_PER_MESSAGE {
+            found.push(PreviewLink { url, spoiler });
+        }
     }
     found
+}
+
+/// `content` with each `||…||` as `▒▒▒`, code blocks in it included; an
+/// unpaired `||` stays as typed.
+pub fn mask_spoilers(content: &str) -> String {
+    let chars: Vec<char> = content.chars().collect();
+    let mut out = String::with_capacity(content.len());
+    let mut at = 0;
+    for (from, to) in spoiler_spans(&chars) {
+        out.extend(&chars[at..from]);
+        out.push_str("▒▒▒");
+        at = to;
+    }
+    out.extend(&chars[at..]);
+    out
+}
+
+/// Where each `||…||` is, marks included: as in the clients, none opens or
+/// closes inside an escape, code or a link, and an empty one is text.
+fn spoiler_spans(chars: &[char]) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut open: Option<usize> = None;
+    let mut i = 0;
+    while i < chars.len() {
+        if let Some(end) = plain_end(chars, i) {
+            i = end;
+            continue;
+        }
+        if !starts_with(chars, i, "||") {
+            i += link_at(chars, i).map_or(1, |(_, len)| len);
+            continue;
+        }
+        match open {
+            // `||||`: the first `|` is text.
+            Some(from) if from + 2 == i => {
+                open = Some(from + 1);
+                i += 1;
+            }
+            Some(from) => {
+                spans.push((from, i + 2));
+                open = None;
+                i += 2;
+            }
+            None => {
+                open = Some(i);
+                i += 2;
+            }
+        }
+    }
+    spans
+}
+
+/// Where an escape, code or a `<url>` at `i` ends: nothing in it is a
+/// spoiler's mark or gets a preview.
+fn plain_end(chars: &[char], i: usize) -> Option<usize> {
+    let c = chars[i];
+    if c == '\\'
+        && chars
+            .get(i + 1)
+            .is_some_and(|n| !n.is_alphanumeric() && !n.is_whitespace())
+    {
+        return Some(i + 2);
+    }
+    if starts_with(chars, i, "```")
+        && let Some(end) = find(chars, i + 3, "```")
+    {
+        return Some(end + 3);
+    }
+    match c {
+        '`' => {
+            let run = run_length(chars, i, '`');
+            Some(code_span_end(chars, i, run).unwrap_or(i + run))
+        }
+        '<' => angle_link(chars, i).map(|len| i + len),
+        _ => None,
+    }
+}
+
+/// The link at `i`, with its own text or bare: the address a preview may
+/// show, and the link's length.
+fn link_at(chars: &[char], i: usize) -> Option<(Option<Url>, usize)> {
+    if let Some(link) = masked_link(chars, i) {
+        let len = link.len;
+        return Some((link.shown_target(), len));
+    }
+    bare_url(chars, i).map(|(url, len)| (Some(url), len))
 }
 
 /// The text the web client shows as plain prose: code blocks, code spans and
@@ -396,7 +469,7 @@ fn bare_url(chars: &[char], i: usize) -> Option<(Url, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{preview_urls, unmarked};
+    use super::{mask_spoilers, preview_links, preview_urls, unmarked};
 
     fn urls(content: &str) -> Vec<String> {
         preview_urls(content)
@@ -428,9 +501,9 @@ mod tests {
     }
 
     #[test]
-    fn skips_code_spoilers_and_suppressed_links() {
+    fn skips_code_and_suppressed_links() {
         assert!(
-            urls("`https://a.example` ```\nhttps://b.example\n``` ||https://c.example|| <https://d.example>")
+            urls("`https://a.example` ```\nhttps://b.example\n``` ||`https://c.example`|| <https://d.example>")
                 .is_empty()
         );
         assert!(urls("xhttps://a.example \\https://b.example").len() == 1);
@@ -442,19 +515,47 @@ mod tests {
         assert!(urls("https:// http://").is_empty());
     }
 
-    /// The cases of `previewUrls` in `web/src/messages/markdown.test.ts`.
+    /// The cases of `previewLinks` in `web/src/messages/markdown.test.ts`.
     #[test]
     fn agrees_with_the_web_client() {
+        let links = |content: &str| -> Vec<(String, bool)> {
+            preview_links(content)
+                .into_iter()
+                .map(|link| (link.url.into(), link.spoiler))
+                .collect()
+        };
+        let link = |host: &str, spoiler| (format!("https://{host}.example/"), spoiler);
         assert_eq!(
-            urls(
+            links(
                 "https://a.example <https://b.example> ||https://c.example|| `https://d.example` https://a.example https://e.example https://f.example https://g.example\n```\nhttps://h.example\n```"
             ),
-            [
-                "https://a.example/",
-                "https://e.example/",
-                "https://f.example/"
-            ]
+            [link("a", false), link("c", true), link("e", false)]
         );
+        // Open once is open, wherever else it stands.
+        assert_eq!(
+            links(
+                "||https://a.example [b](https://b.example)|| https://c.example https://d.example https://a.example"
+            ),
+            [link("a", false), link("b", true), link("c", false)]
+        );
+        assert_eq!(
+            links("||```\na || b\n``` https://a.example|| https://b.example ||https://c.example"),
+            [link("a", true), link("b", false), link("c", false)]
+        );
+    }
+
+    #[test]
+    fn a_spoiler_is_masked_with_the_code_in_it() {
+        for (content, masked) in [
+            ("a ||b|| c", "a ▒▒▒ c"),
+            ("||```\nx || y\n```||", "▒▒▒"),
+            ("||`a||b` c|| d", "▒▒▒ d"),
+            ("`||a||` \\||b||", "`||a||` \\||b||"),
+            ("a || b", "a || b"),
+            ("|||| ||a||", "|▒▒▒a||"),
+        ] {
+            assert_eq!(mask_spoilers(content), masked, "{content:?}");
+        }
     }
 
     /// GEL-338: a channel or a time is no address, and a link's text holds
@@ -480,10 +581,8 @@ mod tests {
             ["https://a.example/r", "https://b.example/z_(1)"]
         );
         assert!(
-            urls(
-                "[a](<https://a.example>) ||[b](https://b.example)|| `[c](https://c.example)` [d](mailto:d@d.example)"
-            )
-            .is_empty()
+            urls("[a](<https://a.example>) `[c](https://c.example)` [d](mailto:d@d.example)")
+                .is_empty()
         );
         // No link: the address is a bare one.
         for text in ["\u{200b}", "||a||", "a\nb", ""] {

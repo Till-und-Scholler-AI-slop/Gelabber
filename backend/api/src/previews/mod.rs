@@ -120,6 +120,10 @@ pub struct LinkPreview {
     /// A YouTube video: the client offers a click-to-play embed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub youtube_id: Option<String>,
+    /// The message hides the link in `||…||` (GEL-112): clients cover the
+    /// card until the reader reveals it. Sent only when true.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spoiler: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1099,6 +1103,7 @@ impl From<PreviewRow> for LinkPreview {
             published_on: row.published_on,
             theme_color: row.theme_color,
             youtube_id: row.youtube_id,
+            spoiler: false,
         }
     }
 }
@@ -1137,25 +1142,31 @@ pub async fn for_messages(
     }
     for message in messages {
         message.previews = by_message.remove(&message.id).unwrap_or_default();
-        own_text_only(message);
+        as_written(message);
     }
     Ok(())
 }
 
-/// A message read with its author's own text (GEL-21) shows only the
-/// previews of links still in that text: the stored ones follow the text
-/// everyone else reads.
-pub fn own_text_only(message: &mut crate::messages::Message) {
-    if !message.own_text {
+/// Fits the stored previews to the text this reader gets: each one whose
+/// link it hides is a spoiler (GEL-112), and an author who reads their own
+/// text (GEL-21) sees only those of links still in it, since the stored
+/// ones follow the text everyone else reads.
+pub fn as_written(message: &mut crate::messages::Message) {
+    if message.previews.is_empty() {
         return;
     }
-    let kept: Vec<String> = urls::preview_urls(&message.content)
+    let hidden: HashMap<String, bool> = urls::preview_links(&message.content)
         .into_iter()
-        .map(String::from)
+        .map(|link| (link.url.into(), link.spoiler))
         .collect();
-    message
-        .previews
-        .retain(|preview| kept.contains(&preview.url));
+    if message.own_text {
+        message
+            .previews
+            .retain(|preview| hidden.contains_key(&preview.url));
+    }
+    for preview in &mut message.previews {
+        preview.spoiler = hidden.get(&preview.url).copied().unwrap_or(false);
+    }
 }
 
 /// `/api/previews/{id}/{file}`: the stored image of a current preview, to
@@ -1231,6 +1242,7 @@ mod tests {
             published_on: None,
             theme_color: None,
             youtube_id: None,
+            spoiler: false,
         }
     }
 

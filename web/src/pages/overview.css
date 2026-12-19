@@ -656,6 +656,9 @@
   height: 100%;
   object-fit: cover;
 }
+.overview-shared__picture.is-covered img {
+  filter: blur(16px) brightness(0.7);
+}
 .overview-shared__tag {
   position: absolute;
   top: 6px;

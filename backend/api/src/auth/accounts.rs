@@ -239,6 +239,7 @@ async fn switch(
         server_version: crate::SERVER_VERSION,
         polls: true,
         attachment_removal: true,
+        attachment_spoilers: true,
     };
     Ok((AppendHeaders(cookies), Json(body)).into_response())
 }

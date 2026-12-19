@@ -1,11 +1,13 @@
 //! "Chat" (GEL-344; pages/ChatSettings.tsx): what happens to a message
-//! being written, and how others see that it is (GEL-81).
+//! being written, how others see that it is (GEL-81), and when spoilers show
+//! (GEL-112).
 
 use egui::{Ui, vec2};
 use gelabber_client::{OpState, TypingStyle, User};
 use gelabber_i18n::{common, settings as texts, shell};
 
 use super::controls::{self, Scope, Status};
+use super::prefs::Spoilers;
 use super::{op_pending, prefs, settled};
 use crate::app::AppCtx;
 
@@ -24,6 +26,7 @@ pub fn area(ui: &mut Ui, app: &AppCtx, user: &User, s: &mut State) {
     }
     writing(ui);
     typing_style(ui, app, user, s);
+    spoilers(ui);
 }
 
 fn writing(ui: &mut Ui) {
@@ -39,6 +42,20 @@ fn writing(ui: &mut Ui) {
         false,
     );
     prefs::update(&ctx, |p| p.emoticons = emoticons);
+}
+
+fn spoilers(ui: &mut Ui) {
+    let ctx = ui.ctx().clone();
+    ui.add_space(32.0);
+    controls::group_legend(ui, texts::chat_spoilers(), Some(Scope::Device));
+    let current = prefs::get(&ctx).spoilers;
+    let chosen = Spoilers::ALL.iter().position(|choice| *choice == current);
+    let labels = Spoilers::ALL.map(Spoilers::label);
+    if let Some(i) = controls::chips(ui, "spoilers", &labels, chosen.unwrap_or(0), 36.0, None) {
+        prefs::update(&ctx, |p| p.spoilers = Spoilers::ALL[i]);
+    }
+    ui.add_space(10.0);
+    controls::hint(ui, texts::chat_spoilers_hint());
 }
 
 /// "My typing indicator" (TypingStyleSetting.tsx): the style others see
@@ -122,6 +139,24 @@ mod tests {
         drop(switches);
         harness.run_steps(2);
         assert!(prefs::get(&harness.ctx).emoticons);
+    }
+
+    /// GEL-112: on a click until chosen otherwise, kept on this device.
+    #[test]
+    fn spoilers_show_on_a_click_until_chosen_otherwise() {
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(700.0, 300.0))
+            .build_ui(|ui| {
+                crate::fonts::install(ui.ctx());
+                spoilers(ui);
+            });
+        harness.run_steps(2);
+        assert_eq!(prefs::get(&harness.ctx).spoilers, Spoilers::Click);
+        let moderated = "Auf Servern, die ich moderiere";
+        harness.get_by_label(moderated).click();
+        harness.run_steps(2);
+        assert_eq!(prefs::get(&harness.ctx).spoilers, Spoilers::Moderated);
     }
 
     /// Lena's settings area on a server whose `/me/typing-style` answers

@@ -618,12 +618,55 @@ describe("per-row rollback using real mutation observers", () => {
     const response = held();
     routes(() => response.promise);
     const done = new MutationObserver(client, editMessageOptions(client, "c"))
-      .mutate({ id: "one", content: "one", removed: ["drop"] })
+      .mutate({
+        id: "one",
+        content: "one",
+        files: { removed: ["drop"], spoilers: {} },
+      })
       .catch(() => undefined);
     await vi.waitFor(() => expect(shown()).toEqual(["keep"]));
     response.resolve(json(503, { error: "unavailable" }));
     await done;
     expect(shown()).toEqual(["keep", "drop"]);
+  });
+  it("a spoiler mark alone does not make the message an edited one", async () => {
+    seed();
+    const pic = {
+      id: "a",
+      filename: "a.png",
+      content_type: "image/png",
+      size: 1,
+    };
+    client.setQueryData<InfiniteData<MessagePage>>(
+      key(),
+      (cache) =>
+        cache && {
+          ...cache,
+          pages: cache.pages.map((page) => ({
+            ...page,
+            messages: page.messages.map((message) => ({
+              ...message,
+              attachments: [pic],
+            })),
+          })),
+        },
+    );
+    const response = held();
+    routes(() => response.promise);
+    const done = new MutationObserver(client, editMessageOptions(client, "c"))
+      .mutate({
+        id: "one",
+        content: "one",
+        files: { removed: [], spoilers: { a: true } },
+      })
+      .catch(() => undefined);
+    await vi.waitFor(() =>
+      expect(cached()[0]?.attachments[0]?.spoiler).toBe(true),
+    );
+    expect(cached()[0]?.edited_at).toBeNull();
+    response.resolve(json(503, { error: "unavailable" }));
+    await done;
+    expect(cached()[0]?.attachments[0]?.spoiler).toBeUndefined();
   });
   it("does not undo a newer event on the same edited row", async () => {
     seed();

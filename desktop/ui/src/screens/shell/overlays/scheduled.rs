@@ -4,8 +4,8 @@
 
 use egui::{Color32, Event, Key, Rect, Sense, Ui, Vec2, pos2, vec2};
 use gelabber_client::{
-    ApiError, ChannelKind, OpState, Permission, Scheduled, ScheduledChange, ScheduledFailure,
-    ScheduledTarget, State, Timestamp,
+    ApiError, Attachment, ChannelKind, OpState, Permission, Scheduled, ScheduledChange,
+    ScheduledFailure, ScheduledTarget, State, Timestamp,
 };
 use gelabber_i18n::{auth, blocks, chat as texts, common as words};
 use uuid::Uuid;
@@ -70,7 +70,7 @@ impl Row {
             reply: m.reply_to.is_some(),
             content: m.content.clone(),
             text: mentions::readable(&plain, &mentions::names(&place.names.members), channels),
-            files: m.attachments.iter().map(|a| a.shown_name()).collect(),
+            files: m.attachments.iter().map(file_name).collect(),
             failure: m.failure.map(reason),
             send_at: m.send_at,
             sendable: m.channel_id.is_some(),
@@ -89,6 +89,15 @@ impl Row {
             Some(OpState::Failed(error)) => refusal(error),
             _ => None,
         }
+    }
+}
+
+fn file_name(file: &Attachment) -> String {
+    let name = file.shown_name();
+    if file.spoiler {
+        format!("{name} · {}", gelabber_i18n::chat::attachment_spoiler())
+    } else {
+        name
     }
 }
 

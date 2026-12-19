@@ -10,7 +10,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 import { scopeGeneration } from "../auth/scope.ts";
@@ -22,6 +22,7 @@ import {
   resetEmojiTitlesForTests,
 } from "./emojiTitles.ts";
 import { MessageContent } from "./MessageContent.tsx";
+import "../components/chat.css";
 
 afterEach(() => {
   resetEmojiTitlesForTests();
@@ -258,4 +259,20 @@ describe("channels and times in a message (GEL-338)", () => {
     vi.advanceTimersByTime(90 * 60_000);
     await expect.element(screen.getByText("in 30 Minuten")).toBeVisible();
   });
+});
+
+it("hides a code block in a spoiler, its colours too, until the click (GEL-112)", async () => {
+  await render(
+    <MessageContent content={"Lösung:\n||```js\nconst a = 1;\n```||"} />,
+  );
+  await expect.element(page.getByText("Lösung:")).toBeVisible();
+  await expect.element(page.getByText("const")).not.toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Kopieren" }))
+    .not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Spoiler anzeigen" }).click();
+  await expect.element(page.getByText("const")).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Kopieren" }))
+    .toBeVisible();
 });

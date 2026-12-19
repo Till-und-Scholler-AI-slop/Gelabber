@@ -26,7 +26,7 @@ crate::strings! {
     area_appearance_description = "Sprache, Farbschema, Textgröße und Bewegung."
         | "Language, colour scheme, text size and motion.";
     area_chat_label = "Chat" | "Chat";
-    area_chat_description = "Nachrichten schreiben." | "Writing messages.";
+    area_chat_description = "Nachrichten schreiben und lesen." | "Writing and reading messages.";
     area_themes_label = "Themes" | "Themes";
     area_themes_description = "Farbpaletten und eigene Themes." | "Colour palettes and custom themes.";
     area_audio_label = "Audio" | "Audio";
@@ -100,6 +100,12 @@ crate::strings! {
     chat_typing_style_pulse = "Pulsieren" | "Pulse";
     chat_typing_style_still = "Stehende Punkte" | "Still dots";
     chat_typing_style_hint = "So sehen andere, dass du schreibst." | "How others see that you are typing.";
+    chat_spoilers = "Spoiler anzeigen" | "Show spoilers";
+    chat_spoilers_click = "Beim Anklicken" | "On click";
+    chat_spoilers_moderated = "Auf Servern, die ich moderiere" | "On servers I moderate";
+    chat_spoilers_always = "Immer" | "Always";
+    chat_spoilers_hint = "Du moderierst einen Server, wenn du dort Nachrichten anderer löschen darfst."
+        | "You moderate a server if you can delete other people’s messages there.";
 
     profile_upload = "Bild hochladen" | "Upload picture";
     profile_uploading = "Lädt hoch…" | "Uploading…";

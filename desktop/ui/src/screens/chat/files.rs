@@ -207,6 +207,7 @@ pub fn text_file(text: &str) -> OutgoingFile {
         data: std::sync::Arc::new(text.into_bytes()),
         description: None,
         voice: None,
+        spoiler: false,
     }
 }
 
@@ -259,6 +260,7 @@ pub fn load(
                                     data: std::sync::Arc::new(data),
                                     description: None,
                                     voice: None,
+                                    spoiler: false,
                                 });
                             }
                         }
@@ -312,6 +314,7 @@ pub fn pasted_image(
         data: std::sync::Arc::new(png),
         description: None,
         voice: None,
+        spoiler: false,
     })
 }
 
@@ -332,6 +335,7 @@ mod tests {
             data: std::sync::Arc::new(vec![1; size]),
             description: None,
             voice: None,
+            spoiler: false,
         }
     }
 

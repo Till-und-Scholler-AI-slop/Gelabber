@@ -7,7 +7,12 @@ import type { LinkPreview } from "../messages/types.ts";
 import { contrast } from "../theme/model.ts";
 import { builtinTheme } from "../theme/presets.ts";
 import { applyDefinition } from "../theme/theme.ts";
-import { PageCard, PreviewMedia, PreviewPicture } from "./LinkPreviews.tsx";
+import {
+  LinkPreviews,
+  PageCard,
+  PreviewMedia,
+  PreviewPicture,
+} from "./LinkPreviews.tsx";
 import { OpenViewer } from "./openViewer.ts";
 // The real layout: the picture keeps its box while its first frame comes
 // and goes, as it does under the pointer in the app.
@@ -269,4 +274,30 @@ describe("a direct video or audio link (GEL-159)", () => {
       .element(page.getByRole("link", { name: "clip.mp4" }))
       .toHaveAttribute("href", "https://media.invalid/clip.mp4");
   });
+});
+
+it("covers the card of a link in a spoiler until it is clicked (GEL-112)", async () => {
+  const { container } = await render(
+    <LinkPreviews
+      messageId="m1"
+      canRemove
+      previews={[
+        {
+          url: "https://a.example/ende",
+          title: "So endet es",
+          image: { url: "/api/previews/a", width: 600, height: 300 },
+          spoiler: true,
+        },
+        { url: "https://b.example/", title: "Offen" },
+      ]}
+    />,
+  );
+  await expect.element(page.getByText("Offen")).toBeVisible();
+  expect(container.innerHTML).not.toMatch(/So endet es|a\.example/);
+  expect(container.querySelector("img")).toBeNull();
+  expect(
+    page.getByRole("button", { name: "Vorschauen entfernen" }).elements(),
+  ).toHaveLength(2);
+  await page.getByRole("button", { name: "Spoiler anzeigen" }).click();
+  await expect.element(page.getByText("So endet es")).toBeVisible();
 });

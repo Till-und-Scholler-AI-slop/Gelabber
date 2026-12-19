@@ -183,21 +183,36 @@ impl ChannelMessages {
 /// The server's reply excerpt (`messages/replies.rs`): one line, spoilers
 /// masked, at most 100 characters plus `…`, no cut mention token.
 pub fn excerpt(content: &str) -> String {
-    let line = fold(content);
-    let parts: Vec<&str> = line.split("||").collect();
-    let mut masked = String::with_capacity(line.len());
-    for (index, part) in parts.iter().enumerate() {
-        let inside = index % 2 == 1;
-        if inside && index + 1 < parts.len() {
-            masked.push_str("▒▒▒");
-        } else {
-            if inside {
-                masked.push_str("||");
+    cut(&fold(&mask_spoilers(content)))
+}
+
+/// Each `||…||` as `▒▒▒`; a `||` in a code block is code.
+fn mask_spoilers(content: &str) -> String {
+    const FENCE: &str = "```";
+    let mut out = String::with_capacity(content.len());
+    let mut open = None;
+    let mut rest = content;
+    while let Some(next) = rest.chars().next() {
+        let code = rest
+            .strip_prefix(FENCE)
+            .and_then(|inside| inside.find(FENCE))
+            .map(|end| end + 2 * FENCE.len());
+        let taken = if rest.starts_with("||") {
+            if let Some(from) = open.take() {
+                out.truncate(from);
+                out.push_str("▒▒▒");
+                rest = &rest[2..];
+                continue;
             }
-            masked.push_str(part);
-        }
+            open = Some(out.len());
+            2
+        } else {
+            code.unwrap_or(next.len_utf8())
+        };
+        out.push_str(&rest[..taken]);
+        rest = &rest[taken..];
     }
-    cut(&masked)
+    out
 }
 
 fn fold(text: &str) -> String {

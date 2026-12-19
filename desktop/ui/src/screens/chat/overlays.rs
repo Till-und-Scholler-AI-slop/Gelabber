@@ -582,12 +582,17 @@ pub(super) fn overlays(
         match alt_text::show(&ctx, dialog) {
             alt_text::AltOutcome::Open => {}
             alt_text::AltOutcome::Close => composer.alt = None,
-            alt_text::AltOutcome::Save { name, text } => {
+            alt_text::AltOutcome::Save {
+                name,
+                text,
+                spoiler,
+            } => {
                 if let alt_text::AltTarget::Composer(i) = dialog.target
                     && let Some(file) = composer.files.get_mut(i)
                 {
                     file.filename = name;
                     file.description = alt_text::normalised(&text);
+                    file.spoiler = spoiler;
                 }
                 composer.alt = None;
             }

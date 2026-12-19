@@ -278,6 +278,8 @@ pub fn preview_text(content: &str, files: &[Attachment], gif: bool) -> String {
     }
     if gif {
         "GIF".into()
+    } else if files.iter().any(|f| f.spoiler) {
+        gelabber_i18n::chat::attachment_spoiler().into()
     } else if let Some(voice) = files.iter().find_map(|f| f.voice.as_ref()) {
         voice.name()
     } else if !files.is_empty() {
@@ -1316,6 +1318,13 @@ mod tests {
         };
         assert_eq!(preview_text("", &[voice], false), "Sprachnachricht (0:42)");
         let long = "ä".repeat(200);
+        let spoiler = Attachment {
+            spoiler: true,
+            ..Default::default()
+        };
+        let files = [Attachment::default(), spoiler];
+        assert_eq!(preview_text("", &files, false), "Spoiler");
+        assert_eq!(preview_text("Schaut", &files, false), "Schaut");
         let cut = preview_text(&long, &[], false);
         assert_eq!(cut.chars().count(), 138);
         assert!(cut.ends_with('…'));

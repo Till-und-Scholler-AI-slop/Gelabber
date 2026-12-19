@@ -301,12 +301,14 @@ export function previewText(
 }
 
 /** `previewText` of a message whose readable text is `content`: a voice
- *  message names its length in place of "Datei". */
+ *  message names its length in place of "Datei", and a spoiler only itself. */
 export function messagePreview(
   message: Pick<Message, "attachments" | "gif">,
   content: string,
 ): string {
   const files = message.attachments ?? [];
+  if (!content.trim() && files.some((file) => file.spoiler))
+    return translate(chat, "attachment.spoiler");
   const voice = files[0]?.voice;
   if (voice && !content.trim()) return voiceExcerpt(voice.duration_ms);
   return previewText(content, files.length > 0, Boolean(message.gif));

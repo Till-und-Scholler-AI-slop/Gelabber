@@ -389,3 +389,50 @@ fn an_older_server_takes_filters_as_words() {
     assert!(harness.query_by_label("Von").is_none());
     assert!(harness.query_by_label("Älteste").is_none());
 }
+
+/// A hit covers a spoiler's files as the chat does, and its own name says no
+/// more (GEL-112).
+#[test]
+fn a_hits_spoilers_stay_covered() {
+    let _config = TempConfig::new("search-spoilers");
+    let api = FakeApi::start(true, |method, path, _| {
+        if path != format!("/servers/{HOME}/messages/search") {
+            return member_workspace(method, path);
+        }
+        let mut files = hit(4, SPIELE, JONAS, "");
+        files["attachments"] = json!([
+            {"id": hit_id(41), "filename": "finale.png", "content_type": "image/png",
+             "size": 2048, "width": 1200, "height": 900, "spoiler": true},
+            {"id": hit_id(42), "filename": "ende.txt", "content_type": "text/plain",
+             "size": 4096, "spoiler": true},
+        ]);
+        page(&[files], false)
+    });
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    search_for(&mut harness, None, "has:image");
+    wait_for_label(&mut harness, "Zur Nachricht von Jonas in #spiele: Spoiler");
+    let covers = |h: &Harness<'_, Launcher>| h.query_all_by_label("Spoiler anzeigen").count();
+    assert_eq!(covers(&harness), 2);
+    for name in ["finale", "ende.txt"] {
+        assert!(harness.query_by_label_contains(name).is_none(), "{name}");
+    }
+    let picture = harness
+        .query_all_by_label("Spoiler anzeigen")
+        .map(|cover| cover.rect())
+        .next()
+        .expect("the picture's cover");
+    assert!(picture.width() <= 160.0, "{picture:?}");
+    for left in [1, 0] {
+        let cover = harness
+            .query_all_by_label("Spoiler anzeigen")
+            .next()
+            .expect("a cover");
+        cover.click();
+        wait_for(&mut harness, "the file", |h| covers(h) == left);
+    }
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Link, "ende.txt 4 KB")
+            .is_some()
+    );
+}

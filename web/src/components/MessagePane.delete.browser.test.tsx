@@ -247,6 +247,38 @@ it("takes one attachment off on save, and puts it back before", async () => {
   await expect.element(page.getByText("richtig.txt")).toBeVisible();
 });
 
+it("marks a file as a spoiler, and one no more (GEL-112)", async () => {
+  await renderPane(
+    mine("Pläne", [
+      file("a1", "ende.txt"),
+      { ...file("a2", "alt.txt"), spoiler: true },
+      file("a3", "offen.txt"),
+    ]),
+  );
+  await openEditor();
+  const mark = (name: string) =>
+    page.getByRole("checkbox", { name: `Als Spoiler markieren: ${name}` });
+  await expect.element(mark("alt.txt")).toBeChecked();
+  await mark("ende.txt").click();
+  await mark("alt.txt").click();
+  // Back to what it was: nothing to save about it.
+  await mark("offen.txt").click();
+  await mark("offen.txt").click();
+  await userEvent.click(page.getByRole("button", { name: "Speichern" }));
+  await vi.waitFor(() =>
+    expect(requests).toEqual([
+      {
+        method: "PATCH",
+        path: "/api/messages/m1",
+        body: {
+          content: "Pläne",
+          attachment_spoilers: { a1: true, a2: false },
+        },
+      },
+    ]),
+  );
+});
+
 it("forgets the removal with „Abbrechen“", async () => {
   await renderPane(mine("Pläne", [file("a1", "falsch.txt")]));
   await openEditor();

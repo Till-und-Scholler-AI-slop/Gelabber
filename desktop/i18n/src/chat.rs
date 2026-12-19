@@ -299,6 +299,8 @@ crate::strings! {
 
     // Message text.
     content_show_spoiler_label = "Spoiler anzeigen" | "Show spoiler";
+    attachment_spoiler = "Spoiler" | "Spoiler";
+    attachment_mark_spoiler = "Als Spoiler markieren" | "Mark as spoiler";
     content_copy_failed = "Kopieren nicht möglich" | "Can’t copy";
 
     // Reactions.

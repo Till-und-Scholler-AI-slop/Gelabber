@@ -28,11 +28,11 @@ import { setReplyTarget } from "../messages/replyTarget.ts";
 import {
   hasText,
   setEditDraft,
-  setRemovedAttachments,
+  setFileEdit,
   takeEditFocus,
   useEditDraft,
   useEditDrafts,
-  useRemovedAttachments,
+  useFileEdit,
 } from "./editDrafts.ts";
 import { fieldMessage } from "../auth/rules.ts";
 import { type Arrival } from "../messages/arrivals.ts";
@@ -42,7 +42,7 @@ import {
   type SendAttempt,
 } from "../messages/pending.ts";
 import { isPendingId } from "../messages/queries.ts";
-import { attachmentUrl, thumbnailUrl } from "../messages/api.ts";
+import { attachmentUrl, thumbnailUrl, type FileEdit } from "../messages/api.ts";
 import {
   formatSize,
   isImageType,
@@ -95,6 +95,7 @@ import {
 import { messageKey, type MessageKey } from "./messageKeys.ts";
 import { Modal } from "./Modal.tsx";
 import { Button } from "./ui/Button.tsx";
+import { Checkbox } from "./ui/Checkbox.tsx";
 import { copyText } from "../servers/clipboard.ts";
 import { useKnownChannels } from "../servers/knownChannels.ts";
 import { notify, notifyError } from "./toasts.ts";
@@ -157,13 +158,8 @@ type MessageRowProps = {
   readOnly?: boolean;
   /** The send attempt of a `tmp:` row. */
   attempt?: SendAttempt;
-  /** `failed` runs if the server turns the change down; `removed` are the
-   *  attachments that go. */
-  onEdit: (
-    content: string,
-    failed: () => void,
-    removed: readonly string[],
-  ) => void;
+  /** `failed` runs if the server turns the change down. */
+  onEdit: (content: string, failed: () => void, files: FileEdit) => void;
   /** Asks first, unless `skipConfirm` (Shift held). */
   onDelete: (skipConfirm: boolean) => void;
 };
@@ -268,13 +264,13 @@ function MessageRowContent({
   const draft = openDraft ?? message.content;
   const setDraft = (text: string | null) =>
     setEditDraft(message.channel_id, message.id, text);
-  const removed = useRemovedAttachments(message.id);
+  const fileEdit = useFileEdit(message.id);
   /** The save would leave nothing of the message: it asks to delete it. */
   const emptied =
     editing &&
     !normaliseContent(draft) &&
     !asGif(message.gif) &&
-    message.attachments.every((file) => removed.includes(file.id));
+    message.attachments.every((file) => fileEdit.removed.includes(file.id));
   /** Whether the editor takes focus when it opens: not when the row comes
    *  back into view with its edit still open. */
   const [editFocus, setEditFocus] = useState(false);
@@ -398,9 +394,9 @@ function MessageRowContent({
         );
         restoreEditFocus.current = false;
         setDraft(typed);
-        setRemovedAttachments(message.id, removed);
+        setFileEdit(message.id, fileEdit);
       },
-      removed,
+      fileEdit,
     );
     finishEditing();
   };
@@ -997,8 +993,8 @@ function MessageRowContent({
             {formatting.floating}
             <EditAttachments
               attachments={message.attachments}
-              removed={removed}
-              onChange={(next) => setRemovedAttachments(message.id, next)}
+              edit={fileEdit}
+              onChange={(next) => setFileEdit(message.id, next)}
             />
             {error ? (
               <p className="lr-field-error">{fieldMessage("content", error)}</p>
@@ -1090,17 +1086,24 @@ function MessageRowContent({
 }
 
 /** The files of a message being edited. One taken off stays, struck through,
- *  until the edit is saved, and can be put back (GEL-108). */
+ *  until the edit is saved, and can be put back (GEL-108); the others can
+ *  become a spoiler or stop being one (GEL-112). */
 function EditAttachments({
   attachments,
-  removed,
+  edit,
   onChange,
 }: {
   attachments: readonly Attachment[];
-  removed: readonly string[];
-  onChange: (removed: readonly string[]) => void;
+  edit: FileEdit;
+  onChange: (edit: FileEdit) => void;
 }) {
   const t = useT(chat);
+  const { removed, spoilers } = edit;
+  const mark = (file: Attachment, spoiler: boolean) => {
+    const next = { ...spoilers, [file.id]: spoiler };
+    if (spoiler === Boolean(file.spoiler)) delete next[file.id];
+    onChange({ removed, spoilers: next });
+  };
   if (attachments.length === 0) return null;
   return (
     <ul
@@ -1127,15 +1130,25 @@ function EditAttachments({
             <div>
               <p>{gone ? <s>{file.filename}</s> : file.filename}</p>
               <p>{gone ? t("row.fileRemoved") : formatSize(file.size)}</p>
+              {gone ? null : (
+                <Checkbox
+                  className="lr-message-edit-spoiler"
+                  label={t("attachment.markSpoiler")}
+                  aria-label={`${t("attachment.markSpoiler")}: ${file.filename}`}
+                  checked={spoilers[file.id] ?? Boolean(file.spoiler)}
+                  onChange={(event) => mark(file, event.target.checked)}
+                />
+              )}
             </div>
             <button
               type="button"
               onClick={() =>
-                onChange(
-                  gone
+                onChange({
+                  spoilers,
+                  removed: gone
                     ? removed.filter((id) => id !== file.id)
                     : [...removed, file.id],
-                )
+                })
               }
               aria-label={t(
                 gone ? "row.keepFileLabel" : "composer.removeFileLabel",

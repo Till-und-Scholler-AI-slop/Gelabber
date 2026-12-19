@@ -1182,6 +1182,32 @@ async fn an_edit_keeps_the_cards_of_unchanged_links(pool: PgPool) {
     assert_eq!(asked(&site), 1, "the unchanged link was not fetched again");
 }
 
+/// GEL-112: the card of a link in `||…||` says so, and an edit that opens
+/// the link opens its card.
+#[sqlx::test]
+async fn the_card_of_a_hidden_link_is_a_spoiler(pool: PgPool) {
+    let (site, policy) = serve_site().await;
+    let (mut client, channel) = signed_in(pool, Some(LinkPreviews::with_policy(policy))).await;
+    let url = format!("{}/page", site.origin);
+    let sent = post(&mut client, &channel, &format!("Ende: ||{url}||")).await;
+    let id = sent["id"].as_str().unwrap();
+    let hidden = wait_previews(&mut client, &channel, id, Duration::from_secs(10)).await;
+    assert_eq!(hidden["previews"][0]["url"], url, "{hidden}");
+    assert_eq!(hidden["previews"][0]["spoiler"], true, "{hidden}");
+
+    let res = client
+        .send(
+            Method::PATCH,
+            &format!("/api/messages/{id}"),
+            Some(json!({ "content": format!("Ende: {url}") })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let open = message(&mut client, &channel, id).await;
+    assert_eq!(open["previews"][0]["url"], url, "{open}");
+    assert!(open["previews"][0].get("spoiler").is_none(), "{open}");
+}
+
 /// Links to the instance the message was sent to get no card and no
 /// request back: the clients draw an invite of their own instance as a join
 /// card instead (GEL-310). Another site in the same message still gets one.

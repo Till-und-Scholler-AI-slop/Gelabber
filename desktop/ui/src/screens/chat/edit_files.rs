@@ -1,9 +1,10 @@
 //! The files of a message being edited, as chips under the editor's field
 //! (MessageRow.tsx `EditAttachments`, GEL-108). One taken off stays, struck
-//! through, until the edit is saved, and can be put back.
+//! through, until the edit is saved, and can be put back; the others can
+//! become a spoiler or stop being one (GEL-112).
 
-use egui::{Color32, Pos2, Rect, Stroke, Ui, Vec2, pos2, vec2};
-use gelabber_client::Attachment;
+use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
+use gelabber_client::{Attachment, FileEdit};
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
@@ -13,8 +14,12 @@ use crate::icons::Icon;
 use crate::images::{ImageState, Images, cover_uv};
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner};
+use crate::widgets::Checkbox;
 
 const HEIGHT: f32 = 56.0;
+/// What the checkbox adds below.
+const MARK: f32 = 2.0 + 18.0;
+const CHECK: f32 = 16.0;
 const GAP: f32 = 8.0;
 const PAD: f32 = 8.0;
 const WIDTH_MAX: f32 = 260.0;
@@ -23,6 +28,7 @@ const BUTTON: f32 = 4.0 + 26.0 + 12.0;
 const PICTURE: f32 = HEIGHT - 2.0 * PAD;
 const NAME: TextStyle = TextStyle::new(13.0, 600.0, 1.5);
 const NOTE: TextStyle = TextStyle::new(11.0, 400.0, 1.5);
+const MARK_LABEL: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
 /// `.is-removed`'s opacity.
 const REMOVED: f32 = 0.55;
 
@@ -34,6 +40,10 @@ struct Chip {
     removed: bool,
     name: Block,
     note: Block,
+    /// The checkbox's label and whether the file is a spoiler once saved.
+    mark: Option<(Block, bool)>,
+    /// Whether the sent file is one.
+    was_spoiler: bool,
     /// Relative to the chips' top left corner.
     rect: Rect,
 }
@@ -41,14 +51,22 @@ struct Chip {
 pub struct EditFiles(Vec<Chip>);
 
 impl EditFiles {
-    /// The chips in rows that wrap at `width`.
-    pub fn layout(ui: &Ui, files: &[Attachment], removed: &[Uuid], width: f32) -> Self {
+    /// The chips in rows that wrap at `width`; with `can_mark` each has the
+    /// spoiler checkbox.
+    pub fn layout(
+        ui: &Ui,
+        files: &[Attachment],
+        edit: &FileEdit,
+        can_mark: bool,
+        width: f32,
+    ) -> Self {
         let c = Theme::of(ui.ctx()).c;
+        let height = HEIGHT + if can_mark { MARK } else { 0.0 };
         let mut at = pos2(0.0, 0.0);
         let chips = files
             .iter()
             .map(|file| {
-                let removed = removed.contains(&file.id);
+                let removed = edit.removed.contains(&file.id);
                 let mut name = NAME.format(c.text);
                 if removed {
                     name.color = c.text.gamma_multiply(REMOVED);
@@ -71,13 +89,22 @@ impl EditFiles {
                         url
                     }
                 });
-                let text = name.width().max(note.width()) + 10.0;
+                let mark = (can_mark && !removed).then(|| {
+                    let label = texts::attachment_mark_spoiler();
+                    let spoiler = edit.spoilers.get(&file.id).copied();
+                    (
+                        Block::single(ui, label, MARK_LABEL, c.text),
+                        spoiler.unwrap_or(file.spoiler),
+                    )
+                });
+                let mark_w = mark.as_ref().map_or(0.0, |(l, _)| CHECK + 6.0 + l.width());
+                let text = name.width().max(note.width()).max(mark_w) + 10.0;
                 let before = PAD + picture.as_ref().map_or(0.0, |_| PICTURE + 10.0);
                 let w = (before + text + BUTTON).min(WIDTH_MAX).min(width);
                 if at.x > 0.0 && at.x + w > width {
-                    at = pos2(0.0, at.y + HEIGHT + GAP);
+                    at = pos2(0.0, at.y + height + GAP);
                 }
-                let rect = Rect::from_min_size(at, vec2(w, HEIGHT));
+                let rect = Rect::from_min_size(at, vec2(w, height));
                 at.x += w + GAP;
                 Chip {
                     id: file.id,
@@ -86,6 +113,8 @@ impl EditFiles {
                     removed,
                     name,
                     note,
+                    mark,
+                    was_spoiler: file.spoiler,
                     rect,
                 }
             })
@@ -97,15 +126,14 @@ impl EditFiles {
         self.0.last().map_or(0.0, |chip| chip.rect.bottom())
     }
 
-    /// Paints the chips at `origin`; a click on one's button takes it off or
-    /// puts it back in `removed`.
+    /// Paints the chips at `origin`; `edit` takes what is clicked.
     pub fn paint(
         &self,
-        ui: &Ui,
+        ui: &mut Ui,
         images: &Images,
         origin: Pos2,
         id: egui::Id,
-        removed: &mut Vec<Uuid>,
+        edit: &mut FileEdit,
     ) {
         let theme = Theme::of(ui.ctx());
         for chip in &self.0 {
@@ -113,7 +141,8 @@ impl EditFiles {
             ui.painter().rect_filled(rect, corner(7.0), theme.c.surface);
             let mut x = rect.left() + PAD;
             if let Some(url) = &chip.picture {
-                let at = Rect::from_min_size(pos2(x, rect.top() + PAD), Vec2::splat(PICTURE));
+                let top = rect.center().y - PICTURE / 2.0;
+                let at = Rect::from_min_size(pos2(x, top), Vec2::splat(PICTURE));
                 let alpha = if chip.removed { REMOVED } else { 1.0 };
                 paint_picture(ui, images, url, at, Color32::WHITE.gamma_multiply(alpha));
                 x += PICTURE + 10.0;
@@ -138,14 +167,53 @@ impl EditFiles {
             };
             if chip_button(ui, button, icon, &label, tooltip, id.with(chip.id)) {
                 if chip.removed {
-                    removed.retain(|id| *id != chip.id);
+                    edit.removed.retain(|id| *id != chip.id);
                 } else {
-                    removed.push(chip.id);
+                    edit.removed.push(chip.id);
                 }
                 ui.ctx().request_repaint();
             }
+            if let Some((label, spoiler)) = &chip.mark {
+                let top = rect.top() + HEIGHT - PAD + 2.0;
+                let clip = rect.with_max_x(button.left() - 4.0);
+                let marked = paint_mark(ui, pos2(x, top), clip, label, *spoiler, chip, id);
+                if marked == chip.was_spoiler {
+                    edit.spoilers.remove(&chip.id);
+                } else {
+                    edit.spoilers.insert(chip.id, marked);
+                }
+            }
         }
     }
+}
+
+/// The spoiler checkbox with its label at `at`; whether it is ticked now.
+fn paint_mark(
+    ui: &mut Ui,
+    at: Pos2,
+    clip: Rect,
+    label: &Block,
+    mut spoiler: bool,
+    chip: &Chip,
+    id: egui::Id,
+) -> bool {
+    let check = Rect::from_min_size(pos2(at.x, at.y + 1.0), Vec2::splat(CHECK));
+    let name = format!("{}: {}", texts::attachment_mark_spoiler(), chip.filename);
+    let ticked = ui.put(check, Checkbox::new(&mut spoiler).size(CHECK).label(&name));
+    let clip = clip.intersect(ui.clip_rect());
+    let text = pos2(check.right() + 6.0, at.y);
+    label.paint(&ui.painter().with_clip_rect(clip), text);
+    let hit = Rect::from_min_size(text, label.size()).intersect(clip);
+    let hit = ui
+        .interact(hit, id.with(("spoiler", chip.id)), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if hit.clicked() {
+        spoiler = !spoiler;
+    }
+    if hit.clicked() || ticked.changed() {
+        ui.ctx().request_repaint();
+    }
+    spoiler
 }
 
 fn paint_picture(ui: &Ui, images: &Images, url: &str, rect: Rect, tint: Color32) {
