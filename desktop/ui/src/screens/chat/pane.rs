@@ -13,6 +13,7 @@ use gelabber_client::{ChannelMessages, Message, ReadState, SendStatus, State};
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
+use super::draft_look::Names;
 use super::hold::{self, UnreadHold};
 use super::list_keys::{self, Drawn, Keys, Scroll};
 use super::mentions::{self, Channels, Member};
@@ -268,6 +269,8 @@ pub struct ListInput<'a> {
     /// Shift is held and no message menu is open: my own messages' bars
     /// offer "Löschen".
     pub shift: bool,
+    /// Who the names of an edited message may stand for.
+    pub members: &'a [Member],
     /// Who the editor's `@…` suggestions offer, as the composer's.
     pub mentionable: &'a [Member],
     /// The colour of each author's highest role, by user id: a server
@@ -504,6 +507,8 @@ struct Snap {
     intents: HashMap<(Uuid, String), (bool, f64)>,
     revealed: HashMap<Uuid, HashSet<usize>>,
     editing: Option<(Uuid, String)>,
+    /// Who was picked for the names of the draft being edited.
+    edit_picked: HashMap<String, Uuid>,
     edit_error: Option<String>,
     edit_suggestions: Suggestions,
     copied: Option<(Uuid, usize, bool, f64)>,
@@ -543,7 +548,14 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
             .map(|(_, i, ok, _)| (i, ok)),
         images: input.images,
         reactions: reactions::displayed(&m.reactions, input.me, intent),
-        edit: edited.map(|(_, d)| d.as_str()),
+        edit: edited.map(|(_, text)| {
+            let names = Names {
+                members: input.members,
+                picked: &snap.edit_picked,
+                keywords: input.keywords,
+            };
+            names.of(text)
+        }),
         edit_error: snap.edit_error.as_deref().filter(|_| edited.is_some()),
         edit_suggestions: edited.map_or(&super::suggest::NONE, |_| &snap.edit_suggestions),
         highlight: snap
@@ -746,6 +758,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         intents: pane.intents.clone(),
         revealed: pane.revealed.clone(),
         editing: pane.editing.clone(),
+        edit_picked: pane.edit_ui.picked.clone(),
         edit_error: pane.edit_error.clone(),
         edit_suggestions: pane
             .editing
@@ -1844,6 +1857,7 @@ pub fn context_rows(
         intents: HashMap::new(),
         revealed: revealed.clone(),
         editing: None,
+        edit_picked: HashMap::new(),
         edit_error: None,
         edit_suggestions: Suggestions::default(),
         copied: None,

@@ -89,15 +89,42 @@ const MARKS: Mark[] = [
   { mark: "_", type: "em" },
 ];
 
-/** The message as blocks; an empty message has none. */
-export function parseMessage(src: string): Block[] {
+/** What `[from, to)` of the source is drawn as: formatted, code, a `mark`
+ * the message shows none of, a `token` or an `@everyone` / `@here`. */
+export type Style = Mark["type"] | "code" | "mark" | "token" | "keyword";
+type Paint = (from: number, to: number, style: Style) => void;
+
+/** The message as blocks; an empty message has none. `paint` hears where in
+ * `src` each style is, an outer one before those inside it. */
+export function parseMessage(src: string, paint?: Paint): Block[] {
   const blocks: Block[] = [];
   for (const part of messageParts(src)) {
-    if (part.code) blocks.push(part.code);
-    else pushText(blocks, src.slice(part.from, part.to));
+    if (!part.code) {
+      pushText(
+        blocks,
+        src.slice(part.from, part.to),
+        paint && shifted(paint, part.from),
+      );
+      continue;
+    }
+    blocks.push(part.code);
+    if (!paint) continue;
+    const start = src.indexOf(FENCE, part.from);
+    const open = start + FENCE.length;
+    const code = open + (LANG.exec(src.slice(open, part.to))?.[1].length ?? 0);
+    const close = part.to - FENCE.length;
+    paint(start, code, "mark");
+    paint(code, close, "code");
+    paint(close, part.to, "mark");
   }
   return blocks;
 }
+
+/** `paint` for a piece of its source that starts at `at`. */
+const shifted =
+  (paint: Paint, at: number): Paint =>
+  (from, to, style) =>
+    paint(from + at, to + at, style);
 
 /** `src` cut at its ``` blocks: each one, and the text between them (its
  * line breaks beside a block left out). */
@@ -142,13 +169,16 @@ function codeBlock(body: string): Block | null {
 }
 
 /** Text between code blocks, run by run. */
-function pushText(blocks: Block[], text: string) {
+function pushText(blocks: Block[], text: string, paint?: Paint) {
   let list: Extract<Block, { type: "list" }> | null = null;
+  let at = 0;
   for (const run of lineRuns(text)) {
+    const inline = paint && paintRun(paint, run, at);
+    at += run.length + 1;
     if (run.type !== "item") {
       list = null;
       if (run.type === "paragraph" && run.text === "") continue;
-      const children = parseInline(run.text);
+      const children = parseInline(run.text, 0, inline);
       blocks.push(
         run.type === "heading"
           ? { type: "heading", level: run.level, children }
@@ -157,7 +187,7 @@ function pushText(blocks: Block[], text: string) {
       continue;
     }
     const { start } = run;
-    const children = parseInline(run.text);
+    const children = parseInline(run.text, 0, inline);
     if (list && run.nested) {
       const { lists } = list.items[list.items.length - 1];
       let sub = lists.at(-1);
@@ -176,11 +206,29 @@ function pushText(blocks: Block[], text: string) {
   }
 }
 
+/** Paints the run at `at` but for its inline marks, and gives what paints
+ * those, in its `text`. */
+function paintRun(paint: Paint, run: Run, at: number): Paint {
+  /** Where each character of the text is in the source. */
+  const places: number[] = [];
+  for (const [n, line] of run.text.split("\n").entries()) {
+    if (n > 0) places.push(at++);
+    const mark = run.marks[n] ?? 0;
+    if (mark > 0) paint(at, at + mark, "mark");
+    at += mark;
+    for (let k = 0; k < line.length; k++) places.push(at++);
+  }
+  if (run.type === "heading") paint(places[0], at, "strong");
+  return (from, to, style) => paint(places[from], places[to - 1] + 1, style);
+}
+
 /** Lines that inline formatting reads as one: a paragraph, a quote or a
- * single marked line. `text` is without the line marks; `length` counts the
- * lines as written, with the line breaks between them. */
+ * single marked line. `text` is without the line marks, `marks` is how long
+ * each line's is (none past its end); `length` counts the lines as written,
+ * with the line breaks between them. */
 type Run = (MarkedLine | { type: "paragraph" | "quote"; text: string }) & {
   length: number;
+  marks: number[];
 };
 
 function lineRuns(text: string): Run[] {
@@ -188,10 +236,12 @@ function lineRuns(text: string): Run[] {
   const runs: Run[] = [];
   const add = (type: "paragraph" | "quote", line: string, length: number) => {
     const last = runs.at(-1);
+    const mark = length - line.length;
     if (last?.type === type) {
       last.text += `\n${line}`;
       last.length += 1 + length;
-    } else runs.push({ type, text: line, length });
+      last.marks.push(mark);
+    } else runs.push({ type, text: line, length, marks: [mark] });
   };
   const lines = text.split("\n");
   const held = heldLines(text);
@@ -209,7 +259,12 @@ function lineRuns(text: string): Run[] {
     const inList = runs.at(-1)?.type === "item";
     if (!marked || (marked.type === "item" && marked.nested && !inList))
       add("paragraph", line, line.length);
-    else runs.push({ ...marked, length: line.length });
+    else
+      runs.push({
+        ...marked,
+        length: line.length,
+        marks: [line.length - marked.text.length],
+      });
   }
   return runs;
 }
@@ -348,7 +403,7 @@ function escapes(src: string, i: number): boolean {
 }
 
 /** Inline formatting of one run of text, such as a paragraph. */
-export function parseInline(src: string, depth = 0): Inline[] {
+export function parseInline(src: string, depth = 0, paint?: Paint): Inline[] {
   const out: Inline[] = [];
   let text = "";
   const push = (node: Inline) => {
@@ -384,6 +439,9 @@ export function parseInline(src: string, depth = 0): Inline[] {
       )
         code = code.slice(1, -1);
       push({ type: "code", text: code });
+      paint?.(i, i + run, "mark");
+      paint?.(i + run, end - run, "code");
+      paint?.(end - run, end, "mark");
       i = end;
       continue;
     }
@@ -391,6 +449,7 @@ export function parseInline(src: string, depth = 0): Inline[] {
       const token = tokenAt(src, i);
       if (token) {
         push(token.node);
+        paint?.(i, i + token.length, "token");
         i += token.length;
         continue;
       }
@@ -414,6 +473,7 @@ export function parseInline(src: string, depth = 0): Inline[] {
       const keyword = KEYWORD.exec(src.slice(i, i + 10));
       if (keyword) {
         push({ type: keyword[1] as "everyone" | "here" });
+        paint?.(i, i + keyword[0].length, "keyword");
         i += keyword[0].length;
         continue;
       }
@@ -432,9 +492,16 @@ export function parseInline(src: string, depth = 0): Inline[] {
         const close = findCloser(src, from, mark);
         if (close === -1) unclosed.add(mark);
         if (close <= from) continue;
+        paint?.(i, from, "mark");
+        paint?.(from, close, type);
+        paint?.(close, close + mark.length, "mark");
         push({
           type,
-          children: parseInline(src.slice(from, close), depth + 1),
+          children: parseInline(
+            src.slice(from, close),
+            depth + 1,
+            paint && shifted(paint, from),
+          ),
         });
         i = close + mark.length;
         continue outer;

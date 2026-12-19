@@ -8,7 +8,9 @@ use std::sync::Arc;
 
 use egui::cache::{ComputerMut, FrameCache};
 use egui::text::LayoutJob;
-use egui::{Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Sense, Stroke, Ui, pos2};
+use egui::{
+    Color32, CornerRadius, FontFamily, FontId, Galley, Pos2, Rect, Sense, Stroke, Ui, pos2,
+};
 use gelabber_client::{RoleColor, ServerDetail};
 use gelabber_i18n::{chat as texts, common};
 use uuid::Uuid;
@@ -257,7 +259,7 @@ impl Laid {
             }
             let left = origin.x + t.inset;
             for (range, title) in &t.emoji {
-                for (r, lo, hi) in extents(&t.block, *range) {
+                for (r, lo, hi) in extents(&t.block.galley, *range) {
                     let rect = Rect::from_min_max(
                         pos2(left + lo, top + r as f32 * line),
                         pos2(left + hi, top + (r + 1) as f32 * line),
@@ -996,24 +998,20 @@ fn push_edited(b: &mut Builder, theme: &Theme) {
     b.push(texts::row_edited(), format, Span::Edited, Marks::default());
 }
 
-/// Per-row x extents of the chars `range` in `block`'s galley, relative to
-/// the galley, with the row index.
-fn extents(block: &Block, range: (usize, usize)) -> Vec<(usize, f32, f32)> {
+/// Per-row x extents of the chars `range` in `galley`, relative to it, with
+/// the row index.
+pub(super) fn extents(galley: &Galley, range: (usize, usize)) -> Vec<(usize, f32, f32)> {
     let mut out = Vec::new();
     let mut index = 0;
-    for (r, row) in block.galley.rows.iter().enumerate() {
+    for (r, row) in galley.rows.iter().enumerate() {
         let mut lo = f32::INFINITY;
         let mut hi = f32::NEG_INFINITY;
-        for glyph in &row.glyphs {
-            if index >= range.0 && index < range.1 {
-                lo = lo.min(row.pos.x + glyph.pos.x);
-                hi = hi.max(row.pos.x + glyph.pos.x + glyph.advance_width);
-            }
-            index += 1;
+        let within = range.0.max(index)..range.1.min(index + row.glyphs.len());
+        for glyph in within.filter_map(|i| row.glyphs.get(i - index)) {
+            lo = lo.min(row.pos.x + glyph.pos.x);
+            hi = hi.max(row.pos.x + glyph.pos.x + glyph.advance_width);
         }
-        if row.ends_with_newline {
-            index += 1;
-        }
+        index += row.glyphs.len() + usize::from(row.ends_with_newline);
         if lo.is_finite() {
             out.push((r, lo, hi));
         }
@@ -1023,7 +1021,7 @@ fn extents(block: &Block, range: (usize, usize)) -> Vec<(usize, f32, f32)> {
 
 /// [`extents`] of a section, a role's dot included on its last row.
 fn role_extents(block: &Block, section: &SectionInfo) -> Vec<(usize, f32, f32)> {
-    let mut rows = extents(block, section.chars);
+    let mut rows = extents(&block.galley, section.chars);
     if let Span::Role { dot: true, .. } = section.span
         && let Some(last) = rows.last_mut()
     {
@@ -1219,7 +1217,7 @@ impl Laid {
                         std::collections::BTreeMap::new();
                     for section in &t.sections {
                         if let Some((sid, shown)) = section.spoiler {
-                            for (r, lo, hi) in extents(&t.block, section.chars) {
+                            for (r, lo, hi) in extents(&t.block.galley, section.chars) {
                                 let b = baseline(r);
                                 let rect = Rect::from_min_max(
                                     pos2(left + lo, b - 14.0 * scale),
@@ -1308,7 +1306,7 @@ impl Laid {
                             continue;
                         }
                         let link = &t.links[index];
-                        let rows = extents(&t.block, section.chars);
+                        let rows = extents(&t.block.galley, section.chars);
                         let rects: Vec<Rect> = rows
                             .iter()
                             .map(|(r, lo, hi)| {
@@ -2060,7 +2058,7 @@ mod tests {
             };
             let line = l.body.line_px();
             let middle = |range| {
-                let (r, lo, hi) = extents(&t.block, range)[0];
+                let (r, lo, hi) = extents(&t.block.galley, range)[0];
                 pos2(
                     origin.x + t.inset + (lo + hi) / 2.0,
                     origin.y + l.parts[0].y + r as f32 * line + line / 2.0,

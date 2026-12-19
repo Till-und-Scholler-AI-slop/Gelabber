@@ -1150,15 +1150,26 @@ video.lr-preview-media {
   gap: 6px;
   margin-top: 4px;
 }
-/* A .ui-field (#561); only its size differs. */
+/* A .ui-field (#561); only its size differs, and its colour lies behind the
+   draft's look. */
+.lr-message-edit .lr-draft {
+  border-radius: var(--lr-field-radius);
+  background: var(--lr-field-bg);
+}
 .lr-message-edit textarea {
   min-height: 3.5em;
   max-height: calc(var(--lr-100dvh) * 0.5);
   field-sizing: content;
   resize: none;
+  background: transparent;
+}
+.lr-message-edit :is(textarea, .lr-draft-look) {
   padding: 8px 10px;
   font-size: 14.5px;
   line-height: 1.5;
+}
+.lr-message-edit .lr-draft-look {
+  border: 1px solid transparent;
 }
 .lr-message-edit-actions {
   display: flex;
@@ -1916,15 +1927,119 @@ video.lr-preview-media {
 /* The field shows the whole draft, up to max-height, and scrolls from there.
    Browsers without field-sizing get the height from the Composer instead
    (composerHeight.ts). */
-.lr-composer-row textarea {
+.lr-composer-row > :is(textarea, .lr-draft) {
   flex: 1;
+}
+.lr-composer-row textarea {
   field-sizing: content;
   max-height: 160px;
   min-height: 34px;
   resize: none;
-  padding: 6px 6px;
+}
+.lr-composer-row :is(textarea, .lr-draft-look) {
+  padding: 6px;
   font-size: 14.5px;
   line-height: 22px;
+}
+/* The look of a draft (DraftField.tsx, GEL-336): a copy of its text behind
+   the field, which shows its own text only where the copy does not match it
+   (draftLayer.ts). Every letter stays where the field has it, so a look
+   changes no width: no padding, no other weight, size or font, and kerning
+   and ligatures, which end where a look does, are off in both. */
+.lr-draft {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.lr-draft > * {
+  grid-area: 1 / 1;
+  width: 100%;
+  font-kerning: none;
+  font-variant-ligatures: none;
+}
+.lr-draft-look {
+  contain: strict;
+  overflow: auto;
+  visibility: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  /* Its scrollbar only takes the room the field's does. */
+  scrollbar-color: transparent transparent;
+  pointer-events: none;
+}
+/* A line that draftLayer.ts measures. */
+.lr-draft > .lr-draft-probe {
+  position: absolute;
+  visibility: hidden;
+  box-sizing: content-box;
+  width: max-content;
+  height: 0;
+  min-height: 0;
+  border: 0;
+  overflow: hidden;
+  field-sizing: fixed;
+  white-space: pre;
+}
+@media not (forced-colors: active) {
+  .lr-draft.is-styled > .lr-draft-look {
+    visibility: visible;
+  }
+  /* Only the letters: the caret and an accent's underline keep the colour. */
+  .lr-draft.is-styled > textarea {
+    -webkit-text-fill-color: transparent;
+  }
+  .lr-draft.is-styled > textarea::placeholder {
+    -webkit-text-fill-color: currentColor;
+  }
+  .lr-draft.is-styled > textarea::selection {
+    background: color-mix(in srgb, var(--lr-accent) 28%, transparent);
+    color: transparent;
+  }
+}
+.lr-draft [data-look~="strong"] {
+  -webkit-text-stroke: 0.035em;
+}
+.lr-draft [data-look~="underline"] {
+  text-decoration: underline;
+}
+.lr-draft [data-look~="strike"] {
+  text-decoration: line-through;
+}
+.lr-draft [data-look~="underline"][data-look~="strike"] {
+  text-decoration: underline line-through;
+}
+.lr-draft [data-slant],
+.lr-draft [data-upright] {
+  color: color-mix(in srgb, var(--lr-text) 50%, var(--lr-accent-text));
+}
+.lr-draft .is-slanted [data-slant],
+.lr-draft.is-slanted [data-slant] {
+  color: inherit;
+  font-family: "Gelabber Inter Slant", var(--lr-font);
+  font-style: italic;
+  font-synthesis: style;
+}
+.lr-draft [data-look~="spoiler"] {
+  border-radius: var(--lr-radius-small);
+  background: color-mix(in srgb, var(--lr-text) 22%, transparent);
+}
+.lr-draft [data-look~="code"] {
+  border-radius: var(--lr-radius-small);
+  background: color-mix(in srgb, var(--lr-muted) 18%, transparent);
+}
+.lr-draft [data-look="mark"] {
+  color: var(--lr-muted);
+}
+.lr-draft [data-look~="unit"] {
+  --lr-draft-unit: color-mix(in srgb, var(--lr-accent) 18%, transparent);
+  border-radius: 3px;
+  box-decoration-break: clone;
+  box-shadow: 0 0 0 1px var(--lr-draft-unit);
+  background: var(--lr-draft-unit);
+  color: var(--lr-accent-text);
+}
+.lr-draft [data-look~="unit"] > * {
+  color: inherit;
 }
 /* With a mouse: up to half the conversation (the Composer measures it), at
    least 160px (GEL-143). */
@@ -1992,6 +2107,8 @@ video.lr-preview-media {
   }
   .lr-composer-row textarea {
     min-height: 44px;
+  }
+  .lr-composer-row :is(textarea, .lr-draft-look) {
     padding-block: 11px;
   }
 }
@@ -2046,7 +2163,7 @@ video.lr-preview-media {
   .lr-composer-row.has-text:has(.lr-format-toggle) {
     flex-wrap: wrap;
   }
-  .lr-composer-row.has-text:has(.lr-format-toggle) textarea {
+  .lr-composer-row.has-text:has(.lr-format-toggle) .lr-draft {
     order: -1;
     flex-basis: 100%;
   }
@@ -2356,7 +2473,7 @@ video.lr-preview-media {
   .lr-composer {
     padding: 0 12px 12px;
   }
-  .lr-composer-row textarea {
+  .lr-composer-row :is(textarea, .lr-draft-look) {
     font-size: 16px;
   }
   .lr-live-hint {

@@ -4,6 +4,7 @@
 //! `<#channel-id>` on the wire (GEL-338); it mentions nobody.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use gelabber_client::{ChannelKind, Permission, RoleColor, ServerDetail, ServerRole, State};
 use gelabber_i18n::chat as texts;
@@ -303,10 +304,52 @@ fn mention_char(c: char) -> bool {
 /// and a role) stays text unless picked. `#name` of a channel goes the same
 /// way.
 pub fn to_wire(text: &str, members: &[Member], picked: &HashMap<String, Uuid>) -> String {
-    channels_to_wire(&mentions_to_wire(text, members, picked), members, picked)
+    let named = named_in(text, members, picked);
+    if named.is_empty() {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    for Named { at, token } in named {
+        out.extend(&chars[copied..at.start]);
+        out.push_str(&token);
+        copied = at.end;
+    }
+    out.extend(&chars[copied..]);
+    out
 }
 
-fn mentions_to_wire(text: &str, members: &[Member], picked: &HashMap<String, Uuid>) -> String {
+/// An `@Name` or `#name` of a draft and the token it is sent as.
+pub struct Named {
+    /// In chars.
+    pub at: Range<usize>,
+    pub token: String,
+}
+
+/// What `to_wire` replaces, in order.
+pub fn named_in(text: &str, members: &[Member], picked: &HashMap<String, Uuid>) -> Vec<Named> {
+    let mut named = mentions_in(text, members, picked);
+    if text.contains('#') {
+        let mut chars: Vec<char> = text.chars().collect();
+        stand_in(&mut chars, &named);
+        named.extend(channels_in(&chars, members, picked));
+        named.sort_by_key(|n| n.at.start);
+    }
+    named
+}
+
+/// Puts what reads like its token, and is as long as it was, in the place
+/// of every name: the Markdown around it parses as it will on the wire.
+pub fn stand_in(text: &mut [char], named: &[Named]) {
+    for Named { at, .. } in named {
+        text[at.clone()].fill('\u{1}');
+        text[at.start] = '<';
+        text[at.start + 1] = '@';
+    }
+}
+
+fn mentions_in(text: &str, members: &[Member], picked: &HashMap<String, Uuid>) -> Vec<Named> {
     let mut named: Vec<&Member> = members
         .iter()
         .filter(|m| !m.is_channel() && !m.name.trim().is_empty())
@@ -316,7 +359,7 @@ fn mentions_to_wire(text: &str, members: &[Member], picked: &HashMap<String, Uui
         })
         .collect();
     if named.is_empty() || !text.contains('@') {
-        return text.to_owned();
+        return Vec::new();
     }
     named.sort_by_key(|m| std::cmp::Reverse(m.name.chars().count()));
     let mut by_name: HashMap<&str, Option<&Member>> = HashMap::new();
@@ -331,13 +374,15 @@ fn mentions_to_wire(text: &str, members: &[Member], picked: &HashMap<String, Uui
             by_name.insert(name.as_str(), Some(m));
         }
     }
-    let mut out = String::new();
+    let mut out = Vec::new();
+    let mut next = 0;
     for (index, segment) in code_segments(text).iter().enumerate() {
+        let chars: Vec<char> = segment.chars().collect();
+        let from = next;
+        next += chars.len();
         if index % 2 == 1 {
-            out.push_str(segment);
             continue;
         }
-        let chars: Vec<char> = segment.chars().collect();
         let mut i = 0;
         while i < chars.len() {
             let lead_ok =
@@ -353,33 +398,34 @@ fn mentions_to_wire(text: &str, members: &[Member], picked: &HashMap<String, Uui
                 if let Some((name, end)) = found
                     && let Some(Some(m)) = by_name.get(name)
                 {
-                    out.push_str(&m.token());
+                    out.push(Named {
+                        at: from + i..from + end,
+                        token: m.token(),
+                    });
                     i = end;
                     continue;
                 }
             }
-            out.push(chars[i]);
             i += 1;
         }
     }
     out
 }
 
-/// Every `#name` of a channel as its token, in prose only: the `#name` at
-/// the end of an address stays part of it.
-fn channels_to_wire(text: &str, members: &[Member], picked: &HashMap<String, Uuid>) -> String {
+/// Every `#name` of a channel, in prose only: the `#name` at the end of an
+/// address stays part of it.
+fn channels_in(chars: &[char], members: &[Member], picked: &HashMap<String, Uuid>) -> Vec<Named> {
     let mut named: Vec<(&Member, Vec<char>)> = members
         .iter()
         .filter(|m| m.is_channel() && !m.name.trim().is_empty())
         .map(|m| (m, m.shown().chars().collect()))
         .collect();
-    if named.is_empty() || !text.contains('#') {
-        return text.to_owned();
+    if named.is_empty() {
+        return Vec::new();
     }
     named.sort_by_key(|(_, shown)| std::cmp::Reverse(shown.len()));
-    let chars: Vec<char> = text.chars().collect();
-    let spans = markdown::prose_spans(&chars);
-    let mut out = String::with_capacity(text.len());
+    let spans = markdown::prose_spans(chars);
+    let mut out = Vec::new();
     let mut i = 0;
     while i < chars.len() {
         let lead_ok =
@@ -395,7 +441,6 @@ fn channels_to_wire(text: &str, members: &[Member], picked: &HashMap<String, Uui
             })
             .flatten();
         let Some((first, shown)) = found else {
-            out.push(chars[i]);
             i += 1;
             continue;
         };
@@ -406,9 +451,11 @@ fn channels_to_wire(text: &str, members: &[Member], picked: &HashMap<String, Uui
             .collect();
         let pick = picked.get(&first.shown());
         let channel = same.iter().find(|m| Some(&m.id) == pick);
-        match channel.or(same.first().filter(|_| same.len() == 1)) {
-            Some(channel) => out.push_str(&channel.token()),
-            None => out.extend(shown),
+        if let Some(channel) = channel.or(same.first().filter(|_| same.len() == 1)) {
+            out.push(Named {
+                at: i..i + shown.len(),
+                token: channel.token(),
+            });
         }
         i += shown.len();
     }

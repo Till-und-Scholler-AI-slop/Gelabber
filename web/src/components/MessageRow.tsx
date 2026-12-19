@@ -44,6 +44,7 @@ import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { GifMessageButton, GifStar } from "./GifPicker.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { recordEmojiUse } from "../messages/emojiUsage.ts";
+import { DraftField } from "./DraftField.tsx";
 import { EmojiPickerLoader, ReactionBar } from "./ReactionBar.tsx";
 import { useReaction } from "./useReaction.ts";
 import { useShiftHeld } from "./shiftHeld.ts";
@@ -64,13 +65,12 @@ import {
 import { longPressGesture, swallowNextClick } from "./longPress.ts";
 import { Modal } from "./Modal.tsx";
 import { Button } from "./ui/Button.tsx";
-import { Textarea } from "./ui/Textarea.tsx";
 import { copyText } from "../servers/clipboard.ts";
 import { useKnownChannels } from "../servers/knownChannels.ts";
 import { notify, notifyError } from "./toasts.ts";
 import { AttachmentList } from "./Attachments.tsx";
 import { useMentionRenderer } from "./mentionRenderer.tsx";
-import { useMentions } from "./mentionContext.ts";
+import { useMentions, useNamed } from "./mentionContext.ts";
 import { useEmojiConversion, useWhenReady } from "./useEmojiConversion.ts";
 import { useFormatting } from "./useFormatting.tsx";
 import { useSuggestions } from "./useSuggestions.tsx";
@@ -79,7 +79,7 @@ import {
   namesIn,
   mentionsMe,
   readableMentions,
-  toWire,
+  withTokens,
 } from "../messages/mentions.ts";
 import { plainText } from "../messages/markdown.ts";
 import {
@@ -228,15 +228,12 @@ function MessageRowContent({
     [message.content, members, roles, channels],
   );
   const emojiCodes = useEmojiConversion(editing ? draft : "");
-  const wireDraft = emojiCodes.convert(
-    toWire(
-      draft,
-      members,
-      roles,
-      new Map([...sentNames, ...editSuggestions.picked]),
-      channels,
-    ),
+  const picked = useMemo(
+    () => new Map([...sentNames, ...editSuggestions.picked]),
+    [sentNames, editSuggestions.picked],
   );
+  const named = useNamed(editing ? draft : "", picked);
+  const wireDraft = emojiCodes.convert(withTokens(draft, named));
   const rowRef = useRef<HTMLDivElement>(null);
   // An article named by its author and time and described by its text, so
   // the list's arrow keys announce the message they land on (GEL-438).
@@ -755,10 +752,11 @@ function MessageRowContent({
           >
             {editSuggestions.list}
             {formatting.docked}
-            <Textarea
+            <DraftField
               ref={editInput}
               invalid={Boolean(error)}
               value={draft}
+              named={named}
               {...editSuggestions.fieldProps}
               onChange={(e) => {
                 setDraft(e.target.value);

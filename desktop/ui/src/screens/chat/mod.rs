@@ -10,6 +10,8 @@ mod commands;
 mod composer;
 pub(crate) mod content;
 mod context;
+mod draft_field;
+mod draft_look;
 mod emoji;
 pub(crate) mod emoji_codes;
 mod emoji_tone;
@@ -763,6 +765,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             // A context's rows have no bar.
             quick: &[],
             shift: false,
+            members: &conv.members,
             mentionable: &conv.mentionable,
             author_roles: &author_roles,
             keywords: conv.server.is_some() && conv.can_everyone,
@@ -831,6 +834,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             fold: conv.server.is_some(),
             quick: &quick,
             shift,
+            members: &conv.members,
             mentionable: &conv.mentionable,
             author_roles: &author_roles,
             keywords: conv.server.is_some() && conv.can_everyone,
