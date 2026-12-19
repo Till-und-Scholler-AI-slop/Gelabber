@@ -481,7 +481,7 @@ fn boundary() -> (String, i64) {
 }
 
 /// The migrations up to `last`, run as a server runs them.
-fn up_to(last: i64) -> Migrator {
+pub(crate) fn up_to(last: i64) -> Migrator {
     let mut migrator = sqlx::migrate!("./migrations");
     migrator.migrations = Cow::Owned(
         migrator

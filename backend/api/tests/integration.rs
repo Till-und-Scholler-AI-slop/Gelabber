@@ -44,6 +44,7 @@ mod media_ticket;
 mod member_joins;
 mod member_list_events;
 mod messages;
+mod migrations;
 mod moderation;
 mod notice;
 mod notifications;
