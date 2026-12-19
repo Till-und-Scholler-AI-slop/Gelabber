@@ -2026,6 +2026,8 @@ fn preview(locale: Locale, message: &Message, named: &str) -> String {
         cut(&text)
     } else if message.gif.is_some() {
         i18n::gif(locale).into()
+    } else if let Some(voice) = message.attachments.iter().find_map(|a| a.voice.as_ref()) {
+        i18n::voice_message(locale, voice.duration_ms)
     } else if !message.attachments.is_empty() {
         i18n::file(locale).into()
     } else {

@@ -53,6 +53,10 @@ pub struct Reply {
     pub excerpt: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub has_attachment: bool,
+    /// The original is a voice message of this length (GEL-309): a client
+    /// names it in place of the empty excerpt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_ms: Option<i32>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub has_gif: bool,
     /// The original is a poll (GEL-90), `excerpt` its question.
@@ -89,6 +93,7 @@ struct ReplyRow {
     content: Option<String>,
     own_content: Option<String>,
     has_attachment: bool,
+    voice_ms: Option<i32>,
     has_gif: bool,
     has_poll: bool,
     is_system: bool,
@@ -117,6 +122,7 @@ impl From<ReplyRow> for Reply {
                 excerpt(&content)
             }),
             has_attachment: row.has_attachment,
+            voice_ms: row.voice_ms,
             has_gif: row.has_gif,
             has_poll: row.has_poll,
             own_excerpt: row.own_content.as_deref().map(excerpt),
@@ -134,6 +140,7 @@ impl Reply {
             author: None,
             excerpt: None,
             has_attachment: false,
+            voice_ms: None,
             has_gif: false,
             has_poll: false,
             own_excerpt: None,
@@ -225,6 +232,8 @@ const REPLIES_SQL: &str = "SELECT m.id AS message_id, m.reply_to, o.id AS origin
         u.deleted_at IS NOT NULL AS author_deleted, o.content, \
         o.sender_only_content AS own_content, \
         EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = o.id) AS has_attachment, \
+        (SELECT a.duration_ms FROM attachments a WHERE a.message_id = o.id AND a.voice LIMIT 1) \
+          AS voice_ms, \
         o.gif IS NOT NULL AS has_gif, o.system IS NOT NULL AS is_system, \
         EXISTS (SELECT 1 FROM polls p WHERE p.message_id = o.id) AS has_poll \
      FROM messages m \

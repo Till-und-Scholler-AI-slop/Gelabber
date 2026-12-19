@@ -439,6 +439,7 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
             "content_type": "image/png",
             "size_bytes": PNG.len(),
             "description": "Eine graue Katze",
+            "voice": null,
             "path": attachment_path,
         }])
     );
@@ -1289,5 +1290,6 @@ async fn scheduled_messages_and_their_files_are_in_the_archive(pool: PgPool) {
     assert_eq!(message["target"]["server_name"], "Team");
     let path = format!("files/{file_id}/plan.txt");
     assert_eq!(message["attachments"][0]["path"], path.as_str());
+    assert_eq!(message["attachments"][0]["voice"], Value::Null);
     assert_eq!(entries[&path], b"Plan");
 }

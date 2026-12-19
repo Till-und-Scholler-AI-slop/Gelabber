@@ -36,7 +36,7 @@ use uuid::Uuid;
 
 use super::{
     Author, CreateBody, MessagingChannel, Written, check_draft, messaging_channel, send_message,
-    validate,
+    validate, voice_stands_alone,
 };
 use crate::attachments::{self, Attachment};
 use crate::auth::session::CurrentUser;
@@ -425,15 +425,16 @@ async fn update(
         }
         None => None,
     };
-    if content.as_deref() == Some("")
-        && load_one(&state.db, user.id, id)
-            .await?
-            .attachments
-            .is_empty()
-    {
-        return Err(ApiError::Validation(FieldErrors::from([(
-            "content", "required",
-        )])));
+    if let Some(content) = &content {
+        let files = load_one(&state.db, user.id, id).await?.attachments;
+        if content.is_empty() && files.is_empty() {
+            return Err(ApiError::Validation(FieldErrors::from([(
+                "content", "required",
+            )])));
+        }
+        if !content.is_empty() && files.iter().any(|file| file.voice.is_some()) {
+            return Err(voice_stands_alone());
+        }
     }
     let updated = sqlx::query(
         "UPDATE scheduled_messages SET \

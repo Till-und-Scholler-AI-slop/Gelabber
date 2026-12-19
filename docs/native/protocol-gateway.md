@@ -454,14 +454,14 @@ Rust: `backend/api/src/messages/mod.rs:64-108`; TS: `web/src/messages/types.ts:5
 | `edited_at` | RFC 3339 \| `null` | |
 | `revision` | i64 | |
 | `created_order` | i64 | immutable insert order |
-| `attachments` | `[{id, filename, content_type, size}]` | |
+| `attachments` | `[{id, filename, content_type, size, voice?: {duration_ms, waveform}}]` | `voice`: a voice message (v0.23, protocol-rest-auth §9.1b) |
 | `reactions` | `[{emoji: string, user_ids: [uuid]}]` | |
 | `gif` | omitted or `{provider, slug, title, width, height, url, still: string\|null}` | |
 | `poll` | omitted or `{answers: [{text, votes}], multiple, voters, ends_at, ended_at, [mine: [int]]}` (v0.23, GEL-90) | counts only, never who voted. `mine` is there on the sockets of the person whose request the event is, and on every event replayed by a resume; **where it is missing, keep the `mine` you have** |
 | `system` | omitted or `{kind, params}` (v0.23, GEL-90) | a line the server wrote, see protocol-rest-auth.md §6.5 |
 | `mentions` | `[uuid]` | as this socket's user may see them: an invisible member `@here` reached is in it only for themselves (messages sent from v0.13 on, GEL-43; older ones keep everyone `@here` reached) |
 | `mention_everyone` | bool | |
-| `reply` | omitted or `{id, deleted, [author:{id,name}], [excerpt], [has_attachment:true], [has_gif:true], [has_poll:true]}`; deleted original = `{id, deleted:true}` | `excerpt` as this socket's user reads it: the quoted message's author reads their own text of it (v0.13, GEL-21) |
+| `reply` | omitted or `{id, deleted, [author:{id,name}], [excerpt], [has_attachment:true], [voice_ms: int], [has_gif:true], [has_poll:true]}`; deleted original = `{id, deleted:true}` | `excerpt` as this socket's user reads it: the quoted message's author reads their own text of it (v0.13, GEL-21) |
 | `previews` | omitted when empty; `[{url, kind?, title?, description?, site_name?, image?:{url,width,height,animated?}, youtube_id?}]` | image url always `/api/previews/…`; `kind` (`"image"`, `"video"`, `"audio"`, GEL-159) absent = a page card; `animated` only when true |
 | `nonce` | omitted or uuid | only on create response + its event: the sender swaps its pending `tmp:<nonce>` row |
 

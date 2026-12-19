@@ -585,7 +585,8 @@ A channel file:
 { "channel": { "id", "name", "kind", "server": {"id","name"} | null, "peer": {"id","name"} | null },
   "messages": [ { "id", "created_at", "edited_at", "content", "reply_to", "gif",
                   "poll": <Poll> | null, "system": {"kind", "params"} | null,                            v0.23
-                  "attachments": [ {"id","filename","content_type","size_bytes","path": "files/<id>/<file name>" | null} ] } ] }
+                  "attachments": [ {"id","filename","content_type","size_bytes","path": "files/<id>/<file name>" | null,
+                                     "voice": {"duration_ms","waveform"} | null} ] } ] }
 ```
 
 - Only messages the person wrote, in `(created_at, id)` order, also in servers they have left.
@@ -1035,7 +1036,7 @@ A's sockets get `{"op":"bl"}` (protocol-gateway §3) and read the list and `GET 
 
 `Attachment` (`attachments/mod.rs:63-69`): `{id, filename, content_type, size: integer bytes}`.
 
-`Reply` (`messages/replies.rs:20-44`): `{id, deleted: bool, author?: {id, name}, excerpt?: string (≤ 100 chars + "…", spoilers `||x||` → `▒▒▒`), has_attachment?: true, has_gif?: true, has_poll?: true}`; a deleted/foreign original is exactly `{id, deleted: true}`. `has_attachment`/`has_gif`/`has_poll` are omitted when false. With `has_poll` (v0.23) the excerpt is the poll's question, plain text. `reply_to` is stored unchecked; an id outside the channel renders as deleted.
+`Reply` (`messages/replies.rs:20-44`): `{id, deleted: bool, author?: {id, name}, excerpt?: string (≤ 100 chars + "…", spoilers `||x||` → `▒▒▒`), has_attachment?: true, voice_ms?: int (v0.23: the original is a voice message of that length, §9.1b), has_gif?: true, has_poll?: true}`; a deleted/foreign original is exactly `{id, deleted: true}`. `has_attachment`/`has_gif`/`has_poll` are omitted when false. With `has_poll` (v0.23) the excerpt is the poll's question, plain text. `reply_to` is stored unchecked; an id outside the channel renders as deleted.
 
 `LinkPreview` (`previews/mod.rs`): `{url: string, kind?: "image"|"video"|"audio", title?, description?, site_name?, image?: {url: "/api/previews/{id}/{file}", width, height, animated?: true}, youtube_id?: 11 chars}`. `kind` absent = a page card (every preview before v0.16; a kind a client does not know reads as a page). `"image"`: a link straight at a picture, with `image` only (no text), `animated` when it has more than one frame. `"video"`/`"audio"`: a link straight at a media file, with `title` = its file name and nothing else; the client loads it from the link's host only after a click (GEL-159). Web keeps only http(s) `url`, images under `/api/previews/` with positive size, ids matching `^[A-Za-z0-9_-]{11}$`, and drops an `"image"` preview without such an image (`messages/types.ts`, `asPreviewList`).
 
@@ -1067,8 +1068,8 @@ Web usage (`messages/queries.ts:336-347`, `pages.ts:147-182`, `rules.ts:7`): fir
 
 | Method & path | Web fn | Request | Success | Errors |
 |---|---|---|---|---|
-| `POST /api/channels/{id}/messages` | `createMessage` (`messages/api.ts:29-46`) | Text: `{content, attachment_ids: uuid[], attachment_descriptions?: {uuid: string\|null}, reply_to?: uuid, nonce?: uuid}` (alt texts of pictures among `attachment_ids`, #575). GIF: `{content, gif: {slug, query}, reply_to?, nonce?}` (no `attachment_ids`; `content` may be `""`, and a server before v0.23 takes only that). | `201 Message` (with `nonce` echoed) | `send_messages` (server); in a text channel with `send_limited`, one of its `send_role_ids` (owner and administrators always; v0.19, GEL-92), else `403 forbidden` (`Only some roles can write in this channel.`); `send_files` when attachments; `422`: `content: required` (nothing to send) / `too_long` (> 2000) / `invalid` (control chars other than `\n`,`\t`); `attachment_ids: invalid` (duplicate, unknown, not yours, other channel, expired) / `too_long` (> 10) / `too_large` (sum over the message limit, §9); `attachment_ids.N: mismatch` (bytes don't match type); `attachment_descriptions: too_long` (> 1000 chars) / `invalid` (control chars, id not a picture of this send); `size: invalid`; `gif: exclusive\|unavailable\|invalid`; `429` msg bucket, `gif` bucket |
-| `PATCH /api/messages/{id}` | `updateMessage` (48) | `{content?, attachment_descriptions?: {uuid: string\|null}}` (no `content`: the text stays; `""`/`null` clears an alt text) | `200 Message` (nothing changed returns current; alt texts alone keep `edited_at`, but bump `revision` and send the edit event) | author only (`403 You can only edit your own messages.`); `send_messages` and, in a text channel, its `send_role_ids` as for create; `422 system: not_editable`, `content …` (a message with files or a GIF may have empty text; a server before v0.23 answers `gif: not_editable` for a GIF) |
+| `POST /api/channels/{id}/messages` | `createMessage` (`messages/api.ts:29-46`) | Text: `{content, attachment_ids: uuid[], attachment_descriptions?: {uuid: string\|null}, reply_to?: uuid, nonce?: uuid}` (alt texts of pictures among `attachment_ids`, #575). GIF: `{content, gif: {slug, query}, reply_to?, nonce?}` (no `attachment_ids`; `content` may be `""`, and a server before v0.23 takes only that). | `201 Message` (with `nonce` echoed) | `send_messages` (server); in a text channel with `send_limited`, one of its `send_role_ids` (owner and administrators always; v0.19, GEL-92), else `403 forbidden` (`Only some roles can write in this channel.`); `send_files` when attachments; `422`: `content: required` (nothing to send) / `too_long` (> 2000) / `invalid` (control chars other than `\n`,`\t`); `attachment_ids: exclusive` (v0.23: a voice message with text or another file, §9.1b) / `invalid` (duplicate, unknown, not yours, other channel, expired) / `too_long` (> 10) / `too_large` (sum over the message limit, §9); `attachment_ids.N: mismatch` (bytes don't match type); `attachment_descriptions: too_long` (> 1000 chars) / `invalid` (control chars, id not a picture of this send); `size: invalid`; `gif: exclusive\|unavailable\|invalid`; `429` msg bucket, `gif` bucket |
+| `PATCH /api/messages/{id}` | `updateMessage` (48) | `{content?, attachment_descriptions?: {uuid: string\|null}}` (no `content`: the text stays; `""`/`null` clears an alt text) | `200 Message` (nothing changed returns current; alt texts alone keep `edited_at`, but bump `revision` and send the edit event) | author only (`403 You can only edit your own messages.`); `send_messages` and, in a text channel, its `send_role_ids` as for create; `422 attachment_ids: exclusive` (text on a voice message), `system: not_editable`, `content …` (a message with files or a GIF may have empty text; a server before v0.23 answers `gif: not_editable` for a GIF) |
 | `DELETE /api/messages/{id}` | `deleteMessage` (51) | — | `204` (also if already gone) | author, or `manage_messages` on a server; in a DM non-author → `403 You can only delete your own messages.` |
 | `DELETE /api/messages/{id}/previews` | `removePreviews` (55) | — | `204`; previews removed for good (`suppress_embeds`) | author or `manage_messages` |
 | `PUT /api/messages/{id}/reactions/{emoji}` | `messages/reactions.ts:71-76` | — ; `{emoji}` = `encodeURIComponent(emoji)` | `200 Message` (full, updated) | add needs `add_reactions` on a server, also without `send_messages` (GEL-329), and no permission in a DM; `422 emoji: invalid` (not in Unicode 18 emoji list, FE0F-insensitive, and, v0.23, not the token of one of the server's own emoji, §4.8) / `emoji: limit` (20 distinct emoji per message); idempotent |
@@ -1097,7 +1098,7 @@ The account writes a message now and the server sends it at `send_at`. A server 
 |---|---|---|---|
 | `GET /api/me/scheduled` | — | `200 {"messages": Scheduled[] (by `send_at`, all conversations), "max": 25}` | 401 |
 | `POST /api/me/scheduled` | `{channel_id, send_at: ts, content, attachment_ids?, attachment_descriptions?, reply_to?, reply_mention?}`; no GIF. The files are uploaded before, as for a message (§9.1), and then no longer expire | `201 Scheduled` | as `POST …/messages`; `422 send_at: too_soon` (less than a minute ahead) or `too_late` (more than 30 days), both with 30 s of slack; `409 scheduled_full` |
-| `PATCH /api/me/scheduled/{id}` | `{content?, send_at?}`; a `send_at` also lets a failed message wait again | `200 Scheduled` | `404` sent or deleted meanwhile; `422` as above, `content: required` without text and files |
+| `PATCH /api/me/scheduled/{id}` | `{content?, send_at?}`; a `send_at` also lets a failed message wait again | `200 Scheduled` | `404` sent or deleted meanwhile; `422` as above, `content: required` without text and files, `attachment_ids: exclusive` (text on a voice message, §9.1b) |
 | `DELETE /api/me/scheduled/{id}` | — | `204`; its files go with it | `404` sent or deleted meanwhile |
 | `POST /api/me/scheduled/{id}/send` | — | `201 Message`, also for a failed one | `404` sent or deleted meanwhile, or no access to the conversation; otherwise as `POST …/messages`. A refused one stays as it was |
 
@@ -1196,7 +1197,7 @@ Limits (`attachments/validate.rs`; web `messages/rules.ts`): file ≤ the server
 
 ### 9.1 Flow (web `messages/queries.ts` send path, files uploaded one after another)
 
-1. `POST /api/channels/{id}/attachments` with `{filename, content_type, size}` (`presignAttachment`, `api.ts:58-62`).
+1. `POST /api/channels/{id}/attachments` with `{filename, content_type, size, voice?}` (`presignAttachment`, `api.ts:58-62`; `voice` §9.1b).
    Response `201`:
    ```json
    {"id":"uuid","upload_url":"https://minio…/att/uuid?X-Amz-…","headers":{"Content-Type":"image/png","Content-Length":"12345"},"expires_in":600,"attachment":{"id":"uuid","filename":"a.png","content_type":"image/png","size":12345}}
@@ -1222,6 +1223,16 @@ The `Attachment` JSON of a picture carries, when known:
 | `description` | alt text (#575), 1–1000 chars, trimmed, `\n` line breaks; omitted when none. Set by the uploader on send or edit; pictures (`image/jpeg\|png\|gif\|webp`) only; in the data export |
 
 All of them are omitted when unknown: pictures from before #574 get them from the backfill, a picture that does not decode never gets `thumbnail`/`placeholder`. The media worker makes them a few seconds after the message is sent and then sends the message again as an `e` event (new `revision`, `edited_at` unchanged), so a client that showed it with `thumbnail` missing switches to the thumbnail. The backfill of pictures older than an hour sends no events.
+
+### 9.1b Voice messages (v0.23, GEL-309)
+
+A voice message is an audio attachment presigned with `"voice": {"duration_ms": int, "waveform": base64}` beside the usual fields (`attachments/voice.rs`). `duration_ms` is 1 to 600 000 (ten minutes), `waveform` 64 to 128 bytes, each the loudness (0 to 255) of an equal part of the recording. `content_type` is `audio/ogg` or `audio/webm` (Opus), or `audio/mp4` (Safari's AAC). Errors: `422 duration_ms: required|too_long`, `waveform: invalid`, `content_type: invalid`.
+
+Both values are the sender's claims: the server checks their bounds and passes them on as the same `voice` object on the `Attachment`, in history, events and the shared files; it is omitted on every other file. Upload limits and quota count the file's bytes.
+
+A voice message stands alone: `content` is empty and `attachment_ids` names only it (`422 attachment_ids: exclusive`), also on an edit. A reply is fine. It needs `send_files`, and a message request takes none. Push bodies and the excerpts of reactions say "Sprachnachricht (0:42)" or "Voice message (0:42)": whole seconds, rounded, at least one. A reply's quote carries the length as `voice_ms`, and the client writes the words.
+
+A server before v0.23 ignores `voice` and stores an ordinary audio file.
 
 ### 9.2 Download
 

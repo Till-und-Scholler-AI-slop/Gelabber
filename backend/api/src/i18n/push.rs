@@ -246,6 +246,18 @@ pub fn file(locale: Locale) -> &'static str {
     }
 }
 
+/// A voice message (GEL-309) with its length, as the pages say it
+/// (`voiceMessage.excerpt` in web/src/i18n/catalogs/chat.ts). Whole seconds,
+/// rounded, at least one.
+pub fn voice_message(locale: Locale, duration_ms: i32) -> String {
+    let seconds = ((duration_ms + 500) / 1000).max(1);
+    let length = format!("{}:{:02}", seconds / 60, seconds % 60);
+    match locale {
+        Locale::De => format!("Sprachnachricht ({length})"),
+        Locale::En => format!("Voice message ({length})"),
+    }
+}
+
 /// "Ada ist live in Lounge.", as the pages say it (`liveText` in
 /// web/src/voice/liveNotices.ts).
 pub fn live_in(locale: Locale, author: &str, voice: &str) -> String {
@@ -294,6 +306,23 @@ mod tests {
         assert_eq!(unknown_role(en), "unknown role");
         assert_eq!(gif(en), "GIF");
         assert_eq!(file(en), "File");
+    }
+
+    #[test]
+    fn a_voice_message_names_its_length() {
+        for (ms, length) in [
+            (1, "0:01"),
+            (41_499, "0:41"),
+            (41_500, "0:42"),
+            (59_600, "1:00"),
+            (600_000, "10:00"),
+        ] {
+            assert_eq!(
+                voice_message(Locale::De, ms),
+                format!("Sprachnachricht ({length})")
+            );
+        }
+        assert_eq!(voice_message(Locale::En, 42_000), "Voice message (0:42)");
     }
 
     #[test]
