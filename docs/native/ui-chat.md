@@ -264,7 +264,7 @@ A row after either divider is never "continued" (`MessagePane.tsx:822-823`).
 
 ### 8.1 Grouping (`messages/pages.ts:272-286`)
 
-A message is **continued** (compact, no avatar/name) iff all hold: there is a previous message; message has no `reply`; same `author.id`; `0 ≤ created_at - prev.created_at < 5 min`; AND no day divider and not the first-unread row before it (`MessagePane.tsx:822-823`). A message being edited always renders as a group head (`MessageRow.tsx:380`).
+A message is **continued** (compact, no avatar/name) iff all hold: there is a previous message; message has no `reply` and no `forward`; same `author.id`; `0 ≤ created_at - prev.created_at < 5 min`; AND no day divider and not the first-unread row before it (`MessagePane.tsx:822-823`). A message being edited always renders as a group head (`MessageRow.tsx:380`).
 
 ### 8.2 Group head row geometry
 
@@ -274,7 +274,7 @@ Row = flex row, `align-items: flex-start`, gap 12 (`gap-3`), `position: relative
 |---|---|
 | Avatar | 36x36 circle (overrides the `sm` 32px), margin-top 2. Image (cover, circular) if `avatar_url` loads; else initials 12px / 600, colour `--lr-text`, bg = person tint (§1.2). `chat.css:311-315`, `index.css:1234-1253,1302-1307` |
 | Content column | flex 1, min-width 0 |
-| (optional) Reply header | §9 |
+| (optional) Reply header, or the label of a forwarded message | §9, §9.1 |
 | Author line | flex, wrap, `align-items: baseline`, gap 8: author name + time |
 | Author name | 14px / 650, colour `--lr-text`, line h 21. Not truncated (wraps). |
 | Time | 11px / 400, `--lr-muted`, `formatWhen()`; tooltip `formatFull()` |
@@ -329,6 +329,22 @@ If content is empty and there is no GIF, an empty `.lr-message-text` is still re
 
 ---
 
+### 9.1 Forwarded message (v0.24, GEL-151)
+
+`MessageRow.tsx` (`ForwardHeader`); desktop `ForwardLine` in `row.rs`. In the place and the look of the reply header: `ForwardIcon` 13, "Weitergeleitet · #{channel} · {formatWhen(forward.created_at)}" (12.5px muted; the channel is cut with an ellipsis; the time has `formatFull` as its tooltip), then the button "Zum Original" (text colour, underlined). A direct message has no server: "Direktnachricht" in place of the channel. Without `forward.origin` (the reader does not see the original's conversation) it is "Weitergeleitet · {time}" and no button. "Zum Original" opens the original's message link, so one that was deleted or is out of reach ends as any such link does. The author, the text and the files under it are the forwarding message's own.
+
+A forwarded message always renders as a group head; the next message of its author may continue it. It is never edited: no "Bearbeiten" in menu, bar or under "E", ArrowUp in the empty composer skips it, and its pictures have no "Alt-Text bearbeiten". "Löschen" is as for any message.
+
+**The dialog** "Nachricht weiterleiten" (`ForwardDialog.tsx`, desktop `chat/forward.rs`), from the menu's "Weiterleiten":
+
+- One line of the original: author (600) and text as plain text, else "GIF" or the files' names, a spoiler file's as "Spoiler" in the desktop app.
+- Search field "Kanal oder Person" (focused first) over the quick switcher's list and ranking, without the servers and the unread marks; the conversation with the newest message first. Only where the person writes as far as the client knows: `send_messages` (and `send_files` for a message with files), the channel's "Schreiben" list, no timeout or waiting period, no blocked or deleted person; a message request of one's own takes text alone. The conversation the message is in is listed too.
+- A row is a toggle with `CheckIcon` 16 in `--lr-accent`; ↑, ↓ and Enter work as in the quick switcher. A pick empties the search. Under the list each chosen conversation is a chip with "{name} entfernen", in sight whatever the search shows. With five chosen the other rows are disabled (50 %) and "Höchstens 5 Unterhaltungen." shows.
+- "Kommentar (optional)": at most 2000 characters. It follows the message as an ordinary message of its own.
+- "Link kopieren" copies the message's link; "Senden" is disabled while nothing is chosen. The conversations get it one after another.
+- What went through leaves the choice. One that failed stays chosen with "{name}: {reason}" (the reasons of §18, for the message itself "Diese Nachricht lässt sich nicht weiterleiten." or "Diese Nachricht gibt es nicht mehr."), or "{name}: Weitergeleitet, aber der Kommentar fehlt. {reason}". "Senden" then sends only what is missing, with the same nonces. Once all is through, the dialog closes with the toast "Weitergeleitet.". Closed while it sends, it sends on and says in toasts what failed.
+- The desktop app offers "Weiterleiten" only where the session answer says `message_forwards` (remove in v0.25). Not for polls, lines of the server's, a preview of the server as a role, and in a DM with a blocked person.
+
 ## 10. Hover action bar and actions menu
 
 ### 10.1 Bar (`MessageRow.tsx:287-312`, `ReactionBar.tsx:123-143`, `chat.css:764-806`)
@@ -349,7 +365,7 @@ If content is empty and there is no GIF, an empty `.lr-message-text` is still re
 - Content `.lr-message-menu` column, min-width 220:
   - Quick reactions row (if can react): flex wrap, gap 4, padding 2 2 8, margin-bottom 4, border-bottom 1px `--lr-border`. Buttons 36x36 circles, bg `--lr-surface`, muted, emoji 18px: 👍 ❤️ 😂 😮 😢 🎉, then "+" `PlusIcon` 18 ("Andere Reaktion auswählen"). Hover bg `--lr-hover` + colour text. Already given: bg `--lr-selected` + inset 1px ring `--lr-accent`; label "Reaktion {e} entfernen" (else "Mit {e} reagieren"). Row width 7*36 + 6*4 + 4 = 280 → menu outer width 298 (280 + 2*8 padding + 2*1 border). Without the reactions row the content is min-width 220 → outer 238.
   - Menu height with all parts: 8 + (2+36+8+1) + 4 + 3*32 + (4+1+4) + 32 + 8 + 2 = 206.
-  - Items `.lr-message-menu-item`: flex, gap 10, min-height 32, padding 0 10, radius 5, 500 13px/1.35, colour text, icon 18 muted. Hover bg `--lr-hover`. Labels: "Antworten" (ReplyIcon), "Bearbeiten" (PencilIcon), "Reaktionen ansehen" (SmileIcon; only with reactions, GEL-100, §16), "Text kopieren" (CopyIcon); after the message's link "Nachricht anpinnen" or, when it is pinned, "Nachricht abpinnen" (PinIcon, v0.24, GEL-116), for who may pin.
+  - Items `.lr-message-menu-item`: flex, gap 10, min-height 32, padding 0 10, radius 5, 500 13px/1.35, colour text, icon 18 muted. Hover bg `--lr-hover`. Labels: "Antworten" (ReplyIcon), "Weiterleiten" (ForwardIcon, GEL-151, §9.1), "Bearbeiten" (PencilIcon), "Reaktionen ansehen" (SmileIcon; only with reactions, GEL-100, §16), "Text kopieren" (CopyIcon); after the message's link "Nachricht anpinnen" or, when it is pinned, "Nachricht abpinnen" (PinIcon, v0.24, GEL-116), for who may pin.
   - Divider (margin 4 0, 1px top `--lr-border`), then "Löschen" `TrashIcon` 18 in `--lr-danger` (tooltip "Löschen (Umschalt: ohne Nachfrage)").
 - Right-click on a file of the message (GEL-132; the web: on a picture, also by a long press), on top with a divider below: "Bild kopieren" `CopyIcon` (the original; the web as PNG, and only where the browser can copy pictures), "Link kopieren" `LinkIcon` (`{instance}/api/attachments/{id}`, needs a session), "Original öffnen" `ExternalIcon`, "Bild speichern" `DownloadIcon`. The desktop app offers "Link kopieren" and "Speichern" for other files. The message's own entry is then called "Nachrichtenlink kopieren".
 - Copy toast: "Text kopiert." / error "Der Text konnte nicht kopiert werden."; "Bild kopiert." / "Das Bild konnte nicht kopiert werden."
@@ -820,6 +836,7 @@ All: viewBox 24x24, `fill none`, `stroke currentColor`, stroke-width 2 (in viewB
 | HashIcon | header 18, history start 20 | `M4 9h16M4 15h16M10 3 8 21M16 3l-2 18` |
 | SearchIcon | header search 16 | circle (11,11) r7; `m20 20-4-4` |
 | ReplyIcon | bar 14, reply header 13, composer reply 14, menu 18 | `M9 14 4 9l5-5`; `M4 9h10.5a5.5 5.5 0 0 1 0 11H11` |
+| ForwardIcon | label of a forwarded message 13, menu 18 | `m15 5 6 6-6 6`; `M21 11h-9a8 8 0 0 0-8 8` |
 | PencilIcon | bar 14, menu 18 | `M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z` |
 | MoreIcon | bar 14 | circles r1 at (5,12), (12,12), (19,12) |
 | SmileIcon | bar 16, inline chip 15, composer 18 | circle (12,12) r9; `M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01` |
@@ -844,8 +861,8 @@ All: viewBox 24x24, `fill none`, `stroke currentColor`, stroke-width 2 (in viewB
 ## 27. German strings (verbatim)
 
 Pane/list: "Suchen", "In dieser Unterhaltung suchen", "Auf diesem Server suchen", "In allen Direktnachrichten suchen", "Wörter oder eine Phrase in Anführungszeichen", "Strg F", "Lesestatus nicht gespeichert.", "Erneut versuchen", "Nachrichten", "Ältere Nachrichten…", "Nachrichten konnten nicht geladen werden.", "Ältere Nachrichten konnten nicht geladen werden.", "Erneut laden", "Wird geladen…", "Anfang des Kanals.", "Anfang der Unterhaltung.", "Dieser Kanal ist für {summary}.", "Dieser Kanal ist nur für den Inhaber.", "Kanal bearbeiten", "Leute einladen", "Noch keine Nachrichten. Schreib die erste.", "Heute", "Gestern", "Neu", "Neue Nachrichten", "Ungelesene Nachrichten", "1 neue Nachricht", "{n} neue Nachrichten", " seit {time}", "Springen", "Als gelesen markieren", "Esc", "Zu den neuesten Nachrichten".
-Row: "(bearbeitet)", "Bearbeitet am {full}", "Antworten", "Nachricht bearbeiten", "Weitere Aktionen", "Reaktion hinzufügen", "Wird gesendet…", "Nicht gesendet", "Erneut senden", "Bearbeiten", "Verwerfen", "Diesen Kanal oder diese Unterhaltung gibt es nicht mehr, oder du hast keinen Zugriff mehr.", "Die Nachricht ist zu lang.", "Referenz: {reference}", "Die ursprüngliche Nachricht wurde gelöscht.", "GIF", "Anhang", "Esc bricht ab · Enter speichert", "Wird beim Speichern entfernt", "Anhang behalten", "{file} behalten", "Abbrechen", "Speichern".
-Menu: "Reagieren", "Mit {e} reagieren", "Reaktion {e} entfernen", "Andere Reaktion auswählen", "Reaktionen ansehen", "Text kopieren", "Löschen", "Löschen (Umschalt: ohne Nachfrage)", "Nachricht von {author}", "Text kopiert.", "Der Text konnte nicht kopiert werden.", "Nachricht löschen?", "Nachricht von {name} löschen?", "1 Anhang", "{n} Anhänge", "Das lässt sich nicht rückgängig machen.", "Halte Umschalt gedrückt, um diese Frage zu überspringen.".
+Row: "(bearbeitet)", "Bearbeitet am {full}", "Antworten", "Nachricht bearbeiten", "Weitere Aktionen", "Reaktion hinzufügen", "Wird gesendet…", "Nicht gesendet", "Erneut senden", "Bearbeiten", "Verwerfen", "Diesen Kanal oder diese Unterhaltung gibt es nicht mehr, oder du hast keinen Zugriff mehr.", "Die Nachricht ist zu lang.", "Referenz: {reference}", "Die ursprüngliche Nachricht wurde gelöscht.", "Weitergeleitet", "Direktnachricht", "Zum Original", "GIF", "Anhang", "Esc bricht ab · Enter speichert", "Wird beim Speichern entfernt", "Anhang behalten", "{file} behalten", "Abbrechen", "Speichern".
+Menu: "Weiterleiten", "Reagieren", "Mit {e} reagieren", "Reaktion {e} entfernen", "Andere Reaktion auswählen", "Reaktionen ansehen", "Text kopieren", "Löschen", "Löschen (Umschalt: ohne Nachfrage)", "Nachricht von {author}", "Text kopiert.", "Der Text konnte nicht kopiert werden.", "Nachricht löschen?", "Nachricht von {name} löschen?", "1 Anhang", "{n} Anhänge", "Das lässt sich nicht rückgängig machen.", "Halte Umschalt gedrückt, um diese Frage zu überspringen.".
 Content: "Kopieren", "Kopiert", "Kopieren nicht möglich", "Spoiler anzeigen", "@Unbekannt", "Alle, die gerade online waren".
 Attachments/previews: "{file} vergrößern", "Bild konnte nicht geladen werden.", "Herunterladen", "Download gestartet", "Wird hochgeladen … {n} %", "Wartet", "Vorschau wird geladen…", "Vorschau nicht verfügbar.", "Ausklappen", "Einklappen", "Öffnen", "{n} weitere Zeilen", "Zeilenumbruch", "Quelltext", "Formatiert", "Wiedergabegeschwindigkeit", "Vorschau: {name}", "Bild vergrößern", "Spoiler", "Als Spoiler markieren", "Vorschauen entfernen", "Video abspielen", "▶", "Schließen".
 Reactions: "Reaktionen", "{e}: {n} Reaktion(en), du hast reagiert", "du", "{a} und {b}", "und {n} weitere", "Reaktion auswählen", "Ehemaliges Mitglied", "Entfernen".
@@ -862,7 +879,7 @@ Search: "Nachrichten suchen", "Treffer in dieser Unterhaltung", "{n} Treffer", "
 
 ## 28. Data the UI reads (`messages/types.ts`)
 
-Message (`messages/types.ts:22-54`): `id` (`tmp:` prefix = pending local), `revision?` (number), `created_order?` (number), `channel_id`, `author {id, name, avatar_url: string|null}`, `content` (wire text with `<@uuid>` tokens; empty for a GIF), `created_at` (ISO), `edited_at` (ISO|null), `attachments[] {id, filename, content_type, size, voice?: {duration_ms, waveform}}` (client-only `preview_url`, `upload: "waiting"|"uploading"|"done"`), `reactions?[] {emoji, user_ids[]}`, `gif? {provider (default "klipy"), slug, title, width, height, url, still|null}` (dropped unless slug/url strings and width/height > 0), `mentions?[]` (user ids), `mention_everyone?`, `reply? {id, deleted, author?{id,name}, excerpt?, has_attachment?, voice_ms?, has_gif?}` (a deleted original is only `{id, deleted:true}`), `previews?[] {url, site_name?, title?, description?, image?{url,width,height}, youtube_id?}`, `nonce?` (echo of the sender's attempt uuid).
+Message (`messages/types.ts:22-54`): `id` (`tmp:` prefix = pending local), `revision?` (number), `created_order?` (number), `channel_id`, `author {id, name, avatar_url: string|null}`, `content` (wire text with `<@uuid>` tokens; empty for a GIF), `created_at` (ISO), `edited_at` (ISO|null), `attachments[] {id, filename, content_type, size, voice?: {duration_ms, waveform}}` (client-only `preview_url`, `upload: "waiting"|"uploading"|"done"`), `reactions?[] {emoji, user_ids[]}`, `gif? {provider (default "klipy"), slug, title, width, height, url, still|null}` (dropped unless slug/url strings and width/height > 0), `mentions?[]` (user ids), `mention_everyone?`, `reply? {id, deleted, author?{id,name}, excerpt?, has_attachment?, voice_ms?, has_gif?}` (a deleted original is only `{id, deleted:true}`), `forward? {created_at, origin?{server_id?, channel_id, channel_name?, message_id}}` (§9.1; `null` reads as absent), `previews?[] {url, site_name?, title?, description?, image?{url,width,height}, youtube_id?}`, `nonce?` (echo of the sender's attempt uuid).
 Normalisation the UI relies on: Redis cjson may send `{}` for an empty array — treat any non-array `attachments`/`reactions`/`mentions`/`previews` as empty. A preview is kept only if `url` is http(s); its `image` only if `image.url` starts with `/api/previews/` and width/height > 0; `youtube_id` only if it matches `^[A-Za-z0-9_-]{11}$` (`types.ts:143-174`). Reply excerpt ≤ 100 chars, server-made (`REPLY_EXCERPT_MAX`).
 Page: `{messages (oldest → newest), has_more}`; older page cursor = `"{created_at}|{id}"` of the oldest row; page size 50 (`rules.ts:7`). Content limit 2000 chars (`messages/rules.ts:6`).
 
