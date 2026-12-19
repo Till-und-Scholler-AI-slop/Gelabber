@@ -14,7 +14,7 @@ use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec
 use gelabber_call::VideoKey;
 use gelabber_client::store::collation_key;
 use gelabber_client::{
-    Attachment, ChannelKind, HistoryQuery, Message, Permission, ServerDetail, SharedFile,
+    Attachment, ChannelKind, Client, HistoryQuery, Message, Permission, ServerDetail, SharedFile,
 };
 use gelabber_i18n::{servers, shell};
 use uuid::Uuid;
@@ -2414,18 +2414,21 @@ fn shared_column(
     y + rows * item_h + (rows - 1.0).max(0.0) * TILE_GAP_Y
 }
 
-/// The channel's page at `message`; a voice channel's with its chat open.
-pub(crate) fn open_message(ui: &Ui, app: &mut AppCtx, server: Uuid, channel: Uuid, message: Uuid) {
-    chat::open_at(ui.ctx(), channel, message);
-    let voice = app
-        .client
-        .with_state(|s| s.channel(channel).map(|ch| ch.kind))
-        == Some(ChannelKind::Voice);
-    app.nav.navigate(&if voice {
+/// The page with the channel's chat; a voice channel's with it open.
+pub(crate) fn chat_path(client: &Client, server: Uuid, channel: Uuid) -> String {
+    let voice =
+        client.with_state(|s| s.channel(channel).map(|ch| ch.kind)) == Some(ChannelKind::Voice);
+    if voice {
         voice::chat::path(server, channel)
     } else {
         format!("/s/{server}/c/{channel}")
-    });
+    }
+}
+
+/// The channel's page at `message`; a voice channel's with its chat open.
+pub(crate) fn open_message(ui: &Ui, app: &mut AppCtx, server: Uuid, channel: Uuid, message: Uuid) {
+    chat::open_at(ui.ctx(), channel, message);
+    app.nav.navigate(&chat_path(app.client, server, channel));
 }
 
 // ----------------------------------------------------------- the rest

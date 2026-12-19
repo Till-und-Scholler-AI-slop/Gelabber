@@ -67,7 +67,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use egui::{Rect, Ui, pos2, vec2};
-use gelabber_client::{Client, ServerEmoji, TypingStyle};
+use gelabber_client::{Client, SearchScope, ServerEmoji, TypingStyle};
 use gelabber_i18n::{chat as texts, common};
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -637,6 +637,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     if head.search_changed {
         search_state.changed(ui.input(|i| i.time));
     }
+    let in_field = ui.memory(|m| m.has_focus(header::search_id(channel)));
+    search_state.ask(head.search_wide, in_field);
     if head.bell_clicked {
         chat.requests.push(ChatRequest::Notifications {
             channel,
@@ -881,11 +883,29 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         let s = chat.searches.get_mut(&channel).expect("search state");
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
         child.set_clip_rect(list_rect.intersect(ui.clip_rect()));
+        let place = search::Place {
+            channel,
+            // A role preview shows only what the role sees; the hits are
+            // what the reader sees.
+            all: (!conv.preview).then(|| conv.server.map_or(SearchScope::Dms, SearchScope::Server)),
+            fold: conv.server.is_some(),
+        };
+        // The hits from other DMs mention their people.
+        let names = match conv.server {
+            Some(_) => names.clone(),
+            None => client.with_state(|s| {
+                let peers = s.dms.iter().map(|dm| &dm.peer);
+                let peers = peers.map(|p| Member::person(p.id, p.shown_name().to_owned()));
+                let mut all = mentions::names(&peers.collect::<Vec<_>>());
+                all.extend(names.clone());
+                all
+            }),
+        };
         match search::show(
             &mut child,
             list_rect,
             client,
-            channel,
+            &place,
             s,
             (&names, &roles, &channels, own),
             me,
@@ -895,11 +915,24 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                 s.text.clear();
                 ui.memory_mut(|m| m.request_focus(header::search_id(channel)));
             }
-            // A hit always opens in its context.
-            Some(search::SearchAction::Open(id)) => {
+            // A hit of this conversation always opens in its context.
+            Some(search::SearchAction::Open {
+                channel: of,
+                message,
+            }) if of == channel => {
                 let query = s.text.trim().to_owned();
                 chat.contexts
-                    .insert(channel, context::ContextState::new(id, Some(query)));
+                    .insert(channel, context::ContextState::new(message, Some(query)));
+            }
+            Some(search::SearchAction::Open {
+                channel: of,
+                message,
+            }) => {
+                chat.jumps.insert(of, (message, std::time::Instant::now()));
+                app.nav.navigate(&match conv.server {
+                    Some(server) => crate::screens::shell::overview::chat_path(client, server, of),
+                    None => format!("/d/{of}"),
+                });
             }
             None => {}
         }
@@ -1400,6 +1433,8 @@ mod tests_moderation;
 mod tests_polls;
 #[cfg(test)]
 mod tests_schedule;
+#[cfg(test)]
+mod tests_search;
 #[cfg(test)]
 mod tests_uploads;
 #[cfg(test)]
