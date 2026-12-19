@@ -266,23 +266,59 @@ export function namesIn(
 export function toWire(
   text: string,
   members: readonly MentionMember[],
+  roles?: readonly MentionMember[],
+  picked?: ReadonlyMap<string, string>,
+  channels?: readonly LinkedChannel[],
+): string {
+  return withTokens(text, namedIn(text, members, roles, picked, channels));
+}
+
+/** An `@Name` or `#name` at `[from, to)` of a draft that is sent as
+ * `token`. */
+export type Named = { from: number; to: number; token: string };
+
+/** The names `toWire` sends as tokens, in order. */
+export function namedIn(
+  text: string,
+  members: readonly MentionMember[],
   roles: readonly MentionMember[] = [],
   picked: ReadonlyMap<string, string> = new Map(),
   channels: readonly LinkedChannel[] = [],
-): string {
-  return channelsToWire(
-    mentionsToWire(text, members, roles, picked),
-    channels,
-    picked,
-  );
+): Named[] {
+  const people = peopleIn(text, members, roles, picked);
+  // A channel is looked for beside their tokens: no mark in a name counts.
+  const wire = withTokens(text, people);
+  const named: Named[] = [];
+  let next = 0;
+  let shift = 0;
+  for (const { from, to, token } of channelsIn(wire, channels, picked)) {
+    while (next < people.length && people[next].from + shift < from) {
+      const person = people[next++];
+      shift += person.token.length - (person.to - person.from);
+      named.push(person);
+    }
+    named.push({ from: from - shift, to: to - shift, token });
+  }
+  return [...named, ...people.slice(next)];
 }
 
-function mentionsToWire(
+/** `text` with each name as its token. */
+export function withTokens(text: string, named: readonly Named[]): string {
+  let out = "";
+  let at = 0;
+  for (const { from, to, token } of named) {
+    out += text.slice(at, from) + token;
+    at = to;
+  }
+  return out + text.slice(at);
+}
+
+function peopleIn(
   text: string,
   members: readonly MentionMember[],
   roles: readonly MentionMember[],
   picked: ReadonlyMap<string, string>,
-): string {
+): Named[] {
   const named = [
     ...members.map((m) => ({ ...m, token: `<@${m.id}>` })),
     ...roles.map((r) => ({ ...r, token: `<@&${r.id}>` })),
@@ -290,7 +326,7 @@ function mentionsToWire(
     .filter((m) => m.name.trim())
     .filter((m) => !/^(everyone|here)$/i.test(m.name))
     .sort((a, b) => b.name.length - a.name.length);
-  if (!named.length || !text.includes("@")) return text;
+  if (!named.length || !text.includes("@")) return [];
   const pattern = new RegExp(
     `(^|[^\\p{L}\\p{N}_@-])@(${named.map((m) => escape(m.name)).join("|")})(?![\\p{L}\\p{N}_-])`,
     "gu",
@@ -304,47 +340,50 @@ function mentionsToWire(
     const entry = named.find((m) => m.id === id && m.name === name);
     if (entry) byName.set(name, entry.token);
   }
-  return codeSegments(text)
-    .map((segment, index) =>
-      index % 2
-        ? segment
-        : segment.replace(pattern, (whole, lead: string, name: string) => {
-            const token = byName.get(name);
-            return token ? `${lead}${token}` : whole;
-          }),
-    )
-    .join("");
+  const found: Named[] = [];
+  let at = 0;
+  for (const [index, segment] of codeSegments(text).entries()) {
+    if (index % 2 === 0)
+      for (const match of segment.matchAll(pattern)) {
+        const token = byName.get(match[2]);
+        const from = at + match.index + match[1].length;
+        const to = at + match.index + match[0].length;
+        if (token) found.push({ from, to, token });
+      }
+    at += segment.length;
+  }
+  return found;
 }
 
-/** Every `#name` of a channel as its token, in prose only: the `#name` at
- * the end of an address stays part of it. */
-function channelsToWire(
+/** Every `#name` of a channel, in prose only: the `#name` at the end of an
+ * address stays part of it. */
+function channelsIn(
   text: string,
   channels: readonly LinkedChannel[],
   picked: ReadonlyMap<string, string>,
-): string {
+): Named[] {
   const named = channels
     .filter((c) => c.name.trim())
     .sort((a, b) => b.name.length - a.name.length);
-  if (!named.length || !text.includes("#")) return text;
+  if (!named.length || !text.includes("#")) return [];
   const pattern = new RegExp(
     `(^|[^\\p{L}\\p{N}_#&/<-])#(${named.map((c) => escape(c.name)).join("|")})(?![\\p{L}\\p{N}_-])`,
     "gu",
   );
   const spans = proseSpans(text);
-  return text.replace(
-    pattern,
-    (whole, lead: string, name: string, offset: number) => {
-      const at = offset + lead.length;
-      const end = offset + whole.length;
-      if (!spans.some(([from, to]) => at >= from && end <= to)) return whole;
-      const same = named.filter((c) => c.name === name);
-      const channel =
-        same.find((c) => c.id === picked.get(`#${name}`)) ??
-        (same.length === 1 ? same[0] : null);
-      return channel ? `${lead}<#${channel.id}>` : whole;
-    },
-  );
+  const found: Named[] = [];
+  for (const match of text.matchAll(pattern)) {
+    const [whole, lead, name] = match;
+    const from = match.index + lead.length;
+    const to = match.index + whole.length;
+    if (!spans.some(([start, end]) => from >= start && to <= end)) continue;
+    const same = named.filter((c) => c.name === name);
+    const channel =
+      same.find((c) => c.id === picked.get(`#${name}`)) ??
+      (same.length === 1 ? same[0] : null);
+    if (channel) found.push({ from, to, token: `<#${channel.id}>` });
+  }
+  return found;
 }
 
 /** The `@…` being typed at the caret, if any: where it starts and what

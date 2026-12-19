@@ -207,6 +207,8 @@ const COPIED = [
   "font-weight",
   "font-style",
   "font-feature-settings",
+  "font-kerning",
+  "font-variant-ligatures",
   "letter-spacing",
   "line-height",
   "tab-size",

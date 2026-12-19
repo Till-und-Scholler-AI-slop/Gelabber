@@ -10,6 +10,7 @@ import {
   type Draft,
   type Format,
 } from "../messages/formatting.ts";
+import { writeInField } from "./fieldEdit.ts";
 import { FloatingBar, FormatButtons, FormatToggle } from "./FormattingBar.tsx";
 import { FORMAT_KEYS, isMac } from "./shellShortcuts.ts";
 
@@ -96,14 +97,7 @@ function replaceDraft(input: HTMLTextAreaElement, next: Draft) {
     )
       tail += 1;
     const insert = next.text.slice(from, next.text.length - tail);
-    input.setSelectionRange(from, was.length - tail);
-    // Deprecated, and still the only way to keep the undo history.
-    if (
-      !document.execCommand(insert ? "insertText" : "delete", false, insert)
-    ) {
-      input.setRangeText(insert);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    }
+    writeInField(input, from, was.length - tail, insert);
   }
   input.setSelectionRange(next.start, next.end);
 }

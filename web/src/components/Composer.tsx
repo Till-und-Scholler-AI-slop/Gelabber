@@ -59,6 +59,7 @@ import {
   mayFocusOnOpen,
   registerComposer,
 } from "./composerFocus.ts";
+import { DraftField } from "./DraftField.tsx";
 import { EmojiPickerLoader } from "./ReactionBar.tsx";
 import { Modal } from "./Modal.tsx";
 import {
@@ -71,11 +72,11 @@ import {
   SmileIcon,
   WarningIcon,
 } from "./Icons.tsx";
-import { useMentions } from "./mentionContext.ts";
+import { useMentions, useNamed } from "./mentionContext.ts";
 import { personName } from "./personName.ts";
 import { useEmojiConversion, useWhenReady } from "./useEmojiConversion.ts";
 import { useSuggestions } from "./useSuggestions.tsx";
-import { fromWire, toWire } from "../messages/mentions.ts";
+import { fromWire, toWire, withTokens } from "../messages/mentions.ts";
 import {
   pasteTooLong,
   plainLineBreaks,
@@ -278,10 +279,13 @@ export function Composer({
   // The field shows `@Name`, `#name` and `:name:`; what is sent and counted
   // is `<@id>`, `<#id>` and the emoji.
   const emojiCodes = useEmojiConversion(draft);
+  const named = useNamed(draft, suggestions.picked);
   const planOf = (text: string) =>
     planDraft(text, commands, (typed) =>
       emojiCodes.convert(
-        toWire(typed, members, roles, suggestions.picked, channels),
+        typed === draft
+          ? withTokens(draft, named)
+          : toWire(typed, members, roles, suggestions.picked, channels),
       ),
     );
   const isEmpty = (text: string) => text.trim().length === 0;
@@ -815,11 +819,12 @@ export function Composer({
                 }}
               />
             ) : null}
-            <Textarea
+            <DraftField
               bare
               ref={composerInput}
               id={`compose-${channelId}`}
               value={draft}
+              named={named}
               {...suggestions.fieldProps}
               onChange={(e) => {
                 setDraft(e.target.value);
