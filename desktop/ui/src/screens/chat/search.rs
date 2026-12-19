@@ -48,6 +48,7 @@ pub struct SearchState {
     pub text: String,
     pub suggest: Suggest,
     changed_at: f64,
+    open_focus: bool,
     /// What `text` looks for now, and what the hits were asked for.
     wanted: Search,
     asked: Search,
@@ -174,6 +175,22 @@ impl SearchState {
         let field = header::search_id(channel);
         search_suggest::write(ui.ctx(), field, &mut self.text, text);
         self.changed(ui.input(|i| i.time));
+    }
+
+    /// Searches the whole server for `text`, whatever this device remembers.
+    pub fn open(&mut self, ui: &Ui, channel: Uuid, text: String) {
+        self.write(ui, channel, text);
+        self.asked_wide = Some(true);
+        self.open_focus = true;
+    }
+
+    /// The field opened with a text takes the focus, once the dialog that
+    /// asked for it is gone: until then nothing under it can have it.
+    pub fn focus_opened(&mut self, ctx: &egui::Context, channel: Uuid) {
+        if self.open_focus && !crate::widgets::modal::any_open(ctx) {
+            self.open_focus = false;
+            ctx.memory_mut(|m| m.request_focus(header::search_id(channel)));
+        }
     }
 
     /// The button under the hits: its label and whether it can be pressed,

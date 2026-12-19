@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use egui::epaint::text::VariationCoords;
-use egui::text::{LayoutJob, TextFormat};
+use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{
     Align, Color32, FontFamily, FontId, Galley, Painter, Pos2, Rect, Sense, Stroke, Ui, Vec2,
 };
@@ -478,6 +478,18 @@ impl Block {
             Pos2::new(top_left.x + right, top + line),
         ))
     }
+}
+
+/// One line, cut with `…` at `max_width` (`text-overflow: ellipsis`).
+pub fn line(ui: &Ui, text: &str, style: TextStyle, color: Color32, max_width: f32) -> Block {
+    let mut job = job(text, style, color, None);
+    job.wrap = TextWrapping {
+        max_width: max_width.max(1.0),
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    Block::new(ui, job, style)
 }
 
 /// Allocates a CSS text box in `ui` and paints `text` in it.

@@ -2,14 +2,14 @@
 //! ellipsis, clickable rows, avatars with a chosen initials size, presence
 //! dots and the accent edge bars.
 
-use egui::text::TextWrapping;
 use egui::{Color32, CornerRadius, Id, Painter, Pos2, Rect, Response, Sense, Ui, Vec2, pos2};
 use gelabber_i18n::{chat, shell};
 
 use crate::icons::{self, Icon};
 use crate::images::{ImageState, Images};
 use crate::initials::{initials, person_tone};
-use crate::text::{self, Block, TextStyle};
+pub use crate::text::line;
+use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, mix};
 use crate::widgets::tooltip::Side;
 use crate::widgets::{Presence, Tooltip, keyboard_focus};
@@ -63,18 +63,6 @@ pub fn describe_unread(ui: &Ui, response: &Response, badge: gelabber_client::Bad
         ui.ctx()
             .accesskit_node_builder(response.id, |node| node.set_description(unread));
     }
-}
-
-/// One line, cut with `…` at `max_width` (`text-overflow: ellipsis`).
-pub fn line(ui: &Ui, text: &str, style: TextStyle, color: Color32, max_width: f32) -> Block {
-    let mut job = text::job(text, style, color, None);
-    job.wrap = TextWrapping {
-        max_width: max_width.max(1.0),
-        max_rows: 1,
-        break_anywhere: true,
-        overflow_character: Some('…'),
-    };
-    Block::new(ui, job, style)
 }
 
 /// Paints `block` with its line box centred on `center_y`.
