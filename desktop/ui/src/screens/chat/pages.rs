@@ -103,7 +103,7 @@ fn server_conversation(
                 members: detail
                     .members
                     .iter()
-                    .map(|m| Member::person(m.user_id, m.name.clone()))
+                    .map(Member::of_server)
                     .chain(detail.roles.iter().map(Member::role))
                     .chain(mentions::server_channels(detail))
                     .collect(),
@@ -111,7 +111,7 @@ fn server_conversation(
                 muted: s.read.get(&channel).is_some_and(|r| r.is_muted(now)),
                 mentionable: crate::screens::shell::access::members_who_see(detail, ch)
                     .into_iter()
-                    .map(|m| Member::person(m.user_id, m.name.clone()))
+                    .map(Member::of_server)
                     .chain(mentions::offered_roles(detail))
                     .chain(mentions::server_channels(detail))
                     .collect(),
@@ -177,7 +177,11 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
         let name = dm.peer.shown_name().to_owned();
         // Writing to a deleted account is refused (GEL-291).
         let open = !dm.blocked && !dm.peer.deleted;
-        let mut members = vec![Member::person(dm.peer.id, name.clone())];
+        let face = mentions::Face {
+            avatar: dm.peer.avatar_url.clone(),
+            username: None,
+        };
+        let mut members = vec![Member::person(dm.peer.id, name.clone()).with_face(face)];
         if let Some(me) = me {
             members.push(Member::person(me.id, me.name.clone()));
         }

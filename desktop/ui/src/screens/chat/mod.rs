@@ -28,6 +28,7 @@ mod link_text;
 pub(crate) use header::members_toggle;
 mod list_keys;
 pub mod markdown;
+mod mass_mention;
 pub(crate) mod mentions;
 mod notice;
 mod pane;
@@ -38,6 +39,7 @@ mod row;
 mod search;
 mod start_note;
 mod suggest;
+mod text_commands;
 pub mod time;
 mod time_dialog;
 
@@ -51,7 +53,7 @@ use overlays::overlays;
 use overlays::{MenuEntry, MenuRights, menu_entries};
 pub use pages::{channel_page, dm_page, voice_chat};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use egui::{Rect, Ui, pos2, vec2};
@@ -454,6 +456,18 @@ enum Closed {
     PeerDeleted,
 }
 
+/// The list goes to its end; a context shown for a jump closes.
+fn show_latest(
+    pane: &mut PaneState,
+    contexts: &mut HashMap<Uuid, context::ContextState>,
+    channel: Uuid,
+) {
+    pane.go_latest();
+    if contexts.get(&channel).is_some_and(|x| x.query.is_none()) {
+        contexts.remove(&channel);
+    }
+}
+
 /// Whether the close button of a voice channel's chat was pressed.
 fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool {
     let theme = Theme::of(ui.ctx());
@@ -484,6 +498,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             // The note on files left out goes with the page, as on the
             // web, where the composer is mounted afresh (GEL-8).
             composer.set_file_error(None);
+            composer.asked = None;
         }
         // Opened, the conversation takes what is typed next (GEL-143).
         chat.composers.entry(channel).or_default().open_focus = true;
@@ -637,6 +652,10 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     // The composer's field is 16 in from its pane: a pane 4 wider on each
     // side (clipped to the column) puts it 12 in.
     let composer_inset = if column { -4.0 } else { 0.0 };
+    let online: Option<HashSet<Uuid>> = conv
+        .server
+        .filter(|_| conv.can_everyone)
+        .and_then(|id| client.with_state(|s| Some(s.presence.get(&id)?.keys().copied().collect())));
     // Composer height first: the list gives way to it.
     let composer_input = ComposerInput {
         channel,
@@ -658,6 +677,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         members: &conv.members,
         me: Some(me),
         keywords: conv.server.is_some() && conv.can_everyone,
+        online: online.as_ref(),
         unsent,
         mentionable: &conv.mentionable,
         page_height: page.height(),
@@ -998,6 +1018,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     }
     let pane_state = chat.panes.entry(channel).or_default();
     let composer_state = chat.composers.entry(channel).or_default();
+    let mut edited = None;
     for action in composer_actions {
         match action {
             ComposerAction::Send {
@@ -1013,13 +1034,27 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                 } else {
                     client.send_files(channel, &text, files, reply);
                 }
-                pane_state.go_latest();
-                if chat
-                    .contexts
-                    .get(&channel)
-                    .is_some_and(|x| x.query.is_none())
-                {
-                    chat.contexts.remove(&channel);
+                show_latest(pane_state, &mut chat.contexts, channel);
+            }
+            ComposerAction::Replace { find, by } => {
+                match text_commands::replace(client, pane_state, &conv, me, &find, &by) {
+                    Ok(id) => {
+                        edited = Some(id);
+                        composer_state.clear_draft();
+                        client.stop_typing();
+                    }
+                    Err(why) => app.toasts.notify(why.text()),
+                }
+            }
+            ComposerAction::React(emoji) => {
+                let now = ui.input(|i| i.time);
+                match text_commands::react(ui.ctx(), client, pane_state, &conv, me, &emoji, now) {
+                    Ok(()) => {
+                        show_latest(pane_state, &mut chat.contexts, channel);
+                        composer_state.clear_draft();
+                        client.stop_typing();
+                    }
+                    Err(why) => app.toasts.notify(why.text()),
                 }
             }
             ComposerAction::Typing(text) => client.typing_input(channel, &text),
@@ -1058,6 +1093,10 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                 }
             }
         }
+    }
+
+    if let Some(id) = edited {
+        jump_to(chat, client, channel, id, None);
     }
 
     let overlay_open = overlay_open(ui.ctx(), chat, channel);
@@ -1252,6 +1291,8 @@ fn paint_typing(ui: &Ui, rect: Rect, text: &str) {
 
 #[cfg(test)]
 mod tests_gifs;
+#[cfg(test)]
+mod tests_helpers;
 #[cfg(test)]
 mod tests_jumps;
 #[cfg(test)]

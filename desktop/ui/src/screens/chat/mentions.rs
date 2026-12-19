@@ -15,7 +15,7 @@ use super::markdown::{self, Inline, TimeStyle};
 /// What an `@Name` or a `#name` names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
-    Person,
+    Person(Face),
     /// A role of the server, in its colour (GEL-107).
     Role(RoleColor),
     /// A channel of the server (GEL-338), with its category's name, which
@@ -24,6 +24,13 @@ pub enum Kind {
         voice: bool,
         category: Option<String>,
     },
+}
+
+/// What the suggestions show of a person beside the name.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Face {
+    pub username: Option<String>,
+    pub avatar: Option<String>,
 }
 
 /// Someone, a role or a channel a draft can name.
@@ -39,7 +46,22 @@ impl Member {
         Self {
             id,
             name: name.into(),
-            kind: Kind::Person,
+            kind: Kind::Person(Face::default()),
+        }
+    }
+
+    pub fn of_server(member: &gelabber_client::Member) -> Self {
+        let face = Face {
+            username: member.username.clone(),
+            avatar: member.avatar_url.clone(),
+        };
+        Self::person(member.user_id, member.name.clone()).with_face(face)
+    }
+
+    pub fn with_face(self, face: Face) -> Self {
+        Self {
+            kind: Kind::Person(face),
+            ..self
         }
     }
 
@@ -55,10 +77,14 @@ impl Member {
     /// and `#` before a channel's.
     pub fn key(&self) -> String {
         match self.kind {
-            Kind::Person => self.id.to_string(),
+            Kind::Person(_) => self.id.to_string(),
             Kind::Role(_) => format!("&{}", self.id),
             Kind::Channel { .. } => format!("#{}", self.id),
         }
+    }
+
+    pub fn is_person(&self) -> bool {
+        matches!(self.kind, Kind::Person(_))
     }
 
     pub fn is_channel(&self) -> bool {
@@ -244,7 +270,7 @@ pub fn readable(text: &str, names: &HashMap<String, String>, channels: &Channels
 /// Who of `members` a token names.
 fn named_by<'a>(token: &Inline, members: &'a [Member]) -> Option<&'a Member> {
     let (id, of_kind): (_, fn(&Kind) -> bool) = match token {
-        Inline::Mention(id) => (id, |kind| matches!(kind, Kind::Person)),
+        Inline::Mention(id) => (id, |kind| matches!(kind, Kind::Person(_))),
         Inline::RoleMention(id) => (id, |kind| matches!(kind, Kind::Role(_))),
         Inline::Channel(id) => (id, |kind| matches!(kind, Kind::Channel { .. })),
         _ => return None,

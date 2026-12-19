@@ -1,10 +1,13 @@
 //! Slash commands in the composer (GEL-85; web/src/messages/commands.ts): a
 //! draft that starts with "/" and a name runs one instead of going out as a
 //! message. A new command is one entry in `COMMANDS` here and one in the web
-//! client; both are held to commands.cases.json next to it.
+//! client; both are held to commands.cases.json next to it. So are the two
+//! text commands (GEL-340): "s/old/new" edits my last message, and "+" with
+//! an emoji reacts to the newest one.
 
 use gelabber_i18n::chat as texts;
 
+use super::emoji;
 use super::markdown::{self, Block, Inline};
 
 /// What a draft does when it is sent.
@@ -15,6 +18,14 @@ pub enum Plan {
     Gif(String),
     /// Opens the conversation with who has this name.
     Message(String),
+    /// In my last message, `by` takes the place of the first `find`; both as
+    /// they are sent.
+    Replace {
+        find: String,
+        by: String,
+    },
+    /// The emoji goes on the newest message.
+    React(String),
     /// A command that lacks the text it needs.
     Incomplete,
     Unknown,
@@ -110,15 +121,34 @@ pub fn is_unknown(name: &str, context: CommandContext) -> bool {
     !name.is_empty() && find(name, context).is_none()
 }
 
-/// `planDraft`: what sending `draft` does.
-pub fn plan(draft: &str, context: CommandContext, wire: Wire) -> Plan {
+/// The text command `draft` is; `None` for any other text, one with a space
+/// in front too.
+fn text_command(draft: &str, wire: Wire) -> Option<Plan> {
+    if let Some((find, by)) = draft.strip_prefix("s/").and_then(|it| it.split_once('/')) {
+        return (!find.is_empty() && !by.contains('/')).then(|| Plan::Replace {
+            find: wire(find),
+            by: wire(by),
+        });
+    }
+    let typed = draft.starts_with('+').then(|| wire(draft))?;
+    let emoji = typed.strip_prefix('+')?.trim_end();
+    let one = !emoji.starts_with(char::is_whitespace) && emoji::only_emoji(emoji) == Some(1);
+    one.then(|| Plan::React(emoji.to_owned()))
+}
+
+/// `planDraft`: what sending `draft` does; with files or a GIF `attached`, a
+/// text command is text.
+pub fn plan(draft: &str, context: CommandContext, wire: Wire, attached: bool) -> Plan {
     match command_name(draft) {
         Some(name) if !name.is_empty() => match find(name, context) {
             Some(command) => (command.run)(draft[1 + name.len()..].trim(), wire),
             None => Plan::Unknown,
         },
         _ if draft.starts_with("//") => Plan::Send(wire(&draft[1..])),
-        _ => Plan::Send(wire(draft)),
+        _ => (!attached)
+            .then(|| text_command(draft, wire))
+            .flatten()
+            .unwrap_or_else(|| Plan::Send(wire(draft))),
     }
 }
 
@@ -127,9 +157,38 @@ pub fn literal_draft(text: String) -> String {
     let command = command_name(&text).is_some_and(|name| !name.is_empty());
     if command || text.starts_with("//") {
         format!("/{text}")
+    } else if text_command(&text, &str::to_owned).is_some() {
+        // The space does not go out: a message is sent trimmed.
+        format!(" {text}")
     } else {
         text
     }
+}
+
+/// `replaceFirst`: `content` with `by` in the place of the first `find`,
+/// compared letter by letter; `None` without one. What is only part of a
+/// mention's, a channel's or a time's token is no match: nobody sees that
+/// text.
+pub fn replace_first(content: &str, find: &str, by: &str) -> Option<String> {
+    let chars: Vec<char> = content.chars().collect();
+    let find: Vec<char> = find.chars().collect();
+    let tokens: Vec<_> = (0..chars.len())
+        .filter_map(|i| markdown::token_at(&chars, i).map(|(_, len)| i..i + len))
+        .collect();
+    let at = (0..chars.len()).find(|&at| {
+        let end = at + find.len();
+        let cuts = |token: &std::ops::Range<usize>| {
+            at < token.end && end > token.start && (at > token.start || end < token.end)
+        };
+        chars[at..].starts_with(&find) && !tokens.iter().any(cuts)
+    })?;
+    let (head, rest) = (&chars[..at], &chars[at + find.len()..]);
+    Some(
+        head.iter()
+            .chain(&by.chars().collect::<Vec<_>>())
+            .chain(rest)
+            .collect(),
+    )
 }
 
 /// `text` inside the first of `marks` that formats all of it and leaves the
@@ -205,7 +264,7 @@ mod tests {
     const GIFS: CommandContext = CommandContext { gifs: true };
 
     fn planned(draft: &str) -> Plan {
-        plan(draft, GIFS, &str::to_owned)
+        plan(draft, GIFS, &str::to_owned, false)
     }
 
     #[derive(Deserialize)]
@@ -214,6 +273,11 @@ mod tests {
         send: Option<String>,
         gif: Option<String>,
         message: Option<String>,
+        replace: Option<(String, String)>,
+        react: Option<String>,
+        /// Files or a GIF wait beside the draft.
+        #[serde(default)]
+        attached: bool,
         #[serde(default)]
         incomplete: bool,
         #[serde(default)]
@@ -232,9 +296,32 @@ mod tests {
                 .map(Plan::Send)
                 .or(case.gif.map(Plan::Gif))
                 .or(case.message.map(Plan::Message))
+                .or(case.replace.map(|(find, by)| Plan::Replace { find, by }))
+                .or(case.react.map(Plan::React))
                 .or(case.incomplete.then_some(Plan::Incomplete))
                 .or(case.unknown.then_some(Plan::Unknown));
-            assert_eq!(Some(planned(&case.draft)), wanted, "{}", case.draft);
+            let planned = plan(&case.draft, GIFS, &str::to_owned, case.attached);
+            assert_eq!(Some(planned), wanted, "{}", case.draft);
+        }
+    }
+
+    #[derive(Deserialize)]
+    struct ReplaceCase {
+        r#in: String,
+        find: String,
+        by: String,
+        out: Option<String>,
+    }
+
+    #[test]
+    fn the_first_match_is_replaced_as_in_the_web_client() {
+        let cases: Vec<ReplaceCase> = serde_json::from_str(include_str!(
+            "../../../../../web/src/messages/replace.cases.json"
+        ))
+        .expect("the shared cases");
+        for case in cases {
+            let replaced = replace_first(&case.r#in, &case.find, &case.by);
+            assert_eq!(replaced, case.out, "{} in {}", case.find, case.r#in);
         }
     }
 
@@ -289,16 +376,28 @@ mod tests {
     fn without_gifs_there_is_no_gif_command() {
         let without = CommandContext { gifs: false };
         assert!(suggestions("", without).all(|c| c.name != "gif"));
-        assert_eq!(plan("/gif cats", without, &str::to_owned), Plan::Unknown);
+        assert_eq!(
+            plan("/gif cats", without, &str::to_owned, false),
+            Plan::Unknown
+        );
     }
 
     #[test]
     fn a_message_taken_back_is_sent_again_as_it_was() {
-        for text in ["/me winkt", "/foo", "//x", "/home/x", "Hallo", "/"] {
-            assert_eq!(
-                planned(&literal_draft(text.to_owned())),
-                Plan::Send(text.to_owned())
-            );
+        for text in [
+            "/me winkt",
+            "/foo",
+            "//x",
+            "/home/x",
+            "Hallo",
+            "/",
+            "s/a/b",
+            "+👍",
+        ] {
+            let Plan::Send(sent) = planned(&literal_draft(text.to_owned())) else {
+                panic!("{text} is a command again");
+            };
+            assert_eq!(sent.trim(), text);
         }
     }
 }

@@ -11,9 +11,10 @@ use gelabber_i18n::{Locale, chat as texts};
 use uuid::Uuid;
 
 use super::commands::{self, CommandContext};
-use super::mentions::{self, Kind, Member};
+use super::mentions::{self, Face, Kind, Member};
 use super::{emoji, emoji_codes, emoji_tone, emoji_usage};
 use crate::icons::{self, Icon};
+use crate::images::Images;
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner};
 
@@ -85,6 +86,9 @@ pub struct Suggestion {
     label: String,
     /// Drawn before the label.
     icon: Option<Icon>,
+    /// A person's picture, drawn before the label; without one, the
+    /// initials of `name`.
+    avatar: Option<Avatar>,
     /// Drawn before the label; its pick counts as a use (emoji_usage.rs).
     emoji: Option<String>,
     /// A role's dot after its name (GEL-107).
@@ -93,6 +97,12 @@ pub struct Suggestion {
     note: Option<String>,
     /// What the inserted `@Name` or `#name` names (`to_wire`'s `picked`).
     names: Option<(String, Uuid)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Avatar {
+    name: String,
+    url: Option<String>,
 }
 
 /// Whether `query` starts a word that inserts a time (`TIME_WORDS`).
@@ -173,30 +183,44 @@ fn mention_options(_: &Context, query: &str, source: &Source) -> Vec<Suggestion>
         icon: Some(Icon::Clock),
         ..Default::default()
     });
+    let shared = |member: &Member| {
+        source
+            .mentionable
+            .iter()
+            .any(|m| m.is_person() && m.id != member.id && m.name == member.name)
+    };
     mentions::suggestions(query, source.mentionable, Some(source.me), source.keywords)
         .into_iter()
         .take(if time.is_some() { 7 } else { 8 })
         .map(|suggestion| {
             let label = format!("@{}", suggestion.word());
-            let (role, note, names) = match suggestion {
-                mentions::Suggestion::Everyone => (None, Some(texts::mention_everyone()), None),
-                mentions::Suggestion::Here => (None, Some(texts::mention_here()), None),
-                mentions::Suggestion::Named(member) => {
-                    let role = match member.kind {
-                        Kind::Role(color) => Some(color),
-                        Kind::Person | Kind::Channel { .. } => None,
-                    };
-                    (role, None, Some(member.pick()))
-                }
-            };
-            Suggestion {
+            let mut row = Suggestion {
                 pick: Pick::Inserts(label.clone()),
                 label,
-                role,
-                note: note.map(str::to_owned),
-                names,
                 ..Default::default()
+            };
+            match suggestion {
+                mentions::Suggestion::Everyone => {
+                    row.note = Some(texts::mention_everyone().to_owned());
+                }
+                mentions::Suggestion::Here => row.note = Some(texts::mention_here().to_owned()),
+                mentions::Suggestion::Named(member) => {
+                    row.names = Some(member.pick());
+                    let twin = shared(&member);
+                    match member.kind {
+                        Kind::Person(Face { username, avatar }) => {
+                            row.note = username.filter(|_| twin).map(|name| format!("@{name}"));
+                            row.avatar = Some(Avatar {
+                                name: member.name,
+                                url: avatar,
+                            });
+                        }
+                        Kind::Role(color) => row.role = Some(color),
+                        Kind::Channel { .. } => {}
+                    }
+                }
             }
+            row
         })
         .chain(std::iter::from_fn(|| time.take()))
         .collect()
@@ -326,6 +350,7 @@ impl List {
     pub fn show(
         &mut self,
         ui: &mut Ui,
+        images: &Images,
         rect: Rect,
         id: egui::Id,
         list: &Suggestions,
@@ -353,7 +378,7 @@ impl List {
             if moved && resp.hovered() {
                 self.active = i;
             }
-            paint_row(ui, r, row, i == current && pickable);
+            paint_row(ui, images, r, row, i == current && pickable);
             if !pickable {
                 let text = format!("{}. {}", row.label, row.note.as_deref().unwrap_or_default());
                 crate::widgets::announce(&resp, egui::Role::Status, &text);
@@ -423,7 +448,7 @@ impl List {
     }
 }
 
-fn paint_row(ui: &Ui, r: Rect, row: &Suggestion, lit: bool) {
+fn paint_row(ui: &Ui, images: &Images, r: Rect, row: &Suggestion, lit: bool) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     if lit {
@@ -431,6 +456,22 @@ fn paint_row(ui: &Ui, r: Rect, row: &Suggestion, lit: bool) {
     }
     let style = TextStyle::new(14.0, 400.0, 1.5);
     let mut left = r.left() + 10.0;
+    if let Some(Avatar { name, url }) = &row.avatar {
+        // `.lr-mention-list .gel-avatar`: 21px, then the gap of 8.
+        let face = Rect::from_center_size(pos2(left + 10.5, r.center().y), Vec2::splat(21.0));
+        let under = if lit { c.hover } else { c.panel };
+        crate::screens::shell::common::avatar(
+            ui,
+            images,
+            face,
+            name,
+            url.as_deref(),
+            9.0,
+            1.0,
+            under,
+        );
+        left += 21.0 + 8.0;
+    }
     if let Some(emoji) = &row.emoji {
         // `.lr-mention-emoji`: 16px in a box 20 wide, then the gap of 8.
         let glyph = Block::single(ui, emoji, TextStyle::new(16.0, 400.0, 1.0), c.text);

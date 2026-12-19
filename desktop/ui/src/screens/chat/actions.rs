@@ -331,12 +331,8 @@ pub(super) fn row_action(
             if valid && let Some((_, draft)) = pane.editing.take() {
                 pane.keys.edit_closed(id);
                 let wire = draft_to_wire(ui.ctx(), &draft, &conv.members, &pane.edit_ui.picked);
-                let failures = client.with_state(|s| s.failures(&format!("edit:{id}")));
-                // Kept until the server has it: turned down, the editor
-                // opens again with what was typed.
-                pane.saving = Some((id, draft, wire.clone(), failures));
-                pane.saving_picked = std::mem::take(&mut pane.edit_ui.picked);
-                client.edit_message(id, &wire);
+                let picked = std::mem::take(&mut pane.edit_ui.picked);
+                save_edit(client, pane, id, draft, picked, &wire);
             }
         }
         RowAction::EditEmoji(id) => {
@@ -348,6 +344,22 @@ pub(super) fn row_action(
             }
         }
     }
+}
+
+/// Sends the edit `wire` of `id`, kept as `draft` until the server has it:
+/// turned down, the editor opens with it.
+pub(super) fn save_edit(
+    client: &Client,
+    pane: &mut PaneState,
+    id: Uuid,
+    draft: String,
+    picked: HashMap<String, Uuid>,
+    wire: &str,
+) {
+    let failures = client.with_state(|s| s.failures(&format!("edit:{id}")));
+    pane.saving = Some((id, draft, wire.to_owned(), failures));
+    pane.saving_picked = picked;
+    client.edit_message(id, wire);
 }
 
 /// Puts an unsent message back into the composer; without room for it

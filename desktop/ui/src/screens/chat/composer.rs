@@ -3,7 +3,7 @@
 //! `draft_cap`), emoji and send; the reply bar, files to attach and the
 //! `/…`, `@…` and `:…` suggestions above the row.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use egui::{Color32, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use gelabber_client::{
@@ -19,6 +19,7 @@ use super::draft_field::DraftField;
 use super::draft_look::Names;
 use super::emoji_codes::draft_to_wire;
 use super::files;
+use super::mass_mention::{self, Answer, Question};
 use super::mentions::Member;
 use super::suggest::{self, Suggestions, Took};
 use crate::icons::{self, Icon};
@@ -56,6 +57,8 @@ pub struct ComposerState {
     pub gif_open: bool,
     list: suggest::List,
     pub picked: HashMap<String, Uuid>,
+    /// Asked whether the draft should notify so many people (GEL-340).
+    pub asked: Option<Question>,
     pub focus: bool,
     /// Its conversation just opened: the keyboard comes here as soon as no
     /// dialog covers the page (GEL-143; the quick switcher closes after).
@@ -86,6 +89,17 @@ impl ComposerState {
     pub fn set_file_error(&mut self, error: Option<String>) {
         self.file_error = error;
         self.file_error_since = None;
+    }
+
+    /// A text command did what the draft says: it is used up.
+    pub fn clear_draft(&mut self) {
+        self.draft.clear();
+        self.picked.clear();
+    }
+
+    /// The open question; the next edit drops it.
+    fn asking(&self) -> Option<&Question> {
+        self.asked.as_ref().filter(|q| q.draft == self.draft)
     }
 
     /// A picked GIF waits here for its text: there is some, or a GIF waits
@@ -231,6 +245,8 @@ pub struct ComposerInput<'a> {
     pub members: &'a [Member],
     pub me: Option<Uuid>,
     pub keywords: bool,
+    /// Who is online in the server; `None` while that is not known.
+    pub online: Option<&'a HashSet<Uuid>>,
     /// Unsent attempts (failed rows).
     pub unsent: usize,
     /// Who the `@…` suggestions offer (`mentionable`): in a channel limited
@@ -344,6 +360,13 @@ pub enum ComposerAction {
     Gif(String),
     /// Opens the conversation with who has this name (GEL-85).
     Message(String),
+    /// As [`Plan::Replace`]; the draft stays until it worked.
+    Replace {
+        find: String,
+        by: String,
+    },
+    /// As [`Plan::React`]; the draft stays until it worked.
+    React(String),
     Typing(String),
     StopTyping,
     EditLast,
@@ -487,6 +510,7 @@ pub fn height(
     if input.unsent > 0 {
         h += 8.0 + 30.0;
     }
+    h += state.asking().map_or(0.0, Question::height);
     if remaining(ctx, state, input) < 200 {
         h += 4.0 + 18.0;
     }
@@ -519,9 +543,9 @@ fn command_context(input: &ComposerInput) -> CommandContext {
 
 /// What sending the draft does now.
 fn plan(ctx: &egui::Context, state: &ComposerState, input: &ComposerInput) -> Plan {
-    commands::plan(&state.draft, command_context(input), &|text| {
-        draft_to_wire(ctx, text, input.members, &state.picked)
-    })
+    let wire = |text: &str| draft_to_wire(ctx, text, input.members, &state.picked);
+    let attached = !state.files.is_empty() || state.gif.is_some();
+    commands::plan(&state.draft, command_context(input), &wire, attached)
 }
 
 /// The characters left in what is sent; a command that sends nothing has
@@ -665,6 +689,7 @@ pub fn show(
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let mut actions = Vec::new();
+    state.asked.take_if(|q| q.draft != state.draft);
     let h = height(ui.ctx(), state, input, pane.width());
     let area = Rect::from_min_max(pos2(pane.left(), pane.bottom() - h), pane.max);
     ui.painter().rect_filled(area, 0.0, c.bg);
@@ -746,6 +771,18 @@ pub fn show(
         }
         y += 38.0;
     }
+    let edit_id = edit_id(input.channel);
+    let mut confirmed = false;
+    if let Some(question) = &mut state.asked {
+        let answer = question.show(ui, pos2(left, y), right - left, edit_id.with("ask"));
+        y += question.height();
+        if let Some(answer) = answer {
+            confirmed = answer == Answer::Send;
+            state.asked = None;
+            state.focus = true;
+            ui.ctx().request_repaint();
+        }
+    }
     let status_h = if remaining(ui.ctx(), state, input) < 200 {
         22.0
     } else {
@@ -757,7 +794,6 @@ pub fn show(
         pos2(right, area.bottom() - input.bottom - status_h - file_h),
     );
     let drop_target = dropping(ui.ctx(), input);
-    let edit_id = edit_id(input.channel);
     let focused = ui.memory(|m| m.has_focus(edit_id));
     // Esc drops egui's focus before the frame runs; it was ours.
     let had_focus = focused || ui.memory(|m| m.had_focus_last_frame(edit_id));
@@ -791,10 +827,7 @@ pub fn show(
     }
     // `anchor-name: --lr-composer` (the whole composer, the pane wide): the
     // toasts sit above it, 16px in from the pane's edge.
-    crate::toasts::set_anchor(
-        ui.ctx(),
-        Rect::from_min_max(pos2(area.left(), field.top()), area.max),
-    );
+    crate::toasts::set_anchor(ui.ctx(), area);
     let mut fy = field.top() + 1.0;
     if drop_target {
         let note = Block::single(
@@ -1006,7 +1039,7 @@ pub fn show(
         }
         fy += 10.0 + chips_height(1);
     }
-    let mut submit = false;
+    let mut submit = confirmed;
     // The suggestions, inside the field above the row.
     let list = suggestions_for(ui.ctx(), state, input);
     if !list.is_empty() {
@@ -1020,6 +1053,7 @@ pub fn show(
         fy += list_h;
         let took = state.list.show(
             ui,
+            input.images,
             rect,
             edit_id,
             &list,
@@ -1028,7 +1062,7 @@ pub fn show(
             &mut state.picked,
             input.me.unwrap_or_default(),
         );
-        submit = matches!(took, Some(Took::Run(_)));
+        submit |= matches!(took, Some(Took::Run(_)));
         match took {
             Some(Took::Picked(caret) | Took::Run(caret)) => {
                 state.focus = true;
@@ -1090,7 +1124,9 @@ pub fn show(
                 || (wire.trim().is_empty() && state.files.is_empty() && state.gif.is_none())
         }
         Plan::Incomplete => true,
-        Plan::Gif(_) | Plan::Message(_) | Plan::Unknown => false,
+        Plan::Gif(_) | Plan::Message(_) | Plan::Replace { .. } | Plan::React(_) | Plan::Unknown => {
+            false
+        }
     };
     if focused {
         let caret = egui::TextEdit::load_state(ui.ctx(), edit_id)
@@ -1337,7 +1373,21 @@ pub fn show(
     }
     // What is sent is the draft after the field took this frame's typing:
     // a character typed in the same frame as Enter goes along.
-    if submit && !off {
+    let reach = match &planned {
+        Plan::Send(text) if submit && !off && !confirmed && input.keywords => {
+            let (people, audience) = (input.members, input.mentionable);
+            mass_mention::reach(text, people, audience, input.me, input.online)
+        }
+        _ => None,
+    };
+    if let Some(reach) = reach {
+        state.asked = Some(Question::new(state.draft.clone(), reach));
+        if !resp.clicked() {
+            // Enter asked: "Senden" shows that Enter answers.
+            crate::widgets::set_keyboard_focus(ui.ctx(), true);
+        }
+        ui.ctx().request_repaint();
+    } else if submit && !off {
         // The GIF picker and the dialog take the keyboard themselves.
         state.focus = !matches!(planned, Plan::Gif(_) | Plan::Message(_));
         let action = match planned {
@@ -1352,13 +1402,20 @@ pub fn show(
             }
             Plan::Gif(search) => Some(ComposerAction::Gif(search)),
             Plan::Message(name) => Some(ComposerAction::Message(name)),
+            Plan::Replace { find, by } => {
+                actions.push(ComposerAction::Replace { find, by });
+                None
+            }
+            Plan::React(emoji) => {
+                actions.push(ComposerAction::React(emoji));
+                None
+            }
             // The text stays, and the list says why.
             Plan::Unknown | Plan::Incomplete => None,
         };
         if let Some(action) = action {
             actions.push(action);
-            state.draft.clear();
-            state.picked.clear();
+            state.clear_draft();
             actions.push(ComposerAction::StopTyping);
         } else {
             state.list.reopen();
@@ -1683,6 +1740,7 @@ mod tests {
                     members,
                     me: None,
                     keywords: false,
+                    online: None,
                     unsent: 0,
                     mentionable: members,
                     page_height: 400.0,
@@ -2103,6 +2161,7 @@ mod tests {
                     members: &members,
                     me: None,
                     keywords: false,
+                    online: None,
                     unsent: 0,
                     mentionable: &members,
                     page_height: 300.0,
@@ -2622,6 +2681,7 @@ mod tests {
             members,
             me: None,
             keywords: false,
+            online: None,
             unsent: 0,
             mentionable: members,
             page_height,
