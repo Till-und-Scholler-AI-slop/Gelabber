@@ -6,7 +6,7 @@ ALTER TABLE messages
     ADD COLUMN forward_message_id UUID,
     ADD COLUMN forward_created_at TIMESTAMPTZ;
 
--- NOT VALID: every row there is has the defaults above, so the table need
+-- NOT VALID: in every row there is all three are NULL, so the table need
 -- not be read.
 ALTER TABLE messages ADD CONSTRAINT messages_forward_whole CHECK (
     (forward_message_id IS NULL) = (forward_channel_id IS NULL)
