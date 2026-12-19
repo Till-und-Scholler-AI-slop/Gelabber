@@ -177,6 +177,9 @@ pub enum ApiError {
     /// 409: the account has as many scheduled messages as allowed
     /// (`messages::scheduled::MAX`).
     ScheduledFull,
+    /// 409: the channel pins as many messages as allowed
+    /// (`messages::pins::MAX`).
+    PinsFull,
     /// 409: this browser has as many accounts signed in as allowed
     /// (`auth::accounts::MAX_ACCOUNTS`, GEL-281).
     AccountsFull,
@@ -322,6 +325,7 @@ impl ApiError {
             Self::BlocksFull => "blocks_full",
             Self::GifFavouritesFull => "gif_favourites_full",
             Self::ScheduledFull => "scheduled_full",
+            Self::PinsFull => "pins_full",
             Self::AccountsFull => "accounts_full",
             Self::TwoFactorOn => "two_factor_on",
             Self::PasskeyRejected => "passkey_rejected",
@@ -386,7 +390,7 @@ impl ApiError {
             | Self::FriendRequestsFull
             | Self::UsernameChangeLimit { .. } => StatusCode::CONFLICT,
             Self::Blocked => StatusCode::FORBIDDEN,
-            Self::BlocksFull | Self::GifFavouritesFull | Self::ScheduledFull => {
+            Self::BlocksFull | Self::GifFavouritesFull | Self::ScheduledFull | Self::PinsFull => {
                 StatusCode::CONFLICT
             }
             Self::AccountsFull => StatusCode::CONFLICT,
@@ -485,6 +489,7 @@ impl ApiError {
             Self::ScheduledFull => {
                 "You already have 25 scheduled messages. Send or delete one first."
             }
+            Self::PinsFull => "This channel already has 50 pinned messages. Unpin one first.",
             Self::AccountsFull => "As many accounts as allowed are signed in here.",
             Self::TwoFactorOn => "Two-factor sign-in is already on.",
             Self::PasskeyRejected => "This passkey belongs to no account here or was removed.",
@@ -785,6 +790,7 @@ mod tests {
             ApiError::PasskeyLimit,
             ApiError::GifFavouritesFull,
             ApiError::ScheduledFull,
+            ApiError::PinsFull,
         ] {
             let json = serde_json::to_value(err.body()).unwrap();
             assert!(json.get("fields").is_none(), "{json}");

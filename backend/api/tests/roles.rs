@@ -151,18 +151,23 @@ async fn a_member_holds_the_union_of_the_base_role_and_their_roles(pool: PgPool)
         ])
     );
 
-    // Bit 256 is moderate_members, 64 manage_messages.
-    let moderation = insert_role(&pool, sid, "Moderation", 256 | 64, 1).await;
+    // Bit 256 is moderate_members, 64 manage_messages,
+    // 262144 pin_messages.
+    let moderation = insert_role(&pool, sid, "Moderation", 256 | 64 | 262144, 1).await;
     let regulars = insert_role(&pool, sid, "Stammgäste", 0, 0).await;
     assign(&pool, sid, bob, moderation).await;
     assign(&pool, sid, bob, regulars).await;
-    assert_eq!(member_bits(&pool, sid, bob).await, 261180 | 64 | 256);
+    assert_eq!(
+        member_bits(&pool, sid, bob).await,
+        261180 | 64 | 256 | 262144
+    );
 
     let union = json!([
         "view_channels",
         "moderate_members",
         "create_invites",
         "manage_messages",
+        "pin_messages",
         "send_messages",
         "send_files",
         "add_reactions",

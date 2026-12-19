@@ -1282,7 +1282,7 @@ fn frame_scope(frame: &ServerFrame) -> Option<Scope> {
         | ServerFrame::Gap { s, c, .. }
         | ServerFrame::Sig { s, c, .. } => Some((*s, *c)),
         ServerFrame::Presence { s, .. } => Some((*s, None)),
-        ServerFrame::Typing { s, c, .. } => Some((*s, Some(*c))),
+        ServerFrame::Typing { s, c, .. } | ServerFrame::Pin { s, c, .. } => Some((*s, Some(*c))),
         _ => None,
     }
 }
