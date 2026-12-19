@@ -1,5 +1,10 @@
 [
   {
+    "version": "0.23.0",
+    "de": "Beim Schreiben siehst du Formatierungen und Erwähnungen jetzt sofort, und mit „:“, „/“ und „#“ fügst du Emoji, Befehle und Kanäle ein. Du kannst Sprachnachrichten aufnehmen, Umfragen starten und Nachrichten für später planen. Server können eigene Emoji haben, und deine liebsten GIFs speicherst du als Favoriten. Du kannst jetzt Dateien jeder Art verschicken und einen laufenden Upload abbrechen. Ältere Nachrichten, die mit „# “ oder „- “ beginnen, erscheinen jetzt als Überschrift oder Liste.",
+    "en": "You now see formatting and mentions while you type, and \":\", \"/\" and \"#\" insert emoji, commands and channels. You can record voice messages, start polls and schedule messages for later. Servers can have their own emoji, and you can keep your favourite GIFs. You can send files of any type and cancel an upload that is still running. Older messages that start with \"# \" or \"- \" now show as a heading or a list."
+  },
+  {
     "version": "0.22.0",
     "de": "Du kannst dein Konto jetzt mit einer Authenticator-App oder einem Passkey schützen, und ein neues Gerät meldest du an, indem du es von einem angemeldeten Gerät aus bestätigst. Bis zu fünf Konten bleiben auf einem Gerät angemeldet, und du wechselst ohne Passwort zwischen ihnen. Jedes Konto hat jetzt einen Benutzernamen, über den andere dich als Freund hinzufügen. Du kannst deine E-Mail-Adresse ändern und dein Konto deaktivieren. Ein gelöschtes Konto lässt sich 14 Tage lang durch Anmelden wiederherstellen.",
     "en": "You can now protect your account with an authenticator app or a passkey, and sign in a new device by approving it from one that is already signed in. Up to five accounts stay signed in on one device, and you switch between them without a password. Every account now has a username that others can add you by as a friend. You can change your email address and deactivate your account. A deleted account can be restored by signing in for 14 days."
