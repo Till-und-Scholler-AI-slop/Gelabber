@@ -2161,6 +2161,61 @@ mod tests {
         assert_eq!(harness.state().saves(), 0);
     }
 
+    /// Where row `i` of the open list is.
+    fn suggestion_at(harness: &egui_kittest::Harness<'_, EditorState>, i: usize) -> egui::Pos2 {
+        let id = editor_id(Uuid::from_u128(9)).with(("mention", i));
+        let row = harness.ctx.read_response(id).expect("the row");
+        row.rect.center()
+    }
+
+    /// GEL-658: a list that opens under a resting pointer leaves the arrow
+    /// keys their row.
+    #[test]
+    fn a_resting_pointer_does_not_undo_the_arrow_key() {
+        let mut harness = editor();
+        type_text(&mut harness, ":gri");
+        let third = suggestion_at(&harness, 2);
+        let mut harness = editor();
+        harness.hover_at(third);
+        harness.run_steps(3);
+        type_text(&mut harness, ":gri");
+        press(&mut harness, egui::Key::ArrowDown);
+        press(&mut harness, egui::Key::Tab);
+        assert_eq!(harness.state().draft, "Hallo 😃 ");
+    }
+
+    #[test]
+    fn a_moving_pointer_lights_a_suggestion() {
+        let mut harness = editor();
+        type_text(&mut harness, ":gri");
+        for row in [2, 1] {
+            harness.hover_at(suggestion_at(&harness, row));
+            harness.run_steps(3);
+        }
+        press(&mut harness, egui::Key::Tab);
+        assert_eq!(harness.state().draft, "Hallo 😃 ");
+    }
+
+    #[test]
+    fn a_click_picks_a_suggestion() {
+        let mut harness = editor();
+        type_text(&mut harness, ":gri");
+        let pos = suggestion_at(&harness, 1);
+        harness.hover_at(pos);
+        harness.run_steps(3);
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.step();
+        }
+        harness.run_steps(3);
+        assert_eq!(harness.state().draft, "Hallo 😃 ");
+    }
+
     /// From the picker, which has the keyboard by then.
     #[test]
     fn an_emoji_goes_where_the_caret_was() {
