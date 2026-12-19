@@ -333,7 +333,7 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | `sig` | `{"op":"sig","t":"j","s":"<srv>",["c":"<chan>",]["u":"<user>",]["k":"a",]["on":true,]["m":false,]["d":false,]["snap":[…],]["replay":true,]["w":["<owner>",…]]}` | voice presence, see §5 | `protocol.rs:469-489` |
 | `err` | `{"op":"err","e":"not_found",["s":"<uuid>",]["c":"<uuid>"]}` | see §3.1 | `protocol.rs:490-497` |
 | `p` | update `{"op":"p","s":"<srv>","u":"<user>","st":"o"}`; snapshot `{"op":"p","s":"<srv>","snap":[{"u":"<user>","st":"i"},…]}` | `st` ∈ `o` online, `i` idle, `d` do not disturb (#590; servers before v0.14.1 send it only to sockets opened with `caps=dnd`, see §1.1), `x` offline. A client should count a letter it does not know as `o` | `protocol.rs:96-129,498-508,829-844` |
-| `y` | `{"op":"y","s":"<srv>","c":"<chan>","u":"<user>","on":true}` | typing; delivered only to sockets subscribed to channel topic `c` | `protocol.rs:509-511`, `hub/fanout.rs:206-221` |
+| `y` | `{"op":"y","s":"<srv>","c":"<chan>","u":"<user>","on":true[,"st":1]}` | typing; delivered only to sockets subscribed to channel topic `c`. `st` (v0.23, GEL-81): the typist's style, `1` pulse, `2` still; absent for the default dots, on a stop and from older servers; an unknown value is the default | `protocol.rs:509-511`, `hub/fanout.rs:206-221` |
 | `ns` | `{"op":"ns"}` | notification settings changed on some device, or (v0.21, GEL-203) the default level of one of the account's servers changed → refetch them and the unread rows | `protocol.rs:512-515` |
 | `rd` | `{"op":"rd","d":[ReadSync,…]}` | read positions moved on another device | `protocol.rs:516-534` |
 | `pm` | `{"op":"pm","m":"dnd","u":"2026-11-15T18:30:00Z"}` | the account's manual presence (#590) changed on some device (`PUT /api/me/presence`) or ran out → show `m` (`auto` \| `idle` \| `dnd` \| `invisible`) until `u` (absent: until changed). Servers older than v0.11 never send it; older clients ignore it | `protocol.rs` (`ServerFrame::PresenceMode`, `UserFrame::PresenceMode`), `presence.rs` |
@@ -668,7 +668,16 @@ Send rules: on input change with non-empty text and not yet typing → send
 `{"op":"y","s","c","on":true}` and start the 3 s refresh; empty text, message
 sent, or channel change → `{"op":"y",…,"on":false}` once (to the channel it
 was started in). Receive: `on:true` → `byChannel[c][u] = now+6000`; `on:false`
-→ delete. Display excludes the own user.
+→ delete. Display excludes the own user and people the user blocks.
+
+Style (v0.23, GEL-81): the server adds the account's own style
+(`users.typing_style`, `GET`/`PUT /api/me/typing-style`) to each `on:true` as
+`st`; a client does not send it. While one person types their style is drawn,
+with several the default. With "Reduce motion" every style stands still at
+full opacity. The same dots stand in a DM's row of the DM list
+(`DmRowTyping` in `web/src/components/DmSidebar.tsx`; native
+`screens/shell/dm_sidebar.rs`), from the events of the listed DMs that both
+clients get anyway.
 
 Strings (`live.ts:145-150`), German verbatim:
 - 1: `"{name} tippt…"`
@@ -686,7 +695,7 @@ Typing bar visual (`web/src/components/TypingBar.tsx:31-46`, `web/src/components
 | padding | `0 22px`; at viewport width ≤ 800 px `padding-inline: 18px` (1280 / 1600 px: 22 px) |
 | text | 12 px, weight inherited (400), font `"Gelabber Inter"`, colour `--lr-muted` = dark `#a4abb1`, light `#5c646b`; single line, truncated with ellipsis (`truncate`) |
 | dots | shown only when ≥1 typer; inline-flex, gap 3 px; three 4×4 px circles (`border-radius: 50%`), fill `currentColor` (= muted) |
-| dot animation | `lr-typing` 1.2 s infinite ease-in-out; delays 0 / 0.15 s / 0.3 s; keyframes 0 %/60 %/100 % opacity 0.35, translateY 0; 30 % opacity 1, translateY −2 px |
+| dot animation (`typingDots.css`; native `widgets/typing.rs`) | "dots": `typing-dots-bounce` 1.2 s infinite ease-in-out; delays 0 / 0.15 s / 0.3 s; keyframes 0 %/60 %/100 % opacity 0.35, translateY 0; 30 % opacity 1, translateY −2 px. "pulse": all three together, 1.6 s, opacity 0.3 → 1 at 50 %. "still": none, opacity 1 |
 
 ### 6.3 Kicked / banned
 

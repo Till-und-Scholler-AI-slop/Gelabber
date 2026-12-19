@@ -18,6 +18,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import { flushSync } from "react-dom";
 import { MessageContent } from "../messages/MessageContent.tsx";
 import { useMarkUnread } from "../messages/readState.ts";
 import { quickReactionsFor } from "../messages/quickReactions.ts";
@@ -218,10 +219,9 @@ function MessageRowContent({
   const formatting = useFormatting(editInput);
   const [editEmoji, setEditEmoji] = useState(false);
   const editSuggestions = useSuggestions(draft, (text, caret) => {
-    setDraft(text);
-    requestAnimationFrame(() =>
-      editInput.current?.setSelectionRange(caret, caret),
-    );
+    // At once, as in the composer.
+    flushSync(() => setDraft(text));
+    editInput.current?.setSelectionRange(caret, caret);
   });
   const sentNames = useMemo(
     () => namesIn(message.content, members, roles, channels),

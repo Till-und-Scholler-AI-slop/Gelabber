@@ -961,6 +961,27 @@ describe("emoji by name (GEL-344)", () => {
     expect(content()).toBe("👋🏾 👋");
   });
 
+  it("keeps the order of what is typed right after a pick", async () => {
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard(":grinsendes_g");
+    await expect.element(list).toBeVisible();
+    // No frame is drawn between the pick and the next key, as when someone
+    // types fast or the browser is busy.
+    const held: FrameRequestCallback[] = [];
+    const frame = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback) => held.push(callback));
+    try {
+      await userEvent.keyboard("{Tab}a");
+    } finally {
+      frame.mockRestore();
+    }
+    for (const callback of held) callback(performance.now());
+    await userEvent.keyboard("b");
+    await expect.element(field).toHaveValue("😀 ab");
+  });
+
   it("opens no list for a time or in code", async () => {
     const { field } = await renderComposer();
     await userEvent.click(field);

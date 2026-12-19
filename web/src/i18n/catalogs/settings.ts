@@ -72,6 +72,11 @@ export const settings = defineCatalog(
     "chat.writing": "Beim Schreiben",
     "chat.emoticons": "Emoticons wie :) in Emojis umwandeln",
     "chat.emoticonsHint": "Beim Senden, für :) :D ;) :( und <3.",
+    "chat.typingStyle": "Meine Tippanzeige",
+    "chat.typingStyle.dots": "Punkte",
+    "chat.typingStyle.pulse": "Pulsieren",
+    "chat.typingStyle.still": "Stehende Punkte",
+    "chat.typingStyleHint": "So sehen andere, dass du schreibst.",
 
     "profile.upload": "Bild hochladen",
     "profile.uploading": "Lädt hoch…",
@@ -365,6 +370,11 @@ export const settings = defineCatalog(
     "chat.writing": "While writing",
     "chat.emoticons": "Convert emoticons like :) to emoji",
     "chat.emoticonsHint": "When sending, for :) :D ;) :( and <3.",
+    "chat.typingStyle": "My typing indicator",
+    "chat.typingStyle.dots": "Dots",
+    "chat.typingStyle.pulse": "Pulse",
+    "chat.typingStyle.still": "Still dots",
+    "chat.typingStyleHint": "How others see that you are typing.",
 
     "profile.upload": "Upload picture",
     "profile.uploading": "Uploading…",

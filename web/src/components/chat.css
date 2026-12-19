@@ -2596,35 +2596,6 @@ video.lr-preview-media {
   font-size: 12px;
   color: var(--lr-muted);
 }
-.lr-typing-dots {
-  display: inline-flex;
-  gap: 3px;
-}
-.lr-typing-dots > i {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: currentColor;
-  animation: lr-typing 1.2s infinite ease-in-out;
-}
-.lr-typing-dots > i:nth-child(2) {
-  animation-delay: 0.15s;
-}
-.lr-typing-dots > i:nth-child(3) {
-  animation-delay: 0.3s;
-}
-@keyframes lr-typing {
-  0%,
-  60%,
-  100% {
-    opacity: 0.35;
-    transform: none;
-  }
-  30% {
-    opacity: 1;
-    transform: translateY(-2px);
-  }
-}
 @media (max-width: 800px) {
   .lr-typing-bar {
     padding-inline: 18px;

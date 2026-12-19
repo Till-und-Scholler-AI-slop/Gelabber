@@ -21,7 +21,7 @@ export function ReactionNoticeSetting() {
   const status = useInlineStatus();
   return (
     <SettingsGroup title={t("reactions.title")} scope="account">
-      <div className="settings-reaction-options">
+      <div className="settings-choice-cards">
         {CHOICES.map((choice) => (
           // Not disabled while a choice saves: a disabled radio would drop
           // the keyboard focus that just picked it.

@@ -3,7 +3,7 @@ use crate::Client;
 use crate::api::HistoryQuery;
 use crate::gateway::{FocusClaim, Gateway, GatewayEvent, GatewayStatus};
 use crate::models::{
-    ClientFrame, EventKind, ModeState, Notifiers, PresenceStatus, ServerFrame, Topic,
+    ClientFrame, EventKind, ModeState, Notifiers, PresenceStatus, ServerFrame, Topic, TypingStyle,
 };
 use crate::store::{Notice, PAGE_SIZE, SessionEnd};
 use futures_util::future::join_all;
@@ -199,9 +199,10 @@ impl Client {
             ServerFrame::Presence { s, u, st, snap } => {
                 self.write(|state| state.apply_presence(s, u, st, snap.as_deref()));
             }
-            ServerFrame::Typing { c, u, on, .. } => {
+            ServerFrame::Typing { c, u, on, st, .. } => {
                 let now = Instant::now();
-                self.write(|s| s.apply_typing(c, u, on, now));
+                let typing = on.then(|| TypingStyle::from_wire(st));
+                self.write(|s| s.apply_typing(c, u, typing, now));
             }
             ServerFrame::Err { e, s, c } => {
                 self.write(|st| st.gateway_error = Some((e.clone(), s, c)));

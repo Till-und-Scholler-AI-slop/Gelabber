@@ -2414,6 +2414,35 @@ pub enum ReactionNotices {
     All,
 }
 
+/// How someone's typing looks to others (GEL-81): dots that bounce one
+/// after the other, all three brightening together, or standing still.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TypingStyle {
+    #[default]
+    Dots,
+    Pulse,
+    Still,
+}
+
+impl TypingStyle {
+    /// The style of a typing frame's `st`. Absent, or from a newer server
+    /// and unknown here, it is the default.
+    pub fn from_wire(st: Option<u8>) -> Self {
+        match st {
+            Some(1) => Self::Pulse,
+            Some(2) => Self::Still,
+            _ => Self::Dots,
+        }
+    }
+}
+
+/// `GET` and `PUT /api/me/typing-style`, both ways.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TypingStyleBody {
+    pub style: TypingStyle,
+}
+
 // ------------------------------------------------------ attachments, media
 
 /// `POST /api/channels/{id}/attachments`.
@@ -3676,7 +3705,16 @@ pub enum ServerFrame {
         snap: Option<Vec<PresenceEntry>>,
     },
     #[serde(rename = "y")]
-    Typing { s: Uuid, c: Uuid, u: Uuid, on: bool },
+    Typing {
+        s: Uuid,
+        c: Uuid,
+        u: Uuid,
+        on: bool,
+        /// The typist's style ([`TypingStyle::from_wire`]), absent for the
+        /// default and from a server before v0.23.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        st: Option<u8>,
+    },
     #[serde(rename = "ns")]
     NotificationSettings,
     #[serde(rename = "rd")]

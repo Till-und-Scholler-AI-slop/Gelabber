@@ -15,6 +15,7 @@ use crate::auth::user::ProfileSummary;
 use crate::i18n::Locale;
 use crate::operator::messages::Arrived;
 use crate::operator::report_notices::ReportNotice;
+use crate::typing_style::TypingStyle;
 
 /// Redis Pub/Sub channel / replay-key prefix. Keep it short.
 pub const REDIS_PREFIX: &str = "gb:";
@@ -732,7 +733,15 @@ pub enum ServerFrame {
     },
     /// Typing start / stop in a channel.
     #[serde(rename = "y")]
-    Typing { s: Uuid, c: Uuid, u: Uuid, on: bool },
+    Typing {
+        s: Uuid,
+        c: Uuid,
+        u: Uuid,
+        on: bool,
+        /// The typist's style ([`TypingStyle::wire`]), absent for the default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        st: Option<u8>,
+    },
     /// The account's notification settings changed on some device: fetch
     /// them again. Only to that account's own sockets.
     #[serde(rename = "ns")]
@@ -1102,12 +1111,19 @@ impl ServerFrame {
         }
     }
 
-    pub fn typing(server_id: Uuid, channel_id: Uuid, user_id: Uuid, on: bool) -> Self {
+    /// Someone types in their style, or has stopped (`None`).
+    pub fn typing(
+        server_id: Uuid,
+        channel_id: Uuid,
+        user_id: Uuid,
+        typing: Option<TypingStyle>,
+    ) -> Self {
         Self::Typing {
             s: server_id,
             c: channel_id,
             u: user_id,
-            on,
+            on: typing.is_some(),
+            st: typing.and_then(TypingStyle::wire),
         }
     }
 
@@ -1132,7 +1148,15 @@ pub enum LiveFrame {
         snap: Option<Vec<PresenceEntry>>,
     },
     #[serde(rename = "y")]
-    Typing { s: Uuid, c: Uuid, u: Uuid, on: bool },
+    Typing {
+        s: Uuid,
+        c: Uuid,
+        u: Uuid,
+        on: bool,
+        /// The typist's style ([`TypingStyle::wire`]), absent for the default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        st: Option<u8>,
+    },
 }
 
 /// News of a friend or message request for its popup (GEL-242), on `fr`
@@ -1284,7 +1308,7 @@ impl From<LiveFrame> for ServerFrame {
     fn from(frame: LiveFrame) -> Self {
         match frame {
             LiveFrame::Presence { s, u, st, snap } => Self::Presence { s, u, st, snap },
-            LiveFrame::Typing { s, c, u, on } => Self::Typing { s, c, u, on },
+            LiveFrame::Typing { s, c, u, on, st } => Self::Typing { s, c, u, on, st },
         }
     }
 }
@@ -1578,12 +1602,20 @@ mod tests {
             Uuid::from_u128(1),
             Uuid::from_u128(2),
             Uuid::from_u128(3),
-            true,
+            Some(TypingStyle::Dots),
         )
         .to_json()
         .unwrap();
-        assert!(json.starts_with(r#"{"op":"y""#));
-        assert!(!json.contains("\"n\""));
+        // The default style is left out: the frame is the one of v0.22.
+        assert_eq!(
+            json,
+            format!(
+                r#"{{"op":"y","s":"{}","c":"{}","u":"{}","on":true}}"#,
+                Uuid::from_u128(1),
+                Uuid::from_u128(2),
+                Uuid::from_u128(3)
+            )
+        );
     }
 
     #[test]

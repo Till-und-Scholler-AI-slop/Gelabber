@@ -10,10 +10,11 @@ import { createPortal } from "react-dom";
 import { useUserId } from "../auth/scope.ts";
 import type { DirectMessage } from "../dms/types.ts";
 import { useHasDraft } from "../messages/drafts.ts";
-import { presenceOf, usePresenceStore } from "../ws/live.ts";
+import { formatTyping, presenceOf, usePresenceStore } from "../ws/live.ts";
 import { MoreIcon, PencilIcon, PlusIcon } from "./Icons.tsx";
 import { NewMessageDialog } from "./NewMessageDialog.tsx";
 import { PresenceAvatar } from "./PresenceAvatar.tsx";
+import { TypingDots } from "./TypingDots.tsx";
 import { UserPanel } from "./UserPanel.tsx";
 import { useNavigationDrawer } from "./navigationDrawer.ts";
 import {
@@ -33,6 +34,7 @@ import {
   useRovingRow,
 } from "./rowKeys.ts";
 import { useMediaQuery } from "./useMediaQuery.ts";
+import { useTypists } from "./useTypists.ts";
 import { Button } from "./ui/Button.tsx";
 import { IconButton } from "./ui/IconButton.tsx";
 import { useT } from "../i18n/catalog.ts";
@@ -209,6 +211,18 @@ function DmList({
   );
 }
 
+/** Small dots while the other person types (GEL-81). */
+function DmRowTyping({ dm }: { dm: DirectMessage }) {
+  const { ids, style } = useTypists(dm.id);
+  if (ids.length === 0) return null;
+  return (
+    <span className="dm-row-typing">
+      <TypingDots style={style} />
+      <span className="sr-only">{formatTyping([personName(dm.peer)])}</span>
+    </span>
+  );
+}
+
 export function DmRow({
   dm,
   active,
@@ -263,6 +277,7 @@ export function DmRow({
           status={status}
         />
         <span className="dm-row-name">{name}</span>
+        <DmRowTyping dm={dm} />
         {draft ? (
           <span className="channel-row-draft" title={ts("channel.draft")}>
             <PencilIcon size={13} />

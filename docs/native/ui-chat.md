@@ -668,7 +668,7 @@ With an empty search (GEL-351) three headed sections (13px/600) in that scroll a
 
 `components/TypingBar.tsx`, `ws/live.ts:20-23,145-150`, `chat.css:1810-1852`.
 - Always 28px tall (reserved, no relayout), flex, align center, gap 7, padding 0 **22**, 12px muted.
-- When someone types: three dots (4x4 circles, gap 3, currentColor) animating 1.2s ease-in-out infinite: opacity .35 → 1 and translateY -2px at 30%, delays 0 / 0.15s / 0.3s. Then text (single line, ellipsis).
+- When someone types: three dots (4x4 circles, gap 3, currentColor) animating 1.2s ease-in-out infinite: opacity .35 → 1 and translateY -2px at 30%, delays 0 / 0.15s / 0.3s. Then text (single line, ellipsis). Since v0.23 (GEL-81) that is the style "dots"; a typist may have chosen "pulse" or "still" (protocol-gateway §6.2).
 - Text: "{A} tippt…", "{A} und {B} tippen…", "{A}, {B} und {n} weitere tippen…"; unknown member "Jemand". Entries expire 6s after the last typing event; own typing excluded.
 
 ---

@@ -57,7 +57,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use egui::{Rect, Ui, pos2, vec2};
-use gelabber_client::Client;
+use gelabber_client::{Client, TypingStyle};
 use gelabber_i18n::{chat as texts, common};
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -65,7 +65,7 @@ use uuid::Uuid;
 use crate::app::AppCtx;
 use crate::text::{Block, TextStyle};
 use crate::theme::Theme;
-use crate::widgets::Presence;
+use crate::widgets::{Presence, TYPING_DOTS, typing_dots};
 /// The composer's text field in a channel (the floating view's tests).
 #[cfg(test)]
 pub(crate) use composer::edit_id as composer_field;
@@ -864,8 +864,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     }
 
     // Typing bar.
-    let typing = client.with_state(|s| s.typing_text(channel, std::time::Instant::now()));
-    paint_typing(ui, typing_rect, &typing);
+    let (typing, style) = client.with_state(|s| {
+        let now = std::time::Instant::now();
+        (s.typing_text(channel, now), s.typing_style_in(channel, now))
+    });
+    ui.painter().rect_filled(typing_rect, 0.0, c.bg);
+    paint_typing(ui, typing_rect.shrink2(vec2(22.0, 0.0)), &typing, style);
     // The floating Live ends above it, clear of the toasts under it, and
     // hands its focus to the composer when it goes (GEL-147).
     let composer_field =
@@ -1248,45 +1252,23 @@ fn consume_plain(input: &mut egui::InputState, key: egui::Key) -> bool {
     input.events.len() != before
 }
 
-fn paint_typing(ui: &Ui, rect: Rect, text: &str) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    ui.painter().rect_filled(rect, 0.0, c.bg);
-    if text.is_empty() {
-        return;
-    }
-    let t = ui.input(|i| i.time) as f32;
-    let mut x = rect.left() + 22.0;
-    for i in 0..3 {
-        // 1.2s: 0.35 → 1 and 2px up at 30%, staggered by 0.15s.
-        let phase = ((t - i as f32 * 0.15) / 1.2).rem_euclid(1.0);
-        let k = if phase < 0.3 {
-            phase / 0.3
-        } else if phase < 0.6 {
-            1.0 - (phase - 0.3) / 0.3
-        } else {
-            0.0
-        };
-        let alpha = 0.35 + 0.65 * k;
-        ui.painter().circle_filled(
-            pos2(x + 2.0, rect.center().y - 2.0 * k),
-            2.0,
-            c.muted.gamma_multiply(alpha),
-        );
-        x += 7.0;
-    }
-    x += 7.0 - 3.0;
+/// The typing line: the dots in `style` before `text`, nothing without one.
+pub(crate) fn paint_typing(ui: &Ui, rect: Rect, text: &str, style: Option<TypingStyle>) {
+    let Some(style) = style else { return };
+    let c = Theme::of(ui.ctx()).c;
+    let left = pos2(rect.left(), rect.center().y);
+    typing_dots(ui, left, style, c.muted);
+    let x = left.x + TYPING_DOTS.x + 7.0;
     let mut job = crate::text::job(
         text,
         TextStyle::new(12.0, 400.0, 1.5),
         c.muted,
-        Some(rect.right() - 22.0 - x),
+        Some(rect.right() - x),
     );
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     let block = Block::new(ui, job, TextStyle::new(12.0, 400.0, 1.5));
     block.paint(ui.painter(), pos2(x, rect.center().y - 9.0));
-    ui.ctx().request_repaint();
 }
 
 #[cfg(test)]

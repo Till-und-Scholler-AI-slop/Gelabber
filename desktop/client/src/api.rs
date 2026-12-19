@@ -1434,6 +1434,15 @@ impl Http {
             .await
     }
 
+    pub async fn typing_style(&self) -> Result<TypingStyleBody> {
+        self.get("/me/typing-style").await
+    }
+
+    pub async fn set_typing_style(&self, style: TypingStyle) -> Result<TypingStyleBody> {
+        self.send(Method::PUT, "/me/typing-style", &TypingStyleBody { style })
+            .await
+    }
+
     // ------------------------------------------------------- attachments
 
     pub async fn presign_attachment(

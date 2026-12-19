@@ -38,6 +38,7 @@ pub mod storage;
 pub mod telemetry;
 pub mod themes;
 pub mod token;
+pub mod typing_style;
 
 use axum::Router;
 use axum::extract::State;
@@ -79,6 +80,7 @@ pub fn app(state: AppState) -> Router {
         .merge(auth::router())
         .merge(profile::router())
         .merge(presence::router())
+        .merge(typing_style::router())
         .merge(avatars::router())
         .merge(themes::router())
         .merge(servers::router())
