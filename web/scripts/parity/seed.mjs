@@ -166,6 +166,35 @@ await say(lena, dm.id, "Ja, ich schicke sie dir heute Abend.");
 // the sidebar shows unread state there.
 await lena.call("PUT", `/channels/${g}/read`, {});
 
+// Polls (v0.23), in Spieleabend's allgemein: one that ended with its result
+// line and one that runs (reset.mjs keeps it running). Everyone has read
+// them, so no other scene shows that server as unread.
+const eveningDetail = await jonas.call("GET", `/servers/${evening.id}`);
+const polls = eveningDetail.channels.find((c) => c.kind === "text").id;
+const poll = (client, question, answers, multiple = false) =>
+  client.call("POST", `/channels/${polls}/messages`, {
+    poll: { question, answers, multiple, duration_hours: 168 },
+  });
+const vote = (client, message, answer) =>
+  client.call("PUT", `/messages/${message.id}/poll/votes/${answer}`);
+const day = await poll(lena, "An welchem Tag spielen wir?", ["Freitag", "Samstag", "Sonntag"]);
+await vote(lena, day, 0);
+await vote(jonas, day, 1);
+await vote(tom, day, 1);
+await lena.call("POST", `/messages/${day.id}/poll/end`);
+const game = await poll(
+  jonas,
+  "Was spielen wir am Samstag?",
+  ["Brettspiele", "Kartenspiele", "Etwas Kooperatives", "Quizabend"],
+  true,
+);
+await vote(jonas, game, 0);
+await vote(tom, game, 0);
+await vote(tom, game, 2);
+await vote(lena, game, 0);
+await vote(lena, game, 3);
+for (const p of [lena, jonas, tom]) await p.call("PUT", `/channels/${polls}/read`, {});
+
 // Roles (v0.10), as in roles-editor.png: Moderation for Jonas, Stammgäste
 // for Jonas, Mira and Tom; spiele is only for them, so Ada does not see it.
 const moderators = await lena.call("POST", `/servers/${home.id}/roles`, {
@@ -286,7 +315,7 @@ const fixture = {
   ),
   servers: {
     home: { id: home.id, channels: { allgemein: g, spiele: games.id, musik: music.id, Sofa: sofa.id, Kino: cinema.id } },
-    evening: { id: evening.id },
+    evening: { id: evening.id, polls, poll: game.id },
   },
   dm: dm.id,
 };

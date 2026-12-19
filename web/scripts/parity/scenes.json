@@ -90,6 +90,12 @@
       "user": "lena"
     },
     {
+      "name": "channel-polls",
+      "path": "/s/{evening}",
+      "user": "lena",
+      "actions": [{ "link": "allgemein" }, { "wait": 1500 }]
+    },
+    {
       "name": "dm-list",
       "path": "/d",
       "user": "lena"
