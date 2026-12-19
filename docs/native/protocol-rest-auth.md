@@ -277,7 +277,7 @@ Browser-only machinery that a native client does **not** need: the `localStorage
 
 ### 2.2 Auth endpoints
 
-`SessionResponse` (`auth/mod.rs:178-182`): `{ "user": User | null, "csrf_token": string, "operator": bool, "server_version": string }`. `server_version` (v0.15, GEL-283) is the server's version (`0.15.0`), signed out too; servers older than v0.15 omit it, and the clients then show nothing. The web client offers a reload when it differs from its own version and puts a card in place of the page when it is older than the server's previous minor version; the desktop app says which side has to update when they are more than one minor version apart. `operator` (v0.10) is `true` when the signed-in account is an instance operator (`API_OPERATOR_EMAILS`; with account mail on, only once its address is confirmed); the clients then offer "Betrieb" (§4.6). Servers older than v0.10 omit it: read a missing key as `false`. The `202` register answer has no `operator`.
+`SessionResponse` (`auth/mod.rs:178-182`): `{ "user": User | null, "csrf_token": string, "operator": bool, "server_version": string, "polls": true }`. `polls` (v0.23, GEL-90) says that the server has polls (§6.5); a v0.22 server omits it, and the clients then offer none (remove in v0.24). `server_version` (v0.15, GEL-283) is the server's version (`0.15.0`), signed out too; servers older than v0.15 omit it, and the clients then show nothing. The web client offers a reload when it differs from its own version and puts a card in place of the page when it is older than the server's previous minor version; the desktop app says which side has to update when they are more than one minor version apart. `operator` (v0.10) is `true` when the signed-in account is an instance operator (`API_OPERATOR_EMAILS`; with account mail on, only once its address is confirmed); the clients then offer "Betrieb" (§4.6). Servers older than v0.10 omit it: read a missing key as `false`. The `202` register answer has no `operator`.
 `User` (`auth/user.rs:11-38`, flattened card): see §3.1.
 
 | Method & path | Web caller | Request | Success | Errors |
@@ -542,7 +542,7 @@ While an export is `pending` or `running`, clients poll `GET /api/me/export` (th
 **Archive layout.** `README.txt` is always there; the other entries follow `ExportOptions` (before v0.22 all but `servers/` were always there):
 
 - `account`: `account.json`, `profile/`, `feedback.json`, `operator_messages.json`
-- `messages`: `messages/`, `scheduled_messages.json` (v0.23, only if there are any), `reactions.json`
+- `messages`: `messages/`, `scheduled_messages.json` (v0.23, only if there are any), `reactions.json`, `poll_votes.json` (v0.23)
 - `files`: `files/`, `feedback/`
 - `servers`: `servers/`
 
@@ -572,6 +572,7 @@ messages/dms/<channel-id>.json
 scheduled_messages.json                     v0.23: { messages: [ {id, channel_id, target, created_at, send_at, failure, content,
                                               reply_to, attachments} ] } as in §6.3a, attachments as in a channel file
 reactions.json                              [ {message_id, channel_id, emoji} ]
+poll_votes.json                             [ {message_id, channel_id, answer, created_at} ]                 v0.23
 files/<attachment-id>/<file name>           every file the person sent with a message or scheduled
 feedback.json                               the person's feedback with the replies to it (below)
 feedback/<feedback-id>.<ext>                the image of a feedback entry; ext png | jpg | webp from the stored type
@@ -583,6 +584,7 @@ A channel file:
 ```json
 { "channel": { "id", "name", "kind", "server": {"id","name"} | null, "peer": {"id","name"} | null },
   "messages": [ { "id", "created_at", "edited_at", "content", "reply_to", "gif",
+                  "poll": <Poll> | null, "system": {"kind", "params"} | null,                            v0.23
                   "attachments": [ {"id","filename","content_type","size_bytes","path": "files/<id>/<file name>" | null} ] } ] }
 ```
 
@@ -948,7 +950,7 @@ All three need `manage_server`. Every change sends members `{"k":"a"}` (protocol
 ### 5.1 Who may open a DM (v0.11)
 
 - Friends open an ordinary DM.
-- People who share a server open a **message request**: the opener may send at most 3 messages of plain text, with no links (anything that reads as a host name, a scheme, `www.` or an IPv4 address, also when split by invisible characters or markdown marks), mentions, files or GIFs (`422` with `fields.content` `request_link` | `request_mention`, `fields.attachment_ids`/`fields.gif` `request_text_only`; an edit follows the same text rules). Every message sent counts, deleted ones too. The recipient can neither write nor react before accepting (`403 message_request_pending`). The fourth message is `409 message_request_limit`.
+- People who share a server open a **message request**: the opener may send at most 3 messages of plain text, with no links (anything that reads as a host name, a scheme, `www.` or an IPv4 address, also when split by invisible characters or markdown marks), mentions, files, GIFs or polls (`422` with `fields.content` `request_link` | `request_mention`, `fields.attachment_ids`/`fields.gif` `request_text_only`; an edit follows the same text rules). Every message sent counts, deleted ones too. The recipient can neither write nor react before accepting (`403 message_request_pending`). The fourth message is `409 message_request_limit`.
 - Anyone else gets `403 dm_not_allowed` and can only send a friend request by code (§5.3).
 - v0.20 (GEL-157): a server whose active pause of joins covers DMs (§4.3) does not count as shared. People who are not friends and share only such servers get `403 dms_paused` for a new DM, and the sender of a pending request gets `403 dms_paused` when writing, editing or reacting in it. Friends, DMs that exist as ordinary DMs, accepting a request and reading stay as they are.
 - Every DM that existed before v0.11 counts as accepted. Removing a friend or leaving the shared server does not close a DM or a pending request.
@@ -1023,6 +1025,8 @@ A's sockets get `{"op":"bl"}` (protocol-gateway §3) and read the list and `GET 
 | `attachments` | `Attachment[]` | always (may be `[]`) |
 | `reactions` | `{emoji: string, user_ids: uuid[]}[]`, sorted by emoji (text), user_ids sorted | always |
 | `gif` | `Gif` (§12) | optional (absent when none) |
+| `poll` | `Poll` (v0.23, GEL-90, §6.5) | optional; `content` is then its question, plain text: no formatting, mentions or link previews |
+| `system` | `{kind: string, params: object}` (v0.23, GEL-90, §6.5) | optional; a line the server wrote. Clients say it in their own language; `content` holds the facts for a client that does not know the kind |
 | `mentions` | uuid[] — users the server resolved as mentioned, as the reader may see them: an invisible member `@here` reached is listed only for themselves (messages sent from v0.13 on, GEL-43; older ones keep everyone `@here` reached) | always |
 | `mention_everyone` | bool | always |
 | `reply` | `Reply` | optional |
@@ -1031,7 +1035,7 @@ A's sockets get `{"op":"bl"}` (protocol-gateway §3) and read the list and `GET 
 
 `Attachment` (`attachments/mod.rs:63-69`): `{id, filename, content_type, size: integer bytes}`.
 
-`Reply` (`messages/replies.rs:20-44`): `{id, deleted: bool, author?: {id, name}, excerpt?: string (≤ 100 chars + "…", spoilers `||x||` → `▒▒▒`), has_attachment?: true, has_gif?: true}`; a deleted/foreign original is exactly `{id, deleted: true}`. `has_attachment`/`has_gif` are omitted when false. `reply_to` is stored unchecked; an id outside the channel renders as deleted.
+`Reply` (`messages/replies.rs:20-44`): `{id, deleted: bool, author?: {id, name}, excerpt?: string (≤ 100 chars + "…", spoilers `||x||` → `▒▒▒`), has_attachment?: true, has_gif?: true, has_poll?: true}`; a deleted/foreign original is exactly `{id, deleted: true}`. `has_attachment`/`has_gif`/`has_poll` are omitted when false. With `has_poll` (v0.23) the excerpt is the poll's question, plain text. `reply_to` is stored unchecked; an id outside the channel renders as deleted.
 
 `LinkPreview` (`previews/mod.rs`): `{url: string, kind?: "image"|"video"|"audio", title?, description?, site_name?, image?: {url: "/api/previews/{id}/{file}", width, height, animated?: true}, youtube_id?: 11 chars}`. `kind` absent = a page card (every preview before v0.16; a kind a client does not know reads as a page). `"image"`: a link straight at a picture, with `image` only (no text), `animated` when it has more than one frame. `"video"`/`"audio"`: a link straight at a media file, with `title` = its file name and nothing else; the client loads it from the link's host only after a click (GEL-159). Web keeps only http(s) `url`, images under `/api/previews/` with positive size, ids matching `^[A-Za-z0-9_-]{11}$`, and drops an `"image"` preview without such an image (`messages/types.ts`, `asPreviewList`).
 
@@ -1109,6 +1113,24 @@ Every change, one by the worker included, sends `{"op":"sc"}` to the account's s
 |---|---|---|---|
 | `GET /api/channels/{id}/messages/search?q=&limit=&before=` | `q` trimmed 1..=200 chars (PostgreSQL `websearch_to_tsquery('simple', q)`); web sends `limit=25`; next page `before={oldest.created_at}\|{oldest.id}` while `has_more` | `200 MessagePage` (oldest → newest within the page, newest hits first page) | `422 q: required\|too_long\|invalid`, `limit`, `before`, all in the JSON envelope (1.5). A missing `q` is `q: required`, not a plain 400; `invalid` is a control character in `q` |
 | `GET /api/channels/{id}/messages/{message_id}/context` | — | `200 {target_id: uuid, messages: Message[] (≤ 30 older + target + ≤ 30 newer, oldest → newest), before: "ts\|uuid", after: "ts\|uuid"}` — use `before`/`after` as cursors for further history | `404` message not in channel |
+
+### 6.5 Polls (v0.23, GEL-90; `messages/polls.rs`)
+
+A poll is a message. It is sent with `POST /api/channels/{id}/messages` and `{poll: {question, answers: string[], multiple?: bool, duration_hours: 1|24|72|168}, reply_to?, nonce?}`; `content`, files or a GIF beside it → `422 poll: exclusive`. The server folds whitespace in question and answers to single spaces. `422`: `question` `required`/`too_long` (300)/`invalid`, `answers` `count` (2..=10)/`required`/`too_long` (55 each)/`invalid`, `duration_hours: invalid`, `poll: request_text_only` in a message request. Sending takes the rights of a text. A poll cannot be edited (`422 poll: not_editable`), nor can a system line (`422 system: not_editable`).
+
+`Poll`: `{answers: {text: string, votes: int}[], multiple: bool, voters: int, ends_at: ts, ended_at: nullable ts, mine?: int[]}`. `voters` counts people, so an answer's share is `votes / voters`. `mine`: the answers the reader voted for, by index, ascending; every REST answer has it.
+
+| Method & path | Request | Success | Errors |
+|---|---|---|---|
+| `PUT /api/messages/{id}/poll/votes/{idx}` | — | `200 Message`. With a single choice it replaces the vote before; repeated, it changes nothing | rights of adding a reaction; `404` no poll or no such answer; `422 poll: ended` |
+| `DELETE /api/messages/{id}/poll/votes/{idx}` | — | `200 Message` | `404`, `422 poll: ended`; needs no permission |
+| `GET /api/messages/{id}/poll/votes/{idx}` | — | `200 {voters: Author[]}`, first vote first; whoever reads the message may ask | `404` |
+| `POST /api/messages/{id}/poll/end` | — | `200 Message`; one that has ended stays as it is | author, or `manage_messages` on a server; in a DM `403 You can only end your own polls.` |
+
+- Votes end at `ends_at`, whether `ended_at` is set yet or not: a worker sets it within seconds. A client shows a poll as ended from `ends_at` on.
+- With the end the server writes a line: a message by the poll's author with `reply` to the poll and `system: {kind: "poll_ended", params: {question: string, winners: string[]}}`. Several winners are a tie; none means nobody voted. It counts as unread, mentions nobody and is not pushed. Clients announce it nowhere.
+- Deleting the message deletes the poll and its votes; the line stays. Under a block in a DM (#619) votes and lines of the one blocked are theirs alone, as their reactions and messages are.
+- A server before v0.23 has no polls: offer them only where the session answer says `polls: true` (§3, remove in v0.24). A client before v0.23 shows the question as a text.
 
 ---
 
@@ -1392,6 +1414,8 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | DELETE | /api/messages/{id}/previews | yes | 6 |
 | PUT, DELETE | /api/messages/{id}/reactions/{emoji} | yes | 6 |
 | DELETE | /api/messages/{id}/reactions/{emoji}/users/{user_id}, /api/messages/{id}/reactions/{emoji}/all | yes | 6 (v0.20) |
+| GET, PUT, DELETE | /api/messages/{id}/poll/votes/{idx} | yes | 6.5 (v0.23) |
+| POST | /api/messages/{id}/poll/end | yes | 6.5 (v0.23) |
 | GET | /api/channels/{id}/messages/search | yes | 6.4 |
 | GET | /api/channels/{id}/messages/{message_id}/context | yes | 6.4 |
 | GET | /api/messages/unread | yes | 7 |

@@ -52,6 +52,7 @@ mod operator_messages;
 mod outbox_fairness;
 mod passkeys;
 mod pictures;
+mod polls;
 mod presence_mode;
 mod presence_race;
 mod previews;

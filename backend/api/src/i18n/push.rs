@@ -105,6 +105,14 @@ pub fn reacted(locale: Locale, who: &str, emoji: &str, others: i64) -> String {
     }
 }
 
+/// A poll as a push previews it (GEL-90): as `row.poll` in both clients.
+pub fn poll(locale: Locale, question: &str) -> String {
+    match locale {
+        Locale::De => format!("Umfrage: {question}"),
+        Locale::En => format!("Poll: {question}"),
+    }
+}
+
 /// What a recalled push says instead of the deleted message (#277).
 pub fn message_deleted(locale: Locale) -> &'static str {
     match locale {

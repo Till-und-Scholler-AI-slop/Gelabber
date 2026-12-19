@@ -203,26 +203,11 @@ async fn mutate(
     let asked = asked(emoji)?;
     let mut tx = state.db.begin().await?;
     let access = lock_access(&mut tx, initial.channel_id, user).await?;
-    // The one blocked reacts on as before (#619): on the peer's messages the
-    // reaction is stored for them alone, like a sender-only message. The
-    // blocker gets `blocked` from the precheck.
-    let mut hidden = false;
-    if add {
-        access.require_react()?;
-        // A reaction answers too: not before a message request is accepted,
-        // and not by someone who blocks the peer (#565).
-        if let MessagingChannel::Dm { .. } = &access {
-            hidden = crate::blocks::in_dm(&mut *tx, initial.channel_id, user).await?
-                == crate::blocks::Block::Theirs
-                && !initial.sender_only;
-            let draft = crate::dms::request::Draft {
-                content: "",
-                files: false,
-                gif: false,
-            };
-            crate::dms::request::precheck_in(&mut tx, initial.channel_id, user, &draft).await?;
-        }
-    }
+    let hidden = if add {
+        may_react(&mut tx, &access, &initial, user).await?
+    } else {
+        false
+    };
     let current = current(&mut tx, id, user, initial, &access).await?;
     let emoji = key_for(&mut tx, id, &access, asked, add).await?;
     if add {
@@ -291,6 +276,36 @@ async fn mutate(
         tracing::debug!(error = error.code(), "reaction notice not sent");
     }
     Ok(message)
+}
+
+/// Whether `user` may react to `message`, or vote in its poll, in the locked
+/// transaction; `true` when only they will read it. The one blocked reacts
+/// on as before (#619): on the peer's messages the reaction is stored for
+/// them alone, like a sender-only message. The blocker gets `blocked` from
+/// the precheck.
+pub(super) async fn may_react(
+    tx: &mut PgConnection,
+    access: &MessagingChannel,
+    message: &Message,
+    user: Uuid,
+) -> Result<bool, ApiError> {
+    access.require_react()?;
+    // A reaction answers too: not before a message request is accepted,
+    // and not by someone who blocks the peer (#565).
+    let MessagingChannel::Dm { .. } = access else {
+        return Ok(false);
+    };
+    let hidden = crate::blocks::in_dm(&mut *tx, message.channel_id, user).await?
+        == crate::blocks::Block::Theirs
+        && !message.sender_only;
+    let draft = crate::dms::request::Draft {
+        content: "",
+        files: false,
+        gif: false,
+        poll: false,
+    };
+    crate::dms::request::precheck_in(tx, message.channel_id, user, &draft).await?;
+    Ok(hidden)
 }
 
 /// A message's author hears of reactions to it at most once in this long;
@@ -445,7 +460,7 @@ async fn moderate(
 
 /// Message `id` as `caller` reads it in the locked transaction, its
 /// attachments taken from `initial`.
-async fn current(
+pub(super) async fn current(
     tx: &mut PgConnection,
     id: Uuid,
     caller: Uuid,
@@ -467,7 +482,7 @@ async fn current(
 
 /// Sends the event of an `announce`d change, commits and answers `caller`
 /// with the message as they see it.
-async fn settle(
+pub(super) async fn settle(
     state: &AppState,
     mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
     access: &MessagingChannel,

@@ -307,6 +307,16 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
     let dm = id_of(&res.body);
     let in_dm = post(&mut ada, &dm, json!({ "content": "hallo bob" })).await;
+    let poll = json!({ "question": "Kino?", "answers": ["ja", "nein"], "duration_hours": 24 });
+    let own_poll = post(&mut ada, &dm, json!({ "poll": poll })).await;
+    let voted = ada
+        .send(
+            Method::PUT,
+            &format!("/api/messages/{}/poll/votes/1", id_of(&own_poll)),
+            None,
+        )
+        .await;
+    assert_eq!(voted.status, StatusCode::OK, "{}", voted.body);
     post(&mut bob, &dm, json!({ "content": "bobs antwort" })).await;
     // Whom Ada blocks goes with the account (#565). Blocking ends a
     // friendship, so the block goes to someone else than Bob.
@@ -349,6 +359,7 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
         attachment_path.as_str(),
         dm_file.as_str(),
         "reactions.json",
+        "poll_votes.json",
         "feedback.json",
         "operator_messages.json",
     ];
@@ -438,8 +449,19 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     assert_eq!(dm_channel["channel"]["peer"]["id"], bob.user_id());
     assert_eq!(dm_channel["channel"]["peer"]["name"], "Bob");
     let dm_messages = dm_channel["messages"].as_array().unwrap();
-    assert_eq!(dm_messages.len(), 1);
+    assert_eq!(dm_messages.len(), 2);
     assert_eq!(dm_messages[0]["id"], id_of(&in_dm).as_str());
+    assert_eq!(dm_messages[0]["poll"], Value::Null);
+    assert_eq!(dm_messages[1]["content"], "Kino?");
+    assert_eq!(
+        dm_messages[1]["poll"]["answers"],
+        json!([{ "text": "ja", "votes": 0 }, { "text": "nein", "votes": 1 }])
+    );
+
+    let votes = json_entry(&entries, "poll_votes.json");
+    assert_eq!(votes.as_array().unwrap().len(), 1);
+    assert_eq!(votes[0]["message_id"], id_of(&own_poll).as_str());
+    assert_eq!(votes[0]["answer"], "nein");
 
     assert_eq!(
         json_entry(&entries, "reactions.json"),
@@ -697,6 +719,7 @@ async fn the_archive_holds_only_the_chosen_parts(pool: PgPool) {
             "messages",
             vec![
                 format!("messages/servers/{server_id}/{channel_id}.json"),
+                "poll_votes.json".to_owned(),
                 "reactions.json".to_owned(),
             ],
         ),

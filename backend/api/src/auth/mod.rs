@@ -366,6 +366,9 @@ pub struct SessionResponse {
     pub operator: bool,
     /// [`crate::SERVER_VERSION`]: each client compares it with its own.
     pub server_version: &'static str,
+    /// Always `true`: the clients offer polls (GEL-90) only where they read
+    /// it, since a v0.22 server has none. remove in v0.24.
+    pub polls: bool,
 }
 
 /// The answer to a right password or provider while the account has
@@ -898,6 +901,7 @@ async fn signed_in_parts(
         csrf_token,
         operator,
         server_version: crate::SERVER_VERSION,
+        polls: true,
     };
     info!(user_id = %id, "user signed in");
     Ok((cookies, body))
@@ -1287,6 +1291,7 @@ async fn current_session(
         csrf_token,
         operator,
         server_version: crate::SERVER_VERSION,
+        polls: true,
     });
     Ok(match set_cookie {
         Some(cookie) => (AppendHeaders([cookie.header()]), body).into_response(),

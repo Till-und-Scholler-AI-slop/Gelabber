@@ -2015,9 +2015,12 @@ pub(crate) async fn with_names(
     Ok(text)
 }
 
-/// The text ([`with_names`]) cut short; a file or GIF named as such in the
-/// recipient's language.
+/// The text ([`with_names`]) cut short; a file, GIF or poll named as such in
+/// the recipient's language.
 fn preview(locale: Locale, message: &Message, named: &str) -> String {
+    if message.poll.is_some() {
+        return cut(&i18n::poll(locale, &message.content));
+    }
     let text = readable(named, locale);
     if !text.is_empty() {
         cut(&text)

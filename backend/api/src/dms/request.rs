@@ -50,6 +50,7 @@ pub struct Draft<'a> {
     pub content: &'a str,
     pub files: bool,
     pub gif: bool,
+    pub poll: bool,
 }
 
 #[derive(FromRow)]
@@ -215,6 +216,7 @@ pub async fn check_edit(
             content,
             files: false,
             gif: false,
+            poll: false,
         })?;
     }
     Ok(edit)
@@ -229,6 +231,9 @@ fn refuse(draft: &Draft<'_>) -> Result<(), ApiError> {
     }
     if draft.gif {
         return fail("gif", "request_text_only");
+    }
+    if draft.poll {
+        return fail("poll", "request_text_only");
     }
     if has_mention(draft.content) {
         return fail("content", "request_mention");
@@ -348,7 +353,8 @@ mod tests {
             code(Draft {
                 content: "hi",
                 files: true,
-                gif: false
+                gif: false,
+                poll: false
             }),
             ("attachment_ids", "request_text_only")
         );
@@ -356,7 +362,8 @@ mod tests {
             code(Draft {
                 content: "",
                 files: false,
-                gif: true
+                gif: true,
+                poll: false
             }),
             ("gif", "request_text_only")
         );
@@ -364,7 +371,8 @@ mod tests {
             code(Draft {
                 content: "evil.com",
                 files: false,
-                gif: false
+                gif: false,
+                poll: false
             }),
             ("content", "request_link")
         );
@@ -372,7 +380,8 @@ mod tests {
             refuse(&Draft {
                 content: "Hallo!",
                 files: false,
-                gif: false
+                gif: false,
+                poll: false
             })
             .is_ok()
         );

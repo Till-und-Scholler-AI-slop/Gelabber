@@ -35,8 +35,8 @@
 //!   replies to it in `feedback.json`, and the official messages the
 //!   operators sent them in `operator_messages.json` (GEL-191);
 //! - **messages:** their own messages per channel under `messages/`, those
-//!   not sent yet in `scheduled_messages.json` (GEL-96), and
-//!   `reactions.json`;
+//!   not sent yet in `scheduled_messages.json` (GEL-96),
+//!   `reactions.json` and `poll_votes.json`;
 //! - **files:** the files they sent or scheduled under `files/` and the images of their
 //!   feedback under `feedback/` (#542);
 //! - **servers:** the servers they own under `servers/`
@@ -632,6 +632,8 @@ struct MessageRow {
     content: String,
     reply_to: Option<Uuid>,
     gif: Option<sqlx::types::Json<Value>>,
+    poll: Option<sqlx::types::Json<Value>>,
+    system: Option<sqlx::types::Json<Value>>,
 }
 
 #[derive(FromRow)]
@@ -658,6 +660,16 @@ struct ReactionRow {
     message_id: Uuid,
     channel_id: Uuid,
     emoji: String,
+}
+
+#[derive(Serialize, FromRow)]
+struct PollVoteRow {
+    message_id: Uuid,
+    channel_id: Uuid,
+    #[serde(skip)]
+    idx: i16,
+    answer: String,
+    created_at: DateTime<Utc>,
 }
 
 impl Archive {
@@ -738,6 +750,7 @@ impl Archive {
         }
         if self.options.messages {
             self.reactions()?;
+            self.poll_votes()?;
         }
         if self.options.servers {
             self.owned_servers()?;
@@ -1141,6 +1154,16 @@ impl Archive {
         self.json_stream("reactions.json", &reactions)
     }
 
+    /// `poll_votes.json`: every vote the person has in a poll.
+    fn poll_votes(&mut self) -> Result<(), ApiError> {
+        let votes = PollVotePages {
+            db: self.db.clone(),
+            handle: self.handle.clone(),
+            user_id: self.user_id,
+        };
+        self.json_stream("poll_votes.json", &votes)
+    }
+
     /// `feedback.json`: the person's feedback and the replies to it.
     fn feedback(&mut self, copied: &HashSet<Uuid>) -> Result<(), ApiError> {
         let entries = FeedbackPages {
@@ -1384,14 +1407,16 @@ impl Serialize for MessagePages<'_> {
                 .block_on(
                     // As the person reads them: with their own text of a
                     // message they edited for themselves under a block (GEL-21).
-                    sqlx::query_as(
+                    sqlx::query_as(concat!(
                         "SELECT id, created_at, COALESCE(sender_only_edited_at, edited_at) AS edited_at, \
-                                COALESCE(sender_only_content, content) AS content, reply_to, gif \
-                         FROM messages \
+                                COALESCE(sender_only_content, content) AS content, reply_to, gif, system, ",
+                        crate::messages::polls::poll_json!("1"),
+                        " AS poll \
+                         FROM messages m \
                          WHERE author_id = $1 AND channel_id = $2 \
                            AND ($3::timestamptz IS NULL OR (created_at, id) > ($3, $4)) \
                          ORDER BY created_at, id LIMIT $5",
-                    )
+                    ))
                     .bind(self.user_id)
                     .bind(self.channel_id)
                     .bind(after.map(|(at, _)| at))
@@ -1446,6 +1471,8 @@ impl Serialize for MessagePages<'_> {
                     "content": message.content,
                     "reply_to": message.reply_to,
                     "gif": message.gif.map(|gif| gif.0),
+                    "poll": message.poll.map(|poll| poll.0),
+                    "system": message.system.map(|system| system.0),
                     "attachments": attachments,
                 }))?;
             }
@@ -1491,6 +1518,50 @@ impl Serialize for ReactionPages {
             }
             for reaction in &page {
                 seq.serialize_element(reaction)?;
+            }
+            if !full {
+                break;
+            }
+        }
+        seq.end()
+    }
+}
+
+/// Every vote the person has in a poll, read page by page while serialized.
+struct PollVotePages {
+    db: PgPool,
+    handle: Handle,
+    user_id: Uuid,
+}
+
+impl Serialize for PollVotePages {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(None)?;
+        let mut after = (Uuid::nil(), 0i16);
+        loop {
+            let page: Vec<PollVoteRow> = self
+                .handle
+                .block_on(
+                    sqlx::query_as(
+                        "SELECT v.message_id, m.channel_id, v.idx, a.text AS answer, v.created_at \
+                         FROM poll_votes v JOIN messages m ON m.id = v.message_id \
+                         JOIN poll_answers a ON a.message_id = v.message_id AND a.idx = v.idx \
+                         WHERE v.user_id = $1 AND (v.message_id, v.idx) > ($2, $3) \
+                         ORDER BY v.message_id, v.idx LIMIT $4",
+                    )
+                    .bind(self.user_id)
+                    .bind(after.0)
+                    .bind(after.1)
+                    .bind(PAGE)
+                    .fetch_all(&self.db),
+                )
+                .map_err(S::Error::custom)?;
+            let full = page.len() as i64 == PAGE;
+            if let Some(last) = page.last() {
+                after = (last.message_id, last.idx);
+            }
+            for vote in &page {
+                seq.serialize_element(vote)?;
             }
             if !full {
                 break;
