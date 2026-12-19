@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use egui::{Context, Rect, Sense, Ui, pos2, vec2};
+use egui::{Context, Rect, Sense, Ui, Vec2, pos2, vec2};
 use gelabber_client::RoleColor;
 use gelabber_i18n::{Locale, chat as texts};
 use uuid::Uuid;
@@ -226,8 +226,9 @@ impl List {
     /// Paints `rows` into `rect` (`list_height` tall; rows 4px in, the rule
     /// on its last pixel row). With `keys`, takes ↑ ↓ (move, wrapping),
     /// plain Enter and Tab (pick the lit row) and Esc from the input. A
-    /// click picks; hovering lights a row. A pick goes into `draft`, whom
-    /// it names into `picked`, and an emoji counts as a use of `me`.
+    /// click picks; a pointer moving over a row lights it. A pick goes into
+    /// `draft`, whom it names into `picked`, and an emoji counts as a use
+    /// of `me`.
     #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
@@ -246,13 +247,15 @@ impl List {
         }
         let current = self.active.min(rows.len() - 1);
         let mut pick = None;
+        // A list that opens under a resting pointer lights no row for it.
+        let moved = ui.input(|i| i.pointer.delta() != Vec2::ZERO);
         for (i, row) in rows.iter().enumerate() {
             let r = Rect::from_min_size(
                 pos2(rect.left() + 4.0, rect.top() + 4.0 + i as f32 * ROW),
                 vec2(rect.width() - 8.0, ROW),
             );
             let resp = ui.interact(r, id.with(("mention", i)), Sense::click());
-            if resp.hovered() {
+            if moved && resp.hovered() {
                 self.active = i;
             }
             paint_row(ui, r, row, i == current);

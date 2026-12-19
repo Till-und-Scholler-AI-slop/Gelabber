@@ -876,6 +876,47 @@ describe("emoji by name (GEL-344)", () => {
     expect(useEmojiUsage.getState().usage["😃"]).toMatchObject({ insert: 1 });
   });
 
+  it("keeps the arrow key's row where the list opens under a resting pointer (GEL-658)", async () => {
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard(":gri");
+    await expect.element(list).toBeVisible();
+    const third = list.getByRole("option").nth(2).element();
+    const { left, top, height } = third.getBoundingClientRect();
+    await field.fill("");
+    await expect.element(list).not.toBeInTheDocument();
+    await userEvent.hover(page.elementLocator(document.documentElement), {
+      position: { x: left + 20 + scrollX, y: top + height / 2 + scrollY },
+    });
+    // The row the browser reports the pointer in, without a move.
+    const entered = new Promise<string | null>((resolve) =>
+      document.addEventListener("pointerover", ({ target }) => {
+        const row = (target as Element).closest('[role="option"]');
+        if (row) resolve(row.textContent);
+      }),
+    );
+    // Shown only after the key, so that report always comes behind it.
+    const hidden = document.createElement("style");
+    hidden.textContent = ".lr-mention-list { display: none }";
+    document.head.append(hidden);
+    await userEvent.keyboard(":gri{ArrowDown}");
+    hidden.remove();
+    expect(await entered).toBe(third.textContent);
+    await userEvent.keyboard("{Tab}");
+    await expect.element(field).toHaveValue("😃 ");
+  });
+
+  it("lights the row the mouse moves over, and a click inserts it", async () => {
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard(":gri");
+    const second = option("grinsendes Gesicht mit großen Augen");
+    await userEvent.hover(second);
+    await expect.element(second).toHaveAttribute("aria-selected", "true");
+    await userEvent.click(second);
+    await expect.element(field).toHaveValue("😃 ");
+  });
+
   it("shows all eight rows without scrolling", async () => {
     const { field } = await renderComposer();
     await userEvent.click(field);

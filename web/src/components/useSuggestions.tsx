@@ -312,7 +312,8 @@ export function useSuggestions(
             event.preventDefault();
             pick(option);
           }}
-          onPointerEnter={() => setActive(index)}
+          // Not on enter: a list that opens under a resting pointer sends that.
+          onPointerMove={() => setActive(index)}
         >
           {option.row}
         </li>
