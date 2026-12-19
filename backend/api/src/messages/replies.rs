@@ -18,7 +18,7 @@ use serde::Serialize;
 use sqlx::{FromRow, PgExecutor};
 use uuid::Uuid;
 
-use super::Message;
+use super::{Message, tokens::token_at};
 use crate::{error::ApiError, previews::urls::unmarked};
 
 /// Characters of the original shown above the reply.
@@ -156,7 +156,7 @@ impl Reply {
 
 /// First [`EXCERPT_MAX`] characters on one line, without the marks of
 /// headings and lists and with links as their text (GEL-333). Spoilers (`||text||`) stay
-/// hidden, and the cut never splits a mention token (`<@id>`), so the
+/// hidden, and the cut never splits a token ([`super::tokens`]), so the
 /// client can still render what it shows.
 pub fn excerpt(content: &str) -> String {
     let line = unmarked(content);
@@ -164,8 +164,9 @@ pub fn excerpt(content: &str) -> String {
     let mut chars = line.chars();
     let mut out: String = chars.by_ref().take(EXCERPT_MAX).collect();
     if chars.next().is_some() {
-        if let Some(start) = out.rfind("<@")
-            && !out[start..].contains('>')
+        if let Some(start) = out.rfind('<')
+            && let Some((_, len)) = token_at(&line[start..])
+            && start + len > out.len()
         {
             out.truncate(start);
         }
@@ -282,14 +283,20 @@ mod tests {
     }
 
     #[test]
-    fn spoilers_stay_hidden_and_mentions_stay_whole() {
+    fn spoilers_stay_hidden_and_tokens_stay_whole() {
         assert_eq!(excerpt("sag ||Snape stirbt|| nicht"), "sag ▒▒▒ nicht");
         assert_eq!(excerpt("a || b"), "a || b");
         assert_eq!(excerpt("||x|| und ||y"), "▒▒▒ und ||y");
-        let id = "<@00000000-0000-0000-0000-000000000001>";
-        let cut = excerpt(&format!("{} {id} danach", "a".repeat(EXCERPT_MAX - 10)));
-        assert!(!cut.contains("<@"), "{cut}");
-        assert!(cut.ends_with('…'));
-        assert_eq!(excerpt(&format!("hi {id}")), format!("hi {id}"));
+        for token in [
+            "<@00000000-0000-0000-0000-000000000001>",
+            "<@&00000000-0000-0000-0000-000000000001>",
+            "<#00000000-0000-0000-0000-000000000001>",
+            "<t:1795287600:R>",
+        ] {
+            let before = "a".repeat(EXCERPT_MAX - 10);
+            let cut = excerpt(&format!("{before} {token} danach"));
+            assert_eq!(cut, format!("{before} …"));
+            assert_eq!(excerpt(&format!("hi {token}")), format!("hi {token}"));
+        }
     }
 }

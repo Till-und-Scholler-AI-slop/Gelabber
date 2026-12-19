@@ -728,6 +728,7 @@ it("inserts a picked role and sends its mention (GEL-107)", async () => {
         members: [],
         mentionable: [],
         roles: [role],
+        channels: [],
         me: "u1",
         keywords: false,
       }}
@@ -749,6 +750,97 @@ it("inserts a picked role and sends its mention (GEL-107)", async () => {
   await userEvent.keyboard("{Enter}");
   expect(sent.mutate.mock.calls[0]![0]).toMatchObject({
     content: `Hi <@&${role.id}> `,
+  });
+});
+
+describe("channel links and times (GEL-338)", () => {
+  const PLANS = "0190f7a2-0000-7000-8000-0000000000c1";
+  const PLANS_OLD = "0190f7a2-0000-7000-8000-0000000000c2";
+
+  async function renderInServer() {
+    client = new QueryClient();
+    const screen = await render(
+      <MentionContext.Provider
+        value={{
+          members: [],
+          mentionable: [],
+          roles: [],
+          channels: [
+            { id: PLANS, name: "pläne", kind: "text", category: "Projekte" },
+            { id: PLANS_OLD, name: "pläne", kind: "text", category: "Archiv" },
+          ],
+          me: "u1",
+          keywords: false,
+        }}
+      >
+        <Page channelId={`c${channel}`} />
+      </MentionContext.Provider>,
+    );
+    const field = screen.getByRole("combobox", {
+      name: "Nachricht an #allgemein",
+    });
+    await frames();
+    await userEvent.click(field);
+    return field;
+  }
+  const content = () =>
+    (sent.mutate.mock.calls[0]![0] as { content: string }).content;
+
+  it("inserts the picked one of two channels with one name and sends its link", async () => {
+    const field = await renderInServer();
+    await userEvent.keyboard("Siehe #pl");
+    const list = page.getByRole("listbox", { name: "Kanal verlinken" });
+    await userEvent.click(list.getByRole("option", { name: "pläne Archiv" }));
+    await expect.element(field).toHaveValue("Siehe #pläne ");
+    await userEvent.keyboard("{Enter}");
+    expect(content()).toBe(`Siehe <#${PLANS_OLD}> `);
+  });
+
+  it("offers no channels in a direct message", async () => {
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("#pl");
+    await expect.element(field).toHaveValue("#pl");
+    await expect.element(page.getByRole("listbox")).not.toBeInTheDocument();
+  });
+
+  const insertTime = page.getByRole("option", { name: "Zeit einfügen" });
+  const dialog = page.getByRole("dialog", { name: "Zeit einfügen" });
+
+  it.each([
+    ["@zeit", "Datum und Uhrzeit", "f"],
+    ["@time", "Abstand zu jetzt", "R"],
+  ])("asks for a time after %s and inserts it", async (typed, style, mark) => {
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard(`Um ${typed}`);
+    await userEvent.click(insertTime);
+    await userEvent.fill(
+      dialog.getByLabelText("Datum und Uhrzeit").first(),
+      "2030-11-22T20:00",
+    );
+    const radio = dialog.getByRole("radio", { name: new RegExp(`^${style}`) });
+    if (mark === "f") await expect.element(radio).toBeChecked();
+    else await userEvent.click(radio);
+    await userEvent.click(dialog.getByRole("button", { name: "Einfügen" }));
+    const at = new Date(2030, 10, 22, 20, 0).getTime() / 1000;
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(field).toHaveValue(`Um <t:${at}:${mark}> `);
+    expect(sent.mutate).not.toHaveBeenCalled();
+    await expect.element(field).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(content()).toBe(`Um <t:${at}:${mark}> `);
+  });
+
+  it("keeps the draft when the time is cancelled", async () => {
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard("Um @zeit{Enter}");
+    await userEvent.click(dialog.getByRole("button", { name: "Abbrechen" }));
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(field).toHaveValue("Um @zeit");
+    await expect.element(field).toHaveFocus();
+    await expect.element(insertTime).not.toBeInTheDocument();
   });
 });
 

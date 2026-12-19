@@ -66,6 +66,7 @@ import { Modal } from "./Modal.tsx";
 import { Button } from "./ui/Button.tsx";
 import { Textarea } from "./ui/Textarea.tsx";
 import { copyText } from "../servers/clipboard.ts";
+import { useKnownChannels } from "../servers/knownChannels.ts";
 import { notify, notifyError } from "./toasts.ts";
 import { AttachmentList } from "./Attachments.tsx";
 import { useMentionRenderer } from "./mentionRenderer.tsx";
@@ -198,7 +199,7 @@ function MessageRowContent({
   // Kept from the mount: a later render, or the same row scrolled back
   // into view, does not play it again.
   const [arrivedAs] = useState(arrival);
-  const { members, roles, me } = useMentions();
+  const { members, roles, channels, me } = useMentions();
   const mentioned = !mine && mentionsMe(message, me);
   const renderMention = useMentionRenderer(message);
   // Kept by message id outside the row (editDrafts.ts): the row unmounts
@@ -223,8 +224,8 @@ function MessageRowContent({
     );
   });
   const sentNames = useMemo(
-    () => namesIn(message.content, members, roles),
-    [message.content, members, roles],
+    () => namesIn(message.content, members, roles, channels),
+    [message.content, members, roles, channels],
   );
   const emojiCodes = useEmojiConversion(editing ? draft : "");
   const wireDraft = emojiCodes.convert(
@@ -233,6 +234,7 @@ function MessageRowContent({
       members,
       roles,
       new Map([...sentNames, ...editSuggestions.picked]),
+      channels,
     ),
   );
   const rowRef = useRef<HTMLDivElement>(null);
@@ -308,7 +310,7 @@ function MessageRowContent({
         : rowRef.current;
     setEditFocus(true);
     setEditEmoji(false);
-    setDraft(fromWire(message.content, members, roles));
+    setDraft(fromWire(message.content, members, roles, channels));
   };
   const cancelEdit = finishEditing;
   const saveEdit = () => {
@@ -392,7 +394,7 @@ function MessageRowContent({
   const conversation = useContext(ConversationPath);
   const markUnread = useMarkUnread();
   const copy = async () => {
-    if (await copyText(fromWire(message.content, members, roles)))
+    if (await copyText(fromWire(message.content, members, roles, channels)))
       notify(translate(chat, "row.copied"));
     else notifyError(new Error(translate(chat, "row.copyFailed")));
   };
@@ -426,7 +428,7 @@ function MessageRowContent({
                   id: message.id,
                   author: { id: message.author.id, name: authorName },
                   excerpt:
-                    fromWire(message.content, members, roles) ||
+                    fromWire(message.content, members, roles, channels) ||
                     message.attachments.map((file) => file.filename).join(", "),
                 })
             : undefined,
@@ -839,6 +841,7 @@ function MessageRowContent({
             {editEmoji ? <EmojiPickerLoader onSelect={insertEmoji} /> : null}
           </Modal>
         ) : null}
+        {editing ? editSuggestions.dialog : null}
         {!editing && gif ? (
           <GifMessage gif={gif} canStar={!pending && !readOnly} />
         ) : null}
@@ -967,6 +970,7 @@ function ReplyHeader({ reply }: { reply: Reply }) {
   const t = useT(chat);
   const jumpTo = useContext(JumpTo);
   const { members, roles } = useMentions();
+  const channels = useKnownChannels(reply.excerpt?.includes("<#") ?? false);
   if (reply.deleted || !reply.author)
     return (
       <p className="lr-reply-header is-deleted">
@@ -978,7 +982,7 @@ function ReplyHeader({ reply }: { reply: Reply }) {
     );
   const summary =
     (reply.excerpt &&
-      readableMentions(plainText(reply.excerpt), members, roles)) ||
+      readableMentions(plainText(reply.excerpt), members, roles, channels)) ||
     (reply.has_gif
       ? "GIF" // i18n-ok
       : reply.has_attachment

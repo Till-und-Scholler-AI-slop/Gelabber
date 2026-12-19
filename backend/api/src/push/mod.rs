@@ -56,7 +56,7 @@ pub mod reaction;
 pub mod voice;
 pub mod webpush;
 
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use axum::{
     Router,
@@ -76,10 +76,16 @@ use crate::{
     error::{ApiError, FieldErrors},
     i18n::{self, Locale},
     json::Body,
-    messages::Message,
+    messages::{
+        Message,
+        tokens::{self, Token},
+    },
     operator::{self, messages::Arrived},
     previews::urls::unmarked,
-    servers::DefaultLevel,
+    servers::{
+        DefaultLevel,
+        permissions::{Permission, Permissions},
+    },
     state::AppState,
 };
 use webpush::{Receiver, Vapid};
@@ -1944,9 +1950,10 @@ fn title_part(text: &str) -> String {
     }
 }
 
-/// The text with the mentions of people still around, and of the server's
-/// roles (GEL-107), as names; the same for every recipient, so it is read
-/// once. Reports keep it too (`operator::reports`).
+/// The text with the mentions of people still around, of the server's roles
+/// (GEL-107) and of its channels that every member sees (GEL-338) as names;
+/// the same for every recipient, so it is read once. Reports keep it too
+/// (`operator::reports`).
 pub(crate) async fn with_names(
     state: &AppState,
     message: &Message,
@@ -1978,6 +1985,26 @@ pub(crate) async fn with_names(
             text = text.replace(&format!("<@{id}>"), &format!("@{name}"));
         }
     }
+    if let Some(server) = server
+        && text.contains("<#")
+    {
+        let channels: HashMap<Uuid, String> = sqlx::query_as(
+            "SELECT c.id, c.name FROM channels c JOIN servers s ON s.id=c.server_id \
+             WHERE s.id=$1 AND NOT c.limited AND s.member_permissions & $2 <> 0 \
+               AND strpos(lower($3), '<#' || c.id::text || '>') > 0",
+        )
+        .bind(server)
+        .bind(Permissions::NONE.with(Permission::ViewChannels).bits())
+        .bind(&text)
+        .fetch_all(&state.db)
+        .await?
+        .into_iter()
+        .collect();
+        text = tokens::replace(&text, |token| match token {
+            Token::Channel(id) => channels.get(&id).map(|name| format!("#{name}")),
+            _ => None,
+        });
+    }
     Ok(text)
 }
 
@@ -2007,39 +2034,21 @@ pub(crate) async fn excerpt(
     Ok(preview(locale, message, &named))
 }
 
-/// Tokens of people no longer around as "@Unbekannt", of roles not of the
-/// server as "@unbekannte Rolle", without line marks and addresses behind
-/// a link's text ([`unmarked`]), whitespace folded.
+/// What [`with_names`] left: people no longer around as "@Unbekannt",
+/// roles not of the server as "@unbekannte Rolle", channels not everyone
+/// sees as "#unbekannter Kanal", and times in UTC, since no reader's time
+/// zone is known. Without line marks and addresses behind a link's text
+/// ([`unmarked`]), whitespace folded.
 fn readable(text: &str, locale: Locale) -> String {
-    let text = unmarked(text);
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text.as_str();
-    while let Some(start) = rest.find("<@") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        let token = after.find('>').map(|end| (end, &after[..end]));
-        let unknown = token.and_then(|(end, id)| match id.strip_prefix('&') {
-            Some(role) => Uuid::parse_str(role)
-                .is_ok()
-                .then(|| (end, i18n::unknown_role(locale))),
-            None => Uuid::parse_str(id)
-                .is_ok()
-                .then(|| (end, i18n::unknown_user(locale))),
-        });
-        match unknown {
-            Some((end, name)) => {
-                out.push('@');
-                out.push_str(name);
-                rest = &after[end + 1..];
-            }
-            _ => {
-                out.push_str("<@");
-                rest = after;
-            }
-        }
-    }
-    out.push_str(rest);
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    let words = tokens::replace(&unmarked(text), |token| {
+        Some(match token {
+            Token::User(_) => format!("@{}", i18n::unknown_user(locale)),
+            Token::Role(_) => format!("@{}", i18n::unknown_role(locale)),
+            Token::Channel(_) => format!("#{}", i18n::unknown_channel(locale)),
+            Token::Time(at) => i18n::time(locale, at),
+        })
+    });
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn cut(text: &str) -> String {
@@ -2297,6 +2306,16 @@ mod tests {
             "to @unknown role"
         );
         assert_eq!(readable("a <@&x> b", Locale::De), "a <@&x> b");
+        // GEL-338: a channel without a name for everyone, and a time.
+        let both = "<#0190f7a2-0000-7000-8000-00000000000a> <t:1795287600:R>";
+        assert_eq!(
+            readable(both, Locale::De),
+            "#unbekannter Kanal 21.11.2026, 19:00 UTC"
+        );
+        assert_eq!(
+            readable(both, Locale::En),
+            "#unknown channel 21/11/2026, 19:00 UTC"
+        );
         let long = "x".repeat(400);
         assert_eq!(cut(&long).chars().count(), PREVIEW_CHARS);
         assert!(cut(&long).ends_with('…'));

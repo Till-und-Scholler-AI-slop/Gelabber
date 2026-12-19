@@ -10,6 +10,7 @@ import type { ScopeStamp } from "../auth/scope.ts";
 import { translate } from "../i18n/catalog.ts";
 import { dms } from "../i18n/catalogs/dms.ts";
 import { plainText } from "../messages/markdown.ts";
+import { readableMentions } from "../messages/mentions.ts";
 import {
   hidesContent,
   privacyKey,
@@ -45,7 +46,10 @@ export function operatorNotificationText(
       body: translate(dms, "operator.hiddenBody"),
       noCount: true,
     };
-  return { title, body: previewText(plainText(content), false) };
+  return {
+    title,
+    body: previewText(readableMentions(plainText(content), []), false),
+  };
 }
 
 /** The popup, the system notification and the cue for one message. */
@@ -74,7 +78,10 @@ export function announceOperatorMessage(
     announcedElsewhere: announcedElsewhere(OPERATOR_CONVERSATION) !== null,
   });
   const title = operatorTitle(context.instance);
-  const preview = previewText(plainText(message.content), false);
+  const preview = previewText(
+    readableMentions(plainText(message.content), []),
+    false,
+  );
   const cue = () => {
     if (useInstallation.getState().mobile || useVoice.getState().deafened)
       return;

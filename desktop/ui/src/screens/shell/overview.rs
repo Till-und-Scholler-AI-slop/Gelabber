@@ -1414,6 +1414,7 @@ fn missed(
     let mut y = top + h2.height() + 10.0;
     let names = mentions::server_names(detail);
     let roles = content::role_tags(detail);
+    let channels = app.client.with_state(mentions::known_channels);
     let me = app.client.with_state(|s| s.me().map(|m| m.id));
     for (i, card) in cards.iter().enumerate() {
         let messages = fetched.get(i).cloned().flatten();
@@ -1427,7 +1428,7 @@ fn missed(
             messages.as_deref(),
             i == 0 && detail.server.can(Permission::SendMessages),
             single,
-            (&names, &roles, me),
+            (&names, &roles, &channels, me),
         );
         y += 8.0;
     }
@@ -1478,10 +1479,12 @@ fn more_channels_button(
     rect.bottom()
 }
 
-/// Who the missed messages name: by token key, the server's roles, and me.
+/// Who the missed messages name: by token key, the server's roles, the
+/// channels the reader knows, and me.
 type People<'a> = (
     &'a HashMap<String, String>,
     &'a HashMap<Uuid, content::RoleTag>,
+    &'a mentions::Channels,
     Option<Uuid>,
 );
 
@@ -1505,7 +1508,7 @@ fn missed_card(
     let channel = card.channel;
     let (count, dim) = card_look(card.unread, card.mentions, single);
     if dim {
-        return missed_line(ui, app, theme, server, at, card, messages, people.0);
+        return missed_line(ui, app, theme, server, at, card, messages, people);
     }
     // The fill goes under what follows; its height is known at the end.
     let fill = ui.painter().add(egui::Shape::Noop);
@@ -1613,7 +1616,7 @@ fn missed_card(
     // The first card answers in place: Enter sends.
     if first {
         y += 12.0;
-        // Its people and roles, as the chat names them (GEL-107).
+        // Its people, roles and channels, as the chat names them.
         let members: Vec<Member> = people
             .0
             .iter()
@@ -1623,6 +1626,20 @@ fn missed_card(
                 name: r.name.clone(),
                 kind: mentions::Kind::Role(r.color),
             }))
+            .chain(
+                people
+                    .2
+                    .iter()
+                    .filter(|(_, channel)| channel.server == server)
+                    .map(|(id, channel)| Member {
+                        id: *id,
+                        name: channel.name.clone(),
+                        kind: mentions::Kind::Channel {
+                            voice: channel.voice,
+                            category: None,
+                        },
+                    }),
+            )
             .collect();
         y = reply_field(
             ui,
@@ -1803,7 +1820,7 @@ fn missed_line(
     (left, top, width): (f32, f32, f32),
     card: &Unread,
     messages: Option<&[Message]>,
-    names: &HashMap<String, String>,
+    (names, _, channels, _): People<'_>,
 ) -> f32 {
     let c = theme.c;
     let rect = Rect::from_min_size(pos2(left, top), vec2(width, 44.0));
@@ -1842,7 +1859,7 @@ fn missed_line(
     if let Some(last) = messages.and_then(<[Message]>::last)
         && preview_w > 40.0
     {
-        let text = mentions::readable(&chat_markdown::plain_text(&last.content), names);
+        let text = mentions::readable(&chat_markdown::plain_text(&last.content), names, channels);
         let preview =
             notify_rules::preview_text(&text, !last.attachments.is_empty(), last.gif.is_some());
         let style = TextStyle::new(13.0, 400.0, 1.3);
@@ -1872,7 +1889,7 @@ fn message_row(
 ) -> (f32, Option<attachments::MediaAction>) {
     let c = theme.c;
     let (left, top, width) = at;
-    let (names, roles, me) = people;
+    let (names, roles, channels, me) = people;
     let mut action = None;
     let fill = ui.painter().add(egui::Shape::Noop);
     let col_left = left + 32.0 + 12.0;
@@ -1912,6 +1929,7 @@ fn message_row(
         let mentions = content::Mentions {
             names,
             roles,
+            channels,
             me,
             everyone: m.mention_everyone,
             mentions: &m.mentions,

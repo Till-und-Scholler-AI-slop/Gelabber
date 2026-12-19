@@ -219,6 +219,20 @@ crate::strings! {
     mention_unknown = "Unbekannt" | "Unknown";
     /// A role token of a role the server no longer has (GEL-107).
     mention_unknown_role = "unbekannte Rolle" | "unknown role";
+    /// A channel a message links that the reader does not see (GEL-338).
+    channel_unknown = "#unbekannter Kanal" | "#unknown channel";
+    time_insert = "Zeit einfügen" | "Insert time";
+    time_insert_button = "Einfügen" | "Insert";
+    time_hint = "Alle sehen die Zeit in ihrer eigenen Zeitzone."
+        | "Everyone sees the time in their own time zone.";
+    time_date = "Datum" | "Date";
+    time_clock = "Uhrzeit" | "Time";
+    time_clock_invalid = "Schreib die Uhrzeit wie 20:00." | "Write the time like 20:00.";
+    time_previous_month = "Vorheriger Monat" | "Previous month";
+    time_next_month = "Nächster Monat" | "Next month";
+    time_style = "Anzeige" | "Shown as";
+    time_style_date = "Datum und Uhrzeit" | "Date and time";
+    time_style_relative = "Abstand zu jetzt" | "Time from now";
     typing_someone = "Jemand" | "Someone";
 
     // GIFs.

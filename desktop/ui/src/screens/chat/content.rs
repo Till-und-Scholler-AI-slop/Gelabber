@@ -1,7 +1,7 @@
 //! A message's text with its markdown (messages/MessageContent.tsx,
 //! chat.css `.lr-message-text`, `.lr-md-*`): paragraphs, headings, lists,
-//! quotes and code blocks laid out as CSS boxes, inline chips (code, mentions, spoilers)
-//! painted under the glyphs, links and spoilers clickable.
+//! quotes and code blocks laid out as CSS boxes, inline chips (code, mentions,
+//! channels, times, spoilers) painted under the glyphs, links and spoilers clickable.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -16,7 +16,8 @@ use uuid::Uuid;
 use super::code_tokens::{Token, TokenKind, code_tokens};
 use super::emoji::{JUMBO_MAX, emoji_len, only_emoji, title_of};
 use super::link_text::{is_masked, real_address};
-use super::markdown::{Block as MdBlock, Inline, parse_message};
+use super::markdown::{Block as MdBlock, Inline, TimeStyle, parse_message};
+use super::mentions::Channels;
 use crate::icons::{self, Icon};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
@@ -48,12 +49,17 @@ const DIGIT: f32 = 9.0;
 /// The room `.role-name__dot` takes after a name: 6px margin, 8px dot.
 const ROLE_DOT: f32 = 6.0 + 8.0;
 
+/// The room of a channel's icon before its name: 1px, 14px wide, 2px.
+const CHANNEL_ICON: f32 = 1.0 + 14.0 + 2.0;
+
 /// Who the mentions of one message name and whether they reached me.
 pub struct Mentions<'a> {
     /// Lower-cased user id → name.
     pub names: &'a HashMap<String, String>,
     /// The server's roles (GEL-107); none in a DM.
     pub roles: &'a HashMap<Uuid, RoleTag>,
+    /// The channels the reader knows (GEL-338).
+    pub channels: &'a Channels,
     pub me: Option<Uuid>,
     pub everyone: bool,
     pub mentions: &'a [Uuid],
@@ -78,6 +84,13 @@ pub struct RoleTag {
 pub fn no_roles() -> &'static HashMap<Uuid, RoleTag> {
     static NONE: std::sync::LazyLock<HashMap<Uuid, RoleTag>> =
         std::sync::LazyLock::new(HashMap::new);
+    &NONE
+}
+
+/// No channels, as [`no_roles`].
+#[cfg(test)]
+pub fn no_channels() -> &'static Channels {
+    static NONE: std::sync::LazyLock<Channels> = std::sync::LazyLock::new(HashMap::new);
     &NONE
 }
 
@@ -122,6 +135,18 @@ enum Span {
         /// theme cannot read the colour as text, and on my own.
         dot: bool,
     },
+    /// Holds the place of a channel's icon, before its name.
+    ChannelIcon,
+    /// A channel's chip (GEL-338), which opens it.
+    Channel {
+        server: Uuid,
+        id: Uuid,
+        voice: bool,
+    },
+    /// A channel the reader does not see.
+    UnknownChannel,
+    /// A time (GEL-338), in Unix seconds.
+    Time(i64),
     Link(usize),
     Edited,
 }
@@ -252,6 +277,8 @@ pub enum ContentAction {
     OpenLink(String),
     /// A role's chip (GEL-107): its card, under the chip.
     RoleCard(Uuid, Rect),
+    /// A channel's chip (GEL-338): its server and the channel.
+    OpenChannel(Uuid, Uuid),
     RevealSpoiler(usize),
     CopyCode(usize, String),
 }
@@ -285,6 +312,8 @@ struct Builder<'a> {
     /// Name the emoji of plain text (the chat's rows only).
     titles: bool,
     emoji: Vec<((usize, usize), String)>,
+    /// Holds a time counted from now.
+    relative: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -326,12 +355,20 @@ impl Builder<'_> {
         }
         let pad = match span {
             Span::Code => 5.0,
-            Span::Mention { .. } | Span::Role { .. } => 2.0,
+            Span::Mention { .. } | Span::Role { .. } | Span::ChannelIcon | Span::UnknownChannel => {
+                2.0
+            }
+            Span::Time(_) => 3.0,
             Span::Edited => 4.0,
             _ => 0.0,
         };
         let leading = std::mem::take(&mut self.pending_space) + pad;
-        self.pending_space = if span == Span::Edited { 0.0 } else { pad };
+        self.pending_space = match span {
+            Span::Edited => 0.0,
+            Span::ChannelIcon => CHANNEL_ICON,
+            Span::Channel { .. } => 2.0,
+            _ => pad,
+        };
         let len = text.chars().count();
         if self.titles
             && matches!(span, Span::Plain | Span::Match)
@@ -501,6 +538,40 @@ impl Builder<'_> {
                             self.push(&text, format, Span::Plain, marks);
                         }
                     }
+                }
+                Inline::Channel(id) => {
+                    let known = Uuid::parse_str(id)
+                        .ok()
+                        .and_then(|id| Some((id, self.mentions.channels.get(&id)?)));
+                    let Some((id, channel)) = known else {
+                        let format = self.style(marks).weight(600.0).format(c.muted);
+                        let text = texts::channel_unknown();
+                        self.push(text, format, Span::UnknownChannel, marks);
+                        continue;
+                    };
+                    let format = self.style(marks).weight(600.0).format(c.accent_text);
+                    // A letter too small to see keeps the icon's room on the
+                    // name's line.
+                    let mut icon = format.clone();
+                    icon.font_id.size = 1.0;
+                    icon.color = Color32::TRANSPARENT;
+                    self.push("i", icon, Span::ChannelIcon, marks);
+                    let span = Span::Channel {
+                        server: channel.server,
+                        id,
+                        voice: channel.voice,
+                    };
+                    self.push(&channel.name, format, span, marks);
+                    // The chip starts with its icon.
+                    if let Some(section) = self.sections.last_mut() {
+                        section.chars.0 -= 1;
+                    }
+                }
+                Inline::Time { at, style } => {
+                    self.relative |= *style == TimeStyle::Relative;
+                    let format = self.style(marks).format(self.color);
+                    let text = super::time::format_moment(*at, *style, chrono::Utc::now());
+                    self.push(&text, format, Span::Time(*at), marks);
                 }
                 Inline::Everyone | Inline::Here => {
                     let m = self.mentions;
@@ -710,16 +781,21 @@ fn layout_as(
                 terms,
                 titles: !hit,
                 emoji: Vec::new(),
+                relative: false,
             };
             b.inline(nodes, Marks::default());
             if marked_edited {
                 push_edited(&mut b, &theme);
             }
             spoilers = b.spoilers;
+            if b.relative {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs(60));
+            }
             b.job.wrap.max_width = (width - inset).max(1.0);
             b.job.wrap.break_anywhere = false;
             TextPart {
-                block: hide_spoilers(Block::new(ui, b.job, style), &b.sections),
+                block: hide_unread(Block::new(ui, b.job, style), &b.sections),
                 sections: b.sections,
                 links: b.links,
                 lead: Lead::None,
@@ -957,10 +1033,11 @@ fn role_extents(block: &Block, section: &SectionInfo) -> Vec<(usize, f32, f32)> 
 }
 
 /// Hidden spoilers stay out of what a selection copies and announces,
-/// as the web's `aria-hidden` spoiler text does.
-fn hide_spoilers(mut block: Block, sections: &[SectionInfo]) -> Block {
+/// as the web's `aria-hidden` spoiler text does, and so does the letter
+/// under a channel's icon.
+fn hide_unread(mut block: Block, sections: &[SectionInfo]) -> Block {
     for section in sections {
-        if section.spoiler.is_some_and(|(_, shown)| !shown) {
+        if section.span == Span::ChannelIcon || section.spoiler.is_some_and(|(_, shown)| !shown) {
             block.hide(section.chars);
         }
     }
@@ -1039,12 +1116,19 @@ impl Laid {
                             Span::Code => {
                                 (c.panel, Stroke::new(1.0, c.border), 5.0, 14.0, 5.0, 5.0)
                             }
-                            Span::Mention { me } | Span::Role { me, .. } => {
+                            Span::Mention { .. }
+                            | Span::Role { .. }
+                            | Span::Channel { .. }
+                            | Span::UnknownChannel
+                            | Span::Time(_) => {
                                 // A role's chip takes its colour at 16 %
                                 // (GEL-107), a role without one muted
                                 // (GEL-323).
                                 let (base, alpha) = match section.span {
-                                    _ if me => (c.warning, 66),
+                                    Span::Mention { me: true } | Span::Role { me: true, .. } => {
+                                        (c.warning, 66)
+                                    }
+                                    Span::UnknownChannel | Span::Time(_) => (c.muted, 41),
                                     Span::Role { color, .. } => {
                                         (crate::theme::role_color(color).unwrap_or(c.muted), 41)
                                     }
@@ -1061,7 +1145,11 @@ impl Laid {
                                     4.0,
                                     14.0,
                                     3.5,
-                                    2.0,
+                                    if matches!(section.span, Span::Time(_)) {
+                                        3.0
+                                    } else {
+                                        2.0
+                                    },
                                 )
                             }
                             // `.lr-search-mark`: warning at 30 %.
@@ -1083,6 +1171,7 @@ impl Laid {
                         let _ = s;
                         let rows = role_extents(&t.block, section);
                         let last = rows.last().map(|e| e.0);
+                        let first = rows.first().map(|e| e.0);
                         for (r, lo, hi) in rows {
                             let b = baseline(r);
                             let rect = Rect::from_min_max(
@@ -1097,6 +1186,16 @@ impl Laid {
                                 stroke,
                                 egui::StrokeKind::Inside,
                             );
+                            if let Span::Channel { voice, .. } = section.span
+                                && Some(r) == first
+                                && section.spoiler.is_none_or(|(_, shown)| shown)
+                            {
+                                // `vertical-align: -0.13em`.
+                                let top = b - 14.0 + 0.13 * body.size;
+                                let icon = if voice { Icon::Speaker } else { Icon::Hash };
+                                let at = pos2(left + lo + 1.0, top);
+                                icons::paint(ui.painter(), icon, at, 14.0, c.accent_text);
+                            }
                             if let Span::Role {
                                 color, dot: true, ..
                             } = section.span
@@ -1291,12 +1390,19 @@ impl Laid {
                             action = Some(ContentAction::OpenLink(link.href.clone()));
                         }
                     }
-                    // A role's chip opens its card (GEL-107): one control
-                    // per chip, named by its text.
+                    // A role's chip opens its card (GEL-107), a channel's the
+                    // channel, and a time tells its full date (GEL-338): one
+                    // control per chip, named by its text.
                     if interactive {
                         for (s, section) in t.sections.iter().enumerate() {
-                            let Span::Role { id: role, .. } = section.span else {
-                                continue;
+                            let (kind, full) = match section.span {
+                                Span::Role { .. } => (egui::Role::Button, None),
+                                Span::Channel { .. } => (egui::Role::Link, None),
+                                Span::Time(at) => {
+                                    let full = super::time::format_moment_full(at);
+                                    (egui::Role::Label, Some(full))
+                                }
+                                _ => continue,
                             };
                             if section.spoiler.is_some_and(|(_, shown)| !shown) {
                                 continue;
@@ -1310,15 +1416,20 @@ impl Laid {
                                     pos2(left + lo - 2.0, b - 14.0 * scale),
                                     pos2(left + hi + 2.0, b + 3.5 * scale),
                                 );
-                                let sense = if n == 0 {
-                                    Sense::click()
+                                let sense = if full.is_some() {
+                                    Sense::hover()
                                 } else {
-                                    Sense::click() - Sense::FOCUSABLE
+                                    Sense::click()
                                 };
-                                let response = ui.interact(rect, id.with(("role", p, s, n)), sense);
+                                let sense = if n == 0 {
+                                    sense | Sense::FOCUSABLE
+                                } else {
+                                    sense - Sense::FOCUSABLE
+                                };
+                                let response = ui.interact(rect, id.with(("chip", p, s, n)), sense);
                                 if n == 0 {
                                     response.widget_info(|| {
-                                        egui::WidgetInfo::labeled(egui::Role::Button, true, &label)
+                                        egui::WidgetInfo::labeled(kind, true, &label)
                                     });
                                     if response.has_focus()
                                         && crate::widgets::keyboard_focus(ui.ctx())
@@ -1326,11 +1437,26 @@ impl Laid {
                                         crate::widgets::focus_ring(ui.painter(), rect, 2.0, &theme);
                                     }
                                 }
+                                if let Some(full) = &full {
+                                    ui.ctx().accesskit_node_builder(response.id, |node| {
+                                        node.set_description(full.as_str());
+                                    });
+                                    Tooltip::new(full).on_hover_or_focus(&response, Side::Above);
+                                    continue;
+                                }
                                 if response.hovered() {
                                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                                 }
                                 if response.clicked() {
-                                    action = Some(ContentAction::RoleCard(role, rect));
+                                    action = match section.span {
+                                        Span::Role { id, .. } => {
+                                            Some(ContentAction::RoleCard(id, rect))
+                                        }
+                                        Span::Channel { server, id, .. } => {
+                                            Some(ContentAction::OpenChannel(server, id))
+                                        }
+                                        _ => None,
+                                    };
                                 }
                             }
                         }
@@ -1477,13 +1603,27 @@ mod tests {
         harness_with(content, HashMap::new(), Vec::new())
     }
 
+    const PLANS: Uuid = Uuid::from_u128(0xc1);
+    const LOUNGE: Uuid = Uuid::from_u128(0xc2);
+
     /// [`harness`] for a server with `roles`, of which the message
-    /// mentioned `mention_roles` with effect.
+    /// mentioned `mention_roles` with effect, and the channels `pläne` and
+    /// the voice channel `Lounge`.
     fn harness_with(
         content: String,
         roles: HashMap<Uuid, RoleTag>,
         mention_roles: Vec<Uuid>,
     ) -> Harness<'static, State> {
+        let channels = [(PLANS, "pläne", false), (LOUNGE, "Lounge", true)]
+            .map(|(id, name, voice)| {
+                let tag = crate::screens::chat::mentions::ChannelTag {
+                    server: Uuid::nil(),
+                    name: name.into(),
+                    voice,
+                };
+                (id, tag)
+            })
+            .into();
         Harness::builder()
             .with_size(egui::vec2(700.0, 300.0))
             .build_ui_state(
@@ -1494,6 +1634,7 @@ mod tests {
                     let mentions = Mentions {
                         names: &names,
                         roles: &roles,
+                        channels: &channels,
                         me: None,
                         everyone: false,
                         mentions: &[],
@@ -1510,6 +1651,9 @@ mod tests {
                         Some(ContentAction::CopyCode(_, text)) => state.asked.push(text),
                         Some(ContentAction::RoleCard(role, _)) => {
                             state.asked.push(format!("role:{role}"));
+                        }
+                        Some(ContentAction::OpenChannel(server, channel)) => {
+                            state.asked.push(format!("channel:{server}/{channel}"));
                         }
                         None => {}
                     }
@@ -1710,6 +1854,7 @@ mod tests {
             let mentions = Mentions {
                 names: &names,
                 roles: no_roles(),
+                channels: no_channels(),
                 me: None,
                 everyone: false,
                 mentions: &[],
@@ -1761,6 +1906,7 @@ mod tests {
                 let mentions = Mentions {
                     names: &names,
                     roles: no_roles(),
+                    channels: no_channels(),
                     me: None,
                     everyone: false,
                     mentions: &[],
@@ -1958,6 +2104,7 @@ mod tests {
             let m = Mentions {
                 names: &names,
                 roles,
+                channels: no_channels(),
                 me: Some(me),
                 everyone: false,
                 mentions,
@@ -2074,5 +2221,67 @@ mod tests {
         harness.get_by_label("@Moderation").click();
         harness.run();
         assert_eq!(harness.state().asked, [format!("role:{moderation}")]);
+    }
+
+    /// GEL-338: a channel's chip has its name and opens it; one the reader
+    /// does not see is text without a name.
+    #[test]
+    fn a_channel_chip_opens_its_channel() {
+        let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let hidden = Uuid::from_u128(0xcf);
+        let mut harness = harness(format!("<#{PLANS}> <#{LOUNGE}> <#{hidden}>"));
+        harness.run();
+        harness.get_by_label("pläne").click();
+        harness.run();
+        harness.get_by_label("Lounge").click();
+        harness.run();
+        let nil = Uuid::nil();
+        assert_eq!(
+            harness.state().asked,
+            [
+                format!("channel:{nil}/{PLANS}"),
+                format!("channel:{nil}/{LOUNGE}")
+            ]
+        );
+        let links = harness.query_all_by_role(egui::accesskit::Role::Link);
+        assert_eq!(links.count(), 2);
+    }
+
+    /// GEL-338: text copied over a channel's chip has the name, without
+    /// what holds the icon's place.
+    #[test]
+    fn a_channel_reads_as_its_name() {
+        let read = with_laid(&format!("in <#{PLANS}>!"), false, &[], false, |laid| {
+            laid.visible_text()
+        });
+        assert_eq!(read, "in #unbekannter Kanal!");
+        let mut harness = harness(format!("in <#{PLANS}>!"));
+        harness.run();
+        let text = harness.get_by_label_contains("in ").rect();
+        let (from, to) = (text.left_top() + Vec2::new(1.0, 4.0), text.right_bottom());
+        let [copied, _] = drag_and_copy(&mut harness, from, to);
+        assert_eq!(copied, ["in pläne!"]);
+    }
+
+    /// GEL-338: hovering a time shows the full date with its time zone, and
+    /// screen readers read it as the description.
+    #[test]
+    fn a_time_tells_its_full_date() {
+        use chrono::TimeZone;
+        use egui_kittest::kittest::NodeT;
+        let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let at = chrono::Local
+            .with_ymd_and_hms(2030, 11, 22, 20, 0, 0)
+            .unwrap()
+            .timestamp();
+        let mut harness = harness(format!("um <t:{at}:t>"));
+        harness.run();
+        let time = harness.get_by_label("20:00");
+        let full = time.accesskit_node().description().unwrap_or_default();
+        assert!(
+            full.starts_with("Freitag, 22. November 2030 um 20:00 GMT"),
+            "{full}"
+        );
+        assert_eq!(full, crate::screens::chat::time::format_moment_full(at));
     }
 }

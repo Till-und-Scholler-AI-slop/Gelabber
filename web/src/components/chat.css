@@ -2741,6 +2741,57 @@ button.lr-mention--role:focus-visible {
 .lr-mention--role.is-me .role-name__dot {
   display: inline-block;
 }
+/* A channel linked in a message (GEL-338): its icon and name. */
+.lr-mention--channel {
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.lr-mention--channel svg {
+  display: inline-block;
+  margin: 0 2px 0 1px;
+  vertical-align: -0.13em;
+}
+a.lr-mention--channel:hover {
+  background: color-mix(in srgb, var(--lr-accent) 30%, transparent);
+}
+a.lr-mention--channel:focus-visible,
+button.lr-md-time:focus-visible {
+  outline: 2px solid var(--lr-accent);
+  outline-offset: 1px;
+}
+.lr-mention--channel.is-unknown {
+  background: color-mix(in srgb, var(--lr-muted) 16%, transparent);
+  color: var(--lr-muted);
+}
+/* A time in a message (GEL-338). */
+.lr-md-time {
+  display: inline;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--lr-muted) 16%, transparent);
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: inherit;
+}
+button.lr-md-time {
+  cursor: pointer;
+}
+button.lr-md-time:hover {
+  background: color-mix(in srgb, var(--lr-muted) 28%, transparent);
+}
+.lr-time-form {
+  display: grid;
+  gap: 16px;
+}
+.lr-time-styles {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
 .lr-role-card__name {
   margin: 0;
   font-weight: 600;
@@ -2784,6 +2835,11 @@ button.lr-mention--role:focus-visible {
   font-size: 16px;
   line-height: 21px;
   text-align: center;
+}
+.lr-mention-list svg {
+  flex-shrink: 0;
+  align-self: center;
+  color: var(--lr-muted);
 }
 .lr-mention-list small {
   color: var(--lr-muted);

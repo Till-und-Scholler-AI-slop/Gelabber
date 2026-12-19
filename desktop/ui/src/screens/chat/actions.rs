@@ -234,7 +234,7 @@ pub(super) fn row_action(
         RowAction::StartEdit(id) => {
             let content = client.with_state(|s| s.find_message(id).map(|m| m.content.clone()));
             if let Some(content) = content {
-                pane.start_edit(id, mentions::from_wire(&content, &conv.members));
+                pane.edit_message(id, &content, &conv.members);
                 // Back to the edit button afterwards (GEL-401).
                 pane.keys.edit_opened(ui.ctx(), id);
             }
@@ -264,6 +264,10 @@ pub(super) fn row_action(
         RowAction::Content(id, content) => match content {
             ContentAction::OpenLink(href) => open_message_link(ui.ctx(), app, &href),
             ContentAction::RoleCard(role, anchor) => pane.role_card = Some((role, anchor)),
+            ContentAction::OpenChannel(server, channel) => {
+                let route = crate::route::Route::Channel(server, channel);
+                app.nav.navigate(&route.path());
+            }
             ContentAction::RevealSpoiler(n) => {
                 pane.revealed.entry(id).or_default().insert(n);
             }
@@ -355,8 +359,10 @@ fn take_back(
     row: gelabber_client::PendingMessage,
 ) {
     let text = mentions::from_wire(&row.content, &conv.members);
+    let names = mentions::names_in(&row.content, &conv.members);
     let (nonce, limits) = (row.nonce, client.with_state(super::attachment_limits));
     if composer.take_back(text, row, limits) {
+        composer.picked.extend(names);
         client.discard_pending(conv.channel, nonce);
     }
 }

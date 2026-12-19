@@ -9,7 +9,8 @@
 // outside quotes. Inline: **bold**, *italic* / _italic_, __underline__,
 // ~~strike~~, ||spoiler||, `code`, bare http(s) URLs, <url> (a link without
 // preview), [text](url) and [text](<url>), <@user-id> and <@&role-id>
-// mentions, @everyone / @here and \-escapes. No tables or images.
+// mentions, <#channel-id>, times (<t:unix> and <t:unix:style>, GEL-338),
+// @everyone / @here and \-escapes. No tables or images.
 //
 // The desktop app has the same parser (desktop/ui/src/screens/chat/
 // markdown.rs); both are held to the trees in markdown.cases.json.
@@ -24,7 +25,15 @@ export type Inline =
   | { type: "link"; href: string; text: string; suppressed: boolean }
   | { type: "mention"; userId: string }
   | { type: "role"; roleId: string }
-  | { type: "everyone" | "here" };
+  | { type: "everyone" | "here" }
+  | { type: "channel"; channelId: string }
+  | TimeToken;
+
+/** How a time is written: the time of day, date and time, or the distance
+ * from now. */
+export type TimeStyle = "t" | "f" | "R";
+/** A moment in Unix seconds, which every reader sees in their time zone. */
+export type TimeToken = { type: "time"; at: number; style: TimeStyle };
 
 /** A list's first number as typed; null for bullets. */
 type ListStart = number | null;
@@ -55,6 +64,10 @@ const MASKED_URL = /[^\s<>"]{1,2048}/y;
 export const INVISIBLE = /[\s\u0085\u2800\p{Default_Ignorable_Code_Point}]/gu;
 const MENTION =
   /^<@(&?)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})>/i;
+const CHANNEL =
+  /^<#([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})>/i;
+/** Discord's time, with each of its styles. */
+const TIME = /^<t:(-?\d{1,12})(?::([tTdDfFR]))?>/;
 // The word boundaries the server uses for mentions (#241).
 const KEYWORD = /^@(everyone|here)(?![\p{L}\p{N}_@-])/u;
 const KEYWORD_BEFORE = /[\p{L}\p{N}_@/-]/u;
@@ -375,15 +388,10 @@ export function parseInline(src: string, depth = 0): Inline[] {
       continue;
     }
     if (c === "<") {
-      const mention = MENTION.exec(src.slice(i));
-      if (mention) {
-        const id = mention[2].toLowerCase();
-        push(
-          mention[1]
-            ? { type: "role", roleId: id }
-            : { type: "mention", userId: id },
-        );
-        i += mention[0].length;
+      const token = tokenAt(src, i);
+      if (token) {
+        push(token.node);
+        i += token.length;
         continue;
       }
       const angle = ANGLE_LINK.exec(src.slice(i));
@@ -437,6 +445,41 @@ export function parseInline(src: string, depth = 0): Inline[] {
   }
   if (text) out.push({ type: "text", text });
   return out;
+}
+
+/** The mention, channel or time written in `<…>` at `i`. The server reads
+ * the same (backend/api/src/messages/tokens.rs). */
+function tokenAt(
+  src: string,
+  i: number,
+): { node: Inline; length: number } | null {
+  if (src[i] !== "<") return null;
+  // Longer than the longest token, `<@&id>`.
+  const rest = src.slice(i, i + 48);
+  const mention = MENTION.exec(rest);
+  if (mention) {
+    const id = mention[2].toLowerCase();
+    return {
+      node: mention[1]
+        ? { type: "role", roleId: id }
+        : { type: "mention", userId: id },
+      length: mention[0].length,
+    };
+  }
+  const channel = CHANNEL.exec(rest);
+  if (channel)
+    return {
+      node: { type: "channel", channelId: channel[1].toLowerCase() },
+      length: channel[0].length,
+    };
+  const time = TIME.exec(rest);
+  if (!time) return null;
+  // Discord's other styles are dates and times too.
+  const style = time[2] === "t" || time[2] === "R" ? time[2] : "f";
+  return {
+    node: { type: "time", at: Number(time[1]) || 0, style },
+    length: time[0].length,
+  };
 }
 
 function opens(src: string, i: number, mark: string): boolean {
@@ -502,8 +545,9 @@ function atomEnd(src: string, i: number): number {
     return end === -1 ? i + run : end;
   }
   if (c === "<") {
-    const tag = MENTION.exec(src.slice(i)) ?? ANGLE_LINK.exec(src.slice(i));
-    if (tag) return i + tag[0].length;
+    const length =
+      tokenAt(src, i)?.length ?? ANGLE_LINK.exec(src.slice(i))?.[0].length;
+    if (length) return i + length;
   }
   const link = maskedLinkAt(src, i)?.length ?? bareUrlAt(src, i)?.text.length;
   return i + (link ?? 0);
@@ -539,7 +583,7 @@ export function linkLengthAt(src: string, i: number): number {
 }
 
 /** `[text](url)` or `[text](<url>)` at `i`. Its text is one line without
- * further brackets, shows something, and holds no mention and no spoiler:
+ * further brackets, shows something, and holds no token and no spoiler:
  * those stay what they are, beside a plain link. The server reads the same
  * (`masked_link` in backend/api/src/previews/urls.rs). */
 function maskedLinkAt(
@@ -552,6 +596,7 @@ function maskedLinkAt(
   if (!open) return null;
   const label = open[1];
   if (label.includes("||") || label.includes("<@")) return null;
+  if (holdsToken(label)) return null;
   if (label.replace(INVISIBLE, "") === "") return null;
   const from = i + open[0].length;
   MASKED_URL.lastIndex = from;
@@ -564,6 +609,12 @@ function maskedLinkAt(
   if (!href) return null;
   const end = from + length + (suppressed ? 2 : 1);
   return { label, href, suppressed, length: end - i };
+}
+
+function holdsToken(text: string): boolean {
+  for (let i = text.indexOf("<"); i !== -1; i = text.indexOf("<", i + 1))
+    if (tokenAt(text, i)) return true;
+  return false;
 }
 
 /** Where the `)` is that no `(` in `url` opened, or -1. */
@@ -670,8 +721,8 @@ export function previewUrls(blocks: Block[], max = 3): string[] {
   return found;
 }
 
-/** Inline text without its marks: a spoiler stays hidden as `▒▒▒` and
- *  mentions stay tokens for `readableMentions`. */
+/** Inline text without its marks: a spoiler stays hidden as `▒▒▒`, and
+ *  mentions, channels and times stay tokens for `readableMentions`. */
 function textOf(nodes: Inline[]): string {
   return nodes
     .map((node) => {
@@ -687,6 +738,10 @@ function textOf(nodes: Inline[]): string {
         case "everyone":
         case "here":
           return `@${node.type}`;
+        case "channel":
+          return `<#${node.channelId}>`;
+        case "time":
+          return `<t:${node.at}:${node.style}>`;
         case "spoiler":
           return "▒▒▒";
         default:

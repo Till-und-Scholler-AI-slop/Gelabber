@@ -110,6 +110,28 @@ fn a_link_to_this_instance_opens_in_the_app() {
     assert_eq!(href, Some(format!("/s/{HOME}/c/{MUSIK}")));
 }
 
+/// GEL-338: a channel linked in a message opens by its chip; one this
+/// account does not see has no name and no link.
+#[test]
+fn a_linked_channel_opens_in_the_app() {
+    let _config = TempConfig::new("links-channel");
+    let api = api_with(
+        |_| format!("Kommt in <#{MUSIK}>, nicht in <#{HIDDEN}>"),
+        |_, _| None,
+    );
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, "Kommt in musik, nicht in #unbekannter Kanal");
+    wait_until_idle(&mut harness);
+    // The chip lies right of the channel list's row of the same name.
+    let chip = harness
+        .query_all_by_role_and_label(Role::Link, "musik")
+        .map(|link| link.rect())
+        .max_by(|a, b| a.left().total_cmp(&b.left()))
+        .expect("the chip");
+    press_at(&mut harness, chip.center());
+    wait_for_path(&mut harness, &format!("/s/{HOME}/c/{MUSIK}"));
+}
+
 /// The question before a link to another site.
 const LEAVE: &str = "Gelabber verlassen?";
 const PLAN: &str = "https://example.org/plan";

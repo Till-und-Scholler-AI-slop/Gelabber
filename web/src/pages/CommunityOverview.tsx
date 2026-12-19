@@ -53,10 +53,12 @@ import {
   mentionRoles,
   readableMentions,
   toWire,
+  type LinkedChannel,
   type MentionMember,
   type MentionRole,
 } from "../messages/mentions.ts";
 import { previewText } from "../messages/notify.ts";
+import { useKnownChannels } from "../servers/knownChannels.ts";
 import { ReportNotices } from "../reports/ReportNotices.tsx";
 import { requestMessageJump } from "../messages/messageJump.ts";
 import { useSendMessage } from "../messages/queries.ts";
@@ -693,6 +695,7 @@ export function MissedChannel({
   roles: readonly MentionRole[];
 }) {
   const t = useT(servers);
+  const knownChannels = useKnownChannels();
   const markRead = useMarkManyRead();
   const heading = useId();
   // No reply field during a timeout (GEL-113) or a waiting period
@@ -763,7 +766,7 @@ export function MissedChannel({
                 <span className="overview-card__preview-author">
                   {personName(last.author)}:
                 </span>{" "}
-                {linePreview(last, members, roles)}
+                {linePreview(last, members, roles, knownChannels)}
               </>
             ) : null}
           </span>
@@ -810,6 +813,7 @@ export function MissedChannel({
           channelName={channelTag(channel)}
           members={members}
           roles={roles}
+          channels={server.channels}
           text={reply.text}
           setText={reply.setText}
         />
@@ -823,9 +827,10 @@ function linePreview(
   message: Message,
   members: readonly MentionMember[],
   roles: readonly MentionRole[],
+  channels: readonly LinkedChannel[],
 ): string {
   return previewText(
-    readableMentions(plainText(message.content), members, roles),
+    readableMentions(plainText(message.content), members, roles, channels),
     (message.attachments ?? []).length > 0,
     Boolean(message.gif),
   );
@@ -893,6 +898,7 @@ function ReplyField({
   channelName,
   members,
   roles,
+  channels,
   text,
   setText,
 }: {
@@ -901,6 +907,7 @@ function ReplyField({
   channelName: string;
   members: readonly MentionMember[];
   roles: readonly MentionRole[];
+  channels: readonly LinkedChannel[];
   text: string;
   setText: (text: string) => void;
 }) {
@@ -919,10 +926,12 @@ function ReplyField({
     () => {
       const content = text.trim();
       if (!content || !user) return;
-      // A typed `@Name` of a member or role is sent as its mention and a
-      // `:name:` as its emoji, as the composer sends them.
+      // A typed `@Name` of a member or role is sent as its mention, a
+      // `#name` of a channel as its link and a `:name:` as its emoji, as the composer sends them.
       send.mutate({
-        content: emojiCodes.convert(toWire(content, members, roles)),
+        content: emojiCodes.convert(
+          toWire(content, members, roles, undefined, channels),
+        ),
       });
       setText("");
     },

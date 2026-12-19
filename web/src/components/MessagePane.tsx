@@ -87,6 +87,7 @@ import { SkeletonRows } from "./ui/Skeleton.tsx";
 import { useAfterSkeleton } from "./ui/useAfterSkeleton.ts";
 import { OpenImage } from "./openImage.ts";
 import { MentionContext } from "./mentionContext.ts";
+import type { ChannelOption } from "../messages/channelLinks.ts";
 import { type MentionMember, type MentionRole } from "../messages/mentions.ts";
 import { NotificationBell } from "./NotificationSettingsDialog.tsx";
 import type { NotificationTarget } from "./notificationTarget.ts";
@@ -117,6 +118,7 @@ import { holdsText } from "./composerFocus.ts";
 
 const NO_MEMBERS: readonly MentionMember[] = [];
 const NO_ROLES: readonly MentionRole[] = [];
+const NO_CHANNELS: readonly ChannelOption[] = [];
 const NO_PLACES: readonly Place[] = [];
 // The key names follow the language, so they are read at render time.
 const mac = isMac();
@@ -143,6 +145,7 @@ export function MessagePane({
   members = NO_MEMBERS,
   mentionable,
   roles = NO_ROLES,
+  channels = NO_CHANNELS,
   notify,
   peer,
   start,
@@ -187,6 +190,8 @@ export function MessagePane({
   mentionable?: readonly MentionMember[];
   /** The server's roles, for role mentions (GEL-107). */
   roles?: readonly MentionRole[];
+  /** The server's channels, for `#name` links (GEL-338). */
+  channels?: readonly ChannelOption[];
   /** The bell in the header: notification settings of this conversation. */
   notify?: NotificationTarget;
   /** A DM's other person, shown where its history begins. */
@@ -534,7 +539,7 @@ export function MessagePane({
   // ↑ in the empty composer.
   const editLastOwn = () => {
     const id = canSend
-      ? editLast(channelId, items, user?.id, members, roles)
+      ? editLast(channelId, items, user?.id, members, roles, channels)
       : null;
     if (id) goTo(id);
     return id !== null;
@@ -648,10 +653,19 @@ export function MessagePane({
       members,
       mentionable: mentionable ?? members,
       roles,
+      channels,
       me: user?.id,
       keywords: mention === "#" && canMentionEveryone,
     }),
-    [members, mentionable, roles, user?.id, mention, canMentionEveryone],
+    [
+      members,
+      mentionable,
+      roles,
+      channels,
+      user?.id,
+      mention,
+      canMentionEveryone,
+    ],
   );
 
   return (

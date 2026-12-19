@@ -321,7 +321,7 @@ If content is empty and there is no GIF, an empty `.lr-message-text` is still re
 `MessageRow.tsx:600-632`, `chat.css:342-383`.
 - Button (or `p` if deleted): flex, align center, gap 6, max-width 100%, margin-bottom 2, no padding/border/bg, colour muted, 12.5px, line height 20, left-aligned.
 - Children: `ReplyIcon` 13px; author name (600, colour reply-author mix, no shrink); excerpt (single line, ellipsis, shrinks). If the excerpt exists and the original had an attachment or GIF, a `PaperclipIcon` 12px follows inline (margin-left 4, vertical-align -1px).
-- Excerpt = `reply.excerpt` with `<@id>` tokens shown as `@Name`; else "GIF" or "Anhang".
+- Excerpt = `reply.excerpt` with `<@id>` and `<#id>` tokens shown as `@Name` and `#name`, and times as date and time; else "GIF" or "Anhang".
 - Hover/focus: excerpt colour → `--lr-text`. Click jumps to the original (scroll + highlight, or opens the context view).
 - Deleted original: italic, default cursor: icon + "Die ursprüngliche Nachricht wurde gelöscht."
 - Avatar aligns with the reply header line (row `align-items: flex-start`).
@@ -363,7 +363,7 @@ Parser `messages/markdown.ts` (port 1:1), renderer `messages/MessageContent.tsx`
 ### 11.1 Parser rules
 
 - Blocks (`markdown.ts:57-132`): fenced code ```` ```lang\n…``` ```` (lang `[A-Za-z0-9_+#.-]{1,32}` followed by newline, lower-cased; empty/whitespace body → not a code block); a newline right before the opening fence and right after the closing fence is dropped. Lines starting `"> "` are quote lines (consecutive ones join); a line starting `">>> "` quotes the rest of the message. Everything else: paragraph(s) — consecutive plain lines join with "\n".
-- Inline (`markdown.ts:135-229`): `\x` escapes (x not alphanumeric/space); `` `code` `` (n-backtick runs, one surrounding space stripped when length>2); `<@uuid>` mention; `<http(s)://…>` / `<mailto:…>` link without preview; `@everyone` / `@here` (not after a letter/digit/`_@/-`, not followed by letter/digit/`_@-`); bare `http(s)://` URLs (not after an alphanumeric; trailing `.,:;!?'"*_~|` and unbalanced `)`/`]` trimmed); marks, longest first: `**` bold, `__` underline, `~~` strike, `||` spoiler, `*` / `_` italic (with the open/close rules in `opens`/`findCloser`, `markdown.ts:231-294`); nesting depth max 8. No headings, lists, tables, images.
+- Inline (`markdown.ts:135-229`): `\x` escapes (x not alphanumeric/space); `` `code` `` (n-backtick runs, one surrounding space stripped when length>2); `<@uuid>` mention; `<#uuid>` channel and `<t:unix>` / `<t:unix:style>` time (v0.23, GEL-338); `<http(s)://…>` / `<mailto:…>` link without preview; `@everyone` / `@here` (not after a letter/digit/`_@/-`, not followed by letter/digit/`_@-`); bare `http(s)://` URLs (not after an alphanumeric; trailing `.,:;!?'"*_~|` and unbalanced `)`/`]` trimmed); marks, longest first: `**` bold, `__` underline, `~~` strike, `||` spoiler, `*` / `_` italic (with the open/close rules in `opens`/`findCloser`, `markdown.ts:231-294`); nesting depth max 8. No headings, lists, tables, images.
 - Only http/https (with host) and mailto (with path) become links (`markdown.ts:364-375`).
 
 ### 11.2 Rendering (all inside `.lr-message-text`: 14.5px/1.5, pre-wrap)
@@ -391,6 +391,13 @@ Parser `messages/markdown.ts` (port 1:1), renderer `messages/MessageContent.tsx`
 - `<@id>` renders `@{member name}` ("@Unbekannt" if not a member) as chip `.lr-mention`: radius 4, padding 0 2, bg alpha accent 18%, colour `--lr-accent-text`, weight 600 (same 14.5px).
 - Own mention (token is me and the server kept it, or `@everyone`/reached `@here` and I was pinged): `.is-me` bg alpha warning 26%, colour `--lr-text`.
 - `@everyone` renders as chip only if `mention_everyone`; `@here` only if it reached someone beyond named users; otherwise plain text "@everyone"/"@here". `@here` tooltip "Alle, die gerade online waren".
+
+### 12.1 Channels and times (v0.23, GEL-338)
+
+`components/ChannelMention.tsx`, `components/TimeMention.tsx`, `messages/channelLinks.ts`, `servers/knownChannels.ts`; desktop `chat/mentions.rs`, `chat/content.rs`, `chat/time.rs`.
+- `<#id>` renders as a chip with the `#` or speaker icon and the channel's current name, a link to its page; a voice channel's page opens without joining. Names come only from the channels this client has loaded, so a channel the reader does not see is "#unbekannter Kanal", muted and no link.
+- `<t:unix>` and `<t:unix:style>` render in the reader's time zone and the interface's language: `t` "20:00"; `R` "in 2 Stunden", again every minute (days count by the calendar: "morgen"); `f`, and Discord's `d`, `D`, `T`, `F`, "Fr., 20. Nov., 20:00", with the year outside this one. Hover shows the full date with the time zone (web: its name, desktop: the offset from GMT); on the web a click or a long press opens it.
+- Plain text (notifications, reply excerpts, search) always has a time as date and time. A push names a channel only where every member sees it, and writes a time in UTC.
 
 ---
 
@@ -596,6 +603,8 @@ Files dragged over what does not take them (GEL-307): the hint "Zieh Dateien auf
 - Candidates: members (not me) whose name starts with the query (case-insensitive), then those containing it; then `@everyone`, `@here` (server channels with permission) whose keyword starts with the query; max 8.
 - Rendered inside the composer field above the row (pushes the field taller; the list area shrinks): `ul` padding 4, as tall as its eight rows (273 with the rule), border-bottom 1px `--lr-border`. `li`: flex, baseline, gap 8, padding 6 10, radius 5, 14px (21px line → 33px rows). Active (keyboard or hover): bg `--lr-hover`. User: "@{name}". Keyword: "@everyone" + small "Alle Mitglieder" / "@here" + "Alle, die gerade online sind" (12px muted).
 - Keys: ↑/↓ cycle, Enter/Tab pick, Esc dismiss. Picking inserts "@{name} ". Sent as `<@id>`.
+- `#` trigger (v0.23, GEL-338), only in a server: caret right after `#` + a letter. Text and voice channels the writer sees, by the start of the name, then containing it; max 8. Row: icon, name, category (12px muted). Picking inserts "#{name} ". Sent as `<#id>`; of channels with one name, the one picked.
+- `@time` (German also `@zeit`) offers "Zeit einfügen", which opens a dialog: day and time, and how the message shows it ("Datum und Uhrzeit" first). It inserts the token, `<t:1795287600:f>`; the field shows it as that.
 - `:` trigger (v0.23, GEL-344): caret right after `:` + at least two letters (then letters, digits, `_`), at start or after whitespace/`(`, not in code and not after `\`. Up to 8 emoji: those this account used (best first, "Häufig verwendet"), then exact name, start of a name, start of a search word; each emoji once, in the skin tone chosen in the emoji picker (§22, GEL-347); none this device cannot draw. German and English names and search words match in either language. Row: emoji 16px in a box 20 wide, gap 8, name in the interface's language. Picking inserts the emoji and a space and counts as a use. A name typed in full (`:waving_hand:`) stays the emoji it names; the toned ones have names of their own.
 - On send and on saving an edit, `:name:` becomes its emoji when the name stands for exactly one: the common codes (`emoji-codes.json`, shared by both clients) and the names in the interface's language and English. Code, addresses and `\:name:` stay as typed; the text of a `[text](url)` converts. With the switch in Einstellungen › Chat (off by default), `:)` `:D` `;)` `:(` `<3` between spaces convert too.
 

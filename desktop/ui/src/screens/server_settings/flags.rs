@@ -230,7 +230,7 @@ fn row(
         ui.set_width(inner);
         ui.spacing_mut().item_spacing = vec2(space::S2, space::S1_5);
         let at = flag.created_at.min(now);
-        let when = gelabber_i18n::intl::format_when((at - now).num_milliseconds());
+        let when = crate::screens::chat::time::format_from_now(at, now);
         let reason = crate::screens::shell::overlays::report::reason_label(flag.reason);
         let by = match &flag.reporter {
             Some(reporter) => texts::flags_by(&reporter.name),

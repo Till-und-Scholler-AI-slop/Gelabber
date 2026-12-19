@@ -243,7 +243,7 @@ export function Composer({
     };
   }, [canSend]);
   useLayoutEffect(() => draftHeight.current?.fit(), [draft, canSend]);
-  const { members, roles } = useMentions();
+  const { members, roles, channels } = useMentions();
   // A paste over the limit, held back until the user says what to do with
   // it. The next edit or send drops it, and so does another conversation.
   const [pasted, setPasted] = useState<{
@@ -259,11 +259,11 @@ export function Composer({
       composerInput.current?.setSelectionRange(caret, caret),
     );
   });
-  // The field shows `@Name` and `:name:`; what is sent and counted is
-  // `<@id>` and the emoji.
+  // The field shows `@Name`, `#name` and `:name:`; what is sent and counted
+  // is `<@id>`, `<#id>` and the emoji.
   const emojiCodes = useEmojiConversion(draft);
   const wire = emojiCodes.convert(
-    toWire(draft, members, roles, suggestions.picked),
+    toWire(draft, members, roles, suggestions.picked, channels),
   );
   const remaining = CONTENT_MAX - Array.from(normalisedLength(wire)).length;
   const emptyText = draft.trim().length === 0;
@@ -459,7 +459,7 @@ export function Composer({
         fileNote.show(t("composer.takeBackBlocked"));
         return;
       }
-      const text = fromWire(attempt.content, members, roles);
+      const text = fromWire(attempt.content, members, roles, channels);
       setDraft(draft.trim() ? `${draft}\n${text}` : text);
       setPasted(null);
       addFiles(attempt.files);
@@ -902,6 +902,7 @@ export function Composer({
           </div>
         ) : null}
       </form>
+      {suggestions.dialog}
       {/* Outside the form: Enter in a picker's search would submit it and
           send the half-written draft. */}
       <Modal

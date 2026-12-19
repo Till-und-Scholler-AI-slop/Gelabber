@@ -148,8 +148,13 @@ pub fn show(
     client: &Client,
     channel: Uuid,
     state: &mut SearchState,
-    // Who mentions name: by token key, and the server's roles (GEL-107).
-    (names, roles): (&HashMap<String, String>, &HashMap<Uuid, RoleTag>),
+    // Who mentions name: by token key, and the server's roles (GEL-107);
+    // and the channels the reader knows.
+    (names, roles, channels): (
+        &HashMap<String, String>,
+        &HashMap<Uuid, RoleTag>,
+        &mentions::Channels,
+    ),
     me: Uuid,
     now: DateTime<Utc>,
 ) -> Option<SearchAction> {
@@ -298,6 +303,7 @@ pub fn show(
         let mentions = Mentions {
             names,
             roles,
+            channels,
             me: Some(me),
             everyone: m.mention_everyone,
             mentions: &m.mentions,
@@ -327,7 +333,8 @@ pub fn show(
                 egui::Id::unique(("gelabber-search-hit", m.id)),
                 Sense::click(),
             );
-            let text = mentions::readable(&super::markdown::plain_text(&m.content), names);
+            let text =
+                mentions::readable(&super::markdown::plain_text(&m.content), names, channels);
             let label = texts::search_hit_label(
                 m.author.shown_name(),
                 if text.is_empty() {
@@ -561,7 +568,11 @@ mod tests {
                     &client,
                     Uuid::nil(),
                     &mut state.borrow_mut(),
-                    (&names, crate::screens::chat::content::no_roles()),
+                    (
+                        &names,
+                        crate::screens::chat::content::no_roles(),
+                        crate::screens::chat::content::no_channels(),
+                    ),
                     Uuid::nil(),
                     Utc::now(),
                 );

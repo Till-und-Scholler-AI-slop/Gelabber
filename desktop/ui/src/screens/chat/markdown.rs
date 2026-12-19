@@ -27,6 +27,35 @@ pub enum Inline {
     RoleMention(String),
     Everyone,
     Here,
+    /// A lower-cased channel id (`<#id>`, GEL-338).
+    Channel(String),
+    /// `<t:unix>` and `<t:unix:style>` (GEL-338), in Unix seconds.
+    Time {
+        at: i64,
+        style: TimeStyle,
+    },
+}
+
+/// How a message writes a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimeStyle {
+    /// "20:00".
+    Clock,
+    /// "Fr., 20. Nov., 20:00".
+    Date,
+    /// "in 2 Stunden".
+    Relative,
+}
+
+impl TimeStyle {
+    /// What a token holds for it.
+    pub fn mark(self) -> char {
+        match self {
+            Self::Clock => 't',
+            Self::Date => 'f',
+            Self::Relative => 'R',
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -636,12 +665,7 @@ fn inline(src: &[char], depth: usize) -> Vec<Inline> {
             continue;
         }
         if c == '<' {
-            if let Some((id, role, len)) = mention_at(src, i) {
-                let node = if role {
-                    Inline::RoleMention(id)
-                } else {
-                    Inline::Mention(id)
-                };
+            if let Some((node, len)) = token_at(src, i) {
                 push(&mut out, &mut text, node);
                 i += len;
                 continue;
@@ -749,7 +773,7 @@ fn opens(src: &[char], i: usize, mark: Mark) -> bool {
     }
 }
 
-/// Where `mark` closes, scanning past escapes, code, links and mentions.
+/// Where `mark` closes, scanning past escapes, code, links and tokens.
 fn find_closer(src: &[char], from: usize, mark: Mark) -> Option<usize> {
     let text = mark.text();
     let single = text.len() == 1;
@@ -789,7 +813,7 @@ fn find_closer(src: &[char], from: usize, mark: Mark) -> Option<usize> {
     None
 }
 
-/// Where an escape, code, link or mention that starts at `i` ends: no mark
+/// Where an escape, code, link or token that starts at `i` ends: no mark
 /// closes inside one. `i` when none starts there.
 fn atom_end(src: &[char], i: usize) -> usize {
     match src[i] {
@@ -799,8 +823,8 @@ fn atom_end(src: &[char], i: usize) -> usize {
             code_span_end(src, i, run).unwrap_or(i + run)
         }
         _ => {
-            let len = mention_at(src, i)
-                .map(|(_, _, len)| len)
+            let len = token_at(src, i)
+                .map(|(_, len)| len)
                 .or_else(|| angle_link_at(src, i).map(|(_, len)| len))
                 .or_else(|| masked_link_at(src, i).map(|link| link.len))
                 .or_else(|| bare_url_at(src, i).map(|(raw, _)| raw.chars().count()));
@@ -827,15 +851,54 @@ fn code_span_end(src: &[char], i: usize, run: usize) -> Option<usize> {
     None
 }
 
-/// `<@uuid>`, or `<@&uuid>` for a role: the lower-cased id, whether it is
-/// a role's and the token length.
-fn mention_at(src: &[char], i: usize) -> Option<(String, bool, usize)> {
-    if !starts_with(src, i, "<@") {
+/// The mention, channel or time written in `<…>` at `i` (`tokenAt`), and
+/// its length.
+pub fn token_at(src: &[char], i: usize) -> Option<(Inline, usize)> {
+    if let Some(time) = time_at(src, i) {
+        return Some(time);
+    }
+    let named = |prefix: &str, node: fn(String) -> Inline| {
+        let from = i + prefix.len();
+        let (id, end) = starts_with(src, i, prefix).then(|| id_at(src, from))??;
+        Some((node(id), end - i))
+    };
+    named("<@&", Inline::RoleMention)
+        .or_else(|| named("<@", Inline::Mention))
+        .or_else(|| named("<#", Inline::Channel))
+}
+
+/// `<t:unix>` or `<t:unix:style>` at `i`. Discord's other styles are dates
+/// and times too.
+fn time_at(src: &[char], i: usize) -> Option<(Inline, usize)> {
+    if !starts_with(src, i, "<t:") {
         return None;
     }
-    let role = src.get(i + 2) == Some(&'&');
+    let mut end = i + 3;
+    end += usize::from(src.get(end) == Some(&'-'));
+    let digits = src[end..].iter().take_while(|c| c.is_ascii_digit()).count();
+    if !(1..=12).contains(&digits) {
+        return None;
+    }
+    end += digits;
+    let at = string(&src[i + 3..end]).parse().ok()?;
+    let mut style = TimeStyle::Date;
+    if src.get(end) == Some(&':') {
+        style = match src.get(end + 1)? {
+            't' => TimeStyle::Clock,
+            'R' => TimeStyle::Relative,
+            'T' | 'd' | 'D' | 'f' | 'F' => TimeStyle::Date,
+            _ => return None,
+        };
+        end += 2;
+    }
+    (src.get(end) == Some(&'>')).then_some((Inline::Time { at, style }, end + 1 - i))
+}
+
+/// The lower-cased UUID at `from` and where its token ends, the `>`
+/// included.
+fn id_at(src: &[char], from: usize) -> Option<(String, usize)> {
     let groups = [8, 4, 4, 4, 12];
-    let mut j = i + 2 + usize::from(role);
+    let mut j = from;
     let mut id = String::new();
     for (n, len) in groups.iter().enumerate() {
         for _ in 0..*len {
@@ -854,7 +917,7 @@ fn mention_at(src: &[char], i: usize) -> Option<(String, bool, usize)> {
             j += 1;
         }
     }
-    (src.get(j) == Some(&'>')).then_some((id, role, j + 1 - i))
+    (src.get(j) == Some(&'>')).then_some((id, j + 1))
 }
 
 fn url_char(c: char) -> bool {
@@ -900,7 +963,7 @@ struct Masked<'a> {
 }
 
 /// `[text](url)` or `[text](<url>)` at `i`. Its text is one line without
-/// further brackets, shows something, and holds no mention and no spoiler:
+/// further brackets, shows something, and holds no token and no spoiler:
 /// those stay what they are, beside a plain link.
 fn masked_link_at(src: &[char], i: usize) -> Option<Masked<'_>> {
     if src.get(i) != Some(&'[') {
@@ -922,6 +985,7 @@ fn masked_link_at(src: &[char], i: usize) -> Option<Masked<'_>> {
         || label
             .windows(2)
             .any(|w| matches!(w, ['|', '|'] | ['<', '@']))
+        || (0..label.len()).any(|at| token_at(label, at).is_some())
     {
         return None;
     }
@@ -1045,8 +1109,9 @@ pub fn links(src: &str) -> Vec<String> {
     out
 }
 
-/// `textOf`: inline text without its marks. A spoiler stays hidden as `▒▒▒`
-/// and mentions stay tokens for `mentions::readable`.
+/// `textOf`: inline text without its marks. A spoiler stays hidden as
+/// `▒▒▒`, and mentions, channels and times stay tokens for
+/// `mentions::readable`.
 fn text_of(nodes: &[Inline], out: &mut String) {
     for node in nodes {
         match node {
@@ -1063,6 +1128,8 @@ fn text_of(nodes: &[Inline], out: &mut String) {
                 out.push_str(id);
                 out.push('>');
             }
+            Inline::Channel(id) => out.push_str(&format!("<#{id}>")),
+            Inline::Time { at, style } => out.push_str(&format!("<t:{at}:{}>", style.mark())),
             Inline::Everyone => out.push_str("@everyone"),
             Inline::Here => out.push_str("@here"),
             Inline::Spoiler(_) => out.push_str("▒▒▒"),
@@ -1144,6 +1211,8 @@ mod tests {
                     }
                     Inline::Mention(id) => format!("mention({id})"),
                     Inline::RoleMention(id) => format!("role({id})"),
+                    Inline::Channel(id) => format!("channel({id})"),
+                    Inline::Time { at, style } => format!("time({at} {})", style.mark()),
                     Inline::Everyone => "everyone".to_owned(),
                     Inline::Here => "here".to_owned(),
                     Inline::Strong(c) => wrap("strong", c),

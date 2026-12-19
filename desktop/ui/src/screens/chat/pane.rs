@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use super::hold::{self, UnreadHold};
 use super::list_keys::{self, Drawn, Keys, Scroll};
-use super::mentions::Member;
+use super::mentions::{self, Channels, Member};
 use super::place::Place;
 use super::reactions;
 use super::row::{self, RowAction, RowCx, SendState};
@@ -207,6 +207,12 @@ pub struct PaneState {
 }
 
 impl PaneState {
+    /// Opens the editor on the message `id` with its `content`.
+    pub fn edit_message(&mut self, id: Uuid, content: &str, members: &[Member]) {
+        self.start_edit(id, mentions::from_wire(content, members));
+        self.edit_ui.picked = mentions::names_in(content, members);
+    }
+
     pub fn start_edit(&mut self, id: Uuid, draft: String) {
         self.editing = Some((id, draft));
         self.edit_ui = row::EditUi::default();
@@ -239,6 +245,8 @@ pub struct ListInput<'a> {
     pub names: &'a HashMap<String, String>,
     /// The server's roles, for their mentions (GEL-107); none in a DM.
     pub roles: &'a HashMap<Uuid, super::content::RoleTag>,
+    /// The channels the reader knows (GEL-338).
+    pub channels: &'a Channels,
     pub can_send: bool,
     pub can_react: bool,
     pub can_moderate: bool,
@@ -525,6 +533,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         moderate_reactions: input.can_moderate,
         me: input.me,
         names: input.names,
+        channels: input.channels,
         roles: input.roles,
         now: input.now,
         revealed: snap.revealed.get(&m.id).unwrap_or(&snap.empty),
@@ -602,6 +611,14 @@ fn row_key(cx: &RowCx, item: &Item, width: f32) -> u64 {
     cx.edit_error.is_some().hash(&mut h);
     cx.edit_suggestions.len().hash(&mut h);
     cx.revealed.len().hash(&mut h);
+    // A linked channel may get another name, and a relative time another
+    // text, while the row stays the same.
+    if cx.msg.content.contains("<#") {
+        cx.channels.len().hash(&mut h);
+    }
+    if cx.msg.content.contains("<t:") {
+        (cx.now.timestamp() / 60).hash(&mut h);
+    }
     h.finish()
 }
 

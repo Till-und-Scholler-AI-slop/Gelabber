@@ -44,7 +44,7 @@ import type {
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
-import { formatWhen } from "../operator/format.ts";
+import { formatFromNow } from "../i18n/format.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { DiscoverRow } from "./DiscoverPage.tsx";
 import "./serverDirectory.css";
@@ -380,7 +380,7 @@ export function JoinRequestQueue({ server }: { server: ServerDetail }) {
                   <span className="server-directory-requests__when">
                     {" · "}
                     <time dateTime={request.created_at}>
-                      {formatWhen(
+                      {formatFromNow(
                         Math.min(Date.parse(request.created_at), now),
                         now,
                       )}

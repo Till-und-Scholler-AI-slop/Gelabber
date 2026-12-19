@@ -1,27 +1,28 @@
 //! The suggestions of the composer and the message editor
-//! (components/useSuggestions.tsx): `@…` for a mention, `:…` for an emoji
-//! by name (GEL-344).
+//! (components/useSuggestions.tsx): `@…` for a mention and `@time` for a
+//! time, `#…` for a channel (GEL-338), `:…` for an emoji by name (GEL-344).
 
 use std::collections::HashMap;
 
 use egui::{Context, Rect, Sense, Ui, pos2, vec2};
 use gelabber_client::RoleColor;
-use gelabber_i18n::chat as texts;
+use gelabber_i18n::{Locale, chat as texts};
 use uuid::Uuid;
 
 use super::mentions::{self, Kind, Member};
 use super::{emoji, emoji_codes, emoji_tone, emoji_usage};
+use crate::icons::{self, Icon};
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner};
 
 /// One row (`.lr-mention-list li`).
 pub const ROW: f32 = 33.0;
 
-/// What is typed at the caret: where it starts, in chars (its `@` or `:`),
-/// and what follows that so far.
+/// What is typed at the caret: where it starts, in chars (its `@`, `#` or
+/// `:`), and what follows that so far.
 pub type Typed = (usize, String);
 
-/// Who the `@…` suggestions offer, and to whom.
+/// Who the `@…` and which channels the `#…` suggestions offer, and to whom.
 pub struct Source<'a> {
     pub mentionable: &'a [Member],
     pub me: Uuid,
@@ -36,10 +37,14 @@ struct Trigger {
 }
 
 /// The first with something typed at the caret has the list.
-const TRIGGERS: [Trigger; 2] = [
+const TRIGGERS: [Trigger; 3] = [
     Trigger {
         typed: mentions::mention_at,
         options: mention_options,
+    },
+    Trigger {
+        typed: mentions::channel_at,
+        options: channel_options,
     },
     Trigger {
         typed: emoji_codes::emoji_at,
@@ -48,24 +53,43 @@ const TRIGGERS: [Trigger; 2] = [
 ];
 
 /// One row of the list.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Suggestion {
-    /// What takes the place of the typed text, a space behind it.
-    inserts: String,
+    /// What takes the place of the typed text, a space behind it; `None`
+    /// for a time, which its dialog asks for.
+    inserts: Option<String>,
     label: String,
+    /// Drawn before the label.
+    icon: Option<Icon>,
     /// Drawn before the label; its pick counts as a use (emoji_usage.rs).
     emoji: Option<String>,
     /// A role's dot after its name (GEL-107).
     role: Option<RoleColor>,
     /// Muted, after the label.
-    note: Option<&'static str>,
-    /// Whom the inserted `@Name` names (`to_wire`'s `picked`).
+    note: Option<String>,
+    /// What the inserted `@Name` or `#name` names (`to_wire`'s `picked`).
     names: Option<(String, Uuid)>,
 }
 
+/// Whether `query` starts a word that inserts a time (`TIME_WORDS`).
+fn asks_time(query: &str) -> bool {
+    let words: &[&str] = match gelabber_i18n::get() {
+        Locale::De => &["zeit", "time"],
+        Locale::En => &["time"],
+    };
+    let query = query.to_lowercase();
+    !query.is_empty() && words.iter().any(|word| word.starts_with(&query))
+}
+
 fn mention_options(_: &Context, query: &str, source: &Source) -> Vec<Suggestion> {
+    let mut time = asks_time(query).then(|| Suggestion {
+        label: texts::time_insert().to_owned(),
+        icon: Some(Icon::Clock),
+        ..Default::default()
+    });
     mentions::suggestions(query, source.mentionable, Some(source.me), source.keywords)
         .into_iter()
+        .take(if time.is_some() { 7 } else { 8 })
         .map(|suggestion| {
             let label = format!("@{}", suggestion.word());
             let (role, note, names) = match suggestion {
@@ -74,19 +98,39 @@ fn mention_options(_: &Context, query: &str, source: &Source) -> Vec<Suggestion>
                 mentions::Suggestion::Named(member) => {
                     let role = match member.kind {
                         Kind::Role(color) => Some(color),
-                        Kind::Person => None,
+                        Kind::Person | Kind::Channel { .. } => None,
                     };
-                    (role, None, Some((member.name, member.id)))
+                    (role, None, Some(member.pick()))
                 }
             };
             Suggestion {
-                inserts: label.clone(),
+                inserts: Some(label.clone()),
                 label,
-                emoji: None,
                 role,
-                note,
+                note: note.map(str::to_owned),
                 names,
+                ..Default::default()
             }
+        })
+        .chain(std::iter::from_fn(|| time.take()))
+        .collect()
+}
+
+fn channel_options(_: &Context, query: &str, source: &Source) -> Vec<Suggestion> {
+    mentions::channel_suggestions(query, source.mentionable)
+        .into_iter()
+        .filter_map(|channel| {
+            let Kind::Channel { voice, category } = &channel.kind else {
+                return None;
+            };
+            Some(Suggestion {
+                inserts: Some(format!("#{}", channel.name)),
+                label: channel.name.clone(),
+                icon: Some(if *voice { Icon::Speaker } else { Icon::Hash }),
+                note: category.clone(),
+                names: Some(channel.pick()),
+                ..Default::default()
+            })
         })
         .collect()
 }
@@ -100,12 +144,10 @@ fn emoji_options(ctx: &Context, query: &str, source: &Source) -> Vec<Suggestion>
         .map(|entry| {
             let emoji = entry.in_tone(tone, drawable).to_owned();
             Suggestion {
-                inserts: emoji.clone(),
+                inserts: Some(emoji.clone()),
                 label: entry.label().to_owned(),
                 emoji: Some(emoji),
-                role: None,
-                note: None,
-                names: None,
+                ..Default::default()
             }
         })
         .collect()
@@ -133,12 +175,15 @@ pub fn list_height(n: usize) -> f32 {
     8.0 + n as f32 * ROW + 1.0
 }
 
-/// What a frame of the list did; either way the field keeps the keyboard.
+/// What a frame of the list did; the field keeps the keyboard, but for a
+/// dialog.
 pub enum Took {
     /// Closed with Esc.
     Dismissed,
     /// The draft holds the pick; its caret goes here.
     Picked(usize),
+    /// The time dialog opens for what is typed.
+    AsksTime(Typed),
 }
 
 /// The list's state beside its field.
@@ -246,7 +291,12 @@ impl List {
         }
         let (_, typed) = self.typed(draft, caret)?;
         if let Some(row) = pick.map(|i| &rows[i]) {
-            let (text, caret) = replace_typed(draft, &typed, &row.inserts);
+            let Some(inserts) = &row.inserts else {
+                // Cancelled, the list does not open again for the same text.
+                self.dismissed = Some(typed.clone());
+                return Some(Took::AsksTime(typed));
+            };
+            let (text, caret) = replace_typed(draft, &typed, inserts);
             if let Some((name, id)) = &row.names {
                 picked.insert(name.clone(), *id);
             }
@@ -279,6 +329,11 @@ fn paint_row(ui: &Ui, r: Rect, row: &Suggestion, lit: bool) {
         glyph.paint(ui.painter(), center - glyph.size() / 2.0);
         left += 20.0 + 8.0;
     }
+    if let Some(icon) = row.icon {
+        let at = pos2(left, r.center().y - 7.0);
+        icons::paint(ui.painter(), icon, at, 14.0, c.muted);
+        left += 14.0 + 8.0;
+    }
     let label = Block::single(ui, &row.label, style, c.text);
     label.paint(
         &ui.painter().with_clip_rect(r.shrink2(vec2(10.0, 0.0))),
@@ -290,7 +345,7 @@ fn paint_row(ui: &Ui, r: Rect, row: &Suggestion, lit: bool) {
         let center = pos2(after + 6.0 + 4.0, r.top() + 6.0 + style.line_px() / 2.0);
         crate::screens::shell::common::role_name_dot(ui.painter(), &theme, center, color);
     }
-    if let Some(note) = row.note {
+    if let Some(note) = &row.note {
         Block::single(ui, note, TextStyle::new(12.0, 400.0, 1.5), c.muted)
             .paint(ui.painter(), pos2(after + 8.0, r.top() + 6.0 + 2.0));
     }

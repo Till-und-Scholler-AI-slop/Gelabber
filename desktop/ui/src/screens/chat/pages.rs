@@ -98,12 +98,14 @@ fn server_conversation(
                 can_moderate: can(Permission::ManageMessages),
                 can_ban: can(Permission::ModerateMembers) && !preview,
                 can_everyone: can(Permission::MentionEveryone),
-                // Names in messages resolve against every member and role.
+                // Names in drafts resolve against every member, role and
+                // channel.
                 members: detail
                     .members
                     .iter()
                     .map(|m| Member::person(m.user_id, m.name.clone()))
                     .chain(detail.roles.iter().map(Member::role))
+                    .chain(mentions::server_channels(detail))
                     .collect(),
                 peer: None,
                 muted: s.read.get(&channel).is_some_and(|r| r.is_muted(now)),
@@ -111,6 +113,7 @@ fn server_conversation(
                     .into_iter()
                     .map(|m| Member::person(m.user_id, m.name.clone()))
                     .chain(mentions::offered_roles(detail))
+                    .chain(mentions::server_channels(detail))
                     .collect(),
                 limited: ch.limited,
                 request: None,

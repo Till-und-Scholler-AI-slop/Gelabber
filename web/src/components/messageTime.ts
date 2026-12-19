@@ -3,7 +3,8 @@
 
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
-import { formatDate, formatTime } from "../i18n/format.ts";
+import { formatDate, formatFromNow, formatTime } from "../i18n/format.ts";
+import type { TimeStyle } from "../messages/markdown.ts";
 import type { Message } from "../messages/types.ts";
 
 function dayKey(iso: string): string {
@@ -74,4 +75,45 @@ export function formatClock(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
   return formatTime(date);
+}
+
+/** A time written into a message (GEL-338), `at` in Unix seconds: "20:00",
+ * "Fr., 20. Nov., 20:00" (with the year outside this one) or "in 2
+ * Stunden". */
+export function formatMoment(
+  at: number,
+  style: TimeStyle,
+  now = new Date(),
+): string {
+  const date = new Date(at * 1000);
+  switch (style) {
+    case "t":
+      return formatTime(date);
+    case "R":
+      return formatFromNow(date, now.getTime());
+    case "f":
+      return formatDate(date, {
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+        ...(date.getFullYear() === now.getFullYear()
+          ? {}
+          : { year: "numeric" }),
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+  }
+}
+
+/** "Freitag, 20. November 2026 um 20:00 MEZ": a moment with its time zone. */
+export function formatMomentFull(at: number): string {
+  return formatDate(at * 1000, {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZoneName: "short",
+  });
 }

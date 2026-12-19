@@ -18,12 +18,11 @@ import { SkeletonRows } from "../../components/ui/Skeleton.tsx";
 import { Textarea } from "../../components/ui/Textarea.tsx";
 import { useT } from "../../i18n/catalog.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
-import { formatDate } from "../../i18n/format.ts";
+import { formatDate, formatFromNow } from "../../i18n/format.ts";
 import { NOTICE_KINDS, noticeTitle, type Notice } from "../../notice/notice.ts";
 import { useNotice, useNoticeRefresh } from "../../notice/queries.ts";
 import { OperatorPageFrame } from "../OperatorPageFrame.tsx";
 import * as remote from "../api.ts";
-import { formatWhen } from "../format.ts";
 import {
   NOTICE_TEXT_MAX,
   checkNoticeForm,
@@ -104,7 +103,7 @@ export function CurrentNotice({
               })}
             >
               {t("notice.published", {
-                when: formatWhen(notice.published_at),
+                when: formatFromNow(notice.published_at),
               })}
             </time>
           </p>

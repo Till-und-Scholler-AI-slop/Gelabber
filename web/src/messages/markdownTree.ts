@@ -51,6 +51,10 @@ function inline(nodes: Inline[]): string {
         case "everyone":
         case "here":
           return node.type;
+        case "channel":
+          return `channel(${node.channelId})`;
+        case "time":
+          return `time(${node.at} ${node.style})`;
         default:
           return `${node.type}[${inline(node.children)}]`;
       }

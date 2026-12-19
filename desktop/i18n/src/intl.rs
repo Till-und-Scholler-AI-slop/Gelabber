@@ -328,10 +328,10 @@ pub fn format_relative_auto(value: i64, unit: Unit) -> String {
     word.to_owned()
 }
 
-/// `formatWhen` (operator/format.ts): how long ago or until when, `diff_ms`
-/// from now, in the first unit whose rounded count stays below the next:
-/// "vor 5 Minuten", "gestern", "in 3 Tagen".
-pub fn format_when(diff_ms: i64) -> String {
+/// `formatFromNow` (i18n/format.ts): how long ago or until when, `diff_ms`
+/// from now and `days` midnights away, in the first unit whose rounded count
+/// stays below the next: "vor 5 Minuten", "gestern", "in 3 Tagen".
+pub fn format_when(diff_ms: i64, days: i64) -> String {
     const MINUTE: f64 = 60_000.0;
     const HOUR: f64 = 60.0 * MINUTE;
     const DAY: f64 = 24.0 * HOUR;
@@ -339,13 +339,12 @@ pub fn format_when(diff_ms: i64) -> String {
     let round = |x: f64| (x + 0.5).floor() as i64;
     let diff = diff_ms as f64;
     let steps = [
-        (MINUTE, 60, Unit::Minute),
-        (HOUR, 24, Unit::Hour),
-        (DAY, 31, Unit::Day),
-        (30.0 * DAY, 12, Unit::Month),
+        (round(diff / MINUTE), 60, Unit::Minute),
+        (round(diff / HOUR), 24, Unit::Hour),
+        (days, 31, Unit::Day),
+        (round(diff / (30.0 * DAY)), 12, Unit::Month),
     ];
-    for (size, below, unit) in steps {
-        let count = round(diff / size);
+    for (count, below, unit) in steps {
         if count.abs() < below {
             return format_relative_auto(count, unit);
         }
@@ -471,23 +470,23 @@ mod tests {
         assert_eq!(crate::auth::invite_members(1), "1 member");
     }
 
-    /// The cases of operator/format.test.ts `formatWhen`.
+    /// The cases of operator/format.test.ts `formatFromNow`.
     #[test]
     fn when_in_words() {
         const MIN: i64 = 60_000;
         const DAY: i64 = 24 * 60 * MIN;
-        assert_eq!(format_when(-10_000), "in dieser Minute");
-        assert_eq!(format_when(-5 * MIN), "vor 5 Minuten");
-        assert_eq!(format_when(-2 * 60 * MIN), "vor 2 Stunden");
-        assert_eq!(format_when(-DAY), "gestern");
-        assert_eq!(format_when(-2 * DAY), "vorgestern");
-        assert_eq!(format_when(7 * DAY), "in 7 Tagen");
-        assert_eq!(format_when(-40 * DAY), "letzten Monat");
-        assert_eq!(format_when(-400 * DAY), "letztes Jahr");
+        assert_eq!(format_when(-10_000, 0), "in dieser Minute");
+        assert_eq!(format_when(-5 * MIN, 0), "vor 5 Minuten");
+        assert_eq!(format_when(-2 * 60 * MIN, 0), "vor 2 Stunden");
+        assert_eq!(format_when(-DAY, -1), "gestern");
+        assert_eq!(format_when(-2 * DAY, -2), "vorgestern");
+        assert_eq!(format_when(7 * DAY, 7), "in 7 Tagen");
+        assert_eq!(format_when(-40 * DAY, -40), "letzten Monat");
+        assert_eq!(format_when(-400 * DAY, -400), "letztes Jahr");
         let _english = on_this_thread(Locale::En);
-        assert_eq!(format_when(-10_000), "this minute");
-        assert_eq!(format_when(-5 * MIN), "5 minutes ago");
-        assert_eq!(format_when(-DAY), "yesterday");
-        assert_eq!(format_when(-2 * DAY), "2 days ago");
+        assert_eq!(format_when(-10_000, 0), "this minute");
+        assert_eq!(format_when(-5 * MIN, 0), "5 minutes ago");
+        assert_eq!(format_when(-DAY, -1), "yesterday");
+        assert_eq!(format_when(-2 * DAY, -2), "2 days ago");
     }
 }

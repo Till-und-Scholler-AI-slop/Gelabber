@@ -12,6 +12,7 @@ import type { Message } from "./types.ts";
 import { MessageContent } from "./MessageContent.tsx";
 import { MessageContextView } from "./MessageContext.tsx";
 import type { Anchor } from "./messageJump.ts";
+import { useKnownChannels } from "../servers/knownChannels.ts";
 import { readableMentions } from "./mentions.ts";
 import { plainText } from "./markdown.ts";
 import { searchTerms } from "./searchTerms.ts";
@@ -48,6 +49,7 @@ export function MessageSearch({
   const t = useT(chat);
   const userId = useUserId();
   const { members, roles, me } = useMentions();
+  const channels = useKnownChannels();
   const generation = scopeGeneration();
   // The hit opened in its context, until the query changes underneath it.
   const [opened, setOpened] = useState<{ q: string; id: string } | null>(null);
@@ -145,6 +147,7 @@ export function MessageSearch({
                     plainText(message.content),
                     members,
                     roles,
+                    channels,
                   ) || t("notify.file"),
               })}
               className="lr-search-hit"

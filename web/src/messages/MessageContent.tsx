@@ -10,6 +10,8 @@ import {
   type ReactNode,
 } from "react";
 
+import { ChannelMention } from "../components/ChannelMention.tsx";
+import { TimeMention } from "../components/TimeMention.tsx";
 import { CopyLabel } from "../components/ui/CopyButton.tsx";
 import { COPIED_MS, useCopied } from "../components/ui/useCopied.ts";
 import { useT } from "../i18n/catalog.ts";
@@ -335,6 +337,24 @@ function renderInline(nodes: Inline[], ctx: Ctx): ReactNode[] {
           <span key={key}>
             {ctx.renderMention?.(node, ctx.interactive) ?? rawMention(node)}
           </span>
+        );
+      case "channel":
+        return (
+          <ChannelMention
+            key={key}
+            channelId={node.channelId}
+            interactive={ctx.interactive}
+            openInApp={ctx.openInApp}
+          />
+        );
+      case "time":
+        return (
+          <TimeMention
+            key={key}
+            at={node.at}
+            style={node.style}
+            interactive={ctx.interactive}
+          />
         );
     }
   });

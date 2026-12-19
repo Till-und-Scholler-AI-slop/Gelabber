@@ -1,7 +1,7 @@
 use super::actions::{message_path, open_message_link, react};
 use super::{
     ChatState, Conversation, alt_text, attachments, clipboard, emoji, emoji_usage, gif, mentions,
-    row,
+    row, time_dialog, time_dialog::TimeOutcome,
 };
 use crate::app::AppCtx;
 use crate::text::{Block, TextStyle};
@@ -313,7 +313,7 @@ pub(super) fn overlays(
                     composer.focus = true;
                 }
                 MenuChoice::Entry(MenuEntry::Edit) => {
-                    pane.start_edit(id, mentions::from_wire(&message.content, &conv.members));
+                    pane.edit_message(id, &message.content, &conv.members);
                 }
                 MenuChoice::Entry(MenuEntry::CopyText) => {
                     let text = mentions::from_wire(&message.content, &conv.members);
@@ -575,6 +575,35 @@ pub(super) fn overlays(
                 }
                 composer.alt = None;
             }
+        }
+    }
+    // The time to insert into the composer's draft or the open editor's.
+    if let Some(composer) = chat.composers.get_mut(&channel)
+        && let Some(dialog) = composer.time.as_mut()
+    {
+        match time_dialog::show(&ctx, dialog) {
+            TimeOutcome::Open => {}
+            TimeOutcome::Close => {
+                composer.time = None;
+                composer.focus = true;
+            }
+            TimeOutcome::Insert(token) => {
+                composer.insert_time(&token);
+                client.typing_input(channel, &composer.draft);
+            }
+        }
+    }
+    let pane = chat.panes.entry(channel).or_default();
+    if let Some((id, draft)) = pane.editing.as_mut()
+        && let Some(dialog) = pane.edit_ui.time.as_mut()
+    {
+        match time_dialog::show(&ctx, dialog) {
+            TimeOutcome::Open => {}
+            TimeOutcome::Close => {
+                pane.edit_ui.time = None;
+                ctx.memory_mut(|m| m.request_focus(row::editor_id(*id)));
+            }
+            TimeOutcome::Insert(token) => pane.edit_ui.insert_time(draft, &token),
         }
     }
     // The composer's GIF picker.

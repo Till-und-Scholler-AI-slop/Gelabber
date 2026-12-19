@@ -1,7 +1,8 @@
 // Numbers, sizes and dates of the operator pages, in the interface's
 // language (through i18n/format.ts), and the paths they link to.
 
-import { formatNumber, formatRelative } from "../i18n/format.ts";
+import { formatNumber } from "../i18n/format.ts";
+import { fromLocalDateTime } from "../lib/localDateTime.ts";
 import { currentLocale, intlLocale } from "../i18n/locale.ts";
 import type { MessageReportSnapshot, Place, ReportedServer } from "./types.ts";
 
@@ -43,44 +44,10 @@ export function formatCount(count: number): string {
   return formatNumber(count);
 }
 
-const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
-
-/**
- * How long ago (or until when) as words: "vor 5 Minuten", "gestern",
- * "in 3 Tagen". Under a minute is "in dieser Minute" / "this minute".
- */
-export function formatWhen(
-  value: string | number | Date,
-  now: number = Date.now(),
-): string {
-  const at =
-    value instanceof Date ? value.getTime() : new Date(value).getTime();
-  const diff = at - now;
-  const auto = { numeric: "auto" } as const;
-  // Rounded, so an invitation made for 7 days reads "in 7 Tagen" at once;
-  // the unit is the first one whose rounded count stays below the next.
-  const steps = [
-    [MINUTE, 60, "minute"],
-    [HOUR, 24, "hour"],
-    // Up to 30 days in days: the longest invitation reads "in 30 Tagen".
-    [DAY, 31, "day"],
-    [30 * DAY, 12, "month"],
-  ] as const;
-  for (const [size, below, unit] of steps) {
-    const count = Math.round(diff / size);
-    if (Math.abs(count) < below) return formatRelative(count, unit, auto);
-  }
-  return formatRelative(Math.round(diff / (365 * DAY)), "year", auto);
-}
-
 /** A `datetime-local` value as RFC 3339 in UTC; `null` when empty or not
  * a time. */
 export function utcInstant(local: string): string | null {
-  if (!local) return null;
-  const at = new Date(local);
-  return Number.isNaN(at.getTime()) ? null : at.toISOString();
+  return fromLocalDateTime(local)?.toISOString() ?? null;
 }
 
 /**

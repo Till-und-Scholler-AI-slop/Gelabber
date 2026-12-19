@@ -208,5 +208,47 @@
     "source": "# [a](https://a.example)\n- [b](https://b.example)\n  - [c](https://c.example)\n-# [d](https://d.example)",
     "tree": "h1[link(https://a.example/ \"a\")] ul[[link(https://b.example/ \"b\") ul[[link(https://c.example/ \"c\")]]]] subtext[link(https://d.example/ \"d\")]",
     "plain": "a b c d"
+  },
+  {
+    "what": "a channel",
+    "source": "Komm in <#0F8FAD5B-D9CB-469F-A165-70867728950E>!",
+    "tree": "paragraph[\"Komm in \" channel(0f8fad5b-d9cb-469f-a165-70867728950e) \"!\"]",
+    "plain": "Komm in <#0f8fad5b-d9cb-469f-a165-70867728950e>!"
+  },
+  {
+    "what": "a channel is a whole id and not escaped",
+    "source": "<#allgemein> <#123456789012345678> <#0f8fad5b-d9cb-469f-a165-70867728950ea> \\<#0f8fad5b-d9cb-469f-a165-70867728950e> `<#0f8fad5b-d9cb-469f-a165-70867728950e>`",
+    "tree": "paragraph[\"<#allgemein> <#123456789012345678> <#0f8fad5b-d9cb-469f-a165-70867728950ea> <#0f8fad5b-d9cb-469f-a165-70867728950e> \" code(\"<#0f8fad5b-d9cb-469f-a165-70867728950e>\")]",
+    "plain": "<#allgemein> <#123456789012345678> <#0f8fad5b-d9cb-469f-a165-70867728950ea> <#0f8fad5b-d9cb-469f-a165-70867728950e> <#0f8fad5b-d9cb-469f-a165-70867728950e>"
+  },
+  {
+    "what": "a time in each style",
+    "source": "<t:1795287600> <t:1795287600:t> <t:1795287600:f> <t:1795287600:R> <t:-1:t>",
+    "tree": "paragraph[time(1795287600 f) \" \" time(1795287600 t) \" \" time(1795287600 f) \" \" time(1795287600 R) \" \" time(-1 t)]",
+    "plain": "<t:1795287600:f> <t:1795287600:t> <t:1795287600:f> <t:1795287600:R> <t:-1:t>"
+  },
+  {
+    "what": "Discord's other time styles are date and time",
+    "source": "<t:0:d><t:-0:D><t:1:T><t:1:F>",
+    "tree": "paragraph[time(0 f) time(0 f) time(1 f) time(1 f)]",
+    "plain": "<t:0:f><t:0:f><t:1:f><t:1:f>"
+  },
+  {
+    "what": "what is no time stays text",
+    "source": "<t:> <t:abc> <t:12.5> <t:1:x> <t:1:> <t: 1> <t:1234567890123> <T:1> <t:1 \\<t:1>",
+    "tree": "paragraph[\"<t:> <t:abc> <t:12.5> <t:1:x> <t:1:> <t: 1> <t:1234567890123> <T:1> <t:1 <t:1>\"]",
+    "plain": "<t:> <t:abc> <t:12.5> <t:1:x> <t:1:> <t: 1> <t:1234567890123> <T:1> <t:1 <t:1>"
+  },
+  {
+    "what": "channels and times inside marks and lists",
+    "source": "- **<#0f8fad5b-d9cb-469f-a165-70867728950e>** ab <t:1:t>\n- ||<t:1:R>||",
+    "tree": "ul[[strong[channel(0f8fad5b-d9cb-469f-a165-70867728950e)] \" ab \" time(1 t)] [spoiler[time(1 R)]]]",
+    "plain": "<#0f8fad5b-d9cb-469f-a165-70867728950e> ab <t:1:t> ▒▒▒"
+  },
+  {
+    "what": "a channel or a time keeps the text from being a link",
+    "source": "[<#0f8fad5b-d9cb-469f-a165-70867728950e>](https://a.example) [<t:1>](https://b.example) [<#1](https://c.example)",
+    "tree": "paragraph[\"[\" channel(0f8fad5b-d9cb-469f-a165-70867728950e) \"](\" link(https://a.example/ \"https://a.example\") \") [\" time(1 f) \"](\" link(https://b.example/ \"https://b.example\") \") \" link(https://c.example/ \"<#1\")]",
+    "plain": "[<#0f8fad5b-d9cb-469f-a165-70867728950e>](https://a.example) [<t:1:f>](https://b.example) <#1"
   }
 ]
