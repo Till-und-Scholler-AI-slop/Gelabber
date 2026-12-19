@@ -11,9 +11,9 @@ use crate::messages::tokens::token_at;
 
 pub const MAX_PER_MESSAGE: usize = 3;
 
-/// A link that gets a preview.
+/// A link of a message.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PreviewLink {
+pub struct Link {
     pub url: Url,
     /// Every place it stands at is inside `||…||`.
     pub spoiler: bool,
@@ -26,10 +26,11 @@ pub fn preview_urls(content: &str) -> Vec<Url> {
         .collect()
 }
 
-pub fn preview_links(content: &str) -> Vec<PreviewLink> {
+/// The links that get a preview.
+pub fn preview_links(content: &str) -> Vec<Link> {
     let chars: Vec<char> = content.chars().collect();
     let spoilers = spoiler_spans(&chars);
-    let mut found: Vec<PreviewLink> = Vec::new();
+    let mut found: Vec<Link> = Vec::new();
     let mut i = 0;
     while i < chars.len() {
         if let Some(end) = plain_end(&chars, i) {
@@ -40,16 +41,57 @@ pub fn preview_links(content: &str) -> Vec<PreviewLink> {
             i += 1;
             continue;
         };
-        let spoiler = spoilers.iter().any(|(from, to)| (*from..*to).contains(&i));
+        let spoiler = hidden_at(&spoilers, i);
         i += len;
         let Some(url) = url else { continue };
         if let Some(known) = found.iter_mut().find(|link| link.url == url) {
             known.spoiler &= spoiler;
         } else if found.len() < MAX_PER_MESSAGE {
-            found.push(PreviewLink { url, spoiler });
+            found.push(Link { url, spoiler });
         }
     }
     found
+}
+
+/// Every http(s) address the search counts as a link (`has:link`, GEL-141),
+/// also in code, in `<…>` and glued to a word, each once and in order.
+pub fn addresses(content: &str) -> Vec<Link> {
+    let chars: Vec<char> = content.chars().collect();
+    let spoilers = spoiler_spans(&chars);
+    // A code span's closing backtick is no part of the address in it.
+    let open: Vec<char> = chars
+        .iter()
+        .map(|c| if *c == '`' { ' ' } else { *c })
+        .collect();
+    let mut found: Vec<Link> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let (url, len) = match masked_link(&chars, i) {
+            Some(link) => (link.target, link.len),
+            None => match url_at(&open, i) {
+                Some(bare) => bare,
+                None => {
+                    i += 1;
+                    continue;
+                }
+            },
+        };
+        let spoiler = hidden_at(&spoilers, i);
+        i += len;
+        if url.scheme() == "mailto" {
+            continue;
+        }
+        if let Some(known) = found.iter_mut().find(|link| link.url == url) {
+            known.spoiler &= spoiler;
+        } else {
+            found.push(Link { url, spoiler });
+        }
+    }
+    found
+}
+
+fn hidden_at(spoilers: &[(usize, usize)], i: usize) -> bool {
+    spoilers.iter().any(|(from, to)| (*from..*to).contains(&i))
 }
 
 /// `content` with each `||…||` as `▒▒▒`, code blocks in it included; an
@@ -415,10 +457,18 @@ fn angle_link(chars: &[char], i: usize) -> Option<usize> {
     (rest.chars().nth(body) == Some('>')).then_some(body + 2)
 }
 
-/// A bare link at `i`: not glued to a preceding letter or digit, trailing
-/// punctuation and unbalanced closing brackets left out.
+/// A bare link at `i`: not glued to a preceding letter or digit.
 fn bare_url(chars: &[char], i: usize) -> Option<(Url, usize)> {
-    if !matches!(chars[i], 'h' | 'H') || (i > 0 && chars[i - 1].is_alphanumeric()) {
+    if i > 0 && chars[i - 1].is_alphanumeric() {
+        return None;
+    }
+    url_at(chars, i)
+}
+
+/// The http(s) address at `i`, trailing punctuation and unbalanced closing
+/// brackets left out.
+fn url_at(chars: &[char], i: usize) -> Option<(Url, usize)> {
+    if !matches!(chars[i], 'h' | 'H') {
         return None;
     }
     let head: String = chars[i..]
@@ -469,7 +519,7 @@ fn bare_url(chars: &[char], i: usize) -> Option<(Url, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{mask_spoilers, preview_links, preview_urls, unmarked};
+    use super::{addresses, mask_spoilers, preview_links, preview_urls, unmarked};
 
     fn urls(content: &str) -> Vec<String> {
         preview_urls(content)
@@ -507,6 +557,35 @@ mod tests {
                 .is_empty()
         );
         assert!(urls("xhttps://a.example \\https://b.example").len() == 1);
+    }
+
+    #[test]
+    fn addresses_are_what_the_link_filter_finds() {
+        let found = |content: &str| -> Vec<(String, bool)> {
+            addresses(content)
+                .into_iter()
+                .map(|link| (link.url.into(), link.spoiler))
+                .collect()
+        };
+        let link = |host: &str, spoiler| (format!("https://{host}.example/"), spoiler);
+        assert_eq!(
+            found(
+                "`https://a.example` <https://b.example> xhttps://c.example, [https://x.example](https://d.example) ||https://e.example|| https://a.example"
+            ),
+            [
+                link("a", false),
+                link("b", false),
+                link("c", false),
+                link("d", false),
+                link("e", true)
+            ]
+        );
+        // Open once is open.
+        assert_eq!(
+            found("||https://a.example|| https://a.example"),
+            [link("a", false)]
+        );
+        assert!(found("https:// [mail](mailto:a@b.example) ftp://a.example").is_empty());
     }
 
     #[test]

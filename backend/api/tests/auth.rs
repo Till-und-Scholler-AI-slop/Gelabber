@@ -35,6 +35,7 @@ async fn session_bootstrap_issues_csrf_cookie_without_user(pool: PgPool) {
     assert_eq!(first.body["pins"], true);
     assert_eq!(first.body["message_forwards"], true);
     assert_eq!(first.body["bookmarks"], true);
+    assert_eq!(first.body["shared_lists"], true);
     let token = first.body["csrf_token"].as_str().unwrap().to_owned();
     assert_eq!(token.len(), 64);
     let cookie = first.set_cookie(CSRF).expect("csrf cookie issued");

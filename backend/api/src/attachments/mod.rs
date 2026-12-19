@@ -11,6 +11,7 @@ pub mod cleanup;
 pub mod media;
 pub mod metadata;
 pub mod quota;
+pub mod shared;
 pub mod sniff;
 pub mod validate;
 pub mod voice;
@@ -27,7 +28,7 @@ use axum::http::header::{
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Json, Redirect, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{get, put};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool, Postgres, Transaction};
 use tracing::info;
@@ -55,125 +56,14 @@ pub const PENDING_TTL: std::time::Duration = std::time::Duration::from_secs(3600
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/channels/{id}/attachments", post(presign))
+        .route(
+            "/api/channels/{id}/attachments",
+            get(shared::in_channel).post(presign),
+        )
         .route("/api/attachments/{id}", get(download))
         .route("/api/attachments/{id}/upload", put(upload))
-        .route("/api/servers/{id}/attachments", get(shared_in_server))
+        .route("/api/servers/{id}/attachments", get(shared::in_server))
         .merge(quota::router())
-}
-
-/// What the server overview's "Geteilt" asks for when it does not say.
-const SHARED_DEFAULT: i64 = 12;
-const SHARED_MAX: i64 = 50;
-
-/// One file sent in a server's text channel (GEL-69): the file and the
-/// message that carries it, so the overview can name who sent it, where,
-/// and open the chat at it.
-#[derive(Debug, Serialize)]
-pub struct SharedFile {
-    #[serde(flatten)]
-    pub attachment: Attachment,
-    pub message_id: Uuid,
-    pub channel_id: Uuid,
-    pub author: messages::Author,
-    pub created_at: chrono::DateTime<chrono::Utc>,
-}
-
-#[derive(Debug, FromRow)]
-struct SharedRow {
-    #[sqlx(flatten)]
-    file: AttachmentRow,
-    channel_id: Uuid,
-    author_id: Uuid,
-    author_name: String,
-    author_avatar_url: Option<String>,
-    author_deleted: bool,
-    sent_at: chrono::DateTime<chrono::Utc>,
-}
-
-#[derive(Debug, Deserialize)]
-struct SharedParams {
-    limit: Option<i64>,
-}
-
-/// The newest files of the server's text channels and voice channel chats
-/// (GEL-512) the user may read, newest message first; a message's own
-/// files in the order they were sent. Only what each channel's history
-/// already shows: no DM, no limited channel the user cannot see, no
-/// sender-only message of someone else.
-async fn shared_in_server(
-    State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
-    crate::path::Id(server_id): crate::path::Id,
-    Query(params): Query<SharedParams>,
-) -> Result<Json<Vec<SharedFile>>, ApiError> {
-    let member = crate::servers::membership::load(&state.db, server_id, user.id).await?;
-    let limit = match params.limit {
-        None => SHARED_DEFAULT,
-        Some(n) if (1..=SHARED_MAX).contains(&n) => n,
-        Some(_) => {
-            return Err(ApiError::Validation(FieldErrors::from([(
-                "limit", "invalid",
-            )])));
-        }
-    };
-    let rows = sqlx::query_as::<_, SharedRow>(
-        // Each channel's messages with the newest sent files, read from
-        // `attachments_sent_by_channel_idx`, then all files of those
-        // messages: the work grows with the channels and `limit`, not
-        // with every file the server has.
-        "SELECT a.id, a.message_id, a.filename, a.content_type, a.size_bytes, a.width, \
-                a.height, a.placeholder, a.placeholder_version, a.animated, a.thumb_type, \
-                a.description, a.spoiler, a.duration_ms, a.waveform, c.id AS channel_id, m.author_id, u.name AS author_name, \
-                u.avatar_url AS author_avatar_url, \
-                u.deleted_at IS NOT NULL AS author_deleted, m.created_at AS sent_at \
-         FROM channels c \
-         CROSS JOIN LATERAL ( \
-             SELECT DISTINCT recent.message_id FROM ( \
-                 SELECT a.message_id \
-                 FROM attachments a \
-                 JOIN messages m ON m.id = a.message_id \
-                 WHERE a.channel_id = c.id AND a.message_id IS NOT NULL \
-                   AND (NOT m.sender_only OR m.author_id = $2) \
-                   AND ($4::timestamptz IS NULL OR m.created_at >= $4) \
-                 ORDER BY a.created_at DESC, a.id DESC \
-                 LIMIT $3 \
-             ) recent \
-         ) picked \
-         JOIN messages m ON m.id = picked.message_id AND m.channel_id = c.id \
-         JOIN attachments a ON a.message_id = m.id \
-         JOIN users u ON u.id = m.author_id \
-         WHERE c.server_id = $1 AND c.kind IN ('text', 'voice') \
-           AND channel_visible_to(c.id, $2) \
-         ORDER BY m.created_at DESC, m.id DESC, a.created_at, a.id \
-         LIMIT $3",
-    )
-    .bind(server_id)
-    .bind(user.id)
-    .bind(limit)
-    // Without `read_history` only files sent since the caller joined
-    // (GEL-329).
-    .bind(member.history_from())
-    .fetch_all(&state.db)
-    .await?;
-    Ok(Json(
-        rows.into_iter()
-            .filter_map(|row| {
-                Some(SharedFile {
-                    message_id: row.file.message_id?,
-                    channel_id: row.channel_id,
-                    author: messages::Author {
-                        id: row.author_id,
-                        name: row.author_name,
-                        avatar_url: row.author_avatar_url,
-                        deleted: row.author_deleted,
-                    },
-                    created_at: row.sent_at,
-                    attachment: row.file.into(),
-                })
-            })
-            .collect(),
-    ))
 }
 
 /// How long a browser may keep an attachment it got through the API: the
