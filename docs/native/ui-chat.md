@@ -568,7 +568,7 @@ Tokens: protocol-rest-auth §4.8. Web `messages/serverEmoji.ts`, `messages/Messa
 
 ### 21.1 Structure (top to bottom inside `form.lr-composer`, padding **0 16 14**)
 
-1. Send summary (§18) if unsent attempts.
+1. Send summary (§18) if unsent attempts. Above the form: the scheduled messages' line (§21.10).
 2. The question before `@everyone` (§21.9) while it waits for an answer.
 3. Field `.lr-composer-field`: border 1px `--lr-border-strong`, radius **11** (7+4), bg `--lr-panel`; focus-within border `#b78f48`/`#e4b464` (120ms). File dragged over pane: border `--lr-accent`, pane outline 2px dashed alpha accent 70% inset 6px.
    1. Reply bar (§21.4)
@@ -590,6 +590,7 @@ Flex, `align-items: flex-end`, gap **2**, padding **5**. Children:
 | 3 | Emoji | 34x34 icon button, `SmileIcon` 18, "Emoji einfügen" |
 | 4 | GIF (only if server GIFs enabled) | 34x34 icon button with text "GIF" 11px / 800 / letter-spacing 0.04em, "GIF senden"; quiet with its reason while files are attached ("Ein GIF geht nicht zusammen mit Dateien."). A GIF picked beside text waits as a chip like a file's (40 x 40 picture, its label, ×) and goes with the text (GEL-351) |
 | 5 | Send | 34x34, radius 7, bg `--lr-accent`, colour `--lr-accent-ink`, `SendIcon` 17, "Senden". Hover brightness 1.08; press scale 0.97. Disabled (empty draft and no files, over limit, cannot send): bg transparent, colour muted, opacity 0.55 |
+| 6 | Schedule (v0.23, GEL-96; only where the server has it, §21.10) | a narrow button, `ChevronIcon` 14, "Planen…". Off with the send button; quiet with a GIF attached, with its reason "Ein GIF lässt sich nicht planen." |
 
 Desktop height: the textarea is ONE line (34px) and scrolls internally for longer drafts — auto-grow (`field-sizing: content`, up to 160) applies only under `pointer: coarse` (`chat.css:1447-1459`, `composerHeight.ts`). So idle field = 1 + 5 + 34 + 5 + 1 = **46**; composer = **60**.
 Horizontal: field inner width = pane - 32 - 2; textarea width = inner - 10 - 2*gaps - buttons (e.g. server 744: 710 - 10 - 4*34 - 4*2 = 556 with attach+emoji+GIF+send).
@@ -635,7 +636,7 @@ Files dragged over what does not take them (GEL-307): the hint "Zieh Dateien auf
 
 ### 21.8 The look of a draft (v0.23, GEL-336)
 
-The composer and the message editor (§19) show the draft's formatting and take each mention as one unit; what is sent stays plain Markdown. `messages/draftLook.ts` and `chat/draft_look.rs` turn a draft into styled runs with the message's own parser, both held to `draftLook.cases.json`.
+The composer and the message editor (§19, also in the list of §21.10) show the draft's formatting and take each mention as one unit; what is sent stays plain Markdown. `messages/draftLook.ts` and `chat/draft_look.rs` turn a draft into styled runs with the message's own parser, both held to `draftLook.cases.json`.
 - Marks (inline marks, backticks, fences with their language, and what starts a heading, subtext, quote or list line) stay in sight, muted. The text between them is bold, italic, underlined, struck through, or tinted for a spoiler and code; a heading's text is bold. Size and line height never change. Links stay plain. A draft over 8000 characters stays plain as a whole.
 - A unit is what is sent as a mention or a channel link, a time or another token, and `@everyone` / `@here` for who may use them: accent text on the accent's tint.
 - The caret never stands inside a unit: ← and → and typing go on to its far end, a click, ↑ and ↓ to the nearer one; a selection covers it whole. Every deletion that cuts it, Cut and Paste too, removes all of it, and one undo brings it back. An input method's composition is left alone until it ends.
@@ -648,6 +649,18 @@ The composer and the message editor (§19) show the draft's formatting and take 
 - Bar above the field, 8px under it: padding 6 6 6 10, radius 7, bg `--lr-panel`, 3px `--lr-accent` on the left, 13px/500. Text "Das benachrichtigt {n} Personen.", then "Bearbeiten" (ghost) and "Senden" (primary), both small. The buttons go under the text where the bar is too narrow.
 - {n} is everyone else who can see the channel; for `@here`, those online as far as the client knows. While it does not know who is online, the text says "Das benachrichtigt bis zu {n} Personen."
 - "Senden" has the focus, so Enter sends; a held Enter does not. Esc and "Bearbeiten" go back to the draft. An edit drops the question.
+- Scheduling such a message (§21.10) asks too, as nobody can answer once it goes out: "Planen" in the place of "Senden", and for `@here` always "bis zu {n}", as who will be online then is not known. Changing the text in the list asks nothing.
+
+### 21.10 Scheduled messages (v0.23, GEL-96)
+
+Web `scheduled/`; desktop `chat/schedule/`, `shell/overlays/scheduled.rs`, `commands/scheduled.rs`. Protocol: protocol-rest-auth.md §6.3a. Where `GET /api/me/scheduled` answers 404 (a server before v0.23, remove in v0.24), and until its first answer, nothing of this shows.
+
+- **Menu:** the arrow, or a right click on "Senden". "In 1 Stunde", "Morgen um 9:00", "Montag um 9:00" (the next Monday after today; left out on a Sunday, where it is tomorrow), each with its day and time muted at the right ("Mo., 21. Dez., 09:00"), then "Datum und Uhrzeit wählen…". Times are by calendar day in the device's zone, so 9:00 stays 9:00 over a clock change.
+- **Time dialog** "Nachricht planen", from the list "Nachricht verschieben": web a `datetime-local` field, desktop the calendar and time field of "Zeit einfügen". Starts at the next full hour at least an hour ahead, or at the message's time while that is ahead. From 1 minute to 30 days ahead; otherwise the field says why.
+- **Scheduling:** text, files and reply, as a send would carry them. A slash command that writes a message ("/me", "/shrug") schedules that message; "/gif", "/msg" and the text commands (§21.6) turn the arrow off. Meanwhile the composer neither sends nor schedules; files show their progress with "Abbrechen". Then what was scheduled leaves the composer. On an error everything stays and the reason shows like a file error.
+- **Line above the composer**, also above the read-only note: this conversation's messages, "1 Nachricht geplant", and in danger "Geplant: 1 Nachricht konnte nicht gesendet werden", with "Anzeigen".
+- **List** "Geplante Nachrichten", from the line and from the account menu: all conversations, failed ones first, then by time. A row: "#channel · Server" or "@Name" (a link while it opens), the time ("Heute, 15:02", "Morgen, 09:00", else "Mo., 21. Dez., 09:00"), "Antwort", the text, the files, why it failed. Then "Jetzt senden" (not once the conversation is gone), "Bearbeiten" (the text, with the message editor's field (§21.8) and limit), "Verschieben" (a failed one waits again), "Löschen" (asks first). A row that went meanwhile: "Die Nachricht wurde inzwischen gesendet oder gelöscht."
+- Reloads on the frame `sc`, on a reconnect and after own changes.
 
 ---
 

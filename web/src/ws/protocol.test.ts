@@ -176,6 +176,8 @@ describe("ws protocol", () => {
       { op: "fr" },
       { op: "mr" },
       { op: "bl" },
+      // A scheduled message was added, sent or failed (GEL-96).
+      { op: "sc" },
       { op: "nf", front: ["ch"], native: true },
       // A DM peer's new profile (GEL-278).
       {

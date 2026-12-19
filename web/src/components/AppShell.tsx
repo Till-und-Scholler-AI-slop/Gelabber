@@ -58,6 +58,8 @@ import { shell } from "../i18n/catalogs/shell.ts";
 import { useOutbox } from "../messages/queries.ts";
 import { ReportHost } from "../reports/ReportDialog.tsx";
 import { useReportBridge } from "../reports/queries.ts";
+import { useScheduledBridge } from "../scheduled/queries.ts";
+import { ScheduledDialog } from "../scheduled/ScheduledDialog.tsx";
 
 function AuthenticatedRealtime() {
   useAuthenticatedSubscriptions();
@@ -69,6 +71,7 @@ function AuthenticatedRealtime() {
   useFriendsBridge();
   useRequestNoticeBridge();
   useBlocksBridge();
+  useScheduledBridge();
   useNoticeBridge();
   useOperatorBridge();
   useOperatorInboxBridge();
@@ -171,6 +174,7 @@ export function AppShell() {
       {user ? <InvitePromptHost /> : null}
       {user ? <ReportHost key={`report-${user.id}`} /> : null}
       {user ? <FeedbackDialog key={`feedback-${user.id}`} /> : null}
+      {user ? <ScheduledDialog key={`scheduled-${user.id}`} /> : null}
       {user && workspace ? (
         <UsernamePrompt key={`username-${user.id}`} user={user} />
       ) : null}

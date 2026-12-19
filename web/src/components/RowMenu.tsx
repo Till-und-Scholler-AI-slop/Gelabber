@@ -37,7 +37,7 @@ import {
   type MenuEntry,
   type MenuIcon,
 } from "./rowMenuEntries.ts";
-import { Popover } from "./ui/Popover.tsx";
+import { Popover, type PopoverPlacement } from "./ui/Popover.tsx";
 import { POPOVER_SHEET_QUERY, submenuPosition } from "./ui/popoverPosition.ts";
 import { useMediaQuery } from "./useMediaQuery.ts";
 import "./shell.css";
@@ -81,6 +81,7 @@ export function RowMenu({
   label,
   entries,
   intro,
+  placement,
 }: {
   open: boolean;
   onClose: () => void;
@@ -91,6 +92,7 @@ export function RowMenu({
   /** Shown above the entries, not one of them: what a tooltip would say,
    * for a touch screen. Whoever opened the menu heard it from the entry. */
   intro?: ReactNode;
+  placement?: PopoverPlacement;
 }) {
   const sheet = useMediaQuery(POPOVER_SHEET_QUERY);
   const hintIds = useId();
@@ -156,6 +158,7 @@ export function RowMenu({
       }}
       anchor={anchor}
       label={label}
+      placement={placement}
       role="menu"
       className="shell-row-menu"
       onEscape={() => {
@@ -285,12 +288,12 @@ function Entry({
       </button>
     );
   // A disabled entry stays in the arrow keys' way, as menus do, but does
-  // nothing. The hint is its description, not part of its name.
+  // nothing. Hint and detail are its description, not part of its name.
   return (
     <button
       type="button"
       role="menuitem"
-      aria-describedby={entry.hint ? hintId : undefined}
+      aria-describedby={entry.hint || entry.detail ? hintId : undefined}
       aria-disabled={entry.disabled || undefined}
       className={`shell-menu-item${entry.danger ? " is-danger" : ""}`}
       onClick={entry.disabled ? undefined : choose(entry.onSelect)}
@@ -306,6 +309,11 @@ function Entry({
           </small>
         ) : null}
       </span>
+      {entry.detail ? (
+        <small id={hintId} className="shell-menu-detail" aria-hidden="true">
+          {entry.detail}
+        </small>
+      ) : null}
       {entry.action ? (
         <span className="shell-menu-action">{entry.action}</span>
       ) : null}

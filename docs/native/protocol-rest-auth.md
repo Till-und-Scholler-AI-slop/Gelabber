@@ -174,6 +174,7 @@ Every answer of the API (v0.17) carries its request's id in the `x-request-id` h
 | `dm_closed` | 403 | You can't send messages in this conversation. | v0.11: `auth` `error.dmClosed`; since v0.12 (#619) only for an edit of a message the blocker has seen; no longer sent since v0.13 (GEL-21). Clients keep the code for older servers |
 | `blocks_full` | 409 | You already block as many people as you can. | v0.11: `auth` `error.blocksFull` |
 | `gif_favourites_full` | 409 | You already have 100 favourite GIFs. Remove one first. | v0.23: `auth` `error.gifFavouritesFull` |
+| `scheduled_full` | 409 | You already have 25 scheduled messages. Send or delete one first. | v0.23 (§6.3a): `chat` `error.scheduledFull` |
 | `accounts_full` | 409 | As many accounts as allowed are signed in here. | v0.22 (GEL-281, §2.6): `shell` `accounts.full` |
 | `update_required` | 426 | v0.15 (GEL-419): the desktop app is older than the server supports (§2.4); `message` is in the request's `Accept-Language` (`de` without one), since older apps show it as it is: "Diese Version der Gelabber-App ist zu alt für diesen Server. Bitte lade die neue Version herunter." / "This version of the Gelabber app is too old for this server. Please download the new version." | The app shows one notice "Update nötig" with the download link in place of its pages |
 | `role_hierarchy` | 403 | This role or member is ranked at or above your highest role. | v0.19 (GEL-317, §4.2a): `auth` `error.roleHierarchy` |
@@ -228,7 +229,7 @@ All on non-safe methods unless noted; windows are in-process per API node. Value
 | `login_all` (failures, v0.13) | account e-mail | 100 failures / 15 min from all IPs together → 429 (`API_RATE_LOGIN_FAILURES_ACCOUNT_CEILING`) | login, verify-email wrong password; not counted for an IP that signed in to the account with its password within the session lifetime plus 30 days (`API_SESSION_TTL_HOURS`, 720 h when unset, + 720 h: 60 days by default), counted from its latest such sign-in (in memory) |
 | `mfa` (v0.22) | user | 5 wrong codes in a row → `429` for 15 min from the last one, also for the right code; a right one starts the count over | every place that takes a two-factor code (§2.5) |
 | `api` | `u:{user_id}` if cookie is a live session, else IP | 180 / min | every other mutation |
-| `msg` | same | 60 / min (plus `api`) | `POST …/messages` |
+| `msg` | same | 60 / min (plus `api`) | `POST …/messages`; a scheduled message as it goes out (§6.3a) |
 | `up` | same | 60 / hour (plus `api`) | `POST …/attachments`, `PUT /api/me/avatar`, `PUT /api/me/banner`, `PUT /api/servers/{id}/icon`, `POST /api/feedback/images` (v0.10) |
 | upload bytes | user, Postgres | 1 GiB / day → `429 quota_exceeded` | presign, avatar, banner, icon, feedback images (v0.10) |
 | `read_bulk` | user | 20 / min | `PUT /api/servers/{id}/read`, `PUT /api/messages/read-all` (`messages/workflows.rs:363-378`) |
@@ -541,7 +542,7 @@ While an export is `pending` or `running`, clients poll `GET /api/me/export` (th
 **Archive layout.** `README.txt` is always there; the other entries follow `ExportOptions` (before v0.22 all but `servers/` were always there):
 
 - `account`: `account.json`, `profile/`, `feedback.json`, `operator_messages.json`
-- `messages`: `messages/`, `reactions.json`
+- `messages`: `messages/`, `scheduled_messages.json` (v0.23, only if there are any), `reactions.json`
 - `files`: `files/`, `feedback/`
 - `servers`: `servers/`
 
@@ -568,8 +569,10 @@ account.json                                { id, email, name, username (v0.22),
 profile/avatar.<ext>, profile/banner.<ext>  uploaded images only; ext png | jpg | webp | gif | bin from the stored type
 messages/servers/<server-id>/<channel-id>.json
 messages/dms/<channel-id>.json
+scheduled_messages.json                     v0.23: { messages: [ {id, channel_id, target, created_at, send_at, failure, content,
+                                              reply_to, attachments} ] } as in §6.3a, attachments as in a channel file
 reactions.json                              [ {message_id, channel_id, emoji} ]
-files/<attachment-id>/<file name>           every file the person sent with a message
+files/<attachment-id>/<file name>           every file the person sent with a message or scheduled
 feedback.json                               the person's feedback with the replies to it (below)
 feedback/<feedback-id>.<ext>                the image of a feedback entry; ext png | jpg | webp from the stored type
 servers/<server-id>.json                    v0.22: a server the person owns (below), blocked ones included
@@ -1071,6 +1074,35 @@ Web usage (`messages/queries.ts:336-347`, `pages.ts:147-182`, `rules.ts:7`): fir
 
 Content normalisation (server): `\r\n` and `\r` → `\n`, then trim. Optimistic UI: the web inserts a `tmp:<nonce>` row and replaces it by the response or the live event carrying the same `nonce`. Reaction/edit responses should be merged only if `revision` ≥ cached revision (`messages/reactions.ts:78-90`).
 
+### 6.3a Scheduled messages (v0.23, GEL-96, `messages/scheduled.rs`)
+
+The account writes a message now and the server sends it at `send_at`. A server before v0.23 answers `GET /api/me/scheduled` with `404`; clients then hide scheduling (remove in v0.24).
+
+`Scheduled`:
+
+```json
+{ "id": "uuid", "channel_id": "uuid" | null, "target": Target, "content": "…", "attachments": [Attachment],
+  "reply_to": "uuid" | null, "send_at": ts, "created_at": ts, "failure": Failure | null }
+```
+
+- `channel_id` is `null` once the conversation is deleted.
+- `Target` is `{"kind": "channel", "server_id": uuid | null, "server_name", "channel_name"}` or `{"kind": "dm", "peer": Author | null}`. `server_id` is `null` when the author no longer sees the channel; the names are then those from when it was scheduled. `peer` is `null` once the DM is gone.
+- `failure` is set when the message could not be sent. It then stays in the list for 30 days and counts towards the 25.
+
+| Route | Body | Answer | Errors |
+|---|---|---|---|
+| `GET /api/me/scheduled` | — | `200 {"messages": Scheduled[] (by `send_at`, all conversations), "max": 25}` | 401 |
+| `POST /api/me/scheduled` | `{channel_id, send_at: ts, content, attachment_ids?, attachment_descriptions?, reply_to?, reply_mention?}`; no GIF. The files are uploaded before, as for a message (§9.1), and then no longer expire | `201 Scheduled` | as `POST …/messages`; `422 send_at: too_soon` (less than a minute ahead) or `too_late` (more than 30 days), both with 30 s of slack; `409 scheduled_full` |
+| `PATCH /api/me/scheduled/{id}` | `{content?, send_at?}`; a `send_at` also lets a failed message wait again | `200 Scheduled` | `404` sent or deleted meanwhile; `422` as above, `content: required` without text and files |
+| `DELETE /api/me/scheduled/{id}` | — | `204`; its files go with it | `404` sent or deleted meanwhile |
+| `POST /api/me/scheduled/{id}/send` | — | `201 Message`, also for a failed one | `404` sent or deleted meanwhile, or no access to the conversation; otherwise as `POST …/messages`. A refused one stays as it was |
+
+A worker looks every second for messages whose time has come and sends them through the steps of `POST …/messages`, so rights, timeouts, blocks, the mention limit and the `msg` bucket are those of that moment, and `created_at` is the time it went out. A rate limit or a server fault is tried again until 24 h after `send_at`; a message missed while the server was down goes out within the same 24 h.
+
+`Failure`: `no_access` (conversation gone, or the author left, was kicked or no longer sees it), `no_permission` (no right to write or send files there, also a timeout or waiting period), `blocked` (the author blocks the peer), `peer_deleted`, `server_blocked`, `message_request` (not accepted yet, used up, or not plain text), `account_inactive` (deactivated, disabled or under deletion at that time), `files` (a file is gone or refused), `too_late` (not sent within 24 h), `rejected` (anything else, such as too many mentions).
+
+Every change, one by the worker included, sends `{"op":"sc"}` to the account's sockets (protocol-gateway §3).
+
 ### 6.4 Search and context (`messages/workflows.rs:438-545`; web `messages/search.ts`)
 
 | Method & path | Request | Success | Errors |
@@ -1150,7 +1182,7 @@ Limits (`attachments/validate.rs`; web `messages/rules.ts`): file ≤ the server
    - `ATTACHMENT_DELIVERY=redirect` (default): `upload_url` is a presigned MinIO URL on another origin, valid 600 s (`storage.rs:23`), `headers` = `Content-Type`, `Content-Length`.
    - `ATTACHMENT_DELIVERY=proxy`: `upload_url = "/api/attachments/{id}/upload"` (relative, same origin) and `headers` additionally contains `X-CSRF-Token` copied from the presign request (`attachments/mod.rs:157-173`).
    Errors: `send_files`; `422 filename: required|too_long|invalid`, `content_type: required` (before v0.23 also `invalid`), `size: required (≤0)|too_long (over the file limit)`; `429` up bucket / `quota_exceeded` (bytes are reserved now).
-   The pending upload expires after 1 h (`PENDING_TTL`).
+   The pending upload expires after 1 h (`PENDING_TTL`), unless a scheduled message holds it (§6.3a).
 2. `PUT {upload_url}` with the raw file bytes and **every** header from `headers` (the browser skips `Content-Length` because fetch sets it from the body; a native client must send the exact length) (`putPresigned`, `api.ts:71-109`). No cookies to MinIO. In proxy mode the request carries the session cookie and the listed `X-CSRF-Token`. Success = any 2xx (proxy answers `204`). Proxy errors: `404` (not your pending upload, older than 600 s, or proxy mode off), `422 content_type: invalid` (header ≠ stored type), `422 size: invalid` (Content-Length or body length ≠ declared). Web error copy (`messages/api.ts:93-108`): timeout (120 s) `Der Upload hat zu lange gedauert und wurde abgebrochen.`, abort `Der Upload wurde abgebrochen.`, any other fetch failure → `ApiError("network")` = `Keine Verbindung zum Server.`, non-2xx `Der Upload ist fehlgeschlagen.` (the response body is not read).
 3. `POST /api/channels/{id}/messages` with `attachment_ids` in the order they should appear. The server HEADs each object and checks size and magic bytes (`mismatch`).
    For pictures (`image/jpeg|png|gif|webp`) the server then reads the whole file once (`attachments/media.rs`, `prepare`): it removes privacy metadata from the original in place, without re-encoding (`attachments/metadata.rs`: GPS/EXIF except the orientation, XMP, IPTC, comments, MPF and data after the JPEG's end such as motion-photo video; PNG and WebP keep only the chunks that draw the picture, so text chunks, XMP, `tIME` and C2PA go; GIF XMP extensions; ICC profiles stay), so the bound attachment's `size` can be smaller than the upload's. HEIC/HEIF (`image/heic|heif`, stored as plain files, never decoded) keep their size: the `Exif` item and XMP items are overwritten with zeros in place.
@@ -1398,6 +1430,9 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | POST | /api/auth/sessions/revoke-others | yes (v0.15) | 2.4 |
 | DELETE | /api/me | yes (v0.10) | 3.4 |
 | GET, POST | /api/me/export | yes (v0.10) | 3.4 |
+| GET, POST | /api/me/scheduled | yes (v0.23) | 6.3a |
+| PATCH, DELETE | /api/me/scheduled/{id} | yes (v0.23) | 6.3a |
+| POST | /api/me/scheduled/{id}/send | yes (v0.23) | 6.3a |
 | GET | /api/me/export/download | link (v0.10) | 3.4 |
 | POST | /api/servers/{id}/transfer | yes (v0.10) | 4.2 |
 | GET | /api/feedback/status | yes (v0.10) | 3.5 |

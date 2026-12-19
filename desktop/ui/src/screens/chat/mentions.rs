@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use gelabber_client::{
-    ChannelKind, Permission, RoleColor, ServerDetail, ServerEmoji, ServerRole, State,
+    Channel, ChannelKind, Permission, RoleColor, ServerDetail, ServerEmoji, ServerRole, State,
 };
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
@@ -163,17 +163,35 @@ impl Suggestion {
     }
 }
 
-/// Every name a server's tokens may carry, by [`Member::key`]: its
-/// members', its roles' and its emoji's.
-pub fn server_names(detail: &ServerDetail) -> HashMap<String, String> {
+/// What names in a server's drafts can mean: every member, role, channel
+/// and emoji.
+pub fn server_members(detail: &ServerDetail) -> Vec<Member> {
     detail
         .members
         .iter()
-        .map(|m| Member::person(m.user_id, m.name.clone()))
+        .map(Member::of_server)
         .chain(detail.roles.iter().map(Member::role))
+        .chain(server_channels(detail))
         .chain(detail.own_emoji().iter().map(Member::emoji))
-        .map(|m| (m.key(), m.name))
         .collect()
+}
+
+/// What the `@…`, `#…` and `:…` suggestions offer in `channel`
+/// (`mentionable`): who sees it, the roles this account mentions with effect,
+/// and the server's channels and emoji.
+pub fn mentionable(detail: &ServerDetail, channel: &Channel) -> Vec<Member> {
+    crate::screens::shell::access::members_who_see(detail, channel)
+        .into_iter()
+        .map(Member::of_server)
+        .chain(offered_roles(detail))
+        .chain(server_channels(detail))
+        .chain(detail.own_emoji().iter().map(Member::emoji))
+        .collect()
+}
+
+/// Every name a server's tokens may carry, by [`Member::key`].
+pub fn server_names(detail: &ServerDetail) -> HashMap<String, String> {
+    names(&server_members(detail))
 }
 
 /// The roles whose `@Name` the suggestions offer (GEL-107): those this

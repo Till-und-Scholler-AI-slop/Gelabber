@@ -102,6 +102,10 @@ pub enum ConfirmAction {
     Block {
         user: Uuid,
     },
+    /// Deletes a scheduled message (GEL-96).
+    DeleteScheduled {
+        id: Uuid,
+    },
     /// Opens a link to another site (GEL-161); with `trust` its domain
     /// opens without asking from then on.
     OpenLink {
@@ -750,6 +754,9 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, action: &ConfirmAction) {
             .friend_action(gelabber_client::FriendAction::Remove, user),
         ConfirmAction::RegenerateFriendCode => app.client.regenerate_friend_code(),
         ConfirmAction::Block { user } => app.client.block_user(user),
+        ConfirmAction::DeleteScheduled { id } => app
+            .client
+            .change_scheduled(id, gelabber_client::ScheduledChange::Delete),
         ConfirmAction::OpenLink { ref link, trust } => {
             if trust {
                 prefs::update(ctx, |p| {

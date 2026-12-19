@@ -12,10 +12,12 @@ mod mentions;
 mod messages;
 mod operator;
 mod reports;
+mod scheduled;
 mod servers;
 mod session;
 mod voice;
 
+pub use scheduled::ScheduledChange;
 use uuid::Uuid;
 
 use crate::Client;

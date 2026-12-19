@@ -102,6 +102,7 @@ import { isMuted } from "../messages/notifyLevel.ts";
 import "./chat.css";
 import { Composer } from "./Composer.tsx";
 import { useBlockedIds } from "../blocks/queries.ts";
+import { ScheduledLine } from "../scheduled/ScheduledLine.tsx";
 import { blocks as blocksCatalog } from "../i18n/catalogs/blocks.ts";
 import { MessageRow } from "./MessageRow.tsx";
 import { clearEditDrafts, editLast, openEdit, saveEdit } from "./editDrafts.ts";
@@ -964,6 +965,7 @@ export function MessagePane({
           />
         ) : null}
         {footer}
+        <ScheduledLine channelId={channelId} />
         <div className="lr-toast-space" />
         {composerSlot ?? (
           <Composer

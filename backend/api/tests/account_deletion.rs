@@ -494,6 +494,14 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
+    sqlx::query(
+        "INSERT INTO scheduled_messages (author_id, content, reply_mention, send_at, next_attempt) \
+         VALUES ($1, 'später', true, now() + interval '1 day', now() + interval '1 day')",
+    )
+    .bind(ada_id)
+    .execute(&pool)
+    .await
+    .unwrap();
     sqlx::query("INSERT INTO user_totp (user_id, secret_enc) VALUES ($1, '\\x00')")
         .bind(ada_id)
         .execute(&pool)
@@ -547,6 +555,10 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
         (
             "SELECT COUNT(*) FROM gif_favourites WHERE user_id = $1",
             "favourite GIFs",
+        ),
+        (
+            "SELECT COUNT(*) FROM scheduled_messages WHERE author_id = $1",
+            "scheduled messages",
         ),
     ] {
         assert_eq!(count(&pool, sql, ada_id).await, 0, "{what}");

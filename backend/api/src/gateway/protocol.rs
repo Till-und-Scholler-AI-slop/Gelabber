@@ -801,6 +801,10 @@ pub enum ServerFrame {
     /// blocked person is not told.
     #[serde(rename = "bl")]
     Blocks,
+    /// The account's scheduled messages changed (GEL-96): one was added,
+    /// edited, deleted, sent or failed. Fetch `/api/me/scheduled` again.
+    #[serde(rename = "sc")]
+    Scheduled,
     /// What waits for the operators changed (GEL-172): a report was filed
     /// or closed, a feedback entry opened, was done or deleted. Fetch
     /// `/api/operator` again. Only to the operators' sockets.
@@ -1225,6 +1229,8 @@ pub enum UserFrame {
     },
     #[serde(rename = "bl")]
     Blocks,
+    #[serde(rename = "sc")]
+    Scheduled,
     #[serde(rename = "oc")]
     OperatorCounts,
     #[serde(rename = "om")]
@@ -1277,6 +1283,7 @@ impl UserFrame {
             UserFrame::Friends { n } => ServerFrame::Friends { n },
             UserFrame::MessageRequests { n } => ServerFrame::MessageRequests { n },
             UserFrame::Blocks => ServerFrame::Blocks,
+            UserFrame::Scheduled => ServerFrame::Scheduled,
             UserFrame::OperatorCounts => ServerFrame::OperatorCounts,
             UserFrame::OperatorMessage { m } => ServerFrame::OperatorMessage { m },
             UserFrame::Notifiers { front, native } => ServerFrame::Notifiers { front, native },
@@ -1931,6 +1938,7 @@ mod tests {
                 r#"{"op":"mr","n":{"k":"accepted","u":{"id":"00000000-0000-0000-0000-000000000004","name":"Tom","username":"tom","avatar_url":"/avatars/t.png"},"c":"00000000-0000-0000-0000-000000000001"}}"#,
             ),
             (super::UserFrame::Blocks, r#"{"op":"bl"}"#),
+            (super::UserFrame::Scheduled, r#"{"op":"sc"}"#),
             (super::UserFrame::OperatorCounts, r#"{"op":"oc"}"#),
             (
                 super::UserFrame::OperatorMessage { m: None },

@@ -853,6 +853,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                                 label,
                                 icon: Some(*icon),
                                 hint: hint.as_deref(),
+                                aside: None,
                                 danger: false,
                                 disabled: false,
                                 checked: None,
@@ -1066,6 +1067,8 @@ pub(crate) struct RowLook<'a> {
     pub label: &'a str,
     pub icon: Option<Icon>,
     pub hint: Option<&'a str>,
+    /// As `hint`, but small at the right of the label's line.
+    pub aside: Option<&'a str>,
     pub danger: bool,
     pub disabled: bool,
     /// A radio entry: whether it is the one set.
@@ -1102,6 +1105,7 @@ fn leaf_row(ui: &mut Ui, id: Id, leaf: &Leaf, width: f32) -> Option<egui::Respon
                 label,
                 icon: *icon,
                 hint: hint.as_deref(),
+                aside: None,
                 danger: *danger,
                 disabled: *disabled,
                 checked: None,
@@ -1116,6 +1120,7 @@ fn leaf_row(ui: &mut Ui, id: Id, leaf: &Leaf, width: f32) -> Option<egui::Respon
                 label,
                 icon: None,
                 hint: None,
+                aside: None,
                 danger: false,
                 disabled: false,
                 checked: Some(*checked),
@@ -1158,7 +1163,7 @@ pub(crate) fn row(ui: &mut Ui, id: Id, look: RowLook<'_>, width: f32) -> egui::R
         info
     });
     // The hint is the entry's description (`aria-describedby`), not its name.
-    if let Some(hint) = look.hint {
+    if let Some(hint) = look.hint.or(look.aside) {
         ui.ctx()
             .accesskit_node_builder(id, |node| node.set_description(hint));
     }
@@ -1203,6 +1208,11 @@ pub(crate) fn row(ui: &mut Ui, id: Id, look: RowLook<'_>, width: f32) -> egui::R
             h.paint(painter, pos2(x, top + label.height()));
         }
         None => paint_mid(painter, &label, x, rect.center().y),
+    }
+    if let Some(aside) = look.aside {
+        let aside = Block::single(ui, aside, text::META, c.muted);
+        let x = rect.right() - 10.0 - aside.width();
+        paint_mid(painter, &aside, x, rect.center().y);
     }
     if look.expanded.is_some() {
         icons::paint_turned(

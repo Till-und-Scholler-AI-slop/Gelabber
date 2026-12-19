@@ -83,7 +83,7 @@ impl Client {
     /// Changes the pending row `nonce` of `channel` for the delivery that
     /// has it on its way. `None`: it is not any more, the live event
     /// confirmed it or the user stopped it meanwhile.
-    fn update_pending(
+    pub(super) fn update_pending(
         &self,
         epoch: u64,
         channel: Uuid,
@@ -147,6 +147,26 @@ impl Client {
         Some(Ok(ids))
     }
 
+    /// [`Self::upload_files`] until "Abbrechen" stops it: `None` then, as
+    /// once the row is not on its way any more.
+    pub(super) async fn uploads_of(
+        &self,
+        epoch: u64,
+        pending: &PendingMessage,
+    ) -> Option<Result<Vec<Uuid>, (SendStage, ApiError)>> {
+        if !pending.uploading() {
+            return Some(Ok(pending.uploaded.clone()));
+        }
+        let stop = self.upload_started(pending.nonce);
+        let uploaded = tokio::select! {
+            biased;
+            () = stop.notified() => None,
+            uploaded = self.upload_files(epoch, pending) => uploaded,
+        };
+        self.upload_ended(pending.nonce, &stop);
+        uploaded
+    }
+
     /// Uploads the files (a retry continues after those that arrived),
     /// then binds them: each stage is kept on the row, so a failure names
     /// where it stopped (`sendMessageAttempt`). A send the missing
@@ -155,19 +175,7 @@ impl Client {
         let epoch = self.epoch();
         let http = self.http().clone();
         let (channel, nonce) = (pending.channel_id, pending.nonce);
-        let uploaded = if pending.uploading() {
-            let stop = self.upload_started(nonce);
-            let uploaded = tokio::select! {
-                biased;
-                () = stop.notified() => None,
-                uploaded = self.upload_files(epoch, &pending) => uploaded,
-            };
-            self.upload_ended(nonce, &stop);
-            uploaded
-        } else {
-            Some(Ok(pending.uploaded.clone()))
-        };
-        let result = match uploaded {
+        let result = match self.uploads_of(epoch, &pending).await {
             None => return Delivery::Stopped,
             Some(Err(failure)) => Err(failure),
             Some(Ok(ids)) => {
@@ -177,24 +185,9 @@ impl Client {
                 if bound.is_none() {
                     return Delivery::Stopped;
                 }
-                let attachment_descriptions = pending
-                    .files
-                    .iter()
-                    .zip(&ids)
-                    .filter_map(|(file, id)| {
-                        let text = file.description.as_deref()?.trim();
-                        (!text.is_empty()).then(|| (*id, text.to_owned()))
-                    })
-                    .collect();
-                let reply = pending.reply.as_ref();
                 let body = NewMessage {
-                    content: pending.content.clone(),
-                    attachment_ids: pending.gif.is_none().then_some(ids),
-                    attachment_descriptions,
-                    gif: pending.gif.as_ref().map(|g| g.pick.clone()),
-                    reply_to: reply.map(|r| r.id),
-                    reply_mention: reply.map(|r| r.mention),
                     nonce: Some(nonce),
+                    ..pending.body(ids)
                 };
                 // A repeated nonce answers 200 with the message saved
                 // before: the same as a 201 here.
@@ -344,7 +337,7 @@ impl Client {
 
     /// One notice naming each instance cap the server applied to a
     /// message just sent or edited (GEL-154); none without one.
-    fn say_dropped(&self, dropped: &[DroppedMention]) {
+    pub(super) fn say_dropped(&self, dropped: &[DroppedMention]) {
         let said: Vec<&str> = [DroppedMention::Named, DroppedMention::Everyone]
             .into_iter()
             .filter(|cap| dropped.contains(cap))

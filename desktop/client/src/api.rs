@@ -1303,6 +1303,47 @@ impl Http {
         .await
     }
 
+    /// The scheduled messages (GEL-96); `None` from a server before v0.23,
+    /// which has none (remove in v0.24).
+    pub async fn scheduled(&self) -> Result<Option<ScheduledList>> {
+        match self.get("/me/scheduled").await {
+            Err(error) if error.code() == "not_found" => Ok(None),
+            list => list.map(Some),
+        }
+    }
+
+    pub async fn schedule_message(&self, body: &NewScheduled) -> Result<Scheduled> {
+        self.send(Method::POST, "/me/scheduled", body).await
+    }
+
+    /// Changes what is given.
+    pub async fn edit_scheduled(
+        &self,
+        id: Uuid,
+        content: Option<&str>,
+        send_at: Option<Timestamp>,
+    ) -> Result<Scheduled> {
+        let mut body = serde_json::Map::new();
+        if let Some(content) = content {
+            body.insert("content".into(), json!(content));
+        }
+        if let Some(at) = send_at {
+            body.insert("send_at".into(), json!(at));
+        }
+        self.send(Method::PATCH, &format!("/me/scheduled/{id}"), &body)
+            .await
+    }
+
+    pub async fn delete_scheduled(&self, id: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/me/scheduled/{id}"))
+            .await
+    }
+
+    pub async fn send_scheduled(&self, id: Uuid) -> Result<Sent> {
+        self.send_empty(Method::POST, &format!("/me/scheduled/{id}/send"))
+            .await
+    }
+
     pub async fn delete_message(&self, id: Uuid) -> Result<()> {
         self.send_empty(Method::DELETE, &format!("/messages/{id}"))
             .await

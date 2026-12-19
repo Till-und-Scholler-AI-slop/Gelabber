@@ -602,6 +602,22 @@ fn session_buckets(
     )
 }
 
+/// Counts one message of `user_id` that [`gate`] did not see as one: a
+/// scheduled one (`messages::scheduled`).
+pub fn message(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
+    check(
+        &state.limiter,
+        "msg",
+        &actor_key(Some(user_id), ""),
+        state.limits.msg_per_min,
+        MINUTE,
+    )
+    .map_err(|(bucket, retry_after)| {
+        state.metrics.rate_limited(bucket);
+        ApiError::RateLimited { retry_after }
+    })
+}
+
 /// Requests that store a file and count in the `up` bucket.
 fn is_upload(method: &Method, path: &str) -> bool {
     (*method == Method::POST && path.ends_with("/attachments"))

@@ -244,6 +244,7 @@ impl Client {
             ServerFrame::Friends { n } => self.friends_changed(n),
             ServerFrame::MessageRequests { n } => self.dm_requests_changed(n),
             ServerFrame::Blocks => self.blocks_changed(),
+            ServerFrame::Scheduled => self.load_scheduled(),
             ServerFrame::Notifiers { front, native } => {
                 self.write(|s| s.notifiers = Notifiers { front, native });
             }
@@ -424,6 +425,8 @@ impl Client {
         self.write(|s| s.operator_changes += 1);
         // So were handled reports and new flags.
         self.load_report_notices();
+        // Likewise `sc`: scheduled messages went out or failed (GEL-96).
+        self.load_scheduled();
         self.reload_flag_counts();
         let http = self.http().clone();
         let epoch = self.epoch();

@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 
+use chrono::{DateTime, Utc};
 use egui::{Event, Id, Key, Modifiers, Pos2, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
@@ -92,10 +93,12 @@ pub enum Answer {
 /// sends.
 pub struct Question {
     pub draft: String,
+    /// When the message is to go out; `None` sends it now.
+    pub at: Option<DateTime<Utc>>,
     reach: Reach,
     /// The bar as the last frame drew it.
     bar: f32,
-    /// "Senden" takes the keyboard with the next frame.
+    /// "Senden" ("Planen") takes the keyboard with the next frame.
     focus: bool,
 }
 
@@ -104,9 +107,10 @@ const GAP: f32 = 8.0;
 const PAD: f32 = 6.0;
 
 impl Question {
-    pub fn new(draft: String, reach: Reach) -> Self {
+    pub fn new(draft: String, reach: Reach, at: Option<DateTime<Utc>>) -> Self {
         Self {
             draft,
+            at,
             reach,
             bar: control::SM + 2.0 * PAD,
             focus: true,
@@ -124,9 +128,11 @@ impl Question {
         let theme = Theme::of(ui.ctx());
         let c = theme.c;
         let edit = Button::new(texts::composer_notifies_edit()).small().ghost();
-        let send = Button::new(texts::composer_notifies_send())
-            .small()
-            .primary();
+        let send = match self.at {
+            Some(_) => texts::schedule_confirm(),
+            None => texts::composer_notifies_send(),
+        };
+        let send = Button::new(send).small().primary();
         let (edit_w, send_w) = (edit.natural_width(ui), send.natural_width(ui));
         let buttons = edit_w + GAP + send_w;
         let label = self.reach.text();

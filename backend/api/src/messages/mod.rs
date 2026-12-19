@@ -48,6 +48,7 @@ mod inbox;
 pub mod mentions;
 pub mod reactions;
 pub mod replies;
+pub mod scheduled;
 pub mod tokens;
 pub mod validate;
 mod workflows;
@@ -98,6 +99,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/messages/{id}/previews", delete(suppress_previews))
         .merge(workflows::router())
         .merge(inbox::router())
+        .merge(scheduled::router())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -426,8 +428,10 @@ async fn create_message(
 ) -> Result<Response, ApiError> {
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
     access.require_send()?;
+    let own_host = previews::request_host(&headers);
     let Some(nonce) = body.nonce else {
-        return send_message(state, user, channel_id, access, headers, body).await;
+        let sent = send_message(state, user, channel_id, access, own_host, body, None).await?;
+        return Ok((StatusCode::CREATED, Json(sent)).into_response());
     };
     // A send repeated by a client that could not tell whether the first
     // one arrived (GEL-306) answers with that message, before the checks
@@ -436,7 +440,7 @@ async fn create_message(
     if let Some(sent) = sent_before(&db, channel_id, author, nonce).await? {
         return Ok(Json(sent).into_response());
     }
-    match send_message(state, user, channel_id, access, headers, body).await {
+    match send_message(state, user, channel_id, access, own_host, body, None).await {
         // The same attempt, sent again while this one ran, was written
         // first; the unique index fails this insert, or its uploads are
         // bound already.
@@ -444,19 +448,39 @@ async fn create_message(
             Some(sent) => Ok(Json(sent).into_response()),
             None => Err(err),
         },
-        created => created,
+        Ok(sent) => Ok((StatusCode::CREATED, Json(sent)).into_response()),
     }
 }
 
-/// A new message: `201 Created`.
-async fn send_message(
-    state: AppState,
-    user: User,
+/// The parts of a [`CreateBody`] that [`check_draft`] let through.
+struct Checked {
+    content: String,
+    attachment_ids: Vec<Uuid>,
+    descriptions: Vec<(Uuid, Option<String>)>,
+    gif: Option<Gif>,
+}
+
+impl Checked {
+    fn draft(&self) -> crate::dms::request::Draft<'_> {
+        crate::dms::request::Draft {
+            content: &self.content,
+            files: !self.attachment_ids.is_empty(),
+            gif: self.gif.is_some(),
+        }
+    }
+}
+
+/// What a new message has to pass before anything is written or a limit is
+/// used up, for one sent now and for one to be scheduled (GEL-96). `held`
+/// is the scheduled message whose files these are, when it is being sent.
+async fn check_draft(
+    state: &AppState,
+    user: &User,
     channel_id: Uuid,
-    access: MessagingChannel,
-    headers: HeaderMap,
-    body: CreateBody,
-) -> Result<Response, ApiError> {
+    access: &MessagingChannel,
+    body: &CreateBody,
+    held: Option<Uuid>,
+) -> Result<Checked, ApiError> {
     let mut errors = FieldErrors::new();
     let content = validate::content_optional(&body.content, &mut errors);
     let attachment_ids =
@@ -468,7 +492,7 @@ async fn send_message(
     let attachment_ids = attachment_ids.expect("validated");
     let descriptions = descriptions.expect("validated");
     // Before anything is spent: the uploads stay, no `@everyone` is used.
-    within_mention_limit(&state.db, &access, &content).await?;
+    within_mention_limit(&state.db, access, &content).await?;
     if descriptions
         .iter()
         .any(|(id, _)| !attachment_ids.contains(id))
@@ -489,7 +513,7 @@ async fn send_message(
     // Resolving asks Klipy (up to its 8 s timeout) before the channel lock
     // is taken, so a slow provider holds only this request, not the channel.
     let gif = match &body.gif {
-        Some(pick) => Some(resolve_gif(&state, user.id, pick, &attachment_ids).await?),
+        Some(pick) => Some(resolve_gif(state, user.id, pick, &attachment_ids).await?),
         None => None,
     };
     if content.is_empty() && attachment_ids.is_empty() && gif.is_none() {
@@ -509,10 +533,11 @@ async fn send_message(
         channel_id,
         user.id,
         &attachment_ids,
+        held,
     )
     .await
     {
-        discard_uploads(&state, channel_id, user.id, &attachment_ids).await;
+        discard_uploads(state, channel_id, user.id, &attachment_ids).await;
         return Err(err);
     }
     // Alt texts only for pictures, also before the mentions, so a send that
@@ -533,6 +558,34 @@ async fn send_message(
             )])));
         }
     }
+    Ok(Checked {
+        content,
+        attachment_ids,
+        descriptions,
+        gif,
+    })
+}
+
+/// Writes a new message and tells everyone. `own_host` is the instance's
+/// host name, whose links get no preview. `due` is the scheduled message
+/// this one is (GEL-96): its row goes in the same transaction.
+async fn send_message(
+    state: AppState,
+    user: User,
+    channel_id: Uuid,
+    access: MessagingChannel,
+    own_host: Option<String>,
+    body: CreateBody,
+    due: Option<&scheduled::Due>,
+) -> Result<Written, ApiError> {
+    let held = due.map(|due| due.id);
+    let checked = check_draft(&state, &user, channel_id, &access, &body, held).await?;
+    let Checked {
+        content,
+        attachment_ids,
+        descriptions,
+        gif,
+    } = &checked;
     let reply_mention = body.reply_mention.unwrap_or(true);
     let replied = match body.reply_to {
         Some(id) if reply_mention => {
@@ -546,7 +599,7 @@ async fn send_message(
         &state,
         &access,
         user.id,
-        &content,
+        content,
         mentions::Granted::default(),
         replied,
     )
@@ -554,7 +607,7 @@ async fn send_message(
     {
         Ok(mentioned) => mentioned,
         Err(err) => {
-            discard_uploads(&state, channel_id, user.id, &attachment_ids).await;
+            discard_uploads(&state, channel_id, user.id, attachment_ids).await;
             return Err(err);
         }
     };
@@ -565,13 +618,16 @@ async fn send_message(
     if !attachment_ids.is_empty() {
         access.require_send_files()?;
     }
+    if let Some(due) = due {
+        due.claim(&mut tx).await?;
+    }
     let gate = match &access {
         MessagingChannel::Dm { .. } => {
-            match crate::dms::request::gate(&mut tx, channel_id, user.id, &draft).await {
+            match crate::dms::request::gate(&mut tx, channel_id, user.id, &checked.draft()).await {
                 Ok(gate) => gate,
                 Err(err) => {
                     tx.rollback().await?;
-                    discard_uploads(&state, channel_id, user.id, &attachment_ids).await;
+                    discard_uploads(&state, channel_id, user.id, attachment_ids).await;
                     return Err(err);
                 }
             }
@@ -598,7 +654,7 @@ async fn send_message(
     )
     .bind(channel_id)
     .bind(user.id)
-    .bind(&content)
+    .bind(content)
     .bind(gif.as_ref().map(sqlx::types::Json))
     .bind(&mentioned.users)
     .bind(mentioned.everyone)
@@ -612,12 +668,13 @@ async fn send_message(
     .fetch_one(&mut *tx)
     .await?;
     let bound =
-        attachments::bind_to_message(&mut tx, row.id, channel_id, user.id, &attachment_ids).await;
+        attachments::bind_to_message(&mut tx, row.id, channel_id, user.id, attachment_ids, held)
+            .await;
     let bound = match bound {
         Ok(bound) => bound,
         Err(err) => {
             tx.rollback().await?;
-            discard_uploads(&state, channel_id, user.id, &attachment_ids).await;
+            discard_uploads(&state, channel_id, user.id, attachment_ids).await;
             return Err(err);
         }
     };
@@ -626,9 +683,12 @@ async fn send_message(
     let bound = if descriptions.is_empty() {
         bound
     } else {
-        attachments::describe(&mut tx, row.id, &descriptions).await?;
-        with_descriptions(bound, &descriptions)
+        attachments::describe(&mut tx, row.id, descriptions).await?;
+        with_descriptions(bound, descriptions)
     };
+    if let Some(due) = due {
+        due.remove(&mut tx).await?;
+    }
     if let MessagingChannel::Server { member, .. } = &access {
         crate::servers::membership::touch(&mut tx, member.server.id, user.id).await?;
     }
@@ -699,15 +759,14 @@ async fn send_message(
                 channel_id,
                 server_id: access.event_server_id(),
                 urls: preview_urls(&message.content),
-                own_host: previews::request_host(&headers),
+                own_host,
             },
         );
     }
-    let written = Written {
+    Ok(Written {
         message,
         dropped_mentions: mentioned.dropped,
-    };
-    Ok((StatusCode::CREATED, Json(written)).into_response())
+    })
 }
 
 /// `422 too_many_mentions` for a server message naming more users and

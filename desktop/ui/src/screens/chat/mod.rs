@@ -4,6 +4,7 @@
 
 pub(crate) mod alt_text;
 pub(crate) mod attachments;
+mod calendar;
 pub mod clipboard;
 mod code_tokens;
 mod commands;
@@ -37,6 +38,7 @@ pub(crate) mod pictures;
 mod place;
 mod reactions;
 mod row;
+pub(crate) mod schedule;
 mod search;
 mod start_note;
 mod suggest;
@@ -690,7 +692,13 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         mentionable: &conv.mentionable,
         page_height: page.height(),
         limits: client.with_state(attachment_limits),
+        schedules: client
+            .with_state(|s| s.scheduled.is_some())
+            .then(|| client.http().server_now()),
     };
+    for (id, state) in &mut chat.composers {
+        schedule::settle(state, client, *id);
+    }
     let composer_state = chat.composers.entry(channel).or_default();
     settle_reply(ui.ctx(), composer_state, client, channel);
     // A message request (#563): the peer's waits for an answer in a bar
@@ -724,6 +732,13 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             page.width() - 2.0 * composer_inset,
         ) + note_h
     };
+    // How many messages are scheduled here, over whatever is below.
+    let scheduled = if conv.preview {
+        schedule::Line::default()
+    } else {
+        schedule::Line::of(client, channel)
+    };
+    let composer_h = composer_h + scheduled.height();
     // `.lr-toast-space` between the typing bar and the composer.
     let toasts = crate::toasts::space(ui.ctx());
     let room = toasts + toasts.min(12.0);
@@ -887,7 +902,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     crate::screens::voice::floating::set_floor(ui.ctx(), typing_rect.top(), composer_field);
 
     // Composer.
-    let composer_rect = Rect::from_min_max(pos2(page.left(), page.bottom() - composer_h), page.max);
+    let line_rect = Rect::from_min_size(
+        pos2(page.left(), page.bottom() - composer_h),
+        vec2(page.width(), scheduled.height()),
+    );
+    let composer_rect = Rect::from_min_max(line_rect.left_bottom(), page.max);
     let composer_state = chat.composers.entry(channel).or_default();
     let composer_actions = match (&conv.closed, incoming) {
         (Some(Closed::Blocked(dm)), _) => {
@@ -929,6 +948,17 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             )
         }
     };
+    if scheduled.height() > 0.0 {
+        // The toasts sit above it, as above the composer.
+        crate::toasts::set_anchor(ui.ctx(), line_rect.union(composer_rect));
+        match scheduled.show(ui, line_rect.shrink2(vec2(composer_inset, 0.0)), channel) {
+            Some(schedule::Pressed::ShowList) => {
+                crate::screens::shell::overlays::open_scheduled(ui.ctx());
+            }
+            Some(schedule::Pressed::StopUpload) => client.stop_scheduling(channel),
+            None => {}
+        }
+    }
     // `.lr-message-pane.is-drop-target`: a dashed accent outline 6px inside.
     if composer::dropping(ui.ctx(), &composer_input) {
         let r = page.shrink(6.0 + 1.0);
@@ -1071,6 +1101,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                     Err(why) => app.toasts.notify(why.text()),
                 }
             }
+            ComposerAction::Schedule {
+                text,
+                reply,
+                files,
+                at,
+            } => client.schedule_message(channel, &text, files, reply, at),
             ComposerAction::Typing(text) => client.typing_input(channel, &text),
             ComposerAction::StopTyping => client.stop_typing(),
             ComposerAction::EditLast => {
@@ -1291,6 +1327,8 @@ mod tests_jumps;
 mod tests_links;
 #[cfg(test)]
 mod tests_moderation;
+#[cfg(test)]
+mod tests_schedule;
 #[cfg(test)]
 mod tests_uploads;
 

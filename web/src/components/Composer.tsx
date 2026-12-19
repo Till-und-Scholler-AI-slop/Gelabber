@@ -13,6 +13,7 @@ import {
   type ChangeEvent,
   type FormEvent,
   type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   type Ref,
   type RefObject,
 } from "react";
@@ -100,6 +101,10 @@ import { useMediaQuery } from "./useMediaQuery.ts";
 import { useFileNote } from "./useFileNote.ts";
 import type { TextCommands } from "./useTextCommands.ts";
 import { usePresenceStore } from "../ws/live.ts";
+import { useScheduling } from "../scheduled/schedule.ts";
+import { ScheduleSend } from "../scheduled/ScheduleSend.tsx";
+import { TimeDialog as ScheduleDialog } from "../scheduled/TimeDialog.tsx";
+import { SchedulingProgress } from "../scheduled/SchedulingProgress.tsx";
 
 export function Composer({
   handle,
@@ -276,13 +281,15 @@ export function Composer({
     text: string;
   } | null>(null);
   const longPaste = pasted?.channelId === channelId ? pasted.text : null;
-  // The message that waits for "Senden" in the question whether it should
-  // notify so many people; the next edit drops it.
+  // The message that waits for "Senden" or "Planen" in the question whether
+  // it should notify so many people; the next edit drops it.
   const [asked, setAsked] = useState<{
     channelId: string;
     draft: string;
     plan: Plan;
     reach: Reach;
+    /** When it is to go out; none sends it now. */
+    sendAt?: Date;
     /** Counts the times it was asked. */
     n: number;
   } | null>(null);
@@ -339,15 +346,21 @@ export function Composer({
           !commandName(draft)
         ? "draft"
         : null;
+  const scheduling = useScheduling(channelId);
+  const [pickingTime, setPickingTime] = useState(false);
   const blocked = (plan: Plan) =>
     !canSend ||
     !author ||
+    // What is here is being scheduled: it must not go out as well.
+    scheduling.running !== undefined ||
     plan.kind === "incomplete" ||
     (plan.kind === "send" &&
       (Boolean(errorOf(plan)) ||
         (files.length > 0 && !canSendFiles) ||
         (isEmpty(plan.text) && files.length === 0 && !attachedGif)));
   const disabled = blocked(plan);
+  // Only a message can wait, not what a command does.
+  const unschedulable = disabled || plan.kind !== "send";
 
   /** Add files to the composer's files: empty and invalid ones are left
    *  out, and so is whatever would go over the message's limits. One note
@@ -465,28 +478,34 @@ export function Composer({
     };
   }, [canSend, canSendFiles]);
 
-  /** Whom `text` notifies all at once, where the user is asked first. */
-  const reachOf = (text: string): Reach | null =>
+  /** Whom `text` notifies all at once, where the user is asked first. Who
+   * will be online when it goes out `later` is not known. */
+  const reachOf = (text: string, later = false): Reach | null =>
     keywords && serverId !== undefined
       ? massMentionReach(text, {
           memberCount: members.length,
           audience: mentionable,
           me,
-          online: usePresenceStore.getState().byServer[serverId],
+          online: later
+            ? undefined
+            : usePresenceStore.getState().byServer[serverId],
         })
       : null;
+  const ask = (plan: Plan, reach: Reach, sendAt?: Date) =>
+    setAsked((was) => ({
+      channelId,
+      draft,
+      plan,
+      reach,
+      sendAt,
+      n: (was?.n ?? 0) + 1,
+    }));
   const submit = (plan: Plan, confirmed = false) => {
     if (blocked(plan)) return;
     const reach =
       plan.kind === "send" && !confirmed ? reachOf(plan.text) : null;
     if (reach) {
-      setAsked((was) => ({
-        channelId,
-        draft,
-        plan,
-        reach,
-        n: (was?.n ?? 0) + 1,
-      }));
+      ask(plan, reach);
       return;
     }
     setAsked(null);
@@ -530,6 +549,15 @@ export function Composer({
     keepKeyboard.current = false;
   };
 
+  // A tap on "Senden" would move focus to the button and close the on-screen
+  // keyboard after every message.
+  const holdKeyboard = (event: ReactPointerEvent) => {
+    keepKeyboard.current =
+      event.pointerType !== "mouse" &&
+      document.activeElement === composerInput.current;
+    if (keepKeyboard.current) event.preventDefault();
+  };
+
   const submitReady = useWhenReady(
     emojiCodes.ready,
     `${channelId} ${draft}`,
@@ -541,6 +569,47 @@ export function Composer({
     if (!emojiCodes.ready || blocked(plan)) return false;
     submit(plan);
     return true;
+  };
+
+  // Why the last scheduling failed, also one from before this composer.
+  const { failure, takeFailure } = scheduling;
+  const sayFailure = useEffectEvent((text: string) => {
+    fileNote.show(text);
+    takeFailure();
+  });
+  useEffect(() => {
+    if (failure !== undefined) sayFailure(failure);
+  }, [failure]);
+  const scheduleAt = useRef<Date>(null);
+  const schedule = (confirmed = false) => {
+    const sendAt = scheduleAt.current;
+    if (unschedulable || attachedGif || !sendAt) return;
+    const reach = confirmed ? null : reachOf(wire, true);
+    if (reach) {
+      // The menu or the dialog gives focus back first, see below.
+      requestAnimationFrame(() => ask(plan, reach, sendAt));
+      return;
+    }
+    setAsked(null);
+    void scheduling.schedule(wire, sendAt);
+    fileNote.close();
+    setPasted(null);
+    onDraftStop?.();
+    // The menu or the dialog gives focus back to its button first, which
+    // has nothing to schedule next.
+    if (keepKeyboard.current || !window.matchMedia("(pointer: coarse)").matches)
+      requestAnimationFrame(() => composerInput.current?.focus());
+    keepKeyboard.current = false;
+  };
+  const scheduleReady = useWhenReady(
+    emojiCodes.ready,
+    `${channelId} ${draft}`,
+    () => schedule(),
+  );
+
+  const scheduleFor = (sendAt: Date) => {
+    scheduleAt.current = sendAt;
+    scheduleReady();
   };
 
   const pickGif = (pick: GifPick) => {
@@ -736,8 +805,12 @@ export function Composer({
             // Asked again, it takes the keyboard again.
             key={asked.n}
             reach={asked.reach}
+            later={asked.sendAt !== undefined}
             onSend={() => {
-              submit(asked.plan, true);
+              if (asked.sendAt) {
+                scheduleAt.current = asked.sendAt;
+                schedule(true);
+              } else submit(asked.plan, true);
               composerInput.current?.focus();
             }}
             onEdit={() => {
@@ -989,23 +1062,24 @@ export function Composer({
                 <span aria-hidden="true">GIF{/* i18n-ok */}</span>
               </button>
             ) : null}
-            <button
-              type="submit"
-              disabled={disabled}
-              aria-label={t("composer.send")}
-              title={t("composer.send")}
-              // A tap would move focus to the button and close the on-screen
-              // keyboard after every message.
-              onPointerDown={(event) => {
-                keepKeyboard.current =
-                  event.pointerType !== "mouse" &&
-                  document.activeElement === composerInput.current;
-                if (keepKeyboard.current) event.preventDefault();
-              }}
-              className="lr-composer-send"
+            <ScheduleSend
+              disabled={unschedulable}
+              withGif={attachedGif !== undefined}
+              onPointerDown={holdKeyboard}
+              onSchedule={scheduleFor}
+              onPick={() => setPickingTime(true)}
             >
-              <SendIcon size={17} />
-            </button>
+              <button
+                type="submit"
+                disabled={disabled}
+                aria-label={t("composer.send")}
+                title={t("composer.send")}
+                onPointerDown={holdKeyboard}
+                className="lr-composer-send"
+              >
+                <SendIcon size={17} />
+              </button>
+            </ScheduleSend>
           </div>
         </FieldShell>
         <div className="lr-composer-status" role="status">
@@ -1027,6 +1101,9 @@ export function Composer({
             </span>
           ) : null}
         </div>
+        {scheduling.running ? (
+          <SchedulingProgress {...scheduling.running} />
+        ) : null}
         {fileNote.text !== null ? (
           <div className="lr-composer-file-error" {...fileNote.holdProps}>
             <p role="alert" className="lr-field-error">
@@ -1082,6 +1159,13 @@ export function Composer({
         name={writeTo ?? undefined}
         onClose={() => setWriteTo(null)}
       />
+      <ScheduleDialog
+        open={pickingTime}
+        onClose={() => setPickingTime(false)}
+        title={t("schedule.menu")}
+        confirmLabel={t("schedule.confirm")}
+        onConfirm={scheduleFor}
+      />
       {editing ? (
         <AttachmentDialog
           file={editing}
@@ -1094,13 +1178,17 @@ export function Composer({
 }
 
 /** "This notifies 40 people." above the field, before an `@everyone` or
- * `@here` goes out (GEL-340). It has the keyboard: Enter sends. */
+ * `@here` goes out (GEL-340) or is scheduled. It has the keyboard: Enter
+ * sends. */
 function MassMentionBar({
   reach,
+  later,
   onSend,
   onEdit,
 }: {
   reach: Reach;
+  /** It is scheduled, not sent. */
+  later: boolean;
   onSend: () => void;
   onEdit: () => void;
 }) {
@@ -1133,7 +1221,7 @@ function MassMentionBar({
         aria-describedby={textId}
         onClick={onSend}
       >
-        {t("composer.notifiesSend")}
+        {later ? t("schedule.confirm") : t("composer.notifiesSend")}
       </Button>
     </div>
   );

@@ -43,7 +43,7 @@ import {
 
 export { isUser, reportMalformed, resetMalformedReports } from "./shapes.ts";
 
-function isAttachment(value: unknown): boolean {
+export function isAttachment(value: unknown): boolean {
   return (
     record(value) &&
     text(value.id) &&

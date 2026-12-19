@@ -34,9 +34,10 @@
 //! - **account:** `account.json`, `profile/` images, their feedback with the
 //!   replies to it in `feedback.json`, and the official messages the
 //!   operators sent them in `operator_messages.json` (GEL-191);
-//! - **messages:** their own messages per channel under `messages/` and
+//! - **messages:** their own messages per channel under `messages/`, those
+//!   not sent yet in `scheduled_messages.json` (GEL-96), and
 //!   `reactions.json`;
-//! - **files:** the files they sent under `files/` and the images of their
+//! - **files:** the files they sent or scheduled under `files/` and the images of their
 //!   feedback under `feedback/` (#542);
 //! - **servers:** the servers they own under `servers/`
 //!   ([`crate::servers::export`]).
@@ -289,13 +290,15 @@ pub async fn run_once(state: &AppState) -> Result<bool, ApiError> {
     Ok(true)
 }
 
-/// The bytes of the files the person sent and of their feedback images,
+/// The bytes of the files the person sent or scheduled and of their feedback images,
 /// all of which go into an archive with files.
 async fn sent_bytes(db: &PgPool, user_id: Uuid) -> Result<u64, ApiError> {
     let sum: i64 = sqlx::query_scalar(
         "SELECT (SELECT COALESCE(SUM(a.size_bytes), 0) \
                  FROM attachments a JOIN messages m ON m.id = a.message_id \
                  WHERE m.author_id = $1 AND a.uploader_id = $1)::bigint \
+              + (SELECT COALESCE(SUM(size_bytes), 0) FROM attachments \
+                 WHERE uploader_id = $1 AND scheduled_id IS NOT NULL)::bigint \
               + (SELECT COALESCE(SUM(image_bytes), 0) FROM feedback \
                  WHERE user_id = $1 AND image_key IS NOT NULL)::bigint",
     )
@@ -730,6 +733,9 @@ impl Archive {
         if self.options.messages || self.options.files {
             self.channels()?;
         }
+        if self.options.messages || self.options.files {
+            self.scheduled_messages()?;
+        }
         if self.options.messages {
             self.reactions()?;
         }
@@ -1061,6 +1067,68 @@ impl Archive {
             }
         }
         Ok(copied)
+    }
+
+    /// The messages that wait for their time or could not be sent (GEL-96):
+    /// their files and `scheduled_messages.json`, each if the request chose
+    /// it.
+    fn scheduled_messages(&mut self) -> Result<(), ApiError> {
+        let db = self.db.clone();
+        let scheduled =
+            self.handle
+                .block_on(crate::messages::scheduled::load(&db, self.user_id, None))?;
+        let mut copied = HashSet::new();
+        if self.options.files {
+            let files: Vec<StoredFile> = self.wait(
+                sqlx::query_as(
+                    "SELECT id, created_at, object_key, filename, size_bytes FROM attachments \
+                     WHERE uploader_id = $1 AND scheduled_id IS NOT NULL ORDER BY created_at, id",
+                )
+                .bind(self.user_id)
+                .fetch_all(&db),
+            )?;
+            for file in files {
+                let size = u64::try_from(file.size_bytes).unwrap_or(0);
+                if self.object(&file_path(file.id, &file.filename), &file.object_key, size)? {
+                    copied.insert(file.id);
+                }
+            }
+        }
+        if !self.options.messages || scheduled.is_empty() {
+            return Ok(());
+        }
+        let messages: Vec<Value> = scheduled
+            .iter()
+            .map(|message| {
+                let attachments: Vec<Value> = message
+                    .attachments
+                    .iter()
+                    .map(|file| {
+                        let path = file_path(file.id, &file.filename);
+                        json!({
+                            "id": file.id,
+                            "filename": file.filename,
+                            "content_type": file.content_type,
+                            "size_bytes": file.size,
+                            "description": file.description,
+                            "path": copied.contains(&file.id).then_some(path),
+                        })
+                    })
+                    .collect();
+                json!({
+                    "id": message.id,
+                    "channel_id": message.channel_id,
+                    "target": message.target,
+                    "created_at": message.created_at,
+                    "send_at": message.send_at,
+                    "failure": message.failure,
+                    "content": message.content,
+                    "reply_to": message.reply_to,
+                    "attachments": attachments,
+                })
+            })
+            .collect();
+        self.json("scheduled_messages.json", &json!({ "messages": messages }))
     }
 
     /// `reactions.json`: every reaction the person gave.

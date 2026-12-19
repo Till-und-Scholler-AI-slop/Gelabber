@@ -435,12 +435,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
     }
     let link_only = attachments::hides_link_text(&msg.content, &msg.previews);
     if let Some(draft) = cx.edit {
-        // As many lines as the draft wraps to inside the field's padding;
-        // past 400 the field scrolls.
-        let wrap = column - 2.0 - 18.0;
-        let job = draft.look(ui.ctx()).job(&theme, EDIT, wrap);
-        let lines = ui.fonts_mut(|f| f.layout_job(job)).rows.len().max(1) as f32;
-        let editor = (lines * EDIT.line_px() + 18.0).clamp(50.75, 400.0);
+        let editor = edit_field_height(ui, draft, column);
         // Form: margin-top 4, gap 6, then the actions line: its buttons
         // (padding 4, 12px/1.5) make it 26 tall; an error line above it.
         let error = if cx.edit_error.is_some() {
@@ -913,7 +908,7 @@ impl EditUi {
 }
 
 /// The room the editor's suggestions take above the field, with its gap.
-fn list_space(n: usize) -> f32 {
+pub fn list_space(n: usize) -> f32 {
     suggest::list_height(n) + if n > 0 { 6.0 } else { 0.0 }
 }
 
@@ -1330,27 +1325,34 @@ pub(super) fn editor_id(message: Uuid) -> egui::Id {
     egui::Id::unique(("gelabber-edit", message))
 }
 
-/// The editor with its field at `rect`, its suggestions above it and its
-/// actions below.
-fn paint_editor(
+/// What a key in an editor's field asks for.
+pub enum EditKey {
+    Save,
+    Cancel,
+}
+
+/// The text field of an editor (a message's, a scheduled message's) at
+/// `rect`, its suggestions `list` above it.
+#[allow(clippy::too_many_arguments)]
+pub fn edit_field(
     ui: &mut Ui,
-    cx: &RowCx,
+    images: &Images,
+    edit_id: egui::Id,
     rect: Rect,
+    list: &Suggestions,
+    invalid: bool,
+    me: Uuid,
     edit: Editing,
     names: Names,
-    actions: &mut Vec<RowAction>,
-) {
+) -> Option<EditKey> {
     let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let (id, error) = (cx.msg.id, cx.edit_error);
     let Editing {
         draft,
         autofocus,
         ui: state,
     } = edit;
-    let edit_id = editor_id(id);
+    let mut asked = None;
     // The list's keys before the editor's own.
-    let list = cx.edit_suggestions;
     if !list.is_empty() {
         let had_focus = ui.memory(|m| m.has_focus(edit_id) || m.had_focus_last_frame(edit_id));
         let list_rect = Rect::from_min_size(
@@ -1359,14 +1361,14 @@ fn paint_editor(
         );
         let took = state.list.show(
             ui,
-            cx.images,
+            images,
             list_rect,
             edit_id,
             list,
             had_focus,
             draft,
             &mut state.picked,
-            cx.me,
+            me,
         );
         match took {
             Some(Took::Dismissed) => ui.memory_mut(|m| m.request_focus(edit_id)),
@@ -1379,16 +1381,16 @@ fn paint_editor(
     }
     let focused = ui.memory(|m| m.has_focus(edit_id));
     // `.ui-field` (#561), the danger frame while the edit is not valid.
-    crate::widgets::field_box(ui.painter(), rect, &theme, focused, error.is_some());
+    crate::widgets::field_box(ui.painter(), rect, &theme, focused, invalid);
     // Enter saves only what may be saved; it never breaks the line.
-    if focused && ui.input_mut(|i| super::consume_plain(i, egui::Key::Enter)) && error.is_none() {
-        actions.push(RowAction::SaveEdit(id));
+    if focused && ui.input_mut(|i| super::consume_plain(i, egui::Key::Enter)) && !invalid {
+        asked = Some(EditKey::Save);
     }
     // Esc drops egui's focus before the frame runs; it was the editor's.
     if (focused || ui.memory(|m| m.had_focus_last_frame(edit_id)))
         && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
     {
-        actions.push(RowAction::CancelEdit);
+        asked = Some(EditKey::Cancel);
     }
     if focused {
         super::format_bar::keys(ui.ctx(), edit_id, draft);
@@ -1449,6 +1451,47 @@ fn paint_editor(
         state.caret_seen = Some(caret);
     }
     super::format_bar::show(ui, edit_id, inner, &output, draft);
+    asked
+}
+
+/// How tall an editor's field `width` wide is: as many lines as `draft`
+/// wraps to inside its padding; past 400 it scrolls.
+pub fn edit_field_height(ui: &Ui, draft: Draft, width: f32) -> f32 {
+    let theme = Theme::of(ui.ctx());
+    let job = draft.look(ui.ctx()).job(&theme, EDIT, width - 2.0 - 18.0);
+    let lines = ui.fonts_mut(|f| f.layout_job(job)).rows.len().max(1) as f32;
+    (lines * EDIT.line_px() + 18.0).clamp(50.75, 400.0)
+}
+
+/// The editor with its field at `rect`, its suggestions above it and its
+/// actions below.
+fn paint_editor(
+    ui: &mut Ui,
+    cx: &RowCx,
+    rect: Rect,
+    edit: Editing,
+    names: Names,
+    actions: &mut Vec<RowAction>,
+) {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let (id, error) = (cx.msg.id, cx.edit_error);
+    let edit_id = editor_id(id);
+    match edit_field(
+        ui,
+        cx.images,
+        edit_id,
+        rect,
+        cx.edit_suggestions,
+        error.is_some(),
+        cx.me,
+        edit,
+        names,
+    ) {
+        Some(EditKey::Save) => actions.push(RowAction::SaveEdit(id)),
+        Some(EditKey::Cancel) => actions.push(RowAction::CancelEdit),
+        None => {}
+    }
     // "Esc bricht ab · Enter speichert" · Abbrechen · Speichern: the
     // actions line starts 6 below the field; its text sits 4 below that.
     let mut line = rect.bottom() + 6.0;

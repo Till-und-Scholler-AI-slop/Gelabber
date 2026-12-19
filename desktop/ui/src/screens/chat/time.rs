@@ -84,6 +84,19 @@ pub fn format_clock(at: DateTime<Utc>) -> String {
     format_clock_local(local(at))
 }
 
+/// `formatSendAt`, when something to come happens: "Heute, 14:02",
+/// "Morgen, 09:00", "Mo., 21. Dez., 09:00".
+pub fn format_ahead(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    let (day, today) = (local(at).date_naive(), local(now).date_naive());
+    if day == today {
+        format!("{}, {}", texts::day_today(), format_clock(at))
+    } else if Some(day) == today.succ_opt() {
+        format!("{}, {}", texts::day_tomorrow(), format_clock(at))
+    } else {
+        format_moment(at.timestamp(), TimeStyle::Date, now)
+    }
+}
+
 /// "Mittwoch, 21. Oktober 2026 um 14:02", for tooltips.
 pub fn format_full(at: DateTime<Utc>) -> String {
     let at = local(at);
@@ -206,6 +219,9 @@ mod tests {
             format_full(at(21, 14, 2)),
             "Mittwoch, 21. Oktober 2026 um 14:02"
         );
+        assert_eq!(format_ahead(at(21, 23, 59), now), "Heute, 23:59");
+        assert_eq!(format_ahead(at(22, 0, 0), now), "Morgen, 00:00");
+        assert_eq!(format_ahead(at(23, 9, 0), now), "Fr., 23. Okt., 09:00");
         let old = Local
             .with_ymd_and_hms(2025, 3, 4, 8, 0, 0)
             .unwrap()
@@ -235,6 +251,7 @@ mod tests {
             format_full(at(21, 14, 2)),
             "Wednesday, 21 October 2026 at 14:02"
         );
+        assert_eq!(format_ahead(at(22, 9, 0), now), "Tomorrow, 09:00");
         let old = Local
             .with_ymd_and_hms(2025, 3, 4, 8, 0, 0)
             .unwrap()

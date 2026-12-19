@@ -78,10 +78,15 @@ impl Client {
             row.status = SendStatus::Failed(SendError::Stopped);
             Some(row.clone())
         })?;
+        self.wake_upload(nonce);
+        Some(stopped)
+    }
+
+    /// Ends the delivery that uploads the files of `nonce`.
+    pub(crate) fn wake_upload(&self, nonce: Uuid) {
         if let Some(stop) = self.inner.outbox.lock().uploads.remove(&nonce) {
             stop.notify_one();
         }
-        Some(stopped)
     }
 
     /// Sends the queued rows one after another. One the connection stops

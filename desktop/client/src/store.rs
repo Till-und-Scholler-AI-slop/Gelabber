@@ -369,6 +369,15 @@ pub struct State {
     pub dm_requests: Option<Vec<DirectMessage>>,
     /// Whom the user blocks (#565), newest first; `None` until read.
     pub blocks: Option<Vec<BlockedUser>>,
+    /// The account's scheduled messages (GEL-96); `None` until read, and
+    /// from a server that has none: nothing of them shows then.
+    pub scheduled: Option<ScheduledList>,
+    /// Numbered reads of the list, as for `/notice`.
+    pub(crate) scheduled_reads_sent: u64,
+    pub(crate) scheduled_read_written: u64,
+    /// What [`crate::Client::schedule_message`] has on its way, by
+    /// conversation, or why the last one failed.
+    pub scheduling: HashMap<Uuid, PendingMessage>,
     /// The account's friend code; `None` until read.
     pub friend_code: Option<String>,
     pub channels: HashMap<Uuid, ChannelMessages>,
@@ -547,15 +556,20 @@ impl State {
             .any(|h| h.pending.iter().any(|p| p.status == SendStatus::Queued))
     }
 
-    /// The pending row `nonce` of `channel` while it is on its way.
+    /// The pending row `nonce` of `channel`, or the message being scheduled
+    /// there, while it is on its way.
     pub(crate) fn sending_mut(
         &mut self,
         channel: Uuid,
         nonce: Uuid,
     ) -> Option<&mut PendingMessage> {
-        self.channel_mut(channel)
+        let scheduling = self.scheduling.get_mut(&channel);
+        self.channels
+            .entry(channel)
+            .or_default()
             .pending
             .iter_mut()
+            .chain(scheduling)
             .find(|p| p.nonce == nonce && p.status == SendStatus::Sending)
     }
 

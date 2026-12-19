@@ -193,6 +193,11 @@ export type AccountFrame =
       op: "bl";
     }
   | {
+      /** The account's scheduled messages changed (GEL-96): fetch them
+       * again. */
+      op: "sc";
+    }
+  | {
       /** Who announces the account's messages (GEL-125): the conversations
        * its clients show in front, and whether the desktop app (with its
        * notifications on) is connected. */
@@ -327,6 +332,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "fr" ||
     op === "mr" ||
     op === "bl" ||
+    op === "sc" ||
     op === "nf" ||
     op === "pf" ||
     op === "nt" ||

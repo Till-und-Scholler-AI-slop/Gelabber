@@ -38,6 +38,7 @@ crate::strings! {
     list_start_invite = "Leute einladen" | "Invite people";
     day_today = "Heute" | "Today";
     day_yesterday = "Gestern" | "Yesterday";
+    day_tomorrow = "Morgen" | "Tomorrow";
     delete_title_own = "Nachricht löschen?" | "Delete message?";
     delete_message = "Das lässt sich nicht rückgängig machen." | "This can’t be undone.";
     delete_failed = "Nachricht nicht gelöscht." | "Message not deleted.";
@@ -180,6 +181,51 @@ crate::strings! {
         | "The upload took too long and was cancelled.";
     upload_aborted = "Der Upload wurde abgebrochen." | "The upload was cancelled.";
     upload_failed = "Der Upload ist fehlgeschlagen." | "The upload failed.";
+
+    // Scheduled messages (GEL-96).
+    schedule_open = "Planen…" | "Schedule…";
+    schedule_menu = "Nachricht planen" | "Schedule message";
+    schedule_in_hour = "In 1 Stunde" | "In 1 hour";
+    schedule_tomorrow = "Morgen um 9:00" | "Tomorrow at 9:00";
+    schedule_monday = "Montag um 9:00" | "Monday at 9:00";
+    schedule_pick = "Datum und Uhrzeit wählen…" | "Pick date and time…";
+    schedule_pick_title = "Nachricht planen" | "Schedule message";
+    schedule_confirm = "Planen" | "Schedule";
+    schedule_move_title = "Nachricht verschieben" | "Reschedule message";
+    schedule_move_confirm = "Verschieben" | "Reschedule";
+    schedule_too_soon = "Wähle eine Zeit, die mindestens eine Minute in der Zukunft liegt."
+        | "Choose a time at least one minute from now.";
+    schedule_too_late = "Du kannst höchstens 30 Tage im Voraus planen."
+        | "You can schedule up to 30 days ahead.";
+    schedule_no_gif = "Ein GIF lässt sich nicht planen." | "A GIF cannot be scheduled.";
+    schedule_title = "Geplante Nachrichten" | "Scheduled messages";
+    schedule_empty = "Keine geplanten Nachrichten." | "No scheduled messages.";
+    schedule_is_reply = "Antwort" | "Reply";
+    /// A conversation of a kind this client does not know.
+    schedule_conversation = "Unterhaltung" | "Conversation";
+    schedule_gone_dm = "Gelöschte Unterhaltung" | "Deleted conversation";
+    schedule_send_now = "Jetzt senden" | "Send now";
+    schedule_reschedule = "Verschieben" | "Reschedule";
+    schedule_delete_title = "Geplante Nachricht löschen?" | "Delete scheduled message?";
+    schedule_delete_message = "Sie wird nicht gesendet." | "It will not be sent.";
+    schedule_gone = "Die Nachricht wurde inzwischen gesendet oder gelöscht."
+        | "The message was sent or deleted in the meantime.";
+    schedule_reason_no_access = "Du hast keinen Zugriff mehr auf diese Unterhaltung."
+        | "You no longer have access to this conversation.";
+    schedule_reason_no_permission = "Du durftest dort nicht schreiben."
+        | "You were not allowed to write there.";
+    schedule_reason_blocked = "Du hast diese Person blockiert." | "You have blocked this person.";
+    schedule_reason_message_request = "Deine Nachrichtenanfrage wurde noch nicht angenommen."
+        | "Your message request has not been accepted yet.";
+    schedule_reason_account_inactive = "Dein Konto war zu dieser Zeit nicht aktiv."
+        | "Your account was not active at that time.";
+    schedule_reason_files = "Eine Datei fehlt oder ist nicht erlaubt."
+        | "A file is missing or not allowed.";
+    schedule_reason_too_late = "Der Server war zu lange nicht erreichbar."
+        | "The server was unavailable for too long.";
+    schedule_reason_rejected = "Der Server hat sie abgelehnt." | "The server refused it.";
+    error_scheduled_full = "Du hast schon 25 geplante Nachrichten. Sende oder lösche zuerst eine."
+        | "You already have 25 scheduled messages. Send or delete one first.";
 
     // Attachments and the picture viewer.
     attachment_download = "Herunterladen" | "Download";
@@ -441,6 +487,47 @@ pub fn send_upload_rate_limited_wait(time: &str) -> String {
     match get() {
         Locale::De => format!("Upload-Limit erreicht. Versuch es um {time} noch mal."),
         Locale::En => format!("Upload limit reached. Try again at {time}."),
+    }
+}
+
+/// `schedule.waiting`: the messages of this conversation still to go out
+/// (GEL-96).
+pub fn schedule_waiting(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            "1 Nachricht geplant".to_owned(),
+            format!("{count} Nachrichten geplant"),
+        ),
+        Locale::En => plural(
+            count,
+            "1 message scheduled".to_owned(),
+            format!("{count} messages scheduled"),
+        ),
+    }
+}
+
+/// `schedule.failedCount`: named as scheduled, to keep them apart from the
+/// sends the composer lists as not sent.
+pub fn schedule_failed_count(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            "Geplant: 1 Nachricht konnte nicht gesendet werden".to_owned(),
+            format!("Geplant: {count} Nachrichten konnten nicht gesendet werden"),
+        ),
+        Locale::En => plural(
+            count,
+            "Scheduled: 1 message could not be sent".to_owned(),
+            format!("Scheduled: {count} messages could not be sent"),
+        ),
+    }
+}
+
+pub fn schedule_failed(reason: &str) -> String {
+    match get() {
+        Locale::De => format!("Konnte nicht gesendet werden: {reason}"),
+        Locale::En => format!("Could not be sent: {reason}"),
     }
 }
 
