@@ -2171,6 +2171,9 @@ pub struct Attachment {
     /// A voice message (v0.23, GEL-309); absent on every other file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice: Option<Voice>,
+    /// Covered until the reader reveals it (GEL-112).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spoiler: bool,
 }
 
 /// One file of `GET /api/servers/{id}/attachments` (the overview's
@@ -2274,6 +2277,9 @@ pub struct LinkPreview {
     pub theme_color: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub youtube_id: Option<String>,
+    /// The link is in a spoiler (GEL-112).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spoiler: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2375,6 +2381,9 @@ pub struct NewMessage {
     /// Alt texts of pictures among `attachment_ids` (#575).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub attachment_descriptions: std::collections::BTreeMap<Uuid, String>,
+    /// Which of `attachment_ids` are spoilers (GEL-112).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub attachment_spoilers: std::collections::BTreeMap<Uuid, bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gif: Option<GifPick>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2388,6 +2397,15 @@ pub struct NewMessage {
     /// A poll goes alone: no text, files or GIF with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poll: Option<NewPoll>,
+}
+
+/// What an edit does to the message's files.
+#[derive(Clone, Debug, Default, PartialEq, Hash)]
+pub struct FileEdit {
+    /// The attachments it takes off the message.
+    pub removed: Vec<Uuid>,
+    /// The attachments that become a spoiler or stop being one.
+    pub spoilers: std::collections::BTreeMap<Uuid, bool>,
 }
 
 /// `POST /api/me/scheduled` (GEL-96): what a send would carry, without a

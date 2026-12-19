@@ -59,10 +59,18 @@ impl PendingMessage {
                 (!text.is_empty()).then(|| (*id, text.to_owned()))
             })
             .collect();
+        let attachment_spoilers = self
+            .files
+            .iter()
+            .zip(&ids)
+            .filter(|(file, _)| file.spoiler)
+            .map(|(_, id)| (*id, true))
+            .collect();
         NewMessage {
             content: self.content.clone(),
             attachment_ids: self.gif.is_none().then_some(ids),
             attachment_descriptions,
+            attachment_spoilers,
             gif: self.gif.as_ref().map(|g| g.pick.clone()),
             reply_to: self.reply.as_ref().map(|r| r.id),
             reply_mention: self.reply.as_ref().map(|r| r.mention),
@@ -327,4 +335,6 @@ pub struct OutgoingFile {
     pub description: Option<String>,
     /// The file is a voice message (GEL-309).
     pub voice: Option<crate::Voice>,
+    /// The file is covered until a reader reveals it (GEL-112).
+    pub spoiler: bool,
 }

@@ -269,6 +269,8 @@ pub struct ComposerInput<'a> {
     pub can_send_files: bool,
     /// Polls can be created here (GEL-90).
     pub polls: bool,
+    /// The server knows spoiler files (GEL-112).
+    pub mark_spoilers: bool,
     pub gifs: Gifs,
     pub images: &'a Images,
     pub members: &'a [Member],
@@ -1061,12 +1063,11 @@ pub fn show(
         let mut describe = None;
         for (i, file) in state.files.iter().enumerate() {
             let name = Block::single(ui, &file.filename, TextStyle::new(13.0, 600.0, 1.5), c.text);
-            let size = Block::single(
-                ui,
-                &format_size(file.data.len() as i64),
-                TextStyle::new(11.0, 400.0, 1.5),
-                c.muted,
-            );
+            let mut note = format_size(file.data.len() as i64);
+            if file.spoiler {
+                note = format!("{note} · {}", texts::attachment_spoiler());
+            }
+            let size = Block::single(ui, &note, TextStyle::new(11.0, 400.0, 1.5), c.muted);
             let w = (8.0 + name.width().max(size.width()) + 10.0 + 2.0 * (4.0 + 26.0) + 12.0)
                 .min(260.0)
                 .min(field.width() - 22.0);
@@ -1110,7 +1111,11 @@ pub fn show(
         }
         if let Some(i) = describe {
             let file = &state.files[i];
-            state.alt = Some(super::alt_text::AltDialog::composer(i, file));
+            state.alt = Some(super::alt_text::AltDialog::composer(
+                i,
+                file,
+                input.mark_spoilers,
+            ));
         }
         if rows != state.chip_rows {
             // `height()` laid out the last frame's rows.
@@ -1939,6 +1944,7 @@ mod tests {
                     preview: false,
                     can_send_files,
                     polls: false,
+                    mark_spoilers: false,
                     gifs: Gifs::Unknown,
                     images: crate::images::tests::none(),
                     members,
@@ -2313,6 +2319,7 @@ mod tests {
             data: std::sync::Arc::new(b"Sonne".to_vec()),
             description: None,
             voice: None,
+            spoiler: false,
         };
         let state = std::cell::RefCell::new(ComposerState {
             draft: "a".repeat(2001),
@@ -2365,6 +2372,7 @@ mod tests {
                     preview: false,
                     can_send_files: true,
                     polls: false,
+                    mark_spoilers: false,
                     gifs: Gifs::Unknown,
                     images: crate::images::tests::none(),
                     members: &members,
@@ -2889,6 +2897,7 @@ mod tests {
             preview: false,
             can_send_files: true,
             polls: false,
+            mark_spoilers: false,
             gifs: Gifs::Unknown,
             images: crate::images::tests::none(),
             members,
@@ -3252,6 +3261,7 @@ mod tests {
                 data: std::sync::Arc::new(b"Sonne".to_vec()),
                 description: None,
                 voice: None,
+                spoiler: false,
             }],
             ..ComposerState::default()
         })

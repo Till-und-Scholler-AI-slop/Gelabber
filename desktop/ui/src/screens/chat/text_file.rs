@@ -523,6 +523,7 @@ fn rendered(ui: &Ui, text: &str, width: f32, revealed: &HashSet<usize>) -> Laid 
         mention_roles: &[],
         replied: None,
         own: None,
+        spoilers_shown: false,
     };
     content::layout(ui, &plain_breaks(text), width, &mentions, revealed, None)
 }

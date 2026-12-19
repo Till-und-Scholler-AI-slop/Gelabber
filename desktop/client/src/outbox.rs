@@ -585,6 +585,7 @@ mod tests {
             data: Arc::new(b"Milch".to_vec()),
             description: None,
             voice: None,
+            spoiler: false,
         };
         before.send_files(DM, "mit Datei", vec![file], None);
         wait("both wait", || {
@@ -630,6 +631,7 @@ mod tests {
             data: Arc::new((0..size).map(|i| (i % 251) as u8).collect()),
             description: None,
             voice: None,
+            spoiler: false,
         }
     }
 

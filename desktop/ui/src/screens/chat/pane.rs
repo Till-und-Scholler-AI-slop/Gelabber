@@ -9,11 +9,11 @@ use std::hash::{Hash, Hasher};
 
 use chrono::{DateTime, Utc};
 use egui::{Color32, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use gelabber_client::{ChannelMessages, Message, ReadState, SendStatus, State};
+use gelabber_client::{ChannelMessages, FileEdit, Message, ReadState, SendStatus, State};
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
-use super::attachments::MediaAction;
+use super::attachments::{self, MediaAction};
 use super::draft_look::Names;
 use super::hold::{self, UnreadHold};
 use super::list_keys::{self, Drawn, Keys, Scroll};
@@ -27,6 +27,7 @@ use super::suggest::{Source, Suggestions};
 use super::time;
 use crate::icons::{self, Icon};
 use crate::images::Images;
+use crate::screens::settings::prefs;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::{Button, ButtonVariant};
@@ -223,11 +224,11 @@ pub struct PaneState {
 /// An edit on its way to the server.
 pub struct Saving {
     pub id: Uuid,
-    /// What was typed, who was picked for its names and the attachments
-    /// taken off: the editor opens again with them if it is turned down.
+    /// What was typed, who was picked for its names and what becomes of the
+    /// files: the editor opens again with them if it is turned down.
     pub draft: String,
     pub picked: HashMap<String, Uuid>,
-    pub removed: Vec<Uuid>,
+    pub files: FileEdit,
     /// The text as it was sent.
     pub wire: String,
     /// The `edit:<id>` failure count when it was sent.
@@ -517,6 +518,7 @@ fn pending_message(p: &gelabber_client::PendingMessage, state: &State) -> Messag
                 size: f.data.len() as i64,
                 description: f.description.clone(),
                 voice: f.voice.clone(),
+                spoiler: f.spoiler,
                 ..Default::default()
             })
             .collect(),
@@ -537,11 +539,13 @@ fn pending_message(p: &gelabber_client::PendingMessage, state: &State) -> Messag
 struct Snap {
     intents: HashMap<(Uuid, String), (bool, f64)>,
     revealed: HashMap<Uuid, HashSet<usize>>,
+    /// [`RowCx::spoilers_shown`].
+    spoilers_shown: bool,
     editing: Option<(Uuid, String)>,
     /// Who was picked for the names of the draft being edited.
     edit_picked: HashMap<String, Uuid>,
-    /// [`row::EditUi::removed`].
-    edit_removed: Vec<Uuid>,
+    /// [`row::EditUi::files`].
+    edit_files: FileEdit,
     edit_error: Option<String>,
     edit_suggestions: Suggestions,
     copied: Option<(Uuid, usize, bool, f64)>,
@@ -573,6 +577,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         roles: input.roles,
         now: input.now,
         revealed: snap.revealed.get(&m.id).unwrap_or(&snap.empty),
+        spoilers_shown: snap.spoilers_shown,
         copied: snap
             .copied
             .filter(|(id, _, _, at)| *id == m.id && snap.now_t - at < 1.5)
@@ -590,9 +595,10 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
             names.of(text)
         }),
         // A server before v0.24 takes none off; remove the check in v0.25.
-        edit_removed: edited
+        edit_files: edited
             .filter(|_| input.http.attachment_removal())
-            .map(|_| snap.edit_removed.as_slice()),
+            .map(|_| &snap.edit_files),
+        can_mark: input.http.attachment_spoilers(),
         edit_error: snap.edit_error.as_deref().filter(|_| edited.is_some()),
         edit_suggestions: edited.map_or(&super::suggest::NONE, |_| &snap.edit_suggestions),
         highlight: snap
@@ -664,6 +670,10 @@ fn row_key(ctx: &egui::Context, cx: &RowCx, item: &Item, width: f32) -> u64 {
         )
             .hash(&mut h);
         super::text_file::look(ctx, cx.images, att).hash(&mut h);
+        attachments::covered(ctx, att, cx.spoilers_shown).hash(&mut h);
+    }
+    for preview in &cx.msg.previews {
+        attachments::preview_covered(ctx, cx.msg.id, preview, cx.spoilers_shown).hash(&mut h);
     }
     for upload in cx.uploads.iter().flatten() {
         std::mem::discriminant(upload).hash(&mut h);
@@ -673,7 +683,7 @@ fn row_key(ctx: &egui::Context, cx: &RowCx, item: &Item, width: f32) -> u64 {
     format!("{:?}", cx.send).hash(&mut h);
     // The editor wraps: its height follows the whole draft.
     cx.edit.hash(&mut h);
-    cx.edit_removed.hash(&mut h);
+    cx.edit_files.hash(&mut h);
     cx.edit_error.is_some().hash(&mut h);
     cx.edit_suggestions.len().hash(&mut h);
     cx.revealed.len().hash(&mut h);
@@ -811,9 +821,10 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     let snap = Snap {
         intents: pane.intents.clone(),
         revealed: pane.revealed.clone(),
+        spoilers_shown: prefs::get(ui.ctx()).spoilers.shown(input.can_moderate),
         editing: pane.editing.clone(),
         edit_picked: pane.edit_ui.picked.clone(),
-        edit_removed: pane.edit_ui.removed.clone(),
+        edit_files: pane.edit_ui.files.clone(),
         edit_error: pane.edit_error.clone(),
         edit_suggestions: pane
             .editing
@@ -1954,9 +1965,10 @@ pub fn context_rows(
     let snap = Snap {
         intents: HashMap::new(),
         revealed: revealed.clone(),
+        spoilers_shown: prefs::get(ui.ctx()).spoilers.shown(input.can_moderate),
         editing: None,
         edit_picked: HashMap::new(),
-        edit_removed: Vec::new(),
+        edit_files: FileEdit::default(),
         edit_error: None,
         edit_suggestions: Suggestions::default(),
         copied: None,

@@ -31,6 +31,8 @@ struct Server {
     refuses: Mutex<bool>,
     /// The session answer says that an edit can remove attachments.
     removes: bool,
+    /// It says that attachments can be spoilers.
+    marks: bool,
 }
 
 impl Server {
@@ -52,6 +54,7 @@ impl Server {
             written: Mutex::default(),
             refuses: Mutex::new(false),
             removes,
+            marks: removes,
         })
     }
 
@@ -70,6 +73,13 @@ impl Server {
             let mut message = self.message.lock();
             message["content"] = body["content"].clone();
             message["revision"] = json!(message["revision"].as_i64()? + 1);
+            if let Some(marks) = body["attachment_spoilers"].as_object() {
+                for file in message["attachments"].as_array_mut()? {
+                    if let Some(spoiler) = marks.get(file["id"].as_str()?) {
+                        file["spoiler"] = spoiler.clone();
+                    }
+                }
+            }
             if let Some(gone) = body["remove_attachment_ids"].as_array() {
                 let files = message["attachments"].as_array_mut()?;
                 files.retain(|file| !gone.contains(&file["id"]));
@@ -80,6 +90,7 @@ impl Server {
             ("GET", "/auth/session") => Some(Reply::json(json!({
                 "user": lena(), "csrf_token": "csrf", "operator": false,
                 "server_version": "0.24.0", "attachment_removal": self.removes,
+                "attachment_spoilers": self.marks,
             }))),
             ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => Some(Reply::json(
                 json!({"messages": [*self.message.lock()], "has_more": false}),
@@ -212,6 +223,44 @@ fn a_file_taken_off_goes_with_the_edit() {
     assert!(harness.query_by_label_contains("Liste.pdf").is_some());
 }
 
+/// The checkbox under a file makes it a spoiler with the edit; a refused
+/// edit opens again with the mark. The saved file is covered (GEL-112).
+#[test]
+fn a_file_becomes_a_spoiler_with_the_edit() {
+    let _config = TempConfig::new("edit-mark-spoiler");
+    let files = [(PLAN, "Plan.pdf"), (LIST, "Liste.pdf")];
+    let server = Server::new("Für heute", &files, true);
+    let (_api, mut harness) = server.edit();
+    let mark = |name: &str| format!("Als Spoiler markieren: {name}");
+    // Marked and unmarked again: nothing to send.
+    click(&mut harness, &mark("Liste.pdf"));
+    wait_until_idle(&mut harness);
+    click(&mut harness, &mark("Liste.pdf"));
+    wait_until_idle(&mut harness);
+    click(&mut harness, &mark("Plan.pdf"));
+    wait_until_idle(&mut harness);
+
+    *server.refuses.lock() = true;
+    click(&mut harness, "Speichern");
+    wait_for(&mut harness, "the refused edit", |h| {
+        !server.written().is_empty() && editing(h).is_some()
+    });
+    *server.refuses.lock() = false;
+    wait_until_idle(&mut harness);
+    click(&mut harness, "Speichern");
+    wait_for(&mut harness, "the edit", |_| server.written().len() == 2);
+    wait_for_label(&mut harness, "Spoiler anzeigen");
+    let sent =
+        format!(r#"PATCH {{"attachment_spoilers":{{"{PLAN}":true}},"content":"Für heute"}}"#);
+    assert_eq!(server.written(), [sent.clone(), sent]);
+    assert!(harness.query_by_label_contains("Plan.pdf").is_none());
+    assert!(harness.query_by_label_contains("Liste.pdf").is_some());
+    click(&mut harness, "Spoiler anzeigen");
+    wait_for(&mut harness, "the file", |h| {
+        h.query_by_label_contains("Plan.pdf").is_some()
+    });
+}
+
 /// Text may go while a file stays; without either the save asks to delete
 /// the message, files counted.
 #[test]
@@ -252,4 +301,9 @@ fn an_older_server_offers_no_removal() {
     let server = Server::new("Für heute", &[(PLAN, "Plan.pdf")], false);
     let (_api, harness) = server.edit();
     assert!(harness.query_by_label("Plan.pdf entfernen").is_none());
+    assert!(
+        harness
+            .query_by_label_contains("Als Spoiler markieren")
+            .is_none()
+    );
 }

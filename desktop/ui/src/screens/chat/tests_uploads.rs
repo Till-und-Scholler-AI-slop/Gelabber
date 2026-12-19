@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use super::composer::Replying;
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, Reply, click, click_role_now, launcher, wait_for, wait_for_label,
-    wait_until_idle, workspace,
+    ALLGEMEIN, FakeApi, HOME, Reply, click, click_role_now, launcher, lena, wait_for,
+    wait_for_label, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 
@@ -60,6 +60,12 @@ fn api(sent: &Arc<Sent>) -> FakeApi {
             sent.messages.lock().push(body());
             return Some(Reply::error(403, "forbidden"));
         }
+        if path == "/auth/session" {
+            return Some(Reply::json(json!({
+                "user": lena(), "csrf_token": "csrf", "operator": false,
+                "server_version": "0.24.0", "attachment_spoilers": true,
+            })));
+        }
         let mut reply = workspace(method, path)?;
         if let Some(list) = reply
             .body
@@ -95,6 +101,7 @@ fn file(name: &str, content_type: &str) -> OutgoingFile {
         data: Arc::new(vec![1; 2048]),
         description: None,
         voice: None,
+        spoiler: false,
     }
 }
 
@@ -167,6 +174,38 @@ fn a_file_is_renamed_before_it_is_sent() {
             (json!("Umfrage.html"), json!("text/csv"))
         ]
     );
+}
+
+/// "Als Spoiler markieren" in the dialog goes with the message; the chip and
+/// the row on its way say so (GEL-112).
+#[test]
+fn a_file_is_sent_as_a_spoiler() {
+    let _config = TempConfig::new("send-spoiler");
+    let sent = Arc::new(Sent::default());
+    let api = api(&sent);
+    let files = ["Ende.pdf", "Plan.pdf"].map(|name| file(name, "application/pdf"));
+    let mut harness = open_with(&api, files.into());
+    click(&mut harness, "Anhang bearbeiten: Ende.pdf");
+    wait_for_label(&mut harness, "Als Spoiler markieren");
+    wait_until_idle(&mut harness);
+    click(&mut harness, "Als Spoiler markieren");
+    click(&mut harness, "Speichern");
+    wait_for(&mut harness, "the dialog to close", |h| {
+        h.query_by_label("Als Spoiler markieren").is_none()
+    });
+    click(&mut harness, "Nachricht an #allgemein");
+    harness.key_press(egui::Key::Enter);
+    wait_for(&mut harness, "the message", |_| {
+        !sent.messages.lock().is_empty()
+    });
+    let body = sent.messages.lock()[0].clone();
+    assert_eq!(
+        body["attachment_spoilers"],
+        json!({body["attachment_ids"][0].as_str().expect("an id"): true})
+    );
+    wait_for_label(&mut harness, "Spoiler anzeigen");
+    assert!(harness.query_by_label_contains("Ende.pdf").is_none());
+    assert!(harness.query_by_label_contains("Plan.pdf").is_some());
 }
 
 /// "Abbrechen" while a file goes up puts text, files and reply back; with

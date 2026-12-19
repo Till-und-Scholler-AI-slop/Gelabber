@@ -29,6 +29,7 @@ use crate::screens::chat::emoji_codes::draft_to_wire;
 use crate::screens::chat::mentions::{self, Member};
 use crate::screens::chat::own_emoji::OwnEmoji;
 use crate::screens::chat::{self, attachments, content, pictures, poll, text_file, time};
+use crate::screens::settings::prefs;
 use crate::screens::voice;
 use crate::task::Pending;
 use crate::text::{self, Block, TextStyle};
@@ -1420,6 +1421,7 @@ fn missed(
         list: detail.own_emoji(),
         images: app.images,
     };
+    let spoilers_shown = spoilers_shown(ui, detail);
     for (i, card) in cards.iter().enumerate() {
         let messages = fetched.get(i).cloned().flatten();
         y = missed_card(
@@ -1432,7 +1434,7 @@ fn missed(
             messages.as_deref(),
             i == 0 && detail.server.can(Permission::SendMessages),
             single,
-            (&names, &roles, &channels, own, me),
+            (&names, &roles, &channels, own, me, spoilers_shown),
         );
         y += 8.0;
     }
@@ -1484,14 +1486,21 @@ fn more_channels_button(
 }
 
 /// Who the missed messages name: by token key, the server's roles, the
-/// channels the reader knows, the server's own emoji, and me.
+/// channels the reader knows, the server's own emoji, and me; and whether
+/// spoilers need no click here.
 type People<'a> = (
     &'a HashMap<String, String>,
     &'a HashMap<Uuid, content::RoleTag>,
     &'a mentions::Channels,
     OwnEmoji<'a>,
     Option<Uuid>,
+    bool,
 );
+
+fn spoilers_shown(ui: &Ui, detail: &ServerDetail) -> bool {
+    let moderates = detail.server.can(Permission::ManageMessages);
+    prefs::get(ui.ctx()).spoilers.shown(moderates)
+}
 
 /// One card: the channel's head with "Als gelesen markieren" and "Öffnen",
 /// its newest unread messages, "x weitere" and, on the first card, the reply field.
@@ -1894,7 +1903,7 @@ fn message_row(
 ) -> (f32, Option<attachments::MediaAction>) {
     let c = theme.c;
     let (left, top, width) = at;
-    let (names, roles, channels, own, me) = people;
+    let (names, roles, channels, own, me, spoilers_shown) = people;
     let mut action = None;
     let fill = ui.painter().add(egui::Shape::Noop);
     let col_left = left + 32.0 + 12.0;
@@ -1945,6 +1954,7 @@ fn message_row(
                 .and_then(|r| r.author.as_ref())
                 .map(|a| a.id),
             own: Some(own),
+            spoilers_shown,
         };
         let laid = content::layout_plain(ui, &content::blocks_of(m), col_w, &mentions, color);
         laid.paint(
@@ -1962,8 +1972,12 @@ fn message_row(
         y += block.height();
     }
     // `AttachmentList`: the chat's pictures and files.
+    let around = attachments::Around {
+        spoilers_shown,
+        ..Default::default()
+    };
     if let Some(media) =
-        attachments::layout(ui, app.images, app.call, &m.attachments, col_w, None, None)
+        attachments::layout(ui, app.images, app.call, &m.attachments, col_w, around)
     {
         y += 8.0;
         let mut text = None;
@@ -2321,7 +2335,9 @@ fn shared_column(
     let item_h = TILE.y + 7.0 + 18.0;
     let radius = theme.radius.md;
     let now = Utc::now();
+    let spoilers_shown = spoilers_shown(ui, detail);
     for (n, f) in files.iter().enumerate() {
+        let covered = f.attachment.spoiler && !spoilers_shown;
         let at = pos2(
             left + (n % cols) as f32 * (TILE.x + TILE_GAP_X),
             y + (n / cols) as f32 * (item_h + TILE_GAP_Y),
@@ -2338,9 +2354,14 @@ fn shared_column(
                 &f.attachment
                     .description
                     .clone()
+                    .filter(|_| !covered)
                     .unwrap_or_else(|| servers::overview_picture_by(f.author.shown_name())),
             );
-            picture(ui, app, theme, &f.attachment, tile, radius);
+            if covered {
+                attachments::paint_spoiler(ui, tile);
+            } else {
+                picture(ui, app, theme, &f.attachment, tile, radius);
+            }
             // The channel, top right, when there is more than one.
             if several && let Some(channel) = channel_name(f.channel_id) {
                 let tag = line(
@@ -2358,7 +2379,11 @@ fn shared_column(
                 paint_mid(ui.painter(), &tag, t.left() + 6.0, t.center().y);
             }
         } else {
-            let name = f.attachment.shown_name();
+            let name = if covered {
+                gelabber_i18n::chat::attachment_spoiler().to_owned()
+            } else {
+                f.attachment.shown_name()
+            };
             crate::widgets::announce(&response, egui::Role::Button, &name);
             ui.painter().rect_filled(tile, corner(radius), c.surface);
             // `.overview-shared__file`: padding 12, the icon 22 at the top,

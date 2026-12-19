@@ -450,6 +450,9 @@ pub struct Http {
     /// An edit can remove attachments (`attachment_removal`, GEL-108); a
     /// v0.23 server does not say it (remove in v0.25).
     attachment_removal: Arc<AtomicBool>,
+    /// Attachments can be spoilers (`attachment_spoilers`, GEL-112); a
+    /// v0.23 server does not say it (remove in v0.25).
+    attachment_spoilers: Arc<AtomicBool>,
     update_required: Arc<RwLock<Option<Hook>>>,
     /// A sign-out the server has not confirmed yet; see [`Http::sign_out`].
     held: Arc<RwLock<Option<HeldSignOut>>>,
@@ -557,6 +560,7 @@ impl Http {
             server_version: Arc::new(RwLock::new(None)),
             polls: Arc::new(AtomicBool::new(false)),
             attachment_removal: Arc::new(AtomicBool::new(false)),
+            attachment_spoilers: Arc::new(AtomicBool::new(false)),
             update_required: Arc::new(RwLock::new(None)),
             held: Arc::new(RwLock::new(None)),
             signing_out,
@@ -1237,6 +1241,8 @@ impl Http {
             self.polls.store(can("polls"), Ordering::Relaxed);
             self.attachment_removal
                 .store(can("attachment_removal"), Ordering::Relaxed);
+            self.attachment_spoilers
+                .store(can("attachment_spoilers"), Ordering::Relaxed);
         }
     }
 
@@ -1248,6 +1254,11 @@ impl Http {
     /// Whether an edit can remove single attachments.
     pub fn attachment_removal(&self) -> bool {
         self.attachment_removal.load(Ordering::Relaxed)
+    }
+
+    /// Whether attachments can be marked as spoilers.
+    pub fn attachment_spoilers(&self) -> bool {
+        self.attachment_spoilers.load(Ordering::Relaxed)
     }
 
     /// The version the server named last; `None` before it named one.
@@ -1750,9 +1761,10 @@ mod tests {
         assert_eq!(http.server_version().as_deref(), Some("0.15.0"));
         assert!(!http.polls());
         assert!(!http.attachment_removal());
+        assert!(!http.attachment_spoilers());
         // Any other answer that carries a session, a sign-in say.
         let (login, _) = serve(answer(
-            r#"{"user":null,"csrf_token":"d","operator":false,"server_version":"0.16.1","polls":true,"attachment_removal":true}"#,
+            r#"{"user":null,"csrf_token":"d","operator":false,"server_version":"0.16.1","polls":true,"attachment_removal":true,"attachment_spoilers":true}"#,
         ));
         let http = Http::new(&login).unwrap();
         runtime
@@ -1765,6 +1777,7 @@ mod tests {
         assert_eq!(http.server_version().as_deref(), Some("0.16.1"));
         assert!(http.polls());
         assert!(http.attachment_removal());
+        assert!(http.attachment_spoilers());
     }
 
     /// A server that no longer supports this version answers `426

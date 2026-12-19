@@ -4,6 +4,7 @@
 //! (code points) where the web counts UTF-16 units; both agree outside
 //! astral characters, which no rule here looks at.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -79,6 +80,9 @@ pub enum Block {
         lang: Option<String>,
         text: String,
     },
+    /// `||…||` around a code block (GEL-112); none of its blocks is another
+    /// one.
+    Spoiler(Vec<Block>),
 }
 
 /// A list's first number as typed; `None` for bullets.
@@ -105,13 +109,13 @@ pub struct SubList {
 
 impl Block {
     /// The runs of inline text a block holds, in reading order; none of
-    /// code.
-    pub fn inline_runs(&self) -> Vec<&[Inline]> {
+    /// code. Those of a spoiler are inline spoilers, so that they stay hidden.
+    pub fn inline_runs(&self) -> Vec<Cow<'_, [Inline]>> {
         match self {
             Self::Paragraph(nodes)
             | Self::Quote(nodes)
             | Self::Heading(_, nodes)
-            | Self::Subtext(nodes) => vec![nodes],
+            | Self::Subtext(nodes) => vec![nodes.into()],
             Self::List(list) => list
                 .items
                 .iter()
@@ -119,9 +123,14 @@ impl Block {
                     let nested = item.lists.iter().flat_map(|list| &list.items);
                     std::iter::once(&item.children).chain(nested)
                 })
-                .map(Vec::as_slice)
+                .map(Cow::from)
                 .collect(),
             Self::CodeBlock { .. } => Vec::new(),
+            Self::Spoiler(blocks) => blocks
+                .iter()
+                .flat_map(Self::inline_runs)
+                .map(|run| vec![Inline::Spoiler(run.into_owned())].into())
+                .collect(),
         }
     }
 }
@@ -246,12 +255,26 @@ pub fn parse_message(src: &str) -> Vec<Block> {
 pub fn parse_told(src: &[char], tell: Listener) -> Vec<Block> {
     let mut blocks = Vec::new();
     for part in message_parts(src) {
-        let Some(code) = part.code else {
-            let text = string(&src[part.from..part.to]);
-            push_text(&mut blocks, &text, &mut |at, piece| {
-                tell(part.from + at.start..part.from + at.end, piece);
-            });
-            continue;
+        let code = match part.kind {
+            PartKind::Code(code) => code,
+            PartKind::Text => {
+                let text = string(&src[part.from..part.to]);
+                push_text(&mut blocks, &text, &mut |at, piece| {
+                    tell(part.from + at.start..part.from + at.end, piece);
+                });
+                continue;
+            }
+            PartKind::Spoiler(inner) => {
+                let from = inner.start;
+                tell(from - 2..from, Piece::Mark);
+                tell(inner.clone(), Piece::Spoiler);
+                tell(inner.end..inner.end + 2, Piece::Mark);
+                let inside = parse_told(&src[inner], &mut |at, piece| {
+                    tell(from + at.start..from + at.end, piece);
+                });
+                blocks.push(Block::Spoiler(inside));
+                continue;
+            }
         };
         if let Block::CodeBlock { lang, .. } = &code {
             let fence = part.from + usize::from(src[part.from] == '\n');
@@ -265,59 +288,108 @@ pub fn parse_told(src: &[char], tell: Listener) -> Vec<Block> {
     blocks
 }
 
-/// A ``` block of a message, or the text between two of them.
+/// A stretch of a message.
 struct Part {
-    code: Option<Block>,
+    kind: PartKind,
     from: usize,
     to: usize,
 }
 
-/// `src` cut at its ``` blocks: each one, and the text between them (its
-/// line breaks beside a block left out).
+enum PartKind {
+    Text,
+    /// A ``` block.
+    Code(Block),
+    /// A spoiler around one, with where its text is.
+    Spoiler(Range<usize>),
+}
+
+/// `src` cut at its ``` blocks and the spoilers that hold some: each one,
+/// and the text between them (its line breaks beside a block left out).
 fn message_parts(src: &[char]) -> Vec<Part> {
     let mut parts = Vec::new();
     let mut from = 0;
     let mut i = 0;
+    // No `||` from here on closes.
+    let mut unclosed = false;
+    // Where the code span or link around `i` ends: no spoiler opens in it.
+    let mut atom = 0;
     while i < src.len() {
         if src[i] == '\\' {
             // The inline pass drops the backslash.
             i += 2;
             continue;
         }
-        if starts_with(src, i, "```")
-            && let Some(close) = find(src, i + 3, "```")
-            && let Some(code) = code_block(&src[i + 3..close])
-        {
-            let end = if i > from && src[i - 1] == '\n' {
-                i - 1
-            } else {
-                i
-            };
-            parts.push(Part {
-                code: None,
-                from,
-                to: end,
-            });
-            i = close + 3;
-            parts.push(Part {
-                code: Some(code),
-                from: end,
-                to: i,
-            });
-            if src.get(i) == Some(&'\n') {
-                i += 1;
+        let mut block = fence_at(src, i).map(|(code, end)| (PartKind::Code(code), end));
+        if block.is_none() && !unclosed && i >= atom {
+            atom = atom_end(src, i);
+            if atom == i && starts_with(src, i, "||") {
+                match spoiler_at(src, i) {
+                    None => unclosed = true,
+                    Some((end, true)) => block = Some((PartKind::Spoiler(i + 2..end - 2), end)),
+                    Some((end, false)) if end > i + 4 => {
+                        // The inline pass hides this one.
+                        i = end;
+                        continue;
+                    }
+                    Some(_) => {}
+                }
             }
-            from = i;
-            continue;
         }
-        i += 1;
+        let Some((kind, end)) = block else {
+            i += 1;
+            continue;
+        };
+        let start = if i > from && src[i - 1] == '\n' {
+            i - 1
+        } else {
+            i
+        };
+        parts.push(Part {
+            kind: PartKind::Text,
+            from,
+            to: start,
+        });
+        parts.push(Part {
+            kind,
+            from: start,
+            to: end,
+        });
+        i = end + usize::from(src.get(end) == Some(&'\n'));
+        from = i;
     }
     parts.push(Part {
-        code: None,
+        kind: PartKind::Text,
         from,
         to: src.len(),
     });
     parts
+}
+
+/// The ``` block at `i` and where it ends.
+fn fence_at(src: &[char], i: usize) -> Option<(Block, usize)> {
+    if !starts_with(src, i, "```") {
+        return None;
+    }
+    let close = find(src, i + 3, "```")?;
+    Some((code_block(&src[i + 3..close])?, close + 3))
+}
+
+/// Where the `||…||` that opens at `i` ends, and whether a ``` block is in
+/// it; `None` where nothing closes it.
+fn spoiler_at(src: &[char], i: usize) -> Option<(usize, bool)> {
+    let mut code = false;
+    let mut j = i + 2;
+    while j < src.len() {
+        if let Some((_, end)) = fence_at(src, j) {
+            code = true;
+            j = end;
+        } else if starts_with(src, j, "||") {
+            return Some((j + 2, code));
+        } else {
+            j = atom_end(src, j).max(j + 1);
+        }
+    }
+    None
 }
 
 fn code_block(body: &[char]) -> Option<Block> {
@@ -641,8 +713,15 @@ fn held_lines(src: &str) -> HashSet<usize> {
 pub fn prose_spans(src: &[char]) -> Vec<Range<usize>> {
     let mut spans = Vec::new();
     for part in message_parts(src) {
-        if part.code.is_some() {
-            continue;
+        match part.kind {
+            PartKind::Code(_) => continue,
+            PartKind::Spoiler(inner) => {
+                let from = inner.start;
+                let inside = prose_spans(&src[inner]);
+                spans.extend(inside.iter().map(|at| from + at.start..from + at.end));
+                continue;
+            }
+            PartKind::Text => {}
         }
         let mut at = part.from;
         // A code span ends within its run.
@@ -1245,11 +1324,14 @@ pub fn links(src: &str) -> Vec<String> {
     let mut out = Vec::new();
     for block in parse_message(src) {
         for nodes in block.inline_runs() {
-            inline(nodes, &mut out);
+            inline(&nodes, &mut out);
         }
     }
     out
 }
+
+/// What stands for a spoiler in plain text.
+const HIDDEN: &str = "▒▒▒";
 
 /// `textOf`: inline text without its marks. A spoiler stays hidden as
 /// `▒▒▒`, and mentions, channels, times and server emoji stay tokens for
@@ -1275,7 +1357,7 @@ fn text_of(nodes: &[Inline], out: &mut String) {
             Inline::Emoji { id, name } => out.push_str(&format!("<:{name}:{id}>")),
             Inline::Everyone => out.push_str("@everyone"),
             Inline::Here => out.push_str("@here"),
-            Inline::Spoiler(_) => out.push_str("▒▒▒"),
+            Inline::Spoiler(_) => out.push_str(HIDDEN),
             Inline::Strong(c) | Inline::Em(c) | Inline::Underline(c) | Inline::Strike(c) => {
                 text_of(c, out);
             }
@@ -1288,13 +1370,21 @@ fn text_of(nodes: &[Inline], out: &mut String) {
 pub fn plain_lines(src: &str) -> Vec<String> {
     let mut out = String::with_capacity(src.len());
     for block in parse_message(src) {
-        if let Block::CodeBlock { text, .. } = &block {
-            out.push('\n');
-            out.push_str(text);
-        }
-        for nodes in block.inline_runs() {
-            out.push('\n');
-            text_of(nodes, &mut out);
+        match &block {
+            Block::CodeBlock { text, .. } => {
+                out.push('\n');
+                out.push_str(text);
+            }
+            Block::Spoiler(_) => {
+                out.push('\n');
+                out.push_str(HIDDEN);
+            }
+            block => {
+                for nodes in block.inline_runs() {
+                    out.push('\n');
+                    text_of(&nodes, &mut out);
+                }
+            }
         }
     }
     out.lines()
@@ -1379,6 +1469,7 @@ mod tests {
         }
         let inline = |nodes: &[Inline]| inline(nodes, &quoted);
         join(blocks.iter().map(|block| match block {
+            Block::Spoiler(blocks) => format!("spoiler{{{}}}", tree(blocks)),
             Block::Paragraph(c) => format!("paragraph[{}]", inline(c)),
             Block::Quote(c) => format!("quote[{}]", inline(c)),
             Block::Heading(level, c) => format!("h{level}[{}]", inline(c)),

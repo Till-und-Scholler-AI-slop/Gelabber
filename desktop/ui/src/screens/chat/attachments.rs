@@ -8,7 +8,7 @@
 //! where the browser cannot play it, and a direct video or audio link
 //! (GEL-159) opens in the system browser.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
@@ -40,6 +40,8 @@ const FILE_PAD: f32 = FILE_H - 13.0 * 1.5;
 const PLAYER_INDENT: f32 = 6.0;
 pub(super) const FILE_STYLE: TextStyle = TextStyle::new(13.0, 600.0, 1.5);
 pub(super) const SIZE_STYLE: TextStyle = TextStyle::new(11.0, 400.0, 1.5);
+/// `.lr-spoiler-label`.
+const SPOILER_STYLE: TextStyle = TextStyle::new(13.0, 700.0, 1.5);
 pub(super) const STATE_STYLE: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
 
 pub fn is_image(content_type: &str) -> bool {
@@ -367,6 +369,8 @@ struct Shown {
     gifs: HashMap<Uuid, bool>,
     /// Animated preview pictures the reader started or stopped (GEL-159).
     pictures: HashMap<egui::Id, bool>,
+    /// The spoilers the reader opened in this view (`spoiler_id`, GEL-112).
+    revealed: HashSet<egui::Id>,
 }
 
 fn shown(ctx: &egui::Context) -> Arc<Mutex<Shown>> {
@@ -376,6 +380,43 @@ fn shown(ctx: &egui::Context) -> Arc<Mutex<Shown>> {
         })
         .clone()
     })
+}
+
+fn spoiler_id(file: Uuid) -> egui::Id {
+    egui::Id::unique(("spoiler", file))
+}
+
+fn preview_id(message: Uuid, url: &str) -> egui::Id {
+    egui::Id::unique(("spoiler-preview", message, url))
+}
+
+fn hidden(ctx: &egui::Context, id: egui::Id) -> bool {
+    !shown(ctx).lock().revealed.contains(&id)
+}
+
+/// Whether `att` is a spoiler that still needs its click.
+pub(super) fn covered(ctx: &egui::Context, att: &Attachment, spoilers_shown: bool) -> bool {
+    att.spoiler && !spoilers_shown && hidden(ctx, spoiler_id(att.id))
+}
+
+/// [`covered`] of the card of a link in `message`.
+pub(super) fn preview_covered(
+    ctx: &egui::Context,
+    message: Uuid,
+    preview: &LinkPreview,
+    spoilers_shown: bool,
+) -> bool {
+    preview.spoiler && !spoilers_shown && hidden(ctx, preview_id(message, &preview.url))
+}
+
+fn reveal(ctx: &egui::Context, ids: impl IntoIterator<Item = egui::Id>) {
+    shown(ctx).lock().revealed.extend(ids);
+    ctx.request_repaint();
+}
+
+/// A conversation opened afresh covers its spoilers again.
+pub(super) fn cover_again(ctx: &egui::Context) {
+    shown(ctx).lock().revealed.clear();
 }
 
 /// `useDownload`: whether the link of `id` says "Download gestartet".
@@ -426,6 +467,13 @@ enum Piece {
         att: Attachment,
         size: Vec2,
     },
+    /// A single picture that is a spoiler, in its box.
+    CoveredPicture {
+        id: Uuid,
+        size: Vec2,
+        upload: Option<UploadState>,
+    },
+    CoveredFile(CoveredFile),
     File(Box<FilePiece>),
     Voice(Box<VoiceRow>),
     Text(Box<TextCard>),
@@ -437,6 +485,17 @@ struct Cell {
     /// Relative to the mosaic's top left corner.
     rect: Rect,
     upload: Option<UploadState>,
+    /// The spoilers a click on it reveals; it is covered while there are
+    /// any. The last tile also stands for the pictures past it.
+    covers: Vec<Uuid>,
+}
+
+/// The row of a spoiler not yet revealed: nothing of the file.
+struct CoveredFile {
+    id: Uuid,
+    label: Block,
+    upload: Option<Upload>,
+    size: Vec2,
 }
 
 struct FilePiece {
@@ -503,55 +562,39 @@ fn failed(ui: &Ui, images: &Images, att: &Attachment, url: &str) -> bool {
     !att.id.is_nil() && images.failed(ui.ctx(), url, Fit::Inline)
 }
 
-/// The attachments of a search hit (`SmallAttachments`, GEL-141): small
-/// pictures, and every other file as a row.
-pub fn layout_small(
-    ui: &Ui,
-    images: &Images,
-    call: &Call,
-    attachments: &[Attachment],
-    width: f32,
-) -> Option<Media> {
-    lay(ui, images, call, attachments, width, None, None, true)
+/// What the files' message and its reader add to them.
+#[derive(Clone, Copy, Default)]
+pub struct Around<'a> {
+    /// The files' states while my message is on its way.
+    pub uploads: Option<&'a [UploadState]>,
+    /// My sent message: its pictures' alt texts can be changed (#575).
+    pub editable: Option<Uuid>,
+    /// Spoilers need no click (`Spoilers::shown`, GEL-112).
+    pub spoilers_shown: bool,
+    /// A search hit's files: small pictures, and every other file as a row
+    /// (`SmallAttachments`, GEL-141).
+    pub small: bool,
 }
 
-/// Lays out `attachments` in a column `width` wide; `uploads` are the
-/// files' states while my message is on its way.
+/// Lays out `attachments` in a column `width` wide.
 pub fn layout(
     ui: &Ui,
     images: &Images,
     call: &Call,
     attachments: &[Attachment],
     width: f32,
-    uploads: Option<&[UploadState]>,
-    editable: Option<Uuid>,
-) -> Option<Media> {
-    lay(
-        ui,
-        images,
-        call,
-        attachments,
-        width,
-        uploads,
-        editable,
-        false,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn lay(
-    ui: &Ui,
-    images: &Images,
-    call: &Call,
-    attachments: &[Attachment],
-    width: f32,
-    uploads: Option<&[UploadState]>,
-    editable: Option<Uuid>,
-    small: bool,
+    around: Around,
 ) -> Option<Media> {
     if attachments.is_empty() {
         return None;
     }
+    let Around {
+        uploads,
+        editable,
+        spoilers_shown,
+        small,
+    } = around;
+    let covered = |a: &Attachment| covered(ui.ctx(), a, spoilers_shown);
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let upload_of = |a: &Attachment| {
@@ -572,14 +615,25 @@ fn lay(
         y += h;
     };
     let ppp = ui.ctx().pixels_per_point();
-    if pictures.len() == 1 {
+    let image_box = |known| {
+        let (size, cropped) = image_box(known, width);
+        let most = if small { SMALL_BOX } else { f32::INFINITY };
+        (size * 1f32.min(most / size.max_elem()), cropped)
+    };
+    let open: Vec<&Attachment> = pictures.iter().copied().filter(|a| !covered(a)).collect();
+    if pictures.len() == 1 && open.is_empty() {
+        let a = pictures[0];
+        let (size, _) = image_box(pictures::known_size(a));
+        let upload = upload_of(a);
+        let id = a.id;
+        push(
+            &mut pieces,
+            size.y,
+            Piece::CoveredPicture { id, size, upload },
+        );
+    } else if pictures.len() == 1 {
         let a = pictures[0];
         let known = pictures::known_size(a);
-        let image_box = |known| {
-            let (size, cropped) = image_box(known, width);
-            let most = if small { SMALL_BOX } else { f32::INFINITY };
-            (size * 1f32.min(most / size.max_elem()), cropped)
-        };
         let (shape, _) = image_box(known);
         let url = pictures::inline_url(a, shape, ppp);
         if failed(ui, images, a, &url) {
@@ -605,7 +659,7 @@ fn lay(
                     size,
                     cropped,
                     upload: upload_of(a),
-                    gallery: gallery(&pictures),
+                    gallery: gallery(&open),
                 },
             );
         }
@@ -615,12 +669,23 @@ fn lay(
         let more = pictures.len() - rects.len();
         let cells = pictures
             .iter()
+            .enumerate()
             .zip(rects)
-            .map(|(a, rect)| Cell {
-                att: (*a).clone(),
-                url: pictures::inline_url(a, rect.size(), ppp),
-                rect,
-                upload: upload_of(a),
+            .map(|((i, a), rect)| {
+                let last = more > 0 && i + more + 1 == pictures.len();
+                let behind = if last {
+                    &pictures[i..]
+                } else {
+                    &pictures[i..=i]
+                };
+                let covers = behind.iter().filter(|a| covered(a)).map(|a| a.id);
+                Cell {
+                    att: (*a).clone(),
+                    url: pictures::inline_url(a, rect.size(), ppp),
+                    rect,
+                    upload: upload_of(a),
+                    covers: covers.collect(),
+                }
             })
             .collect();
         push(
@@ -629,12 +694,17 @@ fn lay(
             Piece::Grid {
                 cells,
                 more,
-                gallery: gallery(&pictures),
+                gallery: gallery(&open),
             },
         );
     }
     for a in attachments.iter().filter(|a| !is_image(&a.content_type)) {
         let upload = upload_of(a).and_then(|state| Upload::layout(ui, state, c.muted));
+        if covered(a) {
+            let row = CoveredFile::layout(ui, a.id, upload);
+            push(&mut pieces, row.size.y, Piece::CoveredFile(row));
+            continue;
+        }
         if let Some(voice) = &a.voice
             && !small
             && player::plays(call, a)
@@ -908,8 +978,8 @@ fn paint_more(ui: &Ui, rect: Rect, hidden: usize) {
     text.paint(painter, rect.center() - text.size() / 2.0);
 }
 
-/// "+N" in the top right corner of a tile that failed to load, so the
-/// pictures past it are still announced and seen.
+/// "+N" in the top right corner of a tile that failed to load or is covered,
+/// so the pictures past it are still announced and seen.
 fn paint_more_corner(ui: &Ui, rect: Rect, hidden: usize, id: egui::Id) {
     let text = Block::single(
         ui,
@@ -927,6 +997,99 @@ fn paint_more_corner(ui: &Ui, rect: Rect, hidden: usize, id: egui::Id) {
     ui.interact(pill, id, Sense::hover()).widget_info(|| {
         egui::WidgetInfo::labeled(egui::Role::Label, true, texts::attachment_more(hidden))
     });
+}
+
+/// The button over a spoiler (`SpoilerCover.tsx`, GEL-112): whether it was
+/// pressed.
+fn cover_button(ui: &Ui, rect: Rect, id: egui::Id) -> bool {
+    let response = ui
+        .interact(rect, id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let label = texts::content_show_spoiler_label();
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    picture_ring(ui, &response, rect);
+    response.clicked()
+}
+
+/// A solid cover that says "Spoiler", in a picture's place.
+pub fn paint_spoiler(ui: &Ui, rect: Rect) {
+    let c = Theme::of(ui.ctx()).c;
+    ui.painter()
+        .rect_filled(rect, corner(7.0), mix(c.bg, c.text, 0.22));
+    let label = Block::single(
+        ui,
+        texts::attachment_spoiler(),
+        SPOILER_STYLE,
+        Color32::WHITE,
+    );
+    let pill = Rect::from_center_size(rect.center(), label.size() + vec2(20.0, 8.0));
+    ui.painter().rect_filled(
+        pill,
+        corner(pill.height() / 2.0),
+        Color32::from_black_alpha(214),
+    );
+    label.paint(ui.painter(), pill.center() - label.size() / 2.0);
+}
+
+/// [`paint_spoiler`] whose press reveals `files`. A file still on its way up
+/// has no id yet and stays covered.
+fn paint_cover(ui: &Ui, rect: Rect, id: egui::Id, files: &[Uuid]) {
+    paint_spoiler(ui, rect);
+    if cover_button(ui, rect, id) {
+        let sent = files.iter().filter(|file| !file.is_nil());
+        reveal(ui.ctx(), sent.map(|file| spoiler_id(*file)));
+    }
+}
+
+impl CoveredFile {
+    fn layout(ui: &Ui, id: Uuid, upload: Option<Upload>) -> Self {
+        let c = Theme::of(ui.ctx()).c;
+        let label = Block::single(ui, texts::attachment_spoiler(), SPOILER_STYLE, c.text);
+        let upload_w = upload.as_ref().map_or(0.0, |u| 8.0 + u.room);
+        let width = 11.0 + 15.0 + 8.0 + label.width() + upload_w + 13.0;
+        Self {
+            id,
+            size: vec2(width, FILE_H),
+            label,
+            upload,
+        }
+    }
+
+    fn paint(&self, ui: &Ui, at: Pos2, id: egui::Id) {
+        let rect = paint_covered_row(ui, &self.label, self.size, at);
+        if let Some(upload) = &self.upload {
+            let x = rect.left() + 11.0 + 15.0 + 8.0 + self.label.width() + 8.0;
+            upload.paint(ui, pos2(x, rect.center().y - upload.height() / 2.0), rect);
+        }
+        if cover_button(ui, rect, id) && !self.id.is_nil() {
+            reveal(ui.ctx(), [spoiler_id(self.id)]);
+        }
+    }
+}
+
+/// A file's row that says only "Spoiler".
+fn paint_covered_row(ui: &Ui, label: &Block, size: Vec2, at: Pos2) -> Rect {
+    let c = Theme::of(ui.ctx()).c;
+    let rect = Rect::from_min_size(at, size);
+    let hovered = ui.rect_contains_pointer(rect);
+    ui.painter().rect(
+        rect,
+        corner(7.0),
+        if hovered { c.hover } else { c.panel },
+        Stroke::new(1.0, c.border),
+        StrokeKind::Inside,
+    );
+    let mid = rect.center().y;
+    icons::paint(
+        ui.painter(),
+        Icon::Paperclip,
+        pos2(rect.left() + 11.0, mid - 7.5),
+        15.0,
+        c.accent_text,
+    );
+    let x = rect.left() + 11.0 + 15.0 + 8.0;
+    label.paint(ui.painter(), pos2(x, mid - label.height() / 2.0));
+    rect
 }
 
 /// The global `:focus-visible` ring around a picture link, for example
@@ -1246,6 +1409,18 @@ impl Media {
                     }
                     action = file_menu(ui, rect, att).or(action);
                 }
+                Piece::CoveredPicture {
+                    id: file,
+                    size,
+                    upload,
+                } => {
+                    let rect = Rect::from_min_size(pos2(origin.x, top), *size);
+                    paint_cover(ui, rect, id.with(("image", n)), &[*file]);
+                    paint_upload_badge(ui, rect, *upload);
+                }
+                Piece::CoveredFile(file) => {
+                    file.paint(ui, pos2(origin.x, top), id.with(("file", n)));
+                }
                 Piece::Grid {
                     cells,
                     more,
@@ -1258,9 +1433,19 @@ impl Media {
                             url,
                             rect,
                             upload,
+                            covers,
                         } = cell;
                         let rect = rect.translate(vec2(origin.x, top));
                         let hidden = if i == last { *more } else { 0 };
+                        if !covers.is_empty() {
+                            let cell_id = id.with(("cell", n, i));
+                            paint_cover(ui, rect, cell_id, covers);
+                            if hidden > 0 {
+                                paint_more_corner(ui, rect, hidden, cell_id.with("more"));
+                            }
+                            paint_upload_badge(ui, rect, *upload);
+                            continue;
+                        }
                         action = file_menu(ui, rect, att).or(action);
                         if failed(ui, images, att, url) {
                             let cell_id = id.with(("cell-failed", n, i));
@@ -1975,6 +2160,14 @@ enum Shape {
     Picture(Box<PictureCard>),
     /// A direct video or audio link: a card that opens it (GEL-159).
     Media(Box<MediaCard>),
+    /// The card of a link in a spoiler, until it is revealed (GEL-112).
+    Covered(CoveredCard),
+}
+
+struct CoveredCard {
+    reveals: egui::Id,
+    label: Block,
+    size: Vec2,
 }
 
 struct PictureCard {
@@ -2053,7 +2246,14 @@ fn host(url: &str) -> String {
         .unwrap_or_default()
 }
 
-pub fn layout_previews(ui: &Ui, previews: &[LinkPreview], width: f32) -> Option<Previews> {
+/// The cards under `message`.
+pub fn layout_previews(
+    ui: &Ui,
+    message: Uuid,
+    previews: &[LinkPreview],
+    width: f32,
+    spoilers_shown: bool,
+) -> Option<Previews> {
     if previews.is_empty() {
         return None;
     }
@@ -2064,6 +2264,14 @@ pub fn layout_previews(ui: &Ui, previews: &[LinkPreview], width: f32) -> Option<
     let mut y = 0.0;
     for p in previews.iter().take(3) {
         let shape = match (p.kind, &p.image) {
+            _ if preview_covered(ui.ctx(), message, p, spoilers_shown) => {
+                let label = Block::single(ui, texts::attachment_spoiler(), SPOILER_STYLE, c.text);
+                Some(Shape::Covered(CoveredCard {
+                    reveals: preview_id(message, &p.url),
+                    size: vec2(11.0 + 15.0 + 8.0 + label.width() + 13.0, FILE_H),
+                    label,
+                }))
+            }
             (PreviewKind::Image, Some(image)) => {
                 let size = pictures::fit(vec2(image.width as f32, image.height as f32), width).0;
                 let address = Block::wrapped(
@@ -2123,6 +2331,7 @@ pub fn layout_previews(ui: &Ui, previews: &[LinkPreview], width: f32) -> Option<
                 Shape::Picture(p) => p.size.y,
                 Shape::Media(m) => m.size.y,
                 Shape::Page(card) => card.size.y,
+                Shape::Covered(card) => card.size.y,
             };
             cards.push((y, shape));
             y += h;
@@ -2246,10 +2455,21 @@ impl Previews {
                 Shape::Page(card) => (card.paint(ui, images, at, id, text), card.size),
                 Shape::Picture(picture) => (picture.paint(ui, images, at, id), picture.size),
                 Shape::Media(media) => (media.paint(ui, at, id, text), media.size),
+                Shape::Covered(card) => {
+                    let rect = paint_covered_row(ui, &card.label, card.size, at);
+                    if cover_button(ui, rect, id) {
+                        reveal(ui.ctx(), [card.reveals]);
+                    }
+                    // The ✕ stands beside it.
+                    (None, card.size + vec2(4.0 + 20.0 + 5.0, 0.0))
+                }
             };
             action = asked.or(action);
             if let Some(message) = remove {
-                let card = Rect::from_min_size(at, size);
+                let mut card = Rect::from_min_size(at, size);
+                if matches!(shape, Shape::Covered(_)) {
+                    card = card.shrink2(vec2(0.0, (card.height() - 30.0) / 2.0));
+                }
                 let on_picture = matches!(shape, Shape::Picture(_));
                 if remove_button(ui, card, on_picture, id.with("remove")) {
                     action = Some(MediaAction::RemovePreviews(message));
@@ -2652,8 +2872,10 @@ mod tests {
                     player::tests::no_call(),
                     &attachments,
                     600.0,
-                    uploads.as_deref(),
-                    None,
+                    Around {
+                        uploads: uploads.as_deref(),
+                        ..Default::default()
+                    },
                 );
                 if let Some(media) = media {
                     let mut text = None;
@@ -2691,6 +2913,7 @@ mod tests {
             published_on: None,
             theme_color: None,
             youtube_id: None,
+            spoiler: false,
         }
     }
 
@@ -2753,7 +2976,7 @@ mod tests {
             .build_ui(move |ui| {
                 crate::fonts::install(ui.ctx());
                 crate::theme::set(ui.ctx(), Theme::dark());
-                if let Some(cards) = layout_previews(ui, &previews, 600.0) {
+                if let Some(cards) = layout_previews(ui, Uuid::nil(), &previews, 600.0, false) {
                     let mut text = None;
                     if let Some(action) = cards.paint(
                         ui,
@@ -2804,7 +3027,7 @@ mod tests {
         let mut laid_out = true;
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             crate::fonts::install(ui.ctx());
-            laid_out = layout_previews(ui, &bare, 600.0).is_some();
+            laid_out = layout_previews(ui, Uuid::nil(), &bare, 600.0, false).is_some();
         });
         output.textures_delta.clear();
         assert!(!laid_out, "no card, so no space kept for one");
@@ -2863,9 +3086,15 @@ mod tests {
             let mut height = 0.0;
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 crate::fonts::install(ui.ctx());
-                height = layout_previews(ui, std::slice::from_ref(&preview), 600.0)
-                    .expect("laid out")
-                    .height;
+                height = layout_previews(
+                    ui,
+                    Uuid::nil(),
+                    std::slice::from_ref(&preview),
+                    600.0,
+                    false,
+                )
+                .expect("laid out")
+                .height;
             });
             output.textures_delta.clear();
             height
@@ -2919,7 +3148,14 @@ mod tests {
         let mut height = None;
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             crate::fonts::install(ui.ctx());
-            height = layout_previews(ui, &[picture_preview(url, false)], 600.0).map(|p| p.height);
+            height = layout_previews(
+                ui,
+                Uuid::nil(),
+                &[picture_preview(url, false)],
+                600.0,
+                false,
+            )
+            .map(|p| p.height);
         });
         output.textures_delta.clear();
         // 1200×630 in the single picture's box: 400×210.
@@ -3250,8 +3486,7 @@ mod tests {
                 player::tests::no_call(),
                 attachments,
                 600.0,
-                None,
-                None,
+                Around::default(),
             );
         });
         output.textures_delta.clear();
@@ -3265,6 +3500,105 @@ mod tests {
             thumbnail: true,
             ..attachment(id, &format!("p{id}.jpg"), "image/jpeg")
         }
+    }
+
+    const REVEAL: &str = "Spoiler anzeigen";
+
+    fn spoiler(of: Attachment) -> Attachment {
+        Attachment {
+            spoiler: true,
+            ..of
+        }
+    }
+
+    /// Nothing names a spoiler file before its click, and a click
+    /// reveals only that file (GEL-112).
+    #[test]
+    fn a_spoiler_file_says_nothing_until_its_click() {
+        let files = vec![
+            spoiler(photo(1)),
+            spoiler(attachment(2, "Ende.pdf", "application/pdf")),
+            attachment(3, "Plan.pdf", "application/pdf"),
+        ];
+        let (mut harness, images) = harness(files, None);
+        harness.run_steps(2);
+        assert_eq!(harness.query_all_by_label(REVEAL).count(), 2);
+        assert!(harness.query_by_label_contains("p1.jpg").is_none());
+        assert!(harness.query_by_label_contains("Ende.pdf").is_none());
+        assert!(harness.query_by_label_contains("Plan.pdf").is_some());
+        assert!(!images.busy(), "a covered picture loads nothing");
+        let of_file = harness.query_all_by_label(REVEAL).last();
+        of_file.expect("the file's cover").click();
+        harness.run_steps(3);
+        assert!(harness.query_by_label_contains("Ende.pdf").is_some());
+        harness.get_by_label(REVEAL).click();
+        harness.run_steps(3);
+        assert!(harness.query_by_label(REVEAL).is_none());
+    }
+
+    /// The viewer steps past a covered picture; the tile with "+N" stands
+    /// for every picture past it and reveals them all.
+    #[test]
+    fn the_viewer_leaves_out_covered_pictures() {
+        let mut photos: Vec<Attachment> = (1..=8).map(photo).collect();
+        photos[1].spoiler = true;
+        photos[7].spoiler = true;
+        let media = first_layout(&photos);
+        let Piece::Grid { cells, gallery, .. } = &media.pieces[0].1 else {
+            panic!("a mosaic");
+        };
+        let covers: Vec<usize> = cells.iter().map(|cell| cell.covers.len()).collect();
+        assert_eq!(covers, [0, 1, 0, 0, 0, 1]);
+        let names: Vec<&str> = gallery.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["p1.jpg", "p3.jpg", "p4.jpg", "p5.jpg", "p6.jpg", "p7.jpg"]
+        );
+
+        let (mut harness, _) = harness(photos, None);
+        harness.run_steps(2);
+        assert_eq!(harness.query_all_by_label(REVEAL).count(), 2);
+        let last = harness.query_all_by_label(REVEAL).last();
+        last.expect("the last tile's cover").click();
+        harness.run_steps(3);
+        assert_eq!(harness.query_all_by_label(REVEAL).count(), 1);
+    }
+
+    /// The card of a link in a spoiler shows nothing of the page until it is
+    /// revealed, and can be removed before.
+    #[test]
+    fn the_card_of_a_link_in_a_spoiler_is_covered() {
+        let preview = LinkPreview {
+            title: Some("Das Ende".into()),
+            spoiler: true,
+            ..link_preview("https://example.com/ende", PreviewKind::Page)
+        };
+        let client = gelabber_client::Client::new("http://127.0.0.1:9").expect("client");
+        let images = Images::new(client);
+        let message = Uuid::from_u128(7);
+        let removed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let asked = removed.clone();
+        let mut harness = egui_kittest::Harness::new_ui(move |ui| {
+            crate::fonts::install(ui.ctx());
+            crate::theme::set(ui.ctx(), Theme::dark());
+            let cards = layout_previews(ui, message, std::slice::from_ref(&preview), 600.0, false)
+                .expect("a card");
+            let id = egui::Id::unique("cards");
+            let at = pos2(10.0, 10.0);
+            let action = cards.paint(ui, &images, at, id, Some(message), &mut None);
+            if matches!(action, Some(MediaAction::RemovePreviews(of)) if of == message) {
+                asked.set(true);
+            }
+        });
+        harness.run_steps(2);
+        assert!(harness.query_by_label_contains("Das Ende").is_none());
+        harness.get_by_label(texts::preview_remove()).click();
+        harness.run_steps(2);
+        assert!(removed.get());
+        harness.get_by_label(REVEAL).click();
+        harness.run_steps(3);
+        assert!(harness.query_by_label(REVEAL).is_none());
+        assert!(harness.query_by_label_contains("Das Ende").is_some());
     }
 
     #[test]

@@ -12,7 +12,7 @@ use super::{
 use crate::app::AppCtx;
 use crate::task::{Pending, poll};
 use egui::Ui;
-use gelabber_client::{Client, same_reaction};
+use gelabber_client::{Client, FileEdit, same_reaction};
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -31,7 +31,7 @@ fn edit_error(
         .map(|code| crate::rules::field_message("content", code))
 }
 
-/// Whether an edit of `id` to `draft` without `removed` leaves neither text
+/// Whether an edit of `id` to `draft` without the `removed` files leaves neither text
 /// nor a file nor a GIF of the message.
 fn leaves_nothing(client: &Client, id: Uuid, draft: &str, removed: &[Uuid]) -> bool {
     draft.trim().is_empty()
@@ -55,8 +55,13 @@ pub(super) fn settle_edit(
             (
                 s.failures(&format!("edit:{}", saving.id)) != saving.failures,
                 s.find_message(saving.id).is_none_or(|m| {
+                    let files = &saving.files;
                     m.content == saving.wire
-                        && !m.attachments.iter().any(|f| saving.removed.contains(&f.id))
+                        && m.attachments.iter().all(|f| {
+                            let marked = files.spoilers.get(&f.id);
+                            !files.removed.contains(&f.id)
+                                && marked.is_none_or(|spoiler| *spoiler == f.spoiler)
+                        })
                 }),
             )
         });
@@ -64,7 +69,7 @@ pub(super) fn settle_edit(
             if pane.editing.is_none() {
                 pane.start_edit(saving.id, saving.draft);
                 pane.edit_ui.picked = saving.picked;
-                pane.edit_ui.removed = saving.removed;
+                pane.edit_ui.files = saving.files;
             }
         } else if !saved {
             pane.saving = Some(saving);
@@ -357,7 +362,7 @@ pub(super) fn row_action(
             let Some((_, draft)) = &pane.editing else {
                 return;
             };
-            if leaves_nothing(client, id, draft, &pane.edit_ui.removed) {
+            if leaves_nothing(client, id, draft, &pane.edit_ui.files.removed) {
                 pane.confirm_delete = Some(id);
             } else if edit_error(ui.ctx(), conv, draft, &pane.edit_ui.picked).is_none()
                 && let Some((_, draft)) = pane.editing.take()
@@ -365,8 +370,8 @@ pub(super) fn row_action(
                 pane.keys.edit_closed(id);
                 let wire = draft_to_wire(ui.ctx(), &draft, &conv.members, &pane.edit_ui.picked);
                 let picked = std::mem::take(&mut pane.edit_ui.picked);
-                let removed = std::mem::take(&mut pane.edit_ui.removed);
-                save_edit(client, pane, id, draft, picked, removed, wire);
+                let files = std::mem::take(&mut pane.edit_ui.files);
+                save_edit(client, pane, id, draft, picked, files, wire);
             }
         }
         RowAction::EditEmoji(id) => {
@@ -388,16 +393,16 @@ pub(super) fn save_edit(
     id: Uuid,
     draft: String,
     picked: HashMap<String, Uuid>,
-    removed: Vec<Uuid>,
+    files: FileEdit,
     wire: String,
 ) {
     let failures = client.with_state(|s| s.failures(&format!("edit:{id}")));
-    client.edit_message(id, &wire, &removed);
+    client.edit_message(id, &wire, &files);
     pane.saving = Some(Saving {
         id,
         draft,
         picked,
-        removed,
+        files,
         wire,
         failures,
     });
@@ -439,6 +444,7 @@ pub(super) fn voice_file(
         data: data.into(),
         description: None,
         voice: Some(gelabber_client::Voice::new(duration_ms, &waveform)),
+        spoiler: false,
     }
 }
 

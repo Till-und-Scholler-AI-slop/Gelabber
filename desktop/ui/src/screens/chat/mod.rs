@@ -80,6 +80,7 @@ use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::app::AppCtx;
+use crate::screens::settings::prefs;
 use crate::text::{Block, TextStyle};
 use crate::theme::Theme;
 use crate::widgets::{Presence, TYPING_DOTS, typing_dots};
@@ -541,6 +542,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         .is_none_or(|(c, f)| c != channel || f + 1 < frame);
     if fresh {
         chat.panes.insert(channel, PaneState::default());
+        attachments::cover_again(ui.ctx());
         chat.contexts.remove(&channel);
         // So do the search and its hits.
         chat.searches.remove(&channel);
@@ -756,6 +758,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         can_send_files: conv.can_send_files,
         // A server before v0.23 has no polls; remove the flag in v0.24.
         polls: client.http().polls() && conv.request.is_none(),
+        mark_spoilers: client.http().attachment_spoilers(),
         gifs,
         images: app.images,
         members: &conv.members,
@@ -918,6 +921,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             channel,
             all: (!conv.preview).then(|| conv.server.map_or(SearchScope::Dms, SearchScope::Server)),
             fold: conv.server.is_some(),
+            spoilers_shown: prefs::get(ui.ctx()).spoilers.shown(conv.can_moderate),
         };
         let names = match conv.server {
             Some(_) => names.clone(),

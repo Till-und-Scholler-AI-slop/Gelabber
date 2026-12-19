@@ -1,7 +1,9 @@
 use crate::Client;
 use crate::gateway::GatewayStatus;
 use crate::http::ApiError;
-use crate::models::{DroppedMention, NewMessage, NewPoll, PickedGif, PresignRequest, ReplyTo};
+use crate::models::{
+    DroppedMention, FileEdit, NewMessage, NewPoll, PickedGif, PresignRequest, ReplyTo,
+};
 use crate::outbox::Delivery;
 use crate::store::{
     Notice, OpState, OutgoingFile, PendingMessage, SendError, SendStage, SendStatus, State,
@@ -354,17 +356,17 @@ impl Client {
         }
     }
 
-    /// `removed` are the attachments the edit takes off. Op key `edit:<id>`.
-    pub fn edit_message(&self, id: Uuid, content: &str, removed: &[Uuid]) {
+    /// Op key `edit:<id>`.
+    pub fn edit_message(&self, id: Uuid, content: &str, files: &FileEdit) {
         let http = self.http().clone();
         let content = content.to_owned();
-        let removed = removed.to_vec();
+        let files = files.clone();
         let this = self.clone();
         self.message_write(
             format!("edit:{id}"),
             id,
             async move {
-                let sent = http.edit_message(id, &content, &removed).await?;
+                let sent = http.edit_message(id, &content, &files).await?;
                 this.say_dropped(&sent.dropped_mentions);
                 Ok(sent.message)
             },

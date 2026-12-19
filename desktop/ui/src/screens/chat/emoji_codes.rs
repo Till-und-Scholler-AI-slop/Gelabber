@@ -568,7 +568,7 @@ mod tests {
                 out.push(text.clone());
             }
             for nodes in block.inline_runs() {
-                inline(nodes, &mut out);
+                inline(&nodes, &mut out);
             }
         }
         out
