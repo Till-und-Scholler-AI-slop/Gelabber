@@ -71,6 +71,7 @@ export async function startFaultMedia({
     manifest.sha256,
   );
   const pidFile = "/tmp/gelabber-e2e-fault-media-18087.pid";
+  const logPath = "/tmp/gelabber-e2e-fault-media-18087.log";
   // A dead runner's SFU still holds the port (GEL-457).
   const leftover = await clearLeftover(pidFile, manifest.binaryPath, "SFU");
   const probe = createServer();
@@ -94,11 +95,17 @@ export async function startFaultMedia({
     if (recorded) await forgetOwned(pidFile);
   }
   try {
-    logfile = await open("/tmp/gelabber-e2e-fault-media-18087.log", "w", 0o600);
+    logfile = await open(logPath, "w", 0o600);
     redis.hostname = "127.0.0.1";
     redis.port = String(redisPort);
     child = spawn(manifest.binaryPath, [], {
-      env: { ...process.env, ...env, REDIS_URL: redis.href },
+      env: {
+        // Each viewer's estimate, score and layer too (receive-loss.mjs).
+        RUST_LOG: "info,gelabber_media::sfu::estimate=debug",
+        ...process.env,
+        ...env,
+        REDIS_URL: redis.href,
+      },
       stdio: ["ignore", logfile.fd, logfile.fd],
     });
     unhook = killOnExit(child);
@@ -157,6 +164,7 @@ export async function startFaultMedia({
       manifest,
       leftoverRemoved: leftover.removed ?? null,
       pid: child.pid,
+      readLog: () => readFile(logPath, "utf8"),
       iceAdapter: {
         enabled: loopbackIceAdapter,
         actualProcessParametersMatchPrivateConfig: true,
