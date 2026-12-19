@@ -11,10 +11,18 @@ import {
   type MentionMember,
 } from "../messages/mentions.ts";
 import type { ServerEmoji } from "../servers/types.ts";
+import type { MessageEdit } from "../messages/queries.ts";
 import { asGif, type Message } from "../messages/types.ts";
 
+type EditDraft = {
+  channelId: string;
+  text: string;
+  /** Attachments that go when it is saved (GEL-108). */
+  removed?: readonly string[];
+};
+
 type EditDraftState = {
-  byMessage: Record<string, { channelId: string; text: string }>;
+  byMessage: Record<string, EditDraft>;
   /** The message whose editor takes the keyboard when it is next drawn. */
   focus: string | null;
 };
@@ -29,12 +37,33 @@ export function useEditDraft(messageId: string): string | undefined {
   return useEditDrafts((state) => state.byMessage[messageId]?.text);
 }
 
+const NONE: readonly string[] = [];
+
+/** The attachments the message's open edit takes off. */
+export function useRemovedAttachments(messageId: string): readonly string[] {
+  return useEditDrafts((state) => state.byMessage[messageId]?.removed ?? NONE);
+}
+
+/** Says which attachments the message's open edit takes off. */
+export function setRemovedAttachments(
+  messageId: string,
+  removed: readonly string[],
+): void {
+  useEditDrafts.setState((state) => {
+    const draft = state.byMessage[messageId];
+    if (!draft) return state;
+    return {
+      byMessage: { ...state.byMessage, [messageId]: { ...draft, removed } },
+    };
+  });
+}
+
 /** Whether a message is being edited. */
 export function hasOpenEdits(): boolean {
   return Object.keys(useEditDrafts.getState().byMessage).length > 0;
 }
 
-/** Opens or updates the message's edit; null closes it. */
+/** Opens the message's edit or updates its text; null closes it. */
 export function setEditDraft(
   channelId: string,
   messageId: string,
@@ -43,7 +72,7 @@ export function setEditDraft(
   useEditDrafts.setState((state) => {
     const byMessage = { ...state.byMessage };
     if (text === null) delete byMessage[messageId];
-    else byMessage[messageId] = { channelId, text };
+    else byMessage[messageId] = { ...byMessage[messageId], channelId, text };
     const closed = text === null && state.focus === messageId;
     return { byMessage, focus: closed ? null : state.focus };
   });
@@ -141,7 +170,7 @@ export function resetEditDrafts(): void {
 }
 
 type EditMutation = {
-  mutateAsync: (input: { id: string; content: string }) => Promise<unknown>;
+  mutateAsync: (input: MessageEdit) => Promise<unknown>;
 };
 
 /**
@@ -150,11 +179,15 @@ type EditMutation = {
  * its latest call, so a second save would drop the first one's recovery.
  */
 export function saveEdit(edit: EditMutation, id: string) {
-  return (content: string, failed: () => void): void => {
+  return (
+    content: string,
+    failed: () => void,
+    removed: readonly string[] = [],
+  ): void => {
     // A save that fails after an account switch stays closed: reopening it
     // would show the old account's text to the next one.
     const generation = scopeGeneration();
-    void edit.mutateAsync({ id, content }).catch(() => {
+    void edit.mutateAsync({ id, content, removed }).catch(() => {
       if (scopeGeneration() === generation) failed();
     });
   };

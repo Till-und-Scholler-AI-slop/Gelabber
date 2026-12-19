@@ -897,11 +897,18 @@ function bumpRowVersion(
   if (version !== undefined) state.versions.set(key, version + 1);
 }
 
+/** An edit of a message: its text, and the attachments it takes off. */
+export type MessageEdit = {
+  id: string;
+  content: string;
+  removed?: readonly string[];
+};
+
 export function editMessageOptions(client: QueryClient, channelId: string) {
   return {
-    mutationFn: ({ id, content }: { id: string; content: string }) =>
-      remote.updateMessage(id, normaliseContent(content)),
-    onMutate: ({ id, content }: { id: string; content: string }) => {
+    mutationFn: ({ id, content, removed }: MessageEdit) =>
+      remote.updateMessage(id, normaliseContent(content), removed),
+    onMutate: ({ id, content, removed = [] }: MessageEdit) => {
       const stamp = takeStamp();
       if (!stamp) throw new DOMException("Session changed", "AbortError");
       const cache = client.getQueryData<Cache>(
@@ -913,6 +920,9 @@ export function editMessageOptions(client: QueryClient, channelId: string) {
       const optimistic = previous && {
         ...previous,
         content: normaliseContent(content),
+        attachments: previous.attachments.filter(
+          (file) => !removed.includes(file.id),
+        ),
         edited_at: now(),
       };
       const version = rowVersion(
@@ -931,7 +941,7 @@ export function editMessageOptions(client: QueryClient, channelId: string) {
     },
     onError: (
       error: Error,
-      _vars: { id: string; content: string },
+      _vars: MessageEdit,
       ctx: EditContext | undefined,
     ) => {
       if (!stampHolds(ctx)) return;
@@ -957,7 +967,7 @@ export function editMessageOptions(client: QueryClient, channelId: string) {
     },
     onSuccess: (
       message: Message,
-      _vars: { id: string; content: string },
+      _vars: MessageEdit,
       ctx: EditContext | undefined,
     ) => {
       if (!stampHolds(ctx)) return;
