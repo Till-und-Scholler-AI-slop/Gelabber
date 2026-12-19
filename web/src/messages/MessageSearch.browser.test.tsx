@@ -51,6 +51,9 @@ const inPictures: Message = {
       size: 2048,
       width: 1200,
       height: 900,
+      // One that loads: after a 404 the hit says so in its place.
+      preview_url:
+        "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==",
     },
     {
       id: "a2",
