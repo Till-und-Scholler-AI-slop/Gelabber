@@ -491,6 +491,24 @@ impl Images {
             .max()
     }
 
+    /// A picture of `size` at `url`, there without a server.
+    #[cfg(test)]
+    pub(crate) fn put(&self, ctx: &egui::Context, url: &str, size: [usize; 2]) {
+        let image = egui::ColorImage::filled(size, egui::Color32::GOLD);
+        let entry = Entry {
+            kind: Kind::Ready {
+                texture: ctx.load_texture(url, image, PHOTO),
+                animation: None,
+                capped: false,
+                bytes: 0,
+            },
+            used: used_now(ctx),
+            size: None,
+        };
+        let key = (url.to_owned(), Fit::Full);
+        self.cache.lock().entries.entry(key).or_insert(entry);
+    }
+
     /// Bytes of decoded pictures held now.
     #[cfg(test)]
     fn held(&self) -> usize {

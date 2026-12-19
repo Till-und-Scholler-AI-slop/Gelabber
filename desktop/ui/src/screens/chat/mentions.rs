@@ -1,18 +1,22 @@
 //! Mentions in drafts (web/src/messages/mentions.ts): the composer shows
 //! `@Name`, the wire carries `<@user-id>`, or `<@&role-id>` for a role
 //! (GEL-107); the `@…` suggestions. A channel is `#name` in the composer and
-//! `<#channel-id>` on the wire (GEL-338); it mentions nobody.
+//! `<#channel-id>` on the wire (GEL-338); it mentions nobody. A server's own
+//! emoji is `:name:` and `<:name:id>` (GEL-349); emoji_codes.rs sends it.
 
 use std::collections::HashMap;
 use std::ops::Range;
 
-use gelabber_client::{ChannelKind, Permission, RoleColor, ServerDetail, ServerRole, State};
+use gelabber_client::{
+    ChannelKind, Permission, RoleColor, ServerDetail, ServerEmoji, ServerRole, State,
+};
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
+use super::emoji_codes;
 use super::markdown::{self, Inline, TimeStyle};
 
-/// What an `@Name` or a `#name` names.
+/// What an `@Name`, a `#name` or a `:name:` names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
     Person(Face),
@@ -24,6 +28,10 @@ pub enum Kind {
         voice: bool,
         category: Option<String>,
     },
+    /// One of the server's own emoji (GEL-349) and where its picture is.
+    Emoji {
+        url: String,
+    },
 }
 
 /// What the suggestions show of a person beside the name.
@@ -33,7 +41,7 @@ pub struct Face {
     pub avatar: Option<String>,
 }
 
-/// Someone, a role or a channel a draft can name.
+/// Someone, a role, a channel or a server's emoji a draft can name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Member {
     pub id: Uuid,
@@ -73,13 +81,24 @@ impl Member {
         }
     }
 
-    /// What name maps (`names`) are keyed by: the id, `&` before a role's
-    /// and `#` before a channel's.
+    pub fn emoji(emoji: &ServerEmoji) -> Self {
+        Self {
+            id: emoji.id,
+            name: emoji.name.clone(),
+            kind: Kind::Emoji {
+                url: emoji.url.clone(),
+            },
+        }
+    }
+
+    /// What name maps (`names`) are keyed by: the id, `&` before a role's,
+    /// `#` before a channel's and `:` before an emoji's.
     pub fn key(&self) -> String {
         match self.kind {
             Kind::Person(_) => self.id.to_string(),
             Kind::Role(_) => format!("&{}", self.id),
             Kind::Channel { .. } => format!("#{}", self.id),
+            Kind::Emoji { .. } => format!(":{}", self.id),
         }
     }
 
@@ -91,18 +110,27 @@ impl Member {
         matches!(self.kind, Kind::Channel { .. })
     }
 
+    /// Whether an `@Name` can name it.
+    fn is_mentioned(&self) -> bool {
+        matches!(self.kind, Kind::Person(_) | Kind::Role(_))
+    }
+
     /// Its token in a message.
-    fn token(&self) -> String {
+    pub fn token(&self) -> String {
         match self.kind {
+            Kind::Person(_) | Kind::Role(_) => format!("<@{}>", self.key()),
             Kind::Channel { .. } => format!("<{}>", self.key()),
-            _ => format!("<@{}>", self.key()),
+            Kind::Emoji { .. } => format!("<:{}:{}>", self.name, self.id),
         }
     }
 
     /// What a draft shows for it.
-    fn shown(&self) -> String {
-        let mark = if self.is_channel() { '#' } else { '@' };
-        format!("{mark}{}", self.name)
+    pub fn shown(&self) -> String {
+        match self.kind {
+            Kind::Person(_) | Kind::Role(_) => format!("@{}", self.name),
+            Kind::Channel { .. } => format!("#{}", self.name),
+            Kind::Emoji { .. } => format!(":{}:", self.name),
+        }
     }
 
     /// What `to_wire`'s `picked` keys it by: its name, `#name` for a
@@ -136,13 +164,14 @@ impl Suggestion {
 }
 
 /// Every name a server's tokens may carry, by [`Member::key`]: its
-/// members' and its roles'.
+/// members', its roles' and its emoji's.
 pub fn server_names(detail: &ServerDetail) -> HashMap<String, String> {
     detail
         .members
         .iter()
         .map(|m| Member::person(m.user_id, m.name.clone()))
         .chain(detail.roles.iter().map(Member::role))
+        .chain(detail.own_emoji().iter().map(Member::emoji))
         .map(|m| (m.key(), m.name))
         .collect()
 }
@@ -214,39 +243,56 @@ pub fn known_channels(state: &State) -> Channels {
         .collect()
 }
 
-/// `content` with what `shown` returns for each token; the others stay.
-fn replace_tokens(content: &str, shown: impl Fn(&Inline) -> Option<String>) -> String {
+/// `content` with what `shown` returns for each token, given also the
+/// character before it, if that is none of another token; the others stay.
+fn replace_tokens(
+    content: &str,
+    shown: impl Fn(&Inline, Option<char>) -> Option<String>,
+) -> String {
     if !content.contains('<') {
         return content.to_owned();
     }
     let chars: Vec<char> = content.chars().collect();
     let mut out = String::with_capacity(content.len());
     let mut i = 0;
+    let mut before = None;
     while i < chars.len() {
         if let Some((node, len)) = markdown::token_at(&chars, i)
-            && let Some(text) = shown(&node)
+            && let Some(text) = shown(&node, before)
         {
             out.push_str(&text);
             i += len;
+            before = None;
         } else {
             out.push(chars[i]);
+            before = Some(chars[i]);
             i += 1;
         }
     }
     out
 }
 
+/// `emojiOfToday`: `content` with the tokens of the server's own emoji as a
+/// pick writes them today: an emoji renamed since is the same one.
+pub fn emoji_of_today(content: &str, members: &[Member]) -> String {
+    replace_tokens(content, |token, _| match token {
+        Inline::Emoji { .. } => named_by(token, members).map(Member::token),
+        _ => None,
+    })
+}
+
 /// `readableMentions`: text for a preview, a notification or a reply line,
 /// every token as `@Name` by `names` ([`Member::key`]); a person nobody
 /// knows as "@Unbekannt", a role as "@unbekannte Rolle". A channel reads as
-/// `#name`, one the reader does not see as "#unbekannter Kanal", and a time
-/// in the reader's time zone.
+/// `#name`, one the reader does not see as "#unbekannter Kanal", a time in
+/// the reader's time zone, and a server's emoji as `:name:`, with the name it
+/// was written with where `names` has none.
 pub fn readable(text: &str, names: &HashMap<String, String>, channels: &Channels) -> String {
     let named = |key: &str, unknown: &str| {
         let name = names.get(key).map_or(unknown, String::as_str);
         Some(format!("@{name}"))
     };
-    replace_tokens(text, |token| match token {
+    replace_tokens(text, |token, _| match token {
         Inline::Mention(id) => named(id, texts::mention_unknown()),
         Inline::RoleMention(id) => named(&format!("&{id}"), texts::mention_unknown_role()),
         Inline::Channel(id) => Some(
@@ -263,6 +309,10 @@ pub fn readable(text: &str, names: &HashMap<String, String>, channels: &Channels
             TimeStyle::Date,
             chrono::Utc::now(),
         )),
+        Inline::Emoji { id, name } => {
+            let name = names.get(&format!(":{id}")).unwrap_or(name);
+            Some(format!(":{name}:"))
+        }
         _ => None,
     })
 }
@@ -270,6 +320,11 @@ pub fn readable(text: &str, names: &HashMap<String, String>, channels: &Channels
 /// Who of `members` a token names.
 fn named_by<'a>(token: &Inline, members: &'a [Member]) -> Option<&'a Member> {
     let (id, of_kind): (_, fn(&Kind) -> bool) = match token {
+        Inline::Emoji { id, .. } => {
+            return members
+                .iter()
+                .find(|m| m.id == *id && matches!(m.kind, Kind::Emoji { .. }));
+        }
         Inline::Mention(id) => (id, |kind| matches!(kind, Kind::Person(_))),
         Inline::RoleMention(id) => (id, |kind| matches!(kind, Kind::Role(_))),
         Inline::Channel(id) => (id, |kind| matches!(kind, Kind::Channel { .. })),
@@ -305,19 +360,38 @@ fn code_segments(content: &str) -> Vec<String> {
 }
 
 /// What the composer shows: `@Name` for every token of a known member or
-/// role, `#name` for a known channel.
+/// role, `#name` for a known channel, `:name:` for a known emoji unless it
+/// would be sent as text there.
 pub fn from_wire(content: &str, members: &[Member]) -> String {
-    replace_tokens(content, |token| named_by(token, members).map(Member::shown))
+    replace_tokens(content, |token, before| {
+        let text_there = matches!(token, Inline::Emoji { .. }) && emoji_codes::blocks_code(before);
+        named_by(token, members)
+            .filter(|_| !text_there)
+            .map(Member::shown)
+    })
+}
+
+/// The text as it is copied: as [`from_wire`], and every emoji of a server
+/// as `:name:`.
+pub fn copied(content: &str, members: &[Member]) -> String {
+    replace_tokens(&from_wire(content, members), |token, _| match token {
+        Inline::Emoji { name, .. } => {
+            Some(named_by(token, members).map_or_else(|| format!(":{name}:"), Member::shown))
+        }
+        _ => None,
+    })
 }
 
 /// `namesIn`: who each name of `content` names, from its tokens, as
 /// `to_wire` takes it. An edit keeps the person, role or channel it named
-/// even where two share the name.
+/// even where two share the name; no two emoji do.
 pub fn names_in(content: &str, members: &[Member]) -> HashMap<String, Uuid> {
     let chars: Vec<char> = content.chars().collect();
     (0..chars.len())
         .filter_map(|i| markdown::token_at(&chars, i))
-        .filter_map(|(token, _)| Some(named_by(&token, members)?.pick()))
+        .filter_map(|(token, _)| named_by(&token, members))
+        .filter(|m| !matches!(m.kind, Kind::Emoji { .. }))
+        .map(Member::pick)
         .collect()
 }
 
@@ -378,7 +452,7 @@ pub fn stand_in(text: &mut [char], named: &[Named]) {
 fn mentions_in(text: &str, members: &[Member], picked: &HashMap<String, Uuid>) -> Vec<Named> {
     let mut named: Vec<&Member> = members
         .iter()
-        .filter(|m| !m.is_channel() && !m.name.trim().is_empty())
+        .filter(|m| m.is_mentioned() && !m.name.trim().is_empty())
         .filter(|m| {
             let lower = m.name.to_lowercase();
             lower != "everyone" && lower != "here"
@@ -506,10 +580,19 @@ pub fn channel_at(text: &str, caret: usize) -> Option<(usize, String)> {
 /// `matching`: the channels of `members` whose name starts with the query,
 /// then those that contain it, up to 8.
 pub fn channel_suggestions<'a>(query: &str, members: &'a [Member]) -> Vec<&'a Member> {
+    matching(query, members.iter().filter(|m| m.is_channel()))
+}
+
+/// The same of the server's emoji.
+pub fn emoji_suggestions<'a>(query: &str, members: &'a [Member]) -> Vec<&'a Member> {
+    let emoji = |m: &&Member| matches!(m.kind, Kind::Emoji { .. });
+    matching(query, members.iter().filter(emoji))
+}
+
+fn matching<'a>(query: &str, members: impl Iterator<Item = &'a Member>) -> Vec<&'a Member> {
     let q = query.to_lowercase();
     let (starts, rest): (Vec<&Member>, Vec<&Member>) = members
-        .iter()
-        .filter(|m| m.is_channel() && m.name.to_lowercase().contains(&q))
+        .filter(|m| m.name.to_lowercase().contains(&q))
         .partition(|m| m.name.to_lowercase().starts_with(&q));
     starts.into_iter().chain(rest).take(8).collect()
 }
@@ -558,7 +641,7 @@ pub fn suggestions(
     let q = query.to_lowercase();
     let others: Vec<&Member> = members
         .iter()
-        .filter(|m| Some(m.id) != me && !m.is_channel())
+        .filter(|m| Some(m.id) != me && m.is_mentioned())
         .collect();
     let mut out = Vec::new();
     for role in [false, true] {
@@ -829,6 +912,25 @@ mod tests {
         assert_eq!(draft, "siehe #pläne");
         let picked = names_in(&content, &members);
         assert_eq!(to_wire(&draft, &members, &picked), content);
+    }
+
+    /// GEL-349: a server's emoji reads as `:name:`, by its name of today
+    /// where it is known; it is nobody an `@` offers.
+    #[test]
+    fn a_servers_emoji_reads_as_its_name() {
+        let party = Member {
+            id: Uuid::from_u128(5),
+            name: "party".into(),
+            kind: Kind::Emoji { url: "/e".into() },
+        };
+        let text = format!(
+            "<:old:{}> <:weg:{}>",
+            Uuid::from_u128(5),
+            Uuid::from_u128(6)
+        );
+        let names = names(std::slice::from_ref(&party));
+        assert_eq!(readable(&text, &names, &HashMap::new()), ":party: :weg:");
+        assert_eq!(suggestions("par", &[party], None, false), []);
     }
 
     /// `#` and a letter suggest the channels, not the people.

@@ -98,15 +98,17 @@ fn server_conversation(
                 can_moderate: can(Permission::ManageMessages),
                 can_ban: can(Permission::ModerateMembers) && !preview,
                 can_everyone: can(Permission::MentionEveryone),
-                // Names in drafts resolve against every member, role and
-                // channel.
+                // Names in drafts resolve against every member, role,
+                // channel and emoji.
                 members: detail
                     .members
                     .iter()
                     .map(Member::of_server)
                     .chain(detail.roles.iter().map(Member::role))
                     .chain(mentions::server_channels(detail))
+                    .chain(detail.own_emoji().iter().map(Member::emoji))
                     .collect(),
+                emoji: detail.own_emoji().to_vec(),
                 peer: None,
                 muted: s.read.get(&channel).is_some_and(|r| r.is_muted(now)),
                 mentionable: crate::screens::shell::access::members_who_see(detail, ch)
@@ -114,6 +116,7 @@ fn server_conversation(
                     .map(Member::of_server)
                     .chain(mentions::offered_roles(detail))
                     .chain(mentions::server_channels(detail))
+                    .chain(detail.own_emoji().iter().map(Member::emoji))
                     .collect(),
                 limited: ch.limited,
                 request: None,
@@ -206,6 +209,7 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
             can_everyone: false,
             mentionable: members.clone(),
             members,
+            emoji: Vec::new(),
             peer: Some(DmPeer {
                 name,
                 avatar: dm.peer.avatar_url.clone(),

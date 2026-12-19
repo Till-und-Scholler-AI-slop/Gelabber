@@ -706,7 +706,7 @@ German labels (`web/src/servers/permissions.ts:6-51`):
 `Category` (`servers/channel.rs`): `{id, server_id, name, created_at, limited: bool, role_ids: uuid[], send_limited: bool, send_role_ids: uuid[]}`. The two lists (v0.19, GEL-95) work as on a channel, without single members: `limited`/`role_ids` say who sees the category, `send_limited`/`send_role_ids` who writes or speaks in channels created in it; `limited: true` with `role_ids: []` is "Nur Inhaber". A new channel in the category starts with each list its create body gives none of the fields of; channels already in it keep their own lists until `apply-access`, and moving a channel in or deleting the category changes no channel's lists. The server detail lists a category that holds a channel the caller sees (single members of a channel included), or that holds no hidden channel and is open to the caller by its own list; a member without `view_channels` gets no category and no channel at all (GEL-103). A category without these fields (a server before v0.19) is open.
 `Channel` (`servers/channel.rs`): `{id, server_id: uuid (nullable; null only for DM channels), category_id: nullable uuid, name, kind: "text"|"voice"|"dm", created_at, limited: bool, role_ids: uuid[], member_ids: uuid[], send_limited: bool, send_role_ids: uuid[]}`. `limited`/`role_ids` (v0.10) and `member_ids` (v0.19, GEL-99) say who sees the channel: everyone with `view_channels`, or the owner, administrators, and among members with `view_channels` the holders of one of `role_ids` and the single members in `member_ids` (GEL-103). A limited channel with neither roles nor members is "Nur Inhaber": the owner and administrators alone. `member_ids` is sorted by user id and empty when the channel is not limited; leaving the server, a kick or a ban removes a member from it for good (a rejoin does not bring the access back). A channel without `member_ids` (a server before v0.19) has none. `send_limited`/`send_role_ids` (v0.19, GEL-92) say who writes in a text channel or speaks in a voice channel: everyone who sees it, or the owner, administrators and holders of one of `send_role_ids`; `send_messages` and `speak` still apply on top. Both role id lists are sorted by id and empty when the list is not limited; a limited list whose last role was deleted stays limited with `[]`. DMs are never limited. A channel without `send_limited` (a server before v0.19) is open. The chat of a voice channel follows `send_messages` alone. Clients decide "talks in" from the server detail: `role: "owner"`, `administrator` in `permissions`, the channel's `send_limited`/`send_role_ids` and the caller's own `role_ids` in `members`.
 `Member` (`servers/mod.rs:100-118`, flattened): `{user_id, name, username (v0.22), avatar_url: nullable, joined_at: ts, status_text: nullable, accent_color: nullable, avatar_decoration: nullable, role: "owner"|"member", timeout_until: nullable ts}`. `timeout_until` (v0.20, GEL-113) is when the member's timeout ends (§4.3). A caller with `moderate_members` gets it for every member, everyone else only on their own row; it is `null` on every other row and in the join event `{"k":"j"}`.
-`ServerDetail` (`servers/mod.rs:121-128`): `ServerView` fields flattened + `categories: Category[]`, `channels: Channel[]`, `members: Member[]`.
+`ServerDetail` (`servers/mod.rs:121-128`): `ServerView` fields flattened + `categories: Category[]`, `channels: Channel[]`, `members: Member[]`, v0.23: `emoji: ServerEmoji[]` (§4.8; missing from older servers).
 
 Ordering (server-side, the client must not re-sort differently): servers by the caller's `joined_at`, then id (`servers/mod.rs:148-153`); categories and channels by `created_at`, then id (`servers/channel.rs:99-111`); members by `joined_at`, then user_id (`servers/mod.rs:263-275`). There is no position/reorder field. Channels with `category_id: null` are uncategorised.
 
@@ -922,6 +922,20 @@ Shapes:
 - The join mode governs only the directory: invites work as before. Switching the mode or unlisting keeps the pending requests.
 - Reporting a listing uses `POST /api/servers/{id}/reports` (§4.5).
 
+### 4.8 A server's own emoji (v0.23, GEL-349, `servers/emoji.rs`)
+
+`ServerEmoji`: `{id, name, url, uploader_id: nullable uuid, created_at: ts}`. `name` is 2 to 32 of `[A-Za-z0-9_]` and one of a kind in its server whatever its case. `url` is `/api/server-emoji/{server}/{id}`, read with the session like a server icon; what it shows never changes. `uploader_id` is `null` once the uploader left the server or deleted the account. They come with `GET /api/servers/{id}` as `emoji`, by name. A v0.22 server leaves the field out: the app then shows neither the settings section nor the picker section (remove in v0.24).
+
+| Method & path | Request | Success | Errors |
+|---|---|---|---|
+| `POST /api/servers/{id}/emoji?name={name}` | raw image ≤ 256 KiB, ≤ 128×128, PNG/JPEG/WebP, not animated | `201 ServerEmoji` | `422 name: invalid/taken`, `emoji: limit` (50 per server) |
+| `PATCH /api/servers/{id}/emoji/{emoji_id}` | `{name}` | `200 ServerEmoji` | `422 name: invalid/taken` |
+| `DELETE /api/servers/{id}/emoji/{emoji_id}` | — | `204` | — |
+
+All three need `manage_server`. Every change sends members `{"k":"a"}` (protocol-gateway §4.2), on which the app reads the detail again. Audit: `server.emoji_add`, `server.emoji_rename` (changes `name`), `server.emoji_delete`; the target is the name.
+
+**Token.** In a message's text and as a reaction's `emoji` one is `<:name:id>`, with the name it had when it was written. The id alone says which it is, so a renamed one counts as the same reaction; all reactions with it on one message share one `emoji` string. How a token shows is ui-chat §20.1. A reaction notice (`rx`) already carries `:name:`.
+
 ---
 
 ## 5. Direct messages, message requests and friends (`backend/api/src/dms/`, `backend/api/src/friends/`; web `web/src/dms/`, `web/src/friends/`)
@@ -1050,7 +1064,7 @@ Web usage (`messages/queries.ts:336-347`, `pages.ts:147-182`, `rules.ts:7`): fir
 | `PATCH /api/messages/{id}` | `updateMessage` (48) | `{content?, attachment_descriptions?: {uuid: string\|null}}` (no `content`: the text stays; `""`/`null` clears an alt text) | `200 Message` (nothing changed returns current; alt texts alone keep `edited_at`, but bump `revision` and send the edit event) | author only (`403 You can only edit your own messages.`); `send_messages` and, in a text channel, its `send_role_ids` as for create; `422 system: not_editable`, `content …` (a message with files or a GIF may have empty text; a server before v0.23 answers `gif: not_editable` for a GIF) |
 | `DELETE /api/messages/{id}` | `deleteMessage` (51) | — | `204` (also if already gone) | author, or `manage_messages` on a server; in a DM non-author → `403 You can only delete your own messages.` |
 | `DELETE /api/messages/{id}/previews` | `removePreviews` (55) | — | `204`; previews removed for good (`suppress_embeds`) | author or `manage_messages` |
-| `PUT /api/messages/{id}/reactions/{emoji}` | `messages/reactions.ts:71-76` | — ; `{emoji}` = `encodeURIComponent(emoji)` | `200 Message` (full, updated) | add needs `add_reactions` on a server, also without `send_messages` (GEL-329), and no permission in a DM; `422 emoji: invalid` (not in Unicode 18 emoji list, FE0F-insensitive) / `emoji: limit` (20 distinct emoji per message); idempotent |
+| `PUT /api/messages/{id}/reactions/{emoji}` | `messages/reactions.ts:71-76` | — ; `{emoji}` = `encodeURIComponent(emoji)` | `200 Message` (full, updated) | add needs `add_reactions` on a server, also without `send_messages` (GEL-329), and no permission in a DM; `422 emoji: invalid` (not in Unicode 18 emoji list, FE0F-insensitive, and, v0.23, not the token of one of the server's own emoji, §4.8) / `emoji: limit` (20 distinct emoji per message); idempotent |
 | `DELETE /api/messages/{id}/reactions/{emoji}` | same | — | `200 Message` | takes away one's own reaction, needs no permission; idempotent |
 | `DELETE /api/messages/{id}/reactions/{emoji}/users/{user_id}` | `removalMutationOptions` (`messages/reactions.ts`) | — | `200 Message` | v0.20 (GEL-149): takes away another member's reaction. Needs `manage_messages` on a server; in a DM `403 You can only remove your own reactions.`; `422 emoji: invalid`; idempotent. Audit `message.reaction_remove`, only when one was removed |
 | `DELETE /api/messages/{id}/reactions/{emoji}/all` | same | — | `200 Message` | v0.20 (GEL-149): takes away every visible reaction of `{emoji}`. Rights and errors as above. Audit `message.reaction_clear`, only when one was removed |
@@ -1305,6 +1319,9 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | POST | /api/servers/{id}/leave | yes | 4 |
 | PUT, DELETE | /api/servers/{id}/icon | yes | 4 |
 | GET | /api/server-icons/{server}/{file} | img | 4 |
+| POST | /api/servers/{id}/emoji | yes (v0.23) | 4.8 |
+| PATCH, DELETE | /api/servers/{id}/emoji/{emoji_id} | yes (v0.23) | 4.8 |
+| GET | /api/server-emoji/{server}/{id} | img (v0.23) | 4.8 |
 | POST | /api/servers/{id}/categories | yes | 4 |
 | PATCH, DELETE | /api/categories/{id} | yes | 4 |
 | POST | /api/categories/{id}/apply-access | yes | 4 |

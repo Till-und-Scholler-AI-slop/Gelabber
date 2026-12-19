@@ -10,7 +10,7 @@ use super::{
 use crate::app::AppCtx;
 use crate::task::{Pending, poll};
 use egui::Ui;
-use gelabber_client::Client;
+use gelabber_client::{Client, same_reaction};
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -415,6 +415,13 @@ pub(super) fn react(
     add: bool,
     now_t: f64,
 ) {
+    // A server's emoji stays the reaction it is under an older name.
+    let given = client.with_state(|s| {
+        let given = &s.find_message(id)?.reactions;
+        let same = given.iter().find(|r| same_reaction(&r.emoji, emoji))?;
+        Some(same.emoji.clone())
+    });
+    let emoji = given.as_deref().unwrap_or(emoji);
     pane.intents.insert((id, emoji.to_owned()), (add, now_t));
     client.set_reaction(id, emoji, add);
     note_reaction(ctx, me, emoji, add);

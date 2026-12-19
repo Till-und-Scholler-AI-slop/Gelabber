@@ -1,7 +1,7 @@
 use super::actions::{message_path, open_message_link, react};
 use super::{
     ChatState, Conversation, alt_text, attachments, clipboard, emoji, emoji_usage, gif, mentions,
-    row, time_dialog, time_dialog::TimeOutcome,
+    own_emoji, own_emoji::OwnEmoji, row, time_dialog, time_dialog::TimeOutcome,
 };
 use crate::app::AppCtx;
 use crate::text::{Block, TextStyle};
@@ -83,7 +83,7 @@ pub(super) fn overlays(
     if let Some((id, emoji, anchor)) = pane.reaction_menu.clone() {
         let users = client.with_state(|s| {
             let message = s.messages(channel)?.get(id)?;
-            super::reactions::displayed(&message.reactions, me, None)
+            super::reactions::displayed(&message.reactions, me, None, &conv.emoji)
                 .into_iter()
                 .find(|r| r.emoji == emoji)
                 .map(|r| r.users)
@@ -100,7 +100,8 @@ pub(super) fn overlays(
                 .min_width(220.0)
                 .show(&ctx, |ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                    let all = texts::reactions_remove_all(&emoji);
+                    let all =
+                        texts::reactions_remove_all(&own_emoji::in_words(&emoji, &conv.emoji));
                     if crate::widgets::menu_item(ui, Some(crate::icons::Icon::Trash), &all, true)
                         .clicked()
                     {
@@ -316,7 +317,7 @@ pub(super) fn overlays(
                     pane.edit_message(id, &message.content, &conv.members);
                 }
                 MenuChoice::Entry(MenuEntry::CopyText) => {
-                    let text = mentions::from_wire(&message.content, &conv.members);
+                    let text = mentions::copied(&message.content, &conv.members);
                     clipboard::copy_message(&ctx, &text, app.toasts);
                 }
                 MenuChoice::Entry(MenuEntry::MarkUnread) => {
@@ -331,7 +332,7 @@ pub(super) fn overlays(
                     });
                 }
                 MenuChoice::Entry(MenuEntry::Flag) => {
-                    let text = mentions::from_wire(&message.content, &conv.members);
+                    let text = mentions::copied(&message.content, &conv.members);
                     chat.requests.push(super::ChatRequest::Flag {
                         message: id,
                         name: message.author.shown_name().to_owned(),
@@ -402,6 +403,10 @@ pub(super) fn overlays(
         }
     }
 
+    let own = OwnEmoji {
+        list: &conv.emoji,
+        images: app.images,
+    };
     // The reaction picker.
     if let Some(id) = pane.picker {
         match emoji::show(
@@ -409,6 +414,7 @@ pub(super) fn overlays(
             ("reaction", id),
             texts::reactions_pick(),
             me,
+            own,
             &mut chat.picker,
         ) {
             Some(emoji::PickerEvent::Picked { emoji, keep_open }) => {
@@ -437,6 +443,7 @@ pub(super) fn overlays(
             ("composer", channel),
             texts::composer_insert_emoji(),
             me,
+            own,
             &mut chat.picker,
         ) {
             Some(emoji::PickerEvent::Picked { emoji, keep_open }) => {
@@ -470,6 +477,7 @@ pub(super) fn overlays(
                 ("edit", *id),
                 texts::composer_insert_emoji(),
                 me,
+                own,
                 &mut chat.picker,
             ),
             // The edit closed under it.

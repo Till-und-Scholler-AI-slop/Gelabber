@@ -5,6 +5,7 @@
 //! text commands (GEL-340): "s/old/new" edits my last message, and "+" with
 //! an emoji reacts to the newest one.
 
+use gelabber_client::parse_emoji_token;
 use gelabber_i18n::chat as texts;
 
 use super::emoji;
@@ -132,8 +133,8 @@ fn text_command(draft: &str, wire: Wire) -> Option<Plan> {
     }
     let typed = draft.starts_with('+').then(|| wire(draft))?;
     let emoji = typed.strip_prefix('+')?.trim_end();
-    let one = !emoji.starts_with(char::is_whitespace) && emoji::only_emoji(emoji) == Some(1);
-    one.then(|| Plan::React(emoji.to_owned()))
+    let one = emoji::only_emoji(emoji) == Some(1) || parse_emoji_token(emoji).is_some();
+    (one && !emoji.starts_with(char::is_whitespace)).then(|| Plan::React(emoji.to_owned()))
 }
 
 /// `planDraft`: what sending `draft` does; with files or a GIF `attached`, a
@@ -157,8 +158,9 @@ pub fn literal_draft(text: String) -> String {
     let command = command_name(&text).is_some_and(|name| !name.is_empty());
     if command || text.starts_with("//") {
         format!("/{text}")
-    } else if text_command(&text, &str::to_owned).is_some() {
-        // The space does not go out: a message is sent trimmed.
+    } else if text.starts_with("+:") || text_command(&text, &str::to_owned).is_some() {
+        // A `:name:` behind the "+" may become an emoji. The space does not
+        // go out: a message is sent trimmed.
         format!(" {text}")
     } else {
         text
@@ -167,8 +169,8 @@ pub fn literal_draft(text: String) -> String {
 
 /// `replaceFirst`: `content` with `by` in the place of the first `find`,
 /// compared letter by letter; `None` without one. What is only part of a
-/// mention's, a channel's or a time's token is no match: nobody sees that
-/// text.
+/// mention's, a channel's, a time's or an emoji's token is no match: nobody
+/// sees that text.
 pub fn replace_first(content: &str, find: &str, by: &str) -> Option<String> {
     let chars: Vec<char> = content.chars().collect();
     let find: Vec<char> = find.chars().collect();
@@ -379,6 +381,17 @@ mod tests {
         assert_eq!(
             plan("/gif cats", without, &str::to_owned, false),
             Plan::Unknown
+        );
+    }
+
+    #[test]
+    fn a_message_taken_back_may_hold_an_emojis_name() {
+        let token = "<:party:0190f7a2-0000-7000-8000-0000000000e1>";
+        let wire = |text: &str| text.replace(":party:", token);
+        let draft = literal_draft("+:party:".to_owned());
+        assert_eq!(
+            plan(&draft, GIFS, &wire, false),
+            Plan::Send(format!(" +{token}"))
         );
     }
 

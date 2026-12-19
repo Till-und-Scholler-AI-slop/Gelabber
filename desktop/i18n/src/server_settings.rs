@@ -13,6 +13,7 @@ crate::strings! {
 
     // The section anchors; the ids stay German.
     section_general = "Allgemein" | "General";
+    section_emoji = "Emoji" | "Emoji";
     section_roles = "Rollen" | "Roles";
     section_invites = "Einladungen" | "Invites";
     section_members = "Mitglieder" | "Members";
@@ -33,6 +34,30 @@ crate::strings! {
     icon_uploading = "Lädt hoch…" | "Uploading…";
     icon_removing = "Entfernt…" | "Removing…";
     icon_pick_label = "Serverbild auswählen" | "Choose server picture";
+
+    /// The server's own emoji (GEL-349).
+    emoji_hint_manage = "Eigene Emojis für Nachrichten und Reaktionen auf diesem Server. PNG, JPEG, WebP oder ein nicht animiertes GIF, höchstens 256 KiB."
+        | "Your own emoji for messages and reactions on this server. PNG, JPEG, WebP or a GIF that is not animated, 256 KiB at most.";
+    emoji_hint = "Eigene Emojis für Nachrichten und Reaktionen auf diesem Server."
+        | "Your own emoji for messages and reactions on this server.";
+    emoji_empty = "Dieser Server hat noch keine eigenen Emojis."
+        | "This server has no emoji of its own yet.";
+    emoji_add = "Emoji hinzufügen" | "Add emoji";
+    emoji_pick_label = "Bild für das Emoji auswählen" | "Choose a picture for the emoji";
+    emoji_name_label = "Name" | "Name";
+    emoji_name_hint = "2 bis 32 Buchstaben, Ziffern oder Unterstriche."
+        | "2 to 32 letters, digits or underscores.";
+    emoji_name_invalid = "Nur 2 bis 32 Buchstaben (a–z), Ziffern oder Unterstriche."
+        | "Only 2 to 32 letters (a–z), digits or underscores.";
+    emoji_name_taken = "Ein Emoji dieses Servers heißt schon so."
+        | "An emoji of this server already has this name.";
+    emoji_submit = "Hinzufügen" | "Add";
+    emoji_adding = "Wird hinzugefügt…" | "Adding…";
+    emoji_rename = "Emoji umbenennen" | "Rename emoji";
+    emoji_too_large = "Das Bild darf höchstens 256 KiB groß sein."
+        | "The picture can be 256 KiB at most.";
+    emoji_animated = "Animierte Bilder gehen nicht. Nimm ein Bild ohne Animation."
+        | "Animated pictures don’t work. Choose one without animation.";
 
     permission_administrator_label = "Administrator" | "Administrator";
     permission_administrator_hint = "Jedes Recht und jeder Kanal, auch eingeschränkte und neue. Nur der Inhaber vergibt es, der Server bleibt seiner."
@@ -453,6 +478,14 @@ crate::strings! {
         | "{actor} changed the server picture";
     audit_server_icon_remove = "{actor} hat das Serverbild entfernt"
         | "{actor} removed the server picture";
+    audit_server_emoji_add = "{actor} hat das Emoji {target} hinzugefügt"
+        | "{actor} added the emoji {target}";
+    audit_server_emoji_update = "{actor} hat das Emoji {target} umbenannt"
+        | "{actor} renamed the emoji {target}";
+    audit_server_emoji_rename = "{actor} hat das Emoji {old} in {new} umbenannt"
+        | "{actor} renamed the emoji {old} to {new}";
+    audit_server_emoji_delete = "{actor} hat das Emoji {target} gelöscht"
+        | "{actor} deleted the emoji {target}";
     audit_server_transfer = "{actor} hat den Server an {user} übergeben"
         | "{actor} transferred the server to {user}";
     audit_server_listing = "{actor} hat den Verzeichniseintrag geändert"
@@ -516,6 +549,51 @@ pub fn roles_mentionable_hint(role: &str) -> String {
     match get() {
         Locale::De => format!("Sonst erreicht @{role} nur, wer „{permission}“ verwenden darf."),
         Locale::En => format!("Otherwise only members who may use “{permission}” reach @{role}."),
+    }
+}
+
+/// "3 von 50": a server's own emoji and how many it may have (GEL-349).
+pub fn emoji_count(count: usize, max: usize) -> String {
+    match get() {
+        Locale::De => format!("{count} von {max}"),
+        Locale::En => format!("{count} of {max}"),
+    }
+}
+
+/// The server has as many emoji as it may have.
+pub fn emoji_full(max: usize) -> String {
+    match get() {
+        Locale::De => format!("Dieser Server hat schon {max} Emojis."),
+        Locale::En => format!("This server already has {max} emoji."),
+    }
+}
+
+/// An emoji's row buttons; `name` with its colons, here and below.
+pub fn emoji_rename_label(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} umbenennen"),
+        Locale::En => format!("Rename {name}"),
+    }
+}
+
+pub fn emoji_delete_label(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} löschen"),
+        Locale::En => format!("Delete {name}"),
+    }
+}
+
+/// The question before an emoji goes, and what goes with it.
+pub fn emoji_delete_title(name: &str) -> String {
+    format!("{}?", emoji_delete_label(name))
+}
+
+pub fn emoji_delete_message(name: &str) -> String {
+    match get() {
+        Locale::De => {
+            format!("Reaktionen damit verschwinden, und in Nachrichten steht nur noch {name}.")
+        }
+        Locale::En => format!("Its reactions disappear, and messages show only {name}."),
     }
 }
 

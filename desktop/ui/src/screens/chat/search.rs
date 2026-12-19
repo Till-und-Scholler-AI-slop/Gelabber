@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::content::{self, Mentions, RoleTag};
 use super::mentions;
+use super::own_emoji::OwnEmoji;
 use super::time;
 use crate::task::{Pending, poll};
 use crate::text::{Block, Rich, TextStyle};
@@ -149,11 +150,12 @@ pub fn show(
     channel: Uuid,
     state: &mut SearchState,
     // Who mentions name: by token key, and the server's roles (GEL-107);
-    // and the channels the reader knows.
-    (names, roles, channels): (
+    // the channels the reader knows and the server's own emoji.
+    (names, roles, channels, own): (
         &HashMap<String, String>,
         &HashMap<Uuid, RoleTag>,
         &mentions::Channels,
+        OwnEmoji,
     ),
     me: Uuid,
     now: DateTime<Utc>,
@@ -313,6 +315,7 @@ pub fn show(
                 .as_ref()
                 .and_then(|r| r.author.as_ref())
                 .map(|a| a.id),
+            own: Some(own),
         };
         let laid = content::layout_hit(ui, &m.content, width, &mentions, &terms);
         let open = Block::single(
@@ -572,6 +575,7 @@ mod tests {
                         &names,
                         crate::screens::chat::content::no_roles(),
                         crate::screens::chat::content::no_channels(),
+                        crate::screens::chat::own_emoji::tests::none(),
                     ),
                     Uuid::nil(),
                     Utc::now(),

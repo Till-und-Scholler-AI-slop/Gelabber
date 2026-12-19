@@ -1033,6 +1033,11 @@ describe("emoji by name (GEL-344)", () => {
     await vi.waitFor(() => expect(sent.mutate).toHaveBeenCalledOnce());
     expect(content()).toBe(`<:Grillen:${id}> `);
     expect(useEmojiUsage.getState().usage).toEqual({});
+
+    sent.mutate.mockReset();
+    await field.fill("/spoiler heute :Grillen:");
+    await userEvent.keyboard("{Enter}");
+    expect(content()).toBe(`||heute <:Grillen:${id}>||`);
   });
 
   it("converts emoticons only where the setting is on", async () => {

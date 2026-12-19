@@ -16,6 +16,7 @@ use super::content::{self, ContentAction, Laid, Mentions};
 use super::draft_field::DraftField;
 use super::draft_look::{Draft, Names};
 use super::mentions;
+use super::own_emoji::OwnEmoji;
 use super::reactions::{self, ChipAction, Chips, Shown};
 use super::suggest::{self, Suggestions, Took};
 use super::time;
@@ -166,6 +167,8 @@ pub struct RowCx<'a> {
     pub roles: &'a HashMap<Uuid, super::content::RoleTag>,
     /// The channels the reader knows (GEL-338).
     pub channels: &'a mentions::Channels,
+    /// The server's own emoji (GEL-349); none in a DM.
+    pub own: OwnEmoji<'a>,
     pub now: DateTime<Utc>,
     pub revealed: &'a HashSet<usize>,
     pub copied: Option<(usize, bool)>,
@@ -329,6 +332,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
             .as_ref()
             .and_then(|r| r.author.as_ref())
             .map(|a| a.id),
+        own: Some(cx.own),
     };
     let mut out = RowLayout {
         height: 0.0,
@@ -539,7 +543,7 @@ fn add_extras(ui: &Ui, cx: &RowCx, out: &mut RowLayout, stack: &mut Stack, colum
         out.invites = Some(top);
     }
     if !cx.pending() && !cx.reactions.is_empty() {
-        let chips = reactions::layout(ui, &cx.reactions, column);
+        let chips = reactions::layout(ui, &cx.reactions, cx.own, column);
         let top = stack.add(6.0, chips.height, 0.0);
         out.reactions = Some((top, chips));
     }
@@ -889,15 +893,17 @@ impl EditUi {
         }
     }
 
-    /// Inserts `text` into `draft` at the caret the field last had (its end
+    /// Inserts `emoji` into `draft` at the caret the field last had (its end
     /// if it had none); the caret goes behind it. Nothing is deleted.
-    pub fn insert(&mut self, draft: &mut String, text: &str) {
+    pub fn insert(&mut self, draft: &mut String, emoji: &str) {
         let end = draft.chars().count();
         let at = self.caret_seen.unwrap_or(end).min(end);
         let byte = draft
             .char_indices()
             .nth(at)
             .map_or(draft.len(), |(byte, _)| byte);
+        let before = draft[..byte].chars().next_back();
+        let text = &super::emoji_codes::for_draft(emoji, before);
         draft.insert_str(byte, text);
         self.caret = Some(at + text.chars().count());
         // The next one, picked before the field is drawn again, goes behind
@@ -1572,6 +1578,7 @@ mod tests {
             names: &names,
             roles: crate::screens::chat::content::no_roles(),
             channels: crate::screens::chat::content::no_channels(),
+            own: crate::screens::chat::own_emoji::tests::none(),
             now: chrono::Utc::now(),
             revealed: &revealed,
             copied: None,
@@ -1654,6 +1661,7 @@ mod tests {
                 names: &self.names,
                 roles: crate::screens::chat::content::no_roles(),
                 channels: crate::screens::chat::content::no_channels(),
+                own: crate::screens::chat::own_emoji::tests::none(),
                 now: chrono::Utc::now(),
                 revealed: &self.revealed,
                 copied: None,
@@ -1915,6 +1923,7 @@ mod tests {
                     names: &names,
                     roles: crate::screens::chat::content::no_roles(),
                     channels: crate::screens::chat::content::no_channels(),
+                    own: crate::screens::chat::own_emoji::tests::none(),
                     now: chrono::Utc::now(),
                     revealed: &revealed,
                     copied: None,
@@ -2020,6 +2029,7 @@ mod tests {
                         names: &names,
                         roles: crate::screens::chat::content::no_roles(),
                         channels: crate::screens::chat::content::no_channels(),
+                        own: crate::screens::chat::own_emoji::tests::none(),
                         now: chrono::Utc::now(),
                         revealed: &revealed,
                         copied: None,
@@ -2367,6 +2377,7 @@ mod tests {
                     names: &names,
                     roles: crate::screens::chat::content::no_roles(),
                     channels: crate::screens::chat::content::no_channels(),
+                    own: crate::screens::chat::own_emoji::tests::none(),
                     now: chrono::Utc::now(),
                     revealed: &revealed,
                     copied: None,
@@ -2692,6 +2703,7 @@ mod tests {
                         names,
                         roles: crate::screens::chat::content::no_roles(),
                         channels: crate::screens::chat::content::no_channels(),
+                        own: crate::screens::chat::own_emoji::tests::none(),
                         now: chrono::Utc::now(),
                         revealed,
                         copied: None,

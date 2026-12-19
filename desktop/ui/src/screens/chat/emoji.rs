@@ -1,7 +1,8 @@
 //! The emoji picker (components/EmojiPicker.tsx in a wide `Modal`):
 //! search, skin tone (emoji_tone.rs), a bar of categories and one 8-column
-//! grid through all of them after "Häufig verwendet" (emoji_usage.rs), of
-//! which only the rows in view are drawn. Arrow keys move over the sections
+//! grid through all of them after the server's own emoji (GEL-349) and
+//! "Häufig verwendet" (emoji_usage.rs), of which only the rows in view are
+//! drawn. Arrow keys move over the sections
 //! (components/emojiGrid.ts), Enter picks, Shift keeps it open.
 //! The data is web/src/messages/emoji-data.json, one entry per emoji with
 //! its skin tones inside; in English the names, search words and categories
@@ -15,10 +16,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use egui::{Color32, Rect, Sense, Stroke, StrokeKind, TextBuffer, Ui, Vec2, pos2, vec2};
+use gelabber_client::ServerEmoji;
 use gelabber_i18n::{Locale, emoji as texts};
 use serde_json::Value;
 use uuid::Uuid;
 
+use super::own_emoji::{self, OwnEmoji};
 use super::{emoji_tone, emoji_usage};
 use crate::icons::{self, Icon};
 use crate::text::{Block, TextStyle};
@@ -27,8 +30,21 @@ use crate::widgets::{Modal, ModalWidth};
 
 /// An emoji as it is drawn and inserted.
 struct Glyph {
+    /// A server's own one as its token `<:name:id>`.
     emoji: String,
     label: String,
+    /// Where the picture of a server's own one is.
+    picture: Option<String>,
+}
+
+impl Glyph {
+    fn own(emoji: &ServerEmoji) -> Self {
+        Self {
+            emoji: emoji.token(),
+            label: emoji.code(),
+            picture: Some(emoji.url.clone()),
+        }
+    }
 }
 
 /// One emoji with its variants in a skin tone.
@@ -122,6 +138,7 @@ fn load(names: &Value) -> Data {
                 .unwrap_or_default()
                 .to_owned(),
             emoji: emoji.to_owned(),
+            picture: None,
         }
     };
     for e in raw["emoji"].as_array().into_iter().flatten() {
@@ -391,6 +408,18 @@ fn find<'a>(d: &'a Data, query: &str, tone: usize, drawable: &[bool]) -> Vec<&'a
     found
 }
 
+/// The server's own emoji whose names hold `query`, ignoring case: those that
+/// start with it first.
+fn find_own<'a>(own: &'a [Glyph], query: &str) -> Vec<&'a Glyph> {
+    let query = query.trim().replace(':', "").to_lowercase();
+    let name = |glyph: &Glyph| glyph.label.trim_matches(':').to_lowercase();
+    let (starts, rest): (Vec<&Glyph>, Vec<&Glyph>) = own
+        .iter()
+        .filter(|glyph| name(glyph).contains(&query))
+        .partition(|glyph| name(glyph).starts_with(&query));
+    starts.into_iter().chain(rest).collect()
+}
+
 /// Cells per row.
 const COLS: usize = 8;
 /// Cells of 44px with the gap of 4px under them (web `ROW_HEIGHT`).
@@ -545,6 +574,12 @@ fn heading(ui: &Ui, min: egui::Pos2, name: &str) {
 /// A cell of the grid or of the skin tones: the emoji in the middle of `r`,
 /// with the fill and the pointer of a button under it.
 fn paint_cell(ui: &Ui, r: Rect, resp: &egui::Response, emoji: &str, fill: Color32) {
+    paint_button(ui, r, resp, fill);
+    let glyph = Block::single(ui, emoji, GLYPH, Theme::of(ui.ctx()).c.text);
+    glyph.paint(ui.painter(), r.center() - glyph.size() / 2.0);
+}
+
+fn paint_button(ui: &Ui, r: Rect, resp: &egui::Response, fill: Color32) {
     let theme = Theme::of(ui.ctx());
     let fill = if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -553,8 +588,6 @@ fn paint_cell(ui: &Ui, r: Rect, resp: &egui::Response, emoji: &str, fill: Color3
         fill
     };
     ui.painter().rect_filled(r, corner(4.0), fill);
-    let glyph = Block::single(ui, emoji, GLYPH, theme.c.text);
-    glyph.paint(ui.painter(), r.center() - glyph.size() / 2.0);
 }
 
 /// The picker's hand in every skin tone.
@@ -688,6 +721,8 @@ const LABEL: TextStyle = TextStyle::new(14.0, 500.0, 20.0 / 14.0);
 const INPUT: TextStyle = TextStyle::new(14.0, 400.0, 1.5);
 const NOTE: TextStyle = TextStyle::new(12.0, 400.0, 16.0 / 12.0);
 const GLYPH: TextStyle = TextStyle::new(24.0, 400.0, 32.0 / 24.0);
+/// A server's own emoji in its cell.
+const PICTURE: f32 = 28.0;
 
 /// Enter (`Some(false)`) or Shift+Enter (`Some(true)`), consumed.
 fn consume_enter(input: &mut egui::InputState) -> Option<bool> {
@@ -702,12 +737,14 @@ fn consume_enter(input: &mut egui::InputState) -> Option<bool> {
 }
 
 /// Shows the picker for the account `me` (whose frequently used emoji it
-/// shows); the caller counts the use, the picker does not.
+/// shows) with the server's `own` emoji, which are picked as their token; the
+/// caller counts the use, the picker does not.
 pub fn show(
     ctx: &egui::Context,
     id: impl std::hash::Hash + std::fmt::Debug + Copy,
     title: &str,
     me: Uuid,
+    own: OwnEmoji,
     state: &mut PickerState,
 ) -> Option<PickerEvent> {
     let theme = Theme::of(ctx);
@@ -716,6 +753,7 @@ pub fn show(
         .frequent
         .get_or_insert_with(|| emoji_usage::ranked(ctx, me, None, emoji_usage::FREQUENT_MAX))
         .clone();
+    let own_glyphs: Vec<Glyph> = own.list.iter().map(Glyph::own).collect();
     let mut picked: Option<(String, bool)> = None;
     // Its Esc closes the skin tones, not the picker.
     let tone_open = state.tone_open;
@@ -802,7 +840,14 @@ pub fn show(
                     state.drawable = d.glyphs.iter().map(|g| drawable(ui, &g.emoji)).collect();
                 }
                 let tone = emoji_tone::get(ui.ctx(), me);
-                let browsed = browse(d, &ranked, tone, &state.drawable);
+                let mut browsed = browse(d, &ranked, tone, &state.drawable);
+                if !own_glyphs.is_empty() {
+                    let section = Section {
+                        heading: Some((Icon::Image, texts::picker_server())),
+                        cells: own_glyphs.iter().collect(),
+                    };
+                    browsed.insert(0, section);
+                }
                 let browsed_rows =
                     grid_rows(browsed.iter().map(|section| (true, section.cells.len())));
                 let mut scroll_to = None;
@@ -830,7 +875,8 @@ pub fn show(
                 let (sections, rows) = if state.query.trim().is_empty() {
                     (browsed, browsed_rows)
                 } else {
-                    let cells = find(d, &state.query, tone, &state.drawable);
+                    let mut cells = find_own(&own_glyphs, &state.query);
+                    cells.extend(find(d, &state.query, tone, &state.drawable));
                     let rows = grid_rows([(false, cells.len())]);
                     let found = Section {
                         heading: None,
@@ -932,12 +978,23 @@ pub fn show(
                                         let r =
                                             Rect::from_min_size(pos2(origin.x + left, top), cell);
                                         let resp = ui.interact(r, cell_id.with(n), Sense::click());
-                                        let Glyph { emoji, label } = glyph;
+                                        let Glyph { emoji, label, .. } = glyph;
                                         resp.widget_info(|| {
                                             let role = egui::Role::Button;
                                             egui::WidgetInfo::labeled(role, true, label)
                                         });
-                                        paint_cell(ui, r, &resp, emoji, Color32::TRANSPARENT);
+                                        let fill = Color32::TRANSPARENT;
+                                        match &glyph.picture {
+                                            Some(url) => {
+                                                paint_button(ui, r, &resp, fill);
+                                                let size = Vec2::splat(PICTURE);
+                                                let place =
+                                                    Rect::from_center_size(r.center(), size);
+                                                let painter = ui.painter();
+                                                own_emoji::paint(painter, own.images, url, place);
+                                            }
+                                            None => paint_cell(ui, r, &resp, emoji, fill),
+                                        }
                                         if active == Some(n) {
                                             let painter = ui.painter();
                                             crate::widgets::focus_ring_edge(
@@ -1025,11 +1082,20 @@ mod tests {
 
     use super::*;
 
-    type Picker = (PickerState, Vec<PickerEvent>);
+    type Picker = (PickerState, Vec<PickerEvent>, Vec<ServerEmoji>);
 
     /// The picker as the composer opens it, every emoji drawable (CI has
     /// no colour emoji font, and the real check would hide most cells).
     fn picker(frequent: &[&str], query: &str) -> Harness<'static, Picker> {
+        picker_with(frequent, query, Vec::new())
+    }
+
+    /// [`picker`] in a server with emoji of its own.
+    fn picker_with(
+        frequent: &[&str],
+        query: &str,
+        own: Vec<ServerEmoji>,
+    ) -> Harness<'static, Picker> {
         let state = PickerState {
             query: query.to_owned(),
             drawable: vec![true; data().glyphs.len()],
@@ -1042,17 +1108,20 @@ mod tests {
             // machine's emoji font lacks.
             .allow_missing_glyphs()
             .build_ui_state(
-                |ui, (state, events): &mut Picker| {
+                |ui, (state, events, own): &mut Picker| {
                     crate::fonts::install(ui.ctx());
                     crate::theme::set(ui.ctx(), crate::theme::Theme::dark());
                     let ctx = ui.ctx().clone();
-                    if let Some(event) =
-                        show(&ctx, "test", "Emoji einfügen", Uuid::from_u128(1), state)
-                    {
+                    let me = Uuid::from_u128(1);
+                    let own = OwnEmoji {
+                        list: own,
+                        images: crate::images::tests::none(),
+                    };
+                    if let Some(event) = show(&ctx, "test", "Emoji einfügen", me, own, state) {
                         events.push(event);
                     }
                 },
-                (state, Vec::new()),
+                (state, Vec::new(), own),
             );
         harness.run();
         harness
@@ -1182,6 +1251,52 @@ mod tests {
                 .query_by_role_and_label(egui::accesskit::Role::Button, "grinsendes Gesicht")
                 .is_some()
         );
+    }
+
+    /// GEL-349: the server's own emoji come first, with a category of their
+    /// own, and are picked as their token; the search finds them by a part of
+    /// their name, before the others.
+    #[test]
+    fn the_servers_emoji_come_first() {
+        use crate::screens::chat::own_emoji::tests::emoji;
+        let _german = on_this_thread(Locale::De);
+        let own = || {
+            vec![
+                emoji(1, "Herzblatt"),
+                emoji(2, "party"),
+                emoji(3, "mein_HERZ"),
+            ]
+        };
+        let mut harness = picker_with(&["🎉"], "", own());
+        let headings: Vec<_> = harness
+            .query_all_by_role(egui::accesskit::Role::Heading)
+            .filter_map(|node| node.accesskit_node().label())
+            .take(3)
+            .collect();
+        assert_eq!(headings[1..], ["Emojis dieses Servers", "Häufig verwendet"]);
+        button(&harness, "Emojis dieses Servers");
+        button(&harness, ":party:").click();
+        harness.run();
+        assert_eq!(harness.state().1, [picked(&own()[1].token(), false)]);
+
+        let mut harness = picker_with(&[], "herz", own());
+        press(
+            &mut harness,
+            &[Key::ArrowDown, Key::Enter, Key::ArrowRight, Key::Enter],
+        );
+        press(&mut harness, &[Key::ArrowRight, Key::Enter]);
+        let [first, second, third] = &harness.state().1[..] else {
+            panic!("not three picks");
+        };
+        assert_eq!(*first, picked(&own()[0].token(), false));
+        assert_eq!(*second, picked(&own()[2].token(), false));
+        let PickerEvent::Picked { emoji, .. } = third else {
+            panic!("closed");
+        };
+        assert!(emoji_len(emoji).is_some(), "{emoji}");
+        // Without any there is neither the section nor its category.
+        let harness = picker(&[], "");
+        assert!(harness.query_by_label("Emojis dieses Servers").is_none());
     }
 
     #[test]
@@ -1386,7 +1501,7 @@ mod tests {
         // Every row down, and the focused cell stays in view.
         for _ in 0..cells.div_ceil(COLS) + 10 {
             press(&mut harness, &[Key::ArrowDown]);
-            let (state, _) = harness.state();
+            let (state, ..) = harness.state();
             let rows = state.active.expect("a cell");
             assert!(rows < cells);
         }

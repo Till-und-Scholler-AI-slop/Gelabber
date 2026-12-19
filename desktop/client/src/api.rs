@@ -698,6 +698,43 @@ impl Http {
             .await
     }
 
+    /// Adds one of the server's own emoji (`manage_server`, GEL-349).
+    pub async fn add_server_emoji(
+        &self,
+        server: Uuid,
+        name: &str,
+        content_type: &str,
+        data: Vec<u8>,
+    ) -> Result<ServerEmoji> {
+        let query = query(&[("name", Some(name.to_owned()))]);
+        self.send_bytes(
+            Method::POST,
+            &format!("/servers/{server}/emoji{query}"),
+            content_type,
+            data,
+        )
+        .await
+    }
+
+    pub async fn rename_server_emoji(
+        &self,
+        server: Uuid,
+        emoji: Uuid,
+        name: &str,
+    ) -> Result<ServerEmoji> {
+        self.send(
+            Method::PATCH,
+            &format!("/servers/{server}/emoji/{emoji}"),
+            &json!({"name": name}),
+        )
+        .await
+    }
+
+    pub async fn delete_server_emoji(&self, server: Uuid, emoji: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/servers/{server}/emoji/{emoji}"))
+            .await
+    }
+
     /// `reason` goes to the audit log (GEL-140); blank is none and is
     /// left out.
     pub async fn kick(&self, server: Uuid, user: Uuid, reason: Option<&str>) -> Result<()> {

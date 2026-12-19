@@ -31,6 +31,7 @@ pub mod markdown;
 mod mass_mention;
 pub(crate) mod mentions;
 mod notice;
+pub(crate) mod own_emoji;
 mod pane;
 pub(crate) mod pictures;
 mod place;
@@ -57,7 +58,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use egui::{Rect, Ui, pos2, vec2};
-use gelabber_client::{Client, TypingStyle};
+use gelabber_client::{Client, ServerEmoji, TypingStyle};
 use gelabber_i18n::{chat as texts, common};
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -72,6 +73,7 @@ pub(crate) use composer::edit_id as composer_field;
 use composer::{ComposerAction, ComposerInput, ComposerState, ReplyCheck};
 pub use composer::{Replying, Unsent};
 use mentions::Member;
+use own_emoji::OwnEmoji;
 use pane::{ListAction, ListInput, PaneState, Start};
 use row::RowAction;
 
@@ -420,6 +422,8 @@ struct Conversation {
     can_everyone: bool,
     /// The members and, in a server, its roles (GEL-107).
     members: Vec<Member>,
+    /// The server's own emoji (GEL-349); none in a DM.
+    emoji: Vec<ServerEmoji>,
     peer: Option<DmPeer>,
     muted: bool,
     /// Who the `@…` suggestions offer: `members`, or in a channel limited
@@ -520,6 +524,10 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         .unwrap_or_default();
     let names = mentions::names(&conv.members);
     let channels = client.with_state(mentions::known_channels);
+    let own = OwnEmoji {
+        list: &conv.emoji,
+        images: app.images,
+    };
     // The server's roles for their mentions (GEL-107); a DM has none.
     let roles: HashMap<Uuid, content::RoleTag> = conv
         .server
@@ -771,6 +779,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             names: &names,
             roles: &roles,
             channels: &channels,
+            own,
             can_send: conv.can_send,
             can_react: conv.can_react,
             can_moderate: conv.can_moderate,
@@ -813,7 +822,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             client,
             channel,
             s,
-            (&names, &roles, &channels),
+            (&names, &roles, &channels, own),
             me,
             now,
         ) {
@@ -841,6 +850,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             names: &names,
             roles: &roles,
             channels: &channels,
+            own,
             can_send: conv.can_send,
             can_react: conv.can_react,
             can_moderate: conv.can_moderate,

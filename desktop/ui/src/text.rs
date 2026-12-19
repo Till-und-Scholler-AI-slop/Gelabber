@@ -230,6 +230,8 @@ pub struct Block {
     /// Character ranges that are drawn covered (hidden spoilers): a
     /// selection neither copies nor announces them.
     hidden: Vec<(usize, usize)>,
+    /// Characters that keep the room of a picture, and what each reads as.
+    pictures: Vec<(usize, String)>,
 }
 
 impl Block {
@@ -240,6 +242,24 @@ impl Block {
             style,
             job,
             hidden: Vec::new(),
+            pictures: Vec::new(),
+        }
+    }
+
+    /// The character at `index` keeps the room of a picture that reads as
+    /// `text`: to screen readers and in what a selection copies.
+    pub fn picture(&mut self, index: usize, text: String) {
+        self.pictures.push((index, text));
+    }
+
+    /// The character at `index` as it reads; `c` in most places.
+    fn read(&self, index: usize, c: char) -> std::borrow::Cow<'_, str> {
+        if self.is_hidden(index) {
+            return "".into();
+        }
+        match self.pictures.iter().find(|(at, _)| *at == index) {
+            Some((_, text)) => text.into(),
+            None => c.to_string().into(),
         }
     }
 
@@ -263,21 +283,19 @@ impl Block {
             .enumerate()
             .skip(from)
             .take(to.saturating_sub(from))
-            .filter(|(i, _)| !self.is_hidden(*i))
-            .map(|(_, c)| c)
+            .map(|(i, c)| self.read(i, c))
             .collect()
     }
 
-    /// The text without its hidden characters.
+    /// The text as it reads: without its hidden characters.
     pub fn visible_text(&self) -> std::borrow::Cow<'_, str> {
         let text = self.galley.text();
-        if self.hidden.is_empty() {
+        if self.hidden.is_empty() && self.pictures.is_empty() {
             return text.into();
         }
         text.chars()
             .enumerate()
-            .filter(|(i, _)| !self.is_hidden(*i))
-            .map(|(_, c)| c)
+            .map(|(i, c)| self.read(i, c))
             .collect::<String>()
             .into()
     }
@@ -350,7 +368,7 @@ impl Block {
     /// block, a double click a word, Ctrl+C copies.
     pub fn paint_selectable(&self, ui: &Ui, response: &egui::Response, top_left: Pos2) {
         let (pos, galley) = self.placed(ui.ctx(), top_left);
-        let galley = self.masked(galley);
+        let galley = self.masked(ui.ctx(), galley);
         egui::text_selection::LabelSelectionState::label_text_selection(
             ui,
             response,
@@ -363,12 +381,15 @@ impl Block {
     }
 
     /// `galley` as a selection sees it: each hidden character is
-    /// [`crate::selection::HIDDEN`] in its text and a space to screen
-    /// readers, one for one, so cursors and glyphs keep their places.
-    fn masked(&self, galley: Arc<Galley>) -> Arc<Galley> {
-        if self.hidden.is_empty() {
+    /// [`crate::selection::HIDDEN`] in its text, each picture's one that is
+    /// copied as what it reads as, and both a space to screen readers, one
+    /// for one, so cursors and glyphs keep their places.
+    fn masked(&self, ctx: &egui::Context, galley: Arc<Galley>) -> Arc<Galley> {
+        if self.hidden.is_empty() && self.pictures.is_empty() {
             return galley;
         }
+        let picture = |i: usize| self.pictures.iter().find(|(at, _)| *at == i);
+        let blank = |i: usize| self.is_hidden(i) || picture(i).is_some();
         let mut masked = (*galley).clone();
         let mut job = (*masked.job).clone();
         job.text = job
@@ -378,6 +399,8 @@ impl Block {
             .map(|(i, c)| {
                 if self.is_hidden(i) {
                     crate::selection::HIDDEN
+                } else if let Some((_, text)) = picture(i) {
+                    crate::selection::stand_in(ctx, text)
                 } else {
                     c
                 }
@@ -388,10 +411,10 @@ impl Block {
         let mut start = 0;
         for placed in &mut masked.rows {
             let count = placed.char_count_including_newline().0;
-            if (start..start + placed.row.glyphs.len()).any(|i| self.is_hidden(i)) {
+            if (start..start + placed.row.glyphs.len()).any(blank) {
                 let row = Arc::make_mut(&mut placed.row);
                 for (n, glyph) in row.glyphs.iter_mut().enumerate() {
-                    if self.is_hidden(start + n) {
+                    if blank(start + n) {
                         glyph.chr = ' ';
                     }
                 }

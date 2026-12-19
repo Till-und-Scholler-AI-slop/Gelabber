@@ -18,6 +18,8 @@ use crate::setup::Launcher;
 type Harness = egui_kittest::Harness<'static, Launcher>;
 
 const JONAS: &str = "00000000-0000-4000-8000-00000000007c";
+/// The server's own emoji "fest", "party" until it was renamed.
+const EMOJI: &str = "0190f7a2-0000-7000-8000-0000000000e1";
 const FIELD: &str = "Nachricht an #allgemein";
 
 fn message(n: u64, author: &str, content: &str) -> Value {
@@ -80,6 +82,13 @@ fn answering(
         let mut reply = workspace(method, path)?;
         if let Some(list) = reply.body.get_mut("permissions") {
             *list = json!(["send_messages", "add_reactions", "mention_everyone"]);
+            reply.body["emoji"] = json!([{
+                "id": EMOJI,
+                "name": "fest",
+                "url": "/api/server-emoji/fest",
+                "uploader_id": null,
+                "created_at": "2026-12-19T10:00:00Z",
+            }]);
         }
         if let Some(list) = reply.body.get_mut("members").and_then(|m| m.as_array_mut()) {
             for n in 1..members {
@@ -374,4 +383,24 @@ fn a_reaction_given_twice_stays() {
     wait_until_idle(&mut harness);
     assert_eq!(draft(&harness), "");
     assert!(written.lock().is_empty());
+}
+
+#[test]
+fn a_text_command_knows_the_servers_own_emoji() {
+    let _config = TempConfig::new("helpers-own-emoji");
+    let party = format!("<:party:{EMOJI}>");
+    let mut mine = message(1, LENA, &format!("bis {party}"));
+    mine["reactions"] = json!([{"emoji": party, "user_ids": [JONAS]}]);
+    let (api, written) = api(5, vec![mine]);
+    let mut harness = open(&api);
+    write(&mut harness, "+:fest:");
+    press(&mut harness, Key::Enter);
+    wait_for(&mut harness, "the reaction", |_| !written.lock().is_empty());
+    let reaction = written.lock()[0].clone();
+    assert!(reaction.starts_with("PUT "), "{reaction}");
+    assert!(reaction.contains("party"), "{reaction}");
+    write(&mut harness, "s/:fest:/dann");
+    press(&mut harness, Key::Enter);
+    wait_for(&mut harness, "the edit", |_| written.lock().len() == 2);
+    assert!(written.lock()[1].ends_with(r#"{"content":"bis dann"}"#));
 }

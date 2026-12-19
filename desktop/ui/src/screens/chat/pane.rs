@@ -17,6 +17,7 @@ use super::draft_look::Names;
 use super::hold::{self, UnreadHold};
 use super::list_keys::{self, Drawn, Keys, Scroll};
 use super::mentions::{self, Channels, Member};
+use super::own_emoji::OwnEmoji;
 use super::place::Place;
 use super::reactions;
 use super::row::{self, RowAction, RowCx, SendState};
@@ -248,6 +249,8 @@ pub struct ListInput<'a> {
     pub roles: &'a HashMap<Uuid, super::content::RoleTag>,
     /// The channels the reader knows (GEL-338).
     pub channels: &'a Channels,
+    /// The server's own emoji (GEL-349); none in a DM.
+    pub own: OwnEmoji<'a>,
     pub can_send: bool,
     pub can_react: bool,
     pub can_moderate: bool,
@@ -539,6 +542,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         me: input.me,
         names: input.names,
         channels: input.channels,
+        own: input.own,
         roles: input.roles,
         now: input.now,
         revealed: snap.revealed.get(&m.id).unwrap_or(&snap.empty),
@@ -547,7 +551,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
             .filter(|(id, _, _, at)| *id == m.id && snap.now_t - at < 1.5)
             .map(|(_, i, ok, _)| (i, ok)),
         images: input.images,
-        reactions: reactions::displayed(&m.reactions, input.me, intent),
+        reactions: reactions::displayed(&m.reactions, input.me, intent, input.own.list),
         edit: edited.map(|(_, text)| {
             let names = Names {
                 members: input.members,
@@ -596,7 +600,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
     }
 }
 
-fn row_key(cx: &RowCx, item: &Item, width: f32) -> u64 {
+fn row_key(ctx: &egui::Context, cx: &RowCx, item: &Item, width: f32) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     width.to_bits().hash(&mut h);
     cx.pad_x.to_bits().hash(&mut h);
@@ -607,9 +611,11 @@ fn row_key(cx: &RowCx, item: &Item, width: f32) -> u64 {
     cx.msg.revision.hash(&mut h);
     cx.msg.edited_at.hash(&mut h);
     cx.msg.content.hash(&mut h);
+    cx.own.widths(ctx, &cx.msg.content).hash(&mut h);
     for r in &cx.reactions {
         r.emoji.hash(&mut h);
         r.users.len().hash(&mut h);
+        cx.own.widths(ctx, &r.emoji).hash(&mut h);
     }
     cx.msg.attachments.len().hash(&mut h);
     for upload in cx.uploads.iter().flatten() {
@@ -786,7 +792,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             continue;
         }
         let cx = make_cx(item);
-        let key = row_key(&cx, item, width);
+        let key = row_key(ui.ctx(), &cx, item, width);
         let h = match pane.heights.get(&item.msg.id) {
             Some((k, h)) if *k == key => *h,
             _ => {
@@ -1171,7 +1177,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             .unwrap_or_else(|| row::layout(&child, &cx, width));
         if (layout.height - raw[i]).abs() > 0.01 {
             // An image arrived or the row changed under the cache key.
-            let key = row_key(&cx, item, width);
+            let key = row_key(ui.ctx(), &cx, item, width);
             pane.heights.insert(item.msg.id, (key, layout.height));
             ui.ctx().request_repaint();
         }
