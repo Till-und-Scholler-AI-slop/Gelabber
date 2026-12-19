@@ -11,8 +11,10 @@ mod commands;
 mod composer;
 pub(crate) mod content;
 mod context;
+mod delete_question;
 mod draft_field;
 mod draft_look;
+mod edit_files;
 mod emoji;
 pub(crate) mod emoji_codes;
 mod emoji_tone;
@@ -1213,7 +1215,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     }
 
     let overlay_open = overlay_open(ui.ctx(), chat, channel);
-    overlays(ui, app, &conv, chat, me);
+    overlays(ui, app, &conv, chat, me, &names, &channels);
     // Esc in a voice channel's empty composer goes back to the stage
     // (design review F8): covering it, the chat closes; beside it, the
     // focus goes to the stage's Chat button. A draft, a file or a reply
@@ -1384,6 +1386,8 @@ pub(crate) fn paint_typing(ui: &Ui, rect: Rect, text: &str, style: Option<Typing
     block.paint(ui.painter(), pos2(x, rect.center().y - 9.0));
 }
 
+#[cfg(test)]
+mod tests_edits;
 #[cfg(test)]
 mod tests_gifs;
 #[cfg(test)]

@@ -41,6 +41,8 @@ crate::strings! {
     day_tomorrow = "Morgen" | "Tomorrow";
     delete_title_own = "Nachricht löschen?" | "Delete message?";
     delete_message = "Das lässt sich nicht rückgängig machen." | "This can’t be undone.";
+    delete_skip_hint = "Halte Umschalt gedrückt, um diese Frage zu überspringen."
+        | "Hold Shift to skip this question.";
     delete_failed = "Nachricht nicht gelöscht." | "Message not deleted.";
     unread_messages = "Ungelesene Nachrichten" | "Unread messages";
     unread_notifications_many = "Mehr als 99 ungelesene Benachrichtigungen" | "More than 99 unread notifications";
@@ -54,6 +56,9 @@ crate::strings! {
     row_copied = "Text kopiert." | "Text copied.";
     row_copy_failed = "Der Text konnte nicht kopiert werden." | "Couldn’t copy the text.";
     row_edit_hint = "Esc bricht ab · Enter speichert" | "Esc cancels · Enter saves";
+    /// A file of the message being edited that goes once it is saved.
+    row_file_removed = "Wird beim Speichern entfernt" | "Removed when you save";
+    row_keep_file = "Anhang behalten" | "Keep attachment";
     row_edit_failed = "Änderung nicht gespeichert." | "Change not saved.";
     row_sending = "Wird gesendet…" | "Sending…";
     row_not_sent = "Nicht gesendet" | "Not sent";
@@ -565,6 +570,14 @@ pub fn send_quota_exceeded_at(time: &str) -> String {
     }
 }
 
+/// How many files the message to delete has.
+pub fn delete_attachments(n: u64) -> String {
+    match get() {
+        Locale::De => plural(n, format!("{n} Anhang"), format!("{n} Anhänge")),
+        Locale::En => plural(n, format!("{n} attachment"), format!("{n} attachments")),
+    }
+}
+
 /// "Nachricht von {name} löschen?".
 pub fn delete_title_other(name: &str) -> String {
     match get() {
@@ -592,6 +605,13 @@ pub fn unread_notifications(count: u64) -> String {
 /// A message's accessible name: "{author}, {when}".
 pub fn row_article(author: &str, when: &str) -> String {
     format!("{author}, {when}")
+}
+
+pub fn row_keep_file_label(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} behalten"),
+        Locale::En => format!("Keep {name}"),
+    }
 }
 
 /// "Bearbeitet am {when}".

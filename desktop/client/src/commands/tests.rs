@@ -2350,7 +2350,7 @@ fn dropped_mentions_are_said_after_a_send_and_an_edit() {
             gelabber_i18n::chat::send_dropped_everyone().into()
         )]
     );
-    client.edit_message(Uuid::from_u128(9), "viele");
+    client.edit_message(Uuid::from_u128(9), "viele", &[]);
     wait("the edit", || {
         client.with_state(|s| {
             s.op("edit:00000000-0000-0000-0000-000000000009") == Some(&OpState::Done)

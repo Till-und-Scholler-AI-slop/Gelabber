@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
 use egui::cache::{ComputerMut, FrameCache};
 use egui::text::LayoutJob;
 use egui::{
@@ -163,7 +164,8 @@ enum Span {
     /// (GEL-349), among the part's pictures.
     Picture(usize),
     Link(usize),
-    Edited,
+    /// "(bearbeitet)", and when.
+    Edited(DateTime<Utc>),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -387,12 +389,12 @@ impl Builder<'_> {
                 2.0
             }
             Span::Time(_) => 3.0,
-            Span::Edited => 4.0,
+            Span::Edited(_) => 4.0,
             _ => 0.0,
         };
         let leading = std::mem::take(&mut self.pending_space) + pad;
         self.pending_space = match span {
-            Span::Edited => 0.0,
+            Span::Edited(_) => 0.0,
             Span::ChannelIcon => CHANNEL_ICON,
             Span::Channel { .. } => 2.0,
             _ => pad,
@@ -748,14 +750,14 @@ fn jumbo(blocks: &[MdBlock], own: Option<OwnEmoji>) -> Option<TextStyle> {
 }
 
 /// Lays out `content` for a text column `width` wide. `edited` appends the
-/// "(bearbeitet)" marker after the last glyph.
+/// "(bearbeitet)" marker after the last glyph, which tells the time.
 pub fn layout(
     ui: &Ui,
     content: &str,
     width: f32,
     mentions: &Mentions,
     revealed: &HashSet<usize>,
-    edited: bool,
+    edited: Option<DateTime<Utc>>,
 ) -> Laid {
     let blocks = parse_message(content);
     layout_as(ui, &blocks, width, mentions, revealed, edited, None, None)
@@ -786,7 +788,7 @@ pub fn layout_hit(
         width,
         mentions,
         &HashSet::new(),
-        false,
+        None,
         Some(terms),
         None,
     )
@@ -807,7 +809,7 @@ pub fn layout_plain(
         width,
         mentions,
         &HashSet::new(),
-        false,
+        None,
         Some(&[]),
         Some(color),
     )
@@ -820,7 +822,7 @@ fn layout_as(
     width: f32,
     mentions: &Mentions,
     revealed: &HashSet<usize>,
-    edited: bool,
+    edited: Option<DateTime<Utc>>,
     // A search hit, with the words to mark.
     hit: Option<&[String]>,
     // The text's colour instead of the hit's or the chat's.
@@ -848,10 +850,10 @@ fn layout_as(
         body_color(&theme)
     });
     let mut spoilers = 0;
-    // One text part, as wide as `inset` leaves it; `marked_edited` appends
+    // One text part, as wide as `inset` leaves it; `edited` appends
     // the "(bearbeitet)" marker.
     let mut text_part =
-        |nodes: &[Inline], style: TextStyle, color: Color32, inset: f32, marked_edited: bool| {
+        |nodes: &[Inline], style: TextStyle, color: Color32, inset: f32, edited: Option<_>| {
             let mut b = Builder {
                 job: LayoutJob::default(),
                 sections: Vec::new(),
@@ -873,8 +875,8 @@ fn layout_as(
                 relative: false,
             };
             b.inline(nodes, Marks::default());
-            if marked_edited {
-                push_edited(&mut b, &theme);
+            if let Some(at) = edited {
+                push_edited(&mut b, &theme, at);
             }
             spoilers = b.spoilers;
             if b.relative {
@@ -907,7 +909,7 @@ fn layout_as(
     };
     let count = blocks.len();
     for (n, block) in blocks.iter().enumerate() {
-        let edited = edited && n + 1 == count;
+        let edited = edited.filter(|_| n + 1 == count);
         match block {
             MdBlock::Paragraph(nodes) => {
                 boxes.push(boxed(text_part(nodes, body, color, 0.0, edited), 0.0, 0.0));
@@ -919,10 +921,10 @@ fn layout_as(
             }
             MdBlock::Heading(level, nodes) => {
                 let style = heading(*level, body, hit);
-                boxes.push(boxed(text_part(nodes, style, color, 0.0, false), 4.0, 2.0));
+                boxes.push(boxed(text_part(nodes, style, color, 0.0, None), 4.0, 2.0));
             }
             MdBlock::Subtext(nodes) => {
-                let part = text_part(nodes, text::META, theme.c.muted, 0.0, false);
+                let part = text_part(nodes, text::META, theme.c.muted, 0.0, None);
                 boxes.push(boxed(part, 0.0, 0.0));
             }
             MdBlock::List(list) => {
@@ -942,7 +944,7 @@ fn layout_as(
                 }
                 let last = items.len() - 1;
                 for (i, (nodes, number, inset, nested)) in items.into_iter().enumerate() {
-                    let mut part = text_part(nodes, body, color, inset, false);
+                    let mut part = text_part(nodes, body, color, inset, None);
                     part.lead = match number {
                         Some(n) => {
                             Lead::Number(Block::single(ui, &format!("{n}. "), body, theme.c.muted))
@@ -998,14 +1000,14 @@ fn layout_as(
             }
         }
     }
-    if edited
+    if edited.is_some()
         && !matches!(
             blocks.last(),
             Some(MdBlock::Paragraph(_) | MdBlock::Quote(_))
         )
     {
         // After any other block (or alone) the marker gets a line of its own.
-        boxes.push(boxed(text_part(&[], body, color, 0.0, true), 0.0, 0.0));
+        boxes.push(boxed(text_part(&[], body, color, 0.0, edited), 0.0, 0.0));
     }
     // `.lr-message-text` has a 1px top margin, a hit's text paragraph 2px.
     let floor = if hit { 2.0 } else { 1.0 };
@@ -1087,9 +1089,14 @@ fn list_inset(start: Option<u32>, items: usize) -> f32 {
     LIST_INSET + DIGIT * digits.saturating_sub(2) as f32
 }
 
-fn push_edited(b: &mut Builder, theme: &Theme) {
+fn push_edited(b: &mut Builder, theme: &Theme, at: DateTime<Utc>) {
     let format = TextStyle::new(11.0, 400.0, 1.5).format(theme.c.muted);
-    b.push(texts::row_edited(), format, Span::Edited, Marks::default());
+    b.push(
+        texts::row_edited(),
+        format,
+        Span::Edited(at),
+        Marks::default(),
+    );
 }
 
 /// Per-row x extents of the chars `range` in `galley`, relative to it, with
@@ -1500,8 +1507,9 @@ impl Laid {
                         }
                     }
                     // A role's chip opens its card (GEL-107), a channel's the
-                    // channel, and a time tells its full date (GEL-338): one
-                    // control per chip, named by its text.
+                    // channel, and a time tells its full date (GEL-338), as
+                    // "(bearbeitet)" does: one control per chip, named by its
+                    // text. "(bearbeitet)" is no Tab stop.
                     if interactive {
                         for (s, section) in t.sections.iter().enumerate() {
                             let (kind, full) = match section.span {
@@ -1510,6 +1518,10 @@ impl Laid {
                                 Span::Time(at) => {
                                     let full = super::time::format_moment_full(at);
                                     (egui::Role::Label, Some(full))
+                                }
+                                Span::Edited(at) => {
+                                    let when = super::time::format_full(at);
+                                    (egui::Role::Label, Some(texts::row_edited_at(&when)))
                                 }
                                 _ => continue,
                             };
@@ -1530,7 +1542,8 @@ impl Laid {
                                 } else {
                                     Sense::click()
                                 };
-                                let sense = if n == 0 {
+                                let stop = n == 0 && !matches!(section.span, Span::Edited(_));
+                                let sense = if stop {
                                     sense | Sense::FOCUSABLE
                                 } else {
                                     sense - Sense::FOCUSABLE
@@ -1706,6 +1719,7 @@ mod tests {
     struct State {
         revealed: HashSet<usize>,
         asked: Vec<String>,
+        edited: Option<DateTime<Utc>>,
     }
 
     /// `content` as a message row paints it, its actions noted.
@@ -1753,7 +1767,14 @@ mod tests {
                         replied: None,
                         own: Some(party(&images)),
                     };
-                    let laid = layout(ui, &content, 600.0, &mentions, &state.revealed, false);
+                    let laid = layout(
+                        ui,
+                        &content,
+                        600.0,
+                        &mentions,
+                        &state.revealed,
+                        state.edited,
+                    );
                     let id = egui::Id::unique("message");
                     match laid.paint(ui, pos2(10.0, 10.0), id, true, None).action {
                         Some(ContentAction::OpenLink(href)) => state.asked.push(href),
@@ -1912,6 +1933,36 @@ mod tests {
             copy,
             vec!["Vorher geheim nachher.\n\nZweite Zeile.".to_owned()]
         );
+    }
+
+    /// GEL-108: "(bearbeitet)" says when, as on the web, and stays part of
+    /// the text one can select.
+    #[test]
+    fn the_edited_mark_tells_when() {
+        let _german = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let at = "2026-11-05T16:25:00Z".parse().expect("a time");
+        let tip = format!(
+            "Bearbeitet am {}",
+            crate::screens::chat::time::format_full(at)
+        );
+        // A tooltip is painted only.
+        let shown =
+            |harness: &Harness<'_, State>| {
+                harness.output().shapes.iter().any(
+                    |s| matches!(&s.shape, egui::Shape::Text(text) if text.galley.text() == tip),
+                )
+            };
+        let mut harness = harness("Film heute?".into());
+        harness.state_mut().edited = Some(at);
+        harness.run_steps(2);
+        let mark = harness.get_by_label("(bearbeitet)").rect();
+        assert!(!shown(&harness));
+        harness.hover_at(mark.center());
+        harness.run_steps(60);
+        assert!(shown(&harness));
+        harness.hover_at(pos2(mark.left() - 30.0, mark.center().y));
+        harness.run_steps(60);
+        assert!(!shown(&harness));
     }
 
     /// A plain click on text selects nothing to copy: no whole paragraph
@@ -2087,7 +2138,14 @@ mod tests {
                 let laid = if hit {
                     layout_hit(ui, &parse_message(content), 2000.0, &mentions, &[])
                 } else {
-                    layout(ui, content, 2000.0, &mentions, &revealed, edited)
+                    layout(
+                        ui,
+                        content,
+                        2000.0,
+                        &mentions,
+                        &revealed,
+                        edited.then(Utc::now),
+                    )
                 };
                 *out.borrow_mut() = Some(f(&laid));
             });
@@ -2292,7 +2350,7 @@ mod tests {
                 replied,
                 own: None,
             };
-            let laid = layout(ui, content, 600.0, &m, &HashSet::new(), false);
+            let laid = layout(ui, content, 600.0, &m, &HashSet::new(), None);
             let Some(PartKind::Text(t)) = laid.parts.first().map(|p| &p.kind) else {
                 return;
             };

@@ -6,9 +6,10 @@ use super::{
 use crate::app::AppCtx;
 use crate::text::{Block, TextStyle};
 use crate::theme::Theme;
-use crate::widgets::{Button, Modal};
+use crate::widgets::Button;
 use egui::{Rect, Ui, pos2, vec2};
 use gelabber_i18n::{chat as texts, common};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 /// The menu of a row, the pickers and the delete confirmation.
@@ -18,6 +19,8 @@ pub(super) fn overlays(
     conv: &Conversation,
     chat: &mut ChatState,
     me: Uuid,
+    names: &HashMap<String, String>,
+    channels: &mentions::Channels,
 ) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
@@ -369,45 +372,7 @@ pub(super) fn overlays(
     super::poll_dialogs::show(&ctx, client, app.images, chat, channel);
     let pane = chat.panes.entry(channel).or_default();
 
-    // Delete confirmation.
-    if let Some(id) = pane.confirm_delete {
-        let author = client.with_state(|s| {
-            s.find_message(id)
-                .map(|m| (m.author.id, m.author.shown_name().to_owned()))
-        });
-        match author {
-            None => pane.confirm_delete = None,
-            Some((author_id, name)) => {
-                let title = if author_id == me {
-                    texts::delete_title_own().to_owned()
-                } else {
-                    texts::delete_title_other(&name)
-                };
-                let mut confirm = false;
-                let mut cancel = false;
-                let output = Modal::new(("delete", id), &title).show(
-                    &ctx,
-                    |ui| {
-                        crate::text::label(ui, texts::delete_message(), crate::text::BODY, c.muted);
-                    },
-                    Some(&mut |ui: &mut Ui| {
-                        if ui.add(Button::new(common::delete()).danger()).clicked() {
-                            confirm = true;
-                        }
-                        if ui.add(Button::new(common::cancel())).clicked() {
-                            cancel = true;
-                        }
-                    }),
-                );
-                if confirm {
-                    client.delete_message(id);
-                }
-                if confirm || cancel || output.close_requested {
-                    pane.confirm_delete = None;
-                }
-            }
-        }
-    }
+    super::delete_question::show(&ctx, client, pane, me, names, channels);
 
     let own = OwnEmoji {
         list: &conv.emoji,

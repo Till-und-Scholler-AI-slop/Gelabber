@@ -322,7 +322,7 @@ fn messages_typing_and_presence_arrive_over_the_gateway() {
         s.find_message(message.id)
             .is_some_and(|m| m.reacted("👍", lena_id))
     });
-    jonas.edit_message(message.id, "Hallo, geändert");
+    jonas.edit_message(message.id, "Hallo, geändert", &[]);
     wait(&lena, "edit arrives", |s| {
         s.find_message(message.id)
             .is_some_and(|m| m.content == "Hallo, geändert" && m.edited_at.is_some())

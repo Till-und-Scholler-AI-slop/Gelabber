@@ -447,6 +447,9 @@ pub struct Http {
     /// The server creates polls (`polls` beside `server_version`, GEL-90);
     /// one before v0.23 does not say it (remove in v0.24).
     polls: Arc<AtomicBool>,
+    /// An edit can remove attachments (`attachment_removal`, GEL-108); a
+    /// v0.23 server does not say it (remove in v0.25).
+    attachment_removal: Arc<AtomicBool>,
     update_required: Arc<RwLock<Option<Hook>>>,
     /// A sign-out the server has not confirmed yet; see [`Http::sign_out`].
     held: Arc<RwLock<Option<HeldSignOut>>>,
@@ -553,6 +556,7 @@ impl Http {
             unauthenticated: Arc::new(RwLock::new(None)),
             server_version: Arc::new(RwLock::new(None)),
             polls: Arc::new(AtomicBool::new(false)),
+            attachment_removal: Arc::new(AtomicBool::new(false)),
             update_required: Arc::new(RwLock::new(None)),
             held: Arc::new(RwLock::new(None)),
             signing_out,
@@ -1229,14 +1233,21 @@ impl Http {
     fn note_server(&self, answer: &serde_json::Value) {
         if let Some(version) = answer.get("server_version").and_then(|v| v.as_str()) {
             self.note_server_version(version);
-            let polls = answer.get("polls").and_then(|p| p.as_bool());
-            self.polls.store(polls == Some(true), Ordering::Relaxed);
+            let can = |what: &str| answer.get(what).and_then(|can| can.as_bool()) == Some(true);
+            self.polls.store(can("polls"), Ordering::Relaxed);
+            self.attachment_removal
+                .store(can("attachment_removal"), Ordering::Relaxed);
         }
     }
 
     /// Whether the server takes new polls.
     pub fn polls(&self) -> bool {
         self.polls.load(Ordering::Relaxed)
+    }
+
+    /// Whether an edit can remove single attachments.
+    pub fn attachment_removal(&self) -> bool {
+        self.attachment_removal.load(Ordering::Relaxed)
     }
 
     /// The version the server named last; `None` before it named one.
@@ -1738,9 +1749,10 @@ mod tests {
         runtime.block_on(http.session()).unwrap();
         assert_eq!(http.server_version().as_deref(), Some("0.15.0"));
         assert!(!http.polls());
+        assert!(!http.attachment_removal());
         // Any other answer that carries a session, a sign-in say.
         let (login, _) = serve(answer(
-            r#"{"user":null,"csrf_token":"d","operator":false,"server_version":"0.16.1","polls":true}"#,
+            r#"{"user":null,"csrf_token":"d","operator":false,"server_version":"0.16.1","polls":true,"attachment_removal":true}"#,
         ));
         let http = Http::new(&login).unwrap();
         runtime
@@ -1752,6 +1764,7 @@ mod tests {
             .unwrap();
         assert_eq!(http.server_version().as_deref(), Some("0.16.1"));
         assert!(http.polls());
+        assert!(http.attachment_removal());
     }
 
     /// A server that no longer supports this version answers `426

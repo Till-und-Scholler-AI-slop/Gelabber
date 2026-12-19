@@ -400,6 +400,19 @@ pub struct UpdateBody {
     /// Alt texts to set or (empty, `null`) clear, by attachment id (#575).
     #[serde(default)]
     pub attachment_descriptions: BTreeMap<Uuid, Option<String>>,
+    /// Attachments to take off the message for good (GEL-108). Text, a GIF
+    /// or another attachment has to remain. An id the message does not have
+    /// is ignored: another device may have removed it already.
+    #[serde(default)]
+    pub remove_attachment_ids: Vec<Uuid>,
+}
+
+/// What an edit does to the message's attachments.
+struct FileEdit {
+    /// The alt texts it sets (#575), of attachments that stay.
+    descriptions: Vec<(Uuid, Option<String>)>,
+    /// The attachments it removes (GEL-108).
+    removed: Vec<Uuid>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -864,6 +877,11 @@ fn with_descriptions(
     attachments
 }
 
+/// An edit leaves nothing of the message: the author has to delete it.
+fn nothing_left() -> ApiError {
+    ApiError::Validation(FieldErrors::from([("content", "required")]))
+}
+
 /// Quarantine only this uploader's invalid objects, after any rollback; no
 /// physical delete can damage a rolled-back message transaction.
 async fn discard_uploads(state: &AppState, channel_id: Uuid, user_id: Uuid, ids: &[Uuid]) {
@@ -907,14 +925,17 @@ async fn update_message(
         crate::attachments::validate::descriptions(&body.attachment_descriptions, &mut errors);
     validate::finish(errors)?;
     let content = content.expect("validated");
-    let descriptions = descriptions.expect("validated");
+    let mut descriptions = descriptions.expect("validated");
+    descriptions.retain(|(id, _)| !body.remove_attachment_ids.contains(id));
+    let (removed, kept): (Vec<&Attachment>, Vec<&Attachment>) = current
+        .attachments
+        .iter()
+        .partition(|a| body.remove_attachment_ids.contains(&a.id));
 
-    if content.is_empty() && current.attachments.is_empty() && current.gif.is_none() {
-        return Err(ApiError::Validation(FieldErrors::from([(
-            "content", "required",
-        )])));
+    if content.is_empty() && kept.is_empty() && current.gif.is_none() {
+        return Err(nothing_left());
     }
-    if !content.is_empty() && current.attachments.iter().any(|a| a.voice.is_some()) {
+    if !content.is_empty() && kept.iter().any(|a| a.voice.is_some()) {
         return Err(voice_stands_alone());
     }
     if descriptions.iter().any(|(id, _)| {
@@ -935,19 +956,23 @@ async fn update_message(
             .any(|a| a.id == *id && a.description != *text)
     });
 
-    if content == current.content && !texts_change {
+    if content == current.content && !texts_change && removed.is_empty() {
         return Ok(Json(current).into_response());
     }
-    // Alt texts only, also with the text sent along unchanged (the desktop
+    let files = FileEdit {
+        descriptions,
+        removed: removed.iter().map(|a| a.id).collect(),
+    };
+    // Attachments only, also with the text sent along unchanged (the desktop
     // app does, for servers from before #575).
     if content == current.content {
-        return describe_only(
+        return edit_files_only(
             &state,
             user.id,
             message_id,
             current.channel_id,
             current.sender_only,
-            &descriptions,
+            &files,
         )
         .await
         .map(|message| Json(message).into_response());
@@ -1034,7 +1059,7 @@ async fn update_message(
             user.id,
             message_id,
             Some(&content),
-            &descriptions,
+            &files,
         )
         .await
         .map(|message| Json(message).into_response());
@@ -1060,7 +1085,7 @@ async fn update_message(
     // The text is everyone's now, also for an author who kept their own
     // (GEL-21), and so are the alt texts it sets. New is measured against
     // what the author read: going back to the shared text is an edit too.
-    let row = sqlx::query_as::<_, MessageInsert>(
+    let mut row = sqlx::query_as::<_, MessageInsert>(
         "UPDATE messages SET content = $2, \
              edited_at = CASE WHEN COALESCE(sender_only_content, content) IS DISTINCT FROM $2 \
                  THEN now() ELSE edited_at END, \
@@ -1079,7 +1104,7 @@ async fn update_message(
     .bind(mentioned.everyone)
     .bind(&mentioned.here_users)
     .bind(&mentioned.hidden)
-    .bind(described_ids(&descriptions))
+    .bind(described_ids(&files.descriptions))
     .bind(&mentioned.roles)
     .fetch_optional(&mut *tx)
     .await?
@@ -1100,7 +1125,13 @@ async fn update_message(
         .bind(message_id)
         .fetch_one(&mut *tx)
         .await?;
-    attachments::describe(&mut tx, message_id, &descriptions).await?;
+    attachments::describe(&mut tx, message_id, &files.descriptions).await?;
+    if let Some(edited_at) = remove_files(&mut tx, message_id, &files.removed).await? {
+        row.edited_at = Some(edited_at);
+    }
+    if content.is_empty() {
+        require_something_left(&mut tx, message_id).await?;
+    }
     let mut message = row.into_message(&user);
     message.sender_only = current.sender_only;
     message.mentioned_now = mentioned_now;
@@ -1141,16 +1172,70 @@ async fn update_message(
     Ok(Json(written).into_response())
 }
 
-/// An edit of alt texts only: the text, its mentions and previews stay as
+/// Takes `removed` off the message for everyone (GEL-108), each with the alt
+/// text its author kept for themselves (GEL-21); the `attachment_cleanup`
+/// trigger queues the files. It marks the message edited: returns when, or
+/// `None` if none of them was there any more.
+async fn remove_files(
+    tx: &mut sqlx::PgConnection,
+    message_id: Uuid,
+    removed: &[Uuid],
+) -> Result<Option<DateTime<Utc>>, ApiError> {
+    if removed.is_empty() {
+        return Ok(None);
+    }
+    let gone = sqlx::query("DELETE FROM attachments WHERE message_id = $1 AND id = ANY($2)")
+        .bind(message_id)
+        .bind(removed)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    if gone == 0 {
+        return Ok(None);
+    }
+    let keys: Vec<String> = removed.iter().map(Uuid::to_string).collect();
+    let edited_at = sqlx::query_scalar(
+        "UPDATE messages SET edited_at = now(), \
+             sender_only_edited_at = CASE WHEN sender_only_edited_at IS NOT NULL THEN now() END, \
+             sender_only_descriptions = NULLIF(sender_only_descriptions - $2::text[], '{}'::jsonb) \
+         WHERE id = $1 RETURNING edited_at",
+    )
+    .bind(message_id)
+    .bind(keys)
+    .fetch_one(&mut *tx)
+    .await?;
+    Ok(Some(edited_at))
+}
+
+/// Under the channel lock, after an edit's writes: of two edits at once, one
+/// emptying the text and one removing the last attachment, the second is
+/// refused.
+async fn require_something_left(
+    tx: &mut sqlx::PgConnection,
+    message_id: Uuid,
+) -> Result<(), ApiError> {
+    let left: bool = sqlx::query_scalar(
+        "SELECT COALESCE(sender_only_content, content) <> '' OR gif IS NOT NULL \
+             OR EXISTS (SELECT 1 FROM attachments WHERE message_id = m.id) \
+         FROM messages m WHERE id = $1",
+    )
+    .bind(message_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    if left { Ok(()) } else { Err(nothing_left()) }
+}
+
+/// An edit of attachments only: the text, its mentions and previews stay as
 /// they are, and the message sent out is the one read under the lock, so
 /// a concurrent text edit is neither reverted nor shown stale.
-async fn describe_only(
+async fn edit_files_only(
     state: &AppState,
     user_id: Uuid,
     message_id: Uuid,
     channel_id: Uuid,
     sender_only: bool,
-    descriptions: &[(Uuid, Option<String>)],
+    files: &FileEdit,
 ) -> Result<Message, ApiError> {
     let mut tx = state.db.begin().await?;
     let access = lock_access(&mut tx, channel_id, user_id).await?;
@@ -1164,9 +1249,9 @@ async fn describe_only(
             == crate::blocks::Edit::OwnView
     {
         let server = access.event_server_id();
-        return own_edit(state, tx, server, user_id, message_id, None, descriptions).await;
+        return own_edit(state, tx, server, user_id, message_id, None, files).await;
     }
-    let changed = attachments::describe(&mut tx, message_id, descriptions).await?;
+    let described = attachments::describe(&mut tx, message_id, &files.descriptions).await?;
     // The texts set are everyone's now, also the author's (GEL-21).
     let own_changed = sqlx::query(
         "UPDATE messages \
@@ -1174,18 +1259,47 @@ async fn describe_only(
          WHERE id = $1 AND sender_only_descriptions ?| $2::text[]",
     )
     .bind(message_id)
-    .bind(described_ids(descriptions))
+    .bind(described_ids(&files.descriptions))
     .execute(&mut *tx)
     .await?
     .rows_affected()
         > 0;
-    if !changed && own_changed {
+    let removed = remove_files(&mut tx, message_id, &files.removed)
+        .await?
+        .is_some();
+    if removed {
+        require_something_left(&mut tx, message_id).await?;
+    }
+    if described || removed {
+        let reader = access.reader(user_id);
+        let message = publish_shared(&mut tx, access.event_server_id(), reader, message_id).await?;
+        tx.commit().await?;
+        delivery::wake(state);
+        return Ok(message);
+    }
+    if own_changed {
         // Only the author's view changed: nothing goes out to anyone else.
         let message = publish_own(&mut tx, access.event_server_id(), user_id, message_id).await?;
         tx.commit().await?;
         delivery::wake(state);
         return Ok(message);
     }
+    // Someone else's request already made these changes.
+    let mut message = read_locked(&mut tx, message_id, user_id).await?;
+    tx.rollback().await?;
+    let reader = Some(access.reader(user_id));
+    replies::for_messages(&state.db, std::slice::from_mut(&mut message), reader).await?;
+    previews::for_messages(&state.db, std::slice::from_mut(&mut message)).await?;
+    Ok(message)
+}
+
+/// The message as its author `user_id` reads it, with its attachments, for
+/// an edit that holds the channel lock.
+async fn read_locked(
+    tx: &mut sqlx::PgConnection,
+    message_id: Uuid,
+    user_id: Uuid,
+) -> Result<Message, ApiError> {
     let row = sqlx::query_as::<_, MessageRow>(MESSAGE_BY_ID_SQL)
         .bind(message_id)
         .bind(user_id)
@@ -1194,35 +1308,34 @@ async fn describe_only(
         .ok_or(ApiError::NotFound)?;
     let mut message = Message::from(row);
     message.attach(attachments::for_message(&mut *tx, message_id).await?);
-    if !changed {
-        // Someone else's request already wrote these texts.
-        tx.rollback().await?;
-        let reader = Some(access.reader(user_id));
-        replies::for_messages(&state.db, std::slice::from_mut(&mut message), reader).await?;
-        previews::for_messages(&state.db, std::slice::from_mut(&mut message)).await?;
-        return Ok(message);
-    }
-    persist_event(
-        &mut tx,
-        access.event_server_id(),
-        EventKind::E,
-        &mut message,
-        Some(access.reader(user_id)),
-    )
-    .await?;
+    Ok(message)
+}
+
+/// After a change to a message's attachments: queues the edit event for
+/// everyone and returns the message as `reader`, its author, reads it.
+async fn publish_shared(
+    tx: &mut sqlx::PgConnection,
+    server: Uuid,
+    reader: Reader,
+    message_id: Uuid,
+) -> Result<Message, ApiError> {
+    let mut message = read_locked(tx, message_id, reader.id).await?;
+    persist_event(tx, server, EventKind::E, &mut message, Some(reader)).await?;
     // The event shows open reactions; the answer the caller's hidden ones too.
-    reactions::populate_for(&mut tx, &mut message, Some(user_id)).await?;
-    tx.commit().await?;
-    delivery::wake(state);
+    reactions::populate_for(tx, &mut message, Some(reader.id)).await?;
     Ok(message)
 }
 
 /// GEL-21: an edit by the one blocked of a message the blocker has seen
-/// (#619), of the text (`content`) and/or alt texts, under the channel
-/// lock in `tx`. It is stored as the author's own view: the blocker keeps
+/// (#619), of the text (`content`) and/or attachments, under the channel
+/// lock in `tx`. Texts are stored as the author's own view: the blocker keeps
 /// what they saw, also after an unblock. Its event reaches the author's
 /// sockets alone ([`crate::gateway::protocol::AUTHOR_ONLY`]); like a
 /// sender-only message it brings no mentions, pushes or link previews.
+///
+/// A removed attachment (GEL-108) is gone for both, as a deleted message is
+/// under a block: its file no longer exists. That event goes to both, each
+/// side with its own text.
 async fn own_edit(
     state: &AppState,
     mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
@@ -1230,9 +1343,9 @@ async fn own_edit(
     user_id: Uuid,
     message_id: Uuid,
     content: Option<&str>,
-    descriptions: &[(Uuid, Option<String>)],
+    files: &FileEdit,
 ) -> Result<Message, ApiError> {
-    let texts: BTreeMap<Uuid, Option<String>> = descriptions.iter().cloned().collect();
+    let texts: BTreeMap<Uuid, Option<String>> = files.descriptions.iter().cloned().collect();
     sqlx::query(
         "UPDATE messages SET \
              sender_only_edited_at = CASE WHEN $2::text IS NOT NULL \
@@ -1249,7 +1362,22 @@ async fn own_edit(
     .bind(sqlx::types::Json(&texts))
     .execute(&mut *tx)
     .await?;
-    let message = publish_own(&mut tx, server, user_id, message_id).await?;
+    let removed = remove_files(&mut tx, message_id, &files.removed)
+        .await?
+        .is_some();
+    if removed || content == Some("") {
+        require_something_left(&mut tx, message_id).await?;
+    }
+    let message = if removed {
+        // DMs show their whole history.
+        let reader = Reader {
+            id: user_id,
+            from: None,
+        };
+        publish_shared(&mut tx, server, reader, message_id).await?
+    } else {
+        publish_own(&mut tx, server, user_id, message_id).await?
+    };
     tx.commit().await?;
     delivery::wake(state);
     Ok(message)
@@ -1271,14 +1399,7 @@ async fn publish_own(
         .bind(revision)
         .execute(&mut *tx)
         .await?;
-    let row = sqlx::query_as::<_, MessageRow>(MESSAGE_BY_ID_SQL)
-        .bind(message_id)
-        .bind(user_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    let mut message = Message::from(row);
-    message.attach(attachments::for_message(&mut *tx, message_id).await?);
+    let mut message = read_locked(tx, message_id, user_id).await?;
     // Own views live in DMs, which show their whole history.
     let reader = Some(Reader {
         id: user_id,

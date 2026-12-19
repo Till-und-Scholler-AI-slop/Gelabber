@@ -26,9 +26,11 @@ import { setReplyTarget } from "../messages/replyTarget.ts";
 import {
   hasText,
   setEditDraft,
+  setRemovedAttachments,
   takeEditFocus,
   useEditDraft,
   useEditDrafts,
+  useRemovedAttachments,
 } from "./editDrafts.ts";
 import { fieldMessage } from "../auth/rules.ts";
 import { type Arrival } from "../messages/arrivals.ts";
@@ -38,8 +40,14 @@ import {
   type SendAttempt,
 } from "../messages/pending.ts";
 import { isPendingId } from "../messages/queries.ts";
-import { validateContent } from "../messages/rules.ts";
-import type { Gif, Message, Reply } from "../messages/types.ts";
+import { attachmentUrl, thumbnailUrl } from "../messages/api.ts";
+import {
+  formatSize,
+  isImageType,
+  normaliseContent,
+  validateContent,
+} from "../messages/rules.ts";
+import type { Attachment, Gif, Message, Reply } from "../messages/types.ts";
 import { asGif, asPreviewList, asReply } from "../messages/types.ts";
 import { plainLine, pollLine } from "../messages/system.ts";
 import {
@@ -60,9 +68,11 @@ import { useReaction } from "./useReaction.ts";
 import { useShiftHeld } from "./shiftHeld.ts";
 import { LinkPreviews } from "./LinkPreviews.tsx";
 import {
+  CloseIcon,
   MoreIcon,
   PaperclipIcon,
   PencilIcon,
+  PlusIcon,
   PollIcon,
   ReplyIcon,
   SmileIcon,
@@ -131,9 +141,14 @@ type MessageRowProps = {
   readOnly?: boolean;
   /** The send attempt of a `tmp:` row. */
   attempt?: SendAttempt;
-  /** `failed` runs if the server turns the change down. */
-  onEdit: (content: string, failed: () => void) => void;
-  /** `skipConfirm` with Shift held. */
+  /** `failed` runs if the server turns the change down; `removed` are the
+   *  attachments that go. */
+  onEdit: (
+    content: string,
+    failed: () => void,
+    removed: readonly string[],
+  ) => void;
+  /** Asks first, unless `skipConfirm` (Shift held). */
   onDelete: (skipConfirm: boolean) => void;
 };
 
@@ -224,6 +239,13 @@ function MessageRowContent({
   const draft = openDraft ?? message.content;
   const setDraft = (text: string | null) =>
     setEditDraft(message.channel_id, message.id, text);
+  const removed = useRemovedAttachments(message.id);
+  /** The save would leave nothing of the message: it asks to delete it. */
+  const emptied =
+    editing &&
+    !normaliseContent(draft) &&
+    !asGif(message.gif) &&
+    message.attachments.every((file) => removed.includes(file.id));
   /** Whether the editor takes focus when it opens: not when the row comes
    *  back into view with its edit still open. */
   const [editFocus, setEditFocus] = useState(false);
@@ -327,20 +349,30 @@ function MessageRowContent({
   };
   const cancelEdit = finishEditing;
   const saveEdit = () => {
+    // "Abbrechen" there comes back to the editor, which stays open.
+    if (emptied) {
+      onDelete(false);
+      return;
+    }
     // The row shows the change at once. Turned down, it rolls back, and the
     // editor opens again with what was typed instead of losing it; focus
     // comes along only if the reader is not busy elsewhere by then.
     const typed = draft;
-    onEdit(wireDraft, () => {
-      const active = document.activeElement;
-      setEditFocus(
-        !active ||
-          active === document.body ||
-          Boolean(rowRef.current?.contains(active)),
-      );
-      restoreEditFocus.current = false;
-      setDraft(typed);
-    });
+    onEdit(
+      wireDraft,
+      () => {
+        const active = document.activeElement;
+        setEditFocus(
+          !active ||
+            active === document.body ||
+            Boolean(rowRef.current?.contains(active)),
+        );
+        restoreEditFocus.current = false;
+        setDraft(typed);
+        setRemovedAttachments(message.id, removed);
+      },
+      removed,
+    );
     finishEditing();
   };
   const saveReady = useWhenReady(emojiCodes.ready, draft, saveEdit);
@@ -361,13 +393,8 @@ function MessageRowContent({
 
   const when = formatWhen(message.created_at);
   const fullWhen = formatFull(message.created_at);
-  const error = editing
-    ? draft.length === 0
-      ? message.attachments.length > 0 || asGif(message.gif)
-        ? null
-        : validateContent(wireDraft)
-      : validateContent(wireDraft)
-    : null;
+  const error =
+    editing && normaliseContent(draft) ? validateContent(wireDraft) : null;
   // A `tmp:` row is being sent until its attempt says otherwise.
   const sendState = pending ? (attempt?.status ?? "sending") : null;
   const showDelete = canDelete && !pending && !editing;
@@ -858,6 +885,11 @@ function MessageRowContent({
               aria-label={t("row.editLabel")}
             />
             {formatting.floating}
+            <EditAttachments
+              attachments={message.attachments}
+              removed={removed}
+              onChange={(next) => setRemovedAttachments(message.id, next)}
+            />
             {error ? (
               <p className="lr-field-error">{fieldMessage("content", error)}</p>
             ) : null}
@@ -944,6 +976,69 @@ function MessageRowContent({
       {actions}
       {sheet}
     </div>
+  );
+}
+
+/** The files of a message being edited. One taken off stays, struck through,
+ *  until the edit is saved, and can be put back (GEL-108). */
+function EditAttachments({
+  attachments,
+  removed,
+  onChange,
+}: {
+  attachments: readonly Attachment[];
+  removed: readonly string[];
+  onChange: (removed: readonly string[]) => void;
+}) {
+  const t = useT(chat);
+  if (attachments.length === 0) return null;
+  return (
+    <ul
+      className="lr-composer-attachments lr-message-edit-files"
+      aria-label={t("composer.attachmentsLabel")}
+    >
+      {attachments.map((file) => {
+        const gone = removed.includes(file.id);
+        return (
+          <li
+            key={file.id}
+            className={`lr-composer-attachment${gone ? " is-removed" : ""}`}
+          >
+            {isImageType(file.content_type) ? (
+              <img
+                src={
+                  file.thumbnail
+                    ? thumbnailUrl(file.id, 400)
+                    : attachmentUrl(file.id)
+                }
+                alt=""
+              />
+            ) : null}
+            <div>
+              <p>{gone ? <s>{file.filename}</s> : file.filename}</p>
+              <p>{gone ? t("row.fileRemoved") : formatSize(file.size)}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onChange(
+                  gone
+                    ? removed.filter((id) => id !== file.id)
+                    : [...removed, file.id],
+                )
+              }
+              aria-label={t(
+                gone ? "row.keepFileLabel" : "composer.removeFileLabel",
+                { name: file.filename },
+              )}
+              title={t(gone ? "row.keepFile" : "composer.removeFile")}
+            >
+              {gone ? <PlusIcon size={14} /> : <CloseIcon size={14} />}
+            </button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

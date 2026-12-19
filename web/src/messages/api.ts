@@ -76,10 +76,20 @@ export const createMessage = (
     },
   }).then(wholeMessage);
 
-export const updateMessage = (id: string, content: string) =>
-  api<unknown>(`/messages/${id}`, { method: "PATCH", body: { content } }).then(
-    wholeMessage,
-  );
+/** Changes the text and takes the attachments `removed` off the message for
+ *  good (GEL-108). */
+export const updateMessage = (
+  id: string,
+  content: string,
+  removed: readonly string[] = [],
+) =>
+  api<unknown>(`/messages/${id}`, {
+    method: "PATCH",
+    body: {
+      content,
+      ...(removed.length > 0 ? { remove_attachment_ids: removed } : {}),
+    },
+  }).then(wholeMessage);
 
 /** Sets (or, empty, clears) a picture's alt text; the text stays (#575). */
 export const updateAltText = (
