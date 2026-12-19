@@ -8,6 +8,7 @@ import { bindThemeAccount } from "../theme/account.ts";
 import { resetEditDrafts } from "../components/editDrafts.ts";
 import { clearToasts } from "../components/toasts.ts";
 import { clearMessageToasts } from "../messages/toasts.ts";
+import { stopVoicePlayback } from "../messages/voicePlayer.ts";
 import { bindOutboxAccount } from "../messages/outbox.ts";
 import {
   resetPendingMessages,
@@ -40,6 +41,7 @@ export function releaseUserScope(nextUserId: string | null): void {
   // topics and resume cursors so the next account cannot resume A's seq.
   leaveVoice();
   stopCallSounds();
+  stopVoicePlayback();
   getGateway().resetSession();
   dropForeignUserQueries();
   resetPendingMessages();

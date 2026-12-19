@@ -21,6 +21,7 @@ import { useEffect } from "react";
 import { ApiError } from "../api/client.ts";
 import { altTextOf } from "./altText.ts";
 import { fileNameOf } from "./fileName.ts";
+import { voiceOf } from "./voiceMessage.ts";
 import { notifyDroppedMentions } from "./droppedMentions.ts";
 import type { ReplyTarget } from "./drafts.ts";
 import { refreshReplyTarget } from "./replyTarget.ts";
@@ -444,6 +445,7 @@ function localAttachment(file: File): Attachment {
       ? URL.createObjectURL(file)
       : undefined,
     description: isImageType(contentType) ? altTextOf(file) : undefined,
+    voice: voiceOf(file),
   };
 }
 

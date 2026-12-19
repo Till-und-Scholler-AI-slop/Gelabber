@@ -35,8 +35,8 @@ import {
   createNotificationPacing,
   isDmTopic,
   messageNotificationDecision,
+  messagePreview,
   messageSoundInFront,
-  previewText,
 } from "./notify.ts";
 import {
   countsAsMention,
@@ -391,7 +391,8 @@ export function createMessageNotices(
       ? `${titlePart(where)} · ${titlePart(server)}`
       : titlePart(where);
     const names = conversationNames(client, userId, generation, event, dm);
-    const preview = previewText(
+    const preview = messagePreview(
+      message,
       plainLine(message) ??
         readableMentions(
           plainText(message.content),
@@ -400,8 +401,6 @@ export function createMessageNotices(
           knownChannels(client, userId, generation),
           names.emoji,
         ),
-      message.attachments.length > 0,
-      Boolean(message.gif),
     );
     const voiceChat =
       !dm && channelOf(client, userId, generation, event)?.kind === "voice";

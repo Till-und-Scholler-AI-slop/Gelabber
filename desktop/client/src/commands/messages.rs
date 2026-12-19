@@ -111,6 +111,7 @@ impl Client {
                 filename: file.filename.clone(),
                 content_type: file.content_type.clone(),
                 size: size as i64,
+                voice: file.voice.clone(),
             };
             let presigned = match http.presign_attachment(channel, &request).await {
                 Ok(presigned) => presigned,

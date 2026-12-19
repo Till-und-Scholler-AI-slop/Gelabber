@@ -4,6 +4,8 @@
 use crate::common;
 
 use axum::http::{Method, StatusCode};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -1241,4 +1243,147 @@ async fn without_read_history_older_files_are_not_found(pool: PgPool) {
     assert_eq!(status_of(&mut member, &new).await, StatusCode::OK);
     base(json!(["view_channels", "send_messages", "read_history"])).await;
     assert_eq!(status_of(&mut member, &old).await, StatusCode::OK);
+}
+
+const OGG: &[u8] = b"OggS\0\x02 and the rest of a recording";
+
+async fn presign_voice(client: &mut Client, channel_id: &str, voice: Value) -> (StatusCode, Value) {
+    let res = client
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel_id}/attachments"),
+            Some(json!({
+                "filename": "Sprachnachricht.ogg",
+                "content_type": "audio/ogg; codecs=opus",
+                "size": OGG.len(),
+                "voice": voice,
+            })),
+        )
+        .await;
+    (res.status, res.body)
+}
+
+async fn upload_voice(client: &mut Client, channel_id: &str, duration_ms: i64) -> (String, Value) {
+    let voice = json!({ "duration_ms": duration_ms, "waveform": STANDARD.encode([128u8; 100]) });
+    let (status, signed) = presign_voice(client, channel_id, voice.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{signed}");
+    assert_eq!(signed["attachment"]["voice"], voice);
+    let id = signed["id"].as_str().unwrap().to_owned();
+    put_object(client, &id, "audio/ogg", OGG).await;
+    (id, voice)
+}
+
+/// GEL-309: every reader gets the length and the waveform with the message,
+/// a reply says what it answers, and any other file names neither.
+#[sqlx::test]
+async fn a_voice_message_carries_its_length_and_waveform(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let channel_id = text_channel_id(&server);
+    let (id, voice) = upload_voice(&mut owner, &channel_id, 42_000).await;
+    let (status, sent) = post_files(&mut owner, &channel_id, &[id]).await;
+    assert_eq!(status, StatusCode::CREATED, "{sent}");
+    let plain = upload(&mut owner, &channel_id, "a.ogg", "audio/ogg", OGG).await;
+    let (status, file) = post_files(&mut owner, &channel_id, &[plain]).await;
+    assert_eq!(status, StatusCode::CREATED, "{file}");
+
+    for answered in [&sent, &file] {
+        let res = member
+            .send(
+                Method::POST,
+                &format!("/api/channels/{channel_id}/messages"),
+                Some(json!({ "content": "ja", "reply_to": answered["id"] })),
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    }
+    let page = member
+        .send(
+            Method::GET,
+            &format!("/api/channels/{channel_id}/messages"),
+            None,
+        )
+        .await;
+    let messages = page.body["messages"].as_array().unwrap();
+    assert_eq!(messages[0]["attachments"][0]["voice"], voice);
+    assert!(messages[1]["attachments"][0].get("voice").is_none());
+    assert_eq!(messages[2]["reply"]["voice_ms"], 42_000);
+    assert!(messages[3]["reply"].get("voice_ms").is_none());
+
+    let shared = member
+        .send(
+            Method::GET,
+            &format!(
+                "/api/servers/{}/attachments",
+                server["id"].as_str().unwrap()
+            ),
+            None,
+        )
+        .await;
+    assert_eq!(shared.body[1]["voice"], voice, "{}", shared.body);
+}
+
+/// GEL-309: the length and the waveform are the sender's claims, within
+/// bounds.
+#[sqlx::test]
+async fn a_voice_message_with_a_bad_length_or_waveform_is_refused(pool: PgPool) {
+    let (mut owner, _) = two_users(pool).await;
+    let server = create_server(&mut owner, "Team").await;
+    let channel_id = text_channel_id(&server);
+    let waveform = STANDARD.encode([1u8; 64]);
+    for (voice, fields) in [
+        (
+            json!({ "duration_ms": 600_001, "waveform": waveform }),
+            json!({ "duration_ms": "too_long" }),
+        ),
+        (
+            json!({ "duration_ms": 1000, "waveform": STANDARD.encode([1u8; 200]) }),
+            json!({ "waveform": "invalid" }),
+        ),
+        (
+            json!({}),
+            json!({ "duration_ms": "required", "waveform": "invalid" }),
+        ),
+    ] {
+        let (status, body) = presign_voice(&mut owner, &channel_id, voice).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(body["fields"], fields, "{body}");
+    }
+}
+
+/// GEL-309: a voice message is a message of its own.
+#[sqlx::test]
+async fn a_voice_message_takes_no_text_and_no_other_file(pool: PgPool) {
+    let (mut owner, _) = two_users(pool).await;
+    let server = create_server(&mut owner, "Team").await;
+    let channel_id = text_channel_id(&server);
+    let (voice, _) = upload_voice(&mut owner, &channel_id, 1000).await;
+    let picture = upload(&mut owner, &channel_id, "a.png", "image/png", PNG).await;
+    let path = format!("/api/channels/{channel_id}/messages");
+
+    for body in [
+        json!({ "content": "hör mal", "attachment_ids": [voice] }),
+        json!({ "content": "", "attachment_ids": [picture, voice] }),
+    ] {
+        let res = owner.send(Method::POST, &path, Some(body)).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(res.body["fields"]["attachment_ids"], "exclusive");
+    }
+    // The refusals kept the upload.
+    let (status, sent) = post_files(&mut owner, &channel_id, &[voice]).await;
+    assert_eq!(status, StatusCode::CREATED, "{sent}");
+    let edit = owner
+        .send(
+            Method::PATCH,
+            &format!("/api/messages/{}", sent["id"].as_str().unwrap()),
+            Some(json!({ "content": "doch Text" })),
+        )
+        .await;
+    assert_eq!(
+        edit.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        edit.body
+    );
+    assert_eq!(edit.body["fields"]["attachment_ids"], "exclusive");
 }

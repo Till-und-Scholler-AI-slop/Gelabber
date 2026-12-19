@@ -6,7 +6,7 @@ use super::poll::PollAction;
 use super::row::RowAction;
 use super::{
     ChatState, Conversation, alt_text, attachments, clipboard, composer, context, emoji_usage,
-    mentions, place, poll_dialogs, row,
+    mentions, place, player, poll_dialogs, row,
 };
 use crate::app::AppCtx;
 use crate::task::{Pending, poll};
@@ -315,6 +315,7 @@ pub(super) fn row_action(
             attachments::MediaAction::Download { url, name } => {
                 attachments::download(ui.ctx(), client, &url, &name);
             }
+            attachments::MediaAction::Audio(id, action) => player::run(app.call, id, action),
         },
         RowAction::Star(gif, keep) => client.star_gif(&gif, keep),
         RowAction::Retry(nonce) => client.retry_send(conv.channel, nonce),
@@ -371,19 +372,41 @@ pub(super) fn save_edit(
 }
 
 /// Puts an unsent message back into the composer; without room for it
-/// there, it stays in the list.
+/// there, it stays in the list. So does a voice message, which the composer
+/// cannot hold.
 fn take_back(
     client: &Client,
     conv: &Conversation,
     composer: &mut ComposerState,
     row: gelabber_client::PendingMessage,
 ) {
+    if row.files.iter().any(|f| f.voice.is_some()) {
+        return;
+    }
     let text = mentions::from_wire(&row.content, &conv.members);
     let names = mentions::names_in(&row.content, &conv.members);
     let (nonce, limits) = (row.nonce, client.with_state(super::attachment_limits));
     if composer.take_back(text, row, limits) {
         composer.picked.extend(names);
         client.discard_pending(conv.channel, nonce);
+    }
+}
+
+/// A recording as the file of its message.
+pub(super) fn voice_file(
+    recording: gelabber_call::VoiceRecording,
+) -> gelabber_client::OutgoingFile {
+    let gelabber_call::VoiceRecording {
+        data,
+        duration_ms,
+        waveform,
+    } = recording;
+    gelabber_client::OutgoingFile {
+        filename: format!("{}.ogg", gelabber_i18n::chat::voice_message_file_name()),
+        content_type: "audio/ogg".into(),
+        data: data.into(),
+        description: None,
+        voice: Some(gelabber_client::Voice::new(duration_ms, &waveform)),
     }
 }
 

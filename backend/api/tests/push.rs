@@ -565,6 +565,49 @@ async fn a_dm_pushes_an_encrypted_preview(pool: PgPool) {
     assert_eq!(next(&mut hits).await.path, "sub/bob");
 }
 
+/// GEL-309: a voice message has no text; its push names it and its length.
+#[sqlx::test]
+async fn a_voice_message_is_named_with_its_length(pool: PgPool) {
+    let World {
+        mut a,
+        mut b,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let signed = a
+        .send(
+            Method::POST,
+            &format!("/api/channels/{dm}/attachments"),
+            Some(json!({
+                "filename": "Sprachnachricht.ogg",
+                "content_type": "audio/ogg",
+                "size": 4,
+                "voice": { "duration_ms": 42_000, "waveform": "A".repeat(88) },
+            })),
+        )
+        .await;
+    assert_eq!(signed.status, StatusCode::CREATED, "{}", signed.body);
+    let id = signed.body["id"].as_str().unwrap();
+    a.store
+        .put(&format!("att/{id}"), "audio/ogg", b"OggS".to_vec())
+        .await
+        .unwrap();
+    let sent = a
+        .send(
+            Method::POST,
+            &format!("/api/channels/{dm}/messages"),
+            Some(json!({ "content": "", "attachment_ids": [id] })),
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(payload["body"], "Sprachnachricht (0:42)");
+}
+
 async fn level(client: &mut Client, scope: &str, id: &str, level: Value) {
     let r = client
         .send(

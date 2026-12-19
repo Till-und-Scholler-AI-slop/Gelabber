@@ -74,6 +74,7 @@ fn nonce_confirms_pending_and_delete_marks_replies() {
         }),
         excerpt: Some("m1".into()),
         has_attachment: false,
+        voice_ms: None,
         has_gif: false,
         has_poll: false,
     });
@@ -180,6 +181,16 @@ fn an_edit_older_than_the_window_stays_out() {
     s.channel_mut(id(100)).has_more = false;
     s.apply_message(message(2, 20, 3));
     assert_eq!(s.channels[&id(100)].messages.len(), 3);
+}
+
+#[test]
+fn a_voice_message_has_no_text_to_edit() {
+    let mut voice = message(1, 1, 1);
+    voice.content.clear();
+    voice.attachments = vec![crate::Attachment::default()];
+    assert!(voice.text_editable(), "a text can join a file");
+    voice.attachments[0].voice = Some(crate::Voice::new(1_000, &[0; 100]));
+    assert!(!voice.text_editable());
 }
 
 /// A delete that came before the page holding the message (first page
@@ -575,6 +586,7 @@ fn a_kept_send_comes_back_queued_or_as_it_was_and_without_its_files() {
             content_type: "application/octet-stream".into(),
             data: std::sync::Arc::new(vec![1, 2, 3]),
             description: None,
+            voice: None,
         })
         .to_vec();
     let rows = [
@@ -689,6 +701,7 @@ fn a_pending_send_names_its_stage_and_its_uploads() {
             content_type: "text/plain".into(),
             data: Default::default(),
             description: None,
+            voice: None,
         };
         3
     ];
@@ -1699,6 +1712,7 @@ fn workspace() -> State {
         author: None,
         excerpt: Some("m1".into()),
         has_attachment: false,
+        voice_ms: None,
         has_gif: false,
         has_poll: false,
     });

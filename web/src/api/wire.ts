@@ -43,13 +43,17 @@ import {
 
 export { isUser, reportMalformed, resetMalformedReports } from "./shapes.ts";
 
+const isVoice = (value: unknown) =>
+  record(value) && count(value.duration_ms) && text(value.waveform);
+
 export function isAttachment(value: unknown): boolean {
   return (
     record(value) &&
     text(value.id) &&
     text(value.filename) &&
     text(value.content_type) &&
-    count(value.size)
+    count(value.size) &&
+    absentOr(value.voice, isVoice)
   );
 }
 

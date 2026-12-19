@@ -36,9 +36,11 @@ pub(crate) mod own_emoji;
 mod pane;
 pub(crate) mod pictures;
 mod place;
+pub(crate) mod player;
 pub(crate) mod poll;
 mod poll_dialogs;
 mod reactions;
+mod recorder_bar;
 mod row;
 pub(crate) mod schedule;
 mod search;
@@ -53,7 +55,9 @@ mod actions;
 mod overlays;
 mod pages;
 
-use actions::{go_back, here, jump_to, pane_quick, row_action, settle_edit, settle_reply};
+use actions::{
+    go_back, here, jump_to, pane_quick, row_action, settle_edit, settle_reply, voice_file,
+};
 use overlays::overlays;
 #[cfg(test)]
 use overlays::{MenuEntry, MenuRights, menu_entries};
@@ -111,6 +115,8 @@ struct ChatState {
     limits_asked: Option<(u64, Option<std::time::Instant>)>,
     /// The conversation shown last and the frame it was shown in.
     shown: Option<(Uuid, u64)>,
+    /// The page a recording and what plays belong to (GEL-309).
+    voice_page: Option<VoicePage>,
     /// The signed-in account all of this belongs to.
     account: Option<Uuid>,
     /// A message to show when its conversation opens next (the overview's
@@ -235,6 +241,35 @@ fn ask_again(
             true
         }
         _ => false,
+    }
+}
+
+/// A page with players.
+#[derive(Clone, Debug, PartialEq)]
+enum VoicePage {
+    Conversation(Uuid),
+    /// Any page without a conversation, as a server's overview.
+    Other(crate::route::Route),
+}
+
+impl ChatState {
+    /// Leaving a page drops a recording and stops what plays.
+    fn voice_at(&mut self, call: &gelabber_call::Call, page: VoicePage) {
+        if self.voice_page.as_ref() != Some(&page) {
+            call.discard_recording();
+            call.stop_audio();
+            self.voice_page = Some(page);
+        }
+    }
+}
+
+/// After the pages of a pass: the one at `route` showed no conversation.
+pub fn voice_left(ctx: &egui::Context, call: &gelabber_call::Call, route: &crate::route::Route) {
+    let state = chat_state(ctx);
+    let mut chat = state.lock();
+    let frame = ctx.cumulative_frame_nr();
+    if chat.shown.is_none_or(|(_, at)| at != frame) {
+        chat.voice_at(call, VoicePage::Other(route.clone()));
     }
 }
 
@@ -515,6 +550,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         chat.gif = Default::default();
     }
     chat.shown = Some((channel, frame));
+    chat.voice_at(app.call, VoicePage::Conversation(channel));
     // A request no page took up in time is dropped, as on the web: a
     // later visit opens as usual. A link within the open conversation
     // leaves a way back.
@@ -700,6 +736,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         schedules: client
             .with_state(|s| s.scheduled.is_some())
             .then(|| client.http().server_now()),
+        recorder: app.call.has_voice_messages().then(|| app.call.recorder()),
+        in_call: app.call.with_state(gelabber_call::in_call),
     };
     for (id, state) in &mut chat.composers {
         schedule::settle(state, client, *id);
@@ -726,6 +764,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             );
             (block, note)
         });
+    // A recording ends with its bar, which alone can stop it: a right lost
+    // meanwhile, a timeout or a closed DM takes it away.
+    let records = conv.can_send && conv.can_send_files;
+    if !records || incoming.is_some() || conv.closed.is_some() {
+        app.call.discard_recording();
+    }
     let note_h = note.as_ref().map_or(0.0, |(b, _)| b.height() + 8.0);
     let composer_h = if incoming.is_some() || conv.closed.is_some() {
         crate::screens::shell::friends::BAR_HEIGHT
@@ -807,6 +851,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             start: conv.start.clone(),
             now,
             images: app.images,
+            call: app.call,
             http: client.http(),
             client,
             invites: &chat.invites,
@@ -878,6 +923,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             start: conv.start.clone(),
             now,
             images: app.images,
+            call: app.call,
             http: client.http(),
             client,
             invites: &chat.invites,
@@ -1112,6 +1158,15 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                 files,
                 at,
             } => client.schedule_message(channel, &text, files, reply, at),
+            ComposerAction::Record => app.call.start_recording(),
+            ComposerAction::DiscardRecording => app.call.discard_recording(),
+            ComposerAction::SendRecording(reply) => {
+                let sender = client.clone();
+                app.call.finish_recording(move |recording| {
+                    sender.send_files(channel, "", vec![voice_file(recording)], reply);
+                });
+                show_latest(pane_state, &mut chat.contexts, channel);
+            }
             ComposerAction::Typing(text) => client.typing_input(channel, &text),
             ComposerAction::StopTyping => client.stop_typing(),
             ComposerAction::EditLast => {
@@ -1345,6 +1400,8 @@ mod tests_polls;
 mod tests_schedule;
 #[cfg(test)]
 mod tests_uploads;
+#[cfg(test)]
+mod tests_voice;
 
 #[cfg(test)]
 mod tests;

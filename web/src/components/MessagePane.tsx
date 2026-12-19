@@ -68,6 +68,8 @@ import {
 import { isAudioType, isImageType, isVideoType } from "../messages/rules.ts";
 import type { Message } from "../messages/types.ts";
 import { asGif } from "../messages/types.ts";
+import { voiceOf } from "../messages/voiceMessage.ts";
+import { stopVoicePlayback } from "../messages/voicePlayer.ts";
 import { gifBox } from "../gifs/api.ts";
 import { Avatar } from "./Avatar.tsx";
 import { confirmAction } from "./confirm.ts";
@@ -223,6 +225,7 @@ export function MessagePane({
   // Open edits stay while their rows scroll out of view, not past the
   // conversation or the account.
   useEffect(() => () => clearEditDrafts(channelId), [channelId, user?.id]);
+  useEffect(() => stopVoicePlayback, [channelId]);
   // What the header's search field holds, per channel and account; the
   // list shows its hits as soon as typing pauses (#377).
   const [search, setSearch] = useState<{ scope: string; text: string }>({
@@ -449,7 +452,10 @@ export function MessagePane({
       edit: (attempt) => composer.current?.takeBack(attempt),
       cancel: (attempt) => {
         const stopped = stopUpload(attempt.id);
-        if (stopped) composer.current?.takeBack(stopped);
+        // A voice message has no draft to go back to: its row offers to send
+        // it again or drop it.
+        if (stopped && !stopped.files.some(voiceOf))
+          composer.current?.takeBack(stopped);
       },
       canSendFiles,
     }),
@@ -1125,7 +1131,7 @@ export function MessageList({
             sum +
             (isVideoType(a.content_type)
               ? 280
-              : isAudioType(a.content_type)
+              : isAudioType(a.content_type) && !a.voice
                 ? 84
                 : isImageType(a.content_type)
                   ? 0

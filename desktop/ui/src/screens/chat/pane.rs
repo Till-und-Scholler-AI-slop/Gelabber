@@ -263,6 +263,7 @@ pub struct ListInput<'a> {
     pub start: Start,
     pub now: DateTime<Utc>,
     pub images: &'a Images,
+    pub call: &'a gelabber_call::Call,
     pub http: &'a gelabber_client::Http,
     /// For the invite cards' requests.
     pub client: &'a gelabber_client::Client,
@@ -495,6 +496,7 @@ fn pending_message(p: &gelabber_client::PendingMessage, state: &State) -> Messag
                 content_type: f.content_type.clone(),
                 size: f.data.len() as i64,
                 description: f.description.clone(),
+                voice: f.voice.clone(),
                 ..Default::default()
             })
             .collect(),
@@ -558,6 +560,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
             .filter(|(id, _, _, at)| *id == m.id && snap.now_t - at < 1.5)
             .map(|(_, i, ok, _)| (i, ok)),
         images: input.images,
+        call: input.call,
         reactions: reactions::displayed(&m.reactions, input.me, intent, input.own.list),
         poll: input.state.shown_poll(m),
         edit: edited.map(|(_, text)| {
@@ -631,6 +634,14 @@ fn row_key(ctx: &egui::Context, cx: &RowCx, item: &Item, width: f32) -> u64 {
         cx.own.widths(ctx, &r.emoji).hash(&mut h);
     }
     cx.msg.attachments.len().hash(&mut h);
+    for att in &cx.msg.attachments {
+        // A file that plays is taller, and one that failed to play lower.
+        (
+            super::player::plays(cx.call, att),
+            cx.call.playback(att.id).is_some(),
+        )
+            .hash(&mut h);
+    }
     for upload in cx.uploads.iter().flatten() {
         std::mem::discriminant(upload).hash(&mut h);
     }

@@ -1576,6 +1576,7 @@ impl Http {
                     filename: filename.to_owned(),
                     content_type: content_type.to_owned(),
                     size: data.len() as i64,
+                    voice: None,
                 },
             )
             .await?;

@@ -218,6 +218,13 @@ describe("everything a server sends, filled in", () => {
           thumbnail: true,
           description: "Ein Hund am Strand",
         },
+        {
+          id: "a2",
+          filename: "Sprachnachricht.webm",
+          content_type: "audio/webm",
+          size: 2048,
+          voice: { duration_ms: 42_000, waveform: "AAAA" },
+        },
       ],
       reactions: [{ emoji: "❤️", user_ids: ["u2", "u3"] }],
       mentions: ["u2"],

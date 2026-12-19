@@ -41,7 +41,7 @@
 extern "C" {
 #endif
 
-#define GM_ABI_VERSION 11
+#define GM_ABI_VERSION 12
 
 typedef struct gm_engine gm_engine;
 typedef struct gm_device gm_device;
@@ -49,6 +49,8 @@ typedef struct gm_transport gm_transport;
 typedef struct gm_source gm_source;
 typedef struct gm_producer gm_producer;
 typedef struct gm_consumer gm_consumer;
+typedef struct gm_opus_encoder gm_opus_encoder;
+typedef struct gm_opus_decoder gm_opus_decoder;
 
 typedef enum gm_direction {
   GM_SEND = 0,
@@ -135,7 +137,11 @@ GM_API int gm_audio_configure(gm_engine* engine, const char* options_json);
 /* Microphone test: with options ({"processingMode","inputGain","gate"} as for
  * gm_source_new_microphone) capture runs and the meters below move without
  * a call; NULL ends the test. Capture a call needs keeps running either way.
- * The mode and gain apply engine-wide, also to a microphone sending. */
+ * The mode and gain apply engine-wide, also to a microphone sending.
+ * "echoCancellation", "noiseSuppression" and "autoGainControl" are optional
+ * here: with any of them, libwebrtc's own processing is set as
+ * gm_source_new_microphone sets it (a recording); without, it stays as the
+ * last microphone left it. */
 GM_API int gm_audio_monitor(gm_engine* engine, const char* options_json);
 /* Microphone meters while capture runs, 0..100 like the web client's:
  * {"input": before RNNoise and gain, and after libwebrtc's own processing
@@ -163,6 +169,37 @@ GM_API int gm_audio_monitor(gm_engine* engine, const char* options_json);
  *  after the gain, "thresholdDb": the threshold it was held against,
  *  "open": bool}}. */
 GM_API char* gm_audio_levels(gm_engine* engine);
+/* The microphone as it would be sent, after all processing: 10 ms at a time,
+ * mono, 48 kHz, -1..1. */
+typedef void (*gm_capture_fn)(void* user, const float* samples, size_t count);
+/* Hands each processed block to fn on the audio thread while capture runs
+ * (gm_audio_monitor), so fn has to return quickly and must not call the
+ * engine; fn NULL removes the sink. Once this returns, the previous sink is
+ * not running and is not called again. gm_engine_free ends it too. */
+GM_API int gm_audio_set_capture_sink(gm_engine* engine, gm_capture_fn fn, void* user);
+
+/* Opus, with the libopus inside libwebrtc: 48 kHz, float samples. One thread
+ * at a time per handle. Both need no engine.
+ *
+ * The encoder is mono, for speech. bitrate in bits per second. */
+GM_API gm_opus_encoder* gm_opus_encoder_new(int bitrate);
+GM_API void gm_opus_encoder_free(gm_opus_encoder* encoder);
+/* Samples the decoder has to drop at the start (the pre-skip of a file). */
+GM_API int gm_opus_encoder_lookahead(gm_opus_encoder* encoder);
+/* Encodes one frame; count is a frame length Opus has (960 = 20 ms). Returns
+ * the packet's length, -1 on failure. */
+GM_API int gm_opus_encode(gm_opus_encoder* encoder, const float* samples, int count,
+                          uint8_t* packet, int packet_size);
+/* channels: 1 or 2, whatever the packets hold. */
+GM_API gm_opus_decoder* gm_opus_decoder_new(int channels);
+GM_API void gm_opus_decoder_free(gm_opus_decoder* decoder);
+/* Decodes one packet into interleaved samples; max_count is the room per
+ * channel (5760 = 120 ms holds every packet). Returns the samples per
+ * channel, -1 on failure. */
+GM_API int gm_opus_decode(gm_opus_decoder* decoder, const uint8_t* packet, int packet_size,
+                          float* samples, int max_count);
+/* Forgets the packets decoded so far, for a jump to another place. */
+GM_API int gm_opus_decoder_reset(gm_opus_decoder* decoder);
 
 /* Device: loads router RTP capabilities (server `capabilities` frame). */
 GM_API gm_device* gm_device_new(gm_engine* engine);

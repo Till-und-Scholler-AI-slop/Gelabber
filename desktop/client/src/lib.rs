@@ -19,6 +19,7 @@ pub mod preview;
 pub mod rank;
 pub mod store;
 pub mod version;
+mod voice;
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
@@ -42,6 +43,7 @@ pub use store::{
     AccountClosed, ChannelMessages, Notice, OpState, OutgoingFile, PendingMessage, SendError,
     SendStatus, Session, SessionEnd, State, StoredSend, Undo, View, VoiceOccupant, VoiceSelf,
 };
+pub use voice::Voice;
 
 /// Called whenever the state changes, so the interface repaints.
 pub type Repaint = Arc<dyn Fn() + Send + Sync>;

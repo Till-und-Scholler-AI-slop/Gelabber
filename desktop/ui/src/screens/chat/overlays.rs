@@ -332,7 +332,12 @@ pub(super) fn overlays(
                     });
                 }
                 MenuChoice::Entry(MenuEntry::Flag) => {
-                    let text = written(&message, conv);
+                    let text = if message.content.is_empty() {
+                        let names = message.attachments.iter().map(|f| f.shown_name());
+                        names.collect::<Vec<_>>().join(", ")
+                    } else {
+                        written(&message, conv)
+                    };
                     chat.requests.push(super::ChatRequest::Flag {
                         message: id,
                         name: message.author.shown_name().to_owned(),

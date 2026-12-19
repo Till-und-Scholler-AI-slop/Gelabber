@@ -321,7 +321,7 @@ If content is empty and there is no GIF, an empty `.lr-message-text` is still re
 `MessageRow.tsx:600-632`, `chat.css:342-383`.
 - Button (or `p` if deleted): flex, align center, gap 6, max-width 100%, margin-bottom 2, no padding/border/bg, colour muted, 12.5px, line height 20, left-aligned.
 - Children: `ReplyIcon` 13px; author name (600, colour reply-author mix, no shrink); excerpt (single line, ellipsis, shrinks). If the excerpt exists and the original had an attachment or GIF, a `PaperclipIcon` 12px follows inline (margin-left 4, vertical-align -1px).
-- Excerpt = `reply.excerpt` with `<@id>` and `<#id>` tokens shown as `@Name` and `#name`, and times as date and time; else "GIF" or "Anhang".
+- Excerpt = `reply.excerpt` with `<@id>` and `<#id>` tokens shown as `@Name` and `#name`, and times as date and time; else "GIF", "Sprachnachricht (0:42)" (`voice_ms`, §13.9) or "Anhang".
 - Hover/focus: excerpt colour → `--lr-text`. Click jumps to the original (scroll + highlight, or opens the context view).
 - Deleted original: italic, default cursor: icon + "Die ursprüngliche Nachricht wurde gelöscht."
 - Avatar aligns with the reply header line (row `align-items: flex-start`).
@@ -439,6 +439,8 @@ Size format (`messages/rules.ts:263-267`): ≥1 MiB → "{x,y} MB" (one decimal,
 
 `chat.css:1278-1310`. Figure column gap 4, max-width min(100%, 420). Video: width 100%, max-height 240, border 1px, radius 7, bg #000, native controls. Audio: width min(100%, 360), native controls. Caption: flex gap 8, 12px muted: filename link (600, text colour, ellipsis) + size. Unplayable types fall back to the file chip.
 
+Desktop (GEL-309, `chat/player.rs`): no video player. An audio file keeps the row of §13.5, min(100%, 300) wide. In the paperclip's place is a button, `PlayIcon`/`PauseIcon` 17 accent-text, "Abspielen"/"Pausieren"; the name stays the download, with `DownloadIcon` at its side. Once begun, a second line (26 high) has the place, a 4px bar with a 10px thumb and the length, 12.5px muted; keys as in §13.9. It plays MP3, AAC (no HE-AAC), FLAC, WAV and Ogg Vorbis, with the media core also Opus. A file it cannot read becomes the plain download row, with the toast "Die Datei konnte nicht abgespielt werden."; one that could not be loaded keeps its button.
+
 ### 13.7 Text file preview (≤100 KiB text types)
 
 `<details>` `.lr-attachment-text`: width min(100%, 560), border 1px, radius 7, bg panel, 13px. Summary row: flex gap 8, padding 7 12 7 10, Paperclip 15 accent-text, filename 600 ellipsis, size 11px muted. Open: "Vorschau wird geladen…" → `pre` (max-height 320, padding 10 12, border-top 1px, mono 12.5px / 1.45, scroll) + "Herunterladen" link (padding 6 12 8, 12px muted); error "Vorschau nicht verfügbar. Herunterladen".
@@ -446,6 +448,17 @@ Size format (`messages/rules.ts:263-267`): ≥1 MiB → "{x,y} MB" (one decimal,
 ### 13.8 Lightbox
 
 `components/ImageLightbox.tsx:53-95`, `chat.css:1081-1156`. Full-window, backdrop rgba(0,0,0,.85), padding 56 16 16, image centred contain, radius 7. Top bar fixed: padding 10 16, gap 16, 14px white: filename (ellipsis, flex 1), "Herunterladen" link (underlined), close 40x40 round bg rgba(255,255,255,.12) `CloseIcon` 18. Fade in 240ms, image scale 0.97→1.
+
+### 13.9 Voice message (v0.23, GEL-309)
+
+`components/VoiceMessage.tsx`, `voiceMessage.css`; desktop `chat/player.rs`. An attachment with `voice` (protocol-rest-auth §9.1b).
+- Box: width min(100%, 340), height 44, padding 5 8 5 6, gap 10, border 1px `--lr-border`, radius 7, bg `--lr-panel`, a group named "Sprachnachricht (0:42)".
+- Play: 32x32 circle, bg `--lr-accent`, `PlayIcon`/`PauseIcon` 18 in `--lr-accent-ink`, "Abspielen"/"Pausieren". Then the waveform (flex 1, height 24, 50 bars, muted 60%, the played part accent-text), the time (12.5px muted, right-aligned, min-width 34: the length until it is begun, then the place) and the download (32x32 circle, `DownloadIcon` 16).
+- The waveform is a slider "Position": click or drag; ←/→ 5 s, Home/End. The download comes before it in the focus order.
+- One plays at a time; starting another pauses it. It goes on while its row is scrolled out of the list, and stops when the conversation is left. Moved before it was started, it starts at that place.
+- While it is being sent, the play button is off and there is no slider or download.
+- It has no "Bearbeiten". Wherever another attachment is named (reply quote, notification, toast, search hit, inbox, overview) it reads "Sprachnachricht (0:42)": whole seconds, rounded, at least one.
+- Desktop: it plays on the speakers chosen for calls. Without the media core (feature `media`) there is no decoder for it: the row is a file's (§13.5) with that name.
 
 ---
 
@@ -597,7 +610,7 @@ Tokens: protocol-rest-auth §4.8. Web `messages/serverEmoji.ts`, `messages/Messa
 
 ### 21.2 Row
 
-Flex, `align-items: flex-end`, gap **2**, padding **5**. Children:
+Flex, `align-items: flex-end`, gap **2**, padding **5**. While a voice message is recorded, §21.11 takes its place. Children:
 
 | # | Element | Spec |
 |---|---|---|
@@ -605,11 +618,12 @@ Flex, `align-items: flex-end`, gap **2**, padding **5**. Children:
 | 2 | Textarea | flex 1, min-width 0, min-height 34, max-height 160, rows 1, padding 6 6, no border/outline, transparent, text colour, 14.5px, line height **22**. Placeholder `Nachricht an #{channel}` (server) / `Nachricht an @{peer name}` (DM) in placeholder colour `#74797c`/`#868889` |
 | 3 | Emoji | 34x34 icon button, `SmileIcon` 18, "Emoji einfügen" |
 | 4 | GIF (only if server GIFs enabled) | 34x34 icon button with text "GIF" 11px / 800 / letter-spacing 0.04em, "GIF senden"; quiet with its reason while files are attached ("Ein GIF geht nicht zusammen mit Dateien."). A GIF picked beside text waits as a chip like a file's (40 x 40 picture, its label, ×) and goes with the text (GEL-351) |
-| 5 | Send | 34x34, radius 7, bg `--lr-accent`, colour `--lr-accent-ink`, `SendIcon` 17, "Senden". Hover brightness 1.08; press scale 0.97. Disabled (empty draft and no files, over limit, cannot send): bg transparent, colour muted, opacity 0.55 |
-| 6 | Schedule (v0.23, GEL-96; only where the server has it, §21.10) | a narrow button, `ChevronIcon` 14, "Planen…". Off with the send button; quiet with a GIF attached, with its reason "Ein GIF lässt sich nicht planen." |
+| 5 | Microphone (v0.23, GEL-309; only while nothing is written or attached, with the right to send files) | 34x34 icon button, `MicIcon` 18, "Sprachnachricht aufnehmen". During a call it is off (opacity 0.55), still in the focus order, with the reason "Während eines Anrufs kannst du keine Sprachnachricht aufnehmen." |
+| 6 | Send | 34x34, radius 7, bg `--lr-accent`, colour `--lr-accent-ink`, `SendIcon` 17, "Senden". Hover brightness 1.08; press scale 0.97. Disabled (empty draft and no files, over limit, cannot send): bg transparent, colour muted, opacity 0.55 |
+| 7 | Schedule (v0.23, GEL-96; only where the server has it, §21.10) | a narrow button, `ChevronIcon` 14, "Planen…". Off with the send button; quiet with a GIF attached, with its reason "Ein GIF lässt sich nicht planen." |
 
 Desktop height: the textarea is ONE line (34px) and scrolls internally for longer drafts — auto-grow (`field-sizing: content`, up to 160) applies only under `pointer: coarse` (`chat.css:1447-1459`, `composerHeight.ts`). So idle field = 1 + 5 + 34 + 5 + 1 = **46**; composer = **60**.
-Horizontal: field inner width = pane - 32 - 2; textarea width = inner - 10 - 2*gaps - buttons (e.g. server 744: 710 - 10 - 4*34 - 4*2 = 556 with attach+emoji+GIF+send).
+Horizontal: field inner width = pane - 32 - 2; textarea width = inner - 10 - 2*gaps - buttons (e.g. server 744: 710 - 10 - 4*34 - 4*2 = 556 with attach+emoji+GIF+send; 520 with the microphone).
 Keys: Enter sends, Shift+Enter newline, Esc cancels a reply (`Composer.tsx:309-324`). Paste/drop of files attaches.
 Files dragged over what does not take them (GEL-307): the hint "Zieh Dateien auf den Chat, um sie anzuhängen.", and a drop there says "Nichts angehängt. Zieh Dateien auf den Chat." in a toast. Web: a banner while the pointer is off the pane. Desktop: the window system names no position during a drag, so a drop anywhere in the window attaches while a chat that takes files is open; the hint shows beside the pane, or on the whole window where nothing takes files.
 
@@ -677,6 +691,17 @@ Web `scheduled/`; desktop `chat/schedule/`, `shell/overlays/scheduled.rs`, `comm
 - **Line above the composer**, also above the read-only note: this conversation's messages, "1 Nachricht geplant", and in danger "Geplant: 1 Nachricht konnte nicht gesendet werden", with "Anzeigen".
 - **List** "Geplante Nachrichten", from the line and from the account menu: all conversations, failed ones first, then by time. A row: "#channel · Server" or "@Name" (a link while it opens), the time ("Heute, 15:02", "Morgen, 09:00", else "Mo., 21. Dez., 09:00"), "Antwort", the text, the files, why it failed. Then "Jetzt senden" (not once the conversation is gone), "Bearbeiten" (the text, with the message editor's field (§21.8) and limit), "Verschieben" (a failed one waits again), "Löschen" (asks first). A row that went meanwhile: "Die Nachricht wurde inzwischen gesendet oder gelöscht."
 - Reloads on the frame `sc`, on a reconnect and after own changes.
+
+### 21.11 Recording a voice message (v0.23, GEL-309)
+
+`components/VoiceRecorder.tsx`, `voiceMessage.css`; desktop `chat/recorder_bar.rs`. The bar takes the place of the row (§21.2), 34 high, gap 10; a reply bar above it stays, and the reply goes with the recording.
+- From the left: "Verwerfen" (34x34 icon button, `TrashIcon` 18), a 10px dot (`--lr-danger` while it records, else muted), the time (14px, min-width 34), the waveform of the last 5 s (a bar each 100 ms, accent-text, max-width 320), "Senden" at the right end.
+- "Senden" has the keyboard from the start: Enter or Space sends, Esc discards. Enter held down on the microphone button does not send. Until the microphone is open, "Senden" has opacity 0.55 and does nothing.
+- It ends by itself after ten minutes, when a call is joined, and when the microphone is lost. What was recorded stays; the reason stands in the waveform's place (13px muted): "Das Limit von 10 Minuten ist erreicht.", "Während eines Anrufs kannst du keine Sprachnachricht aufnehmen." or "Mikrofon nicht gefunden oder belegt.". On the desktop it wraps to two lines, and a tooltip has all of it.
+- Leaving the conversation discards the recording. So does anything that takes the bar away: losing the right to write or to send files, a timeout, a closed DM. Starting one pauses a voice message that plays.
+- A microphone that is blocked or missing gives a toast, and the row comes back.
+- Web, with a finger: the button is held to record and let go to send; dragged 80px away, letting go discards. The desktop app only clicks.
+- Desktop: the microphone, its volume, noise suppression, echo cancellation and gain are the ones chosen for calls. Without the media core (feature `media`) there is no microphone button.
 
 ---
 
@@ -783,6 +808,7 @@ Content: "Kopieren", "Kopiert", "Kopieren nicht möglich", "Spoiler anzeigen", "
 Attachments/previews: "{file} vergrößern", "Bild konnte nicht geladen werden.", "Herunterladen", "Download gestartet", "Wird hochgeladen … {n} %", "Wartet", "Vorschau wird geladen…", "Vorschau nicht verfügbar.", "Vorschau: {name}", "Bild vergrößern", "Vorschauen entfernen", "Video abspielen", "▶", "Schließen".
 Reactions: "Reaktionen", "{e}: {n} Reaktion(en), du hast reagiert", "du", "{a} und {b}", "und {n} weitere", "Reaktion auswählen".
 Composer: "Nachricht an #{channel}", "Nachricht an @{peer}", "Datei anhängen", "Emoji einfügen", "GIF senden", "Senden", "Antwort an {name}", " · Esc bricht ab", "Antworten abbrechen", "Loslassen zum Anhängen", "Anhänge", "{file} entfernen", "Anhang entfernen", "Anhang bearbeiten", "Dateiname", "Beschreibung (Alt-Text)", "Gib einen Dateinamen ein.", "Zieh Dateien auf den Chat, um sie anzuhängen.", "Nichts angehängt. Zieh Dateien auf den Chat.", "{n} Zeichen übrig", "{n} Zeichen zu viel", "1 Nachricht nicht gesendet", "{n} Nachrichten nicht gesendet", "Anzeigen", "Du kannst in diesem Kanal nicht schreiben.", "Nur {Rollen} können hier schreiben.", "Nur Administratoren können hier schreiben.", "Erwähnen", "Alle Mitglieder", "Alle, die gerade online sind", "Nicht angehängt: {names}. {reason}".
+Voice messages: "Sprachnachricht aufnehmen", "Während eines Anrufs kannst du keine Sprachnachricht aufnehmen.", "Aufnahme läuft", "Das Limit von 10 Minuten ist erreicht.", "Die Aufnahme ist fehlgeschlagen.", "Verwerfen", "Sprachnachricht ({length})", "Abspielen", "Pausieren", "Position", "Die Datei konnte nicht abgespielt werden." (desktop).
 Typing: "{a} tippt…", "{a} und {b} tippen…", "{a}, {b} und {n} weitere tippen…", "Jemand".
 Pickers: "Emoji suchen", "Kategorien", "Hautfarbe", "Standard", "Hell", "Mittelhell", "Mittel", "Mitteldunkel", "Dunkel", "{n} Emojis gefunden", "Emoji-Auswahl", "Häufig verwendet", "Unicode {v} / CLDR {c} – Lizenz", "Emoji-Auswahl wird geladen…", "Die Emoji-Auswahl konnte nicht geladen werden.", "Seite neu laden", "GIF suchen", "Search KLIPY", "GIF-Auswahl", "Weitere GIFs anzeigen", "Lädt …", "Powered by KLIPY", "GIFs werden geladen …", "{n} angesagte GIFs", "{n} GIFs zu „{q}“", "Keine GIFs gefunden.".
 Header: "Profil von {peer}", "Online", "Abwesend", "Offline", "Benachrichtigungen", "Stummgeschaltet", "Benachrichtigungen für {name}", " (stumm)", "Mitgliederliste", "Mitgliederliste einblenden", "Mitgliederliste ausblenden", "Live", "Du", "Jemand", "{a} und {b}", "{a}, {b} und {c}", "{a}, {b} und {n} weitere", " in {channel}", " +{n}", "{names} ist live" / "sind live" / "Du bist live" / "seid live", "Zuschauen", "Zum Kanal".
@@ -793,7 +819,7 @@ Search: "Nachrichten suchen", "Treffer in dieser Unterhaltung", "Zurück zum Cha
 
 ## 28. Data the UI reads (`messages/types.ts`)
 
-Message (`messages/types.ts:22-54`): `id` (`tmp:` prefix = pending local), `revision?` (number), `created_order?` (number), `channel_id`, `author {id, name, avatar_url: string|null}`, `content` (wire text with `<@uuid>` tokens; empty for a GIF), `created_at` (ISO), `edited_at` (ISO|null), `attachments[] {id, filename, content_type, size}` (client-only `preview_url`, `upload: "waiting"|"uploading"|"done"`), `reactions?[] {emoji, user_ids[]}`, `gif? {provider (default "klipy"), slug, title, width, height, url, still|null}` (dropped unless slug/url strings and width/height > 0), `mentions?[]` (user ids), `mention_everyone?`, `reply? {id, deleted, author?{id,name}, excerpt?, has_attachment?, has_gif?}` (a deleted original is only `{id, deleted:true}`), `previews?[] {url, site_name?, title?, description?, image?{url,width,height}, youtube_id?}`, `nonce?` (echo of the sender's attempt uuid).
+Message (`messages/types.ts:22-54`): `id` (`tmp:` prefix = pending local), `revision?` (number), `created_order?` (number), `channel_id`, `author {id, name, avatar_url: string|null}`, `content` (wire text with `<@uuid>` tokens; empty for a GIF), `created_at` (ISO), `edited_at` (ISO|null), `attachments[] {id, filename, content_type, size, voice?: {duration_ms, waveform}}` (client-only `preview_url`, `upload: "waiting"|"uploading"|"done"`), `reactions?[] {emoji, user_ids[]}`, `gif? {provider (default "klipy"), slug, title, width, height, url, still|null}` (dropped unless slug/url strings and width/height > 0), `mentions?[]` (user ids), `mention_everyone?`, `reply? {id, deleted, author?{id,name}, excerpt?, has_attachment?, voice_ms?, has_gif?}` (a deleted original is only `{id, deleted:true}`), `previews?[] {url, site_name?, title?, description?, image?{url,width,height}, youtube_id?}`, `nonce?` (echo of the sender's attempt uuid).
 Normalisation the UI relies on: Redis cjson may send `{}` for an empty array — treat any non-array `attachments`/`reactions`/`mentions`/`previews` as empty. A preview is kept only if `url` is http(s); its `image` only if `image.url` starts with `/api/previews/` and width/height > 0; `youtube_id` only if it matches `^[A-Za-z0-9_-]{11}$` (`types.ts:143-174`). Reply excerpt ≤ 100 chars, server-made (`REPLY_EXCERPT_MAX`).
 Page: `{messages (oldest → newest), has_more}`; older page cursor = `"{created_at}|{id}"` of the oldest row; page size 50 (`rules.ts:7`). Content limit 2000 chars (`messages/rules.ts:6`).
 

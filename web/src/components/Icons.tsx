@@ -558,6 +558,14 @@ export function WarningIcon(props: IconProps) {
   );
 }
 
+export function PlayIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M7 5v14l12-7Z" fill="currentColor" />
+    </svg>
+  );
+}
+
 /** Two bars: "Beitritte pausieren" (GEL-157). */
 export function PauseIcon(props: IconProps) {
   return (

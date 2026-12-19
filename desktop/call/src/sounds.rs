@@ -125,9 +125,9 @@ struct Output {
 /// What a cue runs on Linux; tests put in stand-ins.
 #[cfg(unix)]
 #[derive(Clone)]
-struct Programs {
+pub(crate) struct Programs {
     /// [`PLAYERS`].
-    players: Vec<Vec<String>>,
+    pub(crate) players: Vec<Vec<String>>,
     /// Lists the sinks (see [`sink_of`]).
     pactl: String,
     /// How long `pactl` may take before the cue plays on the default.
@@ -163,7 +163,7 @@ const PLAYERS: &[&[&str]] = &[
 /// default without one: paplay takes `--device`, pw-play `--target` (both
 /// accept the sink's name), each before its other arguments.
 #[cfg(unix)]
-fn player_command(player: &[impl AsRef<str>], sink: Option<&str>) -> Vec<String> {
+pub(crate) fn player_command(player: &[impl AsRef<str>], sink: Option<&str>) -> Vec<String> {
     let mut command: Vec<String> = player.iter().map(|arg| arg.as_ref().to_owned()).collect();
     let program = std::path::Path::new(&command[0]).file_name();
     let flag = match program.and_then(|name| name.to_str()) {
@@ -236,7 +236,7 @@ fn sink_named(listing: &str, device: &str) -> Option<String> {
 /// [`Programs::pactl_timeout`] and is killed after it, or once `stopped`'s
 /// sender is gone. `listing` hears its process id.
 #[cfg(unix)]
-fn sink_of(
+pub(crate) fn sink_of(
     programs: &Programs,
     device: &str,
     stopped: &std::sync::mpsc::Receiver<()>,
@@ -289,7 +289,7 @@ fn sink_of(
     if sink.is_none() {
         tracing::debug!(
             device,
-            "no sink for the call's output device; cues play on the default"
+            "no sink for the call's output device; playing on the default"
         );
     }
     sink
@@ -397,7 +397,7 @@ const POLL: std::time::Duration = std::time::Duration::from_millis(20);
 /// once `stopped`'s sender is gone or `until` has passed. Only this thread
 /// waits on it, so the kill never hits a reused PID.
 #[cfg(unix)]
-fn wait_for(
+pub(crate) fn wait_for(
     child: &mut std::process::Child,
     stopped: &std::sync::mpsc::Receiver<()>,
     until: Option<std::time::Instant>,
@@ -428,20 +428,22 @@ fn wait_for(
 }
 
 #[cfg(windows)]
-mod windows_out {
+pub(crate) mod windows_out {
+    use std::collections::VecDeque;
     use std::sync::mpsc::{Receiver, RecvTimeoutError};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use windows_sys::Win32::Media::Audio::{
         CALLBACK_NULL, HWAVEOUT, WAVE_FORMAT_PCM, WAVE_MAPPER, WAVEFORMATEX, WAVEHDR,
-        WAVERR_STILLPLAYING, waveOutClose, waveOutGetNumDevs, waveOutMessage, waveOutOpen,
-        waveOutPrepareHeader, waveOutReset, waveOutUnprepareHeader, waveOutWrite,
+        WAVERR_STILLPLAYING, WHDR_DONE, waveOutClose, waveOutGetNumDevs, waveOutMessage,
+        waveOutOpen, waveOutPrepareHeader, waveOutReset, waveOutUnprepareHeader, waveOutWrite,
     };
     use windows_sys::Win32::Media::MMSYSERR_NOERROR;
     use windows_sys::Win32::Media::Multimedia::{
         DRV_QUERYFUNCTIONINSTANCEID, DRV_QUERYFUNCTIONINSTANCEIDSIZE,
     };
 
+    use crate::playback::{Ended, Stream};
     use crate::synth;
 
     /// The Core Audio endpoint id behind waveOut device `index`.
@@ -479,25 +481,24 @@ mod windows_out {
         Some(String::from_utf16_lossy(&id[..end]))
     }
 
-    /// Plays `wav` on `device` (default: the wave mapper, the system's
-    /// default device) until it ends or `stopped`'s sender is gone.
-    pub(super) fn play(device: &str, wav: &[u8], rate: u32, stopped: &Receiver<()>) {
+    /// Opens `device`, or the wave mapper (the system's default device) for
+    /// none and one that is gone, for 16-bit PCM.
+    fn open(device: &str, rate: u32, channels: u16) -> Option<HWAVEOUT> {
         // SAFETY: no arguments.
         let count = unsafe { waveOutGetNumDevs() };
         let target = super::wave_device(device, (0..count).map(endpoint));
         if target.is_none() && !device.is_empty() {
             tracing::debug!(
                 device,
-                "no waveOut device for the call's output device; cues play on the default"
+                "no waveOut device for the call's output device; playing on the default"
             );
         }
-        let samples = &wav[synth::WAVE_HEADER.min(wav.len())..];
         let format = WAVEFORMATEX {
             wFormatTag: WAVE_FORMAT_PCM as u16,
-            nChannels: 1,
+            nChannels: channels,
             nSamplesPerSec: rate,
-            nAvgBytesPerSec: rate * 2,
-            nBlockAlign: 2,
+            nAvgBytesPerSec: rate * u32::from(channels) * 2,
+            nBlockAlign: channels * 2,
             wBitsPerSample: 16,
             cbSize: 0,
         };
@@ -514,9 +515,18 @@ mod windows_out {
             )
         };
         if opened != MMSYSERR_NOERROR {
-            tracing::debug!(opened, "waveOutOpen failed for a call cue");
-            return;
+            tracing::debug!(opened, "waveOutOpen failed");
+            return None;
         }
+        Some(out)
+    }
+
+    /// Plays `wav` on `device` until it ends or `stopped`'s sender is gone.
+    pub(super) fn play(device: &str, wav: &[u8], rate: u32, stopped: &Receiver<()>) {
+        let Some(out) = open(device, rate, 1) else {
+            return;
+        };
+        let samples = &wav[synth::WAVE_HEADER.min(wav.len())..];
         let mut header = WAVEHDR {
             lpData: samples.as_ptr().cast_mut(),
             dwBufferLength: samples.len() as u32,
@@ -547,6 +557,112 @@ mod windows_out {
             waveOutReset(out);
             waveOutUnprepareHeader(out, &mut header, size);
             waveOutClose(out);
+        }
+    }
+
+    /// Buffers on their way to the device, and how much sound each holds:
+    /// together long enough for a busy moment of this process.
+    const BUFFERS: usize = 8;
+    const BUFFERS_PER_SECOND: usize = 20;
+
+    /// A piece of a stream. waveOut reads both parts until it is done.
+    struct Piece {
+        header: WAVEHDR,
+        samples: Vec<i16>,
+    }
+
+    /// An open device and the pieces it has. It gives them back before their
+    /// memory goes, also when a panic ends the stream.
+    struct Device {
+        out: HWAVEOUT,
+        /// Boxed: the device keeps the address of each header.
+        playing: VecDeque<Box<Piece>>,
+    }
+
+    const HEADER: u32 = std::mem::size_of::<WAVEHDR>() as u32;
+
+    impl Drop for Device {
+        fn drop(&mut self) {
+            // SAFETY: the reset returns every piece, so that each can be
+            // unprepared; they are freed after this.
+            unsafe {
+                waveOutReset(self.out);
+                for piece in &mut self.playing {
+                    waveOutUnprepareHeader(self.out, &mut piece.header, HEADER);
+                }
+                waveOutClose(self.out);
+            }
+        }
+    }
+
+    /// Plays a stream in pieces, each written as another one is done.
+    pub(crate) fn stream(stream: Stream) -> Ended {
+        let Stream {
+            device,
+            rate,
+            channels,
+            mut source,
+            progress,
+            stopped,
+        } = stream;
+        let Some(out) = open(&device, rate, channels) else {
+            return Ended::Failed;
+        };
+        let mut device = Device {
+            out,
+            playing: VecDeque::new(),
+        };
+        let enough = rate as usize / BUFFERS_PER_SECOND * usize::from(channels);
+        let (mut more, mut frames, mut next) = (true, 0, Vec::new());
+        loop {
+            while more && device.playing.len() < BUFFERS {
+                let mut samples = Vec::with_capacity(enough);
+                while more && samples.len() < enough {
+                    more = source(&mut next);
+                    if more {
+                        samples.extend_from_slice(&next);
+                    }
+                }
+                if samples.is_empty() {
+                    break;
+                }
+                frames += (samples.len() / usize::from(channels)) as u64;
+                let mut piece = Box::new(Piece {
+                    header: WAVEHDR::default(),
+                    samples,
+                });
+                piece.header.lpData = piece.samples.as_mut_ptr().cast();
+                piece.header.dwBufferLength = (piece.samples.len() * 2) as u32;
+                // SAFETY: the piece stays where it is until it is unprepared,
+                // here or as the device is dropped.
+                let written = unsafe {
+                    waveOutPrepareHeader(out, &mut piece.header, HEADER) == MMSYSERR_NOERROR
+                        && waveOutWrite(out, &mut piece.header, HEADER) == MMSYSERR_NOERROR
+                };
+                device.playing.push_back(piece);
+                if !written {
+                    break;
+                }
+                progress.start_clock(Instant::now());
+                progress.set(frames);
+            }
+            let Some(oldest) = device.playing.front_mut() else {
+                break Ended::Finished;
+            };
+            // SAFETY: as above; a piece that still plays is left alone.
+            match unsafe { waveOutUnprepareHeader(out, &mut oldest.header, HEADER) } {
+                WAVERR_STILLPLAYING => {
+                    let wait = stopped.recv_timeout(Duration::from_millis(10));
+                    if wait != Err(RecvTimeoutError::Timeout) {
+                        break Ended::Stopped;
+                    }
+                }
+                MMSYSERR_NOERROR if oldest.header.dwFlags & WHDR_DONE != 0 => {
+                    device.playing.pop_front();
+                }
+                // The device is gone, or refused the piece.
+                _ => break Ended::Failed,
+            }
         }
     }
 }

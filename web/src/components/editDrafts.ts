@@ -50,12 +50,13 @@ export function setEditDraft(
 }
 
 /** Whether an edit can change the message's text: not where it is a GIF
- *  alone, a poll or a line the server wrote. */
+ *  alone, a voice message, a poll or a line the server wrote. */
 export function hasText(message: Message): boolean {
   return (
     !message.poll &&
     !message.system &&
-    (message.content !== "" || !asGif(message.gif))
+    (message.content !== "" ||
+      !(asGif(message.gif) || message.attachments.some((file) => file.voice)))
   );
 }
 

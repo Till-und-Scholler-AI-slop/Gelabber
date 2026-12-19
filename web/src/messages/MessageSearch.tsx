@@ -8,6 +8,7 @@ import {
 } from "react";
 import { searchMessages } from "./search.ts";
 import { scopeGeneration, useUserId } from "../auth/scope.ts";
+import { messagePreview } from "./notify.ts";
 import type { Message } from "./types.ts";
 import { MessageContent } from "./MessageContent.tsx";
 import { MessageContextView } from "./MessageContext.tsx";
@@ -154,7 +155,7 @@ export function MessageSearch({
                     channels,
                     serverEmoji,
                   ) ||
-                    t("notify.file")),
+                    messagePreview(message, "")),
               })}
               className="lr-search-hit"
             >

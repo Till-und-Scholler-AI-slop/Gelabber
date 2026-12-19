@@ -43,6 +43,8 @@ use crate::setup::Launcher;
 pub struct Reply {
     pub status: u16,
     pub body: Value,
+    /// Sent instead of `body`: a file's bytes.
+    pub file: Option<Vec<u8>>,
     pub headers: Vec<(&'static str, String)>,
 }
 
@@ -55,7 +57,15 @@ impl Reply {
         Self {
             status,
             body,
+            file: None,
             headers: Vec::new(),
+        }
+    }
+
+    pub fn file(bytes: impl Into<Vec<u8>>) -> Self {
+        Self {
+            file: Some(bytes.into()),
+            ..Self::json(Value::Null)
         }
     }
 
@@ -553,21 +563,21 @@ fn serve(
         }
         // A 204 has no body (RFC 9110, 15.3.5): a client reads none, so a
         // `null` sent anyway would open the next answer on this connection.
-        let text = if reply.status == 204 {
-            String::new()
-        } else {
-            reply.body.to_string()
+        let sent = match reply.file {
+            _ if reply.status == 204 => Vec::new(),
+            Some(file) => file,
+            None => reply.body.to_string().into_bytes(),
         };
         let mut head = format!(
             "HTTP/1.1 {} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\n",
             reply.status,
-            text.len()
+            sent.len()
         );
         for (name, value) in &reply.headers {
             head.push_str(&format!("{name}: {value}\r\n"));
         }
         head.push_str("\r\n");
-        if out.write_all(head.as_bytes()).is_err() || out.write_all(text.as_bytes()).is_err() {
+        if out.write_all(head.as_bytes()).is_err() || out.write_all(&sent).is_err() {
             return;
         }
     }

@@ -3,6 +3,8 @@
 use crate::common;
 
 use axum::http::{Method, StatusCode};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, TimeDelta, Utc};
 use common::Client;
 use gelabber_api::AppState;
@@ -568,4 +570,48 @@ async fn the_accounts_sockets_hear_of_changes(pool: PgPool) {
     until(&mut socket, |f| f["op"] == "sc").await;
     run_due(&w.state).await;
     until(&mut socket, |f| f["op"] == "sc").await;
+}
+
+/// GEL-309: it waits with its length and waveform, takes no text while it
+/// does, and goes out as the voice message it is.
+#[sqlx::test]
+async fn a_voice_message_can_wait_and_still_takes_no_text(pool: PgPool) {
+    let mut w = world(common::state(pool)).await;
+    let voice = json!({"duration_ms": 42_000, "waveform": STANDARD.encode([128u8; 100])});
+    let ogg = b"OggS\0\x02 and the rest of a recording".to_vec();
+    let res = w
+        .ada
+        .send(
+            Method::POST,
+            &format!("/api/channels/{}/attachments", w.channel),
+            Some(
+                json!({"filename": "Sprachnachricht.ogg", "content_type": "audio/ogg",
+                        "size": ogg.len(), "voice": voice}),
+            ),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let file = res.body["id"].as_str().unwrap().to_owned();
+    w.ada
+        .store
+        .put(&format!("att/{file}"), "audio/ogg", ogg)
+        .await
+        .unwrap();
+    let with_text = json!({"channel_id": w.channel, "content": "Hör mal",
+                           "attachment_ids": [file], "send_at": in_an_hour()});
+    let refused = post(&mut w.ada, with_text).await;
+    assert_eq!(refused.body["fields"]["attachment_ids"], "exclusive");
+
+    let entry = schedule_file(&mut w.ada, &w.channel, &file).await;
+    assert_eq!(entry["attachments"][0]["voice"], voice);
+    let path = format!("/api/me/scheduled/{}", entry["id"].as_str().unwrap());
+    let edit = json!({"content": "Hör mal"});
+    let refused = w.ada.send(Method::PATCH, &path, Some(edit)).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(refused.body["fields"]["attachment_ids"], "exclusive");
+
+    run_due(&w.state).await;
+    let sent = history(&mut w.bob, &w.channel).await;
+    assert_eq!(sent[0]["content"], "");
+    assert_eq!(sent[0]["attachments"][0]["voice"], voice);
 }

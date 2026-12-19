@@ -4,6 +4,8 @@
 
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import type { Message } from "./types.ts";
+import { voiceExcerpt } from "./voiceMessage.ts";
 
 export type ToastDecision = {
   show: boolean;
@@ -296,6 +298,18 @@ export function previewText(
   }
   if (isGif) return "GIF";
   return translate(chat, hasAttachment ? "notify.file" : "notify.newMessage");
+}
+
+/** `previewText` of a message whose readable text is `content`: a voice
+ *  message names its length in place of "Datei". */
+export function messagePreview(
+  message: Pick<Message, "attachments" | "gif">,
+  content: string,
+): string {
+  const files = message.attachments ?? [];
+  const voice = files[0]?.voice;
+  if (voice && !content.trim()) return voiceExcerpt(voice.duration_ms);
+  return previewText(content, files.length > 0, Boolean(message.gif));
 }
 
 export const TOAST_STACK_MS = 1_600;

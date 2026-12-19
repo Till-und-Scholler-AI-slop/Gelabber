@@ -96,7 +96,8 @@ pub struct Pass {
     leaving: Option<FocusDirection>,
     /// The focus was in an open editor when the pass began.
     in_editor: bool,
-    /// An element of the rows has the keyboard: the list's keys are its.
+    /// An element of the rows has the keyboard: the list's keys are its,
+    /// other than one a slider takes.
     pub in_list: bool,
     /// Where the keys move the list.
     pub scroll: Option<Scroll>,
@@ -113,6 +114,23 @@ fn start_mark() -> Id {
 
 fn end_mark() -> Id {
     Id::unique("gelabber-message-list-end")
+}
+
+/// The focused control `id` is a slider: ←, →, Home and End are its own.
+/// Called in every pass that draws it focused.
+pub fn takes_sideways(ctx: &Context, id: Id) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(sideways(), (id, pass)));
+}
+
+fn sideways() -> Id {
+    Id::unique("gelabber-message-list-sideways")
+}
+
+fn is_slider(ctx: &Context, id: Id) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<(Id, u64)>(sideways()))
+        .is_some_and(|(slider, at)| slider == id && at + 1 >= pass)
 }
 
 /// Takes `key` pressed without modifiers from this pass's input.
@@ -297,6 +315,11 @@ fn arrows(ctx: &Context, keys: &mut Keys, pass: &mut Pass, row: &Drawn, id: Id, 
     let Some(key) = key else {
         return;
     };
+    let sideways = matches!(key, Key::ArrowLeft | Key::ArrowRight | Key::Home | Key::End);
+    if sideways && is_slider(ctx, id) {
+        pass.in_list = false;
+        return;
+    }
     match key {
         Key::ArrowUp | Key::ArrowDown => {
             take(ctx, key);

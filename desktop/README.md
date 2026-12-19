@@ -33,7 +33,8 @@ client dropped its Tauri code.
 | `core/tests/mediasoup_loopback.rs` | Loopback call against mediasoup 0.36 with the server's router codecs (VP8 and H264 in three layers, VP9 as SVC, AV1 as one stream); on Windows also application sound through process loopback |
 | `core/tests/source_preview.rs` | Video sinks for views in the app: a local source without a producer, scaling and rate limits, sinks going away mid-frame |
 | `core/tests/screen_capture.rs` | Screen capture through the portal, H264, mediasoup, native decode, and the screen as the web client shares it: VP8 in two simulcast layers (`GELABBER_TEST_SCREEN=1`); on Windows the primary monitor through Windows.Graphics.Capture as VP8 in two layers (`GELABBER_TEST_SCREEN_MONITOR=1`) |
-| `core/tests/voice.rs` | Microphone modes, RNNoise, DeepFilterNet3, device selection, Opus through mediasoup, playout (`GELABBER_TEST_AUDIO=1`) |
+| `core/tests/voice.rs` | Microphone modes, RNNoise, DeepFilterNet3, device selection, Opus through mediasoup, playout, the microphone's sound as a voice message's recorder gets it (`GELABBER_TEST_AUDIO=1`) |
+| `core/tests/opus.rs` | The Opus encoder and decoder of voice messages; needs no device |
 | `i18n/` | Rust crate `gelabber-i18n`: the interface text in German and English, one catalog per namespace, and the check that no text is left outside them |
 | `testing/` | Rust crate `gelabber-testing`, for tests only: `missing` skips a test whose tool or service the machine lacks, and fails it in CI (GEL-375) |
 | `client/`, `call/`, `ui/`, `gelabber/` | The app (egui, no web view): REST and gateway, calls, the interface with `ui/src/platform/` (docs/native/platform.md), the binary; see "Native app" below |
@@ -582,6 +583,15 @@ and the installed uninstaller (`authenticode.ps1 verify`).
   ten minutes from the session's start; the test says so when it is started
   too late in it, so build it before the session
   (`cargo test --no-run`).
+- Voice messages and audio files (GEL-309, `call/src/voice_message.rs`): a
+  recording is the microphone test with a sink
+  (`gm_audio_monitor`), so it has the devices and the voice processing of
+  calls. The core only hands out the sound and wraps libwebrtc's Opus
+  encoder and decoder; the Ogg file, the waveform, the limits and the
+  player are Rust. Opus plays through the core; MP3, AAC, FLAC, WAV and Ogg
+  Vorbis are decoded by [symphonia](https://crates.io/crates/symphonia),
+  pinned to one version, also in a build without the `media` feature. Such
+  a build records nothing, and voice messages are files to download there.
 - Microphone routing: libwebrtc's device module hands its capture to every
   audio send stream, which would mix the microphone into source audio. The
   device module's callback is therefore our `CaptureTransport`: it runs the

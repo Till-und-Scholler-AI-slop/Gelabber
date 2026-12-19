@@ -584,6 +584,7 @@ mod tests {
             content_type: "text/plain".into(),
             data: Arc::new(b"Milch".to_vec()),
             description: None,
+            voice: None,
         };
         before.send_files(DM, "mit Datei", vec![file], None);
         wait("both wait", || {
@@ -628,6 +629,7 @@ mod tests {
             content_type: "application/octet-stream".into(),
             data: Arc::new((0..size).map(|i| (i % 251) as u8).collect()),
             description: None,
+            voice: None,
         }
     }
 

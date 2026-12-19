@@ -13,6 +13,7 @@ pub mod metadata;
 pub mod quota;
 pub mod sniff;
 pub mod validate;
+pub mod voice;
 
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
@@ -43,6 +44,7 @@ use crate::state::AppState;
 use crate::storage::{self, ObjectBody, ObjectStore, PUT_TTL, StoreError, StoredObject};
 
 use self::validate::{is_inline, is_text};
+use self::voice::{Voice, VoiceBody, VoiceColumns};
 
 /// How long an upload may wait for its message. Up to ten files go up one
 /// after another, so the first one must outlive the whole set on a slow
@@ -122,7 +124,7 @@ async fn shared_in_server(
         // with every file the server has.
         "SELECT a.id, a.message_id, a.filename, a.content_type, a.size_bytes, a.width, \
                 a.height, a.placeholder, a.placeholder_version, a.animated, a.thumb_type, \
-                a.description, c.id AS channel_id, m.author_id, u.name AS author_name, \
+                a.description, a.duration_ms, a.waveform, c.id AS channel_id, m.author_id, u.name AS author_name, \
                 u.avatar_url AS author_avatar_url, \
                 u.deleted_at IS NOT NULL AS author_deleted, m.created_at AS sent_at \
          FROM channels c \
@@ -205,13 +207,17 @@ pub struct Attachment {
     /// The picture's alt text (#575), set by the uploader.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// A voice message (GEL-309).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice: Option<Voice>,
 }
 
 /// The attachment columns the JSON is made from.
 macro_rules! row_columns {
     () => {
         "id, message_id, filename, content_type, size_bytes, width, height, \
-         placeholder, placeholder_version, animated, thumb_type, description"
+         placeholder, placeholder_version, animated, thumb_type, description, \
+         duration_ms, waveform"
     };
 }
 
@@ -229,6 +235,8 @@ struct AttachmentRow {
     animated: bool,
     thumb_type: Option<String>,
     description: Option<String>,
+    #[sqlx(flatten)]
+    voice: VoiceColumns,
 }
 
 impl From<AttachmentRow> for Attachment {
@@ -245,6 +253,7 @@ impl From<AttachmentRow> for Attachment {
             animated: row.animated,
             thumbnail: row.thumb_type.is_some(),
             description: row.description,
+            voice: row.voice.into(),
         }
     }
 }
@@ -309,6 +318,9 @@ pub struct PresignBody {
     pub content_type: String,
     #[serde(default)]
     pub size: i64,
+    /// Makes the file a voice message (GEL-309).
+    #[serde(default)]
+    pub voice: Option<VoiceBody>,
 }
 
 #[derive(Debug, Serialize)]
@@ -334,6 +346,10 @@ async fn presign(
     let filename = validate::filename(&body.filename, &mut errors);
     let content_type = validate::content_type(&body.content_type, &mut errors);
     let size = validate::size(body.size, state.limits.attachments, &mut errors);
+    let voice = body
+        .voice
+        .as_ref()
+        .and_then(|raw| voice::validate(raw, content_type.as_deref(), &mut errors));
     validate::finish(errors)?;
     let filename = filename.expect("validated");
     let content_type = content_type.expect("validated");
@@ -382,8 +398,8 @@ async fn presign(
     sqlx::query(
         "INSERT INTO attachments \
          (id, channel_id, uploader_id, object_key, filename, content_type, size_bytes, quota_day, \
-          expires_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(secs => $9))",
+          expires_at, voice, duration_ms, waveform) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(secs => $9), $10, $11, $12)",
     )
     .bind(id)
     .bind(channel_id)
@@ -394,6 +410,9 @@ async fn presign(
     .bind(size)
     .bind(quota_day)
     .bind(PENDING_TTL.as_secs_f64())
+    .bind(voice.is_some())
+    .bind(voice.as_ref().map(|voice| voice.duration_ms))
+    .bind(voice.as_ref().map(|voice| &voice.waveform))
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -426,6 +445,7 @@ async fn presign(
                 animated: false,
                 thumbnail: false,
                 description: None,
+                voice,
             },
         }),
     ))
@@ -1027,7 +1047,8 @@ pub async fn for_scheduled(
     let rows = sqlx::query_as::<_, Held>(
         "SELECT scheduled_id, id, message_id, filename, content_type, \
                 COALESCE(stripped_size, size_bytes) AS size_bytes, width, height, \
-                placeholder, placeholder_version, animated, thumb_type, description \
+                placeholder, placeholder_version, animated, thumb_type, description, \
+                duration_ms, waveform \
          FROM attachments WHERE scheduled_id = ANY($1) ORDER BY created_at, id",
     )
     .bind(ids)

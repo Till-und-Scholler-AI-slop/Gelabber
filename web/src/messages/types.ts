@@ -9,6 +9,14 @@ export type MessageAuthor = {
   deleted?: boolean;
 };
 
+/** What the sender's client says of a voice message (GEL-309). */
+export type Voice = {
+  /** 1 to 600 000. */
+  duration_ms: number;
+  /** Base64 of 64 to 128 bytes, each the loudness of an equal part. */
+  waveform: string;
+};
+
 export type Attachment = {
   id: string;
   filename: string;
@@ -26,6 +34,8 @@ export type Attachment = {
   thumbnail?: boolean;
   /** Alt text the uploader wrote (#575), 1–1000 characters. */
   description?: string;
+  /** A voice message; absent on every other file. */
+  voice?: Voice;
   /** Client-only: local object URL while the PUT is still in flight. */
   preview_url?: string;
   /** Client-only: where this file of an unsent message stands. */
@@ -114,6 +124,8 @@ export type Reply = {
   author?: { id: string; name: string; deleted?: boolean };
   excerpt?: string;
   has_attachment?: boolean;
+  /** The original is a voice message of this length. */
+  voice_ms?: number;
   has_gif?: boolean;
   /** `excerpt` is a poll's question, plain text (GEL-90). */
   has_poll?: boolean;
@@ -164,6 +176,7 @@ export function replyTo(original: Message): AnsweredMessage {
       original.content,
     ),
     has_attachment: original.attachments.length > 0,
+    voice_ms: original.attachments[0]?.voice?.duration_ms,
     has_gif: Boolean(original.gif),
     ...(original.poll ? { has_poll: true } : {}),
   };
@@ -193,6 +206,7 @@ export function asReply(value: unknown): Reply | null {
     author,
     excerpt: typeof reply.excerpt === "string" ? reply.excerpt : "",
     has_attachment: reply.has_attachment === true,
+    voice_ms: typeof reply.voice_ms === "number" ? reply.voice_ms : undefined,
     has_gif: reply.has_gif === true,
     ...(reply.has_poll === true ? { has_poll: true } : {}),
   };
@@ -344,6 +358,7 @@ export type PresignRequest = {
   filename: string;
   content_type: string;
   size: number;
+  voice?: Voice;
 };
 
 export type PresignResponse = {

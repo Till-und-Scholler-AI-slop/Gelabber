@@ -1018,11 +1018,7 @@ impl Notifier {
             &names(state, event.s, channel, dm),
             &crate::screens::chat::mentions::known_channels(state),
         );
-        let preview = rules::preview_text(
-            &text,
-            !message.attachments.is_empty(),
-            message.gif.is_some(),
-        );
+        let preview = rules::preview_text(&text, &message.attachments, message.gif.is_some());
         let text = rules::notification_text(
             hides_content(state),
             &message.author.name,

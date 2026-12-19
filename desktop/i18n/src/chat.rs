@@ -138,6 +138,22 @@ crate::strings! {
     composer_send = "Senden" | "Send";
     composer_attach_as_text_file = "Als Textdatei anhängen" | "Attach as text file";
 
+    // Voice messages (GEL-309): the recorder in the composer and the player
+    // in the chat.
+    voice_message_record = "Sprachnachricht aufnehmen" | "Record voice message";
+    voice_message_in_call = "Während eines Anrufs kannst du keine Sprachnachricht aufnehmen."
+        | "You can’t record a voice message during a call.";
+    voice_message_recording = "Aufnahme läuft" | "Recording";
+    voice_message_limit = "Das Limit von 10 Minuten ist erreicht." | "You’ve reached the 10-minute limit.";
+    voice_message_failed = "Die Aufnahme ist fehlgeschlagen." | "The recording failed.";
+    /// A recording's file name, before ".ogg".
+    voice_message_file_name = "Sprachnachricht" | "Voice message";
+    audio_play = "Abspielen" | "Play";
+    audio_pause = "Pausieren" | "Pause";
+    /// The slider of a voice message or an audio file.
+    audio_position = "Position" | "Position";
+    audio_play_failed = "Die Datei konnte nicht abgespielt werden." | "Couldn’t play the file.";
+
     // Sending.
     send_running = "Dieser Sendeversuch läuft bereits oder ist nicht mehr vorhanden."
         | "This send is already running or no longer exists.";
@@ -875,6 +891,31 @@ pub fn preview_play_titled_label(title: &str) -> String {
     match get() {
         Locale::De => format!("Video abspielen: {title}"),
         Locale::En => format!("Play video: {title}"),
+    }
+}
+
+/// A voice message of `millis` where another file is named: "Sprachnachricht
+/// (0:42)".
+pub fn voice_message(millis: u32) -> String {
+    let length = audio_length(millis.into());
+    match get() {
+        Locale::De => format!("Sprachnachricht ({length})"),
+        Locale::En => format!("Voice message ({length})"),
+    }
+}
+
+/// How long a recording is, "0:42": to the nearest second, at least one.
+pub fn audio_length(millis: u64) -> String {
+    audio_clock(((millis + 500) / 1000).max(1))
+}
+
+/// A place in a recording, "0:42" or "1:02:03".
+pub fn audio_clock(seconds: u64) -> String {
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
     }
 }
 

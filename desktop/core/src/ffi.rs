@@ -3,7 +3,7 @@
 
 use std::os::raw::{c_char, c_int, c_void};
 
-pub const GM_ABI_VERSION: u32 = 11;
+pub const GM_ABI_VERSION: u32 = 12;
 
 /// `GM_ERROR_NO_AUDIO_DEVICE`: gm_last_error() after gm_engine_new when the
 /// platform's audio device module cannot start.
@@ -58,6 +58,14 @@ pub struct gm_producer {
 pub struct gm_consumer {
     _private: [u8; 0],
 }
+#[repr(C)]
+pub struct gm_opus_encoder {
+    _private: [u8; 0],
+}
+#[repr(C)]
+pub struct gm_opus_decoder {
+    _private: [u8; 0],
+}
 
 pub type gm_direction = c_int;
 pub const GM_SEND: gm_direction = 0;
@@ -67,6 +75,9 @@ pub type gm_event_kind = c_int;
 pub const GM_EVENT_CONNECT: gm_event_kind = 1;
 pub const GM_EVENT_PRODUCE: gm_event_kind = 2;
 pub const GM_EVENT_CONNECTION_STATE: gm_event_kind = 3;
+
+pub type gm_capture_fn =
+    Option<unsafe extern "C" fn(user: *mut c_void, samples: *const f32, count: usize)>;
 
 pub type gm_event_fn =
     unsafe extern "C" fn(user: *mut c_void, kind: gm_event_kind, request: u64, json: *const c_char);
@@ -95,6 +106,32 @@ unsafe extern "C" {
     pub fn gm_audio_configure(engine: *mut gm_engine, options: *const c_char) -> c_int;
     pub fn gm_audio_monitor(engine: *mut gm_engine, options: *const c_char) -> c_int;
     pub fn gm_audio_levels(engine: *mut gm_engine) -> *mut c_char;
+    pub fn gm_audio_set_capture_sink(
+        engine: *mut gm_engine,
+        sink: gm_capture_fn,
+        user: *mut c_void,
+    ) -> c_int;
+
+    pub fn gm_opus_encoder_new(bitrate: c_int) -> *mut gm_opus_encoder;
+    pub fn gm_opus_encoder_free(encoder: *mut gm_opus_encoder);
+    pub fn gm_opus_encoder_lookahead(encoder: *mut gm_opus_encoder) -> c_int;
+    pub fn gm_opus_encode(
+        encoder: *mut gm_opus_encoder,
+        samples: *const f32,
+        count: c_int,
+        packet: *mut u8,
+        packet_size: c_int,
+    ) -> c_int;
+    pub fn gm_opus_decoder_new(channels: c_int) -> *mut gm_opus_decoder;
+    pub fn gm_opus_decoder_free(decoder: *mut gm_opus_decoder);
+    pub fn gm_opus_decode(
+        decoder: *mut gm_opus_decoder,
+        packet: *const u8,
+        packet_size: c_int,
+        samples: *mut f32,
+        max_count: c_int,
+    ) -> c_int;
+    pub fn gm_opus_decoder_reset(decoder: *mut gm_opus_decoder) -> c_int;
 
     pub fn gm_device_new(engine: *mut gm_engine) -> *mut gm_device;
     pub fn gm_device_free(device: *mut gm_device);

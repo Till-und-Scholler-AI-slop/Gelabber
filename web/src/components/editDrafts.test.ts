@@ -116,6 +116,18 @@ describe("editing from outside the row", () => {
       system: { kind: "poll_ended", params: {} },
     });
     expect(lastEditable([...items, poll, line], "u1")?.id).toBe("m1");
+    const voice = message("m8", "u1", "", {
+      attachments: [
+        {
+          id: "a2",
+          filename: "Sprachnachricht.webm",
+          content_type: "audio/webm",
+          size: 4,
+          voice: { duration_ms: 1_000, waveform: "" },
+        },
+      ],
+    });
+    expect(lastEditable([...items, voice], "u1")?.id).toBe("m1");
     expect(lastEditable(items, undefined)).toBeUndefined();
     expect(lastEditable([theirs], "u1")).toBeUndefined();
   });

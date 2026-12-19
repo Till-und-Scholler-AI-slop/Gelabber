@@ -570,6 +570,12 @@ async fn check_draft(
     if !attachment_ids.is_empty() {
         access.require_send_files()?;
     }
+    // A voice message is a message of its own (GEL-309).
+    if (attachment_ids.len() > 1 || !content.is_empty())
+        && attachments::voice::any(&state.db, &attachment_ids).await?
+    {
+        return Err(voice_stands_alone());
+    }
 
     // The store is asked before the channel lock (see `check_uploads`).
     if let Err(err) = attachments::check_uploads(
@@ -840,6 +846,11 @@ async fn within_mention_limit(
         .allow_mentions(named, safety::exempt(member))
 }
 
+/// A voice message takes no text and no other file (GEL-309).
+fn voice_stands_alone() -> ApiError {
+    ApiError::Validation(FieldErrors::from([("attachment_ids", "exclusive")]))
+}
+
 /// `attachments` with the alt texts just written.
 fn with_descriptions(
     mut attachments: Vec<attachments::Attachment>,
@@ -902,6 +913,9 @@ async fn update_message(
         return Err(ApiError::Validation(FieldErrors::from([(
             "content", "required",
         )])));
+    }
+    if !content.is_empty() && current.attachments.iter().any(|a| a.voice.is_some()) {
+        return Err(voice_stands_alone());
     }
     if descriptions.iter().any(|(id, _)| {
         !current

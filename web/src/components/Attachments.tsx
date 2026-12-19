@@ -28,6 +28,7 @@ import {
   TEXT_PREVIEW_MAX,
 } from "../messages/rules.ts";
 import type { Attachment } from "../messages/types.ts";
+import { attachmentLabel } from "../messages/voiceMessage.ts";
 import { translate, useT } from "../i18n/catalog.ts";
 import { AltTextDialog } from "./AltTextDialog.tsx";
 import { notifyError } from "./toasts.ts";
@@ -46,6 +47,7 @@ import { lightboxImage } from "./lightboxImage.ts";
 import { reloadMedia } from "./mediaReload.ts";
 import { OpenImage } from "./openImage.ts";
 import { isPlainClick } from "./plainClick.ts";
+import { VoiceMessage } from "./VoiceMessage.tsx";
 
 /** Where my own message's alt texts are changed (#575). */
 export type AltTextTarget = { messageId: string; channelId: string };
@@ -80,6 +82,22 @@ export function AttachmentList({
       ) : null}
       {others.map((attachment) => {
         const type = attachment.content_type;
+        if (attachment.voice) {
+          const file = (
+            <AttachmentFile key={attachment.id} attachment={attachment} />
+          );
+          return playable("audio", opusIn(type)) ? (
+            <VoiceMessage
+              key={attachment.id}
+              attachment={attachment}
+              voice={attachment.voice}
+              upload={<UploadState attachment={attachment} />}
+              unplayable={file}
+            />
+          ) : (
+            file
+          );
+        }
         if (isVideoType(type) || isAudioType(type))
           return (
             <AttachmentMedia key={attachment.id} attachment={attachment} />
@@ -560,6 +578,12 @@ export function AttachmentImageFailed({
   );
 }
 
+/** The type with the codec a voice message has in it: Opus, but in the MP4 of
+ *  Safari (`TYPES` in messages/voiceRecorder.ts). */
+function opusIn(type: string): string {
+  return type === "audio/mp4" ? type : `${type}; codecs=opus`;
+}
+
 /** Whether this browser may play the type; "" means it certainly cannot
  *  (QuickTime on Linux, for one). A file it then fails on falls back too. */
 function playable(kind: "video" | "audio", type: string): boolean {
@@ -708,7 +732,7 @@ function AttachmentFile({ attachment }: { attachment: Attachment }) {
       {...link}
     >
       {started ? <CheckIcon size={15} /> : <PaperclipIcon size={15} />}
-      <span>{attachment.filename}</span>
+      <span>{attachmentLabel(attachment)}</span>
       {started ? (
         <span role="status">{t("attachment.downloadStarted")}</span>
       ) : (

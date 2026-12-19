@@ -94,6 +94,7 @@ fn file(name: &str, content_type: &str) -> OutgoingFile {
         content_type: content_type.into(),
         data: Arc::new(vec![1; 2048]),
         description: None,
+        voice: None,
     }
 }
 

@@ -206,6 +206,7 @@ pub fn text_file(text: &str) -> OutgoingFile {
         content_type: "text/plain".into(),
         data: std::sync::Arc::new(text.into_bytes()),
         description: None,
+        voice: None,
     }
 }
 
@@ -257,6 +258,7 @@ pub fn load(
                                     filename,
                                     data: std::sync::Arc::new(data),
                                     description: None,
+                                    voice: None,
                                 });
                             }
                         }
@@ -309,6 +311,7 @@ pub fn pasted_image(
         content_type: "image/png".into(),
         data: std::sync::Arc::new(png),
         description: None,
+        voice: None,
     })
 }
 
@@ -328,6 +331,7 @@ mod tests {
             content_type: content_type(name).into(),
             data: std::sync::Arc::new(vec![1; size]),
             description: None,
+            voice: None,
         }
     }
 

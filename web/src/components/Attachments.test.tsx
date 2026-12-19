@@ -61,6 +61,22 @@ describe("attachment list (#255)", () => {
     expect(html).toContain('download="paket.zip"');
   });
 
+  it("offers a voice message the browser cannot play as a download", () => {
+    const html = renderToStaticMarkup(
+      <AttachmentList
+        attachments={[
+          {
+            ...file("s", "Sprachnachricht.webm", "audio/webm"),
+            voice: { duration_ms: 42_000, waveform: "" },
+          },
+        ]}
+      />,
+    );
+    expect(html).toContain('href="/api/attachments/s?download=1"');
+    expect(html).toContain('download="Sprachnachricht.webm"');
+    expect(html).toContain("<span>Sprachnachricht (0:42)</span>");
+  });
+
   it("offers a type it does not show as a download with name and size", () => {
     for (const [id, name] of [
       ["x", "logo.svg"],

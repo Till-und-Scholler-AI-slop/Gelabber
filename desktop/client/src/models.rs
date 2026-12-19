@@ -9,6 +9,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
 
+use crate::Voice;
+
 pub type Timestamp = DateTime<Utc>;
 
 /// The elements of a list that decode; the others are logged and left
@@ -1971,10 +1973,17 @@ pub struct Message {
 }
 
 impl Message {
-    /// There is text to edit: a GIF alone has none, and nobody edits a poll
-    /// or a line of the server's.
+    /// There is text to edit: a GIF alone has none, a voice message takes
+    /// none, and nobody edits a poll or a line of the server's.
     pub fn text_editable(&self) -> bool {
-        (self.gif.is_none() || !self.content.is_empty()) && !self.is_plain()
+        self.voice().is_none()
+            && (self.gif.is_none() || !self.content.is_empty())
+            && !self.is_plain()
+    }
+
+    /// The voice message this is.
+    pub fn voice(&self) -> Option<&Voice> {
+        self.attachments.first()?.voice.as_ref()
     }
 
     /// `content` is plain text: no formatting, mentions or links in it.
@@ -2186,6 +2195,9 @@ pub struct Attachment {
     /// The uploader's alt text (#575).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// A voice message (v0.23, GEL-309); absent on every other file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<Voice>,
 }
 
 /// One file of `GET /api/servers/{id}/attachments` (the overview's
@@ -2232,6 +2244,9 @@ pub struct Reply {
     pub excerpt: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_attachment: bool,
+    /// The original is a voice message of that length (v0.23).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_ms: Option<u32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_gif: bool,
     /// The original is a poll, its question the excerpt.
@@ -2802,6 +2817,9 @@ pub struct PresignRequest {
     pub filename: String,
     pub content_type: String,
     pub size: i64,
+    /// Makes the file a voice message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<Voice>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
