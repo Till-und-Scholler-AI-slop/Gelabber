@@ -161,9 +161,12 @@ pub(super) fn overlays(
         let can_react = conv.can_react;
         let can_edit = mine && conv.can_send && message.text_editable();
         let can_delete = (mine || conv.can_moderate) && !conv.preview;
-        // Whether it is pinned, where this account may change that.
+        // Whether it is pinned, where this account may change that; a line
+        // the server wrote is not offered.
         let pinned = if conv.can_pin {
-            client.with_state(|s| s.pins.get(&channel).map(|pins| pins.holds(id)))
+            client
+                .with_state(|s| s.pins.get(&channel).map(|pins| pins.holds(id)))
+                .filter(|pinned| *pinned || message.system.is_none())
         } else {
             None
         };

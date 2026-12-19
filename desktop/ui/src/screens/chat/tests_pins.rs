@@ -29,7 +29,7 @@ fn id(n: u8) -> String {
 }
 
 /// Mia's rules, her plan (a file alone), a message of someone blocked and a
-/// picture that is a spoiler.
+/// line the server wrote, and a picture that is a spoiler.
 fn message(n: u8) -> Value {
     let (author, name, content, files) = match n {
         1 => (MIA, "Mia", "Lest **die Regeln** zuerst", json!([])),
@@ -40,14 +40,15 @@ fn message(n: u8) -> Value {
             json!([{"id": id(50), "filename": "Plan.pdf", "content_type": "application/pdf",
                     "size": 2048}]),
         ),
-        4 => (
+        3 => (TROLL, "Troll", "Etwas Gemeines", json!([])),
+        4 => (MIA, "Mia", "Mia hat etwas getan", json!([])),
+        _ => (
             MIA,
             "Mia",
             "",
             json!([{"id": id(51), "filename": "Ende.png", "content_type": "image/png",
                     "size": 2048, "spoiler": true}]),
         ),
-        _ => (TROLL, "Troll", "Etwas Gemeines", json!([])),
     };
     json!({
         "id": id(n), "channel_id": ALLGEMEIN,
@@ -55,6 +56,7 @@ fn message(n: u8) -> Value {
         "content": content, "attachments": files,
         "created_at": format!("2026-11-05T16:{n:02}:00Z"), "edited_at": null,
         "revision": 0, "created_order": n,
+        "system": (n == 4).then(|| json!({"kind": "later", "params": {}})),
     })
 }
 
@@ -92,7 +94,7 @@ impl Server {
         }
         if path == format!("/channels/{ALLGEMEIN}/messages") {
             return Some(Reply::json(
-                json!({"messages": [message(1), message(2), message(3)], "has_more": false}),
+                json!({"messages": [message(1), message(2), message(3), message(4)], "has_more": false}),
             ));
         }
         let Some(rest) = path.strip_prefix(&format!("/channels/{ALLGEMEIN}/pins")) else {
@@ -172,6 +174,17 @@ fn a_message_is_pinned_after_a_question_and_unpinned_from_its_menu() {
     });
 }
 
+#[test]
+fn a_line_the_server_wrote_is_not_offered_for_pinning() {
+    let _config = TempConfig::new("pins-system");
+    let (_server, _api, mut harness) = Server::new(&[], "pin_messages").open();
+    // The row, then its text.
+    let line = harness.query_all_by_label_contains("Mia hat etwas getan");
+    line.last().expect("the line").click_secondary();
+    wait_for_label(&mut harness, "Link kopieren");
+    assert!(harness.query_by_label("Nachricht anpinnen").is_none());
+}
+
 /// The live frame brings the dot, which goes once the list is opened; the
 /// list names files, unpins and jumps; Esc closes it.
 #[test]
@@ -233,7 +246,7 @@ fn a_blocked_persons_pin_is_folded() {
 #[test]
 fn a_pinned_spoiler_file_stays_covered() {
     let _config = TempConfig::new("pins-spoiler");
-    let (_server, api, mut harness) = Server::new(&[4], "add_reactions").open();
+    let (_server, api, mut harness) = Server::new(&[5], "add_reactions").open();
     click(&mut harness, TITLE);
     wait_for_label(&mut harness, "Springen");
     wait_until_idle(&mut harness);
