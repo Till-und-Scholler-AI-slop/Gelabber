@@ -616,6 +616,15 @@ Files dragged over what does not take them (GEL-307): the hint "Zieh Dateien auf
 
 `Composer.tsx:528-545`, `chat.css:1607-1618`. Under the field: flex wrap, justify end, gap 4 12, padding 4 6 0, 12px muted; zero height when empty. Shows "{n} Zeichen übrig" when fewer than 200 of 2000 remain; "{n} Zeichen zu viel" in danger when over; plus validation error.
 
+### 21.8 The look of a draft (v0.23, GEL-336)
+
+The composer and the message editor (§19) show the draft's formatting and take each mention as one unit; what is sent stays plain Markdown. `messages/draftLook.ts` and `chat/draft_look.rs` turn a draft into styled runs with the message's own parser, both held to `draftLook.cases.json`.
+- Marks (inline marks, backticks, fences with their language, and what starts a heading, subtext, quote or list line) stay in sight, muted. The text between them is bold, italic, underlined, struck through, or tinted for a spoiler and code; a heading's text is bold. Size and line height never change. Links stay plain. A draft over 8000 characters stays plain as a whole.
+- A unit is what is sent as a mention or a channel link, a time or another token, and `@everyone` / `@here` for who may use them: accent text on the accent's tint.
+- The caret never stands inside a unit: ← and → and typing go on to its far end, a click, ↑ and ↓ to the nearer one; a selection covers it whole. Every deletion that cuts it, Cut and Paste too, removes all of it, and one undo brings it back. An input method's composition is left alone until it ends.
+- Web: the field stays a `<textarea>`, its own letters transparent over a styled copy (`components/DraftField.tsx`, `draftLayer.ts`). No look changes a letter's width: bold is a stroke, italic the upright Inter slanted by the browser (other fonts' letters are only coloured), a unit has no padding, and kerning and ligatures are off in both. Where the copy does not match the field, and in forced colours, the field shows its own text.
+- Desktop: one `TextEdit` for both (`chat/draft_field.rs`) with the fonts a message has.
+
 ---
 
 ## 22. Pickers (modals opened from the composer / reactions)
