@@ -115,6 +115,45 @@ fn open_live(api: &FakeApi) -> egui_kittest::Harness<'static, crate::setup::Laun
     harness
 }
 
+/// GEL-338: a channel and a time go from the composer into the message.
+#[test]
+fn a_channel_and_a_time_are_sent_as_tokens() {
+    use crate::app::testkit::{wait_for_label, wait_until_idle};
+    let _config = TempConfig::new("send-tokens");
+    let kept = Kept::default();
+    let api = live_api(&kept);
+    let mut harness = open_live(&api);
+    click(&mut harness, "Nachricht an #allgemein");
+    let write = |harness: &mut egui_kittest::Harness<'_, _>, text: &str| {
+        harness.event(egui::Event::Text(text.into()));
+        harness.run_steps(3);
+    };
+    write(&mut harness, "#mus");
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(3);
+    write(&mut harness, "@zeit");
+    harness.key_press(egui::Key::Enter);
+    wait_for_label(&mut harness, "Einfügen");
+    click(&mut harness, "Einfügen");
+    wait_for(&mut harness, "the dialog closed", |h| {
+        h.query_by_label("Einfügen").is_none()
+    });
+    wait_until_idle(&mut harness);
+    harness.key_press(egui::Key::Enter);
+    wait_for(&mut harness, "the message at the API", |_| {
+        !kept.lock().is_empty()
+    });
+    let message = kept.lock()[0].clone();
+    let content = message["content"].as_str().expect("its text");
+    let at = content
+        .strip_prefix("<#00000000-0000-4000-8000-0000000000c4> <t:")
+        .and_then(|rest| rest.trim_end().strip_suffix(":f>"))
+        .and_then(|at| at.parse::<i64>().ok())
+        .unwrap_or_else(|| panic!("a channel and a time: {content}"));
+    let wait = at - chrono::Utc::now().timestamp();
+    assert!((0..=3600).contains(&wait), "the next full hour: {content}");
+}
+
 /// Text typed into the composer and sent with Enter goes to the API and
 /// shows once, also when the gateway brings it back to its author, as
 /// the real one does (GEL-376).

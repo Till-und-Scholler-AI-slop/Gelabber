@@ -66,6 +66,8 @@ pub struct ComposerState {
     chip_rows: usize,
     /// A file to attach being renamed or described (#575, GEL-307).
     pub alt: Option<super::alt_text::AltDialog>,
+    /// The time to insert being asked for (GEL-338).
+    pub time: Option<super::time_dialog::TimeDialog>,
     /// Where the caret goes once the field shows the new draft.
     caret: Option<usize>,
     last_caret: Option<usize>,
@@ -137,6 +139,16 @@ impl ComposerState {
             .map(|f| f.data.len())
             .collect();
         self.files.is_empty() || files::validate_attachment_set(&sizes, limits).is_none()
+    }
+
+    /// Puts `token`, the time asked for, in the place of what was typed.
+    pub fn insert_time(&mut self, token: &str) {
+        if let Some(dialog) = self.time.take() {
+            let (text, caret) = suggest::replace_typed(&self.draft, &dialog.typed, token);
+            self.draft = text;
+            self.caret = Some(caret);
+            self.focus = true;
+        }
     }
 
     /// Inserts `text` at the caret (emoji picker). `focus`: the draft takes
@@ -977,12 +989,17 @@ pub fn show(
             &mut state.picked,
             input.me.unwrap_or_default(),
         );
-        if let Some(took) = took {
-            state.focus = true;
-            if let Took::Picked(caret) = took {
+        match took {
+            Some(Took::Picked(caret)) => {
+                state.focus = true;
                 state.caret = Some(caret);
                 actions.push(ComposerAction::Typing(state.draft.clone()));
             }
+            Some(Took::Dismissed) => state.focus = true,
+            Some(Took::AsksTime(typed)) => {
+                state.time = Some(super::time_dialog::TimeDialog::new(typed));
+            }
+            None => {}
         }
     }
 
@@ -2692,6 +2709,33 @@ mod tests {
             focus: true,
             ..ComposerState::default()
         })
+    }
+
+    /// GEL-338: `#` and a letter list the channels; of two with one name
+    /// the picked one is sent.
+    #[test]
+    fn a_typed_channel_is_picked_from_the_list() {
+        let channels = [(1, "Projekte"), (2, "Archiv")].map(|(id, category)| Member {
+            id: Uuid::from_u128(id),
+            name: "pläne".into(),
+            kind: crate::screens::chat::mentions::Kind::Channel {
+                voice: false,
+                category: Some(category.into()),
+            },
+        });
+        let state = focused();
+        let (covered, sent) = Default::default();
+        let mut harness = page(&state, &channels, 400.0, &covered, &sent);
+        harness.run_steps(3);
+        typed(&mut harness, "siehe #pl");
+        key(&mut harness, egui::Key::ArrowDown);
+        key(&mut harness, egui::Key::Enter);
+        assert_eq!(state.borrow().draft, "siehe #pläne ");
+        key(&mut harness, egui::Key::Enter);
+        assert_eq!(
+            *sent.borrow(),
+            [format!("siehe <#{}> ", Uuid::from_u128(2))]
+        );
     }
 
     /// GEL-344: two letters after a colon list eight emoji with their

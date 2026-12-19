@@ -1015,6 +1015,7 @@ impl Notifier {
         let text = crate::screens::chat::mentions::readable(
             &crate::screens::chat::markdown::plain_text(&message.content),
             &names(state, event.s, channel, dm),
+            &crate::screens::chat::mentions::known_channels(state),
         );
         let preview = rules::preview_text(
             &text,

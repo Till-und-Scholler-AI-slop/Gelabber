@@ -162,6 +162,8 @@ pub struct RowCx<'a> {
     pub names: &'a HashMap<String, String>,
     /// The server's roles, for their mentions (GEL-107).
     pub roles: &'a HashMap<Uuid, super::content::RoleTag>,
+    /// The channels the reader knows (GEL-338).
+    pub channels: &'a mentions::Channels,
     pub now: DateTime<Utc>,
     pub revealed: &'a HashSet<usize>,
     pub copied: Option<(usize, bool)>,
@@ -315,6 +317,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
     let mentions = Mentions {
         names: cx.names,
         roles: cx.roles,
+        channels: cx.channels,
         me: Some(cx.me),
         everyone: msg.mention_everyone,
         mentions: &msg.mentions,
@@ -368,7 +371,10 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                     .excerpt
                     .as_deref()
                     .filter(|e| !e.is_empty())
-                    .map(|e| mentions::readable(&super::markdown::plain_text(e), cx.names))
+                    .map(|e| {
+                        let text = super::markdown::plain_text(e);
+                        mentions::readable(&text, cx.names, cx.channels)
+                    })
                     .unwrap_or_else(|| {
                         if r.has_gif {
                             "GIF".into()
@@ -857,6 +863,8 @@ pub struct EditUi {
     /// Who was picked for a name (`to_wire`).
     pub picked: HashMap<String, Uuid>,
     pub emoji_open: bool,
+    /// The time to insert being asked for (GEL-338).
+    pub time: Option<super::time_dialog::TimeDialog>,
 }
 
 impl EditUi {
@@ -868,6 +876,15 @@ impl EditUi {
         source: &suggest::Source,
     ) -> Vec<Suggestion> {
         self.list.suggestions(ctx, draft, self.last_caret, source)
+    }
+
+    /// Puts `token`, the time asked for, in the place of what was typed.
+    pub fn insert_time(&mut self, draft: &mut String, token: &str) {
+        if let Some(dialog) = self.time.take() {
+            let (text, caret) = suggest::replace_typed(draft, &dialog.typed, token);
+            *draft = text;
+            self.caret = Some(caret);
+        }
     }
 
     /// Inserts `text` into `draft` at the caret the field last had (its end
@@ -1301,7 +1318,7 @@ fn paint_bar(
     }
 }
 
-fn editor_id(message: Uuid) -> egui::Id {
+pub(super) fn editor_id(message: Uuid) -> egui::Id {
     egui::Id::unique(("gelabber-edit", message))
 }
 
@@ -1339,6 +1356,9 @@ fn paint_editor(ui: &mut Ui, cx: &RowCx, rect: Rect, edit: Editing, actions: &mu
         match took {
             Some(Took::Dismissed) => ui.memory_mut(|m| m.request_focus(edit_id)),
             Some(Took::Picked(caret)) => state.caret = Some(caret),
+            Some(Took::AsksTime(typed)) => {
+                state.time = Some(super::time_dialog::TimeDialog::new(typed));
+            }
             None => {}
         }
     }
@@ -1541,6 +1561,7 @@ mod tests {
             me,
             names: &names,
             roles: crate::screens::chat::content::no_roles(),
+            channels: crate::screens::chat::content::no_channels(),
             now: chrono::Utc::now(),
             revealed: &revealed,
             copied: None,
@@ -1622,6 +1643,7 @@ mod tests {
                 me: self.me,
                 names: &self.names,
                 roles: crate::screens::chat::content::no_roles(),
+                channels: crate::screens::chat::content::no_channels(),
                 now: chrono::Utc::now(),
                 revealed: &self.revealed,
                 copied: None,
@@ -1877,6 +1899,7 @@ mod tests {
                     me,
                     names: &names,
                     roles: crate::screens::chat::content::no_roles(),
+                    channels: crate::screens::chat::content::no_channels(),
                     now: chrono::Utc::now(),
                     revealed: &revealed,
                     copied: None,
@@ -1979,6 +2002,7 @@ mod tests {
                         me: ME,
                         names: &names,
                         roles: crate::screens::chat::content::no_roles(),
+                        channels: crate::screens::chat::content::no_channels(),
                         now: chrono::Utc::now(),
                         revealed: &revealed,
                         copied: None,
@@ -2251,6 +2275,7 @@ mod tests {
                     me,
                     names: &names,
                     roles: crate::screens::chat::content::no_roles(),
+                    channels: crate::screens::chat::content::no_channels(),
                     now: chrono::Utc::now(),
                     revealed: &revealed,
                     copied: None,
@@ -2575,6 +2600,7 @@ mod tests {
                         me,
                         names,
                         roles: crate::screens::chat::content::no_roles(),
+                        channels: crate::screens::chat::content::no_channels(),
                         now: chrono::Utc::now(),
                         revealed,
                         copied: None,

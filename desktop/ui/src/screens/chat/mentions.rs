@@ -1,22 +1,31 @@
 //! Mentions in drafts (web/src/messages/mentions.ts): the composer shows
 //! `@Name`, the wire carries `<@user-id>`, or `<@&role-id>` for a role
-//! (GEL-107); the `@…` suggestions.
+//! (GEL-107); the `@…` suggestions. A channel is `#name` in the composer and
+//! `<#channel-id>` on the wire (GEL-338); it mentions nobody.
 
 use std::collections::HashMap;
 
-use gelabber_client::{Permission, RoleColor, ServerDetail, ServerRole};
+use gelabber_client::{ChannelKind, Permission, RoleColor, ServerDetail, ServerRole, State};
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
-/// What an `@Name` names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+use super::markdown::{self, Inline, TimeStyle};
+
+/// What an `@Name` or a `#name` names.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
     Person,
     /// A role of the server, in its colour (GEL-107).
     Role(RoleColor),
+    /// A channel of the server (GEL-338), with its category's name, which
+    /// tells two channels of one name apart.
+    Channel {
+        voice: bool,
+        category: Option<String>,
+    },
 }
 
-/// Someone or a role an `@Name` can name.
+/// Someone, a role or a channel a draft can name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Member {
     pub id: Uuid,
@@ -41,13 +50,43 @@ impl Member {
         }
     }
 
-    /// What its token holds between `<@` and `>`: the id, `&` before a
-    /// role's. Name maps (`names`) are keyed by it.
+    /// What name maps (`names`) are keyed by: the id, `&` before a role's
+    /// and `#` before a channel's.
     pub fn key(&self) -> String {
         match self.kind {
             Kind::Person => self.id.to_string(),
             Kind::Role(_) => format!("&{}", self.id),
+            Kind::Channel { .. } => format!("#{}", self.id),
         }
+    }
+
+    pub fn is_channel(&self) -> bool {
+        matches!(self.kind, Kind::Channel { .. })
+    }
+
+    /// Its token in a message.
+    fn token(&self) -> String {
+        match self.kind {
+            Kind::Channel { .. } => format!("<{}>", self.key()),
+            _ => format!("<@{}>", self.key()),
+        }
+    }
+
+    /// What a draft shows for it.
+    fn shown(&self) -> String {
+        let mark = if self.is_channel() { '#' } else { '@' };
+        format!("{mark}{}", self.name)
+    }
+
+    /// What `to_wire`'s `picked` keys it by: its name, `#name` for a
+    /// channel.
+    pub fn pick(&self) -> (String, Uuid) {
+        let name = if self.is_channel() {
+            self.shown()
+        } else {
+            self.name.clone()
+        };
+        (name, self.id)
     }
 }
 
@@ -98,69 +137,119 @@ pub fn names(members: &[Member]) -> HashMap<String, String> {
     members.iter().map(|m| (m.key(), m.name.clone())).collect()
 }
 
-/// The token whose body follows a `<@` at the start of `tail`: its
-/// lower-cased key (see [`Member::key`]) and how many bytes of `tail` it
-/// takes, the `>` included.
-fn token(tail: &str) -> Option<(String, usize)> {
-    let role = tail.starts_with('&');
-    let at = usize::from(role);
-    let id = Uuid::parse_str(tail.get(at..at + 36)?).ok()?;
-    (tail.as_bytes().get(at + 36) == Some(&b'>')).then(|| {
-        let key = if role {
-            format!("&{id}")
-        } else {
-            id.to_string()
-        };
-        (key, at + 37)
-    })
+/// The channels of `detail` as a draft names them, in the sidebar's order.
+pub fn server_channels(detail: &ServerDetail) -> Vec<Member> {
+    crate::screens::shell::channel_sidebar::channel_order(detail)
+        .into_iter()
+        .filter_map(|id| detail.channels.iter().find(|c| c.id == id))
+        .map(|channel| Member {
+            id: channel.id,
+            name: channel.name.clone(),
+            kind: Kind::Channel {
+                voice: channel.kind == ChannelKind::Voice,
+                category: channel.category_id.and_then(|id| {
+                    let category = detail.categories.iter().find(|c| c.id == id)?;
+                    Some(category.name.clone())
+                }),
+            },
+        })
+        .collect()
 }
 
-/// `content` with each token `name` gives a name for as `@Name`; the
-/// others as `missing` returns.
-fn replace_tokens(
-    content: &str,
-    name: impl Fn(&str) -> Option<String>,
-    missing: impl Fn(&str, &str) -> String,
-) -> String {
-    let mut out = String::with_capacity(content.len());
-    let mut rest = content;
-    while let Some(start) = rest.find("<@") {
-        out.push_str(&rest[..start]);
-        let tail = &rest[start + 2..];
-        if let Some((key, len)) = token(tail) {
-            match name(&key) {
-                Some(name) => {
-                    out.push('@');
-                    out.push_str(&name);
-                }
-                None => out.push_str(&missing(&key, &rest[start..start + 2 + len])),
-            }
-            rest = &tail[len..];
-            continue;
-        }
-        out.push_str("<@");
-        rest = tail;
+/// A channel as a message shows it (GEL-338).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChannelTag {
+    pub server: Uuid,
+    pub name: String,
+    pub voice: bool,
+}
+
+/// Every channel this client knows: those of the servers it has loaded. The
+/// API lists only channels the reader sees, so a channel hidden from them
+/// has no name here.
+pub type Channels = HashMap<Uuid, ChannelTag>;
+
+pub fn known_channels(state: &State) -> Channels {
+    state
+        .server_details
+        .keys()
+        .filter_map(|server| Some((*server, state.detail(*server)?)))
+        .flat_map(|(server, detail)| {
+            detail.channels.iter().map(move |channel| {
+                let tag = ChannelTag {
+                    server,
+                    name: channel.name.clone(),
+                    voice: channel.kind == ChannelKind::Voice,
+                };
+                (channel.id, tag)
+            })
+        })
+        .collect()
+}
+
+/// `content` with what `shown` returns for each token; the others stay.
+fn replace_tokens(content: &str, shown: impl Fn(&Inline) -> Option<String>) -> String {
+    if !content.contains('<') {
+        return content.to_owned();
     }
-    out.push_str(rest);
+    let chars: Vec<char> = content.chars().collect();
+    let mut out = String::with_capacity(content.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if let Some((node, len)) = markdown::token_at(&chars, i)
+            && let Some(text) = shown(&node)
+        {
+            out.push_str(&text);
+            i += len;
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
     out
 }
 
 /// `readableMentions`: text for a preview, a notification or a reply line,
 /// every token as `@Name` by `names` ([`Member::key`]); a person nobody
-/// knows as "@Unbekannt", a role as "@unbekannte Rolle".
-pub fn readable(text: &str, names: &HashMap<String, String>) -> String {
-    replace_tokens(
-        text,
-        |key| names.get(key).cloned(),
-        |key, _| {
-            let unknown = if key.starts_with('&') {
-                texts::mention_unknown_role()
-            } else {
-                texts::mention_unknown()
-            };
-            format!("@{unknown}")
-        },
-    )
+/// knows as "@Unbekannt", a role as "@unbekannte Rolle". A channel reads as
+/// `#name`, one the reader does not see as "#unbekannter Kanal", and a time
+/// in the reader's time zone.
+pub fn readable(text: &str, names: &HashMap<String, String>, channels: &Channels) -> String {
+    let named = |key: &str, unknown: &str| {
+        let name = names.get(key).map_or(unknown, String::as_str);
+        Some(format!("@{name}"))
+    };
+    replace_tokens(text, |token| match token {
+        Inline::Mention(id) => named(id, texts::mention_unknown()),
+        Inline::RoleMention(id) => named(&format!("&{id}"), texts::mention_unknown_role()),
+        Inline::Channel(id) => Some(
+            Uuid::parse_str(id)
+                .ok()
+                .and_then(|id| channels.get(&id))
+                .map_or_else(
+                    || texts::channel_unknown().to_owned(),
+                    |channel| format!("#{}", channel.name),
+                ),
+        ),
+        Inline::Time { at, .. } => Some(super::time::format_moment(
+            *at,
+            TimeStyle::Date,
+            chrono::Utc::now(),
+        )),
+        _ => None,
+    })
+}
+
+/// Who of `members` a token names.
+fn named_by<'a>(token: &Inline, members: &'a [Member]) -> Option<&'a Member> {
+    let (id, of_kind): (_, fn(&Kind) -> bool) = match token {
+        Inline::Mention(id) => (id, |kind| matches!(kind, Kind::Person)),
+        Inline::RoleMention(id) => (id, |kind| matches!(kind, Kind::Role(_))),
+        Inline::Channel(id) => (id, |kind| matches!(kind, Kind::Channel { .. })),
+        _ => return None,
+    };
+    let id = Uuid::parse_str(id).ok()?;
+    members.iter().find(|m| m.id == id && of_kind(&m.kind))
 }
 
 /// Text between backtick runs stays as typed: even entries are prose.
@@ -188,15 +277,21 @@ fn code_segments(content: &str) -> Vec<String> {
     out
 }
 
-/// What the composer shows: `@Name` for every token of a known member
-/// or role.
+/// What the composer shows: `@Name` for every token of a known member or
+/// role, `#name` for a known channel.
 pub fn from_wire(content: &str, members: &[Member]) -> String {
-    let names = names(members);
-    replace_tokens(
-        content,
-        |key| names.get(key).cloned(),
-        |_, token| token.to_owned(),
-    )
+    replace_tokens(content, |token| named_by(token, members).map(Member::shown))
+}
+
+/// `namesIn`: who each name of `content` names, from its tokens, as
+/// `to_wire` takes it. An edit keeps the person, role or channel it named
+/// even where two share the name.
+pub fn names_in(content: &str, members: &[Member]) -> HashMap<String, Uuid> {
+    let chars: Vec<char> = content.chars().collect();
+    (0..chars.len())
+        .filter_map(|i| markdown::token_at(&chars, i))
+        .filter_map(|(token, _)| Some(named_by(&token, members)?.pick()))
+        .collect()
 }
 
 fn mention_char(c: char) -> bool {
@@ -205,11 +300,16 @@ fn mention_char(c: char) -> bool {
 
 /// What is sent: every `@Name` of a member or role becomes its token,
 /// longer names first; a name two of them share (two members, or a member
-/// and a role) stays text unless picked.
+/// and a role) stays text unless picked. `#name` of a channel goes the same
+/// way.
 pub fn to_wire(text: &str, members: &[Member], picked: &HashMap<String, Uuid>) -> String {
+    channels_to_wire(&mentions_to_wire(text, members, picked), members, picked)
+}
+
+fn mentions_to_wire(text: &str, members: &[Member], picked: &HashMap<String, Uuid>) -> String {
     let mut named: Vec<&Member> = members
         .iter()
-        .filter(|m| !m.name.trim().is_empty())
+        .filter(|m| !m.is_channel() && !m.name.trim().is_empty())
         .filter(|m| {
             let lower = m.name.to_lowercase();
             lower != "everyone" && lower != "here"
@@ -253,7 +353,7 @@ pub fn to_wire(text: &str, members: &[Member], picked: &HashMap<String, Uuid>) -
                 if let Some((name, end)) = found
                     && let Some(Some(m)) = by_name.get(name)
                 {
-                    out.push_str(&format!("<@{}>", m.key()));
+                    out.push_str(&m.token());
                     i = end;
                     continue;
                 }
@@ -265,14 +365,95 @@ pub fn to_wire(text: &str, members: &[Member], picked: &HashMap<String, Uuid>) -
     out
 }
 
+/// Every `#name` of a channel as its token, in prose only: the `#name` at
+/// the end of an address stays part of it.
+fn channels_to_wire(text: &str, members: &[Member], picked: &HashMap<String, Uuid>) -> String {
+    let mut named: Vec<(&Member, Vec<char>)> = members
+        .iter()
+        .filter(|m| m.is_channel() && !m.name.trim().is_empty())
+        .map(|m| (m, m.shown().chars().collect()))
+        .collect();
+    if named.is_empty() || !text.contains('#') {
+        return text.to_owned();
+    }
+    named.sort_by_key(|(_, shown)| std::cmp::Reverse(shown.len()));
+    let chars: Vec<char> = text.chars().collect();
+    let spans = markdown::prose_spans(&chars);
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let lead_ok =
+            i == 0 || !(chars[i - 1].is_alphanumeric() || "_#&/<-".contains(chars[i - 1]));
+        let found = (chars[i] == '#' && lead_ok)
+            .then(|| {
+                named.iter().find(|(_, shown)| {
+                    let end = i + shown.len();
+                    chars[i..].starts_with(shown)
+                        && chars.get(end).is_none_or(|c| !mention_char(*c))
+                        && spans.iter().any(|s| s.start <= i && end <= s.end)
+                })
+            })
+            .flatten();
+        let Some((first, shown)) = found else {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        };
+        let same: Vec<&Member> = named
+            .iter()
+            .map(|(m, _)| *m)
+            .filter(|m| m.name == first.name)
+            .collect();
+        let pick = picked.get(&first.shown());
+        let channel = same.iter().find(|m| Some(&m.id) == pick);
+        match channel.or(same.first().filter(|_| same.len() == 1)) {
+            Some(channel) => out.push_str(&channel.token()),
+            None => out.extend(shown),
+        }
+        i += shown.len();
+    }
+    out
+}
+
+/// The `#…` typed at the caret, with a letter in it (`channelAt`): neither
+/// the mark of a heading nor "#1" opens the list. None in code and after a
+/// backslash, where nothing is converted either.
+pub fn channel_at(text: &str, caret: usize) -> Option<(usize, String)> {
+    let (at, query) = typed_at(text, caret, '#')?;
+    if query.contains('#') || !query.chars().any(char::is_alphabetic) {
+        return None;
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let prose = markdown::prose_spans(&chars)
+        .iter()
+        .any(|span| span.contains(&at));
+    (prose && !super::composer::in_open_fence(text, caret)).then_some((at, query))
+}
+
+/// `matching`: the channels of `members` whose name starts with the query,
+/// then those that contain it, up to 8.
+pub fn channel_suggestions<'a>(query: &str, members: &'a [Member]) -> Vec<&'a Member> {
+    let q = query.to_lowercase();
+    let (starts, rest): (Vec<&Member>, Vec<&Member>) = members
+        .iter()
+        .filter(|m| m.is_channel() && m.name.to_lowercase().contains(&q))
+        .partition(|m| m.name.to_lowercase().starts_with(&q));
+    starts.into_iter().chain(rest).take(8).collect()
+}
+
 /// The `@…` typed at the caret (char index): where it starts and the query.
 pub fn mention_at(text: &str, caret: usize) -> Option<(usize, String)> {
+    typed_at(text, caret, '@')
+}
+
+/// What follows `mark` at the caret, if the mark starts a word.
+fn typed_at(text: &str, caret: usize, mark: char) -> Option<(usize, String)> {
     let before: Vec<char> = text.chars().take(caret).collect();
     let mut query = Vec::new();
     let mut i = before.len();
     while i > 0 {
         let c = before[i - 1];
-        if c == '@' {
+        if c == mark {
             break;
         }
         if c.is_whitespace() || query.len() >= 32 {
@@ -302,7 +483,10 @@ pub fn suggestions(
     keywords: bool,
 ) -> Vec<Suggestion> {
     let q = query.to_lowercase();
-    let others: Vec<&Member> = members.iter().filter(|m| Some(m.id) != me).collect();
+    let others: Vec<&Member> = members
+        .iter()
+        .filter(|m| Some(m.id) != me && !m.is_channel())
+        .collect();
     let mut out = Vec::new();
     for role in [false, true] {
         let kind: Vec<&Member> = others
@@ -508,9 +692,119 @@ mod tests {
             Uuid::from_u128(11)
         );
         assert_eq!(
-            readable(&text, &names),
+            readable(&text, &names, &HashMap::new()),
             "hi @Jonas, @Moderation und @Unbekannt @unbekannte Rolle"
         );
-        assert_eq!(readable("a <@x> <@&y> b", &names), "a <@x> <@&y> b");
+        assert_eq!(
+            readable("a <@x> <@&y> b", &names, &HashMap::new()),
+            "a <@x> <@&y> b"
+        );
+    }
+
+    fn channel(n: u128, name: &str, category: Option<&str>) -> Member {
+        Member {
+            id: Uuid::from_u128(n),
+            name: name.into(),
+            kind: Kind::Channel {
+                voice: false,
+                category: category.map(str::to_owned),
+            },
+        }
+    }
+
+    /// GEL-338: `#name` goes out as `<#id>` and comes back; what names no
+    /// channel, code and the end of an address stay as typed.
+    #[test]
+    fn a_channel_goes_to_the_wire_and_back() {
+        let members = [
+            member(1, "Ada"),
+            channel(10, "allgemein", None),
+            channel(11, "allgemein-plan", None),
+        ];
+        let wire = |text: &str| to_wire(text, &members, &HashMap::new());
+        let draft = "@Ada schau in #allgemein, dann (#allgemein-plan).";
+        let sent = format!(
+            "<@{}> schau in <#{}>, dann (<#{}>).",
+            Uuid::from_u128(1),
+            Uuid::from_u128(10),
+            Uuid::from_u128(11)
+        );
+        assert_eq!(wire(draft), sent);
+        assert_eq!(from_wire(&sent, &members), draft);
+        for text in [
+            "#allgemeines",
+            "#unbekannt",
+            "x#allgemein",
+            "`#allgemein`",
+            "```\n#allgemein\n```",
+            "\\#allgemein",
+            "https://example.org/a#allgemein",
+            "https://example.org/#allgemein",
+        ] {
+            assert_eq!(wire(text), text);
+        }
+    }
+
+    /// A name two channels share stays text unless one was picked; an edit
+    /// keeps the channel the message linked.
+    #[test]
+    fn a_name_two_channels_share_needs_a_pick() {
+        let members = [channel(10, "pläne", None), channel(11, "pläne", None)];
+        assert_eq!(to_wire("#pläne", &members, &HashMap::new()), "#pläne");
+        let content = format!("siehe <#{}>", Uuid::from_u128(11));
+        let draft = from_wire(&content, &members);
+        assert_eq!(draft, "siehe #pläne");
+        let picked = names_in(&content, &members);
+        assert_eq!(to_wire(&draft, &members, &picked), content);
+    }
+
+    /// `#` and a letter suggest the channels, not the people.
+    #[test]
+    fn suggesting_channels() {
+        let typed = |text: &str| channel_at(text, text.chars().count()).map(|(_, query)| query);
+        assert_eq!(typed("siehe #pl"), Some("pl".into()));
+        for text in ["#", "## Titel", "#1", "a#pl", "`#pl", "```\n#pl", "\\#pl"] {
+            assert_eq!(typed(text), None, "{text}");
+        }
+        let members = [
+            member(1, "Plauder"),
+            channel(10, "ablage-pläne", None),
+            channel(11, "pläne", Some("Projekte")),
+        ];
+        assert_eq!(
+            channel_suggestions("PL", &members),
+            [&members[2], &members[1]]
+        );
+        assert_eq!(
+            suggestions("pl", &members, None, false),
+            [Suggestion::Named(members[0].clone())]
+        );
+    }
+
+    /// Readable text names channels and times, and no channel the reader
+    /// does not see.
+    #[test]
+    fn channels_and_times_read_as_text() {
+        use chrono::TimeZone;
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let tag = ChannelTag {
+            server: Uuid::nil(),
+            name: "allgemein".into(),
+            voice: false,
+        };
+        let channels = HashMap::from([(Uuid::from_u128(10), tag)]);
+        let at = chrono::Local
+            .with_ymd_and_hms(2030, 11, 22, 20, 0, 0)
+            .unwrap()
+            .timestamp();
+        let text = format!(
+            "<#{}> <#{}> <t:{at}:R>",
+            Uuid::from_u128(10),
+            Uuid::from_u128(11)
+        );
+        assert_eq!(
+            readable(&text, &HashMap::new(), &channels),
+            "#allgemein #unbekannter Kanal Fr., 22. Nov. 2030, 20:00"
+        );
     }
 }

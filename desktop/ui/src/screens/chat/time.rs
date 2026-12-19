@@ -5,6 +5,8 @@
 use chrono::{DateTime, Datelike, Local, Timelike, Utc};
 use gelabber_i18n::{Locale, chat as texts, intl};
 
+use super::markdown::TimeStyle;
+
 fn local(at: DateTime<Utc>) -> DateTime<Local> {
     at.with_timezone(&Local)
 }
@@ -88,10 +90,90 @@ pub fn format_full(at: DateTime<Utc>) -> String {
     texts::time_full(&long_date(at, true), &format_clock_local(at))
 }
 
+/// `formatMoment`: a time written into a message (GEL-338), `at` in Unix
+/// seconds: "20:00", "Fr., 20. Nov., 20:00" (with the year outside this
+/// one) or "in 2 Stunden".
+pub fn format_moment(at: i64, style: TimeStyle, now: DateTime<Utc>) -> String {
+    let Some(moment) = DateTime::from_timestamp(at, 0) else {
+        return String::new();
+    };
+    let local = local(moment);
+    match style {
+        TimeStyle::Clock => format_clock_local(local),
+        TimeStyle::Relative => {
+            intl::format_when(moment.timestamp_millis() - now.timestamp_millis())
+        }
+        TimeStyle::Date => {
+            let weekday = intl::weekday_name(local.weekday().num_days_from_monday(), true);
+            let month = intl::month_name(local.month(), true);
+            let (day, year) = (local.day(), local.year());
+            let date = match (gelabber_i18n::get(), year == self::local(now).year()) {
+                (Locale::De, true) => format!("{weekday}, {day}. {month}"),
+                (Locale::De, false) => format!("{weekday}, {day}. {month} {year}"),
+                (Locale::En, true) => format!("{weekday} {day} {month}"),
+                (Locale::En, false) => format!("{weekday}, {day} {month} {year}"),
+            };
+            format!("{date}, {}", format_clock_local(local))
+        }
+    }
+}
+
+/// `formatMomentFull`: "Freitag, 20. November 2026 um 20:00 GMT+1", a
+/// moment with its time zone.
+pub fn format_moment_full(at: i64) -> String {
+    DateTime::from_timestamp(at, 0).map_or_else(String::new, |moment| {
+        let offset = local(moment).offset().local_minus_utc() / 60;
+        let mut zone = "GMT".to_owned();
+        if offset != 0 {
+            zone.push_str(&format!("{:+}", offset / 60));
+            if offset % 60 != 0 {
+                zone.push_str(&format!(":{:02}", (offset % 60).abs()));
+            }
+        }
+        format!("{} {zone}", format_full(moment))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use chrono::TimeZone;
+
+    /// GEL-338: a time reads as the web client writes it
+    /// (messageTime.test.ts).
+    #[test]
+    fn a_time_in_a_message() {
+        let at = |y, m, d, h| {
+            Local
+                .with_ymd_and_hms(y, m, d, h, 0, 0)
+                .unwrap()
+                .timestamp()
+        };
+        let now = DateTime::from_timestamp(at(2026, 11, 20, 18), 0).unwrap();
+        let soon = at(2026, 11, 20, 20);
+        let read = |at, style| format_moment(at, style, now);
+        {
+            let _german = gelabber_i18n::on_this_thread(Locale::De);
+            assert_eq!(read(soon, TimeStyle::Clock), "20:00");
+            assert_eq!(read(soon, TimeStyle::Date), "Fr., 20. Nov., 20:00");
+            let last_year = at(2025, 11, 21, 20);
+            assert_eq!(
+                read(last_year, TimeStyle::Date),
+                "Fr., 21. Nov. 2025, 20:00"
+            );
+            assert_eq!(read(soon, TimeStyle::Relative), "in 2 Stunden");
+            let before = at(2026, 11, 17, 18);
+            assert_eq!(read(before, TimeStyle::Relative), "vor 3 Tagen");
+            let full = format_moment_full(soon);
+            assert!(
+                full.starts_with("Freitag, 20. November 2026 um 20:00 GMT"),
+                "{full}"
+            );
+        }
+        let _english = gelabber_i18n::on_this_thread(Locale::En);
+        assert_eq!(read(soon, TimeStyle::Date), "Fri 20 Nov, 20:00");
+        assert_eq!(read(soon, TimeStyle::Relative), "in 2 hours");
+    }
 
     #[test]
     fn labels() {

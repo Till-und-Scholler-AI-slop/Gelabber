@@ -745,6 +745,7 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
             &mentions::readable(
                 &crate::screens::chat::markdown::plain_text(&message.content),
                 &names,
+                &mentions::known_channels(s),
             ),
             !message.attachments.is_empty(),
             message.gif.is_some(),
@@ -1387,7 +1388,11 @@ mod tests {
         let id = Uuid::from_u128(7);
         let names = HashMap::from([(id.to_string(), "Lena".to_owned())]);
         assert_eq!(
-            mentions::readable(&format!("hi <@{id}> <@{}>", Uuid::from_u128(8)), &names),
+            mentions::readable(
+                &format!("hi <@{id}> <@{}>", Uuid::from_u128(8)),
+                &names,
+                &HashMap::new()
+            ),
             "hi @Lena @Unbekannt"
         );
     }

@@ -36,6 +36,7 @@ mod search;
 mod start_note;
 mod suggest;
 pub mod time;
+mod time_dialog;
 
 mod actions;
 mod overlays;
@@ -500,6 +501,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         .with_state(|s| s.me().map(|u| u.id))
         .unwrap_or_default();
     let names = mentions::names(&conv.members);
+    let channels = client.with_state(mentions::known_channels);
     // The server's roles for their mentions (GEL-107); a DM has none.
     let roles: HashMap<Uuid, content::RoleTag> = conv
         .server
@@ -745,6 +747,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             me,
             names: &names,
             roles: &roles,
+            channels: &channels,
             can_send: conv.can_send,
             can_react: conv.can_react,
             can_moderate: conv.can_moderate,
@@ -786,7 +789,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             client,
             channel,
             s,
-            (&names, &roles),
+            (&names, &roles, &channels),
             me,
             now,
         ) {
@@ -813,6 +816,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             me,
             names: &names,
             roles: &roles,
+            channels: &channels,
             can_send: conv.can_send,
             can_react: conv.can_react,
             can_moderate: conv.can_moderate,
@@ -1028,7 +1032,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                 if let Some((id, content)) = last
                     && conv.can_send
                 {
-                    pane_state.start_edit(id, mentions::from_wire(&content, &conv.members));
+                    pane_state.edit_message(id, &content, &conv.members);
                     pane_state.focus = Some(id);
                 }
             }
@@ -1121,10 +1125,11 @@ fn overlay_open(ctx: &egui::Context, chat: &ChatState, channel: Uuid) -> bool {
         p.menu.is_some()
             || p.lightbox.is_some()
             || p.alt.is_some()
+            || p.edit_ui.time.is_some()
             || p.picker.is_some()
             || p.edit_ui.emoji_open
             || p.confirm_delete.is_some()
-    }) || composer.is_some_and(|c| c.alt.is_some() || c.gif_open || c.emoji_open)
+    }) || composer.is_some_and(|c| c.alt.is_some() || c.time.is_some() || c.gif_open || c.emoji_open)
         // A dialog over the page (quick switcher, profile…) owns Esc.
         || ctx.memory(|m| m.top_modal_layer().is_some())
         // So does a menu or popover, also one drawn after the page (the
