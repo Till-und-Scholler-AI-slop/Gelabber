@@ -124,6 +124,14 @@ export const chat = defineCatalog(
     "composer.dropHint": "Loslassen zum Anhängen",
     "composer.attachmentsLabel": "Anhänge",
     "composer.removeFileLabel": "{name} entfernen",
+    // The pencil on an attached file (GEL-307): its name, a picture's alt text.
+    "composer.editFile": "Anhang bearbeiten",
+    "composer.fileName": "Dateiname",
+    "composer.fileNameRequired": "Gib einen Dateinamen ein.",
+    "composer.altText": "Beschreibung (Alt-Text)",
+    // Files dragged over, and dropped on, what does not take them (GEL-307).
+    "drop.hint": "Zieh Dateien auf den Chat, um sie anzuhängen.",
+    "drop.notAttached": "Nichts angehängt. Zieh Dateien auf den Chat.",
     "composer.removeFile": "Anhang entfernen",
     "composer.removeGif": "GIF entfernen",
     // The × on the note naming the files left out (GEL-8).
@@ -500,6 +508,12 @@ export const chat = defineCatalog(
     "composer.dropHint": "Drop to attach",
     "composer.attachmentsLabel": "Attachments",
     "composer.removeFileLabel": "Remove {name}",
+    "composer.editFile": "Edit attachment",
+    "composer.fileName": "File name",
+    "composer.fileNameRequired": "Enter a file name.",
+    "composer.altText": "Description (alt text)",
+    "drop.hint": "Drop files on the chat to attach them",
+    "drop.notAttached": "Nothing attached. Drop files on the chat.",
     "composer.removeFile": "Remove attachment",
     "composer.removeGif": "Remove GIF",
     "composer.dismissFileError": "Dismiss note",

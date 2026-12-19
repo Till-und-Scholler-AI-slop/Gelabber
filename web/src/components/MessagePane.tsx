@@ -55,6 +55,7 @@ import {
   displayPending,
   type SendAttempt,
   removePending,
+  stopUpload,
   usePendingMessages,
 } from "../messages/pending.ts";
 import {
@@ -431,6 +432,10 @@ export function MessagePane({
       retry: (attempt) =>
         resend({ content: attempt.content, attemptId: attempt.id }),
       edit: (attempt) => composer.current?.takeBack(attempt),
+      cancel: (attempt) => {
+        const stopped = stopUpload(attempt.id);
+        if (stopped) composer.current?.takeBack(stopped);
+      },
       canSendFiles,
     }),
     [resend, canSendFiles],

@@ -1584,7 +1584,10 @@ video.lr-preview-media {
   background: rgb(255 255 255 / 0.12);
   color: inherit;
 }
+/* Holds the upload's bar at its bottom edge, as the text file's summary. */
 .lr-attachment-file {
+  position: relative;
+  overflow: hidden;
   display: inline-flex;
   max-width: 100%;
   align-items: center;
@@ -1800,6 +1803,9 @@ video.lr-preview-media {
   font-size: 13px;
 }
 .lr-attachment-text summary {
+  position: relative;
+  overflow: hidden;
+  border-radius: calc(var(--lr-radius) - 1px);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2156,22 +2162,6 @@ video.lr-preview-media {
 .lr-composer-attachment > button:hover {
   background: var(--lr-hover);
   color: var(--lr-text);
-}
-/* Alt text (#575): "ALT" on a picture chip, filled once written. */
-.lr-composer-attachment > .lr-composer-alt {
-  width: auto;
-  height: 24px;
-  padding: 0 7px;
-  border: 1px solid var(--lr-border);
-  border-radius: var(--lr-radius-small);
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-}
-.lr-composer-attachment > .lr-composer-alt.is-set {
-  border-color: transparent;
-  background: var(--lr-accent);
-  color: var(--lr-accent-ink);
 }
 .lr-composer-status {
   display: flex;

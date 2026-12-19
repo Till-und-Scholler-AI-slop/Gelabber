@@ -32,3 +32,46 @@ it("shows a long file name whole, with its extension", async () => {
   const size = page.getByText("2 KB").element().getBoundingClientRect();
   expect(size.right).toBeLessThanOrEqual(row.right);
 });
+
+// GEL-307: the bar of a file that is no picture ran across the whole pane.
+it.each([
+  ["a file", "application/pdf", ".lr-attachment-file"],
+  ["a text file", "text/plain", ".lr-attachment-text"],
+  ["a video", "video/mp4", ".lr-attachment-file"],
+  ["a sound", "audio/mpeg", ".lr-attachment-file"],
+])(
+  "draws the upload's progress at the bottom of %s",
+  async (_name, content_type, box) => {
+    const { container } = await render(
+      <div style={{ position: "relative", width: 600, height: 400 }}>
+        <AttachmentList
+          attachments={[
+            {
+              id: "tmp:x",
+              filename: "protokoll",
+              content_type,
+              size: 2048,
+              upload: "uploading",
+              progress: 0.4,
+            },
+          ]}
+        />
+      </div>,
+    );
+    await expect
+      .element(page.getByText("Wird hochgeladen … 40 %"))
+      .toBeVisible();
+    const file = container.querySelector(box)!.getBoundingClientRect();
+    const bar = container.querySelector(".lr-attachment-progress")!;
+    await Promise.all(bar.getAnimations().map(({ finished }) => finished));
+    const drawn = bar.getBoundingClientRect();
+    // At the bottom edge, give or take the box's border.
+    expect(Math.abs(drawn.left - file.left)).toBeLessThanOrEqual(1);
+    expect(Math.abs(file.bottom - drawn.bottom)).toBeLessThanOrEqual(1);
+    expect(drawn.height).toBe(3);
+    expect(drawn.width / file.width).toBeCloseTo(0.4, 1);
+    // Clipped to the box's round corners.
+    const clip = bar.closest("a, summary")!;
+    expect(getComputedStyle(clip).overflow).toBe("hidden");
+  },
+);

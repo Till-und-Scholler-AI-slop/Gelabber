@@ -484,7 +484,10 @@ describe("durable send attempts with controlled HTTP responses", () => {
   it("shows a send made offline at once and sends it once the device is back", async () => {
     routes(() => json(200, row("server-o", "offline")));
     await login(user.email, "password");
-    const stop = watchOutbox({ onStatus: () => () => {} });
+    const stop = watchOutbox({
+      status: "connecting",
+      onStatus: () => () => {},
+    });
     onlineManager.setOnline(false);
     try {
       const sending = sendMessageAttempt("c", author, { content: "offline" });

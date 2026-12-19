@@ -1315,13 +1315,15 @@ describe("a message that was not sent (GEL-216)", () => {
     retry,
     replyMention: true,
     uploadedIds: [],
+    uploadBreaks: 0,
     controller: new AbortController(),
   });
 
+  const cancel = vi.fn();
   const failedRow = (attempt: SendAttempt) => (
     <QueryClientProvider client={new QueryClient()}>
       <AttemptActionsContext.Provider
-        value={{ retry: vi.fn(), edit: vi.fn(), canSendFiles: true }}
+        value={{ retry: vi.fn(), edit: vi.fn(), cancel, canSendFiles: true }}
       >
         <MessageRow
           message={{ ...message, id: attempt.id }}
@@ -1384,9 +1386,33 @@ describe("a message that was not sent (GEL-216)", () => {
           .not.toBeInTheDocument();
       await screen.getByRole("button", { name: "Abbrechen" }).click();
       expect(usePendingMessages.getState().attempts).toEqual({});
+      expect(cancel).not.toHaveBeenCalled();
     } finally {
       resetPendingMessages();
     }
+  });
+
+  it("offers to cancel while files go up, not once the message itself goes (GEL-307)", async () => {
+    const button = page.getByRole("button", { name: "Abbrechen" });
+    const sending: SendAttempt = {
+      ...failed(true),
+      files: [new File(["a"], "a.txt", { type: "text/plain" })],
+      status: "sending",
+      stage: "upload",
+      error: undefined,
+    };
+    const screen = await render(failedRow(sending));
+    await button.click();
+    expect(cancel).toHaveBeenLastCalledWith(sending);
+    // Between two tries too.
+    const queued: SendAttempt = { ...sending, status: "queued" };
+    await screen.rerender(failedRow(queued));
+    await button.click();
+    expect(cancel).toHaveBeenLastCalledWith(queued);
+    await screen.rerender(
+      failedRow({ ...sending, stage: "bind", uploadedIds: ["u1"] }),
+    );
+    await expect.element(button).not.toBeInTheDocument();
   });
 });
 

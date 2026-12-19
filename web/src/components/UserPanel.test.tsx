@@ -152,6 +152,7 @@ describe("logging out", () => {
     stage: "bind",
     retry: false,
     uploadedIds: [],
+    uploadBreaks: 0,
     controller: new AbortController(),
   });
 

@@ -34,8 +34,15 @@ import {
   resetEmojiToneForTests,
 } from "../messages/emojiTone.ts";
 import { altTextOf } from "../messages/altText.ts";
+import { fileNameOf } from "../messages/fileName.ts";
+import {
+  resetPendingMessages,
+  saveAttempt,
+  usePendingMessages,
+  type SendAttempt,
+} from "../messages/pending.ts";
 import { setReplyTarget } from "../messages/replyTarget.ts";
-import type { Message } from "../messages/types.ts";
+import { replyTo, type Message } from "../messages/types.ts";
 import { Composer } from "./Composer.tsx";
 import { forwardTypingToComposer } from "./composerFocus.ts";
 import { MentionContext } from "./mentionContext.ts";
@@ -166,6 +173,38 @@ function carrying(files: File[]): DataTransfer {
   return data;
 }
 
+// The store is keyed by the composer's channel, not this one.
+const answered: Message = {
+  id: "m1",
+  channel_id: "c0",
+  author: { id: "u2", name: "Bea", avatar_url: null },
+  content: "Wer kommt mit?",
+  created_at: "2026-11-27T18:00:00Z",
+  edited_at: null,
+  attachments: [],
+  reactions: [],
+  mentions: [],
+  mention_everyone: false,
+};
+
+/** A send that failed, or whose upload was cancelled. */
+const unsent = (changes: Partial<SendAttempt>): SendAttempt => ({
+  id: "tmp:a1",
+  channelId: `c${channel}`,
+  stamp: { generation: 0, userId: "u1" },
+  content: "",
+  files: [],
+  createdAt: 0,
+  status: "failed",
+  stage: "upload",
+  retry: true,
+  replyMention: true,
+  uploadedIds: [],
+  uploadBreaks: 0,
+  controller: new AbortController(),
+  ...changes,
+});
+
 /** The files the one send carried, by name. */
 function sentFiles(): string[] {
   expect(sent.mutate).toHaveBeenCalledOnce();
@@ -223,20 +262,6 @@ describe("composer sending", () => {
     await userEvent.keyboard("{Enter}");
     expect(sent.mutate).toHaveBeenCalledOnce();
   });
-
-  // The store is keyed by the composer's channel, not this one.
-  const answered: Message = {
-    id: "m1",
-    channel_id: "c0",
-    author: { id: "u2", name: "Bea", avatar_url: null },
-    content: "Wer kommt mit?",
-    created_at: "2026-11-27T18:00:00Z",
-    edited_at: null,
-    attachments: [],
-    reactions: [],
-    mentions: [],
-    mention_everyone: false,
-  };
 
   it("sends a reply to the message answered and closes its banner", async () => {
     setReplyTarget(`c${channel}`, answered);
@@ -1225,20 +1250,7 @@ describe("composer long text (GEL-185)", () => {
     await userEvent.click(field);
     pasteText(field.element(), long);
     await expect.element(screen.getByText(offer)).toBeVisible();
-    handle.current!.takeBack({
-      id: "a1",
-      channelId: `c${channel}`,
-      stamp: { generation: 0, userId: "u1" },
-      content: "Nochmal",
-      files: [],
-      createdAt: 0,
-      status: "failed",
-      stage: "bind",
-      retry: true,
-      replyMention: true,
-      uploadedIds: [],
-      controller: new AbortController(),
-    });
+    handle.current!.takeBack(unsent({ content: "Nochmal" }));
     await expect.element(field).toHaveValue("Nochmal");
     await expect.element(screen.getByText(offer)).not.toBeInTheDocument();
   });
@@ -1265,7 +1277,7 @@ describe("composer alt text (GEL-185)", () => {
       }),
     );
     const list = screen.getByRole("list", { name: "Anhänge" });
-    const dialog = screen.getByRole("dialog", { name: "Bild beschreiben" });
+    const dialog = screen.getByRole("dialog", { name: "Anhang bearbeiten" });
     // A form inside the composer's form: Chromium ends its submit event
     // there, React never sees it, and the page loads anew. That would also
     // take the test page away.
@@ -1277,10 +1289,10 @@ describe("composer alt text (GEL-185)", () => {
     window.navigation.addEventListener("navigate", onNavigate);
     try {
       await userEvent.click(
-        screen.getByRole("button", { name: "Alt-Text hinzufügen: foto.png" }),
+        screen.getByRole("button", { name: "Anhang bearbeiten: foto.png" }),
       );
       await userEvent.fill(
-        dialog.getByRole("textbox", { name: "Alt-Text für foto.png" }),
+        dialog.getByRole("textbox", { name: "Beschreibung (Alt-Text)" }),
         "Ein Hund am Strand",
       );
       await userEvent.click(dialog.getByRole("button", { name: "Speichern" }));
@@ -1292,12 +1304,6 @@ describe("composer alt text (GEL-185)", () => {
     expect(sent.mutate).not.toHaveBeenCalled();
     await expect.element(list.getByText("foto.png")).toBeVisible();
     await expect.element(field).toHaveValue("Schau");
-    await expect
-      .element(
-        screen.getByRole("button", { name: "Alt-Text bearbeiten: foto.png" }),
-      )
-      .toBeVisible();
-
     await userEvent.click(screen.getByRole("button", { name: "Senden" }));
     expect(sentFiles()).toEqual(["foto.png"]);
     const [input] = sent.mutate.mock.calls[0]! as [
@@ -1305,5 +1311,136 @@ describe("composer alt text (GEL-185)", () => {
     ];
     expect(input.content).toBe("Schau");
     expect(altTextOf(input.files[0]!)).toBe("Ein Hund am Strand");
+  });
+});
+
+describe("composer attachment names (GEL-307)", () => {
+  const dialog = () => page.getByRole("dialog", { name: "Anhang bearbeiten" });
+  const nameField = () => dialog().getByRole("textbox", { name: "Dateiname" });
+  const attach = (...files: File[]) =>
+    userEvent.upload(document.querySelector("input[type=file]")!, files);
+  const edit = (name: string) =>
+    page.getByRole("button", { name: `Anhang bearbeiten: ${name}` });
+
+  it("types over the name, keeps the extension and saves on Enter", async () => {
+    const { screen } = await renderComposer();
+    await attach(new File(["Text"], "IMG_0815.pdf"));
+    await edit("IMG_0815.pdf").click();
+    await expect.element(nameField()).toHaveFocus();
+    // No picture, so nothing to describe.
+    await expect
+      .element(
+        dialog().getByRole("textbox", { name: "Beschreibung (Alt-Text)" }),
+      )
+      .not.toBeInTheDocument();
+    await userEvent.keyboard("Rechnung{Enter}");
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await expect
+      .element(screen.getByText("Rechnung.pdf", { exact: true }))
+      .toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Senden" }));
+    const [input] = sent.mutate.mock.calls[0]! as [{ files: File[] }];
+    expect(input.files.map(fileNameOf)).toEqual(["Rechnung.pdf"]);
+  });
+
+  it("refuses an empty name and says so", async () => {
+    await renderComposer();
+    await attach(new File(["Text"], "IMG_0815.pdf"));
+    await edit("IMG_0815.pdf").click();
+    const save = dialog().getByRole("button", { name: "Speichern" });
+    await expect.element(nameField()).toHaveFocus();
+    await userEvent.keyboard("{Backspace}");
+    await expect.element(nameField()).toHaveValue(".pdf");
+    await expect.element(nameField()).toBeInvalid();
+    await expect
+      .element(nameField())
+      .toHaveAccessibleDescription("Gib einen Dateinamen ein.");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(save).toBeDisabled();
+    await userEvent.keyboard("{Home}Rechnung{Enter}");
+    await expect.element(edit("Rechnung.pdf")).toBeVisible();
+  });
+});
+
+describe("a message that was not sent coming back (GEL-307)", () => {
+  const list = () => page.getByRole("list", { name: "Anhänge" });
+  beforeEach(() => {
+    server.messageContext.mockReset();
+    server.messageContext.mockResolvedValue({
+      target_id: "m1",
+      messages: [answered],
+      before: "",
+      after: "",
+    });
+    resetPendingMessages();
+  });
+  const reply = { ...replyTo(answered), excerpt: "Wer?" };
+
+  it("puts its text below a newer one, with its files and its reply", async () => {
+    const { field } = await renderComposer();
+    await field.fill("Neuer");
+    const attempt = unsent({
+      content: "Älter",
+      files: [picture("a.png")],
+      reply,
+      replyMention: false,
+    });
+    saveAttempt(attempt);
+    handle.current!.takeBack(attempt);
+    await expect.element(field).toHaveValue("Neuer\nÄlter");
+    await expect.element(list().getByText("a.png")).toBeVisible();
+    await expect.element(page.getByText(/^Antwort an Bea/)).toBeVisible();
+    await expect.element(page.getByRole("switch")).not.toBeChecked();
+    expect(usePendingMessages.getState().attempts).toEqual({});
+  });
+
+  it("drops the reply once the server says the original is gone", async () => {
+    server.messageContext.mockRejectedValue(new ApiError("not_found", 404, ""));
+    const { field } = await renderComposer();
+    handle.current!.takeBack(unsent({ content: "Älter", reply }));
+    await expect.element(field).toHaveValue("Älter");
+    await vi.waitFor(() =>
+      expect(server.messageContext).toHaveBeenCalledWith(
+        `c${channel}`,
+        "m1",
+        expect.anything(),
+      ),
+    );
+    await expect.element(page.getByText(/^Antwort an/)).not.toBeInTheDocument();
+  });
+
+  it("keeps a reply chosen since", async () => {
+    setReplyTarget(`c${channel}`, {
+      ...answered,
+      id: "m2",
+      author: { id: "u3", name: "Cem", avatar_url: null },
+    });
+    const { field } = await renderComposer();
+    handle.current!.takeBack(unsent({ content: "Älter", reply }));
+    await expect.element(field).toHaveValue("Älter");
+    await expect.element(page.getByText(/^Antwort an Cem/)).toBeVisible();
+  });
+
+  it("stays where it is when its files have no room here", async () => {
+    const { field } = await renderComposer();
+    await userEvent.upload(
+      document.querySelector("input[type=file]")!,
+      Array.from({ length: 9 }, (_, n) => picture(`${n}.png`)),
+    );
+    await expect.element(list().getByRole("listitem")).toHaveLength(9);
+    const attempt = unsent({
+      content: "Älter",
+      files: [picture("a.png"), picture("b.png")],
+    });
+    saveAttempt(attempt);
+    handle.current!.takeBack(attempt);
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent("Sende oder entferne zuerst, was hier angehängt ist.");
+    await expect.element(list().getByRole("listitem")).toHaveLength(9);
+    await expect.element(field).toHaveValue("");
+    expect(Object.keys(usePendingMessages.getState().attempts)).toEqual([
+      attempt.id,
+    ]);
   });
 });
