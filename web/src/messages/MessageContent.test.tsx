@@ -50,6 +50,20 @@ describe("message content", () => {
     );
   });
 
+  it("colours code in a known language, in search hits too", () => {
+    const code = '<span class="lr-code-keyword">const </span>a';
+    expect(html("```js\nconst a\n```")).toContain(
+      `<code data-lang="js">${code}</code>`,
+    );
+    expect(html("```js\nconst a\n```", false)).toContain(
+      `<code>${code}</code>`,
+    );
+    for (const lang of ["brainfuck\n", ""])
+      expect(html(`\`\`\`${lang}const a\`\`\``)).toMatch(
+        /<code[^>]*>const a<\/code>/,
+      );
+  });
+
   it("escapes HTML instead of rendering it", () => {
     const out = html('<img src=x onerror="alert(1)"> **<b>x</b>**');
     expect(out).not.toContain("<img");
@@ -60,7 +74,8 @@ describe("message content", () => {
 
   it("renders code blocks with a copy button and keeps their text as is", () => {
     const out = html("```js\n**x** https://a.example\n```");
-    expect(out).toContain(
+    // Besides its colours.
+    expect(out.replace(/<span class="lr-code-\w+">|<\/span>/g, "")).toContain(
       '<code data-lang="js">**x** https://a.example</code>',
     );
     expect(out).toMatch(/<button[^>]*>.*<span>Kopieren<\/span>.*<\/button>/);

@@ -623,6 +623,30 @@ span.lr-md-codeblock {
   max-height: 8em;
   overflow: hidden;
 }
+.lr-code-keyword {
+  color: var(--lr-code-keyword);
+}
+.lr-code-string {
+  color: var(--lr-code-string);
+}
+.lr-code-comment {
+  color: var(--lr-code-comment);
+}
+.lr-code-number {
+  color: var(--lr-code-number);
+}
+.lr-code-function {
+  color: var(--lr-code-function);
+}
+.lr-code-punctuation {
+  color: var(--lr-code-punctuation);
+}
+.lr-code-inserted {
+  color: var(--lr-online-text);
+}
+.lr-code-deleted {
+  color: var(--lr-danger);
+}
 .lr-md-codeblock-bar {
   display: flex;
   justify-content: space-between;

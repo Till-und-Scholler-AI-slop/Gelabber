@@ -19,6 +19,7 @@ import { useCurrentLocale } from "../i18n/locale.ts";
 import { isPlainClick } from "../components/plainClick.ts";
 import { copyText } from "../servers/clipboard.ts";
 import { ownOrigin, parseAppLink } from "./appLinks.ts";
+import { codeTokens } from "./codeTokens.ts";
 import { emojiRuns, isJumbo } from "./emojiText.ts";
 import { confirmLeaving } from "./externalLinks.tsx";
 import { loadEmojiTitles, noTitle, useEmojiTitles } from "./emojiTitles.ts";
@@ -434,6 +435,21 @@ function CodeBlock({
   const tc = useT(common);
   const { copied, flash } = useCopied();
   const [failed, setFailed] = useState(false);
+  // Plain spans, built again only when the code changes, as the rest of the
+  // message's text is.
+  const code = useMemo(
+    () =>
+      codeTokens(lang, text).map(({ kind, text }, n) =>
+        kind ? (
+          <span key={n} className={`lr-code-${kind}`}>
+            {text}
+          </span>
+        ) : (
+          text
+        ),
+      ),
+    [lang, text],
+  );
   useEffect(() => {
     if (!failed) return;
     const timer = window.setTimeout(() => setFailed(false), COPIED_MS);
@@ -442,7 +458,7 @@ function CodeBlock({
   if (!interactive)
     return (
       <span className="lr-md-codeblock">
-        <code>{text}</code>
+        <code>{code}</code>
       </span>
     );
   return (
@@ -470,7 +486,7 @@ function CodeBlock({
         </button>
       </div>
       <pre>
-        <code data-lang={lang ?? undefined}>{text}</code>
+        <code data-lang={lang ?? undefined}>{code}</code>
       </pre>
     </div>
   );
