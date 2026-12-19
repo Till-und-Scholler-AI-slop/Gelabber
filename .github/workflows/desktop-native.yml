@@ -167,9 +167,11 @@ jobs:
         run: |
           set -euo pipefail
           .github/workflows/scripts/apt-install.sh ninja-build python3-venv
-          cargo build --locked --manifest-path desktop/Cargo.toml -p gelabber-media-core
-          build=$(ls -d desktop/target/debug/build/gelabber-media-core-*/out/build | head -n 1)
-          python3 desktop/packaging/third-party-notices.py --webrtc-src /mnt/webrtc/src --core-build "$build"
+          # The core's OUT_DIR, from cargo's report on its build script.
+          out="$(cargo build --locked --manifest-path desktop/Cargo.toml -p gelabber-media-core \
+            --message-format=json-render-diagnostics |
+            jq -r 'select(.reason == "build-script-executed" and (.package_id | contains("gelabber-media-core"))) | .out_dir')"
+          python3 desktop/packaging/third-party-notices.py --webrtc-src /mnt/webrtc/src --core-build "$out/build"
           notices=desktop/packaging/native/THIRD-PARTY-NOTICES.txt
           if git diff --quiet -- "$notices"; then
             echo "Third-party notices ($notices): unchanged." >> "$GITHUB_STEP_SUMMARY"
