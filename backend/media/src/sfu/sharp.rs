@@ -285,7 +285,9 @@ impl Sfu {
                         continue;
                     };
                     let (engine, transport) = (engine.clone(), transport.clone());
+                    let mut shared = engine.floors.lock().await;
                     if transport.closed() {
+                        shared.remove(&id);
                         floors.remove(&id);
                         continue;
                     }
@@ -297,9 +299,12 @@ impl Sfu {
                         .await
                     {
                         Ok(()) if floor == 0 => {
+                            shared.remove(&id);
                             floors.remove(&id);
                         }
                         Ok(()) => {
+                            shared.insert(id, floor);
+                            drop(shared);
                             floors.insert(id, (engine, transport, floor));
                         }
                         // The last applied floor stays recorded, so the

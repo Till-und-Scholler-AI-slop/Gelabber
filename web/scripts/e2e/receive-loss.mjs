@@ -31,8 +31,11 @@ export const STEP_DOWN_MS = 15_000;
 export const RECOVERY_MS = 60_000;
 // How long the other viewer holds the top spatial and temporal layer before
 // the loss. A viewer without loss can still step down while its estimate
-// ramps up: one did 3.6 s after it got there, none did later
-// (docs/v0.23-receive-loss-ramp-up-measurement.md, GEL-652). The lossy viewer
+// ramps up: one did 3.6 s after it got there
+// (docs/v0.23-receive-loss-ramp-up-measurement.md, GEL-652). Later steps came
+// from mediasoup's own bandwidth probes, and the SFU takes those back
+// (docs/v0.24-estimate-dip-measurement.md, GEL-668): one that still happens
+// fails the row, with the server's estimates in its evidence. The lossy viewer
 // does not hold it: its estimate would grow, and it then stepped down after
 // up to 11 s of loss, once not within STEP_DOWN_MS.
 export const SETTLED_MS = 5_000;
@@ -129,6 +132,7 @@ async function viewerLayer() {
     bytes: row?.bytesReceived ?? null,
     probationBytes: probation?.bytesReceived ?? 0,
     codec: row ? (report.get(row.codecId)?.mimeType ?? null) : null,
+    consumerId: source.consumerId,
     payloadTypes: (source.rtpParameters?.codecs ?? []).map(
       (c) => c.payloadType,
     ),
@@ -168,6 +172,37 @@ export function rampUpMs(history, top) {
       spatial === top.spatial && temporal === top.temporal,
   );
   return arrived ? arrived[2] - history[0][2] : null;
+}
+
+/** What the media server's log says about one viewer (backend/media/src/sfu/
+ * estimate.rs), from `from` on and in milliseconds since `zero`: its
+ * transport's download estimate and the bitrate its streams ask for (kbit/s),
+ * its consumer's score and its layers. Null without a line about it. */
+export function viewerRecord(log, consumerId, zero, from) {
+  const lines = log.split("\n").flatMap((line) => {
+    if (!line.includes('"viewer ')) return [];
+    const { message, timestamp, ...fields } = JSON.parse(line);
+    return [{ message, at: Date.parse(timestamp), ...fields }];
+  });
+  const transport = lines.find((l) => l.consumer === consumerId)?.transport;
+  if (!transport) return null;
+  const rows = (message, mine, columns) =>
+    lines
+      .filter((l) => l.message === message && l.at >= from && mine(l))
+      .map((l) => [l.at - zero, ...columns(l)]);
+  const own = (l) => l.consumer === consumerId;
+  return {
+    estimates: rows(
+      "viewer estimate",
+      (l) => l.transport === transport,
+      (l) => [l.estimate, l.desired].map((bps) => Math.round(bps / 1_000)),
+    ),
+    scores: rows("viewer score", own, (l) => [l.score]),
+    layers: rows("viewer layer", own, (l) => [
+      l.spatial ?? null,
+      l.temporal ?? null,
+    ]),
+  };
 }
 
 /** Follows one viewer across a phase, sample by sample: `holds` must hold
@@ -397,6 +432,15 @@ async function measure(h, f, options, viewers) {
     lossyAfter?.observe(l);
     return l;
   }
+  // Why the server moved a viewer (GEL-668). Null on a media server this run
+  // did not start, whose log it cannot read.
+  const serverRecord = async () => {
+    const log = await h.faultRuntime?.media?.readLog();
+    if (!log) return null;
+    const record = (s) =>
+      viewerRecord(log, s.consumerId, lossAt, lossAt - SETTLED_MS);
+    return { lossy: record(before.lossy), other: record(before.other) };
+  };
   const evidence = async (error, extra) => {
     if (error instanceof CheckFailure)
       error.metrics = {
@@ -411,6 +455,7 @@ async function measure(h, f, options, viewers) {
           await nativeEvaluate(f.owner, publisherLayers),
         ),
         timeline,
+        serverRecord: await serverRecord(),
       };
     throw error;
   };
@@ -490,6 +535,7 @@ async function measure(h, f, options, viewers) {
     // What each layer carried from the start of the loss to the step down.
     sentKbps,
     timeline,
+    serverRecord: await serverRecord(),
     limitation:
       "one host, a UDP relay that drops every third video RTP packet to one viewer; no WAN or load claim",
   };
