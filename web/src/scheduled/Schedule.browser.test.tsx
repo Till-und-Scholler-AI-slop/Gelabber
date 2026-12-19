@@ -274,6 +274,7 @@ describe("the composer", () => {
     await page
       .getByRole("textbox", { name: "Beschreibung (Alt-Text)" })
       .fill("Ein Hund");
+    await page.getByRole("checkbox", { name: "Als Spoiler markieren" }).click();
     await button("Speichern").click();
     await field().fill("Ich ");
     const from = Date.now();
@@ -291,6 +292,7 @@ describe("the composer", () => {
           content: "Ich",
           attachment_ids: ["upload-1", "upload-2"],
           attachment_descriptions: { "upload-2": "Ein Hund" },
+          attachment_spoilers: { "upload-2": true },
           reply_to: "m1",
           reply_mention: true,
         },

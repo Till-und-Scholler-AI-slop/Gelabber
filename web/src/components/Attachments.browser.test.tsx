@@ -27,10 +27,13 @@ import "../theme/startup.ts";
 import "../index.css";
 import { scopeGeneration } from "../auth/scope.ts";
 import { useSession } from "../auth/store.ts";
+import { useInterfacePreferences } from "../interface/preferences.ts";
 import { applyMessageDeleted } from "../messages/queries.ts";
+import { ModeratesHere } from "../messages/spoilers.ts";
 import type { Attachment } from "../messages/types.ts";
 import { AttachmentList, SmallAttachments } from "./Attachments.tsx";
 import { MessagePane } from "./MessagePane.tsx";
+import { OpenViewer } from "./openViewer.ts";
 import { setPlaybackSpeed } from "./playbackSpeed.ts";
 import "./chat.css";
 
@@ -516,5 +519,142 @@ describe("the speed of a video (GEL-128)", () => {
     await expect
       .element(page.getByRole("button", { name: /Wiedergabegeschwindigkeit/ }))
       .not.toBeInTheDocument();
+  });
+});
+
+describe("a spoiler (GEL-112)", () => {
+  const PICTURE =
+    "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='200'/>";
+  const opened = vi.fn();
+  const shot = (id: string, spoiler = false): Attachment => ({
+    id,
+    filename: `${id}.png`,
+    description: `Szene ${id}`,
+    content_type: "image/png",
+    size: 2048,
+    width: 300,
+    height: 200,
+    spoiler,
+  });
+  const covers = () => page.getByRole("button", { name: "Spoiler anzeigen" });
+  const link = (id: string) =>
+    page.getByRole("link", { name: `Szene ${id} vergrößern` });
+  const show = (attachments: Attachment[], moderates = false) =>
+    render(
+      <ModeratesHere.Provider value={moderates}>
+        <OpenViewer.Provider value={opened}>
+          <AttachmentList attachments={attachments} />
+        </OpenViewer.Provider>
+      </ModeratesHere.Provider>,
+    );
+  beforeEach(() => {
+    media.video = PICTURE;
+    opened.mockClear();
+  });
+  afterEach(() =>
+    useInterfacePreferences.getState().patch({ spoilers: "click" }),
+  );
+
+  it("hides a picture until it is clicked, and only then opens it large", async () => {
+    const { container } = await show([shot("a", true)]);
+    await expect.element(covers()).toMatchTextContent("Spoiler");
+    expect(container.innerHTML).not.toMatch(/Szene|a\.png/);
+    const image = container.querySelector("img")!;
+    expect(getComputedStyle(image).filter).toContain("blur");
+    const before = container.querySelector("button")!.getBoundingClientRect();
+    await covers().click();
+    expect(opened).not.toHaveBeenCalled();
+    await expect.element(covers()).not.toBeInTheDocument();
+    // The picture keeps its box, and the keyboard its place.
+    const after = link("a").element().getBoundingClientRect();
+    expect([after.width, after.height]).toEqual([before.width, before.height]);
+    expect(
+      document.activeElement!.contains(link("a").element()) &&
+        document.activeElement !== document.body,
+    ).toBe(true);
+    await link("a").click();
+    expect(opened).toHaveBeenCalledOnce();
+  });
+
+  it("is stepped past in the viewer while it is covered", async () => {
+    await show([shot("a"), shot("b", true), shot("c")]);
+    const gallery = () =>
+      (opened.mock.lastCall![0] as { gallery: { id: string }[] }).gallery.map(
+        ({ id }) => id,
+      );
+    await link("a").click();
+    expect(gallery()).toEqual(["a", "c"]);
+    await covers().click();
+    await link("a").click();
+    expect(gallery()).toEqual(["a", "b", "c"]);
+  });
+
+  it("covers the last tile for a picture past it", async () => {
+    const ids = ["a", "b", "c", "d", "e", "f", "g"];
+    await show(ids.map((id) => shot(id, id === "g")));
+    await covers().click();
+    await page.getByRole("link", { name: /Szene f/ }).click();
+    expect(
+      (opened.mock.lastCall![0] as { gallery: unknown[] }).gallery,
+    ).toHaveLength(7);
+  });
+
+  it("keeps the name of any other file behind the word", async () => {
+    const { container } = await show([
+      {
+        id: "x",
+        filename: "wer-stirbt.pdf",
+        content_type: "application/pdf",
+        size: 2048,
+        spoiler: true,
+      },
+    ]);
+    await expect.element(covers()).toMatchTextContent("Spoiler");
+    expect(container.innerHTML).not.toContain("wer-stirbt");
+    await covers().click();
+    await expect.element(page.getByText("wer-stirbt.pdf")).toBeVisible();
+  });
+
+  it("covers the files of a search hit as well", async () => {
+    const { container } = await render(
+      <OpenViewer.Provider value={opened}>
+        <SmallAttachments
+          attachments={[
+            shot("a", true),
+            shot("b"),
+            {
+              id: "x",
+              filename: "wer-stirbt.mp4",
+              content_type: "video/mp4",
+              size: 2048,
+              spoiler: true,
+            },
+          ]}
+        />
+      </OpenViewer.Provider>,
+    );
+    await expect.element(link("b")).toBeVisible();
+    expect(covers().elements()).toHaveLength(2);
+    expect(container.innerHTML).not.toMatch(/Szene a|wer-stirbt/);
+    expect(container.querySelector("video")).toBeNull();
+    await covers().first().click();
+    await expect.element(link("a")).toBeVisible();
+    expect(opened).not.toHaveBeenCalled();
+    await covers().click();
+    await expect.element(page.getByText("wer-stirbt.mp4")).toBeVisible();
+  });
+
+  it("shows without a click where the setting says so", async () => {
+    const { patch } = useInterfacePreferences.getState();
+    patch({ spoilers: "moderated" });
+    const theirs = await show([shot("a", true)]);
+    await expect.element(covers()).toBeVisible();
+    await theirs.unmount();
+    const ours = await show([shot("a", true)], true);
+    await expect.element(link("a")).toBeVisible();
+    await ours.unmount();
+    patch({ spoilers: "always" });
+    await show([shot("a", true)]);
+    await expect.element(link("a")).toBeVisible();
   });
 });

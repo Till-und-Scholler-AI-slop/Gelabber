@@ -21,7 +21,7 @@
   { "draft": "/spoiler a|", "send": "||a\\|||" },
   { "draft": "/spoiler C:\\", "send": "||C:\\\\||" },
   { "draft": "/spoiler er sagt\n> b", "send": "||er sagt\n\\> b||" },
-  { "draft": "/spoiler ```js\na```", "send": "||\\`\\`\\`js\na\\`\\`\\`||" },
+  { "draft": "/spoiler ```js\na```", "send": "||```js\na```||" },
   {
     "draft": "/spoiler https://a.example/x",
     "send": "||https://a.example/x||"

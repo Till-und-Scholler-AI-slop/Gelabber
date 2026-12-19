@@ -186,11 +186,13 @@ function formatted(
 ): Plan {
   const inner = text.trim();
   if (!inner) return { kind: "incomplete" };
-  const whole = JSON.stringify([
-    { type: "paragraph", children: [{ type, children: parseInline(inner) }] },
-  ]);
-  const mark = marks.find(
-    (mark) => JSON.stringify(parseMessage(mark + inner + mark)) === whole,
+  const whole = [
+    [{ type: "paragraph", children: [{ type, children: parseInline(inner) }] }],
+    // Around a code block a spoiler holds blocks; nothing else does.
+    [{ type, blocks: parseMessage(inner) }],
+  ].map((blocks) => JSON.stringify(blocks));
+  const mark = marks.find((mark) =>
+    whole.includes(JSON.stringify(parseMessage(mark + inner + mark))),
   );
   if (mark) return { kind: "send", text: mark + inner + mark };
   return {

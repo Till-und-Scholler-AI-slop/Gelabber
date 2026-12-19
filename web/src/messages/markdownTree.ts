@@ -18,6 +18,8 @@ function block(node: Block): string {
           [inline(item.children), ...item.lists.map(subList)].join(" "),
         ),
       );
+    case "spoiler":
+      return `spoiler{${tree(node.blocks)}}`;
     case "codeblock":
       return `codeblock(${node.lang ?? ""} ${JSON.stringify(node.text)})`;
     default:

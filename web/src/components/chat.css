@@ -890,6 +890,78 @@ span.lr-md-codeblock {
   color: inherit;
   cursor: auto;
 }
+/* Around a code block: its frame and its tokens' own colours go as well. */
+.lr-md-spoiler.is-block {
+  display: block;
+  padding: 2px 8px;
+  margin: 4px 0;
+}
+.lr-md-spoiler.is-block:not(.lr-md-spoiler-shown) > * {
+  visibility: hidden;
+}
+
+/* A spoiler file, or the card of a link in a spoiler, until it is revealed
+   (components/SpoilerCover.tsx, GEL-112). */
+.lr-spoiler-cover {
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+}
+.lr-spoiler-cover :is(img, video) {
+  filter: blur(28px) brightness(0.7);
+  pointer-events: none;
+}
+.lr-spoiler-label {
+  font-weight: 700;
+}
+:is(.lr-attachment-image, .lr-attachment-media, .overview-shared__picture)
+  > .lr-spoiler-label {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgb(14 14 16 / 0.84);
+  color: #f2f2f2;
+  font-size: 13px;
+  line-height: 1.3;
+}
+.lr-attachment-file.lr-spoiler-cover > .lr-spoiler-label {
+  color: inherit;
+  font-size: inherit;
+}
+/* "+N" leaves the middle to the label. */
+.lr-spoiler-cover > .lr-attachment-more {
+  inset: 6px 6px auto auto;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgb(0 0 0 / 0.6);
+  font-size: 13px;
+}
+.lr-spoiler-file,
+.lr-preview-spoiler {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 100%;
+}
+:is(.lr-spoiler-file, .lr-preview-spoiler, .lr-picture):focus {
+  outline: none;
+}
+/* A button whose width has a percentage gives its parent no width. */
+.lr-picture:has(> .lr-spoiler-cover) {
+  width: 100%;
+}
+.lr-preview-spoiler:has(> .lr-spoiler-cover) {
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+}
+.lr-preview-spoiler > .lr-preview-remove {
+  position: static;
+}
 
 /* Link previews (components/LinkPreviews.tsx). */
 .lr-previews {
@@ -1125,7 +1197,7 @@ button.lr-preview-video:focus-visible .lr-preview-play {
   color: var(--lr-muted);
   opacity: 0;
 }
-.lr-preview:hover .lr-preview-remove,
+:is(.lr-preview, .lr-preview-spoiler):hover .lr-preview-remove,
 .lr-preview-remove:focus-visible {
   opacity: 1;
 }
@@ -1416,6 +1488,22 @@ video.lr-preview-media {
 }
 .lr-composer-attachment.is-removed :is(img, p:first-child) {
   opacity: 0.55;
+}
+/* Room for the checkbox's label beside a picture. */
+.lr-message-edit-files .lr-composer-attachment {
+  max-width: min(100%, 300px);
+}
+.lr-message-edit-spoiler.ui-choice-row {
+  gap: 6px;
+  margin-top: 2px;
+}
+.lr-message-edit-spoiler .ui-check {
+  width: 16px;
+  height: 16px;
+}
+.lr-message-edit-spoiler .ui-choice-text {
+  font-size: 12px;
+  font-weight: 400;
 }
 .lr-delete-question {
   display: grid;
@@ -2710,7 +2798,7 @@ video.lr-preview-media {
   font-size: 13px;
   font-weight: 600;
 }
-.lr-composer-attachment p:last-child {
+.lr-composer-attachment p:last-of-type {
   font-size: 11px;
   color: var(--lr-muted);
 }

@@ -24,6 +24,14 @@ describe("interface preferences", () => {
     expect(parsePreferences({ emoticons: true }).emoticons).toBe(true);
   });
 
+  it("shows spoilers on a click unless another choice was made (GEL-112)", () => {
+    expect(parsePreferences({ emoticons: true }).spoilers).toBe("click");
+    expect(parsePreferences({ spoilers: "never" }).spoilers).toBe("click");
+    expect(parsePreferences({ spoilers: "moderated" }).spoilers).toBe(
+      "moderated",
+    );
+  });
+
   it("scales the interface by an eighth per step", () => {
     expect(UI_SCALES).toEqual({ compact: 1, standard: 1.125, large: 1.25 });
   });

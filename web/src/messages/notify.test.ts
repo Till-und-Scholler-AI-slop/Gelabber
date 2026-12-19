@@ -195,6 +195,17 @@ describe("message toast rules", () => {
     );
   });
 
+  it("names a spoiler file only as one (GEL-112)", () => {
+    const files = [
+      { id: "a", filename: "tod.png", content_type: "image/png", size: 1 },
+      { id: "b", filename: "b.txt", content_type: "text/plain", size: 1 },
+    ];
+    const hidden = files.map((file) => ({ ...file, spoiler: file.id === "b" }));
+    expect(messagePreview({ attachments: files }, "")).toBe("Datei");
+    expect(messagePreview({ attachments: hidden }, "")).toBe("Spoiler");
+    expect(messagePreview({ attachments: hidden }, "Schaut")).toBe("Schaut");
+  });
+
   it("addresses a notification tap to the conversation and nothing else", () => {
     const channel = conversationPath(false, "srv-1", "c-1");
     const dm = conversationPath(true, "dm-1", "dm-1");

@@ -170,6 +170,18 @@
     ]
   },
   {
+    "what": "a spoiler around a code block holds both",
+    "runs": [
+      ["", "x "],
+      ["mark", "||"],
+      ["spoiler", "a"],
+      ["mark", "```"],
+      ["spoiler code", "c"],
+      ["mark", "```||"],
+      ["", " y"]
+    ]
+  },
+  {
     "what": "an address keeps its underscores",
     "runs": [
       ["", "https://x.org/a_b_c* "],

@@ -1342,6 +1342,20 @@
       ]
     },
     {
+      "name": "attachment-spoiler",
+      "path": "/s/{home}/c/{musik}",
+      "user": "lena",
+      "actions": [
+        {
+          "say": "jonas musik spoiler=image=community-banner.png Das Ende: ||```\nalle tanzen\n```||"
+        },
+        {
+          "wait": 2000
+        }
+      ],
+      "mask": [[356, 511, 400, 200]]
+    },
+    {
       "name": "channel-live-hint",
       "path": "/s/{home}/c/{allgemein}",
       "user": "lena",

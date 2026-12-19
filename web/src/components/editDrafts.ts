@@ -11,14 +11,15 @@ import {
   type MentionMember,
 } from "../messages/mentions.ts";
 import type { ServerEmoji } from "../servers/types.ts";
+import { NO_FILE_EDIT, type FileEdit } from "../messages/api.ts";
 import type { MessageEdit } from "../messages/queries.ts";
 import { asGif, type Message } from "../messages/types.ts";
 
 type EditDraft = {
   channelId: string;
   text: string;
-  /** Attachments that go when it is saved (GEL-108). */
-  removed?: readonly string[];
+  /** What becomes of the message's files when it is saved. */
+  files?: FileEdit;
 };
 
 type EditDraftState = {
@@ -37,23 +38,20 @@ export function useEditDraft(messageId: string): string | undefined {
   return useEditDrafts((state) => state.byMessage[messageId]?.text);
 }
 
-const NONE: readonly string[] = [];
-
-/** The attachments the message's open edit takes off. */
-export function useRemovedAttachments(messageId: string): readonly string[] {
-  return useEditDrafts((state) => state.byMessage[messageId]?.removed ?? NONE);
+/** What the message's open edit does to its files. */
+export function useFileEdit(messageId: string): FileEdit {
+  return useEditDrafts(
+    (state) => state.byMessage[messageId]?.files ?? NO_FILE_EDIT,
+  );
 }
 
-/** Says which attachments the message's open edit takes off. */
-export function setRemovedAttachments(
-  messageId: string,
-  removed: readonly string[],
-): void {
+/** Says what the message's open edit does to its files. */
+export function setFileEdit(messageId: string, files: FileEdit): void {
   useEditDrafts.setState((state) => {
     const draft = state.byMessage[messageId];
     if (!draft) return state;
     return {
-      byMessage: { ...state.byMessage, [messageId]: { ...draft, removed } },
+      byMessage: { ...state.byMessage, [messageId]: { ...draft, files } },
     };
   });
 }
@@ -182,12 +180,12 @@ export function saveEdit(edit: EditMutation, id: string) {
   return (
     content: string,
     failed: () => void,
-    removed: readonly string[] = [],
+    files: FileEdit = NO_FILE_EDIT,
   ): void => {
     // A save that fails after an account switch stays closed: reopening it
     // would show the old account's text to the next one.
     const generation = scopeGeneration();
-    void edit.mutateAsync({ id, content, removed }).catch(() => {
+    void edit.mutateAsync({ id, content, files }).catch(() => {
       if (scopeGeneration() === generation) failed();
     });
   };

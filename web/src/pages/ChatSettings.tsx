@@ -4,14 +4,18 @@ import { Modal } from "../components/Modal.tsx";
 import { EmojiPickerLoader } from "../components/ReactionBar.tsx";
 import { SettingsGroup } from "../components/SettingsGroup.tsx";
 import { TypingStyleSetting } from "../components/TypingStyleSetting.tsx";
+import { RadioCard } from "../components/ui/RadioCard.tsx";
 import { Switch } from "../components/ui/Switch.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
-import { useInterfacePreferences } from "../interface/preferences.ts";
+import {
+  SPOILER_CHOICES,
+  useInterfacePreferences,
+} from "../interface/preferences.ts";
 
 /** Settings area "Chat" (GEL-344): what happens to a message being
- * written, what a double tap reacts with (GEL-100), and how others see
- * that this account writes (GEL-81). */
+ * written, what a double tap reacts with (GEL-100), how others see that
+ * this account writes (GEL-81), and when spoilers show (GEL-112). */
 export function ChatSettings() {
   const t = useT(settings);
   const preferences = useInterfacePreferences();
@@ -30,6 +34,20 @@ export function ChatSettings() {
       </SettingsGroup>
       <DefaultReactionSetting />
       <TypingStyleSetting />
+      <SettingsGroup title={t("chat.spoilers")} scope="device">
+        <div className="settings-choice-cards">
+          {SPOILER_CHOICES.map((choice) => (
+            <RadioCard
+              key={choice}
+              name="spoilers"
+              label={t(`chat.spoilers.${choice}`)}
+              checked={preferences.spoilers === choice}
+              onChange={() => preferences.patch({ spoilers: choice })}
+            />
+          ))}
+        </div>
+        <p className="settings-hint">{t("chat.spoilersHint")}</p>
+      </SettingsGroup>
     </>
   );
 }
