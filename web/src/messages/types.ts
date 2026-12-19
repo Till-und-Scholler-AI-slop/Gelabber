@@ -107,8 +107,11 @@ export function replyExcerpt(content: string): string {
   return `${cut}…`;
 }
 
+/** The preview of a message that is there: its author is known. */
+export type AnsweredMessage = Reply & Required<Pick<Reply, "author">>;
+
 /** The preview a reply to `original` shows before the server answers. */
-export function replyTo(original: Message): Reply {
+export function replyTo(original: Message): AnsweredMessage {
   return {
     id: original.id,
     deleted: false,

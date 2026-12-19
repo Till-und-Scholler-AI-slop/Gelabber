@@ -1368,6 +1368,7 @@ fn paint_editor(ui: &mut Ui, cx: &RowCx, rect: Rect, edit: Editing, actions: &mu
                 .inner
         })
         .inner;
+    super::field_menu::show(ui, &output);
     if let Some(range) = output.cursor_range {
         let caret = (range.primary.index == range.secondary.index).then_some(range.primary.index.0);
         if caret != state.last_caret {
@@ -2010,6 +2011,39 @@ mod tests {
         type_text(&mut harness, "@to");
         assert_eq!(harness.state().suggestions().len(), 2);
         assert_eq!(harness.state().height, before + 75.0 + 6.0);
+    }
+
+    /// GEL-342: the editor has the text field's menu too.
+    #[test]
+    fn a_right_click_in_the_editor_opens_its_menu() {
+        use egui_kittest::kittest::Queryable as _;
+        let mut harness = editor();
+        let field = harness
+            .ctx
+            .read_response(editor_id(Uuid::from_u128(9)))
+            .expect("the field");
+        harness.hover_at(field.rect.center());
+        harness.step();
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos: field.rect.center(),
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.step();
+        }
+        harness.run_steps(2);
+        for label in ["Ausschneiden", "Kopieren", "Einfügen"] {
+            harness.get_by_label(label);
+        }
+        harness.get_by_label("Alles auswählen").click();
+        harness.run_steps(3);
+        // Selected, and the keyboard is back: what is pasted replaces it.
+        harness.event(egui::Event::Paste("Tschüss".into()));
+        harness.run_steps(2);
+        assert_eq!(harness.state().draft, "Tschüss");
+        assert_eq!(harness.state().saves(), 0);
     }
 
     #[test]

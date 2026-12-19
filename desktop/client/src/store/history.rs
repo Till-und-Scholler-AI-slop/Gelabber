@@ -29,6 +29,11 @@ impl ChannelMessages {
         self.messages.iter().find(|m| m.id == id)
     }
 
+    /// Whether `id` was deleted here while the app ran.
+    pub fn was_deleted(&self, id: Uuid) -> bool {
+        self.deleted.contains(&id)
+    }
+
     /// Inserts or updates by id; a stale copy never replaces a newer one.
     /// Clears the pending row its nonce names.
     pub fn upsert(&mut self, message: Message) {

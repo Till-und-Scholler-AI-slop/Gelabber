@@ -6,14 +6,16 @@
 use std::collections::HashMap;
 
 use egui::{Color32, Rect, Sense, Stroke, StrokeKind, TextBuffer, Ui, Vec2, pos2, vec2};
-use gelabber_client::OutgoingFile;
+use gelabber_client::{ApiError, MessageContext, OutgoingFile};
 use gelabber_i18n::chat as texts;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::attachments::format_size;
 use super::files;
 use super::mentions::{self, Member, Suggestion};
 use crate::icons::{self, Icon};
+use crate::task::Pending;
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
@@ -32,6 +34,8 @@ const DRAFT_MIN_CAP: f32 = 160.0;
 pub struct ComposerState {
     pub draft: String,
     pub reply: Option<Replying>,
+    /// Asks the server for the message a stored draft answers.
+    pub reply_check: Option<ReplyCheck>,
     pub files: Vec<OutgoingFile>,
     /// The files left out last, and why (`fileError`).
     pub file_error: Option<String>,
@@ -167,8 +171,17 @@ pub struct ComposerInput<'a> {
     pub limits: gelabber_client::AttachmentLimits,
 }
 
+/// What a restart keeps of a composer: the text and what it answers
+/// (GEL-342).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Unsent {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<Replying>,
+}
+
 /// The message the composer answers (issue #251).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Replying {
     pub id: Uuid,
     pub author_id: Uuid,
@@ -192,6 +205,26 @@ impl Replying {
         gelabber_client::ReplyTo {
             id: self.id,
             mention: self.notify,
+        }
+    }
+}
+
+/// Whether the message a stored draft answers is still there. Until the
+/// server says that it is gone, the reply bar shows the stored name.
+pub struct ReplyCheck {
+    /// The message asked about: another reply started since needs no check.
+    pub message: Uuid,
+    pub request: Option<Pending<Result<MessageContext, ApiError>>>,
+    /// When to ask again after a failure (no connection).
+    pub again_at: Option<std::time::Instant>,
+}
+
+impl ReplyCheck {
+    pub fn of(reply: &Replying) -> Self {
+        Self {
+            message: reply.id,
+            request: None,
+            again_at: None,
         }
     }
 }
@@ -1041,6 +1074,7 @@ pub fn show(
                 .inner
         })
         .inner;
+    super::field_menu::show(ui, &output);
     // The web's textarea is labelled "Nachricht an #channel".
     let _ = output
         .response
@@ -1945,6 +1979,218 @@ mod tests {
         key(&mut harness, egui::Key::Escape);
         assert!(state.borrow().file_error.is_none());
         assert!(state.borrow().reply.is_some());
+        key(&mut harness, egui::Key::Escape);
+        assert!(state.borrow().reply.is_none());
+    }
+
+    /// The right button pressed and let go at `pos`, as a mouse does.
+    fn right_click_at<S>(harness: &mut egui_kittest::Harness<'_, S>, pos: egui::Pos2) {
+        harness.hover_at(pos);
+        harness.step();
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.step();
+        }
+        harness.run_steps(2);
+    }
+
+    /// Picks `label` in the open menu; what it asks the window for.
+    fn pick(harness: &mut egui_kittest::Harness<'_>, label: &str) -> Vec<egui::ViewportCommand> {
+        harness.get_by_label(label).click();
+        let mut asked = Vec::new();
+        for _ in 0..4 {
+            harness.step();
+            for viewport in harness.output().viewport_output.values() {
+                asked.extend(viewport.commands.iter().cloned());
+            }
+        }
+        asked.retain(|command| {
+            matches!(
+                command,
+                egui::ViewportCommand::RequestCut
+                    | egui::ViewportCommand::RequestCopy
+                    | egui::ViewportCommand::RequestPaste
+            )
+        });
+        asked
+    }
+
+    fn selection(harness: &egui_kittest::Harness<'_>) -> std::ops::Range<usize> {
+        let range = egui::TextEdit::load_state(&harness.ctx, edit_id(Uuid::nil()))
+            .and_then(|s| s.cursor.char_range())
+            .expect("a caret");
+        let (a, b) = (range.primary.index.0, range.secondary.index.0);
+        a.min(b)..a.max(b)
+    }
+
+    fn is_disabled(harness: &egui_kittest::Harness<'_>, label: &str) -> bool {
+        harness.get_by_label(label).accesskit_node().is_disabled()
+    }
+
+    const MENU: [&str; 4] = ["Ausschneiden", "Kopieren", "Einfügen", "Alles auswählen"];
+
+    /// A composer with "Hallo Welt", its caret at the end.
+    fn hallo_welt() -> std::cell::RefCell<ComposerState> {
+        std::cell::RefCell::new(ComposerState {
+            draft: "Hallo Welt".into(),
+            focus: true,
+            ..ComposerState::default()
+        })
+    }
+
+    /// GEL-342: a right click opens the field's menu; entries that do not
+    /// apply are disabled.
+    #[test]
+    fn a_right_click_in_the_composer_opens_its_menu() {
+        let members: Vec<Member> = Vec::new();
+        let state = std::cell::RefCell::new(ComposerState::default());
+        let mut harness = composer(&state, &members);
+        harness.run_steps(2);
+        let field = harness.ctx.read_response(edit_id(Uuid::nil())).unwrap();
+        right_click_at(&mut harness, field.rect.center());
+        assert_eq!(
+            MENU.map(|label| is_disabled(&harness, label)),
+            [true, true, false, true]
+        );
+        // A disabled entry does nothing.
+        assert!(pick(&mut harness, "Kopieren").is_empty());
+        harness.get_by_label("Kopieren");
+        key(&mut harness, egui::Key::Escape);
+        assert!(harness.query_by_label("Kopieren").is_none());
+
+        // With a text and nothing selected there is something to select.
+        state.borrow_mut().draft = "Hallo Welt".into();
+        right_click_at(&mut harness, field.rect.center());
+        assert_eq!(
+            MENU.map(|label| is_disabled(&harness, label)),
+            [true, true, false, false]
+        );
+    }
+
+    /// The right click keeps the selection it lands on, and the events the
+    /// window answers the entries with work on it.
+    #[test]
+    fn the_menu_cuts_copies_and_pastes_the_selection() {
+        let members: Vec<Member> = Vec::new();
+        let state = hallo_welt();
+        let mut harness = composer(&state, &members);
+        harness.run_steps(3);
+        let field = harness.ctx.read_response(edit_id(Uuid::nil())).unwrap();
+        // "Hallo Welt" begins at the field's padding.
+        let on_text = field.rect.left_top() + vec2(20.0, 17.0);
+        right_click_at(&mut harness, on_text);
+        assert!(pick(&mut harness, "Alles auswählen").is_empty());
+        assert_eq!(selection(&harness), 0..10);
+
+        right_click_at(&mut harness, on_text);
+        assert!(!is_disabled(&harness, "Kopieren"));
+        assert_eq!(
+            pick(&mut harness, "Kopieren"),
+            [egui::ViewportCommand::RequestCopy]
+        );
+        assert_eq!(selection(&harness), 0..10);
+        harness.event(egui::Event::Copy);
+        harness.step();
+        assert!(
+            harness
+                .output()
+                .platform_output
+                .commands
+                .iter()
+                .any(|c| matches!(c, egui::OutputCommand::CopyText(text) if text == "Hallo Welt"))
+        );
+
+        right_click_at(&mut harness, on_text);
+        assert_eq!(
+            pick(&mut harness, "Ausschneiden"),
+            [egui::ViewportCommand::RequestCut]
+        );
+        harness.event(egui::Event::Cut);
+        harness.run_steps(2);
+        assert_eq!(state.borrow().draft, "");
+
+        right_click_at(&mut harness, on_text);
+        assert_eq!(
+            pick(&mut harness, "Einfügen"),
+            [egui::ViewportCommand::RequestPaste]
+        );
+        harness.event(egui::Event::Paste("Guten Tag".into()));
+        harness.run_steps(2);
+        assert_eq!(state.borrow().draft, "Guten Tag");
+    }
+
+    /// A right click beside the selection moves the caret there: what is
+    /// pasted lands where the click was.
+    #[test]
+    fn a_right_click_beside_the_selection_moves_the_caret() {
+        let members: Vec<Member> = Vec::new();
+        let state = hallo_welt();
+        let mut harness = composer(&state, &members);
+        harness.run_steps(3);
+        for _ in 0..4 {
+            harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowLeft);
+        }
+        harness.run_steps(2);
+        assert_eq!(selection(&harness), 6..10);
+        let field = harness.ctx.read_response(edit_id(Uuid::nil())).unwrap();
+        right_click_at(&mut harness, field.rect.left_top() + vec2(6.0, 17.0));
+        assert!(is_disabled(&harness, "Kopieren"));
+        pick(&mut harness, "Einfügen");
+        harness.event(egui::Event::Paste("Na, ".into()));
+        harness.run_steps(2);
+        assert_eq!(state.borrow().draft, "Na, Hallo Welt");
+    }
+
+    /// Like Strg+V: a picture becomes an attachment.
+    #[test]
+    fn the_menu_pastes_a_picture_as_an_attachment() {
+        let members: Vec<Member> = Vec::new();
+        let state = hallo_welt();
+        let mut harness = composer(&state, &members);
+        harness.run_steps(3);
+        let field = harness.ctx.read_response(edit_id(Uuid::nil())).unwrap();
+        right_click_at(&mut harness, field.rect.center());
+        assert_eq!(
+            pick(&mut harness, "Einfügen"),
+            [egui::ViewportCommand::RequestPaste]
+        );
+        harness.event(egui::Event::PasteImage(std::sync::Arc::new(
+            egui::ColorImage::filled([2, 2], Color32::RED),
+        )));
+        harness.run_steps(2);
+        loaded(&mut harness, &state);
+        assert_eq!(state.borrow().files.len(), 1);
+        assert_eq!(state.borrow().draft, "Hallo Welt");
+    }
+
+    /// Esc closes the menu alone; the reply stays until the next one, and
+    /// the field has the keyboard again.
+    #[test]
+    fn escape_closes_the_field_menu_before_the_reply() {
+        let members: Vec<Member> = Vec::new();
+        let state = hallo_welt();
+        state.borrow_mut().reply = Some(Replying {
+            id: Uuid::from_u128(9),
+            author_id: Uuid::from_u128(2),
+            author_name: "Jonas".into(),
+            notify: true,
+        });
+        let mut harness = composer(&state, &members);
+        harness.run_steps(3);
+        harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F10);
+        harness.run_steps(3);
+        harness.get_by_label("Einfügen");
+        key(&mut harness, egui::Key::Escape);
+        assert!(harness.query_by_label("Einfügen").is_none());
+        assert!(state.borrow().reply.is_some());
+        harness.event(egui::Event::Text("!".into()));
+        harness.run_steps(2);
+        assert_eq!(state.borrow().draft, "Hallo Welt!");
         key(&mut harness, egui::Key::Escape);
         assert!(state.borrow().reply.is_none());
     }

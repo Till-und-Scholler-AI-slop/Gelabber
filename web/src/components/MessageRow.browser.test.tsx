@@ -34,7 +34,7 @@ import {
   useEmojiUsage,
 } from "../messages/emojiUsage.ts";
 import { resetQuickReactionsForTests } from "../messages/quickReactions.ts";
-import { resetReplyTargets, useReplyTargets } from "../messages/replyTarget.ts";
+import { bindDraftAccount, loadDraft } from "../messages/drafts.ts";
 import type { Message } from "../messages/types.ts";
 import {
   resetPendingMessages,
@@ -70,7 +70,7 @@ const message: Message = {
 beforeEach(() => {
   clipboard.copyText.mockClear();
   // Both outlive the row, as they do when it scrolls out of view.
-  resetReplyTargets();
+  bindDraftAccount(null);
   resetEditDrafts();
   useSession.setState({
     status: "authenticated",
@@ -172,8 +172,8 @@ describe("message menu", () => {
     await userEvent.click(more);
     await userEvent.click(menu.getByRole("menuitem", { name: "Antworten" }));
     await expect.element(menu).not.toBeInTheDocument();
-    expect(useReplyTargets.getState().byChannel.c1).toMatchObject({
-      message: { id: "m1" },
+    expect(loadDraft("u1", "c1").reply).toMatchObject({
+      original: { id: "m1" },
       notify: true,
     });
   });
@@ -184,8 +184,8 @@ describe("message menu", () => {
     await userEvent.keyboard("{Shift>}");
     await userEvent.click(menu.getByRole("menuitem", { name: "Antworten" }));
     await userEvent.keyboard("{/Shift}");
-    expect(useReplyTargets.getState().byChannel.c1).toMatchObject({
-      message: { id: "m1" },
+    expect(loadDraft("u1", "c1").reply).toMatchObject({
+      original: { id: "m1" },
       notify: false,
     });
   });
@@ -254,7 +254,7 @@ describe("message menu", () => {
     expect(clipboard.copyText).toHaveBeenCalledExactlyOnceWith(
       "Treffen wir uns um acht?",
     );
-    expect(useReplyTargets.getState().byChannel.c1).toBeUndefined();
+    expect(loadDraft("u1", "c1").reply).toBeUndefined();
   });
 
   it("copies a link to the message from „Link kopieren“, also where nothing else is offered", async () => {
@@ -919,18 +919,17 @@ describe("hover bar", () => {
     barButtons().map((button) => button.getAttribute("aria-label"));
 
   it("answers from the bar, without notifying with Shift held (GEL-228)", async () => {
-    resetReplyTargets();
     const { screen } = await renderRow();
     const reply = screen.getByRole("button", { name: "Antworten" });
     await expect
       .element(reply)
       .toHaveAttribute("title", "Antworten (Umschalt: ohne Benachrichtigung)");
     await userEvent.click(reply);
-    expect(useReplyTargets.getState().byChannel.c1?.notify).toBe(true);
+    expect(loadDraft("u1", "c1").reply?.notify).toBe(true);
     await userEvent.keyboard("{Shift>}");
     await userEvent.click(reply);
     await userEvent.keyboard("{/Shift}");
-    expect(useReplyTargets.getState().byChannel.c1?.notify).toBe(false);
+    expect(loadDraft("u1", "c1").reply?.notify).toBe(false);
   });
 
   it("starts with three quick reactions", async () => {

@@ -10,6 +10,7 @@ pub(crate) mod content;
 mod context;
 mod emoji;
 mod emoji_usage;
+mod field_menu;
 mod files;
 mod gif;
 mod header;
@@ -33,7 +34,7 @@ mod actions;
 mod overlays;
 mod pages;
 
-use actions::{go_back, here, jump_to, pane_quick, row_action, settle_edit};
+use actions::{go_back, here, jump_to, pane_quick, row_action, settle_edit, settle_reply};
 use overlays::overlays;
 #[cfg(test)]
 use overlays::{MenuEntry, MenuRights, menu_entries};
@@ -55,7 +56,8 @@ use crate::widgets::Presence;
 /// The composer's text field in a channel (the floating view's tests).
 #[cfg(test)]
 pub(crate) use composer::edit_id as composer_field;
-use composer::{ComposerAction, ComposerInput, ComposerState};
+use composer::{ComposerAction, ComposerInput, ComposerState, ReplyCheck};
+pub use composer::{Replying, Unsent};
 use mentions::Member;
 use pane::{ListAction, ListInput, PaneState, Start};
 use row::RowAction;
@@ -220,15 +222,19 @@ pub fn switch_account(ctx: &egui::Context, user: Uuid) {
     }
 }
 
-/// The unsent texts per conversation (messages/drafts.ts keeps them across
-/// restarts; the desktop app stores them).
-pub fn drafts(ctx: &egui::Context) -> HashMap<Uuid, String> {
+/// The unsent texts per conversation with what they answer
+/// (messages/drafts.ts keeps them across restarts; the desktop app stores
+/// them).
+pub fn drafts(ctx: &egui::Context) -> HashMap<Uuid, Unsent> {
     chat_state(ctx)
         .lock()
         .composers
         .iter()
         .filter(|(_, c)| !c.draft.is_empty())
-        .map(|(id, c)| (*id, c.draft.clone()))
+        .map(|(id, c)| {
+            let (text, reply) = (c.draft.clone(), c.reply.clone());
+            (*id, Unsent { text, reply })
+        })
         .collect()
 }
 
@@ -256,14 +262,16 @@ pub fn editing(ctx: &egui::Context) -> bool {
         .is_some_and(|pane| pane.editing.is_some())
 }
 
-/// Puts stored texts back where this run has none yet.
-pub fn restore_drafts(ctx: &egui::Context, drafts: HashMap<Uuid, String>) {
+/// Puts stored drafts back where this run has none yet.
+pub fn restore_drafts(ctx: &egui::Context, drafts: HashMap<Uuid, Unsent>) {
     let state = chat_state(ctx);
     let mut chat = state.lock();
-    for (channel, text) in drafts {
+    for (channel, unsent) in drafts {
         let composer = chat.composers.entry(channel).or_default();
         if composer.draft.is_empty() {
-            composer.draft = text;
+            composer.draft = unsent.text;
+            composer.reply_check = unsent.reply.as_ref().map(ReplyCheck::of);
+            composer.reply = unsent.reply;
         }
     }
 }
@@ -622,6 +630,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         }),
     };
     let composer_state = chat.composers.entry(channel).or_default();
+    settle_reply(ui.ctx(), composer_state, client, channel);
     // A message request (#563): the peer's waits for an answer in a bar
     // instead of the composer; the user's own says what may still go.
     let incoming = conv

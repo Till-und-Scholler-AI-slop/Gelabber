@@ -22,7 +22,8 @@ import { ApiError } from "../api/client.ts";
 import { altTextOf } from "./altText.ts";
 import { notifyDroppedMentions } from "./droppedMentions.ts";
 import { fieldMessage } from "../auth/rules.ts";
-import { refreshReplyTarget, type ReplyTarget } from "./replyTarget.ts";
+import type { ReplyTarget } from "./drafts.ts";
+import { refreshReplyTarget } from "./replyTarget.ts";
 import { refreshBlocks } from "../blocks/queries.ts";
 import { countRequestSend } from "../dms/queries.ts";
 import {
@@ -80,7 +81,7 @@ import type {
   MessagePage,
 } from "./types.ts";
 import { isMessage, reportMalformed } from "../api/wire.ts";
-import { asPreviewList, asReply, replyTo } from "./types.ts";
+import { asPreviewList, asReply } from "./types.ts";
 
 export const messageKeys = {
   channel: (userId: string, generation: number, channelId: string) =>
@@ -475,7 +476,7 @@ export async function sendMessageAttempt(
       files: input.gif ? [] : (input.files ?? []),
       uploadedIds: [],
       gif: input.gif,
-      reply: input.replyTo ? replyTo(input.replyTo.message) : undefined,
+      reply: input.replyTo?.original,
       replyMention: input.replyTo?.notify ?? true,
       createdAt: Date.now(),
       status: "sending",
@@ -1162,7 +1163,7 @@ export function applyMessageEdited(
     message.id,
     message,
   );
-  refreshReplyTarget(channelId, message.id, message);
+  refreshReplyTarget(userId, channelId, message.id, message);
 }
 
 /** WS / optimistic delete: drop the row, keep page cursors. */
@@ -1185,7 +1186,7 @@ export function applyMessageDeleted(
     refreshReplies(applyMessageChanges(pages, [change]), messageId, null),
   );
   refreshSideReplies(client, userId, generation, channelId, messageId, null);
-  refreshReplyTarget(channelId, messageId, null);
+  refreshReplyTarget(userId, channelId, messageId, null);
 }
 
 /**

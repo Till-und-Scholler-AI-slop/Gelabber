@@ -1,14 +1,14 @@
 import { QueryClient, type InfiniteData } from "@tanstack/react-query";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
+import { useSession } from "../auth/store.ts";
+import { loadDraft } from "./drafts.ts";
 import { isContinued, refreshReplies } from "./pages.ts";
 import { applyMessageDeleted, applyMessageEdited } from "./queries.ts";
 import {
   refreshReplyTarget,
-  resetReplyTargets,
   setReplyNotify,
   setReplyTarget,
-  useReplyTargets,
 } from "./replyTarget.ts";
 import {
   REPLY_EXCERPT_MAX,
@@ -35,6 +35,25 @@ function msg(id: string, extra: Partial<Message> = {}): Message {
   };
 }
 
+const target = (channelId: string) => loadDraft("me", channelId).reply;
+
+beforeEach(() => {
+  useSession.setState({
+    status: "authenticated",
+    user: {
+      id: "me",
+      email: "me@example.com",
+      name: "Ich",
+      username: "ich",
+      username_chosen: true,
+      avatar_url: null,
+      created_at: "2026-01-01T00:00:00.000Z",
+      locale: "de",
+    },
+  });
+  setReplyTarget("c1", null);
+});
+
 describe("replies", () => {
   it("cuts the excerpt like the server", () => {
     expect(replyExcerpt("hallo\n  welt")).toBe("hallo welt");
@@ -54,31 +73,27 @@ describe("replies", () => {
   });
 
   it("ends the composer's reply when the original is deleted", () => {
-    resetReplyTargets();
     setReplyTarget("c1", msg("o", { content: "alt" }));
-    refreshReplyTarget("c1", "other", null);
-    expect(useReplyTargets.getState().byChannel.c1?.message.id).toBe("o");
-    refreshReplyTarget("c1", "o", msg("o", { content: "neu" }));
-    expect(useReplyTargets.getState().byChannel.c1?.message.content).toBe(
-      "neu",
-    );
-    refreshReplyTarget("c1", "o", null);
-    expect(useReplyTargets.getState().byChannel.c1).toBeUndefined();
+    refreshReplyTarget("me", "c1", "other", null);
+    expect(target("c1")?.original.id).toBe("o");
+    refreshReplyTarget("me", "c1", "o", msg("o", { content: "neu" }));
+    expect(target("c1")?.original.excerpt).toBe("neu");
+    refreshReplyTarget("me", "c1", "o", null);
+    expect(target("c1")).toBeUndefined();
   });
 
   it("keeps the reply bar's notify switch while the original changes (GEL-228)", () => {
-    resetReplyTargets();
     setReplyTarget("c1", msg("o", { content: "alt" }), false);
-    expect(useReplyTargets.getState().byChannel.c1?.notify).toBe(false);
-    refreshReplyTarget("c1", "o", msg("o", { content: "neu" }));
-    expect(useReplyTargets.getState().byChannel.c1).toMatchObject({
+    expect(target("c1")?.notify).toBe(false);
+    refreshReplyTarget("me", "c1", "o", msg("o", { content: "neu" }));
+    expect(target("c1")).toMatchObject({
       notify: false,
-      message: { content: "neu" },
+      original: { excerpt: "neu" },
     });
     setReplyNotify("c1", true);
-    expect(useReplyTargets.getState().byChannel.c1?.notify).toBe(true);
+    expect(target("c1")?.notify).toBe(true);
     setReplyNotify("c2", true);
-    expect(useReplyTargets.getState().byChannel.c2).toBeUndefined();
+    expect(target("c2")).toBeUndefined();
   });
 
   it("builds the optimistic preview from the original", () => {

@@ -11,10 +11,16 @@ vi.mock("../messages/queries.ts", async (importOriginal) => ({
 vi.mock("../gifs/queries.ts", () => ({
   useGifStatus: () => ({ data: { enabled: false } }),
 }));
+const server = vi.hoisted(() => ({ messageContext: vi.fn() }));
+vi.mock("../messages/search.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../messages/search.ts")>()),
+  messageContext: server.messageContext,
+}));
 // The real check measures this machine's emoji font.
 vi.mock("./emojiSupport.ts", () => ({ useMissingEmoji: () => new Set() }));
 
 import { createRef } from "react";
+import { ApiError } from "../api/client.ts";
 import { useSession } from "../auth/store.ts";
 import {
   bindEmojiUsageAccount,
@@ -235,7 +241,7 @@ describe("composer sending", () => {
     await userEvent.keyboard("Ich{Enter}");
     expect(sent.mutate.mock.calls[0]![0]).toMatchObject({
       content: "Ich",
-      replyTo: { message: answered, notify: true },
+      replyTo: { original: { id: "m1" }, notify: true },
     });
     await expect.element(banner).not.toBeInTheDocument();
   });
@@ -253,7 +259,7 @@ describe("composer sending", () => {
     await userEvent.keyboard("Leise{Enter}");
     expect(sent.mutate.mock.calls[0]![0]).toMatchObject({
       content: "Leise",
-      replyTo: { message: answered, notify: false },
+      replyTo: { original: { id: "m1" }, notify: false },
     });
   });
 
@@ -270,6 +276,83 @@ describe("composer sending", () => {
     });
     await expect.element(screen.getByText(/^Antwort an Ada/)).toBeVisible();
     expect(screen.getByRole("switch").query()).toBeNull();
+  });
+
+  // GEL-342: the draft as a reload finds it in the storage.
+  describe("a stored reply draft", () => {
+    const stored = () => `gelabber:chat-draft:u1:c${channel}`;
+    const bar = (name = "") =>
+      page.getByText(new RegExp(`^Antwort an ${name}`));
+    const keep = (name = "Bea") =>
+      localStorage.setItem(
+        stored(),
+        JSON.stringify({
+          text: "Ich",
+          at: Date.now(),
+          reply: { id: "m1", author: { id: "u2", name }, notify: false },
+        }),
+      );
+    beforeEach(() => {
+      server.messageContext.mockReset();
+    });
+
+    it("comes back as a reply with its switch, under the author's current name", async () => {
+      server.messageContext.mockResolvedValue({
+        target_id: "m1",
+        messages: [answered],
+        before: "",
+        after: "",
+      });
+      keep("Beate");
+      const { field } = await renderComposer();
+      await expect.element(field).toHaveValue("Ich");
+      await expect.element(bar("Bea ")).toBeVisible();
+      await expect.element(page.getByRole("switch")).not.toBeChecked();
+      await userEvent.click(field);
+      await userEvent.keyboard("{Enter}");
+      expect(sent.mutate.mock.calls[0]![0]).toMatchObject({
+        content: "Ich",
+        replyTo: {
+          original: { id: "m1", excerpt: "Wer kommt mit?" },
+          notify: false,
+        },
+      });
+      expect(localStorage.getItem(stored())).toBeNull();
+    });
+
+    it.each([
+      ["deleted", new ApiError("not_found", 404, "")],
+      ["not readable", new ApiError("forbidden", 403, "")],
+    ])("is a normal message once the original is %s", async (_, gone) => {
+      server.messageContext.mockRejectedValue(gone);
+      keep();
+      const { field } = await renderComposer();
+      await expect.element(bar()).not.toBeInTheDocument();
+      await expect.element(field).toHaveValue("Ich");
+      expect(localStorage.getItem(stored())).not.toContain("reply");
+    });
+
+    it("stays a reply while the server cannot be asked", async () => {
+      server.messageContext.mockRejectedValue(new ApiError("network", 0, ""));
+      keep();
+      await renderComposer();
+      await vi.waitFor(() => expect(server.messageContext).toHaveBeenCalled());
+      await expect.element(bar("Bea ")).toBeVisible();
+    });
+
+    it("drops only the reply on Escape, in the storage too", async () => {
+      server.messageContext.mockReturnValue(new Promise(() => {}));
+      keep();
+      const { field } = await renderComposer();
+      await userEvent.click(field);
+      await userEvent.keyboard("{Escape}");
+      await expect.element(bar()).not.toBeInTheDocument();
+      await expect.element(field).toHaveValue("Ich");
+      expect(JSON.parse(localStorage.getItem(stored())!)).toEqual({
+        text: "Ich",
+        at: expect.any(Number) as number,
+      });
+    });
   });
 
   it("sends nothing while the field is empty or blank", async () => {
