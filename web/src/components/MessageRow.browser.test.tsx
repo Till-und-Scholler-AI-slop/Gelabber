@@ -652,6 +652,34 @@ describe("emoji by name in the editor (GEL-344)", () => {
       "Treffen wir uns um acht? 😀 🎉 `:tada:`",
     );
   });
+
+  it("keeps the order of what is typed right after a pick", async () => {
+    const { screen } = await renderRow();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Nachricht bearbeiten" }),
+    );
+    const editor = screen.getByRole("combobox", {
+      name: "Nachricht bearbeiten",
+    });
+    await expect.element(editor).toHaveFocus();
+    await userEvent.keyboard(" :grinsendes_g");
+    await expect
+      .element(screen.getByRole("listbox", { name: "Emojis" }))
+      .toBeVisible();
+    // No frame is drawn between the pick and the next key.
+    const held: FrameRequestCallback[] = [];
+    const frame = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback) => held.push(callback));
+    try {
+      await userEvent.keyboard("{Tab}a");
+    } finally {
+      frame.mockRestore();
+    }
+    for (const callback of held) callback(performance.now());
+    await userEvent.keyboard("b");
+    await expect.element(editor).toHaveValue("Treffen wir uns um acht? 😀 ab");
+  });
 });
 
 describe("the editor's emoji button (GEL-188)", () => {

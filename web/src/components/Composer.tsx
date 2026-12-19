@@ -16,6 +16,7 @@ import {
   type Ref,
   type RefObject,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   setReplyNotify,
   setReplyTarget,
@@ -289,12 +290,12 @@ export function Composer({
   const suggestions = useSuggestions(
     draft,
     (text, caret) => {
-      setDraft(text);
+      // At once: a key typed before the next frame would land first, and the
+      // caret then jump back before it.
+      flushSync(() => setDraft(text));
+      composerInput.current?.setSelectionRange(caret, caret);
       setPasted(null);
       onDraftChange?.(text);
-      requestAnimationFrame(() =>
-        composerInput.current?.setSelectionRange(caret, caret),
-      );
     },
     commands,
   );
