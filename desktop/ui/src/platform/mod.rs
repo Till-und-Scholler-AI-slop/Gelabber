@@ -4,6 +4,7 @@
 //! global push-to-talk key, and the update check. The binary owns one
 //! [`Platform`] and calls it every pass; parity runs go without one.
 
+pub mod account_file;
 pub mod accounts;
 pub mod aumid;
 pub mod files;
