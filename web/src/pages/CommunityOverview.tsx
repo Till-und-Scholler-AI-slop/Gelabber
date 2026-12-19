@@ -88,7 +88,12 @@ import { can } from "../servers/permissions.ts";
 import { channelOrder } from "../servers/rows.ts";
 import { listSharedFiles, type SharedFile } from "../servers/sharedFiles.ts";
 import { useActiveHold } from "../servers/timeout.ts";
-import type { ServerDetail } from "../servers/types.ts";
+import type { ServerDetail, ServerEmoji } from "../servers/types.ts";
+import {
+  NO_SERVER_EMOJI,
+  ServerEmojiContext,
+  useServerEmoji,
+} from "../components/serverEmojiContext.ts";
 import {
   EMPTY_LIVE,
   EMPTY_OCCUPANCY,
@@ -129,7 +134,11 @@ export function CommunityOverview({ server }: { server: ServerDetail }) {
             <Calls server={server} />
             <Streams server={server} />
             {missed.cards.length > 0 ? (
-              <Missed server={server} missed={missed} />
+              <ServerEmojiContext.Provider
+                value={server.emoji ?? NO_SERVER_EMOJI}
+              >
+                <Missed server={server} missed={missed} />
+              </ServerEmojiContext.Provider>
             ) : null}
           </div>
           <Shared server={server} shownMessages={missed.shownMessages} />
@@ -766,7 +775,13 @@ export function MissedChannel({
                 <span className="overview-card__preview-author">
                   {personName(last.author)}:
                 </span>{" "}
-                {linePreview(last, members, roles, knownChannels)}
+                {linePreview(
+                  last,
+                  members,
+                  roles,
+                  knownChannels,
+                  server.emoji ?? NO_SERVER_EMOJI,
+                )}
               </>
             ) : null}
           </span>
@@ -828,9 +843,16 @@ function linePreview(
   members: readonly MentionMember[],
   roles: readonly MentionRole[],
   channels: readonly LinkedChannel[],
+  emoji: readonly ServerEmoji[],
 ): string {
   return previewText(
-    readableMentions(plainText(message.content), members, roles, channels),
+    readableMentions(
+      plainText(message.content),
+      members,
+      roles,
+      channels,
+      emoji,
+    ),
     (message.attachments ?? []).length > 0,
     Boolean(message.gif),
   );
@@ -919,7 +941,7 @@ function ReplyField({
     avatar_url: user?.avatar_url ?? null,
   });
   const label = t("overview.reply", { channel: channelName });
-  const emojiCodes = useEmojiConversion(text);
+  const emojiCodes = useEmojiConversion(text, useServerEmoji());
   const sendReady = useWhenReady(
     emojiCodes.ready,
     `${channelId} ${text}`,

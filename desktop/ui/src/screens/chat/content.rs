@@ -9,7 +9,8 @@ use std::sync::Arc;
 use egui::cache::{ComputerMut, FrameCache};
 use egui::text::LayoutJob;
 use egui::{
-    Color32, CornerRadius, FontFamily, FontId, Galley, Pos2, Rect, Sense, Stroke, Ui, pos2,
+    Color32, CornerRadius, FontFamily, FontId, Galley, Pos2, Rect, Sense, Stroke, TextureHandle,
+    Ui, pos2,
 };
 use gelabber_client::{RoleColor, ServerDetail};
 use gelabber_i18n::{chat as texts, common};
@@ -20,7 +21,9 @@ use super::emoji::{JUMBO_MAX, emoji_len, only_emoji, title_of};
 use super::link_text::{is_masked, real_address};
 use super::markdown::{Block as MdBlock, Inline, TimeStyle, parse_message};
 use super::mentions::Channels;
+use super::own_emoji::{self, OwnEmoji};
 use crate::icons::{self, Icon};
+use crate::images::ImageState;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
@@ -29,6 +32,11 @@ use crate::widgets::tooltip::{Side, Tooltip};
 pub const BODY: TextStyle = TextStyle::new(14.5, 400.0, 1.5);
 /// A message of only emoji (web `.lr-md-jumbo`, GEL-177): 29px / 1.25.
 pub const JUMBO: TextStyle = TextStyle::new(29.0, 400.0, 1.25);
+/// The same with a server's emoji in it, whose pictures make its lines taller.
+const JUMBO_PICTURES: TextStyle = TextStyle::new(29.0, 400.0, PICTURE);
+/// `.lr-server-emoji`: 1.35em tall, 0.3em of it below the baseline.
+const PICTURE: f32 = 1.35;
+const PICTURE_BELOW: f32 = 0.3;
 /// `0.88em` of the body.
 const MONO_SIZE: f32 = 12.76;
 /// `pre`: 14.5px strut × 1.45, in Blink's 1/64 px layout units.
@@ -70,6 +78,8 @@ pub struct Mentions<'a> {
     /// The author of the message it answers, whom the reply may mention
     /// without a token (GEL-228).
     pub replied: Option<Uuid>,
+    /// The server's own emoji (GEL-349); none where no server is at hand.
+    pub own: Option<OwnEmoji<'a>>,
 }
 
 /// A role as its mentions show it (GEL-107).
@@ -149,6 +159,9 @@ enum Span {
     UnknownChannel,
     /// A time (GEL-338), in Unix seconds.
     Time(i64),
+    /// Holds the place of the picture of one of the server's own emoji
+    /// (GEL-349), among the part's pictures.
+    Picture(usize),
     Link(usize),
     Edited,
 }
@@ -189,6 +202,9 @@ pub struct TextPart {
     /// The emoji in this part's plain text: char range in the block and
     /// tooltip (GEL-177).
     emoji: Vec<((usize, usize), String)>,
+    /// The pictures of the server's own emoji ([`Span::Picture`]), `None`
+    /// while one loads.
+    pictures: Vec<Option<TextureHandle>>,
 }
 
 pub struct CodePart {
@@ -314,8 +330,18 @@ struct Builder<'a> {
     /// Name the emoji of plain text (the chat's rows only).
     titles: bool,
     emoji: Vec<((usize, usize), String)>,
+    pictures: Vec<Picture>,
+    ctx: &'a egui::Context,
     /// Holds a time counted from now.
     relative: bool,
+}
+
+/// A server's emoji in the text: the character that keeps its room, what it
+/// reads as, and its picture, `None` while that loads.
+struct Picture {
+    at: usize,
+    code: String,
+    texture: Option<TextureHandle>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -408,21 +434,59 @@ impl Builder<'_> {
         }
     }
 
+    /// A server's own emoji: its picture where the server has it and it can
+    /// be shown, else `:name:` in the text.
+    fn own_emoji(&mut self, id: Uuid, name: &str, marks: Marks) {
+        let own = self.mentions.own;
+        let Some((emoji, images)) = own.and_then(|own| Some((own.find(id)?, own.images))) else {
+            return self.text(&format!(":{name}:"), marks);
+        };
+        let code = emoji.code();
+        let texture = match images.get(self.ctx, &emoji.url) {
+            ImageState::Ready(texture) => Some(texture),
+            ImageState::Loading => None,
+            ImageState::Failed => return self.text(&code, marks),
+        };
+        let width = own_emoji::width(texture.as_ref(), PICTURE * self.body.size);
+        if marks.spoiler.is_none_or(|(_, shown)| shown) {
+            self.emoji
+                .push(((self.chars, self.chars + 1), code.clone()));
+        }
+        self.pictures.push(Picture {
+            at: self.chars,
+            code,
+            texture,
+        });
+        let span = Span::Picture(self.pictures.len() - 1);
+        // A tab is one character of any width, and rows break at it.
+        let mut format = self.body.format(Color32::TRANSPARENT);
+        format.font_id.size *= width / tab_width(self.ctx, format.clone());
+        let plain = Marks {
+            underline: false,
+            strike: false,
+            ..marks
+        };
+        self.push("\t", format, span, plain);
+    }
+
+    /// Plain text, its searched words marked.
+    fn text(&mut self, t: &str, marks: Marks) {
+        let format = self.style(marks).format(self.color);
+        if self.terms.is_empty() || marks.spoiler.is_some() {
+            return self.push(t, format, Span::Plain, marks);
+        }
+        for (run, matched) in super::search::mark_matches(t, self.terms) {
+            let span = if matched { Span::Match } else { Span::Plain };
+            self.push(run, format.clone(), span, marks);
+        }
+    }
+
     fn inline(&mut self, nodes: &[Inline], marks: Marks) {
         let c = self.theme.c;
         for node in nodes {
             match node {
-                Inline::Text(t) => {
-                    let format = self.style(marks).format(self.color);
-                    if self.terms.is_empty() || marks.spoiler.is_some() {
-                        self.push(t, format, Span::Plain, marks);
-                    } else {
-                        for (run, matched) in super::search::mark_matches(t, self.terms) {
-                            let span = if matched { Span::Match } else { Span::Plain };
-                            self.push(run, format.clone(), span, marks);
-                        }
-                    }
-                }
+                Inline::Text(t) => self.text(t, marks),
+                Inline::Emoji { id, name } => self.own_emoji(*id, name, marks),
                 Inline::Strong(children) => self.inline(
                     children,
                     Marks {
@@ -652,21 +716,35 @@ fn mono_size(body: TextStyle) -> f32 {
     }
 }
 
-/// One paragraph of plain text holding 1 to JUMBO_MAX emoji and nothing
-/// else but spaces, tabs and line breaks (web `isJumbo`). Any markup keeps
-/// text size.
-fn is_jumbo(blocks: &[MdBlock]) -> bool {
+/// How wide a tab of `format` is.
+fn tab_width(ctx: &egui::Context, format: egui::TextFormat) -> f32 {
+    let mut job = LayoutJob::default();
+    job.append("\t", 0.0, format);
+    ctx.fonts_mut(|f| f.layout_job(job)).rect.width().max(1.0)
+}
+
+/// How a message of only emoji is drawn: one paragraph holding 1 to
+/// JUMBO_MAX emoji, those of the server the reader has among them, and
+/// nothing else but spaces, tabs and line breaks (web `isJumbo`). Any markup
+/// keeps text size.
+fn jumbo(blocks: &[MdBlock], own: Option<OwnEmoji>) -> Option<TextStyle> {
     let [MdBlock::Paragraph(nodes)] = blocks else {
-        return false;
+        return None;
     };
-    let mut text = String::new();
+    let (mut count, mut pictures) = (0, false);
     for node in nodes {
-        let Inline::Text(t) = node else {
-            return false;
-        };
-        text.push_str(t);
+        match node {
+            Inline::Text(t) if t.chars().all(char::is_whitespace) => {}
+            Inline::Text(t) => count += only_emoji(t)?,
+            Inline::Emoji { id, .. } if own.is_some_and(|own| own.find(*id).is_some()) => {
+                count += 1;
+                pictures = true;
+            }
+            _ => return None,
+        }
     }
-    only_emoji(&text).is_some_and(|count| count <= JUMBO_MAX)
+    let style = if pictures { JUMBO_PICTURES } else { JUMBO };
+    (1..=JUMBO_MAX).contains(&count).then_some(style)
 }
 
 /// Lays out `content` for a text column `width` wide. `edited` appends the
@@ -746,10 +824,8 @@ fn layout_as(
     // hits and the overview's cards keep their size.
     let body = if hit {
         HIT_BODY
-    } else if is_jumbo(&blocks) {
-        JUMBO
     } else {
-        BODY
+        jumbo(&blocks, mentions.own).unwrap_or(BODY)
     };
     let named = named_tokens(&blocks, mentions);
     let hereish = mentions.everyone
@@ -783,6 +859,8 @@ fn layout_as(
                 terms,
                 titles: !hit,
                 emoji: Vec::new(),
+                pictures: Vec::new(),
+                ctx: ui.ctx(),
                 relative: false,
             };
             b.inline(nodes, Marks::default());
@@ -796,13 +874,20 @@ fn layout_as(
             }
             b.job.wrap.max_width = (width - inset).max(1.0);
             b.job.wrap.break_anywhere = false;
+            let mut block = hide_unread(Block::new(ui, b.job, style), &b.sections);
+            let mut pictures = Vec::new();
+            for Picture { at, code, texture } in b.pictures {
+                block.picture(at, code);
+                pictures.push(texture);
+            }
             TextPart {
-                block: hide_unread(Block::new(ui, b.job, style), &b.sections),
+                block,
                 sections: b.sections,
                 links: b.links,
                 lead: Lead::None,
                 inset,
                 emoji: b.emoji,
+                pictures,
             }
         };
     let mut codes = 0;
@@ -1277,6 +1362,23 @@ impl Laid {
                         }
                     }
                     t.block.paint_selectable(ui, &selection, pos2(left, top));
+                    for section in &t.sections {
+                        let Span::Picture(index) = section.span else {
+                            continue;
+                        };
+                        let shown = section.spoiler.is_none_or(|(_, shown)| shown);
+                        let Some(texture) = t.pictures[index].as_ref().filter(|_| shown) else {
+                            continue;
+                        };
+                        for (r, lo, hi) in extents(&t.block.galley, section.chars) {
+                            let bottom = baseline(r) + PICTURE_BELOW * body.size;
+                            let rect = Rect::from_min_max(
+                                pos2(left + lo, bottom - PICTURE * body.size),
+                                pos2(left + hi, bottom),
+                            );
+                            own_emoji::paint_texture(ui.painter(), texture, rect);
+                        }
+                    }
                     for rect in covers {
                         ui.painter().rect_filled(
                             rect,
@@ -1587,6 +1689,7 @@ mod tests {
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable as _;
 
+    use super::own_emoji::tests::PARTY;
     use super::*;
 
     /// The revealed spoilers and what the clicks asked for.
@@ -1629,6 +1732,7 @@ mod tests {
                     crate::fonts::install(ui.ctx());
                     crate::theme::ensure(ui.ctx());
                     let names = HashMap::new();
+                    let images = own_emoji::tests::pictures(ui.ctx());
                     let mentions = Mentions {
                         names: &names,
                         roles: &roles,
@@ -1638,6 +1742,7 @@ mod tests {
                         mentions: &[],
                         mention_roles: &mention_roles,
                         replied: None,
+                        own: Some(party(&images)),
                     };
                     let laid = layout(ui, &content, 600.0, &mentions, &state.revealed, false);
                     let id = egui::Id::unique("message");
@@ -1658,6 +1763,62 @@ mod tests {
                 },
                 State::default(),
             )
+    }
+
+    /// A server with the emoji `:party:` ([`PARTY`]).
+    fn party(images: &crate::images::Images) -> OwnEmoji<'_> {
+        OwnEmoji {
+            list: &*PARTY,
+            images,
+        }
+    }
+
+    /// GEL-349: a server's emoji is its picture, named as it is called today;
+    /// one the server does not have is the name it was written with. Both
+    /// are read and copied as `:name:`.
+    #[test]
+    fn a_servers_emoji_is_a_picture_where_the_server_has_it() {
+        let (one, two) = (PARTY[0].id, Uuid::from_u128(2));
+        let content = format!("Los <:fest:{one}> und <:weg:{two}>!");
+        with_laid(&content, false, &[], false, |laid| {
+            let PartKind::Text(t) = &laid.parts[0].kind else {
+                panic!("no text");
+            };
+            assert_eq!(t.pictures.len(), 1);
+            assert!(t.pictures[0].is_some());
+            let (at, name) = &t.emoji[0];
+            assert_eq!(name, ":party:");
+            let rows = extents(&t.block.galley, *at);
+            let [(_, left, right)] = rows[..] else {
+                panic!("not on one row");
+            };
+            let height = PICTURE * BODY.size;
+            assert!((right - left - 2.0 * height).abs() < 0.5, "{left} {right}");
+            assert_eq!(laid.height, BODY.line_px());
+        });
+        let mut harness = harness(content);
+        harness.run_steps(2);
+        let text = harness.get_by_label("Los :party: und :weg:!").rect();
+        let (from, to) = (text.left_top() + Vec2::new(0.0, 4.0), text.right_bottom());
+        let [copy, settled] = drag_and_copy(&mut harness, from, to);
+        assert_eq!(copy, ["Los :party: und :weg:!"]);
+        assert_eq!(settled, copy);
+    }
+
+    /// A hidden spoiler tells nothing of the emoji in it.
+    #[test]
+    fn a_servers_emoji_in_a_spoiler_is_hidden() {
+        let content = format!("a ||<:party:{}>||", PARTY[0].id);
+        let named = |revealed: &[usize]| {
+            with_laid(&content, false, revealed, false, |laid| {
+                let PartKind::Text(t) = &laid.parts[0].kind else {
+                    panic!("no text");
+                };
+                (laid.visible_text(), t.emoji.len())
+            })
+        };
+        assert_eq!(named(&[]), ("a ".to_owned(), 0));
+        assert_eq!(named(&[0]), ("a :party:".to_owned(), 1));
     }
 
     /// What the last pass handed to the clipboards: (Ctrl+C, selection).
@@ -1858,6 +2019,7 @@ mod tests {
                 mentions: &[],
                 mention_roles: &[],
                 replied: None,
+                own: None,
             };
             let laid = layout_hit(
                 ui,
@@ -1901,6 +2063,7 @@ mod tests {
                 crate::fonts::install(ui.ctx());
                 crate::theme::ensure(ui.ctx());
                 let names = HashMap::new();
+                let images = own_emoji::tests::pictures(ui.ctx());
                 let mentions = Mentions {
                     names: &names,
                     roles: no_roles(),
@@ -1910,6 +2073,7 @@ mod tests {
                     mentions: &[],
                     mention_roles: &[],
                     replied: None,
+                    own: Some(party(&images)),
                 };
                 let laid = if hit {
                     layout_hit(ui, content, 2000.0, &mentions, &[])
@@ -1995,6 +2159,15 @@ mod tests {
         assert_eq!(height("**👍**"), BODY.line_px());
         let hit = |content: &str| with_laid(content, false, &[], true, |l| l.height);
         assert_eq!(hit("👍"), hit("x"));
+        // Server emoji count too (GEL-349), where the server has them.
+        let party = format!("<:party:{}>", PARTY[0].id);
+        let large = JUMBO_PICTURES.line_px();
+        assert_eq!(height(&format!("👍 {party}")), large);
+        // Twice as wide as high, these fill more than one line.
+        assert_eq!(height(&party.repeat(27)), 2.0 * large);
+        assert!(height(&party.repeat(28)) < large);
+        assert_eq!(height(&format!("{party} ok")), BODY.line_px());
+        assert_eq!(height(&format!("<:weg:{}>", Uuid::nil())), BODY.line_px());
     }
 
     /// "(bearbeitet)" stays on the large emoji's line.
@@ -2108,6 +2281,7 @@ mod tests {
                 mentions,
                 mention_roles,
                 replied,
+                own: None,
             };
             let laid = layout(ui, content, 600.0, &m, &HashSet::new(), false);
             let Some(PartKind::Text(t)) = laid.parts.first().map(|p| &p.kind) else {

@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use egui::Id;
+use gelabber_client::parse_emoji_token;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -161,9 +162,10 @@ fn now_ms() -> i64 {
 }
 
 /// `recordEmojiUse`: counts one use for `account` and queues the file's
-/// write. Nothing is counted for nobody (the nil id of a signed-out app).
+/// write. Nothing is counted for nobody (the nil id of a signed-out app),
+/// nor is a server's own emoji, which the other servers do not have.
 pub fn record(ctx: &egui::Context, account: Uuid, emoji: &str, kind: Use) {
-    if emoji.is_empty() || account.is_nil() {
+    if emoji.is_empty() || account.is_nil() || parse_emoji_token(emoji).is_some() {
         return;
     }
     let usage = with_usage(ctx, account, |usage| {

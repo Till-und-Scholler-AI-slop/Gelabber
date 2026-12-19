@@ -331,6 +331,20 @@ describe("server settings sections", () => {
     );
   });
 
+  // GEL-349: a v0.22 server has no `emoji`; remove in v0.24.
+  it("show Emoji to every member where the server has it", () => {
+    const emoji: ServerDetail["emoji"] = [];
+    const of = (permissions: Permission[]) =>
+      serverSettingsSections({ role: "member", permissions, emoji }, undefined);
+    expect(of([])).toEqual(["emojis", "mitglieder", "gefahrenzone"]);
+    expect(of(["manage_server"]).slice(0, 3)).toEqual([
+      "allgemein",
+      "emojis",
+      "rollen",
+    ]);
+    expect(sections(["manage_server"])).not.toContain("emojis");
+  });
+
   it("show in the anchor row, with Rollen where Rechte was", () => {
     expect(anchors(page(["manage_server", "moderate_members"]))).toEqual([
       "Allgemein",

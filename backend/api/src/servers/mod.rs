@@ -12,6 +12,7 @@
 pub mod access;
 pub mod audit;
 pub mod channel;
+pub mod emoji;
 pub mod export;
 pub mod flags;
 pub mod icon;
@@ -63,6 +64,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/servers/{id}/transfer", post(transfer_server))
         .merge(audit::router())
         .merge(channel::router())
+        .merge(emoji::router())
         .merge(flags::router())
         .merge(icon::router())
         .merge(invite::router())
@@ -197,6 +199,9 @@ pub struct ServerDetail {
     pub members: Vec<Member>,
     /// The server's custom roles, by position. Every member sees them.
     pub roles: Vec<roles::Role>,
+    /// The server's own emoji (GEL-349), by name. Clients before v0.23 do
+    /// not read them.
+    pub emoji: Vec<emoji::Emoji>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -334,11 +339,12 @@ async fn get_server(
 async fn load_detail(db: &PgPool, member: Membership) -> Result<ServerDetail, ApiError> {
     let server_id = member.server.id;
     let owner_id = member.server.owner_id;
-    let (categories, channels, members, roles) = tokio::try_join!(
+    let (categories, channels, members, roles, emoji) = tokio::try_join!(
         channel::list_categories(db, server_id),
         channel::list_channels(db, server_id),
         list_members(db, server_id),
         roles::list(db, server_id),
+        emoji::list(db, server_id),
     )?;
     let (categories, channels) = visible_to(&member, categories, channels);
     let moderates = member.can(Permission::ModerateMembers);
@@ -364,6 +370,7 @@ async fn load_detail(db: &PgPool, member: Membership) -> Result<ServerDetail, Ap
         channels,
         members,
         roles,
+        emoji,
     })
 }
 

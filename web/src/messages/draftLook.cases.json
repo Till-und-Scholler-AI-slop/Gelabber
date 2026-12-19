@@ -265,6 +265,18 @@
     ]
   },
   {
+    "what": "the token of a server's own emoji",
+    "runs": [
+      ["", "a "],
+      ["unit", "<:big_party:6f1c2a52-0a3e-4a54-9d7c-0d3c3f6f7a11>"],
+      ["", " b_"]
+    ]
+  },
+  {
+    "what": "the name of an emoji starts no italics",
+    "runs": [["", ":big_party: und :big_party:"]]
+  },
+  {
     "what": "two units side by side stay two",
     "runs": [
       ["unit", "<t:1700000000:t>"],

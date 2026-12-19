@@ -7,6 +7,8 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
+use uuid::Uuid;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Inline {
     Text(String),
@@ -33,6 +35,12 @@ pub enum Inline {
     Time {
         at: i64,
         style: TimeStyle,
+    },
+    /// `<:name:id>` (GEL-349): a server's own emoji, with the name it had
+    /// when it was written.
+    Emoji {
+        id: Uuid,
+        name: String,
     },
 }
 
@@ -218,7 +226,7 @@ pub enum Piece {
     Strike,
     Spoiler,
     Code,
-    /// A mention, channel or time written as its token.
+    /// A mention, channel, time or server emoji written as its token.
     Token,
     /// `@everyone` or `@here`.
     Keyword,
@@ -964,11 +972,11 @@ fn code_span_end(src: &[char], i: usize, run: usize) -> Option<usize> {
     None
 }
 
-/// The mention, channel or time written in `<…>` at `i` (`tokenAt`), and
-/// its length.
+/// The mention, channel, time or server emoji written in `<…>` at `i`
+/// (`tokenAt`), and its length.
 pub fn token_at(src: &[char], i: usize) -> Option<(Inline, usize)> {
-    if let Some(time) = time_at(src, i) {
-        return Some(time);
+    if let Some(found) = time_at(src, i).or_else(|| emoji_token_at(src, i)) {
+        return Some(found);
     }
     let named = |prefix: &str, node: fn(String) -> Inline| {
         let from = i + prefix.len();
@@ -1005,6 +1013,27 @@ fn time_at(src: &[char], i: usize) -> Option<(Inline, usize)> {
         end += 2;
     }
     (src.get(end) == Some(&'>')).then_some((Inline::Time { at, style }, end + 1 - i))
+}
+
+/// `<:name:id>` at `i`: a name of 2 to 32 letters, digits and `_`.
+fn emoji_token_at(src: &[char], i: usize) -> Option<(Inline, usize)> {
+    if !starts_with(src, i, "<:") {
+        return None;
+    }
+    let from = i + 2;
+    let len = src[from..]
+        .iter()
+        .take_while(|c| c.is_ascii_alphanumeric() || **c == '_')
+        .count();
+    if !(2..=32).contains(&len) || src.get(from + len) != Some(&':') {
+        return None;
+    }
+    let (id, end) = id_at(src, from + len + 1)?;
+    let emoji = Inline::Emoji {
+        id: Uuid::parse_str(&id).ok()?,
+        name: string(&src[from..from + len]),
+    };
+    Some((emoji, end - i))
 }
 
 /// The lower-cased UUID at `from` and where its token ends, the `>`
@@ -1223,7 +1252,7 @@ pub fn links(src: &str) -> Vec<String> {
 }
 
 /// `textOf`: inline text without its marks. A spoiler stays hidden as
-/// `▒▒▒`, and mentions, channels and times stay tokens for
+/// `▒▒▒`, and mentions, channels, times and server emoji stay tokens for
 /// `mentions::readable`.
 fn text_of(nodes: &[Inline], out: &mut String) {
     for node in nodes {
@@ -1243,6 +1272,7 @@ fn text_of(nodes: &[Inline], out: &mut String) {
             }
             Inline::Channel(id) => out.push_str(&format!("<#{id}>")),
             Inline::Time { at, style } => out.push_str(&format!("<t:{at}:{}>", style.mark())),
+            Inline::Emoji { id, name } => out.push_str(&format!("<:{name}:{id}>")),
             Inline::Everyone => out.push_str("@everyone"),
             Inline::Here => out.push_str("@here"),
             Inline::Spoiler(_) => out.push_str("▒▒▒"),
@@ -1326,6 +1356,7 @@ mod tests {
                     Inline::RoleMention(id) => format!("role({id})"),
                     Inline::Channel(id) => format!("channel({id})"),
                     Inline::Time { at, style } => format!("time({at} {})", style.mark()),
+                    Inline::Emoji { id, name } => format!("emoji({name} {id})"),
                     Inline::Everyone => "everyone".to_owned(),
                     Inline::Here => "here".to_owned(),
                     Inline::Strong(c) => wrap("strong", c),

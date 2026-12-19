@@ -7,6 +7,8 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { displayedReactions, reactorNames } from "../messages/reactions.ts";
+import { emojiInWords, parseEmojiToken } from "../messages/serverEmoji.ts";
+import { useServerEmoji } from "./serverEmojiContext.ts";
 import { useMentions } from "./mentionContext.ts";
 import type { Reacting } from "./useReaction.ts";
 import type { Message } from "../messages/types.ts";
@@ -72,12 +74,21 @@ export function ReactionBar({
   const t = useT(chat);
   const { members } = useMentions();
   const addButton = useRef<HTMLButtonElement>(null);
+  const serverEmoji = useServerEmoji();
+  const pictures = new Map(serverEmoji.map(({ id, url }) => [id, url]));
+  // A reaction with an emoji the server no longer has goes with it.
   const reactions = displayedReactions(
     message.reactions,
     userId,
     intent,
     removal,
-  );
+  ).flatMap((reaction) => {
+    const own = parseEmojiToken(reaction.emoji);
+    const picture = own ? pictures.get(own.id) : undefined;
+    if (own && !picture) return [];
+    const name = emojiInWords(reaction.emoji, serverEmoji);
+    return [{ ...reaction, picture, name }];
+  });
   // The moderation menu of one chip, opened by a right click, a held
   // finger or the menu keys; the chip names its emoji.
   const menuAnchor = useRef<HTMLElement | null>(null);
@@ -117,10 +128,14 @@ export function ReactionBar({
       }
     : {};
   const shown = reactions.find(({ emoji }) => emoji === menuEmoji);
-  const menuEntries = (emoji: string, userIds: string[]): MenuEntry[] => [
+  const menuEntries = ({
+    emoji,
+    name,
+    user_ids: userIds,
+  }: (typeof reactions)[number]): MenuEntry[] => [
     {
       kind: "item",
-      label: t("reactions.removeAll", { emoji }),
+      label: t("reactions.removeAll", { emoji: name }),
       icon: "trash",
       danger: true,
       onSelect: () => remove(emoji, null),
@@ -139,7 +154,7 @@ export function ReactionBar({
       className={`lr-reactions${reactions.length === 0 ? " is-empty" : ""}`}
       aria-label={t("reactions.label")}
     >
-      {reactions.map(({ emoji, user_ids }) => {
+      {reactions.map(({ emoji, name, picture, user_ids }) => {
         const mine = user_ids.includes(userId);
         // As the tooltip, also the chip's description for screen readers.
         const who = reactorNames(user_ids, nameOf, userId);
@@ -150,7 +165,7 @@ export function ReactionBar({
             aria-pressed={mine}
             aria-label={t(
               mine ? "reactions.chipMineLabel" : "reactions.chipLabel",
-              { emoji, count: user_ids.length },
+              { emoji: name, count: user_ids.length },
             )}
             title={who ? who[0]!.toUpperCase() + who.slice(1) : undefined}
             // A moderator who may not react (a timeout) still opens the
@@ -175,8 +190,17 @@ export function ReactionBar({
             className={`lr-reaction${mine ? " is-mine" : ""}${popped === emoji ? " is-popping" : ""}`}
             onAnimationEnd={popped === emoji ? popDone : undefined}
           >
+            {picture ? (
+              <img
+                src={picture}
+                alt=""
+                draggable={false}
+                className="lr-server-emoji"
+              />
+            ) : null}
             <span aria-hidden="true">
-              {emoji} {user_ids.length}
+              {picture ? null : `${emoji} `}
+              {user_ids.length}
             </span>
           </button>
         );
@@ -207,8 +231,8 @@ export function ReactionBar({
           open
           onClose={() => setMenuEmoji(null)}
           anchor={menuAnchor}
-          label={t("reactions.menuLabel", { emoji: shown.emoji })}
-          entries={menuEntries(shown.emoji, shown.user_ids)}
+          label={t("reactions.menuLabel", { emoji: shown.name })}
+          entries={menuEntries(shown)}
         />
       ) : null}
       <Modal

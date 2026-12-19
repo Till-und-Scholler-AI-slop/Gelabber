@@ -11,10 +11,13 @@ import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { replaceFirst } from "../messages/commands.ts";
 import { recordEmojiUse } from "../messages/emojiUsage.ts";
+import { emojiOfToday } from "../messages/mentions.ts";
 import { addReaction, hasReacted } from "../messages/reactions.ts";
 import { normaliseContent, validateContent } from "../messages/rules.ts";
+import { reactionKey } from "../messages/serverEmoji.ts";
 import { asGif, type Message } from "../messages/types.ts";
 import { hasText } from "./editDrafts.ts";
+import { useServerEmoji } from "./serverEmojiContext.ts";
 import { notify } from "./toasts.ts";
 
 export type TextCommands = {
@@ -51,6 +54,7 @@ export function useTextCommands({
 }): TextCommands {
   const client = useQueryClient();
   const blocked = useBlockedIds();
+  const serverEmoji = useServerEmoji();
   return {
     replace: (find, by) => {
       const message = items.findLast(
@@ -58,7 +62,11 @@ export function useTextCommands({
       );
       if (!message) return refuse("textCommand.noOwn");
       if (unsent(message)) return refuse("textCommand.unsent");
-      const replaced = replaceFirst(message.content, find, by);
+      const replaced = replaceFirst(
+        emojiOfToday(message.content, serverEmoji),
+        find,
+        by,
+      );
       if (replaced === null) return refuse("textCommand.noMatch");
       const content = normaliseContent(replaced);
       const bare = message.attachments.length === 0 && !asGif(message.gif);
@@ -72,7 +80,7 @@ export function useTextCommands({
       onEdited(message.id);
       return true;
     },
-    react: (emoji) => {
+    react: (picked) => {
       if (!canReact) return refuse("textCommand.noReactions");
       const message = items.findLast(
         (item) => !folds || !blocked.has(item.author.id),
@@ -81,6 +89,7 @@ export function useTextCommands({
       if (unsent(message)) return refuse("textCommand.unsent");
       const scope = takeStamp();
       if (!scope) return false;
+      const emoji = reactionKey(message.reactions, picked);
       if (!hasReacted(client, message, emoji, scope.userId)) {
         addReaction(client, message, emoji, scope);
         recordEmojiUse(emoji, "reaction");

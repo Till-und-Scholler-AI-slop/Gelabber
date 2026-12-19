@@ -125,6 +125,7 @@ export function FlaggedMessages({ server }: { server: ServerDetail }) {
                       members,
                       roles,
                       channels,
+                      server.emoji,
                     )}
                   </blockquote>
                 ) : null}

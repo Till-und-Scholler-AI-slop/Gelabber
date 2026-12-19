@@ -87,21 +87,29 @@ async function prepareImage(
       targetWidth,
       targetHeight,
     );
-    const webp = await toBlob(canvas, "image/webp", 0.85);
-    if (webp?.type === "image/webp") return webp;
-    // No WebP encoder (Safari, WebKitGTK in the Linux app): lossless PNG is
-    // several times larger, so only keep it where transparency needs it.
-    const pixels = context.getImageData(0, 0, targetWidth, targetHeight).data;
-    if (fallbackType(pixels) === "image/jpeg") {
-      const jpeg = await toBlob(canvas, "image/jpeg", 0.85);
-      if (jpeg?.type === "image/jpeg") return jpeg;
-    }
-    const png = await toBlob(canvas, "image/png");
-    if (!png) throw new AvatarImageError("unreadable");
-    return png;
+    const image = await encodeCanvas(canvas, context);
+    if (!image) throw new AvatarImageError("unreadable");
+    return image;
   } finally {
     bitmap.close();
   }
+}
+
+/** The drawn picture as a small file; null when it cannot be encoded. */
+export async function encodeCanvas(
+  canvas: HTMLCanvasElement,
+  context: CanvasRenderingContext2D,
+): Promise<Blob | null> {
+  const webp = await toBlob(canvas, "image/webp", 0.85);
+  if (webp?.type === "image/webp") return webp;
+  // No WebP encoder (Safari, WebKitGTK in the Linux app): lossless PNG is
+  // several times larger, so only keep it where transparency needs it.
+  const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+  if (fallbackType(pixels) === "image/jpeg") {
+    const jpeg = await toBlob(canvas, "image/jpeg", 0.85);
+    if (jpeg?.type === "image/jpeg") return jpeg;
+  }
+  return toBlob(canvas, "image/png");
 }
 
 /**

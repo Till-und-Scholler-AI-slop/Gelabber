@@ -8,6 +8,7 @@ import type { Member, Server, ServerDetail } from "../servers/types.ts";
 
 export type SectionId =
   | "allgemein"
+  | "emojis"
   | "rollen"
   | "einladungen"
   | "sicherheit"
@@ -22,25 +23,25 @@ export type SectionId =
  * The sections the caller sees, in page order. `manage_server` edits the
  * server and its spam limits (Sicherheit, GEL-154); `moderate_members`
  * kicks, bans and so sees the ban list; either reads the audit log
- * (Protokoll, GEL-140); everyone sees the members and can leave. The
- * owner (the listing) and
- * `moderate_members` (the join requests) see Verzeichnis, after
- * Einladungen, once the instance answered whether it runs a directory:
- * switched off, the section only says so (GEL-219). `directory` is that
- * answer, `undefined` while unknown or after a failed check. Flag
+ * (Protokoll, GEL-140); everyone sees the server's own emoji (GEL-349; a
+ * v0.22 server has none, remove in v0.24) and the members, and can leave.
+ * The owner (the listing) and `moderate_members` (the join requests) see
+ * Verzeichnis, after Einladungen, once the instance answered whether it runs
+ * a directory: switched off, the section only says so (GEL-219). `directory`
+ * is that answer, `undefined` while unknown or after a failed check. Flag
  * moderators (`moderate_members` or `manage_messages`) see the flagged
  * messages after it (GEL-136).
  */
 export function serverSettingsSections(
-  server: Pick<Server, "role" | "permissions">,
+  server: Pick<ServerDetail, "role" | "permissions" | "emoji">,
   directory: boolean | undefined,
 ): SectionId[] {
   const manage = can(server, "manage_server");
   const moderate = can(server, "moderate_members");
   return [
-    ...(manage
-      ? (["allgemein", "rollen", "einladungen", "sicherheit"] as const)
-      : []),
+    ...(manage ? (["allgemein"] as const) : []),
+    ...(server.emoji ? (["emojis"] as const) : []),
+    ...(manage ? (["rollen", "einladungen", "sicherheit"] as const) : []),
     ...(directory !== undefined && moderate ? (["verzeichnis"] as const) : []),
     ...(isFlagModerator(server) ? (["gemeldet"] as const) : []),
     "mitglieder",

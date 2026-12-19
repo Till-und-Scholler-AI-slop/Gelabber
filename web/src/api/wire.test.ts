@@ -299,6 +299,18 @@ describe("everything a server sends, filled in", () => {
       ],
     };
     expect(isServerDetail(full)).toBe(true);
+    // GEL-349; a v0.22 server sends none, remove in v0.24.
+    const emoji = {
+      id: "e1",
+      name: "party",
+      url: "/api/server-emoji/s1/e1",
+      uploader_id: null,
+      created_at: "2026-12-19T10:00:00Z",
+    };
+    expect(isServerDetail({ ...full, emoji: [emoji] })).toBe(true);
+    expect(isServerDetail({ ...full, emoji: [{ ...emoji, url: null }] })).toBe(
+      false,
+    );
   });
 
   it("takes a read row with its settings and an account with its card", () => {

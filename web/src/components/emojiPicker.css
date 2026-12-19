@@ -98,6 +98,12 @@ a.lr-emoji-note {
   line-height: 32px;
   cursor: pointer;
 }
+.lr-emoji-cell > img {
+  width: 28px;
+  height: 28px;
+  margin: auto;
+  object-fit: contain;
+}
 .lr-emoji-cell:hover {
   background: var(--lr-hover);
 }

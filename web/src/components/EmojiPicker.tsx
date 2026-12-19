@@ -29,6 +29,9 @@ import {
   rankEmoji,
   useEmojiUsage,
 } from "../messages/emojiUsage.ts";
+import { searchServerEmoji } from "../messages/emojiCodes.ts";
+import { emojiToken } from "../messages/serverEmoji.ts";
+import type { ServerEmoji } from "../servers/types.ts";
 import { dialogFocusWhen } from "./dialogFocus.ts";
 import {
   gridRows,
@@ -48,18 +51,23 @@ import {
   CupIcon,
   FlagIcon,
   HeartIcon,
+  ImageIcon,
   LeafIcon,
   SmileIcon,
   UsersIcon,
 } from "./Icons.tsx";
+import { useServerEmoji } from "./serverEmojiContext.ts";
 import { Input } from "./ui/Input.tsx";
 import { useMediaQuery } from "./useMediaQuery.ts";
 import "./emojiPicker.css";
 
+const SERVER = "server";
 const FREQUENT = "frequent";
 
-/** By section: the data's groups, and the emoji used most. */
+/** By section: the server's own emoji, those used most and the data's
+ * groups. */
 const ICONS: Record<string, typeof SmileIcon> = {
+  [SERVER]: ImageIcon,
   [FREQUENT]: ClockIcon,
   "Gesichter und Gefühle": SmileIcon,
   "Menschen und Körper": UsersIcon,
@@ -74,8 +82,16 @@ const ICONS: Record<string, typeof SmileIcon> = {
 
 const groups = [...new Set(emojiEntries.map((entry) => entry.group))];
 
+/** A server's own emoji has a picture; its `emoji` is the token. */
+type Cell = Glyph & { picture?: string };
 /** `title` null: a search's matches, under no heading. */
-type Section = { id: string; title: string | null; cells: Glyph[] };
+type Section = { id: string; title: string | null; cells: Cell[] };
+
+const ownCell = (emoji: ServerEmoji): Cell => ({
+  emoji: emojiToken(emoji),
+  label: `:${emoji.name}:`,
+  picture: emoji.url,
+});
 
 function inLanguage(names: EmojiNames | null): readonly EmojiEntry[] {
   if (!names) return emojiEntries;
@@ -96,8 +112,9 @@ function inLanguage(names: EmojiNames | null): readonly EmojiEntry[] {
  * The emoji picker of the composer and of the reactions: one grid through
  * all categories, each emoji once and in the chosen skin tone. `keepOpen` is
  * true for a pick with Shift held (click or Enter): the caller then leaves
- * the picker open for the next one. The picker counts no use itself; the
- * caller knows whether a pick inserts, adds a reaction or takes one back.
+ * the picker open for the next one. The server's own emoji come first and
+ * are picked as their token `<:name:id>`. The picker counts no use itself;
+ * the caller knows whether a pick inserts, adds a reaction or takes one back.
  */
 export default function EmojiPicker({
   onSelect,
@@ -109,6 +126,7 @@ export default function EmojiPicker({
   const names = useEmojiNames(useCurrentLocale());
   const entries = useMemo(() => inLanguage(names), [names]);
   const tone = useEmojiTone((state) => state.tone);
+  const serverEmoji = useServerEmoji();
   const id = useId();
   const [query, setQuery] = useState("");
   // Taken once when the picker opens: with Shift it stays open, and a
@@ -139,6 +157,11 @@ export default function EmojiPicker({
       return glyph && !missing.has(emoji) ? [glyph] : [];
     });
     return [
+      {
+        id: SERVER,
+        title: t("picker.server"),
+        cells: serverEmoji.map(ownCell),
+      },
       { id: FREQUENT, title: t("picker.frequent"), cells: frequent },
       ...groups.map((group) => ({
         id: group,
@@ -148,7 +171,7 @@ export default function EmojiPicker({
           .map((entry) => skinIn(entry.skins, tone, missing) ?? entry),
       })),
     ].filter((section) => section.cells.length > 0);
-  }, [entries, names, ranked, tone, missing, t]);
+  }, [serverEmoji, entries, names, ranked, tone, missing, t]);
   const searching = query.trim() !== "";
   const sections = useMemo(
     (): Section[] =>
@@ -157,11 +180,14 @@ export default function EmojiPicker({
             {
               id: "found",
               title: null,
-              cells: findGlyphs(entries, query, tone, missing),
+              cells: [
+                ...searchServerEmoji(serverEmoji, query).map(ownCell),
+                ...findGlyphs(entries, query, tone, missing),
+              ],
             },
           ]
         : browsed,
-    [searching, entries, query, tone, missing, browsed],
+    [searching, serverEmoji, entries, query, tone, missing, browsed],
   );
   const cells = useMemo(
     () => sections.flatMap((section) => section.cells),
@@ -281,7 +307,7 @@ export default function EmojiPicker({
   };
 
   const cell = (index: number) => {
-    const { emoji, label } = cells[index];
+    const { emoji, label, picture } = cells[index];
     return (
       <button
         key={index}
@@ -296,7 +322,11 @@ export default function EmojiPicker({
         }}
         className="lr-emoji-cell"
       >
-        <span aria-hidden="true">{emoji}</span>
+        {picture ? (
+          <img src={picture} alt="" draggable={false} loading="lazy" />
+        ) : (
+          <span aria-hidden="true">{emoji}</span>
+        )}
       </button>
     );
   };

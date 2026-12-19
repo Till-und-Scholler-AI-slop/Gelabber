@@ -87,6 +87,7 @@ import { Input } from "./ui/Input.tsx";
 import { SkeletonRows } from "./ui/Skeleton.tsx";
 import { useAfterSkeleton } from "./ui/useAfterSkeleton.ts";
 import { OpenImage } from "./openImage.ts";
+import { useServerEmoji } from "./serverEmojiContext.ts";
 import { MentionContext } from "./mentionContext.ts";
 import type { ChannelOption } from "../messages/channelLinks.ts";
 import {
@@ -542,10 +543,19 @@ export function MessagePane({
     jumpTo(id);
   });
   useEffect(() => useMessageJump.subscribe(() => takeJump()), []);
+  const serverEmoji = useServerEmoji();
   // ↑ in the empty composer.
   const editLastOwn = () => {
     const id = canSend
-      ? editLast(channelId, items, user?.id, members, roles, channels)
+      ? editLast(
+          channelId,
+          items,
+          user?.id,
+          members,
+          roles,
+          channels,
+          serverEmoji,
+        )
       : null;
     if (id) goTo(id);
     return id !== null;
@@ -555,7 +565,7 @@ export function MessagePane({
     // own save does.
     edit: (id, content) =>
       saveEdit(contextEdit, id)(content, () => {
-        const text = fromWire(content, members, roles, channels);
+        const text = fromWire(content, members, roles, channels, serverEmoji);
         openEdit(channelId, id, text, false);
       }),
     items,

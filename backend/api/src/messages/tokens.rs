@@ -1,11 +1,12 @@
-//! What a message writes as `<…>`: people, roles, channels and times. The
-//! same as `tokenAt` in web/src/messages/markdown.ts.
+//! What a message writes as `<…>`: people, roles, channels, times and the
+//! server's own emoji. The same as `tokenAt` in
+//! web/src/messages/markdown.ts.
 
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub enum Token {
+pub enum Token<'a> {
     /// `<@id>`
     User(Uuid),
     /// `<@&id>`
@@ -14,10 +15,13 @@ pub enum Token {
     Channel(Uuid),
     /// `<t:unix>` or `<t:unix:style>` (GEL-338)
     Time(DateTime<Utc>),
+    /// `<:name:id>` (GEL-349), with the name the emoji had when it was
+    /// written.
+    Emoji { name: &'a str, id: Uuid },
 }
 
 /// The token `text` starts with, and its length in bytes.
-pub fn token_at(text: &str) -> Option<(Token, usize)> {
+pub fn token_at(text: &str) -> Option<(Token<'_>, usize)> {
     let inner = text.strip_prefix('<')?;
     let inner = &inner[..inner.find('>')?];
     let token = if let Some(id) = inner.strip_prefix("@&") {
@@ -26,6 +30,12 @@ pub fn token_at(text: &str) -> Option<(Token, usize)> {
         Token::User(hyphenated(id)?)
     } else if let Some(id) = inner.strip_prefix('#') {
         Token::Channel(hyphenated(id)?)
+    } else if let Some(emoji) = inner.strip_prefix(':') {
+        let (name, id) = emoji.split_once(':')?;
+        Token::Emoji {
+            name: Some(name).filter(|name| is_emoji_name(name))?,
+            id: hyphenated(id)?,
+        }
     } else {
         Token::Time(time(inner.strip_prefix("t:")?)?)
     };
@@ -33,7 +43,7 @@ pub fn token_at(text: &str) -> Option<(Token, usize)> {
 }
 
 /// `text` with every token `named` has words for as those words.
-pub fn replace(text: &str, mut named: impl FnMut(Token) -> Option<String>) -> String {
+pub fn replace(text: &str, mut named: impl FnMut(Token<'_>) -> Option<String>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(start) = rest.find('<') {
@@ -54,6 +64,11 @@ pub fn replace(text: &str, mut named: impl FnMut(Token) -> Option<String>) -> St
     }
     out.push_str(rest);
     out
+}
+
+/// The name of a server's emoji: 2 to 32 letters, digits and underscores.
+pub fn is_emoji_name(name: &str) -> bool {
+    (2..=32).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 fn hyphenated(id: &str) -> Option<Uuid> {
@@ -92,6 +107,13 @@ mod tests {
                 "<t:-1:F>".into(),
                 Token::Time(DateTime::from_timestamp(-1, 0).unwrap()),
             ),
+            (
+                format!("<:Party_1:{ID}>"),
+                Token::Emoji {
+                    name: "Party_1",
+                    id,
+                },
+            ),
         ] {
             let len = text.len();
             assert_eq!(token_at(&format!("{text} <")), Some((token, len)), "{text}");
@@ -111,6 +133,11 @@ mod tests {
             "<t:1795287600:>".into(),
             "<t:1234567890123>".into(),
             "<https://a.example>".into(),
+            format!("<:a:{ID}>"),
+            format!("<:{}:{ID}>", "a".repeat(33)),
+            format!("<:grün:{ID}>"),
+            "<:party:123456789012345678>".into(),
+            "<:party>".into(),
         ] {
             assert_eq!(token_at(&text), None, "{text}");
             assert_eq!(replace(&text, |_| Some("!".into())), text);

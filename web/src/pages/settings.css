@@ -679,6 +679,16 @@
   display: flex;
   gap: 8px;
 }
+.server-settings-emoji {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
+.server-settings-emoji.is-large {
+  width: 64px;
+  height: 64px;
+}
 /* Audit-Log (GEL-140): the filters above the list; an entry's change
    lines and reason under its sentence. */
 .server-audit-filters {

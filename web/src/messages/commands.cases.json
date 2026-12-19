@@ -30,6 +30,14 @@
     "draft": "/me ist um <t:1795374000:t> in <#0190f7a2-0000-7000-8000-0000000000c1>",
     "send": "*ist um <t:1795374000:t> in <#0190f7a2-0000-7000-8000-0000000000c1>*"
   },
+  {
+    "draft": "/me winkt <:big_party:0190f7a2-0000-7000-8000-0000000000e1>",
+    "send": "*winkt <:big_party:0190f7a2-0000-7000-8000-0000000000e1>*"
+  },
+  {
+    "draft": "/spoiler <:big_party:0190f7a2-0000-7000-8000-0000000000e1> a | b",
+    "send": "||<:big_party:0190f7a2-0000-7000-8000-0000000000e1> a | b||"
+  },
   { "draft": "/me winkt **laut**", "send": "_winkt **laut**_" },
   { "draft": "/me **laut** winkt", "send": "_**laut** winkt_" },
   { "draft": "/me 2 * 3", "send": "*2 * 3*" },
@@ -63,6 +71,11 @@
   { "draft": "+👍", "react": "👍" },
   { "draft": "+❤️ ", "react": "❤️" },
   { "draft": "+👩🏽‍🚀", "react": "👩🏽‍🚀" },
+  {
+    "draft": "+<:party:0190f7a2-0000-7000-8000-0000000000e1> ",
+    "react": "<:party:0190f7a2-0000-7000-8000-0000000000e1>"
+  },
+  { "draft": "+:party:", "send": "+:party:" },
   { "draft": "+1", "send": "+1" },
   { "draft": "+", "send": "+" },
   { "draft": "+ 👍", "send": "+ 👍" },

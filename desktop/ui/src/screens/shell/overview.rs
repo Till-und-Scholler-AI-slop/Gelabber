@@ -28,6 +28,7 @@ use crate::platform::notify::rules as notify_rules;
 use crate::screens::chat::emoji_codes::draft_to_wire;
 use crate::screens::chat::markdown as chat_markdown;
 use crate::screens::chat::mentions::{self, Member};
+use crate::screens::chat::own_emoji::OwnEmoji;
 use crate::screens::chat::{self, attachments, content, pictures, time};
 use crate::screens::voice;
 use crate::task::Pending;
@@ -1416,6 +1417,10 @@ fn missed(
     let roles = content::role_tags(detail);
     let channels = app.client.with_state(mentions::known_channels);
     let me = app.client.with_state(|s| s.me().map(|m| m.id));
+    let own = OwnEmoji {
+        list: detail.own_emoji(),
+        images: app.images,
+    };
     for (i, card) in cards.iter().enumerate() {
         let messages = fetched.get(i).cloned().flatten();
         y = missed_card(
@@ -1428,7 +1433,7 @@ fn missed(
             messages.as_deref(),
             i == 0 && detail.server.can(Permission::SendMessages),
             single,
-            (&names, &roles, &channels, me),
+            (&names, &roles, &channels, own, me),
         );
         y += 8.0;
     }
@@ -1480,11 +1485,12 @@ fn more_channels_button(
 }
 
 /// Who the missed messages name: by token key, the server's roles, the
-/// channels the reader knows, and me.
+/// channels the reader knows, the server's own emoji, and me.
 type People<'a> = (
     &'a HashMap<String, String>,
     &'a HashMap<Uuid, content::RoleTag>,
     &'a mentions::Channels,
+    OwnEmoji<'a>,
     Option<Uuid>,
 );
 
@@ -1616,7 +1622,7 @@ fn missed_card(
     // The first card answers in place: Enter sends.
     if first {
         y += 12.0;
-        // Its people, roles and channels, as the chat names them.
+        // Its people, roles, channels and emoji, as the chat names them.
         let members: Vec<Member> = people
             .0
             .iter()
@@ -1640,6 +1646,7 @@ fn missed_card(
                         },
                     }),
             )
+            .chain(people.3.list.iter().map(Member::emoji))
             .collect();
         y = reply_field(
             ui,
@@ -1820,7 +1827,7 @@ fn missed_line(
     (left, top, width): (f32, f32, f32),
     card: &Unread,
     messages: Option<&[Message]>,
-    (names, _, channels, _): People<'_>,
+    (names, _, channels, ..): People<'_>,
 ) -> f32 {
     let c = theme.c;
     let rect = Rect::from_min_size(pos2(left, top), vec2(width, 44.0));
@@ -1889,7 +1896,7 @@ fn message_row(
 ) -> (f32, Option<attachments::MediaAction>) {
     let c = theme.c;
     let (left, top, width) = at;
-    let (names, roles, channels, me) = people;
+    let (names, roles, channels, own, me) = people;
     let mut action = None;
     let fill = ui.painter().add(egui::Shape::Noop);
     let col_left = left + 32.0 + 12.0;
@@ -1939,6 +1946,7 @@ fn message_row(
                 .as_ref()
                 .and_then(|r| r.author.as_ref())
                 .map(|a| a.id),
+            own: Some(own),
         };
         let laid = content::layout_plain(ui, &m.content, col_w, &mentions, color);
         laid.paint(

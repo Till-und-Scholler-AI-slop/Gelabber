@@ -168,9 +168,9 @@ impl ComposerState {
         }
     }
 
-    /// Inserts `text` at the caret (emoji picker). `focus`: the draft takes
+    /// Inserts `emoji` at the caret (emoji picker). `focus`: the draft takes
     /// the keyboard back; false while the picker stays open (Shift).
-    pub fn insert(&mut self, text: &str, focus: bool) {
+    pub fn insert(&mut self, emoji: &str, focus: bool) {
         let at = self
             .last_caret
             .or(self.kept_caret)
@@ -181,6 +181,8 @@ impl ComposerState {
             .char_indices()
             .nth(at)
             .map_or(self.draft.len(), |(b, _)| b);
+        let before = self.draft[..byte].chars().next_back();
+        let text = &super::emoji_codes::for_draft(emoji, before);
         self.draft.insert_str(byte, text);
         self.set_file_error(None);
         let after = at + text.chars().count();
@@ -2894,6 +2896,42 @@ mod tests {
         assert!(sent.borrow().is_empty());
     }
 
+    /// GEL-349: the server's emoji come first, those that start with what was
+    /// typed before those that contain it, and `_` and digits find them; a
+    /// pick stands as `:name:` and is sent as the token.
+    #[test]
+    fn a_servers_emoji_is_picked_from_the_list() {
+        let own = [(1, "big_fire"), (2, "fire_1"), (3, "42")].map(|(id, name)| Member {
+            id: Uuid::from_u128(id),
+            name: name.into(),
+            kind: crate::screens::chat::mentions::Kind::Emoji { url: "/e".into() },
+        });
+        let state = focused();
+        let (covered, sent) = Default::default();
+        let mut harness = page(&state, &own, 400.0, &covered, &sent);
+        harness.run_steps(3);
+        let rows = |harness: &egui_kittest::Harness<'_>| {
+            suggestions_for(&harness.ctx, &state.borrow(), &input_for(&own, 400.0)).len()
+        };
+        typed(&mut harness, ":fire");
+        assert_eq!(rows(&harness), 8);
+        key(&mut harness, egui::Key::ArrowDown);
+        key(&mut harness, egui::Key::Tab);
+        assert_eq!(state.borrow().draft, ":big_fire: ");
+        typed(&mut harness, ":fire");
+        key(&mut harness, egui::Key::Tab);
+        assert_eq!(state.borrow().draft, ":big_fire: :fire_1: ");
+        typed(&mut harness, ":42");
+        assert_eq!(rows(&harness), 1);
+        key(&mut harness, egui::Key::Tab);
+        key(&mut harness, egui::Key::Enter);
+        let token = |n: usize| own[n].token();
+        assert_eq!(
+            *sent.borrow(),
+            [format!("{} {} {} ", token(0), token(1), token(2))]
+        );
+    }
+
     /// The list offers an emoji once, in the skin tone chosen in the picker;
     /// a whole name typed out stays the emoji it names.
     #[test]
@@ -2918,13 +2956,15 @@ mod tests {
         let (covered, sent) = Default::default();
         let mut harness = page(&state, &[], 400.0, &covered, &sent);
         harness.run_steps(3);
-        typed(&mut harness, "12:30");
-        key(&mut harness, egui::Key::Enter);
+        for time in ["12:30", "um :30"] {
+            typed(&mut harness, time);
+            key(&mut harness, egui::Key::Enter);
+        }
         typed(&mut harness, ":gri");
         key(&mut harness, egui::Key::Escape);
         assert_eq!(state.borrow().draft, ":gri");
         key(&mut harness, egui::Key::Enter);
-        assert_eq!(*sent.borrow(), ["12:30", ":gri"]);
+        assert_eq!(*sent.borrow(), ["12:30", "um :30", ":gri"]);
     }
 
     /// What is sent has emoji for complete names, outside of code; for

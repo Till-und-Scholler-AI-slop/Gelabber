@@ -64,6 +64,7 @@ mod reports;
 mod roles;
 mod safety_raid;
 mod server_audit;
+mod server_emoji;
 mod server_icons;
 mod servers;
 mod session_lifetime;

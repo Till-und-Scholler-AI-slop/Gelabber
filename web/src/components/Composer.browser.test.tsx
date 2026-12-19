@@ -46,6 +46,8 @@ import { replyTo, type Message } from "../messages/types.ts";
 import { Composer } from "./Composer.tsx";
 import { forwardTypingToComposer } from "./composerFocus.ts";
 import { MentionContext } from "./mentionContext.ts";
+import { ServerEmojiContext } from "./serverEmojiContext.ts";
+import type { ServerEmoji } from "../servers/types.ts";
 import type { ComposerHandle } from "./messagePaneContext.ts";
 // The field's height comes from the stylesheet, with the app's box model
 // (Tailwind's preflight).
@@ -56,7 +58,9 @@ boxes.textContent = "*, ::before, ::after { box-sizing: border-box; }";
 document.head.append(boxes);
 
 let channel = 0;
+let serverEmoji: readonly ServerEmoji[] = [];
 beforeEach(() => {
+  serverEmoji = [];
   sent.mutate.mockReset();
   // Drafts are kept per signed-in account.
   useSession.setState({
@@ -107,19 +111,21 @@ function Page({
         }
       >
         {height === undefined ? null : <div style={{ flex: 1 }} />}
-        <Composer
-          handle={handle}
-          channelId={channelId}
-          channelName="allgemein"
-          canSend
-          canSendFiles={canSendFiles}
-          mention="#"
-          author={{ id: "u1", name: "Ada", avatar_url: null }}
-          attempts={[]}
-          onSent={onSent}
-          onShowAttempt={() => {}}
-          onEditLast={onEditLast}
-        />
+        <ServerEmojiContext.Provider value={serverEmoji}>
+          <Composer
+            handle={handle}
+            channelId={channelId}
+            channelName="allgemein"
+            canSend
+            canSendFiles={canSendFiles}
+            mention="#"
+            author={{ id: "u1", name: "Ada", avatar_url: null }}
+            attempts={[]}
+            onSent={onSent}
+            onShowAttempt={() => {}}
+            onEditLast={onEditLast}
+          />
+        </ServerEmojiContext.Provider>
       </div>
     </QueryClientProvider>
   );
@@ -1001,6 +1007,37 @@ describe("emoji by name (GEL-344)", () => {
     await vi.waitFor(() => expect(sent.mutate).toHaveBeenCalledOnce());
     expect(content()).toBe("Hi 😄 `:smile:`");
     await expect.element(field).toHaveValue("");
+  });
+
+  it("offers the server's own emoji first, and sends it as its token (GEL-349)", async () => {
+    const id = "0b9cbb7a-5f10-4a6e-8b1c-1f6f3f0a9d01";
+    serverEmoji = [
+      {
+        id,
+        name: "Grillen",
+        url: "data:,",
+        uploader_id: null,
+        created_at: "2026-12-19T10:00:00Z",
+      },
+    ];
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard(":gri");
+    await expect
+      .element(option(":Grillen:"))
+      .toHaveAttribute("aria-selected", "true");
+    expect(list.getByRole("option").elements()).toHaveLength(8);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(field).toHaveValue(":Grillen: ");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(sent.mutate).toHaveBeenCalledOnce());
+    expect(content()).toBe(`<:Grillen:${id}> `);
+    expect(useEmojiUsage.getState().usage).toEqual({});
+
+    sent.mutate.mockReset();
+    await field.fill("/spoiler heute :Grillen:");
+    await userEvent.keyboard("{Enter}");
+    expect(content()).toBe(`||heute <:Grillen:${id}>||`);
   });
 
   it("converts emoticons only where the setting is on", async () => {

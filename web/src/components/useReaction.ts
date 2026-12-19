@@ -9,6 +9,7 @@ import {
   reactionMutationOptions,
   removalMutationOptions,
 } from "../messages/reactions.ts";
+import { reactionKey } from "../messages/serverEmoji.ts";
 import type { Message } from "../messages/types.ts";
 
 /** The viewer's reaction to one message, shared by its chips, the toolbar
@@ -36,7 +37,8 @@ export function useReaction(message: Message, canReact: boolean) {
   // The chip of a reaction the viewer just added pops once (ReactionBar).
   const reduced = useReducedMotion();
   const [popped, setPopped] = useState<string | null>(null);
-  const react = (emoji: string, add: boolean) => {
+  const react = (picked: string, add: boolean) => {
+    const emoji = reactionKey(message.reactions, picked);
     const scope = takeStamp();
     if (!scope || scope.userId !== userId || busy || (add && !canReact)) return;
     mutation.mutate({ emoji, add, scope });
@@ -59,7 +61,10 @@ export function useReaction(message: Message, canReact: boolean) {
       emoji,
       !(
         message.reactions
-          .find((reaction) => reaction.emoji === emoji)
+          .find(
+            (reaction) =>
+              reaction.emoji === reactionKey(message.reactions, emoji),
+          )
           ?.user_ids.includes(userId) ?? false
       ),
     );

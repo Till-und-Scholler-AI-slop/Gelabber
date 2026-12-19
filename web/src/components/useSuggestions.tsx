@@ -1,7 +1,7 @@
 // The suggestions of the composer and the edit field: `@…` for a mention
 // (issue #241) and `@time` for a time, `#…` for a channel (GEL-338), `:…`
-// for an emoji by name (GEL-344); in the composer also `/…` for a command
-// (GEL-85).
+// for an emoji by name (GEL-344), the server's own first (GEL-349); in the
+// composer also `/…` for a command (GEL-85).
 import {
   useEffect,
   useId,
@@ -21,7 +21,12 @@ import {
   commandSuggestions,
   type Command,
 } from "../messages/commands.ts";
-import { emojiAt, searchEmoji, useEmojiIndex } from "../messages/emojiCodes.ts";
+import {
+  emojiAt,
+  searchEmoji,
+  searchServerEmoji,
+  useEmojiIndex,
+} from "../messages/emojiCodes.ts";
 import { skinIn, useEmojiTone } from "../messages/emojiTone.ts";
 import {
   emojiByUse,
@@ -39,6 +44,8 @@ import { useMissingEmoji } from "./emojiSupport.ts";
 import { Avatar } from "./Avatar.tsx";
 import { ClockIcon, HashIcon, SpeakerIcon } from "./Icons.tsx";
 import { useMentions } from "./mentionContext.ts";
+import { useServerEmoji } from "./serverEmojiContext.ts";
+import type { ServerEmoji } from "../servers/types.ts";
 import { RoleDot } from "./RoleDot.tsx";
 import { TimeDialog } from "./TimeDialog.tsx";
 
@@ -233,7 +240,9 @@ const NO_USAGE: EmojiUsage = {};
 function useEmojiTrigger(draft: string, caret: number | null): Trigger | null {
   const t = useT(chat);
   const locale = useCurrentLocale();
-  const typed = caret === null ? null : emojiAt(draft, caret);
+  const serverEmoji = useServerEmoji();
+  const typed =
+    caret === null ? null : emojiAt(draft, caret, serverEmoji.length > 0);
   const query = typed?.query;
   const { index } = useEmojiIndex(typed !== null);
   const tone = useEmojiTone((state) => state.tone);
@@ -246,26 +255,43 @@ function useEmojiTrigger(draft: string, caret: number | null): Trigger | null {
         : [],
     [index, query, usage, missing],
   );
+  const own = useMemo(
+    () => (query === undefined ? [] : searchServerEmoji(serverEmoji, query)),
+    [serverEmoji, query],
+  );
   if (!typed) return null;
+  const unicode = (entry: (typeof found)[number]): Option => {
+    const emoji = skinIn(entry.skins, tone, missing)?.emoji ?? entry.emoji;
+    return {
+      key: entry.emoji,
+      inserts: emoji,
+      row: (
+        <>
+          <span className="lr-mention-emoji" aria-hidden="true">
+            {emoji}
+          </span>
+          <span>{entry.label[locale]}</span>
+        </>
+      ),
+      onPick: () => recordEmojiUse(emoji, "insert"),
+    };
+  };
+  const server = (emoji: ServerEmoji): Option => ({
+    key: emoji.id,
+    inserts: `:${emoji.name}:`,
+    row: (
+      <>
+        <span className="lr-mention-emoji" aria-hidden="true">
+          <img src={emoji.url} alt="" className="lr-server-emoji" />
+        </span>
+        <span>:{emoji.name}:</span>
+      </>
+    ),
+  });
   return {
     typed,
     label: t("emojiSuggestions.listLabel"),
-    options: found.map((entry) => {
-      const emoji = skinIn(entry.skins, tone, missing)?.emoji ?? entry.emoji;
-      return {
-        key: entry.emoji,
-        inserts: emoji,
-        row: (
-          <>
-            <span className="lr-mention-emoji" aria-hidden="true">
-              {emoji}
-            </span>
-            <span>{entry.label[locale]}</span>
-          </>
-        ),
-        onPick: () => recordEmojiUse(emoji, "insert"),
-      };
-    }),
+    options: [...own.map(server), ...found.map(unicode)].slice(0, ROWS_MAX),
   };
 }
 

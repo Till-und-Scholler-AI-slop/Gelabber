@@ -189,6 +189,12 @@ const ACTIONS: Record<string, Action> = {
   },
   "server.icon": { sentence: "audit.action.server.icon" },
   "server.icon_remove": { sentence: "audit.action.server.iconRemove" },
+  "server.emoji_add": { sentence: "audit.action.server.emojiAdd" },
+  "server.emoji_rename": {
+    sentence: "audit.action.server.emojiRename",
+    renamed: "audit.renamed.emoji",
+  },
+  "server.emoji_delete": { sentence: "audit.action.server.emojiDelete" },
   "server.transfer": { sentence: "audit.action.server.transfer" },
   "server.listing": { sentence: "audit.action.server.listing" },
   "server.safety": { sentence: "audit.action.server.safety" },

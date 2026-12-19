@@ -55,6 +55,8 @@ function inline(nodes: Inline[]): string {
           return `channel(${node.channelId})`;
         case "time":
           return `time(${node.at} ${node.style})`;
+        case "emoji":
+          return `emoji(${node.name} ${node.id})`;
         default:
           return `${node.type}[${inline(node.children)}]`;
       }

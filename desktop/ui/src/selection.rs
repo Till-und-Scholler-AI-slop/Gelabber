@@ -2,8 +2,9 @@
 //! `LabelSelectionState` copies a whole paragraph for a selection that
 //! is only a caret (a plain click), and copies every character it was
 //! given. Here a click selects nothing to copy, neither for Ctrl+C nor
-//! for Linux's middle-click buffer, and hidden text (a covered spoiler,
-//! `aria-hidden` on the web) stays out of both.
+//! for Linux's middle-click buffer, hidden text (a covered spoiler,
+//! `aria-hidden` on the web) stays out of both, and a picture in the text
+//! is copied as what it reads as.
 
 use std::sync::Arc;
 
@@ -12,6 +13,25 @@ use egui::{Context, Galley, OutputCommand, Plugin, Ui};
 /// Stands in for each hidden character in the text a selection sees, so
 /// cursors keep their places; [`Copying`] takes it out of what is copied.
 pub const HIDDEN: char = '\u{FFFF}';
+
+/// The first of the characters that stand in for pictures ([`stand_in`]),
+/// from Unicode's last private plane.
+const STAND_INS: u32 = 0x0010_0000;
+
+/// A character for the text a selection sees, which is copied as `text`: a
+/// picture in the text, like the `alt` of one on the web.
+pub fn stand_in(ctx: &Context, text: &str) -> char {
+    ctx.with_plugin(|c: &mut Copying| {
+        let known = c.stood_for.iter().position(|t| t == text);
+        let index = known.unwrap_or_else(|| {
+            c.stood_for.push(text.to_owned());
+            c.stood_for.len() - 1
+        });
+        char::from_u32(STAND_INS + u32::try_from(index).ok()?)
+    })
+    .flatten()
+    .unwrap_or(HIDDEN)
+}
 
 /// Filters the label selection's copy commands at the end of each pass.
 #[derive(Default)]
@@ -25,6 +45,23 @@ pub struct Copying {
     text: Option<String>,
     /// [`at_press`].
     at_press: Option<String>,
+    /// What each [`stand_in`] is copied as.
+    stood_for: Vec<String>,
+}
+
+impl Copying {
+    /// `text` as the clipboard gets it.
+    fn readable(&self, text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        for c in text.chars().filter(|c| *c != HIDDEN) {
+            let index = u32::from(c).checked_sub(STAND_INS);
+            match index.and_then(|index| self.stood_for.get(index as usize)) {
+                Some(text) => out.push_str(text),
+                None => out.push(c),
+            }
+        }
+        out
+    }
 }
 
 /// Registers [`Copying`] once per context.
@@ -102,11 +139,11 @@ impl Plugin for Copying {
                 index += 1;
                 match command {
                     OutputCommand::CopyText(text) if theirs => {
-                        text.retain(|c| c != HIDDEN);
+                        *text = self.readable(text);
                         selected && !text.is_empty()
                     }
                     OutputCommand::TextSelectionSettled(text) if theirs => {
-                        text.retain(|c| c != HIDDEN);
+                        *text = self.readable(text);
                         let keep = selected && !text.is_empty();
                         if keep {
                             self.text = Some(text.clone());

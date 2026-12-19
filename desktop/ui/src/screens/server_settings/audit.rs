@@ -274,7 +274,7 @@ pub(super) struct Described {
 /// What each action says (the contract's table), keyed by `action`: its
 /// sentence, and for an edit the sentence of a rename, read when the name
 /// is all that changed.
-const PHRASES: [(&str, Text, Option<Text>); 37] = [
+const PHRASES: [(&str, Text, Option<Text>); 40] = [
     ("member.kick", texts::audit_member_kick, None),
     ("member.ban", texts::audit_member_ban, None),
     ("member.unban", texts::audit_member_unban, None),
@@ -341,6 +341,17 @@ const PHRASES: [(&str, Text, Option<Text>); 37] = [
     ),
     ("server.icon", texts::audit_server_icon, None),
     ("server.icon_remove", texts::audit_server_icon_remove, None),
+    ("server.emoji_add", texts::audit_server_emoji_add, None),
+    (
+        "server.emoji_rename",
+        texts::audit_server_emoji_update,
+        Some(texts::audit_server_emoji_rename),
+    ),
+    (
+        "server.emoji_delete",
+        texts::audit_server_emoji_delete,
+        None,
+    ),
     ("server.transfer", texts::audit_server_transfer, None),
     ("server.listing", texts::audit_server_listing, None),
     ("server.safety", texts::audit_server_safety, None),
@@ -698,6 +709,35 @@ mod tests {
         );
         let _en = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(describe(&e).sentence, "Ada renamed #allgemein to #chat");
+    }
+
+    /// The server's own emoji (GEL-349).
+    #[test]
+    fn the_emoji_actions_read() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let said = |action: &str, changes: serde_json::Value| {
+            lines(&entry(json!({
+                "action": action,
+                "target": {"id": Uuid::from_u128(5), "name": "fest"},
+                "changes": changes
+            })))
+            .0
+        };
+        assert_eq!(
+            said("server.emoji_add", json!({})),
+            "Ada hat das Emoji fest hinzugefügt"
+        );
+        assert_eq!(
+            said(
+                "server.emoji_rename",
+                json!({"name": {"old": "party", "new": "fest"}})
+            ),
+            "Ada hat das Emoji party in fest umbenannt"
+        );
+        assert_eq!(
+            said("server.emoji_delete", json!({})),
+            "Ada hat das Emoji fest gelöscht"
+        );
     }
 
     /// An edit of more than the name: "changed" and one line per field,

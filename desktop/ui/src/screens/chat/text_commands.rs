@@ -2,10 +2,11 @@
 //! messages (GEL-340; components/useTextCommands.ts). Turned down, the draft
 //! stays and a toast says why.
 
-use gelabber_client::{ChannelMessages, Client, Message, State};
+use gelabber_client::{ChannelMessages, Client, Message, State, same_reaction};
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
+use super::mentions::Member;
 use super::pane::PaneState;
 use super::{Conversation, actions, commands, composer, mentions};
 
@@ -49,7 +50,7 @@ pub(super) fn replace(
     let saving = pane.saving.as_ref().map(|(id, _, wire, _)| (*id, &**wire));
     let (id, content) = client.with_state(|s| {
         let history = s.messages(conv.channel).ok_or(Refusal::NoOwn)?;
-        replaced(history, saving, me, find, by)
+        replaced(history, saving, me, &conv.members, find, by)
     })?;
     if let Some(content) = content {
         let draft = mentions::from_wire(&content, &conv.members);
@@ -64,6 +65,7 @@ fn replaced(
     history: &ChannelMessages,
     saving: Option<(Uuid, &str)>,
     me: Uuid,
+    members: &[Member],
     find: &str,
     by: &str,
 ) -> Result<(Uuid, Option<String>), Refusal> {
@@ -80,7 +82,8 @@ fn replaced(
         Some((id, wire)) if id == message.id => wire,
         _ => &message.content,
     };
-    let content = commands::replace_first(now, find, by).ok_or(Refusal::NoMatch)?;
+    let content = commands::replace_first(&mentions::emoji_of_today(now, members), find, by)
+        .ok_or(Refusal::NoMatch)?;
     let content = content.trim().to_owned();
     let bare = message.attachments.is_empty() && message.gif.is_none();
     match composer::validate_content(&content) {
@@ -107,8 +110,9 @@ pub(super) fn react(
         let newest = newest(s, conv.channel, conv.peer.is_none())?;
         Ok((newest.id, newest.reacted(emoji, me)))
     })?;
-    let vote = pane.intents.get(&(id, emoji.to_owned()));
-    if !vote.map_or(given, |(add, _)| *add) {
+    let mut votes = pane.intents.iter();
+    let vote = votes.find(|((of, voted), _)| *of == id && same_reaction(voted, emoji));
+    if !vote.map_or(given, |(_, (add, _))| *add) {
         actions::react(ctx, client, pane, me, id, emoji, true, now);
     }
     Ok(())

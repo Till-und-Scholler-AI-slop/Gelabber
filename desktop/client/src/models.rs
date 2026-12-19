@@ -945,9 +945,72 @@ pub struct ServerDetail {
     /// "Alle Mitglieder" is `member_permissions`, the owner is fixed.
     #[serde(deserialize_with = "lenient_list")]
     pub roles: Vec<ServerRole>,
+    /// The server's own emoji (GEL-349), by name. A v0.22 server has none
+    /// and leaves the field out; an `Option` until then, remove in v0.24.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_opt_list"
+    )]
+    pub emoji: Option<Vec<ServerEmoji>>,
+}
+
+/// A server's own emoji (GEL-349).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServerEmoji {
+    pub id: Uuid,
+    pub name: String,
+    /// Where its picture is, as a server icon's: loaded with the session.
+    pub url: String,
+    /// Absent once the uploader left the server.
+    pub uploader_id: Option<Uuid>,
+    pub created_at: Timestamp,
+}
+
+impl ServerEmoji {
+    /// What stands for it in a message's text and as a reaction. The id
+    /// says which; the name is the one it had then, for readers who do not
+    /// have it.
+    pub fn token(&self) -> String {
+        format!("<:{}:{}>", self.name, self.id)
+    }
+
+    /// `:name:`, what it is called wherever text names it.
+    pub fn code(&self) -> String {
+        format!(":{}:", self.name)
+    }
+}
+
+/// The id and the name in the token of a server's emoji ([`ServerEmoji::token`]);
+/// `None` for any other emoji.
+pub fn parse_emoji_token(emoji: &str) -> Option<(Uuid, &str)> {
+    let (name, id) = emoji
+        .strip_prefix("<:")?
+        .strip_suffix('>')?
+        .split_once(':')?;
+    let named = (2..=32).contains(&name.len())
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    // `parse_str` takes other spellings of an id too.
+    let id = Uuid::parse_str(id).ok().filter(|_| id.len() == 36)?;
+    named.then_some((id, name))
+}
+
+/// Whether two reactions are one: the same emoji, or the same one of a
+/// server under two names.
+pub fn same_reaction(a: &str, b: &str) -> bool {
+    a == b
+        || matches!(
+            (parse_emoji_token(a), parse_emoji_token(b)),
+            (Some((a, _)), Some((b, _))) if a == b
+        )
 }
 
 impl ServerDetail {
+    /// The server's own emoji; none from a server without the field.
+    pub fn own_emoji(&self) -> &[ServerEmoji] {
+        self.emoji.as_deref().unwrap_or_default()
+    }
+
     pub fn role(&self, id: Uuid) -> Option<&ServerRole> {
         self.roles.iter().find(|r| r.id == id)
     }
@@ -1910,7 +1973,7 @@ impl Message {
     pub fn reacted(&self, emoji: &str, user: Uuid) -> bool {
         self.reactions
             .iter()
-            .any(|r| r.emoji == emoji && r.user_ids.contains(&user))
+            .any(|r| same_reaction(&r.emoji, emoji) && r.user_ids.contains(&user))
     }
 }
 
@@ -4159,5 +4222,62 @@ mod tests {
         drop(_german);
         let _english = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::En);
         assert_eq!(peer.shown_name(), "Deleted user");
+    }
+
+    /// GEL-349: a server without emoji of its own and a v0.22 server, which
+    /// has no such field, are two things.
+    #[test]
+    fn a_server_tells_of_its_emoji_or_does_not() {
+        let mut detail = serde_json::json!({
+            "id": Uuid::nil(), "name": "W", "owner_id": Uuid::nil(), "icon_url": null,
+            "created_at": "2026-01-01T00:00:00Z", "role": "member", "permissions": [],
+            "default_notify_level": "all", "blocked": false, "member_permissions": [], "categories": [],
+            "channels": [], "members": [], "roles": []
+        });
+        let read = |detail: &serde_json::Value| -> ServerDetail {
+            serde_json::from_value(detail.clone()).unwrap()
+        };
+        assert_eq!(read(&detail).emoji, None);
+        assert!(read(&detail).own_emoji().is_empty());
+        detail["emoji"] = serde_json::json!([]);
+        assert_eq!(read(&detail).emoji, Some(Vec::new()));
+        let id = "00000000-0000-4000-8000-0000000000e1";
+        detail["emoji"] = serde_json::json!([{
+            "id": id, "name": "party", "url": "/api/server-emoji/s/e", "uploader_id": null,
+            "created_at": "2026-01-01T00:00:00Z"
+        }]);
+        let detail = read(&detail);
+        let token = format!("<:party:{id}>");
+        assert_eq!(detail.own_emoji()[0].token(), token);
+        // What the client writes, it reads again.
+        let written = serde_json::to_value(&detail).unwrap();
+        assert_eq!(read(&written), detail);
+    }
+
+    #[test]
+    fn an_emoji_token_is_read_by_its_id() {
+        let id = "0a000000-0000-4000-8000-0000000000e1";
+        let read = |token: String| {
+            parse_emoji_token(&token).map(|(id, name)| (id.to_string(), name.to_owned()))
+        };
+        let party = Some((id.to_owned(), "party".to_owned()));
+        assert_eq!(read(format!("<:party:{id}>")), party);
+        assert_eq!(read(format!("<:party:{}>", id.to_uppercase())), party);
+        for none in [
+            "\u{1f389}".to_owned(),
+            format!("<:p:{id}>"),
+            format!("<:{}:{id}>", "p".repeat(33)),
+            format!("<:par-ty:{id}>"),
+            format!("<:party:{}>", id.replace('-', "")),
+            format!("<:party:{id}> "),
+        ] {
+            assert_eq!(read(none.clone()), None, "{none}");
+        }
+        // A reaction is the same one under an older name.
+        assert!(same_reaction(
+            &format!("<:party:{id}>"),
+            &format!("<:fest:{id}>")
+        ));
+        assert!(!same_reaction(&format!("<:party:{id}>"), "\u{1f389}"));
     }
 }

@@ -1,7 +1,8 @@
 //! The suggestions of the composer and the message editor
 //! (components/useSuggestions.tsx): `@…` for a mention and `@time` for a
-//! time, `#…` for a channel (GEL-338), `:…` for an emoji by name (GEL-344);
-//! in the composer also `/…` for a command (GEL-85).
+//! time, `#…` for a channel (GEL-338), `:…` for an emoji by name (GEL-344),
+//! the server's own first (GEL-349); in the composer also `/…` for a command
+//! (GEL-85).
 
 use std::collections::HashMap;
 
@@ -12,7 +13,7 @@ use uuid::Uuid;
 
 use super::commands::{self, CommandContext};
 use super::mentions::{self, Face, Kind, Member};
-use super::{emoji, emoji_codes, emoji_tone, emoji_usage};
+use super::{emoji, emoji_codes, emoji_tone, emoji_usage, own_emoji};
 use crate::icons::{self, Icon};
 use crate::images::Images;
 use crate::text::{Block, TextStyle};
@@ -25,7 +26,8 @@ pub const ROW: f32 = 33.0;
 /// `:`), and what follows that so far.
 pub type Typed = (usize, String);
 
-/// Who the `@…` and which channels the `#…` suggestions offer, and to whom.
+/// Who the `@…`, which channels the `#…` and which of the server's emoji the
+/// `:…` suggestions offer, and to whom.
 pub struct Source<'a> {
     pub mentionable: &'a [Member],
     pub me: Uuid,
@@ -91,6 +93,8 @@ pub struct Suggestion {
     avatar: Option<Avatar>,
     /// Drawn before the label; its pick counts as a use (emoji_usage.rs).
     emoji: Option<String>,
+    /// Where the picture of a server's emoji is, drawn before the label.
+    picture: Option<String>,
     /// A role's dot after its name (GEL-107).
     role: Option<RoleColor>,
     /// Muted, after the label.
@@ -216,7 +220,7 @@ fn mention_options(_: &Context, query: &str, source: &Source) -> Vec<Suggestion>
                             });
                         }
                         Kind::Role(color) => row.role = Some(color),
-                        Kind::Channel { .. } => {}
+                        Kind::Channel { .. } | Kind::Emoji { .. } => {}
                     }
                 }
             }
@@ -249,7 +253,20 @@ fn emoji_options(ctx: &Context, query: &str, source: &Source) -> Vec<Suggestion>
     let used = emoji_usage::ranked(ctx, source.me, None, emoji_usage::MAX_TRACKED);
     let tone = emoji_tone::get(ctx, source.me);
     let drawable = |emoji: &str| emoji::drawable(ctx, emoji);
-    emoji_codes::search(query, &used, drawable)
+    let own = mentions::emoji_suggestions(query, source.mentionable)
+        .into_iter()
+        .filter_map(|member| {
+            let Kind::Emoji { url } = &member.kind else {
+                return None;
+            };
+            Some(Suggestion {
+                pick: Pick::Inserts(member.shown()),
+                label: member.shown(),
+                picture: Some(url.clone()),
+                ..Default::default()
+            })
+        });
+    let unicode = emoji_codes::search(query, &used, drawable)
         .into_iter()
         .map(|entry| {
             let emoji = entry.in_tone(tone, drawable).to_owned();
@@ -259,7 +276,9 @@ fn emoji_options(ctx: &Context, query: &str, source: &Source) -> Vec<Suggestion>
                 emoji: Some(emoji),
                 ..Default::default()
             }
-        })
+        });
+    own.chain(unicode)
+        .take(emoji_codes::SUGGESTED_MAX)
         .collect()
 }
 
@@ -477,6 +496,11 @@ fn paint_row(ui: &Ui, images: &Images, r: Rect, row: &Suggestion, lit: bool) {
         let glyph = Block::single(ui, emoji, TextStyle::new(16.0, 400.0, 1.0), c.text);
         let center = pos2(left + 10.0, r.center().y);
         glyph.paint(ui.painter(), center - glyph.size() / 2.0);
+        left += 20.0 + 8.0;
+    }
+    if let Some(url) = &row.picture {
+        let place = Rect::from_center_size(pos2(left + 10.0, r.center().y), Vec2::splat(20.0));
+        own_emoji::paint(ui.painter(), images, url, place);
         left += 20.0 + 8.0;
     }
     if let Some(icon) = row.icon {

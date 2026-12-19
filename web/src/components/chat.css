@@ -413,6 +413,15 @@ button.lr-reply-header:focus-visible .lr-reply-excerpt {
   font-size: 29px;
   line-height: 1.25;
 }
+/* A server's own emoji (GEL-349): as large as the Unicode emoji of the text
+   around it, and as wide as its picture. */
+.lr-server-emoji {
+  display: inline-block;
+  width: auto;
+  max-width: none;
+  height: 1.35em;
+  vertical-align: -0.3em;
+}
 .lr-message-edited {
   margin-left: 4px;
   font-size: 11px;
@@ -677,6 +686,9 @@ span.lr-md-codeblock {
 .lr-md-spoiler:not(.lr-md-spoiler-shown) * {
   color: transparent;
   pointer-events: none;
+}
+.lr-md-spoiler:not(.lr-md-spoiler-shown) .lr-server-emoji {
+  visibility: hidden;
 }
 .lr-md-spoiler-shown {
   background: color-mix(in srgb, var(--lr-text) 8%, transparent);

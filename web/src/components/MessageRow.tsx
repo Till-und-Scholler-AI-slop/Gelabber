@@ -47,6 +47,8 @@ import { Avatar } from "./Avatar.tsx";
 import { recordEmojiUse } from "../messages/emojiUsage.ts";
 import { DraftField } from "./DraftField.tsx";
 import { EmojiPickerLoader, ReactionBar } from "./ReactionBar.tsx";
+import { useServerEmoji } from "./serverEmojiContext.ts";
+import { emojiForDraft } from "../messages/emojiCodes.ts";
 import { useReaction } from "./useReaction.ts";
 import { useShiftHeld } from "./shiftHeld.ts";
 import { LinkPreviews } from "./LinkPreviews.tsx";
@@ -79,6 +81,7 @@ import {
   fromWire,
   namesIn,
   mentionsMe,
+  readableEmoji,
   readableMentions,
   withTokens,
 } from "../messages/mentions.ts";
@@ -201,6 +204,7 @@ function MessageRowContent({
   // into view, does not play it again.
   const [arrivedAs] = useState(arrival);
   const { members, roles, channels, me } = useMentions();
+  const serverEmoji = useServerEmoji();
   const mentioned = !mine && mentionsMe(message, me);
   const renderMention = useMentionRenderer(message);
   // Kept by message id outside the row (editDrafts.ts): the row unmounts
@@ -227,7 +231,7 @@ function MessageRowContent({
     () => namesIn(message.content, members, roles, channels),
     [message.content, members, roles, channels],
   );
-  const emojiCodes = useEmojiConversion(editing ? draft : "");
+  const emojiCodes = useEmojiConversion(editing ? draft : "", serverEmoji);
   const picked = useMemo(
     () => new Map([...sentNames, ...editSuggestions.picked]),
     [sentNames, editSuggestions.picked],
@@ -287,10 +291,12 @@ function MessageRowContent({
     const input = editInput.current;
     const start = input?.selectionStart ?? draft.length;
     const end = input?.selectionEnd ?? draft.length;
-    setDraft(draft.slice(0, start) + emoji + draft.slice(end));
+    const before = draft.slice(0, start);
+    const text = emojiForDraft(emoji, before);
+    setDraft(before + text + draft.slice(end));
     requestAnimationFrame(() => {
       if (!keepOpen) input?.focus();
-      input?.setSelectionRange(start + emoji.length, start + emoji.length);
+      input?.setSelectionRange(start + text.length, start + text.length);
     });
   };
 
@@ -307,7 +313,7 @@ function MessageRowContent({
         : rowRef.current;
     setEditFocus(true);
     setEditEmoji(false);
-    setDraft(fromWire(message.content, members, roles, channels));
+    setDraft(fromWire(message.content, members, roles, channels, serverEmoji));
   };
   const cancelEdit = finishEditing;
   const saveEdit = () => {
@@ -390,8 +396,11 @@ function MessageRowContent({
 
   const conversation = useContext(ConversationPath);
   const markUnread = useMarkUnread();
+  /** As its editor shows it, and every emoji of a server as `:name:`. */
+  const readable = (content: string) =>
+    readableEmoji(fromWire(content, members, roles, channels), serverEmoji);
   const copy = async () => {
-    if (await copyText(fromWire(message.content, members, roles, channels)))
+    if (await copyText(readable(message.content)))
       notify(translate(chat, "row.copied"));
     else notifyError(new Error(translate(chat, "row.copyFailed")));
   };
@@ -425,7 +434,7 @@ function MessageRowContent({
                   id: message.id,
                   author: { id: message.author.id, name: authorName },
                   excerpt:
-                    fromWire(message.content, members, roles, channels) ||
+                    readable(message.content) ||
                     message.attachments.map((file) => file.filename).join(", "),
                 })
             : undefined,
@@ -968,6 +977,7 @@ function ReplyHeader({ reply }: { reply: Reply }) {
   const t = useT(chat);
   const jumpTo = useContext(JumpTo);
   const { members, roles } = useMentions();
+  const serverEmoji = useServerEmoji();
   const channels = useKnownChannels(reply.excerpt?.includes("<#") ?? false);
   if (reply.deleted || !reply.author)
     return (
@@ -980,7 +990,13 @@ function ReplyHeader({ reply }: { reply: Reply }) {
     );
   const summary =
     (reply.excerpt &&
-      readableMentions(plainText(reply.excerpt), members, roles, channels)) ||
+      readableMentions(
+        plainText(reply.excerpt),
+        members,
+        roles,
+        channels,
+        serverEmoji,
+      )) ||
     (reply.has_gif
       ? "GIF" // i18n-ok
       : reply.has_attachment

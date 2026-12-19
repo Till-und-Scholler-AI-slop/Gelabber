@@ -250,5 +250,35 @@
     "source": "[<#0f8fad5b-d9cb-469f-a165-70867728950e>](https://a.example) [<t:1>](https://b.example) [<#1](https://c.example)",
     "tree": "paragraph[\"[\" channel(0f8fad5b-d9cb-469f-a165-70867728950e) \"](\" link(https://a.example/ \"https://a.example\") \") [\" time(1 f) \"](\" link(https://b.example/ \"https://b.example\") \") \" link(https://c.example/ \"<#1\")]",
     "plain": "[<#0f8fad5b-d9cb-469f-a165-70867728950e>](https://a.example) [<t:1:f>](https://b.example) <#1"
+  },
+  {
+    "what": "a server's own emoji",
+    "source": "Fest <:Party_1:0F8FAD5B-D9CB-469F-A165-70867728950E><:ok:0f8fad5b-d9cb-469f-a165-70867728950e>!",
+    "tree": "paragraph[\"Fest \" emoji(Party_1 0f8fad5b-d9cb-469f-a165-70867728950e) emoji(ok 0f8fad5b-d9cb-469f-a165-70867728950e) \"!\"]",
+    "plain": "Fest <:Party_1:0f8fad5b-d9cb-469f-a165-70867728950e><:ok:0f8fad5b-d9cb-469f-a165-70867728950e>!"
+  },
+  {
+    "what": "an emoji has a whole id, a name of 2 to 32 letters, digits and _, and no backslash",
+    "source": "<:party> <:party:12> <:a:0f8fad5b-d9cb-469f-a165-70867728950e> <:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:0f8fad5b-d9cb-469f-a165-70867728950e> <:grün:0f8fad5b-d9cb-469f-a165-70867728950e> <a:party:0f8fad5b-d9cb-469f-a165-70867728950e> \\<:party:0f8fad5b-d9cb-469f-a165-70867728950e> `<:party:0f8fad5b-d9cb-469f-a165-70867728950e>`",
+    "tree": "paragraph[\"<:party> <:party:12> <:a:0f8fad5b-d9cb-469f-a165-70867728950e> <:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:0f8fad5b-d9cb-469f-a165-70867728950e> <:grün:0f8fad5b-d9cb-469f-a165-70867728950e> <a:party:0f8fad5b-d9cb-469f-a165-70867728950e> <:party:0f8fad5b-d9cb-469f-a165-70867728950e> \" code(\"<:party:0f8fad5b-d9cb-469f-a165-70867728950e>\")]",
+    "plain": "<:party> <:party:12> <:a:0f8fad5b-d9cb-469f-a165-70867728950e> <:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:0f8fad5b-d9cb-469f-a165-70867728950e> <:grün:0f8fad5b-d9cb-469f-a165-70867728950e> <a:party:0f8fad5b-d9cb-469f-a165-70867728950e> <:party:0f8fad5b-d9cb-469f-a165-70867728950e> <:party:0f8fad5b-d9cb-469f-a165-70867728950e>"
+  },
+  {
+    "what": "emoji inside marks and lists",
+    "source": "- **<:a_b:0f8fad5b-d9cb-469f-a165-70867728950e>** ||<:ok:0f8fad5b-d9cb-469f-a165-70867728950e>||",
+    "tree": "ul[[strong[emoji(a_b 0f8fad5b-d9cb-469f-a165-70867728950e)] \" \" spoiler[emoji(ok 0f8fad5b-d9cb-469f-a165-70867728950e)]]]",
+    "plain": "<:a_b:0f8fad5b-d9cb-469f-a165-70867728950e> ▒▒▒"
+  },
+  {
+    "what": "no italics start in an emoji's name",
+    "source": "_a <:x_y:0f8fad5b-d9cb-469f-a165-70867728950e> b_",
+    "tree": "paragraph[em[\"a \" emoji(x_y 0f8fad5b-d9cb-469f-a165-70867728950e) \" b\"]]",
+    "plain": "a <:x_y:0f8fad5b-d9cb-469f-a165-70867728950e> b"
+  },
+  {
+    "what": "an emoji keeps the text from being a link",
+    "source": "[<:ok:0f8fad5b-d9cb-469f-a165-70867728950e>](https://a.example)",
+    "tree": "paragraph[\"[\" emoji(ok 0f8fad5b-d9cb-469f-a165-70867728950e) \"](\" link(https://a.example/ \"https://a.example\") \")\"]",
+    "plain": "[<:ok:0f8fad5b-d9cb-469f-a165-70867728950e>](https://a.example)"
   }
 ]

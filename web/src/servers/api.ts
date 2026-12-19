@@ -30,6 +30,7 @@ import type {
   Server,
   ServerDetail,
   ServerRole,
+  ServerEmoji,
   ServerSafety,
   ServerSafetyInput,
   UpdateCategoryInput,
@@ -73,6 +74,22 @@ export const uploadServerIcon = (id: string, image: Blob) =>
 
 export const removeServerIcon = (id: string) =>
   api<unknown>(`/servers/${id}/icon`, { method: "DELETE" }).then(wholeServer);
+
+/** `image` as `prepareEmoji` made it; these three need `manage_server`. */
+export const addServerEmoji = (id: string, name: string, image: Blob) =>
+  api<ServerEmoji>(`/servers/${id}/emoji?name=${encodeURIComponent(name)}`, {
+    method: "POST",
+    body: image,
+  });
+
+export const renameServerEmoji = (id: string, emojiId: string, name: string) =>
+  api<ServerEmoji>(`/servers/${id}/emoji/${emojiId}`, {
+    method: "PATCH",
+    body: { name },
+  });
+
+export const deleteServerEmoji = (id: string, emojiId: string) =>
+  api<null>(`/servers/${id}/emoji/${emojiId}`, { method: "DELETE" });
 
 export const deleteServer = (id: string) =>
   api<null>(`/servers/${id}`, { method: "DELETE" });
