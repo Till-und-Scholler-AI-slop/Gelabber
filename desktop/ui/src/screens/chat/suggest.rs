@@ -10,7 +10,7 @@ use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
 use super::mentions::{self, Kind, Member};
-use super::{emoji, emoji_codes, emoji_usage};
+use super::{emoji, emoji_codes, emoji_tone, emoji_usage};
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner};
 
@@ -93,15 +93,20 @@ fn mention_options(_: &Context, query: &str, source: &Source) -> Vec<Suggestion>
 
 fn emoji_options(ctx: &Context, query: &str, source: &Source) -> Vec<Suggestion> {
     let used = emoji_usage::ranked(ctx, source.me, None, emoji_usage::MAX_TRACKED);
-    emoji_codes::search(query, &used, |emoji| emoji::drawable(ctx, emoji))
+    let tone = emoji_tone::get(ctx, source.me);
+    let drawable = |emoji: &str| emoji::drawable(ctx, emoji);
+    emoji_codes::search(query, &used, drawable)
         .into_iter()
-        .map(|entry| Suggestion {
-            inserts: entry.emoji.clone(),
-            label: entry.label().to_owned(),
-            emoji: Some(entry.emoji.clone()),
-            role: None,
-            note: None,
-            names: None,
+        .map(|entry| {
+            let emoji = entry.in_tone(tone, drawable).to_owned();
+            Suggestion {
+                inserts: emoji.clone(),
+                label: entry.label().to_owned(),
+                emoji: Some(emoji),
+                role: None,
+                note: None,
+                names: None,
+            }
         })
         .collect()
 }

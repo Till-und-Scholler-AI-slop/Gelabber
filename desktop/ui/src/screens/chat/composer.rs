@@ -2666,6 +2666,23 @@ mod tests {
         assert!(sent.borrow().is_empty());
     }
 
+    /// The list offers an emoji once, in the skin tone chosen in the picker;
+    /// a whole name typed out stays the emoji it names.
+    #[test]
+    fn a_typed_emoji_has_the_chosen_skin_tone() {
+        let state = focused();
+        let (covered, sent) = Default::default();
+        let mut harness = page(&state, &[], 400.0, &covered, &sent);
+        super::super::emoji_tone::choose(&harness.ctx, Uuid::nil(), 4);
+        harness.run_steps(3);
+        typed(&mut harness, ":waving_h");
+        key(&mut harness, egui::Key::Tab);
+        assert_eq!(state.borrow().draft, "👋🏾 ");
+        typed(&mut harness, ":waving_hand:");
+        key(&mut harness, egui::Key::Enter);
+        assert_eq!(*sent.borrow(), ["👋🏾 👋"]);
+    }
+
     /// Esc closes the list and leaves the text; a time opens none.
     #[test]
     fn the_emoji_list_closes_with_escape_and_stays_closed_for_a_time() {
