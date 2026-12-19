@@ -3,6 +3,7 @@ import { isMessage, whole, wholeMentionPage, wholePage } from "../api/wire.ts";
 import type { GifPick } from "../gifs/api.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import { decodeText } from "./rules.ts";
 import type {
   ListMessagesParams,
   Message,
@@ -231,6 +232,19 @@ export function attachmentUrl(id: string): string {
  *  made it, the same link answers with the original, uncached. */
 export function thumbnailUrl(id: string, edge: 400 | 800): string {
   return `/api/attachments/${id}?size=${edge}`;
+}
+
+/** A text attachment's content. */
+export async function attachmentText(
+  id: string,
+  signal: AbortSignal,
+): Promise<string> {
+  const response = await fetch(attachmentUrl(id), {
+    credentials: "same-origin",
+    signal,
+  });
+  if (!response.ok) throw new Error(String(response.status));
+  return decodeText(await response.arrayBuffer());
 }
 
 /** The same file, answered with `Content-Disposition: attachment`: a

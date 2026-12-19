@@ -73,6 +73,7 @@ import {
 } from "../messages/queries.ts";
 import { isAudioType, isImageType, isVideoType } from "../messages/rules.ts";
 import type { Names } from "../messages/excerpt.ts";
+import { hasTextPreview } from "../messages/textPreview.ts";
 import type { Message } from "../messages/types.ts";
 import { asGif } from "../messages/types.ts";
 import { voiceOf } from "../messages/voiceMessage.ts";
@@ -81,7 +82,6 @@ import { gifBox } from "../gifs/api.ts";
 import { Avatar } from "./Avatar.tsx";
 import { confirmAction } from "./confirm.ts";
 import { personName } from "./personName.ts";
-import { ImageLightbox, type LightboxImage } from "./ImageLightbox.tsx";
 import { picturesHeight } from "./imageBox.ts";
 import {
   ArrowDownIcon,
@@ -95,7 +95,9 @@ import { FieldShell } from "./ui/FieldShell.tsx";
 import { Input } from "./ui/Input.tsx";
 import { SkeletonRows } from "./ui/Skeleton.tsx";
 import { useAfterSkeleton } from "./ui/useAfterSkeleton.ts";
-import { OpenImage } from "./openImage.ts";
+import { KeepPlace } from "./keepPlace.ts";
+import { OpenViewer, type Viewed } from "./openViewer.ts";
+import { Viewer } from "./Viewer.tsx";
 import { useServerEmoji } from "./serverEmojiContext.ts";
 import { MentionContext, useMentions } from "./mentionContext.ts";
 import type { ChannelOption } from "../messages/channelLinks.ts";
@@ -262,17 +264,14 @@ export function MessagePane({
     searchText.trim() && typed.scope === searchScope ? typed.text.trim() : "";
   const searching = searchQuery !== "";
   // Per channel and account, like the search: a switch closes it.
-  const [lightbox, setLightbox] = useState<{
+  const [viewer, setViewer] = useState<{
     scope: string;
-    image: LightboxImage;
-    gallery?: LightboxImage[];
-    from?: Message;
+    viewed: Viewed;
     /** Its message was in the list; gone from it again means deleted. */
     listed?: boolean;
   } | null>(null);
-  const openImage = useCallback(
-    (image: LightboxImage, gallery?: LightboxImage[], from?: Message) =>
-      setLightbox({ scope: searchScope, image, gallery, from }),
+  const openViewer = useCallback(
+    (viewed: Viewed) => setViewer({ scope: searchScope, viewed }),
     [searchScope],
   );
   const panesRef = useRef<HTMLDivElement>(null);
@@ -404,10 +403,7 @@ export function MessagePane({
         event.ctrlKey ||
         event.metaKey ||
         event.altKey ||
-        // An expanded text attachment is not a menu that Esc closes.
-        document.querySelector(
-          "dialog:modal, details[open]:not(.lr-attachment-text)",
-        )
+        document.querySelector("dialog:modal, details[open]")
       )
         return;
       markByKey(event.shiftKey);
@@ -676,16 +672,16 @@ export function MessagePane({
   );
   const firstUnread = opensAt.kind === "row" ? items[opensAt.index] : undefined;
 
-  // Close the picture with its message when that is deleted. A result of
-  // the search may not be in the loaded list: only "was there, now gone".
-  if (lightbox) {
+  // Close the picture or text with its message when that is deleted. A result
+  // of the search may not be in the loaded list: only "was there, now gone".
+  if (viewer) {
+    const { viewed } = viewer;
+    const id = "file" in viewed ? viewed.file.attachment.id : viewed.image.id;
     const listed = items.some((message) =>
-      (message.attachments ?? []).some(
-        (attachment) => attachment.id === lightbox.image.id,
-      ),
+      (message.attachments ?? []).some((attachment) => attachment.id === id),
     );
-    if (listed && !lightbox.listed) setLightbox({ ...lightbox, listed });
-    else if (!listed && lightbox.listed) setLightbox(null);
+    if (listed && !viewer.listed) setViewer({ ...viewer, listed });
+    else if (!listed && viewer.listed) setViewer(null);
   }
 
   const latest = readBoundary(items);
@@ -793,7 +789,7 @@ export function MessagePane({
             </button>
           </p>
         ) : null}
-        <OpenImage.Provider value={openImage}>
+        <OpenViewer.Provider value={openViewer}>
           <ConversationPath.Provider value={path}>
             <JumpTo.Provider value={jumpTo}>
               <AttemptActionsContext.Provider value={attemptActions}>
@@ -985,18 +981,13 @@ export function MessagePane({
               </AttemptActionsContext.Provider>
             </JumpTo.Provider>
           </ConversationPath.Provider>
-        </OpenImage.Provider>
-        {lightbox?.scope === searchScope ? (
-          <ImageLightbox
-            key={lightbox.image.id}
-            image={lightbox.image}
-            gallery={lightbox.gallery}
-            from={lightbox.from}
-            onClose={() => setLightbox(null)}
-            onJump={jumpTo}
-            fallbackFocus={focusList}
-          />
-        ) : null}
+        </OpenViewer.Provider>
+        <Viewer
+          viewed={viewer?.scope === searchScope ? viewer.viewed : null}
+          onClose={() => setViewer(null)}
+          onJump={jumpTo}
+          fallbackFocus={focusList}
+        />
         {footer}
         <ScheduledLine channelId={channelId} />
         <div className="lr-toast-space" />
@@ -1125,68 +1116,74 @@ export function MessageList({
   const opensAt = unreadAnchor(items, newAfter ?? null, hasOlder);
   const newIndex = opensAt.kind === "row" ? opensAt.index : -1;
 
-  const { scrollRef, contentRef, virtualizer, highlighted, handlers } =
-    useMessageScroll({
-      active,
-      items,
-      newAfter,
-      hasOlder,
-      loadingOlder,
-      reading,
-      onLoadOlder,
-      ready,
-      loadError,
-      onAtLatest,
-      latestRequest,
-      focusRequest,
-      restoreRequest,
-      placeRef,
-      unreadJump,
-      onOpened,
-      estimateSize: (index) => {
-        const message = items[index]!;
-        const pictures = message.attachments.filter((a) =>
-          isImageType(a.content_type),
-        );
-        const images = pictures.length;
-        const image = images > 0;
-        // Players and file rows below the pictures.
-        const extra = message.attachments.reduce(
-          (sum, a) =>
-            sum +
-            (isVideoType(a.content_type)
-              ? 280
-              : isAudioType(a.content_type) && !a.voice
-                ? 84
-                : isImageType(a.content_type)
-                  ? 0
+  const {
+    scrollRef,
+    contentRef,
+    virtualizer,
+    highlighted,
+    keepPlace,
+    handlers,
+  } = useMessageScroll({
+    active,
+    items,
+    newAfter,
+    hasOlder,
+    loadingOlder,
+    reading,
+    onLoadOlder,
+    ready,
+    loadError,
+    onAtLatest,
+    latestRequest,
+    focusRequest,
+    restoreRequest,
+    placeRef,
+    unreadJump,
+    onOpened,
+    estimateSize: (index) => {
+      const message = items[index]!;
+      const pictures = message.attachments.filter((a) =>
+        isImageType(a.content_type),
+      );
+      const images = pictures.length;
+      const image = images > 0;
+      // Players and file rows below the pictures.
+      const extra = message.attachments.reduce(
+        (sum, a) =>
+          sum +
+          (isVideoType(a.content_type)
+            ? 280
+            : isAudioType(a.content_type) && !a.voice
+              ? 84
+              : isImageType(a.content_type)
+                ? 0
+                : hasTextPreview(a)
+                  ? 238
                   : 44),
-          0,
-        );
-        const breaks =
-          (index === 0 && !hasOlder ? 120 : 0) +
-          (dayBreak(items[index - 1], message) ? 40 : 0) +
-          (index === newIndex ? 28 : 0) +
-          extra +
-          (message.reply && !message.system ? 22 : 0);
-        const head = isContinued(items[index - 1], message) ? 16 : 60;
-        if (message.system) return breaks + 30;
-        if (message.poll)
-          return breaks + head + 70 + message.poll.answers.length * 45;
-        const gif = asGif(message.gif);
-        if (gif)
-          return (
-            breaks + gifBox(gif).height + (message.content ? 28 : 0) + head
-          );
-        // One picture's box is at most 400 px, several pictures a mosaic
-        // of known shape (imageBox.ts), plus header and gaps.
-        if (image) {
-          const box = picturesHeight(pictures);
-          return breaks + box + head;
-        }
-        return breaks + (isContinued(items[index - 1], message) ? 28 : 72);
-      },
-    });
+        0,
+      );
+      const breaks =
+        (index === 0 && !hasOlder ? 120 : 0) +
+        (dayBreak(items[index - 1], message) ? 40 : 0) +
+        (index === newIndex ? 28 : 0) +
+        extra +
+        (message.reply && !message.system ? 22 : 0);
+      const head = isContinued(items[index - 1], message) ? 16 : 60;
+      if (message.system) return breaks + 30;
+      if (message.poll)
+        return breaks + head + 70 + message.poll.answers.length * 45;
+      const gif = asGif(message.gif);
+      if (gif)
+        return breaks + gifBox(gif).height + (message.content ? 28 : 0) + head;
+      // One picture's box is at most 400 px, several pictures a mosaic
+      // of known shape (imageBox.ts), plus header and gaps.
+      if (image) {
+        const box = picturesHeight(pictures);
+        return breaks + box + head;
+      }
+      return breaks + (isContinued(items[index - 1], message) ? 28 : 72);
+    },
+  });
 
   // One Tab stop for the rows; the arrow keys move inside (GEL-438).
   const keys = useMessageListKeys({
@@ -1288,20 +1285,22 @@ export function MessageList({
                   }
                 />
               ) : (
-                <ListRow
-                  message={message}
-                  continued={continued}
-                  arrival={arrived.get(message.id)}
-                  meId={meId}
-                  canSend={canSend}
-                  canReact={canReact}
-                  canModerate={canModerate}
-                  readOnly={readOnly}
-                  attempt={attempts.get(message.id)}
-                  day={day}
-                  edit={edit.mutateAsync}
-                  remove={remove.mutate}
-                />
+                <KeepPlace.Provider value={keepPlace}>
+                  <ListRow
+                    message={message}
+                    continued={continued}
+                    arrival={arrived.get(message.id)}
+                    meId={meId}
+                    canSend={canSend}
+                    canReact={canReact}
+                    canModerate={canModerate}
+                    readOnly={readOnly}
+                    attempt={attempts.get(message.id)}
+                    day={day}
+                    edit={edit.mutateAsync}
+                    remove={remove.mutate}
+                  />
+                </KeepPlace.Provider>
               )}
             </div>
           );

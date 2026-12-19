@@ -1903,7 +1903,7 @@ video.lr-preview-media {
     justify-content: flex-end;
   }
 }
-/* Holds the upload's bar at its bottom edge, as the text file's summary. */
+/* Holds the upload's bar at its bottom edge. */
 .lr-attachment-file {
   position: relative;
   overflow: hidden;
@@ -2101,6 +2101,7 @@ video.lr-preview-media {
 }
 .lr-attachment-media figcaption {
   display: flex;
+  align-items: center;
   gap: 8px;
   min-width: 0;
   font-size: 12px;
@@ -2114,6 +2115,21 @@ video.lr-preview-media {
   color: var(--lr-text);
   font-weight: 600;
 }
+.lr-attachment-media figcaption > span {
+  flex-shrink: 0;
+}
+.lr-attachment-speed {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 0 6px;
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius-small);
+  font-variant-numeric: tabular-nums;
+}
+.lr-attachment-speed:hover {
+  background: var(--lr-hover);
+  color: var(--lr-text);
+}
 .lr-attachment-text {
   width: min(100%, 560px);
   border: 1px solid var(--lr-border);
@@ -2121,49 +2137,144 @@ video.lr-preview-media {
   background: var(--lr-panel);
   font-size: 13px;
 }
-.lr-attachment-text summary {
-  position: relative;
-  overflow: hidden;
-  border-radius: calc(var(--lr-radius) - 1px);
+.lr-attachment-text-head {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 7px 12px 7px 10px;
-  cursor: pointer;
+  border-bottom: 1px solid var(--lr-border);
 }
-.lr-attachment-text summary > svg {
+.lr-attachment-text-head > svg {
   flex-shrink: 0;
   color: var(--lr-accent-text);
 }
-.lr-attachment-text summary > span:first-of-type {
+.lr-attachment-text-head > span:first-of-type {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 600;
 }
-.lr-attachment-text summary > span:nth-of-type(2) {
+.lr-attachment-text-head > span:last-of-type {
   flex-shrink: 0;
   font-size: 11px;
   color: var(--lr-muted);
 }
-.lr-attachment-text pre {
-  max-height: 320px;
+.lr-attachment-text pre,
+.lr-text-lines {
   margin: 0;
-  padding: 10px 12px;
-  overflow: auto;
-  border-top: 1px solid var(--lr-border);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12.5px;
-  line-height: 1.45;
+  line-height: 18px;
   white-space: pre;
 }
-.lr-attachment-text > a,
-.lr-attachment-text-state {
-  display: block;
+.lr-attachment-text pre {
+  padding: 10px 12px 4px;
+  overflow-x: auto;
+}
+.lr-attachment-text-state,
+.lr-attachment-text-actions {
   padding: 6px 12px 8px;
   font-size: 12px;
   color: var(--lr-muted);
+}
+/* As high as the eight lines that come. */
+.lr-attachment-text-state.is-loading {
+  height: calc(8 * 18px + 14px);
+}
+.lr-attachment-text-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 14px;
+}
+.lr-attachment-text-actions > span {
+  margin-left: auto;
+}
+.lr-attachment-text-actions > :is(a, button):hover {
+  color: var(--lr-text);
+}
+@media (pointer: coarse) {
+  .lr-attachment-text-actions {
+    padding-block: 0;
+  }
+  .lr-attachment-text-actions > :is(a, button),
+  .lr-attachment-speed {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* A text file's full view (TextFileDialog.tsx): only its text scrolls. */
+.lr-text-file {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--lr-space-2);
+  min-height: 0;
+}
+.lr-text-file-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--lr-space-2) var(--lr-space-5);
+  min-height: var(--lr-control-md);
+}
+.lr-text-file-pane {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius);
+  background: var(--lr-panel);
+}
+.lr-text-file-pane > .lr-message-text {
+  margin: 0;
+  padding: 12px 16px;
+}
+.lr-text-lines {
+  --lr-gutter: calc(var(--lr-digits) * 1ch + 28px);
+  /* As wide as its longest line: the numbers stay in view beside all of it. */
+  width: max-content;
+  min-width: 100%;
+  padding-block: 10px;
+  counter-reset: line;
+}
+.lr-text-lines.is-wrapped {
+  width: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.lr-text-line {
+  display: block;
+  min-height: 18px;
+  padding: 0 12px 0 var(--lr-gutter);
+  counter-increment: line;
+}
+/* Generated, so a number is never selected or copied with its line. */
+.lr-text-line::before {
+  content: counter(line);
+  position: sticky;
+  left: 0;
+  display: inline-block;
+  width: var(--lr-gutter);
+  margin-left: calc(-1 * var(--lr-gutter));
+  padding: 0 14px 0 4px;
+  background: var(--lr-panel);
+  color: var(--lr-muted);
+  text-align: right;
+}
+/* Out of the line, so that a long word does not wrap to below its number. */
+.is-wrapped > * > .lr-text-line {
+  position: relative;
+}
+.is-wrapped > * > .lr-text-line::before {
+  position: absolute;
+  margin: 0;
 }
 
 /* Composer: one field holding attach, text and send. */

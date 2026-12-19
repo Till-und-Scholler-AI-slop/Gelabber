@@ -13,6 +13,7 @@ import { render } from "vitest-browser-react";
 // The app's tokens and sheets: the card is measured as the app draws it.
 import "../theme/startup.ts";
 import "../index.css";
+import type { Message } from "../messages/types.ts";
 import type { MissedCard } from "../servers/overview.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import { closeInbox, useInboxView } from "../components/inboxView.ts";
@@ -123,8 +124,9 @@ describe("screen wake lock of a Live's card", () => {
   });
 });
 
-/** A busy channel's card, one line (GEL-75), with the real router. */
-async function mountMissedCard() {
+/** A busy channel's card, one line (GEL-75), or the only card with its
+ * messages; with the real router. */
+async function mountMissedCard(messages?: Message[]) {
   const channel: Channel = {
     id: "c1",
     server_id: "s1",
@@ -149,8 +151,8 @@ async function mountMissedCard() {
       <MissedChannel
         server={server}
         card={card}
-        messages={undefined}
-        alone={false}
+        messages={messages}
+        alone={messages !== undefined}
         reply={null}
         members={[]}
         roles={[]}
@@ -176,6 +178,8 @@ async function mountMissedCard() {
 
 // GEL-250: the card's read button says what the rest of the app says.
 describe("a missed channel's card", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it("names its read button as the chat does", async () => {
     await mountMissedCard();
     await expect
@@ -204,6 +208,31 @@ describe("a missed channel's card", () => {
     await expect
       .element(page.getByText("Als gelesen markieren", { exact: true }))
       .not.toBeVisible();
+  });
+
+  it("opens a text file whole, outside any conversation (GEL-128)", async () => {
+    vi.stubGlobal("fetch", async () => new Response("eins\nzwei"));
+    await mountMissedCard([
+      {
+        id: "m1",
+        channel_id: "c1",
+        author: { id: "u2", name: "Bea", avatar_url: null },
+        content: "",
+        created_at: "2026-11-27T08:00:00.000Z",
+        edited_at: null,
+        attachments: [
+          { id: "a1", filename: "a.txt", content_type: "text/plain", size: 9 },
+        ],
+        reactions: [],
+        mentions: [],
+        mention_everyone: false,
+        revision: 1,
+      },
+    ]);
+    await page.getByRole("button", { name: "Öffnen: a.txt" }).click();
+    const dialog = page.getByRole("dialog", { name: "a.txt" });
+    await expect.element(dialog).toBeVisible();
+    expect(dialog.element().textContent).toContain("eins\nzwei");
   });
 
   it("shows the read button's words where there is room", async () => {
