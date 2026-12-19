@@ -1,5 +1,5 @@
 use crate::http::ApiError;
-use crate::models::{PickedGif, ReplyAuthor, ReplyTo, Timestamp};
+use crate::models::{NewMessage, PickedGif, ReplyAuthor, ReplyTo, Timestamp};
 use gelabber_i18n::chat;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -45,6 +45,28 @@ impl PendingMessage {
             arrived: 0,
             percent: 0,
             breaks: 0,
+        }
+    }
+
+    /// What its request says, with its files' ids and without its nonce.
+    pub(crate) fn body(&self, ids: Vec<Uuid>) -> NewMessage {
+        let attachment_descriptions = self
+            .files
+            .iter()
+            .zip(&ids)
+            .filter_map(|(file, id)| {
+                let text = file.description.as_deref()?.trim();
+                (!text.is_empty()).then(|| (*id, text.to_owned()))
+            })
+            .collect();
+        NewMessage {
+            content: self.content.clone(),
+            attachment_ids: self.gif.is_none().then_some(ids),
+            attachment_descriptions,
+            gif: self.gif.as_ref().map(|g| g.pick.clone()),
+            reply_to: self.reply.as_ref().map(|r| r.id),
+            reply_mention: self.reply.as_ref().map(|r| r.mention),
+            nonce: None,
         }
     }
 

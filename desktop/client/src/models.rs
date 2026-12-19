@@ -65,6 +65,15 @@ where
     Ok(Option::<serde_json::Value>::deserialize(de)?.and_then(|v| serde_json::from_value(v).ok()))
 }
 
+/// A value this client cannot read is the type's default.
+fn lenient_default<'de, D, T>(de: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned + Default,
+{
+    Ok(serde_json::from_value(serde_json::Value::deserialize(de)?).unwrap_or_default())
+}
+
 /// A whole answer that is a list (`GET /api/servers`, `/dms`, …), read
 /// element by element.
 #[derive(Clone, Debug, PartialEq)]
@@ -2179,6 +2188,105 @@ pub struct NewMessage {
     pub nonce: Option<Uuid>,
 }
 
+/// `POST /api/me/scheduled` (GEL-96): what a send would carry, without a
+/// GIF and a nonce, and when it goes out.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct NewScheduled {
+    pub channel_id: Uuid,
+    pub send_at: Timestamp,
+    #[serde(flatten)]
+    pub message: NewMessage,
+}
+
+/// `GET /api/me/scheduled`: the account's messages that are still to go out
+/// or could not, over all conversations.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct ScheduledList {
+    #[serde(deserialize_with = "lenient_list")]
+    pub messages: Vec<Scheduled>,
+    pub max: usize,
+}
+
+impl ScheduledList {
+    pub fn get(&self, id: Uuid) -> Option<&Scheduled> {
+        self.messages.iter().find(|m| m.id == id)
+    }
+
+    /// How many of `channel` wait, and how many could not be sent.
+    pub fn counts(&self, channel: Uuid) -> (usize, usize) {
+        let of = || {
+            self.messages
+                .iter()
+                .filter(move |m| m.channel_id == Some(channel))
+        };
+        let failed = of().filter(|m| m.failure.is_some()).count();
+        (of().count() - failed, failed)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Scheduled {
+    pub id: Uuid,
+    /// `None` once the conversation is deleted.
+    pub channel_id: Option<Uuid>,
+    #[serde(deserialize_with = "lenient_default")]
+    pub target: ScheduledTarget,
+    pub content: String,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub attachments: Vec<Attachment>,
+    pub reply_to: Option<Uuid>,
+    pub send_at: Timestamp,
+    pub created_at: Timestamp,
+    /// Why it could not be sent; it then stays in the list.
+    #[serde(default, deserialize_with = "scheduled_failure")]
+    pub failure: Option<ScheduledFailure>,
+}
+
+/// Where a scheduled message goes, as the server names it: the author may
+/// not see the conversation any more.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ScheduledTarget {
+    Channel {
+        /// `None` when the author no longer sees the channel.
+        server_id: Option<Uuid>,
+        server_name: String,
+        channel_name: String,
+    },
+    Dm {
+        /// `None` once the DM is gone.
+        peer: Option<Author>,
+    },
+    /// A kind this client does not know.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduledFailure {
+    NoAccess,
+    NoPermission,
+    Blocked,
+    PeerDeleted,
+    ServerBlocked,
+    MessageRequest,
+    AccountInactive,
+    Files,
+    TooLate,
+    /// Also any reason this client does not know.
+    Rejected,
+}
+
+fn scheduled_failure<'de, D>(de: D) -> Result<Option<ScheduledFailure>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Option::<serde_json::Value>::deserialize(de)?
+        .map(|v| serde_json::from_value(v).unwrap_or(ScheduledFailure::Rejected)))
+}
+
 /// The message a send answers, and whether the answer mentions its author
 /// like an @mention (GEL-228).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3837,6 +3945,9 @@ pub enum ServerFrame {
     /// The user blocked or unblocked someone (#565): fetch the blocks.
     #[serde(rename = "bl")]
     Blocks,
+    /// The account's scheduled messages changed (GEL-96): fetch them.
+    #[serde(rename = "sc")]
+    Scheduled,
     /// What waits for the operators changed (GEL-172): fetch
     /// `/operator` again. Only operator accounts get it.
     #[serde(rename = "oc")]

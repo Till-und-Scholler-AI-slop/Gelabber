@@ -1136,6 +1136,7 @@ mod tests {
             ("fr", ServerFrame::Friends { n: None }),
             ("mr", ServerFrame::MessageRequests { n: None }),
             ("bl", ServerFrame::Blocks),
+            ("sc", ServerFrame::Scheduled),
         ] {
             let text = format!(r#"{{"op":"{op}"}}"#);
             let f: ServerFrame = serde_json::from_str(&text).unwrap();

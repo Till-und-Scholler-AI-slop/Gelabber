@@ -77,6 +77,8 @@ pub struct ComposerState {
     /// Where the caret goes once the field shows the new draft.
     caret: Option<usize>,
     last_caret: Option<usize>,
+    /// The message's way into the scheduled ones (GEL-96).
+    pub schedule: super::schedule::Schedule,
     /// The caret (for a selection its larger end) the field last reported
     /// while it had the keyboard. Unlike `last_caret` it outlives the
     /// keyboard going to the emoji picker, so picks with Shift land there.
@@ -259,6 +261,8 @@ pub struct ComposerInput<'a> {
     pub page_height: f32,
     /// The server's largest file and message (GEL-614).
     pub limits: gelabber_client::AttachmentLimits,
+    /// The server's time, while messages can be scheduled (GEL-96).
+    pub schedules: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 impl<'a> ComposerInput<'a> {
@@ -369,6 +373,14 @@ pub enum ComposerAction {
     },
     /// As [`Plan::React`]; the draft stays until it worked.
     React(String),
+    /// To go out at `at` (GEL-96). The composer keeps what it holds until
+    /// the server has it.
+    Schedule {
+        text: String,
+        reply: Option<gelabber_client::ReplyTo>,
+        files: Vec<OutgoingFile>,
+        at: chrono::DateTime<chrono::Utc>,
+    },
     Typing(String),
     StopTyping,
     EditLast,
@@ -402,6 +414,9 @@ pub fn takes_files(ctx: &egui::Context, input: &ComposerInput) -> bool {
 pub fn dropping(ctx: &egui::Context, input: &ComposerInput) -> bool {
     takes_files(ctx, input) && crate::drops::hovering(ctx)
 }
+
+/// The arrow beside "Senden" (GEL-96).
+const SCHEDULE_WIDTH: f32 = 22.0;
 
 const NOTE: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
 /// The note's × (`.lr-composer-file-error button`).
@@ -445,7 +460,12 @@ pub fn draft_cap(page_height: f32) -> f32 {
 fn draft_width(input: &ComposerInput, width: f32) -> f32 {
     let row = width - 32.0 - 12.0;
     let buttons = 2 + usize::from(input.can_send_files) + usize::from(input.gifs != Gifs::Unknown);
-    row - buttons as f32 * 36.0
+    let schedule = if input.schedules.is_some() {
+        SCHEDULE_WIDTH + 2.0
+    } else {
+        0.0
+    };
+    row - buttons as f32 * 36.0 - schedule
 }
 
 /// The draft field's height (`field-sizing: content`): its lines at the
@@ -774,12 +794,13 @@ pub fn show(
         y += 38.0;
     }
     let edit_id = edit_id(input.channel);
-    let mut confirmed = false;
+    // The answer "Senden" or "Planen", with the time of a scheduled message.
+    let mut confirmed = None;
     if let Some(question) = &mut state.asked {
         let answer = question.show(ui, pos2(left, y), right - left, edit_id.with("ask"));
         y += question.height();
         if let Some(answer) = answer {
-            confirmed = answer == Answer::Send;
+            confirmed = (answer == Answer::Send).then_some(question.at);
             state.asked = None;
             state.focus = true;
             ui.ctx().request_repaint();
@@ -1041,7 +1062,7 @@ pub fn show(
         }
         fy += 10.0 + chips_height(1);
     }
-    let mut submit = confirmed;
+    let mut submit = confirmed == Some(None);
     // The suggestions, inside the field above the row.
     let list = suggestions_for(ui.ctx(), state, input);
     if !list.is_empty() {
@@ -1106,6 +1127,11 @@ pub fn show(
         x += 36.0;
     }
     let mut rx = row.right();
+    let schedule_rect = input.schedules.map(|now| {
+        let r = Rect::from_min_size(pos2(rx - SCHEDULE_WIDTH, foot), vec2(SCHEDULE_WIDTH, 34.0));
+        rx -= SCHEDULE_WIDTH + 2.0;
+        (r, now)
+    });
     let send_rect = Rect::from_min_size(pos2(rx - 34.0, foot), Vec2::splat(34.0));
     rx -= 36.0;
     let gif_rect = (input.gifs != Gifs::Unknown).then(|| {
@@ -1121,6 +1147,7 @@ pub fn show(
     // block it breaks the line), ↑ edits my last one, Esc drops the reply.
     let ctx = ui.ctx().clone();
     let blocked = |state: &ComposerState, plan: &Plan| match plan {
+        _ if state.schedule.running() => true,
         Plan::Send(wire) => {
             chars_left(plan) < 0
                 || (wire.trim().is_empty() && state.files.is_empty() && state.gif.is_none())
@@ -1369,27 +1396,43 @@ pub fn show(
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
     }
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, !off, texts::composer_send())
+    });
     Tooltip::new(texts::composer_send()).on_hover(&resp, Side::Above);
     if resp.clicked() {
         submit = true;
     }
-    // What is sent is the draft after the field took this frame's typing:
-    // a character typed in the same frame as Enter goes along.
-    let reach = match &planned {
-        Plan::Send(text) if submit && !off && !confirmed && input.keywords => {
-            let (people, audience) = (input.members, input.mentionable);
-            mass_mention::reach(text, people, audience, input.me, input.online)
-        }
+    // Only a message can wait, not what a command does.
+    let message = match &planned {
+        Plan::Send(text) if !off => Some(text),
         _ => None,
     };
+    let picked = schedule_rect.and_then(|(rect, now)| {
+        super::schedule::controls(ui, state, rect, &resp, message.is_none(), now)
+    });
+    let at = picked.or(confirmed.flatten());
+    // What is sent is the draft after the field took this frame's typing:
+    // a character typed in the same frame as Enter goes along.
+    let submit = submit && !off && at.is_none();
+    let reach = message
+        .filter(|_| (submit || at.is_some()) && confirmed.is_none() && input.keywords)
+        .and_then(|text| {
+            let (people, audience) = (input.members, input.mentionable);
+            // Who will be online when it goes out is not known.
+            let online = input.online.filter(|_| at.is_none());
+            mass_mention::reach(text, people, audience, input.me, online)
+        });
     if let Some(reach) = reach {
-        state.asked = Some(Question::new(state.draft.clone(), reach));
-        if !resp.clicked() {
+        state.asked = Some(Question::new(state.draft.clone(), reach, at));
+        if submit && !resp.clicked() {
             // Enter asked: "Senden" shows that Enter answers.
             crate::widgets::set_keyboard_focus(ui.ctx(), true);
         }
         ui.ctx().request_repaint();
-    } else if submit && !off {
+    } else if let (Some(text), Some(at)) = (message, at) {
+        actions.push(super::schedule::start(state, text.clone(), at));
+    } else if submit {
         // The GIF picker and the dialog take the keyboard themselves.
         state.focus = !matches!(planned, Plan::Gif(_) | Plan::Message(_));
         let action = match planned {
@@ -1747,6 +1790,7 @@ mod tests {
                     mentionable: members,
                     page_height: 400.0,
                     limits: Default::default(),
+                    schedules: None,
                 };
                 let pane = ui.max_rect();
                 let _ = show(ui, pane, &mut state.borrow_mut(), &input);
@@ -2168,6 +2212,7 @@ mod tests {
                     mentionable: &members,
                     page_height: 300.0,
                     limits: Default::default(),
+                    schedules: None,
                 };
                 let pane = ui.max_rect();
                 for action in show(ui, pane, &mut state.borrow_mut(), &input) {
@@ -2688,6 +2733,7 @@ mod tests {
             mentionable: members,
             page_height,
             limits: Default::default(),
+            schedules: None,
         }
     }
 

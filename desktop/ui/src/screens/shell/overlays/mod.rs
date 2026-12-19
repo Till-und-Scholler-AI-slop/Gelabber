@@ -14,6 +14,7 @@ pub mod notify;
 pub mod picker;
 pub mod profile;
 pub mod report;
+pub mod scheduled;
 pub mod switcher;
 
 use std::sync::Arc;
@@ -38,6 +39,7 @@ pub enum Overlay {
     Notify(notify::NotifyDialog),
     Report(report::ReportDialog),
     Inbox(inbox::Inbox),
+    Scheduled(scheduled::ScheduledDialog),
 }
 
 #[derive(Default)]
@@ -164,6 +166,15 @@ pub fn open_switcher(ctx: &egui::Context) {
 /// overview's "x weitere Kanäle".
 pub fn open_inbox(ctx: &egui::Context, view: InboxView) {
     open(ctx, Overlay::Inbox(inbox::Inbox::new(view)));
+}
+
+/// The scheduled messages (GEL-96): the line over the composer and the
+/// account menu.
+pub fn open_scheduled(ctx: &egui::Context) {
+    open(
+        ctx,
+        Overlay::Scheduled(scheduled::ScheduledDialog::default()),
+    );
 }
 
 /// `MemberProfileDialog` for `member` of `server`.
@@ -325,6 +336,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         Some(Overlay::Notify(n)) => notify::show(ui, app, n),
         Some(Overlay::Report(r)) => report::show(ui, app, r),
         Some(Overlay::Inbox(b)) => inbox::show(ui, app, b),
+        Some(Overlay::Scheduled(d)) => scheduled::show(ui, app, d),
         None => false,
     };
     let answered = match &mut question {

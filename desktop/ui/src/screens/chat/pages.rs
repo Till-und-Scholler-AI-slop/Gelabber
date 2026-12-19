@@ -100,24 +100,11 @@ fn server_conversation(
                 can_everyone: can(Permission::MentionEveryone),
                 // Names in drafts resolve against every member, role,
                 // channel and emoji.
-                members: detail
-                    .members
-                    .iter()
-                    .map(Member::of_server)
-                    .chain(detail.roles.iter().map(Member::role))
-                    .chain(mentions::server_channels(detail))
-                    .chain(detail.own_emoji().iter().map(Member::emoji))
-                    .collect(),
+                members: mentions::server_members(detail),
                 emoji: detail.own_emoji().to_vec(),
                 peer: None,
                 muted: s.read.get(&channel).is_some_and(|r| r.is_muted(now)),
-                mentionable: crate::screens::shell::access::members_who_see(detail, ch)
-                    .into_iter()
-                    .map(Member::of_server)
-                    .chain(mentions::offered_roles(detail))
-                    .chain(mentions::server_channels(detail))
-                    .chain(detail.own_emoji().iter().map(Member::emoji))
-                    .collect(),
+                mentionable: mentions::mentionable(detail, ch),
                 limited: ch.limited,
                 request: None,
                 closed: None,

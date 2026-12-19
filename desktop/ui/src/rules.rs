@@ -202,6 +202,9 @@ pub fn field_message(field: &str, code: &str) -> String {
         // The code of a device waiting for approval (GEL-266).
         ("device_code", "wrong") => return auth::field_error_device_code_wrong().into(),
         ("device_code", _) => return auth::field_error_device_code_invalid().into(),
+        // When a scheduled message goes out (GEL-96).
+        ("send_at", "too_soon") => return chat::schedule_too_soon().into(),
+        ("send_at", "too_late") => return chat::schedule_too_late().into(),
         _ => {}
     }
     match code {
@@ -318,6 +321,7 @@ pub fn error_message(code: &str) -> &'static str {
         "dm_closed" => auth::error_dm_closed(),
         "blocks_full" => auth::error_blocks_full(),
         "gif_favourites_full" => auth::error_gif_favourites_full(),
+        "scheduled_full" => chat::error_scheduled_full(),
         "owns_servers" => auth::error_owns_servers(),
         "export_pending" => auth::error_export_pending(),
         "update_required" => auth::error_update_required(),
@@ -399,7 +403,9 @@ const SEND_FINAL: [&str; 8] = [
 ];
 
 /// Passing problems whose reason the text names; a retry can work.
-const SEND_PASSING: [&str; 5] = [
+const SEND_PASSING: [&str; 6] = [
+    // Only scheduling one answers this (GEL-96).
+    "scheduled_full",
     // A new member's wait ends by itself (GEL-157).
     "waiting_period",
     "upstream_unavailable",
@@ -1392,6 +1398,7 @@ mod tests {
             "dm_closed",
             "blocks_full",
             "gif_favourites_full",
+            "scheduled_full",
             "owns_servers",
             "export_pending",
             "update_required",
