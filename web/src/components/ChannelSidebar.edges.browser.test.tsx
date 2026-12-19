@@ -69,6 +69,7 @@ const long: ServerDetail = {
   channels: Array.from({ length: 30 }, (_, index) => channel(`kanal-${index}`)),
   members: [],
   roles: [],
+  emoji: [],
 };
 
 const TAILWIND = `

@@ -121,8 +121,7 @@ export type TypingFrame = {
   c: string;
   u: string;
   on: boolean;
-  /** The typist's style (`typingStyleOf`), absent for the default and from
-   * a server before v0.23. */
+  /** The typist's style (`typingStyleOf`), absent for the default. */
   st?: number;
 };
 

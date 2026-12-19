@@ -45,13 +45,8 @@ fn valid_name(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-pub(super) fn section(
-    ui: &mut Ui,
-    app: &mut AppCtx,
-    s: &mut Emoji,
-    detail: &ServerDetail,
-    list: &[ServerEmoji],
-) {
+pub(super) fn section(ui: &mut Ui, app: &mut AppCtx, s: &mut Emoji, detail: &ServerDetail) {
+    let list = &detail.emoji;
     let manage = detail.server.can(Permission::ManageServer);
     let full = list.len() >= EMOJI_MAX;
     s.poll(ui, app, detail.server.id);
@@ -384,7 +379,7 @@ mod tests {
 
     use crate::app::testkit::{
         FakeApi, HOME, Reply, click, click_role, launcher, member_workspace, query, wait_for,
-        wait_for_label, wait_until_idle, workspace,
+        wait_for_label, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
 
@@ -413,8 +408,7 @@ mod tests {
         format!("/s/{HOME}/settings")
     }
 
-    /// Every member reads the list; only `manage_server` changes it. A
-    /// server that does not tell of any has no such section.
+    /// Every member reads the list; only `manage_server` changes it.
     #[test]
     fn every_member_sees_the_emoji() {
         let _config = TempConfig::new("server-emoji-member");
@@ -435,13 +429,6 @@ mod tests {
         harness.get_by_label("2 von 50");
         assert!(harness.query_by_label("Emoji hinzufügen").is_none());
         assert!(harness.query_by_label(":party: löschen").is_none());
-        drop(harness);
-
-        let old = FakeApi::start(true, |method, path, _| member_workspace(method, path));
-        let mut harness = launcher(&old, &settings());
-        wait_until_idle(&mut harness);
-        harness.get_by_role_and_label(Role::Link, "Mitglieder");
-        assert!(harness.query_by_label("Emoji").is_none());
     }
 
     /// A picked file offers its name; the server's answer to a taken one

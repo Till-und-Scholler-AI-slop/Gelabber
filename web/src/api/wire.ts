@@ -217,8 +217,7 @@ export const isServerDetail: Check<ServerDetail> = (
   listOf((value as Fields).channels, isChannel) &&
   listOf((value as Fields).members, isMember) &&
   listOf((value as Fields).roles, isRole) &&
-  ((value as Fields).emoji === undefined ||
-    listOf((value as Fields).emoji, isServerEmoji));
+  listOf((value as Fields).emoji, isServerEmoji);
 
 const isAuditPerson = (value: unknown) =>
   value === null ||

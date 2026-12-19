@@ -1627,7 +1627,7 @@ mod tests {
             "created_at": "2026-01-01T00:00:00Z", "role": "owner",
             "default_notify_level": "all",
             "permissions": [], "blocked": false, "member_permissions": [],
-            "roles": [], "categories": categories, "channels": channels, "members": []
+            "roles": [], "categories": categories, "channels": channels, "members": [], "emoji": []
         }))
         .expect("server detail")
     }

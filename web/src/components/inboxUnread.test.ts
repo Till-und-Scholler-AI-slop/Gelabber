@@ -58,6 +58,7 @@ const detail = (
   })),
   members: [],
   roles: [],
+  emoji: [],
 });
 const dm = (id: string, name: string): DirectMessage => ({
   id,

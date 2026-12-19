@@ -154,12 +154,9 @@ mod tests {
         let api = FakeApi::start(false, move |method, at, body| {
             let body: Value = serde_json::from_str(body).unwrap_or_default();
             match (method, at) {
-                ("POST", at) if at == first => {
-                    assert_eq!(body["mfa"], true, "a v0.22 server refuses it without");
-                    Some(Reply::json(json!({
-                        "mfa_required": true, "ticket": TICKET, "providers_removed": 1
-                    })))
-                }
+                ("POST", at) if at == first => Some(Reply::json(json!({
+                    "mfa_required": true, "ticket": TICKET, "providers_removed": 1
+                }))),
                 ("POST", "/auth/login/mfa") => {
                     assert_eq!(body["ticket"], TICKET);
                     sent.lock().push(body["code"].clone());

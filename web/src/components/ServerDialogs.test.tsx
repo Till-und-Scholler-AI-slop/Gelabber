@@ -75,6 +75,7 @@ const server = (roles: ServerRole[]): ServerDetail => ({
   channels: [],
   members: [],
   roles,
+  emoji: [],
 });
 const person = (
   user_id: string,

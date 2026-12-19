@@ -238,7 +238,7 @@ mod tests {
                 role(REGULAR_ROLE, 7, &["send_files"]),
                 role(ADMIN_ROLE, 0, &["manage_server", "moderate_members"]),
                 role(MOD_ROLE, 3, &["manage_server", "manage_messages"]),
-            ],
+            ], "emoji": [],
         }))
         .unwrap()
     }

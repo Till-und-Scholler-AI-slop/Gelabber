@@ -31,6 +31,7 @@ const server: ServerDetail = {
   ],
   members: [],
   roles: [],
+  emoji: [],
 };
 
 function category(id: string, name: string): Category {

@@ -102,7 +102,7 @@ fn server_conversation(
                 // Names in drafts resolve against every member, role,
                 // channel and emoji.
                 members: mentions::server_members(detail),
-                emoji: detail.own_emoji().to_vec(),
+                emoji: detail.emoji.clone(),
                 peer: None,
                 muted: s.read.get(&channel).is_some_and(|r| r.is_muted(now)),
                 mentionable: mentions::mentionable(detail, ch),

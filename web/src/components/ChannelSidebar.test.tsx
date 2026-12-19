@@ -115,6 +115,7 @@ const server: ServerDetail = {
   ],
   members: [],
   roles: [],
+  emoji: [],
 };
 
 function wrap(node: ReactNode) {

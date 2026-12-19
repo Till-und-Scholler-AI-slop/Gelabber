@@ -508,7 +508,7 @@ Expanding keeps the card in place, also at the end of the list, which then stops
 - No image URL: placeholder centred "GIF" 13px/700, letter-spacing 0.04em, muted (`chat.css:1036-1043`).
 - Keyboard focus: outline 2px `--lr-focus`, offset 2 (`chat.css:1018-1022`). Accessible label "GIF: {title}, Animation" (or "GIF, Animation"); tooltip = title.
 - A GIF message has no body text block when content is empty; with text (GEL-351), the text stands above the GIF.
-- Star (GEL-351) top-right, 28 x 28, radius 5, bg rgba(0,0,0,.65), `StarIcon` 16: white outline, set `#ffd24a` filled, with a full list white 55%. A set star always shows, another one with the pointer or the keyboard on the GIF; none on a pending row, in a message's context or on a server without favourites. Label "{GIF label}, Favorit" (toggle), tooltip "Zu Favoriten hinzufügen" / "Aus Favoriten entfernen", or why a full list takes no more.
+- Star (GEL-351) top-right, 28 x 28, radius 5, bg rgba(0,0,0,.65), `StarIcon` 16: white outline, set `#ffd24a` filled, with a full list white 55%. A set star always shows, another one with the pointer or the keyboard on the GIF; none on a pending row or in a message's context. Label "{GIF label}, Favorit" (toggle), tooltip "Zu Favoriten hinzufügen" / "Aus Favoriten entfernen", or why a full list takes no more.
 
 ### 14.1 Poll (v0.23, GEL-90)
 
@@ -523,7 +523,7 @@ Web `components/PollCard.tsx`; desktop `chat/poll.rs`. In place of the message t
 - Ended (`ended_at` is set or `ends_at` has passed): no votes, no hint, foot "Beendet". The answers with the most votes are set in weight 650 with the tag "Gewonnen"; on a tie all of them.
 - The row has no edit. Reply headers, toasts, notifications and other one-line places say "Umfrage: {question}".
 
-**Creating one.** The composer's paperclip opens a menu: "Datei" (focused first) and "Umfrage"; without the right to send files only "Umfrage". On a server before v0.23 (its session answer has no `polls`, remove in v0.24) the paperclip opens the file dialog as before. A message request takes no poll. `/poll {question}` opens the same dialog with the question filled in. Dialog "Umfrage erstellen": question (300, counter in the last 50), answers (55 each; two fields to start with, "Antwort hinzufügen" up to 10, × from the third on), the switch "Mehrere Antworten erlauben", the duration (1 Stunde, 1 Tag, 3 Tage, 1 Woche; 1 Tag chosen), "Abbrechen" and "Erstellen". Enter in a field moves on to the next answer. Empty answer fields are left out; "Erstellen" is quiet until there is a question and two answers. An error stays in the dialog. The draft, its files, GIF and reply stay in the composer.
+**Creating one.** The composer's paperclip opens a menu: "Datei" (focused first) and "Umfrage"; without the right to send files only "Umfrage". A message request takes no poll: there the paperclip opens the file dialog. `/poll {question}` opens the same dialog with the question filled in. Dialog "Umfrage erstellen": question (300, counter in the last 50), answers (55 each; two fields to start with, "Antwort hinzufügen" up to 10, × from the third on), the switch "Mehrere Antworten erlauben", the duration (1 Stunde, 1 Tag, 3 Tage, 1 Woche; 1 Tag chosen), "Abbrechen" and "Erstellen". Enter in a field moves on to the next answer. Empty answer fields are left out; "Erstellen" is quiet until there is a question and two answers. An error stays in the dialog. The draft, its files, GIF and reply stay in the composer.
 
 ---
 
@@ -666,7 +666,7 @@ Flex, `align-items: flex-end`, gap **2**, padding **5**. While a voice message i
 | 4 | GIF (only if server GIFs enabled) | 34x34 icon button with text "GIF" 11px / 800 / letter-spacing 0.04em, "GIF senden"; quiet with its reason while files are attached ("Ein GIF geht nicht zusammen mit Dateien."). A GIF picked beside text waits as a chip like a file's (40 x 40 picture, its label, ×) and goes with the text (GEL-351) |
 | 5 | Microphone (v0.23, GEL-309; only while nothing is written or attached, with the right to send files) | 34x34 icon button, `MicIcon` 18, "Sprachnachricht aufnehmen". During a call it is off (opacity 0.55), still in the focus order, with the reason "Während eines Anrufs kannst du keine Sprachnachricht aufnehmen." |
 | 6 | Send | 34x34, radius 7, bg `--lr-accent`, colour `--lr-accent-ink`, `SendIcon` 17, "Senden". Hover brightness 1.08; press scale 0.97. Disabled (empty draft and no files, over limit, cannot send): bg transparent, colour muted, opacity 0.55 |
-| 7 | Schedule (v0.23, GEL-96; only where the server has it, §21.10) | a narrow button, `ChevronIcon` 14, "Planen…". Off with the send button; quiet with a GIF attached, with its reason "Ein GIF lässt sich nicht planen." |
+| 7 | Schedule (v0.23, GEL-96, §21.10) | a narrow button, `ChevronIcon` 14, "Planen…". Off with the send button; quiet with a GIF attached, with its reason "Ein GIF lässt sich nicht planen." |
 
 Desktop height: the textarea is ONE line (34px) and scrolls internally for longer drafts — auto-grow (`field-sizing: content`, up to 160) applies only under `pointer: coarse` (`chat.css:1447-1459`, `composerHeight.ts`). So idle field = 1 + 5 + 34 + 5 + 1 = **46**; composer = **60**.
 Horizontal: field inner width = pane - 32 - 2; textarea width = inner - 10 - 2*gaps - buttons (e.g. server 744: 710 - 10 - 4*34 - 4*2 = 556 with attach+emoji+GIF+send; 520 with the microphone).
@@ -729,7 +729,7 @@ The composer and the message editor (§19, also in the list of §21.10) show the
 
 ### 21.10 Scheduled messages (v0.23, GEL-96)
 
-Web `scheduled/`; desktop `chat/schedule/`, `shell/overlays/scheduled.rs`, `commands/scheduled.rs`. Protocol: protocol-rest-auth.md §6.3a. Where `GET /api/me/scheduled` answers 404 (a server before v0.23, remove in v0.24), and until its first answer, nothing of this shows.
+Web `scheduled/`; desktop `chat/schedule/`, `shell/overlays/scheduled.rs`, `commands/scheduled.rs`. Protocol: protocol-rest-auth.md §6.3a. Until `GET /api/me/scheduled` first answers, nothing of this shows.
 
 - **Menu:** the arrow, or a right click on "Senden". "In 1 Stunde", "Morgen um 9:00", "Montag um 9:00" (the next Monday after today; left out on a Sunday, where it is tomorrow), each with its day and time muted at the right ("Mo., 21. Dez., 09:00"), then "Datum und Uhrzeit wählen…". Times are by calendar day in the device's zone, so 9:00 stays 9:00 over a clock change.
 - **Time dialog** "Nachricht planen", from the list "Nachricht verschieben": web a `datetime-local` field, desktop the calendar and time field of "Zeit einfügen". Starts at the next full hour at least an hour ahead, or at the message's time while that is ahead. From 1 minute to 30 days ahead; otherwise the field says why.

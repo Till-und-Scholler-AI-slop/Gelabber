@@ -190,8 +190,8 @@ export type ServerDetail = Server & {
   members: Member[];
   /** Custom roles, by position. */
   roles: ServerRole[];
-  /** By name. Absent from a v0.22 server, which has none: remove in v0.24. */
-  emoji?: ServerEmoji[];
+  /** By name. */
+  emoji: ServerEmoji[];
 };
 
 export type Invite = {

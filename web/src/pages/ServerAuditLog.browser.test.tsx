@@ -39,6 +39,7 @@ const SERVER: ServerDetail = {
   channels: [],
   members: [member("lena", "Lena"), member("ada", "Ada")],
   roles: [],
+  emoji: [],
 };
 const ada = { id: "ada", name: "Ada", avatar_url: null };
 const entry = (id: number, overrides: Partial<AuditEntry> = {}) => ({

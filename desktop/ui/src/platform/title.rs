@@ -188,7 +188,7 @@ mod tests {
                 "id": channel, "server_id": server, "category_id": null,
                 "name": "allgemein", "kind": "text", "created_at": at,
                 "limited": false, "role_ids": [],
-            }],
+            }], "emoji": [],
         }))
         .unwrap();
         state.server_details.insert(server, detail);

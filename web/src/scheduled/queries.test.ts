@@ -7,7 +7,6 @@ vi.mock("../api/client.ts", async (importOriginal) => ({
   api: server.api,
 }));
 
-import { ApiError } from "../api/client.ts";
 import type { AccountFrame } from "../ws/protocol.ts";
 import { listScheduled } from "./api.ts";
 import { attachScheduledRefresh, scheduledKey } from "./queries.ts";
@@ -58,12 +57,4 @@ it.each<[string, () => void]>([
 it("leaves the list alone on other account frames", () => {
   on.account({ op: "bl" });
   expect(client.isFetching()).toBe(0);
-});
-
-// Remove in v0.24.
-it("has no list on a server before v0.23, and an error otherwise", async () => {
-  server.api.mockRejectedValue(new ApiError("not_found", 404, "Not found."));
-  await expect(listScheduled()).resolves.toBeNull();
-  server.api.mockRejectedValue(new ApiError("internal", 500, "Broken."));
-  await expect(listScheduled()).rejects.toThrow("Broken.");
 });

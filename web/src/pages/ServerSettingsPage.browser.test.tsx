@@ -43,6 +43,7 @@ const SERVER: ServerDetail = {
   channels: [],
   members: [],
   roles: [],
+  emoji: [],
 };
 
 beforeEach(() => {

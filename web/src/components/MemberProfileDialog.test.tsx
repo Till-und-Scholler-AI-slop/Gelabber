@@ -120,6 +120,7 @@ function server(permissions: Permission[]): ServerDetail {
     ],
     // Out of position order on purpose.
     roles: [role("r-reg", "Stammgäste", 1), role("r-mod", "Moderation", 0)],
+    emoji: [],
     members: [
       member("lena", "Lena"),
       member("max", "Max", ["r-mod"]),

@@ -121,6 +121,7 @@ const server: ServerDetail = {
     role("mod", 1, ["manage_messages", "moderate_members", "speak"]),
     role("team", 2),
   ],
+  emoji: [],
 };
 
 const ids = (list: { id: string }[]) => list.map((item) => item.id);

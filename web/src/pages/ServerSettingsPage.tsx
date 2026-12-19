@@ -363,7 +363,7 @@ function Settings({ server }: { server: ServerDetail }) {
         </nav>
         <div className="settings-area server-settings">
           {shows("allgemein") ? <NameSection server={server} /> : null}
-          {shows("emojis") && server.emoji ? (
+          {shows("emojis") ? (
             <Section
               id="emojis"
               hint={t(

@@ -78,6 +78,7 @@ const serverWith = (permissions: Permission[]): ServerDetail => ({
   ],
   members: [],
   roles: [],
+  emoji: [],
 });
 
 /** The channel list in a router, as the workspace mounts it. `inCall`: the

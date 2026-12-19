@@ -604,8 +604,8 @@ fn locale(headers: &HeaderMap) -> Option<String> {
 struct Status {
     enabled: bool,
     provider: Option<&'static str>,
-    /// This server keeps favourites and takes a GIF together with text
-    /// (GEL-351). A v0.22 server leaves it out.
+    /// As `enabled`: v0.23 clients offer favourites and a GIF together with
+    /// text (GEL-351) only where they read it. remove in v0.25.
     favourites: bool,
 }
 

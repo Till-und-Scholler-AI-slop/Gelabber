@@ -1323,7 +1323,7 @@ mod tests {
                 "category_id": null, "name": "allgemein", "kind": "text",
                 "created_at": "2026-10-01T00:00:00Z",
             }],
-            "members": [],
+            "members": [], "emoji": [],
         }))
         .unwrap()
     }
@@ -1739,7 +1739,7 @@ mod tests {
                 "user_id": ada, "name": "Ada", "username": "ada", "deactivated": false,
                 "avatar_url": null,
                 "role_ids": [], "joined_at": "2026-10-01T00:00:00Z", "role": "member",
-            }],
+            }], "emoji": [],
         }))
         .unwrap()
     }
@@ -2073,7 +2073,7 @@ mod tests {
                 "id": lounge, "server_id": server, "limited": false, "role_ids": [], "category_id": null, "name": "Lounge",
                 "kind": "voice", "created_at": "2026-10-01T00:00:00Z",
             }],
-            "members": [],
+            "members": [], "emoji": [],
         }))
         .unwrap();
         st.server_details.insert(server, detail);
@@ -2108,7 +2108,7 @@ mod tests {
             "created_at": "2026-10-01T00:00:00Z", "role": "member",
             "default_notify_level": "all",
             "permissions": [], "blocked": false, "member_permissions": [],
-            "roles": [], "categories": [], "channels": [], "members": [],
+            "roles": [], "categories": [], "channels": [], "members": [], "emoji": [],
         }))
         .unwrap();
         st.server_details.insert(server, detail);

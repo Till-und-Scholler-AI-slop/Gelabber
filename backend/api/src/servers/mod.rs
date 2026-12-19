@@ -199,8 +199,7 @@ pub struct ServerDetail {
     pub members: Vec<Member>,
     /// The server's custom roles, by position. Every member sees them.
     pub roles: Vec<roles::Role>,
-    /// The server's own emoji (GEL-349), by name. Clients before v0.23 do
-    /// not read them.
+    /// The server's own emoji (GEL-349), by name.
     pub emoji: Vec<emoji::Emoji>,
 }
 

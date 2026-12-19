@@ -796,7 +796,7 @@ mod tests {
                     "user_id": id(ADA), "name": "Ada", "username": "ada", "deactivated": false,
                     "avatar_url": null,
                     "role_ids": [], "joined_at": "2026-10-01T00:00:00Z", "role": "member",
-                }],
+                }], "emoji": [],
             }))
             .unwrap();
             s.server_details.insert(id(SRV), detail);

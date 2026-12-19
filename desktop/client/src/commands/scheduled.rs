@@ -33,7 +33,7 @@ impl Client {
     }
 
     /// The list with the read's number, for [`State::show_scheduled`].
-    async fn read_scheduled(&self) -> Result<(u64, Option<ScheduledList>), ApiError> {
+    async fn read_scheduled(&self) -> Result<(u64, ScheduledList), ApiError> {
         let read = self.write(|s| {
             s.scheduled_reads_sent += 1;
             s.scheduled_reads_sent
@@ -215,10 +215,10 @@ impl Client {
 impl State {
     /// The answer to read number `read`, unless a later one or a change
     /// here was written meanwhile.
-    fn show_scheduled(&mut self, read: u64, list: Option<ScheduledList>) {
+    fn show_scheduled(&mut self, read: u64, list: ScheduledList) {
         if read > self.scheduled_read_written {
             self.scheduled_read_written = read;
-            self.scheduled = list;
+            self.scheduled = Some(list);
         }
     }
 
@@ -295,9 +295,9 @@ mod tests {
         let mut state = State::default();
         let all = || list(json!([row(1, json!({})), row(2, json!({}))]));
         state.scheduled_reads_sent = 2;
-        state.show_scheduled(1, Some(all()));
+        state.show_scheduled(1, all());
         state.settle_scheduled(Uuid::from_u128(1), None);
-        state.show_scheduled(2, Some(all()));
+        state.show_scheduled(2, all());
         assert_eq!(state.scheduled.unwrap().messages.len(), 1);
     }
 }

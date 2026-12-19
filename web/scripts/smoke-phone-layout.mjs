@@ -91,6 +91,7 @@ const detail = {
   ],
   members: [member(ME, "Lena", "member"), member(JONAS, "Jonas", "owner")],
   roles: [],
+  emoji: [],
 };
 // More history than fits the screen, so the list has an end to stay at.
 const history = Array.from({ length: 24 }, (_, i) => ({
