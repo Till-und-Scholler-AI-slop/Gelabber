@@ -33,6 +33,8 @@ import {
 import { formatFull, formatWhen } from "../components/messageTime.ts";
 import { isMac, keyNames } from "../components/shellShortcuts.ts";
 import { showInbox } from "../components/inboxView.ts";
+import { OpenViewer, type Viewed } from "../components/openViewer.ts";
+import { Viewer } from "../components/Viewer.tsx";
 import { openSwitcher } from "../components/switcherOpen.ts";
 import {
   useEmojiConversion,
@@ -42,6 +44,7 @@ import { Button } from "../components/ui/Button.tsx";
 import { FieldShell } from "../components/ui/FieldShell.tsx";
 import { Input } from "../components/ui/Input.tsx";
 import { useT } from "../i18n/catalog.ts";
+import { chat } from "../i18n/catalogs/chat.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import { voice as voiceTexts } from "../i18n/catalogs/voice.ts";
 import { compareNames } from "../i18n/format.ts";
@@ -64,6 +67,7 @@ import { requestMessageJump } from "../messages/messageJump.ts";
 import { useSendMessage } from "../messages/queries.ts";
 import { useMarkManyRead, useReadState } from "../messages/readState.ts";
 import { formatSize } from "../messages/rules.ts";
+import { ModeratesHere, useSpoilersShown } from "../messages/spoilers.ts";
 import { plainLine } from "../messages/system.ts";
 import type { Message } from "../messages/types.ts";
 import { attachmentLabel } from "../messages/voiceMessage.ts";
@@ -93,7 +97,6 @@ import { listSharedFiles, type SharedFile } from "../servers/sharedFiles.ts";
 import { useActiveHold } from "../servers/timeout.ts";
 import type { ServerDetail, ServerEmoji } from "../servers/types.ts";
 import {
-  NO_SERVER_EMOJI,
   ServerEmojiContext,
   useServerEmoji,
 } from "../components/serverEmojiContext.ts";
@@ -121,35 +124,38 @@ export function CommunityOverview({ server }: { server: ServerDetail }) {
   const missed = useMissed(server);
   useEffect(() => stopVoicePlayback, [server.id]);
   return (
-    <div className="community-overview-layout">
-      <section className="community-overview" aria-label={t("overview.label")}>
-        <div className="community-overview__bar">
-          <ChatIcon size={18} />
-          <span className="community-overview__title">
-            {t("overview.label")}
-          </span>
-          <JumpField />
-          <MemberPanelToggle />
-        </div>
-        <div className="community-overview__body">
-          <div className="overview-main">
-            <ReportNotices />
-            <Greeting server={server} missed={missed} />
-            <Calls server={server} />
-            <Streams server={server} />
-            {missed.cards.length > 0 ? (
-              <ServerEmojiContext.Provider
-                value={server.emoji ?? NO_SERVER_EMOJI}
-              >
-                <Missed server={server} missed={missed} />
-              </ServerEmojiContext.Provider>
-            ) : null}
+    <ModeratesHere.Provider value={can(server, "manage_messages")}>
+      <div className="community-overview-layout">
+        <section
+          className="community-overview"
+          aria-label={t("overview.label")}
+        >
+          <div className="community-overview__bar">
+            <ChatIcon size={18} />
+            <span className="community-overview__title">
+              {t("overview.label")}
+            </span>
+            <JumpField />
+            <MemberPanelToggle />
           </div>
-          <Shared server={server} shownMessages={missed.shownMessages} />
-        </div>
-      </section>
-      <MemberPanel server={server} />
-    </div>
+          <div className="community-overview__body">
+            <div className="overview-main">
+              <ReportNotices />
+              <Greeting server={server} missed={missed} />
+              <Calls server={server} />
+              <Streams server={server} />
+              {missed.cards.length > 0 ? (
+                <ServerEmojiContext.Provider value={server.emoji}>
+                  <Missed server={server} missed={missed} />
+                </ServerEmojiContext.Provider>
+              ) : null}
+            </div>
+            <Shared server={server} shownMessages={missed.shownMessages} />
+          </div>
+        </section>
+        <MemberPanel server={server} />
+      </div>
+    </ModeratesHere.Provider>
   );
 }
 
@@ -779,13 +785,7 @@ export function MissedChannel({
                 <span className="overview-card__preview-author">
                   {personName(last.author)}:
                 </span>{" "}
-                {linePreview(
-                  last,
-                  members,
-                  roles,
-                  knownChannels,
-                  server.emoji ?? NO_SERVER_EMOJI,
-                )}
+                {linePreview(last, members, roles, knownChannels, server.emoji)}
               </>
             ) : null}
           </span>
@@ -874,6 +874,7 @@ function OverviewMessage({
 }) {
   const me = useUserId();
   const locale = useCurrentLocale();
+  const [viewed, setViewed] = useState<Viewed | null>(null);
   const renderMention = useMemo(
     () =>
       mentionRenderer(
@@ -915,7 +916,10 @@ function OverviewMessage({
             />
           </div>
         ) : null}
-        <AttachmentList attachments={message.attachments ?? []} />
+        <OpenViewer.Provider value={setViewed}>
+          <AttachmentList attachments={message.attachments ?? []} />
+        </OpenViewer.Provider>
+        <Viewer viewed={viewed} onClose={() => setViewed(null)} />
       </div>
     </article>
   );
@@ -1061,7 +1065,9 @@ function SharedItem({
   channel: string | null;
 }) {
   const t = useT(servers);
+  const tc = useT(chat);
   const navigate = useNavigate();
+  const covered = !useSpoilersShown() && Boolean(file.spoiler);
   const open = () => {
     requestMessageJump({
       channelId: file.channel_id,
@@ -1080,7 +1086,7 @@ function SharedItem({
     <button type="button" className="overview-shared__tile" onClick={open}>
       {isPicture(file.content_type) ? (
         <span
-          className="overview-shared__picture"
+          className={`overview-shared__picture${covered ? " is-covered" : ""}`}
           style={{ backgroundColor: placeholderColour(file) }}
         >
           <img
@@ -1090,11 +1096,14 @@ function SharedItem({
                 : attachmentUrl(file.id)
             }
             alt={
-              file.description ??
+              (covered ? undefined : file.description) ??
               t("overview.pictureBy", { name: personName(file.author) })
             }
             loading="lazy"
           />
+          {covered ? (
+            <span className="lr-spoiler-label">{tc("attachment.spoiler")}</span>
+          ) : null}
           {channel ? (
             <span className="overview-shared__tag">{channel}</span>
           ) : null}
@@ -1104,7 +1113,7 @@ function SharedItem({
           <FileIcon size={22} />
           <span className="overview-shared__text">
             <span className="overview-shared__filename">
-              {attachmentLabel(file)}
+              {covered ? tc("attachment.spoiler") : attachmentLabel(file)}
             </span>
             <span className="overview-shared__meta">
               {channel

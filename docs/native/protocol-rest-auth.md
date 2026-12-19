@@ -175,6 +175,8 @@ Every answer of the API (v0.17) carries its request's id in the `x-request-id` h
 | `blocks_full` | 409 | You already block as many people as you can. | v0.11: `auth` `error.blocksFull` |
 | `gif_favourites_full` | 409 | You already have 100 favourite GIFs. Remove one first. | v0.23: `auth` `error.gifFavouritesFull` |
 | `scheduled_full` | 409 | You already have 25 scheduled messages. Send or delete one first. | v0.23 (§6.3a): `chat` `error.scheduledFull` |
+| `pins_full` | 409 | This channel already has 50 pinned messages. Unpin one first. | v0.24 (§6.3b): `chat` `error.pinsFull` |
+| `bookmarks_full` | 409 | You can save up to 500 messages. Remove some first. | v0.24 (§6.3c): `chat` `error.bookmarksFull` |
 | `accounts_full` | 409 | As many accounts as allowed are signed in here. | v0.22 (GEL-281, §2.6): `shell` `accounts.full` |
 | `update_required` | 426 | v0.15 (GEL-419): the desktop app is older than the server supports (§2.4); `message` is in the request's `Accept-Language` (`de` without one), since older apps show it as it is: "Diese Version der Gelabber-App ist zu alt für diesen Server. Bitte lade die neue Version herunter." / "This version of the Gelabber app is too old for this server. Please download the new version." | The app shows one notice "Update nötig" with the download link in place of its pages |
 | `role_hierarchy` | 403 | This role or member is ranked at or above your highest role. | v0.19 (GEL-317, §4.2a): `auth` `error.roleHierarchy` |
@@ -240,6 +242,7 @@ All on non-safe methods unless noted; windows are in-process per API node. Value
 | `mail_invite` | invited address | 5 / hour (silently not sent; the invitation is still created) | `POST /api/operator/invitations` with `send_mail` (v0.10) |
 | `dir_join` | user | 10 / hour → `429 rate_limited`, shared by both routes | `POST /api/directory/listings/{id}/join` and `/request` (v0.10, §4.7) |
 | `dir_search` | user | 60 / min → `429 rate_limited`, **also on GET** | `GET /api/directory/listings` (v0.10, §4.7) |
+| `shared` | user | 120 / min → `429 rate_limited`, shared by both routes, **also on GET** | `GET /api/channels/{id}/attachments` and `GET /api/channels/{id}/links` (v0.24, §6.3d); `POST …/attachments` counts in its own buckets as before |
 | `feedback` | user | 5 / hour → `429 rate_limited` | `POST /api/feedback`; `POST /api/feedback/images` is refused while it is full (v0.10, §3.5) |
 | `feedback_reply` | user | 30 / hour → `429 rate_limited` | `POST /api/feedback/{id}/messages` (v0.10, §3.5) |
 | `feedback_public` | client IP (IPv6 /64) | 5 / hour → error page | `POST /api/public/feedback`, the static form (v0.10, web only) |
@@ -277,7 +280,7 @@ Browser-only machinery that a native client does **not** need: the `localStorage
 
 ### 2.2 Auth endpoints
 
-`SessionResponse` (`auth/mod.rs:178-182`): `{ "user": User | null, "csrf_token": string, "operator": bool, "server_version": string, "polls": true }`. `polls` (v0.23, GEL-90) says that the server has polls (§6.5); a v0.22 server omits it, and the clients then offer none (remove in v0.24). `server_version` (v0.15, GEL-283) is the server's version (`0.15.0`), signed out too; servers older than v0.15 omit it, and the clients then show nothing. The web client offers a reload when it differs from its own version and puts a card in place of the page when it is older than the server's previous minor version; the desktop app says which side has to update when they are more than one minor version apart. `operator` (v0.10) is `true` when the signed-in account is an instance operator (`API_OPERATOR_EMAILS`; with account mail on, only once its address is confirmed); the clients then offer "Betrieb" (§4.6). Servers older than v0.10 omit it: read a missing key as `false`. The `202` register answer has no `operator`.
+`SessionResponse` (`auth/mod.rs:178-182`): `{ "user": User | null, "csrf_token": string, "operator": bool, "server_version": string, "polls": true, "attachment_removal": true, "attachment_spoilers": true, "pins": true, "message_forwards": true, "bookmarks": true, "shared_lists": true }`. `polls` (v0.23, GEL-90) is for v0.23 clients, which offer polls (§6.5) only with it; newer ones do not read it (remove in v0.25). `attachment_removal` (v0.24, GEL-108) says that an edit takes `remove_attachment_ids` (§6.3); a v0.23 server omits it and ignores the ids, and the desktop app then offers no removal (remove in v0.25). `attachment_spoilers` (v0.24, GEL-112) says the same of the field of that name; without it the desktop app offers no spoiler mark (remove in v0.25). `pins` (v0.24, GEL-116) says that the server has pinned messages (§6.3b); a v0.23 server omits it, and the desktop app then shows no pin list, menu entry or role switch (remove in v0.25). `message_forwards` (v0.24, GEL-151) says that a message can be sent with `forward_of` (§6.3); without it the desktop app offers no "Weiterleiten" (remove in v0.25). `bookmarks` (v0.24, GEL-120) says that messages can be saved for later (§6.3c); without it the desktop app shows nothing of them (remove in v0.25). `shared_lists` (v0.24, GEL-148) says that the server has the two lists of §6.3d; a v0.23 server omits it, and the desktop app then shows no details (remove in v0.25). `server_version` (v0.15, GEL-283) is the server's version (`0.15.0`), signed out too; servers older than v0.15 omit it, and the clients then show nothing. The web client offers a reload when it differs from its own version and puts a card in place of the page when it is older than the server's previous minor version; the desktop app says which side has to update when they are more than one minor version apart. `operator` (v0.10) is `true` when the signed-in account is an instance operator (`API_OPERATOR_EMAILS`; with account mail on, only once its address is confirmed); the clients then offer "Betrieb" (§4.6). Servers older than v0.10 omit it: read a missing key as `false`. The `202` register answer has no `operator`.
 `User` (`auth/user.rs:11-38`, flattened card): see §3.1.
 
 | Method & path | Web caller | Request | Success | Errors |
@@ -365,8 +368,6 @@ Every session records the device it was issued to, parsed from the `User-Agent` 
 An account can ask for a code of an authenticator app (TOTP: SHA-1, 6 digits, 30 seconds, one step early or late counts) or one of ten one-time recovery codes. Setting it up needs `API_TOTP_KEY` on the server.
 
 **Signing in.** While it is on, `login`, `verify-email`, `password-reset/confirm`, `oidc/complete` and `oidc/desktop/exchange` set no cookie and answer, in place of the `SessionResponse` fields, `{"mfa_required": true, "ticket": "<64 hex>"}` with their usual status and their own extra fields (`providers_removed`, `redirect`); the exchange says `{"result": "mfa_required", "ticket"}`. The web callback of a provider goes to `/sign-in/code?redirect=…#ticket=<64 hex>`. The ticket lives 5 minutes, works once and opens nothing but `login/mfa`, or a passkey in place of the code (§2.8). From v0.22 (GEL-262) the answer also has `"passkey": bool`: the account has a passkey and the server has passkeys on; the callback then ends the fragment with `&passkey=1`.
-
-A v0.22 server answers those five requests `426 update_required` without `"mfa": true`, so clients send it until v0.24; newer servers ignore the field.
 
 A `code` is six digits or a recovery code (`XXXX-XXXX-XXXX-XXXX`); case, spaces and dashes do not matter. Wherever one is asked for, the answers are `422 code: required | wrong | used` (`used`: an app code that already worked once, the next one will do) and `429` after five wrong ones in a row (§1.6). A request refused for another reason leaves the code usable.
 
@@ -478,7 +479,7 @@ All card keys are always present (serialised `null` when unset). Key order on th
 | `GET /api/me/presence` | `presence/mode.ts` (`getPresenceMode`) | — | `200 {"mode":"auto"\|"idle"\|"dnd"\|"invisible","until":"<RFC 3339>"\|null}`; a mode whose end passed reads `auto` | `401 unauthenticated` |
 | `PUT /api/me/presence` | `presence/mode.ts` (`setPresenceMode`, account menu) | `{"mode":"dnd","duration":"15m"\|"1h"\|"3h"\|"8h"\|"24h"\|"3d"\|"forever"}`; `duration` defaults to `forever`, `auto` ignores it | `200` as GET; every socket of the account gets `{"op":"pm",…}`, other members see `i`/`d`/offline (protocol-gateway §6.1) | `422 validation_failed` with `fields.mode` `required` \| `invalid`, `fields.duration` `invalid`; `401 unauthenticated`; `403 csrf_invalid` |
 | `PUT /api/me/locale` | `pages/AppearanceSettings.tsx` (Sprache) | `{"locale":"en"}` | `200 {"locale":"en"}`; every socket of the account gets `{"op":"lc","l":"en"}` (protocol-gateway §3). Push titles and account mail follow from the next one on | `422 validation_failed` with `fields.locale` `required` (missing or `null`) \| `invalid`; `401 unauthenticated` (also if the row vanished); `403 csrf_invalid` |
-| `GET /api/me/typing-style` (v0.23, GEL-81) | `messages/typingStyle.ts` (Einstellungen → Chat) | — | `200 {"style":"dots"\|"pulse"\|"still"}`, `dots` by default | `401 unauthenticated`; `404` before v0.23: the clients hide the setting (remove in v0.24) |
+| `GET /api/me/typing-style` (v0.23, GEL-81) | `messages/typingStyle.ts` (Einstellungen → Chat) | — | `200 {"style":"dots"\|"pulse"\|"still"}`, `dots` by default | `401 unauthenticated` |
 | `PUT /api/me/typing-style` | same | `{"style":"pulse"}` | `200` as GET; the account's typing frames carry it from the next one on (protocol-gateway §6.2) | `422 validation_failed` with `fields.style` `required` \| `invalid`; `401 unauthenticated` |
 
 ### 3.3 Account themes (`backend/api/src/themes.rs`; web `web/src/theme/account.ts:119-240`, `web/src/theme/model.ts:23-30`)
@@ -540,7 +541,7 @@ While an export is `pending` or `running`, clients poll `GET /api/me/export` (th
 **Archive layout.** `README.txt` is always there; the other entries follow `ExportOptions`:
 
 - `account`: `account.json`, `profile/`, `feedback.json`, `operator_messages.json`
-- `messages`: `messages/`, `scheduled_messages.json` (v0.23, only if there are any), `reactions.json`, `poll_votes.json` (v0.23)
+- `messages`: `messages/`, `scheduled_messages.json` (v0.23, only if there are any), `reactions.json`, `poll_votes.json` (v0.23), `bookmarks.json` (v0.24)
 - `files`: `files/`, `feedback/`
 - `servers`: `servers/`
 
@@ -571,6 +572,8 @@ scheduled_messages.json                     v0.23: { messages: [ {id, channel_id
                                               reply_to, attachments} ] } as in §6.3a, attachments as in a channel file
 reactions.json                              [ {message_id, channel_id, emoji} ]
 poll_votes.json                             [ {message_id, channel_id, answer, created_at} ]                 v0.23
+bookmarks.json                              [ {message_id, channel_id | null, remind_at | null, created_at} ]
+                                            v0.24, newest first; channel_id null: the message is deleted
 files/<attachment-id>/<file name>           every file the person sent with a message or scheduled
 feedback.json                               the person's feedback with the replies to it (below)
 feedback/<feedback-id>.<ext>                the image of a feedback entry; ext png | jpg | webp from the stored type
@@ -666,7 +669,7 @@ Message { "id", "from": "you"|"operators", "text", "created_at", "new": bool }
 
 ### 4.1 Shapes
 
-`Permission` names, in the canonical order the server serialises (`servers/permissions.rs`, `Permission::ALL`): `administrator`, `view_channels`, `manage_server`, `moderate_members`, `create_invites`, `manage_channels`, `manage_messages`, `mention_everyone`, `send_messages`, `send_files`, `add_reactions`, `embed_links`, `read_history`, `join_voice`, `speak`, `camera`, `voice_activity`, `go_live`. Bits: manage_server 1, manage_channels 2, send_messages 4, send_files 8, join_voice 16, go_live 32, manage_messages 64, mention_everyone 128, moderate_members 256, administrator 512, create_invites 1024, add_reactions 2048, embed_links 4096, read_history 8192, speak 16384, camera 32768, voice_activity 65536, view_channels 131072. New server default member mask = `view_channels, create_invites, send_messages, send_files, add_reactions, embed_links, read_history, join_voice, speak, camera, voice_activity, go_live` (261180); migration 0058 gave every existing server `create_invites`, migration 0059 gave every base role `read_history` and every role with `send_messages` `add_reactions` and `embed_links` (custom roles with it also `read_history`), migration 0060 gave `speak`, `camera` and `voice_activity` to every base role and custom role with `join_voice` (GEL-84), migration 0064 gave `view_channels` to every base role and every custom role (GEL-103). Owner always holds all eighteen. Without `view_channels` (from the base role or any custom role) a member sees no channel and no category at all, single-member access included; with it each channel's own list applies. The owner and administrators see every channel. Custom roles created later start without it, like without every other flag. `join_voice` alone lets a member join a voice channel and listen; `speak` lets the microphone be sent, `camera` the camera, and without `voice_activity` the clients open the microphone only by push-to-talk in that server (enforced in the clients only).
+`Permission` names, in the canonical order the server serialises (`servers/permissions.rs`, `Permission::ALL`): `administrator`, `view_channels`, `manage_server`, `moderate_members`, `create_invites`, `manage_channels`, `manage_messages`, `pin_messages`, `mention_everyone`, `send_messages`, `send_files`, `add_reactions`, `embed_links`, `read_history`, `join_voice`, `speak`, `camera`, `voice_activity`, `go_live`. Bits: manage_server 1, manage_channels 2, send_messages 4, send_files 8, join_voice 16, go_live 32, manage_messages 64, mention_everyone 128, moderate_members 256, administrator 512, create_invites 1024, add_reactions 2048, embed_links 4096, read_history 8192, speak 16384, camera 32768, voice_activity 65536, view_channels 131072, pin_messages 262144 (v0.24, GEL-116; no migration gives it to anyone, `manage_messages` includes it). New server default member mask = `view_channels, create_invites, send_messages, send_files, add_reactions, embed_links, read_history, join_voice, speak, camera, voice_activity, go_live` (261180); migration 0058 gave every existing server `create_invites`, migration 0059 gave every base role `read_history` and every role with `send_messages` `add_reactions` and `embed_links` (custom roles with it also `read_history`), migration 0060 gave `speak`, `camera` and `voice_activity` to every base role and custom role with `join_voice` (GEL-84), migration 0064 gave `view_channels` to every base role and every custom role (GEL-103). Owner always holds all nineteen. Without `view_channels` (from the base role or any custom role) a member sees no channel and no category at all, single-member access included; with it each channel's own list applies. The owner and administrators see every channel. Custom roles created later start without it, like without every other flag. `join_voice` alone lets a member join a voice channel and listen; `speak` lets the microphone be sent, `camera` the camera, and without `voice_activity` the clients open the microphone only by push-to-talk in that server (enforced in the clients only).
 
 German labels (`web/src/servers/permissions.ts:6-51`):
 
@@ -675,7 +678,8 @@ German labels (`web/src/servers/permissions.ts:6-51`):
 | view_channels | Kanäle sehen | Ohne dieses Recht sieht man keinen Kanal. Mit ihm gilt der Zugriff jedes Kanals. |
 | manage_server | Server verwalten | Umbenennen, Einladungen, Rollen unter der eigenen ändern. |
 | manage_channels | Kanäle verwalten | Kategorien und Kanäle anlegen, umbenennen, löschen. |
-| manage_messages | Nachrichten löschen | Fremde Nachrichten im Chat löschen. |
+| manage_messages | Nachrichten löschen | Nachrichten anderer löschen, ihre Linkvorschauen entfernen und Nachrichten anpinnen. |
+| pin_messages | Nachrichten anpinnen | Nachrichten im Kanal anpinnen und wieder abpinnen. |
 | mention_everyone | @everyone und @here | Alle Mitglieder auf einmal erwähnen und benachrichtigen. |
 | create_invites | Einladen | Einladungslinks erstellen. Links, die schon da sind, gelten weiter, auch wenn das Recht wegfällt. |
 | send_messages | Nachrichten schreiben | In Textkanälen schreiben. |
@@ -928,7 +932,7 @@ Shapes:
 
 ### 4.8 A server's own emoji (v0.23, GEL-349, `servers/emoji.rs`)
 
-`ServerEmoji`: `{id, name, url, uploader_id: nullable uuid, created_at: ts}`. `name` is 2 to 32 of `[A-Za-z0-9_]` and one of a kind in its server whatever its case. `url` is `/api/server-emoji/{server}/{id}`, read with the session like a server icon; what it shows never changes. `uploader_id` is `null` once the uploader left the server or deleted the account. They come with `GET /api/servers/{id}` as `emoji`, by name. A v0.22 server leaves the field out: the app then shows neither the settings section nor the picker section (remove in v0.24).
+`ServerEmoji`: `{id, name, url, uploader_id: nullable uuid, created_at: ts}`. `name` is 2 to 32 of `[A-Za-z0-9_]` and one of a kind in its server whatever its case. `url` is `/api/server-emoji/{server}/{id}`, read with the session like a server icon; what it shows never changes. `uploader_id` is `null` once the uploader left the server or deleted the account. They come with `GET /api/servers/{id}` as `emoji`, by name.
 
 | Method & path | Request | Success | Errors |
 |---|---|---|---|
@@ -1029,14 +1033,15 @@ A's sockets get `{"op":"bl"}` (protocol-gateway §3) and read the list and `GET 
 | `mentions` | uuid[] — users the server resolved as mentioned, as the reader may see them: an invisible member `@here` reached is listed only for themselves (messages sent from v0.13 on, GEL-43; older ones keep everyone `@here` reached) | always |
 | `mention_everyone` | bool | always |
 | `reply` | `Reply` | optional |
+| `forward` | `{created_at: ts, origin?: {server_id?: uuid, channel_id: uuid, channel_name?: string, message_id: uuid}}` (v0.24, GEL-151) | optional; the message is a copy of another one, which was written at `created_at`. `origin` is there only for a reader who sees the original's conversation (it may be `null`); a direct message has neither `server_id` nor `channel_name` |
 | `previews` | `LinkPreview[]` | optional, absent when empty |
 | `nonce` | uuid | optional; only in the create response and its live event — echo of the client's attempt id |
 
-`Attachment` (`attachments/mod.rs:63-69`): `{id, filename, content_type, size: integer bytes}`.
+`Attachment` (`attachments/mod.rs:63-69`): `{id, filename, content_type, size: integer bytes, spoiler?: true}`. `spoiler` (v0.24, GEL-112): the sender marked the file; the clients cover it until clicked, and `GET /api/attachments/{id}` answers as ever.
 
 `Reply` (`messages/replies.rs:20-44`): `{id, deleted: bool, author?: {id, name}, excerpt?: string (≤ 100 chars + "…", spoilers `||x||` → `▒▒▒`), has_attachment?: true, voice_ms?: int (v0.23: the original is a voice message of that length, §9.1b), has_gif?: true, has_poll?: true}`; a deleted/foreign original is exactly `{id, deleted: true}`. `has_attachment`/`has_gif`/`has_poll` are omitted when false. With `has_poll` (v0.23) the excerpt is the poll's question, plain text. `reply_to` is stored unchecked; an id outside the channel renders as deleted.
 
-`LinkPreview` (`previews/mod.rs`): `{url: string, kind?: "image"|"video"|"audio", title?, description?, site_name?, image?: {url: "/api/previews/{id}/{file}", width, height, animated?: true}, youtube_id?: 11 chars}`. `kind` absent = a page card (every preview before v0.16; a kind a client does not know reads as a page). `"image"`: a link straight at a picture, with `image` only (no text), `animated` when it has more than one frame. `"video"`/`"audio"`: a link straight at a media file, with `title` = its file name and nothing else; the client loads it from the link's host only after a click (GEL-159). Web keeps only http(s) `url`, images under `/api/previews/` with positive size, ids matching `^[A-Za-z0-9_-]{11}$`, and drops an `"image"` preview without such an image (`messages/types.ts`, `asPreviewList`).
+`LinkPreview` (`previews/mod.rs`): `{url: string, kind?: "image"|"video"|"audio", title?, description?, site_name?, image?: {url: "/api/previews/{id}/{file}", width, height, animated?: true}, more_images?: {url, width, height}[], author?, published_on?: "YYYY-MM-DD", theme_color?: "#rrggbb", youtube_id?: 11 chars, spoiler?: true}`. `spoiler` (v0.24, GEL-112): the link is inside `||…||` (before v0.24 such a link had no card); the card stays covered until clicked. Since v0.24 (GEL-124), only on page cards fetched from then on: `more_images` are the page's images after `image` (at most 3, absent when there are none), `author` one line of at most 100 characters, `published_on` the day as the page writes it, without a time zone. `kind` absent = a page card (every preview before v0.16; a kind a client does not know reads as a page). `"image"`: a link straight at a picture, with `image` only (no text), `animated` when it has more than one frame. `"video"`/`"audio"`: a link straight at a media file, with `title` = its file name and nothing else; the client loads it from the link's host only after a click (GEL-159). Web keeps only http(s) `url`, images under `/api/previews/` with positive size, ids matching `^[A-Za-z0-9_-]{11}$`, and drops an `"image"` preview without such an image (`messages/types.ts`, `asPreviewList`).
 
 `MessagePage` (`messages/mod.rs:110-114`): `{messages: Message[] (oldest → newest), has_more: bool}`. The web adds a client-only `older` cursor (`messages/pages.ts:153-157`); the server never sends it.
 
@@ -1066,8 +1071,8 @@ Web usage (`messages/queries.ts:336-347`, `pages.ts:147-182`, `rules.ts:7`): fir
 
 | Method & path | Web fn | Request | Success | Errors |
 |---|---|---|---|---|
-| `POST /api/channels/{id}/messages` | `createMessage` (`messages/api.ts:29-46`) | Text: `{content, attachment_ids: uuid[], attachment_descriptions?: {uuid: string\|null}, reply_to?: uuid, nonce?: uuid}` (alt texts of pictures among `attachment_ids`, #575). GIF: `{content, gif: {slug, query}, reply_to?, nonce?}` (no `attachment_ids`; `content` may be `""`, and a server before v0.23 takes only that). | `201 Message` (with `nonce` echoed) | `send_messages` (server); in a text channel with `send_limited`, one of its `send_role_ids` (owner and administrators always; v0.19, GEL-92), else `403 forbidden` (`Only some roles can write in this channel.`); `send_files` when attachments; `422`: `content: required` (nothing to send) / `too_long` (> 2000) / `invalid` (control chars other than `\n`,`\t`); `attachment_ids: exclusive` (v0.23: a voice message with text or another file, §9.1b) / `invalid` (duplicate, unknown, not yours, other channel, expired) / `too_long` (> 10) / `too_large` (sum over the message limit, §9); `attachment_ids.N: mismatch` (bytes don't match type); `attachment_descriptions: too_long` (> 1000 chars) / `invalid` (control chars, id not a picture of this send); `size: invalid`; `gif: exclusive\|unavailable\|invalid`; `429` msg bucket, `gif` bucket |
-| `PATCH /api/messages/{id}` | `updateMessage` (48) | `{content?, attachment_descriptions?: {uuid: string\|null}}` (no `content`: the text stays; `""`/`null` clears an alt text) | `200 Message` (nothing changed returns current; alt texts alone keep `edited_at`, but bump `revision` and send the edit event) | author only (`403 You can only edit your own messages.`); `send_messages` and, in a text channel, its `send_role_ids` as for create; `422 attachment_ids: exclusive` (text on a voice message), `system: not_editable`, `content …` (a message with files or a GIF may have empty text; a server before v0.23 answers `gif: not_editable` for a GIF) |
+| `POST /api/channels/{id}/messages` | `createMessage` (`messages/api.ts:29-46`) | Text: `{content, attachment_ids: uuid[], attachment_descriptions?: {uuid: string\|null}, attachment_spoilers?: {uuid: bool}, reply_to?: uuid, nonce?: uuid}` (alt texts of pictures among `attachment_ids`, #575; `attachment_spoilers`, v0.24, GEL-112: which of `attachment_ids` are spoilers). GIF: `{content, gif: {slug, query}, reply_to?, nonce?}` (no `attachment_ids`; `content` may be `""`). Forward (v0.24, GEL-151): `{forward_of: uuid, nonce?}` and nothing else: text, GIF and files of that message become a message of the caller's; a comment is a message of its own after it. | `201 Message` (with `nonce` echoed) | `send_messages` (server); in a text channel with `send_limited`, one of its `send_role_ids` (owner and administrators always; v0.19, GEL-92), else `403 forbidden` (`Only some roles can write in this channel.`); `send_files` when attachments; `422`: `content: required` (nothing to send) / `too_long` (> 2000) / `invalid` (control chars other than `\n`,`\t`); `attachment_ids: exclusive` (v0.23: a voice message with text or another file, §9.1b) / `invalid` (duplicate, unknown, not yours, other channel, expired) / `too_long` (> 10) / `too_large` (sum over the message limit, §9); `attachment_ids.N: mismatch` (bytes don't match type); `attachment_descriptions: too_long` (> 1000 chars) / `invalid` (control chars, id not a picture of this send); `attachment_spoilers: invalid` (id not a file of this send); `size: invalid`; `gif: exclusive\|unavailable\|invalid`; `forward_of: exclusive` (sent with anything else) / `invalid` (gone, or the caller does not see it) / `not_forwardable` (a poll, a line of the server's, or a message only its sender sees); `429` msg bucket, `gif` bucket |
+| `PATCH /api/messages/{id}` | `updateMessage` (48) | `{content?, attachment_descriptions?: {uuid: string\|null}, attachment_spoilers?: {uuid: bool}, remove_attachment_ids?: uuid[]}` (no `content`: the text stays; `""`/`null` clears an alt text; `remove_attachment_ids`, v0.24, GEL-108: these files go for good, with their alt texts, for everyone; ids the message does not have are ignored; `attachment_spoilers`, v0.24, GEL-112: marks these files as spoilers or takes the mark off, unknown ids ignored) | `200 Message` (nothing changed returns current; alt texts and spoiler marks alone keep `edited_at`, but bump `revision` and send the edit event; a removed file sets `edited_at`) | author only (`403 You can only edit your own messages.`); `send_messages` and, in a text channel, its `send_role_ids` as for create; `422 attachment_ids: exclusive` (text on a voice message), `system: not_editable`, `forward: not_editable` (a forwarded message, v0.24, GEL-151), `content …` (a message with files or a GIF may have empty text; `content: required` where neither text nor a file nor a GIF would be left; a server before v0.23 answers `gif: not_editable` for a GIF) |
 | `DELETE /api/messages/{id}` | `deleteMessage` (51) | — | `204` (also if already gone) | author, or `manage_messages` on a server; in a DM non-author → `403 You can only delete your own messages.` |
 | `DELETE /api/messages/{id}/previews` | `removePreviews` (55) | — | `204`; previews removed for good (`suppress_embeds`) | author or `manage_messages` |
 | `PUT /api/messages/{id}/reactions/{emoji}` | `messages/reactions.ts:71-76` | — ; `{emoji}` = `encodeURIComponent(emoji)` | `200 Message` (full, updated) | add needs `add_reactions` on a server, also without `send_messages` (GEL-329), and no permission in a DM; `422 emoji: invalid` (not in Unicode 18 emoji list, FE0F-insensitive, and, v0.23, not the token of one of the server's own emoji, §4.8) / `emoji: limit` (20 distinct emoji per message); idempotent |
@@ -1079,7 +1084,7 @@ Content normalisation (server): `\r\n` and `\r` → `\n`, then trim. Optimistic 
 
 ### 6.3a Scheduled messages (v0.23, GEL-96, `messages/scheduled.rs`)
 
-The account writes a message now and the server sends it at `send_at`. A server before v0.23 answers `GET /api/me/scheduled` with `404`; clients then hide scheduling (remove in v0.24).
+The account writes a message now and the server sends it at `send_at`.
 
 `Scheduled`:
 
@@ -1095,7 +1100,7 @@ The account writes a message now and the server sends it at `send_at`. A server 
 | Route | Body | Answer | Errors |
 |---|---|---|---|
 | `GET /api/me/scheduled` | — | `200 {"messages": Scheduled[] (by `send_at`, all conversations), "max": 25}` | 401 |
-| `POST /api/me/scheduled` | `{channel_id, send_at: ts, content, attachment_ids?, attachment_descriptions?, reply_to?, reply_mention?}`; no GIF. The files are uploaded before, as for a message (§9.1), and then no longer expire | `201 Scheduled` | as `POST …/messages`; `422 send_at: too_soon` (less than a minute ahead) or `too_late` (more than 30 days), both with 30 s of slack; `409 scheduled_full` |
+| `POST /api/me/scheduled` | `{channel_id, send_at: ts, content, attachment_ids?, attachment_descriptions?, attachment_spoilers?, reply_to?, reply_mention?}`; no GIF. The files are uploaded before, as for a message (§9.1), and then no longer expire | `201 Scheduled` | as `POST …/messages`; `422 send_at: too_soon` (less than a minute ahead) or `too_late` (more than 30 days), both with 30 s of slack; `409 scheduled_full` |
 | `PATCH /api/me/scheduled/{id}` | `{content?, send_at?}`; a `send_at` also lets a failed message wait again | `200 Scheduled` | `404` sent or deleted meanwhile; `422` as above, `content: required` without text and files, `attachment_ids: exclusive` (text on a voice message, §9.1b) |
 | `DELETE /api/me/scheduled/{id}` | — | `204`; its files go with it | `404` sent or deleted meanwhile |
 | `POST /api/me/scheduled/{id}/send` | — | `201 Message`, also for a failed one | `404` sent or deleted meanwhile, or no access to the conversation; otherwise as `POST …/messages`. A refused one stays as it was |
@@ -1106,12 +1111,68 @@ A worker looks every second for messages whose time has come and sends them thro
 
 Every change, one by the worker included, sends `{"op":"sc"}` to the account's sockets (protocol-gateway §3).
 
-### 6.4 Search and context (`messages/workflows.rs:438-545`; web `messages/search.ts`)
+### 6.3b Pinned messages (v0.24, GEL-116, `messages/pins.rs`)
 
 | Method & path | Request | Success | Errors |
 |---|---|---|---|
-| `GET /api/channels/{id}/messages/search?q=&limit=&before=` | `q` trimmed 1..=200 chars (PostgreSQL `websearch_to_tsquery('simple', q)`); web sends `limit=25`; next page `before={oldest.created_at}\|{oldest.id}` while `has_more` | `200 MessagePage` (oldest → newest within the page, newest hits first page) | `422 q: required\|too_long\|invalid`, `limit`, `before`, all in the JSON envelope (1.5). A missing `q` is `q: required`, not a plain 400; `invalid` is a control character in `q` |
+| `GET /api/channels/{id}/pins` | — | `200 {pins: {message: Message, pinned_at: ts}[], unseen: bool}`, the newest pin first, at most 50 | as `GET …/messages`: the list follows the access to the channel |
+| `PUT /api/channels/{id}/pins/{message_id}` | — | `204`, also if it is pinned already | `403` without `pin_messages` or `manage_messages` on a server; in a DM both people may pin, `403 dm_not_allowed` and the request errors as for writing; `404` message not in the channel or not visible to the caller; `409 pins_full` |
+| `DELETE /api/channels/{id}/pins/{message_id}` | — | `204`, also if it is not pinned | as `PUT`, without `pins_full` |
+| `PUT /api/channels/{id}/pins/seen` | — | `204`; the pins there are now seen on every device | as `GET` |
+
+`unseen`: someone else pinned a message since the account last called `…/pins/seen` (never called: any pin by someone else). The clients show it as a dot on the pin icon. Deleting a message removes its pin. A message only its sender sees (GEL-21) can be pinned by its sender; the other side sees neither message nor pin, and it does not count towards their 50. Changes go out as `pin` (protocol-gateway §3).
+
+### 6.3c Messages saved for later (v0.24, GEL-120, `messages/bookmarks.rs`)
+
+Only the account itself reads its bookmarks. A server before v0.24 does not say `bookmarks` in the session answer (§2.2) and has no such route.
+
+`Mark`: `{"message_id": uuid, "remind_at": ts | null, "due": bool}`. `due`: the reminder went out and is not done yet.
+
+| Route | Body | Answer | Errors |
+|---|---|---|---|
+| `GET /api/me/bookmarks/marks` | — | `200 {"marks": Mark[]}`, the newest bookmark first | 401 |
+| `GET /api/me/bookmarks` | — | `200 {"bookmarks": [Mark & {created_at: ts, saved: Saved \| null}]}`, the newest first, no pages | 401 |
+| `PUT /api/me/bookmarks/{message_id}` | `{remind_at?: ts}` | `200 Mark`. A message saved already keeps its place in the list, and without `remind_at` its reminder | `404` the account cannot read the message; `422 remind_at: too_soon` (past) or `too_late` (more than 366 days ahead), both with a minute of slack; `409 bookmarks_full` at the 501st |
+| `PATCH /api/me/bookmarks/{message_id}` | `{remind_at: ts \| null}`; `null`: done, the bookmark stays | `200 Mark` | `404` not saved; `422` as above |
+| `DELETE /api/me/bookmarks/{message_id}` | — | `204`, also if it is not saved | 401 |
+
+`Saved`: `{"message": Message, "server_id", "server_name", "channel_name", "channel_kind": "text" | "voice" | "dm", "peer": Author | null}`; a DM has no server and channel name, and `peer` is its other person. The server keeps no copy of the message. Each read checks what the account may read now, by the rules of `GET …/messages`; `saved` is `null` for a message that was deleted or that the account no longer sees. Nothing is sent when that happens, so a client reads the list again when it opens it and keeps none.
+
+A worker looks every two seconds for reminders whose time has come. It marks one as due before it sends anything, so a reminder goes out at most once, also after a restart. If the account still reads the message, the frame `bm` carries a notice (protocol-gateway §3) and a push goes out. Otherwise the bookmark only becomes due.
+
+The push respects Do Not Disturb, a page in front and a device's switch for pushes. The mute of the conversation and the kinds of §8 do not hold it back, since the account asked for it. Title "Reminder: message from {name}", text the excerpt; with `hide_content` the title is "Reminder of a saved message" and the text empty. Its tag is the notice's `id`, its path the conversation's with `?m={message}`.
+
+Every change, one by the worker included, sends `{"op":"bm"}` to the account's sockets.
+
+### 6.3d What a conversation shared (v0.24, GEL-148, `attachments/shared.rs`, `messages/links.rs`)
+
+| Request | Answer | Errors |
+|---|---|---|
+| `GET /api/channels/{id}/attachments?kind=media\|files&before=` | `200 {files: (Attachment & {message_id, channel_id, author, created_at})[], before?: string}` | as `GET …/messages`: the list follows the access to the channel; `422` with `kind: invalid` or `before: invalid` |
+| `GET /api/channels/{id}/links?before=` | `200 {links: {url, title?, spoiler?, message_id, author, created_at}[], before?: string}` | the same |
+
+Both list the newest message first, in a server channel as in a DM; `created_at` is the message's. `media` is the pictures (JPEG, PNG, WebP, GIF) and videos, `files` every other attachment. A message's link counts as the search's `has=link` counts it (§6.4), also in code and in `<…>`; a message lists an address once, with the title its preview has and `spoiler: true` when it stands only inside `||…||`.
+
+`before` asks for the next page, as the previous answer gave it; without one in the answer, the list ends there. A page holds about 30 entries: it never splits a message, so it can hold more, and a page of links can hold fewer or none and still name a `before`. Attachments of messages only their sender sees (GEL-21), and of messages from before a member without `read_history` joined, are left out as in the history. Messages of blocked people are in the lists; the clients fold them. A v0.23 server has neither route and no `shared_lists` in the session answer.
+
+### 6.4 Search and context (`messages/search.rs`, `messages/workflows.rs`; web `messages/search.ts`)
+
+| Method & path | Request | Success | Errors |
+|---|---|---|---|
+| `GET /api/channels/{id}/messages/search?q=&author=&mentions=&has=&since=&until=&sort=&limit=&before=&after=` | All optional, but `q` or one filter is needed; see below. Web sends `limit=25`. The next page is `before={oldest.created_at}\|{oldest.id}` while `has_more`, with `sort=oldest` `after={newest.created_at}\|{newest.id}` | `200 SearchPage` | `422 q: required\|too_long\|invalid`, `author`, `mentions`, `has`, `since`, `until`, `sort`, `limit`, `before`, `after`: `invalid`, all in the JSON envelope (1.5). `q: required` means neither words nor a filter; `q: invalid` is a control character |
+| `GET /api/servers/{id}/messages/search?…` | as above; v0.24 (GEL-137) | `200 SearchPage` of hits in every channel of the server the caller sees, the chats of voice channels included. Each message's `channel_id` says where it is; the cursor goes across channels | as above; `404` not a member, or a server before v0.24 (remove in v0.25) |
+| `GET /api/dms/messages/search?…` | as above; v0.24 (GEL-137) | `200 SearchPage` of hits in the DMs of `GET /api/dms`: a request someone sent the caller is not among them until it is accepted | as above |
 | `GET /api/channels/{id}/messages/{message_id}/context` | — | `200 {target_id: uuid, messages: Message[] (≤ 30 older + target + ≤ 30 newer, oldest → newest), before: "ts\|uuid", after: "ts\|uuid"}` — use `before`/`after` as cursors for further history | `404` message not in channel |
+
+Search parameters and answer (v0.24, GEL-141; a server before it knows only `q`, `limit` and `before`, remove in v0.25):
+
+- `q`: trimmed, ≤ 200 characters, in PostgreSQL's web search syntax (`"…"`, `or`, `-word`). A word finds its German and English forms ("spiel" finds "Spiele"). The last word also finds words it begins, unless it is quoted or excluded. Words in quotes are found only as written, any case.
+- `author`, `mentions`: an account's id. `mentions` is a mention of the person, not of a role or of everyone.
+- `has`: comma list of `file` (any attachment), `image`, `video`, `link` (an http or https address in the text). A message must have all of them.
+- `since` (inclusive), `until` (exclusive): timestamps. The client turns the reader's days into them.
+- `sort`: `newest` (default) or `oldest`.
+
+`SearchPage`: a `MessagePage` (always oldest → newest within the page) with `total?: int` and `matched: string[]`. `total` counts the hits, on the first page only; 1001 means more than 1000. `matched` holds the words of the page's messages that the query found, in lower case, for marking them.
 
 ### 6.5 Polls (v0.23, GEL-90; `messages/polls.rs`)
 
@@ -1129,7 +1190,6 @@ A poll is a message. It is sent with `POST /api/channels/{id}/messages` and `{po
 - Votes end at `ends_at`, whether `ended_at` is set yet or not: a worker sets it within seconds. A client shows a poll as ended from `ends_at` on.
 - With the end the server writes a line: a message by the poll's author with `reply` to the poll and `system: {kind: "poll_ended", params: {question: string, winners: string[]}}`. Several winners are a tie; none means nobody voted. It counts as unread, mentions nobody and is not pushed. Clients announce it nowhere.
 - Deleting the message deletes the poll and its votes; the line stays. Under a block in a DM (#619) votes and lines of the one blocked are theirs alone, as their reactions and messages are.
-- A server before v0.23 has no polls: offer them only where the session answer says `polls: true` (§3, remove in v0.24). A client before v0.23 shows the question as a text.
 
 ---
 
@@ -1202,7 +1262,7 @@ Limits (`attachments/validate.rs`; web `messages/rules.ts`): file ≤ the server
    ```
    - `ATTACHMENT_DELIVERY=redirect` (default): `upload_url` is a presigned MinIO URL on another origin, valid 600 s (`storage.rs:23`), `headers` = `Content-Type`, `Content-Length`.
    - `ATTACHMENT_DELIVERY=proxy`: `upload_url = "/api/attachments/{id}/upload"` (relative, same origin) and `headers` additionally contains `X-CSRF-Token` copied from the presign request (`attachments/mod.rs:157-173`).
-   Errors: `send_files`; `422 filename: required|too_long|invalid`, `content_type: required` (before v0.23 also `invalid`), `size: required (≤0)|too_long (over the file limit)`; `429` up bucket / `quota_exceeded` (bytes are reserved now).
+   Errors: `send_files`; `422 filename: required|too_long|invalid`, `content_type: required`, `size: required (≤0)|too_long (over the file limit)`; `429` up bucket / `quota_exceeded` (bytes are reserved now).
    The pending upload expires after 1 h (`PENDING_TTL`), unless a scheduled message holds it (§6.3a).
 2. `PUT {upload_url}` with the raw file bytes and **every** header from `headers` (the browser skips `Content-Length` because fetch sets it from the body; a native client must send the exact length) (`putPresigned`, `api.ts:71-109`). No cookies to MinIO. In proxy mode the request carries the session cookie and the listed `X-CSRF-Token`. Success = any 2xx (proxy answers `204`). Proxy errors: `404` (not your pending upload, older than 600 s, or proxy mode off), `422 content_type: invalid` (header ≠ stored type), `422 size: invalid` (Content-Length or body length ≠ declared). Web error copy (`messages/api.ts:93-108`): timeout (120 s) `Der Upload hat zu lange gedauert und wurde abgebrochen.`, abort `Der Upload wurde abgebrochen.`, any other fetch failure → `ApiError("network")` = `Keine Verbindung zum Server.`, non-2xx `Der Upload ist fehlgeschlagen.` (the response body is not read).
 3. `POST /api/channels/{id}/messages` with `attachment_ids` in the order they should appear. The server HEADs each object and checks size and magic bytes (`mismatch`).
@@ -1229,8 +1289,6 @@ A voice message is an audio attachment presigned with `"voice": {"duration_ms": 
 Both values are the sender's claims: the server checks their bounds and passes them on as the same `voice` object on the `Attachment`, in history, events and the shared files; it is omitted on every other file. Upload limits and quota count the file's bytes.
 
 A voice message stands alone: `content` is empty and `attachment_ids` names only it (`422 attachment_ids: exclusive`), also on an edit. A reply is fine. It needs `send_files`, and a message request takes none. Push bodies and the excerpts of reactions say "Sprachnachricht (0:42)" or "Voice message (0:42)": whole seconds, rounded, at least one. A reply's quote carries the length as `voice_ms`, and the client writes the words.
-
-A server before v0.23 ignores `voice` and stores an ordinary audio file.
 
 ### 9.2 Download
 
@@ -1266,7 +1324,7 @@ Errors, in check order (`media.rs:45-67`): `404` unknown/DM/non-member channel; 
 
 | Method & path | Web fn | Request | Success | Errors |
 |---|---|---|---|---|
-| `GET /api/gifs` | `gifStatus` (15) | — | `200 {"enabled": bool, "provider": "klipy" \| null, "favourites": bool}`; `favourites` (v0.23, GEL-351): this server keeps favourites and takes a GIF together with text; absent before | 401 |
+| `GET /api/gifs` | `gifStatus` (15) | — | `200 {"enabled": bool, "provider": "klipy" \| null, "favourites": bool}`; `favourites` (v0.23, GEL-351): as `enabled`, for v0.23 clients, which offer favourites and a GIF together with text only with it (remove in v0.25) | 401 |
 | `GET /api/gifs/trending?page=` | `gifPage` with empty query (18-32) | `page` 1..=50 (web omits for page 1) | `200 GifPage` | `404` GIFs disabled; `422 page: invalid`; `429` gif bucket; `502 upstream_unavailable`; `503 upstream_quota` + `retry_after` |
 | `GET /api/gifs/search?q=&page=` | `gifPage` with query | `q` trimmed 1..=100 chars, no control chars | `200 GifPage` | as trending + `422 q: required\|too_long\|invalid` |
 | `GET /api/gifs/media?url=<klipy url>` | `gifMediaUrl` (34-36), used for every GIF `<img>` (picker and messages) | `url` must be on the configured Klipy media hosts | image stream (`image/webp|gif|jpeg`, ≤ 16 MiB), `Cache-Control: private, max-age=3600`, honours `If-None-Match`/`If-Modified-Since` | `404` disallowed URL or disabled; `429` gif_media bucket; `502` |
@@ -1425,7 +1483,13 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | DELETE | /api/messages/{id}/reactions/{emoji}/users/{user_id}, /api/messages/{id}/reactions/{emoji}/all | yes | 6 (v0.20) |
 | GET, PUT, DELETE | /api/messages/{id}/poll/votes/{idx} | yes | 6.5 (v0.23) |
 | POST | /api/messages/{id}/poll/end | yes | 6.5 (v0.23) |
+| GET | /api/channels/{id}/attachments | yes | 6.3d (v0.24) |
+| GET | /api/channels/{id}/links | yes | 6.3d (v0.24) |
+| GET | /api/channels/{id}/pins | yes | 6.3b (v0.24) |
+| PUT, DELETE | /api/channels/{id}/pins/{message_id} | yes | 6.3b (v0.24) |
+| PUT | /api/channels/{id}/pins/seen | yes | 6.3b (v0.24) |
 | GET | /api/channels/{id}/messages/search | yes | 6.4 |
+| GET | /api/servers/{id}/messages/search, /api/dms/messages/search | yes | 6.4 (v0.24) |
 | GET | /api/channels/{id}/messages/{message_id}/context | yes | 6.4 |
 | GET | /api/messages/unread | yes | 7 |
 | PUT | /api/channels/{id}/read, /api/servers/{id}/read, /api/messages/read-all | yes | 7 |
@@ -1463,6 +1527,9 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | POST | /api/auth/sessions/revoke-others | yes (v0.15) | 2.4 |
 | DELETE | /api/me | yes (v0.10) | 3.4 |
 | GET, POST | /api/me/export | yes (v0.10) | 3.4 |
+| GET | /api/me/bookmarks | yes (v0.24) | 6.3c |
+| GET | /api/me/bookmarks/marks | yes (v0.24) | 6.3c |
+| PUT, PATCH, DELETE | /api/me/bookmarks/{message_id} | yes (v0.24) | 6.3c |
 | GET, POST | /api/me/scheduled | yes (v0.23) | 6.3a |
 | PATCH, DELETE | /api/me/scheduled/{id} | yes (v0.23) | 6.3a |
 | POST | /api/me/scheduled/{id}/send | yes (v0.23) | 6.3a |

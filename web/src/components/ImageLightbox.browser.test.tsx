@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { render } from "vitest-browser-react";
+import { cleanup, render } from "vitest-browser-react";
 
+import "./chat.css";
 import { ImageLightbox, type LightboxImage } from "./ImageLightbox.tsx";
 
 // A one-pixel picture, so nothing is fetched.
@@ -14,16 +15,37 @@ const picture = (id: string): LightboxImage => ({
 });
 const gallery = [picture("eins"), picture("zwei"), picture("drei")];
 
+/** The message the pictures came with. */
+const from = {
+  id: "m1",
+  author: { id: "u2", name: "Bea", avatar_url: null },
+  created_at: "2025-11-27T18:00:00Z",
+};
+
 async function open(image: LightboxImage, pictures?: LightboxImage[]) {
   const onClose = vi.fn();
+  const onJump = vi.fn();
   const screen = await render(
     <>
       <button type="button">Bild öffnen</button>
-      <ImageLightbox image={image} gallery={pictures} onClose={onClose} />
+      <ImageLightbox
+        image={image}
+        gallery={pictures}
+        from={from}
+        onClose={onClose}
+        onJump={onJump}
+      />
     </>,
   );
-  return { screen, onClose };
+  return { screen, onClose, onJump };
 }
+
+// A closed viewer takes its history entry back a moment later, which would
+// close the next test's.
+afterEach(async () => {
+  await cleanup();
+  await vi.waitFor(() => expect(history.state?.lightbox).toBeFalsy());
+});
 
 /** The dialog, named by the picture it shows. */
 const shown = (name: string) => page.getByRole("dialog", { name });
@@ -75,5 +97,97 @@ describe("image lightbox gallery", () => {
     const { onClose } = await open(gallery[0]!, gallery);
     await userEvent.keyboard("{Escape}");
     expect(onClose).toHaveBeenCalledOnce();
+  });
+});
+
+describe("image lightbox zoom keys", () => {
+  /** How far the picture is enlarged; 1 is fitted to the screen. */
+  const scale = () =>
+    Number(
+      /scale\(([\d.]+)\)/.exec(
+        page.getByRole("img", { name: "eins.png" }).element().style.transform,
+      )?.[1] ?? 1,
+    );
+
+  it("zooms in with +, out with − and back to fit with 0", async () => {
+    await open(gallery[0]!);
+    await userEvent.keyboard("+");
+    expect(scale()).toBe(1.25);
+    // "=": the same key without Shift on many keyboards.
+    await userEvent.keyboard("=");
+    expect(scale()).toBe(1.5625);
+    await userEvent.keyboard("-");
+    expect(scale()).toBe(1.25);
+    await userEvent.keyboard("+0");
+    expect(scale()).toBe(1);
+    // Never smaller than fitted.
+    await userEvent.keyboard("-");
+    expect(scale()).toBe(1);
+  });
+
+  it("leaves Ctrl and + to the browser", async () => {
+    await open(gallery[0]!);
+    await userEvent.keyboard("{Control>}+{/Control}");
+    expect(scale()).toBe(1);
+  });
+});
+
+describe("image lightbox bar", () => {
+  const file: LightboxImage = {
+    ...picture("eins"),
+    open: "/api/attachments/eins",
+    download: "/api/attachments/eins?download=1",
+  };
+  const button = (name: string) => page.getByRole("button", { name });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("says who sent the picture and when, and jumps to the message", async () => {
+    const { onClose, onJump } = await open(file);
+    await expect.element(page.getByText("Bea")).toBeVisible();
+    await expect.element(page.getByText(/^27\.11\.2025/)).toBeVisible();
+    await userEvent.click(button("Zur Nachricht springen"));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onJump).toHaveBeenCalledExactlyOnceWith("m1");
+  });
+
+  it("copies the picture and the file's full address, and says so", async () => {
+    const write = vi.spyOn(navigator.clipboard, "write").mockResolvedValue();
+    const writeText = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockResolvedValue();
+    await open(file);
+    await userEvent.click(button("Bild kopieren"));
+    await expect.element(page.getByText("Bild kopiert.")).toBeVisible();
+    expect(write).toHaveBeenCalledOnce();
+    await userEvent.click(button("Link kopieren"));
+    await expect.element(page.getByText("Link kopiert.")).toBeVisible();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(
+      `${location.origin}/api/attachments/eins`,
+    );
+  });
+
+  it("says when the picture could not be copied", async () => {
+    vi.spyOn(navigator.clipboard, "write").mockRejectedValue(new Error("no"));
+    await open(file);
+    await userEvent.click(button("Bild kopieren"));
+    await expect
+      .element(page.getByText("Das Bild konnte nicht kopiert werden."))
+      .toBeVisible();
+  });
+
+  it("offers only the link where the browser cannot copy pictures", async () => {
+    vi.stubGlobal("ClipboardItem", undefined);
+    await open(file);
+    await expect.element(button("Link kopieren")).toBeVisible();
+    await expect.element(button("Bild kopieren")).not.toBeInTheDocument();
+  });
+
+  it("has no address to copy for a picture that is no file of the server", async () => {
+    await open(picture("eins"));
+    await expect.element(button("Bild kopieren")).toBeVisible();
+    await expect.element(button("Link kopieren")).not.toBeInTheDocument();
   });
 });

@@ -1,7 +1,7 @@
 // The account's scheduled messages (GEL-96, protocol-rest-auth §6.3a): text
 // and files written now, which the server sends at `send_at`.
 
-import { ApiError, api } from "../api/client.ts";
+import { api } from "../api/client.ts";
 import {
   absentOr,
   flag,
@@ -66,18 +66,11 @@ const isScheduled: Check<Scheduled> = (value): value is Scheduled =>
 
 const one = (value: unknown) => whole(value, isScheduled, "scheduled message");
 
-/** Every scheduled message of the account, by time; `null` from a server
- * before v0.23, which has none (remove in v0.24). */
+/** Every scheduled message of the account, by time. */
 export async function listScheduled(
   signal?: AbortSignal,
-): Promise<Scheduled[] | null> {
-  let answer: unknown;
-  try {
-    answer = await api<unknown>("/me/scheduled", { signal });
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return null;
-    throw error;
-  }
+): Promise<Scheduled[]> {
+  const answer = await api<unknown>("/me/scheduled", { signal });
   if (!record(answer)) throw malformed("scheduled list", answer);
   return wholeRows(answer.messages, isScheduled, "scheduled message");
 }
@@ -88,6 +81,7 @@ export const createScheduled = (body: {
   content: string;
   attachment_ids: string[];
   attachment_descriptions: Record<string, string>;
+  attachment_spoilers: Record<string, true>;
   reply_to?: string;
   reply_mention?: boolean;
 }) => api<unknown>("/me/scheduled", { method: "POST", body }).then(one);

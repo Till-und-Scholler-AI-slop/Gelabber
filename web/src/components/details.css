@@ -1,0 +1,252 @@
+/* What a conversation shared (DetailsPanel.tsx, GEL-148). */
+.lr-details-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--lr-border);
+}
+.lr-details-tabs {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.lr-details-tab {
+  flex-shrink: 0;
+  min-height: 40px;
+  padding: 0 12px;
+  border-bottom: 2px solid transparent;
+  color: var(--lr-muted);
+  font: var(--lr-type-ui);
+}
+.lr-details-tab:hover {
+  color: var(--lr-text);
+}
+.lr-details-tab[aria-selected="true"] {
+  border-bottom-color: var(--lr-accent);
+  color: var(--lr-text);
+  font-weight: 600;
+}
+.lr-details-tab:focus-visible {
+  outline: 2px solid var(--lr-accent);
+  outline-offset: -2px;
+  border-radius: var(--lr-radius-sm);
+}
+.lr-details-head > .lr-search-close {
+  flex-shrink: 0;
+}
+.lr-details-head > .lr-search-close > svg {
+  display: none;
+}
+.lr-details-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.lr-details-list:empty {
+  display: none;
+}
+
+.lr-details-list.is-media {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 12px;
+  padding: 6px 8px;
+}
+.lr-details-list > .is-fold {
+  grid-column: 1 / -1;
+}
+.lr-shared-cover:focus {
+  outline: none;
+}
+.lr-shared-open {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius-md);
+  background: var(--lr-panel);
+  cursor: pointer;
+}
+.lr-shared-open:hover {
+  border-color: var(--lr-border-strong);
+}
+.lr-shared-open > :is(img, video) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.lr-shared-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin: auto;
+  border-radius: 999px;
+  background: rgb(14 14 16 / 0.72);
+  color: #f2f2f2;
+}
+.lr-spoiler-cover > .lr-shared-play {
+  display: none;
+}
+.lr-shared-name {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 8px;
+  color: var(--lr-muted);
+  font-size: 12px;
+}
+.lr-shared-name > span {
+  overflow-wrap: anywhere;
+}
+.lr-spoiler-cover > .lr-shared-name {
+  visibility: hidden;
+}
+.lr-shared-about {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+}
+.lr-shared-sent {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+  font-size: 12px;
+}
+.lr-shared-about > .lr-shared-sent {
+  flex-direction: column;
+  gap: 0;
+}
+.lr-shared-sent > strong {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lr-shared-sent > time {
+  flex-shrink: 0;
+  color: var(--lr-muted);
+  font-size: 11px;
+}
+
+.lr-details-list:not(.is-media) > li:not(.is-fold) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 8px;
+}
+.lr-details-list:not(.is-media) > li + li {
+  border-top: 1px solid var(--lr-border);
+}
+.lr-shared-main {
+  display: grid;
+  flex: 1;
+  gap: 6px;
+  justify-items: start;
+  min-width: 0;
+}
+.lr-shared-main > * {
+  max-width: 100%;
+}
+.lr-shared-link {
+  display: grid;
+  max-width: 100%;
+}
+.lr-shared-link > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lr-shared-link > strong + span {
+  color: var(--lr-muted);
+  font-size: 12px;
+}
+.lr-shared-link > :first-child {
+  color: var(--lr-accent-text);
+}
+.lr-shared-link:hover > :first-child {
+  text-decoration: underline;
+}
+
+/* The name in the header. */
+.lr-details-title {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: var(--lr-radius-sm);
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lr-details-title:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* A phone: the panel takes the header's and the composer's place too, and
+   the name opens it, as the header has no room for one more button. */
+@media (max-width: 800px) {
+  .lr-message-pane:has(.lr-details-pane)
+    > :not(dialog, :has(.lr-details-pane)) {
+    display: none;
+  }
+  /* What floats over the header. */
+  .workspace-main:has(.lr-details-pane)
+    :is(.workspace-mobile-topbar, .member-drawer-trigger) {
+    display: none;
+  }
+  .lr-details-toggle {
+    display: none;
+  }
+  .lr-details-tab,
+  .lr-details-head > .lr-search-close {
+    min-height: 48px;
+  }
+  .lr-details-list.is-media {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  }
+}
+
+/* Narrow: a phone, or the chat beside a voice stage. */
+.lr-details-pane {
+  container-type: inline-size;
+}
+@container (max-width: 480px) {
+  .lr-details-head {
+    gap: 4px;
+    padding: 0 8px 0 4px;
+  }
+  .lr-details-head > .lr-search-close {
+    order: -1;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    min-height: 40px;
+    margin: 0;
+    padding: 0;
+  }
+  .lr-details-head > .lr-search-close > svg {
+    display: block;
+  }
+  .lr-details-head > .lr-search-close > span {
+    display: none;
+  }
+  .lr-details-tab {
+    padding: 0 9px;
+  }
+}

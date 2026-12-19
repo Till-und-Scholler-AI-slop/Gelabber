@@ -96,12 +96,13 @@ fn server_conversation(
                 can_react: detail.server.may_react() && !preview && hold.is_none(),
                 can_send_files: can(Permission::SendFiles) && !preview,
                 can_moderate: can(Permission::ManageMessages),
+                can_pin: detail.server.may_pin() && !preview,
                 can_ban: can(Permission::ModerateMembers) && !preview,
                 can_everyone: can(Permission::MentionEveryone),
                 // Names in drafts resolve against every member, role,
                 // channel and emoji.
                 members: mentions::server_members(detail),
-                emoji: detail.own_emoji().to_vec(),
+                emoji: detail.emoji.clone(),
                 peer: None,
                 muted: s.read.get(&channel).is_some_and(|r| r.is_muted(now)),
                 mentionable: mentions::mentionable(detail, ch),
@@ -173,7 +174,12 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
         };
         let mut members = vec![Member::person(dm.peer.id, name.clone()).with_face(face)];
         if let Some(me) = me {
-            members.push(Member::person(me.id, me.name.clone()));
+            members.push(
+                Member::person(me.id, me.name.clone()).with_face(mentions::Face {
+                    avatar: me.avatar_url.clone(),
+                    username: Some(me.username.clone()),
+                }),
+            );
         }
         Some(Conversation {
             channel,
@@ -192,6 +198,7 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
             can_react: open,
             can_send_files: dm.request.is_none(),
             can_moderate: false,
+            can_pin: open && !dm.request.is_some_and(|r| r.incoming),
             can_ban: false,
             can_everyone: false,
             mentionable: members.clone(),

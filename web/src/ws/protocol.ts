@@ -121,9 +121,18 @@ export type TypingFrame = {
   c: string;
   u: string;
   on: boolean;
-  /** The typist's style (`typingStyleOf`), absent for the default and from
-   * a server before v0.23. */
+  /** The typist's style (`typingStyleOf`), absent for the default. */
   st?: number;
+};
+
+/** A message of a subscribed conversation was pinned or unpinned
+ * (GEL-116). */
+export type PinFrame = {
+  op: "pin";
+  s: string;
+  c: string;
+  m: string;
+  on: boolean;
 };
 
 /** Frames for every socket of the account, whatever it subscribed to. */
@@ -196,6 +205,13 @@ export type AccountFrame =
       /** The account's scheduled messages changed (GEL-96): fetch them
        * again. */
       op: "sc";
+    }
+  | {
+      /** The account's bookmarks changed (GEL-120): fetch them again. With
+       * `n` the reminder of one is due, to be announced; its fields are
+       * checked where it is applied (bookmarks/reminderNotices.ts). */
+      op: "bm";
+      n?: unknown;
     }
   | {
       /** Who announces the account's messages (GEL-125): the conversations
@@ -289,6 +305,7 @@ export type ServerFrame =
   | ErrFrame
   | PresenceFrame
   | TypingFrame
+  | PinFrame
   | AccountFrame;
 
 export function topicKey(topic: Topic): string {
@@ -319,6 +336,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "err" ||
     op === "p" ||
     op === "y" ||
+    op === "pin" ||
     op === "resync" ||
     op === "dm" ||
     op === "ns" ||
@@ -333,6 +351,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "mr" ||
     op === "bl" ||
     op === "sc" ||
+    op === "bm" ||
     op === "nf" ||
     op === "pf" ||
     op === "nt" ||

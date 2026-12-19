@@ -120,6 +120,7 @@ const server: ServerDetail = {
   ],
   members: [],
   roles: [],
+  emoji: [],
 };
 
 const wrap = (node: ReactNode) =>

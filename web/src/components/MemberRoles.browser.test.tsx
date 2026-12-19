@@ -58,6 +58,7 @@ function server(count: number): ServerDetail {
     channels: [],
     members: [member("lena", []), member("mira", [])],
     roles: NAMES.slice(0, count).map((name, at) => role(`r-${at}`, name, at)),
+    emoji: [],
   };
 }
 

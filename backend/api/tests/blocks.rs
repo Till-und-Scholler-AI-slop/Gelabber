@@ -660,6 +660,81 @@ async fn an_edit_of_a_seen_message_stays_the_senders(pool: PgPool) {
     assert!(read(&mut w.ada, &dm, &photo).await.is_null());
 }
 
+/// GEL-108: under a block a removed attachment is gone for both, as a
+/// deleted message is; the text he changes with it stays his. The alt text
+/// he kept for himself goes with its picture.
+#[sqlx::test]
+async fn an_attachment_the_blocked_one_removes_is_gone_for_both(pool: PgPool) {
+    let mut w = world(common::state(pool.clone())).await;
+    let bob = w.bob.user_id().to_owned();
+    w.ada.befriend(&bob).await;
+    let dm = open_dm(&mut w.ada, &bob).await;
+    let dm = dm.body["id"].as_str().unwrap().to_owned();
+    let (photo, picture) = picture_message(&mut w.bob, &dm).await;
+    let shared = edit(&mut w.bob, &photo, json!({ "content": "für beide" })).await;
+    assert_eq!(shared.status, StatusCode::OK, "{}", shared.body);
+    block(&mut w.ada, &bob).await;
+    let alt = edit(
+        &mut w.bob,
+        &photo,
+        json!({ "attachment_descriptions": { &picture: "Ein Hund" } }),
+    )
+    .await;
+    assert_eq!(alt.status, StatusCode::OK, "{}", alt.body);
+
+    let removed = edit(
+        &mut w.bob,
+        &photo,
+        json!({ "content": "nur für mich", "remove_attachment_ids": [picture] }),
+    )
+    .await;
+    assert_eq!(removed.status, StatusCode::OK, "{}", removed.body);
+    assert_eq!(removed.body["content"], "nur für mich");
+    assert_eq!(removed.body["attachments"], json!([]));
+    let his = read(&mut w.bob, &dm, &photo).await;
+    assert_eq!(his["content"], "nur für mich", "{his}");
+    assert_eq!(his["attachments"], json!([]), "{his}");
+    assert_eq!(his["revision"], removed.body["revision"], "{his}");
+    let hers = read(&mut w.ada, &dm, &photo).await;
+    assert_eq!(hers["content"], "für beide", "{hers}");
+    assert_eq!(hers["attachments"], json!([]), "{hers}");
+    let kept: Option<Value> =
+        sqlx::query_scalar("SELECT sender_only_descriptions FROM messages WHERE id = $1")
+            .bind(uuid::Uuid::parse_str(&photo).unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(kept, None);
+}
+
+/// GEL-112: the blocker keeps the picture she has seen, so a spoiler mark
+/// the blocked one sets covers it for both, as a removal counts for both.
+#[sqlx::test]
+async fn a_spoiler_the_blocked_one_marks_is_covered_for_both(pool: PgPool) {
+    let mut w = world(common::state(pool)).await;
+    let bob = w.bob.user_id().to_owned();
+    w.ada.befriend(&bob).await;
+    let dm = open_dm(&mut w.ada, &bob).await;
+    let dm = dm.body["id"].as_str().unwrap().to_owned();
+    let (photo, picture) = picture_message(&mut w.bob, &dm).await;
+    block(&mut w.ada, &bob).await;
+
+    let marked = edit(
+        &mut w.bob,
+        &photo,
+        json!({ "content": "nur für mich", "attachment_spoilers": { &picture: true } }),
+    )
+    .await;
+    assert_eq!(marked.status, StatusCode::OK, "{}", marked.body);
+    assert_eq!(marked.body["attachments"][0]["spoiler"], true);
+    let his = read(&mut w.bob, &dm, &photo).await;
+    assert_eq!(his["content"], "nur für mich", "{his}");
+    assert_eq!(his["attachments"][0]["spoiler"], true, "{his}");
+    let hers = read(&mut w.ada, &dm, &photo).await;
+    assert_eq!(hers["content"], "", "{hers}");
+    assert_eq!(hers["attachments"][0]["spoiler"], true, "{hers}");
+}
+
 #[sqlx::test]
 async fn blocking_ends_friendship_and_requests(pool: PgPool) {
     let state = common::state(pool);

@@ -11,6 +11,7 @@ the same scenarios before and after a change to compare.
 | `chat.mjs`                                | Steps of connected users in one channel; per step idle, a message burst, then waiting for the deliveries                                                                                      |
 | `connections.mjs`                         | Open WebSockets only, from users signed in beforehand                                                                                                                                         |
 | `call.mjs`                                | The real web client in Chromium joins one voice channel step by step, with fake microphone and, for video, fake camera                                                                        |
+| `search.mjs`                              | Server-wide message search on a server with a million messages: `seed` fills it, then the time of each kind of search, filter and order                                                       |
 | `summarize.py`                            | Averages per phase from the sampler's file                                                                                                                                                    |
 | `client.mjs`, `phases.mjs`, `browser.mjs` | Shared code: API/gateway client without a browser, phase labels, Chromium launch                                                                                                              |
 
@@ -64,11 +65,17 @@ npm run test:load-connections
 # Calls: an observer plus bots; MODE=video turns the cameras on.
 MODE=audio STEPS=4,6,8,12 npm run test:load-call
 
+# Search: fill the API's database once, then measure. No sampler needed.
+export GELABBER_LOAD_PSQL='docker exec -i <postgres> psql -U gelabber'
+npm run test:load-search -- seed
+npm run test:load-search
+
 python3 scripts/load/summarize.py /tmp/samples.jsonl api media postgres redis chrome:web-chat
 ```
 
 Each scenario appends its results (`chat-results.jsonl`,
-`connection-results.jsonl`, `call-results.jsonl`, or `RESULTS=<file>`) and
+`connection-results.jsonl`, `call-results.jsonl`, `search-results.jsonl`, or
+`RESULTS=<file>`) and
 leaves its accounts and servers behind: run it against a throwaway database.
 
 ## Reading the numbers

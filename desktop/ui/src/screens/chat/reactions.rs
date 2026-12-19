@@ -1,6 +1,8 @@
 //! The reaction chips under a message (components/ReactionBar.tsx,
 //! messages/reactions.ts, chat.css `.lr-reactions`, `.lr-reaction`).
 
+use std::collections::HashMap;
+
 use egui::{Color32, Pos2, Rect, Sense, Stroke, StrokeKind, TextureHandle, Ui, Vec2, pos2};
 use gelabber_client::{ServerEmoji, parse_emoji_token, same_reaction};
 use gelabber_i18n::chat as texts;
@@ -18,19 +20,34 @@ const STYLE: TextStyle = TextStyle::new(13.0, 400.0, 1.5);
 /// A server's emoji beside them (`.lr-server-emoji`: 1.35em).
 const PICTURE: f32 = 13.0 * 1.35;
 
-/// One reaction as shown: the server's list with my pending vote applied.
+/// One reaction as shown: the server's list with my pending votes applied.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shown {
     pub emoji: String,
     pub users: Vec<Uuid>,
 }
 
-/// `displayedReactions`: only my own vote is optimistic. One of a server's
+/// My votes on `message` that are on their way, (emoji, given), the oldest
+/// first: the picker stays open for several (GEL-100).
+pub fn votes(intents: &HashMap<(Uuid, String), (bool, f64)>, message: Uuid) -> Vec<(&str, bool)> {
+    let mut votes: Vec<_> = intents
+        .iter()
+        .filter(|((id, _), _)| *id == message)
+        .map(|((_, emoji), (add, since))| (*since, emoji.as_str(), *add))
+        .collect();
+    votes.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+    votes
+        .into_iter()
+        .map(|(_, emoji, add)| (emoji, add))
+        .collect()
+}
+
+/// `displayedReactions`: only my own votes are optimistic. One of a server's
 /// emoji shows only while it is in `own`.
 pub fn displayed(
     reactions: &[gelabber_client::Reaction],
     me: Uuid,
-    intent: Option<(&str, bool)>,
+    votes: &[(&str, bool)],
     own: &[ServerEmoji],
 ) -> Vec<Shown> {
     let mut out: Vec<Shown> = reactions
@@ -48,7 +65,7 @@ pub fn displayed(
             }
         })
         .collect();
-    if let Some((emoji, add)) = intent {
+    for &(emoji, add) in votes {
         if !out.iter().any(|r| same_reaction(&r.emoji, emoji)) && add {
             out.push(Shown {
                 emoji: emoji.to_owned(),
@@ -67,6 +84,15 @@ pub fn displayed(
     };
     out.retain(|r| !r.users.is_empty() && !gone(&r.emoji));
     out
+}
+
+/// The emoji of `shown` that `user` gave.
+pub fn given_by(shown: &[Shown], user: Uuid) -> Vec<String> {
+    shown
+        .iter()
+        .filter(|r| r.users.contains(&user))
+        .map(|r| r.emoji.clone())
+        .collect()
 }
 
 /// "Rafi, Lena und 3 weitere"; I am "du".
@@ -295,11 +321,37 @@ mod tests {
             given("👍", &[lena]),
         ];
         let now = own_emoji::tests::PARTY[0].token();
-        let shown = displayed(&all, ME, Some((&now, true)), &*own_emoji::tests::PARTY);
+        let shown = displayed(&all, ME, &[(&now, true)], &*own_emoji::tests::PARTY);
         let shown: Vec<_> = shown.iter().map(|s| (&*s.emoji, s.users.len())).collect();
         assert_eq!(shown, [(&*old, 2), ("👍", 1)]);
         // A DM has none.
-        assert_eq!(displayed(&all, ME, None, &[]).len(), 1);
+        assert_eq!(displayed(&all, ME, &[], &[]).len(), 1);
+    }
+
+    /// GEL-100: quick picks from one open picker show together, in the order
+    /// they were made and not in the map's.
+    #[test]
+    fn several_votes_on_their_way_show_together() {
+        let (message, other) = (Uuid::from_u128(20), Uuid::from_u128(21));
+        let lena = Uuid::from_u128(7);
+        let picks = ["🎉", "😀", "❤️", "🚀", "👀"];
+        let mut intents: HashMap<_, _> = picks
+            .iter()
+            .enumerate()
+            .map(|(i, emoji)| ((message, (*emoji).to_owned()), (true, i as f64)))
+            .collect();
+        intents.insert((message, "👍".into()), (false, 9.0));
+        intents.insert((other, "😢".into()), (true, 0.0));
+        let shown = displayed(
+            &[given("👍", &[ME, lena])],
+            ME,
+            &votes(&intents, message),
+            &[],
+        );
+        assert_eq!(shown[0].users, [lena]);
+        let added: Vec<_> = shown[1..].iter().map(|s| &*s.emoji).collect();
+        assert_eq!(added, picks);
+        assert!(shown[1..].iter().all(|s| s.users == [ME]));
     }
 
     /// Its chip is called by the name the emoji has today.
@@ -316,7 +368,7 @@ mod tests {
                 images: &images,
             };
             let old = format!("<:fest:{}>", own.list[0].id);
-            let shown = displayed(&[given(&old, &[ME])], ME, None, own.list);
+            let shown = displayed(&[given(&old, &[ME])], ME, &[], own.list);
             let chips = layout(ui, &shown, own, 400.0);
             let id = egui::Id::NULL;
             let origin = pos2(10.0, 10.0);

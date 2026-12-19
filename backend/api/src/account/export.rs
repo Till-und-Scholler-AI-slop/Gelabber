@@ -36,7 +36,8 @@
 //!   operators sent them in `operator_messages.json` (GEL-191);
 //! - **messages:** their own messages per channel under `messages/`, those
 //!   not sent yet in `scheduled_messages.json` (GEL-96),
-//!   `reactions.json` and `poll_votes.json`;
+//!   `reactions.json`, `poll_votes.json` and which messages they saved in
+//!   `bookmarks.json` (GEL-120);
 //! - **files:** the files they sent or scheduled under `files/` and the images of their
 //!   feedback under `feedback/` (#542);
 //! - **servers:** the servers they own under `servers/`
@@ -635,6 +636,7 @@ struct MessageRow {
     gif: Option<sqlx::types::Json<Value>>,
     poll: Option<sqlx::types::Json<Value>>,
     system: Option<sqlx::types::Json<Value>>,
+    forward: Option<sqlx::types::Json<Value>>,
 }
 
 #[derive(FromRow)]
@@ -645,6 +647,7 @@ struct AttachmentRow {
     content_type: String,
     size_bytes: i64,
     description: Option<String>,
+    spoiler: bool,
     #[sqlx(flatten)]
     voice: VoiceColumns,
 }
@@ -754,6 +757,7 @@ impl Archive {
         if self.options.messages {
             self.reactions()?;
             self.poll_votes()?;
+            self.bookmarks()?;
         }
         if self.options.servers {
             self.owned_servers()?;
@@ -1127,6 +1131,7 @@ impl Archive {
                             "content_type": file.content_type,
                             "size_bytes": file.size,
                             "description": file.description,
+                            "spoiler": file.spoiler,
                             "voice": file.voice,
                             "path": copied.contains(&file.id).then_some(path),
                         })
@@ -1166,6 +1171,22 @@ impl Archive {
             user_id: self.user_id,
         };
         self.json_stream("poll_votes.json", &votes)
+    }
+
+    /// `bookmarks.json`: the messages the person saved, by id, newest first;
+    /// what others wrote in them is not theirs.
+    fn bookmarks(&mut self) -> Result<(), ApiError> {
+        let db = self.db.clone();
+        let bookmarks: Vec<BookmarkRow> = self.wait(
+            sqlx::query_as(
+                "SELECT b.message_id, m.channel_id, b.remind_at, b.created_at \
+                 FROM bookmarks b LEFT JOIN messages m ON m.id = b.message_id \
+                 WHERE b.user_id = $1 ORDER BY b.created_at DESC, b.message_id",
+            )
+            .bind(self.user_id)
+            .fetch_all(&db),
+        )?;
+        self.json("bookmarks.json", &bookmarks)
     }
 
     /// `feedback.json`: the person's feedback and the replies to it.
@@ -1233,6 +1254,16 @@ impl Archive {
         )?;
         self.json("operator_messages.json", &json!({ "messages": messages }))
     }
+}
+
+/// One entry of `bookmarks.json`; `channel_id` is none once the message is
+/// deleted.
+#[derive(Serialize, FromRow)]
+struct BookmarkRow {
+    message_id: Uuid,
+    channel_id: Option<Uuid>,
+    remind_at: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
 }
 
 /// One entry of `operator_messages.json`.
@@ -1415,7 +1446,9 @@ impl Serialize for MessagePages<'_> {
                         "SELECT id, created_at, COALESCE(sender_only_edited_at, edited_at) AS edited_at, \
                                 COALESCE(sender_only_content, content) AS content, reply_to, gif, system, ",
                         crate::messages::polls::poll_json!("1"),
-                        " AS poll \
+                        " AS poll, ",
+                        crate::messages::forwards::forward_json!("1"),
+                        " AS forward \
                          FROM messages m \
                          WHERE author_id = $1 AND channel_id = $2 \
                            AND ($3::timestamptz IS NULL OR (created_at, id) > ($3, $4)) \
@@ -1440,7 +1473,7 @@ impl Serialize for MessagePages<'_> {
                 .block_on(
                     sqlx::query_as(
                         "SELECT a.id, a.message_id, a.filename, a.content_type, a.size_bytes, \
-                                a.duration_ms, a.waveform, \
+                                a.spoiler, a.duration_ms, a.waveform, \
                                 CASE WHEN m.sender_only_descriptions ? a.id::text \
                                      THEN m.sender_only_descriptions ->> a.id::text \
                                      ELSE a.description END AS description \
@@ -1465,6 +1498,7 @@ impl Serialize for MessagePages<'_> {
                             "content_type": file.content_type,
                             "size_bytes": file.size_bytes,
                             "description": file.description,
+                            "spoiler": file.spoiler,
                             "voice": Option::<Voice>::from(file.voice.clone()),
                             "path": self.copied.contains(&file.id).then_some(path),
                         })
@@ -1479,6 +1513,7 @@ impl Serialize for MessagePages<'_> {
                     "gif": message.gif.map(|gif| gif.0),
                     "poll": message.poll.map(|poll| poll.0),
                     "system": message.system.map(|system| system.0),
+                    "forward": message.forward.map(|forward| forward.0),
                     "attachments": attachments,
                 }))?;
             }

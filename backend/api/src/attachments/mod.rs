@@ -11,11 +11,12 @@ pub mod cleanup;
 pub mod media;
 pub mod metadata;
 pub mod quota;
+pub mod shared;
 pub mod sniff;
 pub mod validate;
 pub mod voice;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, SystemTime};
 
 use axum::Router;
@@ -27,7 +28,7 @@ use axum::http::header::{
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Json, Redirect, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{get, put};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool, Postgres, Transaction};
 use tracing::info;
@@ -55,125 +56,14 @@ pub const PENDING_TTL: std::time::Duration = std::time::Duration::from_secs(3600
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/channels/{id}/attachments", post(presign))
+        .route(
+            "/api/channels/{id}/attachments",
+            get(shared::in_channel).post(presign),
+        )
         .route("/api/attachments/{id}", get(download))
         .route("/api/attachments/{id}/upload", put(upload))
-        .route("/api/servers/{id}/attachments", get(shared_in_server))
+        .route("/api/servers/{id}/attachments", get(shared::in_server))
         .merge(quota::router())
-}
-
-/// What the server overview's "Geteilt" asks for when it does not say.
-const SHARED_DEFAULT: i64 = 12;
-const SHARED_MAX: i64 = 50;
-
-/// One file sent in a server's text channel (GEL-69): the file and the
-/// message that carries it, so the overview can name who sent it, where,
-/// and open the chat at it.
-#[derive(Debug, Serialize)]
-pub struct SharedFile {
-    #[serde(flatten)]
-    pub attachment: Attachment,
-    pub message_id: Uuid,
-    pub channel_id: Uuid,
-    pub author: messages::Author,
-    pub created_at: chrono::DateTime<chrono::Utc>,
-}
-
-#[derive(Debug, FromRow)]
-struct SharedRow {
-    #[sqlx(flatten)]
-    file: AttachmentRow,
-    channel_id: Uuid,
-    author_id: Uuid,
-    author_name: String,
-    author_avatar_url: Option<String>,
-    author_deleted: bool,
-    sent_at: chrono::DateTime<chrono::Utc>,
-}
-
-#[derive(Debug, Deserialize)]
-struct SharedParams {
-    limit: Option<i64>,
-}
-
-/// The newest files of the server's text channels and voice channel chats
-/// (GEL-512) the user may read, newest message first; a message's own
-/// files in the order they were sent. Only what each channel's history
-/// already shows: no DM, no limited channel the user cannot see, no
-/// sender-only message of someone else.
-async fn shared_in_server(
-    State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
-    crate::path::Id(server_id): crate::path::Id,
-    Query(params): Query<SharedParams>,
-) -> Result<Json<Vec<SharedFile>>, ApiError> {
-    let member = crate::servers::membership::load(&state.db, server_id, user.id).await?;
-    let limit = match params.limit {
-        None => SHARED_DEFAULT,
-        Some(n) if (1..=SHARED_MAX).contains(&n) => n,
-        Some(_) => {
-            return Err(ApiError::Validation(FieldErrors::from([(
-                "limit", "invalid",
-            )])));
-        }
-    };
-    let rows = sqlx::query_as::<_, SharedRow>(
-        // Each channel's messages with the newest sent files, read from
-        // `attachments_sent_by_channel_idx`, then all files of those
-        // messages: the work grows with the channels and `limit`, not
-        // with every file the server has.
-        "SELECT a.id, a.message_id, a.filename, a.content_type, a.size_bytes, a.width, \
-                a.height, a.placeholder, a.placeholder_version, a.animated, a.thumb_type, \
-                a.description, a.duration_ms, a.waveform, c.id AS channel_id, m.author_id, u.name AS author_name, \
-                u.avatar_url AS author_avatar_url, \
-                u.deleted_at IS NOT NULL AS author_deleted, m.created_at AS sent_at \
-         FROM channels c \
-         CROSS JOIN LATERAL ( \
-             SELECT DISTINCT recent.message_id FROM ( \
-                 SELECT a.message_id \
-                 FROM attachments a \
-                 JOIN messages m ON m.id = a.message_id \
-                 WHERE a.channel_id = c.id AND a.message_id IS NOT NULL \
-                   AND (NOT m.sender_only OR m.author_id = $2) \
-                   AND ($4::timestamptz IS NULL OR m.created_at >= $4) \
-                 ORDER BY a.created_at DESC, a.id DESC \
-                 LIMIT $3 \
-             ) recent \
-         ) picked \
-         JOIN messages m ON m.id = picked.message_id AND m.channel_id = c.id \
-         JOIN attachments a ON a.message_id = m.id \
-         JOIN users u ON u.id = m.author_id \
-         WHERE c.server_id = $1 AND c.kind IN ('text', 'voice') \
-           AND channel_visible_to(c.id, $2) \
-         ORDER BY m.created_at DESC, m.id DESC, a.created_at, a.id \
-         LIMIT $3",
-    )
-    .bind(server_id)
-    .bind(user.id)
-    .bind(limit)
-    // Without `read_history` only files sent since the caller joined
-    // (GEL-329).
-    .bind(member.history_from())
-    .fetch_all(&state.db)
-    .await?;
-    Ok(Json(
-        rows.into_iter()
-            .filter_map(|row| {
-                Some(SharedFile {
-                    message_id: row.file.message_id?,
-                    channel_id: row.channel_id,
-                    author: messages::Author {
-                        id: row.author_id,
-                        name: row.author_name,
-                        avatar_url: row.author_avatar_url,
-                        deleted: row.author_deleted,
-                    },
-                    created_at: row.sent_at,
-                    attachment: row.file.into(),
-                })
-            })
-            .collect(),
-    ))
 }
 
 /// How long a browser may keep an attachment it got through the API: the
@@ -207,6 +97,9 @@ pub struct Attachment {
     /// The picture's alt text (#575), set by the uploader.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Covered until the reader reveals it (GEL-112), set by the uploader.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub spoiler: bool,
     /// A voice message (GEL-309).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub voice: Option<Voice>,
@@ -217,7 +110,7 @@ macro_rules! row_columns {
     () => {
         "id, message_id, filename, content_type, size_bytes, width, height, \
          placeholder, placeholder_version, animated, thumb_type, description, \
-         duration_ms, waveform"
+         spoiler, duration_ms, waveform"
     };
 }
 
@@ -235,6 +128,7 @@ struct AttachmentRow {
     animated: bool,
     thumb_type: Option<String>,
     description: Option<String>,
+    spoiler: bool,
     #[sqlx(flatten)]
     voice: VoiceColumns,
 }
@@ -253,6 +147,7 @@ impl From<AttachmentRow> for Attachment {
             animated: row.animated,
             thumbnail: row.thumb_type.is_some(),
             description: row.description,
+            spoiler: row.spoiler,
             voice: row.voice.into(),
         }
     }
@@ -445,6 +340,7 @@ async fn presign(
                 animated: false,
                 thumbnail: false,
                 description: None,
+                spoiler: false,
                 voice,
             },
         }),
@@ -994,6 +890,56 @@ pub async fn bind_to_message(
     Ok(bound)
 }
 
+/// Gives `message_id`, a forward by `uploader_id` in `channel_id` (GEL-151),
+/// the attachments of `source` as everyone reads them: rows of its own that
+/// name the same stored files. Nothing is uploaded and no quota used. The
+/// source's rows stay locked until the commit, so their files cannot be
+/// cleaned up before the copies are there (`cleanup::release_shared`).
+pub async fn share(
+    tx: &mut Transaction<'_, Postgres>,
+    source: Uuid,
+    message_id: Uuid,
+    channel_id: Uuid,
+    uploader_id: Uuid,
+) -> Result<Vec<Attachment>, ApiError> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM attachments WHERE message_id = $1 ORDER BY id FOR UPDATE",
+    )
+    .bind(source)
+    .fetch_all(&mut **tx)
+    .await?;
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query("UPDATE attachments SET shared = true WHERE id = ANY($1) AND NOT shared")
+        .bind(&ids)
+        .execute(&mut **tx)
+        .await?;
+    // `created_at` keeps the files' order; `expires_at` is how long the
+    // upload link could still write to the stored file.
+    sqlx::query(
+        "INSERT INTO attachments \
+             (message_id, channel_id, uploader_id, object_key, filename, content_type, size_bytes, \
+              quota_state, shared, created_at, expires_at, width, height, placeholder, \
+              placeholder_version, animated, thumb_type, media_version, description, spoiler, \
+              voice, duration_ms, waveform) \
+         SELECT $2, $3, $4, object_key, filename, content_type, size_bytes, \
+              'unused', true, \
+              now() + row_number() OVER (ORDER BY created_at, id) * interval '1 microsecond', \
+              expires_at, width, height, placeholder, \
+              placeholder_version, animated, thumb_type, media_version, description, spoiler, \
+              voice, duration_ms, waveform \
+         FROM attachments WHERE id = ANY($1)",
+    )
+    .bind(&ids)
+    .bind(message_id)
+    .bind(channel_id)
+    .bind(uploader_id)
+    .execute(&mut **tx)
+    .await?;
+    for_message(&mut **tx, message_id).await
+}
+
 /// Gives pending uploads to the new scheduled message `scheduled_id`
 /// (GEL-96), in its transaction: they stay until it is sent or deleted.
 /// They count as used, like those of a sent message. `check_uploads` has
@@ -1005,6 +951,7 @@ pub async fn hold(
     uploader_id: Uuid,
     ids: &[Uuid],
     texts: &[(Uuid, Option<String>)],
+    spoilers: &BTreeMap<Uuid, bool>,
 ) -> Result<(), ApiError> {
     for id in ids {
         let text = texts
@@ -1013,7 +960,7 @@ pub async fn hold(
             .and_then(|(_, text)| text.as_deref());
         let held = sqlx::query(
             "UPDATE attachments SET scheduled_id = $2, quota_state = 'consumed', \
-                 description = $5 \
+                 description = $5, spoiler = $6 \
              WHERE id = $1 AND channel_id = $3 AND uploader_id = $4 AND message_id IS NULL \
                AND scheduled_id IS NULL AND expires_at > clock_timestamp()",
         )
@@ -1022,6 +969,7 @@ pub async fn hold(
         .bind(channel_id)
         .bind(uploader_id)
         .bind(text)
+        .bind(spoilers.get(id).copied().unwrap_or(false))
         .execute(&mut **tx)
         .await?
         .rows_affected();
@@ -1048,7 +996,7 @@ pub async fn for_scheduled(
         "SELECT scheduled_id, id, message_id, filename, content_type, \
                 COALESCE(stripped_size, size_bytes) AS size_bytes, width, height, \
                 placeholder, placeholder_version, animated, thumb_type, description, \
-                duration_ms, waveform \
+                spoiler, duration_ms, waveform \
          FROM attachments WHERE scheduled_id = ANY($1) ORDER BY created_at, id",
     )
     .bind(ids)
@@ -1098,6 +1046,32 @@ pub async fn describe(
         }
     }
     Ok(changed)
+}
+
+/// Marks attachments of `message_id`, which the caller has checked is the
+/// author's, as spoilers or not (GEL-112). An id the message does not have is
+/// ignored. Returns whether a mark changed.
+pub async fn mark_spoilers(
+    tx: &mut sqlx::PgConnection,
+    message_id: Uuid,
+    spoilers: &BTreeMap<Uuid, bool>,
+) -> Result<bool, ApiError> {
+    if spoilers.is_empty() {
+        return Ok(false);
+    }
+    let (ids, marks): (Vec<Uuid>, Vec<bool>) = spoilers.iter().unzip();
+    let changed = sqlx::query(
+        "UPDATE attachments a SET spoiler = marked.spoiler \
+         FROM unnest($2::uuid[], $3::bool[]) AS marked (id, spoiler) \
+         WHERE a.message_id = $1 AND a.id = marked.id AND a.spoiler <> marked.spoiler",
+    )
+    .bind(message_id)
+    .bind(ids)
+    .bind(marks)
+    .execute(tx)
+    .await?
+    .rows_affected();
+    Ok(changed > 0)
 }
 
 /// The types shown as pictures ([`validate::is_image`]): only they take an

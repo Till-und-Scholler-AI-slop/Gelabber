@@ -53,6 +53,7 @@ const server = (
   members,
   // Out of position order on purpose.
   roles: [role("r-team", "Team", 1), role("r-mod", "Moderation", 0)],
+  emoji: [],
 });
 const channel = (
   access: Partial<Pick<Channel, "limited" | "role_ids" | "member_ids">> = {},

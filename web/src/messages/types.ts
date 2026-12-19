@@ -1,5 +1,7 @@
 // Wire shapes of `/api/channels/{id}/messages` and `/api/messages/{id}`.
 
+import { maskSpoilers } from "./markdown.ts";
+
 export type MessageAuthor = {
   id: string;
   /** Empty for a deleted account. */
@@ -36,6 +38,8 @@ export type Attachment = {
   description?: string;
   /** A voice message; absent on every other file. */
   voice?: Voice;
+  /** Covered until clicked (GEL-112). */
+  spoiler?: boolean;
   /** Client-only: local object URL while the PUT is still in flight. */
   preview_url?: string;
   /** Client-only: where this file of an unsent message stands. */
@@ -68,12 +72,15 @@ export type Message = {
   mention_roles?: string[];
   /** The message this one answers; absent when it answers none. */
   reply?: Reply | null;
-  /** A poll, its question in `content` (GEL-90). A server before v0.23 sends
-   *  none. */
+  /** A poll, its question in `content` (GEL-90). */
   poll?: Poll;
   /** A line the server wrote itself (GEL-90); `content` says it for a client
    *  that does not know its `kind`. */
   system?: SystemMessage;
+  /** Sent on from another conversation (GEL-151): `content` and the files are
+   *  copies of the original's, and nobody edits them. A server before v0.24
+   *  sends none. */
+  forward?: Forward;
   /** Link previews (#254), added by an edit event after sending. */
   previews?: LinkPreview[];
   /** The sender's attempt id, echoed by the create response and its live
@@ -112,6 +119,43 @@ export type SystemMessage = {
   params: Record<string, unknown>;
 };
 
+/** What a forwarded message says about its original. */
+export type Forward = {
+  /** When the original was written. */
+  created_at: string;
+  /** Where it is, or was: it may be deleted since. Only for a reader who sees
+   *  that conversation; a direct message has neither server nor name. */
+  origin?: {
+    server_id?: string;
+    channel_id: string;
+    channel_name?: string;
+    message_id: string;
+  };
+};
+
+/** The forward part, whole or left out, as {@link asReply}. One with a broken
+ *  origin shows as if the reader did not see it. */
+export function asForward(value: unknown): Forward | null {
+  if (value === null || typeof value !== "object") return null;
+  const { created_at, origin } = value as Partial<Forward>;
+  if (typeof created_at !== "string") return null;
+  const text = (v: unknown) => (typeof v === "string" ? v : undefined);
+  return origin &&
+    typeof origin === "object" &&
+    typeof origin.channel_id === "string" &&
+    typeof origin.message_id === "string"
+    ? {
+        created_at,
+        origin: {
+          server_id: text(origin.server_id),
+          channel_id: origin.channel_id,
+          channel_name: text(origin.channel_name),
+          message_id: origin.message_id,
+        },
+      }
+    : { created_at };
+}
+
 /** Preview of an answered message. A deleted original is only
  *  `{ id, deleted: true }`. */
 export type Reply = {
@@ -137,12 +181,7 @@ export const REPLY_EXCERPT_MAX = 100;
 /** Same rule as the server (`replies::excerpt`): one line, spoilers
  *  hidden, cut after REPLY_EXCERPT_MAX without splitting a mention token. */
 export function replyExcerpt(content: string): string {
-  const parts = oneLine(content).split("||");
-  const line = parts
-    .map((part, index) =>
-      index % 2 === 0 ? part : index + 1 < parts.length ? "▒▒▒" : `||${part}`,
-    )
-    .join("");
+  const line = oneLine(maskSpoilers(content));
   let cut = Array.from(line).slice(0, REPLY_EXCERPT_MAX).join("");
   if (cut === line) return line;
   const token = cut.lastIndexOf("<@");
@@ -222,10 +261,47 @@ export type LinkPreview = {
   title?: string;
   description?: string;
   site_name?: string;
-  /** `animated`: more than one frame (GIF, animated WebP). */
-  image?: { url: string; width: number; height: number; animated?: boolean };
+  image?: PreviewImage;
+  /** The page's images after `image`, at most three (GEL-124). */
+  more_images?: PreviewImage[];
+  /** Who wrote the page, as one line. */
+  author?: string;
+  /** The day the page gives, `YYYY-MM-DD`, without a time zone. */
+  published_on?: string;
+  /** The page's colour, `#rrggbb`. */
+  theme_color?: string;
   youtube_id?: string;
+  /** Its link stands in a spoiler (GEL-112). */
+  spoiler?: boolean;
 };
+
+/** `animated`: more than one frame (GIF, animated WebP). */
+export type PreviewImage = {
+  url: string;
+  width: number;
+  height: number;
+  animated?: boolean;
+};
+
+const MORE_IMAGES_MAX = 3;
+
+function asPreviewImage(value: unknown): PreviewImage | undefined {
+  const wire = value as Record<string, unknown> | null | undefined;
+  return wire &&
+    typeof wire.url === "string" &&
+    wire.url.startsWith("/api/previews/") &&
+    typeof wire.width === "number" &&
+    typeof wire.height === "number" &&
+    wire.width > 0 &&
+    wire.height > 0
+    ? {
+        url: wire.url,
+        width: wire.width,
+        height: wire.height,
+        ...(wire.animated === true ? { animated: true } : {}),
+      }
+    : undefined;
+}
 
 const PREVIEW_KINDS: ReadonlySet<unknown> = new Set([
   "image",
@@ -234,6 +310,8 @@ const PREVIEW_KINDS: ReadonlySet<unknown> = new Set([
 ]);
 
 const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const HEX_COLOR = /^#[0-9a-f]{6}$/;
 
 /** Previews from the wire, whole or dropped (the shape checks of `api/wire.ts`
  *  leave optional parts to this): only http(s) pages, API images and
@@ -246,27 +324,18 @@ export function asPreviewList(value: unknown): LinkPreview[] {
     if (raw === null || typeof raw !== "object") continue;
     const p = raw as Record<string, unknown>;
     if (typeof p.url !== "string" || !/^https?:\/\//i.test(p.url)) continue;
-    const wire = p.image as Record<string, unknown> | null | undefined;
     const youtube = text(p.youtube_id);
     // An unknown kind reads as a page: a newer server's card still shows.
     const kind = PREVIEW_KINDS.has(p.kind)
       ? (p.kind as LinkPreview["kind"])
       : undefined;
-    const image =
-      wire &&
-      typeof wire.url === "string" &&
-      wire.url.startsWith("/api/previews/") &&
-      typeof wire.width === "number" &&
-      typeof wire.height === "number" &&
-      wire.width > 0 &&
-      wire.height > 0
-        ? {
-            url: wire.url,
-            width: wire.width,
-            height: wire.height,
-            ...(wire.animated === true ? { animated: true } : {}),
-          }
-        : undefined;
+    const image = asPreviewImage(p.image);
+    const more = (Array.isArray(p.more_images) ? p.more_images : [])
+      .slice(0, MORE_IMAGES_MAX)
+      .map(asPreviewImage)
+      .filter((one) => one !== undefined);
+    const day = text(p.published_on);
+    const color = text(p.theme_color);
     // A picture preview is its picture: without one there is nothing to
     // show, and the address stays as it is.
     if (kind === "image" && !image) continue;
@@ -277,7 +346,15 @@ export function asPreviewList(value: unknown): LinkPreview[] {
       description: text(p.description),
       site_name: text(p.site_name),
       image,
+      ...(more.length > 0 ? { more_images: more } : {}),
+      author: text(p.author),
+      published_on:
+        day && DAY.test(day) && !Number.isNaN(Date.parse(day))
+          ? day
+          : undefined,
+      theme_color: color && HEX_COLOR.test(color) ? color : undefined,
       youtube_id: youtube && YOUTUBE_ID.test(youtube) ? youtube : undefined,
+      ...(p.spoiler === true ? { spoiler: true } : {}),
     });
   }
   return out;

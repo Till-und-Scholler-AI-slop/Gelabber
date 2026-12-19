@@ -1,11 +1,8 @@
 // `/s/$serverId/c/$channelId`: header, virtualised messages, members.
 // Voice uses the own-protocol room, not LiveKit.
 
-import {
-  NO_SERVER_EMOJI,
-  ServerEmojiContext,
-} from "../components/serverEmojiContext.ts";
-import { useParams } from "@tanstack/react-router";
+import { ServerEmojiContext } from "../components/serverEmojiContext.ts";
+import { useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { useUserId } from "../auth/scope.ts";
@@ -24,10 +21,13 @@ import {
   AuthorColors,
   BanAuthor,
   FlagsToModerators,
+  OpenProfile,
 } from "../components/messagePaneContext.ts";
+import { DetailsTitle } from "../components/DetailsTitle.tsx";
 import { MessagePane } from "../components/MessagePane.tsx";
 import "../components/chat.css";
 import { Redirect } from "../components/Redirect.tsx";
+import { MemberProfileDialog } from "../components/MemberProfileDialog.tsx";
 import { ChannelDialog } from "../components/ServerDialogs.tsx";
 import { TypingBar } from "../components/TypingBar.tsx";
 import { VoiceChatFrame } from "../components/VoiceChat.tsx";
@@ -42,14 +42,18 @@ import { VoiceRoomPart } from "../voice/voiceRoomPart.ts";
 import { LiveHint } from "../voice/LiveHint.tsx";
 import { conversationPath } from "../messages/appLinks.ts";
 import { channelOptions } from "../messages/channelLinks.ts";
+import type { WideSearch } from "../messages/MessageSearch.tsx";
 import { mentionRoles } from "../messages/mentions.ts";
+import { useSearchRequest } from "../messages/searchRequest.ts";
 import { peekMessageJump, useMessageJump } from "../messages/messageJump.ts";
+import { ModeratesHere } from "../messages/spoilers.ts";
 import { channelPlace, usePlaceTitle } from "../messages/unreadIndicators.ts";
+import { channelTag, chatHash } from "../servers/overview.ts";
 import { channelStart, type ChannelStart } from "../servers/channelStart.ts";
 import { promptInvite } from "../servers/invitePrompt.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { usePreview } from "../servers/preview.ts";
-import { can } from "../servers/permissions.ts";
+import { can, mayPin } from "../servers/permissions.ts";
 import { useServer } from "../servers/queries.ts";
 import {
   membersWhoSee,
@@ -116,7 +120,9 @@ export function ChannelPage() {
       <span className="lr-channel-title-server">{server.name}</span>
       <span className="lr-channel-title-name">
         <Icon size={18} />
-        <h1>{channel.name}</h1>
+        <h1>
+          <DetailsTitle name={channel.name} />
+        </h1>
         {channel.limited ? (
           <span
             className="lr-channel-title-lock"
@@ -183,15 +189,17 @@ function VoiceChannel({
   pill: ReactNode;
 }) {
   useVoiceChatLink(channel.id);
-  const wanted = useMessageJump(
+  const jumpWanted = useMessageJump(
     (state) => state.jump?.channelId === channel.id,
+  );
+  const searchWanted = useSearchRequest(
+    (state) => state.request?.channelId === channel.id,
   );
   return (
     <VoiceChatFrame
       channelId={channel.id}
       channelName={channel.name}
-      // A message asked for from outside opens the chat at it.
-      wanted={wanted}
+      wanted={jumpWanted || searchWanted}
       stage={(toggle) => {
         const actions = (
           <>
@@ -277,7 +285,13 @@ function TextChat({
   const canWrite = writes && !preview && !hold;
   const typing = useTypingInput(server.id, channel.id, canWrite);
   const members = useMemo(
-    () => server.members.map((m) => ({ id: m.user_id, name: m.name })),
+    () =>
+      server.members.map((m) => ({
+        id: m.user_id,
+        name: m.name,
+        username: m.username,
+        avatar_url: m.avatar_url,
+      })),
     [server.members],
   );
   // `@…` offers only who can read the channel; names in messages still
@@ -300,6 +314,25 @@ function TextChat({
   const [banning, setBanning] = useState<{ id: string; name: string } | null>(
     null,
   );
+  // Someone who reacted (GEL-100).
+  const [profile, setProfile] = useState<string | null>(null);
+  const navigate = useNavigate();
+  const wideSearch: WideSearch = {
+    scope: { in: "server", serverId: server.id },
+    place: (message) => {
+      const of = server.channels.find((c) => c.id === message.channel_id);
+      return of ? channelTag(of) : "";
+    },
+    open: (message) =>
+      void navigate({
+        to: "/s/$serverId/c/$channelId",
+        params: { serverId: server.id, channelId: message.channel_id },
+        search: { m: message.id },
+        hash: chatHash(
+          server.channels.find((c) => c.id === message.channel_id),
+        ),
+      }),
+  };
   const start = (empty: boolean) => (
     <ChannelStartLines
       start={channelStart(server, channel, empty)}
@@ -326,44 +359,53 @@ function TextChat({
         <BanAuthor.Provider
           value={can(server, "moderate_members") ? setBanning : null}
         >
-          <ServerEmojiContext.Provider value={server.emoji ?? NO_SERVER_EMOJI}>
-            <MessagePane
-              key={channel.id}
-              title={title}
-              notice={notice}
-              actions={actions}
-              channelId={channel.id}
-              channelName={channel.name}
-              path={conversationPath({
-                serverId: server.id,
-                channelId: channel.id,
-              })}
-              voice={voice}
-              canSend={canWrite}
-              readOnlyNote={readOnlyNote}
-              preview={preview ? { writes } : undefined}
-              canReact={!preview && !hold && can(server, "add_reactions")}
-              canSendFiles={!preview && !hold && can(server, "send_files")}
-              canModerate={can(server, "manage_messages")}
-              canMentionEveryone={can(server, "mention_everyone")}
-              members={members}
-              mentionable={mentionable}
-              roles={roles}
-              channels={channels}
-              notify={{
-                scope: "channel",
-                id: channel.id,
-                name: voice ? channel.name : `#${channel.name}`,
-                serverId: server.id,
-              }}
-              start={start}
-              footer={
-                <TypingBar channelId={channel.id} members={server.members} />
-              }
-              onDraftChange={typing.onChange}
-              onDraftStop={typing.stop}
-            />
-          </ServerEmojiContext.Provider>
+          <ModeratesHere.Provider value={can(server, "manage_messages")}>
+            <ServerEmojiContext.Provider value={server.emoji}>
+              <OpenProfile.Provider value={setProfile}>
+                <MessagePane
+                  key={channel.id}
+                  title={title}
+                  notice={notice}
+                  actions={actions}
+                  channelId={channel.id}
+                  channelName={channel.name}
+                  path={conversationPath({
+                    serverId: server.id,
+                    channelId: channel.id,
+                  })}
+                  voice={voice}
+                  canSend={canWrite}
+                  readOnlyNote={readOnlyNote}
+                  preview={preview ? { writes } : undefined}
+                  canReact={!preview && !hold && can(server, "add_reactions")}
+                  canSendFiles={!preview && !hold && can(server, "send_files")}
+                  canModerate={can(server, "manage_messages")}
+                  canPin={!preview && mayPin(server)}
+                  canMentionEveryone={can(server, "mention_everyone")}
+                  members={members}
+                  mentionable={mentionable}
+                  roles={roles}
+                  channels={channels}
+                  notify={{
+                    scope: "channel",
+                    id: channel.id,
+                    name: voice ? channel.name : `#${channel.name}`,
+                    serverId: server.id,
+                  }}
+                  start={start}
+                  wideSearch={preview ? undefined : wideSearch}
+                  footer={
+                    <TypingBar
+                      channelId={channel.id}
+                      members={server.members}
+                    />
+                  }
+                  onDraftChange={typing.onChange}
+                  onDraftStop={typing.stop}
+                />
+              </OpenProfile.Provider>
+            </ServerEmojiContext.Provider>
+          </ModeratesHere.Provider>
         </BanAuthor.Provider>
       </FlagsToModerators.Provider>
       <ChannelDialog
@@ -375,6 +417,11 @@ function TextChat({
         serverId={server.id}
         target={banning}
         onClose={() => setBanning(null)}
+      />
+      <MemberProfileDialog
+        server={server}
+        memberId={profile}
+        onClose={() => setProfile(null)}
       />
     </AuthorColors.Provider>
   );

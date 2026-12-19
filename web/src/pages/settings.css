@@ -177,6 +177,25 @@
   margin-top: 2px;
   line-height: 1.5;
 }
+.settings-default-reaction {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+.settings-default-reaction > button {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--lr-border-strong);
+  border-radius: var(--lr-radius-sm);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+.settings-default-reaction > button:hover {
+  background: var(--lr-hover);
+}
 .settings-row--stacked {
   display: flex;
   flex-direction: column;

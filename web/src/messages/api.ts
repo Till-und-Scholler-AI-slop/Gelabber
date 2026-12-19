@@ -3,6 +3,7 @@ import { isMessage, whole, wholeMentionPage, wholePage } from "../api/wire.ts";
 import type { GifPick } from "../gifs/api.ts";
 import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import { decodeText } from "./rules.ts";
 import type {
   ListMessagesParams,
   Message,
@@ -58,6 +59,8 @@ export const createMessage = (
   nonce?: string,
   /** Alt texts by attachment id (#575). */
   descriptions: Record<string, string> = {},
+  /** Files sent as spoilers (GEL-112). */
+  spoilers: Record<string, true> = {},
 ) =>
   api<unknown>(`/channels/${channelId}/messages`, {
     method: "POST",
@@ -70,16 +73,49 @@ export const createMessage = (
             ...(Object.keys(descriptions).length > 0
               ? { attachment_descriptions: descriptions }
               : {}),
+            ...(Object.keys(spoilers).length > 0
+              ? { attachment_spoilers: spoilers }
+              : {}),
           }),
       ...(reply ? { reply_to: reply.id, reply_mention: reply.mention } : {}),
       ...(nonce ? { nonce } : {}),
     },
   }).then(wholeMessage);
 
-export const updateMessage = (id: string, content: string) =>
-  api<unknown>(`/messages/${id}`, { method: "PATCH", body: { content } }).then(
-    wholeMessage,
-  );
+/** Sends message `id` on into `channelId`; the server copies its text and
+ *  files (GEL-151). */
+export const forwardMessage = (channelId: string, id: string, nonce: string) =>
+  api<unknown>(`/channels/${channelId}/messages`, {
+    method: "POST",
+    body: { forward_of: id, nonce },
+  }).then(wholeMessage);
+
+/** What an edit changes about the message's files. */
+export type FileEdit = {
+  /** The ids of those that go for good (GEL-108). */
+  removed: readonly string[];
+  /** Those that become a spoiler or stop being one, by id (GEL-112). */
+  spoilers: Readonly<Record<string, boolean>>;
+};
+
+export const NO_FILE_EDIT: FileEdit = { removed: [], spoilers: {} };
+
+/** Changes the text and the files of a message. */
+export const updateMessage = (
+  id: string,
+  content: string,
+  { removed, spoilers }: FileEdit = NO_FILE_EDIT,
+) =>
+  api<unknown>(`/messages/${id}`, {
+    method: "PATCH",
+    body: {
+      content,
+      ...(removed.length > 0 ? { remove_attachment_ids: removed } : {}),
+      ...(Object.keys(spoilers).length > 0
+        ? { attachment_spoilers: spoilers }
+        : {}),
+    },
+  }).then(wholeMessage);
 
 /** Sets (or, empty, clears) a picture's alt text; the text stays (#575). */
 export const updateAltText = (
@@ -221,6 +257,19 @@ export function attachmentUrl(id: string): string {
  *  made it, the same link answers with the original, uncached. */
 export function thumbnailUrl(id: string, edge: 400 | 800): string {
   return `/api/attachments/${id}?size=${edge}`;
+}
+
+/** A text attachment's content. */
+export async function attachmentText(
+  id: string,
+  signal: AbortSignal,
+): Promise<string> {
+  const response = await fetch(attachmentUrl(id), {
+    credentials: "same-origin",
+    signal,
+  });
+  if (!response.ok) throw new Error(String(response.status));
+  return decodeText(await response.arrayBuffer());
 }
 
 /** The same file, answered with `Content-Disposition: attachment`: a

@@ -13,9 +13,10 @@ import { settle } from "./expected-failures.mjs";
 const EXPECTED_FAILURES = {};
 
 // Tab presses from the page's first element to the call dock's "Verlassen"
-// in a channel with a history (GEL-438). 27 in Chromium when it was set; the
-// message list counts once, however long its history.
-const TAB_STOPS_TO_LEAVE = 35;
+// in a channel with a history (GEL-438). 39 in Chromium when it was set: of the
+// message list only the newest message and its controls count (GEL-104),
+// however long the history.
+const TAB_STOPS_TO_LEAVE = 45;
 
 const base = safeTarget(
   process.env.GELABBER_SMOKE_URL ?? "http://127.0.0.1:5174",
@@ -189,9 +190,9 @@ try {
   });
   assert.equal(created.status, 201);
   server = created.body.id;
-  const textId = created.body.channels.find(
+  const { id: textId, name: textName } = created.body.channels.find(
     (channel) => channel.kind === "text",
-  ).id;
+  );
   const voice = await api(owner, `/servers/${server}/channels`, "POST", {
     name: "keyboard-call",
     kind: "voice",
@@ -490,7 +491,7 @@ try {
       assert.ok(await focused(trigger));
       await page.keyboard.type(needle);
       const hit = page.getByRole("button", {
-        name: `Zur Nachricht von A11y owner: ${needle}`,
+        name: `Zur Nachricht von A11y owner in #${textName}: ${needle}`,
         exact: true,
       });
       await hit.waitFor();
@@ -704,6 +705,10 @@ try {
         "native-history-home-after-edit",
       );
       const homeTop = await stillTop();
+      // From the first message the key goes to the last one in view; the
+      // next press takes the history a screen further.
+      await page.keyboard.press("PageDown");
+      await stillTop();
       await page.keyboard.press("PageDown");
       await until(
         () => log.evaluate((el) => el.scrollTop),
@@ -732,6 +737,70 @@ try {
     async () => {
       assert.ok(escapeFocus !== undefined, "the edit was not reached");
       assert.ok(escapeFocus, "edit Escape lost opener focus");
+    },
+  );
+  await check(
+    "a message is answered and deleted with the keyboard alone",
+    async () => {
+      await page.goto(`${base}${chatPath}`);
+      await page.setViewportSize({ width: 1280, height: 720 });
+      // The chat may open at the first unread message, not at the newest.
+      await log.getByRole("article").first().waitFor();
+      const composer = page.locator("form textarea").last();
+      const message = (text) =>
+        log.getByRole("article").filter({ hasText: text }).last();
+      const onMessage = (text, name) =>
+        until(() => focused(message(text)), Boolean, name);
+      // Past the composer's own buttons into the list, at its stop.
+      const intoList = async () => {
+        for (let i = 0; i < 12; i++) {
+          await page.keyboard.press("Shift+Tab");
+          if (await log.evaluate((el) => el.contains(document.activeElement)))
+            return;
+        }
+        throw new Error("Shift+Tab does not reach the message list");
+      };
+      await composer.focus();
+      await intoList();
+      await page.keyboard.press("End");
+      await onMessage("Keyboard history 24", "keyboard-into-list");
+      await page.keyboard.press("ArrowUp");
+      await onMessage("Keyboard history 23", "keyboard-message-up");
+      await page.keyboard.press("r");
+      await until(() => focused(composer), Boolean, "keyboard-reply-composer");
+      await page.keyboard.type("Keyboard only reply");
+      await page.keyboard.press("Enter");
+      const reply = message("Keyboard only reply");
+      await reply.waitFor();
+      await reply.getByText("Keyboard history 23").waitFor();
+      const id = async () => {
+        const { body } = await api(member, `/channels/${textId}/messages`);
+        return body.messages.find((m) => m.content === "Keyboard only reply")
+          ?.id;
+      };
+      assert.ok(await until(id, Boolean, "keyboard-reply-sent"));
+      await intoList();
+      await page.keyboard.press("End");
+      await onMessage("Keyboard only reply", "keyboard-own-message");
+      await page.keyboard.press("Delete");
+      const question = page.getByRole("alertdialog", {
+        name: "Nachricht löschen?",
+      });
+      await question.waitFor();
+      await capture("12d-keyboard-delete");
+      await tabTo(
+        question.getByRole("button", { name: "Löschen", exact: true }),
+        5,
+      );
+      await page.keyboard.press("Enter");
+      await reply.waitFor({ state: "hidden" });
+      await until(id, (found) => !found, "keyboard-reply-deleted");
+      await page.keyboard.press("Escape");
+      await until(
+        () => focused(composer),
+        Boolean,
+        "keyboard-back-to-composer",
+      );
     },
   );
   await check(
@@ -818,13 +887,13 @@ try {
       await page.setViewportSize({ width: 390, height: 400 });
       await composer.fill("unsent short-height draft");
       const searchInput = page.getByRole("searchbox", {
-        name: "In dieser Unterhaltung suchen",
+        name: "Auf diesem Server suchen",
         exact: true,
       });
       await searchInput.focus();
       await searchInput.fill("Call dock keyboard send");
       const hit = page.getByRole("button", {
-        name: "Zur Nachricht von A11y member: Call dock keyboard send",
+        name: `Zur Nachricht von A11y member in #${textName}: Call dock keyboard send`,
         exact: true,
       });
       await hit.waitFor();
@@ -929,8 +998,9 @@ try {
         exact: true,
       });
       // From the page's first element, past the chat's history of about 30
-      // messages: the message list is one Tab stop (GEL-438), so that
-      // history adds one press, not one per message and action.
+      // messages: Tab enters the message list at one message and goes
+      // through its controls only (GEL-438, GEL-104), so that history does
+      // not add a press per message and action.
       await page.evaluate(() =>
         [...document.querySelectorAll("a[href], button, input, [tabindex]")]
           .find(

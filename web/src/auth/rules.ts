@@ -554,7 +554,10 @@ export function fieldMessage(
     case "too_soon":
       return translate(chat, "schedule.tooSoon");
     case "too_late":
-      return translate(chat, "schedule.tooLate");
+      return translate(
+        chat,
+        field === "remind_at" ? "bookmarks.tooLate" : "schedule.tooLate",
+      );
     case "reserved":
       return translate(auth, "fieldError.nameReserved");
     case "too_common":
@@ -565,6 +568,8 @@ export function fieldMessage(
       return translate(auth, "fieldError.pollAnswers");
     case "ended":
       return translate(auth, "fieldError.pollEnded");
+    case "not_forwardable":
+      return translate(chat, "forward.refused");
     case "unchanged":
       return translate(auth, "fieldError.emailUnchanged");
     case "limit":
@@ -731,6 +736,10 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.gifFavouritesFull");
     case "scheduled_full":
       return translate(chat, "error.scheduledFull");
+    case "pins_full":
+      return translate(chat, "error.pinsFull");
+    case "bookmarks_full":
+      return translate(chat, "error.bookmarksFull");
     case "accounts_full":
       return translate(auth, "error.accountsFull");
     case "role_hierarchy":

@@ -1047,13 +1047,9 @@ fn a_provider_sign_in_goes_on_with_the_code() {
     let _config = TempConfig::new("auth-oidc-code");
     let api = FakeApi::start(false, |method, at, body| match (method, at) {
         ("POST", "/auth/oidc/google/start") => Some(back_to_the_app(body, &"c".repeat(64))),
-        ("POST", "/auth/oidc/desktop/exchange") => {
-            let exchange: serde_json::Value = serde_json::from_str(body).expect("body");
-            assert_eq!(exchange["mfa"], true);
-            Some(Reply::json(
-                serde_json::json!({"result": "mfa_required", "ticket": "e".repeat(64)}),
-            ))
-        }
+        ("POST", "/auth/oidc/desktop/exchange") => Some(Reply::json(
+            serde_json::json!({"result": "mfa_required", "ticket": "e".repeat(64)}),
+        )),
         _ => google(method, at),
     });
     let mut harness = launcher(&api, "/login");
@@ -2417,8 +2413,7 @@ fn the_inbox_card_signs_in_once_the_window_is_back() {
         serde_json::json!({
             "email": "mira@example.test",
             "password": "parity-pass-123",
-            "resend_confirmation": false,
-            "mfa": true
+            "resend_confirmation": false
         })
     );
     crate::app::testkit::wait_until_idle(&mut harness);

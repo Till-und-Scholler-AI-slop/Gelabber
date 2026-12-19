@@ -12,7 +12,9 @@ import type {
   Message,
   MessagePage,
 } from "../messages/types.ts";
+import type { Pin, Pins } from "../messages/pins.ts";
 import type { ReadState } from "../messages/readState.ts";
+import type { SharedKind, SharedPage } from "../messages/sharedLists.ts";
 import type { ReadSync } from "../ws/protocol.ts";
 import type {
   AuditEntry,
@@ -76,6 +78,12 @@ function isPoll(value: unknown): boolean {
   );
 }
 
+const isAuthor = (value: unknown) =>
+  record(value) &&
+  text(value.id) &&
+  text(value.name) &&
+  textOrNull(value.avatar_url);
+
 export const isMessage: Check<Message> = (value): value is Message =>
   record(value) &&
   text(value.id) &&
@@ -83,10 +91,7 @@ export const isMessage: Check<Message> = (value): value is Message =>
   text(value.content) &&
   text(value.created_at) &&
   textOrNull(value.edited_at) &&
-  record(value.author) &&
-  text(value.author.id) &&
-  text(value.author.name) &&
-  textOrNull(value.author.avatar_url) &&
+  isAuthor(value.author) &&
   listOf(value.attachments, isAttachment) &&
   listOf(value.reactions, isReaction) &&
   texts(value.mentions) &&
@@ -212,8 +217,7 @@ export const isServerDetail: Check<ServerDetail> = (
   listOf((value as Fields).channels, isChannel) &&
   listOf((value as Fields).members, isMember) &&
   listOf((value as Fields).roles, isRole) &&
-  ((value as Fields).emoji === undefined ||
-    listOf((value as Fields).emoji, isServerEmoji));
+  listOf((value as Fields).emoji, isServerEmoji);
 
 const isAuditPerson = (value: unknown) =>
   value === null ||
@@ -295,6 +299,46 @@ export function wholePage(value: unknown): MessagePage {
       page.older = `${oldest.created_at}|${oldest.id}`;
   }
   return page;
+}
+
+const isPin: Check<Pin> = (value): value is Pin =>
+  record(value) && isMessage(value.message) && text(value.pinned_at);
+
+/** A conversation's pin list with its whole rows. */
+export function wholePins(value: unknown): Pins {
+  if (!record(value) || !flag(value.unseen)) throw malformed("pin list", value);
+  return {
+    pins: wholeRows(value.pins, isPin, "pin"),
+    unseen: value.unseen,
+  };
+}
+
+const isShared = (row: unknown) =>
+  record(row) &&
+  text(row.message_id) &&
+  isAuthor(row.author) &&
+  text(row.created_at);
+const isSharedFile = (row: unknown) => isAttachment(row) && isShared(row);
+const isSharedLink = (row: unknown) =>
+  isShared(row) &&
+  text((row as Fields).url) &&
+  absentOr((row as Fields).title, text);
+
+/** A page of what a conversation shared, with its whole rows. */
+export function wholeSharedPage(value: unknown, kind: SharedKind): SharedPage {
+  if (!record(value) || !absentOr(value.before, text))
+    throw malformed("shared list", value);
+  const links = kind === "links";
+  return {
+    rows: wholeRows(
+      links ? value.links : value.files,
+      (links ? isSharedLink : isSharedFile) as Check<
+        SharedPage["rows"][number]
+      >,
+      links ? "shared link" : "shared file",
+    ),
+    before: value.before as string | undefined,
+  };
 }
 
 const isMention: Check<Mention> = (value): value is Mention =>

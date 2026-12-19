@@ -38,8 +38,8 @@ type Keys = {
  * next server, with Strg/⌘ and Umschalt the previous or next channel with
  * a mention (GEL-213).
  *
- * Taken, so later shortcuts pick others: Strg/⌘+F (conversation
- * search, MessagePane), Strg/⌘+B, +I and +U on selected text in a message
+ * Taken, so later shortcuts pick others: Strg/⌘+F and Strg/⌘+Umschalt+F
+ * (search, MessagePane), Strg/⌘+B, +I and +U on selected text in a message
  * field (useFormatting.tsx, GEL-333), Strg/⌘+Umschalt+M and +D (mute and deafen,
  * voice/pushToTalk.ts callShortcut), Strg+Umschalt+L (Go Live, GEL-234),
  * Strg+Umschalt+S (the desktop app's instance switch). Strg+Alt+S is in
@@ -83,21 +83,23 @@ export function shellShortcut(event: Keys): ShellShortcut | null {
   return { kind: event.shiftKey ? "unread" : "channel", step };
 }
 
-/** Whether Strg/⌘+F goes to the conversation search (MessagePane). Not
- * while a modal dialog is open, and not from the search field itself:
- * pressed again there it is the browser's page search (GEL-89). */
+/** Strg/⌘+F searches the open conversation, Strg/⌘+Umschalt+F the whole
+ * server or all DMs (MessagePane). Not while a modal dialog is open, and
+ * Strg/⌘+F not from the field of a conversation search: pressed again there
+ * it is the browser's page search (GEL-89). */
 export function searchKey(
   event: Keys,
-  where: { modal: boolean; inSearch: boolean },
-): boolean {
-  return (
-    (event.ctrlKey || event.metaKey) &&
-    !event.shiftKey &&
-    !event.altKey &&
-    event.key.toLowerCase() === "f" &&
-    !where.modal &&
-    !where.inSearch
-  );
+  where: { modal: boolean; inSearch: "conversation" | "wide" | null },
+): "conversation" | "wide" | null {
+  if (
+    !(event.ctrlKey || event.metaKey) ||
+    event.altKey ||
+    event.key.toLowerCase() !== "f" ||
+    where.modal
+  )
+    return null;
+  if (event.shiftKey) return "wide";
+  return where.inSearch === "conversation" ? null : "conversation";
 }
 
 /** Whether a key writes a character, such as a letter, a digit or `@`
@@ -182,13 +184,15 @@ export type ShortcutGroup = { title: string; shortcuts: Shortcut[] };
 
 /** What the shortcut sheet shows, in its order: the workspace's keys, the
  * call's (voice/callShortcuts.ts, kinoKey, VoiceTile), the message fields'
- * (useFormatting.tsx), then the message list's (messageListKeys.ts). `pushToTalk` is
- * the key push-to-talk holds, as the settings name it, when it is on. */
+ * (useFormatting.tsx), then the message list's (messageListKeys.ts,
+ * messageKeys.ts). `pushToTalk` is the key push-to-talk holds, as the
+ * settings name it, when it is on. */
 export function shortcutGroups(
   mac: boolean,
   pushToTalk: string | null = null,
 ): ShortcutGroup[] {
   const { mod, alt, shift } = keyNames(mac);
+  const deleteKeys = `${translate(shell, "keys.delete")} / ${translate(shell, "keys.backspace")}`;
   return [
     {
       title: translate(shell, "shortcuts.general"),
@@ -196,6 +200,10 @@ export function shortcutGroups(
         { keys: [mod, "K"], label: translate(shell, "shortcuts.switcher") },
         { keys: [mod, "I"], label: translate(shell, "shortcuts.inbox") },
         { keys: [mod, "F"], label: translate(shell, "shortcuts.search") },
+        {
+          keys: [mod, shift, "F"],
+          label: translate(shell, "shortcuts.searchWide"),
+        },
         {
           keys: [mod, alt, "S"],
           label: translate(shell, "shortcuts.channelList"),
@@ -259,16 +267,10 @@ export function shortcutGroups(
       shortcuts: [
         { keys: ["↑ / ↓"], label: translate(shell, "shortcuts.message") },
         {
-          keys: [`→ / ${translate(shell, "keys.enter")}`],
-          label: translate(shell, "shortcuts.messageControls"),
-        },
-        {
-          keys: ["← / Esc"],
-          label: translate(shell, "shortcuts.messageBack"),
-        },
-        {
-          keys: [alt, translate(shell, "keys.enter")],
-          label: translate(shell, "shortcuts.markUnread"),
+          keys: [
+            `${translate(shell, "keys.pageUp")} / ${translate(shell, "keys.pageDown")}`,
+          ],
+          label: translate(shell, "shortcuts.messagePage"),
         },
         {
           keys: [
@@ -276,7 +278,35 @@ export function shortcutGroups(
           ],
           label: translate(shell, "shortcuts.messageEnds"),
         },
-        { keys: ["Tab"], label: translate(shell, "shortcuts.messagesLeave") },
+        { keys: ["R"], label: translate(shell, "shortcuts.messageReply") },
+        { keys: ["E"], label: translate(shell, "shortcuts.messageEdit") },
+        { keys: ["+"], label: translate(shell, "shortcuts.messageReact") },
+        { keys: ["C"], label: translate(shell, "shortcuts.messageCopy") },
+        {
+          keys: [deleteKeys],
+          label: translate(shell, "shortcuts.messageDelete"),
+        },
+        {
+          keys: [shift, deleteKeys],
+          label: translate(shell, "shortcuts.messageDeleteNow"),
+        },
+        {
+          keys: [shift, "F10"],
+          label: translate(shell, "shortcuts.messageMenu"),
+        },
+        {
+          keys: [alt, translate(shell, "keys.enter")],
+          label: translate(shell, "shortcuts.markUnread"),
+        },
+        {
+          keys: [`Tab / → / ${translate(shell, "keys.enter")}`],
+          label: translate(shell, "shortcuts.messageControls"),
+        },
+        {
+          keys: ["← / Esc"],
+          label: translate(shell, "shortcuts.messageBack"),
+        },
+        { keys: ["Esc"], label: translate(shell, "shortcuts.messagesLeave") },
         {
           keys: [shift, translate(shell, "keys.pageUp")],
           label: translate(shell, "shortcuts.firstUnread"),

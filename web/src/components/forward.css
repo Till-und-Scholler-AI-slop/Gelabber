@@ -1,0 +1,69 @@
+.forward-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lr-space-3);
+}
+/* The comment and "Senden" stay in view under the list. */
+.forward-form .shell-picker-list {
+  max-height: min(260px, calc(var(--lr-100dvh) * 0.35));
+}
+.forward-quote {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--lr-muted);
+  font: var(--lr-type-ui);
+}
+.forward-quote b {
+  color: var(--lr-text);
+  font-weight: 600;
+}
+.forward-chosen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.forward-chosen li {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  padding-left: 10px;
+  border-radius: 999px;
+  background: var(--lr-selected);
+  font: var(--lr-type-ui);
+}
+.forward-chosen span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.forward-chosen button {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  background: none;
+  color: var(--lr-muted);
+  cursor: pointer;
+}
+.forward-chosen button:hover {
+  color: var(--lr-text);
+}
+.forward-failures {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.forward-failures:empty {
+  display: none;
+}
+.forward-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--lr-space-2);
+}

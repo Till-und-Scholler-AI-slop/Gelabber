@@ -14,7 +14,7 @@ use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec
 use gelabber_call::VideoKey;
 use gelabber_client::store::collation_key;
 use gelabber_client::{
-    Attachment, ChannelKind, HistoryQuery, Message, Permission, ServerDetail, SharedFile,
+    Attachment, ChannelKind, Client, HistoryQuery, Message, Permission, ServerDetail, SharedFile,
 };
 use gelabber_i18n::{servers, shell};
 use uuid::Uuid;
@@ -28,7 +28,8 @@ use crate::platform::notify::rules as notify_rules;
 use crate::screens::chat::emoji_codes::draft_to_wire;
 use crate::screens::chat::mentions::{self, Member};
 use crate::screens::chat::own_emoji::OwnEmoji;
-use crate::screens::chat::{self, attachments, content, pictures, poll, time};
+use crate::screens::chat::{self, attachments, content, pictures, poll, text_file, time};
+use crate::screens::settings::prefs;
 use crate::screens::voice;
 use crate::task::Pending;
 use crate::text::{self, Block, TextStyle};
@@ -298,19 +299,19 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
 
     // A picture of a card shown large, as the chat shows it.
     let mut view = state::with(ui.ctx(), |s| s.lightbox.take());
-    if let Some(lightbox) = view.as_mut() {
-        let (close, download) = attachments::lightbox(ui.ctx(), app.images, lightbox);
-        if let Some(shown) = lightbox.current().filter(|_| download) {
-            let url = format!("{}?download=1", shown.url);
-            attachments::download(ui.ctx(), app.client, &url, &shown.name);
-        }
-        if close {
-            view = None;
-        }
+    if let Some(from) = attachments::show_lightbox(ui.ctx(), app, &mut view) {
+        open_message(ui, app, server, from.channel, from.message);
     }
     state::with(ui.ctx(), |s| {
         if s.lightbox.is_none() {
             s.lightbox = view;
+        }
+    });
+    let mut view = state::with(ui.ctx(), |s| s.text_view.take());
+    text_file::show(ui.ctx(), app, &mut view);
+    state::with(ui.ctx(), |s| {
+        if s.text_view.is_none() {
+            s.text_view = view;
         }
     });
 
@@ -1417,9 +1418,10 @@ fn missed(
     let channels = app.client.with_state(mentions::known_channels);
     let me = app.client.with_state(|s| s.me().map(|m| m.id));
     let own = OwnEmoji {
-        list: detail.own_emoji(),
+        list: &detail.emoji,
         images: app.images,
     };
+    let spoilers_shown = spoilers_shown(ui, detail);
     for (i, card) in cards.iter().enumerate() {
         let messages = fetched.get(i).cloned().flatten();
         y = missed_card(
@@ -1432,7 +1434,7 @@ fn missed(
             messages.as_deref(),
             i == 0 && detail.server.can(Permission::SendMessages),
             single,
-            (&names, &roles, &channels, own, me),
+            (&names, &roles, &channels, own, me, spoilers_shown),
         );
         y += 8.0;
     }
@@ -1484,14 +1486,21 @@ fn more_channels_button(
 }
 
 /// Who the missed messages name: by token key, the server's roles, the
-/// channels the reader knows, the server's own emoji, and me.
+/// channels the reader knows, the server's own emoji, and me; and whether
+/// spoilers need no click here.
 type People<'a> = (
     &'a HashMap<String, String>,
     &'a HashMap<Uuid, content::RoleTag>,
     &'a mentions::Channels,
     OwnEmoji<'a>,
     Option<Uuid>,
+    bool,
 );
+
+fn spoilers_shown(ui: &Ui, detail: &ServerDetail) -> bool {
+    let moderates = detail.server.can(Permission::ManageMessages);
+    prefs::get(ui.ctx()).spoilers.shown(moderates)
+}
 
 /// One card: the channel's head with "Als gelesen markieren" and "Öffnen",
 /// its newest unread messages, "x weitere" and, on the first card, the reply field.
@@ -1574,7 +1583,7 @@ fn missed_card(
             );
             y = bottom;
             if let Some(media) = media {
-                media_action(ui, app, media);
+                media_action(ui, app, media.of(m));
             }
         }
     }
@@ -1894,7 +1903,7 @@ fn message_row(
 ) -> (f32, Option<attachments::MediaAction>) {
     let c = theme.c;
     let (left, top, width) = at;
-    let (names, roles, channels, own, me) = people;
+    let (names, roles, channels, own, me, spoilers_shown) = people;
     let mut action = None;
     let fill = ui.painter().add(egui::Shape::Noop);
     let col_left = left + 32.0 + 12.0;
@@ -1945,6 +1954,7 @@ fn message_row(
                 .and_then(|r| r.author.as_ref())
                 .map(|a| a.id),
             own: Some(own),
+            spoilers_shown,
         };
         let laid = content::layout_plain(ui, &content::blocks_of(m), col_w, &mentions, color);
         laid.paint(
@@ -1962,8 +1972,12 @@ fn message_row(
         y += block.height();
     }
     // `AttachmentList`: the chat's pictures and files.
+    let around = attachments::Around {
+        spoilers_shown,
+        ..Default::default()
+    };
     if let Some(media) =
-        attachments::layout(ui, app.images, app.call, &m.attachments, col_w, None, None)
+        attachments::layout(ui, app.images, app.call, &m.attachments, col_w, around)
     {
         y += 8.0;
         let mut text = None;
@@ -1996,10 +2010,9 @@ fn message_row(
 /// What a card's picture or file asked for: a picture large, a download,
 /// a link in the browser.
 fn media_action(ui: &Ui, app: &AppCtx, action: attachments::MediaAction) {
-    use attachments::{Lightbox, MediaAction};
+    use attachments::MediaAction;
     let lightbox = match action {
-        MediaAction::Open(url, name) => Some(Lightbox::single(url, name)),
-        MediaAction::Gallery(items, index) => Some(Lightbox::new(items, index)),
+        MediaAction::Open(view) => Some(view),
         MediaAction::Download { url, name } => {
             attachments::download(ui.ctx(), app.client, &url, &name);
             None
@@ -2013,8 +2026,18 @@ fn media_action(ui: &Ui, app: &AppCtx, action: attachments::MediaAction) {
             super::overlays::open_link(ui.ctx(), app.client.http().base(), &full);
             None
         }
-        // Only the own messages' alt texts, which the chat edits.
-        MediaAction::EditAlt { .. } => None,
+        // Only the own messages' alt texts and link previews, which the chat
+        // edits, and the menu of a message, which a card has not.
+        MediaAction::EditAlt { .. } | MediaAction::RemovePreviews(_) | MediaAction::Menu(_) => None,
+        MediaAction::ExpandText(id, on) => {
+            text_file::expand(ui.ctx(), id, on);
+            None
+        }
+        MediaAction::OpenText(att) => {
+            let view = text_file::TextView::new(*att);
+            state::with(ui.ctx(), |s| s.text_view = Some(view));
+            None
+        }
         MediaAction::Audio(id, action) => {
             crate::screens::chat::player::run(app.call, id, action);
             None
@@ -2312,7 +2335,9 @@ fn shared_column(
     let item_h = TILE.y + 7.0 + 18.0;
     let radius = theme.radius.md;
     let now = Utc::now();
+    let spoilers_shown = spoilers_shown(ui, detail);
     for (n, f) in files.iter().enumerate() {
+        let covered = f.attachment.spoiler && !spoilers_shown;
         let at = pos2(
             left + (n % cols) as f32 * (TILE.x + TILE_GAP_X),
             y + (n / cols) as f32 * (item_h + TILE_GAP_Y),
@@ -2329,9 +2354,14 @@ fn shared_column(
                 &f.attachment
                     .description
                     .clone()
+                    .filter(|_| !covered)
                     .unwrap_or_else(|| servers::overview_picture_by(f.author.shown_name())),
             );
-            picture(ui, app, theme, &f.attachment, tile, radius);
+            if covered {
+                attachments::paint_spoiler(ui, tile);
+            } else {
+                picture(ui, app, theme, &f.attachment, tile, radius);
+            }
             // The channel, top right, when there is more than one.
             if several && let Some(channel) = channel_name(f.channel_id) {
                 let tag = line(
@@ -2349,7 +2379,11 @@ fn shared_column(
                 paint_mid(ui.painter(), &tag, t.left() + 6.0, t.center().y);
             }
         } else {
-            let name = f.attachment.shown_name();
+            let name = if covered {
+                gelabber_i18n::chat::attachment_spoiler().to_owned()
+            } else {
+                f.attachment.shown_name()
+            };
             crate::widgets::announce(&response, egui::Role::Button, &name);
             ui.painter().rect_filled(tile, corner(radius), c.surface);
             // `.overview-shared__file`: padding 12, the icon 22 at the top,
@@ -2421,18 +2455,21 @@ fn shared_column(
     y + rows * item_h + (rows - 1.0).max(0.0) * TILE_GAP_Y
 }
 
-/// The channel's page at `message`; a voice channel's with its chat open.
-pub(crate) fn open_message(ui: &Ui, app: &mut AppCtx, server: Uuid, channel: Uuid, message: Uuid) {
-    chat::open_at(ui.ctx(), channel, message);
-    let voice = app
-        .client
-        .with_state(|s| s.channel(channel).map(|ch| ch.kind))
-        == Some(ChannelKind::Voice);
-    app.nav.navigate(&if voice {
+/// The page with the channel's chat; a voice channel's with it open.
+pub(crate) fn chat_path(client: &Client, server: Uuid, channel: Uuid) -> String {
+    let voice =
+        client.with_state(|s| s.channel(channel).map(|ch| ch.kind)) == Some(ChannelKind::Voice);
+    if voice {
         voice::chat::path(server, channel)
     } else {
         format!("/s/{server}/c/{channel}")
-    });
+    }
+}
+
+/// The channel's page at `message`; a voice channel's with its chat open.
+pub(crate) fn open_message(ui: &Ui, app: &mut AppCtx, server: Uuid, channel: Uuid, message: Uuid) {
+    chat::open_at(ui.ctx(), channel, message);
+    app.nav.navigate(&chat_path(app.client, server, channel));
 }
 
 // ----------------------------------------------------------- the rest

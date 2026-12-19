@@ -211,10 +211,15 @@ fn formatted(text: &str, node: fn(Vec<Inline>) -> Inline, marks: &[&str]) -> Pla
         return Plan::Incomplete;
     }
     let whole = [Block::Paragraph(vec![node(markdown::parse_inline(inner))])];
+    // Around a code block a spoiler holds blocks.
+    let around = [Block::Spoiler(markdown::parse_message(inner))];
     let sent = marks
         .iter()
         .map(|mark| format!("{mark}{inner}{mark}"))
-        .find(|sent| markdown::parse_message(sent) == whole);
+        .find(|sent| {
+            let blocks = markdown::parse_message(sent);
+            blocks == whole || (marks == ["||"] && blocks == around)
+        });
     Plan::Send(sent.unwrap_or_else(|| {
         let mark = marks[0];
         let char = mark.chars().next().unwrap_or_default();
@@ -374,13 +379,13 @@ mod tests {
                     continue;
                 };
                 let blocks = markdown::parse_message(&sent);
-                let nodes = match blocks.as_slice() {
-                    [Block::Paragraph(nodes)] => nodes.as_slice(),
-                    _ => &[],
-                };
-                let whole = match nodes {
-                    [Inline::Spoiler(_)] => command == "/spoiler",
-                    [Inline::Em(_)] => command == "/me",
+                let whole = match blocks.as_slice() {
+                    [Block::Spoiler(_)] => command == "/spoiler",
+                    [Block::Paragraph(nodes)] => match nodes.as_slice() {
+                        [Inline::Spoiler(_)] => command == "/spoiler",
+                        [Inline::Em(_)] => command == "/me",
+                        _ => false,
+                    },
                     _ => false,
                 };
                 assert!(whole, "{command} {text:?} → {sent:?}");

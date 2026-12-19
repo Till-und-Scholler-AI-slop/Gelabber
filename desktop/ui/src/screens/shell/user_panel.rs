@@ -7,11 +7,11 @@
 //! The menu lists the instance's other signed-in accounts to switch to,
 //! and "Konto hinzufügen" (GEL-281).
 
-use egui::{Id, Rect, Ui, Vec2, pos2};
+use egui::{Color32, Id, Rect, Ui, Vec2, pos2};
 use gelabber_client::{
     ModeDuration, ModeState, OpState, PresenceMode, PresenceStatus, ProfilePatch,
 };
-use gelabber_i18n::shell;
+use gelabber_i18n::{chat as texts, shell};
 use uuid::Uuid;
 
 use super::common::{self, line, paint_mid};
@@ -49,6 +49,13 @@ fn draft_id() -> Id {
 /// Another account signed in: the status card's draft goes.
 pub(super) fn switch_account(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove::<StatusDraft>(draft_id()));
+}
+
+/// The folded panel's height at the rail's foot: one more button where the
+/// server keeps bookmarks (GEL-120).
+pub(super) fn rail_height(client: &gelabber_client::Client) -> f32 {
+    let saved = client.with_state(|s| s.bookmarks.is_some());
+    crate::screens::layout::RAIL_PANEL_HEIGHT + if saved { 6.0 + 36.0 } else { 0.0 }
 }
 
 /// `rect` is the 56px strip at the bottom of the sidebar column (taller
@@ -122,21 +129,28 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
     };
     let center_y = inner_top + (row_bottom - inner_top) / 2.0;
     let right = rect.right() - 1.0 - 8.0;
-    let (gear, profile) = if compact {
-        // Column, from the bottom: 10, the 40px avatar button, 6, the gear.
+    // Messages saved for later (GEL-120): the reminders due.
+    let saved_due = app
+        .client
+        .with_state(|s| s.bookmarks.is_some().then(|| s.reminders_due()));
+    let (gear, saved, profile) = if compact {
+        // Column, from the bottom: 10, the 40px avatar button, 6, the gear,
+        // 6, the saved messages.
         let mid = rect.left() + (rect.width() - 1.0) / 2.0;
         let profile =
             Rect::from_center_size(pos2(mid, rect.bottom() - 10.0 - 20.0), Vec2::splat(40.0));
         let gear =
             Rect::from_center_size(pos2(mid, profile.top() - 6.0 - 18.0), Vec2::new(30.0, 36.0));
-        (gear, profile)
+        (gear, gear.translate(Vec2::new(0.0, -42.0)), profile)
     } else {
         let gear = Rect::from_min_size(pos2(right - 30.0, center_y - 18.0), Vec2::new(30.0, 36.0));
+        let saved = gear.translate(Vec2::new(-(30.0 + 4.0), 0.0));
+        let first = if saved_due.is_some() { saved } else { gear };
         let profile = Rect::from_min_max(
             pos2(rect.left() + 8.0, center_y - 21.75),
-            pos2(gear.left() - 4.0, center_y + 21.75),
+            pos2(first.left() - 4.0, center_y + 21.75),
         );
-        (gear, profile)
+        (gear, saved, profile)
     };
     // Feedback (#542): the entry while the instance takes it, and the dot
     // on the avatar and the entry while a reply is unread.
@@ -218,6 +232,16 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
         draft.accounts = None;
     }
 
+    if let Some(due) = saved_due {
+        saved_button(
+            ui,
+            app,
+            saved,
+            due as u64,
+            if compact { c.rail } else { c.panel },
+        );
+    }
+
     // Always Settings, in a call too: the call's own settings are in the
     // voice room and in Settings → Audio (#570).
     let gear_response = icon_button(ui, gear, Icon::Gear, 21.0, shell::user_panel_settings());
@@ -257,6 +281,25 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, context: Option<Uuid>) {
 }
 
 /// `.shell-icon-button` in the panel: 30×36, muted, hover fill.
+/// "Gespeichert" (GEL-120), with a dot while a reminder is due.
+fn saved_button(ui: &mut Ui, app: &AppCtx, rect: Rect, due: u64, under: Color32) {
+    let label = match due {
+        0 => texts::bookmarks_title().to_owned(),
+        due => texts::bookmarks_title_due(due),
+    };
+    let response = icon_button(ui, rect, Icon::Bookmark, 21.0, &label);
+    if due > 0 {
+        let c = Theme::of(ui.ctx()).c;
+        let center = pos2(rect.right() - 2.0 - 4.0, rect.top() + 5.0 + 4.0);
+        let ring = if response.hovered() { c.hover } else { under };
+        ui.painter().circle_filled(center, 6.0, ring);
+        crate::screens::feedback::dialog::dot(ui.painter(), center, c.accent);
+    }
+    if response.clicked() {
+        super::overlays::open_saved(ui.ctx(), app.client);
+    }
+}
+
 fn icon_button(ui: &mut Ui, rect: Rect, icon: Icon, size: f32, label: &str) -> egui::Response {
     let theme = Theme::of(ui.ctx());
     let response = common::click(ui, rect, icon_id(icon)).on_hover_text(label);

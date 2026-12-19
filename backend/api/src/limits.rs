@@ -88,6 +88,9 @@ pub const DIRECTORY_JOIN_PER_HOUR: u32 = 10;
 /// Directory searches per account and minute (handler bucket `dir_search`,
 /// also on GET): far above the debounced search box and its paging.
 pub const DIRECTORY_SEARCH_PER_MIN: u32 = 60;
+/// Pages of a conversation's shared files and links per account and minute
+/// (handler bucket `shared`, also on GET): far above scrolling through them.
+pub const SHARED_PER_MIN: u32 = 120;
 /// Feedback entries per account and hour (handler bucket `feedback`).
 pub const FEEDBACK_PER_HOUR: u32 = 5;
 /// A person's replies to their feedback per account and hour (handler
@@ -610,6 +613,21 @@ pub fn message(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
         "msg",
         &actor_key(Some(user_id), ""),
         state.limits.msg_per_min,
+        MINUTE,
+    )
+    .map_err(|(bucket, retry_after)| {
+        state.metrics.rate_limited(bucket);
+        ApiError::RateLimited { retry_after }
+    })
+}
+
+/// Counts one page of shared files or links, a GET that [`gate`] lets pass.
+pub fn shared_page(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
+    check(
+        &state.limiter,
+        "shared",
+        &user_id.to_string(),
+        SHARED_PER_MIN,
         MINUTE,
     )
     .map_err(|(bucket, retry_after)| {

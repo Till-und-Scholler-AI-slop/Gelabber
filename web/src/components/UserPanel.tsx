@@ -29,7 +29,7 @@ import {
   useAccountMenu,
   useAccountPanel,
 } from "./accountMenu.ts";
-import { GearIcon } from "./Icons.tsx";
+import { BookmarkIcon, GearIcon } from "./Icons.tsx";
 import { AccountSwitcher } from "./AccountSwitcher.tsx";
 import { logOut, logOutAll } from "./logout.tsx";
 import { PresenceAvatar } from "./PresenceAvatar.tsx";
@@ -50,6 +50,9 @@ import { useInstallation } from "../pwa/install.ts";
 import { mayReload } from "./reload.ts";
 import { useFeedbackStatus } from "../feedback/queries.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import { openSaved } from "../bookmarks/dialogStore.ts";
+import { useMarks } from "../bookmarks/queries.ts";
+import { dueCount } from "../bookmarks/times.ts";
 import { openScheduled } from "../scheduled/dialogStore.ts";
 import { useScheduled } from "../scheduled/queries.ts";
 import "../feedback/feedback.css";
@@ -57,6 +60,7 @@ import "./shell.css";
 
 export function UserPanel({ contextId }: { contextId?: string }) {
   const t = useT(shell);
+  const tChat = useT(chat);
   const user = useSession((state) => state.user);
   const reported = usePresenceStore((state) =>
     user ? ownPresence(state.byServer, user.id, contextId) : "o",
@@ -76,6 +80,9 @@ export function UserPanel({ contextId }: { contextId?: string }) {
   const unread = feedback && feedbackStatus.unread > 0;
   const waiting = useOperatorWaiting();
   const schedules = Boolean(useScheduled().data);
+  // Messages saved for later (GEL-120), with a dot while a reminder is due.
+  const marks = useMarks().data;
+  const due = dueCount(marks);
   if (!user) return null;
 
   return (
@@ -147,6 +154,25 @@ export function UserPanel({ contextId }: { contextId?: string }) {
             />
           </div>
         </Popover>
+        {marks ? (
+          <button
+            type="button"
+            className="shell-icon-button user-panel-saved"
+            aria-haspopup="dialog"
+            aria-label={
+              due > 0
+                ? tChat("bookmarks.titleDue", { count: due })
+                : tChat("bookmarks.title")
+            }
+            title={tChat("bookmarks.title")}
+            onClick={openSaved}
+          >
+            <BookmarkIcon size={21} />
+            {due > 0 ? (
+              <span className="unread-dot" aria-hidden="true" />
+            ) : null}
+          </button>
+        ) : null}
         {/* Always Settings, in a call too: the call's own settings are in
             the voice room and in Settings → Audio (#570). */}
         <Link

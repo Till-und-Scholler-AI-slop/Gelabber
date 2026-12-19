@@ -9,6 +9,7 @@
 import {
   useInfiniteQuery,
   useMutation,
+  useQuery,
   useQueryClient,
   type InfiniteData,
   type QueryClient,
@@ -19,8 +20,10 @@ import {
 import { useEffect } from "react";
 
 import { ApiError } from "../api/client.ts";
+import { sideViewKeys } from "./sideViews.ts";
 import { altTextOf } from "./altText.ts";
 import { fileNameOf } from "./fileName.ts";
+import { isSpoiler } from "./spoilers.ts";
 import { voiceOf } from "./voiceMessage.ts";
 import { notifyDroppedMentions } from "./droppedMentions.ts";
 import type { ReplyTarget } from "./drafts.ts";
@@ -47,6 +50,7 @@ import { getGateway, type Gateway } from "../ws/client.ts";
 import * as remote from "./api.ts";
 import {
   altTextsById,
+  spoilersById,
   forgetUploads,
   rejectedUploads,
   uploadFile,
@@ -116,6 +120,28 @@ export function useMentions(enabled: boolean) {
     enabled: userId.length > 0 && enabled,
     refetchOnMount: "always",
     retry: false,
+  });
+}
+
+/** A text attachment's content (GEL-128). It never changes: a row that
+ * scrolls back into view has it at once. */
+export function useAttachmentText(attachmentId: string, enabled: boolean) {
+  const userId = useSession((state) => state.user)?.id ?? "";
+  const generation = scopeGeneration();
+  return useQuery({
+    queryKey: [
+      "user",
+      userId,
+      generation,
+      "attachment-text",
+      attachmentId,
+    ] as const,
+    queryFn: ({ signal }) => remote.attachmentText(attachmentId, signal),
+    enabled,
+    staleTime: Infinity,
+    retry: false,
+    // A file that is gone stays gone: its row would jump at each focus.
+    refetchOnWindowFocus: false,
   });
 }
 
@@ -446,6 +472,7 @@ function localAttachment(file: File): Attachment {
       : undefined,
     description: isImageType(contentType) ? altTextOf(file) : undefined,
     voice: voiceOf(file),
+    ...(isSpoiler(file) ? { spoiler: true } : {}),
   };
 }
 
@@ -592,6 +619,7 @@ async function deliver(attempt: SendAttempt): Promise<Message> {
         : undefined,
       attemptNonce(attempt.id),
       altTextsById(attempt.files, attempt.uploadedIds),
+      spoilersById(attempt.files, attempt.uploadedIds),
     );
     requireAttempt(attempt);
     // Bound now; attaching the same file again needs a new upload.
@@ -897,11 +925,18 @@ function bumpRowVersion(
   if (version !== undefined) state.versions.set(key, version + 1);
 }
 
+/** An edit of a message: its text and its files. */
+export type MessageEdit = {
+  id: string;
+  content: string;
+  files?: remote.FileEdit;
+};
+
 export function editMessageOptions(client: QueryClient, channelId: string) {
   return {
-    mutationFn: ({ id, content }: { id: string; content: string }) =>
-      remote.updateMessage(id, normaliseContent(content)),
-    onMutate: ({ id, content }: { id: string; content: string }) => {
+    mutationFn: ({ id, content, files }: MessageEdit) =>
+      remote.updateMessage(id, normaliseContent(content), files),
+    onMutate: ({ id, content, files = remote.NO_FILE_EDIT }: MessageEdit) => {
       const stamp = takeStamp();
       if (!stamp) throw new DOMException("Session changed", "AbortError");
       const cache = client.getQueryData<Cache>(
@@ -913,7 +948,18 @@ export function editMessageOptions(client: QueryClient, channelId: string) {
       const optimistic = previous && {
         ...previous,
         content: normaliseContent(content),
-        edited_at: now(),
+        attachments: previous.attachments
+          .filter((file) => !files.removed.includes(file.id))
+          .map((file) => ({
+            ...file,
+            spoiler: files.spoilers[file.id] ?? file.spoiler,
+          })),
+        // A spoiler mark alone is no edit to the server.
+        edited_at:
+          files.removed.length > 0 ||
+          previous.content !== normaliseContent(content)
+            ? now()
+            : previous.edited_at,
       };
       const version = rowVersion(
         client,
@@ -931,7 +977,7 @@ export function editMessageOptions(client: QueryClient, channelId: string) {
     },
     onError: (
       error: Error,
-      _vars: { id: string; content: string },
+      _vars: MessageEdit,
       ctx: EditContext | undefined,
     ) => {
       if (!stampHolds(ctx)) return;
@@ -957,7 +1003,7 @@ export function editMessageOptions(client: QueryClient, channelId: string) {
     },
     onSuccess: (
       message: Message,
-      _vars: { id: string; content: string },
+      _vars: MessageEdit,
       ctx: EditContext | undefined,
     ) => {
       if (!stampHolds(ctx)) return;
@@ -1069,10 +1115,9 @@ function refreshSideReplies(
   id: string,
   original: Message | null,
 ): void {
-  const prefix = ["user", userId, generation];
-  for (const kind of ["message-search", "message-context"])
+  for (const queryKey of sideViewKeys({ userId, generation }, channelId))
     client.setQueriesData<InfiniteData<{ messages: Message[] }>>(
-      { queryKey: [...prefix, kind, channelId] },
+      { queryKey },
       (data) =>
         data && { ...data, pages: refreshReplies(data.pages, id, original) },
     );

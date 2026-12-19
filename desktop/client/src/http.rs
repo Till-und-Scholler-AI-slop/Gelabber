@@ -254,7 +254,7 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 64] = [
+const KNOWN_CODES: [&str; 66] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -312,6 +312,8 @@ const KNOWN_CODES: [&str; 64] = [
     "blocks_full",
     "gif_favourites_full",
     "scheduled_full",
+    "pins_full",
+    "bookmarks_full",
     "update_required",
     "too_many_mentions",
     "name_blocked",
@@ -384,6 +386,8 @@ pub fn error_message(code: &str) -> &'static str {
         "blocks_full" => auth::error_blocks_full(),
         "gif_favourites_full" => auth::error_gif_favourites_full(),
         "scheduled_full" => gelabber_i18n::chat::error_scheduled_full(),
+        "pins_full" => gelabber_i18n::chat::error_pins_full(),
+        "bookmarks_full" => gelabber_i18n::chat::error_bookmarks_full(),
         "update_required" => auth::error_update_required(),
         "owns_servers" => auth::error_owns_servers(),
         "export_pending" => auth::error_export_pending(),
@@ -444,9 +448,25 @@ pub struct Http {
     /// The version the server named last (`server_version`, the `ok`
     /// frame's `v`); `None` from servers before v0.15.
     server_version: Arc<RwLock<Option<String>>>,
-    /// The server creates polls (`polls` beside `server_version`, GEL-90);
-    /// one before v0.23 does not say it (remove in v0.24).
-    polls: Arc<AtomicBool>,
+    /// An edit can remove attachments (`attachment_removal` beside
+    /// `server_version`, GEL-108); a v0.23 server does not say it (remove in
+    /// v0.25).
+    attachment_removal: Arc<AtomicBool>,
+    /// Attachments can be spoilers (`attachment_spoilers`, GEL-112); a
+    /// v0.23 server does not say it (remove in v0.25).
+    attachment_spoilers: Arc<AtomicBool>,
+    /// Messages can be pinned (`pins`, GEL-116); a v0.23 server does not say
+    /// it (remove in v0.25).
+    pins: Arc<AtomicBool>,
+    /// Messages can be forwarded (`message_forwards`, GEL-151); a v0.23
+    /// server does not say it (remove in v0.25).
+    message_forwards: Arc<AtomicBool>,
+    /// Messages can be saved for later (`bookmarks`, GEL-120); a v0.23
+    /// server does not say it (remove in v0.25).
+    bookmarks: Arc<AtomicBool>,
+    /// Lists what a conversation shares (`shared_lists`, GEL-148); a v0.23
+    /// server does not say it (remove in v0.25).
+    shared_lists: Arc<AtomicBool>,
     update_required: Arc<RwLock<Option<Hook>>>,
     /// A sign-out the server has not confirmed yet; see [`Http::sign_out`].
     held: Arc<RwLock<Option<HeldSignOut>>>,
@@ -552,7 +572,12 @@ impl Http {
             clock_offset: Arc::new(AtomicI64::new(0)),
             unauthenticated: Arc::new(RwLock::new(None)),
             server_version: Arc::new(RwLock::new(None)),
-            polls: Arc::new(AtomicBool::new(false)),
+            attachment_removal: Arc::new(AtomicBool::new(false)),
+            attachment_spoilers: Arc::new(AtomicBool::new(false)),
+            pins: Arc::new(AtomicBool::new(false)),
+            message_forwards: Arc::new(AtomicBool::new(false)),
+            bookmarks: Arc::new(AtomicBool::new(false)),
+            shared_lists: Arc::new(AtomicBool::new(false)),
             update_required: Arc::new(RwLock::new(None)),
             held: Arc::new(RwLock::new(None)),
             signing_out,
@@ -1085,9 +1110,6 @@ impl Http {
         mut body: serde_json::Value,
         restore: Restore,
     ) -> Result<(SignIn, serde_json::Value), ApiError> {
-        // This app can ask for the account's code; without the field a
-        // v0.22 server refuses an account that needs one. Remove in v0.24.
-        body["mfa"] = true.into();
         if restore == Restore::Yes {
             body["restore"] = true.into();
         }
@@ -1226,17 +1248,58 @@ impl Http {
     }
 
     /// Session answers name the server's version (GEL-283) and what it can.
-    fn note_server(&self, answer: &serde_json::Value) {
+    pub(crate) fn note_server(&self, answer: &serde_json::Value) {
         if let Some(version) = answer.get("server_version").and_then(|v| v.as_str()) {
             self.note_server_version(version);
-            let polls = answer.get("polls").and_then(|p| p.as_bool());
-            self.polls.store(polls == Some(true), Ordering::Relaxed);
+            let can = |what: &str| answer.get(what).and_then(|can| can.as_bool()) == Some(true);
+            self.attachment_removal
+                .store(can("attachment_removal"), Ordering::Relaxed);
+            self.attachment_spoilers
+                .store(can("attachment_spoilers"), Ordering::Relaxed);
+            self.pins.store(can("pins"), Ordering::Relaxed);
+            self.message_forwards
+                .store(can("message_forwards"), Ordering::Relaxed);
+            self.bookmarks.store(can("bookmarks"), Ordering::Relaxed);
+            self.shared_lists
+                .store(can("shared_lists"), Ordering::Relaxed);
         }
     }
 
-    /// Whether the server takes new polls.
-    pub fn polls(&self) -> bool {
-        self.polls.load(Ordering::Relaxed)
+    /// Whether an edit can remove single attachments.
+    pub fn attachment_removal(&self) -> bool {
+        self.attachment_removal.load(Ordering::Relaxed)
+    }
+
+    /// Whether attachments can be marked as spoilers.
+    pub fn attachment_spoilers(&self) -> bool {
+        self.attachment_spoilers.load(Ordering::Relaxed)
+    }
+
+    /// Whether the search covers a whole server and filters by author
+    /// (GEL-137, GEL-141). A v0.23 server's does not, and that server does
+    /// not say `attachment_removal` either (remove in v0.25).
+    pub fn search_filters(&self) -> bool {
+        self.attachment_removal()
+    }
+
+    /// Whether messages can be pinned.
+    pub fn can_pin(&self) -> bool {
+        self.pins.load(Ordering::Relaxed)
+    }
+
+    /// Whether messages can be forwarded.
+    pub fn message_forwards(&self) -> bool {
+        self.message_forwards.load(Ordering::Relaxed)
+    }
+
+    /// Whether messages can be saved for later.
+    pub fn can_bookmark(&self) -> bool {
+        self.bookmarks.load(Ordering::Relaxed)
+    }
+
+    /// Whether the server lists what a conversation shares.
+    pub fn shared_lists(&self) -> bool {
+        self.shared_lists.load(Ordering::Relaxed)
     }
 
     /// The version the server named last; `None` before it named one.
@@ -1737,10 +1800,15 @@ mod tests {
         let http = Http::new(&new).unwrap();
         runtime.block_on(http.session()).unwrap();
         assert_eq!(http.server_version().as_deref(), Some("0.15.0"));
-        assert!(!http.polls());
+        assert!(!http.attachment_removal());
+        assert!(!http.attachment_spoilers());
+        assert!(!http.can_pin());
+        assert!(!http.message_forwards());
+        assert!(!http.can_bookmark());
+        assert!(!http.shared_lists());
         // Any other answer that carries a session, a sign-in say.
         let (login, _) = serve(answer(
-            r#"{"user":null,"csrf_token":"d","operator":false,"server_version":"0.16.1","polls":true}"#,
+            r#"{"user":null,"csrf_token":"d","operator":false,"server_version":"0.16.1","attachment_removal":true,"attachment_spoilers":true,"pins":true,"message_forwards":true,"bookmarks":true,"shared_lists":true}"#,
         ));
         let http = Http::new(&login).unwrap();
         runtime
@@ -1751,7 +1819,12 @@ mod tests {
             ))
             .unwrap();
         assert_eq!(http.server_version().as_deref(), Some("0.16.1"));
-        assert!(http.polls());
+        assert!(http.attachment_removal());
+        assert!(http.attachment_spoilers());
+        assert!(http.can_pin());
+        assert!(http.message_forwards());
+        assert!(http.can_bookmark());
+        assert!(http.shared_lists());
     }
 
     /// A server that no longer supports this version answers `426

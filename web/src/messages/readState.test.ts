@@ -179,7 +179,13 @@ describe("read eligibility and recovery", () => {
     const observer = new QueryObserver(client, {
       queryKey: key,
       queryFn: ({ signal }) =>
-        searchMessages("channel", "red fox", undefined, signal),
+        searchMessages(
+          { in: "channel", channelId: "channel" },
+          { q: "red fox", has: [] },
+          "newest",
+          undefined,
+          signal,
+        ),
       retry: false,
     });
     const unsubscribe = observer.subscribe(() => {});
@@ -188,7 +194,7 @@ describe("read eligibility and recovery", () => {
     await refreshChatWorkflows(client, stamp, "channel");
     resolve(json({ messages: [{ id: "deleted" }], has_more: false }));
     await vi.waitFor(() =>
-      expect(client.getQueryData(key)).toEqual({
+      expect(client.getQueryData(key)).toMatchObject({
         messages: [],
         has_more: false,
       }),

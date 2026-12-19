@@ -99,6 +99,7 @@ function detail(count) {
       ...Array.from({ length: count }, (_, n) => member(n)),
     ],
     roles: [],
+    emoji: [],
   };
 }
 

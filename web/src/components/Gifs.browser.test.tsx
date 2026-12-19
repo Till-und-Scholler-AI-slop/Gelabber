@@ -38,7 +38,7 @@ const gif = (name: string, token = ""): Gif => ({
 
 let favourites: Gif[];
 let max: number;
-let status: { enabled: boolean; provider: string; favourites?: boolean };
+let status: { enabled: boolean; provider: string };
 let refusal: ApiError | null;
 let requests: string[];
 let channel = 0;
@@ -46,7 +46,7 @@ let channel = 0;
 beforeEach(() => {
   favourites = [];
   max = 100;
-  status = { enabled: true, provider: "klipy", favourites: true };
+  status = { enabled: true, provider: "klipy" };
   refusal = null;
   requests = [];
   channel += 1;
@@ -284,22 +284,6 @@ describe("a GIF with text", () => {
       .toHaveTextContent("Sende oder entferne zuerst, was hier angehängt ist.");
     await expect.element(field()).toHaveValue("Schau mal");
   });
-
-  // Remove in v0.24, with `GifStatus.favourites`.
-  it("goes alone to a server before v0.23, which gets no stars", async () => {
-    delete status.favourites;
-    await openComposer();
-    await field().fill("Schau mal");
-    await gifButton().click();
-    await expect.element(tile("Hund")).toBeVisible();
-    await expect.element(star("Hund")).not.toBeInTheDocument();
-    await tile("Hund").click();
-    expect(sent.mutate).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ content: "" }),
-    );
-    await expect.element(field()).toHaveValue("Schau mal");
-    expect(requests).not.toContain("GET /gifs/favourites");
-  });
 });
 
 describe("favourite GIFs", () => {
@@ -438,7 +422,10 @@ describe("a GIF in a message", () => {
     await edit().click();
     await page.getByRole("combobox").fill("");
     await userEvent.keyboard("{Enter}");
-    expect(onEdit).toHaveBeenCalledExactlyOnceWith("", expect.anything());
+    expect(onEdit).toHaveBeenCalledExactlyOnceWith("", expect.any(Function), {
+      removed: [],
+      spoilers: {},
+    });
     await screen.unmount();
     await open(message({ id: "m2", content: "" }));
     await expect.element(star("Hund")).toBeInTheDocument();

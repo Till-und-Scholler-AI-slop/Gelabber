@@ -374,13 +374,16 @@ async fn process(state: &AppState, job: &Job) -> Result<(), Failure> {
     }
     if updated.rows_affected() == 0 {
         // Deleted meanwhile: its cleanup may have run before these were
-        // written, so they are queued again.
+        // written, so they are queued again, unless a forward (GEL-151)
+        // still shows them: the last row of the file queues them then.
         for edge in EDGES {
             sqlx::query(
-                "INSERT INTO storage_cleanup (object_key, retain_until) VALUES ($1, now()) \
+                "INSERT INTO storage_cleanup (object_key, retain_until) SELECT $1, now() \
+                 WHERE NOT EXISTS (SELECT 1 FROM attachments WHERE object_key = $2) \
                  ON CONFLICT (object_key) DO UPDATE SET next_attempt = now()",
             )
             .bind(thumb_key(&job.object_key, edge))
+            .bind(&job.object_key)
             .execute(&state.db)
             .await?;
         }

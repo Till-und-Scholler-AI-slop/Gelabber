@@ -30,7 +30,7 @@ macro_rules! message_columns {
                   ELSE m.edited_at END AS edited_at, \
              CASE WHEN m.author_id = $", $n, " THEN GREATEST(m.revision, m.sender_only_revision) \
                   ELSE m.revision END AS revision, \
-             m.created_order, m.gif, m.system, ", $crate::messages::polls::poll_json!($n), " AS poll, \
+             m.created_order, m.gif, m.system, ", $crate::messages::polls::poll_json!($n), " AS poll, ", $crate::messages::forwards::forward_json!($n), " AS forward, \
              mentions_seen_by(m.mentions, m.hidden_mentions, $", $n, ") AS mentions, \
              m.mentions_everyone, m.mention_roles, \
              CASE WHEN m.author_id = $", $n, " THEN m.sender_only_descriptions END AS own_descriptions, \
@@ -44,12 +44,18 @@ macro_rules! message_columns {
     };
 }
 
+pub mod bookmarks;
+pub(crate) mod forwards;
 mod inbox;
+mod links;
 pub mod mentions;
+pub mod pins;
 pub mod polls;
 pub mod reactions;
 pub mod replies;
 pub mod scheduled;
+mod search;
+mod search_words;
 pub mod system;
 pub mod tokens;
 pub mod validate;
@@ -84,6 +90,7 @@ use crate::servers::permissions::Permission;
 use crate::servers::safety::{self, Safety};
 use crate::state::AppState;
 
+use self::forwards::Forward;
 use self::polls::Poll;
 use self::replies::Reader;
 use self::system::SystemMessage;
@@ -91,6 +98,9 @@ use self::validate::Cursor;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .merge(bookmarks::router())
+        .merge(links::router())
+        .merge(pins::router())
         .merge(polls::router())
         .merge(reactions::router())
         .route(
@@ -103,6 +113,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/messages/{id}/previews", delete(suppress_previews))
         .merge(workflows::router())
+        .merge(search::router())
         .merge(inbox::router())
         .merge(scheduled::router())
 }
@@ -144,6 +155,10 @@ pub struct Message {
     /// own words instead of showing `content`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub system: Option<SystemMessage>,
+    /// Sent on from another conversation (GEL-151): what it says is the
+    /// original's, and nobody edits it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forward: Option<Forward>,
     /// Users the message mentions, resolved when it was written (`mentions.rs`),
     /// as its reader may see them: without anyone else's hidden mention.
     pub mentions: Vec<Uuid>,
@@ -176,7 +191,7 @@ pub struct Message {
     #[serde(skip)]
     pub own_descriptions: Option<BTreeMap<Uuid, Option<String>>>,
     /// `content` is its author's own text (GEL-21): only the previews of
-    /// links still in it show ([`previews::own_text_only`]).
+    /// links still in it show ([`previews::as_written`]).
     #[serde(skip)]
     pub own_text: bool,
     /// On an edit's answer and event only: the people of a server channel
@@ -223,6 +238,7 @@ struct MessageRow {
     gif: Option<sqlx::types::Json<Gif>>,
     poll: Option<sqlx::types::Json<Poll>>,
     system: Option<sqlx::types::Json<SystemMessage>>,
+    forward: Option<sqlx::types::Json<Forward>>,
     /// As the viewer reads them: every query selects
     /// `mentions_seen_by(m.mentions, m.hidden_mentions, <viewer>)` (GEL-43).
     mentions: Vec<Uuid>,
@@ -259,6 +275,7 @@ impl From<MessageRow> for Message {
             gif: row.gif.map(|gif| gif.0),
             poll: row.poll.map(|poll| poll.0),
             system: row.system.map(|system| system.0),
+            forward: row.forward.map(|forward| forward.0),
             mentions: row.mentions,
             hidden_mentions: row.hidden_mentions,
             mention_everyone: row.mentions_everyone,
@@ -350,6 +367,7 @@ impl MessageInsert {
             gif: self.gif.map(|gif| gif.0),
             poll: None,
             system: None,
+            forward: None,
             mentions,
             hidden_mentions: hidden,
             mention_everyone: self.mentions_everyone,
@@ -374,12 +392,18 @@ pub struct CreateBody {
     /// Alt texts of pictures among `attachment_ids` (#575), by id.
     #[serde(default)]
     pub attachment_descriptions: BTreeMap<Uuid, Option<String>>,
+    /// Whether a file among `attachment_ids` is a spoiler (GEL-112), by id.
+    #[serde(default)]
+    pub attachment_spoilers: BTreeMap<Uuid, bool>,
     /// Post this GIF, below the text if there is any. Not with files.
     #[serde(default)]
     pub gif: Option<GifPick>,
     /// Post a poll (GEL-90): nothing else beside it but `reply_to`.
     #[serde(default)]
     pub poll: Option<polls::PollBody>,
+    /// Forward this message (GEL-151): nothing else beside it.
+    #[serde(default)]
+    pub forward_of: Option<Uuid>,
     /// Answer this message of the same channel.
     #[serde(default)]
     pub reply_to: Option<Uuid>,
@@ -400,6 +424,25 @@ pub struct UpdateBody {
     /// Alt texts to set or (empty, `null`) clear, by attachment id (#575).
     #[serde(default)]
     pub attachment_descriptions: BTreeMap<Uuid, Option<String>>,
+    /// Attachments to mark as spoilers or not (GEL-112), by id. An id the
+    /// message does not have is ignored, as in `remove_attachment_ids`.
+    #[serde(default)]
+    pub attachment_spoilers: BTreeMap<Uuid, bool>,
+    /// Attachments to take off the message for good (GEL-108). Text, a GIF
+    /// or another attachment has to remain. An id the message does not have
+    /// is ignored: another device may have removed it already.
+    #[serde(default)]
+    pub remove_attachment_ids: Vec<Uuid>,
+}
+
+/// What an edit does to the message's attachments.
+struct FileEdit {
+    /// The alt texts it sets (#575), of attachments that stay.
+    descriptions: Vec<(Uuid, Option<String>)>,
+    /// The spoiler marks it changes (GEL-112).
+    spoilers: BTreeMap<Uuid, bool>,
+    /// The attachments it removes (GEL-108).
+    removed: Vec<Uuid>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -482,10 +525,13 @@ struct Checked {
     attachment_ids: Vec<Uuid>,
     descriptions: Vec<(Uuid, Option<String>)>,
     gif: Option<Gif>,
+    /// What is forwarded (GEL-151): `content` and `gif` are its, and it
+    /// brings its files.
+    forward: Option<forwards::Source>,
 }
 
 impl Checked {
-    /// What mentions people and links pages: a poll's question is plain text.
+    /// What links pages: a poll's question is plain text.
     fn formatted(&self) -> &str {
         if self.poll.is_some() {
             ""
@@ -494,10 +540,24 @@ impl Checked {
         }
     }
 
+    /// What mentions people. A forward is not addressed to those its
+    /// original named.
+    fn mentioning(&self) -> &str {
+        if self.forward.is_some() {
+            ""
+        } else {
+            self.formatted()
+        }
+    }
+
+    fn files(&self) -> bool {
+        !self.attachment_ids.is_empty() || self.forward.as_ref().is_some_and(|source| source.files)
+    }
+
     fn draft(&self) -> crate::dms::request::Draft<'_> {
         crate::dms::request::Draft {
             content: &self.content,
-            files: !self.attachment_ids.is_empty(),
+            files: self.files(),
             gif: self.gif.is_some(),
             poll: self.poll.is_some(),
         }
@@ -515,6 +575,9 @@ async fn check_draft(
     body: &CreateBody,
     held: Option<Uuid>,
 ) -> Result<Checked, ApiError> {
+    if let Some(id) = body.forward_of {
+        return check_forward(state, user, channel_id, access, body, id).await;
+    }
     let mut errors = FieldErrors::new();
     let content = validate::content_optional(&body.content, &mut errors);
     let attachment_ids =
@@ -544,6 +607,16 @@ async fn check_draft(
     {
         return Err(ApiError::Validation(FieldErrors::from([(
             "attachment_descriptions",
+            "invalid",
+        )])));
+    }
+    if body
+        .attachment_spoilers
+        .keys()
+        .any(|id| !attachment_ids.contains(id))
+    {
+        return Err(ApiError::Validation(FieldErrors::from([(
+            "attachment_spoilers",
             "invalid",
         )])));
     }
@@ -616,7 +689,36 @@ async fn check_draft(
         attachment_ids,
         descriptions,
         gif,
+        forward: None,
     })
+}
+
+/// [`check_draft`] for a forward (GEL-151): its text and files passed the
+/// checks of a message when the original was sent.
+async fn check_forward(
+    state: &AppState,
+    user: &User,
+    channel_id: Uuid,
+    access: &MessagingChannel,
+    body: &CreateBody,
+    id: Uuid,
+) -> Result<Checked, ApiError> {
+    let mut source = forwards::source(&state.db, user.id, id, body).await?;
+    let checked = Checked {
+        content: std::mem::take(&mut source.content),
+        poll: None,
+        attachment_ids: Vec::new(),
+        descriptions: Vec::new(),
+        gif: source.gif.take(),
+        forward: Some(source),
+    };
+    if let MessagingChannel::Dm { .. } = access {
+        crate::dms::request::precheck(&state.db, channel_id, user.id, &checked.draft()).await?;
+    }
+    if checked.files() {
+        access.require_send_files()?;
+    }
+    Ok(checked)
 }
 
 /// Writes a new message and tells everyone. `own_host` is the instance's
@@ -639,6 +741,7 @@ async fn send_message(
         attachment_ids,
         descriptions,
         gif,
+        forward,
     } = &checked;
     let reply_mention = body.reply_mention.unwrap_or(true);
     let replied = match body.reply_to {
@@ -653,7 +756,7 @@ async fn send_message(
         &state,
         &access,
         user.id,
-        checked.formatted(),
+        checked.mentioning(),
         mentions::Granted::default(),
         replied,
     )
@@ -669,7 +772,7 @@ async fn send_message(
     let mut tx = state.db.begin().await?;
     let access = lock_access(&mut tx, channel_id, user.id).await?;
     access.require_send()?;
-    if !attachment_ids.is_empty() {
+    if checked.files() {
         access.require_send_files()?;
     }
     if let Some(due) = due {
@@ -701,9 +804,13 @@ async fn send_message(
         }
         other => other,
     };
+    let suppress_embeds = forward
+        .as_ref()
+        .is_some_and(|source| source.suppress_embeds);
     let row = sqlx::query_as::<_, MessageInsert>(
-        "INSERT INTO messages (channel_id, author_id, content, gif, mentions, mentions_everyone, reply_to, here_users, sender_only, hidden_mentions, client_nonce, mention_roles, reply_mention) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) \
+        "INSERT INTO messages (channel_id, author_id, content, gif, mentions, mentions_everyone, reply_to, here_users, sender_only, hidden_mentions, client_nonce, mention_roles, reply_mention, \
+              forward_channel_id, forward_message_id, forward_created_at, suppress_embeds) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) \
          RETURNING id, channel_id, content, created_at, edited_at, revision, created_order, gif, mentions, hidden_mentions, mentions_everyone, mention_roles",
     )
     .bind(channel_id)
@@ -719,6 +826,10 @@ async fn send_message(
     .bind(body.nonce)
     .bind(&mentioned.roles)
     .bind(reply_to.is_some() && reply_mention)
+    .bind(forward.as_ref().map(|source| source.origin_channel))
+    .bind(forward.as_ref().map(|source| source.origin_message))
+    .bind(forward.as_ref().map(|source| source.origin_created_at))
+    .bind(suppress_embeds)
     .fetch_one(&mut *tx)
     .await?;
     let bound =
@@ -734,12 +845,26 @@ async fn send_message(
     };
     // Alt texts only for pictures; a text on another file fails the send
     // but keeps the uploads, which are fine.
-    let bound = if descriptions.is_empty() {
+    let mut bound = if descriptions.is_empty() {
         bound
     } else {
         attachments::describe(&mut tx, row.id, descriptions).await?;
         with_descriptions(bound, descriptions)
     };
+    if attachments::mark_spoilers(&mut tx, row.id, &body.attachment_spoilers).await? {
+        for attachment in &mut bound {
+            if let Some(spoiler) = body.attachment_spoilers.get(&attachment.id) {
+                attachment.spoiler = *spoiler;
+            }
+        }
+    }
+    if let Some(source) = forward {
+        bound = attachments::share(&mut tx, source.id, row.id, channel_id, user.id).await?;
+        // Its files were removed or it was deleted since it was read.
+        if source.files && bound.is_empty() {
+            return Err(forwards::gone());
+        }
+    }
     if let Some(due) = due {
         due.remove(&mut tx).await?;
     }
@@ -751,6 +876,14 @@ async fn send_message(
     message.nonce = body.nonce;
     if let Some(poll) = poll {
         message.poll = polls::insert(&mut tx, message.id, user.id, poll).await?;
+    }
+    if let Some(source) = forward {
+        message.forward = Some(Forward {
+            created_at: source.origin_created_at,
+            origin: forwards::origins(&mut *tx, &[message.id], user.id)
+                .await?
+                .remove(&message.id),
+        });
     }
     message.sender_only = sender_only;
     persist_event(
@@ -807,7 +940,7 @@ async fn send_message(
         }
     }
     // Without `embed_links` the author's links stay plain (GEL-329).
-    if access.embeds_links() {
+    if access.embeds_links() && !suppress_embeds {
         previews::enqueue(
             &state,
             user.id,
@@ -864,6 +997,11 @@ fn with_descriptions(
     attachments
 }
 
+/// An edit leaves nothing of the message: the author has to delete it.
+fn nothing_left() -> ApiError {
+    ApiError::Validation(FieldErrors::from([("content", "required")]))
+}
+
 /// Quarantine only this uploader's invalid objects, after any rollback; no
 /// physical delete can damage a rolled-back message transaction.
 async fn discard_uploads(state: &AppState, channel_id: Uuid, user_id: Uuid, ids: &[Uuid]) {
@@ -888,6 +1026,7 @@ async fn update_message(
     for (field, fixed) in [
         ("poll", current.poll.is_some()),
         ("system", current.system.is_some()),
+        ("forward", current.forward.is_some()),
     ] {
         if fixed {
             return Err(ApiError::Validation(FieldErrors::from([(
@@ -907,14 +1046,17 @@ async fn update_message(
         crate::attachments::validate::descriptions(&body.attachment_descriptions, &mut errors);
     validate::finish(errors)?;
     let content = content.expect("validated");
-    let descriptions = descriptions.expect("validated");
+    let mut descriptions = descriptions.expect("validated");
+    descriptions.retain(|(id, _)| !body.remove_attachment_ids.contains(id));
+    let (removed, kept): (Vec<&Attachment>, Vec<&Attachment>) = current
+        .attachments
+        .iter()
+        .partition(|a| body.remove_attachment_ids.contains(&a.id));
 
-    if content.is_empty() && current.attachments.is_empty() && current.gif.is_none() {
-        return Err(ApiError::Validation(FieldErrors::from([(
-            "content", "required",
-        )])));
+    if content.is_empty() && kept.is_empty() && current.gif.is_none() {
+        return Err(nothing_left());
     }
-    if !content.is_empty() && current.attachments.iter().any(|a| a.voice.is_some()) {
+    if !content.is_empty() && kept.iter().any(|a| a.voice.is_some()) {
         return Err(voice_stands_alone());
     }
     if descriptions.iter().any(|(id, _)| {
@@ -935,19 +1077,32 @@ async fn update_message(
             .any(|a| a.id == *id && a.description != *text)
     });
 
-    if content == current.content && !texts_change {
+    let spoilers: BTreeMap<Uuid, bool> = kept
+        .iter()
+        .filter_map(|a| {
+            let spoiler = *body.attachment_spoilers.get(&a.id)?;
+            (spoiler != a.spoiler).then_some((a.id, spoiler))
+        })
+        .collect();
+
+    if content == current.content && !texts_change && spoilers.is_empty() && removed.is_empty() {
         return Ok(Json(current).into_response());
     }
-    // Alt texts only, also with the text sent along unchanged (the desktop
+    let files = FileEdit {
+        descriptions,
+        spoilers,
+        removed: removed.iter().map(|a| a.id).collect(),
+    };
+    // Attachments only, also with the text sent along unchanged (the desktop
     // app does, for servers from before #575).
     if content == current.content {
-        return describe_only(
+        return edit_files_only(
             &state,
             user.id,
             message_id,
             current.channel_id,
             current.sender_only,
-            &descriptions,
+            &files,
         )
         .await
         .map(|message| Json(message).into_response());
@@ -1034,7 +1189,7 @@ async fn update_message(
             user.id,
             message_id,
             Some(&content),
-            &descriptions,
+            &files,
         )
         .await
         .map(|message| Json(message).into_response());
@@ -1060,7 +1215,7 @@ async fn update_message(
     // The text is everyone's now, also for an author who kept their own
     // (GEL-21), and so are the alt texts it sets. New is measured against
     // what the author read: going back to the shared text is an edit too.
-    let row = sqlx::query_as::<_, MessageInsert>(
+    let mut row = sqlx::query_as::<_, MessageInsert>(
         "UPDATE messages SET content = $2, \
              edited_at = CASE WHEN COALESCE(sender_only_content, content) IS DISTINCT FROM $2 \
                  THEN now() ELSE edited_at END, \
@@ -1079,7 +1234,7 @@ async fn update_message(
     .bind(mentioned.everyone)
     .bind(&mentioned.here_users)
     .bind(&mentioned.hidden)
-    .bind(described_ids(&descriptions))
+    .bind(described_ids(&files.descriptions))
     .bind(&mentioned.roles)
     .fetch_optional(&mut *tx)
     .await?
@@ -1100,7 +1255,14 @@ async fn update_message(
         .bind(message_id)
         .fetch_one(&mut *tx)
         .await?;
-    attachments::describe(&mut tx, message_id, &descriptions).await?;
+    attachments::describe(&mut tx, message_id, &files.descriptions).await?;
+    attachments::mark_spoilers(&mut tx, message_id, &files.spoilers).await?;
+    if let Some(edited_at) = remove_files(&mut tx, message_id, &files.removed).await? {
+        row.edited_at = Some(edited_at);
+    }
+    if content.is_empty() {
+        require_something_left(&mut tx, message_id).await?;
+    }
     let mut message = row.into_message(&user);
     message.sender_only = current.sender_only;
     message.mentioned_now = mentioned_now;
@@ -1141,16 +1303,70 @@ async fn update_message(
     Ok(Json(written).into_response())
 }
 
-/// An edit of alt texts only: the text, its mentions and previews stay as
+/// Takes `removed` off the message for everyone (GEL-108), each with the alt
+/// text its author kept for themselves (GEL-21); the `attachment_cleanup`
+/// trigger queues the files. It marks the message edited: returns when, or
+/// `None` if none of them was there any more.
+async fn remove_files(
+    tx: &mut sqlx::PgConnection,
+    message_id: Uuid,
+    removed: &[Uuid],
+) -> Result<Option<DateTime<Utc>>, ApiError> {
+    if removed.is_empty() {
+        return Ok(None);
+    }
+    let gone = sqlx::query("DELETE FROM attachments WHERE message_id = $1 AND id = ANY($2)")
+        .bind(message_id)
+        .bind(removed)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    if gone == 0 {
+        return Ok(None);
+    }
+    let keys: Vec<String> = removed.iter().map(Uuid::to_string).collect();
+    let edited_at = sqlx::query_scalar(
+        "UPDATE messages SET edited_at = now(), \
+             sender_only_edited_at = CASE WHEN sender_only_edited_at IS NOT NULL THEN now() END, \
+             sender_only_descriptions = NULLIF(sender_only_descriptions - $2::text[], '{}'::jsonb) \
+         WHERE id = $1 RETURNING edited_at",
+    )
+    .bind(message_id)
+    .bind(keys)
+    .fetch_one(&mut *tx)
+    .await?;
+    Ok(Some(edited_at))
+}
+
+/// Under the channel lock, after an edit's writes: of two edits at once, one
+/// emptying the text and one removing the last attachment, the second is
+/// refused.
+async fn require_something_left(
+    tx: &mut sqlx::PgConnection,
+    message_id: Uuid,
+) -> Result<(), ApiError> {
+    let left: bool = sqlx::query_scalar(
+        "SELECT COALESCE(sender_only_content, content) <> '' OR gif IS NOT NULL \
+             OR EXISTS (SELECT 1 FROM attachments WHERE message_id = m.id) \
+         FROM messages m WHERE id = $1",
+    )
+    .bind(message_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    if left { Ok(()) } else { Err(nothing_left()) }
+}
+
+/// An edit of attachments only: the text, its mentions and previews stay as
 /// they are, and the message sent out is the one read under the lock, so
 /// a concurrent text edit is neither reverted nor shown stale.
-async fn describe_only(
+async fn edit_files_only(
     state: &AppState,
     user_id: Uuid,
     message_id: Uuid,
     channel_id: Uuid,
     sender_only: bool,
-    descriptions: &[(Uuid, Option<String>)],
+    files: &FileEdit,
 ) -> Result<Message, ApiError> {
     let mut tx = state.db.begin().await?;
     let access = lock_access(&mut tx, channel_id, user_id).await?;
@@ -1164,9 +1380,10 @@ async fn describe_only(
             == crate::blocks::Edit::OwnView
     {
         let server = access.event_server_id();
-        return own_edit(state, tx, server, user_id, message_id, None, descriptions).await;
+        return own_edit(state, tx, server, user_id, message_id, None, files).await;
     }
-    let changed = attachments::describe(&mut tx, message_id, descriptions).await?;
+    let described = attachments::describe(&mut tx, message_id, &files.descriptions).await?;
+    let marked = attachments::mark_spoilers(&mut tx, message_id, &files.spoilers).await?;
     // The texts set are everyone's now, also the author's (GEL-21).
     let own_changed = sqlx::query(
         "UPDATE messages \
@@ -1174,18 +1391,47 @@ async fn describe_only(
          WHERE id = $1 AND sender_only_descriptions ?| $2::text[]",
     )
     .bind(message_id)
-    .bind(described_ids(descriptions))
+    .bind(described_ids(&files.descriptions))
     .execute(&mut *tx)
     .await?
     .rows_affected()
         > 0;
-    if !changed && own_changed {
+    let removed = remove_files(&mut tx, message_id, &files.removed)
+        .await?
+        .is_some();
+    if removed {
+        require_something_left(&mut tx, message_id).await?;
+    }
+    if described || marked || removed {
+        let reader = access.reader(user_id);
+        let message = publish_shared(&mut tx, access.event_server_id(), reader, message_id).await?;
+        tx.commit().await?;
+        delivery::wake(state);
+        return Ok(message);
+    }
+    if own_changed {
         // Only the author's view changed: nothing goes out to anyone else.
         let message = publish_own(&mut tx, access.event_server_id(), user_id, message_id).await?;
         tx.commit().await?;
         delivery::wake(state);
         return Ok(message);
     }
+    // Someone else's request already made these changes.
+    let mut message = read_locked(&mut tx, message_id, user_id).await?;
+    tx.rollback().await?;
+    let reader = Some(access.reader(user_id));
+    replies::for_messages(&state.db, std::slice::from_mut(&mut message), reader).await?;
+    previews::for_messages(&state.db, std::slice::from_mut(&mut message)).await?;
+    Ok(message)
+}
+
+/// The message as its author `user_id` reads it, with its attachments, for
+/// an edit that holds the channel lock.
+async fn read_locked(
+    tx: &mut sqlx::PgConnection,
+    message_id: Uuid,
+    user_id: Uuid,
+) -> Result<Message, ApiError> {
     let row = sqlx::query_as::<_, MessageRow>(MESSAGE_BY_ID_SQL)
         .bind(message_id)
         .bind(user_id)
@@ -1194,35 +1440,35 @@ async fn describe_only(
         .ok_or(ApiError::NotFound)?;
     let mut message = Message::from(row);
     message.attach(attachments::for_message(&mut *tx, message_id).await?);
-    if !changed {
-        // Someone else's request already wrote these texts.
-        tx.rollback().await?;
-        let reader = Some(access.reader(user_id));
-        replies::for_messages(&state.db, std::slice::from_mut(&mut message), reader).await?;
-        previews::for_messages(&state.db, std::slice::from_mut(&mut message)).await?;
-        return Ok(message);
-    }
-    persist_event(
-        &mut tx,
-        access.event_server_id(),
-        EventKind::E,
-        &mut message,
-        Some(access.reader(user_id)),
-    )
-    .await?;
+    Ok(message)
+}
+
+/// After a change to a message's attachments: queues the edit event for
+/// everyone and returns the message as `reader`, its author, reads it.
+async fn publish_shared(
+    tx: &mut sqlx::PgConnection,
+    server: Uuid,
+    reader: Reader,
+    message_id: Uuid,
+) -> Result<Message, ApiError> {
+    let mut message = read_locked(tx, message_id, reader.id).await?;
+    persist_event(tx, server, EventKind::E, &mut message, Some(reader)).await?;
     // The event shows open reactions; the answer the caller's hidden ones too.
-    reactions::populate_for(&mut tx, &mut message, Some(user_id)).await?;
-    tx.commit().await?;
-    delivery::wake(state);
+    reactions::populate_for(tx, &mut message, Some(reader.id)).await?;
     Ok(message)
 }
 
 /// GEL-21: an edit by the one blocked of a message the blocker has seen
-/// (#619), of the text (`content`) and/or alt texts, under the channel
-/// lock in `tx`. It is stored as the author's own view: the blocker keeps
+/// (#619), of the text (`content`) and/or attachments, under the channel
+/// lock in `tx`. Texts are stored as the author's own view: the blocker keeps
 /// what they saw, also after an unblock. Its event reaches the author's
 /// sockets alone ([`crate::gateway::protocol::AUTHOR_ONLY`]); like a
 /// sender-only message it brings no mentions, pushes or link previews.
+///
+/// A removed attachment (GEL-108) is gone for both, as a deleted message is
+/// under a block: its file no longer exists. A spoiler mark (GEL-112) is
+/// shared as well: the blocker keeps the file, only covered or not. That
+/// event goes to both, each side with its own text.
 async fn own_edit(
     state: &AppState,
     mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
@@ -1230,9 +1476,9 @@ async fn own_edit(
     user_id: Uuid,
     message_id: Uuid,
     content: Option<&str>,
-    descriptions: &[(Uuid, Option<String>)],
+    files: &FileEdit,
 ) -> Result<Message, ApiError> {
-    let texts: BTreeMap<Uuid, Option<String>> = descriptions.iter().cloned().collect();
+    let texts: BTreeMap<Uuid, Option<String>> = files.descriptions.iter().cloned().collect();
     sqlx::query(
         "UPDATE messages SET \
              sender_only_edited_at = CASE WHEN $2::text IS NOT NULL \
@@ -1249,7 +1495,23 @@ async fn own_edit(
     .bind(sqlx::types::Json(&texts))
     .execute(&mut *tx)
     .await?;
-    let message = publish_own(&mut tx, server, user_id, message_id).await?;
+    let removed = remove_files(&mut tx, message_id, &files.removed)
+        .await?
+        .is_some();
+    if removed || content == Some("") {
+        require_something_left(&mut tx, message_id).await?;
+    }
+    let marked = attachments::mark_spoilers(&mut tx, message_id, &files.spoilers).await?;
+    let message = if removed || marked {
+        // DMs show their whole history.
+        let reader = Reader {
+            id: user_id,
+            from: None,
+        };
+        publish_shared(&mut tx, server, reader, message_id).await?
+    } else {
+        publish_own(&mut tx, server, user_id, message_id).await?
+    };
     tx.commit().await?;
     delivery::wake(state);
     Ok(message)
@@ -1271,14 +1533,7 @@ async fn publish_own(
         .bind(revision)
         .execute(&mut *tx)
         .await?;
-    let row = sqlx::query_as::<_, MessageRow>(MESSAGE_BY_ID_SQL)
-        .bind(message_id)
-        .bind(user_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    let mut message = Message::from(row);
-    message.attach(attachments::for_message(&mut *tx, message_id).await?);
+    let mut message = read_locked(tx, message_id, user_id).await?;
     // Own views live in DMs, which show their whole history.
     let reader = Some(Reader {
         id: user_id,
@@ -1492,6 +1747,11 @@ async fn persist_event(
         .execute(&mut *db)
         .await?;
     let mut shared = message.clone();
+    // Whether a reader sees the original's channel is theirs alone: each
+    // socket is given its own ([`forwards::origins`]).
+    if let Some(forward) = &mut shared.forward {
+        forward.origin = None;
+    }
     // The counts everyone reads; whom the event is about keeps their own view.
     if shared.poll.is_some() {
         shared.poll = polls::read(&mut *db, shared.id, None).await?;
@@ -1612,7 +1872,7 @@ async fn shared_view(
     own.edited_at = views.own_edited_at.or(views.edited_at);
     own.own_descriptions = views.own_descriptions.map(|texts| texts.0);
     own.own_descriptions();
-    previews::own_text_only(&mut own);
+    previews::as_written(&mut own);
     Ok(Some(serde_json::json!({
         "content": own.content,
         "edited_at": own.edited_at,
@@ -1845,6 +2105,16 @@ impl MessagingChannel {
         }
     }
 
+    /// Pinning has its own flag, which `manage_messages` includes (GEL-116);
+    /// in a DM both people pin.
+    pub(crate) fn require_pin(&self) -> Result<(), ApiError> {
+        match self {
+            Self::Server { member, .. } if member.can(Permission::ManageMessages) => Ok(()),
+            Self::Server { member, .. } => member.require(Permission::PinMessages),
+            Self::Dm { .. } => Ok(()),
+        }
+    }
+
     /// Whether links in the caller's messages get previews (GEL-329).
     pub(crate) fn embeds_links(&self) -> bool {
         match self {
@@ -1970,6 +2240,7 @@ macro_rules! readable_by {
         concat!("(NOT m.sender_only OR m.author_id = $", $n, ")")
     };
 }
+pub(crate) use readable_by;
 
 /// SQL condition: message `m` was written at or after the moment bound at
 /// `$n` (a nullable `timestamptz`, [`MessagingChannel::history_from`]):
@@ -2074,7 +2345,7 @@ async fn load_page(
 ) -> Result<MessagePage, ApiError> {
     let take = limit + 1;
     let rows = if let Some(cursor) = before {
-        let (at, id) = resolve_bound(db, channel_id, cursor, Bound::Before, "before").await?;
+        let (at, id) = resolve_bound(db, &[channel_id], cursor, Bound::Before, "before").await?;
         sqlx::query_as::<_, MessageRow>(concat!(
             "SELECT ",
             message_columns!("5"),
@@ -2095,7 +2366,7 @@ async fn load_page(
         .fetch_all(db)
         .await?
     } else if let Some(cursor) = after {
-        let (at, id) = resolve_bound(db, channel_id, cursor, Bound::After, "after").await?;
+        let (at, id) = resolve_bound(db, &[channel_id], cursor, Bound::After, "after").await?;
         let mut newer = sqlx::query_as::<_, MessageRow>(concat!(
             "SELECT ",
             message_columns!("5"),
@@ -2158,7 +2429,7 @@ async fn load_page(
 }
 
 #[derive(Clone, Copy)]
-enum Bound {
+pub(crate) enum Bound {
     Before,
     After,
 }
@@ -2166,10 +2437,10 @@ enum Bound {
 /// Turns a cursor into the exclusive `(created_at, id)` pair used in SQL.
 /// A `{time}|{id}` bound is used as-is — the row may already be gone.
 /// A bare id that does not exist is a field error, not an empty page
-/// with `has_more: false` (that would stop channel-local history).
-async fn resolve_bound(
+/// with `has_more: false` (that would stop the history or search).
+pub(crate) async fn resolve_bound(
     db: &PgPool,
-    channel_id: Uuid,
+    channels: &[Uuid],
     cursor: Cursor,
     bound: Bound,
     field: &'static str,
@@ -2178,10 +2449,10 @@ async fn resolve_bound(
         Cursor::Bound { at, id } => Ok((at, id)),
         Cursor::Id(id) => {
             let row: Option<(DateTime<Utc>, Uuid)> = sqlx::query_as(
-                "SELECT created_at, id FROM messages WHERE id = $1 AND channel_id = $2",
+                "SELECT created_at, id FROM messages WHERE id = $1 AND channel_id = ANY($2)",
             )
             .bind(id)
-            .bind(channel_id)
+            .bind(channels)
             .fetch_optional(db)
             .await?;
             row.ok_or_else(|| ApiError::Validation(FieldErrors::from([(field, "invalid")])))

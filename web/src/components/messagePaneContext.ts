@@ -1,7 +1,9 @@
 // Contexts and handles MessagePane shares with its rows and composer.
 
 import { createContext } from "react";
+import type { Mark } from "../bookmarks/api.ts";
 import { type SendAttempt } from "../messages/pending.ts";
+import type { Message } from "../messages/types.ts";
 import type { PaletteColor } from "../servers/types.ts";
 
 // Shows an answered message: in the list when it is loaded, else in its
@@ -22,11 +24,34 @@ export const FlagsToModerators = createContext(false);
  * which a message's copied link is built on; none outside a pane. */
 export const ConversationPath = createContext<string | null>(null);
 
+/** The pins of the conversation (GEL-116) and how to change one; none where
+ * the user may not, or until they are known. */
+export const Pinning = createContext<{
+  pinned: ReadonlySet<string>;
+  set: (message: Message, on: boolean) => void;
+} | null>(null);
+
+/** The account's saved messages (GEL-120) by id, and how to change them; none
+ * until they are known. */
+export const Bookmarking = createContext<{
+  marks: ReadonlyMap<string, Mark>;
+  save: (messageId: string) => void;
+  remove: (messageId: string) => void;
+  /** Asks when to remind of the message. */
+  remind: (messageId: string) => void;
+} | null>(null);
+
 /** Bans the author of a message who is no member of the server any more
  * (GEL-121): the moderator's, in a server channel; none elsewhere. */
 export const BanAuthor = createContext<
   ((author: { id: string; name: string }) => void) | null
 >(null);
+
+/** Opens the profile card of someone of the conversation (GEL-100); none
+ * outside a pane. */
+export const OpenProfile = createContext<((userId: string) => void) | null>(
+  null,
+);
 
 /** What a row that is not sent yet offers besides "Verwerfen". */
 export type AttemptActions = {
@@ -40,3 +65,9 @@ export type AttemptActions = {
 export const AttemptActionsContext = createContext<AttemptActions | null>(null);
 
 export type ComposerHandle = { takeBack: (attempt: SendAttempt) => void };
+
+/** Shows or closes what the conversation shared (GEL-148); none outside a
+ * pane's header. */
+export const ToggleDetails = createContext<
+  ((opener: HTMLElement) => void) | null
+>(null);

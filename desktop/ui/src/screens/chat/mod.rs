@@ -11,6 +11,8 @@ mod commands;
 mod composer;
 pub(crate) mod content;
 mod context;
+pub(crate) mod delete_question;
+mod details;
 mod draft_field;
 mod draft_look;
 mod emoji;
@@ -18,9 +20,11 @@ pub(crate) mod emoji_codes;
 mod emoji_tone;
 mod emoji_usage;
 mod field_menu;
+mod file_chips;
 mod files;
 pub(crate) mod format_bar;
 mod formatting;
+mod forward;
 mod gif;
 mod header;
 mod hold;
@@ -31,23 +35,29 @@ mod list_keys;
 pub mod markdown;
 mod mass_mention;
 pub(crate) mod mentions;
+mod message_keys;
 mod notice;
 pub(crate) mod own_emoji;
 mod pane;
 pub(crate) mod pictures;
+mod pins;
 mod place;
 pub(crate) mod player;
 pub(crate) mod poll;
 mod poll_dialogs;
+mod reaction_dialog;
 mod reactions;
 mod recorder_bar;
 mod row;
 pub(crate) mod schedule;
 mod search;
+mod search_filters;
+mod search_suggest;
 mod start_note;
 mod suggest;
 mod system;
 mod text_commands;
+pub mod text_file;
 pub mod time;
 mod time_dialog;
 
@@ -58,6 +68,7 @@ mod pages;
 use actions::{
     go_back, here, jump_to, pane_quick, row_action, settle_edit, settle_reply, voice_file,
 };
+use details::{DetailsAction, Panel};
 use overlays::overlays;
 #[cfg(test)]
 use overlays::{MenuEntry, MenuRights, menu_entries};
@@ -67,12 +78,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use egui::{Rect, Ui, pos2, vec2};
-use gelabber_client::{Client, ServerEmoji, TypingStyle};
+use gelabber_client::{Client, SearchScope, ServerEmoji, TypingStyle};
 use gelabber_i18n::{chat as texts, common};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::app::AppCtx;
+use crate::screens::settings::prefs;
 use crate::text::{Block, TextStyle};
 use crate::theme::Theme;
 use crate::widgets::{Presence, TYPING_DOTS, typing_dots};
@@ -99,6 +111,9 @@ struct ChatState {
     picker: emoji::PickerState,
     gif: gif::GifState,
     requests: Vec<ChatRequest>,
+    /// "Nachricht weiterleiten" (GEL-151); it stays when the reader goes on
+    /// to another conversation.
+    forward: Option<forward::ForwardDialog>,
     bootstrapped: bool,
     /// The DM page shown last and the frame it was shown in.
     dm_shown: Option<(Uuid, u64)>,
@@ -123,6 +138,9 @@ struct ChatState {
     /// "Geteilt"), per conversation.
     /// channel → the message to open at, and when it was asked for.
     jumps: HashMap<Uuid, (Uuid, std::time::Instant)>,
+    /// The search of the whole server a channel opens with, asked for
+    /// outside the chat (GEL-144): the channel, the field's text and when.
+    search_asked: Option<(Uuid, String, std::time::Instant)>,
     /// The channel a message link asked for that this account does not
     /// see, and the frame its notice was shown in.
     denied: Option<(Uuid, u64)>,
@@ -170,7 +188,7 @@ fn ensure_workspace(client: &Client, chat: &mut ChatState) {
         client.load_gif_status();
     }
     let (unknown, failed) = client.with_state(|s| {
-        let on = s.gifs.as_ref().is_some_and(|g| g.favourites);
+        let on = s.gifs.as_ref().is_some_and(|g| g.enabled);
         let unknown = on && s.gif_favourites.is_none();
         (
             unknown && s.op("gif_favourites").is_none(),
@@ -366,8 +384,11 @@ pub enum ChatRequest {
         server: Option<Uuid>,
         name: String,
     },
-    /// The DM header's person (`UserProfileDialog`).
+    /// The DM header's person or someone who reacted there
+    /// (`UserProfileDialog`).
     Profile { user: Uuid },
+    /// Someone of a server who reacted (`MemberProfileDialog`, GEL-100).
+    Member { server: Uuid, user: Uuid },
     /// The message menu's "Nachricht melden" (GEL-131): `name` is the
     /// author's.
     Report {
@@ -393,6 +414,13 @@ pub fn open_at(ctx: &egui::Context, channel: Uuid, message: Uuid) {
         .insert(channel, (message, std::time::Instant::now()));
 }
 
+/// Opens `channel` with the search of its whole server for what the member
+/// `username` wrote, when its page shows next (`requestSearch`).
+pub fn search_from(ctx: &egui::Context, channel: Uuid, username: &str) {
+    let text = search_filters::put("", search_filters::Key::From, username);
+    chat_state(ctx).lock().search_asked = Some((channel, text, std::time::Instant::now()));
+}
+
 /// Whether the page of `channel`, which the server does not list, says
 /// "Kein Zugriff": a message link asked for it, in this opening.
 fn denied(chat: &mut ChatState, channel: Uuid, frame: u64) -> bool {
@@ -408,14 +436,18 @@ fn denied(chat: &mut ChatState, channel: Uuid, frame: u64) -> bool {
     shown
 }
 
-/// Whether a request to open `channel` at a message waits (`peekMessageJump`):
-/// a voice channel's chat opens for it.
-pub fn jump_pending(ctx: &egui::Context, channel: Uuid) -> bool {
-    chat_state(ctx)
-        .lock()
-        .jumps
-        .get(&channel)
-        .is_some_and(|(_, at)| at.elapsed() < JUMP_TTL)
+/// Whether a request to open `channel` at a message (`peekMessageJump`) or
+/// with a search (`peekSearchRequest`) waits: a voice channel's chat opens
+/// for it.
+pub fn open_pending(ctx: &egui::Context, channel: Uuid) -> bool {
+    let chat = chat_state(ctx);
+    let chat = chat.lock();
+    let jump = chat.jumps.get(&channel).map(|(_, at)| at);
+    let search = chat.search_asked.as_ref();
+    let search = search.filter(|(c, ..)| *c == channel).map(|(.., at)| at);
+    jump.into_iter()
+        .chain(search)
+        .any(|at| at.elapsed() < JUMP_TTL)
 }
 
 /// Requests since the last call, for whoever draws those dialogs.
@@ -456,6 +488,9 @@ struct Conversation {
     /// Delete others' messages and take their reactions off (GEL-149):
     /// `manage_messages` in a server, never in a DM.
     can_moderate: bool,
+    /// Pin and unpin messages (GEL-116): `Server::may_pin` in a server,
+    /// both people in a DM one can write in.
+    can_pin: bool,
     /// `moderate_members` in a server: the message menu bans the author of
     /// a message who is no member any more (GEL-121).
     can_ban: bool,
@@ -531,6 +566,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         .is_none_or(|(c, f)| c != channel || f + 1 < frame);
     if fresh {
         chat.panes.insert(channel, PaneState::default());
+        attachments::cover_again(ui.ctx());
         chat.contexts.remove(&channel);
         // So do the search and its hits.
         chat.searches.remove(&channel);
@@ -560,6 +596,19 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         let from = (!fresh).then(|| here(chat, channel, ui.input(|i| i.time)));
         jump_to(chat, client, channel, id, from);
     }
+    // A server before v0.24 has no pins: no button, no menu entry (remove in
+    // v0.25).
+    let pins = client.http().can_pin().then(|| {
+        let (asked, unseen) = client.with_state(|s| {
+            let pins = s.pins.get(&channel);
+            let asked = pins.is_some() || s.op(&format!("pins:{channel}")).is_some();
+            (asked, pins.is_some_and(|pins| pins.unseen))
+        });
+        if fresh || !asked {
+            client.load_pins(channel);
+        }
+        unseen
+    });
     let me = client
         .with_state(|s| s.me().map(|u| u.id))
         .unwrap_or_default();
@@ -604,6 +653,28 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     // Header.
     let search_state = chat.searches.entry(channel).or_default();
     search_state.settle();
+    let field = header::search_id(channel);
+    if let Some((_, text, at)) = chat.search_asked.take_if(|(c, ..)| *c == channel)
+        && at.elapsed() < JUMP_TTL
+    {
+        search_state.open(ui, channel, text);
+        // The field takes what is typed next, not the composer.
+        chat.composers.entry(channel).or_default().open_focus = false;
+    }
+    search_state.focus_opened(ui.ctx(), channel);
+    let people = search_people(client, &conv);
+    let mut written = search_state.has_filters()
+        && search_state
+            .suggest
+            .keys(ui, field, &mut search_state.text, &people);
+    let panel = chat
+        .panes
+        .get(&channel)
+        .and_then(|p| p.panel.as_ref())
+        .filter(|_| !search_state.active(ui.input(|i| i.time)));
+    let pins_open = matches!(panel, Some(Panel::Pins(_)));
+    let details_open = matches!(panel, Some(Panel::Details(_)));
+    details::settle(client, channel, details_open);
     let title = match &conv.peer {
         Some(peer) => header::Title::Dm {
             name: &peer.name,
@@ -631,11 +702,44 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         // Beside a voice channel's chat the stage's header has the toggle.
         conv.server.is_some() && conv.voice_chat.is_none(),
         conv.muted,
+        pins.map(|unseen| header::PinsButton {
+            on: pins_open,
+            unseen,
+        }),
+        // A server before v0.24 lists nothing shared (remove in v0.25).
+        client.http().shared_lists().then_some(details_open),
         &mut search_state.text,
         app.images,
     );
     if head.search_changed {
+        search_state.suggest.typed();
+        written = true;
+    }
+    if search_state.has_filters() {
+        written |= search_state.suggest.show(
+            ui,
+            app.images,
+            field,
+            head.search_rect,
+            &mut search_state.text,
+            &people,
+        );
+    }
+    if written {
         search_state.changed(ui.input(|i| i.time));
+    }
+    search_state.read(&people);
+    let in_field = ui.memory(|m| m.has_focus(field));
+    search_state.ask(head.search_wide, in_field);
+    if head.pins_clicked {
+        search_state.text.clear();
+        let pane = chat.panes.entry(channel).or_default();
+        pane.panel = (!pins_open).then(|| Panel::Pins(Default::default()));
+    }
+    if head.details_clicked {
+        search_state.text.clear();
+        let pane = chat.panes.entry(channel).or_default();
+        pane.panel = (!details_open).then(|| Panel::Details(Default::default()));
     }
     if head.bell_clicked {
         chat.requests.push(ChatRequest::Notifications {
@@ -721,8 +825,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         held: conv.held.as_deref(),
         preview: conv.preview_writes,
         can_send_files: conv.can_send_files,
-        // A server before v0.23 has no polls; remove the flag in v0.24.
-        polls: client.http().polls() && conv.request.is_none(),
+        polls: conv.request.is_none(),
+        mark_spoilers: client.http().attachment_spoilers(),
         gifs,
         images: app.images,
         members: &conv.members,
@@ -828,13 +932,54 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     {
         chat.contexts.remove(&channel);
     }
+    let showing_panel = !searching && pane_state.panel.is_some();
     let in_context = chat
         .contexts
         .get(&channel)
         .is_some_and(|x| x.query.is_some() == searching);
     let mut list_actions = Vec::new();
     let mut context_actions = Vec::new();
-    if in_context {
+    if showing_panel {
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
+        child.set_clip_rect(list_rect.intersect(ui.clip_rect()));
+        let input = pins::PinsInput {
+            client,
+            channel,
+            names: &names,
+            channels: &channels,
+            images: app.images,
+            now,
+            fold: conv.server.is_some(),
+            can_pin: conv.can_pin,
+            spoilers_shown: prefs::get(ui.ctx()).spoilers.shown(conv.can_moderate),
+        };
+        let pane = chat.panes.entry(channel).or_default();
+        let action = match &mut pane.panel {
+            Some(Panel::Pins(state)) => pins::show(&mut child, list_rect, state, &input),
+            Some(Panel::Details(state)) => {
+                let has_pins = pins.is_some();
+                match details::show(&mut child, list_rect, state, &input, app.call, has_pins) {
+                    Some(DetailsAction::Pins(action)) => Some(action),
+                    Some(DetailsAction::Row(row)) => {
+                        list_actions.push(ListAction::Row(row));
+                        None
+                    }
+                    None => None,
+                }
+            }
+            None => None,
+        };
+        match action {
+            Some(pins::PinsAction::Close) => close_panel(ui, pane, channel),
+            Some(pins::PinsAction::Jump(id)) => {
+                let from = here(chat, channel, ui.input(|i| i.time));
+                jump_to(chat, client, channel, id, Some(from));
+            }
+            Some(pins::PinsAction::Unpin(id)) => client.set_pin(channel, id, false),
+            Some(pins::PinsAction::Reload) => client.load_pins(channel),
+            None => {}
+        }
+    } else if in_context {
         let state = client.state();
         let input = ListInput {
             channel,
@@ -881,25 +1026,57 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         let s = chat.searches.get_mut(&channel).expect("search state");
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
         child.set_clip_rect(list_rect.intersect(ui.clip_rect()));
+        let place = search::Place {
+            channel,
+            all: (!conv.preview).then(|| conv.server.map_or(SearchScope::Dms, SearchScope::Server)),
+            fold: conv.server.is_some(),
+            spoilers_shown: prefs::get(ui.ctx()).spoilers.shown(conv.can_moderate),
+        };
+        let names = match conv.server {
+            Some(_) => names.clone(),
+            None => client.with_state(|s| {
+                let peers = s.dms.iter().map(|dm| &dm.peer);
+                let peers = peers.map(|p| Member::person(p.id, p.shown_name().to_owned()));
+                let mut all = mentions::names(&peers.collect::<Vec<_>>());
+                all.extend(names.clone());
+                all
+            }),
+        };
         match search::show(
             &mut child,
             list_rect,
             client,
-            channel,
+            &place,
             s,
             (&names, &roles, &channels, own),
             me,
             now,
+            (&people, app.images, app.call),
         ) {
+            Some(search::SearchAction::Media(media)) => {
+                list_actions.push(ListAction::Row(RowAction::Media(media)));
+            }
             Some(search::SearchAction::Close) => {
                 s.text.clear();
                 ui.memory_mut(|m| m.request_focus(header::search_id(channel)));
             }
-            // A hit always opens in its context.
-            Some(search::SearchAction::Open(id)) => {
+            Some(search::SearchAction::Open {
+                channel: of,
+                message,
+            }) if of == channel => {
                 let query = s.text.trim().to_owned();
                 chat.contexts
-                    .insert(channel, context::ContextState::new(id, Some(query)));
+                    .insert(channel, context::ContextState::new(message, Some(query)));
+            }
+            Some(search::SearchAction::Open {
+                channel: of,
+                message,
+            }) => {
+                chat.jumps.insert(of, (message, std::time::Instant::now()));
+                app.nav.navigate(&match conv.server {
+                    Some(server) => crate::screens::shell::overview::chat_path(client, server, of),
+                    None => format!("/d/{of}"),
+                });
             }
             None => {}
         }
@@ -1213,7 +1390,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     }
 
     let overlay_open = overlay_open(ui.ctx(), chat, channel);
-    overlays(ui, app, &conv, chat, me);
+    overlays(ui, app, &conv, chat, me, &names, &channels);
     // Esc in a voice channel's empty composer goes back to the stage
     // (design review F8): covering it, the chat closes; beside it, the
     // focus goes to the stage's Chat button. A draft, a file or a reply
@@ -1243,7 +1420,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             }
         }
     }
-    // Esc nobody else used marks the conversation read; Shift+Esc the
+    // Esc nobody else used closes the panel, or marks the conversation
+    // read; Shift+Esc the
     // server, with the menu's notice and its "Rückgängig" (GEL-225). Not
     // while the search hits are shown, as on the web.
     if !overlay_open && !searching {
@@ -1258,6 +1436,10 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             }
         });
         if esc {
+            if showing_panel {
+                close_panel(ui, chat.panes.entry(channel).or_default(), channel);
+                return head.close_clicked || leave;
+            }
             match (shift, conv.server) {
                 (true, Some(server)) => {
                     let name = client
@@ -1279,6 +1461,13 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     head.close_clicked || leave
 }
 
+/// Back from the pin list or the details, the keyboard on its button.
+fn close_panel(ui: &Ui, pane: &mut PaneState, channel: Uuid) {
+    if let Some(panel) = pane.panel.take() {
+        ui.memory_mut(|m| m.request_focus(panel.button(channel)));
+    }
+}
+
 /// Whether a menu, picker, dialog or popover of the page or over it is open:
 /// it owns the keys.
 fn overlay_open(ctx: &egui::Context, chat: &ChatState, channel: Uuid) -> bool {
@@ -1287,13 +1476,16 @@ fn overlay_open(ctx: &egui::Context, chat: &ChatState, channel: Uuid) -> bool {
     pane.is_some_and(|p| {
         p.menu.is_some()
             || p.lightbox.is_some()
+            || p.text_view.is_some()
             || p.alt.is_some()
             || p.edit_ui.time.is_some()
             || p.picker.is_some()
             || p.edit_ui.emoji_open
             || p.confirm_delete.is_some()
+            || p.confirm_pin.is_some()
             || p.confirm_end_poll.is_some()
             || p.poll_voters.is_some()
+            || p.reactors.is_some()
     }) || composer.is_some_and(|c| {
         c.alt.is_some() || c.time.is_some() || c.poll.is_some() || c.gif_open || c.emoji_open
     })
@@ -1302,6 +1494,26 @@ fn overlay_open(ctx: &egui::Context, chat: &ChatState, channel: Uuid) -> bool {
         // So does a menu or popover, also one drawn after the page (the
         // call bar's), as Popover.tsx stops the key on the web.
         || crate::widgets::popover::any_open(ctx)
+}
+
+/// Whom a filter of the search can name: the server's members, or whoever
+/// has a DM with the reader, and the reader.
+fn search_people(client: &Client, conv: &Conversation) -> Vec<Member> {
+    let here = conv.members.iter().filter(|m| m.is_person()).cloned();
+    if conv.server.is_some() {
+        return here.collect();
+    }
+    client.with_state(|s| {
+        let peers = s.dms.iter().map(|dm| &dm.peer);
+        let me = here.filter(|m| !s.dms.iter().any(|dm| dm.peer.id == m.id));
+        let peers = peers.filter(|peer| !peer.deleted).map(|peer| {
+            Member::person(peer.id, peer.name.clone()).with_face(mentions::Face {
+                username: None,
+                avatar: peer.avatar_url.clone(),
+            })
+        });
+        me.chain(peers).collect()
+    })
 }
 
 /// GEL-213: Umschalt+Bild↑ to the first unread message, Umschalt+Bild↓ and
@@ -1346,7 +1558,10 @@ fn conversation_keys(ui: &Ui, chat: &mut ChatState, channel: Uuid) {
     chat.contexts.remove(&channel);
     let pane = chat.panes.entry(channel).or_default();
     match jump {
-        pane::Jump::FirstUnread => pane.to_unread = true,
+        pane::Jump::FirstUnread => {
+            pane.panel = None;
+            pane.to_unread = true;
+        }
         pane::Jump::Latest => pane.go_latest(),
     }
 }
@@ -1385,9 +1600,19 @@ pub(crate) fn paint_typing(ui: &Ui, rect: Rect, text: &str, style: Option<Typing
 }
 
 #[cfg(test)]
+mod tests_bookmarks;
+#[cfg(test)]
+mod tests_details;
+#[cfg(test)]
+mod tests_edits;
+#[cfg(test)]
+mod tests_forwards;
+#[cfg(test)]
 mod tests_gifs;
 #[cfg(test)]
 mod tests_helpers;
+#[cfg(test)]
+mod tests_images;
 #[cfg(test)]
 mod tests_jumps;
 #[cfg(test)]
@@ -1395,9 +1620,17 @@ mod tests_links;
 #[cfg(test)]
 mod tests_moderation;
 #[cfg(test)]
+mod tests_pins;
+#[cfg(test)]
 mod tests_polls;
 #[cfg(test)]
+mod tests_reactions;
+#[cfg(test)]
 mod tests_schedule;
+#[cfg(test)]
+mod tests_search;
+#[cfg(test)]
+mod tests_text_files;
 #[cfg(test)]
 mod tests_uploads;
 #[cfg(test)]

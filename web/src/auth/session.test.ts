@@ -341,7 +341,6 @@ describe("session store", () => {
       email: "ada@example.com",
       password: "password123",
       resend_confirmation: true,
-      mfa: true,
     });
     await login("ada@example.com", "password123", {
       resendConfirmation: false,
@@ -350,7 +349,6 @@ describe("session store", () => {
       email: "ada@example.com",
       password: "password123",
       resend_confirmation: false,
-      mfa: true,
     });
   });
 
@@ -1640,7 +1638,6 @@ describe("sign-in through a provider", () => {
       name: "Ada",
       username: "ada",
       locale: "de",
-      mfa: true,
       accept_terms: true,
       age_confirmed: false,
     });

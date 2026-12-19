@@ -1,4 +1,3 @@
-import { useRouter, type AnyRouter } from "@tanstack/react-router";
 import {
   Fragment,
   useCallback,
@@ -23,6 +22,8 @@ import type { ServerEmoji } from "../servers/types.ts";
 import { isPlainClick } from "../components/plainClick.ts";
 import { copyText } from "../servers/clipboard.ts";
 import { ownOrigin, parseAppLink } from "./appLinks.ts";
+import { useOpenInApp } from "./useOpenInApp.ts";
+import { CodeText } from "./CodeText.tsx";
 import { codeTokens } from "./codeTokens.ts";
 import { emojiRuns, isJumbo } from "./emojiText.ts";
 import { confirmLeaving } from "./externalLinks.tsx";
@@ -35,6 +36,7 @@ import {
   type ListItem,
 } from "./markdown.ts";
 import { markMatches } from "./searchTerms.ts";
+import { useSpoilersShown } from "./spoilers.ts";
 
 export type MentionPart =
   | { type: "mention"; userId: string }
@@ -50,8 +52,8 @@ export type MentionRenderer = (
 /**
  * A message's text with its markdown (#250). `interactive={false}` is for
  * places that are themselves a button, like search hits: links and the copy
- * button turn into plain text there and spoilers stay hidden. `highlight`
- * marks these words (lower-cased, `searchTerms`) in the text outside
+ * button turn into plain text there and spoilers open on no click. `highlight`
+ * marks these words (lower-cased) in the text outside
  * spoilers, code and links. Interactive content draws a message of only
  * emoji large and names each emoji in its text on hover (GEL-177). A
  * server's own emoji is a picture where the server around it has it
@@ -81,21 +83,7 @@ export function MessageContent({
   const locale = useCurrentLocale();
   const emojiTitle = useEmojiTitles();
   const loadTitles = useCallback(() => void loadEmojiTitles(locale), [locale]);
-  // Not there where the text is drawn outside the app (tests).
-  const router = useRouter({ warn: false }) as AnyRouter | undefined;
-  const openInApp = useCallback(
-    (path: string) => {
-      if (!router) return false;
-      const { pathname } = router.state.location;
-      // A message of this conversation: no second entry of the same page.
-      void router.navigate({
-        href: path,
-        replace: path.split(/[?#]/)[0] === pathname,
-      });
-      return true;
-    },
-    [router],
-  );
+  const openInApp = useOpenInApp();
   // The same elements while nothing changed: a list re-renders its rows on
   // every new message, and React then skips this text instead of building
   // it again, with a span for each emoji (GEL-522).
@@ -231,6 +219,17 @@ function renderBlock(block: Block, key: number, ctx: Ctx): ReactNode {
       );
     case "list":
       return renderList(block.start, block.items, key, ctx);
+    case "spoiler":
+      return (
+        <Spoiler
+          key={key}
+          block
+          ctx={ctx}
+          render={(inside) =>
+            block.blocks.map((inner, n) => renderBlock(inner, n, inside))
+          }
+        />
+      );
     case "codeblock":
       return (
         <CodeBlock
@@ -310,16 +309,8 @@ function renderInline(nodes: Inline[], ctx: Ctx): ReactNode[] {
         return (
           <Spoiler
             key={key}
-            interactive={ctx.interactive}
-            render={(hidden) =>
-              renderInline(node.children, {
-                ...ctx,
-                highlight: NO_TERMS,
-                hidden,
-                // Emoji stay unnamed until the spoiler is revealed.
-                emojiTitle: hidden ? noTitle : ctx.emojiTitle,
-              })
-            }
+            ctx={ctx}
+            render={(inside) => renderInline(node.children, inside)}
           />
         );
       case "code":
@@ -431,46 +422,64 @@ function linkTarget(href: string, ctx: Ctx) {
 }
 
 function Spoiler({
-  interactive,
+  block = false,
+  ctx,
   render,
 }: {
-  interactive: boolean;
-  /** The content, `hidden` while not revealed. */
-  render: (hidden: boolean) => ReactNode;
+  /** It holds whole blocks: one around a code block. */
+  block?: boolean;
+  ctx: Ctx;
+  /** The content, drawn with the context inside the spoiler. */
+  render: (inside: Ctx) => ReactNode;
 }) {
   const t = useT(chat);
-  const [shown, setShown] = useState(false);
-  if (!interactive)
-    return <span className="lr-md-spoiler">{render(true)}</span>;
+  const [clicked, setClicked] = useState(false);
+  const shown = useSpoilersShown() || clicked;
+  const content = render({
+    ...ctx,
+    highlight: NO_TERMS,
+    hidden: !shown,
+    // Emoji stay unnamed until the spoiler is revealed.
+    emojiTitle: shown ? ctx.emojiTitle : noTitle,
+  });
+  const className = [
+    "lr-md-spoiler",
+    block ? "is-block" : "",
+    shown ? "lr-md-spoiler-shown" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  if (!ctx.interactive) return <span className={className}>{content}</span>;
+  const Tag = block ? "div" : "span";
   // One element before and after revealing: it keeps the keyboard focus
   // (tabIndex -1) instead of dropping it to the page.
   return (
-    <span
-      className={`lr-md-spoiler${shown ? " lr-md-spoiler-shown" : ""}`}
+    <Tag
+      className={className}
       role={shown ? undefined : "button"}
       tabIndex={shown ? -1 : 0}
       aria-label={shown ? undefined : t("content.showSpoilerLabel")}
       onClick={(event) => {
         if (shown) return;
         event.stopPropagation();
-        setShown(true);
+        setClicked(true);
       }}
       onKeyDown={(event) => {
         if (!shown && (event.key === "Enter" || event.key === " ")) {
           event.preventDefault();
-          setShown(true);
+          setClicked(true);
         }
       }}
     >
       {shown ? (
-        render(false)
+        content
       ) : (
         // Links inside stay out of reach, by keyboard too, until revealed.
-        <span aria-hidden inert>
-          {render(true)}
-        </span>
+        <Tag aria-hidden inert>
+          {content}
+        </Tag>
       )}
-    </span>
+    </Tag>
   );
 }
 
@@ -490,16 +499,7 @@ function CodeBlock({
   // Plain spans, built again only when the code changes, as the rest of the
   // message's text is.
   const code = useMemo(
-    () =>
-      codeTokens(lang, text).map(({ kind, text }, n) =>
-        kind ? (
-          <span key={n} className={`lr-code-${kind}`}>
-            {text}
-          </span>
-        ) : (
-          text
-        ),
-      ),
+    () => <CodeText tokens={codeTokens(lang, text)} />,
     [lang, text],
   );
   useEffect(() => {

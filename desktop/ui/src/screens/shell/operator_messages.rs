@@ -18,6 +18,7 @@ use crate::icons::{self, Icon};
 use crate::route::Route;
 use crate::screens::chat::content::{self, ContentAction, Mentions};
 use crate::screens::chat::time;
+use crate::screens::settings::prefs;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, over};
 use crate::widgets::tooltip::{Side, Tooltip};
@@ -376,8 +377,9 @@ fn row(
         mention_roles: &[],
         replied: None,
         own: None,
+        spoilers_shown: prefs::get(ui.ctx()).spoilers.shown(false),
     };
-    let laid = content::layout(ui, &message.content, column, &mentions, revealed, false);
+    let laid = content::layout(ui, &message.content, column, &mentions, revealed, None);
     let name = line(ui, title, NAME, c.text, column);
     let when = Block::single(
         ui,

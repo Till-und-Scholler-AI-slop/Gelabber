@@ -1,60 +1,54 @@
 //! What a message carries besides text (components/Attachments.tsx,
 //! imageBox.ts, download.ts, GifPicker.tsx `GifMessageButton`,
 //! LinkPreviews.tsx; chat.css `.lr-attachments`, `.lr-gif`, `.lr-preview`):
-//! pictures (or the box saying one did not load), text files as a preview
-//! to open, audio with a player (`player`), every other file as a download,
-//! GIFs and link previews, each sized before its image arrives. Video has no
-//! player here: it is a download, as on the web where the browser cannot
-//! play it, and a direct video or audio link (GEL-159) opens in the system
-//! browser.
+//! pictures (or the box saying one did not load), text files as a card with
+//! their first lines (`text_file`), audio with a player (`player`), every
+//! other file as a download, GIFs and link previews, each sized before its
+//! image arrives. Video has no player here: it is a download, as on the web
+//! where the browser cannot play it, and a direct video or audio link
+//! (GEL-159) opens in the system browser.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use gelabber_call::Call;
 use gelabber_client::store::UploadState;
-use gelabber_client::{Attachment, Gif, LinkPreview, PreviewKind};
+use gelabber_client::{Attachment, Author, Gif, LinkPreview, Message, PreviewKind, Timestamp};
 use gelabber_i18n::{chat as texts, common};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::icons::{self, Icon};
-use crate::images::{Fit, ImageState, Images, MAX_PIXELS, TextState, cover_uv};
+use crate::images::{Fit, ImageState, Images, MAX_PIXELS, cover_uv};
 use crate::text::{Block, TextStyle};
-use crate::theme::{Theme, corner, mix};
+use crate::theme::{Colors, Theme, contrast, corner, mix};
+use crate::widgets::tooltip::{Side, Tooltip};
 
 use super::pictures::{self, PICTURE_BOX, UNKNOWN_BOX_HEIGHT};
 use super::player::{self, AudioAction, FilePlayer, VoiceRow};
+use super::text_file::{self, TextCard};
 
-/// `TEXT_PREVIEW_MAX`: larger text files are plain downloads.
-const TEXT_PREVIEW_MAX: i64 = 100 * 1024;
 /// `DOWNLOAD_STARTED_MS`.
 const DOWNLOAD_STARTED: f64 = 4.0;
-/// `.lr-attachment-file` and the text summary: padding 7, a 13px line.
-const FILE_H: f32 = 35.5;
+/// `.lr-attachment-file` and a text card's head: padding 7, a 13px line.
+pub(super) const FILE_H: f32 = 35.5;
 /// What [`FILE_H`] adds to the name's line or lines.
 const FILE_PAD: f32 = FILE_H - 13.0 * 1.5;
 /// How much further in the name of an audio file starts: its button is
 /// wider than the paperclip.
 const PLAYER_INDENT: f32 = 6.0;
-const FILE_STYLE: TextStyle = TextStyle::new(13.0, 600.0, 1.5);
-const SIZE_STYLE: TextStyle = TextStyle::new(11.0, 400.0, 1.5);
-const STATE_STYLE: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
-/// `line-height: 1.45` on the `<pre>`; the `<code>` in it, in another monospace
-/// font, makes each line 19.2px in Chromium.
-const PRE_STYLE: TextStyle = TextStyle::new(12.5, 400.0, 19.2 / 12.5);
+pub(super) const FILE_STYLE: TextStyle = TextStyle::new(13.0, 600.0, 1.5);
+pub(super) const SIZE_STYLE: TextStyle = TextStyle::new(11.0, 400.0, 1.5);
+/// `.lr-spoiler-label`.
+const SPOILER_STYLE: TextStyle = TextStyle::new(13.0, 700.0, 1.5);
+pub(super) const STATE_STYLE: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
 
 pub fn is_image(content_type: &str) -> bool {
     matches!(
         content_type,
         "image/jpeg" | "image/png" | "image/gif" | "image/webp"
     )
-}
-
-/// `isTextType`.
-pub fn is_text(content_type: &str) -> bool {
-    content_type.starts_with("text/") || content_type == "application/json"
 }
 
 /// `formatSize` ([`crate::rules::format_size`]) of a size the server sent.
@@ -143,10 +137,11 @@ fn paint_progress(ui: &Ui, rect: Rect, radius: f32, state: UploadState) {
 
 /// What a click on a piece asks for.
 pub enum MediaAction {
-    /// Open a picture large (a URL the image cache knows).
-    Open(String, String),
-    /// Open a message's pictures large, at the one clicked.
-    Gallery(Vec<Picture>, usize),
+    /// Open a picture large, with the message's others to step through.
+    Open(Lightbox),
+    /// A right click on a file: the message's menu, with what it offers for
+    /// the file (GEL-132).
+    Menu(Box<Attachment>),
     /// Write or change the alt text of a picture of my message (#575).
     EditAlt {
         message: Uuid,
@@ -160,6 +155,12 @@ pub enum MediaAction {
     Download { url: String, name: String },
     /// Play, pause or go through an audio file.
     Audio(Uuid, AudioAction),
+    /// Show more of a text file's lines in its card, or fewer again.
+    ExpandText(Uuid, bool),
+    /// Open a text file large.
+    OpenText(Box<Attachment>),
+    /// Take every link preview off this message, for good.
+    RemovePreviews(Uuid),
 }
 
 impl MediaAction {
@@ -167,6 +168,56 @@ impl MediaAction {
         Self::Download {
             url: download_url(att.id),
             name: att.filename.clone(),
+        }
+    }
+
+    /// As asked for in `message`, which the viewer's bar is about.
+    pub fn of(self, message: &Message) -> Self {
+        let at = message.created_at;
+        self.sent(Sender::new(
+            message.channel_id,
+            message.id,
+            &message.author,
+            at,
+        ))
+    }
+
+    /// [`Self::of`] where only the message's sender is known.
+    pub(super) fn sent(mut self, from: Sender) -> Self {
+        if let Self::Open(view) = &mut self {
+            view.from = Some(from);
+        }
+        self
+    }
+}
+
+/// A right click on the file drawn in `rect`, also on what lies over it; one
+/// still on its way up has nothing to copy or save.
+pub(super) fn file_menu(ui: &Ui, rect: Rect, att: &Attachment) -> Option<MediaAction> {
+    (!att.id.is_nil()
+        && ui.input(|i| i.pointer.secondary_clicked())
+        && ui.rect_contains_pointer(rect))
+    .then(|| MediaAction::Menu(Box::new(att.clone())))
+}
+
+/// Who sent the pictures of the viewer, when, and with which message.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sender {
+    pub channel: Uuid,
+    pub message: Uuid,
+    pub name: String,
+    pub avatar: Option<String>,
+    pub at: Timestamp,
+}
+
+impl Sender {
+    pub(super) fn new(channel: Uuid, message: Uuid, author: &Author, at: Timestamp) -> Self {
+        Self {
+            channel,
+            message,
+            name: author.shown_name().to_owned(),
+            avatar: author.avatar_url.clone(),
+            at,
         }
     }
 }
@@ -185,6 +236,14 @@ pub struct Picture {
     pub alt: Option<String>,
 }
 
+impl Picture {
+    /// Whether it is a file of a message, whose address can be copied and
+    /// which is served as a download; a preview's picture is neither.
+    fn is_attachment(&self) -> bool {
+        self.url.starts_with("/api/attachments/")
+    }
+}
+
 /// The lightbox (components/ImageLightbox.tsx): the pictures it steps
 /// through, the one shown, and how far it is zoomed in (1 = fitted).
 #[derive(Clone, Debug, PartialEq)]
@@ -194,6 +253,8 @@ pub struct Lightbox {
     pub zoom: f32,
     /// The picture's centre moved away from the stage's, in points.
     pub pan: Vec2,
+    /// The message it was opened in; none outside messages.
+    pub from: Option<Sender>,
 }
 
 impl Lightbox {
@@ -204,6 +265,7 @@ impl Lightbox {
             index,
             zoom: 1.0,
             pan: Vec2::ZERO,
+            from: None,
         }
     }
 
@@ -315,31 +377,17 @@ pub fn take_download_errors(ctx: &egui::Context) -> Vec<String> {
     std::mem::take(&mut *download_errors(ctx).lock())
 }
 
-/// What the attachments remember between frames: open text previews, and
-/// when a download link was last pressed.
+/// What the attachments remember between frames: when a download link was
+/// last pressed, and what plays.
 #[derive(Default)]
 struct Shown {
-    open: HashMap<Uuid, bool>,
     started: HashMap<Uuid, f64>,
     /// GIF messages the reader started or stopped (`chosen`).
     gifs: HashMap<Uuid, bool>,
     /// Animated preview pictures the reader started or stopped (GEL-159).
     pictures: HashMap<egui::Id, bool>,
-    /// How far each open text preview is scrolled.
-    scroll: HashMap<Uuid, Vec2>,
-    /// The text preview under the pointer and the frame it was drawn in.
-    wheel: Option<(Rect, bool, bool, u64)>,
-}
-
-/// Whether a text preview under `pointer` takes a wheel of `delta_y`:
-/// it scrolls until its end, then the list does (scroll chaining).
-pub fn takes_wheel(ctx: &egui::Context, pointer: Pos2, delta_y: f32) -> bool {
-    let frame = ctx.cumulative_frame_nr();
-    shown(ctx).lock().wheel.is_some_and(|(rect, up, down, f)| {
-        f + 1 >= frame
-            && rect.contains(pointer)
-            && ((delta_y > 0.0 && up) || (delta_y < 0.0 && down))
-    })
+    /// The spoilers the reader opened in this view (`spoiler_id`, GEL-112).
+    revealed: HashSet<egui::Id>,
 }
 
 fn shown(ctx: &egui::Context) -> Arc<Mutex<Shown>> {
@@ -349,6 +397,49 @@ fn shown(ctx: &egui::Context) -> Arc<Mutex<Shown>> {
         })
         .clone()
     })
+}
+
+fn spoiler_id(file: Uuid) -> egui::Id {
+    egui::Id::unique(("spoiler", file))
+}
+
+fn preview_id(message: Uuid, url: &str) -> egui::Id {
+    egui::Id::unique(("spoiler-preview", message, url))
+}
+
+fn hidden(ctx: &egui::Context, id: egui::Id) -> bool {
+    !shown(ctx).lock().revealed.contains(&id)
+}
+
+/// Whether `att` is a spoiler that still needs its click.
+pub(super) fn covered(ctx: &egui::Context, att: &Attachment, spoilers_shown: bool) -> bool {
+    att.spoiler && !spoilers_shown && hidden(ctx, spoiler_id(att.id))
+}
+
+/// [`covered`] of the card of a link in `message`.
+pub(super) fn preview_covered(
+    ctx: &egui::Context,
+    message: Uuid,
+    preview: &LinkPreview,
+    spoilers_shown: bool,
+) -> bool {
+    preview.spoiler && !spoilers_shown && link_covered(ctx, message, &preview.url)
+}
+
+/// Whether the spoiler link to `url` in `message`, or its card, still needs
+/// its click.
+pub(super) fn link_covered(ctx: &egui::Context, message: Uuid, url: &str) -> bool {
+    hidden(ctx, preview_id(message, url))
+}
+
+fn reveal(ctx: &egui::Context, ids: impl IntoIterator<Item = egui::Id>) {
+    shown(ctx).lock().revealed.extend(ids);
+    ctx.request_repaint();
+}
+
+/// A conversation opened afresh covers its spoilers again.
+pub(super) fn cover_again(ctx: &egui::Context) {
+    shown(ctx).lock().revealed.clear();
 }
 
 /// `useDownload`: whether the link of `id` says "Download gestartet".
@@ -399,9 +490,16 @@ enum Piece {
         att: Attachment,
         size: Vec2,
     },
+    /// A single picture that is a spoiler, in its box.
+    CoveredPicture {
+        id: Uuid,
+        size: Vec2,
+        upload: Option<UploadState>,
+    },
+    CoveredFile(CoveredFile),
     File(Box<FilePiece>),
     Voice(Box<VoiceRow>),
-    Text(Box<TextPiece>),
+    Text(Box<TextCard>),
 }
 
 struct Cell {
@@ -410,6 +508,17 @@ struct Cell {
     /// Relative to the mosaic's top left corner.
     rect: Rect,
     upload: Option<UploadState>,
+    /// The spoilers a click on it reveals; it is covered while there are
+    /// any. The last tile also stands for the pictures past it.
+    covers: Vec<Uuid>,
+}
+
+/// The row of a spoiler not yet revealed: nothing of the file.
+struct CoveredFile {
+    id: Uuid,
+    label: Block,
+    upload: Option<Upload>,
+    size: Vec2,
 }
 
 struct FilePiece {
@@ -425,24 +534,6 @@ struct FilePiece {
     player: Option<FilePlayer>,
 }
 
-struct TextPiece {
-    att: Attachment,
-    name: Block,
-    size: Block,
-    upload: Option<Upload>,
-    width: f32,
-    open: bool,
-    body: TextBody,
-}
-
-enum TextBody {
-    Closed,
-    /// "Vorschau wird geladen…" or "Vorschau nicht verfügbar." with the link.
-    State(Block, bool),
-    /// The text (at most 320 high, scrolling) and "Herunterladen".
-    Text(Block, f32),
-}
-
 /// Laid-out attachments: pieces at y offsets inside a column.
 pub struct Media {
     pieces: Vec<(f32, Piece)>,
@@ -450,6 +541,10 @@ pub struct Media {
     /// My sent message: its pictures' alt texts can be changed (#575).
     editable: Option<Uuid>,
 }
+
+/// A search hit's single picture and its mosaic, at most.
+const SMALL_BOX: f32 = 160.0;
+const SMALL_GRID: f32 = 200.0;
 
 /// The box of a single picture (`imageFit`, the 1px border inside it)
 /// and whether it is cropped: the server's size, else the one measured.
@@ -490,20 +585,69 @@ fn failed(ui: &Ui, images: &Images, att: &Attachment, url: &str) -> bool {
     !att.id.is_nil() && images.failed(ui.ctx(), url, Fit::Inline)
 }
 
-/// Lays out `attachments` in a column `width` wide; `uploads` are the
-/// files' states while my message is on its way.
+/// What the files' message and its reader add to them.
+#[derive(Clone, Copy, Default)]
+pub struct Around<'a> {
+    /// The files' states while my message is on its way.
+    pub uploads: Option<&'a [UploadState]>,
+    /// My sent message: its pictures' alt texts can be changed (#575).
+    pub editable: Option<Uuid>,
+    /// Spoilers need no click (`Spoilers::shown`, GEL-112).
+    pub spoilers_shown: bool,
+    /// A search hit's files: small pictures, and every other file as a row
+    /// (`SmallAttachments`, GEL-141).
+    pub small: bool,
+}
+
+/// One picture of a message as a tile `size` large; the viewer steps through
+/// all of the message's `pictures`.
+pub(super) fn tile(
+    ui: &Ui,
+    att: &Attachment,
+    pictures: &[&Attachment],
+    size: Vec2,
+    spoilers_shown: bool,
+) -> Media {
+    let covered = |a: &Attachment| covered(ui.ctx(), a, spoilers_shown);
+    let open: Vec<&Attachment> = pictures.iter().copied().filter(|a| !covered(a)).collect();
+    let cell = Cell {
+        att: att.clone(),
+        url: pictures::inline_url(att, size, ui.ctx().pixels_per_point()),
+        rect: Rect::from_min_size(Pos2::ZERO, size),
+        upload: None,
+        covers: covered(att).then_some(att.id).into_iter().collect(),
+    };
+    let grid = Piece::Grid {
+        cells: vec![cell],
+        more: 0,
+        gallery: gallery(&open),
+    };
+    Media {
+        pieces: vec![(0.0, grid)],
+        height: size.y,
+        editable: None,
+    }
+}
+
+/// Lays out `attachments` in a column `width` wide.
 pub fn layout(
     ui: &Ui,
     images: &Images,
     call: &Call,
     attachments: &[Attachment],
     width: f32,
-    uploads: Option<&[UploadState]>,
-    editable: Option<Uuid>,
+    around: Around,
 ) -> Option<Media> {
     if attachments.is_empty() {
         return None;
     }
+    let Around {
+        uploads,
+        editable,
+        spoilers_shown,
+        small,
+    } = around;
+    let covered = |a: &Attachment| covered(ui.ctx(), a, spoilers_shown);
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let upload_of = |a: &Attachment| {
@@ -524,14 +668,30 @@ pub fn layout(
         y += h;
     };
     let ppp = ui.ctx().pixels_per_point();
-    if pictures.len() == 1 {
+    let image_box = |known| {
+        let (size, cropped) = image_box(known, width);
+        let most = if small { SMALL_BOX } else { f32::INFINITY };
+        (size * 1f32.min(most / size.max_elem()), cropped)
+    };
+    let open: Vec<&Attachment> = pictures.iter().copied().filter(|a| !covered(a)).collect();
+    if pictures.len() == 1 && open.is_empty() {
+        let a = pictures[0];
+        let (size, _) = image_box(pictures::known_size(a));
+        let upload = upload_of(a);
+        let id = a.id;
+        push(
+            &mut pieces,
+            size.y,
+            Piece::CoveredPicture { id, size, upload },
+        );
+    } else if pictures.len() == 1 {
         let a = pictures[0];
         let known = pictures::known_size(a);
-        let (shape, _) = image_box(known, width);
+        let (shape, _) = image_box(known);
         let url = pictures::inline_url(a, shape, ppp);
         if failed(ui, images, a, &url) {
             // The box the picture would have had.
-            let (size, _) = image_box(known, width);
+            let (size, _) = image_box(known);
             push(
                 &mut pieces,
                 size.y,
@@ -542,7 +702,7 @@ pub fn layout(
             );
         } else {
             let known = known.or_else(|| natural(ui, images, &url));
-            let (size, cropped) = image_box(known, width);
+            let (size, cropped) = image_box(known);
             push(
                 &mut pieces,
                 size.y,
@@ -552,21 +712,33 @@ pub fn layout(
                     size,
                     cropped,
                     upload: upload_of(a),
-                    gallery: gallery(&pictures),
+                    gallery: gallery(&open),
                 },
             );
         }
     } else if pictures.len() > 1 {
-        let (size, rects) = pictures::tiles(pictures.len(), width);
+        let most = if small { SMALL_GRID } else { f32::INFINITY };
+        let (size, rects) = pictures::tiles(pictures.len(), width.min(most));
         let more = pictures.len() - rects.len();
         let cells = pictures
             .iter()
+            .enumerate()
             .zip(rects)
-            .map(|(a, rect)| Cell {
-                att: (*a).clone(),
-                url: pictures::inline_url(a, rect.size(), ppp),
-                rect,
-                upload: upload_of(a),
+            .map(|((i, a), rect)| {
+                let last = more > 0 && i + more + 1 == pictures.len();
+                let behind = if last {
+                    &pictures[i..]
+                } else {
+                    &pictures[i..=i]
+                };
+                let covers = behind.iter().filter(|a| covered(a)).map(|a| a.id);
+                Cell {
+                    att: (*a).clone(),
+                    url: pictures::inline_url(a, rect.size(), ppp),
+                    rect,
+                    upload: upload_of(a),
+                    covers: covers.collect(),
+                }
             })
             .collect();
         push(
@@ -575,14 +747,19 @@ pub fn layout(
             Piece::Grid {
                 cells,
                 more,
-                gallery: gallery(&pictures),
+                gallery: gallery(&open),
             },
         );
     }
-    let state = shown(ui.ctx());
     for a in attachments.iter().filter(|a| !is_image(&a.content_type)) {
         let upload = upload_of(a).and_then(|state| Upload::layout(ui, state, c.muted));
+        if covered(a) {
+            let row = CoveredFile::layout(ui, a.id, upload);
+            push(&mut pieces, row.size.y, Piece::CoveredFile(row));
+            continue;
+        }
         if let Some(voice) = &a.voice
+            && !small
             && player::plays(call, a)
         {
             let row = VoiceRow::layout(ui, call, a, voice, upload, width);
@@ -593,69 +770,9 @@ pub fn layout(
             );
             continue;
         }
-        if is_text(&a.content_type) && a.size <= TEXT_PREVIEW_MAX {
-            let name = Block::single(ui, &a.filename, FILE_STYLE, c.text);
-            let size = Block::single(ui, &format_size(a.size), SIZE_STYLE, c.muted);
-            let open = state.lock().open.get(&a.id).copied().unwrap_or(false);
-            let width = width.min(560.0);
-            let inner = width - 2.0 - 24.0;
-            let body = if !open {
-                TextBody::Closed
-            } else {
-                match (a.id.is_nil(), images.text(ui.ctx(), &attachment_url(a.id))) {
-                    (false, TextState::Ready(text)) => {
-                        let mut format = PRE_STYLE.format(c.text);
-                        format.font_id = egui::FontId::new(12.5, crate::fonts::mono_family());
-                        format.line_height = Some(PRE_STYLE.line_px());
-                        let mut job = egui::text::LayoutJob::single_section(
-                            text.trim_end_matches('\n').to_owned(),
-                            format,
-                        );
-                        job.wrap.max_width = f32::INFINITY;
-                        let block = Block::new(ui, job, PRE_STYLE);
-                        let shown_h = block.height().min(320.0 - 20.0);
-                        TextBody::Text(block, shown_h)
-                    }
-                    (false, TextState::Failed) => TextBody::State(
-                        Block::wrapped(
-                            ui,
-                            texts::attachment_preview_failed(),
-                            STATE_STYLE,
-                            c.muted,
-                            inner,
-                        ),
-                        true,
-                    ),
-                    _ => TextBody::State(
-                        Block::wrapped(
-                            ui,
-                            texts::attachment_preview_loading(),
-                            STATE_STYLE,
-                            c.muted,
-                            inner,
-                        ),
-                        false,
-                    ),
-                }
-            };
-            let body_h = match &body {
-                TextBody::Closed => 0.0,
-                TextBody::State(block, _) => 6.0 + block.height() + 8.0,
-                TextBody::Text(_, shown_h) => 1.0 + 10.0 + shown_h + 10.0 + 6.0 + 18.0 + 8.0,
-            };
-            push(
-                &mut pieces,
-                FILE_H + body_h,
-                Piece::Text(Box::new(TextPiece {
-                    att: a.clone(),
-                    name,
-                    size,
-                    upload,
-                    width,
-                    open,
-                    body,
-                })),
-            );
+        if !small && text_file::previews(a) {
+            let card = TextCard::layout(ui, images, a, width);
+            push(&mut pieces, card.size().y, Piece::Text(Box::new(card)));
             continue;
         }
         let started = download_started(ui.ctx(), a.id);
@@ -673,7 +790,7 @@ pub fn layout(
             Block::single(ui, &format_size(a.size), SIZE_STYLE, c.muted)
         };
         let upload_w = upload.as_ref().map_or(0.0, |u| 8.0 + u.room);
-        let player = FilePlayer::of(call, a);
+        let player = FilePlayer::of(call, a).filter(|_| !small);
         // The button in the paperclip's place, and the download's arrow.
         let player_w = if player.is_some() {
             PLAYER_INDENT + 8.0 + 15.0
@@ -914,8 +1031,8 @@ fn paint_more(ui: &Ui, rect: Rect, hidden: usize) {
     text.paint(painter, rect.center() - text.size() / 2.0);
 }
 
-/// "+N" in the top right corner of a tile that failed to load, so the
-/// pictures past it are still announced and seen.
+/// "+N" in the top right corner of a tile that failed to load or is covered,
+/// so the pictures past it are still announced and seen.
 fn paint_more_corner(ui: &Ui, rect: Rect, hidden: usize, id: egui::Id) {
     let text = Block::single(
         ui,
@@ -933,6 +1050,109 @@ fn paint_more_corner(ui: &Ui, rect: Rect, hidden: usize, id: egui::Id) {
     ui.interact(pill, id, Sense::hover()).widget_info(|| {
         egui::WidgetInfo::labeled(egui::Role::Label, true, texts::attachment_more(hidden))
     });
+}
+
+/// The button over a spoiler (`SpoilerCover.tsx`, GEL-112): whether it was
+/// pressed.
+fn cover_button(ui: &Ui, rect: Rect, id: egui::Id) -> bool {
+    let response = ui
+        .interact(rect, id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let label = texts::content_show_spoiler_label();
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    picture_ring(ui, &response, rect);
+    response.clicked()
+}
+
+/// A solid cover that says "Spoiler", in a picture's place.
+pub fn paint_spoiler(ui: &Ui, rect: Rect) {
+    let c = Theme::of(ui.ctx()).c;
+    ui.painter()
+        .rect_filled(rect, corner(7.0), mix(c.bg, c.text, 0.22));
+    let label = Block::single(
+        ui,
+        texts::attachment_spoiler(),
+        SPOILER_STYLE,
+        Color32::WHITE,
+    );
+    let pill = Rect::from_center_size(rect.center(), label.size() + vec2(20.0, 8.0));
+    ui.painter().rect_filled(
+        pill,
+        corner(pill.height() / 2.0),
+        Color32::from_black_alpha(214),
+    );
+    label.paint(ui.painter(), pill.center() - label.size() / 2.0);
+}
+
+/// [`paint_spoiler`] whose press reveals `files`. A file still on its way up
+/// has no id yet and stays covered.
+pub(super) fn paint_cover(ui: &Ui, rect: Rect, id: egui::Id, files: &[Uuid]) {
+    paint_spoiler(ui, rect);
+    if cover_button(ui, rect, id) {
+        let sent = files.iter().filter(|file| !file.is_nil());
+        reveal(ui.ctx(), sent.map(|file| spoiler_id(*file)));
+    }
+}
+
+impl CoveredFile {
+    fn layout(ui: &Ui, id: Uuid, upload: Option<Upload>) -> Self {
+        let c = Theme::of(ui.ctx()).c;
+        let label = Block::single(ui, texts::attachment_spoiler(), SPOILER_STYLE, c.text);
+        let upload_w = upload.as_ref().map_or(0.0, |u| 8.0 + u.room);
+        let width = 11.0 + 15.0 + 8.0 + label.width() + upload_w + 13.0;
+        Self {
+            id,
+            size: vec2(width, FILE_H),
+            label,
+            upload,
+        }
+    }
+
+    fn paint(&self, ui: &Ui, at: Pos2, id: egui::Id) {
+        let rect = paint_covered_row(ui, &self.label, self.size, at);
+        if let Some(upload) = &self.upload {
+            let x = rect.left() + 11.0 + 15.0 + 8.0 + self.label.width() + 8.0;
+            upload.paint(ui, pos2(x, rect.center().y - upload.height() / 2.0), rect);
+        }
+        if cover_button(ui, rect, id) && !self.id.is_nil() {
+            reveal(ui.ctx(), [spoiler_id(self.id)]);
+        }
+    }
+}
+
+/// A file's row that says only "Spoiler".
+fn paint_covered_row(ui: &Ui, label: &Block, size: Vec2, at: Pos2) -> Rect {
+    let c = Theme::of(ui.ctx()).c;
+    let rect = Rect::from_min_size(at, size);
+    let hovered = ui.rect_contains_pointer(rect);
+    ui.painter().rect(
+        rect,
+        corner(7.0),
+        if hovered { c.hover } else { c.panel },
+        Stroke::new(1.0, c.border),
+        StrokeKind::Inside,
+    );
+    let mid = rect.center().y;
+    icons::paint(
+        ui.painter(),
+        Icon::Paperclip,
+        pos2(rect.left() + 11.0, mid - 7.5),
+        15.0,
+        c.accent_text,
+    );
+    let x = rect.left() + 11.0 + 15.0 + 8.0;
+    label.paint(ui.painter(), pos2(x, mid - label.height() / 2.0));
+    rect
+}
+
+/// A spoiler link's row, [`FILE_H`] tall: its press reveals the link.
+pub(super) fn paint_covered_link(ui: &Ui, at: Pos2, message: Uuid, url: &str) {
+    let row = CoveredFile::layout(ui, Uuid::nil(), None);
+    let rect = paint_covered_row(ui, &row.label, row.size, at);
+    let id = preview_id(message, url);
+    if cover_button(ui, rect, id) {
+        reveal(ui.ctx(), [id]);
+    }
 }
 
 /// The global `:focus-visible` ring around a picture link, for example
@@ -1134,7 +1354,7 @@ fn paint_upload_badge(ui: &Ui, rect: Rect, state: Option<UploadState>) {
 }
 
 /// `role="status"`: the words are read out (and found by tests).
-fn status(ui: &Ui, rect: Rect, text: &str) {
+pub(super) fn status(ui: &Ui, rect: Rect, text: &str) {
     let id = egui::Id::unique((
         "gelabber-attachment-status",
         text,
@@ -1146,7 +1366,7 @@ fn status(ui: &Ui, rect: Rect, text: &str) {
 }
 
 /// Icon, name and size (and the upload state) of a file line.
-fn paint_file_line(
+pub(super) fn paint_file_line(
     ui: &Ui,
     rect: Rect,
     icon: Icon,
@@ -1238,17 +1458,31 @@ impl Media {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::ZoomIn);
                     }
                     if response.clicked() && !att.id.is_nil() {
-                        action = Some(MediaAction::Gallery(
+                        action = Some(MediaAction::Open(Lightbox::new(
                             gallery.clone(),
                             gallery_index(gallery, att),
-                        ));
+                        )));
                     }
+                    action = file_menu(ui, rect, att).or(action);
                 }
                 Piece::Failed { att, size } => {
                     let rect = Rect::from_min_size(pos2(origin.x, top), *size);
                     if let Some(a) = paint_failed(ui, images, att, rect, id.with(("failed", n))) {
                         action = Some(a);
                     }
+                    action = file_menu(ui, rect, att).or(action);
+                }
+                Piece::CoveredPicture {
+                    id: file,
+                    size,
+                    upload,
+                } => {
+                    let rect = Rect::from_min_size(pos2(origin.x, top), *size);
+                    paint_cover(ui, rect, id.with(("image", n)), &[*file]);
+                    paint_upload_badge(ui, rect, *upload);
+                }
+                Piece::CoveredFile(file) => {
+                    file.paint(ui, pos2(origin.x, top), id.with(("file", n)));
                 }
                 Piece::Grid {
                     cells,
@@ -1262,9 +1496,20 @@ impl Media {
                             url,
                             rect,
                             upload,
+                            covers,
                         } = cell;
                         let rect = rect.translate(vec2(origin.x, top));
                         let hidden = if i == last { *more } else { 0 };
+                        if !covers.is_empty() {
+                            let cell_id = id.with(("cell", n, i));
+                            paint_cover(ui, rect, cell_id, covers);
+                            if hidden > 0 {
+                                paint_more_corner(ui, rect, hidden, cell_id.with("more"));
+                            }
+                            paint_upload_badge(ui, rect, *upload);
+                            continue;
+                        }
+                        action = file_menu(ui, rect, att).or(action);
                         if failed(ui, images, att, url) {
                             let cell_id = id.with(("cell-failed", n, i));
                             if let Some(a) = paint_failed(ui, images, att, rect, cell_id) {
@@ -1311,10 +1556,10 @@ impl Media {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::ZoomIn);
                         }
                         if response.clicked() && !att.id.is_nil() {
-                            action = Some(MediaAction::Gallery(
+                            action = Some(MediaAction::Open(Lightbox::new(
                                 gallery.clone(),
                                 gallery_index(gallery, att),
-                            ));
+                            )));
                         }
                     }
                 }
@@ -1329,11 +1574,13 @@ impl Media {
                         action = Some(a);
                     }
                 }
-                Piece::Text(piece) => {
+                Piece::Text(card) => {
                     let at = pos2(origin.x, top);
-                    if let Some(a) = paint_text(ui, piece, at, id.with(("text", n)), text) {
+                    if let Some(a) = card.paint(ui, images, at, id.with(("text", n)), text) {
                         action = Some(a);
                     }
+                    let rect = Rect::from_min_size(at, card.size());
+                    action = file_menu(ui, rect, card.att()).or(action);
                 }
             }
         }
@@ -1401,154 +1648,88 @@ fn paint_file(ui: &Ui, file: &FilePiece, at: Pos2, id: egui::Id) -> Option<Media
     if response.clicked() && !att.id.is_nil() && start_download(ui.ctx(), att.id) {
         action = Some(MediaAction::download(att));
     }
-    action
+    file_menu(ui, row, att).or(action)
 }
 
-/// `AttachmentText`: a `<details>` whose summary is the file line; open,
-/// the text (or its state) and "Herunterladen". The file's text is a
-/// `<pre>`: selectable, added to `text`.
-fn paint_text(
-    ui: &mut Ui,
-    piece: &TextPiece,
-    at: Pos2,
-    id: egui::Id,
-    text: &mut Option<egui::Response>,
-) -> Option<MediaAction> {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let body_h = match &piece.body {
-        TextBody::Closed => 0.0,
-        TextBody::State(block, _) => 6.0 + block.height() + 8.0,
-        TextBody::Text(_, shown_h) => 1.0 + 10.0 + shown_h + 10.0 + 6.0 + 18.0 + 8.0,
-    };
-    let rect = Rect::from_min_size(at, vec2(piece.width, FILE_H + body_h));
-    ui.painter().rect(
-        rect,
-        corner(7.0),
-        c.panel,
-        Stroke::new(1.0, c.border),
-        StrokeKind::Inside,
-    );
-    let summary = Rect::from_min_size(at, vec2(piece.width, FILE_H));
-    let response = ui.interact(summary, id.with("summary"), Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::DisclosureTriangle, true, &piece.att.filename)
-    });
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    if response.clicked() {
-        shown(ui.ctx())
-            .lock()
-            .open
-            .insert(piece.att.id, !piece.open);
-        // A clicked `<summary>` keeps the focus: its row looks hovered.
-        response.request_focus();
-        ui.ctx().request_repaint();
-    }
-    paint_file_line(
-        ui,
-        summary,
-        Icon::Paperclip,
-        &piece.name,
-        &piece.size,
-        piece.upload.as_ref(),
-    );
-    let mut action = None;
-    let link = |ui: &mut Ui, pos: Pos2, action: &mut Option<MediaAction>| {
-        let started = download_started(ui.ctx(), piece.att.id);
-        let label = if started {
-            texts::attachment_download_started()
-        } else {
-            texts::attachment_download()
-        };
-        let block = Block::single(ui, label, STATE_STYLE, c.muted);
-        let r = Rect::from_min_size(pos, block.size());
-        let response = ui.interact(r, id.with("download"), Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, label));
-        block.paint(ui.painter(), r.min);
-        if response.hovered() && !started {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if response.clicked() && start_download(ui.ctx(), piece.att.id) {
-            *action = Some(MediaAction::download(&piece.att));
-        }
-    };
-    match &piece.body {
-        TextBody::Closed => {}
-        TextBody::State(block, failed) => {
-            let p = pos2(at.x + 1.0 + 12.0, summary.bottom() + 6.0);
-            block.paint(ui.painter(), p);
-            if *failed {
-                // "Vorschau nicht verfügbar. " and the link on its line.
-                let space = Block::single(ui, " ", STATE_STYLE, c.muted).width();
-                link(ui, pos2(p.x + block.width() + space, p.y), &mut action);
-            }
-        }
-        TextBody::Text(block, shown_h) => {
-            let line = summary.bottom();
-            ui.painter().rect_filled(
-                Rect::from_min_size(pos2(at.x + 1.0, line), vec2(piece.width - 2.0, 1.0)),
-                0.0,
-                c.border,
-            );
-            let pre = Rect::from_min_size(
-                pos2(at.x + 1.0, line + 1.0),
-                vec2(piece.width - 2.0, 10.0 + shown_h + 10.0),
-            );
-            // The text scrolls both ways inside its box (`overflow: auto`).
-            let seen = vec2(pre.width() - 24.0, *shown_h);
-            let max = (block.size() - seen).max(Vec2::ZERO);
-            let state = shown(ui.ctx());
-            let mut offset = state
-                .lock()
-                .scroll
-                .get(&piece.att.id)
-                .copied()
-                .unwrap_or_default();
-            if ui.rect_contains_pointer(pre) {
-                let delta = ui.input(|i| i.smooth_scroll_delta);
-                let next = (offset - delta).clamp(Vec2::ZERO, max);
-                if next != offset {
-                    offset = next;
-                    ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
-                }
-                state.lock().wheel = Some((
-                    pre,
-                    offset.y > 0.0,
-                    offset.y < max.y,
-                    ui.ctx().cumulative_frame_nr(),
-                ));
-            }
-            state.lock().scroll.insert(piece.att.id, offset.min(max));
-            let lines = crate::text::selectable_in(
-                ui,
-                block,
-                id.with("preview"),
-                pos2(pre.left() + 12.0, pre.top() + 10.0) - offset,
-                pre,
-            );
-            crate::text::join(text, lines);
-            link(ui, pos2(at.x + 1.0 + 12.0, pre.bottom() + 6.0), &mut action);
-        }
-    }
-    action
-}
 /// The largest zoom, as a multiple of the picture's actual size.
 const ZOOM_MAX: f32 = 4.0;
 
-/// The picture large over the window (components/ImageLightbox.tsx):
-/// filename, "n / m", "Herunterladen", close; Esc or a click beside it
-/// closes, ← and → (or the buttons at the sides) step through the
-/// message's pictures, the wheel zooms at the pointer, a click toggles
-/// the actual size and a drag moves a zoomed picture. The 800 thumbnail
-/// stands in until the original has loaded. Returns (close, download).
-pub fn lightbox(ctx: &egui::Context, images: &Images, view: &mut Lightbox) -> (bool, bool) {
+/// What the viewer's bar asks for, in the order of its buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ViewerAction {
+    Jump,
+    CopyImage,
+    CopyLink,
+    Download,
+    Close,
+}
+
+impl ViewerAction {
+    fn look(self) -> (Icon, &'static str) {
+        match self {
+            Self::Jump => (Icon::Chat, texts::lightbox_jump()),
+            Self::CopyImage => (Icon::Copy, texts::image_copy()),
+            Self::CopyLink => (Icon::Link, texts::place_link_copy()),
+            Self::Download => (Icon::Download, texts::attachment_download()),
+            Self::Close => (Icon::Close, common::close()),
+        }
+    }
+}
+
+/// Shows the viewer `slot` holds and does what its bar asks for. It closes
+/// for "Zur Nachricht springen", and the caller opens the message returned.
+pub fn show_lightbox(
+    ctx: &egui::Context,
+    app: &mut crate::app::AppCtx,
+    slot: &mut Option<Lightbox>,
+) -> Option<Sender> {
+    let view = slot.as_mut()?;
+    let action = lightbox(ctx, app.images, view)?;
+    let Some(shown) = view.current() else {
+        *slot = None;
+        return None;
+    };
+    let client = app.client;
+    match action {
+        ViewerAction::Close => *slot = None,
+        ViewerAction::Jump => return slot.take().and_then(|view| view.from),
+        ViewerAction::CopyImage => super::clipboard::copy_image(ctx, client, &shown.url),
+        ViewerAction::CopyLink => {
+            let address = client.http().url(&shown.url);
+            super::clipboard::copy_place_link(ctx, &address, app.toasts);
+        }
+        ViewerAction::Download => {
+            // An attachment as a download; a preview's picture as it is.
+            let url = if shown.is_attachment() {
+                format!("{}?download=1", shown.url)
+            } else {
+                shown.url.clone()
+            };
+            let name = if shown.name.is_empty() {
+                let file = shown.url.rsplit('/').next().unwrap_or("");
+                file.split('?').next().unwrap_or("")
+            } else {
+                &shown.name
+            };
+            download(ctx, client, &url, name);
+        }
+    }
+    None
+}
+
+/// The picture large over the window (components/ImageLightbox.tsx), under
+/// a bar with the sender, the time, the filename, "n / m" and the buttons
+/// of [`ViewerAction`]; Esc or a click beside it closes, ← and → (or the
+/// buttons at the sides) step through the message's pictures, the wheel zooms
+/// at the pointer, a click toggles the actual size and a drag moves a zoomed
+/// picture. The 800 thumbnail stands in until the original has loaded.
+fn lightbox(ctx: &egui::Context, images: &Images, view: &mut Lightbox) -> Option<ViewerAction> {
     let screen = ctx.content_rect();
-    let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-    let mut download = false;
+    let mut action = ctx
+        .input(|i| i.key_pressed(egui::Key::Escape))
+        .then_some(ViewerAction::Close);
     let Some(item) = view.current().cloned() else {
-        return (true, false);
+        return Some(ViewerAction::Close);
     };
     let many = view.items.len() > 1;
     let (left, right, zoom_in, zoom_out, reset) = ctx.input(|i| {
@@ -1717,73 +1898,97 @@ pub fn lightbox(ctx: &egui::Context, images: &Images, view: &mut Lightbox) -> (b
             ctx.data_mut(|d| d.insert_temp(caption_id, caption));
         }
         let white = Color32::WHITE;
+        let quiet = Color32::from_white_alpha(200);
         let style = TextStyle::new(14.0, 400.0, 1.5);
-        let close_rect = Rect::from_min_size(
-            pos2(screen.right() - 16.0 - 40.0, screen.top() + 10.0),
-            vec2(40.0, 40.0),
-        );
-        let dl = Block::single(ui, texts::attachment_download(), style, white);
-        let dl_rect = Rect::from_min_size(
-            pos2(
-                close_rect.left() - 16.0 - dl.width(),
-                close_rect.center().y - dl.height() / 2.0,
-            ),
-            dl.size(),
-        );
-        let mut title_right = dl_rect.left() - 16.0;
+        // The buttons, right-aligned in the order of the keys.
+        let buttons: Vec<ViewerAction> = [
+            (view.from.is_some(), ViewerAction::Jump),
+            (true, ViewerAction::CopyImage),
+            (item.is_attachment(), ViewerAction::CopyLink),
+            (true, ViewerAction::Download),
+            (true, ViewerAction::Close),
+        ]
+        .into_iter()
+        .filter_map(|(shown, button)| shown.then_some(button))
+        .collect();
+        let bar = Rect::from_min_size(screen.min, vec2(screen.width(), 56.0));
+        let mut x = bar.right() - 16.0 - buttons.len() as f32 * 48.0 + 8.0;
+        let mut title_right = x - 8.0;
+        let mut rings = Vec::new();
+        let mut hovered = false;
+        for button in buttons {
+            let (icon, label) = button.look();
+            let rect = Rect::from_min_size(pos2(x, bar.center().y - 20.0), Vec2::splat(40.0));
+            x += 48.0;
+            let id = egui::Id::unique("gelabber-lightbox-bar").with(label);
+            let response = ui.interact(rect, id, Sense::click());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+            let fill = if response.hovered() { 61 } else { 31 };
+            ui.painter()
+                .circle_filled(rect.center(), 20.0, Color32::from_white_alpha(fill));
+            icons::paint_centered(ui.painter(), icon, rect, 18.0, white);
+            Tooltip::new(label).on_hover(&response, Side::Below);
+            // The close button has the focus, not the first one.
+            if first && button == ViewerAction::Close {
+                response.request_focus();
+            }
+            rings.push((rect, response.has_focus(), 20.0));
+            hovered |= response.hovered();
+            if response.clicked() {
+                action = Some(button);
+            }
+        }
         if many {
             let count = Block::single(
                 ui,
                 &texts::lightbox_count(view.index + 1, view.items.len()),
                 style,
-                Color32::from_white_alpha(200),
+                quiet,
             );
-            let at = pos2(title_right - count.width(), dl_rect.top());
+            title_right -= count.width() + 8.0;
+            let at = pos2(title_right, bar.center().y - count.height() / 2.0);
             count.paint(ui.painter(), at);
-            title_right = at.x - 16.0;
+            title_right -= 8.0;
         }
-        let title_w = (title_right - screen.left() - 16.0).max(10.0);
-        let mut job = crate::text::job(&item.name, style, white, Some(title_w));
-        job.wrap.max_rows = 1;
-        job.wrap.break_anywhere = true;
-        Block::new(ui, job, style).paint(ui.painter(), pos2(screen.left() + 16.0, dl_rect.top()));
-        dl.paint(ui.painter(), dl_rect.min);
-        crate::widgets::link::underline(
-            ui.painter(),
-            style,
-            dl_rect.top(),
-            dl_rect.left(),
-            dl_rect.right(),
-            white,
-        );
-        let dl_resp = ui.interact(
-            dl_rect,
-            egui::Id::unique("gelabber-lightbox-dl"),
-            Sense::click(),
-        );
-        let close_resp = ui.interact(
-            close_rect,
-            egui::Id::unique("gelabber-lightbox-close"),
-            Sense::click(),
-        );
-        dl_resp.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Link, true, texts::attachment_download())
-        });
-        close_resp
-            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, common::close()));
-        // The close button has the focus, not the download link.
-        if first {
-            close_resp.request_focus();
+        let mut left_edge = bar.left() + 16.0;
+        let line = |text: &str, style: TextStyle, color: Color32, width: f32| {
+            let mut job = crate::text::job(text, style, color, Some(width.max(10.0)));
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            Block::new(ui, job, style)
+        };
+        if let Some(from) = &view.from {
+            let avatar =
+                Rect::from_center_size(pos2(left_edge + 18.0, bar.center().y), Vec2::splat(36.0));
+            let url = from.avatar.as_deref();
+            super::row::paint_avatar(ui, images, avatar, &from.name, url, 14.0);
+            left_edge = avatar.right() + 8.0;
+            let width = title_right - left_edge;
+            let small = TextStyle::new(12.0, 400.0, 1.35);
+            let when = super::time::format_when(from.at, chrono::Utc::now());
+            let when = Block::single(ui, &when, small, quiet);
+            let name_style = TextStyle::new(14.0, 700.0, 1.35);
+            let name = line(&from.name, name_style, white, width - when.width() - 8.0);
+            let file = line(&item.name, small, white, width);
+            let top = bar.center().y - (name.height() + file.height()) / 2.0;
+            name.paint(ui.painter(), pos2(left_edge, top));
+            let beside = pos2(
+                left_edge + name.width() + 8.0,
+                top + name.height() - when.height() - 1.0,
+            );
+            when.paint(ui.painter(), beside);
+            file.paint(ui.painter(), pos2(left_edge, top + name.height()));
+            let text = Rect::from_min_size(pos2(left_edge, top), vec2(width.max(10.0), 36.0));
+            let sender = egui::Id::unique("gelabber-lightbox-sender");
+            let response = ui.interact(text, sender, Sense::hover());
+            let said = format!("{}, {}", from.name, super::time::format_full(from.at));
+            crate::widgets::announce(&response, egui::Role::Label, &said);
+        } else {
+            let name = line(&item.name, style, white, title_right - left_edge);
+            let at = pos2(left_edge, bar.center().y - name.height() / 2.0);
+            name.paint(ui.painter(), at);
         }
-        ui.painter()
-            .circle_filled(close_rect.center(), 20.0, Color32::from_white_alpha(31));
-        icons::paint_centered(ui.painter(), Icon::Close, close_rect, 18.0, white);
         let keyboard = crate::widgets::keyboard_focus(ui.ctx());
-        let mut rings = vec![
-            (close_rect, close_resp.has_focus(), 20.0),
-            (dl_rect, dl_resp.has_focus(), 3.0),
-        ];
-        let mut hovered = dl_resp.hovered() || close_resp.hovered();
         let mut stepped = 0;
         if many {
             for (by, label, x) in [
@@ -1837,18 +2042,17 @@ pub fn lightbox(ctx: &egui::Context, images: &Images, view: &mut Lightbox) -> (b
         if hovered {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        download = dl_resp.clicked();
         let on_image = ui
             .input(|i| i.pointer.interact_pos())
             .is_some_and(|p| image_rect.is_some_and(|r| r.contains(p)));
-        if close_resp.clicked() || (backdrop.clicked() && !on_image) {
-            close = true;
+        if backdrop.clicked() && !on_image {
+            action = Some(ViewerAction::Close);
         }
         if stepped != 0 {
             view.step(stepped);
         }
     });
-    (close, download)
+    action
 }
 
 /// `gifBox`: at most 320×240, rounded.
@@ -2014,11 +2218,19 @@ pub struct Previews {
 /// One preview as it is drawn.
 enum Shape {
     /// A page: today's card.
-    Page(Card),
+    Page(Box<Card>),
     /// A direct picture link: the picture alone (GEL-159).
-    Picture(PictureCard),
+    Picture(Box<PictureCard>),
     /// A direct video or audio link: a card that opens it (GEL-159).
-    Media(MediaCard),
+    Media(Box<MediaCard>),
+    /// The card of a link in a spoiler, until it is revealed (GEL-112).
+    Covered(CoveredCard),
+}
+
+struct CoveredCard {
+    reveals: egui::Id,
+    label: Block,
+    size: Vec2,
 }
 
 struct PictureCard {
@@ -2042,13 +2254,49 @@ struct MediaCard {
 
 struct Card {
     url: String,
+    /// The title, else the host: what its pictures are called.
+    name: String,
+    stripe: Color32,
     site: Block,
+    author: Option<Block>,
     title: Option<Block>,
     description: Option<Block>,
-    image: Option<(String, bool)>,
-    youtube: Option<String>,
+    date: Option<Block>,
+    /// Each picture and its place in the card.
+    images: Vec<(String, Rect)>,
+    youtube: bool,
     size: Vec2,
-    text_h: f32,
+}
+
+/// Left of a card's text: the 3px bar and the padding.
+const CARD_TEXT_X: f32 = 3.0 + 12.0;
+const CARD_PAD_Y: f32 = 11.0;
+/// `.lr-preview-tiles`: the height of a row and the space between tiles.
+const TILE_H: f32 = 100.0;
+const TILE_GAP: f32 = 4.0;
+
+/// The places of two to four pictures in `width`, as `.lr-preview-tiles`:
+/// two side by side; of three the first beside the other two; four as a
+/// square.
+fn tiles(count: usize, width: f32) -> Vec<Rect> {
+    let tile = vec2((width - TILE_GAP) / 2.0, TILE_H);
+    let cell = |column: usize, row: usize| {
+        let step = tile + Vec2::splat(TILE_GAP);
+        Rect::from_min_size(pos2(column as f32 * step.x, row as f32 * step.y), tile)
+    };
+    match count {
+        3 => vec![cell(0, 0).union(cell(0, 1)), cell(1, 0), cell(1, 1)],
+        _ => (0..count).map(|n| cell(n % 2, n / 2)).collect(),
+    }
+}
+
+/// The bar at the left of a page's card: the page's own colour where it
+/// stands out from the card (3:1, WCAG 1.4.11), else the accent's.
+fn stripe(theme_color: Option<&str>, c: &Colors) -> Color32 {
+    theme_color
+        .and_then(|hex| Color32::from_hex(hex).ok())
+        .filter(|color| contrast(*color, c.panel) >= 3.0)
+        .unwrap_or(mix(c.border, c.accent, 0.7))
 }
 
 fn host(url: &str) -> String {
@@ -2061,7 +2309,14 @@ fn host(url: &str) -> String {
         .unwrap_or_default()
 }
 
-pub fn layout_previews(ui: &Ui, previews: &[LinkPreview], width: f32) -> Option<Previews> {
+/// The cards under `message`.
+pub fn layout_previews(
+    ui: &Ui,
+    message: Uuid,
+    previews: &[LinkPreview],
+    width: f32,
+    spoilers_shown: bool,
+) -> Option<Previews> {
     if previews.is_empty() {
         return None;
     }
@@ -2072,6 +2327,14 @@ pub fn layout_previews(ui: &Ui, previews: &[LinkPreview], width: f32) -> Option<
     let mut y = 0.0;
     for p in previews.iter().take(3) {
         let shape = match (p.kind, &p.image) {
+            _ if preview_covered(ui.ctx(), message, p, spoilers_shown) => {
+                let label = Block::single(ui, texts::attachment_spoiler(), SPOILER_STYLE, c.text);
+                Some(Shape::Covered(CoveredCard {
+                    reveals: preview_id(message, &p.url),
+                    size: vec2(11.0 + 15.0 + 8.0 + label.width() + 13.0, FILE_H),
+                    label,
+                }))
+            }
             (PreviewKind::Image, Some(image)) => {
                 let size = pictures::fit(vec2(image.width as f32, image.height as f32), width).0;
                 let address = Block::wrapped(
@@ -2081,14 +2344,14 @@ pub fn layout_previews(ui: &Ui, previews: &[LinkPreview], width: f32) -> Option<
                     c.accent_text,
                     (size.x - 16.0).max(1.0),
                 );
-                Some(Shape::Picture(PictureCard {
+                Some(Shape::Picture(Box::new(PictureCard {
                     url: p.url.clone(),
                     image: image.url.clone(),
                     name: link_file_name(&p.url).unwrap_or_else(|| host(&p.url)),
                     animated: image.animated,
                     size,
                     address,
-                }))
+                })))
             }
             (PreviewKind::Video | PreviewKind::Audio, _) => {
                 let inner = card_w - 3.0 - 1.0 - 24.0;
@@ -2110,14 +2373,14 @@ pub fn layout_previews(ui: &Ui, previews: &[LinkPreview], width: f32) -> Option<
                     inner,
                 );
                 let text_h = site.height() + 2.0 + title.height() + 2.0 + note.height();
-                Some(Shape::Media(MediaCard {
+                Some(Shape::Media(Box::new(MediaCard {
                     url: p.url.clone(),
                     site,
                     title,
                     note,
                     video: p.kind == PreviewKind::Video,
                     size: vec2(card_w, 22.0 + text_h + 10.0 + 40.0),
-                }))
+                })))
             }
             // A picture without its picture (the web drops it), or a page.
             (PreviewKind::Image, None) => continue,
@@ -2131,24 +2394,37 @@ pub fn layout_previews(ui: &Ui, previews: &[LinkPreview], width: f32) -> Option<
                 Shape::Picture(p) => p.size.y,
                 Shape::Media(m) => m.size.y,
                 Shape::Page(card) => card.size.y,
+                Shape::Covered(card) => card.size.y,
             };
             cards.push((y, shape));
             y += h;
             continue;
         }
-        let youtube = p.youtube_id.clone();
-        let large = youtube.is_some() || p.image.as_ref().is_some_and(|i| i.width >= 400);
-        let thumb = p.image.is_some() && !large;
+        let youtube = p.youtube_id.is_some();
+        let images: Vec<_> = p.image.iter().chain(p.more_images.iter().take(3)).collect();
+        // A YouTube card has the one picture its play button lies on.
+        let images = if youtube {
+            &images[..images.len().min(1)]
+        } else {
+            &images[..]
+        };
+        let gallery = images.len() > 1;
+        let large = youtube || gallery || images.first().is_some_and(|i| i.width >= 400);
+        let thumb = !images.is_empty() && !large;
         let inner = card_w - 3.0 - 1.0 - 24.0;
         let text_w = if thumb { inner - 80.0 - 10.0 } else { inner };
-        let site_name = p.site_name.clone().unwrap_or_else(|| host(&p.url));
-        let site = Block::wrapped(
-            ui,
-            &site_name,
-            TextStyle::new(12.0, 400.0, 1.5),
-            c.muted,
-            text_w,
-        );
+        let host = host(&p.url);
+        let small = |text: &str, color: Color32| {
+            Block::wrapped(ui, text, TextStyle::new(12.0, 400.0, 1.5), color, text_w)
+        };
+        let quiet = mix(c.muted, c.text, 0.85);
+        let site = small(p.site_name.as_deref().unwrap_or(&host), c.muted);
+        let author = p.author.as_deref().map(|author| small(author, quiet));
+        let date = p
+            .published_on
+            .as_deref()
+            .and_then(super::time::page_day)
+            .map(|day| small(&day, c.muted));
         let title = p.title.as_deref().map(|t| {
             Block::wrapped(
                 ui,
@@ -2159,55 +2435,58 @@ pub fn layout_previews(ui: &Ui, previews: &[LinkPreview], width: f32) -> Option<
             )
         });
         let description = p.description.as_deref().map(|d| {
-            let mut job = crate::text::job(
-                d,
-                TextStyle::new(13.0, 400.0, 1.4),
-                mix(c.muted, c.text, 0.85),
-                Some(text_w),
-            );
+            let mut job =
+                crate::text::job(d, TextStyle::new(13.0, 400.0, 1.4), quiet, Some(text_w));
             job.wrap.max_rows = 4;
             Block::new(ui, job, TextStyle::new(13.0, 400.0, 1.4))
         });
-        let mut text_h = site.height();
-        if let Some(t) = &title {
-            text_h += 2.0 + t.height();
-        }
-        if let Some(d) = &description {
-            text_h += 2.0 + d.height();
-        }
-        let media_h = if youtube.is_some() {
-            inner * 9.0 / 16.0
-        } else if large {
-            p.image
-                .as_ref()
-                .map(|i| (inner * i.height as f32 / i.width.max(1) as f32).min(160.0))
-                .unwrap_or(0.0)
-        } else {
-            0.0
+        let text_h = site.height()
+            + [&author, &title, &description, &date]
+                .into_iter()
+                .flatten()
+                .map(|block| 2.0 + block.height())
+                .sum::<f32>();
+        let below = pos2(CARD_TEXT_X, CARD_PAD_Y + text_h + 10.0);
+        let places = match images {
+            // Also without its thumbnail: the player's room stays.
+            _ if youtube => vec![Rect::from_min_size(below, vec2(inner, inner * 9.0 / 16.0))],
+            _ if gallery => tiles(images.len(), inner)
+                .into_iter()
+                .map(|tile| tile.translate(below.to_vec2()))
+                .collect(),
+            [] => Vec::new(),
+            [_] if thumb => vec![Rect::from_min_size(
+                pos2(card_w - 13.0 - 80.0, CARD_PAD_Y),
+                vec2(80.0, 80.0),
+            )],
+            [image, ..] => {
+                let height = inner * image.height as f32 / image.width.max(1) as f32;
+                vec![Rect::from_min_size(below, vec2(inner, height.min(160.0)))]
+            }
         };
-        let body = if thumb {
-            text_h.max(80.0)
-        } else if large {
-            text_h + 10.0 + media_h
-        } else {
-            text_h
-        };
-        let size = vec2(card_w, body + 22.0);
+        let bottom = places
+            .iter()
+            .map(Rect::bottom)
+            .fold(CARD_PAD_Y + text_h, f32::max);
+        let size = vec2(card_w, bottom + CARD_PAD_Y);
         if !cards.is_empty() {
             y += 6.0;
         }
         cards.push((
             y,
-            Shape::Page(Card {
+            Shape::Page(Box::new(Card {
                 url: p.url.clone(),
+                name: p.title.clone().unwrap_or(host),
+                stripe: stripe(p.theme_color.as_deref(), &c),
                 site,
+                author,
                 title,
                 description,
-                image: p.image.as_ref().map(|i| (i.url.clone(), large)),
+                date,
+                images: images.iter().map(|i| i.url.clone()).zip(places).collect(),
                 youtube,
                 size,
-                text_h,
-            }),
+            })),
         ));
         y += size.y;
     }
@@ -2219,155 +2498,210 @@ pub fn layout_previews(ui: &Ui, previews: &[LinkPreview], width: f32) -> Option<
 }
 
 impl Previews {
-    /// Paints the cards; their site, title and description are selectable
-    /// text, added to `text`.
+    /// Paints the cards; their texts are selectable, added to `text`. With
+    /// `remove`, the message they are under, each carries the ✕ that takes
+    /// all of them off it: the reader wrote it or may manage messages.
     pub fn paint(
         &self,
         ui: &mut Ui,
         images: &Images,
         origin: Pos2,
         id: egui::Id,
+        remove: Option<Uuid>,
+        text: &mut Option<egui::Response>,
+    ) -> Option<MediaAction> {
+        let mut action = None;
+        for (n, (y, shape)) in self.cards.iter().enumerate() {
+            let at = pos2(origin.x, origin.y + y);
+            let id = id.with(("preview", n));
+            let (asked, size) = match shape {
+                Shape::Page(card) => (card.paint(ui, images, at, id, text), card.size),
+                Shape::Picture(picture) => (picture.paint(ui, images, at, id), picture.size),
+                Shape::Media(media) => (media.paint(ui, at, id, text), media.size),
+                Shape::Covered(card) => {
+                    let rect = paint_covered_row(ui, &card.label, card.size, at);
+                    if cover_button(ui, rect, id) {
+                        reveal(ui.ctx(), [card.reveals]);
+                    }
+                    // The ✕ stands beside it.
+                    (None, card.size + vec2(4.0 + 20.0 + 5.0, 0.0))
+                }
+            };
+            action = asked.or(action);
+            if let Some(message) = remove {
+                let mut card = Rect::from_min_size(at, size);
+                if matches!(shape, Shape::Covered(_)) {
+                    card = card.shrink2(vec2(0.0, (card.height() - 30.0) / 2.0));
+                }
+                let on_picture = matches!(shape, Shape::Picture(_));
+                if remove_button(ui, card, on_picture, id.with("remove")) {
+                    action = Some(MediaAction::RemovePreviews(message));
+                }
+            }
+        }
+        action
+    }
+}
+
+/// `.lr-preview-remove`: the ✕ in the top right corner of `card`, seen while
+/// the pointer is on the card or the button has the focus. True on a click.
+fn remove_button(ui: &Ui, card: Rect, on_picture: bool, id: egui::Id) -> bool {
+    let rect = Rect::from_min_size(
+        pos2(card.right() - 5.0 - 20.0, card.top() + 5.0),
+        Vec2::splat(20.0),
+    );
+    // Registered also while unseen, so Tab and AccessKit reach it.
+    let response = ui.interact(rect, id, Sense::click());
+    let label = texts::preview_remove();
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    if !(ui.rect_contains_pointer(card) || response.has_focus()) {
+        return false;
+    }
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let fill = match (response.hovered(), on_picture) {
+        (true, _) => c.hover,
+        (false, true) => c.panel,
+        (false, false) => Color32::TRANSPARENT,
+    };
+    ui.painter().circle_filled(rect.center(), 10.0, fill);
+    let color = if response.hovered() { c.text } else { c.muted };
+    icons::paint_centered(ui.painter(), Icon::Close, rect, 12.0, color);
+    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+        crate::widgets::focus_ring(ui.painter(), rect, 10.0, &theme);
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    crate::widgets::Tooltip::new(label)
+        .on_hover_or_focus(&response, crate::widgets::tooltip::Side::Above);
+    response.clicked()
+}
+
+impl Card {
+    /// The frame, then site, author, title, description and date, then the
+    /// pictures.
+    fn paint(
+        &self,
+        ui: &mut Ui,
+        images: &Images,
+        at: Pos2,
+        id: egui::Id,
         text: &mut Option<egui::Response>,
     ) -> Option<MediaAction> {
         let theme = Theme::of(ui.ctx());
         let c = theme.c;
         let mut action = None;
-        for (n, (y, shape)) in self.cards.iter().enumerate() {
-            let at = pos2(origin.x, origin.y + y);
-            let card = match shape {
-                Shape::Page(card) => card,
-                Shape::Picture(picture) => {
-                    if let Some(a) = picture.paint(ui, images, at, id.with(("preview-picture", n)))
-                    {
-                        action = Some(a);
-                    }
-                    continue;
-                }
-                Shape::Media(media) => {
-                    if let Some(a) = media.paint(ui, at, id.with(("preview-media", n)), text) {
-                        action = Some(a);
-                    }
-                    continue;
-                }
-            };
-            let rect = Rect::from_min_size(at, card.size);
-            let painter = ui.painter();
-            painter.rect(
-                rect,
-                corner(5.0),
-                c.panel,
-                Stroke::new(1.0, c.border),
-                StrokeKind::Inside,
-            );
-            painter.rect_filled(
-                Rect::from_min_max(rect.min, pos2(rect.left() + 3.0, rect.bottom())),
-                CornerRadius {
-                    nw: 5,
-                    sw: 5,
-                    ne: 0,
-                    se: 0,
-                },
-                mix(c.border, c.accent, 0.7),
-            );
-            let x = rect.left() + 3.0 + 12.0;
-            let mut ty = rect.top() + 11.0;
-            let at = pos2(x, ty);
-            let site = card.site.select(ui, id.with(("preview-site", n)), at);
-            card.site.paint_selectable(ui, &site, at);
-            crate::text::join(text, site);
-            ty += card.site.height() + 2.0;
-            if let Some(title) = &card.title {
-                let title_rect = Rect::from_min_size(pos2(x, ty), title.size());
-                // Selectable like a link in a message: the link on top.
-                let selection =
-                    title.select(ui, id.with(("preview-title-text", n)), title_rect.min);
-                let response =
-                    ui.interact(title_rect, id.with(("preview-title", n)), Sense::click());
-                title.paint_selectable(ui, &selection, title_rect.min);
-                crate::text::join(text, selection);
-                if response.hovered() {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    crate::widgets::link::underline(
-                        ui.painter(),
-                        TextStyle::new(14.0, 600.0, 1.5),
-                        ty,
-                        x,
-                        x + title.width(),
-                        c.accent_text,
-                    );
-                }
-                if response.clicked() {
-                    action = Some(MediaAction::External(card.url.clone()));
-                }
-                ty += title.height() + 2.0;
+        let rect = Rect::from_min_size(at, self.size);
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            corner(5.0),
+            c.panel,
+            Stroke::new(1.0, c.border),
+            StrokeKind::Inside,
+        );
+        painter.rect_filled(
+            Rect::from_min_max(rect.min, pos2(rect.left() + 3.0, rect.bottom())),
+            CornerRadius {
+                nw: 5,
+                sw: 5,
+                ne: 0,
+                se: 0,
+            },
+            self.stripe,
+        );
+        let x = rect.left() + CARD_TEXT_X;
+        let mut ty = rect.top() + CARD_PAD_Y;
+        let mut line = |ui: &mut Ui, block: &Block, ty: &mut f32, key: &str| {
+            let at = pos2(x, *ty);
+            let selection = block.select(ui, id.with(key), at);
+            block.paint_selectable(ui, &selection, at);
+            crate::text::join(text, selection);
+            *ty += block.height() + 2.0;
+        };
+        line(ui, &self.site, &mut ty, "site");
+        if let Some(author) = &self.author {
+            line(ui, author, &mut ty, "author");
+        }
+        if let Some(title) = &self.title {
+            let title_rect = Rect::from_min_size(pos2(x, ty), title.size());
+            line(ui, title, &mut ty, "title-text");
+            // Selectable like a link in a message: the link on top.
+            let response = ui.interact(title_rect, id.with("title"), Sense::click());
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                crate::widgets::link::underline(
+                    ui.painter(),
+                    TextStyle::new(14.0, 600.0, 1.5),
+                    title_rect.top(),
+                    x,
+                    title_rect.right(),
+                    c.accent_text,
+                );
             }
-            if let Some(d) = &card.description {
-                let at = pos2(x, ty);
-                let description = d.select(ui, id.with(("preview-description", n)), at);
-                d.paint_selectable(ui, &description, at);
-                crate::text::join(text, description);
+            if response.clicked() {
+                action = Some(MediaAction::External(self.url.clone()));
             }
-            if let Some((url, large)) = &card.image {
-                let inner_w = card.size.x - 3.0 - 1.0 - 24.0;
-                let img_rect = if *large {
-                    Rect::from_min_max(
-                        pos2(x, rect.top() + 11.0 + card.text_h + 10.0),
-                        pos2(x + inner_w, rect.bottom() - 11.0),
-                    )
-                } else {
-                    Rect::from_min_size(
-                        pos2(rect.right() - 13.0 - 80.0, rect.top() + 11.0),
-                        vec2(80.0, 80.0),
-                    )
+        }
+        if let Some(description) = &self.description {
+            line(ui, description, &mut ty, "description");
+        }
+        if let Some(date) = &self.date {
+            line(ui, date, &mut ty, "date");
+        }
+        for (n, (url, place)) in self.images.iter().enumerate() {
+            let place = place.translate(at.to_vec2());
+            if self.youtube {
+                ui.painter().rect_filled(place, corner(5.0), Color32::BLACK);
+            }
+            if let ImageState::Ready(t) = images.shown(ui.ctx(), url, Fit::Inline) {
+                ui.painter().add(
+                    egui::epaint::RectShape::filled(place, CornerRadius::same(5), Color32::WHITE)
+                        .with_texture(t.id(), cover_uv(t.resolution_vec2(), place.size())),
+                );
+            }
+            let response = ui.interact(place, id.with(("image", n)), Sense::click());
+            response.widget_info(|| {
+                let label = match self.images.len() {
+                    _ if self.youtube => texts::preview_play_titled_label(&self.name),
+                    1 => texts::preview_enlarge_label(&self.name),
+                    total => texts::preview_enlarge_nth_label(n + 1, total, &self.name),
                 };
-                if card.youtube.is_some() {
-                    ui.painter()
-                        .rect_filled(img_rect, corner(5.0), Color32::BLACK);
-                }
-                if let ImageState::Ready(t) = images.shown(ui.ctx(), url, Fit::Inline) {
-                    ui.painter().add(
-                        egui::epaint::RectShape::filled(
-                            img_rect,
-                            CornerRadius::same(5),
-                            Color32::WHITE,
-                        )
-                        .with_texture(t.id(), cover_uv(t.resolution_vec2(), img_rect.size())),
-                    );
-                }
-                let response = ui.interact(img_rect, id.with(("preview-image", n)), Sense::click());
-                if card.youtube.is_some() {
-                    let badge = Rect::from_center_size(img_rect.center(), vec2(56.0, 40.0));
-                    let fill = if response.hovered() {
-                        Color32::from_rgb(0xcc, 0, 0)
-                    } else {
-                        Color32::from_black_alpha(178)
+                egui::WidgetInfo::labeled(egui::Role::Button, true, label)
+            });
+            if self.youtube {
+                let badge = Rect::from_center_size(place.center(), vec2(56.0, 40.0));
+                let fill = if response.hovered() {
+                    Color32::from_rgb(0xcc, 0, 0)
+                } else {
+                    Color32::from_black_alpha(178)
+                };
+                ui.painter()
+                    .rect_filled(badge, CornerRadius::same(10), fill);
+                let play = Block::single(ui, "▶", TextStyle::new(18.0, 400.0, 1.5), Color32::WHITE);
+                play.paint(ui.painter(), badge.center() - play.size() / 2.0);
+            }
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(if self.youtube {
+                    egui::CursorIcon::PointingHand
+                } else {
+                    egui::CursorIcon::ZoomIn
+                });
+            }
+            if response.clicked() {
+                action = Some(if self.youtube {
+                    MediaAction::External(self.url.clone())
+                } else {
+                    let picture = |(url, _): &(String, Rect)| Picture {
+                        url: url.clone(),
+                        preview: None,
+                        name: self.name.clone(),
+                        size: None,
+                        alt: None,
                     };
-                    ui.painter()
-                        .rect_filled(badge, CornerRadius::same(10), fill);
-                    let play =
-                        Block::single(ui, "▶", TextStyle::new(18.0, 400.0, 1.5), Color32::WHITE);
-                    play.paint(ui.painter(), badge.center() - play.size() / 2.0);
-                }
-                if response.hovered() {
-                    ui.ctx().set_cursor_icon(if card.youtube.is_some() {
-                        egui::CursorIcon::PointingHand
-                    } else {
-                        egui::CursorIcon::ZoomIn
-                    });
-                }
-                if response.clicked() {
-                    action = Some(if card.youtube.is_some() {
-                        MediaAction::External(card.url.clone())
-                    } else {
-                        MediaAction::Open(
-                            url.clone(),
-                            card.title
-                                .as_ref()
-                                .map(|_| String::new())
-                                .unwrap_or_default(),
-                        )
-                    });
-                }
+                    MediaAction::Open(Lightbox::new(self.images.iter().map(picture).collect(), n))
+                });
             }
         }
         action
@@ -2457,7 +2791,7 @@ impl PictureCard {
         }
         response
             .clicked()
-            .then(|| MediaAction::Open(self.image.clone(), self.name.clone()))
+            .then(|| MediaAction::Open(Lightbox::single(self.image.clone(), self.name.clone())))
     }
 }
 
@@ -2601,8 +2935,10 @@ mod tests {
                     player::tests::no_call(),
                     &attachments,
                     600.0,
-                    uploads.as_deref(),
-                    None,
+                    Around {
+                        uploads: uploads.as_deref(),
+                        ..Default::default()
+                    },
                 );
                 if let Some(media) = media {
                     let mut text = None;
@@ -2635,7 +2971,28 @@ mod tests {
             description: None,
             site_name: None,
             image: None,
+            more_images: Vec::new(),
+            author: None,
+            published_on: None,
+            theme_color: None,
             youtube_id: None,
+            spoiler: false,
+        }
+    }
+
+    /// A page's card with `count` pictures, `/api/previews/x/0` and on.
+    fn page_preview(count: usize) -> LinkPreview {
+        let mut images = (0..count).map(|n| gelabber_client::PreviewImage {
+            url: format!("/api/previews/x/{n}"),
+            width: 1200,
+            height: 630,
+            animated: false,
+        });
+        LinkPreview {
+            title: Some("Artikel".into()),
+            image: images.next(),
+            more_images: images.collect(),
+            ..link_preview("https://a.example/artikel", PreviewKind::Page)
         }
     }
 
@@ -2682,13 +3039,14 @@ mod tests {
             .build_ui(move |ui| {
                 crate::fonts::install(ui.ctx());
                 crate::theme::set(ui.ctx(), Theme::dark());
-                if let Some(cards) = layout_previews(ui, &previews, 600.0) {
+                if let Some(cards) = layout_previews(ui, Uuid::nil(), &previews, 600.0, false) {
                     let mut text = None;
                     if let Some(action) = cards.paint(
                         ui,
                         &drawn,
                         pos2(10.0, 10.0),
                         egui::Id::unique("previews"),
+                        None,
                         &mut text,
                     ) {
                         *keep.lock() = Some(action);
@@ -2732,10 +3090,99 @@ mod tests {
         let mut laid_out = true;
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             crate::fonts::install(ui.ctx());
-            laid_out = layout_previews(ui, &bare, 600.0).is_some();
+            laid_out = layout_previews(ui, Uuid::nil(), &bare, 600.0, false).is_some();
         });
         output.textures_delta.clear();
         assert!(!laid_out, "no card, so no space kept for one");
+    }
+
+    #[test]
+    fn a_page_names_its_author_and_day() {
+        let page = LinkPreview {
+            author: Some("Ada, Ben".into()),
+            published_on: Some("2026-03-01".into()),
+            ..page_preview(0)
+        };
+        let plain = page_preview(0);
+        let (harness, ..) = preview_harness(vec![page, plain], "http://127.0.0.1:9");
+        // One card with both lines; the other has neither.
+        assert_eq!(harness.query_all_by_label("a.example").count(), 2);
+        assert_eq!(harness.query_all_by_label("Ada, Ben").count(), 1);
+        assert_eq!(harness.query_all_by_label("1. März 2026").count(), 1);
+    }
+
+    #[test]
+    fn a_page_with_several_pictures_opens_the_one_clicked() {
+        let (mut harness, _, clicked) =
+            preview_harness(vec![page_preview(4)], "http://127.0.0.1:9");
+        let place = |harness: &egui_kittest::Harness<'_>, n: usize| {
+            harness
+                .get_by_label(&format!("Bild {n} von 4 vergrößern: Artikel"))
+                .rect()
+        };
+        let [first, second, third, fourth] = [1, 2, 3, 4].map(|n| place(&harness, n));
+        assert!(second.left() > first.right() && second.top() == first.top());
+        assert!(third.top() > first.bottom() && third.left() == first.left());
+        assert!(fourth.top() == third.top() && fourth.left() == second.left());
+        harness
+            .get_by_label("Bild 3 von 4 vergrößern: Artikel")
+            .click();
+        harness.run_steps(2);
+        match clicked.lock().take() {
+            Some(MediaAction::Open(Lightbox {
+                items, index: 2, ..
+            })) => {
+                let urls: Vec<_> = items.iter().map(|item| item.url.as_str()).collect();
+                assert_eq!(urls, [0, 1, 2, 3].map(|n| format!("/api/previews/x/{n}")));
+                assert!(items.iter().all(|item| item.name == "Artikel"));
+            }
+            _ => panic!("the third picture does not open large"),
+        }
+    }
+
+    /// Cards without the new fields keep their size: 22 for the padding,
+    /// the text, and a banner of at most 160 below it.
+    #[test]
+    fn a_card_with_one_picture_keeps_its_banner() {
+        let height = |preview: LinkPreview| {
+            let ctx = egui::Context::default();
+            let mut height = 0.0;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                crate::fonts::install(ui.ctx());
+                height = layout_previews(
+                    ui,
+                    Uuid::nil(),
+                    std::slice::from_ref(&preview),
+                    600.0,
+                    false,
+                )
+                .expect("laid out")
+                .height;
+            });
+            output.textures_delta.clear();
+            height
+        };
+        let text = height(page_preview(0));
+        assert_eq!(height(page_preview(1)), text + 10.0 + 160.0);
+        assert_eq!(height(page_preview(2)), text + 10.0 + 100.0);
+        assert_eq!(height(page_preview(3)), text + 10.0 + 204.0);
+        let mut small = page_preview(1);
+        small.image.as_mut().expect("image").width = 399;
+        assert_eq!(height(small), 22.0 + 80.0);
+    }
+
+    #[test]
+    fn the_stripe_takes_the_pages_color_where_it_can_be_seen() {
+        let navy = Color32::from_rgb(0x0a, 0x1a, 0x3a);
+        let (dark, light) = (Theme::dark().c, Theme::light().c);
+        assert_eq!(stripe(Some("#0a1a3a"), &light), navy);
+        for color in [Some("#0a1a3a"), Some("rot"), None] {
+            assert_eq!(
+                stripe(color, &dark),
+                mix(dark.border, dark.accent, 0.7),
+                "{color:?}"
+            );
+        }
     }
 
     /// The name a picture or play card shows; the host stands in when the
@@ -2764,7 +3211,14 @@ mod tests {
         let mut height = None;
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             crate::fonts::install(ui.ctx());
-            height = layout_previews(ui, &[picture_preview(url, false)], 600.0).map(|p| p.height);
+            height = layout_previews(
+                ui,
+                Uuid::nil(),
+                &[picture_preview(url, false)],
+                600.0,
+                false,
+            )
+            .map(|p| p.height);
         });
         output.textures_delta.clear();
         // 1200×630 in the single picture's box: 400×210.
@@ -2779,9 +3233,10 @@ mod tests {
         harness.get_by_label("foto.png vergrößern").click();
         harness.run_steps(2);
         match clicked.lock().take() {
-            Some(MediaAction::Open(picture, name)) => {
-                assert_eq!(picture, "/api/previews/x/y");
-                assert_eq!(name, "foto.png");
+            Some(MediaAction::Open(view)) => {
+                let picture = view.current().expect("a picture");
+                assert_eq!(picture.url, "/api/previews/x/y");
+                assert_eq!(picture.name, "foto.png");
             }
             _ => panic!("the picture does not open large"),
         }
@@ -3081,70 +3536,6 @@ mod tests {
         assert!(errors[0].starts_with("Datei nicht heruntergeladen."));
     }
 
-    #[test]
-    fn a_long_text_preview_scrolls() {
-        let id = Uuid::from_u128(7);
-        let path: &'static str = Box::leak(attachment_url(id).into_boxed_str());
-        let text: String = (1..=60).map(|n| format!("Zeile {n}\n")).collect();
-        let origin = crate::images::tests::serve(vec![(path, text.into_bytes())]);
-        let images = Images::new(gelabber_client::Client::new(&origin).expect("client"));
-        let drawn = images.clone();
-        let file = Attachment {
-            size: 600,
-            ..attachment(7, "log.txt", "text/plain")
-        };
-        let mut harness = egui_kittest::Harness::builder()
-            .with_size(egui::vec2(700.0, 500.0))
-            .build_ui(move |ui| {
-                crate::fonts::install(ui.ctx());
-                crate::theme::set(ui.ctx(), Theme::dark());
-                shown(ui.ctx()).lock().open.insert(id, true);
-                if let Some(media) = layout(
-                    ui,
-                    &drawn,
-                    player::tests::no_call(),
-                    std::slice::from_ref(&file),
-                    600.0,
-                    None,
-                    None,
-                ) {
-                    let mut text = None;
-                    let _ = media.paint(
-                        ui,
-                        &drawn,
-                        pos2(10.0, 10.0),
-                        egui::Id::unique("t"),
-                        &mut text,
-                    );
-                }
-            });
-        settle(&mut harness, &images);
-        assert!(matches!(
-            images.text(&harness.ctx, path),
-            TextState::Ready(_)
-        ));
-        let offset = |h: &egui_kittest::Harness<'_>| shown(&h.ctx).lock().scroll.get(&id).copied();
-        assert_eq!(offset(&harness), Some(Vec2::ZERO));
-        harness.event(egui::Event::PointerMoved(pos2(100.0, 150.0)));
-        for _ in 0..10 {
-            harness.event(egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                delta: vec2(0.0, -200.0),
-                phase: egui::TouchPhase::Move,
-                source: egui::MouseWheelSource::Unknown,
-                modifiers: egui::Modifiers::NONE,
-            });
-            harness.step();
-        }
-        harness.run_steps(30);
-        // 60 lines of 19.2 in a 300 high box: scrolled to its end, no further.
-        let y = offset(&harness).expect("scrolled").y;
-        assert!((y - (60.0 * 19.2 - 300.0)).abs() < 20.0, "{y}");
-        // The list under it gets the wheel back at the end.
-        assert!(!takes_wheel(&harness.ctx, pos2(100.0, 150.0), -10.0));
-        assert!(takes_wheel(&harness.ctx, pos2(100.0, 150.0), 10.0));
-    }
-
     /// Lays out `attachments` once, on the first frame: nothing has loaded.
     fn first_layout(attachments: &[Attachment]) -> Media {
         let client = gelabber_client::Client::new("http://127.0.0.1:9").expect("client");
@@ -3158,8 +3549,7 @@ mod tests {
                 player::tests::no_call(),
                 attachments,
                 600.0,
-                None,
-                None,
+                Around::default(),
             );
         });
         output.textures_delta.clear();
@@ -3173,6 +3563,105 @@ mod tests {
             thumbnail: true,
             ..attachment(id, &format!("p{id}.jpg"), "image/jpeg")
         }
+    }
+
+    const REVEAL: &str = "Spoiler anzeigen";
+
+    fn spoiler(of: Attachment) -> Attachment {
+        Attachment {
+            spoiler: true,
+            ..of
+        }
+    }
+
+    /// Nothing names a spoiler file before its click, and a click
+    /// reveals only that file (GEL-112).
+    #[test]
+    fn a_spoiler_file_says_nothing_until_its_click() {
+        let files = vec![
+            spoiler(photo(1)),
+            spoiler(attachment(2, "Ende.pdf", "application/pdf")),
+            attachment(3, "Plan.pdf", "application/pdf"),
+        ];
+        let (mut harness, images) = harness(files, None);
+        harness.run_steps(2);
+        assert_eq!(harness.query_all_by_label(REVEAL).count(), 2);
+        assert!(harness.query_by_label_contains("p1.jpg").is_none());
+        assert!(harness.query_by_label_contains("Ende.pdf").is_none());
+        assert!(harness.query_by_label_contains("Plan.pdf").is_some());
+        assert!(!images.busy(), "a covered picture loads nothing");
+        let of_file = harness.query_all_by_label(REVEAL).last();
+        of_file.expect("the file's cover").click();
+        harness.run_steps(3);
+        assert!(harness.query_by_label_contains("Ende.pdf").is_some());
+        harness.get_by_label(REVEAL).click();
+        harness.run_steps(3);
+        assert!(harness.query_by_label(REVEAL).is_none());
+    }
+
+    /// The viewer steps past a covered picture; the tile with "+N" stands
+    /// for every picture past it and reveals them all.
+    #[test]
+    fn the_viewer_leaves_out_covered_pictures() {
+        let mut photos: Vec<Attachment> = (1..=8).map(photo).collect();
+        photos[1].spoiler = true;
+        photos[7].spoiler = true;
+        let media = first_layout(&photos);
+        let Piece::Grid { cells, gallery, .. } = &media.pieces[0].1 else {
+            panic!("a mosaic");
+        };
+        let covers: Vec<usize> = cells.iter().map(|cell| cell.covers.len()).collect();
+        assert_eq!(covers, [0, 1, 0, 0, 0, 1]);
+        let names: Vec<&str> = gallery.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["p1.jpg", "p3.jpg", "p4.jpg", "p5.jpg", "p6.jpg", "p7.jpg"]
+        );
+
+        let (mut harness, _) = harness(photos, None);
+        harness.run_steps(2);
+        assert_eq!(harness.query_all_by_label(REVEAL).count(), 2);
+        let last = harness.query_all_by_label(REVEAL).last();
+        last.expect("the last tile's cover").click();
+        harness.run_steps(3);
+        assert_eq!(harness.query_all_by_label(REVEAL).count(), 1);
+    }
+
+    /// The card of a link in a spoiler shows nothing of the page until it is
+    /// revealed, and can be removed before.
+    #[test]
+    fn the_card_of_a_link_in_a_spoiler_is_covered() {
+        let preview = LinkPreview {
+            title: Some("Das Ende".into()),
+            spoiler: true,
+            ..link_preview("https://example.com/ende", PreviewKind::Page)
+        };
+        let client = gelabber_client::Client::new("http://127.0.0.1:9").expect("client");
+        let images = Images::new(client);
+        let message = Uuid::from_u128(7);
+        let removed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let asked = removed.clone();
+        let mut harness = egui_kittest::Harness::new_ui(move |ui| {
+            crate::fonts::install(ui.ctx());
+            crate::theme::set(ui.ctx(), Theme::dark());
+            let cards = layout_previews(ui, message, std::slice::from_ref(&preview), 600.0, false)
+                .expect("a card");
+            let id = egui::Id::unique("cards");
+            let at = pos2(10.0, 10.0);
+            let action = cards.paint(ui, &images, at, id, Some(message), &mut None);
+            if matches!(action, Some(MediaAction::RemovePreviews(of)) if of == message) {
+                asked.set(true);
+            }
+        });
+        harness.run_steps(2);
+        assert!(harness.query_by_label_contains("Das Ende").is_none());
+        harness.get_by_label(texts::preview_remove()).click();
+        harness.run_steps(2);
+        assert!(removed.get());
+        harness.get_by_label(REVEAL).click();
+        harness.run_steps(3);
+        assert!(harness.query_by_label(REVEAL).is_none());
+        assert!(harness.query_by_label_contains("Das Ende").is_some());
     }
 
     #[test]

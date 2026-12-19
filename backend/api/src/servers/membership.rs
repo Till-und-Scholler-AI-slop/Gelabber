@@ -341,6 +341,7 @@ fn denied_message(permission: Permission) -> &'static str {
         Permission::Speak => "You need the speak permission.",
         Permission::Camera => "You need the camera permission.",
         Permission::VoiceActivity => "You need the voice_activity permission.",
+        Permission::PinMessages => "You need the pin_messages permission.",
     }
 }
 

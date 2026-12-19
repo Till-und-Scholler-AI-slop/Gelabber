@@ -10,6 +10,7 @@ pub enum Icon {
     Gear,
     Pencil,
     Reply,
+    Forward,
     Trash,
     Link,
     Chat,
@@ -57,6 +58,8 @@ pub enum Icon {
     More,
     Copy,
     Pin,
+    Bookmark,
+    Info,
     Star,
     Poll,
     Check,
@@ -97,13 +100,14 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 90] = [
+    pub const ALL: [Icon; 93] = [
         Icon::Hash,
         Icon::Speaker,
         Icon::Plus,
         Icon::Gear,
         Icon::Pencil,
         Icon::Reply,
+        Icon::Forward,
         Icon::Trash,
         Icon::Link,
         Icon::Chat,
@@ -151,6 +155,8 @@ impl Icon {
         Icon::More,
         Icon::Copy,
         Icon::Pin,
+        Icon::Bookmark,
+        Icon::Info,
         Icon::Star,
         Icon::Poll,
         Icon::Check,
@@ -199,6 +205,7 @@ impl Icon {
             Icon::Gear => include_bytes!("../assets/icons/gear.svg"),
             Icon::Pencil => include_bytes!("../assets/icons/pencil.svg"),
             Icon::Reply => include_bytes!("../assets/icons/reply.svg"),
+            Icon::Forward => include_bytes!("../assets/icons/forward.svg"),
             Icon::Trash => include_bytes!("../assets/icons/trash.svg"),
             Icon::Link => include_bytes!("../assets/icons/link.svg"),
             Icon::Chat => include_bytes!("../assets/icons/chat.svg"),
@@ -246,6 +253,8 @@ impl Icon {
             Icon::More => include_bytes!("../assets/icons/more.svg"),
             Icon::Copy => include_bytes!("../assets/icons/copy.svg"),
             Icon::Pin => include_bytes!("../assets/icons/pin.svg"),
+            Icon::Bookmark => include_bytes!("../assets/icons/bookmark.svg"),
+            Icon::Info => include_bytes!("../assets/icons/info.svg"),
             Icon::Star => include_bytes!("../assets/icons/star.svg"),
             Icon::Poll => include_bytes!("../assets/icons/poll.svg"),
             Icon::Check => include_bytes!("../assets/icons/check.svg"),

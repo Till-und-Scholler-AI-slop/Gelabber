@@ -226,8 +226,7 @@ impl Client {
     }
 
     /// How the account's typing looks to others (GEL-81). Op key
-    /// `typing_style`: `not_found` from a v0.22 server, which has no styles
-    /// (remove in v0.24).
+    /// `typing_style`.
     pub fn load_typing_style(&self) {
         let http = self.http().clone();
         self.run(

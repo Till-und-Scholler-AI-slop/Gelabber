@@ -340,8 +340,9 @@ export function isContinued(
 ): boolean {
   if (!previous) return false;
   if (message.system || previous.system) return false;
-  // A reply shows whom it answers above its text, so it starts a group.
-  if (message.reply) return false;
+  // A reply shows whom it answers above its text, a forward where it is
+  // from, so each starts a group.
+  if (message.reply || message.forward) return false;
   if (previous.author.id !== message.author.id) return false;
   const delta =
     Date.parse(message.created_at) - Date.parse(previous.created_at);

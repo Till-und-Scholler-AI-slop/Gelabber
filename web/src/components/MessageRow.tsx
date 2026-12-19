@@ -6,12 +6,14 @@ import {
   type ErrorComponentProps,
 } from "@tanstack/react-router";
 import {
+  useCallback,
   useContext,
   useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
@@ -26,9 +28,11 @@ import { setReplyTarget } from "../messages/replyTarget.ts";
 import {
   hasText,
   setEditDraft,
+  setFileEdit,
   takeEditFocus,
   useEditDraft,
   useEditDrafts,
+  useFileEdit,
 } from "./editDrafts.ts";
 import { fieldMessage } from "../auth/rules.ts";
 import { type Arrival } from "../messages/arrivals.ts";
@@ -38,21 +42,33 @@ import {
   type SendAttempt,
 } from "../messages/pending.ts";
 import { isPendingId } from "../messages/queries.ts";
-import { validateContent } from "../messages/rules.ts";
-import type { Gif, Message, Reply } from "../messages/types.ts";
-import { asGif, asPreviewList, asReply } from "../messages/types.ts";
+import type { FileEdit } from "../messages/api.ts";
+import { normaliseContent, validateContent } from "../messages/rules.ts";
+import type {
+  Attachment,
+  Forward,
+  Gif,
+  Message,
+  Reply,
+} from "../messages/types.ts";
+import { asForward, asGif, asPreviewList, asReply } from "../messages/types.ts";
+import { conversationPath, shareLink } from "../messages/appLinks.ts";
+import { useOpenInApp } from "../messages/useOpenInApp.ts";
 import { plainLine, pollLine } from "../messages/system.ts";
+import { spokenExcerpt } from "../messages/excerpt.ts";
 import {
   attachmentLabel,
   voiceExcerpt,
   voiceOf,
 } from "../messages/voiceMessage.ts";
 import { hidesLinkText } from "../messages/previews.ts";
+import { useInterfacePreferences } from "../interface/preferences.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { GifMessageButton, GifStar } from "./GifPicker.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { recordEmojiUse } from "../messages/emojiUsage.ts";
 import { DraftField } from "./DraftField.tsx";
+import { FileSummary } from "./FileSummary.tsx";
 import { EmojiPickerLoader, ReactionBar } from "./ReactionBar.tsx";
 import { useServerEmoji } from "./serverEmojiContext.ts";
 import { emojiForDraft } from "../messages/emojiCodes.ts";
@@ -60,9 +76,13 @@ import { useReaction } from "./useReaction.ts";
 import { useShiftHeld } from "./shiftHeld.ts";
 import { LinkPreviews } from "./LinkPreviews.tsx";
 import {
+  BookmarkIcon,
+  CloseIcon,
+  ForwardIcon,
   MoreIcon,
   PaperclipIcon,
   PencilIcon,
+  PlusIcon,
   PollIcon,
   ReplyIcon,
   SmileIcon,
@@ -73,9 +93,15 @@ import {
   MessageActionSheet,
   type MessageActions,
 } from "./MessageActionSheet.tsx";
-import { longPressGesture, swallowNextClick } from "./longPress.ts";
+import {
+  doubleTapGesture,
+  longPressGesture,
+  swallowNextClick,
+} from "./longPress.ts";
+import { messageKey, type MessageKey } from "./messageKeys.ts";
 import { Modal } from "./Modal.tsx";
 import { Button } from "./ui/Button.tsx";
+import { Checkbox } from "./ui/Checkbox.tsx";
 import { copyText } from "../servers/clipboard.ts";
 import { useKnownChannels } from "../servers/knownChannels.ts";
 import { notify, notifyError } from "./toasts.ts";
@@ -99,6 +125,8 @@ import {
   AuthorColors,
   BanAuthor,
   ConversationPath,
+  Bookmarking,
+  Pinning,
   FlagsToModerators,
   JumpTo,
 } from "./messagePaneContext.ts";
@@ -106,13 +134,21 @@ import { personName } from "./personName.ts";
 import { PollCard } from "./PollCard.tsx";
 import { RoleName } from "./RoleDot.tsx";
 import { SystemLine } from "./SystemLine.tsx";
+import { openForward } from "./forwardTarget.ts";
 import { copyLink } from "./copyLink.ts";
+import { imageActions } from "./imageActions.ts";
+import { lightboxImage } from "./lightboxImage.ts";
+import { OpenViewer, type Viewed } from "./openViewer.ts";
 import { openReport } from "../reports/reportTarget.ts";
 import { InviteCards } from "./InviteCard.tsx";
 import { formatClock, formatFull, formatWhen } from "./messageTime.ts";
 import { translate, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
+
+/** What a double tap leaves alone: it has a meaning of its own there. */
+const TAPPED =
+  "a, button, input, textarea, video, audio, img:not(.lr-server-emoji)";
 
 type MessageRowProps = {
   message: Message;
@@ -132,8 +168,8 @@ type MessageRowProps = {
   /** The send attempt of a `tmp:` row. */
   attempt?: SendAttempt;
   /** `failed` runs if the server turns the change down. */
-  onEdit: (content: string, failed: () => void) => void;
-  /** `skipConfirm` with Shift held. */
+  onEdit: (content: string, failed: () => void, files: FileEdit) => void;
+  /** Asks first, unless `skipConfirm` (Shift held). */
   onDelete: (skipConfirm: boolean) => void;
 };
 
@@ -141,6 +177,12 @@ type MessageRowProps = {
  *  in its place with "Erneut versuchen"; the other rows stay (GEL-420). */
 export function MessageRow(props: MessageRowProps) {
   const { message } = props;
+  const openViewer = useContext(OpenViewer);
+  const openFromHere = useCallback(
+    (viewed: Viewed) =>
+      openViewer("image" in viewed ? { ...viewed, from: message } : viewed),
+    [openViewer, message],
+  );
   return (
     <CatchBoundary
       getResetKey={() => `${message.id}:${message.revision ?? ""}`}
@@ -148,7 +190,9 @@ export function MessageRow(props: MessageRowProps) {
         <MessageRowFailed message={message} reset={reset} />
       )}
     >
-      <MessageRowContent {...props} />
+      <OpenViewer.Provider value={openFromHere}>
+        <MessageRowContent {...props} />
+      </OpenViewer.Provider>
     </CatchBoundary>
   );
 }
@@ -217,6 +261,11 @@ function MessageRowContent({
   const serverEmoji = useServerEmoji();
   const mentioned = !mine && mentionsMe(message, me);
   const renderMention = useMentionRenderer(message);
+  const excerpt = useMemo(
+    () =>
+      spokenExcerpt(message, { members, roles, channels, emoji: serverEmoji }),
+    [message, members, roles, channels, serverEmoji],
+  );
   // Kept by message id outside the row (editDrafts.ts): the row unmounts
   // when it scrolls out of the virtual window.
   const openDraft = useEditDraft(message.id);
@@ -224,6 +273,13 @@ function MessageRowContent({
   const draft = openDraft ?? message.content;
   const setDraft = (text: string | null) =>
     setEditDraft(message.channel_id, message.id, text);
+  const fileEdit = useFileEdit(message.id);
+  /** The save would leave nothing of the message: it asks to delete it. */
+  const emptied =
+    editing &&
+    !normaliseContent(draft) &&
+    !asGif(message.gif) &&
+    message.attachments.every((file) => fileEdit.removed.includes(file.id));
   /** Whether the editor takes focus when it opens: not when the row comes
    *  back into view with its edit still open. */
   const [editFocus, setEditFocus] = useState(false);
@@ -327,20 +383,30 @@ function MessageRowContent({
   };
   const cancelEdit = finishEditing;
   const saveEdit = () => {
+    // "Abbrechen" there comes back to the editor, which stays open.
+    if (emptied) {
+      onDelete(false);
+      return;
+    }
     // The row shows the change at once. Turned down, it rolls back, and the
     // editor opens again with what was typed instead of losing it; focus
     // comes along only if the reader is not busy elsewhere by then.
     const typed = draft;
-    onEdit(wireDraft, () => {
-      const active = document.activeElement;
-      setEditFocus(
-        !active ||
-          active === document.body ||
-          Boolean(rowRef.current?.contains(active)),
-      );
-      restoreEditFocus.current = false;
-      setDraft(typed);
-    });
+    onEdit(
+      wireDraft,
+      () => {
+        const active = document.activeElement;
+        setEditFocus(
+          !active ||
+            active === document.body ||
+            Boolean(rowRef.current?.contains(active)),
+        );
+        restoreEditFocus.current = false;
+        setDraft(typed);
+        setFileEdit(message.id, fileEdit);
+      },
+      fileEdit,
+    );
     finishEditing();
   };
   const saveReady = useWhenReady(emojiCodes.ready, draft, saveEdit);
@@ -348,26 +414,25 @@ function MessageRowContent({
   const moreButton = useRef<HTMLButtonElement>(null);
   // The actions menu, at the "Mehr" button or for the whole row (sheet).
   const [menu, setMenu] = useState<"more" | "row" | null>(null);
-  const [menuLink, setMenuLink] = useState<string | undefined>(undefined);
+  /** What was pressed: a link's address, a picture's attachment id. */
+  const [menuOn, setMenuOn] = useState<{ link?: string; image?: string }>({});
   const [gesture] = useState(() =>
-    longPressGesture(({ link }) => {
+    longPressGesture(({ link, image }) => {
       navigator.vibrate?.(10);
       swallowNextClick();
-      setMenuLink(link);
+      setMenuOn({ link, image });
       setMenu("row");
     }),
+  );
+  const menuPicture = message.attachments?.find(
+    (attachment) => attachment.id === menuOn.image,
   );
   const reaction = useReaction(message, canReact);
 
   const when = formatWhen(message.created_at);
   const fullWhen = formatFull(message.created_at);
-  const error = editing
-    ? draft.length === 0
-      ? message.attachments.length > 0 || asGif(message.gif)
-        ? null
-        : validateContent(wireDraft)
-      : validateContent(wireDraft)
-    : null;
+  const error =
+    editing && normaliseContent(draft) ? validateContent(wireDraft) : null;
   // A `tmp:` row is being sent until its attempt says otherwise.
   const sendState = pending ? (attempt?.status ?? "sending") : null;
   const showDelete = canDelete && !pending && !editing;
@@ -381,8 +446,10 @@ function MessageRowContent({
     message.content,
     asPreviewList(message.previews),
   );
+  const description = (!editing && !linkOnly && excerpt) || undefined;
   const showEdit = mine && canSend && !pending && !editing && hasText(message);
   const offerReactions = canReact && !pending && !editing;
+  const [taps] = useState(doubleTapGesture);
   const canReply = canSend && !pending && !editing;
   // Someone else's message goes to the operator (GEL-131); a role preview
   // changes nothing, so it files nothing either.
@@ -398,12 +465,21 @@ function MessageRowContent({
     !message.author.deleted &&
     !members.some((member) => member.id === message.author.id);
   const reply = asReply(message.reply);
+  const forward = asForward(message.forward);
+  const editAlt =
+    mine && !pending && !readOnly && !message.forward
+      ? { messageId: message.id, channelId: message.channel_id }
+      : undefined;
   const [reactionSlot, setReactionSlot] = useState<HTMLSpanElement | null>(
     null,
   );
 
   const conversation = useContext(ConversationPath);
   const markUnread = useMarkUnread();
+  const pinning = useContext(Pinning);
+  const bookmarking = useContext(Bookmarking);
+  const mark = bookmarking?.marks.get(message.id);
+  const canSave = bookmarking !== null && !message.system && !readOnly;
   /** As its editor shows it, and every emoji of a server as `:name:`. */
   const readable = (content: string) =>
     readableEmoji(fromWire(content, members, roles, channels), serverEmoji);
@@ -422,14 +498,51 @@ function MessageRowContent({
           moreReactions: offerReactions
             ? () => reaction.setPicking(true)
             : undefined,
+          viewReactions:
+            reaction.reactions.length > 0
+              ? () => reaction.setViewing(reaction.reactions[0]!.emoji)
+              : undefined,
           reply: canReply
             ? (quiet) => setReplyTarget(message.channel_id, message, !quiet)
             : undefined,
+          forward:
+            conversation && !readOnly && !message.poll && !message.system
+              ? () =>
+                  openForward({
+                    id: message.id,
+                    path: conversation,
+                    author: authorName,
+                    excerpt:
+                      excerpt ||
+                      message.attachments.map(attachmentLabel).join(", "),
+                    files: message.attachments.length > 0,
+                    textOnly: message.attachments.length === 0 && !gif,
+                  })
+              : undefined,
           edit: showEdit ? startEdit : undefined,
           copy: message.content ? () => void copy() : undefined,
           copyLink: conversation
             ? () => void copyLink(conversation, message.id)
             : undefined,
+          pin:
+            pinning && !message.system && !pinning.pinned.has(message.id)
+              ? () => pinning.set(message, true)
+              : undefined,
+          unpin: pinning?.pinned.has(message.id)
+            ? () => pinning.set(message, false)
+            : undefined,
+          save:
+            canSave && !mark ? () => bookmarking.save(message.id) : undefined,
+          unsave:
+            canSave && mark ? () => bookmarking.remove(message.id) : undefined,
+          remind:
+            canSave && !mark?.remind_at
+              ? () => bookmarking.remind(message.id)
+              : undefined,
+          changeReminder:
+            canSave && mark?.remind_at
+              ? () => bookmarking.remind(message.id)
+              : undefined,
           // Only in a pane: leaving it ends the hold (unreadHold.ts).
           markUnread: conversation
             ? () =>
@@ -473,18 +586,81 @@ function MessageRowContent({
       canReport ||
       conversation !== null ||
       Boolean(message.content));
-  const myReactions = message.reactions
-    .filter((entry) => entry.user_ids.includes(reaction.userId))
+  const myReactions = reaction.reactions
+    .filter((entry) => entry.mine)
     .map((entry) => entry.emoji);
 
-  // A finger held on the row opens the sheet; a right click the menu,
-  // except on a link, a picture or selected text, which keep the browser's.
+  const pictureAt = (target: EventTarget) =>
+    (target as Element).closest<HTMLElement>("[data-picture]")?.dataset.picture;
+  // A finger held on the row opens the sheet; a right click the menu, on an
+  // attached picture with its own entries (GEL-132). A link, any other
+  // picture and selected text keep the browser's.
   // Not in what the row opens over the page (the menu, the emoji picker's
   // dialog): React passes their events up to the row too.
   const ownTarget = (event: { currentTarget: Element; target: EventTarget }) =>
     event.target instanceof Element &&
     event.currentTarget.contains(event.target) &&
     event.target.closest("dialog") === event.currentTarget.closest("dialog");
+  const runKey = (key: MessageKey) => {
+    switch (key.does) {
+      case "reply":
+        return menuActions.reply?.(key.quiet);
+      case "edit":
+        return menuActions.edit?.();
+      case "react":
+        return menuActions.moreReactions?.();
+      case "copy":
+        return menuActions.copy?.();
+      case "delete":
+        return menuActions.remove?.(key.skipConfirm);
+      case "menu":
+        if (!hasMenu) return;
+        setMenuOn({});
+        // At the row, which then gets the focus back.
+        return setMenu("row");
+    }
+  };
+  // A click on the message focuses it too, without a ring that shows which
+  // message Entf would delete: its keys then do nothing. Asked as the focus
+  // comes, for a key press turns the ring on.
+  const ringed = useRef(false);
+  const onFocus = (event: FocusEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget)
+      ringed.current = event.currentTarget.matches(":focus-visible");
+  };
+  // Only on the message itself: what it holds (the editor, a link, the
+  // menu) keeps its keys.
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      event.target !== event.currentTarget ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing
+    )
+      return;
+    // Alt+Enter (GEL-225).
+    if (
+      event.key === "Enter" &&
+      event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      menuActions.markUnread
+    ) {
+      event.preventDefault();
+      menuActions.markUnread();
+      return;
+    }
+    const key = messageKey(event);
+    if (!key || !ringed.current) return;
+    // Also one this message does not offer: C closes no voice chat here.
+    event.preventDefault();
+    // A held key acts once, not on the next message after a deleted one.
+    if (!event.repeat) runKey(key);
+  };
+  const endTouch = () => {
+    gesture.end();
+    taps.stop();
+  };
   const menuHandlers = hasMenu
     ? {
         onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
@@ -493,36 +669,37 @@ function MessageRowContent({
             (event.target as Element).closest("textarea, input")
           )
             return;
-          gesture.down({
+          const touch = {
             pointerType: event.pointerType,
             isPrimary: event.isPrimary,
             x: event.clientX,
             y: event.clientY,
+          };
+          if ((event.target as Element).closest(TAPPED)) taps.stop();
+          else taps.down({ ...touch, at: event.timeStamp });
+          gesture.down({
+            ...touch,
             link: (event.target as Element).closest<HTMLAnchorElement>(
               "a.lr-md-link[title]",
             )?.title,
+            image: pictureAt(event.target),
           });
         },
-        // Alt+Enter on the message itself (GEL-225).
-        onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
-          if (
-            event.key !== "Enter" ||
-            !event.altKey ||
-            event.ctrlKey ||
-            event.metaKey ||
-            event.shiftKey ||
-            event.target !== event.currentTarget ||
-            !menuActions.markUnread
-          )
-            return;
-          event.preventDefault();
-          menuActions.markUnread();
+        onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
+          const point = { x: event.clientX, y: event.clientY };
+          gesture.move(point);
+          taps.move(point);
         },
-        onPointerMove: (event: PointerEvent<HTMLDivElement>) =>
-          gesture.move({ x: event.clientX, y: event.clientY }),
-        onPointerUp: gesture.end,
-        onPointerCancel: gesture.end,
-        onPointerLeave: gesture.end,
+        onPointerUp: (event: PointerEvent<HTMLDivElement>) => {
+          gesture.end();
+          // Two quick taps give the default reaction, or take it back
+          // (GEL-100).
+          if (!taps.up(event.timeStamp) || !offerReactions) return;
+          navigator.vibrate?.(10);
+          reaction.toggle(useInterfacePreferences.getState().defaultReaction);
+        },
+        onPointerCancel: endTouch,
+        onPointerLeave: endTouch,
         onContextMenu: (event: MouseEvent<HTMLDivElement>) => {
           if (!ownTarget(event)) return;
           // Already open, e.g. by the long press before a browser's own
@@ -539,15 +716,17 @@ function MessageRowContent({
             event.preventDefault();
             return;
           }
+          const image = pictureAt(event.target);
           if (
-            (event.target as Element).closest(
+            !image &&
+            ((event.target as Element).closest(
               "a, img, video, audio, input, textarea",
             ) ||
-            String(window.getSelection() ?? "").trim()
+              String(window.getSelection() ?? "").trim())
           )
             return;
           event.preventDefault();
-          setMenuLink(undefined);
+          setMenuOn({ image });
           setMenu("more");
         },
       }
@@ -570,7 +749,7 @@ function MessageRowContent({
                   aria-label={label}
                   title={label}
                   aria-pressed={given}
-                  aria-disabled={reaction.busy || undefined}
+                  aria-disabled={reaction.busy(emoji) || undefined}
                   onClick={() => reaction.toggle(emoji)}
                 >
                   <span aria-hidden="true">{emoji}</span>
@@ -620,7 +799,7 @@ function MessageRowContent({
         label={t("row.moreLabel")}
         menu={menu === "more"}
         onClick={() => {
-          setMenuLink(undefined);
+          setMenuOn({});
           setMenu(menu === "more" ? null : "more");
         }}
       >
@@ -635,7 +814,8 @@ function MessageRowContent({
       anchor={menu === "row" ? rowRef : moreButton}
       author={authorName}
       actions={menuActions}
-      link={menuLink}
+      link={menuOn.link}
+      image={menuPicture && imageActions(lightboxImage(menuPicture))}
       mine={myReactions}
     />
   ) : null;
@@ -670,6 +850,8 @@ function MessageRowContent({
         aria-labelledby={`${textId} ${whenId}`}
         className={rowClass}
         data-arrival={arrivedAs}
+        onFocus={onFocus}
+        onKeyDown={onKeyDown}
         {...menuHandlers}
       >
         <span className="lr-message-system-icon">
@@ -694,6 +876,16 @@ function MessageRowContent({
         {sheet}
       </div>
     );
+  const savedMark = mark ? (
+    <span
+      role="img"
+      aria-label={t("bookmarks.title")}
+      title={t("bookmarks.title")}
+      className="lr-message-saved"
+    >
+      <BookmarkIcon size={12} />
+    </span>
+  ) : null;
   const poll = message.poll ? (
     <PollCard
       message={{ ...message, poll: message.poll }}
@@ -711,11 +903,14 @@ function MessageRowContent({
         tabIndex={-1}
         role="article"
         aria-labelledby={whoId}
-        aria-describedby={message.content && !linkOnly ? textId : undefined}
+        aria-description={description}
         className={rowClass}
         data-arrival={arrivedAs}
+        onFocus={onFocus}
+        onKeyDown={onKeyDown}
         {...menuHandlers}
       >
+        {savedMark}
         <span className="lr-message-gutter" aria-hidden="true">
           {sendState ? null : (
             <time dateTime={message.created_at} title={fullWhen}>
@@ -744,11 +939,7 @@ function MessageRowContent({
           ) : null}
           <AttachmentList
             attachments={message.attachments ?? []}
-            editAlt={
-              mine && !pending && !readOnly
-                ? { messageId: message.id, channelId: message.channel_id }
-                : undefined
-            }
+            editAlt={editAlt}
           />
           <LinkPreviews
             messageId={message.id}
@@ -779,16 +970,18 @@ function MessageRowContent({
       tabIndex={-1}
       role="article"
       aria-labelledby={`${whoId} ${whenId}`}
-      aria-describedby={
-        !editing && message.content && !linkOnly ? textId : undefined
-      }
+      aria-description={description}
       className={rowClass}
       data-arrival={arrivedAs}
+      onFocus={onFocus}
+      onKeyDown={onKeyDown}
       {...menuHandlers}
     >
+      {savedMark}
       <Avatar name={message.author.name} url={message.author.avatar_url} />
       <div className="min-w-0 flex-1">
         {reply ? <ReplyHeader reply={reply} /> : null}
+        {forward ? <ForwardHeader forward={forward} /> : null}
         <div className="flex flex-wrap items-baseline gap-2">
           <span id={whoId} className="lr-message-author">
             <RoleName color={authorColor}>{authorName}</RoleName>
@@ -858,6 +1051,11 @@ function MessageRowContent({
               aria-label={t("row.editLabel")}
             />
             {formatting.floating}
+            <EditAttachments
+              attachments={message.attachments}
+              edit={fileEdit}
+              onChange={(next) => setFileEdit(message.id, next)}
+            />
             {error ? (
               <p className="lr-field-error">{fieldMessage("content", error)}</p>
             ) : null}
@@ -912,11 +1110,7 @@ function MessageRowContent({
         {!editing ? (
           <AttachmentList
             attachments={message.attachments ?? []}
-            editAlt={
-              mine && !pending && !readOnly
-                ? { messageId: message.id, channelId: message.channel_id }
-                : undefined
-            }
+            editAlt={editAlt}
           />
         ) : null}
         {!editing ? (
@@ -944,6 +1138,80 @@ function MessageRowContent({
       {actions}
       {sheet}
     </div>
+  );
+}
+
+/** The files of a message being edited. One taken off stays, struck through,
+ *  until the edit is saved, and can be put back (GEL-108); the others can
+ *  become a spoiler or stop being one (GEL-112). */
+function EditAttachments({
+  attachments,
+  edit,
+  onChange,
+}: {
+  attachments: readonly Attachment[];
+  edit: FileEdit;
+  onChange: (edit: FileEdit) => void;
+}) {
+  const t = useT(chat);
+  const { removed, spoilers } = edit;
+  const mark = (file: Attachment, spoiler: boolean) => {
+    const next = { ...spoilers, [file.id]: spoiler };
+    if (spoiler === Boolean(file.spoiler)) delete next[file.id];
+    onChange({ removed, spoilers: next });
+  };
+  if (attachments.length === 0) return null;
+  return (
+    <ul
+      className="lr-composer-attachments lr-message-edit-files"
+      aria-label={t("composer.attachmentsLabel")}
+    >
+      {attachments.map((file) => {
+        const gone = removed.includes(file.id);
+        return (
+          <li
+            key={file.id}
+            className={`lr-composer-attachment${gone ? " is-removed" : ""}`}
+          >
+            {gone ? (
+              <FileSummary
+                file={file}
+                name={<s>{file.filename}</s>}
+                note={t("row.fileRemoved")}
+              />
+            ) : (
+              <FileSummary file={file}>
+                <Checkbox
+                  className="lr-message-edit-spoiler"
+                  label={t("attachment.markSpoiler")}
+                  aria-label={`${t("attachment.markSpoiler")}: ${file.filename}`}
+                  checked={spoilers[file.id] ?? Boolean(file.spoiler)}
+                  onChange={(event) => mark(file, event.target.checked)}
+                />
+              </FileSummary>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                onChange({
+                  spoilers,
+                  removed: gone
+                    ? removed.filter((id) => id !== file.id)
+                    : [...removed, file.id],
+                })
+              }
+              aria-label={t(
+                gone ? "row.keepFileLabel" : "composer.removeFileLabel",
+                { name: file.filename },
+              )}
+              title={t(gone ? "row.keepFile" : "composer.removeFile")}
+            >
+              {gone ? <PlusIcon size={14} /> : <CloseIcon size={14} />}
+            </button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -1084,6 +1352,52 @@ function ReplyHeader({ reply }: { reply: Reply }) {
         ) : null}
       </span>
     </button>
+  );
+}
+
+/** "Weitergeleitet", where from and when it was written. The place only for
+ *  a reader who sees it there, as the server decides. */
+function ForwardHeader({ forward }: { forward: Forward }) {
+  const t = useT(chat);
+  const openInApp = useOpenInApp();
+  const { created_at, origin } = forward;
+  return (
+    <p className="lr-reply-header lr-forward-header">
+      <ForwardIcon size={13} />
+      <span className="lr-reply-excerpt">
+        {t("forward.label")}
+        {origin
+          ? ` · ${origin.server_id ? `#${origin.channel_name ?? ""}` : t("forward.dm")}`
+          : null}
+        {" · "}
+        <time dateTime={created_at} title={formatFull(created_at)}>
+          {formatWhen(created_at)}
+        </time>
+      </span>
+      {origin ? (
+        <button
+          type="button"
+          onClick={() =>
+            openInApp(
+              shareLink(
+                "",
+                conversationPath(
+                  origin.server_id
+                    ? {
+                        serverId: origin.server_id,
+                        channelId: origin.channel_id,
+                      }
+                    : { dmId: origin.channel_id },
+                ),
+                origin.message_id,
+              ),
+            )
+          }
+        >
+          {t("forward.open")}
+        </button>
+      ) : null}
+    </p>
   );
 }
 

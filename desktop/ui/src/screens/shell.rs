@@ -17,6 +17,7 @@ mod edges;
 pub mod friends;
 mod home;
 mod joins_pause;
+pub(crate) mod member_messages;
 mod members;
 pub(crate) mod operator;
 pub(crate) mod operator_messages;
@@ -39,7 +40,7 @@ use uuid::Uuid;
 
 use crate::app::AppCtx;
 use crate::route::Route;
-use crate::screens::layout::{self, Columns, RAIL_PANEL_HEIGHT, RAIL_WIDTH};
+use crate::screens::layout::{self, Columns, RAIL_WIDTH};
 use crate::screens::{chat, discover, server_settings, settings, voice};
 use crate::theme::{Theme, layout::DOCK_HEIGHT};
 use crate::widgets::hairline_v;
@@ -183,7 +184,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     let rail = if folded {
         Rect::from_min_max(
             rail_full.min,
-            pos2(rail_full.right(), rail_full.bottom() - RAIL_PANEL_HEIGHT),
+            pos2(
+                rail_full.right(),
+                rail_full.bottom() - user_panel::rail_height(app.client),
+            ),
         )
     } else {
         rail_full

@@ -112,8 +112,6 @@ fn auth_and_account() {
     assert_eq!(serde_json::to_value(privacy).unwrap(), answer);
     let gifs: GifStatus = round_trip("gifs");
     assert!(!gifs.enabled && gifs.provider.is_none());
-    // Recorded from a server before v0.23, remove in v0.24.
-    assert!(!gifs.favourites);
 }
 
 #[test]
@@ -620,6 +618,31 @@ fn previews_say_their_kind_and_older_servers_send_pages() {
     assert!(!previews[5].image.as_ref().unwrap().animated);
 }
 
+/// What a page says about itself (GEL-124) is optional, and a list of
+/// images this app cannot read costs the images, not the card.
+#[test]
+fn previews_read_what_a_page_says_about_itself() {
+    let previews: Vec<LinkPreview> = serde_json::from_value(serde_json::json!([
+        {"url": "https://a.example/", "author": "Ada", "published_on": "2026-03-01",
+         "theme_color": "#ff8800",
+         "image": {"url": "/api/previews/x/1", "width": 2, "height": 1},
+         "more_images": [{"url": "/api/previews/x/2", "width": 2, "height": 1}, {"url": 7}]},
+        {"url": "https://a.example/", "more_images": {}},
+    ]))
+    .unwrap();
+    assert_eq!(previews[0].author.as_deref(), Some("Ada"));
+    assert_eq!(previews[0].published_on.as_deref(), Some("2026-03-01"));
+    assert_eq!(previews[0].theme_color.as_deref(), Some("#ff8800"));
+    let more: Vec<&str> = previews[0]
+        .more_images
+        .iter()
+        .map(|image| image.url.as_str())
+        .collect();
+    assert_eq!(more, ["/api/previews/x/2"]);
+    assert!(previews[1].more_images.is_empty());
+    assert!(previews[1].author.is_none());
+}
+
 /// A newer server: an unknown role, channel kind, status or event kind, or
 /// one element the client cannot read, costs that element at most, never
 /// the whole answer.
@@ -831,8 +854,8 @@ fn roles_and_limited_channels() {
     // moderate_members after manage_server, create_invites after it
     // (GEL-327), the text flags after send_files (GEL-329), the voice flags
     // between join_voice and go_live (GEL-84), view_channels right after
-    // administrator (GEL-103).
-    assert_eq!(Permission::ALL.len(), 18);
+    // administrator (GEL-103), pin_messages after manage_messages (GEL-116).
+    assert_eq!(Permission::ALL.len(), 19);
     assert_eq!(Permission::ALL[0], Permission::Administrator);
     assert_eq!(Permission::ALL[1], Permission::ViewChannels);
     assert_eq!(Permission::ALL[2], Permission::ManageServer);
@@ -851,7 +874,11 @@ fn roles_and_limited_channels() {
         "create_invites"
     );
     assert_eq!(
-        Permission::ALL[10..13],
+        Permission::ALL[6..8],
+        [Permission::ManageMessages, Permission::PinMessages]
+    );
+    assert_eq!(
+        Permission::ALL[11..14],
         [
             Permission::AddReactions,
             Permission::EmbedLinks,
@@ -859,6 +886,7 @@ fn roles_and_limited_channels() {
         ]
     );
     for (flag, name) in [
+        (Permission::PinMessages, "pin_messages"),
         (Permission::AddReactions, "add_reactions"),
         (Permission::EmbedLinks, "embed_links"),
         (Permission::ReadHistory, "read_history"),
@@ -871,7 +899,7 @@ fn roles_and_limited_channels() {
     }
 
     assert_eq!(
-        Permission::ALL[13..18],
+        Permission::ALL[14..19],
         [
             Permission::JoinVoice,
             Permission::Speak,
@@ -2144,9 +2172,9 @@ fn the_upload_quota_names_the_attachment_limits() {
     assert_eq!(serde_json::to_value(&quota).unwrap(), json);
 }
 
-/// GEL-81: a typing frame of v0.22 has no style, one of a newer server may
-/// carry a style or a field this app does not know. Both still show typing;
-/// a v0.22 app reads the style's field the same way.
+/// GEL-81: a typing frame in the default style names none, one of a newer
+/// server may carry a style or a field this app does not know. Both still
+/// show typing.
 #[test]
 fn a_typing_frame_with_and_without_a_style() {
     use serde_json::json;

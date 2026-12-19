@@ -1,39 +1,45 @@
 use super::composer::ComposerState;
 use super::content::ContentAction;
 use super::emoji_codes::draft_to_wire;
-use super::pane::PaneState;
+use super::overlays::written;
+use super::pane::{PaneState, Saving};
 use super::poll::PollAction;
 use super::row::RowAction;
 use super::{
     ChatState, Conversation, alt_text, attachments, clipboard, composer, context, emoji_usage,
-    mentions, place, player, poll_dialogs, row,
+    mentions, place, player, poll_dialogs, row, text_file,
 };
 use crate::app::AppCtx;
 use crate::task::{Pending, poll};
 use egui::Ui;
-use gelabber_client::{Client, same_reaction};
+use gelabber_client::{Client, FileEdit, same_reaction};
 use std::collections::HashMap;
 use uuid::Uuid;
 
-/// Why the edit `draft` of `id` cannot be saved (`validateContent`); an
-/// emptied text is fine while the message keeps files or a GIF.
+/// Why the edit `draft` cannot be saved (`validateContent`). An emptied
+/// text is no error: the message keeps files or a GIF, or the save asks to
+/// delete it ([`leaves_nothing`]).
 fn edit_error(
     ctx: &egui::Context,
-    client: &Client,
     conv: &Conversation,
-    id: Uuid,
     draft: &str,
     picked: &HashMap<String, Uuid>,
 ) -> Option<String> {
-    let keeps = client.with_state(|s| {
-        s.find_message(id)
-            .is_some_and(|m| !m.attachments.is_empty() || m.gif.is_some())
-    });
-    if draft.is_empty() && keeps {
-        return None;
-    }
     let wire = draft_to_wire(ctx, draft, &conv.members, picked);
-    composer::validate_content(&wire).map(|code| crate::rules::field_message("content", code))
+    composer::validate_content(&wire)
+        .filter(|code| *code != "required")
+        .map(|code| crate::rules::field_message("content", code))
+}
+
+/// Whether an edit of `id` to `draft` without the `removed` files leaves neither text
+/// nor a file nor a GIF of the message.
+fn leaves_nothing(client: &Client, id: Uuid, draft: &str, removed: &[Uuid]) -> bool {
+    draft.trim().is_empty()
+        && client.with_state(|s| {
+            s.find_message(id).is_some_and(|m| {
+                m.gif.is_none() && m.attachments.iter().all(|f| removed.contains(&f.id))
+            })
+        })
 }
 
 /// The editor's error for this frame, and an edit on its way: saved, it is
@@ -44,27 +50,35 @@ pub(super) fn settle_edit(
     client: &Client,
     conv: &Conversation,
 ) {
-    if let Some((id, typed, wire, failures)) = pane.saving.clone() {
+    if let Some(saving) = pane.saving.take() {
         let (failed, saved) = client.with_state(|s| {
             (
-                s.failures(&format!("edit:{id}")) != failures,
-                s.find_message(id).is_none_or(|m| m.content == wire),
+                s.failures(&format!("edit:{}", saving.id)) != saving.failures,
+                s.find_message(saving.id).is_none_or(|m| {
+                    let files = &saving.files;
+                    m.content == saving.wire
+                        && m.attachments.iter().all(|f| {
+                            let marked = files.spoilers.get(&f.id);
+                            !files.removed.contains(&f.id)
+                                && marked.is_none_or(|spoiler| *spoiler == f.spoiler)
+                        })
+                }),
             )
         });
         if failed {
-            pane.saving = None;
             if pane.editing.is_none() {
-                pane.start_edit(id, typed);
-                pane.edit_ui.picked = std::mem::take(&mut pane.saving_picked);
+                pane.start_edit(saving.id, saving.draft);
+                pane.edit_ui.picked = saving.picked;
+                pane.edit_ui.files = saving.files;
             }
-        } else if saved {
-            pane.saving = None;
+        } else if !saved {
+            pane.saving = Some(saving);
         }
     }
     pane.edit_error = pane
         .editing
         .as_ref()
-        .and_then(|(id, draft)| edit_error(ctx, client, conv, *id, draft, &pane.edit_ui.picked));
+        .and_then(|(_, draft)| edit_error(ctx, conv, draft, &pane.edit_ui.picked));
 }
 
 /// The answered message was deleted, here or while a stored draft waited
@@ -126,11 +140,12 @@ pub(super) fn open_message_link(ctx: &egui::Context, app: &mut AppCtx, href: &st
     }
 }
 
-/// The address of a message: its conversation's with `?m=`.
-pub(super) fn message_path(conv: &Conversation, message: Uuid) -> String {
-    let route = match conv.server {
-        Some(server) => crate::route::Route::Channel(server, conv.channel),
-        None => crate::route::Route::Dm(conv.channel),
+/// The address of a message: its conversation's with `?m=`; a direct
+/// message has no server.
+pub(super) fn message_path(server: Option<Uuid>, channel: Uuid, message: Uuid) -> String {
+    let route = match server {
+        Some(server) => crate::route::Route::Channel(server, channel),
+        None => crate::route::Route::Dm(channel),
     };
     format!("{}?m={message}", route.path())
 }
@@ -151,7 +166,7 @@ pub(super) fn here(chat: &mut ChatState, channel: Uuid, now: f64) -> place::Plac
     }
 }
 
-/// `jumpTo`: the search closes; a loaded message is scrolled to, one that
+/// `jumpTo`: the search and the panel close; a loaded message is scrolled to, one that
 /// is not opens in its context. `from`, where the reader was, is where
 /// "Zurück zur vorherigen Stelle" goes back to.
 pub(super) fn jump_to(
@@ -167,6 +182,7 @@ pub(super) fn jump_to(
     if let Some(s) = chat.searches.get_mut(&channel) {
         s.text.clear();
     }
+    chat.panes.entry(channel).or_default().panel = None;
     let loaded = client.with_state(|s| s.messages(channel).is_some_and(|h| h.get(id).is_some()));
     if loaded {
         chat.contexts.remove(&channel);
@@ -220,12 +236,10 @@ pub(super) fn row_action(
             react(ui.ctx(), client, pane, me, id, &emoji, add, now_t);
         }
         RowAction::Picker(id) => pane.picker = Some(id),
-        RowAction::Reply(id) => {
-            // Shift+click starts without notifying the author (GEL-228).
-            let notify = !ui.input(|i| i.modifiers.shift);
+        RowAction::Reply(id, quiet) => {
             let reply = client.with_state(|s| {
                 s.find_message(id)
-                    .map(|m| super::composer::Replying::to(m, notify))
+                    .map(|m| super::composer::Replying::to(m, !quiet))
             });
             if let Some(reply) = reply {
                 composer.reply = Some(reply);
@@ -240,7 +254,18 @@ pub(super) fn row_action(
                 pane.keys.edit_opened(ui.ctx(), id);
             }
         }
+        RowAction::Copy(id) => {
+            let message = client.with_state(|s| s.find_message(id).cloned());
+            if let Some(message) = message {
+                clipboard::copy_message(ui.ctx(), &written(&message, conv), app.toasts);
+            }
+        }
         RowAction::Menu(id, anchor, target) => {
+            // Opened from the keyboard, the menu takes the focus and gives
+            // it back; after a click it stays where it is.
+            let focused = ui.memory(|m| m.focused());
+            pane.menu_opener = focused
+                .filter(|f| pane.keys.within(id, *f) && crate::widgets::keyboard_focus(ui.ctx()));
             pane.menu = if pane.menu.is_some_and(|(m, _)| m == id) {
                 None
             } else {
@@ -267,6 +292,10 @@ pub(super) fn row_action(
             }
             PollAction::End => pane.confirm_end_poll = Some(id),
         },
+        RowAction::Original(path) => {
+            let url = client.http().url(&path);
+            open_message_link(ui.ctx(), app, &url);
+        }
         // Taken before the rows' actions get here.
         RowAction::JumpTo(_) | RowAction::Invite(_) => {}
         RowAction::Content(id, content) => match content {
@@ -285,12 +314,9 @@ pub(super) fn row_action(
             }
         },
         RowAction::Media(media) => match media {
-            attachments::MediaAction::Open(url, name) => {
-                pane.lightbox = Some(attachments::Lightbox::single(url, name));
-            }
-            attachments::MediaAction::Gallery(items, index) => {
-                pane.lightbox = Some(attachments::Lightbox::new(items, index));
-            }
+            attachments::MediaAction::Open(view) => pane.lightbox = Some(view),
+            // The row's menu (`row::Painted::file_menu`).
+            attachments::MediaAction::Menu(_) => {}
             attachments::MediaAction::EditAlt {
                 message,
                 attachment,
@@ -316,6 +342,11 @@ pub(super) fn row_action(
                 attachments::download(ui.ctx(), client, &url, &name);
             }
             attachments::MediaAction::Audio(id, action) => player::run(app.call, id, action),
+            attachments::MediaAction::ExpandText(id, on) => text_file::expand(ui.ctx(), id, on),
+            attachments::MediaAction::OpenText(att) => {
+                pane.text_view = Some(text_file::TextView::new(*att));
+            }
+            attachments::MediaAction::RemovePreviews(id) => client.suppress_previews(id),
         },
         RowAction::Star(gif, keep) => client.star_gif(&gif, keep),
         RowAction::Retry(nonce) => client.retry_send(conv.channel, nonce),
@@ -334,14 +365,19 @@ pub(super) fn row_action(
             }
         }
         RowAction::SaveEdit(id) => {
-            let valid = pane.editing.as_ref().is_some_and(|(_, draft)| {
-                edit_error(ui.ctx(), client, conv, id, draft, &pane.edit_ui.picked).is_none()
-            });
-            if valid && let Some((_, draft)) = pane.editing.take() {
+            let Some((_, draft)) = &pane.editing else {
+                return;
+            };
+            if leaves_nothing(client, id, draft, &pane.edit_ui.files.removed) {
+                pane.confirm_delete = Some(id);
+            } else if edit_error(ui.ctx(), conv, draft, &pane.edit_ui.picked).is_none()
+                && let Some((_, draft)) = pane.editing.take()
+            {
                 pane.keys.edit_closed(id);
                 let wire = draft_to_wire(ui.ctx(), &draft, &conv.members, &pane.edit_ui.picked);
                 let picked = std::mem::take(&mut pane.edit_ui.picked);
-                save_edit(client, pane, id, draft, picked, &wire);
+                let files = std::mem::take(&mut pane.edit_ui.files);
+                save_edit(client, pane, id, draft, picked, files, wire);
             }
         }
         RowAction::EditEmoji(id) => {
@@ -363,12 +399,19 @@ pub(super) fn save_edit(
     id: Uuid,
     draft: String,
     picked: HashMap<String, Uuid>,
-    wire: &str,
+    files: FileEdit,
+    wire: String,
 ) {
     let failures = client.with_state(|s| s.failures(&format!("edit:{id}")));
-    pane.saving = Some((id, draft, wire.to_owned(), failures));
-    pane.saving_picked = picked;
-    client.edit_message(id, wire);
+    client.edit_message(id, &wire, &files);
+    pane.saving = Some(Saving {
+        id,
+        draft,
+        picked,
+        files,
+        wire,
+        failures,
+    });
 }
 
 /// Puts an unsent message back into the composer; without room for it
@@ -407,6 +450,7 @@ pub(super) fn voice_file(
         data: data.into(),
         description: None,
         voice: Some(gelabber_client::Voice::new(duration_ms, &waveform)),
+        spoiler: false,
     }
 }
 

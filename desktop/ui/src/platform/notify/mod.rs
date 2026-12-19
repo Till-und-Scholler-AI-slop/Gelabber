@@ -324,6 +324,8 @@ pub struct Notifier {
     request_seen: u64,
     /// The last reaction notice (`State::reactions_arrived`) handled.
     reaction_seen: u64,
+    /// The last due reminder (`State::reminders_arrived`) handled.
+    reminder_seen: u64,
     /// The instance's host, which names the official messages'
     /// conversation until the server's answer does.
     host: String,
@@ -366,6 +368,7 @@ impl Notifier {
             operator_seen: 0,
             request_seen: 0,
             reaction_seen: 0,
+            reminder_seen: 0,
             host: String::new(),
         }
     }
@@ -505,7 +508,8 @@ impl Notifier {
             self.live_seen = state.live_started.last().map_or(0, |l| l.seq);
             self.operator_seen = state.operator_arrived.last().map_or(0, |a| a.seq);
             self.request_seen = state.request_arrived.last().map_or(0, |a| a.seq);
-            self.reaction_seen = state.reactions_arrived.last().map_or(0, |a| a.seq);
+            self.reaction_seen = state.reactions_arrived.newest();
+            self.reminder_seen = state.reminders_arrived.newest();
             self.waiting.clear();
             return out;
         }
@@ -581,6 +585,7 @@ impl Notifier {
         self.operator(state, me, cx, &mut out);
         self.requests(state, me, cx, &mut out);
         self.reactions(state, me, cx, &mut out);
+        self.reminders(state, me, cx, &mut out);
         // The system holds notifications back (GEL-247): what they bring
         // comes without a cue, as the banner would.
         if (out.sound || out.live_sound) && self.backend.as_ref().is_some_and(|b| b.quiet()) {
@@ -846,7 +851,7 @@ impl Notifier {
     /// system notification per message, which a click opens at the
     /// message; in front the cue with the popup, as for a direct message.
     fn reactions(&mut self, state: &State, me: Uuid, cx: Context, out: &mut Outcome) {
-        for notice in state.reactions_since(&mut self.reaction_seen) {
+        for notice in state.reactions_arrived.since(&mut self.reaction_seen) {
             let viewing = viewed(state, cx);
             // A reaction in a server is that server's message's kind, in a
             // DM a direct message's (GEL-235), as its push.
@@ -883,11 +888,52 @@ impl Notifier {
             // The sentence counts the people already.
             notice_shown.no_count = true;
             let shown = Shown {
-                path: rules::reaction_path(&notice),
+                path: rules::message_path(notice.server, notice.channel, notice.message, false),
                 picture: Lookup::None,
                 missed: 0,
             };
             self.show(me, notice_shown, shown, cx, out);
+        }
+    }
+
+    /// The due reminders of saved messages (GEL-120): out of front a
+    /// system notification each, in front the cue with the popup. The
+    /// account asked for them itself, so no kind switches them off.
+    fn reminders(&mut self, state: &State, me: Uuid, cx: Context, out: &mut Outcome) {
+        for reminder in state.reminders_arrived.since(&mut self.reminder_seen) {
+            let device = rules::LiveDevice {
+                toasts: cx.toasts,
+                desktop: cx.desktop_enabled,
+                in_front: cx.in_front,
+                viewing: None,
+            };
+            let (popup, desktop) = rules::reminder_decision(device, false);
+            if cx.in_front {
+                if popup && self.sound.take(Uuid::nil(), cx.now_ms) {
+                    out.sound = true;
+                }
+                continue;
+            }
+            if !desktop {
+                continue;
+            }
+            let (title, body) = rules::reminder_text(hides_content(state), &reminder);
+            let tag = rules::reminder_tag(me, reminder.id);
+            let Some(mut notice) = Notice::new(tag, title, body) else {
+                continue;
+            };
+            notice.no_count = true;
+            let shown = Shown {
+                path: rules::message_path(
+                    reminder.server,
+                    reminder.channel,
+                    reminder.message,
+                    reminder.voice_chat,
+                ),
+                picture: Lookup::None,
+                missed: 0,
+            };
+            self.show(me, notice, shown, cx, out);
         }
     }
 
@@ -1277,7 +1323,7 @@ mod tests {
                 "category_id": null, "name": "allgemein", "kind": "text",
                 "created_at": "2026-10-01T00:00:00Z",
             }],
-            "members": [],
+            "members": [], "emoji": [],
         }))
         .unwrap()
     }
@@ -1532,7 +1578,7 @@ mod tests {
         let mut st = state(me);
         let react = |st: &mut State, others: u32| {
             let message = Uuid::new_v4();
-            st.reaction_arrive(gelabber_client::ReactionNotice {
+            st.reactions_arrived.push(gelabber_client::ReactionNotice {
                 message,
                 channel: chat,
                 server: None,
@@ -1610,6 +1656,72 @@ mod tests {
         assert_eq!(fake.shown.lock().len(), 2);
     }
 
+    /// GEL-120: a due reminder out of front is a system notification of its
+    /// own, which a click opens at the message, also with a message's kind
+    /// off; with the content hidden it says only that one is due. In front
+    /// the cue with the popup, also over its own conversation; under do not
+    /// disturb nothing.
+    #[test]
+    fn a_due_reminder_notifies_and_opens_the_message() {
+        let (mut notifier, fake) = notifier();
+        let me = Uuid::new_v4();
+        let (chat, message) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut st = state(me);
+        let remind = |st: &mut State| {
+            let id = Uuid::new_v4();
+            st.reminders_arrived.push(gelabber_client::ReminderNotice {
+                id,
+                message,
+                channel: chat,
+                server: None,
+                voice_chat: false,
+                from: gelabber_client::Author {
+                    id: Uuid::new_v4(),
+                    name: "Ada".into(),
+                    avatar_url: None,
+                    deleted: false,
+                },
+                excerpt: "hallo zusammen".into(),
+                at: Utc::now(),
+            });
+            id
+        };
+        let id = remind(&mut st);
+        assert!(notifier.pass(&st, without(Kind::Dm, false, 0)).sound);
+        let shown = fake.shown.lock().last().cloned().unwrap();
+        assert_eq!(shown.title, "Erinnerung: Nachricht von Ada");
+        assert_eq!(shown.body, "hallo zusammen");
+        let tag = format!("gelabber:{me}:reminder:{id}");
+        assert_eq!(shown.tag, tag);
+        assert_eq!(
+            notifier.targets.get(&tag).map(|(_, p)| p.clone()),
+            Some(format!("/d/{chat}?m={message}"))
+        );
+
+        st.notification_privacy = Some(NotificationPrivacy {
+            hide_content: true,
+            ..NotificationPrivacy::default()
+        });
+        remind(&mut st);
+        notifier.pass(&st, without(Kind::Dm, false, 1));
+        let shown = fake.shown.lock().last().cloned().unwrap();
+        assert_eq!(shown.title, "Erinnerung an eine gespeicherte Nachricht");
+        assert_eq!(shown.body, "");
+
+        st.view.channel = Some(chat);
+        remind(&mut st);
+        assert!(notifier.pass(&st, without(Kind::Dm, true, 2)).sound);
+        st.presence_mode = gelabber_client::ModeState {
+            mode: gelabber_client::PresenceMode::Dnd,
+            until: None,
+        };
+        remind(&mut st);
+        assert!(!notifier.pass(&st, without(Kind::Dm, false, 3)).sound);
+        st.presence_mode = gelabber_client::ModeState::default();
+        assert!(!notifier.pass(&st, without(Kind::Dm, false, 4)).sound);
+        assert_eq!(fake.shown.lock().len(), 2);
+    }
+
     /// The server "Runde" with the voice channel "Lounge" I may join, and
     /// Ada.
     fn voice_detail(server: Uuid, lounge: Uuid, ada: Uuid) -> gelabber_client::ServerDetail {
@@ -1627,7 +1739,7 @@ mod tests {
                 "user_id": ada, "name": "Ada", "username": "ada", "deactivated": false,
                 "avatar_url": null,
                 "role_ids": [], "joined_at": "2026-10-01T00:00:00Z", "role": "member",
-            }],
+            }], "emoji": [],
         }))
         .unwrap()
     }
@@ -1656,7 +1768,7 @@ mod tests {
         let (mut notifier, fake) = notifier();
         let mut st = state(Uuid::new_v4());
         let react = |st: &mut State, server: Option<Uuid>| {
-            st.reaction_arrive(gelabber_client::ReactionNotice {
+            st.reactions_arrived.push(gelabber_client::ReactionNotice {
                 message: Uuid::new_v4(),
                 channel: Uuid::new_v4(),
                 server,
@@ -1961,7 +2073,7 @@ mod tests {
                 "id": lounge, "server_id": server, "limited": false, "role_ids": [], "category_id": null, "name": "Lounge",
                 "kind": "voice", "created_at": "2026-10-01T00:00:00Z",
             }],
-            "members": [],
+            "members": [], "emoji": [],
         }))
         .unwrap();
         st.server_details.insert(server, detail);
@@ -1996,7 +2108,7 @@ mod tests {
             "created_at": "2026-10-01T00:00:00Z", "role": "member",
             "default_notify_level": "all",
             "permissions": [], "blocked": false, "member_permissions": [],
-            "roles": [], "categories": [], "channels": [], "members": [],
+            "roles": [], "categories": [], "channels": [], "members": [], "emoji": [],
         }))
         .unwrap();
         st.server_details.insert(server, detail);

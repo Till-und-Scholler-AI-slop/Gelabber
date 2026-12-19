@@ -244,6 +244,14 @@
 .shell-picker-badge {
   flex-shrink: 0;
 }
+.shell-picker-option[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+.shell-picker-check {
+  flex-shrink: 0;
+  color: var(--lr-accent);
+}
 .shell-picker-empty {
   padding: var(--lr-space-4) 0;
   color: var(--lr-muted);

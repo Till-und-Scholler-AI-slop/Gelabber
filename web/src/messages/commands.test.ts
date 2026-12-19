@@ -102,9 +102,10 @@ it.each([
     const [block] = blocks;
     const whole =
       blocks.length === 1 &&
-      block.type === "paragraph" &&
-      block.children.length === 1 &&
-      block.children[0].type === type;
+      (block.type === type ||
+        (block.type === "paragraph" &&
+          block.children.length === 1 &&
+          block.children[0].type === type));
     if (!whole) broken.push(text);
   }
   expect(broken).toEqual([]);

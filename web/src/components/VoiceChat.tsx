@@ -29,6 +29,7 @@ import {
   CloseIcon,
   SpeakerIcon,
 } from "./Icons.tsx";
+import { DetailsTitle } from "./DetailsTitle.tsx";
 import { MemberPanelToggle } from "./MemberPanel.tsx";
 import { Button } from "./ui/Button.tsx";
 import { IconButton } from "./ui/IconButton.tsx";
@@ -64,7 +65,7 @@ export function VoiceChatFrame({
 }: {
   channelId: string;
   channelName: string;
-  /** A message to open the chat at waits for its pane. */
+  /** A message or a search to open the chat at waits for its pane. */
   wanted?: boolean;
   /** The stage; `toggle` is the chat's button for its header. */
   stage: (toggle: ReactNode) => ReactNode;
@@ -241,7 +242,9 @@ export function VoiceChatTitle({ channelName }: { channelName?: string }) {
   return (
     <h2 className="voice-chat-title is-named">
       <SpeakerIcon size={18} />
-      <span className="voice-chat-title-name">{channelName}</span>
+      <span className="voice-chat-title-name">
+        <DetailsTitle name={channelName} />
+      </span>
       <span className="voice-chat-title-chat">{t("chat.title")}</span>
     </h2>
   );

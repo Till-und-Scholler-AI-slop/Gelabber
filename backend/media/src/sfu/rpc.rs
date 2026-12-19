@@ -109,6 +109,10 @@ impl Sfu {
                         }
                     })
                     .detach();
+                if !send {
+                    let taken_back = self.counters.estimates_taken_back.clone();
+                    estimate::steady_estimate(&room.engine, &transport, taken_back).await;
+                }
                 let result = json!({"id":transport.id(),"iceParameters":transport.ice_parameters(),"iceCandidates":transport.ice_candidates(),"dtlsParameters":transport.dtls_parameters()});
                 let mut data = room.data.lock().await;
                 let p = data

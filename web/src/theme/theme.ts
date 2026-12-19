@@ -81,6 +81,12 @@ export function resetThemeForTests(): void {
   useTheme.setState({ preference: "system" });
 }
 
+/** The theme on the page, for what CSS cannot decide, such as a contrast.
+ *  Null until the app has put one there. */
+export const useShownTheme = create<{ theme: ThemeDefinition | null }>(() => ({
+  theme: null,
+}));
+
 /**
  * Shared by the app and startup paint cache; only validated theme tokens
  * enter CSS. A theme tried on in the gallery passes `remember: false`, so a
@@ -98,6 +104,7 @@ export function applyDefinition(
   root.style.colorScheme = theme.mode;
   for (const [name, value] of Object.entries(themeVariables(theme)))
     root.style.setProperty(name, value);
+  useShownTheme.setState({ theme });
   // Browser toolbar, Android status bar and task switcher take the page colour.
   // The boot script in index.html sets the same value before the first paint.
   document

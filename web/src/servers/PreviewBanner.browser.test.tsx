@@ -82,6 +82,7 @@ const SERVER: ServerDetail = {
     },
   ],
   roles: [role("r-mod", "Moderation", 0)],
+  emoji: [],
 };
 
 beforeEach(() => {

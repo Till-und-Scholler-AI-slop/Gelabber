@@ -1054,6 +1054,26 @@ impl Gateway {
         .await
     }
 
+    /// Tell whoever has the channel open that its pins changed (GEL-116).
+    pub async fn publish_pin(
+        &self,
+        server_id: Uuid,
+        channel_id: Uuid,
+        message_id: Uuid,
+        on: bool,
+    ) -> Result<(), ApiError> {
+        self.publish_live(
+            LiveTopic::Typing(channel_id),
+            &ServerFrame::Pin {
+                s: server_id,
+                c: channel_id,
+                m: message_id,
+                on,
+            },
+        )
+        .await
+    }
+
     pub async fn stop_typing(
         &self,
         server_id: Uuid,

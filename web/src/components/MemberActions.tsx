@@ -11,6 +11,7 @@ import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { fieldMessage } from "../auth/rules.ts";
 import { useSession } from "../auth/session.ts";
+import { useMemberMessages } from "../messages/useMemberMessages.ts";
 import { translate, useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { members } from "../i18n/catalogs/members.ts";
@@ -461,15 +462,27 @@ export function MemberActions(props: ModerationProps) {
   );
 }
 
-/** On a member row: a "…" button whose menu holds kick and ban. */
-export function MemberActionsMenu(props: ModerationProps) {
+/** On a member row: a "…" button whose menu holds the member's messages
+ * (GEL-144), and for who may remove them a timeout, kick and ban. */
+export function MemberActionsMenu({
+  server,
+  member,
+  fallback = null,
+}: ModerationProps & {
+  server: Pick<ServerDetail, "channels">;
+  /** In the button's place where the menu would be empty. */
+  fallback?: ReactNode;
+}) {
   const t = useT(members);
-  const { allowed, busy, kick, ban, timeout, lift, dialog } =
-    useModeration(props);
+  const { allowed, busy, kick, ban, timeout, lift, dialog } = useModeration({
+    server,
+    member,
+  });
+  const showMessages = useMemberMessages(server);
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  if (!allowed) return null;
-  const label = t("moderation.menuLabel", { name: props.member.name });
+  if (!allowed && !showMessages) return fallback;
+  const label = t("moderation.menuLabel", { name: member.name });
   const choose = (action: () => void) => () => {
     setOpen(false);
     action();
@@ -494,36 +507,49 @@ export function MemberActionsMenu(props: ModerationProps) {
         placement="bottom-end"
       >
         <div className="member-menu">
-          {lift ? (
+          {showMessages ? (
             <button
               type="button"
               className="member-menu__item"
-              onClick={choose(lift)}
+              onClick={choose(() => showMessages(member))}
             >
-              {t("moderation.timeoutLift")}
+              {t("profile.messages", { name: member.name })}
             </button>
           ) : null}
-          <button
-            type="button"
-            className="member-menu__item"
-            onClick={choose(timeout)}
-          >
-            {t("moderation.timeout")}
-          </button>
-          <button
-            type="button"
-            className="member-menu__item"
-            onClick={choose(kick)}
-          >
-            {t("moderation.kick")}
-          </button>
-          <button
-            type="button"
-            className="member-menu__item member-menu__item--danger"
-            onClick={choose(ban)}
-          >
-            {t("moderation.ban")}
-          </button>
+          {allowed ? (
+            <>
+              {lift ? (
+                <button
+                  type="button"
+                  className="member-menu__item"
+                  onClick={choose(lift)}
+                >
+                  {t("moderation.timeoutLift")}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="member-menu__item"
+                onClick={choose(timeout)}
+              >
+                {t("moderation.timeout")}
+              </button>
+              <button
+                type="button"
+                className="member-menu__item"
+                onClick={choose(kick)}
+              >
+                {t("moderation.kick")}
+              </button>
+              <button
+                type="button"
+                className="member-menu__item member-menu__item--danger"
+                onClick={choose(ban)}
+              >
+                {t("moderation.ban")}
+              </button>
+            </>
+          ) : null}
         </div>
       </Popover>
       {dialog}

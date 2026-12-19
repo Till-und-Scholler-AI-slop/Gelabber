@@ -12,6 +12,7 @@ import {
   rampedUp,
   rampUpMs,
   steadyWatch,
+  viewerRecord,
 } from "./receive-loss.mjs";
 
 const TOP = { spatial: 2, temporal: 2, width: 1280 };
@@ -149,6 +150,44 @@ test("the ramp-up runs from the first layer report to the first on the top spati
   assert.equal(rampUpMs(history, TOP), 4_900);
   assert.equal(rampUpMs([[2, 2, 1_000]], TOP), 0);
   assert.equal(rampUpMs(history.slice(0, 3), TOP), null);
+});
+
+test("the server's record of a viewer is that viewer's alone, from the asked time on", () => {
+  const line = (ms, message, fields) =>
+    JSON.stringify({
+      timestamp: new Date(10_000 + ms).toISOString(),
+      level: "DEBUG",
+      message: `viewer ${message}`,
+      ...fields,
+      target: "gelabber_media::sfu::estimate",
+    });
+  const bps = { estimate: 6_402_100, desired: 3_014_000 };
+  const log = [
+    "not a JSON line",
+    line(-9_000, "estimate", { transport: "t1", ...bps }),
+    line(-8_000, "layer", { consumer: "c1", transport: "t1", spatial: 2 }),
+    line(100, "estimate", { transport: "t1", ...bps }),
+    line(100, "estimate", { transport: "t2", ...bps }),
+    line(200, "score", { consumer: "c1", transport: "t1", score: 10 }),
+    line(200, "score", { consumer: "c2", transport: "t2", score: 4 }),
+    line(300, "layer", {
+      consumer: "c1",
+      transport: "t1",
+      spatial: 1,
+      temporal: 2,
+    }),
+    line(400, "layer", { consumer: "c1", transport: "t1" }),
+    "",
+  ].join("\n");
+  assert.deepEqual(viewerRecord(log, "c1", 10_000, 5_000), {
+    estimates: [[100, 6_402, 3_014]],
+    scores: [[200, 10]],
+    layers: [
+      [300, 1, 2],
+      [400, null, null],
+    ],
+  });
+  assert.equal(viewerRecord(log, "c3", 10_000, 5_000), null);
 });
 
 test("a poll that runs past the window's end finishes, and none starts after it", async () => {

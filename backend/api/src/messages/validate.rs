@@ -2,7 +2,7 @@
 //! the rest of the API; the client mirrors the content limit in
 //! `web/src/messages/rules.ts`.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use uuid::Uuid;
 
 pub use crate::auth::validate::finish;
@@ -85,6 +85,12 @@ pub fn cursor(raw: Option<&str>, field: &'static str, errors: &mut FieldErrors) 
             None
         }
     }
+}
+
+/// The cursor a page hands out for the next one: behind the message `id` of
+/// `at`. [`cursor`] reads it.
+pub fn bound(at: DateTime<Utc>, id: Uuid) -> String {
+    format!("{}|{id}", at.to_rfc3339_opts(SecondsFormat::Micros, true))
 }
 
 fn parse_bound(raw: &str) -> Option<Cursor> {

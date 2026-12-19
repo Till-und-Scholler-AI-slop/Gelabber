@@ -164,11 +164,11 @@ const unreadRank = (badge: Badge) => (badge.count > 0 ? 2 : badge.dot ? 1 : 0);
  * The entries that match, best first; unread ones lead among equals, so
  * the empty query lists what is new. At most `limit`.
  */
-export function rankEntries(
-  entries: readonly SwitchEntry[],
+export function rankEntries<Entry extends SwitchEntry>(
+  entries: readonly Entry[],
   query: string,
   limit = 50,
-): SwitchEntry[] {
+): Entry[] {
   return entries
     .flatMap((entry, index) => {
       const score = matchScore(query, entry.label);

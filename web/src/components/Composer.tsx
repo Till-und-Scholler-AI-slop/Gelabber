@@ -39,6 +39,7 @@ import { discardAttempt, type SendAttempt } from "../messages/pending.ts";
 import { useSendMessage } from "../messages/queries.ts";
 import { useAttachmentLimits } from "../messages/attachmentLimits.ts";
 import { fileNameOf } from "../messages/fileName.ts";
+import { isSpoiler } from "../messages/spoilers.ts";
 import { AttachmentDialog } from "./AttachmentDialog.tsx";
 import {
   carriesFiles,
@@ -83,7 +84,6 @@ import { useMentions, useNamed } from "./mentionContext.ts";
 import { moveFocus } from "./menuKeys.ts";
 import { personName } from "./personName.ts";
 import { PollDialog } from "./PollDialog.tsx";
-import { useServerPolls } from "../serverVersion.ts";
 import { useEmojiConversion, useWhenReady } from "./useEmojiConversion.ts";
 import { useSuggestions } from "./useSuggestions.tsx";
 import { fromWire, toWire, withTokens } from "../messages/mentions.ts";
@@ -193,7 +193,6 @@ export function Composer({
   const [poll, setPoll] = useState({ question: "", open: false, times: 0 });
   const openPoll = (question: string) =>
     setPoll(({ times }) => ({ question, open: true, times: times + 1 }));
-  const polls = useServerPolls() && canPoll;
   const gifs = useGifStatus();
   const gifsEnabled = gifs.data?.enabled === true;
   // Hidden until the server answers; switched off, the button says so
@@ -308,7 +307,7 @@ export function Composer({
   } | null>(null);
   if (asked && (asked.channelId !== channelId || asked.draft !== draft))
     setAsked(null);
-  const commands = commandsIn({ gifs: gifsEnabled, polls });
+  const commands = commandsIn({ gifs: gifsEnabled, polls: canPoll });
   const suggestions = useSuggestions(
     draft,
     (text, caret) => {
@@ -632,9 +631,7 @@ export function Composer({
   const pickGif = (pick: GifPick) => {
     setGifSearch(null);
     if (!canSend || !author) return;
-    // A server before v0.23 takes a GIF only on its own; remove in v0.24.
-    const takesText = gifs.data?.favourites === true;
-    if (takesText && (!isEmpty(draft) || attachedGif)) {
+    if (!isEmpty(draft) || attachedGif) {
       updateDraft({ gif: pick });
       fileNote.close();
       composerInput.current?.focus();
@@ -926,7 +923,12 @@ export function Composer({
                     {preview ? <img src={preview} alt="" /> : null}
                     <div>
                       <p>{name}</p>
-                      <p>{formatSize(attached.size)}</p>
+                      <p>
+                        {formatSize(attached.size)}
+                        {isSpoiler(attached)
+                          ? ` · ${t("attachment.spoiler")}`
+                          : null}
+                      </p>
                     </div>
                     <button
                       type="button"
@@ -986,7 +988,7 @@ export function Composer({
           {suggestions.list}
           {draft ? formatting.docked : null}
           <div className={`lr-composer-row${draft ? " has-text" : ""}`}>
-            {canSendFiles || polls ? (
+            {canSendFiles || canPoll ? (
               <AttachPicker
                 onFiles={
                   canSendFiles
@@ -996,7 +998,7 @@ export function Composer({
                       }
                     : undefined
                 }
-                onPoll={polls ? () => openPoll("") : undefined}
+                onPoll={canPoll ? () => openPoll("") : undefined}
               />
             ) : null}
             <DraftField
@@ -1199,7 +1201,7 @@ export function Composer({
         confirmLabel={t("schedule.confirm")}
         onConfirm={scheduleFor}
       />
-      {polls ? (
+      {canPoll ? (
         <PollDialog
           key={poll.times}
           open={poll.open}

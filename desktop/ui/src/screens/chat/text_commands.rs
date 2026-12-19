@@ -2,7 +2,7 @@
 //! messages (GEL-340; components/useTextCommands.ts). Turned down, the draft
 //! stays and a toast says why.
 
-use gelabber_client::{ChannelMessages, Client, Message, State, same_reaction};
+use gelabber_client::{ChannelMessages, Client, FileEdit, Message, State, same_reaction};
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
@@ -47,7 +47,7 @@ pub(super) fn replace(
     by: &str,
 ) -> Result<Uuid, Refusal> {
     // An edit on its way is what the message says next.
-    let saving = pane.saving.as_ref().map(|(id, _, wire, _)| (*id, &**wire));
+    let saving = pane.saving.as_ref().map(|s| (s.id, &*s.wire));
     let (id, content) = client.with_state(|s| {
         let history = s.messages(conv.channel).ok_or(Refusal::NoOwn)?;
         replaced(history, saving, me, &conv.members, find, by)
@@ -55,7 +55,15 @@ pub(super) fn replace(
     if let Some(content) = content {
         let draft = mentions::from_wire(&content, &conv.members);
         let picked = mentions::names_in(&content, &conv.members);
-        actions::save_edit(client, pane, id, draft, picked, &content);
+        actions::save_edit(
+            client,
+            pane,
+            id,
+            draft,
+            picked,
+            FileEdit::default(),
+            content,
+        );
     }
     Ok(id)
 }
@@ -158,6 +166,7 @@ mod tests {
             data: std::sync::Arc::new(Vec::new()),
             description: None,
             voice: Some(Voice::new(1_000, &[0; 100])),
+            spoiler: false,
         }];
         let mut history = ChannelMessages::default();
         history.messages = vec![hallo];

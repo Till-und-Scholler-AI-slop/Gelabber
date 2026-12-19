@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
@@ -23,18 +24,20 @@ const file = (
 // that cannot play the type.
 describe("attachment list (#255)", () => {
   const html = renderToStaticMarkup(
-    <AttachmentList
-      attachments={[
-        file("p1", "eins.png", "image/png"),
-        file("p2", "zwei.jpg", "image/jpeg"),
-        file("v", "clip.mov", "video/quicktime", 5 * 1024 * 1024),
-        file("t", "notizen.txt", "text/plain"),
-        file("big", "log.txt", "text/plain", 200 * 1024),
-        file("z", "paket.zip", "application/zip"),
-        file("x", "logo.svg", "application/octet-stream"),
-        file("h", "IMG_1.heic", "image/heic"),
-      ]}
-    />,
+    <QueryClientProvider client={new QueryClient()}>
+      <AttachmentList
+        attachments={[
+          file("p1", "eins.png", "image/png"),
+          file("p2", "zwei.jpg", "image/jpeg"),
+          file("v", "clip.mov", "video/quicktime", 5 * 1024 * 1024),
+          file("t", "notizen.txt", "text/plain"),
+          file("big", "log.txt", "text/plain", 200 * 1024),
+          file("z", "paket.zip", "application/zip"),
+          file("x", "logo.svg", "application/octet-stream"),
+          file("h", "IMG_1.heic", "image/heic"),
+        ]}
+      />
+    </QueryClientProvider>,
   );
 
   it("puts several pictures in a grid", () => {
@@ -49,11 +52,12 @@ describe("attachment list (#255)", () => {
     expect(html).toContain("5,0 MB");
   });
 
-  it("previews small text on demand and only downloads large text", () => {
-    expect(html).toContain('<details class="lr-attachment-text"');
-    expect(html).toContain("notizen.txt");
-    expect(html).not.toMatch(/<details[^>]*>(?:(?!<\/details>).)*log\.txt/);
-    expect(html).toContain('href="/api/attachments/big?download=1"');
+  it("previews small text and only downloads large text", () => {
+    expect(html.match(/Vorschau wird geladen…/g)).toHaveLength(1);
+    expect(html).toContain('href="/api/attachments/t?download=1"');
+    expect(html).toMatch(
+      /<a href="\/api\/attachments\/big\?download=1"[^>]*>(?:(?!<\/a>).)*log\.txt/,
+    );
   });
 
   it("saves other files, never opens them", () => {

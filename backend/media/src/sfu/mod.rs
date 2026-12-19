@@ -36,6 +36,7 @@ use uuid::Uuid;
 mod attach;
 mod authority;
 mod codecs;
+mod estimate;
 mod layers;
 mod recover;
 mod rpc;
@@ -234,6 +235,10 @@ struct Engine {
     attach: Semaphore,
     rooms: AtomicUsize,
     peers: AtomicUsize,
+    /// The minimum outgoing bitrate each viewer transport of a sharp Live
+    /// has (sharp.rs). Locked while it is set, so that `estimate::raise`
+    /// puts back the floor that applies.
+    floors: Mutex<HashMap<TransportId, u64>>,
 }
 impl Engine {
     async fn start(
@@ -278,6 +283,7 @@ impl Engine {
             attach: Semaphore::new(ATTACH_SLOTS),
             rooms: AtomicUsize::new(0),
             peers: AtomicUsize::new(0),
+            floors: Mutex::default(),
         }))
     }
     fn alive(&self) -> bool {
@@ -376,6 +382,8 @@ struct Counters {
     worker_failures: AtomicU64,
     worker_restarts: AtomicU64,
     layer_probes: Arc<recover::ProbeCounters>,
+    /// Dips of a viewer's estimate taken back (estimate.rs).
+    estimates_taken_back: Arc<AtomicU64>,
 }
 /// Live and configured workers, for `/ready` and the metrics.
 #[derive(Debug, Clone, PartialEq, Eq)]

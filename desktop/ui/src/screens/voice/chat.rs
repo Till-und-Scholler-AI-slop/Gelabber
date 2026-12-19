@@ -104,10 +104,11 @@ pub fn plan(
     let stage = stage_min(app, server, channel);
     let chat_layout = layout::chat_layout(page_width, chosen, stage);
     let opening = fold.map_or(chat_layout, |w| layout::chat_layout(w, chosen, stage));
-    // So does the chat a message link points into (GEL-310), as the web's
+    // So does the chat a message link points into (GEL-310) or a search is
+    // asked for in (GEL-144), as the web's
     // `VoiceChatFrame wanted`.
     let asked = ctx.data(|d| d.get_temp::<Uuid>(ask_id())) == Some(channel)
-        || crate::screens::chat::jump_pending(ctx, channel);
+        || crate::screens::chat::open_pending(ctx, channel);
     if asked {
         ctx.data_mut(|d| d.remove::<Uuid>(ask_id()));
         layout::reset_members_over_chat(ctx);
@@ -174,7 +175,7 @@ pub fn closed_on_page(ctx: &egui::Context) -> Option<Uuid> {
 }
 
 /// The fragment of a voice channel's path that opens its chat.
-const FRAGMENT: &str = "chat";
+pub const FRAGMENT: &str = "chat";
 
 /// The voice channel's page with its chat open: where a notification of
 /// the chat's message leads.

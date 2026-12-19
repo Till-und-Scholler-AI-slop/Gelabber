@@ -1630,6 +1630,8 @@ fn new_message(
                 presence: None,
             },
             badge: gelabber_client::Badge::default(),
+            checked: None,
+            disabled: false,
         })
         .collect();
     let nobody = missing.is_empty() && people.is_empty();

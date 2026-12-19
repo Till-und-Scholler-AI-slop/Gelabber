@@ -1,12 +1,15 @@
 // The message list is one Tab stop (GEL-438). Of the messages and what
 // they hold (links, pictures, reactions, the action bar) one element at a
-// time is in the page's Tab order: Tab enters the list there and the next
-// Tab leaves it. Inside, the arrow keys move: ↑ and ↓ between messages,
-// → or Enter from a message into its controls, ← and → among them, ← from
-// the first one or Esc back to the message. Home and End scroll the list to
-// its start or end, as before, and take focus to the first or last message.
-// The stop roves: it stays where focus was last, so Tab out and Shift+Tab
-// back lands there again.
+// time is in the page's Tab order, and Tab enters the list there. While
+// focus is in a message its controls are in the Tab order too (GEL-104):
+// Tab goes on through them and leaves the list after the last one. The
+// arrow keys move: ↑ and ↓ between messages, → or Enter from a message into
+// its controls, ← and → among them, ← from the first one or Esc back to the
+// message, and Esc from there to the composer. Page Up and Page Down move by
+// as many messages as are in view. Home and End scroll the list to its start
+// or end and take focus to the first or last message. The stop roves: it
+// stays where focus was last, so Tab out and Shift+Tab back lands there
+// again. What a key does to the focused message: messageKeys.ts.
 //
 // The keys follow the WAI-ARIA layout grid (one Tab stop, arrow keys
 // inside, Enter into a cell's controls and Esc out of them). The list
@@ -15,8 +18,9 @@
 //
 // The controls come from many components, so the stop is kept in the DOM,
 // not in their props: every focusable element under the rows gets
-// tabindex -1, except the stop, which gets 0. An open editor and what opens
-// over the page (a dialog) keep their own Tab order and keys.
+// tabindex -1, except the stop and what is in the message with the focus,
+// which get 0. An open editor and what opens over the page (a dialog) keep
+// their own Tab order and keys.
 
 import {
   useLayoutEffect,
@@ -25,6 +29,8 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
+
+import { focusComposer } from "./composerFocus.ts";
 
 /** A message: MessageRow's root. */
 const MESSAGE = ".lr-message-row";
@@ -77,14 +83,22 @@ function rowTarget(
   return target;
 }
 
-/** Whether ↑ or ↓ moves the focus between messages, rather than scrolling
+/** The keys that move the focus between messages, and which way. */
+const ROW_STEPS: Partial<Record<string, 1 | -1>> = {
+  ArrowUp: -1,
+  ArrowDown: 1,
+  PageUp: -1,
+  PageDown: 1,
+};
+
+/** Whether the key moves the focus between messages, rather than scrolling
  *  the list: the list moves only as far as that message needs, and its
  *  scroll event tells whether it did. */
 export function movesBetweenRows(
   event: KeyboardEvent<HTMLElement>,
   content: HTMLElement | null,
 ): boolean {
-  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return false;
+  if (!ROW_STEPS[event.key]) return false;
   const target = content && rowTarget(event, content);
   return !!target && !target.matches(OWN_ARROWS);
 }
@@ -255,19 +269,17 @@ export class MessageListStop {
       stop = this.fallback();
     }
     this.stop = stop;
+    const entered = this.enteredBox();
     for (const element of this.content.querySelectorAll<HTMLElement>(
       FOCUSABLE,
     )) {
       if (element.closest(OWN_ORDER)) continue;
-      if (element === stop) this.write(element, "0");
-      else if (
-        element.matches(MESSAGE) ||
-        // Every code block: one too narrow to scroll now may scroll after
-        // a resize, which changes nothing here.
-        element.matches("pre") ||
-        this.isControl(element)
-      )
-        this.write(element, "-1");
+      const takesFocus = element.matches(MESSAGE) || this.isControl(element);
+      if (element === stop || (takesFocus && entered?.contains(element)))
+        this.write(element, "0");
+      // Every code block: one too narrow to scroll now may scroll after a
+      // resize, which changes nothing here.
+      else if (takesFocus || element.matches("pre")) this.write(element, "-1");
     }
     // Ours, not the components'.
     this.observer.takeRecords();
@@ -281,6 +293,14 @@ export class MessageListStop {
       stop
     )
       stop.focus({ preventScroll: true });
+  }
+
+  /** The row with the focus, whose controls Tab goes through; none while it
+   *  is in an open editor, which has its own order. */
+  private enteredBox(): HTMLElement | null {
+    const focused = this.focused;
+    if (!focused || !this.content.contains(focused)) return null;
+    return focused.closest(OWN_ORDER) ? null : focused.closest(BOX);
   }
 
   private resolvePending(): void {
@@ -300,14 +320,17 @@ export class MessageListStop {
     }
     // Not drawn yet: on a later change.
     if (!this.content.querySelector(`:scope > [data-index="${index}"]`)) return;
-    // From there, past rows without a message (hidden blocked ones).
-    const boxes = this.boxes();
-    const next =
-      pending.step === 1
-        ? boxes.find((box) => box.index >= index)
-        : boxes.findLast((box) => box.index <= index);
     this.pending = null;
-    next?.target.focus({ preventScroll: true });
+    this.drawnFrom(index, pending.step)?.target.focus({ preventScroll: true });
+  }
+
+  /** The drawn row at `index`, else the next one that way: past rows
+   *  without a message (hidden blocked ones). */
+  private drawnFrom(index: number, step: 1 | -1): Box | undefined {
+    const boxes = this.boxes();
+    return step === 1
+      ? boxes.find((box) => box.index >= index)
+      : boxes.findLast((box) => box.index <= index);
   }
 
   private setStop(element: HTMLElement): void {
@@ -339,12 +362,15 @@ export class MessageListStop {
     if (next instanceof Node && this.content.contains(next)) return;
     if (next) {
       this.focused = null;
+      this.apply();
       return;
     }
     // Focus went to the page: by a click there, or because its element was
     // removed, which apply() answers.
     queueMicrotask(() => {
-      if (target.isConnected && this.focused === target) this.focused = null;
+      if (!target.isConnected || this.focused !== target) return;
+      this.focused = null;
+      this.apply();
     });
   }
 
@@ -363,9 +389,12 @@ export class MessageListStop {
     const ownArrows = target.matches(OWN_ARROWS);
     switch (event.key) {
       case "ArrowUp":
-      case "ArrowDown": {
+      case "ArrowDown":
+      case "PageUp":
+      case "PageDown": {
         if (ownArrows) return;
-        this.step(event, box, event.key === "ArrowDown" ? 1 : -1);
+        const rows = event.key.startsWith("Page") ? this.rowsInView() : 1;
+        this.move(event, box, ROW_STEPS[event.key]!, rows);
         return;
       }
       case "ArrowRight":
@@ -396,10 +425,12 @@ export class MessageListStop {
         return;
       }
       case "Escape": {
-        if (onMessage || !message) return;
-        // Not also the page's Esc (marking the conversation read).
-        event.preventDefault();
-        message.focus();
+        // Not also the page's Esc (marking the conversation read), which is
+        // left to it where no composer takes the focus.
+        if (message && !onMessage) {
+          event.preventDefault();
+          message.focus();
+        } else if (focusComposer()) event.preventDefault();
         return;
       }
       case "Home":
@@ -414,11 +445,7 @@ export class MessageListStop {
         // the message that key focused, away again.
         event.preventDefault();
         this.scroller.scrollTop = step === 1 ? 0 : this.scroller.scrollHeight;
-        const drawn = this.boxes();
-        const there =
-          step === 1
-            ? drawn.find((entry) => entry.index >= index)
-            : drawn.findLast((entry) => entry.index <= index);
+        const there = this.drawnFrom(index, step);
         if (there && there.index === index)
           there.target.focus({ preventScroll: true });
         else this.pending = { id: ids[index]!, step };
@@ -427,31 +454,39 @@ export class MessageListStop {
     }
   }
 
-  /** ↑ or ↓: the previous or next message. At the list's ends the key
-   *  scrolls it as before. */
-  private step(
+  /** How many rows are in view as a whole; at least one, so that a screen
+   *  always moves. */
+  private rowsInView(): number {
+    const view = this.scroller.getBoundingClientRect();
+    const whole = this.boxes().filter(({ box }) => {
+      const rect = box.getBoundingClientRect();
+      return rect.top >= view.top - 1 && rect.bottom <= view.bottom + 1;
+    });
+    return Math.max(1, whole.length);
+  }
+
+  /** `rows` messages up or down, at most to the list's end. At the end the
+   *  key scrolls the list as before. */
+  private move(
     event: KeyboardEvent<HTMLElement>,
     box: HTMLElement,
     step: 1 | -1,
+    rows: number,
   ): void {
     const index = Number(box.dataset.index);
-    const boxes = this.boxes();
-    const next =
-      step === 1
-        ? boxes.find((entry) => entry.index > index)
-        : boxes.findLast((entry) => entry.index < index);
+    const ids = this.ids();
+    const to = Math.min(Math.max(index + step * rows, 0), ids.length - 1);
+    if (to === index) return;
+    const next = this.drawnFrom(to, step);
     if (next) {
       event.preventDefault();
       this.focusRow(next.target);
       return;
     }
-    const ids = this.ids();
-    const nextIndex = index + step;
-    if (nextIndex < 0 || nextIndex >= ids.length) return;
     // Not drawn yet: there first.
     event.preventDefault();
-    this.pending = { id: ids[nextIndex]!, step };
-    this.scrollToIndex(nextIndex);
+    this.pending = { id: ids[to]!, step };
+    this.scrollToIndex(to);
   }
 }
 

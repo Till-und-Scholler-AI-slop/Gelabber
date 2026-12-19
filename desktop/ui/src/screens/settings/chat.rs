@@ -1,11 +1,13 @@
 //! "Chat" (GEL-344; pages/ChatSettings.tsx): what happens to a message
-//! being written, and how others see that it is (GEL-81).
+//! being written, how others see that it is (GEL-81), and when spoilers show
+//! (GEL-112).
 
 use egui::{Ui, vec2};
-use gelabber_client::{OpState, TypingStyle, User};
+use gelabber_client::{TypingStyle, User};
 use gelabber_i18n::{common, settings as texts, shell};
 
 use super::controls::{self, Scope, Status};
+use super::prefs::Spoilers;
 use super::{op_pending, prefs, settled};
 use crate::app::AppCtx;
 
@@ -24,6 +26,7 @@ pub fn area(ui: &mut Ui, app: &AppCtx, user: &User, s: &mut State) {
     }
     writing(ui);
     typing_style(ui, app, user, s);
+    spoilers(ui);
 }
 
 fn writing(ui: &mut Ui) {
@@ -41,21 +44,25 @@ fn writing(ui: &mut Ui) {
     prefs::update(&ctx, |p| p.emoticons = emoticons);
 }
 
+fn spoilers(ui: &mut Ui) {
+    let ctx = ui.ctx().clone();
+    ui.add_space(32.0);
+    controls::group_legend(ui, texts::chat_spoilers(), Some(Scope::Device));
+    let current = prefs::get(&ctx).spoilers;
+    let chosen = Spoilers::ALL.iter().position(|choice| *choice == current);
+    let labels = Spoilers::ALL.map(Spoilers::label);
+    if let Some(i) = controls::chips(ui, "spoilers", &labels, chosen.unwrap_or(0), 36.0, None) {
+        prefs::update(&ctx, |p| p.spoilers = Spoilers::ALL[i]);
+    }
+    ui.add_space(10.0);
+    controls::hint(ui, texts::chat_spoilers_hint());
+}
+
 /// "My typing indicator" (TypingStyleSetting.tsx): the style others see
 /// while only this account types, with the line they see below.
 fn typing_style(ui: &mut Ui, app: &AppCtx, user: &User, s: &mut State) {
     const STYLES: [TypingStyle; 3] = [TypingStyle::Dots, TypingStyle::Pulse, TypingStyle::Still];
-    let (known, none_here) = app.client.with_state(|st| {
-        let failed = match st.op("typing_style") {
-            Some(OpState::Failed(error)) => error.code() == "not_found",
-            _ => false,
-        };
-        (st.typing_style, failed)
-    });
-    // A v0.22 server has no styles; remove in v0.24.
-    if none_here {
-        return;
-    }
+    let known = app.client.with_state(|st| st.typing_style);
     if s.saving.is_some()
         && let Some(result) = settled(app, "set_typing_style")
     {
@@ -124,6 +131,24 @@ mod tests {
         assert!(prefs::get(&harness.ctx).emoticons);
     }
 
+    /// GEL-112: on a click until chosen otherwise, kept on this device.
+    #[test]
+    fn spoilers_show_on_a_click_until_chosen_otherwise() {
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(700.0, 300.0))
+            .build_ui(|ui| {
+                crate::fonts::install(ui.ctx());
+                spoilers(ui);
+            });
+        harness.run_steps(2);
+        assert_eq!(prefs::get(&harness.ctx).spoilers, Spoilers::Click);
+        let moderated = "Auf Servern, die ich moderiere";
+        harness.get_by_label(moderated).click();
+        harness.run_steps(2);
+        assert_eq!(prefs::get(&harness.ctx).spoilers, Spoilers::Moderated);
+    }
+
     /// Lena's settings area on a server whose `/me/typing-style` answers
     /// with `style`.
     fn chat_area(
@@ -165,20 +190,5 @@ mod tests {
         wait_for_label(&mut harness, "Gespeichert.");
         assert!(chosen(&harness, "Pulsieren") && !chosen(&harness, "Stehende Punkte"));
         assert_eq!(*sent.lock(), [json!({"style": "pulse"})]);
-    }
-
-    /// A v0.22 server has no styles: no setting (remove in v0.24).
-    #[test]
-    fn a_v0_22_server_shows_no_typing_style() {
-        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
-        let _config = TempConfig::new("typing-style-v022");
-        let (api, mut harness) = chat_area(|_, _| Reply::error(404, "not_found"));
-        wait_for(&mut harness, "the area without the styles", |h| {
-            api.saw("GET /me/typing-style")
-                && h.query_all_by_label(texts::chat_emoticons())
-                    .next()
-                    .is_some()
-                && h.query_by_label("Pulsieren").is_none()
-        });
     }
 }

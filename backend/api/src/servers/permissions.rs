@@ -64,10 +64,12 @@ pub enum Permission {
     /// A grant, not a `ptt_only` restriction, because a member holds the
     /// union of their roles and an administrator every flag.
     VoiceActivity = 65536,
+    /// Pin and unpin messages (GEL-116). `manage_messages` does so too.
+    PinMessages = 262144,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 18] = [
+    pub const ALL: [Permission; 19] = [
         Self::Administrator,
         Self::ViewChannels,
         Self::ManageServer,
@@ -75,6 +77,7 @@ impl Permission {
         Self::CreateInvites,
         Self::ManageChannels,
         Self::ManageMessages,
+        Self::PinMessages,
         Self::MentionEveryone,
         Self::SendMessages,
         Self::SendFiles,
@@ -108,6 +111,7 @@ impl Permission {
             Self::Speak => "speak",
             Self::Camera => "camera",
             Self::VoiceActivity => "voice_activity",
+            Self::PinMessages => "pin_messages",
         }
     }
 
@@ -128,7 +132,7 @@ impl Permissions {
     /// manage anything. Mirrored by the column default.
     pub const DEFAULT_MEMBER: Permissions =
         Permissions(4 | 8 | 16 | 32 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768 | 65536 | 131072);
-    pub const ALL: Permissions = Permissions(262143);
+    pub const ALL: Permissions = Permissions(524287);
     /// The flags a voice seat and its media ticket are issued with:
     /// `join_voice`, `speak`, `camera` and `go_live`. Losing one cuts the
     /// seat, so the member rejoins with a ticket that matches. Not
@@ -248,11 +252,11 @@ mod tests {
     }
 
     #[test]
-    fn all_holds_the_eighteen_flags_in_canonical_order() {
-        assert_eq!(Permissions::ALL.bits(), 262143);
+    fn all_holds_the_nineteen_flags_in_canonical_order() {
+        assert_eq!(Permissions::ALL.bits(), 524287);
         assert_eq!(
             Permission::ALL.iter().fold(0, |bits, p| bits | *p as i32),
-            262143
+            524287
         );
         let names: Vec<&str> = Permissions::ALL.iter().map(Permission::name).collect();
         assert_eq!(
@@ -265,6 +269,7 @@ mod tests {
                 "create_invites",
                 "manage_channels",
                 "manage_messages",
+                "pin_messages",
                 "mention_everyone",
                 "send_messages",
                 "send_files",
@@ -279,7 +284,7 @@ mod tests {
             ]
         );
         assert!(Permissions::from(256).contains(Permission::ModerateMembers));
-        assert_eq!(Permissions::from(262144 | 256).bits(), 256);
+        assert_eq!(Permissions::from(524288 | 256).bits(), 256);
     }
 
     #[test]
@@ -358,7 +363,7 @@ mod tests {
 
     #[test]
     fn serialises_as_name_array_and_masks_unknown_bits() {
-        let json = serde_json::to_value(Permissions::from(1 | 4 | 262144)).unwrap();
+        let json = serde_json::to_value(Permissions::from(1 | 4 | 524288)).unwrap();
         assert_eq!(json, serde_json::json!(["manage_server", "send_messages"]));
         assert_eq!(
             serde_json::to_value(Permissions::NONE).unwrap(),

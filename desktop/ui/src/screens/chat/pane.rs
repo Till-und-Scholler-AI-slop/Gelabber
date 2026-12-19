@@ -9,10 +9,11 @@ use std::hash::{Hash, Hasher};
 
 use chrono::{DateTime, Utc};
 use egui::{Color32, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use gelabber_client::{ChannelMessages, Message, ReadState, SendStatus, State};
+use gelabber_client::{ChannelMessages, FileEdit, Message, ReadState, SendStatus, State};
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
+use super::attachments::{self, MediaAction};
 use super::draft_look::Names;
 use super::hold::{self, UnreadHold};
 use super::list_keys::{self, Drawn, Keys, Scroll};
@@ -26,6 +27,7 @@ use super::suggest::{Source, Suggestions};
 use super::time;
 use crate::icons::{self, Icon};
 use crate::images::Images;
+use crate::screens::settings::prefs;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::{Button, ButtonVariant};
@@ -34,7 +36,7 @@ use crate::widgets::{Button, ButtonVariant};
 const LATEST_SLACK: f32 = 16.0;
 /// Closer to an end of a context than this, the next page that way is read
 /// (MessageContext.tsx `PAGE_AHEAD`).
-const PAGE_AHEAD: f32 = 400.0;
+pub(super) const PAGE_AHEAD: f32 = 400.0;
 const LOADING_ROW: f32 = 32.0;
 /// "Ältere Nachrichten konnten nicht geladen werden." with its button:
 /// 12 + a 19.5 line + 8 + the 31.5 button + 9.
@@ -42,7 +44,7 @@ const OLDER_FAILED: f32 = LOADING_ROW + 48.0;
 const DAY_DIVIDER: f32 = 38.0;
 const NEW_DIVIDER: f32 = 24.5;
 /// `.lr-blocked-fold`: 4px padding and 2px margin around a 13px line.
-const FOLD: f32 = 32.0;
+pub const FOLD: f32 = 32.0;
 /// The pills' 32px and the 10px under them: room under the last row while
 /// they show, so they cover none of it (GEL-213).
 pub const PILL_SPACE: f32 = 10.0 + 32.0;
@@ -127,9 +129,13 @@ pub struct PaneState {
     /// Scroll position from the top of the scroll content.
     offset: f32,
     stick: bool,
+    /// A text file was collapsed in the last frame: a list that is at its end
+    /// now follows it again.
+    collapsed: bool,
     initialised: bool,
-    /// The first row in view and its distance below the viewport top.
-    anchor: Option<(Uuid, f32)>,
+    /// The first row in view, its distance below the viewport top and its
+    /// height.
+    anchor: Option<(Uuid, f32, f32)>,
     heights: HashMap<Uuid, (u64, f32)>,
     /// `undefined` (None) until the read state is known.
     pub new_after: Option<Option<ReadMark>>,
@@ -144,11 +150,7 @@ pub struct PaneState {
     pub edit_ui: row::EditUi,
     /// Why the edit cannot be saved as it is (`validateContent`).
     pub edit_error: Option<String>,
-    /// An edit on its way: the message, what was typed, what was sent,
-    /// and the `edit:<id>` failure count when it was sent.
-    pub saving: Option<(Uuid, String, String, u64)>,
-    /// Who was picked for its names (`EditUi::picked`).
-    pub saving_picked: HashMap<String, Uuid>,
+    pub saving: Option<Saving>,
     pub menu: Option<(Uuid, Rect)>,
     /// A moderator's menu of one emoji's reactions (GEL-149): the message,
     /// the emoji and its chip.
@@ -157,11 +159,21 @@ pub struct PaneState {
     pub role_card: Option<(Uuid, Rect)>,
     /// What the right click that opened the menu was on.
     pub menu_target: row::MenuTarget,
+    /// What had the focus as a key opened the menu: the menu takes the
+    /// focus then, and gives it back.
+    pub menu_opener: Option<egui::Id>,
     pub picker: Option<Uuid>,
     pub confirm_delete: Option<Uuid>,
+    /// "Nachricht anpinnen?" is asked for this message (GEL-116).
+    pub confirm_pin: Option<Uuid>,
+    /// The pin list or the details, open over the history.
+    pub panel: Option<super::details::Panel>,
     /// "Umfrage beenden?" is asked for this poll (GEL-90).
     pub confirm_end_poll: Option<Uuid>,
     pub poll_voters: Option<super::poll_dialogs::Voters>,
+    /// "Reaktionen ansehen" (GEL-100): the message and the emoji whose
+    /// people show.
+    pub reactors: Option<(Uuid, String)>,
     pub revealed: HashMap<Uuid, HashSet<usize>>,
     pub copied: Option<(Uuid, usize, bool, f64)>,
     /// My optimistic reaction votes: (message, emoji) → (add, since).
@@ -195,6 +207,8 @@ pub struct PaneState {
     pub edit_autofocus: bool,
     /// Pictures shown large.
     pub lightbox: Option<super::attachments::Lightbox>,
+    /// A text file opened large (GEL-128).
+    pub text_view: Option<super::text_file::TextView>,
     /// The alt text of one of my sent pictures being written (#575).
     pub alt: Option<super::alt_text::AltDialog>,
     /// Runs of blocked messages opened with "Anzeigen", by their first
@@ -209,6 +223,20 @@ pub struct PaneState {
     /// "Als ungelesen markieren" keeps the list from marking the
     /// conversation read (GEL-225).
     pub hold: Option<UnreadHold>,
+}
+
+/// An edit on its way to the server.
+pub struct Saving {
+    pub id: Uuid,
+    /// What was typed, who was picked for its names and what becomes of the
+    /// files: the editor opens again with them if it is turned down.
+    pub draft: String,
+    pub picked: HashMap<String, Uuid>,
+    pub files: FileEdit,
+    /// The text as it was sent.
+    pub wire: String,
+    /// The `edit:<id>` failure count when it was sent.
+    pub failures: u64,
 }
 
 impl PaneState {
@@ -239,6 +267,7 @@ impl PaneState {
     /// message.
     pub fn go_latest(&mut self) {
         self.to_latest = true;
+        self.panel = None;
         self.back.clear();
     }
 }
@@ -316,54 +345,51 @@ struct Item<'a> {
 
 /// A row in a run of messages by someone the user blocks (#565).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Fold {
+pub enum Fold {
     /// The run's first row: "Blockierte Nachricht(en) · Anzeigen" for all
     /// `n` of them.
     First(u64),
     Hidden,
 }
 
-/// `useBlockedRuns` (MessagePane.tsx): folds each run of messages by
-/// people the user blocks, except runs opened with "Anzeigen".
-fn fold_runs(items: &mut [Item], state: &State, unfolded: &HashSet<Uuid>) {
-    let mut first: Option<usize> = None;
-    for i in 0..items.len() {
-        let blocked = items[i].send.is_none() && state.blocks_user(items[i].msg.author.id);
+/// `blockedRuns` (blocks/runs.ts): the folds of `rows`, each a message and
+/// whether its author is blocked, except runs opened with "Anzeigen".
+pub fn folds(
+    rows: impl Iterator<Item = (Uuid, bool)>,
+    unfolded: &HashSet<Uuid>,
+) -> Vec<Option<Fold>> {
+    let mut folds: Vec<Option<Fold>> = Vec::new();
+    let mut run: Option<(usize, bool)> = None;
+    for (i, (id, blocked)) in rows.enumerate() {
         if !blocked {
-            first = None;
+            run = None;
+            folds.push(None);
             continue;
         }
-        match first {
-            None => {
-                first = Some(i);
-                items[i].fold = Some(Fold::First(1));
-            }
-            Some(start) => {
-                items[i].fold = Some(Fold::Hidden);
-                if let Some(Fold::First(n)) = &mut items[start].fold {
-                    *n += 1;
-                }
-            }
+        let first = run.is_none();
+        let (start, open) = *run.get_or_insert_with(|| (i, unfolded.contains(&id)));
+        folds.push(match (open, first) {
+            (true, _) => None,
+            (false, true) => Some(Fold::First(1)),
+            (false, false) => Some(Fold::Hidden),
+        });
+        if !first && let Some(Fold::First(n)) = &mut folds[start] {
+            *n += 1;
         }
     }
-    let mut open = false;
-    for item in items.iter_mut() {
-        match item.fold {
-            Some(Fold::First(_)) => {
-                open = unfolded.contains(&item.msg.id);
-                if open {
-                    item.fold = None;
-                }
-            }
-            Some(Fold::Hidden) if open => item.fold = None,
-            Some(Fold::Hidden) => {}
-            None => open = false,
-        }
+    folds
+}
+
+fn fold_runs(items: &mut [Item], state: &State, unfolded: &HashSet<Uuid>) {
+    let blocked = |it: &Item| it.send.is_none() && state.blocks_user(it.msg.author.id);
+    let folds = folds(items.iter().map(|it| (it.msg.id, blocked(it))), unfolded);
+    for (item, fold) in items.iter_mut().zip(folds) {
+        item.fold = fold;
     }
 }
 
 /// The fold line in place of a blocked run, with its "Anzeigen".
-fn paint_fold(ui: &mut Ui, at: egui::Pos2, count: u64) -> egui::Response {
+pub fn paint_fold(ui: &mut Ui, at: egui::Pos2, count: u64) -> egui::Response {
     let c = Theme::of(ui.ctx()).c;
     let style = TextStyle::new(13.0, 400.0, 1.5);
     let note = Block::single(
@@ -373,11 +399,11 @@ fn paint_fold(ui: &mut Ui, at: egui::Pos2, count: u64) -> egui::Response {
         c.muted,
     );
     let y = at.y + 2.0 + 4.0;
-    note.paint(ui.painter(), pos2(at.x + 72.0, y));
+    note.paint(ui.painter(), pos2(at.x, y));
     let label = gelabber_i18n::blocks::folded_show();
     let link = Block::single(ui, label, style, c.accent_text);
     let rect = Rect::from_min_size(
-        pos2(at.x + 72.0 + note.width(), y),
+        pos2(at.x + note.width(), y),
         vec2(link.width(), link.height()),
     );
     ui.put(
@@ -388,13 +414,17 @@ fn paint_fold(ui: &mut Ui, at: egui::Pos2, count: u64) -> egui::Response {
     )
 }
 
-/// `isContinued`: same author within 5 minutes, no reply, and no line of the
-/// server's on either side.
+/// `isContinued`: same author within 5 minutes, no reply or forwarded
+/// message, and no line of the server's on either side.
 pub fn is_continued(previous: Option<&Message>, message: &Message) -> bool {
     let Some(previous) = previous else {
         return false;
     };
-    if message.reply.is_some() || message.system.is_some() || previous.system.is_some() {
+    if message.reply.is_some()
+        || message.forward.is_some()
+        || message.system.is_some()
+        || previous.system.is_some()
+    {
         return false;
     }
     if previous.author.id != message.author.id {
@@ -497,11 +527,12 @@ fn pending_message(p: &gelabber_client::PendingMessage, state: &State) -> Messag
                 size: f.data.len() as i64,
                 description: f.description.clone(),
                 voice: f.voice.clone(),
+                spoiler: f.spoiler,
                 ..Default::default()
             })
             .collect(),
         reactions: Vec::new(),
-        gif: p.gif.as_ref().and_then(|g| g.gif.clone()),
+        gif: p.gif.as_ref().map(|g| g.gif.clone()),
         mentions: Vec::new(),
         mention_everyone: false,
         mention_roles: Vec::new(),
@@ -510,6 +541,7 @@ fn pending_message(p: &gelabber_client::PendingMessage, state: &State) -> Messag
         nonce: Some(p.nonce),
         poll: None,
         system: None,
+        forward: None,
     }
 }
 
@@ -517,9 +549,13 @@ fn pending_message(p: &gelabber_client::PendingMessage, state: &State) -> Messag
 struct Snap {
     intents: HashMap<(Uuid, String), (bool, f64)>,
     revealed: HashMap<Uuid, HashSet<usize>>,
+    /// [`RowCx::spoilers_shown`].
+    spoilers_shown: bool,
     editing: Option<(Uuid, String)>,
     /// Who was picked for the names of the draft being edited.
     edit_picked: HashMap<String, Uuid>,
+    /// [`row::EditUi::files`].
+    edit_files: FileEdit,
     edit_error: Option<String>,
     edit_suggestions: Suggestions,
     copied: Option<(Uuid, usize, bool, f64)>,
@@ -532,11 +568,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
     let m: &Message = &item.msg;
     let mine = m.author.id == input.me;
     let edited = snap.editing.as_ref().filter(|(id, _)| *id == m.id);
-    let intent = snap
-        .intents
-        .iter()
-        .find(|((id, _), _)| *id == m.id)
-        .map(|((_, e), (add, _))| (e.as_str(), *add));
+    let votes = reactions::votes(&snap.intents, m.id);
     RowCx {
         msg: m,
         continued: item.continued,
@@ -555,13 +587,14 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         roles: input.roles,
         now: input.now,
         revealed: snap.revealed.get(&m.id).unwrap_or(&snap.empty),
+        spoilers_shown: snap.spoilers_shown,
         copied: snap
             .copied
             .filter(|(id, _, _, at)| *id == m.id && snap.now_t - at < 1.5)
             .map(|(_, i, ok, _)| (i, ok)),
         images: input.images,
         call: input.call,
-        reactions: reactions::displayed(&m.reactions, input.me, intent, input.own.list),
+        reactions: reactions::displayed(&m.reactions, input.me, &votes, input.own.list),
         poll: input.state.shown_poll(m),
         edit: edited.map(|(_, text)| {
             let names = Names {
@@ -571,6 +604,11 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
             };
             names.of(text)
         }),
+        // A server before v0.24 takes none off; remove the check in v0.25.
+        edit_files: edited
+            .filter(|_| input.http.attachment_removal())
+            .map(|_| &snap.edit_files),
+        can_mark: input.http.attachment_spoilers(),
         edit_error: snap.edit_error.as_deref().filter(|_| edited.is_some()),
         edit_suggestions: edited.map_or(&super::suggest::NONE, |_| &snap.edit_suggestions),
         highlight: snap
@@ -608,6 +646,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
             Vec::new()
         },
         author_role: input.author_roles.get(&m.author.id).copied(),
+        saved: input.state.bookmark(m.id).is_some(),
     }
 }
 
@@ -622,6 +661,7 @@ fn row_key(ctx: &egui::Context, cx: &RowCx, item: &Item, width: f32) -> u64 {
     cx.msg.revision.hash(&mut h);
     cx.msg.edited_at.hash(&mut h);
     cx.msg.content.hash(&mut h);
+    cx.msg.forward.hash(&mut h);
     cx.own.widths(ctx, &cx.msg.content).hash(&mut h);
     if let Some(poll) = &cx.poll {
         poll.hash(&mut h);
@@ -641,6 +681,11 @@ fn row_key(ctx: &egui::Context, cx: &RowCx, item: &Item, width: f32) -> u64 {
             cx.call.playback(att.id).is_some(),
         )
             .hash(&mut h);
+        super::text_file::look(ctx, cx.images, att).hash(&mut h);
+        attachments::covered(ctx, att, cx.spoilers_shown).hash(&mut h);
+    }
+    for preview in &cx.msg.previews {
+        attachments::preview_covered(ctx, cx.msg.id, preview, cx.spoilers_shown).hash(&mut h);
     }
     for upload in cx.uploads.iter().flatten() {
         std::mem::discriminant(upload).hash(&mut h);
@@ -650,6 +695,7 @@ fn row_key(ctx: &egui::Context, cx: &RowCx, item: &Item, width: f32) -> u64 {
     format!("{:?}", cx.send).hash(&mut h);
     // The editor wraps: its height follows the whole draft.
     cx.edit.hash(&mut h);
+    cx.edit_files.hash(&mut h);
     cx.edit_error.is_some().hash(&mut h);
     cx.edit_suggestions.len().hash(&mut h);
     cx.revealed.len().hash(&mut h);
@@ -787,8 +833,10 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     let snap = Snap {
         intents: pane.intents.clone(),
         revealed: pane.revealed.clone(),
+        spoilers_shown: prefs::get(ui.ctx()).spoilers.shown(input.can_moderate),
         editing: pane.editing.clone(),
         edit_picked: pane.edit_ui.picked.clone(),
+        edit_files: pane.edit_ui.files.clone(),
         edit_error: pane.edit_error.clone(),
         edit_suggestions: pane
             .editing
@@ -927,27 +975,27 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     {
         pane.opened = true;
         pane.stick = false;
-        pane.anchor = Some((target, offset - pre_height(&items[i], start_h)));
+        let delta = offset - pre_height(&items[i], start_h);
+        pane.anchor = Some((target, delta, heights[i]));
     }
     // Hold the row that was on top in place (older pages, rows above
     // changing height); at the end, stay at the end.
+    let collapsed = std::mem::take(&mut pane.collapsed);
     if pane.stick {
         pane.offset = max_offset;
-    } else if let Some((id, delta)) = pane.anchor
+    } else if let Some((id, delta, was)) = pane.anchor
         && let Some(i) = items.iter().position(|it| it.msg.id == id)
     {
-        pane.offset = (starts[i] - delta).clamp(0.0, max_offset);
+        let held = held_top(delta, was, heights[i]);
+        pane.offset = (starts[i] - held).clamp(0.0, max_offset);
+        // The pill's room goes in the next frame.
+        pane.stick = collapsed && pane.offset >= max_offset - pill_space - 0.5;
     }
     // Wheel and keys scroll; the reader takes the position over.
     let pointer_in = ui.rect_contains_pointer(rect);
     if pointer_in {
         let delta = ui.input(|i| i.smooth_scroll_delta.y);
-        // A text preview under the pointer scrolls first.
-        let inner = ui
-            .ctx()
-            .pointer_hover_pos()
-            .is_some_and(|p| super::attachments::takes_wheel(ui.ctx(), p, delta));
-        if delta != 0.0 && !inner {
+        if delta != 0.0 {
             pane.offset = (pane.offset - delta).clamp(0.0, max_offset);
             pane.stick = pane.offset >= max_offset - 0.5;
             pane.scrolled_at = Some(now_t);
@@ -959,7 +1007,8 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         .iter()
         .map(|it| (it.msg.id, it.fold != Some(Fold::Hidden)))
         .collect();
-    let keys = list_keys::begin(ui.ctx(), ui.layer_id(), &mut pane.keys, &order);
+    let composer = super::composer::edit_id(input.channel);
+    let keys = list_keys::begin(ui.ctx(), ui.layer_id(), &mut pane.keys, &order, composer);
     if let Some(scroll) = keys.scroll {
         let offset = match scroll {
             // Only as far as the message needs: a move that leaves the list
@@ -987,8 +1036,10 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             pane.scrolled_at = Some(now_t);
         }
     }
-    // PageUp and PageDown scroll the list also while a message has focus.
-    let typing_somewhere = ui.memory(|m| m.focused().is_some()) && !keys.in_list;
+    // PageUp and PageDown on the first or last message still scroll the
+    // list.
+    let typing_somewhere = ui.memory(|m| m.focused().is_some()) && !keys.in_list
+        || crate::widgets::modal::any_open(ui.ctx());
     if !typing_somewhere
         && let Some(offset) = ui.input(|i| key_scroll(i, pane.offset, max_offset, viewport))
     {
@@ -1008,7 +1059,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         .iter()
         .zip(&heights)
         .position(|(s, h)| s + h > view_top);
-    pane.anchor = first_visible.map(|i| (items[i].msg.id, starts[i] - view_top));
+    pane.anchor = first_visible.map(|i| (items[i].msg.id, starts[i] - view_top, heights[i]));
     pane.top = first_visible.map(|i| {
         let message = starts[i] + pre_height(&items[i], start_h);
         (items[i].msg.id, message - view_top)
@@ -1177,7 +1228,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         }
         match item.fold {
             Some(Fold::First(count)) => {
-                let link = paint_fold(&mut child, pos2(rect.left(), y), count);
+                let link = paint_fold(&mut child, pos2(rect.left() + 72.0, y), count);
                 if link.clicked() {
                     pane.unfolded.insert(item.msg.id);
                 }
@@ -1262,20 +1313,45 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         if hovered || menu_open {
             new_bar = row::bar_rect(&cx, row_rect).map(|b| (item.msg.id, b));
         }
-        // The text lies over the row, and links over the text: a right click
-        // on them opens the menu too.
-        if (row_resp.secondary_clicked() || painted.text_menu || painted.link_menu.is_some())
+        // The text and files lie over the row, and links over the text: a
+        // right click on them opens the menu too.
+        if (row_resp.secondary_clicked()
+            || painted.text_menu
+            || painted.link_menu.is_some()
+            || painted.file_menu.is_some())
             && let Some(anchor) = row::more_rect(&cx, row_rect)
         {
             let target = row::MenuTarget {
                 link: painted.link_menu,
                 selection: crate::selection::at_press(ui.ctx()),
+                file: painted.file_menu,
             };
             actions.push(ListAction::Row(RowAction::Menu(
                 item.msg.id,
                 anchor,
                 target,
             )));
+        }
+        // What expands under the reader's eyes stays in place, also at the end.
+        for action in &painted.actions {
+            if let RowAction::Media(MediaAction::ExpandText(_, on)) = action {
+                pane.stick &= !on;
+                pane.collapsed = !on;
+            }
+        }
+        // Umschalt+F10: the message's own menu, whatever the pointer is on.
+        if crate::screens::shell::row_menu::menu_key(&child, &row_resp)
+            && let Some(anchor) = row::more_rect(&cx, row_rect)
+        {
+            let target = row::MenuTarget::default();
+            actions.push(ListAction::Row(RowAction::Menu(
+                item.msg.id,
+                anchor,
+                target,
+            )));
+        }
+        if let Some((_, key)) = keys.asked.filter(|(msg, _)| *msg == item.msg.id) {
+            actions.extend(row::key_action(&cx, key).map(ListAction::Row));
         }
         actions.extend(painted.actions.into_iter().map(ListAction::Row));
     }
@@ -1379,9 +1455,21 @@ fn focusable_since(
     })
 }
 
+/// How far below the viewport's top the row on top goes, which was `delta`
+/// below it and `was` high. Of a row that starts above the top only the end
+/// shows: that stays in place when the row gets lower, as a text file does
+/// that collapses.
+fn held_top(delta: f32, was: f32, height: f32) -> f32 {
+    if delta < 0.0 {
+        (delta + (was - height).max(0.0)).min(0.0)
+    } else {
+        delta
+    }
+}
+
 /// Where a list key takes the reader: a page of 90% of the view, or Home
 /// and End to the oldest loaded and newest row (End sticks to the end).
-fn key_scroll(
+pub(super) fn key_scroll(
     input: &egui::InputState,
     offset: f32,
     max_offset: f32,
@@ -1826,6 +1914,8 @@ pub struct ContextScroll {
     /// there while pages come in above. Set before the rows are placed, the
     /// view opens with it.
     pub top: Option<(Uuid, f32)>,
+    /// Its height, once it was placed.
+    height: f32,
     /// The rows were placed: around `top`, or the found message in the
     /// middle.
     placed: bool,
@@ -1837,6 +1927,7 @@ impl ContextScroll {
         Self {
             offset: 0.0,
             top: Some((id, offset)),
+            height: 0.0,
             placed: false,
         }
     }
@@ -1886,8 +1977,10 @@ pub fn context_rows(
     let snap = Snap {
         intents: HashMap::new(),
         revealed: revealed.clone(),
+        spoilers_shown: prefs::get(ui.ctx()).spoilers.shown(input.can_moderate),
         editing: None,
         edit_picked: HashMap::new(),
+        edit_files: FileEdit::default(),
         edit_error: None,
         edit_suggestions: Suggestions::default(),
         copied: None,
@@ -1932,10 +2025,10 @@ pub fn context_rows(
     let row_of = |id: Uuid| items.iter().position(|it| it.msg.id == id);
     // The row on top stays where it was; the first time, the found
     // message goes to the middle unless a row was asked for.
-    match scroll
-        .top
-        .and_then(|(id, delta)| row_of(id).map(|i| spans[i].0 - delta))
-    {
+    match scroll.top.and_then(|(id, delta)| {
+        let (top, height) = spans[row_of(id)?];
+        Some(top - held_top(delta, scroll.height, height))
+    }) {
         Some(offset) => scroll.offset = offset,
         None if !scroll.placed => {
             if let Some(i) = target.and_then(row_of) {
@@ -1949,11 +2042,7 @@ pub fn context_rows(
     let mut scrolled = None;
     if ui.rect_contains_pointer(rect) {
         let delta = ui.input(|i| i.smooth_scroll_delta.y);
-        let inner = ui
-            .ctx()
-            .pointer_hover_pos()
-            .is_some_and(|p| super::attachments::takes_wheel(ui.ctx(), p, delta));
-        if !inner && delta != 0.0 {
+        if delta != 0.0 {
             scroll.offset -= delta;
             scrolled = Some(if delta > 0.0 {
                 Scrolled::Up
@@ -1963,10 +2052,9 @@ pub fn context_rows(
         }
     }
     scroll.offset = scroll.offset.clamp(0.0, max_offset);
-    scroll.top = spans
-        .iter()
-        .position(|(top, h)| top + h > scroll.offset)
-        .map(|i| (items[i].msg.id, spans[i].0 - scroll.offset));
+    let on_top = spans.iter().position(|(top, h)| top + h > scroll.offset);
+    scroll.top = on_top.map(|i| (items[i].msg.id, spans[i].0 - scroll.offset));
+    scroll.height = on_top.map_or(0.0, |i| spans[i].1);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     child.set_clip_rect(rect.intersect(ui.clip_rect()));
     let pointer = ui.input(|i| i.pointer.hover_pos());
@@ -2094,6 +2182,15 @@ mod tests {
         assert!(!is_continued(Some(&a), &message(1, 5)));
         assert!(!is_continued(Some(&a), &message(2, 1)));
         assert!(!is_continued(None, &a));
+        // A forwarded message shows where it is from, so it starts a group
+        // (GEL-151), and the next message goes on with it.
+        let mut copy = message(1, 1);
+        copy.forward = Some(gelabber_client::Forward {
+            created_at: a.created_at,
+            origin: None,
+        });
+        assert!(!is_continued(Some(&a), &copy));
+        assert!(is_continued(Some(&copy), &message(1, 2)));
     }
 
     fn pressed(key: egui::Key) -> egui::InputState {

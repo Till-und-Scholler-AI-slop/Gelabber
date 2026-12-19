@@ -348,9 +348,31 @@ pub struct SessionResponse {
     pub operator: bool,
     /// [`crate::SERVER_VERSION`]: each client compares it with its own.
     pub server_version: &'static str,
-    /// Always `true`: the clients offer polls (GEL-90) only where they read
-    /// it, since a v0.22 server has none. remove in v0.24.
+    /// Always `true`: v0.23 clients offer polls (GEL-90) only where they read
+    /// it. remove in v0.25.
     pub polls: bool,
+    /// Always `true`: the desktop app offers to remove an attachment from a
+    /// message (GEL-108) only where it reads it, since a v0.23 server ignores
+    /// `remove_attachment_ids`. remove in v0.25.
+    pub attachment_removal: bool,
+    /// Always `true`: the desktop app offers to mark an attachment as a
+    /// spoiler (GEL-112) only where it reads it, since a v0.23 server ignores
+    /// `attachment_spoilers` and would show the file openly. remove in v0.25.
+    pub attachment_spoilers: bool,
+    /// Always `true`: the desktop app offers pinned messages (GEL-116) only
+    /// where it reads it, since a v0.23 server has none. remove in v0.25.
+    pub pins: bool,
+    /// Always `true`: the desktop app offers to forward a message (GEL-151)
+    /// only where it reads it, since a v0.23 server knows no `forward_of`.
+    /// remove in v0.25.
+    pub message_forwards: bool,
+    /// Always `true`: the desktop app offers saved messages (GEL-120) only
+    /// where it reads it, since a v0.23 server has none. remove in v0.25.
+    pub bookmarks: bool,
+    /// Lists what a conversation shares (GEL-148); the desktop app offers
+    /// "Details" only with it, as v0.23 servers have no such routes. Remove
+    /// in v0.25.
+    pub shared_lists: bool,
 }
 
 /// The answer to a right password or provider while the account has
@@ -862,6 +884,12 @@ async fn signed_in_parts(
         operator,
         server_version: crate::SERVER_VERSION,
         polls: true,
+        attachment_removal: true,
+        attachment_spoilers: true,
+        pins: true,
+        message_forwards: true,
+        bookmarks: true,
+        shared_lists: true,
     };
     info!(user_id = %id, "user signed in");
     Ok((cookies, body))
@@ -1249,6 +1277,12 @@ async fn current_session(
         operator,
         server_version: crate::SERVER_VERSION,
         polls: true,
+        attachment_removal: true,
+        attachment_spoilers: true,
+        pins: true,
+        message_forwards: true,
+        bookmarks: true,
+        shared_lists: true,
     });
     Ok(match set_cookie {
         Some(cookie) => (AppendHeaders([cookie.header()]), body).into_response(),

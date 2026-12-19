@@ -1,6 +1,7 @@
 //! The message menu's "Konto sperren" (GEL-121), against the stand-in API:
 //! a moderator bans the account of someone who is no member any more,
-//! with the member ban's question.
+//! with the member ban's question. Also who may take a message's link
+//! previews off it (GEL-124).
 
 use std::sync::Arc;
 
@@ -10,7 +11,7 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, Reply, click, click_last, launcher, wait_for, wait_for_label,
+    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click, click_last, launcher, wait_for, wait_for_label,
     wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
@@ -122,4 +123,55 @@ fn only_moderators_ban_an_account_from_a_message() {
         .click_secondary();
     wait_for_label(&mut harness, "Text kopieren");
     assert!(harness.query_by_label("Konto sperren").is_none());
+}
+
+/// The ✕ on a preview card: its author and whoever manages messages take
+/// the previews of the message off it, nobody else sees it.
+#[test]
+fn the_author_and_moderators_remove_link_previews() {
+    let _config = TempConfig::new("chat-remove-previews");
+    let mut mine = message(1, LENA, "Lena", "Mein Link");
+    let mut theirs = message(2, MIA, "Mia", "Ihr Link");
+    for (message, host) in [(&mut mine, "mein.example"), (&mut theirs, "ihr.example")] {
+        message["previews"] = json!([{"url": format!("https://{host}/"), "title": "Titel"}]);
+    }
+    for (permissions, messages) in [(json!([]), 1), (json!(["manage_messages"]), 2)] {
+        let history = [mine.clone(), theirs.clone()];
+        let removed = Arc::<Mutex<Vec<String>>>::default();
+        let log = removed.clone();
+        let api = FakeApi::start(true, move |method, path, _| {
+            if method == "DELETE" && path.ends_with("/previews") {
+                log.lock().push(path.to_owned());
+                return Some(Reply::json(Value::Null));
+            }
+            if path == format!("/channels/{ALLGEMEIN}/messages") {
+                return Some(Reply::json(json!({"messages": history, "has_more": false})));
+            }
+            let mut reply = workspace(method, path)?;
+            let server = match path {
+                "/servers" => &mut reply.body[0],
+                _ => &mut reply.body,
+            };
+            if server.get("permissions").is_some() {
+                server["permissions"] = permissions.clone();
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut harness, "mein.example");
+        wait_for_label(&mut harness, "ihr.example");
+        wait_until_idle(&mut harness);
+        let buttons = harness.query_all_by_label("Vorschauen entfernen").count();
+        assert_eq!(buttons, messages, "{messages}");
+        click_last(&mut harness, Role::Button, "Vorschauen entfernen");
+        wait_for(&mut harness, "the removal", |_| !removed.lock().is_empty());
+        // The last one: Mia's where there are two.
+        let id = if messages == 1 {
+            &mine["id"]
+        } else {
+            &theirs["id"]
+        };
+        let path = format!("/messages/{}/previews", id.as_str().expect("an id"));
+        assert_eq!(*removed.lock(), [path]);
+    }
 }

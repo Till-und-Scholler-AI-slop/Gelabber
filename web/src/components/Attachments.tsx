@@ -1,13 +1,15 @@
 // Attachments of a message: pictures in a mosaic, video and audio in the
-// browser's own player, text as a preview to open, every other file as a
+// browser's own player, text as its first lines, every other file as a
 // download (issue #255).
 
 import {
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
+  type RefObject,
   type SyntheticEvent,
 } from "react";
 
@@ -16,24 +18,36 @@ import {
   attachmentUrl,
   thumbnailUrl,
 } from "../messages/api.ts";
-import { isPendingId, useEditAltText } from "../messages/queries.ts";
+import { CodeText } from "../messages/CodeText.tsx";
+import { codeTokens } from "../messages/codeTokens.ts";
+import {
+  isPendingId,
+  useAttachmentText,
+  useEditAltText,
+} from "../messages/queries.ts";
 import { takeStamp } from "../auth/scope.ts";
 import {
-  decodeText,
   formatSize,
   isAudioType,
   isImageType,
-  isTextType,
   isVideoType,
-  TEXT_PREVIEW_MAX,
 } from "../messages/rules.ts";
+import {
+  EXPANDED_LINES,
+  fileLanguage,
+  hasTextPreview,
+  PREVIEW_LINES,
+  previewText,
+} from "../messages/textPreview.ts";
 import type { Attachment } from "../messages/types.ts";
 import { attachmentLabel } from "../messages/voiceMessage.ts";
 import { translate, useT } from "../i18n/catalog.ts";
 import { AltTextDialog } from "./AltTextDialog.tsx";
 import { notifyError } from "./toasts.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import { formatNumber } from "../i18n/format.ts";
 import { useDownload } from "./download.ts";
+import { playable, useCovers, type Covers } from "./fileFace.ts";
 import { CheckIcon, PaperclipIcon } from "./Icons.tsx";
 import {
   imageFit,
@@ -43,10 +57,20 @@ import {
   placeholderColour,
   rememberImageSize,
 } from "./imageBox.ts";
+import { KeepPlace } from "./keepPlace.ts";
 import { lightboxImage } from "./lightboxImage.ts";
 import { reloadMedia } from "./mediaReload.ts";
-import { OpenImage } from "./openImage.ts";
+import { OpenViewer } from "./openViewer.ts";
 import { isPlainClick } from "./plainClick.ts";
+import {
+  isPlaybackSpeed,
+  playAt,
+  PLAYBACK_SPEEDS,
+  setPlaybackSpeed,
+  usePlaybackSpeed,
+} from "./playbackSpeed.ts";
+import { RowMenu } from "./RowMenu.tsx";
+import { SpoilerCover } from "./SpoilerCover.tsx";
 import { VoiceMessage } from "./VoiceMessage.tsx";
 
 /** Where my own message's alt texts are changed (#575). */
@@ -61,6 +85,7 @@ export function AttachmentList({
   editAlt?: AltTextTarget;
 }) {
   const [editing, setEditing] = useState<Attachment | null>(null);
+  const covers = useCovers();
   if (attachments.length === 0) return null;
   const images = attachments.filter((a) => isImageType(a.content_type));
   const others = attachments.filter((a) => !isImageType(a.content_type));
@@ -69,6 +94,7 @@ export function AttachmentList({
       {images.length > 0 ? (
         <Pictures
           pictures={images}
+          {...covers}
           onEditAlt={editAlt ? setEditing : undefined}
         />
       ) : null}
@@ -80,33 +106,122 @@ export function AttachmentList({
           onClose={() => setEditing(null)}
         />
       ) : null}
-      {others.map((attachment) => {
-        const type = attachment.content_type;
-        if (attachment.voice) {
-          const file = (
-            <AttachmentFile key={attachment.id} attachment={attachment} />
-          );
-          return playable("audio", opusIn(type)) ? (
-            <VoiceMessage
-              key={attachment.id}
-              attachment={attachment}
-              voice={attachment.voice}
-              upload={<UploadState attachment={attachment} />}
-              unplayable={file}
-            />
-          ) : (
-            file
-          );
-        }
-        if (isVideoType(type) || isAudioType(type))
-          return (
-            <AttachmentMedia key={attachment.id} attachment={attachment} />
-          );
-        if (isTextType(type) && attachment.size <= TEXT_PREVIEW_MAX)
-          return <AttachmentText key={attachment.id} attachment={attachment} />;
-        return <AttachmentFile key={attachment.id} attachment={attachment} />;
-      })}
+      <OtherFiles files={others} {...covers} />
     </div>
+  );
+}
+
+/** The attachments of a search hit: small pictures, and every other file as
+ * a row (GEL-141). */
+export function SmallAttachments({
+  attachments,
+}: {
+  attachments: Attachment[];
+}) {
+  const covers = useCovers();
+  const images = attachments.filter((a) => isImageType(a.content_type));
+  if (attachments.length === 0) return null;
+  return (
+    <div className="lr-attachments is-small">
+      {images.length > 0 ? (
+        <Pictures pictures={images} small {...covers} />
+      ) : null}
+      <OtherFiles
+        files={attachments.filter((a) => !isImageType(a.content_type))}
+        small
+        {...covers}
+      />
+    </div>
+  );
+}
+
+/** The files that are no pictures; `small`: each one a row. */
+export function OtherFiles({
+  files,
+  small,
+  isCovered,
+  onReveal,
+}: Covers & { files: Attachment[]; small?: boolean }) {
+  const File = small ? AttachmentFile : OtherFile;
+  return files.map((attachment) =>
+    attachment.spoiler ? (
+      <div key={attachment.id} className="lr-spoiler-file" tabIndex={-1}>
+        {isCovered(attachment) ? (
+          <CoveredFile
+            attachment={attachment}
+            small={small}
+            onReveal={() => onReveal([attachment])}
+          />
+        ) : (
+          <File attachment={attachment} />
+        )}
+      </div>
+    ) : (
+      <File key={attachment.id} attachment={attachment} />
+    ),
+  );
+}
+
+/** Any file but a picture. */
+function OtherFile({ attachment }: { attachment: Attachment }) {
+  const type = attachment.content_type;
+  if (attachment.voice) {
+    const file = <AttachmentFile attachment={attachment} />;
+    return playable("audio", opusIn(type)) ? (
+      <VoiceMessage
+        attachment={attachment}
+        voice={attachment.voice}
+        upload={<UploadState attachment={attachment} />}
+        unplayable={file}
+      />
+    ) : (
+      file
+    );
+  }
+  if (isVideoType(type) || isAudioType(type))
+    return <AttachmentMedia attachment={attachment} />;
+  if (
+    hasTextPreview(attachment) &&
+    // Still uploading: nothing to read yet.
+    !isPendingId(attachment.id)
+  )
+    return <AttachmentText attachment={attachment} />;
+  return <AttachmentFile attachment={attachment} />;
+}
+
+/** A spoiler not yet revealed (GEL-112): a video's blurred first picture, any
+ *  other file a row without its name. */
+function CoveredFile({
+  attachment,
+  small,
+  onReveal,
+}: {
+  attachment: Attachment;
+  small?: boolean;
+  onReveal: () => void;
+}) {
+  const type = attachment.content_type;
+  if (
+    !small &&
+    isVideoType(type) &&
+    playable("video", type) &&
+    !isPendingId(attachment.id)
+  )
+    return (
+      <SpoilerCover className="lr-attachment-media" onReveal={onReveal}>
+        <video
+          src={attachmentUrl(attachment.id)}
+          preload="metadata"
+          playsInline
+          muted
+        />
+      </SpoilerCover>
+    );
+  return (
+    <SpoilerCover onReveal={onReveal}>
+      <PaperclipIcon size={15} />
+      <UploadState attachment={attachment} />
+    </SpoilerCover>
   );
 }
 
@@ -115,17 +230,26 @@ export function AttachmentList({
  *  past six. Every box is known before a byte loads (imageBox.ts). */
 function Pictures({
   pictures,
+  small,
+  isCovered,
+  onReveal,
   onEditAlt,
-}: {
+}: Covers & {
   pictures: Attachment[];
+  small?: boolean;
   onEditAlt?: (attachment: Attachment) => void;
 }) {
   const t = useT(chat);
+  const gallery = pictures.filter((picture) => !isCovered(picture));
   if (pictures.length === 1)
     return (
       <AttachmentImage
         attachment={pictures[0]!}
-        gallery={pictures}
+        gallery={gallery}
+        small={small}
+        onReveal={
+          isCovered(pictures[0]!) ? () => onReveal(pictures) : undefined
+        }
         onEditAlt={onEditAlt}
       />
     );
@@ -134,21 +258,29 @@ function Pictures({
   const hidden = pictures.length - shown.length;
   return (
     <div className={`lr-attachment-grid ${layout.name}`}>
-      {shown.map((attachment, index) => (
-        <AttachmentImage
-          key={attachment.id}
-          attachment={attachment}
-          gallery={pictures}
-          tile
-          onEditAlt={onEditAlt}
-          more={
-            index === shown.length - 1 && hidden > 0
-              ? t("attachment.more", { count: String(hidden) })
-              : undefined
-          }
-          moreCount={index === shown.length - 1 ? hidden : 0}
-        />
-      ))}
+      {shown.map((attachment, index) => {
+        // The last tile also stands for the pictures past it, which only
+        // the viewer shows.
+        const covered = (
+          index === shown.length - 1 ? pictures.slice(index) : [attachment]
+        ).filter(isCovered);
+        return (
+          <AttachmentImage
+            key={attachment.id}
+            attachment={attachment}
+            gallery={gallery}
+            onReveal={covered.length > 0 ? () => onReveal(covered) : undefined}
+            tile
+            onEditAlt={onEditAlt}
+            more={
+              index === shown.length - 1 && hidden > 0
+                ? t("attachment.more", { count: String(hidden) })
+                : undefined
+            }
+            moreCount={index === shown.length - 1 ? hidden : 0}
+          />
+        );
+      })}
     </div>
   );
 }
@@ -157,14 +289,16 @@ function Pictures({
 export function DownloadLink({
   href,
   filename,
+  className,
 }: {
   href: string;
   filename: string;
+  className?: string;
 }) {
   const t = useT(chat);
   const { started, link } = useDownload();
   return (
-    <a href={href} download={filename} {...link}>
+    <a href={href} download={filename} className={className} {...link}>
       {started ? (
         <span role="status">{t("attachment.downloadStarted")}</span>
       ) : (
@@ -201,6 +335,9 @@ function UploadState({ attachment }: { attachment: Attachment }) {
   );
 }
 
+/** The box of a search hit's picture. */
+const SMALL_BOX = 160;
+
 /** Animated pictures up to this size play inline; larger ones show their
  *  first frame and play in the viewer (#574). */
 const ANIMATED_INLINE_MAX = 5 * 1024 * 1024;
@@ -210,27 +347,41 @@ function AttachmentImage({
   attachment,
   gallery,
   tile = false,
+  small = false,
   more,
   moreCount = 0,
+  onReveal,
   onEditAlt,
 }: {
   attachment: Attachment;
   gallery: Attachment[];
+  /** Set while the picture is covered (GEL-112): a click reveals it. */
+  onReveal?: () => void;
   tile?: boolean;
+  /** No side longer than SMALL_BOX. */
+  small?: boolean;
   /** "+N" over the last tile, for the pictures the mosaic leaves out. */
   more?: string;
   moreCount?: number;
   onEditAlt?: (attachment: Attachment) => void;
 }) {
   const t = useT(chat);
-  const openImage = useContext(OpenImage);
+  const openViewer = useContext(OpenViewer);
   const [failed, setFailed] = useState(false);
   // A new key mounts a new <img>, which asks the API again. The first
   // failure retries by itself; the second shows the error card.
   const [attempt, setAttempt] = useState(0);
   const [natural, setNatural] = useState(() => knownImageSize(attachment));
   const size = knownImageSize(attachment) ?? natural;
-  const fit = !tile && size ? imageFit(size) : undefined;
+  const whole = !tile && size ? imageFit(size) : undefined;
+  const shrink =
+    small && whole
+      ? Math.min(1, SMALL_BOX / Math.max(whole.width, whole.height))
+      : 1;
+  const fit = whole && {
+    width: whole.width * shrink,
+    height: whole.height * shrink,
+  };
   // Size known: the picture's own box, reserved before it arrives, so
   // loading does not move the list.
   const sized = fit
@@ -262,7 +413,7 @@ function AttachmentImage({
       ? `(max-width: 600px) ${Math.ceil(50 * wide)}vw, ${Math.ceil(200 * wide)}px`
       : `${Math.ceil(fit ? Math.max(fit.width, fit.height * ratio) : PICTURE_BOX)}px`
     : undefined;
-  if (failed)
+  if (failed && !onReveal)
     return (
       <AttachmentImageFailed
         attachment={attachment}
@@ -281,8 +432,65 @@ function AttachmentImage({
   ]
     .filter(Boolean)
     .join(" ");
+  const box = {
+    ...sized,
+    ...(colour ? { backgroundColor: colour } : {}),
+  };
+  const picture = (
+    <img
+      key={attempt}
+      src={src}
+      srcSet={srcSet}
+      sizes={sizes}
+      alt={onReveal ? "" : (attachment.description ?? attachment.filename)}
+      decoding="async"
+      loading="lazy"
+      onLoad={(event) => {
+        if (knownImageSize(attachment)) return;
+        const { naturalWidth: width, naturalHeight: height } =
+          event.currentTarget;
+        if (width <= 0 || height <= 0) return;
+        rememberImageSize(attachment, { width, height });
+        setNatural((known) =>
+          known?.width === width && known.height === height
+            ? known
+            : { width, height },
+        );
+      }}
+      // A picture that cannot load (storage unreachable, link expired,
+      // file gone) says so instead of leaving an empty box (#348), after
+      // one more try of its own.
+      onError={() => {
+        if (attempt === 0) setAttempt(1);
+        else setFailed(true);
+      }}
+    />
+  );
+  const overlays = (
+    <>
+      {more && moreCount > 0 ? (
+        <span className="lr-attachment-more" aria-hidden="true">
+          +{moreCount}
+        </span>
+      ) : null}
+      <UploadState attachment={attachment} />
+    </>
+  );
+  if (onReveal)
+    return (
+      <div className={tile ? "lr-picture is-tile" : "lr-picture"} tabIndex={-1}>
+        <SpoilerCover className={className} style={box} onReveal={onReveal}>
+          {failed ? null : picture}
+          {overlays}
+        </SpoilerCover>
+      </div>
+    );
   return (
-    <div className={tile ? "lr-picture is-tile" : "lr-picture"}>
+    <div
+      className={tile ? "lr-picture is-tile" : "lr-picture"}
+      data-picture={attachment.id}
+      tabIndex={attachment.spoiler ? -1 : undefined}
+    >
       <a
         href={original}
         // The link stays for "open in new tab"; a click shows the
@@ -292,12 +500,12 @@ function AttachmentImage({
           if (!isPlainClick(event)) return;
           event.preventDefault();
           if (isPendingId(attachment.id)) return;
-          openImage(
-            lightboxImage(attachment),
-            gallery
+          openViewer({
+            image: lightboxImage(attachment),
+            gallery: gallery
               .filter((picture) => !isPendingId(picture.id))
               .map(lightboxImage),
-          );
+          });
         }}
         // The "+N" over the last tile is part of the link's name, as a
         // label on the span inside is not read.
@@ -310,50 +518,15 @@ function AttachmentImage({
           .filter(Boolean)
           .join(", ")}
         className={className}
-        style={{
-          ...sized,
-          ...(colour ? { backgroundColor: colour } : {}),
-        }}
+        style={box}
       >
-        <img
-          key={attempt}
-          src={src}
-          srcSet={srcSet}
-          sizes={sizes}
-          alt={attachment.description ?? attachment.filename}
-          decoding="async"
-          loading="lazy"
-          onLoad={(event) => {
-            if (knownImageSize(attachment)) return;
-            const { naturalWidth: width, naturalHeight: height } =
-              event.currentTarget;
-            if (width <= 0 || height <= 0) return;
-            rememberImageSize(attachment, { width, height });
-            setNatural((known) =>
-              known?.width === width && known.height === height
-                ? known
-                : { width, height },
-            );
-          }}
-          // A picture that cannot load (storage unreachable, link expired,
-          // file gone) says so instead of leaving an empty box (#348), after
-          // one more try of its own.
-          onError={() => {
-            if (attempt === 0) setAttempt(1);
-            else setFailed(true);
-          }}
-        />
+        {picture}
         {attachment.animated && !playsInline ? (
           <span className="lr-attachment-badge">
             {t("attachment.animated")}
           </span>
         ) : null}
-        {more && moreCount > 0 ? (
-          <span className="lr-attachment-more" aria-hidden="true">
-            +{moreCount}
-          </span>
-        ) : null}
-        <UploadState attachment={attachment} />
+        {overlays}
       </a>
       <AltTextBadge
         attachment={attachment}
@@ -584,16 +757,6 @@ function opusIn(type: string): string {
   return type === "audio/mp4" ? type : `${type}; codecs=opus`;
 }
 
-/** Whether this browser may play the type; "" means it certainly cannot
- *  (QuickTime on Linux, for one). A file it then fails on falls back too. */
-function playable(kind: "video" | "audio", type: string): boolean {
-  try {
-    return document.createElement(kind).canPlayType(type) !== "";
-  } catch {
-    return false;
-  }
-}
-
 function AttachmentMedia({ attachment }: { attachment: Attachment }) {
   const t = useT(chat);
   const kind = isVideoType(attachment.content_type) ? "video" : "audio";
@@ -601,6 +764,7 @@ function AttachmentMedia({ attachment }: { attachment: Attachment }) {
     () => !playable(kind, attachment.content_type),
   );
   const lastReload = useRef(-Infinity);
+  const video = useRef<HTMLVideoElement>(null);
   const download = useDownload();
   const onError = (event: SyntheticEvent<HTMLMediaElement>) => {
     const now = Date.now();
@@ -616,6 +780,7 @@ function AttachmentMedia({ attachment }: { attachment: Attachment }) {
     <figure className={`lr-attachment-media is-${kind}`}>
       {kind === "video" ? (
         <video
+          ref={video}
           src={src}
           controls
           preload="metadata"
@@ -645,76 +810,167 @@ function AttachmentMedia({ attachment }: { attachment: Attachment }) {
         ) : (
           <span>{formatSize(attachment.size)}</span>
         )}
+        {kind === "video" ? <SpeedButton video={video} /> : null}
       </figcaption>
     </figure>
   );
 }
 
+/** How fast the video plays, and the menu to change it for all of them
+ *  (GEL-128). */
+function SpeedButton({ video }: { video: RefObject<HTMLVideoElement | null> }) {
+  const t = useT(chat);
+  const speed = usePlaybackSpeed();
+  // This video's own: the browser's menu also offers speeds ours does not.
+  const [rate, setRate] = useState<number>(speed);
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const player = video.current;
+    if (!player) return;
+    const onRateChange = () => {
+      setRate(player.playbackRate);
+      if (isPlaybackSpeed(player.playbackRate))
+        setPlaybackSpeed(player.playbackRate);
+    };
+    player.addEventListener("ratechange", onRateChange);
+    playAt(player, speed);
+    return () => player.removeEventListener("ratechange", onRateChange);
+  }, [video, speed]);
+  const times = (value: number) => `${formatNumber(value)}×`;
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        className="lr-attachment-speed"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`${t("attachment.speed")}: ${times(rate)}`}
+        title={t("attachment.speed")}
+        onClick={() => setOpen(!open)}
+      >
+        {times(rate)}
+      </button>
+      <RowMenu
+        open={open}
+        onClose={() => setOpen(false)}
+        anchor={button}
+        label={t("attachment.speed")}
+        entries={PLAYBACK_SPEEDS.map((value) => ({
+          kind: "radio",
+          label: times(value),
+          checked: value === rate,
+          onSelect: () => {
+            setPlaybackSpeed(value);
+            // Also where the choice is the same and only this video differs.
+            if (video.current) playAt(video.current, value);
+          },
+        }))}
+      />
+    </>
+  );
+}
+
+/** Whether the element has been in view, from then on. */
+function useSeen(ref: RefObject<Element | null>): boolean {
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    const element = ref.current;
+    if (seen || !element) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setSeen(true);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref, seen]);
+  return seen;
+}
+
+/** A text file's first lines, more of them in place, and the way to all of
+ *  them (GEL-128). */
 function AttachmentText({ attachment }: { attachment: Attachment }) {
   const t = useT(chat);
-  const [open, setOpen] = useState(false);
-  const [text, setText] = useState<string | null>(null);
-  const [error, setError] = useState(false);
-  useEffect(() => {
-    if (!open || text !== null || isPendingId(attachment.id)) return;
-    // A row scrolled out of the virtual list unmounts; its request stops.
-    const controller = new AbortController();
-    fetch(attachmentUrl(attachment.id), {
-      credentials: "same-origin",
-      signal: controller.signal,
-    })
-      .then((response) => {
-        if (!response.ok) throw new Error(String(response.status));
-        return response.arrayBuffer();
-      })
-      .then(
-        (bytes) => setText(decodeText(bytes)),
-        () => {
-          if (!controller.signal.aborted) setError(true);
-        },
-      );
-    return () => controller.abort();
-  }, [open, text, attachment.id]);
+  const openViewer = useContext(OpenViewer);
+  const card = useRef<HTMLDivElement>(null);
+  const { data: text, isError } = useAttachmentText(
+    attachment.id,
+    useSeen(card),
+  );
+  const keepPlace = useContext(KeepPlace);
+  const [expanded, setExpanded] = useState(false);
+  const preview = useMemo(() => {
+    if (text === undefined) return null;
+    const { shown, more } = previewText(
+      text,
+      expanded ? EXPANDED_LINES : PREVIEW_LINES,
+    );
+    return {
+      tokens: codeTokens(fileLanguage(attachment.filename), shown),
+      more,
+    };
+  }, [text, expanded, attachment.filename]);
+  const download = (
+    <DownloadLink
+      href={attachmentDownloadUrl(attachment.id)}
+      filename={attachment.filename}
+    />
+  );
+  const fold = t(expanded ? "attachment.collapse" : "attachment.expand");
   return (
-    <details
-      className="lr-attachment-text"
-      onToggle={(event) => {
-        const opened = event.currentTarget.open;
-        setOpen(opened);
-        // Opening again fetches again: a failure before is not this answer.
-        if (opened) setError(false);
-      }}
-    >
-      <summary>
+    <div ref={card} className="lr-attachment-text">
+      <div className="lr-attachment-text-head">
         <PaperclipIcon size={15} />
-        <span>{attachment.filename}</span>
+        <span title={attachment.filename}>{attachment.filename}</span>
         <span>{formatSize(attachment.size)}</span>
-        <UploadState attachment={attachment} />
-      </summary>
-      {error ? (
+      </div>
+      {isError ? (
         <p className="lr-attachment-text-state">
-          {t("attachment.previewFailed")}{" "}
-          <DownloadLink
-            href={attachmentDownloadUrl(attachment.id)}
-            filename={attachment.filename}
-          />
-        </p>
-      ) : text === null ? (
-        <p className="lr-attachment-text-state">
-          {t("attachment.previewLoading")}
+          {t("attachment.previewFailed")} {download}
         </p>
       ) : (
         <>
-          <pre>
-            <code>{text}</code>
-          </pre>
-          <DownloadLink
-            href={attachmentDownloadUrl(attachment.id)}
-            filename={attachment.filename}
-          />
+          {preview ? (
+            <pre>
+              <code>
+                <CodeText tokens={preview.tokens} />
+              </code>
+            </pre>
+          ) : (
+            <p className="lr-attachment-text-state is-loading">
+              {t("attachment.previewLoading")}
+            </p>
+          )}
+          <div className="lr-attachment-text-actions">
+            {preview && (expanded || preview.more > 0) ? (
+              <button
+                type="button"
+                aria-label={`${fold}: ${attachment.filename}`}
+                onClick={(event) => {
+                  keepPlace(event.currentTarget, !expanded);
+                  setExpanded(!expanded);
+                }}
+              >
+                {fold}
+              </button>
+            ) : null}
+            {text !== undefined ? (
+              <button
+                type="button"
+                aria-label={`${t("attachment.open")}: ${attachment.filename}`}
+                onClick={() => openViewer({ file: { attachment, text } })}
+              >
+                {t("attachment.open")}
+              </button>
+            ) : null}
+            {download}
+            {preview && preview.more > 0 ? (
+              <span>{t("attachment.moreLines", { count: preview.more })}</span>
+            ) : null}
+          </div>
         </>
       )}
-    </details>
+    </div>
   );
 }
 

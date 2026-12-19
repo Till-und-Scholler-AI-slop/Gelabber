@@ -55,6 +55,7 @@ pub struct Button<'a> {
     icon: Option<Icon>,
     fill_width: bool,
     width: Option<f32>,
+    max_width: f32,
     height: Option<f32>,
     disabled: bool,
     /// Disabled, yet in the focus order (`aria-disabled`).
@@ -77,6 +78,7 @@ impl<'a> Button<'a> {
             icon: None,
             fill_width: false,
             width: None,
+            max_width: f32::INFINITY,
             height: None,
             disabled: false,
             focusable: false,
@@ -143,6 +145,12 @@ impl<'a> Button<'a> {
 
     pub fn width(mut self, width: f32) -> Self {
         self.width = Some(width);
+        self
+    }
+
+    /// No wider than this: a longer label is cut with `…`.
+    pub fn max_width(mut self, width: f32) -> Self {
+        self.max_width = width;
         self
     }
 
@@ -264,7 +272,11 @@ impl Widget for Button<'_> {
         let theme = Theme::of(ui.ctx());
         let style = self.style();
         let label = self.pending.unwrap_or(self.label);
-        let block = Block::single(ui, label, style, Color32::WHITE);
+        let around = self.adornments_width() + 2.0 * self.size.padding() + 2.0;
+        let mut block = Block::single(ui, label, style, Color32::WHITE);
+        if block.width() + around > self.max_width {
+            block = text::line(ui, label, style, Color32::WHITE, self.max_width - around);
+        }
         let icon_w = if self.icon.is_some() { 16.0 + 8.0 } else { 0.0 };
         let content_w = block.width() + self.adornments_width();
         let width = if self.fill_width {

@@ -69,6 +69,15 @@ export function ReplyIcon(props: IconProps) {
   );
 }
 
+export function ForwardIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="m15 5 6 6-6 6" />
+      <path d="M21 11h-9a8 8 0 0 0-8 8" />
+    </svg>
+  );
+}
+
 export function TrashIcon(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -502,6 +511,23 @@ export function PinIcon(props: IconProps) {
   return (
     <svg {...base(props)}>
       <path d="M12 17v5M9 3h6l-1 6 4 4v2H6v-2l4-4Z" />
+    </svg>
+  );
+}
+
+export function BookmarkIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M6 3h12v18l-6-4-6 4Z" />
+    </svg>
+  );
+}
+
+export function InfoIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5M12 8h.01" />
     </svg>
   );
 }

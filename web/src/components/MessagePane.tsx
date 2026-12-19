@@ -13,8 +13,25 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { blockedRuns, type BlockedRuns } from "../blocks/runs.ts";
-import { MessageSearch } from "../messages/MessageSearch.tsx";
+import { BlockedFold } from "../blocks/BlockedFold.tsx";
+import { askReminder } from "../bookmarks/dialogStore.ts";
+import {
+  changeBookmark,
+  useMarks,
+  type BookmarkChange,
+} from "../bookmarks/queries.ts";
+import { useBlockedRuns } from "../blocks/useBlockedRuns.ts";
+import { MessageSearch, type WideSearch } from "../messages/MessageSearch.tsx";
+import {
+  rememberSearchesWide,
+  useSearchesWide,
+} from "../messages/searchScope.ts";
+import { looksFor, readSearch } from "../messages/searchFilters.ts";
+import {
+  clearSearchRequest,
+  peekSearchRequest,
+  useSearchRequest,
+} from "../messages/searchRequest.ts";
 import { MessageContextView } from "../messages/MessageContext.tsx";
 import {
   clearMessageJump,
@@ -33,8 +50,13 @@ import {
   useReadState,
 } from "../messages/readState.ts";
 import { useUnreadHeld } from "../messages/unreadHold.ts";
-import { useQueryClient } from "@tanstack/react-query";
-import { scopeGeneration, useUserId } from "../auth/scope.ts";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import {
+  scopeGeneration,
+  stampHolds,
+  takeStamp,
+  useUserId,
+} from "../auth/scope.ts";
 import { serverKeys } from "../servers/queries.ts";
 import type { Server } from "../servers/types.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
@@ -64,8 +86,16 @@ import {
   useEditMessage,
   useMessages,
   useSendMessage,
+  type MessageEdit,
 } from "../messages/queries.ts";
 import { isAudioType, isImageType, isVideoType } from "../messages/rules.ts";
+import type { Names } from "../messages/excerpt.ts";
+import {
+  PinnedMessages,
+  type PinListProps,
+} from "../messages/PinnedMessages.tsx";
+import { pinsKey, setPin, usePins } from "../messages/pins.ts";
+import { hasTextPreview } from "../messages/textPreview.ts";
 import type { Message } from "../messages/types.ts";
 import { asGif } from "../messages/types.ts";
 import { voiceOf } from "../messages/voiceMessage.ts";
@@ -73,24 +103,25 @@ import { stopVoicePlayback } from "../messages/voicePlayer.ts";
 import { gifBox } from "../gifs/api.ts";
 import { Avatar } from "./Avatar.tsx";
 import { confirmAction } from "./confirm.ts";
+import { notifyError } from "./toasts.ts";
 import { personName } from "./personName.ts";
-import { ImageLightbox, type LightboxImage } from "./ImageLightbox.tsx";
 import { picturesHeight } from "./imageBox.ts";
 import {
   ArrowDownIcon,
   BackIcon,
   HashIcon,
-  SearchIcon,
+  InfoIcon,
+  PinIcon,
   SpeakerIcon,
 } from "./Icons.tsx";
 import { Button } from "./ui/Button.tsx";
-import { FieldShell } from "./ui/FieldShell.tsx";
-import { Input } from "./ui/Input.tsx";
 import { SkeletonRows } from "./ui/Skeleton.tsx";
 import { useAfterSkeleton } from "./ui/useAfterSkeleton.ts";
-import { OpenImage } from "./openImage.ts";
+import { KeepPlace } from "./keepPlace.ts";
+import { OpenViewer, type Viewed } from "./openViewer.ts";
+import { Viewer } from "./Viewer.tsx";
 import { useServerEmoji } from "./serverEmojiContext.ts";
-import { MentionContext } from "./mentionContext.ts";
+import { MentionContext, useMentions } from "./mentionContext.ts";
 import type { ChannelOption } from "../messages/channelLinks.ts";
 import {
   fromWire,
@@ -103,15 +134,24 @@ import { useMuteClock } from "../messages/notificationSettings.ts";
 import { isMuted } from "../messages/notifyLevel.ts";
 import "./chat.css";
 import { Composer } from "./Composer.tsx";
-import { useBlockedIds } from "../blocks/queries.ts";
+import { DetailsPanel, type DetailsTab } from "./DetailsPanel.tsx";
 import { ScheduledLine } from "../scheduled/ScheduledLine.tsx";
-import { blocks as blocksCatalog } from "../i18n/catalogs/blocks.ts";
 import { MessageRow } from "./MessageRow.tsx";
-import { clearEditDrafts, editLast, openEdit, saveEdit } from "./editDrafts.ts";
+import { DeleteQuestion, PinQuestion } from "./MessageExcerpt.tsx";
+import {
+  clearEditDrafts,
+  editLast,
+  openEdit,
+  saveEdit,
+  setEditDraft,
+} from "./editDrafts.ts";
 import {
   AttemptActionsContext,
   ConversationPath,
   JumpTo,
+  Bookmarking,
+  Pinning,
+  ToggleDetails,
   type AttemptActions,
   type ComposerHandle,
 } from "./messagePaneContext.ts";
@@ -122,16 +162,15 @@ import { common } from "../i18n/catalogs/common.ts";
 import { useTextCommands } from "./useTextCommands.ts";
 import { useMessageScroll } from "./useMessageScroll.ts";
 import { useMessageListKeys } from "./messageListKeys.ts";
+import { SearchField } from "./SearchField.tsx";
 import { useDebouncedValue } from "./useDebouncedValue.ts";
-import { isMac, keyNames, paneJump, searchKey } from "./shellShortcuts.ts";
+import { paneJump, searchKey } from "./shellShortcuts.ts";
 import { holdsText } from "./composerFocus.ts";
 
 const NO_MEMBERS: readonly MentionMember[] = [];
 const NO_ROLES: readonly MentionRole[] = [];
 const NO_CHANNELS: readonly ChannelOption[] = [];
 const NO_PLACES: readonly Place[] = [];
-// The key names follow the language, so they are read at render time.
-const mac = isMac();
 /** Where "Neu" stands, to compare two marks. */
 const markKey = (mark: ReadMark | null) =>
   mark === null ? null : "id" in mark ? mark.id : mark.since;
@@ -150,6 +189,7 @@ export function MessagePane({
   canSendFiles = false,
   canPoll,
   canModerate = false,
+  canPin = false,
   canMentionEveryone = false,
   mention = "#",
   voice = false,
@@ -160,6 +200,7 @@ export function MessagePane({
   notify,
   peer,
   start,
+  wideSearch,
   footer,
   composer: composerSlot,
   onDraftChange,
@@ -189,6 +230,8 @@ export function MessagePane({
   canSendFiles?: boolean;
   canPoll?: boolean;
   canModerate?: boolean;
+  /** May pin and unpin messages (GEL-116). */
+  canPin?: boolean;
   /** Offer `@everyone` / `@here` in a server channel's suggestions. */
   canMentionEveryone?: boolean;
   /** `#` for a server channel, `@` for a DM. */
@@ -211,6 +254,9 @@ export function MessagePane({
   /** Under the line where a server channel's history begins (GEL-103):
    * whom it is for and the next step; `empty` while it has no messages. */
   start?: (empty: boolean) => ReactNode;
+  /** What the search covers beyond this conversation (GEL-137); without it
+   * the search stays in the conversation. */
+  wideSearch?: WideSearch;
   footer?: ReactNode;
   /** In place of the composer: a message request's answer bar (#563). */
   composer?: ReactNode;
@@ -228,30 +274,36 @@ export function MessagePane({
   useEffect(() => stopVoicePlayback, [channelId]);
   // What the header's search field holds, per channel and account; the
   // list shows its hits as soon as typing pauses (#377).
-  const [search, setSearch] = useState<{ scope: string; text: string }>({
+  const [search, setSearch] = useState<{ scope: string; text: string }>(() => ({
     scope: searchScope,
-    text: "",
-  });
+    text: peekSearchRequest(channelId) ?? "",
+  }));
   const searchText = search.scope === searchScope ? search.text : "";
   const setSearchText = useCallback(
     (text: string) => setSearch({ scope: searchScope, text }),
     [searchScope],
   );
+  const [askedWide, setAskedWide] = useState<boolean | null>(() =>
+    peekSearchRequest(channelId) === null ? null : true,
+  );
+  const rememberedWide = useSearchesWide();
+  const searchesWide =
+    wideSearch !== undefined && (askedWide ?? rememberedWide);
   const typed = useDebouncedValue(search, 250);
-  const searchQuery =
-    searchText.trim() && typed.scope === searchScope ? typed.text.trim() : "";
-  const searching = searchQuery !== "";
+  const searched =
+    searchText.trim() && typed.scope === searchScope ? typed.text : "";
+  // The same people in either scope: changing it keeps the filters.
+  const searchPeople = wideSearch?.members ?? members;
+  const searching = looksFor(readSearch(searched, searchPeople));
   // Per channel and account, like the search: a switch closes it.
-  const [lightbox, setLightbox] = useState<{
+  const [viewer, setViewer] = useState<{
     scope: string;
-    image: LightboxImage;
-    gallery?: LightboxImage[];
+    viewed: Viewed;
     /** Its message was in the list; gone from it again means deleted. */
     listed?: boolean;
   } | null>(null);
-  const openImage = useCallback(
-    (image: LightboxImage, gallery?: LightboxImage[]) =>
-      setLightbox({ scope: searchScope, image, gallery }),
+  const openViewer = useCallback(
+    (viewed: Viewed) => setViewer({ scope: searchScope, viewed }),
     [searchScope],
   );
   const panesRef = useRef<HTMLDivElement>(null);
@@ -312,28 +364,49 @@ export function MessagePane({
   >(null);
   useEffect(() => clearMessageJump(channelId), [channelId]);
   const showingContext = contextTarget?.scope === searchScope;
+  // The pin list (GEL-116) or what was shared (GEL-148) over the history,
+  // per channel and account.
+  const [panel, setPanel] = useState<{
+    scope: string;
+    shows: "pins" | "details";
+  } | null>(null);
+  const [detailsTab, setDetailsTab] = useState<DetailsTab>("media");
   const searchField = useRef<HTMLInputElement>(null);
   const closeSearch = useCallback(() => {
     setSearchText("");
     searchField.current?.focus({ preventScroll: true });
   }, [setSearchText]);
-  // Strg/⌘+F searches this conversation instead of the page; Strg+K stays
-  // the quick switcher (#324). Only a modal dialog blocks it: the desktop
-  // drawers are dialogs that stay open. Pressed again in the search field,
-  // it is the browser's page search (GEL-89).
+  const writeSearch = useCallback(
+    (text: string) => {
+      setSearchText(text);
+      searchField.current?.focus();
+    },
+    [setSearchText],
+  );
+  const leaveSearchEmpty = () => {
+    if (!searchText) setAskedWide(null);
+  };
+  // Only a modal dialog blocks it: the desktop drawers are dialogs that
+  // stay open.
+  const searchByKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
+    const field = searchField.current;
+    const asked = searchKey(event, {
+      modal: document.querySelector("dialog:modal") !== null,
+      inSearch:
+        document.activeElement !== field
+          ? null
+          : searchesWide
+            ? "wide"
+            : "conversation",
+    });
+    if (!asked || !field) return;
+    event.preventDefault();
+    field.focus();
+    field.select();
+    setAskedWide(asked === "wide");
+  });
   useEffect(() => {
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (
-        searchKey(event, {
-          modal: document.querySelector("dialog:modal") !== null,
-          inSearch: document.activeElement === searchField.current,
-        })
-      ) {
-        event.preventDefault();
-        searchField.current?.focus();
-        searchField.current?.select();
-      }
-    };
+    const onKey = (event: globalThis.KeyboardEvent) => searchByKey(event);
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
@@ -365,7 +438,28 @@ export function MessagePane({
       })
       .catch(() => {});
   };
-  const markByKey = useEffectEvent((server: boolean) => markReadNow(server));
+  const pinsToggle = useRef<HTMLButtonElement>(null);
+  const detailsOpener = useRef<HTMLElement | null>(null);
+  const showing = panel?.scope === searchScope && !searching && panel.shows;
+  const showPanel = (shows: "pins" | "details" | null) => {
+    if (shows) setSearchText("");
+    setPanel(shows && { scope: searchScope, shows });
+  };
+  const toggleDetails = (opener: HTMLElement) => {
+    detailsOpener.current = opener;
+    showPanel(showing === "details" ? null : "details");
+  };
+  const closePanel = () => {
+    const opener =
+      showing === "pins" ? pinsToggle.current : detailsOpener.current;
+    setPanel(null);
+    // On a phone the header with it is back only then.
+    requestAnimationFrame(() => opener?.focus({ preventScroll: true }));
+  };
+  const onEscape = useEffectEvent((server: boolean) => {
+    if (showing) closePanel();
+    else markReadNow(server);
+  });
   useEffect(() => {
     if (searching) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -376,13 +470,10 @@ export function MessagePane({
         event.ctrlKey ||
         event.metaKey ||
         event.altKey ||
-        // An expanded text attachment is not a menu that Esc closes.
-        document.querySelector(
-          "dialog:modal, details[open]:not(.lr-attachment-text)",
-        )
+        document.querySelector("dialog:modal, details[open]")
       )
         return;
-      markByKey(event.shiftKey);
+      onEscape(event.shiftKey);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -417,6 +508,7 @@ export function MessagePane({
   const [latestRequest, setLatestRequest] = useState(0);
   // To the newest message, out of a context too: nothing to go back to.
   const toLatest = useCallback(() => {
+    setPanel(null);
     setContextTarget(null);
     setBack({ scope: searchScope, places: [] });
     setLatestRequest((value) => value + 1);
@@ -475,6 +567,7 @@ export function MessagePane({
   const goTo = useCallback(
     (id: string) => {
       setSearchText("");
+      setPanel(null);
       if (listed(id)) {
         setContextTarget(null);
         setFocusRequest((previous) => ({ id, n: (previous?.n ?? 0) + 1 }));
@@ -552,6 +645,29 @@ export function MessagePane({
     jumpTo(id);
   });
   useEffect(() => useMessageJump.subscribe(() => takeJump()), []);
+  // A search asked for elsewhere (GEL-144): the pane opened with it, or is
+  // open already. The focus follows once the dialog or menu it was asked
+  // from has closed, and only once the pane holds the text: focusing the
+  // empty field drops the scope.
+  const [searchesTaken, setSearchesTaken] = useState(() =>
+    peekSearchRequest(channelId) === null ? 0 : 1,
+  );
+  useEffect(() => {
+    if (searchesTaken === 0) return;
+    clearSearchRequest(channelId);
+    const frame = requestAnimationFrame(() =>
+      searchField.current?.focus({ preventScroll: true }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [channelId, searchesTaken]);
+  const takeSearch = useEffectEvent(() => {
+    const text = peekSearchRequest(channelId);
+    if (text === null) return;
+    setSearchText(text);
+    setAskedWide(true);
+    setSearchesTaken((n) => n + 1);
+  });
+  useEffect(() => useSearchRequest.subscribe(() => takeSearch()), []);
   const serverEmoji = useServerEmoji();
   // ↑ in the empty composer.
   const editLastOwn = () => {
@@ -569,6 +685,40 @@ export function MessagePane({
     if (id) goTo(id);
     return id !== null;
   };
+  const pinsQuery = usePins(channelId);
+  const pins = pinsQuery.data;
+  const pinning = useMemo(
+    () =>
+      canPin && pins
+        ? {
+            pinned: new Set(pins.pins.map((pin) => pin.message.id)),
+            set: (message: Message, on: boolean) =>
+              void changePin(queryClient, message, on, {
+                members,
+                roles,
+                channels,
+                emoji: serverEmoji,
+              }),
+          }
+        : null,
+    [canPin, pins, queryClient, members, roles, channels, serverEmoji],
+  );
+  const marks = useMarks().data;
+  const bookmarking = useMemo(
+    () =>
+      marks
+        ? {
+            marks,
+            save: (id: string) =>
+              void setBookmark(queryClient, id, { do: "save" }),
+            remove: (id: string) =>
+              void setBookmark(queryClient, id, { do: "remove" }),
+            remind: (id: string) =>
+              askReminder(id, marks.get(id)?.remind_at ?? null),
+          }
+        : null,
+    [marks, queryClient],
+  );
   const textCommands = useTextCommands({
     // Turned down, its result waits in the message's editor, as a row's
     // own save does.
@@ -584,9 +734,10 @@ export function MessagePane({
     onEdited: goTo,
     onReacted: toLatest,
   });
-  const overlay = searching || showingContext;
+  const overlay = searching || showingContext || Boolean(showing);
   const pills =
     !searching &&
+    !showing &&
     (places.length > 0 || showingContext || (!atLatest && items.length > 0));
   // Umschalt+Bild↑ to the first unread message, as "Springen" does; with
   // nothing unread it does nothing. Umschalt+Bild↓ and Strg/⌘+Ende to the
@@ -648,23 +799,23 @@ export function MessagePane({
   );
   const firstUnread = opensAt.kind === "row" ? items[opensAt.index] : undefined;
 
-  // Close the picture with its message when that is deleted. A result of
-  // the search may not be in the loaded list: only "was there, now gone".
-  if (lightbox) {
+  // Close the picture or text with its message when that is deleted. A result
+  // of the search may not be in the loaded list: only "was there, now gone".
+  if (viewer) {
+    const { viewed } = viewer;
+    const id = "file" in viewed ? viewed.file.attachment.id : viewed.image.id;
     const listed = items.some((message) =>
-      (message.attachments ?? []).some(
-        (attachment) => attachment.id === lightbox.image.id,
-      ),
+      (message.attachments ?? []).some((attachment) => attachment.id === id),
     );
-    if (listed && !lightbox.listed) setLightbox({ ...lightbox, listed });
-    else if (!listed && lightbox.listed) setLightbox(null);
+    if (listed && !viewer.listed) setViewer({ ...viewer, listed });
+    else if (!listed && viewer.listed) setViewer(null);
   }
 
   const latest = readBoundary(items);
   const read = useMarkRead(
     channelId,
     latest?.id,
-    atLatest && !searching,
+    atLatest && !searching && !showing,
     !query.isFetching && (!query.error || query.isFetchNextPageError),
   );
 
@@ -708,43 +859,60 @@ export function MessagePane({
     ],
   );
 
+  const pinList: PinListProps = {
+    channelId,
+    query: pinsQuery,
+    names: { members, roles, channels, emoji: serverEmoji },
+    fold: !peer,
+    onJump: jumpTo,
+    onUnpin: pinning ? (message) => pinning.set(message, false) : undefined,
+  };
+
   return (
     <MentionContext.Provider value={mentions}>
       <div className="lr-message-pane flex min-h-0 flex-1 flex-col">
         <header className="lr-channel-header">
-          {title}
-          <FieldShell
-            as="label"
-            className="lr-header-search"
-            data-active={searchText ? "" : undefined}
-            title={t("pane.searchHint")}
-          >
-            <SearchIcon size={16} />
-            <Input
-              bare
-              ref={searchField}
-              type="search"
-              value={searchText}
-              maxLength={200}
-              onChange={(event) => setSearchText(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key !== "Escape" || event.nativeEvent.isComposing)
-                  return;
-                // Not also "mark as read" (#245).
-                event.preventDefault();
-                if (searchText) setSearchText("");
-                else event.currentTarget.blur();
-              }}
-              placeholder={t("pane.searchPlaceholder")}
-              aria-label={t("pane.searchLabel")}
-              aria-keyshortcuts="Control+F Meta+F"
-            />
-            {searchText ? null : (
-              <kbd aria-hidden="true">
-                {keyNames(mac).mod} F{/* i18n-ok: a key name */}
-              </kbd>
+          <ToggleDetails.Provider value={toggleDetails}>
+            {title}
+          </ToggleDetails.Provider>
+          <SearchField
+            field={searchField}
+            value={searchText}
+            onChange={setSearchText}
+            people={searchPeople}
+            onLeaveEmpty={leaveSearchEmpty}
+            label={t(
+              !searchesWide
+                ? "pane.searchLabel"
+                : wideSearch.scope.in === "dms"
+                  ? "pane.searchLabelDms"
+                  : "pane.searchLabelServer",
             )}
-          </FieldShell>
+          />
+          <button
+            ref={pinsToggle}
+            type="button"
+            className={`lr-header-icon lr-pins-toggle${showing === "pins" ? " is-on" : ""}`}
+            aria-pressed={showing === "pins"}
+            aria-label={t(pins?.unseen ? "pins.titleNew" : "pins.title")}
+            title={t("pins.title")}
+            onClick={() => showPanel(showing === "pins" ? null : "pins")}
+          >
+            <PinIcon size={16} />
+            {pins?.unseen ? (
+              <span className="unread-dot" aria-hidden="true" />
+            ) : null}
+          </button>
+          <button
+            type="button"
+            className={`lr-header-icon lr-details-toggle${showing === "details" ? " is-on" : ""}`}
+            aria-pressed={showing === "details"}
+            aria-label={t("details.title")}
+            title={t("details.title")}
+            onClick={(event) => toggleDetails(event.currentTarget)}
+          >
+            <InfoIcon size={16} />
+          </button>
           {notify ? <NotificationBell target={notify} muted={muted} /> : null}
           {actions}
         </header>
@@ -757,221 +925,237 @@ export function MessagePane({
             </button>
           </p>
         ) : null}
-        <OpenImage.Provider value={openImage}>
+        <OpenViewer.Provider value={openViewer}>
           <ConversationPath.Provider value={path}>
             <JumpTo.Provider value={jumpTo}>
               <AttemptActionsContext.Provider value={attemptActions}>
-                <div
-                  ref={panesRef}
-                  className="relative flex min-h-0 flex-1 flex-col"
-                >
-                  {unreadCount !== null && openedAtUnread && !overlay ? (
-                    <section
-                      className="lr-unread-bar"
-                      aria-label={t("unread.messages")}
+                <Pinning.Provider value={pinning}>
+                  <Bookmarking.Provider value={bookmarking}>
+                    <div
+                      ref={panesRef}
+                      className="relative flex min-h-0 flex-1 flex-col"
                     >
-                      <p>
-                        <strong>
-                          {t("pane.newMessages", {
-                            count: unreadCount,
-                            // The server counts up to 100.
-                            n: unreadCount > 99 ? "99+" : String(unreadCount),
-                          })}
-                        </strong>
-                        {firstUnread
-                          ? ` ${t("pane.unreadSince", { when: formatWhen(firstUnread.created_at) })}`
-                          : null}
-                      </p>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => setUnreadJump((value) => value + 1)}
-                      >
-                        {t("pane.jump")}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-keyshortcuts="Escape"
-                        onClick={() => {
-                          markReadNow();
-                          // The bar goes with the unread messages: stay in the
-                          // list rather than on <body>.
-                          focusList();
-                        }}
-                      >
-                        {t("pane.markRead")}
-                        <kbd aria-hidden="true">Esc{/* i18n-ok */}</kbd>
-                      </Button>
-                    </section>
-                  ) : null}
-                  <div
-                    className={`flex min-h-0 flex-1 flex-col ${overlay ? "invisible" : ""}`}
-                    inert={overlay}
-                    aria-hidden={overlay || undefined}
-                  >
-                    <MessageList
-                      key={searchScope}
-                      active={!overlay}
-                      focusRequest={focusRequest}
-                      restoreRequest={restoreRequest}
-                      placeRef={listPlace}
-                      channelId={channelId}
-                      items={items}
-                      onAtLatest={setAtLatest}
-                      latestRequest={latestRequest}
-                      pillSpace={pills}
-                      meId={user?.id}
-                      newAfter={newAfter}
-                      unreadJump={unreadJump}
-                      onOpened={setOpenedAtUnread}
-                      attempts={attemptsById}
-                      fold={!peer}
-                      historyStart={
-                        <HistoryStart
-                          mention={mention}
-                          voice={voice}
-                          channelName={channelName}
-                          peer={peer}
+                      {unreadCount !== null && openedAtUnread && !overlay ? (
+                        <section
+                          className="lr-unread-bar"
+                          aria-label={t("unread.messages")}
                         >
-                          {start?.(items.length === 0)}
-                        </HistoryStart>
-                      }
-                      canModerate={canModerate}
-                      readOnly={preview !== undefined}
-                      canSend={canSend}
-                      canReact={canReact}
-                      hasOlder={Boolean(hasNextPage)}
-                      loadingOlder={isFetchingNextPage}
-                      reading={reading}
-                      onLoadOlder={onLoadOlder}
-                      ready={!query.isPending}
-                      loadError={
-                        query.error
-                          ? query.isFetchNextPageError
-                            ? "paging"
-                            : "history"
-                          : null
-                      }
-                      onRetry={() => {
-                        if (query.isFetchNextPageError) void fetchNextPage();
-                        else void query.refetch();
-                      }}
-                    />
-                  </div>
-                  {searching ? (
-                    <div className="lr-search-pane absolute inset-0 flex min-h-0 flex-col">
-                      <MessageSearch
-                        key={searchScope}
-                        channelId={channelId}
-                        q={searchQuery}
-                        onClose={closeSearch}
-                        listed={listed}
-                        onJoin={showInList}
-                        renderMessage={(message) => (
-                          <MessageRow
-                            message={message}
-                            continued={false}
-                            canSend={canSend}
-                            canReact={canReact}
-                            mine={message.author.id === user?.id}
-                            canDelete={
-                              message.author.id === user?.id || canModerate
-                            }
-                            canModerate={canModerate}
-                            readOnly={preview !== undefined}
-                            onEdit={saveEdit(contextEdit, message.id)}
-                            onDelete={async (skipConfirm) => {
-                              if (
-                                skipConfirm ||
-                                (await confirmDelete(message, user?.id))
-                              )
-                                contextRemove.mutate(message.id);
-                            }}
-                          />
-                        )}
-                      />
-                    </div>
-                  ) : null}
-                  {showingContext && !searching ? (
-                    <div className="lr-search-overlay lr-pill-space absolute inset-0 flex min-h-0 flex-col">
-                      <MessageContextView
-                        key={contextTarget.n}
-                        channelId={channelId}
-                        messageId={contextTarget.id}
-                        target={contextTarget.target}
-                        at={contextTarget.at}
-                        placeRef={contextPlace}
-                        listed={listed}
-                        onJoin={showInList}
-                        renderMessage={(message) => (
-                          <MessageRow
-                            message={message}
-                            continued={false}
-                            canSend={canSend}
-                            canReact={canReact}
-                            mine={message.author.id === user?.id}
-                            canDelete={
-                              message.author.id === user?.id || canModerate
-                            }
-                            canModerate={canModerate}
-                            readOnly={preview !== undefined}
-                            onEdit={saveEdit(contextEdit, message.id)}
-                            onDelete={async (skipConfirm) => {
-                              if (
-                                skipConfirm ||
-                                (await confirmDelete(message, user?.id))
-                              )
-                                contextRemove.mutate(message.id);
-                            }}
-                          />
-                        )}
-                      />
-                    </div>
-                  ) : null}
-                  {pills ? (
-                    <div className="lr-jump-pills">
-                      {places.length > 0 ? (
-                        <button
-                          type="button"
-                          onClick={goBack}
-                          className="lr-jump-pill lr-jump-back"
-                        >
-                          <BackIcon size={15} />
-                          {t("pane.toPrevious")}
-                        </button>
-                      ) : null}
-                      {showingContext || (!atLatest && items.length > 0) ? (
-                        <button
-                          type="button"
-                          onClick={toLatest}
-                          className={`lr-jump-pill lr-jump-latest${arrived > 0 && !showingContext ? " has-news" : ""}`}
-                        >
-                          <ArrowDownIcon size={15} />
-                          {arrived === 0 || showingContext
-                            ? t("pane.toLatest")
-                            : t("pane.newMessages", {
-                                count: arrived,
-                                n: String(arrived),
+                          <p>
+                            <strong>
+                              {t("pane.newMessages", {
+                                count: unreadCount,
+                                // The server counts up to 100.
+                                n:
+                                  unreadCount > 99
+                                    ? "99+"
+                                    : String(unreadCount),
                               })}
-                        </button>
+                            </strong>
+                            {firstUnread
+                              ? ` ${t("pane.unreadSince", { when: formatWhen(firstUnread.created_at) })}`
+                              : null}
+                          </p>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => setUnreadJump((value) => value + 1)}
+                          >
+                            {t("pane.jump")}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-keyshortcuts="Escape"
+                            onClick={() => {
+                              markReadNow();
+                              // The bar goes with the unread messages: stay in the
+                              // list rather than on <body>.
+                              focusList();
+                            }}
+                          >
+                            {t("pane.markRead")}
+                            <kbd aria-hidden="true">Esc{/* i18n-ok */}</kbd>
+                          </Button>
+                        </section>
+                      ) : null}
+                      <div
+                        className={`flex min-h-0 flex-1 flex-col ${overlay ? "invisible" : ""}`}
+                        inert={overlay}
+                        aria-hidden={overlay || undefined}
+                      >
+                        <MessageList
+                          key={searchScope}
+                          active={!overlay}
+                          focusRequest={focusRequest}
+                          restoreRequest={restoreRequest}
+                          placeRef={listPlace}
+                          channelId={channelId}
+                          items={items}
+                          onAtLatest={setAtLatest}
+                          latestRequest={latestRequest}
+                          pillSpace={pills}
+                          meId={user?.id}
+                          newAfter={newAfter}
+                          unreadJump={unreadJump}
+                          onOpened={setOpenedAtUnread}
+                          attempts={attemptsById}
+                          fold={!peer}
+                          historyStart={
+                            <HistoryStart
+                              mention={mention}
+                              voice={voice}
+                              channelName={channelName}
+                              peer={peer}
+                            >
+                              {start?.(items.length === 0)}
+                            </HistoryStart>
+                          }
+                          canModerate={canModerate}
+                          readOnly={preview !== undefined}
+                          canSend={canSend}
+                          canReact={canReact}
+                          hasOlder={Boolean(hasNextPage)}
+                          loadingOlder={isFetchingNextPage}
+                          reading={reading}
+                          onLoadOlder={onLoadOlder}
+                          ready={!query.isPending}
+                          loadError={
+                            query.error
+                              ? query.isFetchNextPageError
+                                ? "paging"
+                                : "history"
+                              : null
+                          }
+                          onRetry={() => {
+                            if (query.isFetchNextPageError)
+                              void fetchNextPage();
+                            else void query.refetch();
+                          }}
+                        />
+                      </div>
+                      {searching ? (
+                        <div className="lr-search-pane absolute inset-0 flex min-h-0 flex-col">
+                          <MessageSearch
+                            key={searchScope}
+                            channelId={channelId}
+                            text={searched}
+                            typed={searchText}
+                            onText={writeSearch}
+                            people={searchPeople}
+                            wide={wideSearch}
+                            searchesWide={searchesWide}
+                            onScope={(wide) => {
+                              setAskedWide(null);
+                              rememberSearchesWide(wide);
+                            }}
+                            fold={!peer}
+                            onClose={closeSearch}
+                            listed={listed}
+                            onJoin={showInList}
+                            renderMessage={(message) => (
+                              <ListRow
+                                message={message}
+                                meId={user?.id}
+                                canSend={canSend}
+                                canReact={canReact}
+                                canModerate={canModerate}
+                                readOnly={preview !== undefined}
+                                edit={contextEdit.mutateAsync}
+                                remove={contextRemove.mutate}
+                              />
+                            )}
+                          />
+                        </div>
+                      ) : null}
+                      {showing ? (
+                        <div
+                          className={`lr-search-pane lr-${showing}-pane absolute inset-0 flex min-h-0 flex-col`}
+                        >
+                          {showing === "pins" ? (
+                            <PinnedMessages
+                              key={searchScope}
+                              {...pinList}
+                              onClose={closePanel}
+                            />
+                          ) : (
+                            <DetailsPanel
+                              key={searchScope}
+                              {...pinList}
+                              tab={detailsTab}
+                              onTab={setDetailsTab}
+                              onClose={closePanel}
+                            />
+                          )}
+                        </div>
+                      ) : null}
+                      {showingContext && !searching && !showing ? (
+                        <div className="lr-search-overlay lr-pill-space absolute inset-0 flex min-h-0 flex-col">
+                          <MessageContextView
+                            key={contextTarget.n}
+                            channelId={channelId}
+                            messageId={contextTarget.id}
+                            target={contextTarget.target}
+                            at={contextTarget.at}
+                            placeRef={contextPlace}
+                            listed={listed}
+                            onJoin={showInList}
+                            renderMessage={(message) => (
+                              <ListRow
+                                message={message}
+                                meId={user?.id}
+                                canSend={canSend}
+                                canReact={canReact}
+                                canModerate={canModerate}
+                                readOnly={preview !== undefined}
+                                edit={contextEdit.mutateAsync}
+                                remove={contextRemove.mutate}
+                              />
+                            )}
+                          />
+                        </div>
+                      ) : null}
+                      {pills ? (
+                        <div className="lr-jump-pills">
+                          {places.length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={goBack}
+                              className="lr-jump-pill lr-jump-back"
+                            >
+                              <BackIcon size={15} />
+                              {t("pane.toPrevious")}
+                            </button>
+                          ) : null}
+                          {showingContext || (!atLatest && items.length > 0) ? (
+                            <button
+                              type="button"
+                              onClick={toLatest}
+                              className={`lr-jump-pill lr-jump-latest${arrived > 0 && !showingContext ? " has-news" : ""}`}
+                            >
+                              <ArrowDownIcon size={15} />
+                              {arrived === 0 || showingContext
+                                ? t("pane.toLatest")
+                                : t("pane.newMessages", {
+                                    count: arrived,
+                                    n: String(arrived),
+                                  })}
+                            </button>
+                          ) : null}
+                        </div>
                       ) : null}
                     </div>
-                  ) : null}
-                </div>
+                  </Bookmarking.Provider>
+                </Pinning.Provider>
               </AttemptActionsContext.Provider>
             </JumpTo.Provider>
           </ConversationPath.Provider>
-        </OpenImage.Provider>
-        {lightbox?.scope === searchScope ? (
-          <ImageLightbox
-            key={lightbox.image.id}
-            image={lightbox.image}
-            gallery={lightbox.gallery}
-            onClose={() => setLightbox(null)}
-            fallbackFocus={focusList}
-          />
-        ) : null}
+        </OpenViewer.Provider>
+        <Viewer
+          viewed={viewer?.scope === searchScope ? viewer.viewed : null}
+          onClose={() => setViewer(null)}
+          onJump={jumpTo}
+          fallbackFocus={focusList}
+        />
         {footer}
         <ScheduledLine channelId={channelId} />
         <div className="lr-toast-space" />
@@ -1100,68 +1284,74 @@ export function MessageList({
   const opensAt = unreadAnchor(items, newAfter ?? null, hasOlder);
   const newIndex = opensAt.kind === "row" ? opensAt.index : -1;
 
-  const { scrollRef, contentRef, virtualizer, highlighted, handlers } =
-    useMessageScroll({
-      active,
-      items,
-      newAfter,
-      hasOlder,
-      loadingOlder,
-      reading,
-      onLoadOlder,
-      ready,
-      loadError,
-      onAtLatest,
-      latestRequest,
-      focusRequest,
-      restoreRequest,
-      placeRef,
-      unreadJump,
-      onOpened,
-      estimateSize: (index) => {
-        const message = items[index]!;
-        const pictures = message.attachments.filter((a) =>
-          isImageType(a.content_type),
-        );
-        const images = pictures.length;
-        const image = images > 0;
-        // Players and file rows below the pictures.
-        const extra = message.attachments.reduce(
-          (sum, a) =>
-            sum +
-            (isVideoType(a.content_type)
-              ? 280
-              : isAudioType(a.content_type) && !a.voice
-                ? 84
-                : isImageType(a.content_type)
-                  ? 0
+  const {
+    scrollRef,
+    contentRef,
+    virtualizer,
+    highlighted,
+    keepPlace,
+    handlers,
+  } = useMessageScroll({
+    active,
+    items,
+    newAfter,
+    hasOlder,
+    loadingOlder,
+    reading,
+    onLoadOlder,
+    ready,
+    loadError,
+    onAtLatest,
+    latestRequest,
+    focusRequest,
+    restoreRequest,
+    placeRef,
+    unreadJump,
+    onOpened,
+    estimateSize: (index) => {
+      const message = items[index]!;
+      const pictures = message.attachments.filter((a) =>
+        isImageType(a.content_type),
+      );
+      const images = pictures.length;
+      const image = images > 0;
+      // Players and file rows below the pictures.
+      const extra = message.attachments.reduce(
+        (sum, a) =>
+          sum +
+          (isVideoType(a.content_type)
+            ? 280
+            : isAudioType(a.content_type) && !a.voice
+              ? 84
+              : isImageType(a.content_type)
+                ? 0
+                : hasTextPreview(a)
+                  ? 238
                   : 44),
-          0,
-        );
-        const breaks =
-          (index === 0 && !hasOlder ? 120 : 0) +
-          (dayBreak(items[index - 1], message) ? 40 : 0) +
-          (index === newIndex ? 28 : 0) +
-          extra +
-          (message.reply && !message.system ? 22 : 0);
-        const head = isContinued(items[index - 1], message) ? 16 : 60;
-        if (message.system) return breaks + 30;
-        if (message.poll)
-          return breaks + head + 70 + message.poll.answers.length * 45;
-        const gif = asGif(message.gif);
-        if (gif)
-          return (
-            breaks + gifBox(gif).height + (message.content ? 28 : 0) + head
-          );
-        // One picture's box is at most 400 px, several pictures a mosaic
-        // of known shape (imageBox.ts), plus header and gaps.
-        if (image) {
-          const box = picturesHeight(pictures);
-          return breaks + box + head;
-        }
-        return breaks + (isContinued(items[index - 1], message) ? 28 : 72);
-      },
-    });
+        0,
+      );
+      const breaks =
+        (index === 0 && !hasOlder ? 120 : 0) +
+        (dayBreak(items[index - 1], message) ? 40 : 0) +
+        (index === newIndex ? 28 : 0) +
+        extra +
+        ((message.reply || message.forward) && !message.system ? 22 : 0);
+      const head = isContinued(items[index - 1], message) ? 16 : 60;
+      if (message.system) return breaks + 30;
+      if (message.poll)
+        return breaks + head + 70 + message.poll.answers.length * 45;
+      const gif = asGif(message.gif);
+      if (gif)
+        return breaks + gifBox(gif).height + (message.content ? 28 : 0) + head;
+      // One picture's box is at most 400 px, several pictures a mosaic
+      // of known shape (imageBox.ts), plus header and gaps.
+      if (image) {
+        const box = picturesHeight(pictures);
+        return breaks + box + head;
+      }
+      return breaks + (isContinued(items[index - 1], message) ? 28 : 72);
+    },
+  });
 
   // One Tab stop for the rows; the arrow keys move inside (GEL-438).
   const keys = useMessageListKeys({
@@ -1263,20 +1453,22 @@ export function MessageList({
                   }
                 />
               ) : (
-                <ListRow
-                  message={message}
-                  continued={continued}
-                  arrival={arrived.get(message.id)}
-                  meId={meId}
-                  canSend={canSend}
-                  canReact={canReact}
-                  canModerate={canModerate}
-                  readOnly={readOnly}
-                  attempt={attempts.get(message.id)}
-                  day={day}
-                  edit={edit.mutateAsync}
-                  remove={remove.mutate}
-                />
+                <KeepPlace.Provider value={keepPlace}>
+                  <ListRow
+                    message={message}
+                    continued={continued}
+                    arrival={arrived.get(message.id)}
+                    meId={meId}
+                    canSend={canSend}
+                    canReact={canReact}
+                    canModerate={canModerate}
+                    readOnly={readOnly}
+                    attempt={attempts.get(message.id)}
+                    day={day}
+                    edit={edit.mutateAsync}
+                    remove={remove.mutate}
+                  />
+                </KeepPlace.Provider>
               )}
             </div>
           );
@@ -1296,29 +1488,32 @@ export function MessageList({
   );
 }
 
-/** A row of the list. Memoised: the list renders on every step of a scroll
- * and every measured height, the rows in it mostly unchanged. */
+/** A row of the list, the search hits or the jump-to context. Memoised: the
+ * list renders on every step of a scroll and every measured height, the rows
+ * in it mostly unchanged. */
 const ListRow = memo(function ListRow(props: {
   message: Message;
-  continued: boolean;
-  arrival: Arrival | undefined;
+  continued?: boolean;
+  arrival?: Arrival;
   meId: string | undefined;
   canSend: boolean;
   canReact: boolean;
   canModerate: boolean;
   readOnly: boolean;
-  attempt: SendAttempt | undefined;
+  attempt?: SendAttempt;
   /** Only to render the row's times again when the date changes. */
-  day: string;
-  edit: (input: { id: string; content: string }) => Promise<unknown>;
+  day?: string;
+  edit: (input: MessageEdit) => Promise<unknown>;
   remove: (id: string) => void;
 }) {
   const { message, meId, canModerate, edit, remove } = props;
   const mine = message.author.id === meId;
+  const { members, roles, channels } = useMentions();
+  const emoji = useServerEmoji();
   return (
     <MessageRow
       message={message}
-      continued={props.continued}
+      continued={props.continued ?? false}
       arrival={props.arrival}
       mine={mine}
       canSend={props.canSend}
@@ -1329,40 +1524,22 @@ const ListRow = memo(function ListRow(props: {
       attempt={props.attempt}
       onEdit={saveEdit({ mutateAsync: edit }, message.id)}
       onDelete={async (skipConfirm) => {
-        if (skipConfirm || (await confirmDelete(message, meId)))
-          remove(message.id);
+        const names = { members, roles, channels, emoji };
+        if (!skipConfirm && !(await confirmDelete(message, meId, names)))
+          return;
+        // An edit emptied to delete the message (GEL-108) goes with it.
+        setEditDraft(message.channel_id, message.id, null);
+        remove(message.id);
       }}
     />
   );
 });
 
-/** Blocked runs to fold, in server channels only (#565). */
-function useBlockedRuns(
-  items: readonly Message[],
-  fold: boolean,
-): BlockedRuns | null {
-  const blocked = useBlockedIds();
-  return useMemo(
-    () => (fold ? blockedRuns(items, blocked) : null),
-    [blocked, fold, items],
-  );
-}
-
-/** "Blockierte Nachricht · Anzeigen" in place of a blocked run. */
-function BlockedFold({ count, onShow }: { count: number; onShow: () => void }) {
-  const t = useT(blocksCatalog);
-  return (
-    <p className="lr-blocked-fold">
-      <span>{t("folded", { count })}</span>
-      {" · "}
-      <button type="button" className="lr-blocked-fold__show" onClick={onShow}>
-        {t("folded.show")}
-      </button>
-    </p>
-  );
-}
-
-function confirmDelete(message: Message, meId: string | undefined) {
+function confirmDelete(
+  message: Message,
+  meId: string | undefined,
+  names: Names,
+) {
   const own = message.author.id === meId;
   return confirmAction({
     title: own
@@ -1370,9 +1547,64 @@ function confirmDelete(message: Message, meId: string | undefined) {
       : translate(chat, "delete.titleOther", {
           name: personName(message.author),
         }),
-    message: translate(chat, "delete.message"),
+    details: <DeleteQuestion message={message} names={names} />,
     confirmLabel: translate(common, "delete"),
   });
+}
+
+/** Pins the message once the user confirmed which one, or unpins it. */
+async function setBookmark(
+  client: QueryClient,
+  messageId: string,
+  change: BookmarkChange,
+) {
+  const stamp = takeStamp();
+  if (!stamp) return;
+  try {
+    await changeBookmark(client, stamp, messageId, change);
+  } catch (error) {
+    if (stampHolds(stamp))
+      notifyError(
+        error,
+        translate(
+          chat,
+          change.do === "remove"
+            ? "bookmarks.notRemoved"
+            : "bookmarks.notSaved",
+        ),
+      );
+  }
+}
+
+async function changePin(
+  client: QueryClient,
+  message: Message,
+  on: boolean,
+  names: Names,
+) {
+  if (
+    on &&
+    !(await confirmAction({
+      title: translate(chat, "pins.questionTitle"),
+      details: <PinQuestion message={message} names={names} />,
+      confirmLabel: translate(chat, "pins.pin"),
+      tone: "neutral",
+    }))
+  )
+    return;
+  const stamp = takeStamp();
+  try {
+    await setPin(message.channel_id, message.id, on);
+  } catch (error) {
+    notifyError(
+      error,
+      translate(chat, on ? "pins.notPinned" : "pins.notUnpinned"),
+    );
+  }
+  if (stamp)
+    void client.invalidateQueries({
+      queryKey: pinsKey(stamp, message.channel_id),
+    });
 }
 
 /** Above the oldest message: the conversation has nothing older. */

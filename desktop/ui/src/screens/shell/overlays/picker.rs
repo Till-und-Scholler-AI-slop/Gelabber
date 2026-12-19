@@ -38,12 +38,27 @@ pub struct Row {
     pub icon: RowIcon,
     /// The unread mark after the name: a count pill or a dot.
     pub badge: gelabber_client::Badge,
+    /// In a list where several can be picked: whether this one is. Picking
+    /// it again takes it back.
+    pub checked: Option<bool>,
+    pub disabled: bool,
 }
 
 #[derive(Default)]
 pub struct PickerState {
     pub query: String,
     active: usize,
+    list_max: Option<f32>,
+}
+
+impl PickerState {
+    /// For a dialog with more under the list: it is `list_max` high at most.
+    pub fn with_list_max(list_max: f32) -> Self {
+        Self {
+            list_max: Some(list_max),
+            ..Self::default()
+        }
+    }
 }
 
 /// `.shell-picker-list`: `min(360px, 55vh)`.
@@ -97,7 +112,7 @@ pub fn show(
     if step != 0 && !rows.is_empty() {
         active = (current as i32 + step).clamp(0, rows.len() as i32 - 1) as usize;
     }
-    if enter && !rows.is_empty() && !busy {
+    if enter && !busy && rows.get(current).is_some_and(|row| !row.disabled) {
         picked = Some(current);
     }
 
@@ -137,7 +152,7 @@ pub fn show(
     let outer = ui.available_rect_before_wrap();
     let width = outer.width() + 16.0;
     let total: f32 = rows.iter().map(row_height).sum();
-    let height = total.min(LIST_MAX);
+    let height = total.min(state.list_max.unwrap_or(LIST_MAX));
     let (list, _) = ui.allocate_exact_size(Vec2::new(outer.width(), height), Sense::hover());
     let list = Rect::from_min_size(
         pos2(list.left() - 8.0, list.top()),
@@ -152,30 +167,37 @@ pub fn show(
         .auto_shrink([false, true])
         .show(&mut child, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
+            // Less than the list's where a scroll bar takes room.
+            let width = ui.available_width();
             for (i, row) in rows.iter().enumerate() {
                 let (rect, response) =
                     ui.allocate_exact_size(Vec2::new(width, row_height(row)), Sense::click());
                 response.widget_info(|| {
                     egui::WidgetInfo::selected(
                         egui::Role::ListBoxOption,
-                        true,
-                        i == active,
+                        !row.disabled,
+                        row.checked.unwrap_or(i == active),
                         &row.label,
                     )
                 });
-                if response.hovered() {
+                if response.hovered() && !row.disabled {
                     ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                     if moved {
                         active = i;
                     }
                 }
-                if response.clicked() && !busy {
+                if response.clicked() && !busy && !row.disabled {
                     picked = Some(i);
                 }
                 if step != 0 && i == active {
                     ui.scroll_to_rect(rect, None);
                 }
-                paint_row(ui, images, &theme, rect, row, i == active);
+                ui.scope(|ui| {
+                    if row.disabled {
+                        ui.set_opacity(0.5);
+                    }
+                    paint_row(ui, images, &theme, rect, row, i == active);
+                });
             }
         });
     // The web's sr-only `role="status"` after the list: how many match.
@@ -289,6 +311,11 @@ fn paint_row(ui: &Ui, images: &Images, theme: &Theme, rect: Rect, row: &Row, act
         painter.circle_filled(pos2(right - 4.0, rect.center().y), 4.0, c.accent);
         right -= 8.0 + 10.0;
     }
+    if row.checked == Some(true) {
+        let mark = pos2(right - 16.0, rect.center().y - 8.0);
+        icons::paint(painter, Icon::Check, mark, 16.0, c.accent);
+        right -= 16.0 + 10.0;
+    }
     let left = icon.right() + 10.0;
     let width = (right - left).max(0.0);
     let label = line(ui, &row.label, text::UI, c.text, width);
@@ -378,6 +405,8 @@ mod tests {
                 note: None,
                 icon: RowIcon::Glyph(Icon::Hash),
                 badge: gelabber_client::Badge::default(),
+                checked: None,
+                disabled: false,
             })
             .collect()
     }
@@ -426,6 +455,8 @@ mod tests {
             )),
             icon: RowIcon::Glyph(Icon::Hash),
             badge: gelabber_client::Badge::default(),
+            checked: None,
+            disabled: false,
         }];
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(900.0, 700.0))

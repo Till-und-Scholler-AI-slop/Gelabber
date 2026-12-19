@@ -45,8 +45,72 @@ const LONG_PRESS_SLOP = 10;
 
 type Point = { x: number; y: number };
 /** The touch that may become a long press; `link` is the address behind a
- * pressed link's own text (GEL-333). */
-type Press = Point & { pointerType: string; isPrimary: boolean; link?: string };
+ * pressed link's own text (GEL-333), `image` the id of a pressed picture. */
+type Press = Point & {
+  pointerType: string;
+  isPrimary: boolean;
+  link?: string;
+  image?: string;
+};
+
+/** Two taps count as one double tap this close in time, from the first
+ * finger's lift to the second's landing, and in place (px). */
+export const DOUBLE_TAP_MS = 300;
+const DOUBLE_TAP_REACH = 30;
+
+/**
+ * Two quick taps on one spot, beside `longPressGesture` on the same row: a
+ * finger that rests or drifts is no tap. Touch and pen only. `at` is the
+ * event's time.
+ */
+export function doubleTapGesture() {
+  type Tap = Point & { at: number };
+  let down: Tap | null = null;
+  let first: Tap | null = null;
+  const stop = () => {
+    // A finger also leaves after its lift: that tap counts already.
+    if (down) first = null;
+    down = null;
+  };
+  return {
+    down({ pointerType, isPrimary, x, y, at }: Press & { at: number }) {
+      down = null;
+      // A second finger is a pinch.
+      if (pointerType === "mouse" || !isPrimary) {
+        first = null;
+        return;
+      }
+      if (
+        first &&
+        (at - first.at > DOUBLE_TAP_MS ||
+          Math.hypot(x - first.x, y - first.y) > DOUBLE_TAP_REACH)
+      )
+        first = null;
+      down = { x, y, at };
+    },
+    move(event: Point) {
+      if (
+        down &&
+        Math.hypot(event.x - down.x, event.y - down.y) > LONG_PRESS_SLOP
+      )
+        stop();
+    },
+    /** Whether this lift completes a double tap. */
+    up(at: number): boolean {
+      const tap = down;
+      if (!tap || at - tap.at >= LONG_PRESS_MS) {
+        stop();
+        return false;
+      }
+      down = null;
+      const second = first !== null;
+      first = second ? null : { ...tap, at };
+      return second;
+    },
+    /** Cancelled (the browser took over to scroll) or left. */
+    stop,
+  };
+}
 
 /**
  * A long press from pointer events, which iOS Safari also sends (it has no

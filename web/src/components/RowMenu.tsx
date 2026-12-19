@@ -26,6 +26,7 @@ import {
   PencilIcon,
   PhoneIcon,
   PlusIcon,
+  SmileIcon,
   TrashIcon,
 } from "./Icons.tsx";
 import { confirmedActions } from "./confirmedActions.ts";
@@ -52,6 +53,7 @@ const ICONS = {
   plus: PlusIcon,
   trash: TrashIcon,
   link: LinkIcon,
+  smile: SmileIcon,
   "arrow-right": ArrowRightIcon,
 } satisfies Record<MenuIcon, unknown>;
 

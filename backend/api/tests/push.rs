@@ -608,6 +608,46 @@ async fn a_voice_message_is_named_with_its_length(pool: PgPool) {
     assert_eq!(payload["body"], "Sprachnachricht (0:42)");
 }
 
+/// GEL-112: a push of files alone says "Spoiler" where one of them is, and a
+/// hidden text stays hidden.
+#[sqlx::test]
+async fn a_push_reveals_no_spoiler(pool: PgPool) {
+    let World {
+        mut a,
+        mut b,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let signed = a
+        .send(
+            Method::POST,
+            &format!("/api/channels/{dm}/attachments"),
+            Some(json!({ "filename": "ende.txt", "content_type": "text/plain", "size": 4 })),
+        )
+        .await;
+    assert_eq!(signed.status, StatusCode::CREATED, "{}", signed.body);
+    let id = signed.body["id"].as_str().unwrap();
+    a.store
+        .put(&format!("att/{id}"), "text/plain", b"Ende".to_vec())
+        .await
+        .unwrap();
+    let sent = a
+        .send(
+            Method::POST,
+            &format!("/api/channels/{dm}/messages"),
+            Some(json!({ "attachment_ids": [id], "attachment_spoilers": { id: true } })),
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "Spoiler");
+    post(&mut a, &dm, "Am Ende ||stirbt Snape||").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "Am Ende ▒▒▒");
+}
+
 async fn level(client: &mut Client, scope: &str, id: &str, level: Value) {
     let r = client
         .send(
@@ -3681,6 +3721,80 @@ async fn a_reaction_pushes_to_the_author(pool: PgPool) {
     let r = b.send(Method::PUT, &react(&message), None).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     assert!(pushed_to(&state, &mut hits).await.is_empty());
+}
+
+/// GEL-120: a due reminder pushes to whoever set it, opens at the message,
+/// and says only that it is due where the account hides the content.
+#[sqlx::test]
+async fn a_due_reminder_pushes_to_its_owner(pool: PgPool) {
+    let World {
+        mut state,
+        mut a,
+        mut b,
+        server,
+        channel,
+        mut hits,
+        service,
+        ..
+    } = setup_at(pool.clone(), Some("https://chat.example.org")).await;
+    state.workers.reminders = None;
+    let browser = Browser::new(&service, "sub/ada");
+    // It takes no server messages: the reminder is Ada's own, and comes.
+    let (status, body) = subscribe_with(&mut a, &browser, json!({"kinds": ["dm"]})).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let ada = a.user_id().to_owned();
+    let message = post(&mut b, &channel, "der  Plan").await;
+    let id = message["id"].as_str().unwrap().to_owned();
+    let remind = async |a: &mut Client| {
+        let r = a
+            .send(
+                Method::PUT,
+                &format!("/api/me/bookmarks/{id}"),
+                Some(json!({"remind_at": chrono::Utc::now() + chrono::TimeDelta::hours(1)})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        sqlx::query("UPDATE bookmarks SET remind_at = now() - interval '1 second'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        gelabber_api::messages::bookmarks::remind_due(&state)
+            .await
+            .unwrap();
+    };
+
+    remind(&mut a).await;
+    let hit = next(&mut hits).await;
+    assert_eq!(hit.path, "sub/ada");
+    let path = format!("/s/{server}/c/{channel}?m={id}");
+    assert_eq!(
+        browser.message(&hit)["notification"]["navigate"],
+        format!("https://chat.example.org{path}")
+    );
+    let payload = browser.open(&hit);
+    assert_eq!(payload["title"], "Erinnerung: Nachricht von Bob");
+    assert_eq!(payload["body"], "der Plan");
+    assert_eq!(payload["path"], path);
+    assert_eq!(payload["user"], ada.as_str());
+    assert_eq!(payload["message"], id);
+    // Apart from the notifications of the channel.
+    assert_ne!(payload["channel"], channel);
+
+    let r = a
+        .send(
+            Method::PUT,
+            "/api/notification-privacy",
+            Some(json!({"hide_content": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    remind(&mut a).await;
+    let payload = browser.open(&next(&mut hits).await);
+    assert_eq!(
+        payload["title"],
+        "Erinnerung an eine gespeicherte Nachricht"
+    );
+    assert_eq!(payload["body"], "");
 }
 
 /// GEL-207: who ignores `@everyone` and `@here` in a server gets no

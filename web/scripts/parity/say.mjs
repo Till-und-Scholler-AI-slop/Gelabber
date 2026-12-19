@@ -131,7 +131,8 @@ if (command === "post") {
   const channel = target === "dm" ? fixture.dm : fixture.servers.home.channels[target];
   if (!channel) throw new Error(`unknown channel ${target}`);
   // A leading "image=<file>" attaches web/public/images/living-room/<file>,
-  // "file=<file>" the text file scripts/parity/files/<file>. A leading
+  // "file=<file>" the text file scripts/parity/files/<file>, and "spoiler="
+  // before either marks the file as a spoiler (GEL-112). A leading
   // "ghost=<emoji>" reacts with it and then deletes the row in the database,
   // without an event: open clients keep showing a message the server no
   // longer has, so whatever they write to it fails. A leading "react=<emoji>"
@@ -156,6 +157,8 @@ if (command === "post") {
     ghost = spec.slice("ghost=".length);
     text = rest.join(" ");
   }
+  const spoiler = text.startsWith("spoiler=");
+  if (spoiler) text = text.slice("spoiler=".length);
   if (text.startsWith("image=") || text.startsWith("file=")) {
     const [file, ...rest] = text.split(" ");
     text = rest.join(" ");
@@ -187,6 +190,7 @@ if (command === "post") {
   const message = await call("POST", `/channels/${channel}/messages`, {
     content,
     ...(attachment_ids.length ? { attachment_ids } : {}),
+    ...(spoiler ? { attachment_spoilers: { [attachment_ids[0]]: true } } : {}),
   });
   if (reaction)
     await call("PUT", `/messages/${message.id}/reactions/${encodeURIComponent(reaction)}`);

@@ -58,6 +58,7 @@ const SERVER: ServerDetail = {
     role("r-reg", "Stammgäste", 2),
     role("r-guest", "Gäste", 3),
   ],
+  emoji: [],
 };
 
 const orders: unknown[] = [];

@@ -130,20 +130,30 @@ describe("shell shortcuts", () => {
     ]);
   });
 
+  it("opens the search for the conversation, or with Umschalt for all of it", () => {
+    const outside = { modal: false, inSearch: null };
+    const f = keys("f", { ctrlKey: true });
+    const shifted = keys("F", { ctrlKey: true, shiftKey: true });
+    expect(searchKey(f, outside)).toBe("conversation");
+    expect(searchKey(keys("F", { metaKey: true }), outside)).toBe(
+      "conversation",
+    );
+    expect(searchKey(shifted, outside)).toBe("wide");
+    expect(
+      searchKey(keys("f", { metaKey: true, shiftKey: true }), outside),
+    ).toBe("wide");
+    expect(searchKey(keys("f"), outside)).toBeNull();
+    expect(searchKey(keys("F", { shiftKey: true }), outside)).toBeNull();
+    expect(searchKey(f, { ...outside, modal: true })).toBeNull();
+    expect(searchKey(shifted, { ...outside, modal: true })).toBeNull();
+  });
+
   it("leaves a second Strg+F to the browser's page search", () => {
-    const outside = { modal: false, inSearch: false };
-    expect(searchKey(keys("f", { ctrlKey: true }), outside)).toBe(true);
-    expect(searchKey(keys("F", { metaKey: true }), outside)).toBe(true);
-    expect(
-      searchKey(keys("f", { ctrlKey: true }), { ...outside, inSearch: true }),
-    ).toBe(false);
-    expect(
-      searchKey(keys("f", { ctrlKey: true }), { ...outside, modal: true }),
-    ).toBe(false);
-    expect(searchKey(keys("f"), outside)).toBe(false);
-    expect(
-      searchKey(keys("f", { ctrlKey: true, shiftKey: true }), outside),
-    ).toBe(false);
+    const f = keys("f", { ctrlKey: true });
+    expect(searchKey(f, { modal: false, inSearch: "conversation" })).toBeNull();
+    expect(searchKey(f, { modal: false, inSearch: "wide" })).toBe(
+      "conversation",
+    );
   });
 
   it("lists the channel list's key in the sheet", () => {
@@ -340,6 +350,23 @@ describe("shell shortcuts", () => {
       { keys: ["Umschalt", "Bild ↓"], label: "Zur neuesten Nachricht" },
       { keys: ["Strg", "Ende"], label: "Zur neuesten Nachricht" },
     ]);
+  });
+
+  it("lists what single keys do to the focused message (GEL-104)", () => {
+    const messages = shortcutGroups(false).at(-1)?.shortcuts ?? [];
+    const keysOf = (label: string) =>
+      messages.find((entry) => entry.label === label)?.keys;
+    expect(keysOf("Antworten")).toEqual(["R"]);
+    expect(keysOf("Eigene Nachricht bearbeiten")).toEqual(["E"]);
+    expect(keysOf("Reaktion auswählen")).toEqual(["+"]);
+    expect(keysOf("Text kopieren")).toEqual(["C"]);
+    expect(keysOf("Nachricht löschen")).toEqual(["Entf / Rücktaste"]);
+    expect(keysOf("Nachricht ohne Nachfrage löschen")).toEqual([
+      "Umschalt",
+      "Entf / Rücktaste",
+    ]);
+    expect(keysOf("Menü der Nachricht öffnen")).toEqual(["Umschalt", "F10"]);
+    expect(keysOf("Von der Nachricht zum Eingabefeld")).toEqual(["Esc"]);
   });
 
   it("says what Esc does when nothing is open", () => {

@@ -4,7 +4,8 @@ import {
   parseInline,
   parseMessage,
   plainText,
-  previewUrls,
+  maskSpoilers,
+  previewLinks,
   safeHref,
   type Inline,
 } from "./markdown.ts";
@@ -354,17 +355,30 @@ describe("blocks", () => {
 });
 
 describe("preview URLs", () => {
-  it("takes up to three bare links outside code, spoilers and <url>", () => {
+  it("takes up to three bare links outside code and <url>", () => {
     expect(
-      previewUrls(
+      previewLinks(
         parseMessage(
           "https://a.example <https://b.example> ||https://c.example|| `https://d.example` https://a.example https://e.example https://f.example https://g.example\n```\nhttps://h.example\n```",
         ),
       ),
     ).toEqual([
-      "https://a.example/",
-      "https://e.example/",
-      "https://f.example/",
+      { url: "https://a.example/", spoiler: false },
+      { url: "https://c.example/", spoiler: true },
+      { url: "https://e.example/", spoiler: false },
+    ]);
+  });
+
+  it("hides the card of a link only while every mention is a spoiler", () => {
+    expect(
+      previewLinks(
+        parseMessage(
+          "||https://a.example https://b.example\n```\nc\n```|| https://a.example",
+        ),
+      ),
+    ).toEqual([
+      { url: "https://a.example/", spoiler: false },
+      { url: "https://b.example/", spoiler: true },
     ]);
   });
 
@@ -385,9 +399,17 @@ describe("preview URLs", () => {
       (n) => "||**__~~*_http://a.b/" + ")".repeat(n) + " _*~~__**||",
       980,
     );
-    expect(previewUrls(parseMessage("(http://a.b/(c)))]"))).toEqual([
-      "http://a.b/(c)",
+    expect(previewLinks(parseMessage("(http://a.b/(c)))]"))).toEqual([
+      { url: "http://a.b/(c)", spoiler: false },
     ]);
+  });
+});
+
+describe("a one-line excerpt", () => {
+  it("masks spoilers, code blocks and all, and keeps the other marks", () => {
+    expect(
+      maskSpoilers("**a** ||b|| `||` ||\n```\nc || d\n```\n|| e ||f"),
+    ).toBe("**a** ▒▒▒ `||` ▒▒▒ e ||f");
   });
 });
 
@@ -568,18 +590,25 @@ describe("edges the parser has to get right", () => {
 
   it("previews links inside formatting", () => {
     expect(
-      previewUrls(parseMessage("**https://a.example** _https://b.example_")),
-    ).toEqual(["https://a.example/", "https://b.example/"]);
+      previewLinks(parseMessage("**https://a.example** _https://b.example_")),
+    ).toEqual([
+      { url: "https://a.example/", spoiler: false },
+      { url: "https://b.example/", spoiler: false },
+    ]);
   });
 
   it("previews masked links like plain ones, in every block", () => {
     expect(
-      previewUrls(
+      previewLinks(
         parseMessage(
           "# [a](https://a.example)\n- b\n  - [https://x.example/](https://b.example)\n[c](<https://c.example>) ||[d](https://d.example)||",
         ),
       ),
-    ).toEqual(["https://a.example/", "https://b.example/"]);
+    ).toEqual([
+      { url: "https://a.example/", spoiler: false },
+      { url: "https://b.example/", spoiler: false },
+      { url: "https://d.example/", spoiler: true },
+    ]);
   });
 
   it("keeps @everyone in plain text", () => {

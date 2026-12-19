@@ -639,7 +639,10 @@ pub enum Permission {
     ViewChannels,
     ManageServer,
     ManageChannels,
+    /// Delete others' messages, remove their previews and pin.
     ManageMessages,
+    /// Pin and unpin messages, without `manage_messages` too (GEL-116).
+    PinMessages,
     MentionEveryone,
     SendMessages,
     SendFiles,
@@ -670,7 +673,7 @@ pub enum Permission {
 
 impl Permission {
     /// The canonical order the server serialises (`servers/permissions.rs`).
-    pub const ALL: [Permission; 18] = [
+    pub const ALL: [Permission; 19] = [
         Self::Administrator,
         Self::ViewChannels,
         Self::ManageServer,
@@ -678,6 +681,7 @@ impl Permission {
         Self::CreateInvites,
         Self::ManageChannels,
         Self::ManageMessages,
+        Self::PinMessages,
         Self::MentionEveryone,
         Self::SendMessages,
         Self::SendFiles,
@@ -887,6 +891,11 @@ impl Server {
         self.can(Permission::AddReactions)
     }
 
+    /// Who pins and unpins messages (GEL-116); deleting them includes it.
+    pub fn may_pin(&self) -> bool {
+        self.can(Permission::PinMessages) || self.can(Permission::ManageMessages)
+    }
+
     /// Whether the caller sees channels at all (GEL-103): the owner and
     /// administrators always, everyone else through `view_channels`.
     pub fn views_channels(&self) -> bool {
@@ -943,14 +952,9 @@ pub struct ServerDetail {
     /// "Alle Mitglieder" is `member_permissions`, the owner is fixed.
     #[serde(deserialize_with = "lenient_list")]
     pub roles: Vec<ServerRole>,
-    /// The server's own emoji (GEL-349), by name. A v0.22 server has none
-    /// and leaves the field out; an `Option` until then, remove in v0.24.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "lenient_opt_list"
-    )]
-    pub emoji: Option<Vec<ServerEmoji>>,
+    /// The server's own emoji (GEL-349), by name.
+    #[serde(deserialize_with = "lenient_list")]
+    pub emoji: Vec<ServerEmoji>,
 }
 
 /// A server's own emoji (GEL-349).
@@ -1004,11 +1008,6 @@ pub fn same_reaction(a: &str, b: &str) -> bool {
 }
 
 impl ServerDetail {
-    /// The server's own emoji; none from a server without the field.
-    pub fn own_emoji(&self) -> &[ServerEmoji] {
-        self.emoji.as_deref().unwrap_or_default()
-    }
-
     pub fn role(&self, id: Uuid) -> Option<&ServerRole> {
         self.roles.iter().find(|r| r.id == id)
     }
@@ -1943,13 +1942,48 @@ pub struct Message {
     /// The server wrote the message (GEL-90), not its author.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system: Option<SystemMessage>,
+    /// The message is a forwarded copy of another (GEL-151).
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub forward: Option<Forward>,
+}
+
+/// What a forwarded message was copied from.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Forward {
+    /// When the original was written.
+    pub created_at: Timestamp,
+    /// Absent for a reader without access to the original's conversation.
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub origin: Option<ForwardOrigin>,
+}
+
+/// Where the original of a forwarded message is; a direct message has
+/// neither server nor channel name.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ForwardOrigin {
+    #[serde(default)]
+    pub server_id: Option<Uuid>,
+    pub channel_id: Uuid,
+    #[serde(default)]
+    pub channel_name: Option<String>,
+    pub message_id: Uuid,
 }
 
 impl Message {
     /// There is text to edit: a GIF alone has none, a voice message takes
-    /// none, and nobody edits a poll or a line of the server's.
+    /// none, and nobody edits a poll, a line of the server's or a forwarded
+    /// message.
     pub fn text_editable(&self) -> bool {
         self.voice().is_none()
+            && self.forward.is_none()
             && (self.gif.is_none() || !self.content.is_empty())
             && !self.is_plain()
     }
@@ -2171,10 +2205,13 @@ pub struct Attachment {
     /// A voice message (v0.23, GEL-309); absent on every other file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice: Option<Voice>,
+    /// Covered until the reader reveals it (GEL-112).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spoiler: bool,
 }
 
 /// One file of `GET /api/servers/{id}/attachments` (the overview's
-/// "Geteilt"): the attachment with its message, channel and sender, and
+/// "Geteilt") or of a conversation's [`SharedPage`]: the attachment with its message, channel and sender, and
 /// when the message was sent.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SharedFile {
@@ -2256,8 +2293,27 @@ pub struct LinkPreview {
     pub site_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<PreviewImage>,
+    /// The page's images after `image`, at most three (GEL-124).
+    #[serde(
+        default,
+        deserialize_with = "lenient_vec",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub more_images: Vec<PreviewImage>,
+    /// Who wrote the page, as one line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    /// The day the page gives, `YYYY-MM-DD`, without a time zone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published_on: Option<String>,
+    /// The page's colour, `#rrggbb`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme_color: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub youtube_id: Option<String>,
+    /// The link is in a spoiler (GEL-112).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spoiler: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2297,6 +2353,157 @@ pub struct MessagePage {
     #[serde(deserialize_with = "lenient_list")]
     pub messages: Vec<Message>,
     pub has_more: bool,
+}
+
+/// A page of search hits.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SearchPage {
+    /// Oldest → newest, in either order.
+    #[serde(deserialize_with = "lenient_list")]
+    pub messages: Vec<Message>,
+    pub has_more: bool,
+    /// How many messages the search finds, on its first page; past 1000 it
+    /// is not counted on.
+    #[serde(default)]
+    pub total: Option<u32>,
+    /// The words of these messages that matched, lower-cased. A server
+    /// before v0.24 has none, nor the filters (remove the `Option` in
+    /// v0.25).
+    #[serde(default)]
+    pub matched: Option<Vec<String>>,
+}
+
+/// A pinned message (GEL-116).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Pin {
+    pub message: Message,
+    pub pinned_at: Timestamp,
+}
+
+/// `GET /api/channels/{id}/pins`.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct Pins {
+    /// The newest pin first.
+    #[serde(deserialize_with = "lenient_list")]
+    pub pins: Vec<Pin>,
+    /// Someone else pinned one since the account last opened the list.
+    pub unseen: bool,
+}
+
+impl Pins {
+    pub fn holds(&self, message: Uuid) -> bool {
+        self.pins.iter().any(|pin| pin.message.id == message)
+    }
+}
+
+/// A message the account saved for later (GEL-120), without its content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct Bookmark {
+    pub message_id: Uuid,
+    pub remind_at: Option<Timestamp>,
+    /// The reminder went out and is not done yet.
+    pub due: bool,
+}
+
+/// `GET /api/me/bookmarks/marks`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Bookmarks {
+    #[serde(deserialize_with = "lenient_list")]
+    pub marks: Vec<Bookmark>,
+}
+
+/// `GET /api/me/bookmarks`: the newest bookmark first.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SavedMessages {
+    #[serde(deserialize_with = "lenient_list")]
+    pub bookmarks: Vec<SavedRow>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SavedRow {
+    #[serde(flatten)]
+    pub bookmark: Bookmark,
+    /// None: deleted, or the account no longer sees it.
+    pub saved: Option<SavedMessage>,
+}
+
+/// A saved message as the account reads it now, and where it is. A DM has
+/// no server and names its other person.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SavedMessage {
+    pub message: Message,
+    pub server_id: Option<Uuid>,
+    pub server_name: Option<String>,
+    pub channel_name: Option<String>,
+    pub channel_kind: ChannelKind,
+    pub peer: Option<Author>,
+}
+
+/// The lists of what a conversation shares (GEL-148).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SharedKind {
+    /// Pictures and videos.
+    Media,
+    /// Every other file, voice messages too.
+    Files,
+    Links,
+}
+
+/// An entry of such a list.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum Shared {
+    File(SharedFile),
+    Link(SharedLink),
+}
+
+/// An address of a message.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SharedLink {
+    pub url: String,
+    /// The title of the message's preview of it.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// The message hides it in `||…||`.
+    #[serde(default)]
+    pub spoiler: bool,
+    pub message_id: Uuid,
+    pub author: Author,
+    pub created_at: Timestamp,
+}
+
+impl Shared {
+    pub fn message(&self) -> Uuid {
+        match self {
+            Self::File(file) => file.message_id,
+            Self::Link(link) => link.message_id,
+        }
+    }
+
+    pub fn author(&self) -> &Author {
+        match self {
+            Self::File(file) => &file.author,
+            Self::Link(link) => &link.author,
+        }
+    }
+
+    /// When the message was sent.
+    pub fn sent_at(&self) -> Timestamp {
+        match self {
+            Self::File(file) => file.created_at,
+            Self::Link(link) => link.created_at,
+        }
+    }
+}
+
+/// `GET /api/channels/{id}/attachments` and `/links`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SharedPage {
+    #[serde(alias = "files", alias = "links", deserialize_with = "lenient_list")]
+    pub entries: Vec<Shared>,
+    /// Where the next page starts, while there is one.
+    #[serde(default)]
+    pub before: Option<String>,
 }
 
 /// `GET /api/channels/{id}/messages/{message_id}/context`.
@@ -2341,6 +2548,9 @@ pub struct NewMessage {
     /// Alt texts of pictures among `attachment_ids` (#575).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub attachment_descriptions: std::collections::BTreeMap<Uuid, String>,
+    /// Which of `attachment_ids` are spoilers (GEL-112).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub attachment_spoilers: std::collections::BTreeMap<Uuid, bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gif: Option<GifPick>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2354,6 +2564,15 @@ pub struct NewMessage {
     /// A poll goes alone: no text, files or GIF with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poll: Option<NewPoll>,
+}
+
+/// What an edit does to the message's files.
+#[derive(Clone, Debug, Default, PartialEq, Hash)]
+pub struct FileEdit {
+    /// The attachments it takes off the message.
+    pub removed: Vec<Uuid>,
+    /// The attachments that become a spoiler or stop being one.
+    pub spoilers: std::collections::BTreeMap<Uuid, bool>,
 }
 
 /// `POST /api/me/scheduled` (GEL-96): what a send would carry, without a
@@ -2478,10 +2697,7 @@ pub struct GifPick {
 pub struct PickedGif {
     #[serde(flatten)]
     pub pick: GifPick,
-    /// `None` in an unsent message an app before v0.23 stored, remove in
-    /// v0.24.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gif: Option<Gif>,
+    pub gif: Gif,
 }
 
 // ------------------------------------------------------- unread / read state
@@ -2829,10 +3045,6 @@ pub struct IceServer {
 pub struct GifStatus {
     pub enabled: bool,
     pub provider: Option<String>,
-    /// This server keeps favourites and takes a GIF together with text
-    /// (GEL-351). Absent from a server before v0.23, remove in v0.24.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub favourites: bool,
 }
 
 /// The GIFs the account keeps, newest first, and how many it may keep.
@@ -3705,6 +3917,27 @@ pub struct ReactionNotice {
     pub at: Timestamp,
 }
 
+/// A reminder of a saved message is due (`bm`, GEL-120). The server sends
+/// it once, after checking that the account still reads the message.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReminderNotice {
+    /// This reminder's own; its push has the same tag.
+    pub id: Uuid,
+    pub message: Uuid,
+    pub channel: Uuid,
+    /// None in a direct message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<Uuid>,
+    /// `channel` is a voice channel: its chat has the message.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub voice_chat: bool,
+    /// Who wrote the message.
+    pub from: Author,
+    /// The message as a push previews it, in the account's language.
+    pub excerpt: String,
+    pub at: Timestamp,
+}
+
 /// A new official message as the gateway frame `om` carries it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OperatorMessageArrived {
@@ -4041,10 +4274,14 @@ pub enum ServerFrame {
         u: Uuid,
         on: bool,
         /// The typist's style ([`TypingStyle::from_wire`]), absent for the
-        /// default and from a server before v0.23.
+        /// default.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         st: Option<u8>,
     },
+    /// The message `m` of `c` was pinned, or its pin taken away (GEL-116):
+    /// fetch the channel's pins.
+    #[serde(rename = "pin")]
+    Pin { s: Uuid, c: Uuid, m: Uuid, on: bool },
     #[serde(rename = "ns")]
     NotificationSettings,
     #[serde(rename = "rd")]
@@ -4107,6 +4344,17 @@ pub enum ServerFrame {
     /// The account's scheduled messages changed (GEL-96): fetch them.
     #[serde(rename = "sc")]
     Scheduled,
+    /// The account's bookmarks changed (GEL-120): fetch them. With `n` a
+    /// reminder is due.
+    #[serde(rename = "bm")]
+    Bookmarks {
+        #[serde(
+            default,
+            deserialize_with = "lenient_opt",
+            skip_serializing_if = "Option::is_none"
+        )]
+        n: Option<ReminderNotice>,
+    },
     /// What waits for the operators changed (GEL-172): fetch
     /// `/operator` again. Only operator accounts get it.
     #[serde(rename = "oc")]
@@ -4494,23 +4742,62 @@ mod tests {
         assert_eq!(peer.shown_name(), "Deleted user");
     }
 
-    /// GEL-349: a server without emoji of its own and a v0.22 server, which
-    /// has no such field, are two things.
+    /// GEL-151: a server before v0.24 sends no `forward`, and one who cannot
+    /// see the original's conversation gets no `origin`; what this client
+    /// cannot read hides no message.
     #[test]
-    fn a_server_tells_of_its_emoji_or_does_not() {
+    fn a_forwarded_message_says_what_it_was_copied_from() {
+        let id = Uuid::from_u128(7);
+        let read = |forward: serde_json::Value| -> Message {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "channel_id": id, "author": {"id": id, "name": "Lena"},
+                "content": "Hallo", "created_at": "2026-12-19T12:00:00Z",
+                "revision": 0, "created_order": 1, "forward": forward,
+            }))
+            .unwrap()
+        };
+        assert!(read(serde_json::Value::Null).text_editable());
+        assert_eq!(read("?".into()).forward, None);
+
+        let at = "2026-12-01T09:00:00Z";
+        for hidden in [
+            serde_json::json!({"created_at": at}),
+            serde_json::json!({"created_at": at, "origin": null}),
+            serde_json::json!({"created_at": at, "origin": {"channel_id": 1}}),
+        ] {
+            let message = read(hidden);
+            assert!(!message.text_editable());
+            assert_eq!(message.forward.unwrap().origin, None);
+        }
+
+        let origin = |origin: serde_json::Value| {
+            read(serde_json::json!({"created_at": at, "origin": origin}))
+                .forward
+                .and_then(|f| f.origin)
+                .unwrap()
+        };
+        let channel = origin(serde_json::json!({
+            "server_id": id, "channel_id": id, "channel_name": "allgemein", "message_id": id,
+        }));
+        assert_eq!(channel.server_id, Some(id));
+        assert_eq!(channel.channel_name.as_deref(), Some("allgemein"));
+        let dm = origin(serde_json::json!({"channel_id": id, "message_id": id}));
+        assert_eq!((dm.server_id, dm.channel_name), (None, None));
+    }
+
+    /// GEL-349: a server without emoji of its own, and one with.
+    #[test]
+    fn a_server_tells_of_its_emoji() {
         let mut detail = serde_json::json!({
             "id": Uuid::nil(), "name": "W", "owner_id": Uuid::nil(), "icon_url": null,
             "created_at": "2026-01-01T00:00:00Z", "role": "member", "permissions": [],
             "default_notify_level": "all", "blocked": false, "member_permissions": [], "categories": [],
-            "channels": [], "members": [], "roles": []
+            "channels": [], "members": [], "roles": [], "emoji": []
         });
         let read = |detail: &serde_json::Value| -> ServerDetail {
             serde_json::from_value(detail.clone()).unwrap()
         };
-        assert_eq!(read(&detail).emoji, None);
-        assert!(read(&detail).own_emoji().is_empty());
-        detail["emoji"] = serde_json::json!([]);
-        assert_eq!(read(&detail).emoji, Some(Vec::new()));
+        assert_eq!(read(&detail).emoji, []);
         let id = "00000000-0000-4000-8000-0000000000e1";
         detail["emoji"] = serde_json::json!([{
             "id": id, "name": "party", "url": "/api/server-emoji/s/e", "uploader_id": null,
@@ -4518,7 +4805,7 @@ mod tests {
         }]);
         let detail = read(&detail);
         let token = format!("<:party:{id}>");
-        assert_eq!(detail.own_emoji()[0].token(), token);
+        assert_eq!(detail.emoji[0].token(), token);
         // What the client writes, it reads again.
         let written = serde_json::to_value(&detail).unwrap();
         assert_eq!(read(&written), detail);

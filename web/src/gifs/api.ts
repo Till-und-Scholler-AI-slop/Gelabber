@@ -10,9 +10,6 @@ import { asGif, type Gif } from "../messages/types.ts";
 export type GifStatus = {
   enabled: boolean;
   provider: string | null;
-  /** This server keeps favourites and takes a GIF together with text
-   * (GEL-351). Absent from a server before v0.23, remove in v0.24. */
-  favourites?: boolean;
 };
 
 /** The GIFs the account keeps, newest first, and how many it may keep. */

@@ -299,6 +299,8 @@ struct ScheduleBody {
     #[serde(default)]
     attachment_descriptions: BTreeMap<Uuid, Option<String>>,
     #[serde(default)]
+    attachment_spoilers: BTreeMap<Uuid, bool>,
+    #[serde(default)]
     reply_to: Option<Uuid>,
     #[serde(default)]
     reply_mention: Option<bool>,
@@ -330,8 +332,10 @@ async fn create(
         content: body.content,
         attachment_ids: body.attachment_ids,
         attachment_descriptions: body.attachment_descriptions,
+        attachment_spoilers: body.attachment_spoilers,
         gif: None,
         poll: None,
+        forward_of: None,
         reply_to: body.reply_to,
         reply_mention: body.reply_mention,
         nonce: None,
@@ -387,6 +391,7 @@ async fn create(
         user.id,
         &checked.attachment_ids,
         &checked.descriptions,
+        &message.attachment_spoilers,
     )
     .await?;
     tx.commit().await?;
@@ -559,8 +564,10 @@ impl Due {
             content: self.content.clone(),
             attachment_ids: self.attachment_ids.clone(),
             attachment_descriptions: BTreeMap::new(),
+            attachment_spoilers: BTreeMap::new(),
             gif: None,
             poll: None,
+            forward_of: None,
             reply_to: self.reply_to,
             reply_mention: Some(self.reply_mention),
             nonce: None,

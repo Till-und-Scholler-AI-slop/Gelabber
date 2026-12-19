@@ -7,6 +7,7 @@ import { altTextOf } from "./altText.ts";
 import * as remote from "./api.ts";
 import { fileNameOf } from "./fileName.ts";
 import { inferContentType, isImageType } from "./rules.ts";
+import { isSpoiler } from "./spoilers.ts";
 import { fileLabel, voiceOf } from "./voiceMessage.ts";
 
 /** Uploads that arrived, by file. A retry, or a draft taken back from a
@@ -88,6 +89,19 @@ export function altTextsById(
       return text && id && isImageType(inferContentType(file))
         ? [[id, text] as const]
         : [];
+    }),
+  );
+}
+
+/** The files sent as spoilers, by the id each went up with (GEL-112). */
+export function spoilersById(
+  files: readonly File[],
+  ids: readonly string[],
+): Record<string, true> {
+  return Object.fromEntries(
+    ids.flatMap((id, index) => {
+      const file = files[index];
+      return file && isSpoiler(file) ? [[id, true] as const] : [];
     }),
   );
 }

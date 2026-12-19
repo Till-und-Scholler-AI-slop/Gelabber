@@ -993,7 +993,7 @@ fn a_role_order_is_in_the_detail_when_its_op_is_done() {
             "id": Uuid::from_u128(n), "server_id": server, "name": format!("r{n}"),
             "color": "blue", "permissions": [], "position": n as i32 - 2,
             "created_at": "2026-10-01T00:00:00Z",
-        }))),
+        }))), "emoji": [],
     }))
     .unwrap();
     client.write(|s| {
@@ -1049,7 +1049,7 @@ fn a_duplicate_is_in_the_detail_below_its_source() {
             "id": Uuid::from_u128(n), "server_id": server, "name": format!("r{n}"),
             "color": "blue", "permissions": [], "position": n as i32 - 2,
             "created_at": "2026-10-01T00:00:00Z",
-        }))),
+        }))), "emoji": [],
     }))
     .unwrap();
     client.write(|s| {
@@ -1108,7 +1108,7 @@ fn a_role_members_write_puts_the_holders_into_the_detail() {
             "id": Uuid::from_u128(n), "server_id": server, "name": format!("r{n}"),
             "color": "blue", "permissions": [], "position": n as i32 - 2,
             "created_at": "2026-10-01T00:00:00Z",
-        }))),
+        }))), "emoji": [],
     }))
     .unwrap();
     client.write(|s| {
@@ -1748,7 +1748,7 @@ fn a_moderator_taking_the_seat_sends_no_leave_and_says_so() {
         "default_notify_level": "all",
         "permissions": [], "member_permissions": [], "blocked": false,
         "categories": [], "members": [], "roles": [],
-        "channels": [voice(sofa, "Sofa"), voice(kino, "Kino")],
+        "channels": [voice(sofa, "Sofa"), voice(kino, "Kino")], "emoji": [],
     }))
     .unwrap();
     client.write(|s| {
@@ -2350,7 +2350,7 @@ fn dropped_mentions_are_said_after_a_send_and_an_edit() {
             gelabber_i18n::chat::send_dropped_everyone().into()
         )]
     );
-    client.edit_message(Uuid::from_u128(9), "viele");
+    client.edit_message(Uuid::from_u128(9), "viele", &Default::default());
     wait("the edit", || {
         client.with_state(|s| {
             s.op("edit:00000000-0000-0000-0000-000000000009") == Some(&OpState::Done)

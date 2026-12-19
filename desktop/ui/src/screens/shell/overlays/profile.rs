@@ -17,7 +17,7 @@ use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::server_settings::roles::{self, Roles};
 use crate::screens::settings::card::{CardPerson, paint_card};
-use crate::screens::shell::common;
+use crate::screens::shell::{common, member_messages};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::{
@@ -525,6 +525,8 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
     let mut go: Option<String> = None;
     let mut ask: Option<Question> = None;
     let mut lift = false;
+    let mut show_messages = false;
+    let search_in = member_messages::channel(&ctx, app, &detail);
     let member = detail.members.iter().find(|m| m.user_id == d.member);
     let first = crate::widgets::field::mounted(&ctx, egui::Id::unique("gelabber-member-open"));
     let output = Modal::new("member-profile", &title).show(
@@ -623,6 +625,13 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                         d.opening = true;
                     }
                 }
+                if search_in.is_some() {
+                    let label = members::profile_messages(&data.name);
+                    let button = Button::new(&label)
+                        .height(primary.rect.height())
+                        .max_width(ui.max_rect().width());
+                    show_messages = ui.add(button).clicked();
+                }
                 if !data.me {
                     friend_button(ui, app, d.member, primary.rect.height());
                     block_button(ui, app, d.member, &data.name, primary.rect.height());
@@ -643,6 +652,12 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
     }
     if lift {
         app.client.lift_timeout(d.server, d.member);
+    }
+    if let Some((channel, member)) = search_in.zip(member)
+        && show_messages
+    {
+        member_messages::open(&ctx, app, d.server, channel, member);
+        return false;
     }
     if let Some(href) = go {
         app.nav.navigate(&href);
@@ -740,7 +755,13 @@ fn moderation(
 pub fn member_menu_item(ui: &mut Ui, label: &str, danger: bool) -> egui::Response {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let width = ui.available_width().max(200.0);
+    let color = if danger { c.danger } else { c.text };
+    // A label with a name in it widens the menu, up to the popover's 360.
+    let block = common::line(ui, label, text::UI, color, 342.0 - 2.0 * 12.0);
+    let width = ui
+        .available_width()
+        .max(200.0)
+        .max(block.width() + 2.0 * 12.0);
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 36.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let fill = eased(
@@ -754,7 +775,6 @@ pub fn member_menu_item(ui: &mut Ui, label: &str, danger: bool) -> egui::Respons
     if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
         crate::widgets::focus_ring(ui.painter(), rect, theme.radius.sm, &theme);
     }
-    let block = Block::single(ui, label, text::UI, if danger { c.danger } else { c.text });
     common::paint_mid(ui.painter(), &block, rect.left() + 12.0, rect.center().y);
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);

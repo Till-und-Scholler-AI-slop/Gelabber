@@ -173,7 +173,7 @@ fn the_chat_opens_beside_the_stage_which_keeps_its_minimum() {
         .expect("the composer")
         .rect();
     assert!(composer.left() > split && composer.right() <= 1280.0 - 248.0);
-    assert!(composer.width() >= CHAT_MIN - 2.0 * 16.0 - 80.0);
+    assert!(composer.width() >= CHAT_MIN - 2.0 * 16.0 - 120.0);
     // The way into the call is on screen, before the room's cards (design
     // review F21).
     let join = harness
@@ -187,10 +187,11 @@ fn the_chat_opens_beside_the_stage_which_keeps_its_minimum() {
     assert!(layout::sidebars(&harness.ctx).chat_open);
     // The web's insets in the narrow column (design review F12): rows 16
     // in (the text after the avatar 36 and the gap 12), the composer's
-    // field 12 from the sides (its text 6 further in) and the bottom.
+    // field 12 from the sides (its text after the button 36 and the gap 6)
+    // and the bottom.
     let text = harness.get_by_label("Wer kommt heute?").rect();
     assert_eq!(text.left() - split, 16.0 + 36.0 + 12.0);
-    assert_eq!(composer.left() - split, 12.0 + 6.0);
+    assert_eq!(composer.left() - split, 12.0 + 36.0 + 6.0);
     assert_eq!(800.0 - composer.bottom(), 12.0 + 4.0);
 
     // The stage's button closes the column again; nothing is unread now.
@@ -296,7 +297,7 @@ fn on_a_narrow_page_the_chat_takes_the_stages_place() {
         .query_by_label("Nachricht an Wohnzimmer")
         .expect("the composer")
         .rect();
-    assert!(composer.width() > 464.0 - 2.0 * 24.0 - 80.0);
+    assert!(composer.width() > 464.0 - 2.0 * 24.0 - 120.0);
     // Not the device's choice: a narrow window opens a voice channel on
     // its stage.
     assert!(!layout::sidebars(&harness.ctx).chat_open);
@@ -567,6 +568,39 @@ fn a_voice_chats_file_in_shared_opens_the_chat() {
             "GET /channels/{LOUNGE}/messages/00000000-0000-4000-8000-0000000002e1/context"
         ))
     });
+}
+
+/// GEL-132: "Zur Nachricht springen" of a picture opened from a card of the
+/// overview goes to the message's channel.
+#[test]
+fn a_cards_picture_jumps_to_its_message() {
+    let _config = TempConfig::new("voice-chat-overview-jump");
+    let mut png = Vec::new();
+    image::RgbaImage::new(300, 200)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .expect("png");
+    let rows = unread(json!([chat_row(2, 0)]));
+    let chat = replies(&rows);
+    let api = FakeApi::with_gateway(true, move |method, path, body| {
+        if path.starts_with("/attachments/") {
+            return Some(Reply::file(png.clone()));
+        }
+        let mut reply = chat(method, path, body)?;
+        if path == format!("/channels/{LOUNGE}/messages") {
+            reply.body["messages"][0]["attachments"] = json!([{
+                "id": "00000000-0000-4000-8000-0000000003f1", "filename": "strand.png",
+                "content_type": "image/png", "size": 2048, "width": 300, "height": 200,
+            }]);
+        }
+        Some(reply)
+    });
+    let mut harness = launcher(&api, &format!("/s/{HOME}"));
+    wait_for_label(&mut harness, "strand.png vergrößern");
+    wait_until_idle(&mut harness);
+    click(&mut harness, "strand.png vergrößern");
+    click_role(&mut harness, Role::Button, "Zur Nachricht springen");
+    wait_for(&mut harness, "the chat", chat_open);
+    assert!(harness.query_by_label("Zur Nachricht springen").is_none());
 }
 
 /// Design review F8: C shows and hides the chat, but not while typing.

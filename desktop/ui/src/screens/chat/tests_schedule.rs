@@ -212,6 +212,7 @@ fn write(harness: &mut App) -> Replying {
             data: Arc::new(vec![1; 2048]),
             description: None,
             voice: None,
+            spoiler: false,
         }];
     });
     harness.run_steps(2);
@@ -362,30 +363,6 @@ fn an_upload_to_schedule_is_cancelled() {
     assert!(kept.changes.lock().is_empty());
 }
 
-/// A server before v0.23 has no scheduled messages (remove in v0.24).
-#[test]
-fn an_older_server_shows_nothing_of_it() {
-    let _config = TempConfig::new("schedule-none");
-    let api = FakeApi::start(true, |method, path, _| {
-        let mut reply = workspace(method, path)?;
-        if let Some(list) = reply
-            .body
-            .get_mut("permissions")
-            .and_then(Value::as_array_mut)
-        {
-            list.push(json!("send_messages"));
-        }
-        Some(reply)
-    });
-    let mut harness = open(&api);
-    composer(&harness, |c| c.draft = "Hallo".into());
-    harness.run_steps(2);
-    harness.get_by_label("Senden");
-    assert!(harness.query_by_label(ARROW).is_none());
-    open_account(&mut harness, "Lena");
-    assert!(harness.query_by_label(TITLE).is_none());
-}
-
 /// The arrow needs something to schedule, and with a GIF it says why not.
 #[test]
 fn the_arrow_is_off_without_a_message_and_with_a_gif() {
@@ -408,11 +385,7 @@ fn the_arrow_is_off_without_a_message_and_with_a_gif() {
     composer(&harness, |c| c.draft = "/me winkt".into());
     harness.run_steps(2);
     assert_eq!(arrow(&harness), (false, None));
-    composer(&harness, |c| {
-        let (slug, query) = ("katze".into(), String::new());
-        let pick = gelabber_client::GifPick { slug, query };
-        c.gif = Some(gelabber_client::PickedGif { pick, gif: None });
-    });
+    composer(&harness, |c| c.gif = Some(super::gif::tests::picked()));
     harness.run_steps(2);
     let reason = Some("Ein GIF lässt sich nicht planen.".to_owned());
     assert_eq!(arrow(&harness), (true, reason));

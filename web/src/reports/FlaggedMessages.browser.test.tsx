@@ -58,6 +58,7 @@ const server = (permissions: Permission[]): ServerDetail => ({
   channels: [],
   members: [],
   roles: [],
+  emoji: [],
 });
 
 let open: FlagPage;

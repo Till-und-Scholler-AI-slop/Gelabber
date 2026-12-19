@@ -38,11 +38,11 @@ export type MessageToast = {
   /** A friend or message request, or the acceptance of one (GEL-242):
    * `preview` says it, and the popup offers to accept or view it. */
   request?: RequestNotice;
-  /** Reactions to one of the account's messages (GEL-231): `message`
-   * is it, `by` who reacted, for the picture. Opening it opens the
-   * conversation at the message. It neither stacks with nor replaces the
-   * popup of the conversation's messages. */
-  reaction?: { message: string; by: string };
+  /** Reactions to one of the account's messages (GEL-231) or the reminder
+   * of a saved one (GEL-120): `by` is whose picture it shows. Opening it
+   * opens the conversation at the message. It neither stacks with nor
+   * replaces the popup of the conversation's messages. */
+  about?: { kind: "reaction" | "reminder"; message: string; by: string };
   count: number;
   at: number;
 };
@@ -64,9 +64,12 @@ type MessageToastState = {
 export const RELEASE_MIN_MS = 1500;
 
 /** What a toast stacks onto and replaces: one of its conversation, or of
- * the same message's reactions. */
-const stackKey = (toast: Pick<MessageToast, "channelId" | "reaction">) =>
-  toast.reaction ? `reaction:${toast.reaction.message}` : toast.channelId;
+ * the same message's reactions or reminder. */
+const stackKey = ({
+  channelId,
+  about,
+}: Pick<MessageToast, "channelId" | "about">) =>
+  about ? `${about.kind}:${about.message}` : channelId;
 
 let nextId = 1;
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
@@ -101,9 +104,12 @@ function schedule(id: number, ms = TOAST_HOLD_MS): void {
   );
 }
 
-/** How long a toast stays: one that mentions me twice as long (GEL-217). */
-function holdFor(toast: Pick<MessageToast, "mentioned">): number {
-  return toast.mentioned ? MENTION_HOLD_MS : TOAST_HOLD_MS;
+/** How long a toast stays: one that mentions me (GEL-217) and a reminder
+ * twice as long. */
+function holdFor(toast: Pick<MessageToast, "mentioned" | "about">): number {
+  return toast.mentioned || toast.about?.kind === "reminder"
+    ? MENTION_HOLD_MS
+    : TOAST_HOLD_MS;
 }
 
 export const useMessageToasts = create<MessageToastState>((set, get) => ({

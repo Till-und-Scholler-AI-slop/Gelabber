@@ -1,8 +1,10 @@
-//! Copying text (servers/clipboard.ts `copyText`), which can fail like the
-//! browser's: without a display there is no clipboard to write to.
+//! Copying text (servers/clipboard.ts `copyText`) and pictures
+//! (messages/clipboard.ts `copyImage`), which can fail like the browser's:
+//! without a display there is no clipboard to write to.
 
 use egui::Id;
 use gelabber_i18n::chat as texts;
+use image::RgbaImage;
 
 use crate::toasts::Toasts;
 use crate::widgets::StatusTone;
@@ -46,7 +48,68 @@ pub fn copy_message(ctx: &egui::Context, text: &str, toasts: &mut Toasts) {
     }
 }
 
-/// "Link kopieren" of a message or a channel (GEL-310): a toast either way.
+/// Puts a picture on the clipboard; false when it could not.
+pub type ImageCopier = fn(&egui::Context, RgbaImage) -> bool;
+
+fn image_copier_id() -> Id {
+    Id::unique("gelabber-image-copier")
+}
+
+/// Not `Context::copy_image`, which only logs when it fails. On X11 the
+/// window's own clipboard keeps serving the picture after this one is gone.
+fn system_image(_: &egui::Context, image: RgbaImage) -> bool {
+    let (width, height) = image.dimensions();
+    let data = arboard::ImageData {
+        width: width as usize,
+        height: height as usize,
+        bytes: image.into_raw().into(),
+    };
+    arboard::Clipboard::new()
+        .and_then(|mut clipboard| clipboard.set_image(data))
+        .inspect_err(|e| tracing::warn!("copy a picture: {e}"))
+        .is_ok()
+}
+
+/// Replaces the system clipboard for pictures (tests).
+pub fn set_image_copier(ctx: &egui::Context, copier: ImageCopier) {
+    ctx.data_mut(|d| d.insert_temp(image_copier_id(), copier));
+}
+
+/// "Bild kopieren" (GEL-132): the original at `url`, fetched with the app's
+/// session; a toast either way.
+pub fn copy_image(ctx: &egui::Context, client: &gelabber_client::Client, url: &str) {
+    let copier = ctx
+        .data(|d| d.get_temp::<ImageCopier>(image_copier_id()))
+        .unwrap_or(system_image);
+    let (ctx, http, url) = (ctx.clone(), client.http().clone(), url.to_owned());
+    client.spawn(async move {
+        let copied = match http.bytes(&url, gelabber_client::Download::File).await {
+            Ok(bytes) => {
+                let ctx = ctx.clone();
+                // Decoding and the clipboard block.
+                tokio::task::spawn_blocking(move || {
+                    crate::images::decode_original(&bytes)
+                        .is_some_and(|image| copier(&ctx, image.into_rgba8()))
+                })
+                .await
+                .unwrap_or(false)
+            }
+            Err(e) => {
+                tracing::warn!("copy {url}: {e}");
+                false
+            }
+        };
+        let text = if copied {
+            texts::image_copied()
+        } else {
+            texts::image_copy_failed()
+        };
+        crate::platform::files::notice(&ctx, text.to_owned(), !copied);
+    });
+}
+
+/// "Link kopieren" of a message, a channel (GEL-310) or a file (GEL-132): a
+/// toast either way.
 pub fn copy_place_link(ctx: &egui::Context, link: &str, toasts: &mut Toasts) {
     if copy(ctx, link) {
         toasts.notify(texts::place_link_copied());

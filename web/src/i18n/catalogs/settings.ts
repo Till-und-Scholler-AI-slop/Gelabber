@@ -30,7 +30,7 @@ export const settings = defineCatalog(
     "area.appearance.description":
       "Sprache, Farbschema, Textgröße und Bewegung.",
     "area.chat.label": "Chat",
-    "area.chat.description": "Nachrichten schreiben.",
+    "area.chat.description": "Nachrichten schreiben und lesen.",
     "area.themes.label": "Themes",
     "area.themes.description": "Farbpaletten und eigene Themes.",
     "area.audio.label": "Audio",
@@ -72,11 +72,22 @@ export const settings = defineCatalog(
     "chat.writing": "Beim Schreiben",
     "chat.emoticons": "Emoticons wie :) in Emojis umwandeln",
     "chat.emoticonsHint": "Beim Senden, für :) :D ;) :( und <3.",
+    "chat.reactions": "Reaktionen",
+    "chat.defaultReaction": "Standardreaktion",
+    "chat.defaultReactionHint":
+      "Auf Touchscreens reagiert ein Doppeltipp auf eine Nachricht damit.",
+    "chat.defaultReactionLabel": "Standardreaktion ändern: {emoji}",
     "chat.typingStyle": "Meine Tippanzeige",
     "chat.typingStyle.dots": "Punkte",
     "chat.typingStyle.pulse": "Pulsieren",
     "chat.typingStyle.still": "Stehende Punkte",
     "chat.typingStyleHint": "So sehen andere, dass du schreibst.",
+    "chat.spoilers": "Spoiler anzeigen",
+    "chat.spoilers.click": "Beim Anklicken",
+    "chat.spoilers.moderated": "Auf Servern, die ich moderiere",
+    "chat.spoilers.always": "Immer",
+    "chat.spoilersHint":
+      "Du moderierst einen Server, wenn du dort Nachrichten anderer löschen darfst.",
 
     "profile.upload": "Bild hochladen",
     "profile.uploading": "Lädt hoch…",
@@ -329,7 +340,7 @@ export const settings = defineCatalog(
     "area.appearance.description":
       "Language, colour scheme, text size and motion.",
     "area.chat.label": "Chat",
-    "area.chat.description": "Writing messages.",
+    "area.chat.description": "Writing and reading messages.",
     "area.themes.label": "Themes",
     "area.themes.description": "Colour palettes and custom themes.",
     "area.audio.label": "Audio",
@@ -370,11 +381,22 @@ export const settings = defineCatalog(
     "chat.writing": "While writing",
     "chat.emoticons": "Convert emoticons like :) to emoji",
     "chat.emoticonsHint": "When sending, for :) :D ;) :( and <3.",
+    "chat.reactions": "Reactions",
+    "chat.defaultReaction": "Default reaction",
+    "chat.defaultReactionHint":
+      "On touch screens, a double tap on a message reacts with it.",
+    "chat.defaultReactionLabel": "Change default reaction: {emoji}",
     "chat.typingStyle": "My typing indicator",
     "chat.typingStyle.dots": "Dots",
     "chat.typingStyle.pulse": "Pulse",
     "chat.typingStyle.still": "Still dots",
     "chat.typingStyleHint": "How others see that you are typing.",
+    "chat.spoilers": "Show spoilers",
+    "chat.spoilers.click": "On click",
+    "chat.spoilers.moderated": "On servers I moderate",
+    "chat.spoilers.always": "Always",
+    "chat.spoilersHint":
+      "You moderate a server if you can delete other people’s messages there.",
 
     "profile.upload": "Upload picture",
     "profile.uploading": "Uploading…",

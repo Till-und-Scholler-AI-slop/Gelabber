@@ -176,7 +176,7 @@ fn arrow_key(ui: &Ui, day: NaiveDate) -> Option<NaiveDate> {
     }
 }
 
-fn date_fields(day: NaiveDate) -> intl::DateTime {
+pub fn date_fields(day: NaiveDate) -> intl::DateTime {
     intl::DateTime {
         year: day.year(),
         month: day.month(),

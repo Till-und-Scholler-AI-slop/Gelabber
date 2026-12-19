@@ -155,6 +155,17 @@ impl Client {
                         message: Box::new(message),
                     });
                 }
+                // An edit or a delete of a message the pin list shows.
+                if event.t != EventKind::C
+                    && let (Some(channel), Some(message)) = (event.c, event.i)
+                    && self.with_state(|s| {
+                        s.view.channel == Some(channel)
+                            && s.pins.get(&channel).is_some_and(|p| p.holds(message))
+                    })
+                {
+                    self.load_pins(channel);
+                }
+                self.shared_event(&event);
                 self.schedule_unread_refresh();
                 let tap = self.inner.event_tap.read().clone();
                 if let Some(tap) = tap {
@@ -204,6 +215,11 @@ impl Client {
                 let typing = on.then(|| TypingStyle::from_wire(st));
                 self.write(|s| s.apply_typing(c, u, typing, now));
             }
+            ServerFrame::Pin { c, .. } => {
+                if self.with_state(|s| s.view.channel == Some(c)) {
+                    self.load_pins(c);
+                }
+            }
             ServerFrame::Err { e, s, c } => {
                 self.write(|st| st.gateway_error = Some((e.clone(), s, c)));
                 match (e.as_str(), s, c) {
@@ -245,6 +261,12 @@ impl Client {
             ServerFrame::MessageRequests { n } => self.dm_requests_changed(n),
             ServerFrame::Blocks => self.blocks_changed(),
             ServerFrame::Scheduled => self.load_scheduled(),
+            ServerFrame::Bookmarks { n } => {
+                if let Some(notice) = n {
+                    self.write(|s| s.reminders_arrived.push(notice));
+                }
+                self.load_bookmarks();
+            }
             ServerFrame::Notifiers { front, native } => {
                 self.write(|s| s.notifiers = Notifiers { front, native });
             }
@@ -252,7 +274,7 @@ impl Client {
             ServerFrame::OperatorNotice => self.load_notice(),
             ServerFrame::OperatorMessages { m } => self.operator_messages_changed(m),
             ServerFrame::OperatorCounts => self.write(|s| s.operator_changes += 1),
-            ServerFrame::Reaction(notice) => self.write(|s| s.reaction_arrive(notice)),
+            ServerFrame::Reaction(notice) => self.write(|s| s.reactions_arrived.push(notice)),
             ServerFrame::VoiceMoved { .. } => self.voice_moved(),
             ServerFrame::VoiceRemoved { s, c, to } => self.voice_removed(s, c, to),
             _ => {}
@@ -427,6 +449,8 @@ impl Client {
         self.load_report_notices();
         // Likewise `sc`: scheduled messages went out or failed (GEL-96).
         self.load_scheduled();
+        // And `bm`: a bookmark changed or a reminder came due (GEL-120).
+        self.load_bookmarks();
         self.reload_flag_counts();
         let http = self.http().clone();
         let epoch = self.epoch();
@@ -454,6 +478,13 @@ impl Client {
                 .map_or_else(|e| e.is_gone() || e.code() == "server_blocked", |_| true)
         });
         let visible = self.with_state(|s| s.view.channel);
+        // A pin's frame has no number to miss: read them again.
+        if let Some(channel) = visible.filter(|_| self.http().can_pin()) {
+            self.load_pins(channel);
+        }
+        if let Some(channel) = visible {
+            self.refresh_shared(channel);
+        }
         self.write(|s| {
             for (id, history) in s.channels.iter_mut() {
                 if Some(*id) != visible && history.loaded {

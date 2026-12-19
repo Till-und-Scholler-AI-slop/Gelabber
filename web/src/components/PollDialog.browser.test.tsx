@@ -1,6 +1,6 @@
 // Making a poll (GEL-90): the composer's paperclip, "/poll" and the dialog.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
@@ -21,7 +21,6 @@ import { ApiError } from "../api/client.ts";
 import { useSession } from "../auth/store.ts";
 import { loadDraft } from "../messages/drafts.ts";
 import { setReplyTarget } from "../messages/replyTarget.ts";
-import { useServerPolls } from "../serverVersion.ts";
 import { Composer } from "./Composer.tsx";
 import type { ComposerHandle } from "./messagePaneContext.ts";
 import "./chat.css";
@@ -71,7 +70,6 @@ beforeEach(() => {
   server.create.mockReset();
   picker.mockReset();
   picker.mockImplementation(() => {});
-  useServerPolls.setState(true, true);
   useSession.setState({
     status: "authenticated",
     user: {
@@ -86,7 +84,6 @@ beforeEach(() => {
     },
   });
 });
-afterEach(() => useServerPolls.setState(false, true));
 
 describe("the paperclip", () => {
   it("opens a menu of file and poll, works by keyboard and gets the focus back", async () => {
@@ -123,14 +120,7 @@ describe("the paperclip", () => {
     expect(entries()).toEqual([]);
     await request.unmount();
 
-    // A server before v0.23.
-    useServerPolls.setState(false, true);
-    const older = await composer({});
-    await attach.click();
-    expect(picker).toHaveBeenCalledTimes(2);
-    await older.unmount();
-
-    await composer({ canSendFiles: false });
+    await composer({ canPoll: false, canSendFiles: false });
     expect(attach.query()).toBeNull();
     expect(paperclip().query()).toBeNull();
   });

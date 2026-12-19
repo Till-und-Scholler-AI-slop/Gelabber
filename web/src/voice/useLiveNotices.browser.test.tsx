@@ -146,6 +146,7 @@ const detail = (
     avatar_decoration: null,
   })),
   roles: [],
+  emoji: [],
 });
 
 const wohnzimmer = server("s-wohn", "Wohnzimmer");

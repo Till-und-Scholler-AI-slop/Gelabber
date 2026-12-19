@@ -5,17 +5,26 @@ import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import {
   BanIcon,
+  BookmarkIcon,
+  ClockIcon,
   CopyIcon,
+  DownloadIcon,
+  ExternalIcon,
   FlagIcon,
+  ForwardIcon,
   LinkIcon,
   PencilIcon,
+  PinIcon,
   PlusIcon,
   ReplyIcon,
   ShieldIcon,
+  SmileIcon,
   TrashIcon,
   UnreadIcon,
 } from "./Icons.tsx";
+import type { Copied, ImageActions } from "./imageActions.ts";
 import { moveFocus } from "./menuKeys.ts";
+import { notify, notifyError } from "./toasts.ts";
 import { Popover } from "./ui/Popover.tsx";
 
 /** The quick row of the sheet, in this order. */
@@ -26,13 +35,29 @@ export type MessageActions = {
   react?: (emoji: string) => void;
   /** The full emoji picker. */
   moreReactions?: () => void;
+  /** Who reacted with what (GEL-100): only where someone did. */
+  viewReactions?: () => void;
   /** `quiet` with Shift held: the reply starts without mentioning the
    * author (GEL-228). */
   reply?: (quiet: boolean) => void;
+  /** Into other conversations (GEL-151). */
+  forward?: () => void;
   edit?: () => void;
   copy?: () => void;
   /** The message's address, to send someone. */
   copyLink?: () => void;
+  /** Pins the message for the conversation (GEL-116), or with `unpin` takes
+   * its pin away. */
+  pin?: () => void;
+  unpin?: () => void;
+  /** Saves the message for later (GEL-120), or takes it out of the saved
+   * ones; for the account alone. */
+  save?: () => void;
+  unsave?: () => void;
+  /** Asks when to remind of the message. */
+  remind?: () => void;
+  /** The same for one that has a reminder. */
+  changeReminder?: () => void;
   /** The conversation unread again from this message on (GEL-225). */
   markUnread?: () => void;
   /** To the server's moderators (GEL-136): someone else's message in a
@@ -46,22 +71,28 @@ export type MessageActions = {
   remove?: (skipConfirm: boolean) => void;
 };
 
+const toast = ({ text, failed }: Copied) =>
+  failed ? notifyError(new Error(text)) : notify(text);
+
 /**
- * The entries: a row of quick reactions, then reply, edit, copy the text
- * and the link, mark unread, then flag, report, ban the author and delete
- * last. `mine`
- * marks the reactions the viewer already gave; picking one of those takes it
- * back. `link` is where the pressed link goes whose text is its own
- * (GEL-333). Every entry closes the menu through `onDone`.
+ * The entries: a row of quick reactions, what the pressed picture offers
+ * (`image`, GEL-132), then reply, forward, edit, view the reactions, copy
+ * the text and the link, pin, save, remind, mark unread, then flag, report,
+ * ban the author and delete last. `mine` marks the reactions the viewer
+ * already gave; picking one of those takes it back. `link` is where the
+ * pressed link goes whose text is its own (GEL-333). Every entry closes the
+ * menu through `onDone`.
  */
 export function MessageActionItems({
   actions,
   link,
+  image,
   mine = [],
   onDone,
 }: {
   actions: MessageActions;
   link?: string;
+  image?: ImageActions;
   mine?: readonly string[];
   onDone: () => void;
 }) {
@@ -131,15 +162,56 @@ export function MessageActionItems({
           ) : null}
         </div>
       ) : null}
+      {image ? (
+        <>
+          {row(
+            t("image.copy"),
+            <CopyIcon size={18} />,
+            image.copy && (() => void image.copy?.().then(toast)),
+          )}
+          {row(
+            t("link.copy"),
+            <LinkIcon size={18} />,
+            image.copyLink && (() => void image.copyLink?.().then(toast)),
+          )}
+          {row(
+            t("lightbox.openOriginal"),
+            <ExternalIcon size={18} />,
+            image.open,
+          )}
+          {row(t("image.save"), <DownloadIcon size={18} />, image.save)}
+          <hr className="lr-message-menu-divider" />
+        </>
+      ) : null}
       {row(
         t("row.reply"),
         <ReplyIcon size={18} />,
         actions.reply,
         t("row.replyHint"),
       )}
+      {row(t("forward.action"), <ForwardIcon size={18} />, actions.forward)}
       {row(t("row.edit"), <PencilIcon size={18} />, actions.edit)}
+      {row(
+        t("menu.viewReactions"),
+        <SmileIcon size={18} />,
+        actions.viewReactions,
+      )}
       {row(t("menu.copyText"), <CopyIcon size={18} />, actions.copy)}
-      {row(t("link.copy"), <LinkIcon size={18} />, actions.copyLink)}
+      {row(
+        image ? t("menu.copyMessageLink") : t("link.copy"),
+        <LinkIcon size={18} />,
+        actions.copyLink,
+      )}
+      {row(t("menu.pin"), <PinIcon size={18} />, actions.pin)}
+      {row(t("menu.unpin"), <PinIcon size={18} />, actions.unpin)}
+      {row(t("bookmarks.save"), <BookmarkIcon size={18} />, actions.save)}
+      {row(t("bookmarks.unsave"), <BookmarkIcon size={18} />, actions.unsave)}
+      {row(t("bookmarks.remindMe"), <ClockIcon size={18} />, actions.remind)}
+      {row(
+        t("bookmarks.changeReminder"),
+        <ClockIcon size={18} />,
+        actions.changeReminder,
+      )}
       {row(t("menu.markUnread"), <UnreadIcon size={18} />, actions.markUnread)}
       {actions.flag || actions.report || actions.banAuthor || actions.remove ? (
         <hr className="lr-message-menu-divider" />
@@ -184,6 +256,7 @@ export function MessageActionSheet({
   author,
   actions,
   link,
+  image,
   mine,
 }: {
   open: boolean;
@@ -192,6 +265,7 @@ export function MessageActionSheet({
   author: string;
   actions: MessageActions;
   link?: string;
+  image?: ImageActions;
   mine?: readonly string[];
 }) {
   const t = useT(chat);
@@ -208,6 +282,7 @@ export function MessageActionSheet({
       <MessageActionItems
         actions={actions}
         link={link}
+        image={image}
         mine={mine}
         onDone={onClose}
       />

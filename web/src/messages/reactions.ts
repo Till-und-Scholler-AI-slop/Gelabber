@@ -1,4 +1,5 @@
 import { api } from "../api/client.ts";
+import { sideViewKeys } from "./sideViews.ts";
 import { wholeMessage } from "./api.ts";
 import { stampHolds, type ScopeStamp } from "../auth/scope.ts";
 import { notifyError } from "../components/toasts.ts";
@@ -8,6 +9,7 @@ import type { QueryClient, InfiniteData } from "@tanstack/react-query";
 import { applyMessageEdited, messageKeys } from "./queries.ts";
 import { newerMessage } from "./pages.ts";
 import { type Message, type Reaction } from "./types.ts";
+import type { MentionMember } from "./mentions.ts";
 
 export type ReactionIntent = {
   emoji: string;
@@ -23,20 +25,20 @@ export type ReactionRemoval = {
   scope: ScopeStamp;
 };
 
-/** Only the current user's vote and removal are optimistic; content and
+/** Only the current user's votes and removal are optimistic; content and
  *  other votes stay live. */
 export function displayedReactions(
   reactions: Reaction[],
   userId: string,
-  intent?: ReactionIntent,
+  votes: readonly ReactionIntent[] = [],
   removal?: ReactionRemoval,
 ): Reaction[] {
   const result = reactions.map((reaction) => ({
     ...reaction,
     user_ids: [...new Set(reaction.user_ids)],
   }));
-  if (intent && intent.scope.userId === userId) {
-    const { emoji, add } = intent;
+  for (const { emoji, add, scope } of votes) {
+    if (scope.userId !== userId) continue;
     let row = result.find((reaction) => reaction.emoji === emoji);
     if (!row && add) {
       row = { emoji, user_ids: [] };
@@ -83,7 +85,34 @@ export function reactorNames(
   });
 }
 
+/** One entry of "View reactions" (GEL-100). Without a `member` it is
+ *  someone who left or deleted their account. */
+export type Reactor = { id: string; member: MentionMember | undefined };
+
+/** Who reacted, for the full list. */
+export function reactorsOf(
+  userIds: readonly string[],
+  members: readonly MentionMember[],
+): Reactor[] {
+  const byId = new Map(members.map((member) => [member.id, member]));
+  return userIds.map((id) => ({ id, member: byId.get(id) }));
+}
+
 const reactionKey = (messageId: string) => ["reaction", messageId];
+
+/** The viewer's votes on one message that are on their way. */
+export const votesOnTheWay = (messageId: string) => ({
+  mutationKey: reactionKey(messageId),
+  status: "pending" as const,
+});
+
+/** The vote of one of `votesOnTheWay`; none of an earlier session's. */
+export function voteOf(state: {
+  variables: unknown;
+}): ReactionIntent | undefined {
+  const vote = state.variables as ReactionIntent | undefined;
+  return vote && stampHolds(vote.scope) ? vote : undefined;
+}
 
 /** Whether `userId`'s reaction is on the message, once the votes on their
  * way are through. */
@@ -95,9 +124,9 @@ export function hasReacted(
 ): boolean {
   const vote = client
     .getMutationCache()
-    .findAll({ mutationKey: reactionKey(message.id), status: "pending" })
-    .map((mutation) => mutation.state.variables as ReactionIntent)
-    .findLast((intent) => intent.emoji === emoji && stampHolds(intent.scope));
+    .findAll(votesOnTheWay(message.id))
+    .map((mutation) => voteOf(mutation.state))
+    .findLast((vote) => vote?.emoji === emoji);
   if (vote) return vote.add;
   const given = message.reactions.find((reaction) => reaction.emoji === emoji);
   return given?.user_ids.includes(userId) ?? false;
@@ -186,12 +215,11 @@ export function answered(
           channelId,
           message,
         );
-        const prefix = ["user", scope.userId, scope.generation];
         const update = (row: Message) =>
           row.id === message.id ? newerMessage(row, message) : row;
-        for (const kind of ["message-search", "message-context"])
+        for (const queryKey of sideViewKeys(scope, channelId))
           client.setQueriesData<InfiniteData<{ messages: Message[] }>>(
-            { queryKey: [...prefix, kind, channelId] },
+            { queryKey },
             (data) =>
               data && {
                 ...data,

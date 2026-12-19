@@ -748,6 +748,9 @@ pub enum ServerFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         st: Option<u8>,
     },
+    /// A message was pinned or unpinned in a channel or DM (GEL-116).
+    #[serde(rename = "pin")]
+    Pin { s: Uuid, c: Uuid, m: Uuid, on: bool },
     /// The account's notification settings changed on some device: fetch
     /// them again. Only to that account's own sockets.
     #[serde(rename = "ns")]
@@ -811,6 +814,14 @@ pub enum ServerFrame {
     /// edited, deleted, sent or failed. Fetch `/api/me/scheduled` again.
     #[serde(rename = "sc")]
     Scheduled,
+    /// The account's bookmarks changed (GEL-120): fetch
+    /// `/api/me/bookmarks/marks` again. With `n` the reminder of one is due,
+    /// to be announced.
+    #[serde(rename = "bm")]
+    Bookmarks {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        n: Option<ReminderNotice>,
+    },
     /// What waits for the operators changed (GEL-172): a report was filed
     /// or closed, a feedback entry opened, was done or deleted. Fetch
     /// `/api/operator` again. Only to the operators' sockets.
@@ -882,6 +893,28 @@ pub struct ReactionNotice {
     /// stands for too.
     pub others: i64,
     /// The message as its push previews it, in the author's language.
+    pub excerpt: String,
+    pub at: DateTime<Utc>,
+}
+
+/// A due reminder of a saved message (GEL-120): the `bm` frame and the push
+/// (`push::reminder`) say the same.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReminderNotice {
+    /// This reminder's own: its notification on a page and its push share
+    /// the tag made of it.
+    pub id: Uuid,
+    pub message: Uuid,
+    pub channel: Uuid,
+    /// None in a DM.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<Uuid>,
+    /// The message is in a voice channel's chat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub voice_chat: bool,
+    /// Who wrote the message.
+    pub from: crate::messages::Author,
+    /// The message as its push previews it, in the account's language.
     pub excerpt: String,
     pub at: DateTime<Utc>,
 }
@@ -1146,6 +1179,24 @@ impl ServerFrame {
         }
     }
 
+    /// The message of an event that carries a forward (GEL-151).
+    pub fn forward(&self) -> Option<Uuid> {
+        match self {
+            Self::Event {
+                i, d: Some(delta), ..
+            } if delta["forward"].is_object() => *i,
+            _ => None,
+        }
+    }
+
+    /// Puts where the original is on an event that carries a forward, for a
+    /// reader who sees it there ([`crate::messages::forwards::origins`]).
+    pub fn set_origin(&mut self, origin: &crate::messages::forwards::Origin) {
+        if let Self::Event { d: Some(delta), .. } = self {
+            Arc::make_mut(delta)["forward"]["origin"] = serde_json::json!(origin);
+        }
+    }
+
     pub fn presence_snap(server_id: Uuid, snap: Vec<PresenceEntry>) -> Self {
         Self::Presence {
             s: server_id,
@@ -1176,7 +1227,7 @@ impl ServerFrame {
     }
 }
 
-/// Owned presence/typing payload on Redis Pub/Sub. Separate from
+/// Owned presence, typing or pin payload on Redis Pub/Sub. Separate from
 /// [`ServerFrame`] so we do not deserialize the `'static` `err` variant.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op")]
@@ -1201,6 +1252,8 @@ pub enum LiveFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         st: Option<u8>,
     },
+    #[serde(rename = "pin")]
+    Pin { s: Uuid, c: Uuid, m: Uuid, on: bool },
 }
 
 /// News of a friend or message request for its popup (GEL-242), on `fr`
@@ -1270,6 +1323,11 @@ pub enum UserFrame {
     Blocks,
     #[serde(rename = "sc")]
     Scheduled,
+    #[serde(rename = "bm")]
+    Bookmarks {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        n: Option<ReminderNotice>,
+    },
     #[serde(rename = "oc")]
     OperatorCounts,
     #[serde(rename = "om")]
@@ -1323,6 +1381,7 @@ impl UserFrame {
             UserFrame::MessageRequests { n } => ServerFrame::MessageRequests { n },
             UserFrame::Blocks => ServerFrame::Blocks,
             UserFrame::Scheduled => ServerFrame::Scheduled,
+            UserFrame::Bookmarks { n } => ServerFrame::Bookmarks { n },
             UserFrame::OperatorCounts => ServerFrame::OperatorCounts,
             UserFrame::OperatorMessage { m } => ServerFrame::OperatorMessage { m },
             UserFrame::Notifiers { front, native } => ServerFrame::Notifiers { front, native },
@@ -1356,6 +1415,7 @@ impl From<LiveFrame> for ServerFrame {
         match frame {
             LiveFrame::Presence { s, u, st, snap } => Self::Presence { s, u, st, snap },
             LiveFrame::Typing { s, c, u, on, st } => Self::Typing { s, c, u, on, st },
+            LiveFrame::Pin { s, c, m, on } => Self::Pin { s, c, m, on },
         }
     }
 }
@@ -1653,7 +1713,7 @@ mod tests {
         )
         .to_json()
         .unwrap();
-        // The default style is left out: the frame is the one of v0.22.
+        // The default style is left out.
         assert_eq!(
             json,
             format!(
@@ -1978,6 +2038,27 @@ mod tests {
             ),
             (super::UserFrame::Blocks, r#"{"op":"bl"}"#),
             (super::UserFrame::Scheduled, r#"{"op":"sc"}"#),
+            (super::UserFrame::Bookmarks { n: None }, r#"{"op":"bm"}"#),
+            (
+                super::UserFrame::Bookmarks {
+                    n: Some(super::ReminderNotice {
+                        id: Uuid::from_u128(5),
+                        message: Uuid::from_u128(3),
+                        channel: Uuid::from_u128(2),
+                        server: Some(Uuid::from_u128(1)),
+                        voice_chat: false,
+                        from: crate::messages::Author {
+                            id: Uuid::from_u128(4),
+                            name: "Tom".into(),
+                            avatar_url: None,
+                            deleted: false,
+                        },
+                        excerpt: "the plan".into(),
+                        at: "2026-12-19T09:00:00Z".parse().unwrap(),
+                    }),
+                },
+                r#"{"op":"bm","n":{"id":"00000000-0000-0000-0000-000000000005","message":"00000000-0000-0000-0000-000000000003","channel":"00000000-0000-0000-0000-000000000002","server":"00000000-0000-0000-0000-000000000001","from":{"id":"00000000-0000-0000-0000-000000000004","name":"Tom","avatar_url":null},"excerpt":"the plan","at":"2026-12-19T09:00:00Z"}}"#,
+            ),
             (super::UserFrame::OperatorCounts, r#"{"op":"oc"}"#),
             (
                 super::UserFrame::OperatorMessage { m: None },

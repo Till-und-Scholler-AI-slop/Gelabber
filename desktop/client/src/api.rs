@@ -63,6 +63,32 @@ pub enum FriendTarget {
     Username(String),
 }
 
+/// Where [`Http::search_messages`] looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchScope {
+    Channel(Uuid),
+    /// Every channel of the server whose chat this account reads.
+    Server(Uuid),
+    /// Every DM of the list.
+    Dms,
+}
+
+/// What [`Http::search_messages`] looks for; a server before v0.24 reads
+/// only `q`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SearchQuery {
+    pub q: String,
+    pub author: Option<Uuid>,
+    pub mentions: Option<Uuid>,
+    /// `file`, `image`, `video`, `link`: all of them.
+    pub has: Vec<&'static str>,
+    /// Sent at or after this.
+    pub since: Option<Timestamp>,
+    /// Sent before this.
+    pub until: Option<Timestamp>,
+    pub oldest_first: bool,
+}
+
 /// Paging of `GET /api/channels/{id}/messages`; `before` and `after` take
 /// `ts|uuid` cursors ([`Message::cursor`]), a message id or a time.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -373,8 +399,7 @@ impl Http {
         self.send_keeping_refusal(
             Method::POST,
             "/auth/oidc/desktop/exchange",
-            // `mfa` as in `post_sign_in`; remove in v0.24.
-            &json!({"code": code, "verifier": verifier, "mfa": true}),
+            &json!({"code": code, "verifier": verifier}),
         )
         .await
     }
@@ -1260,21 +1285,43 @@ impl Http {
             .await
     }
 
-    /// Full-text search, newest hits first page; page on with `before`.
+    /// Full-text search; the next page goes on from `cursor`, the last hit
+    /// of the one before.
     pub async fn search_messages(
         &self,
-        channel: Uuid,
-        q: &str,
-        before: Option<String>,
+        scope: SearchScope,
+        search: &SearchQuery,
+        cursor: Option<String>,
         limit: Option<u32>,
-    ) -> Result<MessagePage> {
+    ) -> Result<SearchPage> {
+        let (sort, page_on) = if search.oldest_first {
+            ("oldest", "after")
+        } else {
+            ("newest", "before")
+        };
+        let time = |at: Option<Timestamp>| {
+            at.map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        };
         let qs = query(&[
-            ("q", Some(q.to_owned())),
+            ("q", Some(search.q.clone()).filter(|q| !q.is_empty())),
+            ("author", search.author.map(|id| id.to_string())),
+            ("mentions", search.mentions.map(|id| id.to_string())),
+            (
+                "has",
+                (!search.has.is_empty()).then(|| search.has.join(",")),
+            ),
+            ("since", time(search.since)),
+            ("until", time(search.until)),
+            ("sort", Some(sort.to_owned())),
             ("limit", limit.map(|l| l.to_string())),
-            ("before", before),
+            (page_on, cursor),
         ]);
-        self.get(&format!("/channels/{channel}/messages/search{qs}"))
-            .await
+        let place = match scope {
+            SearchScope::Channel(id) => format!("/channels/{id}"),
+            SearchScope::Server(id) => format!("/servers/{id}"),
+            SearchScope::Dms => "/dms".to_owned(),
+        };
+        self.get(&format!("{place}/messages/search{qs}")).await
     }
 
     pub async fn create_message(&self, channel: Uuid, body: &NewMessage) -> Result<Sent> {
@@ -1282,13 +1329,28 @@ impl Http {
             .await
     }
 
-    pub async fn edit_message(&self, id: Uuid, content: &str) -> Result<Sent> {
+    /// Posts a copy of the message `of` in `channel` (GEL-151). The same
+    /// `nonce` posts it once, however often it is sent.
+    pub async fn forward_message(&self, channel: Uuid, of: Uuid, nonce: Uuid) -> Result<Sent> {
+        let body = json!({"forward_of": of, "nonce": nonce});
         self.send(
-            Method::PATCH,
-            &format!("/messages/{id}"),
-            &json!({"content": content}),
+            Method::POST,
+            &format!("/channels/{channel}/messages"),
+            &body,
         )
         .await
+    }
+
+    pub async fn edit_message(&self, id: Uuid, content: &str, files: &FileEdit) -> Result<Sent> {
+        let mut body = json!({"content": content});
+        if !files.removed.is_empty() {
+            body["remove_attachment_ids"] = json!(files.removed);
+        }
+        if !files.spoilers.is_empty() {
+            body["attachment_spoilers"] = json!(files.spoilers);
+        }
+        self.send(Method::PATCH, &format!("/messages/{id}"), &body)
+            .await
     }
 
     /// `PATCH` with only `attachment_descriptions`, which leaves the text
@@ -1303,13 +1365,9 @@ impl Http {
         .await
     }
 
-    /// The scheduled messages (GEL-96); `None` from a server before v0.23,
-    /// which has none (remove in v0.24).
-    pub async fn scheduled(&self) -> Result<Option<ScheduledList>> {
-        match self.get("/me/scheduled").await {
-            Err(error) if error.code() == "not_found" => Ok(None),
-            list => list.map(Some),
-        }
+    /// The scheduled messages (GEL-96).
+    pub async fn scheduled(&self) -> Result<ScheduledList> {
+        self.get("/me/scheduled").await
     }
 
     pub async fn schedule_message(&self, body: &NewScheduled) -> Result<Scheduled> {
@@ -1352,6 +1410,83 @@ impl Http {
     /// Removes the link previews for good.
     pub async fn suppress_previews(&self, id: Uuid) -> Result<()> {
         self.send_empty(Method::DELETE, &format!("/messages/{id}/previews"))
+            .await
+    }
+
+    /// The pinned messages of a conversation (GEL-116).
+    pub async fn pins(&self, channel: Uuid) -> Result<Pins> {
+        self.get(&format!("/channels/{channel}/pins")).await
+    }
+
+    /// A page of what a conversation shares (GEL-148), from the cursor
+    /// `before` on.
+    pub async fn shared(
+        &self,
+        channel: Uuid,
+        kind: SharedKind,
+        before: Option<String>,
+    ) -> Result<SharedPage> {
+        let (list, kind) = match kind {
+            SharedKind::Media => ("attachments", Some("media".to_owned())),
+            SharedKind::Files => ("attachments", Some("files".to_owned())),
+            SharedKind::Links => ("links", None),
+        };
+        let query = query(&[("kind", kind), ("before", before)]);
+        self.get(&format!("/channels/{channel}/{list}{query}"))
+            .await
+    }
+
+    /// Pins the message (`on`) or takes its pin away.
+    pub async fn set_pin(&self, channel: Uuid, message: Uuid, on: bool) -> Result<()> {
+        let method = if on { Method::PUT } else { Method::DELETE };
+        self.send_empty(method, &format!("/channels/{channel}/pins/{message}"))
+            .await
+    }
+
+    /// The pin list was opened: its dot goes on every device.
+    pub async fn mark_pins_seen(&self, channel: Uuid) -> Result<()> {
+        self.send_empty(Method::PUT, &format!("/channels/{channel}/pins/seen"))
+            .await
+    }
+
+    /// Which messages the account saved for later (GEL-120).
+    pub async fn bookmarks(&self) -> Result<Bookmarks> {
+        self.get("/me/bookmarks/marks").await
+    }
+
+    /// The saved messages themselves, as the account reads them now.
+    pub async fn saved_messages(&self) -> Result<SavedMessages> {
+        self.get("/me/bookmarks").await
+    }
+
+    /// Saves the message. One saved already keeps its place in the list,
+    /// and without `remind_at` its reminder.
+    pub async fn save_bookmark(
+        &self,
+        message: Uuid,
+        remind_at: Option<Timestamp>,
+    ) -> Result<Bookmark> {
+        let body = match remind_at {
+            Some(at) => json!({ "remind_at": at }),
+            None => json!({}),
+        };
+        self.send(Method::PUT, &format!("/me/bookmarks/{message}"), &body)
+            .await
+    }
+
+    /// Another time for the reminder, or `None`: done, the bookmark stays.
+    pub async fn set_reminder(
+        &self,
+        message: Uuid,
+        remind_at: Option<Timestamp>,
+    ) -> Result<Bookmark> {
+        let body = json!({ "remind_at": remind_at });
+        self.send(Method::PATCH, &format!("/me/bookmarks/{message}"), &body)
+            .await
+    }
+
+    pub async fn remove_bookmark(&self, message: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/me/bookmarks/{message}"))
             .await
     }
 

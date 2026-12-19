@@ -62,10 +62,11 @@ pub(super) fn base_panel(
     ui.add_space(16.0);
     // `detail` holds the value ahead of the server already.
     let current = detail.server.member_permissions.clone();
+    let known = known_to(app.client.http());
     if let Some(flag) = switches(
         ui,
         "base",
-        |p| p != Permission::Administrator,
+        |p| p != Permission::Administrator && known(p),
         |p| current.contains(&p),
         |_| None,
         |p| switch_lock(actor, Choice::Base, p, detail),
@@ -80,6 +81,13 @@ pub(super) fn base_panel(
     }
     ui.add_space(24.0);
     super::reach::reach(ui, app, detail, None);
+}
+
+/// The flags the server knows: one before v0.24 turns "Nachrichten anpinnen"
+/// down (remove in v0.25).
+fn known_to(http: &gelabber_client::Http) -> impl Fn(Permission) -> bool + use<> {
+    let pins = http.can_pin();
+    move |p| p != Permission::PinMessages || pins
 }
 
 pub(super) fn custom_panel(
@@ -342,6 +350,7 @@ fn settings_tab(
             base.contains(&p).then(|| via_base.clone())
         }
     };
+    let known = known_to(app.client.http());
     // A locked role's panel says why once, above; its switches are off.
     let lock = |p| {
         if locked {
@@ -353,7 +362,7 @@ fn settings_tab(
     if let Some(flag) = switches(
         ui,
         role.id,
-        |_| true,
+        known,
         |p| flags.contains(&p),
         fixed,
         lock,

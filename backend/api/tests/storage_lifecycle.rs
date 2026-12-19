@@ -274,6 +274,204 @@ async fn the_running_cleanup_worker_deletes_a_queued_object(pool: PgPool) {
     .expect("the cleanup worker deletes the queued object");
 }
 
+/// GEL-108: an attachment the author removes by editing leaves the storage;
+/// the rest of the message keeps its files.
+#[sqlx::test]
+async fn an_attachment_removed_by_an_edit_is_deleted(pool: PgPool) {
+    let state = state(pool, 0);
+    let (mut client, _server, channel) = owner(&state).await;
+    let mut ids = Vec::new();
+    for name in ["falsch.txt", "richtig.txt"] {
+        let signed = presign_named(&mut client, &channel, name).await;
+        let id = signed["id"].as_str().unwrap().to_owned();
+        state
+            .store
+            .put(&format!("att/{id}"), "text/plain", vec![1, 2, 3, 4])
+            .await
+            .unwrap();
+        ids.push(id);
+    }
+    let sent = client
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel}/messages"),
+            Some(json!({ "attachment_ids": ids })),
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
+    let edited = client
+        .send(
+            Method::PATCH,
+            &format!("/api/messages/{}", sent.body["id"].as_str().unwrap()),
+            Some(json!({ "remove_attachment_ids": [ids[0]] })),
+        )
+        .await;
+    assert_eq!(edited.status, StatusCode::OK, "{}", edited.body);
+    due(&state).await;
+    deleted(&state, &format!("att/{}", ids[0])).await;
+    let kept = state.store.head(&format!("att/{}", ids[1])).await.unwrap();
+    assert_eq!(kept.size, 4);
+}
+
+/// Posts a picture with its thumbnails stored and forwards it into the same channel; the two
+/// messages and the file's key.
+async fn file_and_forward(
+    state: &AppState,
+    client: &mut Client,
+    channel: &str,
+) -> (String, String, String) {
+    let signed = presign_png(client, channel, "x.png").await;
+    let id = signed["id"].as_str().unwrap();
+    let key = format!("att/{id}");
+    for object in [key.clone(), format!("{key}/t400"), format!("{key}/t800")] {
+        state
+            .store
+            .put(&object, "image/png", PNG.to_vec())
+            .await
+            .unwrap();
+    }
+    let original = message(client, channel, id).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let copy = forward(client, channel, &original).await;
+    assert_eq!(copy.status, StatusCode::CREATED, "{}", copy.body);
+    (original, copy.body["id"].as_str().unwrap().to_owned(), key)
+}
+
+async fn forward(client: &mut Client, channel: &str, original: &str) -> common::Response {
+    client
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel}/messages"),
+            Some(json!({ "forward_of": original })),
+        )
+        .await
+}
+
+async fn delete(client: &mut Client, message: &str) {
+    let path = format!("/api/messages/{message}");
+    let res = client.send(Method::DELETE, &path, None).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+}
+
+/// Runs every cleanup that is due and tells which of the file and its two
+/// thumbnails are still stored.
+async fn stored(state: &AppState, key: &str) -> [bool; 3] {
+    cleanup::delete_pending(state, 32).await.unwrap();
+    due(state).await;
+    cleanup::delete_pending(state, 32).await.unwrap();
+    let mut left = [false; 3];
+    for (left, object) in
+        left.iter_mut()
+            .zip([key.to_owned(), format!("{key}/t400"), format!("{key}/t800")])
+    {
+        *left = match state.store.head(&object).await {
+            Ok(_) => true,
+            Err(StoreError::NotFound) => false,
+            Err(error) => panic!("{object}: {error:?}"),
+        };
+    }
+    left
+}
+
+/// GEL-151: a forward names the same stored file. It stays, thumbnails
+/// included, until the last message that shows it is gone, whichever that is.
+#[sqlx::test]
+async fn a_forwarded_file_is_deleted_with_the_last_message_that_shows_it(pool: PgPool) {
+    let state = state(pool, 0);
+    let (mut client, _, channel) = owner(&state).await;
+    for original_first in [true, false] {
+        let (original, copy, key) = file_and_forward(&state, &mut client, &channel).await;
+        let second = forward(&mut client, &channel, &copy).await;
+        let second = second.body["id"].as_str().unwrap().to_owned();
+        let mut order = [original, copy, second];
+        if !original_first {
+            order.reverse();
+        }
+        let [first, next, last] = order;
+        delete(&mut client, &first).await;
+        assert_eq!(stored(&state, &key).await, [true; 3]);
+        delete(&mut client, &next).await;
+        assert_eq!(stored(&state, &key).await, [true; 3]);
+        delete(&mut client, &last).await;
+        assert_eq!(stored(&state, &key).await, [false; 3]);
+    }
+}
+
+/// The last two messages deleted at once each still see the other's file;
+/// it must not stay behind for good.
+#[sqlx::test]
+async fn two_last_deletes_at_once_leave_no_forwarded_file(pool: PgPool) {
+    let state = state(pool.clone(), 0);
+    let (mut client, _, channel) = owner(&state).await;
+    let (original, copy, key) = file_and_forward(&state, &mut client, &channel).await;
+    let mut first = pool.begin().await.unwrap();
+    let mut second = pool.begin().await.unwrap();
+    for (tx, message) in [(&mut first, &original), (&mut second, &copy)] {
+        sqlx::query("DELETE FROM messages WHERE id = $1::uuid")
+            .bind(message)
+            .execute(&mut **tx)
+            .await
+            .unwrap();
+    }
+    first.commit().await.unwrap();
+    assert_eq!(stored(&state, &key).await, [true; 3], "one message is left");
+    second.commit().await.unwrap();
+    assert_eq!(stored(&state, &key).await, [false; 3]);
+}
+
+/// A file never forwarded before, whose message is deleted while the first
+/// forward of it is being written: the delete waits and the copy keeps it.
+#[sqlx::test]
+async fn a_delete_during_the_first_forward_keeps_the_file(pool: PgPool) {
+    let state = state(pool.clone(), 0);
+    let (mut client, _, channel) = owner(&state).await;
+    let signed = presign_png(&mut client, &channel, "x.png").await;
+    let id = signed["id"].as_str().unwrap();
+    let key = format!("att/{id}");
+    state
+        .store
+        .put(&key, "image/png", PNG.to_vec())
+        .await
+        .unwrap();
+    let original = message(&mut client, &channel, id).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let target = message_id(&mut client, &channel, "Ziel").await;
+
+    let mut forwarding = pool.begin().await.unwrap();
+    let copies = gelabber_api::attachments::share(
+        &mut forwarding,
+        original.parse().unwrap(),
+        target.parse().unwrap(),
+        channel.parse().unwrap(),
+        client.user_id().parse().unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(copies.len(), 1);
+    let deleting = tokio::spawn(async move {
+        delete(&mut client, &original).await;
+        client
+    });
+    common::lock_waiters(&pool, 1, || deleting.is_finished()).await;
+    forwarding.commit().await.unwrap();
+    let mut client = deleting.await.unwrap();
+    assert!(stored(&state, &key).await[0], "the copy shows it");
+    delete(&mut client, &target).await;
+    assert!(!stored(&state, &key).await[0]);
+}
+
+async fn message_id(client: &mut Client, channel: &str, content: &str) -> String {
+    let path = format!("/api/channels/{channel}/messages");
+    let body = json!({ "content": content });
+    let res = client.send(Method::POST, &path, Some(body)).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    res.body["id"].as_str().unwrap().to_owned()
+}
+
 #[sqlx::test]
 async fn cascades_enqueue_objects_and_rollback_never_deletes_bytes(pool: PgPool) {
     let state = state(pool.clone(), 0);

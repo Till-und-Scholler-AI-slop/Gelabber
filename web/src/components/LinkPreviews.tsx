@@ -2,19 +2,30 @@ import { useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
+import { formatDate } from "../i18n/format.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { removePreviews } from "../messages/api.ts";
 import { confirmLeaving } from "../messages/externalLinks.tsx";
 import { linkFileName } from "../messages/previews.ts";
-import { asPreviewList, type LinkPreview } from "../messages/types.ts";
+import { useSpoilersShown } from "../messages/spoilers.ts";
+import {
+  asPreviewList,
+  type LinkPreview,
+  type PreviewImage,
+} from "../messages/types.ts";
+import { contrast } from "../theme/model.ts";
+import { useShownTheme } from "../theme/theme.ts";
 import { CloseIcon } from "./Icons.tsx";
 import { imageFit } from "./imageBox.ts";
-import { OpenImage } from "./openImage.ts";
+import { OpenViewer } from "./openViewer.ts";
+import { SpoilerCover } from "./SpoilerCover.tsx";
 import { notifyError } from "./toasts.ts";
 
 /** Below this width the image is a thumbnail beside the text; on phones
  *  every image is (chat.css). */
 const LARGE_IMAGE_MIN_WIDTH = 400;
+/** WCAG 1.4.11: a page's colour is used only where it stands out this much. */
+const STRIPE_MIN_CONTRAST = 3;
 
 /**
  * Link preview cards under a message (#254). Everything here comes from
@@ -36,19 +47,22 @@ export function LinkPreviews({
   if (list.length === 0) return null;
   return (
     <div className="lr-previews">
-      {list.map((preview) => (
-        <PreviewCard
-          key={preview.url}
-          preview={preview}
-          onRemove={
-            canRemove
-              ? () => {
-                  removePreviews(messageId).catch(notifyError);
-                }
-              : null
-          }
-        />
-      ))}
+      {list.map((preview) => {
+        const Card = preview.spoiler ? CoveredCard : PreviewCard;
+        return (
+          <Card
+            key={preview.url}
+            preview={preview}
+            onRemove={
+              canRemove
+                ? () => {
+                    removePreviews(messageId).catch(notifyError);
+                  }
+                : null
+            }
+          />
+        );
+      })}
     </div>
   );
 }
@@ -59,6 +73,25 @@ function hostOf(url: string): string {
   } catch {
     return url;
   }
+}
+
+/** The card of a link in a spoiler (GEL-112): nothing of the page, and
+ *  nothing loaded, until it is revealed. */
+function CoveredCard(props: CardProps) {
+  const [revealed, setRevealed] = useState(false);
+  const shown = useSpoilersShown() || revealed;
+  return (
+    <div className="lr-preview-spoiler" tabIndex={-1}>
+      {shown ? (
+        <PreviewCard {...props} />
+      ) : (
+        <>
+          <SpoilerCover onReveal={() => setRevealed(true)} />
+          <RemoveButton onRemove={props.onRemove} />
+        </>
+      )}
+    </div>
+  );
 }
 
 type CardProps = { preview: LinkPreview; onRemove: (() => void) | null };
@@ -99,7 +132,7 @@ const STILL_MAX_EDGE = 800;
  */
 export function PreviewPicture({ preview, onRemove }: CardProps) {
   const t = useT(chat);
-  const openImage = useContext(OpenImage);
+  const openViewer = useContext(OpenViewer);
   const reduced = useReducedMotion();
   // The stored picture can be gone: the address then stands in its place,
   // since the message text no longer shows it.
@@ -158,10 +191,12 @@ export function PreviewPicture({ preview, onRemove }: CardProps) {
         "aria-label": t("preview.enlargeLabel", { name }),
         title: t("preview.enlarge"),
         onClick: () =>
-          openImage({
-            id: `preview:${preview.url}`,
-            src: image.url,
-            filename: name,
+          openViewer({
+            image: {
+              id: `preview:${preview.url}`,
+              src: image.url,
+              filename: name,
+            },
           }),
       };
   return (
@@ -291,26 +326,47 @@ export function PreviewMedia({ preview, onRemove }: CardProps) {
   );
 }
 
-function PageCard({ preview, onRemove }: CardProps) {
+/** A page's card: its text, and its image, its up to four images side by
+ *  side (GEL-124), or the YouTube player. */
+export function PageCard({ preview, onRemove }: CardProps) {
   const t = useT(chat);
-  const openImage = useContext(OpenImage);
-  // The stored picture can be gone (expired, or the store was reset): the
-  // card then goes on as text instead of showing a broken image.
-  const [imageFailed, setImageFailed] = useState(false);
-  const image = imageFailed ? undefined : preview.image;
+  // A stored picture can be gone (expired, or the store was reset): the
+  // card then goes on without it instead of showing a broken image.
+  const [failed, setFailed] = useState<readonly string[]>([]);
+  const images = [
+    ...(preview.image ? [preview.image] : []),
+    ...(preview.more_images ?? []),
+  ].filter((image) => !failed.includes(image.url));
+  const onImageError = (image: PreviewImage) =>
+    setFailed((before) => [...before, image.url]);
+  const image = images.at(0);
   const video = preview.youtube_id !== undefined;
+  const gallery = !video && images.length > 1;
   const large =
-    video || (image !== undefined && image.width >= LARGE_IMAGE_MIN_WIDTH);
+    video ||
+    gallery ||
+    (image !== undefined && image.width >= LARGE_IMAGE_MIN_WIDTH);
   const name = preview.title ?? hostOf(preview.url);
+  const panel = useShownTheme((s) => s.theme?.colors.panel);
+  const stripe =
+    preview.theme_color &&
+    panel &&
+    contrast(preview.theme_color, panel) >= STRIPE_MIN_CONTRAST
+      ? preview.theme_color
+      : undefined;
   return (
     <article
-      className={`lr-preview${large ? " is-large" : ""}${video ? " is-video" : ""}`}
+      className={`lr-preview${large ? " is-large" : ""}${video ? " is-video" : ""}${gallery ? " is-gallery" : ""}`}
+      style={stripe ? { borderLeftColor: stripe } : undefined}
       aria-label={t("preview.label", { name })}
     >
       <div className="lr-preview-text">
         <span className="lr-preview-site">
           {preview.site_name ?? hostOf(preview.url)}
         </span>
+        {preview.author ? (
+          <span className="lr-preview-author">{preview.author}</span>
+        ) : null}
         {preview.title ? (
           <a
             href={preview.url}
@@ -328,42 +384,77 @@ function PageCard({ preview, onRemove }: CardProps) {
             {preview.description}
           </p>
         ) : null}
+        {preview.published_on ? (
+          <time className="lr-preview-date" dateTime={preview.published_on}>
+            {/* Noon here: the page's day in every time zone. */}
+            {formatDate(`${preview.published_on}T12:00:00`)}
+          </time>
+        ) : null}
       </div>
       {preview.youtube_id ? (
         <YouTubePlayer
           id={preview.youtube_id}
           title={preview.title}
           image={image?.url}
-          onImageError={() => setImageFailed(true)}
+          onImageError={() => image && onImageError(image)}
         />
-      ) : image ? (
-        <button
-          type="button"
-          className="lr-preview-image"
-          aria-label={t("preview.enlargeLabel", { name })}
-          title={t("preview.enlarge")}
-          onClick={() =>
-            openImage({
-              id: `preview:${preview.url}`,
-              src: image.url,
-              filename: name,
-            })
-          }
-        >
-          <img
-            src={image.url}
-            width={image.width}
-            height={image.height}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            onError={() => setImageFailed(true)}
-          />
-        </button>
-      ) : null}
+      ) : (
+        <PageImages images={images} name={name} onError={onImageError} />
+      )}
       <RemoveButton onRemove={onRemove} />
     </article>
   );
+}
+
+/** One image as a thumbnail or banner, several in a grid; each opens large,
+ *  and the large view steps through all of them. */
+function PageImages({
+  images,
+  name,
+  onError,
+}: {
+  images: PreviewImage[];
+  name: string;
+  onError: (image: PreviewImage) => void;
+}) {
+  const t = useT(chat);
+  const openViewer = useContext(OpenViewer);
+  if (images.length === 0) return null;
+  const many = images.length > 1;
+  const large = images.map((image) => ({
+    id: `preview:${image.url}`,
+    src: image.url,
+    filename: name,
+  }));
+  const buttons = images.map((image, n) => (
+    <button
+      key={image.url}
+      type="button"
+      className={many ? "lr-preview-tile" : "lr-preview-image"}
+      aria-label={
+        many
+          ? t("preview.enlargeNthLabel", {
+              n: n + 1,
+              total: images.length,
+              name,
+            })
+          : t("preview.enlargeLabel", { name })
+      }
+      title={t("preview.enlarge")}
+      onClick={() => openViewer({ image: large[n]!, gallery: large })}
+    >
+      <img
+        src={image.url}
+        width={image.width}
+        height={image.height}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        onError={() => onError(image)}
+      />
+    </button>
+  ));
+  return many ? <div className="lr-preview-tiles">{buttons}</div> : buttons;
 }
 
 function YouTubePlayer({

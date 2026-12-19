@@ -79,6 +79,7 @@ const SERVER: ServerDetail = {
     person("ada"),
   ],
   roles: [role("r-mod", "Moderation", 0), role("r-reg", "Stammgäste", 1)],
+  emoji: [],
 };
 const channel = (role_ids: string[]): Channel => ({
   id: "spiele",

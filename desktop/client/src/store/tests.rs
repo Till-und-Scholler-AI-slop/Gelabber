@@ -30,6 +30,7 @@ pub(super) fn message(n: u128, secs: i64, revision: i64) -> Message {
         nonce: None,
         poll: None,
         system: None,
+        forward: None,
     }
 }
 
@@ -239,7 +240,7 @@ fn calls_state() -> State {
         "roles": [], "categories": [],
         "channels": [voice(10, "Lounge"), voice(11, "Kino"), voice(12, "Werkstatt")],
         "members": [member(1, "Ada"), member(2, "Bo"), member(3, "Cy"),
-            member(4, "Dee"), member(5, "Eve")],
+            member(4, "Dee"), member(5, "Eve")], "emoji": [],
     }))
     .unwrap();
     s.servers.push(detail.server.clone());
@@ -449,7 +450,7 @@ fn every_channel_of_the_server_is_subscribed() {
         "default_notify_level": "all",
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [], "categories": [], "members": [],
-        "channels": [channel(100, "text"), channel(200, "voice")],
+        "channels": [channel(100, "text"), channel(200, "voice")], "emoji": [],
     }))
     .unwrap();
     s.server_details.insert(id(1), detail);
@@ -588,6 +589,7 @@ fn a_kept_send_comes_back_queued_or_as_it_was_and_without_its_files() {
             data: std::sync::Arc::new(vec![1, 2, 3]),
             description: None,
             voice: None,
+            spoiler: false,
         })
         .to_vec();
     let rows = [
@@ -640,8 +642,7 @@ fn a_kept_send_comes_back_queued_or_as_it_was_and_without_its_files() {
     assert!(PendingMessage::restored(before).reply.unwrap().mention);
 }
 
-/// GEL-351: an unsent GIF keeps its text and what it shows; one an app
-/// before v0.23 stored has only what the server needs.
+/// GEL-351: an unsent GIF keeps its text and what it shows.
 #[test]
 fn an_unsent_gif_survives_a_restart() {
     let gif: Gif = serde_json::from_value(serde_json::json!({
@@ -654,22 +655,12 @@ fn an_unsent_gif_survives_a_restart() {
         query: "katze".into(),
     };
     let row = PendingMessage {
-        gif: Some(PickedGif {
-            pick: pick.clone(),
-            gif: Some(gif),
-        }),
+        gif: Some(PickedGif { pick, gif }),
         ..PendingMessage::new(id(100), "Schau mal".into(), chrono::Utc::now())
     };
     let json = serde_json::to_string(&row.stored()).unwrap();
     let back = PendingMessage::restored(serde_json::from_str(&json).unwrap());
-    assert_eq!(
-        (back.content, back.gif),
-        (row.content.clone(), row.gif.clone())
-    );
-    let mut before = serde_json::to_value(row.stored()).unwrap();
-    before["gif"] = serde_json::json!({"slug": "katze--a1", "query": "katze"});
-    let back = PendingMessage::restored(serde_json::from_value(before).unwrap());
-    assert_eq!(back.gif, Some(PickedGif { pick, gif: None }));
+    assert_eq!((back.content, back.gif), (row.content, row.gif));
 }
 
 /// The live echo of my own message settles the queued send it names.
@@ -703,6 +694,7 @@ fn a_pending_send_names_its_stage_and_its_uploads() {
             data: Default::default(),
             description: None,
             voice: None,
+            spoiler: false,
         };
         3
     ];
@@ -1032,6 +1024,8 @@ fn excerpt_matches_the_server() {
     assert!(e.ends_with('…'));
     assert_eq!(excerpt("x\n\ny  z"), "x y z");
     assert_eq!(excerpt("a || b"), "a || b");
+    assert_eq!(excerpt("||x|| und ||y"), "▒▒▒ und ||y");
+    assert_eq!(excerpt("so: ||```\na || b\n```|| c"), "so: ▒▒▒ c");
     // A role's token is not cut either (GEL-107).
     let role = "<@&00000000-0000-0000-0000-000000000001>";
     let cut = excerpt(&format!("{}{role}", "a".repeat(90)));
@@ -1696,7 +1690,7 @@ fn workspace() -> State {
         "roles": [], "categories": [],
         "channels": [{"id": id(100), "server_id": id(1), "limited": false, "role_ids": [], "category_id": null,
             "name": "allgemein", "kind": "text", "created_at": "2026-10-01T00:00:00Z"}],
-        "members": [member(1, "Jonas"), member(3, "Kai"), member(5, "Lena")],
+        "members": [member(1, "Jonas"), member(3, "Kai"), member(5, "Lena")], "emoji": [],
     }))
     .unwrap();
     s.servers.push(detail.server.clone());
@@ -2045,7 +2039,7 @@ fn member_groups_list_online_members_under_their_role_shown_apart() {
             member(3, "Cy", &[52]),
             member(4, "Dee", &[51]),
             member(5, "Eve", &[]),
-        ],
+        ], "emoji": [],
     }))
     .unwrap();
     s.server_details.insert(id(1), detail);

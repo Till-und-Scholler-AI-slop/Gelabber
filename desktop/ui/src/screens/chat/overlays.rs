@@ -1,14 +1,17 @@
-use super::actions::{message_path, open_message_link, react};
+use super::actions::{here, jump_to, message_path, open_message_link, react};
 use super::{
     ChatState, Conversation, alt_text, attachments, clipboard, emoji, emoji_usage, gif, mentions,
-    own_emoji, own_emoji::OwnEmoji, row, time_dialog, time_dialog::TimeOutcome,
+    own_emoji, own_emoji::OwnEmoji, row, text_file, time_dialog, time_dialog::TimeOutcome,
 };
 use crate::app::AppCtx;
+use crate::screens::shell::row_menu;
 use crate::text::{Block, TextStyle};
 use crate::theme::Theme;
-use crate::widgets::{Button, Modal};
+use crate::widgets::Button;
 use egui::{Rect, Ui, pos2, vec2};
+use gelabber_client::{Attachment, BookmarkChange, same_reaction};
 use gelabber_i18n::{chat as texts, common};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 /// The menu of a row, the pickers and the delete confirmation.
@@ -18,6 +21,8 @@ pub(super) fn overlays(
     conv: &Conversation,
     chat: &mut ChatState,
     me: Uuid,
+    names: &HashMap<String, String>,
+    channels: &mentions::Channels,
 ) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
@@ -83,7 +88,7 @@ pub(super) fn overlays(
     if let Some((id, emoji, anchor)) = pane.reaction_menu.clone() {
         let users = client.with_state(|s| {
             let message = s.messages(channel)?.get(id)?;
-            super::reactions::displayed(&message.reactions, me, None, &conv.emoji)
+            super::reactions::displayed(&message.reactions, me, &[], &conv.emoji)
                 .into_iter()
                 .find(|r| r.emoji == emoji)
                 .map(|r| r.users)
@@ -95,11 +100,16 @@ pub(super) fn overlays(
                 .map(|m| m.name.clone())
         };
         let mut chosen: Option<Option<Uuid>> = None;
+        let mut view = false;
         let open = users.and_then(|users| {
             crate::widgets::Popover::new(("reaction-menu", id, &emoji), anchor)
                 .min_width(220.0)
                 .show(&ctx, |ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                    let smile = Some(crate::icons::Icon::Smile);
+                    view =
+                        crate::widgets::menu_item(ui, smile, texts::menu_view_reactions(), false)
+                            .clicked();
                     let all =
                         texts::reactions_remove_all(&own_emoji::in_words(&emoji, &conv.emoji));
                     if crate::widgets::menu_item(ui, Some(crate::icons::Icon::Trash), &all, true)
@@ -126,6 +136,10 @@ pub(super) fn overlays(
         if open.is_none() {
             pane.reaction_menu = None;
         }
+        if view {
+            pane.reaction_menu = None;
+            pane.reactors = Some((id, emoji.clone()));
+        }
         if let Some(user) = chosen {
             pane.reaction_menu = None;
             client.remove_reactions(id, &emoji, user);
@@ -146,7 +160,29 @@ pub(super) fn overlays(
         let mine = message.author.id == me;
         let can_react = conv.can_react;
         let can_edit = mine && conv.can_send && message.text_editable();
+        let blocked = matches!(conv.closed, Some(super::Closed::Blocked(_)));
+        let can_forward =
+            client.http().message_forwards() && !message.is_plain() && !conv.preview && !blocked;
         let can_delete = (mine || conv.can_moderate) && !conv.preview;
+        // Whether it is pinned, where this account may change that; a line
+        // the server wrote is not offered.
+        let pinned = if conv.can_pin {
+            client
+                .with_state(|s| s.pins.get(&channel).map(|pins| pins.holds(id)))
+                .filter(|pinned| *pinned || message.system.is_none())
+        } else {
+            None
+        };
+        let saved = client
+            .with_state(|s| {
+                s.bookmarks.as_ref()?;
+                Some(match s.bookmark(id) {
+                    None => Saved::No,
+                    Some(mark) if mark.remind_at.is_none() => Saved::Bookmark,
+                    Some(_) => Saved::Reminder,
+                })
+            })
+            .filter(|_| message.system.is_none() && !conv.preview);
         let can_report = !mine && !conv.preview;
         // To the server's moderators: server channels only (GEL-136).
         let can_flag = can_report && conv.server.is_some();
@@ -161,28 +197,37 @@ pub(super) fn overlays(
                         .is_some_and(|d| !d.members.iter().any(|m| m.user_id == message.author.id))
                 })
         });
-        let reacted: Vec<String> = message
-            .reactions
-            .iter()
-            .filter(|r| r.user_ids.contains(&me))
-            .map(|r| r.emoji.clone())
-            .collect();
+        let shown = super::reactions::displayed(
+            &message.reactions,
+            me,
+            &super::reactions::votes(&pane.intents, id),
+            &conv.emoji,
+        );
+        let reacted = super::reactions::given_by(&shown, me);
         let target = pane.menu_target.clone();
         let entries = menu_entries(
             &target,
             MenuRights {
                 reply: conv.can_send,
+                forward: can_forward,
                 edit: can_edit,
+                reactions: !shown.is_empty(),
                 text: !message.content.is_empty(),
                 report: can_report,
                 flag: can_flag,
                 ban: ban_server.is_some(),
                 delete: can_delete,
+                pinned,
+                saved,
                 mark_unread: !conv.preview,
             },
         );
         let mut chosen: Option<MenuChoice> = None;
+        let quick = if can_react { QUICK.len() + 1 } else { 0 };
+        let items: Vec<usize> = (0..quick + entries.len()).collect();
+        row_menu::walk(ui, 0, &items);
         let open = crate::widgets::Popover::new(("message-menu", id), anchor)
+            .takes_focus(pane.menu_opener.is_some())
             .align_end()
             .min_width(if can_react { 280.0 } else { 220.0 })
             .show(&ctx, |ui| {
@@ -191,13 +236,9 @@ pub(super) fn overlays(
                     let (row, _) =
                         ui.allocate_exact_size(vec2(280.0, 2.0 + 36.0 + 8.0), egui::Sense::hover());
                     let mut x = row.left() + 2.0;
-                    for emoji in ["👍", "❤️", "😂", "😮", "😢", "🎉"] {
+                    for (i, emoji) in QUICK.into_iter().enumerate() {
                         let r = Rect::from_min_size(pos2(x, row.top() + 2.0), vec2(36.0, 36.0));
-                        let resp = ui.interact(
-                            r,
-                            egui::Id::unique(("gelabber-quick", id, emoji)),
-                            egui::Sense::click(),
-                        );
+                        let resp = ui.interact(r, row_menu::item_id(0, i), egui::Sense::click());
                         let given = reacted.iter().any(|e| e == emoji);
                         let fill = if given {
                             c.selected
@@ -222,6 +263,7 @@ pub(super) fn overlays(
                         } else {
                             texts::menu_react_with(emoji)
                         };
+                        menu_focus(ui, &resp, &label, 18.0);
                         crate::widgets::Tooltip::new(&label)
                             .on_hover(&resp, crate::widgets::tooltip::Side::Above);
                         if resp.clicked() {
@@ -230,11 +272,8 @@ pub(super) fn overlays(
                         x += 40.0;
                     }
                     let r = Rect::from_min_size(pos2(x, row.top() + 2.0), vec2(36.0, 36.0));
-                    let resp = ui.interact(
-                        r,
-                        egui::Id::unique(("gelabber-quick-more", id)),
-                        egui::Sense::click(),
-                    );
+                    let more = row_menu::item_id(0, QUICK.len());
+                    let resp = ui.interact(r, more, egui::Sense::click());
                     ui.painter().circle_filled(
                         r.center(),
                         18.0,
@@ -247,6 +286,7 @@ pub(super) fn overlays(
                         18.0,
                         if resp.hovered() { c.text } else { c.muted },
                     );
+                    menu_focus(ui, &resp, texts::menu_other_reaction(), 18.0);
                     crate::widgets::Tooltip::new(texts::menu_other_reaction())
                         .on_hover(&resp, crate::widgets::tooltip::Side::Above);
                     if resp.clicked() {
@@ -261,7 +301,7 @@ pub(super) fn overlays(
                     ui.add_space(4.0);
                 }
                 let mut after_target = false;
-                for entry in entries {
+                for (i, entry) in entries.into_iter().enumerate() {
                     if entry == MenuEntry::Delete || (after_target && !entry.of_target()) {
                         ui.add_space(4.0);
                         let (line, _) = ui.allocate_exact_size(
@@ -272,12 +312,22 @@ pub(super) fn overlays(
                         ui.add_space(4.0);
                     }
                     after_target = entry.of_target();
-                    let (icon, label) = entry.look();
-                    if menu_row(ui, icon, label, entry == MenuEntry::Delete) {
+                    let (icon, label) = entry.look(target.file.as_deref());
+                    let item = row_menu::item_id(0, quick + i);
+                    if menu_row(ui, item, icon, label, entry == MenuEntry::Delete) {
                         chosen = Some(MenuChoice::Entry(entry));
                     }
                 }
             });
+        if (open.is_none() || chosen.is_some())
+            && let Some(opener) = pane.menu_opener.take()
+        {
+            // Not after a click elsewhere, which puts the focus itself.
+            if chosen.is_some() || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                ctx.memory_mut(|m| m.request_focus(opener));
+                crate::widgets::opener::opened_from(&ctx, opener);
+            }
+        }
         if open.is_none() {
             pane.menu = None;
         }
@@ -293,6 +343,30 @@ pub(super) fn overlays(
                         clipboard::copy_message(&ctx, text, app.toasts);
                     }
                 }
+                MenuChoice::Entry(MenuEntry::CopyImage) => {
+                    if let Some(file) = &target.file {
+                        let url = attachments::attachment_url(file.id);
+                        clipboard::copy_image(&ctx, client, &url);
+                    }
+                }
+                MenuChoice::Entry(MenuEntry::CopyFileLink) => {
+                    if let Some(file) = &target.file {
+                        let url = client.http().url(&attachments::attachment_url(file.id));
+                        clipboard::copy_place_link(&ctx, &url, app.toasts);
+                    }
+                }
+                MenuChoice::Entry(MenuEntry::OpenOriginal) => {
+                    if let Some(file) = &target.file {
+                        let url = client.http().url(&attachments::attachment_url(file.id));
+                        open_message_link(&ctx, app, &url);
+                    }
+                }
+                MenuChoice::Entry(MenuEntry::SaveFile) => {
+                    if let Some(file) = &target.file {
+                        let url = attachments::download_url(file.id);
+                        attachments::download(&ctx, client, &url, &file.filename);
+                    }
+                }
                 MenuChoice::Entry(MenuEntry::CopyLink) => {
                     if let Some(link) = &target.link {
                         clipboard::copy_message(&ctx, link, app.toasts);
@@ -304,7 +378,7 @@ pub(super) fn overlays(
                     }
                 }
                 MenuChoice::Entry(MenuEntry::CopyMessageLink) => {
-                    let link = client.http().url(&message_path(conv, id));
+                    let link = client.http().url(&message_path(conv.server, channel, id));
                     clipboard::copy_place_link(&ctx, &link, app.toasts);
                 }
                 MenuChoice::Entry(MenuEntry::Reply) => {
@@ -313,12 +387,32 @@ pub(super) fn overlays(
                     composer.reply = Some(super::composer::Replying::to(&message, notify));
                     composer.focus = true;
                 }
+                MenuChoice::Entry(MenuEntry::Forward) => {
+                    let path = message_path(conv.server, channel, id);
+                    let dialog =
+                        super::forward::ForwardDialog::new(&message, path, names, channels);
+                    chat.forward = Some(dialog);
+                }
                 MenuChoice::Entry(MenuEntry::Edit) => {
                     pane.edit_message(id, &message.content, &conv.members);
+                }
+                MenuChoice::Entry(MenuEntry::ViewReactions) => {
+                    pane.reactors = shown.into_iter().next().map(|first| (id, first.emoji));
                 }
                 MenuChoice::Entry(MenuEntry::CopyText) => {
                     let text = written(&message, conv);
                     clipboard::copy_message(&ctx, &text, app.toasts);
+                }
+                MenuChoice::Entry(MenuEntry::Pin) => pane.confirm_pin = Some(id),
+                MenuChoice::Entry(MenuEntry::Unpin) => client.set_pin(channel, id, false),
+                MenuChoice::Entry(MenuEntry::Save) => {
+                    client.change_bookmark(id, BookmarkChange::Save);
+                }
+                MenuChoice::Entry(MenuEntry::Unsave) => {
+                    client.change_bookmark(id, BookmarkChange::Remove);
+                }
+                MenuChoice::Entry(MenuEntry::Remind | MenuEntry::ChangeReminder) => {
+                    crate::screens::shell::overlays::open_reminder(&ctx, client, id);
                 }
                 MenuChoice::Entry(MenuEntry::MarkUnread) => {
                     pane.hold = Some(super::hold::UnreadHold::begin(pane.at_latest));
@@ -367,66 +461,38 @@ pub(super) fn overlays(
         }
     }
     super::poll_dialogs::show(&ctx, client, app.images, chat, channel);
+    super::forward::show(&ctx, app, &mut chat.forward);
     let pane = chat.panes.entry(channel).or_default();
 
-    // Delete confirmation.
-    if let Some(id) = pane.confirm_delete {
-        let author = client.with_state(|s| {
-            s.find_message(id)
-                .map(|m| (m.author.id, m.author.shown_name().to_owned()))
-        });
-        match author {
-            None => pane.confirm_delete = None,
-            Some((author_id, name)) => {
-                let title = if author_id == me {
-                    texts::delete_title_own().to_owned()
-                } else {
-                    texts::delete_title_other(&name)
-                };
-                let mut confirm = false;
-                let mut cancel = false;
-                let output = Modal::new(("delete", id), &title).show(
-                    &ctx,
-                    |ui| {
-                        crate::text::label(ui, texts::delete_message(), crate::text::BODY, c.muted);
-                    },
-                    Some(&mut |ui: &mut Ui| {
-                        if ui.add(Button::new(common::delete()).danger()).clicked() {
-                            confirm = true;
-                        }
-                        if ui.add(Button::new(common::cancel())).clicked() {
-                            cancel = true;
-                        }
-                    }),
-                );
-                if confirm {
-                    client.delete_message(id);
-                }
-                if confirm || cancel || output.close_requested {
-                    pane.confirm_delete = None;
-                }
-            }
-        }
-    }
+    super::delete_question::show(&ctx, client, pane, me, names, channels);
+    super::pins::question(&ctx, client, pane, channel, names, channels);
 
     let own = OwnEmoji {
         list: &conv.emoji,
         images: app.images,
     };
+    super::reaction_dialog::show(&ctx, client, conv, pane, &mut chat.requests, me, own, now_t);
     // The reaction picker.
     if let Some(id) = pane.picker {
+        let given = client.with_state(|s| {
+            let message = s.find_message(id)?;
+            let votes = super::reactions::votes(&pane.intents, id);
+            let shown = super::reactions::displayed(&message.reactions, me, &votes, &conv.emoji);
+            Some(super::reactions::given_by(&shown, me))
+        });
+        let given = given.unwrap_or_default();
         match emoji::show(
             &ctx,
             ("reaction", id),
             texts::reactions_pick(),
             me,
             own,
+            &given,
             &mut chat.picker,
         ) {
             Some(emoji::PickerEvent::Picked { emoji, keep_open }) => {
                 let pane = chat.panes.entry(channel).or_default();
-                let add = !client
-                    .with_state(|s| s.find_message(id).is_some_and(|m| m.reacted(&emoji, me)));
+                let add = !given.iter().any(|g| same_reaction(g, &emoji));
                 react(&ctx, client, pane, me, id, &emoji, add, now_t);
                 // With Shift the picker stays for the next reaction.
                 if !keep_open {
@@ -450,6 +516,7 @@ pub(super) fn overlays(
             texts::composer_insert_emoji(),
             me,
             own,
+            &[],
             &mut chat.picker,
         ) {
             Some(emoji::PickerEvent::Picked { emoji, keep_open }) => {
@@ -484,6 +551,7 @@ pub(super) fn overlays(
                 texts::composer_insert_emoji(),
                 me,
                 own,
+                &[],
                 &mut chat.picker,
             ),
             // The edit closed under it.
@@ -503,34 +571,12 @@ pub(super) fn overlays(
             chat.picker = Default::default();
         }
     }
-    // A picture shown large.
+    // A text file or a picture shown large.
     let pane = chat.panes.entry(channel).or_default();
-    if let Some(view) = pane.lightbox.as_mut() {
-        let (close, download) = attachments::lightbox(&ctx, app.images, view);
-        if let Some(shown) = view.current().filter(|_| download) {
-            let (url, name) = (shown.url.clone(), shown.name.clone());
-            // An attachment as a download; a preview's picture as it is.
-            let fetch = if url.starts_with("/api/attachments/") {
-                format!("{url}?download=1")
-            } else {
-                url.clone()
-            };
-            let name = if name.is_empty() {
-                url.rsplit('/')
-                    .next()
-                    .unwrap_or("")
-                    .split('?')
-                    .next()
-                    .unwrap_or("")
-                    .to_owned()
-            } else {
-                name.clone()
-            };
-            attachments::download(&ctx, client, &fetch, &name);
-        }
-        if close {
-            pane.lightbox = None;
-        }
+    text_file::show(&ctx, app, &mut pane.text_view);
+    if let Some(from) = attachments::show_lightbox(&ctx, app, &mut pane.lightbox) {
+        let place = here(chat, channel, now_t);
+        jump_to(chat, client, channel, from.message, Some(place));
     }
     // An alt text being written for one of my sent pictures (#575), or a
     // composer file being edited (GEL-307).
@@ -580,12 +626,17 @@ pub(super) fn overlays(
         match alt_text::show(&ctx, dialog) {
             alt_text::AltOutcome::Open => {}
             alt_text::AltOutcome::Close => composer.alt = None,
-            alt_text::AltOutcome::Save { name, text } => {
+            alt_text::AltOutcome::Save {
+                name,
+                text,
+                spoiler,
+            } => {
                 if let alt_text::AltTarget::Composer(i) = dialog.target
                     && let Some(file) = composer.files.get_mut(i)
                 {
                     file.filename = name;
                     file.description = alt_text::normalised(&text);
+                    file.spoiler = spoiler;
                 }
                 composer.alt = None;
             }
@@ -625,14 +676,10 @@ pub(super) fn overlays(
     if open {
         match gif::show(&ctx, client, app.images, &mut chat.gif) {
             Some(Some(picked)) => {
-                // A server before v0.23 takes a GIF only on its own; remove
-                // in v0.24.
-                let takes_text =
-                    client.with_state(|s| s.gifs.as_ref().is_some_and(|g| g.favourites));
                 let composer = chat.composers.entry(channel).or_default();
                 composer.gif_open = false;
                 composer.focus = true;
-                if takes_text && composer.holds_gifs() {
+                if composer.holds_gifs() {
                     composer.gif = Some(picked);
                     composer.set_file_error(None);
                 } else {
@@ -671,7 +718,7 @@ pub(super) fn overlays(
 
 /// The message's text as its author typed it: a poll's question, a line of
 /// the server's as it reads.
-fn written(message: &gelabber_client::Message, conv: &Conversation) -> String {
+pub(super) fn written(message: &gelabber_client::Message, conv: &Conversation) -> String {
     if message.system.is_some() {
         super::system::text(message)
     } else if message.is_plain() {
@@ -680,6 +727,9 @@ fn written(message: &gelabber_client::Message, conv: &Conversation) -> String {
         mentions::copied(&message.content, &conv.members)
     }
 }
+
+/// The reactions that lead a message's menu, before "more".
+const QUICK: [&str; 6] = ["👍", "❤️", "😂", "😮", "😢", "🎉"];
 
 enum MenuChoice {
     React(String, bool),
@@ -690,13 +740,30 @@ enum MenuChoice {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MenuEntry {
     CopySelection,
+    CopyImage,
+    /// The address of the file (GEL-132).
+    CopyFileLink,
+    OpenOriginal,
+    SaveFile,
     CopyLink,
     OpenLink,
     Reply,
+    /// Into other conversations (GEL-151).
+    Forward,
     Edit,
+    /// Who reacted (GEL-100).
+    ViewReactions,
     CopyText,
     /// The message's own address (GEL-310).
     CopyMessageLink,
+    /// For the whole conversation (GEL-116).
+    Pin,
+    Unpin,
+    /// For this account alone, later (GEL-120).
+    Save,
+    Unsave,
+    Remind,
+    ChangeReminder,
     /// The conversation unread from this message on (GEL-225).
     MarkUnread,
     /// Someone else's message to the operator (GEL-131).
@@ -711,19 +778,45 @@ pub(super) enum MenuEntry {
 impl MenuEntry {
     /// Whether it is about what was clicked, not the whole message.
     fn of_target(self) -> bool {
-        matches!(self, Self::CopySelection | Self::CopyLink | Self::OpenLink)
+        matches!(
+            self,
+            Self::CopySelection
+                | Self::CopyImage
+                | Self::CopyFileLink
+                | Self::OpenOriginal
+                | Self::SaveFile
+                | Self::CopyLink
+                | Self::OpenLink
+        )
     }
 
-    fn look(self) -> (crate::icons::Icon, &'static str) {
+    /// `file`: the one the menu is also about.
+    fn look(self, file: Option<&Attachment>) -> (crate::icons::Icon, &'static str) {
         use crate::icons::Icon;
         match self {
             Self::CopySelection => (Icon::Copy, common::copy()),
+            Self::CopyImage => (Icon::Copy, texts::image_copy()),
+            Self::CopyFileLink => (Icon::Link, texts::place_link_copy()),
+            Self::OpenOriginal => (Icon::External, texts::menu_open_original()),
+            Self::SaveFile if file.is_some_and(is_picture) => (Icon::Download, texts::image_save()),
+            Self::SaveFile => (Icon::Download, common::save()),
             Self::CopyLink => (Icon::Copy, texts::menu_copy_link()),
             Self::OpenLink => (Icon::Link, texts::menu_open_link()),
             Self::Reply => (Icon::Reply, texts::row_reply()),
+            Self::Forward => (Icon::Forward, texts::forward_action()),
             Self::Edit => (Icon::Pencil, texts::row_edit()),
+            Self::ViewReactions => (Icon::Smile, texts::menu_view_reactions()),
             Self::CopyText => (Icon::Copy, texts::menu_copy_text()),
+            Self::CopyMessageLink if file.is_some() => {
+                (Icon::Link, texts::menu_copy_message_link())
+            }
             Self::CopyMessageLink => (Icon::Link, texts::place_link_copy()),
+            Self::Pin => (Icon::Pin, texts::menu_pin()),
+            Self::Unpin => (Icon::Pin, texts::menu_unpin()),
+            Self::Save => (Icon::Bookmark, texts::bookmarks_save()),
+            Self::Unsave => (Icon::Bookmark, texts::bookmarks_unsave()),
+            Self::Remind => (Icon::Clock, texts::bookmarks_remind_me()),
+            Self::ChangeReminder => (Icon::Clock, texts::bookmarks_change_reminder()),
             Self::MarkUnread => (Icon::EyeOff, texts::menu_mark_unread()),
             Self::Report => (Icon::Warning, texts::menu_report()),
             Self::Flag => (Icon::Warning, texts::menu_flag()),
@@ -733,31 +826,73 @@ impl MenuEntry {
     }
 }
 
+fn is_picture(file: &Attachment) -> bool {
+    attachments::is_image(&file.content_type)
+}
+
+/// What the account has of a message it can save for later (GEL-120).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Saved {
+    No,
+    Bookmark,
+    Reminder,
+}
+
 /// Which rows the message's menu may show, besides those `target` decides.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct MenuRights {
     pub reply: bool,
+    pub forward: bool,
     pub edit: bool,
+    /// Someone reacted.
+    pub reactions: bool,
     /// The message has text to copy.
     pub text: bool,
     pub report: bool,
     pub flag: bool,
     pub ban: bool,
     pub delete: bool,
+    /// Whether the message is pinned; `None` where it cannot be changed.
+    pub pinned: Option<bool>,
+    /// `None` where it cannot be saved.
+    pub saved: Option<Saved>,
     /// Anything but a preview of the server as a role (GEL-110).
     pub mark_unread: bool,
 }
 
 /// The menu's rows below the quick reactions, in order.
 pub(super) fn menu_entries(target: &row::MenuTarget, rights: MenuRights) -> Vec<MenuEntry> {
+    let file = target.file.is_some();
+    let picture = target.file.as_deref().is_some_and(is_picture);
     [
         (target.selection.is_some(), MenuEntry::CopySelection),
+        (picture, MenuEntry::CopyImage),
+        (file, MenuEntry::CopyFileLink),
+        (picture, MenuEntry::OpenOriginal),
+        (file, MenuEntry::SaveFile),
         (target.link.is_some(), MenuEntry::CopyLink),
         (target.link.is_some(), MenuEntry::OpenLink),
         (rights.reply, MenuEntry::Reply),
+        (rights.forward, MenuEntry::Forward),
         (rights.edit, MenuEntry::Edit),
+        (rights.reactions, MenuEntry::ViewReactions),
         (rights.text, MenuEntry::CopyText),
         (true, MenuEntry::CopyMessageLink),
+        (rights.pinned == Some(false), MenuEntry::Pin),
+        (rights.pinned == Some(true), MenuEntry::Unpin),
+        (rights.saved == Some(Saved::No), MenuEntry::Save),
+        (
+            rights.saved.is_some_and(|s| s != Saved::No),
+            MenuEntry::Unsave,
+        ),
+        (
+            rights.saved.is_some_and(|s| s != Saved::Reminder),
+            MenuEntry::Remind,
+        ),
+        (
+            rights.saved == Some(Saved::Reminder),
+            MenuEntry::ChangeReminder,
+        ),
         (rights.mark_unread, MenuEntry::MarkUnread),
         (rights.flag, MenuEntry::Flag),
         (rights.report, MenuEntry::Report),
@@ -791,18 +926,36 @@ fn reactor_row(ui: &mut Ui, name: &str) -> bool {
     .inner
 }
 
+/// An entry of the message menu for the keyboard and screen readers: its
+/// name, the focus as the menu opens and its ring.
+fn menu_focus(ui: &Ui, response: &egui::Response, label: &str, radius: f32) {
+    crate::widgets::announce(response, egui::Role::MenuItem, label);
+    crate::widgets::popover::focus_first(response);
+    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+        let theme = Theme::of(ui.ctx());
+        crate::widgets::focus_ring_edge(ui.painter(), response.rect, radius, &theme);
+    }
+}
+
 /// `.lr-message-menu-item`: gap 10, min-height 32, padding 0 10, icon 18.
-fn menu_row(ui: &mut Ui, icon: crate::icons::Icon, label: &str, danger: bool) -> bool {
+fn menu_row(
+    ui: &mut Ui,
+    id: egui::Id,
+    icon: crate::icons::Icon,
+    label: &str,
+    danger: bool,
+) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let width = ui.available_width().max(220.0);
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, true, label));
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 32.0), egui::Sense::hover());
+    let response = ui.interact(rect, id, egui::Sense::click());
     if response.hovered() {
         ui.painter()
             .rect_filled(rect, crate::theme::corner(5.0), c.hover);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
+    menu_focus(ui, &response, label, 5.0);
     let fg = if danger { c.danger } else { c.text };
     crate::icons::paint(
         ui.painter(),

@@ -121,6 +121,7 @@ const server: ServerDetail = {
     role("mod", 1, ["manage_messages", "moderate_members", "speak"]),
     role("team", 2),
   ],
+  emoji: [],
 };
 
 const ids = (list: { id: string }[]) => list.map((item) => item.id);
@@ -193,6 +194,7 @@ describe("the server as a role sees it", () => {
       "manage_server",
       "manage_channels",
       "manage_messages",
+      "pin_messages",
       "moderate_members",
       "create_invites",
     ] as const)

@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use gelabber_client::{Message, Poll, RoleColor};
+use gelabber_client::{Attachment, FileEdit, Forward, Message, Poll, RoleColor};
 use gelabber_i18n::{chat as texts, common, polls};
 use uuid::Uuid;
 
@@ -15,7 +15,9 @@ use super::attachments::{self, Media, MediaAction, Previews};
 use super::content::{self, ContentAction, Laid, Mentions};
 use super::draft_field::DraftField;
 use super::draft_look::{Draft, Names};
+use super::file_chips::{FileChips, Purpose};
 use super::mentions;
+use super::message_keys::MessageKey;
 use super::own_emoji::OwnEmoji;
 use super::poll::{self, PollAction};
 use super::reactions::{self, ChipAction, Chips, Shown};
@@ -174,6 +176,8 @@ pub struct RowCx<'a> {
     pub own: OwnEmoji<'a>,
     pub now: DateTime<Utc>,
     pub revealed: &'a HashSet<usize>,
+    /// Spoilers need no click here (`Spoilers::shown`, GEL-112).
+    pub spoilers_shown: bool,
     pub copied: Option<(usize, bool)>,
     pub images: &'a Images,
     /// What plays the audio attachments.
@@ -183,6 +187,11 @@ pub struct RowCx<'a> {
     pub poll: Option<Poll>,
     /// The draft while this row is being edited.
     pub edit: Option<Draft<'a>>,
+    /// What that draft does to the message's files (GEL-108); `None` where
+    /// the server can take none off.
+    pub edit_files: Option<&'a FileEdit>,
+    /// The server knows spoiler files.
+    pub can_mark: bool,
     /// Why that draft cannot be saved.
     pub edit_error: Option<&'a str>,
     /// The editor's `@…` suggestions; empty unless this row is edited.
@@ -209,6 +218,8 @@ pub struct RowCx<'a> {
     /// The colour of the author's highest role, in a server channel
     /// (GEL-321); `None` in a DM or without roles.
     pub author_role: Option<RoleColor>,
+    /// The account saved it for later (GEL-120).
+    pub saved: bool,
 }
 
 impl RowCx<'_> {
@@ -228,19 +239,25 @@ pub struct MenuTarget {
     pub link: Option<String>,
     /// The text that was selected.
     pub selection: Option<String>,
+    /// The attachment under the pointer (GEL-132).
+    pub file: Option<Box<Attachment>>,
 }
 
 /// What a row asks for after a frame.
 pub enum RowAction {
     React(Uuid, String, bool),
     Picker(Uuid),
-    Reply(Uuid),
+    /// The message, and whether its author is not mentioned (Shift,
+    /// GEL-228).
+    Reply(Uuid, bool),
     StartEdit(Uuid),
     Menu(Uuid, Rect, MenuTarget),
     /// A moderator's menu of one emoji's reactions, under its chip
     /// (GEL-149).
     Reactions(Uuid, String, Rect),
     JumpTo(Uuid),
+    /// The address a forwarded message was copied from.
+    Original(String),
     Content(Uuid, ContentAction),
     Media(MediaAction),
     /// Keep the GIF (`true`) or let the favourite go.
@@ -254,6 +271,8 @@ pub enum RowAction {
     CancelEdit,
     /// The message, and whether the confirmation is skipped (Shift).
     Delete(Uuid, bool),
+    /// Its text to the clipboard.
+    Copy(Uuid),
     /// The emoji picker for the edit of this message.
     EditEmoji(Uuid),
     /// An invite card's button.
@@ -268,6 +287,7 @@ struct Head {
     time: Block,
     status: Option<Block>,
     reply: Option<ReplyLine>,
+    forward: Option<ForwardLine>,
 }
 
 struct ReplyLine {
@@ -276,6 +296,82 @@ struct ReplyLine {
     excerpt: Block,
     clip: bool,
     target: Uuid,
+}
+
+/// "Weitergeleitet", where from and when it was written (GEL-151). The
+/// place only for a reader who sees it, as the server decides.
+struct ForwardLine {
+    place: String,
+    from: Block,
+    when: Block,
+    at: DateTime<Utc>,
+    /// "Zum Original" and the original's address.
+    open: Option<(Block, String)>,
+}
+
+impl ForwardLine {
+    fn layout(ui: &Ui, forward: &Forward, now: DateTime<Utc>, column: f32) -> Self {
+        let c = Theme::of(ui.ctx()).c;
+        let mut place = texts::forward_label().to_owned();
+        if let Some(origin) = &forward.origin {
+            place.push_str(" · "); // i18n-ok
+            match origin.server_id {
+                Some(_) => {
+                    place.push('#');
+                    place.push_str(origin.channel_name.as_deref().unwrap_or_default());
+                }
+                None => place.push_str(texts::forward_dm()),
+            }
+        }
+        let when = format!(" · {}", time::format_when(forward.created_at, now)); // i18n-ok
+        let when = Block::single(ui, &when, REPLY, c.muted);
+        let open = forward.origin.as_ref().map(|origin| {
+            let label = Block::single(ui, texts::forward_open(), REPLY, c.text);
+            let path = super::actions::message_path(
+                origin.server_id,
+                origin.channel_id,
+                origin.message_id,
+            );
+            (label, path)
+        });
+        let after = open.as_ref().map_or(0.0, |(label, _)| 6.0 + label.width());
+        let room = (column - 13.0 - 6.0 - when.width() - after).max(10.0);
+        Self {
+            from: crate::screens::shell::common::line(ui, &place, REPLY, c.muted, room),
+            place,
+            when,
+            at: forward.created_at,
+            open,
+        }
+    }
+
+    /// Paints the line with its left top at `at`; the original's address
+    /// once it is asked for.
+    fn paint(&self, ui: &mut Ui, id: egui::Id, at: Pos2) -> Option<String> {
+        let c = Theme::of(ui.ctx()).c;
+        icons::paint(
+            ui.painter(),
+            Icon::Forward,
+            at + vec2(0.0, 3.5),
+            13.0,
+            c.muted,
+        );
+        let from = Rect::from_min_size(at + vec2(13.0 + 6.0, 0.0), self.from.size());
+        self.from.paint(ui.painter(), from.min);
+        let when = Rect::from_min_size(from.right_top(), self.when.size());
+        self.when.paint(ui.painter(), when.min);
+        let line = ui.interact(from.union(when), id.with("forward"), Sense::hover());
+        let said = format!("{}{}", self.place, self.when.visible_text());
+        crate::widgets::announce(&line, egui::Role::Label, &said);
+        let time = ui.interact(when, id.with("forward-time"), Sense::hover());
+        Tooltip::new(&time::format_full(self.at)).on_hover(&time, Side::Above);
+        let (label, path) = self.open.as_ref()?;
+        let button = Rect::from_min_size(when.right_top() + vec2(6.0, 0.0), label.size());
+        let link = crate::widgets::Link::new(texts::forward_open())
+            .style(REPLY)
+            .color(c.text);
+        ui.put(button, link).clicked().then(|| path.clone())
+    }
 }
 
 struct Failure {
@@ -302,6 +398,7 @@ pub struct RowLayout {
     /// The top of the line with "Abbrechen", for a send that waits.
     cancel: Option<f32>,
     edit: Option<(f32, f32)>,
+    edit_files: Option<FileChips>,
 }
 
 /// Vertical stacking with CSS margin collapsing between siblings.
@@ -344,6 +441,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
             .and_then(|r| r.author.as_ref())
             .map(|a| a.id),
         own: Some(cx.own),
+        spoilers_shown: cx.spoilers_shown,
     };
     let mut out = RowLayout {
         height: 0.0,
@@ -361,6 +459,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         failure: None,
         cancel: None,
         edit: None,
+        edit_files: None,
     };
     let when = time::format_when(msg.created_at, cx.now);
     let mut stack = Stack {
@@ -425,6 +524,10 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         if reply.is_some() {
             stack.add(0.0, 20.0, 2.0);
         }
+        let forward = msg.forward.as_ref().map(|forward| {
+            stack.add(0.0, 20.0, 2.0);
+            ForwardLine::layout(ui, forward, cx.now, column)
+        });
         let status = cx.send.as_ref().map(|s| status_block(ui, s, c));
         // The author's role colour where the theme reads it, else the
         // text colour and the role's dot (GEL-321).
@@ -440,6 +543,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
             time: Block::single(ui, &when, TIME, c.muted),
             status,
             reply,
+            forward,
         });
         stack.add(0.0, 21.0, 0.0);
     } else if cx.send.is_none() {
@@ -453,6 +557,15 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
     let link_only = attachments::hides_link_text(&msg.content, &msg.previews);
     if let Some(draft) = cx.edit {
         let editor = edit_field_height(ui, draft, column);
+        let files = cx
+            .edit_files
+            .filter(|_| !msg.attachments.is_empty())
+            .map(|edit| {
+                let can_mark = cx.can_mark;
+                let purpose = Purpose::Edit { edit, can_mark };
+                FileChips::layout(ui, &msg.attachments, purpose, column)
+            });
+        let chips = files.as_ref().map_or(0.0, |files| 6.0 + files.height());
         // Form: margin-top 4, gap 6, then the actions line: its buttons
         // (padding 4, 12px/1.5) make it 26 tall; an error line above it.
         let error = if cx.edit_error.is_some() {
@@ -462,9 +575,10 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         };
         // The `@…` suggestions above the field, with the same gap.
         let list = list_space(cx.edit_suggestions.len());
-        let h = list + editor + 6.0 + error + 26.0;
+        let h = list + editor + chips + 6.0 + error + 26.0;
         let top = stack.add(4.0, h, 0.0);
         out.edit = Some((top + list, editor));
+        out.edit_files = files;
     } else if let Some(poll) = &cx.poll {
         let rights = poll::Rights {
             actions: cx.actions && !cx.pending(),
@@ -486,7 +600,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
             column,
             &mentions,
             cx.revealed,
-            msg.edited_at.is_some(),
+            msg.edited_at,
         );
         let top = stack.add(laid.margin_top, laid.height, laid.margin_bottom);
         out.content = Some((top, laid));
@@ -552,13 +666,19 @@ fn add_extras(ui: &Ui, cx: &RowCx, out: &mut RowLayout, stack: &mut Stack, colum
         cx.call,
         &msg.attachments,
         column,
-        cx.uploads.as_deref(),
-        (cx.mine && !cx.pending()).then_some(msg.id),
+        attachments::Around {
+            uploads: cx.uploads.as_deref(),
+            editable: (cx.mine && !cx.pending() && msg.forward.is_none()).then_some(msg.id),
+            spoilers_shown: cx.spoilers_shown,
+            small: false,
+        },
     ) {
         let top = stack.add(6.0, media.height, 0.0);
         out.media = Some((top, media));
     }
-    if let Some(previews) = attachments::layout_previews(ui, &msg.previews, column) {
+    if let Some(previews) =
+        attachments::layout_previews(ui, msg.id, &msg.previews, column, cx.spoilers_shown)
+    {
         let top = stack.add(6.0, previews.height, 0.0);
         out.previews = Some((top, previews));
     }
@@ -725,7 +845,7 @@ fn bar_action(item: &BarItem, message: Uuid, at: Rect, shift: bool) -> RowAction
     match item {
         BarItem::React { emoji, given } => RowAction::React(message, emoji.clone(), !given),
         BarItem::Picker => RowAction::Picker(message),
-        BarItem::Reply => RowAction::Reply(message),
+        BarItem::Reply => RowAction::Reply(message, shift),
         BarItem::Edit => RowAction::StartEdit(message),
         BarItem::Delete => RowAction::Delete(message, shift),
         BarItem::More => RowAction::Menu(message, at, MenuTarget::default()),
@@ -736,24 +856,52 @@ fn bar_id(row: egui::Id, item: &BarItem) -> egui::Id {
     row.with(("bar", item.key()))
 }
 
+/// What the reader may do with a message: its bar and its keys offer it.
+struct Offers {
+    react: bool,
+    reply: bool,
+    edit: bool,
+    delete: bool,
+    copy: bool,
+}
+
+/// None for a message on its way, being edited, or only looked at.
+fn offers(cx: &RowCx) -> Option<Offers> {
+    if !cx.actions || cx.pending() || cx.edit.is_some() {
+        return None;
+    }
+    let offers = Offers {
+        react: cx.can_react,
+        reply: cx.can_send,
+        edit: cx.mine && cx.can_send && cx.msg.text_editable(),
+        delete: cx.can_delete,
+        copy: !cx.msg.content.is_empty(),
+    };
+    let any = offers.react || offers.reply || offers.edit || offers.delete || offers.copy;
+    any.then_some(offers)
+}
+
+/// What `key` on the focused message asks for, if the message offers it.
+pub fn key_action(cx: &RowCx, key: MessageKey) -> Option<RowAction> {
+    let offers = offers(cx)?;
+    let id = cx.msg.id;
+    let (offered, action) = match key {
+        MessageKey::Reply { quiet } => (offers.reply, RowAction::Reply(id, quiet)),
+        MessageKey::Edit => (offers.edit, RowAction::StartEdit(id)),
+        MessageKey::React => (offers.react, RowAction::Picker(id)),
+        MessageKey::Copy => (offers.copy, RowAction::Copy(id)),
+        MessageKey::Delete { skip } => (offers.delete, RowAction::Delete(id, skip)),
+    };
+    offered.then_some(action)
+}
+
 /// The hover bar's buttons for this row (`MessageRow.tsx` actions).
 pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
-    if !cx.actions {
+    let Some(offers) = offers(cx) else {
         return Vec::new();
-    }
-    let editing = cx.edit.is_some();
-    let can_react = cx.can_react && !cx.pending() && !editing;
-    let can_reply = cx.can_send && !cx.pending() && !editing;
-    let show_edit = cx.mine && cx.can_send && !cx.pending() && !editing && cx.msg.text_editable();
-    let show_delete = cx.can_delete && !cx.pending() && !editing;
-    let has_menu = !cx.pending()
-        && !editing
-        && (can_react || can_reply || show_edit || show_delete || !cx.msg.content.is_empty());
-    if !has_menu {
-        return Vec::new();
-    }
+    };
     let mut out = Vec::new();
-    if can_react {
+    if offers.react {
         // Three quick reactions lead the bar (GEL-177).
         for emoji in cx.quick {
             let given = cx
@@ -777,14 +925,14 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
             texts::reactions_add().to_owned(),
         ));
     }
-    if can_reply {
+    if offers.reply {
         out.push(BarButton {
             item: BarItem::Reply,
             label: texts::row_reply().to_owned(),
             tooltip: texts::row_reply_hint().to_owned(),
         });
     }
-    if show_edit {
+    if offers.edit {
         out.push(BarButton {
             item: BarItem::Edit,
             label: texts::row_edit_label().to_owned(),
@@ -793,7 +941,7 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
     }
     // Shift on my own message (GEL-177): between edit and more, so "more"
     // stays last and keeps its place as the menu's anchor.
-    if cx.shift && cx.mine && show_delete {
+    if cx.shift && cx.mine && offers.delete {
         out.push(BarButton {
             item: BarItem::Delete,
             label: common::delete().to_owned(),
@@ -819,8 +967,13 @@ pub fn bar_ids(cx: &RowCx) -> Vec<egui::Id> {
         .collect()
 }
 
+/// The characters of a message a screen reader says as the focus lands on it
+/// (`excerpt.ts` `CHARS_MAX`).
+const SPOKEN_MAX: usize = 200;
+
 /// What a screen reader says for the message (`MessageRow.tsx`'s article):
-/// its name, the author and the time (or the send state), and its text.
+/// its name, the author and the time (or the send state), and its text, cut
+/// at [`SPOKEN_MAX`] characters.
 pub fn spoken(cx: &RowCx, layout: &RowLayout) -> (String, String) {
     let when = match &cx.send {
         Some(send) => send.status().to_owned(),
@@ -830,14 +983,18 @@ pub fn spoken(cx: &RowCx, layout: &RowLayout) -> (String, String) {
         return (line.spoken(cx.msg, &when), String::new());
     }
     let who = cx.msg.author.shown_name().to_owned();
-    if cx.poll.is_some() {
-        return (texts::row_article(&who, &when), cx.msg.content.clone());
+    let mut text = if cx.poll.is_some() {
+        cx.msg.content.clone()
+    } else {
+        let content = layout.content.as_ref();
+        content
+            .map(|(_, laid)| laid.visible_text())
+            .unwrap_or_default()
+    };
+    if let Some((end, _)) = text.char_indices().nth(SPOKEN_MAX) {
+        text.truncate(text[..end].trim_end().len());
+        text.push('…'); // i18n-ok
     }
-    let text = layout
-        .content
-        .as_ref()
-        .map(|(_, laid)| laid.visible_text())
-        .unwrap_or_default();
     (texts::row_article(&who, &when), text)
 }
 
@@ -898,6 +1055,8 @@ pub struct EditUi {
     list: suggest::List,
     /// Who was picked for a name (`to_wire`).
     pub picked: HashMap<String, Uuid>,
+    /// What saving the edit does to the files.
+    pub files: FileEdit,
     pub emoji_open: bool,
     /// The time to insert being asked for (GEL-338).
     pub time: Option<super::time_dialog::TimeDialog>,
@@ -954,6 +1113,8 @@ pub struct Painted {
     pub text_menu: bool,
     /// The address of a link in the text that was right-clicked.
     pub link_menu: Option<String>,
+    /// The attachment that was right-clicked.
+    pub file_menu: Option<Box<Attachment>>,
 }
 
 /// Paints the row into `rect` (its full width). `edit` is the editor's
@@ -1045,6 +1206,10 @@ pub fn paint(
             }
             y += 22.0;
         }
+        if let Some(forward) = &head.forward {
+            actions.extend(forward.paint(ui, id, pos2(x, y)).map(RowAction::Original));
+            y += 22.0;
+        }
         head.name.paint(ui.painter(), pos2(x, y));
         let mut tx = x + head.name.width() + 8.0;
         if let Some(color) = head.dot {
@@ -1090,6 +1255,16 @@ pub fn paint(
         let response = ui.interact(grect, id.with("gutter"), Sense::hover());
         Tooltip::new(&time::format_full(msg.created_at)).on_hover(&response, Side::Above);
     }
+    if cx.saved {
+        // In the row's margin, where it moves nothing.
+        let down = if layout.head.is_some() { 9.0 } else { 7.0 };
+        let mark = Rect::from_min_size(rect.min + vec2(5.0, down), Vec2::splat(12.0));
+        icons::paint(ui.painter(), Icon::Bookmark, mark.min, 12.0, c.accent);
+        let label = texts::bookmarks_title();
+        let response = ui.interact(mark, id.with("saved"), Sense::hover());
+        crate::widgets::announce(&response, egui::Role::Image, label);
+        Tooltip::new(label).on_hover(&response, Side::Above);
+    }
     let fade = |ui: &mut Ui, f: &mut dyn FnMut(&mut Ui)| {
         if sending {
             ui.scope(|ui| {
@@ -1102,6 +1277,7 @@ pub fn paint(
     };
     let mut link_menu = None;
     let mut card_menu = false;
+    let mut file_menu = None;
     if let Some(line) = &layout.system {
         let mark = Rect::from_min_size(
             pos2(rect.left() + cx.pad_x, top),
@@ -1149,16 +1325,26 @@ pub fn paint(
     }
     if let Some((y, media)) = &layout.media {
         let origin = pos2(x, top + y);
-        fade(ui, &mut |ui| {
-            if let Some(a) = media.paint(ui, cx.images, origin, id, &mut text) {
-                actions.push(RowAction::Media(a));
-            }
-        });
+        fade(
+            ui,
+            &mut |ui| match media.paint(ui, cx.images, origin, id, &mut text) {
+                Some(MediaAction::Menu(file)) => file_menu = Some(file),
+                Some(a) => actions.push(RowAction::Media(a.of(msg))),
+                None => {}
+            },
+        );
     }
     if let Some((y, previews)) = &layout.previews
-        && let Some(a) = previews.paint(ui, cx.images, pos2(x, top + y), id, &mut text)
+        && let Some(a) = previews.paint(
+            ui,
+            cx.images,
+            pos2(x, top + y),
+            id,
+            (cx.actions && cx.can_delete && !cx.pending()).then_some(msg.id),
+            &mut text,
+        )
     {
-        actions.push(RowAction::Media(a));
+        actions.push(RowAction::Media(a.of(msg)));
     }
     if let Some(y) = layout.invites
         && let Some(a) =
@@ -1263,7 +1449,8 @@ pub fn paint(
     }
     if let (Some((y, editor_h)), Some(edit), Some(drawn)) = (layout.edit, edit, cx.edit) {
         let rect = Rect::from_min_size(pos2(x, top + y), vec2(column, editor_h));
-        paint_editor(ui, cx, rect, edit, drawn.names, &mut actions);
+        let files = layout.edit_files.as_ref();
+        paint_editor(ui, cx, rect, edit, files, drawn.names, &mut actions);
     }
     // The hover bar sits over the row's top edge, above the previous row.
     if (hovered || menu_open)
@@ -1275,6 +1462,7 @@ pub fn paint(
         actions,
         text_menu: card_menu || text.is_some_and(|r| r.secondary_clicked()),
         link_menu,
+        file_menu,
     }
 }
 
@@ -1518,13 +1706,15 @@ pub fn edit_field_height(ui: &Ui, draft: Draft, width: f32) -> f32 {
     (lines * EDIT.line_px() + 18.0).clamp(50.75, 400.0)
 }
 
-/// The editor with its field at `rect`, its suggestions above it and its
-/// actions below.
+/// The editor with its field at `rect`, its suggestions above it, and the
+/// message's files and its actions below.
+#[allow(clippy::too_many_arguments)]
 fn paint_editor(
     ui: &mut Ui,
     cx: &RowCx,
     rect: Rect,
     edit: Editing,
+    files: Option<&FileChips>,
     names: Names,
     actions: &mut Vec<RowAction>,
 ) {
@@ -1540,7 +1730,10 @@ fn paint_editor(
         cx.edit_suggestions,
         error.is_some(),
         cx.me,
-        edit,
+        Editing {
+            ui: &mut *edit.ui,
+            ..edit
+        },
         names,
     ) {
         Some(EditKey::Save) => actions.push(RowAction::SaveEdit(id)),
@@ -1548,8 +1741,15 @@ fn paint_editor(
         None => {}
     }
     // "Esc bricht ab · Enter speichert" · Abbrechen · Speichern: the
-    // actions line starts 6 below the field; its text sits 4 below that.
+    // actions line starts 6 below the field or the files; its text sits 4
+    // below that.
     let mut line = rect.bottom() + 6.0;
+    if let Some(files) = files {
+        let at = pos2(rect.left(), line);
+        files.paint(ui, cx.images, at);
+        files.controls(ui, at, edit_id, &mut edit.ui.files);
+        line += files.height() + 6.0;
+    }
     if let Some(error) = error {
         let block = Block::single(ui, error, EDIT_ERROR, c.danger);
         block.paint(ui.painter(), pos2(rect.left(), line));
@@ -1681,11 +1881,14 @@ mod tests {
             own: crate::screens::chat::own_emoji::tests::none(),
             now: chrono::Utc::now(),
             revealed: &revealed,
+            spoilers_shown: false,
             copied: None,
             images: &images,
             call: super::super::player::tests::no_call(),
             reactions: Vec::new(),
             edit: None,
+            edit_files: None,
+            can_mark: false,
             edit_error: None,
             edit_suggestions: &suggest::NONE,
             highlight: 0.0,
@@ -1698,6 +1901,7 @@ mod tests {
             pad_x: PAD_X,
             invites: Vec::new(),
             author_role: None,
+            saved: false,
         };
         // Three quick reactions lead the bar (GEL-177).
         assert_eq!(bar_buttons(&cx).len(), 7);
@@ -1767,11 +1971,14 @@ mod tests {
                 own: crate::screens::chat::own_emoji::tests::none(),
                 now: chrono::Utc::now(),
                 revealed: &self.revealed,
+                spoilers_shown: false,
                 copied: None,
                 images: &self.images,
                 call: super::super::player::tests::no_call(),
                 reactions: Vec::new(),
                 edit: None,
+                edit_files: None,
+                can_mark: false,
                 edit_error: None,
                 edit_suggestions: &suggest::NONE,
                 highlight: 0.0,
@@ -1784,6 +1991,7 @@ mod tests {
                 pad_x: PAD_X,
                 invites: Vec::new(),
                 author_role: None,
+                saved: false,
             }
         }
     }
@@ -2034,11 +2242,14 @@ mod tests {
                     own: crate::screens::chat::own_emoji::tests::none(),
                     now: chrono::Utc::now(),
                     revealed: &revealed,
+                    spoilers_shown: false,
                     copied: None,
                     images: &images,
                     call: super::super::player::tests::no_call(),
                     reactions: Vec::new(),
                     edit: Some(plain_names.of(draft)),
+                    edit_files: None,
+                    can_mark: false,
                     edit_error: error,
                     edit_suggestions: &suggest::NONE,
                     highlight: 0.0,
@@ -2051,6 +2262,7 @@ mod tests {
                     pad_x: PAD_X,
                     invites: Vec::new(),
                     author_role: None,
+                    saved: false,
                 };
                 heights.push(layout(ui, &cx, 600.0).edit.expect("editor"));
             }
@@ -2143,6 +2355,7 @@ mod tests {
                         own: crate::screens::chat::own_emoji::tests::none(),
                         now: chrono::Utc::now(),
                         revealed: &revealed,
+                        spoilers_shown: false,
                         copied: None,
                         images: &images,
                         call: super::super::player::tests::no_call(),
@@ -2155,6 +2368,8 @@ mod tests {
                             }
                             .of(&state.draft),
                         ),
+                        edit_files: None,
+                        can_mark: false,
                         edit_error: None,
                         edit_suggestions: &suggestions,
                         quick: &[],
@@ -2167,6 +2382,7 @@ mod tests {
                         uploads: None,
                         actions: true,
                         author_role: None,
+                        saved: false,
                     };
                     let laid = layout(ui, &cx, 600.0);
                     let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(600.0, laid.height));
@@ -2494,11 +2710,14 @@ mod tests {
                     own: crate::screens::chat::own_emoji::tests::none(),
                     now: chrono::Utc::now(),
                     revealed: &revealed,
+                    spoilers_shown: false,
                     copied: None,
                     images: &images,
                     call: super::super::player::tests::no_call(),
                     reactions: Vec::new(),
                     edit: None,
+                    edit_files: None,
+                    can_mark: false,
                     edit_error: None,
                     edit_suggestions: &suggest::NONE,
                     quick: &[],
@@ -2511,6 +2730,7 @@ mod tests {
                     uploads: None,
                     actions: true,
                     author_role: None,
+                    saved: false,
                 };
                 let row = layout(ui, &cx, 600.0);
                 laid.push(row.content.map(|(_, text)| text.height));
@@ -2528,13 +2748,7 @@ mod tests {
     fn a_refused_gif_says_why() {
         let mut p =
             gelabber_client::PendingMessage::new(Uuid::nil(), String::new(), chrono::Utc::now());
-        p.gif = Some(gelabber_client::PickedGif {
-            pick: gelabber_client::GifPick {
-                slug: "hello-hi-662--kgmD1VZja".into(),
-                query: "hallo".into(),
-            },
-            gif: None,
-        });
+        p.gif = Some(super::super::gif::tests::picked());
         p.status = failed(gelabber_client::ApiError::Api {
             status: 422,
             code: "validation_failed".into(),
@@ -2604,6 +2818,7 @@ mod tests {
             data: Default::default(),
             description: None,
             voice: None,
+            spoiler: false,
         }];
         p.status = failed(gelabber_client::ApiError::Api {
             status: 422,
@@ -2824,11 +3039,14 @@ mod tests {
                         own: crate::screens::chat::own_emoji::tests::none(),
                         now: chrono::Utc::now(),
                         revealed,
+                        spoilers_shown: false,
                         copied: None,
                         images,
                         call: super::super::player::tests::no_call(),
                         reactions: Vec::new(),
                         edit: None,
+                        edit_files: None,
+                        can_mark: false,
                         edit_error: None,
                         edit_suggestions: &suggest::NONE,
                         highlight: 0.0,
@@ -2841,6 +3059,7 @@ mod tests {
                         pad_x: PAD_X,
                         invites: Vec::new(),
                         author_role: None,
+                        saved: false,
                     };
                     let laid = layout(ui, &cx, 600.0);
                     let rect = Rect::from_min_size(ui.cursor().min, vec2(600.0, laid.height));

@@ -1,25 +1,13 @@
-// Which words of a hit the search matched. The server searches with
-// `websearch_to_tsquery('simple', q)` (messages/workflows.rs): whole words,
-// any case, `"…"` for a phrase, `-word` to leave out and `or` between
-// alternatives. A word here is a run of letters and digits, as the parser
-// splits text.
+// Marks the words of a hit the search matched. Which words those are the
+// server says (`matched`), as only it knows the word forms: "Snack" finds
+// "Snacks". A word here is a run of letters and digits.
 
 const WORD = /[\p{L}\p{N}]+/gu;
 
-/** The words of `q` a hit can contain, lower-cased. */
-export function searchTerms(q: string): string[] {
-  const terms = new Set<string>();
-  for (const token of q.replace(/"/g, " ").split(/\s+/)) {
-    if (!token || token.startsWith("-") || token.toLowerCase() === "or")
-      continue;
-    for (const [word] of token.matchAll(WORD)) terms.add(word.toLowerCase());
-  }
-  return [...terms];
-}
-
 export type MarkedRun = { text: string; match: boolean };
 
-/** `text` in runs, `match` where one of `terms` stands as a whole word. */
+/** `text` in runs, `match` where one of `terms` (lower-cased) stands as a whole
+ * word. */
 export function markMatches(
   text: string,
   terms: readonly string[],

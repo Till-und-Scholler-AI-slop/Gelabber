@@ -660,7 +660,7 @@ There is NO channel topic: the `Channel` type has no topic field and no header s
 | Name `h1` | 15px weight 650, letter-spacing −0.1px, line box 22.5, ellipsis |
 | Server name line | hidden on desktop (`index.css:350-352`; shown only ≤800px) |
 | Live pill (when someone in the server is live) | after the title, `margin-left:auto`; height 30, padding 0 4 0 6, gap 8, radius 15, border 1px (1.3 table), bg (1.3), 12px; contains "LIVE" badge (18 tall, padding 0 6, radius 9, `--lr-live`, `--lr-on-live` 700 10px, letter-spacing .4px) + link `"<names> in <channel> +<more>"` (`--lr-text`, ellipsis, underline on hover) + optional button "Zuschauen" (not in a call: joins and watches) / "Zum Kanal" (padding 2px 10px, border 1px `--lr-border-strong`, radius 13, `--lr-surface`, `--lr-text`, 650; hover `--lr-hover`) (`voice/LiveHint.tsx:72-90`). Then the search loses its auto margin (`chat.css:2009-2045`) |
-| Search field (text channels and DMs) | `margin-left:auto`; 200×30 (260 wide when focused or holding text, width animates 100ms); padding 0 10; gap 8; border 1px `--lr-border`; radius 7; bg `--lr-panel`; text 13px `--lr-muted`; `SearchIcon` 16px; input text `--lr-text`; placeholder "Suchen" in (1.3); hover/with text: icon/text `--lr-text`, border (1.3); focused: border (1.3); title "Wörter oder eine Phrase in Anführungszeichen" |
+| Search field (text channels and DMs) | `margin-left:auto`; 200×30 (260 wide when focused or holding text, width animates 100ms); padding 0 10; gap 8; border 1px `--lr-border`; radius 7; bg `--lr-panel`; text 13px `--lr-muted`; `SearchIcon` 16px; input text `--lr-text`; placeholder "Suchen" in (1.3); hover/with text: icon/text `--lr-text`, border (1.3); focused: border (1.3); title "Wörter, eine Phrase in Anführungszeichen oder Filter wie from: und has:" |
 | Shortcut hint | `kbd` "Strg F" (macOS "⌘ F"), right end of the field (margin-left auto), padding 0 5, border 1px `--lr-border`, radius 5, 11px weight 400 `--lr-muted` (stays muted on hover; `chat.css:1931-1939`; hidden ≤800px, `chat.css:1724`), line-height inherited 1.5 → 16.5 line box → kbd box 18.5 tall, centred in the 28px inner height; hidden while the field has text |
 | Bell (`NotificationSettingsDialog.tsx:311-329`) | `.lr-header-icon` 32×32, radius 7, `--lr-muted`; `BellIcon` 16 or `BellOffIcon` 16 when muted; title "Benachrichtigungen" / "Stummgeschaltet"; hover bg `--lr-hover` + `--lr-text` |
 | Member list toggle (`MemberPanel.tsx:24-40`) | `.lr-header-icon` 32×32, `UsersIcon` 18; while the panel is shown it has class `is-on` = bg `--lr-hover`, colour `--lr-text` permanently; title "Mitgliederliste ausblenden" / "Mitgliederliste einblenden" |
@@ -746,7 +746,7 @@ max(8, .24·d)).
 
 There are NO microphone / headphone buttons in the user panel. Mute, deafen, camera,
 share, Live and leave live in the call bar (section 10). The panel holds: profile
-button (it opens the account popover) and the settings gear. Since #570 there is no
+button (it opens the account popover), the saved messages and the settings gear. Since #570 there is no
 user-menu chevron: its entries are in the account popover.
 
 | Element | Spec |
@@ -757,10 +757,11 @@ user-menu chevron: its entries are in the account popover.
 | Avatar | 36px with presence dot (own presence for the viewed server, fallback online) and decoration; while a feedback reply is unread, the 8px accent `.unread-dot` at its top right (top and right −1px) with a 2px ring in the panel colour (`--lr-hover` while hovered or open) |
 | Name | 14px weight 600 `--lr-text`, line box 21, ellipsis |
 | Subtitle | margin-top 2; 11px `--lr-muted`, line box 16.5, ellipsis; text = "Online" / "Abwesend" / "Offline", plus `" · <status text>"` when set (`components/userPresence.ts:26-33`); while a reply is unread the button's name ends with ", neue Antwort auf dein Feedback" (sr-only) |
+| Saved (v0.24, GEL-120) | `.shell-icon-button` 30×36 left of the gear, once the account's bookmarks are read; `BookmarkIcon` 21px; title "Gespeichert"; opens the list (ui-chat §24.4). While a reminder is due: the 8px accent `.unread-dot`, 5 from the top and 2 from the right, with a 2px ring in the panel colour, and the name "Gespeichert, {n} Erinnerung(en) fällig". Folded it stands above the gear |
 | Settings | link styled `.shell-icon-button` 30×36 (height `--lr-control-md`), radius 7, `--lr-muted`, hover bg `--lr-hover` + `--lr-text`; `GearIcon` 21px; title "Einstellungen"; opens settings area "darstellung", in a call too |
 
 Geometry at 1280×800: panel x 64..287, y 744..800 (content 745..800, 55 tall).
-Profile button x 72..245. Its height is set by the TEXT, not the avatar:
+Profile button x 72..211, the saved messages x 215..245. Its height is set by the TEXT, not the avatar:
 name line box 21 (14px × 1.5) + 2 margin + subtitle line box 16.5 (11px × 1.5) = 39.5,
 + 2+2 padding = 43.5 → button y 750.75..794.25 (centred in 745..800). Avatar 36 is
 centred in it: x 74..110, y 754.5..790.5. Gear x 249..279, y 754.5..790.5. (At
@@ -878,7 +879,7 @@ The file has 61 icons (`Icons.tsx:21-580`); the rest belong to other areas.
 | Home sidebar | Gelabber; Keine Server. Erstelle einen über + in der Serverleiste oder öffne einen Einladungslink. |
 | Placeholder | Navigation wird geladen, Erneut versuchen, Wird geladen…, Die Kanäle konnten nicht geladen werden., Die Direktnachrichten konnten nicht geladen werden. |
 | DM sidebar | Direktnachrichten, Neue Nachricht, Noch keine Direktnachrichten., Unterhaltungen |
-| Header | Suchen, In dieser Unterhaltung suchen, Wörter oder eine Phrase in Anführungszeichen, Strg F, Benachrichtigungen, Stummgeschaltet, `Benachrichtigungen für <x>`, `… (stumm)`, Mitgliederliste, Mitgliederliste einblenden, Mitgliederliste ausblenden, Live, Zuschauen, Zum Kanal |
+| Header | Suchen, In dieser Unterhaltung suchen, Auf diesem Server suchen, In allen Direktnachrichten suchen, Wörter oder eine Phrase in Anführungszeichen, Strg F, Benachrichtigungen, Stummgeschaltet, `Benachrichtigungen für <x>`, `… (stumm)`, Mitgliederliste, Mitgliederliste einblenden, Mitgliederliste ausblenden, Live, Zuschauen, Zum Kanal |
 | Member panel | Mitglieder, Online, Abwesend, Offline, ` — ` (em dash between label and count), ` · Du`, `Profil von <Name>`, Live, `Live in <channel>`, einem Sprachkanal, Im Sprachkanal, `In <ch>`, `Stumm in <ch>`, `Taub in <ch>`, Stumm, Taub |
 | User panel | Online, Abwesend, Offline, `<presence> · <status>`, Einstellungen, Benutzermenü, Benutzerkonto, Profil bearbeiten, Feedback geben, Benutzermenü, neue Antwort auf dein Feedback, Instanz wechseln …, Abmelden, Dein Status, Statustext, Speichern, Speichert…, Gespeichert., Nicht gespeichert – erneut versuchen |
 

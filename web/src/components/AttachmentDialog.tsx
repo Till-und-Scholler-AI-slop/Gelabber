@@ -1,5 +1,5 @@
 // "Anhang bearbeiten" (GEL-307): the name of one file before it is sent,
-// and a picture's alt text.
+// whether it is a spoiler, and a picture's alt text.
 
 import { useId, useRef, useState } from "react";
 
@@ -20,9 +20,11 @@ import {
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
+import { isSpoiler, setSpoiler } from "../messages/spoilers.ts";
 import { AltTextField } from "./AltTextField.tsx";
 import { Modal } from "./Modal.tsx";
 import { Button } from "./ui/Button.tsx";
+import { Checkbox } from "./ui/Checkbox.tsx";
 import { fieldDescription } from "./ui/fieldDescription.ts";
 import { FormField } from "./ui/FormField.tsx";
 import { Input } from "./ui/Input.tsx";
@@ -47,6 +49,7 @@ export function AttachmentDialog({
   const currentAlt = altTextOf(file) ?? "";
   const [name, setName] = useState(current);
   const [alt, setAlt] = useState(() => withoutControls(currentAlt));
+  const [spoiler, setSpoilerMark] = useState(() => isSpoiler(file));
   const typed = typedName(current, name);
   const error =
     "name" in typed
@@ -59,6 +62,7 @@ export function AttachmentDialog({
     if (!valid || !("name" in typed)) return;
     setFileName(file, typed.name);
     if (preview) setAltText(file, alt);
+    setSpoiler(file, spoiler);
     onClose();
   };
   // Once: coming back to the window must not select the half-typed name.
@@ -68,7 +72,11 @@ export function AttachmentDialog({
       open
       onClose={onClose}
       title={t("composer.editFile")}
-      dirty={name !== current || alt.trim() !== currentAlt}
+      dirty={
+        name !== current ||
+        alt.trim() !== currentAlt ||
+        spoiler !== isSpoiler(file)
+      }
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
@@ -121,6 +129,11 @@ export function AttachmentDialog({
             onSubmit={save}
           />
         ) : null}
+        <Checkbox
+          label={t("attachment.markSpoiler")}
+          checked={spoiler}
+          onChange={(event) => setSpoilerMark(event.target.checked)}
+        />
       </form>
     </Modal>
   );

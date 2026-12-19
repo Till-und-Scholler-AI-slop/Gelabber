@@ -54,7 +54,7 @@ pub fn reach(
         blocks
             .iter()
             .flat_map(|b| b.inline_runs())
-            .any(|r| holds(r, word))
+            .any(|r| holds(&r, word))
     };
     let everyone = names(&Inline::Everyone);
     if !everyone && !names(&Inline::Here) {

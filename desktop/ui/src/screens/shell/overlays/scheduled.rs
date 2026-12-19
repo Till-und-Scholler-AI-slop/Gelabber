@@ -4,8 +4,8 @@
 
 use egui::{Color32, Event, Key, Rect, Sense, Ui, Vec2, pos2, vec2};
 use gelabber_client::{
-    ApiError, ChannelKind, OpState, Permission, Scheduled, ScheduledChange, ScheduledFailure,
-    ScheduledTarget, State, Timestamp,
+    ApiError, Attachment, ChannelKind, OpState, Permission, Scheduled, ScheduledChange,
+    ScheduledFailure, ScheduledTarget, State, Timestamp,
 };
 use gelabber_i18n::{auth, blocks, chat as texts, common as words};
 use uuid::Uuid;
@@ -23,7 +23,7 @@ use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, space};
 use crate::widgets::{Button, Link, Modal, ModalWidth, hairline_h};
 
-const TEXT_ROWS: usize = 4;
+pub(super) const TEXT_ROWS: usize = 4;
 
 #[derive(Default)]
 pub struct ScheduledDialog {
@@ -70,7 +70,7 @@ impl Row {
             reply: m.reply_to.is_some(),
             content: m.content.clone(),
             text: mentions::readable(&plain, &mentions::names(&place.names.members), channels),
-            files: m.attachments.iter().map(|a| a.shown_name()).collect(),
+            files: m.attachments.iter().map(file_name).collect(),
             failure: m.failure.map(reason),
             send_at: m.send_at,
             sendable: m.channel_id.is_some(),
@@ -89,6 +89,15 @@ impl Row {
             Some(OpState::Failed(error)) => refusal(error),
             _ => None,
         }
+    }
+}
+
+fn file_name(file: &Attachment) -> String {
+    let name = file.shown_name();
+    if file.spoiler {
+        format!("{name} · {}", gelabber_i18n::chat::attachment_spoiler())
+    } else {
+        name
     }
 }
 
@@ -396,7 +405,7 @@ fn take_escape(ctx: &egui::Context) -> Option<Event> {
     })
 }
 
-fn muted(ui: &mut Ui, words: &str) {
+pub(super) fn muted(ui: &mut Ui, words: &str) {
     let color = Theme::of(ui.ctx()).c.muted;
     let width = ui.available_width();
     say(
@@ -407,14 +416,14 @@ fn muted(ui: &mut Ui, words: &str) {
 }
 
 /// Paints `block`, which a screen reader reads as `words`.
-fn say(ui: &mut Ui, block: &Block, words: &str) {
+pub(super) fn say(ui: &mut Ui, block: &Block, words: &str) {
     let size = vec2(ui.available_width(), block.height());
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     block.paint(ui.painter(), rect.min);
     crate::widgets::announce(&response, egui::Role::Label, words);
 }
 
-fn rule(ui: &mut Ui) {
+pub(super) fn rule(ui: &mut Ui) {
     let theme = Theme::of(ui.ctx());
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 25.0), Sense::hover());
     hairline_h(ui.painter(), &theme, rect.x_range(), rect.center().y);
@@ -522,7 +531,7 @@ fn head(ui: &mut Ui, row: &Row, act: &mut Option<Act>) {
     crate::widgets::announce(&response, egui::Role::Label, &row.when);
 }
 
-fn with_icon(ui: &mut Ui, icon: Icon, words: &str, color: Color32) {
+pub(super) fn with_icon(ui: &mut Ui, icon: Icon, words: &str, color: Color32) {
     let width = ui.available_width();
     let block = common::line(ui, words, text::META, color, width - 18.0);
     let (rect, response) = ui.allocate_exact_size(vec2(width, block.height()), Sense::hover());
@@ -532,7 +541,7 @@ fn with_icon(ui: &mut Ui, icon: Icon, words: &str, color: Color32) {
     crate::widgets::announce(&response, egui::Role::Label, words);
 }
 
-fn danger(ui: &mut Ui, words: &str) {
+pub(super) fn danger(ui: &mut Ui, words: &str) {
     const STYLE: TextStyle = TextStyle::new(12.0, 500.0, 1.4);
     let color = Theme::of(ui.ctx()).c.danger;
     let width = ui.available_width();

@@ -5,7 +5,7 @@
 import type { SessionStamp } from "../auth/scope.ts";
 import type { User } from "../auth/types.ts";
 import { randomUuid } from "../lib/uuid.ts";
-import { reportServerVersion, useServerPolls } from "../serverVersion.ts";
+import { reportServerVersion } from "../serverVersion.ts";
 import { isUser, reportMalformed } from "./shapes.ts";
 
 export type FieldCode =
@@ -36,7 +36,7 @@ export type FieldCode =
   /** A time that has to lie ahead, such as a measure's end (GEL-176). */
   | "past"
   /** A scheduled message's time under a minute or over 30 days ahead
-   * (GEL-96). */
+   * (GEL-96); a reminder's gone by or over a year ahead (GEL-120). */
   | "too_soon"
   | "too_late"
   /** A name only the operators' conversation may carry: one ending in
@@ -49,7 +49,10 @@ export type FieldCode =
   /** A poll with fewer than two answers or more than ten (GEL-90). */
   | "count"
   /** A vote after the end of its poll (GEL-90). */
-  | "ended";
+  | "ended"
+  /** A poll, a line of the server's own, a message only its author reads, or
+   * one of a direct message that is closed to the user (GEL-151). */
+  | "not_forwardable";
 
 export type FieldErrors = Partial<Record<string, FieldCode>>;
 
@@ -126,6 +129,10 @@ export type ApiErrorCode =
   | "gif_favourites_full"
   /** As many scheduled messages as an account may have (GEL-96). */
   | "scheduled_full"
+  /** The conversation pins as many messages as it may (GEL-116). */
+  | "pins_full"
+  /** As many saved messages as an account may have (GEL-120). */
+  | "bookmarks_full"
   | "accounts_full"
   | "role_hierarchy"
   | "permission_not_held"
@@ -593,6 +600,8 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "blocks_full",
   "gif_favourites_full",
   "scheduled_full",
+  "pins_full",
+  "bookmarks_full",
   "accounts_full",
   "role_hierarchy",
   "permission_not_held",
@@ -1006,13 +1015,8 @@ function rememberCsrf(payload: unknown): void {
   ) {
     csrfToken = payload.csrf_token;
     // Session answers name the server's version (GEL-283).
-    if ("server_version" in payload) {
+    if ("server_version" in payload)
       reportServerVersion(payload.server_version);
-      useServerPolls.setState(
-        "polls" in payload && payload.polls === true,
-        true,
-      );
-    }
   }
 }
 

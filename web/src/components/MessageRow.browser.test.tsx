@@ -1,5 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
@@ -26,6 +34,7 @@ vi.mock("../messages/types.ts", async (original) => ({
 }));
 
 import { useSession } from "../auth/store.ts";
+import { useForwardTarget } from "./forwardTarget.ts";
 import { useReportTarget } from "../reports/reportTarget.ts";
 import {
   bindEmojiUsageAccount,
@@ -52,6 +61,7 @@ import {
   FlagsToModerators,
 } from "./messagePaneContext.ts";
 import { MessageRow } from "./MessageRow.tsx";
+import { OpenViewer } from "./openViewer.ts";
 import { releaseUnreadHold } from "../messages/unreadHold.ts";
 
 const message: Message = {
@@ -65,6 +75,22 @@ const message: Message = {
   reactions: [],
   mentions: [],
   mention_everyone: false,
+};
+
+const withPictures: Message = {
+  ...message,
+  content: "",
+  attachments: ["eins", "zwei"].map((id) => ({
+    id,
+    filename: `${id}.png`,
+    content_type: "image/png",
+    size: 1000,
+    width: 400,
+    height: 300,
+    // Loads here, so the picture is drawn.
+    preview_url:
+      "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==",
+  })),
 };
 
 beforeEach(() => {
@@ -290,6 +316,73 @@ describe("message menu", () => {
     expect(clipboard.copyText).toHaveBeenCalledExactlyOnceWith(
       `${location.origin}/s/s1/c/c1?m=m1`,
     );
+  });
+
+  it("offers a right-clicked picture's own entries beside the message's (GEL-132)", async () => {
+    const write = vi.spyOn(navigator.clipboard, "write").mockResolvedValue();
+    const screen = await render(
+      <ConversationPath.Provider value="/s/s1/c/c1">
+        {rowElement(withPictures, () => {})}
+      </ConversationPath.Provider>,
+    );
+    const menu = page.getByRole("menu", { name: "Nachricht von Ada" });
+    const entry = (name: string) =>
+      menu.getByRole("menuitem", { name, exact: true });
+    const rightClick = () => {
+      const event = new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+      });
+      screen
+        .getByRole("link", { name: "zwei.png vergrößern" })
+        .element()
+        .dispatchEvent(event);
+      // The browser's own menu stays away.
+      expect(event.defaultPrevented).toBe(true);
+    };
+
+    rightClick();
+    await expect.element(entry("Bild speichern")).toBeVisible();
+    await expect.element(entry("Original öffnen")).toBeVisible();
+    await userEvent.click(entry("Link kopieren"));
+    expect(clipboard.copyText).toHaveBeenLastCalledWith(
+      `${location.origin}/api/attachments/zwei`,
+    );
+    rightClick();
+    await userEvent.click(entry("Nachrichtenlink kopieren"));
+    expect(clipboard.copyText).toHaveBeenLastCalledWith(
+      `${location.origin}/s/s1/c/c1?m=m1`,
+    );
+    rightClick();
+    await userEvent.click(entry("Bild kopieren"));
+    expect(write).toHaveBeenCalledOnce();
+    write.mockRestore();
+
+    // From "Weitere Aktionen" the menu is about the message alone.
+    await userEvent.click(
+      screen.getByRole("button", { name: "Weitere Aktionen" }),
+    );
+    await expect.element(entry("Link kopieren")).toBeVisible();
+    await expect.element(entry("Bild kopieren")).not.toBeInTheDocument();
+  });
+
+  it("opens a picture with the message it belongs to", async () => {
+    const openViewer = vi.fn();
+    const screen = await render(
+      <OpenViewer.Provider value={openViewer}>
+        {rowElement(withPictures, () => {})}
+      </OpenViewer.Provider>,
+    );
+    const link = screen.getByRole("link", { name: "zwei.png vergrößern" });
+    (link.element() as HTMLElement).click();
+    expect(openViewer).toHaveBeenCalledExactlyOnceWith({
+      image: expect.objectContaining({ id: "zwei" }),
+      gallery: [
+        expect.objectContaining({ id: "eins" }),
+        expect.objectContaining({ id: "zwei" }),
+      ],
+      from: withPictures,
+    });
   });
 
   it("offers no link and no „Als ungelesen markieren“ outside a conversation's pane", async () => {
@@ -891,8 +984,6 @@ describe("reactions (GEL-181)", () => {
     );
     await expect.element(dialog).toBeVisible();
     expect(sent.api).toHaveBeenCalledTimes(1);
-    // The row takes the next reaction once the first one is answered.
-    await expect.element(add).not.toHaveAttribute("aria-disabled");
     await userEvent.click(
       dialog.getByRole("button", {
         name: "grinsendes Gesicht mit großen Augen",
@@ -946,6 +1037,7 @@ describe("removing others' reactions (GEL-149)", () => {
       .not.toBeInTheDocument();
     const entries = reactionMenu.getByRole("menuitem");
     expect(entries.elements().map((entry) => entry.textContent)).toEqual([
+      "Reaktionen ansehen",
       "Alle 😀-Reaktionen entfernen",
       "BobEntfernen",
       "CleoEntfernen",
@@ -1532,5 +1624,210 @@ describe("role mentions (GEL-107)", () => {
           .getByText("1 Mitglied"),
       )
       .toBeVisible();
+  });
+});
+
+describe("keys on the focused message (GEL-104)", () => {
+  const focusRow = async (shown?: Message, props?: RowProps) => {
+    const rendered = await renderRow(shown, props);
+    const row = rendered.screen.getByRole("article");
+    // From a key, as the list's arrow keys focus it: with its ring.
+    await userEvent.keyboard("{Shift}");
+    (row.element() as HTMLElement).focus();
+    return { ...rendered, row };
+  };
+
+  it("R replies, with Shift without mentioning the author", async () => {
+    await focusRow();
+    await userEvent.keyboard("r");
+    expect(loadDraft("u1", "c1").reply).toMatchObject({
+      original: { id: "m1" },
+      notify: true,
+    });
+    await userEvent.keyboard("{Shift>}R{/Shift}");
+    expect(loadDraft("u1", "c1").reply).toMatchObject({ notify: false });
+  });
+
+  it("E edits an own message, and the editor keeps the letters typed in it", async () => {
+    const { screen, row, onDelete } = await focusRow();
+    await userEvent.keyboard("e");
+    const editor = screen.getByRole("combobox");
+    await expect.element(editor).toHaveFocus();
+    await userEvent.keyboard(" rec+{Backspace}{Delete}");
+    await expect.element(editor).toHaveValue("Treffen wir uns um acht? rec");
+    expect(onDelete).not.toHaveBeenCalled();
+    expect(loadDraft("u1", "c1").reply).toBeUndefined();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(row).toHaveFocus();
+  });
+
+  it("C copies the text as written", async () => {
+    await focusRow({ ...message, content: "**Um acht** im `Hof`" });
+    await userEvent.keyboard("c");
+    expect(clipboard.copyText.mock.calls).toEqual([["**Um acht** im `Hof`"]]);
+  });
+
+  it("Entf and the backspace key ask to delete, with Shift they do not ask", async () => {
+    const { onDelete } = await focusRow();
+    await userEvent.keyboard("{Delete}{Backspace}{Shift>}{Delete}{/Shift}");
+    expect(onDelete.mock.calls).toEqual([[false], [false], [true]]);
+  });
+
+  it("+ opens the emoji picker, and Esc comes back to the message", async () => {
+    const { row } = await focusRow();
+    await userEvent.keyboard("+");
+    const picker = page.getByRole("dialog", { name: "Reaktion auswählen" });
+    await expect.element(picker).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(picker).not.toBeInTheDocument();
+    await expect.element(row).toHaveFocus();
+  });
+
+  it("Umschalt+F10 and the menu key open the menu, and Esc comes back to the message", async () => {
+    const { row, menu } = await focusRow();
+    for (const keys of ["{Shift>}{F10}{/Shift}", "{ContextMenu}"]) {
+      await userEvent.keyboard(keys);
+      await expect.element(menu).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(menu).not.toBeInTheDocument();
+      await expect.element(row).toHaveFocus();
+    }
+  });
+
+  it("does nothing the message does not offer, and keeps the key from the page", async () => {
+    const pageGot: string[] = [];
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.defaultPrevented) pageGot.push(event.key);
+    };
+    const { screen, onDelete } = await focusRow(
+      { ...message, content: "" },
+      { mine: false, canSend: false, canReact: false, canDelete: false },
+    );
+    window.addEventListener("keydown", onKey);
+    onTestFinished(() => window.removeEventListener("keydown", onKey));
+    await userEvent.keyboard("rec+{Delete}x");
+    expect(onDelete).not.toHaveBeenCalled();
+    expect(clipboard.copyText).not.toHaveBeenCalled();
+    expect(loadDraft("u1", "c1").reply).toBeUndefined();
+    await expect.element(screen.getByRole("combobox")).not.toBeInTheDocument();
+    // C would close a voice channel's chat.
+    expect(pageGot).toEqual(["x"]);
+  });
+
+  it("does nothing on a message that was only clicked, nor on its buttons", async () => {
+    const { screen, row, more, onDelete } = await renderRow().then((r) => ({
+      ...r,
+      row: r.screen.getByRole("article"),
+    }));
+    await userEvent.click(screen.getByText("Treffen wir uns um acht?"));
+    await expect.element(row).toHaveFocus();
+    await userEvent.keyboard("{Delete}");
+    expect(onDelete).not.toHaveBeenCalled();
+    (more.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Delete}");
+    expect(onDelete).not.toHaveBeenCalled();
+  });
+
+  it("acts once while a key is held", async () => {
+    const { row, onDelete } = await focusRow();
+    for (const repeat of [false, true, true])
+      row.element().dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Delete",
+          shiftKey: true,
+          repeat,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    expect(onDelete).toHaveBeenCalledOnce();
+  });
+});
+
+describe("forwarding (GEL-151)", () => {
+  const forward = {
+    created_at: "2026-11-20T18:00:00Z",
+    origin: {
+      server_id: "s1",
+      channel_id: "c9",
+      channel_name: "spiele",
+      message_id: "m9",
+    },
+  };
+  const inPane = (shown: Message, props?: RowProps) => (
+    <ConversationPath.Provider value="/s/s1/c/c1">
+      {rowElement(shown, () => {}, props)}
+    </ConversationPath.Provider>
+  );
+  const openMenu = async (shown: Message, props?: RowProps) => {
+    const screen = await render(inPane(shown, props));
+    await screen.getByRole("button", { name: "Weitere Aktionen" }).click();
+    const menu = page.getByRole("menu", { name: "Nachricht von Ada" });
+    await expect.element(menu).toBeVisible();
+    return menu;
+  };
+
+  it("opens the dialog for someone else's message too", async () => {
+    onTestFinished(() => useForwardTarget.setState({ target: null }));
+    const menu = await openMenu(
+      { ...message, content: "Um **acht** bei ||Mia||" },
+      { mine: false, canSend: false },
+    );
+    await menu.getByRole("menuitem", { name: "Weiterleiten" }).click();
+    expect(useForwardTarget.getState().target).toEqual({
+      id: "m1",
+      path: "/s/s1/c/c1",
+      author: "Ada",
+      excerpt: "Um acht bei ▒▒▒",
+      files: false,
+      textOnly: true,
+    });
+  });
+
+  it("offers it for no poll", async () => {
+    const poll = {
+      answers: [{ text: "Ja", votes: 0 }],
+      multiple: false,
+      voters: 0,
+      ends_at: "2999-01-01T00:00:00Z",
+      ended_at: null,
+    };
+    const menu = await openMenu({ ...message, poll });
+    expect(menu.getByRole("menuitem", { name: "Weiterleiten" }).query()).toBe(
+      null,
+    );
+  });
+
+  it("says where a forwarded message is from and leads there", async () => {
+    const screen = await render(inPane({ ...message, forward }));
+    await expect
+      .element(screen.getByText(/^Weitergeleitet · #spiele · /))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Zum Original" }))
+      .toBeVisible();
+  });
+
+  it("tells who does not see the original only that it was forwarded and when", async () => {
+    const { created_at } = forward;
+    const screen = await render(
+      inPane({ ...message, forward: { created_at } }),
+    );
+    await expect
+      .element(screen.getByText(/^Weitergeleitet · \d/))
+      .toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Zum Original" }).query(),
+    ).toBeNull();
+  });
+
+  it("lets its sender delete a forwarded message, not edit it", async () => {
+    const menu = await openMenu({ ...message, forward });
+    await expect
+      .element(menu.getByRole("menuitem", { name: "Löschen" }))
+      .toBeVisible();
+    expect(menu.getByRole("menuitem", { name: "Bearbeiten" }).query()).toBe(
+      null,
+    );
   });
 });

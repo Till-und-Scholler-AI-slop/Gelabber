@@ -45,6 +45,7 @@ button.dm-peer-button:hover {
    place, Strg/⌘+F focuses it. */
 .lr-header-search {
   /* The frame, background and focus come from .ui-field-shell (#561). */
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -76,6 +77,33 @@ button.dm-peer-button:hover {
 .lr-header-search:focus-within,
 .lr-header-search[data-active] {
   width: 260px;
+}
+/* What can come next in the field (GEL-141), below it. */
+.lr-search-suggestions {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  width: min(280px, calc(var(--lr-100vw) - 120px));
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius);
+  background: var(--lr-elevated);
+  box-shadow: var(--lr-shadow-1);
+  color: var(--lr-text);
+  cursor: default;
+}
+.lr-search-day {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+}
+.lr-search-day > div:last-child {
+  display: flex;
+  gap: 4px;
+}
+.lr-search-day [type="submit"] {
+  margin-left: auto;
 }
 
 .lr-message-pane {
@@ -327,6 +355,16 @@ button.dm-peer-button:hover {
   height: 36px;
   margin-top: 2px;
 }
+/* Saved by the account (GEL-120), in the row's margin: it moves nothing. */
+.lr-message-saved {
+  position: absolute;
+  top: 9px;
+  left: 5px;
+  color: var(--lr-accent);
+}
+.lr-message-continued > .lr-message-saved {
+  top: 7px;
+}
 /* A grouped message's time sits in the avatar column, shown on hover or
    focus, so it costs no height. */
 .lr-message-gutter {
@@ -394,6 +432,15 @@ button.dm-peer-button:hover {
 button.lr-reply-header:hover .lr-reply-excerpt,
 button.lr-reply-header:focus-visible .lr-reply-excerpt {
   color: var(--lr-text);
+}
+.lr-forward-header {
+  cursor: default;
+}
+.lr-forward-header button {
+  flex-shrink: 0;
+  color: var(--lr-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .lr-message-highlight .lr-message-row {
   background: color-mix(in srgb, var(--lr-accent) 14%, transparent);
@@ -862,6 +909,83 @@ span.lr-md-codeblock {
   color: inherit;
   cursor: auto;
 }
+/* Around a code block: its frame and its tokens' own colours go as well. */
+.lr-md-spoiler.is-block {
+  display: block;
+  padding: 2px 8px;
+  margin: 4px 0;
+}
+.lr-md-spoiler.is-block:not(.lr-md-spoiler-shown) > * {
+  visibility: hidden;
+}
+
+/* A spoiler file, or the card of a link in a spoiler, until it is revealed
+   (components/SpoilerCover.tsx, GEL-112). */
+.lr-spoiler-cover {
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+}
+.lr-spoiler-cover :is(img, video) {
+  filter: blur(28px) brightness(0.7);
+  pointer-events: none;
+}
+.lr-spoiler-label {
+  font-weight: 700;
+}
+:is(
+    .lr-attachment-image,
+    .lr-attachment-media,
+    .overview-shared__picture,
+    .lr-shared-open
+  )
+  > .lr-spoiler-label {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgb(14 14 16 / 0.84);
+  color: #f2f2f2;
+  font-size: 13px;
+  line-height: 1.3;
+}
+.lr-attachment-file.lr-spoiler-cover > .lr-spoiler-label {
+  color: inherit;
+  font-size: inherit;
+}
+/* "+N" leaves the middle to the label. */
+.lr-spoiler-cover > .lr-attachment-more {
+  inset: 6px 6px auto auto;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgb(0 0 0 / 0.6);
+  font-size: 13px;
+}
+.lr-spoiler-file,
+.lr-preview-spoiler {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 100%;
+}
+:is(.lr-spoiler-file, .lr-preview-spoiler, .lr-picture):focus {
+  outline: none;
+}
+/* A button whose width has a percentage gives its parent no width. */
+.lr-picture:has(> .lr-spoiler-cover) {
+  width: 100%;
+}
+.lr-preview-spoiler:has(> .lr-spoiler-cover) {
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+}
+.lr-preview-spoiler > .lr-preview-remove {
+  position: static;
+}
 
 /* Link previews (components/LinkPreviews.tsx). */
 .lr-previews {
@@ -893,6 +1017,15 @@ span.lr-md-codeblock {
   gap: 2px;
 }
 .lr-preview-site {
+  font-size: 12px;
+  color: var(--lr-muted);
+}
+.lr-preview-author {
+  font-size: 12px;
+  color: color-mix(in srgb, var(--lr-text) 85%, var(--lr-muted));
+  overflow-wrap: anywhere;
+}
+.lr-preview-date {
   font-size: 12px;
   color: var(--lr-muted);
 }
@@ -929,6 +1062,30 @@ span.lr-md-codeblock {
   height: 100%;
   object-fit: cover;
 }
+/* Two images side by side; of three, the first beside the other two; four
+   as a square. */
+.lr-preview-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 100px;
+  gap: 4px;
+}
+.lr-preview-tile {
+  display: block;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--lr-radius-small);
+  cursor: zoom-in;
+}
+.lr-preview-tile:first-child:nth-last-child(3) {
+  grid-row: span 2;
+}
+.lr-preview-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 /* A banner, not a poster: a preview must not outgrow the message. */
 .lr-preview.is-large .lr-preview-image {
   width: 100%;
@@ -941,7 +1098,7 @@ span.lr-md-codeblock {
 @media (max-width: 640px) {
   /* Phones: a thumbnail beside the title, the full image in the lightbox. */
   .lr-preview,
-  .lr-preview.is-large:not(.is-video):not(.is-media) {
+  .lr-preview.is-large:not(.is-video):not(.is-media):not(.is-gallery) {
     grid-template-columns: minmax(0, 1fr) auto;
   }
   .lr-preview:has(.lr-preview-remove) {
@@ -1064,7 +1221,7 @@ button.lr-preview-video:focus-visible .lr-preview-play {
   color: var(--lr-muted);
   opacity: 0;
 }
-.lr-preview:hover .lr-preview-remove,
+:is(.lr-preview, .lr-preview-spoiler):hover .lr-preview-remove,
 .lr-preview-remove:focus-visible {
   opacity: 1;
 }
@@ -1349,6 +1506,62 @@ video.lr-preview-media {
 }
 .lr-message-edit .lr-draft-look {
   border: 1px solid transparent;
+}
+.lr-composer-attachments.lr-message-edit-files {
+  margin: 0;
+}
+.lr-composer-attachment.is-removed :is(img, p:first-child) {
+  opacity: 0.55;
+}
+/* Room for the checkbox's label beside a picture. */
+.lr-message-edit-files .lr-composer-attachment {
+  max-width: min(100%, 300px);
+}
+.lr-message-edit-spoiler.ui-choice-row {
+  gap: 6px;
+  margin-top: 2px;
+}
+.lr-message-edit-spoiler .ui-check {
+  width: 16px;
+  height: 16px;
+}
+.lr-message-edit-spoiler .ui-choice-text {
+  font-size: 12px;
+  font-weight: 400;
+}
+.lr-message-question {
+  display: grid;
+  gap: 10px;
+}
+.lr-message-excerpt {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--lr-radius);
+  background: var(--lr-surface);
+  font-size: 14px;
+}
+.lr-message-excerpt > p:not(.lr-message-excerpt-text) {
+  color: var(--lr-muted);
+  font-size: 12px;
+}
+.lr-message-excerpt strong {
+  color: var(--lr-text);
+  font-size: 14px;
+}
+.lr-message-excerpt-text {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.lr-delete-hint {
+  color: var(--lr-muted);
+  font-size: 12px;
+}
+/* No Shift key to hold. */
+@media (hover: none) and (pointer: coarse) {
+  .lr-delete-hint {
+    display: none;
+  }
 }
 .lr-message-edit-actions {
   display: flex;
@@ -1640,7 +1853,9 @@ video.lr-preview-media {
   height: var(--lr-100dvh);
   max-height: var(--lr-100dvh);
   margin: 0;
-  padding: 56px 16px 16px;
+  /* The bar's height: the picture starts under it. */
+  --lr-lightbox-bar: 56px;
+  padding: var(--lr-lightbox-bar) 16px 16px;
   border: 0;
   background: transparent;
   color: #fff;
@@ -1665,7 +1880,7 @@ video.lr-preview-media {
    the picture closes it. */
 .lr-lightbox-stage {
   position: absolute;
-  inset: 56px 0 0;
+  inset: var(--lr-lightbox-bar) 0 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1674,11 +1889,13 @@ video.lr-preview-media {
   touch-action: none;
   user-select: none;
 }
-.lr-lightbox-stage > img {
+.lr-lightbox-stage > :is(img, video) {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
   border-radius: var(--lr-radius);
+}
+.lr-lightbox-stage > img {
   transform-origin: center;
   cursor: zoom-in;
   will-change: transform;
@@ -1748,24 +1965,41 @@ video.lr-preview-media {
   inset: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 10px 16px;
+  gap: 8px;
+  padding: 8px 16px;
   font-size: 14px;
 }
-.lr-lightbox-bar > span:first-child {
+/* Who sent it and when over the file's name, each cut to its line. */
+.lr-lightbox-about {
   flex: 1;
   min-width: 0;
+  line-height: 1.35;
+}
+.lr-lightbox-about > p {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.lr-lightbox-bar a {
-  color: inherit;
-  text-decoration: underline;
-  text-underline-offset: 2px;
+.lr-lightbox-about time {
+  margin-left: 4px;
+  font-size: 12px;
+  color: rgb(255 255 255 / 0.75);
 }
-.lr-lightbox-bar button {
+.lr-lightbox-about > p + p {
+  font-size: 12px;
+}
+.lr-lightbox-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lr-lightbox-count {
+  margin-right: 8px;
+}
+.lr-lightbox-bar button,
+.lr-lightbox-bar a {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
   width: 40px;
@@ -1774,7 +2008,44 @@ video.lr-preview-media {
   background: rgb(255 255 255 / 0.12);
   color: inherit;
 }
-/* Holds the upload's bar at its bottom edge, as the text file's summary. */
+.lr-lightbox-bar button:hover,
+.lr-lightbox-bar a:hover {
+  background: rgb(255 255 255 / 0.24);
+}
+/* What copying came to, under the bar. */
+.lr-lightbox-said {
+  position: fixed;
+  top: var(--lr-lightbox-bar);
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 32px);
+  padding: 8px 12px;
+  border-radius: var(--lr-radius);
+  background: rgb(0 0 0 / 0.7);
+  color: #fff;
+  font-size: 14px;
+}
+.lr-lightbox-said:empty {
+  padding: 0;
+}
+/* A phone has no room for the buttons beside the sender: under it. */
+@media (max-width: 640px) {
+  .lr-lightbox {
+    --lr-lightbox-bar: 104px;
+  }
+  .lr-lightbox-bar {
+    flex-wrap: wrap;
+  }
+  .lr-lightbox-about {
+    flex-basis: calc(100% - 100px);
+  }
+  .lr-lightbox-actions {
+    order: 1;
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+/* Holds the upload's bar at its bottom edge. */
 .lr-attachment-file {
   position: relative;
   overflow: hidden;
@@ -1972,6 +2243,7 @@ video.lr-preview-media {
 }
 .lr-attachment-media figcaption {
   display: flex;
+  align-items: center;
   gap: 8px;
   min-width: 0;
   font-size: 12px;
@@ -1985,6 +2257,21 @@ video.lr-preview-media {
   color: var(--lr-text);
   font-weight: 600;
 }
+.lr-attachment-media figcaption > span {
+  flex-shrink: 0;
+}
+.lr-attachment-speed {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 0 6px;
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius-small);
+  font-variant-numeric: tabular-nums;
+}
+.lr-attachment-speed:hover {
+  background: var(--lr-hover);
+  color: var(--lr-text);
+}
 .lr-attachment-text {
   width: min(100%, 560px);
   border: 1px solid var(--lr-border);
@@ -1992,49 +2279,144 @@ video.lr-preview-media {
   background: var(--lr-panel);
   font-size: 13px;
 }
-.lr-attachment-text summary {
-  position: relative;
-  overflow: hidden;
-  border-radius: calc(var(--lr-radius) - 1px);
+.lr-attachment-text-head {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 7px 12px 7px 10px;
-  cursor: pointer;
+  border-bottom: 1px solid var(--lr-border);
 }
-.lr-attachment-text summary > svg {
+.lr-attachment-text-head > svg {
   flex-shrink: 0;
   color: var(--lr-accent-text);
 }
-.lr-attachment-text summary > span:first-of-type {
+.lr-attachment-text-head > span:first-of-type {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 600;
 }
-.lr-attachment-text summary > span:nth-of-type(2) {
+.lr-attachment-text-head > span:last-of-type {
   flex-shrink: 0;
   font-size: 11px;
   color: var(--lr-muted);
 }
-.lr-attachment-text pre {
-  max-height: 320px;
+.lr-attachment-text pre,
+.lr-text-lines {
   margin: 0;
-  padding: 10px 12px;
-  overflow: auto;
-  border-top: 1px solid var(--lr-border);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12.5px;
-  line-height: 1.45;
+  line-height: 18px;
   white-space: pre;
 }
-.lr-attachment-text > a,
-.lr-attachment-text-state {
-  display: block;
+.lr-attachment-text pre {
+  padding: 10px 12px 4px;
+  overflow-x: auto;
+}
+.lr-attachment-text-state,
+.lr-attachment-text-actions {
   padding: 6px 12px 8px;
   font-size: 12px;
   color: var(--lr-muted);
+}
+/* As high as the eight lines that come. */
+.lr-attachment-text-state.is-loading {
+  height: calc(8 * 18px + 14px);
+}
+.lr-attachment-text-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 14px;
+}
+.lr-attachment-text-actions > span {
+  margin-left: auto;
+}
+.lr-attachment-text-actions > :is(a, button):hover {
+  color: var(--lr-text);
+}
+@media (pointer: coarse) {
+  .lr-attachment-text-actions {
+    padding-block: 0;
+  }
+  .lr-attachment-text-actions > :is(a, button),
+  .lr-attachment-speed {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* A text file's full view (TextFileDialog.tsx): only its text scrolls. */
+.lr-text-file {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--lr-space-2);
+  min-height: 0;
+}
+.lr-text-file-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--lr-space-2) var(--lr-space-5);
+  min-height: var(--lr-control-md);
+}
+.lr-text-file-pane {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius);
+  background: var(--lr-panel);
+}
+.lr-text-file-pane > .lr-message-text {
+  margin: 0;
+  padding: 12px 16px;
+}
+.lr-text-lines {
+  --lr-gutter: calc(var(--lr-digits) * 1ch + 28px);
+  /* As wide as its longest line: the numbers stay in view beside all of it. */
+  width: max-content;
+  min-width: 100%;
+  padding-block: 10px;
+  counter-reset: line;
+}
+.lr-text-lines.is-wrapped {
+  width: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.lr-text-line {
+  display: block;
+  min-height: 18px;
+  padding: 0 12px 0 var(--lr-gutter);
+  counter-increment: line;
+}
+/* Generated, so a number is never selected or copied with its line. */
+.lr-text-line::before {
+  content: counter(line);
+  position: sticky;
+  left: 0;
+  display: inline-block;
+  width: var(--lr-gutter);
+  margin-left: calc(-1 * var(--lr-gutter));
+  padding: 0 14px 0 4px;
+  background: var(--lr-panel);
+  color: var(--lr-muted);
+  text-align: right;
+}
+/* Out of the line, so that a long word does not wrap to below its number. */
+.is-wrapped > * > .lr-text-line {
+  position: relative;
+}
+.is-wrapped > * > .lr-text-line::before {
+  position: absolute;
+  margin: 0;
 }
 
 /* Composer: one field holding attach, text and send. */
@@ -2442,7 +2824,7 @@ video.lr-preview-media {
   font-size: 13px;
   font-weight: 600;
 }
-.lr-composer-attachment p:last-child {
+.lr-composer-attachment p:last-of-type {
   font-size: 11px;
   color: var(--lr-muted);
 }
@@ -2721,7 +3103,7 @@ video.lr-preview-media {
   color: var(--lr-text);
   font-size: 13px;
 }
-.lr-reaction:hover:not(:disabled) {
+.lr-reaction:hover:not([aria-disabled="true"]) {
   border-color: color-mix(in srgb, var(--lr-border), var(--lr-text) 22%);
 }
 .lr-reaction.is-mine {
@@ -2737,7 +3119,6 @@ video.lr-preview-media {
     scale: 1.14;
   }
 }
-.lr-reaction:disabled,
 .lr-reaction[aria-disabled="true"],
 .lr-message-action[aria-disabled="true"] {
   opacity: 0.5;
@@ -2745,6 +3126,97 @@ video.lr-preview-media {
 .lr-reactions > .lr-reaction:last-child:not([aria-pressed]) {
   /* The inline add chip (no toolbar slot yet) stays quiet. */
   color: var(--lr-muted);
+}
+
+/* "View reactions" (GEL-100): the emoji on the left, their people beside. */
+.lr-reactors {
+  display: flex;
+  gap: 16px;
+  /* One height for every emoji, so nothing jumps between them. */
+  height: min(320px, calc(var(--lr-100dvh, 100dvh) * 0.5));
+}
+.lr-reactors-emoji,
+.lr-reactors-people {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.lr-reactors-emoji {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: 2px;
+  padding-inline-end: 8px;
+  border-inline-end: 1px solid var(--lr-border);
+}
+.lr-reactors-emoji > button {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  min-width: 64px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--lr-radius-sm);
+  color: var(--lr-muted);
+  font: var(--lr-type-ui);
+  cursor: pointer;
+}
+.lr-reactors-emoji > button:hover {
+  background: var(--lr-hover);
+}
+.lr-reactors-emoji > button[aria-selected="true"] {
+  background: var(--lr-selected);
+  color: var(--lr-text);
+}
+.lr-reactors-emoji > button:focus-visible {
+  outline-offset: -2px;
+}
+.lr-reactors-emoji img {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+}
+.lr-reactors-emoji > button > span:first-child {
+  font-size: 18px;
+}
+.lr-reactors-people {
+  flex: 1;
+  min-width: 0;
+  outline: none;
+}
+.lr-reactors-people li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lr-reactors-person {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px 8px;
+  border-radius: var(--lr-radius-sm);
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+button.lr-reactors-person {
+  cursor: pointer;
+}
+button.lr-reactors-person:hover {
+  background: var(--lr-hover);
+}
+button.lr-reactors-person:focus-visible {
+  outline-offset: -2px;
+}
+span.lr-reactors-person {
+  color: var(--lr-muted);
+}
+/* A former member has no picture: the names stay in line. */
+.lr-reactors-gone {
+  flex-shrink: 0;
+  width: 32px;
 }
 
 /* A run of messages by someone the user blocks (#565). */
@@ -2792,11 +3264,51 @@ video.lr-preview-media {
 /* One quiet line above the hits, no second search field (#377). */
 .lr-search-summary {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 10px 20px 0;
   color: var(--lr-muted);
   font-size: 12px;
+}
+.lr-search-summary > .ui-chip-group:last-child {
+  margin-left: auto;
+}
+/* A filter that is set: its value, and a cross that drops it. */
+.lr-search-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 20px 0;
+  font-size: 12px;
+}
+.lr-search-filters > span {
+  display: inline-flex;
+  max-width: 100%;
+  border: 1px solid var(--lr-border-strong);
+  border-radius: var(--lr-radius-small);
+  color: var(--lr-text);
+}
+.lr-search-filters > span[data-set] {
+  border-color: var(--lr-accent);
+  background: var(--lr-selected);
+}
+.lr-search-filters button {
+  min-width: 0;
+  min-height: 26px;
+  padding: 0 8px;
+  overflow: hidden;
+  border-radius: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lr-search-filters button + button {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+}
+.lr-search-filters button:hover {
+  background: var(--lr-hover);
 }
 .lr-search-close {
   margin-left: auto;
@@ -2842,6 +3354,23 @@ video.lr-preview-media {
   font-size: 11px;
   color: var(--lr-muted);
 }
+.lr-search-hit > p:first-child > * {
+  flex-shrink: 0;
+}
+.lr-search-hit > p:first-child > strong,
+.lr-search-hit > p:first-child > .lr-search-place {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lr-search-place {
+  color: var(--lr-muted);
+}
+.lr-search-results .lr-blocked-fold {
+  padding: 10px 12px;
+}
 .lr-search-hit > p:nth-child(2) {
   margin-top: 2px;
   white-space: pre-wrap;
@@ -2856,6 +3385,65 @@ video.lr-preview-media {
 }
 .lr-search-hit:hover > span {
   color: var(--lr-accent-text);
+}
+.lr-search-files {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 0 12px 10px;
+}
+.lr-attachments.is-small {
+  width: 100%;
+  margin-top: 0;
+}
+.lr-attachments.is-small .lr-attachment-grid {
+  width: min(100%, 200px);
+}
+.lr-attachments.is-small .lr-attachment-image.is-unsized {
+  max-width: min(100%, 160px);
+  height: 160px;
+}
+.lr-search-files .lr-message-gif {
+  width: auto !important;
+  height: 100px !important;
+}
+.lr-search-files .lr-message-gif img {
+  width: auto;
+}
+/* A message of the pin list (GEL-116). */
+.lr-pin {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+}
+.lr-pin + .lr-pin {
+  border-top: 1px solid var(--lr-border);
+}
+.lr-pin > p:first-child {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 13px;
+}
+.lr-pin strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lr-pin time {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--lr-muted);
+}
+.lr-pin > .lr-composer-attachments {
+  margin: 4px 0 0;
+}
+.lr-pin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
 }
 /* The searched words, marked like a mention of you. */
 .lr-search-mark {
@@ -2923,6 +3511,16 @@ video.lr-preview-media {
   height: 32px;
   border-radius: var(--lr-radius);
   color: var(--lr-muted);
+}
+.lr-pins-toggle {
+  position: relative;
+}
+.lr-pins-toggle > .unread-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  margin: 0;
+  box-shadow: 0 0 0 2px var(--lr-bg);
 }
 .lr-header-icon:hover,
 .lr-header-icon.is-on {

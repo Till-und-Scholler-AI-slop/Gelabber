@@ -515,11 +515,17 @@ impl Images {
         self.cache.lock().bytes
     }
 
+    /// The text attachment as far as it is known; unlike [`Self::text`]
+    /// this fetches nothing.
+    pub fn peek_text(&self, url: &str) -> Option<TextState> {
+        self.texts.lock().get(url).cloned()
+    }
+
     /// A text attachment as text (`decodeText`); starts fetching it the
     /// first time.
     pub fn text(&self, ctx: &egui::Context, url: &str) -> TextState {
-        if let Some(state) = self.texts.lock().get(url) {
-            return state.clone();
+        if let Some(state) = self.peek_text(url) {
+            return state;
         }
         self.texts.lock().insert(url.to_owned(), TextState::Loading);
         self.loading.fetch_add(1, Ordering::AcqRel);
@@ -720,8 +726,9 @@ fn to_color(image: &image::RgbaImage) -> ColorImage {
     ColorImage::from_rgba_unmultiplied(size, image.as_raw())
 }
 
-/// One picture of `bytes`, scaled to `limit`.
-fn decode_still(bytes: &[u8], limit: &Limit) -> Option<ColorImage> {
+/// The picture of `bytes` at its own size, upright; an animation's first
+/// frame.
+pub fn decode_original(bytes: &[u8]) -> Option<image::DynamicImage> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
@@ -738,6 +745,12 @@ fn decode_still(bytes: &[u8], limit: &Limit) -> Option<ColorImage> {
     if let Some(orientation) = orientation {
         image.apply_orientation(orientation);
     }
+    Some(image)
+}
+
+/// One picture of `bytes`, scaled to `limit`.
+fn decode_still(bytes: &[u8], limit: &Limit) -> Option<ColorImage> {
+    let image = decode_original(bytes)?;
     let [w, h] = fitted(image.width(), image.height(), limit);
     let image = if [w, h] == [image.width(), image.height()] {
         image

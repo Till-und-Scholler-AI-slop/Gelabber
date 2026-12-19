@@ -55,6 +55,42 @@ impl UiScale {
     }
 }
 
+/// When a spoiler shows without a click (GEL-112).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Spoilers {
+    #[default]
+    Click,
+    /// On servers where the person has `manage_messages`.
+    Moderated,
+    Always,
+}
+
+impl Spoilers {
+    pub const ALL: [Self; 3] = [Self::Click, Self::Moderated, Self::Always];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Click => gelabber_i18n::settings::chat_spoilers_click(),
+            Self::Moderated => gelabber_i18n::settings::chat_spoilers_moderated(),
+            Self::Always => gelabber_i18n::settings::chat_spoilers_always(),
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Click => "click",
+            Self::Moderated => "moderated",
+            Self::Always => "always",
+        }
+    }
+
+    /// Whether spoilers need no click on a server where the person
+    /// `moderates`; a direct message has none.
+    pub fn shown(self, moderates: bool) -> bool {
+        self == Self::Always || (self == Self::Moderated && moderates)
+    }
+}
+
 /// Every device-local setting, with the web's defaults.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
@@ -63,6 +99,7 @@ pub struct Prefs {
     pub reduced_motion: bool,
     /// ":)" and its like are sent as emoji (GEL-344).
     pub emoticons: bool,
+    pub spoilers: Spoilers,
     pub audio_input_id: String,
     pub audio_output_id: String,
     pub video_input_id: String,
@@ -146,6 +183,10 @@ pub struct Prefs {
     /// `localStorage["gelabber.signOutUnasked"]`): a sign-out that loses
     /// nothing goes through without the question.
     pub sign_out_unasked: bool,
+    /// The header's search covers the open conversation alone, not the whole
+    /// server or all DMs (GEL-137; the web's
+    /// `localStorage["gelabber.search.conversationOnly"]`).
+    pub search_conversation_only: bool,
 }
 
 impl Default for Prefs {
@@ -155,6 +196,7 @@ impl Default for Prefs {
             compact_rooms: false,
             reduced_motion: false,
             emoticons: false,
+            spoilers: Spoilers::Click,
             audio_input_id: String::new(),
             audio_output_id: String::new(),
             video_input_id: String::new(),
@@ -203,6 +245,7 @@ impl Default for Prefs {
             notice_dismissed: None,
             trusted_domains: Vec::new(),
             sign_out_unasked: false,
+            search_conversation_only: false,
         }
     }
 }
@@ -223,6 +266,10 @@ impl Prefs {
             compact_rooms: b("compactRooms", d.compact_rooms),
             reduced_motion: b("reducedMotion", d.reduced_motion),
             emoticons: b("emoticons", d.emoticons),
+            spoilers: Spoilers::ALL
+                .into_iter()
+                .find(|choice| choice.key() == s("spoilers", ""))
+                .unwrap_or_default(),
             audio_input_id: s("audioInputId", ""),
             audio_output_id: s("audioOutputId", ""),
             video_input_id: s("videoInputId", ""),
@@ -318,6 +365,7 @@ impl Prefs {
                     list
                 }),
             sign_out_unasked: b("signOutUnasked", d.sign_out_unasked),
+            search_conversation_only: b("searchConversationOnly", d.search_conversation_only),
         }
     }
 
@@ -330,6 +378,7 @@ impl Prefs {
         put("compactRooms", json!(self.compact_rooms));
         put("reducedMotion", json!(self.reduced_motion));
         put("emoticons", json!(self.emoticons));
+        put("spoilers", json!(self.spoilers.key()));
         put("audioInputId", json!(self.audio_input_id));
         put("audioOutputId", json!(self.audio_output_id));
         put("videoInputId", json!(self.video_input_id));
@@ -372,6 +421,10 @@ impl Prefs {
         put("liveFloat", json!(self.live_float));
         put("trustedDomains", json!(self.trusted_domains));
         put("signOutUnasked", json!(self.sign_out_unasked));
+        put(
+            "searchConversationOnly",
+            json!(self.search_conversation_only),
+        );
         if let Some(theme) = &self.theme {
             put("theme", serde_json::to_value(theme).unwrap_or(Value::Null));
         }
@@ -540,7 +593,9 @@ mod tests {
             notice_dismissed: Some(uuid::Uuid::from_u128(7)),
             trusted_domains: vec!["a.example".into(), "example.org".into()],
             sign_out_unasked: true,
+            search_conversation_only: true,
             emoticons: true,
+            spoilers: Spoilers::Moderated,
             ..Prefs::default()
         };
         assert_eq!(Prefs::from_json(&p.to_json()), p);
@@ -572,7 +627,9 @@ mod tests {
         assert!(partial.voice_chat_preview);
         assert!(partial.trusted_domains.is_empty());
         assert!(!partial.sign_out_unasked);
+        assert!(!partial.search_conversation_only);
         assert!(!partial.emoticons);
+        assert_eq!(partial.spoilers, Spoilers::Click);
     }
 
     /// GEL-161: a stored list reads sorted and without repeats; what is not

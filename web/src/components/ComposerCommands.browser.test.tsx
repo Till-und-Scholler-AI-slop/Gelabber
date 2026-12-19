@@ -157,7 +157,14 @@ describe("the command list", () => {
     const { field } = await composer();
     await userEvent.keyboard("/");
     await expect.element(list()).toBeVisible();
-    expect(names()).toEqual(["/gif", "/spoiler", "/me", "/shrug", "/msg"]);
+    expect(names()).toEqual([
+      "/gif",
+      "/poll",
+      "/spoiler",
+      "/me",
+      "/shrug",
+      "/msg",
+    ]);
     expect(
       list().getByRole("option", { name: /^\/me/ }).element().textContent,
     ).toContain("Text kursiv senden");

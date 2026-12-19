@@ -58,6 +58,16 @@ export function sendFailure(
     return { text: translate(chat, "send.gifGone"), retry: false };
   if (error.fields.gif === "unavailable")
     return { text: translate(chat, "composer.gifsOff"), retry: false };
+  if (error.fields.forward_of)
+    return {
+      text: translate(
+        chat,
+        error.fields.forward_of === "not_forwardable"
+          ? "forward.refused"
+          : "forward.gone",
+      ),
+      retry: false,
+    };
   // The hourly upload window: its wait can be most of an hour, so it is
   // named as a time of day (GEL-227).
   if (error.code === "rate_limited" && error.body.scope === "uploads") {

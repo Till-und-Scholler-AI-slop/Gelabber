@@ -1,7 +1,8 @@
 //! "Bild beschreiben" (#575; components/AltTextDialog.tsx): the alt text of
 //! one sent picture, saved by its author as an edit of the message. And
 //! "Anhang bearbeiten" (GEL-307; components/AttachmentDialog.tsx): a
-//! composer file's name and, for a picture, its alt text.
+//! composer file's name, whether it is a spoiler (GEL-112) and, for a
+//! picture, its alt text.
 
 use egui::{Ui, vec2};
 use gelabber_client::OutgoingFile;
@@ -9,6 +10,7 @@ use gelabber_i18n::{chat as texts, common};
 use uuid::Uuid;
 
 use super::files;
+use crate::screens::shell::overlays::confirm::check_row;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::Theme;
 use crate::widgets::field::{TextField, field_id, mounted};
@@ -33,12 +35,16 @@ pub struct AltDialog {
     /// The alt text; none for a file that is no picture.
     text: Option<String>,
     initial: Option<String>,
+    /// Whether the file is a spoiler, as it was and as chosen; none where
+    /// that cannot be chosen.
+    spoiler: Option<(bool, bool)>,
     /// Sent to the server, answer not there yet.
     pub saving: bool,
 }
 
 impl AltDialog {
-    pub fn composer(index: usize, file: &OutgoingFile) -> Self {
+    /// `can_mark`: the server knows spoiler files.
+    pub fn composer(index: usize, file: &OutgoingFile, can_mark: bool) -> Self {
         let text = super::attachments::is_image(&file.content_type)
             .then(|| file.description.clone().unwrap_or_default());
         Self {
@@ -47,6 +53,7 @@ impl AltDialog {
             typed: Some(file.filename.clone()),
             initial: text.clone(),
             text,
+            spoiler: can_mark.then_some((file.spoiler, file.spoiler)),
             saving: false,
         }
     }
@@ -62,6 +69,7 @@ impl AltDialog {
             typed: None,
             initial: text.clone(),
             text,
+            spoiler: None,
             saving: false,
         }
     }
@@ -78,16 +86,19 @@ impl AltDialog {
         let trimmed = |text: &Option<String>| text.as_deref().map(|t| t.trim().to_owned());
         self.typed.as_ref().is_some_and(|typed| *typed != self.name)
             || trimmed(&self.text) != trimmed(&self.initial)
+            || self.spoiler.is_some_and(|(was, is)| was != is)
     }
 }
 
 pub enum AltOutcome {
     Open,
     Close,
-    /// Save this name and this alt text; a blank one clears it.
+    /// Save this name, this alt text (a blank one clears it) and whether the
+    /// file is a spoiler.
     Save {
         name: String,
         text: String,
+        spoiler: bool,
     },
 }
 
@@ -125,6 +136,11 @@ pub fn show(ctx: &egui::Context, dialog: &mut AltDialog) -> AltOutcome {
                         save.set(true);
                     }
                 }
+                if let Some((_, spoiler)) = &mut dialog.spoiler {
+                    ui.add_space(16.0);
+                    let label = texts::attachment_mark_spoiler();
+                    check_row(ui, "file-spoiler-label", label, spoiler, false);
+                }
             },
             Some(&mut |ui: &mut Ui| {
                 crate::screens::shell::overlays::row(ui, 36.0, 8.0, |ui| {
@@ -149,6 +165,7 @@ pub fn show(ctx: &egui::Context, dialog: &mut AltDialog) -> AltOutcome {
         AltOutcome::Save {
             name,
             text: dialog.text.clone().unwrap_or_default(),
+            spoiler: dialog.spoiler.is_some_and(|(_, spoiler)| spoiler),
         }
     } else if output.close_requested || cancel.get() {
         AltOutcome::Close

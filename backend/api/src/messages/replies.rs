@@ -19,7 +19,10 @@ use sqlx::{FromRow, PgExecutor};
 use uuid::Uuid;
 
 use super::{Message, tokens::token_at};
-use crate::{error::ApiError, previews::urls::unmarked};
+use crate::{
+    error::ApiError,
+    previews::urls::{mask_spoilers, unmarked},
+};
 
 /// Characters of the original shown above the reply.
 pub const EXCERPT_MAX: usize = 100;
@@ -177,8 +180,7 @@ impl Reply {
 /// hidden, and the cut never splits a token ([`super::tokens`]), so the
 /// client can still render what it shows.
 pub fn excerpt(content: &str) -> String {
-    let line = unmarked(content);
-    cut(&mask_spoilers(&fold(&line)))
+    cut(&fold(&mask_spoilers(&unmarked(content))))
 }
 
 /// [`excerpt`] of text without formatting: nothing in it is a mark, and only
@@ -202,24 +204,6 @@ fn cut(line: &str) -> String {
             out.truncate(start);
         }
         out.push('…');
-    }
-    out
-}
-
-/// Every closed `||…||` pair becomes `▒▒▒`; an unpaired `||` stays as typed.
-fn mask_spoilers(line: &str) -> String {
-    let parts: Vec<&str> = line.split("||").collect();
-    let mut out = String::with_capacity(line.len());
-    for (index, part) in parts.iter().enumerate() {
-        let inside = index % 2 == 1;
-        if inside && index + 1 < parts.len() {
-            out.push_str("▒▒▒");
-        } else {
-            if inside {
-                out.push_str("||");
-            }
-            out.push_str(part);
-        }
     }
     out
 }
@@ -321,6 +305,7 @@ mod tests {
         assert_eq!(excerpt("sag ||Snape stirbt|| nicht"), "sag ▒▒▒ nicht");
         assert_eq!(excerpt("a || b"), "a || b");
         assert_eq!(excerpt("||x|| und ||y"), "▒▒▒ und ||y");
+        assert_eq!(excerpt("so: ||```\na || b\n```|| c"), "so: ▒▒▒ c");
         for token in [
             "<@00000000-0000-0000-0000-000000000001>",
             "<@&00000000-0000-0000-0000-000000000001>",

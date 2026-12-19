@@ -8,7 +8,9 @@ import { useUserId } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { useGonePlace } from "../components/gonePlace.ts";
 import { personName } from "../components/personName.ts";
+import { DetailsTitle } from "../components/DetailsTitle.tsx";
 import { MessagePane } from "../components/MessagePane.tsx";
+import { OpenProfile } from "../components/messagePaneContext.ts";
 import { NoAccess } from "../components/NoAccess.tsx";
 import { LoadError } from "../components/LoadError.tsx";
 import { MainSkeleton } from "../components/ui/Skeleton.tsx";
@@ -28,6 +30,9 @@ import { RequestBar } from "../friends/RequestsPage.tsx";
 import { translate, useT } from "../i18n/catalog.ts";
 import { dms as dmsCatalog } from "../i18n/catalogs/dms.ts";
 import { conversationPath } from "../messages/appLinks.ts";
+import type { WideSearch } from "../messages/MessageSearch.tsx";
+
+const NO_DMS: readonly DirectMessage[] = [];
 
 export function DmChannelPage() {
   const t = useT(dmsCatalog);
@@ -85,10 +90,16 @@ export function DmChannelPage() {
   }
   if (!shown) return <MainSkeleton kind="chat" />;
 
-  return <DmChat dm={shown} />;
+  return <DmChat dm={shown} dms={dms ?? NO_DMS} />;
 }
 
-function DmChat({ dm }: { dm: DirectMessage }) {
+function DmChat({
+  dm,
+  dms,
+}: {
+  dm: DirectMessage;
+  dms: readonly DirectMessage[];
+}) {
   const t = useT(dmsCatalog);
   const typing = useTypingInput(dm.id, dm.id, true);
   // A deleted peer (GEL-291): the conversation stays readable, without a
@@ -99,8 +110,11 @@ function DmChat({ dm }: { dm: DirectMessage }) {
   const status = usePresenceStore((s) =>
     presenceOf(s.byServer, dm.id, dm.peer.id),
   );
-  const [profileOpen, setProfileOpen] = useState(false);
+  // The peer's, or one's own from "View reactions" (GEL-100).
+  const [profile, setProfile] = useState<string | null>(null);
   const me = useSession((s) => s.user);
+  const own = profile !== null && profile === me?.id;
+  const person = own ? me : dm.peer;
   usePlaceTitle(name);
   const mentionable = useMemo(
     () => [
@@ -113,19 +127,48 @@ function DmChat({ dm }: { dm: DirectMessage }) {
               avatar_url: dm.peer.avatar_url,
             },
           ]),
-      ...(me ? [{ id: me.id, name: me.name }] : []),
+      ...(me
+        ? [
+            {
+              id: me.id,
+              name: me.name,
+              username: me.username,
+              avatar_url: me.avatar_url,
+            },
+          ]
+        : []),
     ],
     [gone, dm.peer.id, dm.peer.name, dm.peer.avatar_url, me],
   );
-  const face = (
-    <>
-      <PresenceAvatar
-        name={dm.peer.name}
-        url={dm.peer.avatar_url}
-        status={status}
-      />
-      <h1>{name}</h1>
-    </>
+  const navigate = useNavigate();
+  const wideSearch: WideSearch = {
+    scope: { in: "dms" },
+    place: (message) =>
+      `@${personName(
+        dms.find((row) => row.id === message.channel_id)?.peer ??
+          message.author,
+      )}`,
+    open: (message) =>
+      void navigate({
+        to: "/d/$channelId",
+        params: { channelId: message.channel_id },
+        search: { m: message.id },
+      }),
+    members: [
+      ...mentionable,
+      ...dms.flatMap(({ peer }) =>
+        peer.deleted || peer.id === dm.peer.id
+          ? []
+          : [{ id: peer.id, name: peer.name, avatar_url: peer.avatar_url }],
+      ),
+    ],
+  };
+  const avatar = (
+    <PresenceAvatar
+      name={dm.peer.name}
+      url={dm.peer.avatar_url}
+      status={status}
+    />
   );
 
   return (
@@ -136,83 +179,93 @@ function DmChat({ dm }: { dm: DirectMessage }) {
             data-testid="message-pane"
             className="absolute inset-0 flex min-h-0 flex-col"
           >
-            <MessagePane
-              key={dm.id}
-              title={
-                gone ? (
-                  <div className="dm-peer-button">{face}</div>
-                ) : (
-                  <button
-                    type="button"
-                    className="dm-peer-button"
-                    aria-haspopup="dialog"
-                    title={t("conversation.profileOf", { name })}
-                    onClick={() => setProfileOpen(true)}
-                  >
-                    {face}
-                  </button>
-                )
-              }
-              channelId={dm.id}
-              channelName={name}
-              path={conversationPath({ dmId: dm.id })}
-              canSend={!dm.request?.incoming && !dm.blocked && !gone}
-              canReact={!dm.request?.incoming && !dm.blocked && !gone}
-              canSendFiles={!dm.request && !gone}
-              canPoll={!dm.request}
-              composer={
-                gone ? (
-                  <p className="request-bar request-bar--note" role="status">
-                    {t("conversation.peerDeleted")}
-                  </p>
-                ) : dm.blocked ? (
-                  <ClosedBar peerId={dm.peer.id} peerName={dm.peer.name} />
-                ) : dm.request?.incoming ? (
-                  <RequestBar
-                    channelId={dm.id}
-                    peerId={dm.peer.id}
-                    peerName={dm.peer.name}
-                    incoming
-                    remaining={dm.request.remaining}
-                  />
-                ) : undefined
-              }
-              mention="@"
-              members={mentionable}
-              peer={dm.peer}
-              notify={{
-                scope: "channel",
-                id: dm.id,
-                name,
-                dm: true,
-              }}
-              footer={
-                <>
-                  {dm.request && !dm.request.incoming ? (
+            <OpenProfile.Provider value={setProfile}>
+              <MessagePane
+                key={dm.id}
+                title={
+                  <>
+                    {gone ? (
+                      <div className="dm-peer-button">{avatar}</div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="dm-peer-button"
+                        aria-haspopup="dialog"
+                        aria-label={t("conversation.profileOf", { name })}
+                        title={t("conversation.profileOf", { name })}
+                        onClick={() => setProfile(dm.peer.id)}
+                      >
+                        {avatar}
+                      </button>
+                    )}
+                    <h1>
+                      <DetailsTitle name={name} />
+                    </h1>
+                  </>
+                }
+                channelId={dm.id}
+                channelName={name}
+                path={conversationPath({ dmId: dm.id })}
+                canSend={!dm.request?.incoming && !dm.blocked && !gone}
+                canReact={!dm.request?.incoming && !dm.blocked && !gone}
+                canPin={!dm.request?.incoming && !dm.blocked && !gone}
+                canSendFiles={!dm.request && !gone}
+                canPoll={!dm.request}
+                composer={
+                  gone ? (
+                    <p className="request-bar request-bar--note" role="status">
+                      {t("conversation.peerDeleted")}
+                    </p>
+                  ) : dm.blocked ? (
+                    <ClosedBar peerId={dm.peer.id} peerName={dm.peer.name} />
+                  ) : dm.request?.incoming ? (
                     <RequestBar
                       channelId={dm.id}
                       peerId={dm.peer.id}
                       peerName={dm.peer.name}
-                      incoming={false}
+                      incoming
                       remaining={dm.request.remaining}
                     />
-                  ) : null}
-                  <TypingBar channelId={dm.id} members={members} />
-                </>
-              }
-              onDraftChange={typing.onChange}
-              onDraftStop={typing.stop}
-            />
+                  ) : undefined
+                }
+                mention="@"
+                members={mentionable}
+                peer={dm.peer}
+                wideSearch={wideSearch}
+                notify={{
+                  scope: "channel",
+                  id: dm.id,
+                  name,
+                  dm: true,
+                }}
+                footer={
+                  <>
+                    {dm.request && !dm.request.incoming ? (
+                      <RequestBar
+                        channelId={dm.id}
+                        peerId={dm.peer.id}
+                        peerName={dm.peer.name}
+                        incoming={false}
+                        remaining={dm.request.remaining}
+                      />
+                    ) : null}
+                    <TypingBar channelId={dm.id} members={members} />
+                  </>
+                }
+                onDraftChange={typing.onChange}
+                onDraftStop={typing.stop}
+              />
+            </OpenProfile.Provider>
           </div>
         </div>
       </div>
-      {gone ? null : (
+      {gone && !own ? null : (
         <UserProfileDialog
-          userId={dm.peer.id}
-          known={{ name: dm.peer.name, avatar_url: dm.peer.avatar_url }}
-          presence={status}
-          open={profileOpen}
-          onClose={() => setProfileOpen(false)}
+          userId={person.id}
+          known={{ name: person.name, avatar_url: person.avatar_url }}
+          presence={own ? undefined : status}
+          open={profile !== null}
+          onClose={() => setProfile(null)}
         />
       )}
     </div>

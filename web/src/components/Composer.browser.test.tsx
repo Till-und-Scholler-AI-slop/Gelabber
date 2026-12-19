@@ -35,6 +35,7 @@ import {
 } from "../messages/emojiTone.ts";
 import { altTextOf } from "../messages/altText.ts";
 import { fileNameOf } from "../messages/fileName.ts";
+import { isSpoiler } from "../messages/spoilers.ts";
 import {
   resetPendingMessages,
   saveAttempt,
@@ -1532,6 +1533,25 @@ describe("composer attachment names (GEL-307)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Senden" }));
     const [input] = sent.mutate.mock.calls[0]! as [{ files: File[] }];
     expect(input.files.map(fileNameOf)).toEqual(["Rechnung.pdf"]);
+  });
+
+  it("marks a file as a spoiler and says so on it (GEL-112)", async () => {
+    const { screen } = await renderComposer();
+    await attach(new File(["Text"], "ende.pdf"), new File(["Text"], "b.pdf"));
+    const mark = () =>
+      dialog().getByRole("checkbox", { name: "Als Spoiler markieren" });
+    await edit("ende.pdf").click();
+    await mark().click();
+    await dialog().getByRole("button", { name: "Speichern" }).click();
+    await expect
+      .element(page.getByRole("listitem").filter({ hasText: "ende.pdf" }))
+      .toMatchTextContent(/ · Spoiler/);
+    await edit("b.pdf").click();
+    await expect.element(mark()).not.toBeChecked();
+    await dialog().getByRole("button", { name: "Abbrechen" }).click();
+    await userEvent.click(screen.getByRole("button", { name: "Senden" }));
+    const [input] = sent.mutate.mock.calls[0]! as [{ files: File[] }];
+    expect(input.files.map(isSpoiler)).toEqual([true, false]);
   });
 
   it("refuses an empty name and says so", async () => {

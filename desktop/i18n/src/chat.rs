@@ -12,7 +12,8 @@ crate::strings! {
     /// reply and as a DM's other person.
     deleted_user = "Gelöschtes Konto" | "Deleted user";
     // Message list and its header.
-    pane_search_hint = "Wörter oder eine Phrase in Anführungszeichen" | "Words, or a phrase in quotes";
+    pane_search_hint = "Wörter, eine Phrase in Anführungszeichen oder Filter wie from: und has:"
+        | "Words, a phrase in quotes, or filters like from: and has:";
     pane_search_placeholder = "Suchen" | "Search";
     pane_search_label = "In dieser Unterhaltung suchen" | "Search this conversation";
     pane_read_not_saved = "Lesestatus nicht gespeichert." | "Read status not saved.";
@@ -41,6 +42,38 @@ crate::strings! {
     day_tomorrow = "Morgen" | "Tomorrow";
     delete_title_own = "Nachricht löschen?" | "Delete message?";
     delete_message = "Das lässt sich nicht rückgängig machen." | "This can’t be undone.";
+    delete_skip_hint = "Halte Umschalt gedrückt, um diese Frage zu überspringen."
+        | "Hold Shift to skip this question.";
+    // Pinned messages (GEL-116).
+    pins_title = "Angepinnte Nachrichten" | "Pinned messages";
+    pins_title_new = "Angepinnte Nachrichten, neu angepinnt" | "Pinned messages, newly pinned";
+    pins_question_title = "Nachricht anpinnen?" | "Pin message?";
+    pins_question = "Alle in dieser Unterhaltung finden sie dann unter „Angepinnte Nachrichten“."
+        | "Everyone in this conversation then finds it under “Pinned messages”.";
+    pins_pin = "Anpinnen" | "Pin";
+    pins_unpin = "Abpinnen" | "Unpin";
+    pins_loading = "Angepinnte Nachrichten werden geladen…" | "Loading pinned messages…";
+    pins_failed = "Die angepinnten Nachrichten konnten nicht geladen werden."
+        | "Couldn’t load the pinned messages.";
+    pins_none = "Hier ist noch keine Nachricht angepinnt." | "No message is pinned here yet.";
+    pins_not_pinned = "Nachricht nicht angepinnt." | "Message not pinned.";
+    pins_not_unpinned = "Nachricht nicht abgepinnt." | "Message not unpinned.";
+    error_pins_full = "Dieser Kanal hat schon 50 angepinnte Nachrichten. Pinne zuerst eine ab."
+        | "This channel already has 50 pinned messages. Unpin one first.";
+    // What a conversation shares (GEL-148).
+    details_title = "Details" | "Details";
+    details_media = "Medien" | "Media";
+    details_files = "Dateien" | "Files";
+    details_links = "Links" | "Links";
+    details_pins = "Angepinnt" | "Pinned";
+    details_loading = "Wird geladen…" | "Loading…";
+    details_failed = "Die Liste konnte nicht geladen werden." | "Couldn’t load the list.";
+    details_no_media = "Hier wurden noch keine Bilder oder Videos geteilt."
+        | "No images or videos have been shared here yet.";
+    details_no_files = "Hier wurden noch keine Dateien geteilt."
+        | "No files have been shared here yet.";
+    details_no_links = "Hier wurden noch keine Links geteilt."
+        | "No links have been shared here yet.";
     delete_failed = "Nachricht nicht gelöscht." | "Message not deleted.";
     unread_messages = "Ungelesene Nachrichten" | "Unread messages";
     unread_notifications_many = "Mehr als 99 ungelesene Benachrichtigungen" | "More than 99 unread notifications";
@@ -54,6 +87,9 @@ crate::strings! {
     row_copied = "Text kopiert." | "Text copied.";
     row_copy_failed = "Der Text konnte nicht kopiert werden." | "Couldn’t copy the text.";
     row_edit_hint = "Esc bricht ab · Enter speichert" | "Esc cancels · Enter saves";
+    /// A file of the message being edited that goes once it is saved.
+    row_file_removed = "Wird beim Speichern entfernt" | "Removed when you save";
+    row_keep_file = "Anhang behalten" | "Keep attachment";
     row_edit_failed = "Änderung nicht gespeichert." | "Change not saved.";
     row_sending = "Wird gesendet…" | "Sending…";
     row_not_sent = "Nicht gesendet" | "Not sent";
@@ -65,11 +101,53 @@ crate::strings! {
     row_reply_deleted = "Die ursprüngliche Nachricht wurde gelöscht." | "The original message was deleted.";
     row_reply_attachment = "Anhang" | "Attachment";
 
+    // A forwarded message and the dialog that forwards one (GEL-151).
+    forward_action = "Weiterleiten" | "Forward";
+    forward_label = "Weitergeleitet" | "Forwarded";
+    forward_dm = "Direktnachricht" | "Direct message";
+    forward_open = "Zum Original" | "Go to original";
+    forward_title = "Nachricht weiterleiten" | "Forward message";
+    forward_search = "Kanal oder Person" | "Channel or person";
+    forward_search_placeholder = "Kanal oder Person suchen" | "Search for a channel or person";
+    forward_none = "Es gibt keine Unterhaltung, in der du schreiben kannst."
+        | "There is no conversation you can write in.";
+    forward_limit = "Höchstens 5 Unterhaltungen." | "At most 5 conversations.";
+    forward_comment = "Kommentar (optional)" | "Comment (optional)";
+    forward_done = "Weitergeleitet." | "Forwarded.";
+    forward_refused = "Diese Nachricht lässt sich nicht weiterleiten." | "This message can’t be forwarded.";
+    forward_gone = "Diese Nachricht gibt es nicht mehr." | "This message no longer exists.";
+
     // The message menu (right click, "Mehr", long press).
     menu_react = "Reagieren" | "React";
+    /// Saved messages and their reminders (GEL-120): the entries of a
+    /// message's menu, the question when to remind, and the list.
+    bookmarks_save = "Für später speichern" | "Save for later";
+    bookmarks_unsave = "Aus „Gespeichert“ entfernen" | "Remove from Saved";
+    bookmarks_remind_me = "Erinnern…" | "Remind me…";
+    bookmarks_change_reminder = "Erinnerung ändern…" | "Change reminder…";
+    bookmarks_remind_title = "Erinnerung" | "Reminder";
+    bookmarks_in_30_minutes = "In 30 Minuten" | "In 30 minutes";
+    bookmarks_in_3_hours = "In 3 Stunden" | "In 3 hours";
+    bookmarks_remind = "Erinnern" | "Remind me";
+    bookmarks_too_late = "Du kannst dich höchstens ein Jahr im Voraus erinnern lassen."
+        | "You can set a reminder up to one year ahead.";
+    bookmarks_title = "Gespeichert" | "Saved";
+    bookmarks_empty = "Keine gespeicherten Nachrichten." | "No saved messages.";
+    bookmarks_done = "Erledigt" | "Done";
+    bookmarks_remove = "Entfernen" | "Remove";
+    bookmarks_gone = "Nachricht nicht mehr verfügbar" | "Message no longer available";
+    bookmarks_not_saved = "Nachricht nicht gespeichert." | "Message not saved.";
+    bookmarks_not_removed = "Nachricht nicht entfernt." | "Message not removed.";
+    bookmarks_reminder_not_done = "Erinnerung nicht beendet." | "Reminder not ended.";
+    error_bookmarks_full = "Du kannst bis zu 500 Nachrichten speichern. Entferne zuerst einige."
+        | "You can save up to 500 messages. Remove some first.";
     menu_other_reaction = "Andere Reaktion auswählen" | "Choose another reaction";
+    /// Who reacted (GEL-100).
+    menu_view_reactions = "Reaktionen ansehen" | "View reactions";
     menu_copy_text = "Text kopieren" | "Copy text";
     /// The read position goes to just before the message (GEL-225).
+    menu_pin = "Nachricht anpinnen" | "Pin message";
+    menu_unpin = "Nachricht abpinnen" | "Unpin message";
     menu_mark_unread = "Als ungelesen markieren" | "Mark unread";
     menu_report = "Nachricht melden" | "Report message";
     /// To the server's moderators, not the operator (GEL-136).
@@ -81,6 +159,10 @@ crate::strings! {
     /// kopieren" is the message's own link).
     menu_copy_link = "Linkadresse kopieren" | "Copy link address";
     menu_open_link = "Link öffnen" | "Open link";
+    /// The message's own link, beside "Link kopieren" of the file that was
+    /// right-clicked (GEL-132).
+    menu_copy_message_link = "Nachrichtenlink kopieren" | "Copy message link";
+    menu_open_original = "Original öffnen" | "Open original";
     menu_delete_hint = "Löschen (Umschalt: ohne Nachfrage)" | "Delete (Shift: without asking)";
 
     // The question before a link to another site opens (GEL-161).
@@ -251,11 +333,22 @@ crate::strings! {
     attachment_reload = "Erneut laden" | "Reload";
     attachment_preview_failed = "Vorschau nicht verfügbar." | "Preview not available.";
     attachment_preview_loading = "Vorschau wird geladen…" | "Loading preview…";
+    attachment_expand = "Ausklappen" | "Expand";
+    attachment_collapse = "Einklappen" | "Collapse";
+    attachment_open = "Öffnen" | "Open";
+    attachment_wrap_lines = "Zeilenumbruch" | "Wrap lines";
+    attachment_rendered = "Formatiert" | "Rendered";
+    attachment_source = "Quelltext" | "Source";
     /// The desktop app's save dialog for a downloaded file.
     attachment_save_title = "Datei speichern" | "Save file";
     attachment_animated = "GIF" | "GIF";
     lightbox_previous = "Vorheriges Bild" | "Previous picture";
     lightbox_next = "Nächstes Bild" | "Next picture";
+    lightbox_jump = "Zur Nachricht springen" | "Jump to message";
+    image_copy = "Bild kopieren" | "Copy image";
+    image_copied = "Bild kopiert." | "Image copied.";
+    image_copy_failed = "Das Bild konnte nicht kopiert werden." | "Could not copy the image.";
+    image_save = "Bild speichern" | "Save image";
     alt_badge = "ALT" | "ALT";
     alt_show = "Alt-Text anzeigen" | "Show alt text";
     alt_add = "Alt-Text hinzufügen" | "Add alt text";
@@ -276,6 +369,8 @@ crate::strings! {
 
     // Message text.
     content_show_spoiler_label = "Spoiler anzeigen" | "Show spoiler";
+    attachment_spoiler = "Spoiler" | "Spoiler";
+    attachment_mark_spoiler = "Als Spoiler markieren" | "Mark as spoiler";
     content_copy_failed = "Kopieren nicht möglich" | "Can’t copy";
 
     // Reactions.
@@ -287,6 +382,8 @@ crate::strings! {
     reactions_gone = "Die Nachricht gibt es nicht mehr." | "That message no longer exists.";
     reactions_not_removed = "Reaktion nicht entfernt." | "Reaction not removed.";
     reactions_remove_user = "Entfernen" | "Remove";
+    /// Someone who reacted and left, or deleted their account.
+    reactions_former_member = "Ehemaliges Mitglied" | "Former member";
 
     // Mentions and typing.
     commands_about_gif = "Nach einem GIF suchen" | "Search for a GIF";
@@ -348,13 +445,38 @@ crate::strings! {
 
     // Search in a conversation, and a found message in its context.
     search_label = "Nachrichten suchen" | "Search messages";
+    /// Instead of the count, from a server before v0.24 (remove in v0.25).
     search_summary = "Treffer in dieser Unterhaltung" | "Results in this conversation";
+    /// The switch above the hits: a server's whole or the open channel.
+    search_this_server = "Dieser Server" | "This server";
+    search_this_channel = "Dieser Kanal" | "This channel";
+    /// The same in a DM.
+    search_all_dms = "Alle Direktnachrichten" | "All DMs";
+    search_this_conversation = "Diese Unterhaltung" | "This conversation";
     search_running = "Suche läuft…" | "Searching…";
     search_failed = "Die Suche konnte nicht geladen werden." | "Couldn’t load the search.";
     search_none = "Keine Nachrichten gefunden." | "No messages found.";
     search_open_in_context = "Nachricht im Kontext öffnen" | "Open message in context";
     search_loading_more = "Lädt…" | "Loading…";
     search_older = "Ältere Treffer" | "Older results";
+    search_newer = "Neuere Treffer" | "Newer results";
+    search_newest = "Neueste" | "Newest";
+    search_oldest = "Älteste" | "Oldest";
+    /// What the search filters by: the row above the hits and the
+    /// suggestions under the field.
+    search_filter_from = "Von" | "From";
+    search_filter_mentions = "Erwähnt" | "Mentions";
+    search_filter_has = "Enthält" | "Has";
+    search_filter_date = "Datum" | "Date";
+    search_filter_before = "Vor" | "Before";
+    search_filter_during = "Am" | "On";
+    search_filter_after = "Nach" | "After";
+    search_has_file = "Datei" | "File";
+    search_has_image = "Bild" | "Image";
+    search_has_video = "Video" | "Video";
+    search_has_link = "Link" | "Link";
+    search_no_people = "Niemand mit diesem Namen" | "Nobody with this name";
+    search_use_day = "Übernehmen" | "Apply";
     context_label = "Nachrichtenkontext" | "Message context";
     context_back_to_results = "Zurück zu den Treffern" | "Back to results";
     context_loading = "Nachrichtenkontext wird geladen…" | "Loading message context…";
@@ -540,10 +662,64 @@ pub fn schedule_failed_count(count: u64) -> String {
     }
 }
 
+/// No conversation to forward to has `query` in its name.
+pub fn forward_empty(query: &str) -> String {
+    match get() {
+        Locale::De => format!("Nichts gefunden für „{query}“."),
+        Locale::En => format!("Nothing found for “{query}”."),
+    }
+}
+
+/// The button that takes a chosen conversation back.
+pub fn forward_drop(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} entfernen"),
+        Locale::En => format!("Remove {name}"),
+    }
+}
+
+/// The message is there, the comment after it is not.
+pub fn forward_comment_failed(name: &str, reason: &str) -> String {
+    match get() {
+        Locale::De => format!("{name}: Weitergeleitet, aber der Kommentar fehlt. {reason}"),
+        Locale::En => format!("{name}: Forwarded, but the comment is missing. {reason}"),
+    }
+}
+
 pub fn schedule_failed(reason: &str) -> String {
     match get() {
         Locale::De => format!("Konnte nicht gesendet werden: {reason}"),
         Locale::En => format!("Could not be sent: {reason}"),
+    }
+}
+
+pub fn bookmarks_reminder_set(when: &str) -> String {
+    match get() {
+        Locale::De => format!("Erinnerung: {when}"),
+        Locale::En => format!("Reminder: {when}"),
+    }
+}
+
+pub fn bookmarks_due(when: &str) -> String {
+    match get() {
+        Locale::De => format!("Fällig seit: {when}"),
+        Locale::En => format!("Due since: {when}"),
+    }
+}
+
+/// The user panel's button while reminders are due.
+pub fn bookmarks_title_due(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            "Gespeichert, 1 Erinnerung fällig".to_owned(),
+            format!("Gespeichert, {count} Erinnerungen fällig"),
+        ),
+        Locale::En => plural(
+            count,
+            "Saved, 1 reminder due".to_owned(),
+            format!("Saved, {count} reminders due"),
+        ),
     }
 }
 
@@ -562,6 +738,14 @@ pub fn send_quota_exceeded_at(time: &str) -> String {
     match get() {
         Locale::De => format!("Tageslimit für Uploads erreicht. Es wird um {time} zurückgesetzt."),
         Locale::En => format!("Daily upload limit reached. It resets at {time}."),
+    }
+}
+
+/// How many files the message to delete has.
+pub fn delete_attachments(n: u64) -> String {
+    match get() {
+        Locale::De => plural(n, format!("{n} Anhang"), format!("{n} Anhänge")),
+        Locale::En => plural(n, format!("{n} attachment"), format!("{n} attachments")),
     }
 }
 
@@ -592,6 +776,13 @@ pub fn unread_notifications(count: u64) -> String {
 /// A message's accessible name: "{author}, {when}".
 pub fn row_article(author: &str, when: &str) -> String {
     format!("{author}, {when}")
+}
+
+pub fn row_keep_file_label(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} behalten"),
+        Locale::En => format!("Keep {name}"),
+    }
 }
 
 /// "Bearbeitet am {when}".
@@ -802,6 +993,22 @@ pub fn attachment_more(count: usize) -> String {
     }
 }
 
+/// "{count} weitere Zeile(n)": what a text file's preview leaves out.
+pub fn attachment_more_lines(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            "1 weitere Zeile".to_owned(),
+            format!("{count} weitere Zeilen"),
+        ),
+        Locale::En => plural(
+            count,
+            "1 more line".to_owned(),
+            format!("{count} more lines"),
+        ),
+    }
+}
+
 /// The desktop app decodes pictures itself and leaves out those over
 /// `megapixels`.
 pub fn attachment_image_too_large(megapixels: u64) -> String {
@@ -883,6 +1090,14 @@ pub fn preview_enlarge_label(name: &str) -> String {
     match get() {
         Locale::De => format!("Bild vergrößern: {name}"),
         Locale::En => format!("Enlarge image: {name}"),
+    }
+}
+
+/// "Bild {n} von {total} vergrößern: {name}".
+pub fn preview_enlarge_nth_label(n: usize, total: usize, name: &str) -> String {
+    match get() {
+        Locale::De => format!("Bild {n} von {total} vergrößern: {name}"),
+        Locale::En => format!("Enlarge image {n} of {total}: {name}"),
     }
 }
 
@@ -1058,6 +1273,31 @@ pub fn search_hit_label(name: &str, text: &str) -> String {
     match get() {
         Locale::De => format!("Zur Nachricht von {name}: {text}"),
         Locale::En => format!("Go to the message from {name}: {text}"),
+    }
+}
+
+/// How many messages the search found; `n` is the count as shown ("1000+").
+pub fn search_results(count: u32, n: &str) -> String {
+    match get() {
+        Locale::De => format!("{n} Treffer"),
+        Locale::En if count == 1 => format!("{n} result"),
+        Locale::En => format!("{n} results"),
+    }
+}
+
+/// The cross of a set filter.
+pub fn search_filter_remove(filter: &str) -> String {
+    match get() {
+        Locale::De => format!("Filter „{filter}“ entfernen"),
+        Locale::En => format!("Remove the filter “{filter}”"),
+    }
+}
+
+/// [`search_hit_label`] with the channel or DM the hit is in.
+pub fn search_hit_label_in(name: &str, place: &str, text: &str) -> String {
+    match get() {
+        Locale::De => format!("Zur Nachricht von {name} in {place}: {text}"),
+        Locale::En => format!("Go to the message from {name} in {place}: {text}"),
     }
 }
 

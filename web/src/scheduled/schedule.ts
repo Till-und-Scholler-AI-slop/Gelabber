@@ -22,6 +22,7 @@ import { normaliseContent } from "../messages/rules.ts";
 import { sendFailure } from "../messages/sendFailure.ts";
 import {
   altTextsById,
+  spoilersById,
   forgetUploads,
   rejectedUploads,
   uploadFile,
@@ -137,6 +138,7 @@ async function scheduleDraft(
       content: normaliseContent(content),
       attachment_ids: ids,
       attachment_descriptions: altTextsById(files, ids),
+      attachment_spoilers: spoilersById(files, ids),
       ...(reply
         ? { reply_to: reply.original.id, reply_mention: reply.notify }
         : {}),

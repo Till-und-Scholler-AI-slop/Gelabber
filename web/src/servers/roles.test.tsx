@@ -156,6 +156,7 @@ const server: ServerDetail = {
   channels: [],
   // Out of position order on purpose: helpers sort by position.
   roles: [regulars, moderation],
+  emoji: [],
   members: [
     member("lena", [], "owner"),
     member("jonas", ["r-reg", "r-mod"]),

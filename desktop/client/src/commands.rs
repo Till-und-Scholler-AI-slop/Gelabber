@@ -5,18 +5,23 @@
 
 mod account;
 mod activity;
+mod bookmarks;
 mod conversations;
 mod directory;
 mod gateway;
 mod mentions;
 mod messages;
 mod operator;
+mod pins;
 mod reports;
 mod scheduled;
 mod servers;
 mod session;
+mod shared;
 mod voice;
 
+pub use bookmarks::BookmarkChange;
+pub use messages::ForwardTarget;
 pub use scheduled::ScheduledChange;
 use uuid::Uuid;
 
@@ -198,4 +203,12 @@ pub(crate) fn record_locale(state: &mut State, locale: String) {
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_bookmarks;
+#[cfg(test)]
+mod tests_forwards;
+#[cfg(test)]
+mod tests_pins;
+#[cfg(test)]
 mod tests_polls;
+#[cfg(test)]
+mod tests_shared;

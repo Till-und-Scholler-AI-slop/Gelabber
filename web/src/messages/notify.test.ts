@@ -195,6 +195,17 @@ describe("message toast rules", () => {
     );
   });
 
+  it("names a spoiler file only as one (GEL-112)", () => {
+    const files = [
+      { id: "a", filename: "tod.png", content_type: "image/png", size: 1 },
+      { id: "b", filename: "b.txt", content_type: "text/plain", size: 1 },
+    ];
+    const hidden = files.map((file) => ({ ...file, spoiler: file.id === "b" }));
+    expect(messagePreview({ attachments: files }, "")).toBe("Datei");
+    expect(messagePreview({ attachments: hidden }, "")).toBe("Spoiler");
+    expect(messagePreview({ attachments: hidden }, "Schaut")).toBe("Schaut");
+  });
+
   it("addresses a notification tap to the conversation and nothing else", () => {
     const channel = conversationPath(false, "srv-1", "c-1");
     const dm = conversationPath(true, "dm-1", "dm-1");
@@ -217,6 +228,18 @@ describe("message toast rules", () => {
       page: "/s/s/c/a%20b",
       channelId: "a b",
     });
+    // A reminder leads to its message (GEL-120).
+    expect(conversationPath(true, "dm-1", "dm-1", false, "m-1")).toBe(
+      "/d/dm-1?m=m-1",
+    );
+    const reminder = conversationPath(false, "srv-1", "v-1", true, "m-1");
+    expect(reminder).toBe("/s/srv-1/c/v-1?m=m-1#chat");
+    for (const path of ["/d/dm-1?m=m-1", "/s/srv-1/c/c-1?m=m-1", reminder])
+      expect(isConversationPath(path)).toBe(true);
+    expect(voiceChatTarget(reminder)).toEqual({
+      page: "/s/srv-1/c/v-1?m=m-1",
+      channelId: "v-1",
+    });
     for (const other of [channel, dm, "/d/dm-1#chat", "/s/s/c/%E0%A4%A#chat"])
       expect(voiceChatTarget(other)).toBe(null);
     for (const other of [
@@ -228,6 +251,8 @@ describe("message toast rules", () => {
       "/s/srv-1",
       "/s/srv-1/c/c-1/extra",
       "/d/dm-1?next=/x",
+      "/d/dm-1?m=m-1&next=/x",
+      "/d/dm-1?m=/x",
       "//evil.example/d/x",
       "https://evil.example/d/x",
       "d/dm-1",

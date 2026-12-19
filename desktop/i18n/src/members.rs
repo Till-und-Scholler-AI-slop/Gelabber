@@ -109,6 +109,14 @@ pub fn profile_title(name: &str) -> String {
     }
 }
 
+/// For moderators: the server's search for what the member wrote (GEL-144).
+pub fn profile_messages(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Nachrichten von {name}"),
+        Locale::En => format!("Messages by {name}"),
+    }
+}
+
 /// The voice channel the person sits in.
 pub fn profile_in_room(channel: &str) -> String {
     match get() {

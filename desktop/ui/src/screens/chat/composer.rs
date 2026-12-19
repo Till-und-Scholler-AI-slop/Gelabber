@@ -269,6 +269,8 @@ pub struct ComposerInput<'a> {
     pub can_send_files: bool,
     /// Polls can be created here (GEL-90).
     pub polls: bool,
+    /// The server knows spoiler files (GEL-112).
+    pub mark_spoilers: bool,
     pub gifs: Gifs,
     pub images: &'a Images,
     pub members: &'a [Member],
@@ -363,13 +365,7 @@ impl Replying {
         Self {
             id: reply.id,
             author_id: reply.author.id,
-            // A send stored before v0.23 has none; the reply check finds it.
-            // Remove in v0.24.
-            author_name: if reply.author.name.is_empty() {
-                texts::mention_unknown().to_owned()
-            } else {
-                reply.author.name
-            },
+            author_name: reply.author.name,
             notify: reply.mention,
         }
     }
@@ -1061,12 +1057,11 @@ pub fn show(
         let mut describe = None;
         for (i, file) in state.files.iter().enumerate() {
             let name = Block::single(ui, &file.filename, TextStyle::new(13.0, 600.0, 1.5), c.text);
-            let size = Block::single(
-                ui,
-                &format_size(file.data.len() as i64),
-                TextStyle::new(11.0, 400.0, 1.5),
-                c.muted,
-            );
+            let mut note = format_size(file.data.len() as i64);
+            if file.spoiler {
+                note = format!("{note} · {}", texts::attachment_spoiler());
+            }
+            let size = Block::single(ui, &note, TextStyle::new(11.0, 400.0, 1.5), c.muted);
             let w = (8.0 + name.width().max(size.width()) + 10.0 + 2.0 * (4.0 + 26.0) + 12.0)
                 .min(260.0)
                 .min(field.width() - 22.0);
@@ -1110,7 +1105,11 @@ pub fn show(
         }
         if let Some(i) = describe {
             let file = &state.files[i];
-            state.alt = Some(super::alt_text::AltDialog::composer(i, file));
+            state.alt = Some(super::alt_text::AltDialog::composer(
+                i,
+                file,
+                input.mark_spoilers,
+            ));
         }
         if rows != state.chip_rows {
             // `height()` laid out the last frame's rows.
@@ -1736,10 +1735,7 @@ fn gif_chip(
     id: egui::Id,
 ) -> bool {
     let c = Theme::of(ui.ctx()).c;
-    let label = picked
-        .gif
-        .as_ref()
-        .map_or_else(|| "GIF".to_owned(), super::gif::label);
+    let label = super::gif::label(&picked.gif);
     let name = Block::single(ui, &label, TextStyle::new(13.0, 600.0, 1.5), c.text);
     let w = (8.0 + 40.0 + 10.0 + name.width() + 4.0 + 26.0 + 12.0)
         .min(300.0)
@@ -1747,10 +1743,8 @@ fn gif_chip(
     let r = Rect::from_min_size(min, vec2(w, 56.0));
     ui.painter().rect_filled(r, corner(7.0), c.surface);
     let thumb = Rect::from_min_size(r.min + Vec2::splat(8.0), Vec2::splat(40.0));
-    if let Some(gif) = &picked.gif {
-        let playing = !crate::screens::settings::prefs::get(ui.ctx()).reduced_motion;
-        super::gif::paint_picture(ui, images, gif, thumb, 5.0, playing, Color32::WHITE);
-    }
+    let playing = !crate::screens::settings::prefs::get(ui.ctx()).reduced_motion;
+    super::gif::paint_picture(ui, images, &picked.gif, thumb, 5.0, playing, Color32::WHITE);
     let close = Rect::from_min_size(
         pos2(r.right() - 12.0 - 26.0, r.center().y - 13.0),
         Vec2::splat(26.0),
@@ -1783,7 +1777,14 @@ fn gif_chip(
 }
 
 /// A round button of an attached file's chip; whether it was clicked.
-fn chip_button(ui: &Ui, rect: Rect, icon: Icon, label: &str, tooltip: &str, id: egui::Id) -> bool {
+pub(super) fn chip_button(
+    ui: &Ui,
+    rect: Rect,
+    icon: Icon,
+    label: &str,
+    tooltip: &str,
+    id: egui::Id,
+) -> bool {
     let c = Theme::of(ui.ctx()).c;
     let resp = ui.interact(rect, id, Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
@@ -1901,6 +1902,7 @@ pub(super) fn composer_icon(ui: &Ui, rect: Rect, icon: Icon, label: &str, id: eg
 
 #[cfg(test)]
 mod tests {
+    use super::super::gif::tests::picked;
     use super::*;
     use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
@@ -1932,6 +1934,7 @@ mod tests {
                     preview: false,
                     can_send_files,
                     polls: false,
+                    mark_spoilers: false,
                     gifs: Gifs::Unknown,
                     images: crate::images::tests::none(),
                     members,
@@ -2000,16 +2003,6 @@ mod tests {
         let mut harness = composer_gifs(&state, Gifs::Unknown);
         harness.run_steps(2);
         assert!(harness.query_by_label("GIF senden").is_none());
-    }
-
-    fn picked() -> PickedGif {
-        PickedGif {
-            pick: gelabber_client::GifPick {
-                slug: "katze".into(),
-                query: String::new(),
-            },
-            gif: None,
-        }
     }
 
     /// GEL-351: a message takes files or a GIF, and each side says so.
@@ -2306,6 +2299,7 @@ mod tests {
             data: std::sync::Arc::new(b"Sonne".to_vec()),
             description: None,
             voice: None,
+            spoiler: false,
         };
         let state = std::cell::RefCell::new(ComposerState {
             draft: "a".repeat(2001),
@@ -2358,6 +2352,7 @@ mod tests {
                     preview: false,
                     can_send_files: true,
                     polls: false,
+                    mark_spoilers: false,
                     gifs: Gifs::Unknown,
                     images: crate::images::tests::none(),
                     members: &members,
@@ -2882,6 +2877,7 @@ mod tests {
             preview: false,
             can_send_files: true,
             polls: false,
+            mark_spoilers: false,
             gifs: Gifs::Unknown,
             images: crate::images::tests::none(),
             members,
@@ -3245,6 +3241,7 @@ mod tests {
                 data: std::sync::Arc::new(b"Sonne".to_vec()),
                 description: None,
                 voice: None,
+                spoiler: false,
             }],
             ..ComposerState::default()
         })

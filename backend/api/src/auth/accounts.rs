@@ -238,6 +238,12 @@ async fn switch(
         operator,
         server_version: crate::SERVER_VERSION,
         polls: true,
+        attachment_removal: true,
+        attachment_spoilers: true,
+        pins: true,
+        message_forwards: true,
+        bookmarks: true,
+        shared_lists: true,
     };
     Ok((AppendHeaders(cookies), Json(body)).into_response())
 }

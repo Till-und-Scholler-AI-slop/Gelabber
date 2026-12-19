@@ -28,7 +28,6 @@ type App = Harness<'static, Launcher>;
 struct Room {
     messages: Vec<Value>,
     rights: Vec<&'static str>,
-    polls: bool,
     /// Lena blocks Jonas.
     blocks: bool,
     /// The answer to the next write instead of doing it.
@@ -45,7 +44,6 @@ impl Server {
         Self(Arc::new(Mutex::new(Room {
             messages,
             rights: rights.to_vec(),
-            polls: true,
             ..Room::default()
         })))
     }
@@ -102,7 +100,7 @@ impl Room {
         match (method, path) {
             ("GET", "/auth/session") => Some(Reply::json(json!({
                 "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": "0.23.0", "polls": self.polls,
+                "server_version": "0.23.0",
             }))),
             ("GET", "/users/me/blocks") if self.blocks => Some(Reply::json(json!([
                 {"id": JONAS, "name": "Jonas", "created_at": "2026-01-01T00:00:00Z"}
@@ -495,23 +493,11 @@ fn without_the_right_to_send_files_the_menu_has_only_the_poll() {
     assert!(harness.query_by_label("Datei").is_none());
 }
 
-/// Remove the first half in v0.24, with the session's `polls`.
 #[test]
-fn a_server_without_polls_and_a_message_request_offer_none() {
+fn a_message_request_offers_none() {
     let _config = TempConfig::new("poll-none");
     let server = Server::new(vec![poll(1, JONAS, &[1], json!([]))], ALL);
-    server.0.lock().polls = false;
     let api = server.start();
-    let mut harness = server.open(&api);
-    harness.get_by_role_and_label(Role::Button, "Datei anhängen");
-    write(&mut harness, "/po");
-    assert!(
-        harness
-            .query_by_label_contains("Umfrage erstellen")
-            .is_none()
-    );
-
-    server.0.lock().polls = true;
     let mut harness = launcher(&api, &format!("/d/{DM}"));
     wait_for_label(&mut harness, "Nachricht an @Jonas");
     wait_until_idle(&mut harness);

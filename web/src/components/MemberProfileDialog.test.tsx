@@ -106,9 +106,21 @@ function server(permissions: Permission[]): ServerDetail {
     waiting_until: null,
     joins_pause: null,
     categories: [],
-    channels: [],
+    channels: [
+      {
+        id: "c1",
+        server_id: "s1",
+        category_id: null,
+        name: "allgemein",
+        kind: "text",
+        created_at,
+        limited: false,
+        role_ids: [],
+      },
+    ],
     // Out of position order on purpose.
     roles: [role("r-reg", "Stammgäste", 1), role("r-mod", "Moderation", 0)],
+    emoji: [],
     members: [
       member("lena", "Lena"),
       member("max", "Max", ["r-mod"]),
@@ -195,6 +207,23 @@ describe("member profile, roles and account (GEL-88)", () => {
     expect(render("mira")).not.toContain("Rollen bearbeiten");
     expect(render("lena", ["manage_server"])).not.toContain(
       "Rollen bearbeiten",
+    );
+  });
+
+  it("leads those who moderate to the member's messages (GEL-144)", () => {
+    fixture.user = user("max", "Max");
+    const entry = ">Nachrichten von Mira</button>";
+    expect(render("mira", ["manage_messages"])).toContain(entry);
+    expect(render("mira", ["moderate_members"])).toContain(entry);
+    // Whom one may not remove too: the owner, and oneself.
+    expect(render("lena", ["manage_messages"])).toContain(
+      ">Nachrichten von Lena</button>",
+    );
+    expect(render("max", ["manage_messages"])).toContain(
+      ">Nachrichten von Max</button>",
+    );
+    expect(render("mira", ["manage_server", "manage_channels"])).not.toContain(
+      "Nachrichten von",
     );
   });
 

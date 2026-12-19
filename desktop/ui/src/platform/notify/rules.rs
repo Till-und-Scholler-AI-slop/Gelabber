@@ -278,6 +278,8 @@ pub fn preview_text(content: &str, files: &[Attachment], gif: bool) -> String {
     }
     if gif {
         "GIF".into()
+    } else if files.iter().any(|f| f.spoiler) {
+        gelabber_i18n::chat::attachment_spoiler().into()
     } else if let Some(voice) = files.iter().find_map(|f| f.voice.as_ref()) {
         voice.name()
     } else if !files.is_empty() {
@@ -450,13 +452,54 @@ pub fn reaction_text(hide: bool, notice: &gelabber_client::ReactionNotice) -> (S
     (title, body)
 }
 
-/// Where a reaction notice leads: its conversation, at the message.
-pub fn reaction_path(notice: &gelabber_client::ReactionNotice) -> String {
-    let path = match notice.server {
-        Some(server) => conversation_path(false, server, notice.channel),
-        None => conversation_path(true, Uuid::nil(), notice.channel),
+/// Where a notice about a message leads: its conversation, at the message;
+/// with `voice_chat` the open chat of its voice channel.
+pub fn message_path(
+    server: Option<Uuid>,
+    channel: Uuid,
+    message: Uuid,
+    voice_chat: bool,
+) -> String {
+    let path = match server {
+        Some(server) => conversation_path(false, server, channel),
+        None => conversation_path(true, Uuid::nil(), channel),
     };
-    format!("{path}?m={}", notice.message)
+    if voice_chat {
+        format!(
+            "{path}?m={message}#{}",
+            crate::screens::voice::chat::FRAGMENT
+        )
+    } else {
+        format!("{path}?m={message}")
+    }
+}
+
+/// A due reminder (GEL-120): (popup, system notification). As a direct
+/// message's, also for the conversation on screen, where the message
+/// itself may be far up.
+pub fn reminder_decision(device: LiveDevice, dnd: bool) -> (bool, bool) {
+    if dnd {
+        return (false, false);
+    }
+    (
+        device.toasts,
+        wants_desktop(device.desktop, device.in_front, false),
+    )
+}
+
+/// A due reminder's title and text, as its push has them.
+pub fn reminder_text(hide: bool, notice: &gelabber_client::ReminderNotice) -> (String, String) {
+    use gelabber_i18n::notifications as texts;
+    if hide {
+        return (texts::reminder_hidden().to_owned(), String::new());
+    }
+    let title = texts::reminder_sentence(&title_part(notice.from.shown_name()));
+    (title, notice.excerpt.clone())
+}
+
+/// The tag of a due reminder: each its own.
+pub fn reminder_tag(user: Uuid, reminder: Uuid) -> String {
+    format!("{}reminder:{reminder}", tag_of(user, None))
 }
 
 /// The tag of a reaction notice: one per message under the account's
@@ -753,7 +796,7 @@ mod tests {
                     "user_id": id(ADA), "name": "Ada", "username": "ada", "deactivated": false,
                     "avatar_url": null,
                     "role_ids": [], "joined_at": "2026-10-01T00:00:00Z", "role": "member",
-                }],
+                }], "emoji": [],
             }))
             .unwrap();
             s.server_details.insert(id(SRV), detail);
@@ -1316,6 +1359,13 @@ mod tests {
         };
         assert_eq!(preview_text("", &[voice], false), "Sprachnachricht (0:42)");
         let long = "ä".repeat(200);
+        let spoiler = Attachment {
+            spoiler: true,
+            ..Default::default()
+        };
+        let files = [Attachment::default(), spoiler];
+        assert_eq!(preview_text("", &files, false), "Spoiler");
+        assert_eq!(preview_text("Schaut", &files, false), "Schaut");
         let cut = preview_text(&long, &[], false);
         assert_eq!(cut.chars().count(), 138);
         assert!(cut.ends_with('…'));
@@ -1514,11 +1564,11 @@ mod tests {
             );
             let server = Uuid::from_u128(3);
             assert_eq!(
-                reaction_path(&notice(Some(server), 0)),
+                message_path(Some(server), CHAT, Uuid::from_u128(1), false),
                 format!("/s/{server}/c/{CHAT}?m={}", Uuid::from_u128(1))
             );
             assert_eq!(
-                reaction_path(&notice(None, 0)),
+                message_path(None, CHAT, Uuid::from_u128(1), false),
                 format!("/d/{CHAT}?m={}", Uuid::from_u128(1))
             );
         }
