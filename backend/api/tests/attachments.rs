@@ -1321,6 +1321,14 @@ async fn a_voice_message_carries_its_length_and_waveform(pool: PgPool) {
         )
         .await;
     assert_eq!(shared.body[1]["voice"], voice, "{}", shared.body);
+    let forwarded = member
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel_id}/messages"),
+            Some(json!({ "forward_of": sent["id"] })),
+        )
+        .await;
+    assert_eq!(forwarded.body["attachments"][0]["voice"], voice);
 }
 
 /// GEL-309: the length and the waveform are the sender's claims, within
