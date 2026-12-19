@@ -254,6 +254,29 @@ async fn in_dms(
     across(&state.db, &channels, params.checked()?, reader).await
 }
 
+/// The newest messages of `channel` before `before` with a link in the text
+/// `reader` reads: what `has=link` finds.
+pub(super) async fn with_link(
+    db: &PgPool,
+    channel: Uuid,
+    reader: Reader,
+    before: Option<Cursor>,
+    limit: i64,
+) -> Result<MessagePage, ApiError> {
+    let search = Search {
+        q: None,
+        author: None,
+        mentions: None,
+        has: vec![Has::Link],
+        since: None,
+        until: None,
+        sort: Sort::Newest,
+        cursor: before,
+        limit,
+    };
+    Ok(across(db, &[channel], search, reader).await?.0.page)
+}
+
 /// The condition that `reader` reads the words in message `m`: an author who
 /// edited a message for themselves (GEL-21) finds their own text, not the one
 /// others read. The texts are two sides, so that each can use its index.

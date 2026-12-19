@@ -14,7 +14,7 @@ use std::sync::Arc;
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use gelabber_call::Call;
 use gelabber_client::store::UploadState;
-use gelabber_client::{Attachment, Gif, LinkPreview, Message, PreviewKind, Timestamp};
+use gelabber_client::{Attachment, Author, Gif, LinkPreview, Message, PreviewKind, Timestamp};
 use gelabber_i18n::{chat as texts, common};
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -172,15 +172,20 @@ impl MediaAction {
     }
 
     /// As asked for in `message`, which the viewer's bar is about.
-    pub fn of(mut self, message: &Message) -> Self {
+    pub fn of(self, message: &Message) -> Self {
+        let at = message.created_at;
+        self.sent(Sender::new(
+            message.channel_id,
+            message.id,
+            &message.author,
+            at,
+        ))
+    }
+
+    /// [`Self::of`] where only the message's sender is known.
+    pub(super) fn sent(mut self, from: Sender) -> Self {
         if let Self::Open(view) = &mut self {
-            view.from = Some(Sender {
-                channel: message.channel_id,
-                message: message.id,
-                name: message.author.shown_name().to_owned(),
-                avatar: message.author.avatar_url.clone(),
-                at: message.created_at,
-            });
+            view.from = Some(from);
         }
         self
     }
@@ -203,6 +208,18 @@ pub struct Sender {
     pub name: String,
     pub avatar: Option<String>,
     pub at: Timestamp,
+}
+
+impl Sender {
+    pub(super) fn new(channel: Uuid, message: Uuid, author: &Author, at: Timestamp) -> Self {
+        Self {
+            channel,
+            message,
+            name: author.shown_name().to_owned(),
+            avatar: author.avatar_url.clone(),
+            at,
+        }
+    }
 }
 
 /// A picture the lightbox shows: the original, the 800 thumbnail to show
@@ -406,7 +423,13 @@ pub(super) fn preview_covered(
     preview: &LinkPreview,
     spoilers_shown: bool,
 ) -> bool {
-    preview.spoiler && !spoilers_shown && hidden(ctx, preview_id(message, &preview.url))
+    preview.spoiler && !spoilers_shown && link_covered(ctx, message, &preview.url)
+}
+
+/// Whether the spoiler link to `url` in `message`, or its card, still needs
+/// its click.
+pub(super) fn link_covered(ctx: &egui::Context, message: Uuid, url: &str) -> bool {
+    hidden(ctx, preview_id(message, url))
 }
 
 fn reveal(ctx: &egui::Context, ids: impl IntoIterator<Item = egui::Id>) {
@@ -574,6 +597,36 @@ pub struct Around<'a> {
     /// A search hit's files: small pictures, and every other file as a row
     /// (`SmallAttachments`, GEL-141).
     pub small: bool,
+}
+
+/// One picture of a message as a tile `size` large; the viewer steps through
+/// all of the message's `pictures`.
+pub(super) fn tile(
+    ui: &Ui,
+    att: &Attachment,
+    pictures: &[&Attachment],
+    size: Vec2,
+    spoilers_shown: bool,
+) -> Media {
+    let covered = |a: &Attachment| covered(ui.ctx(), a, spoilers_shown);
+    let open: Vec<&Attachment> = pictures.iter().copied().filter(|a| !covered(a)).collect();
+    let cell = Cell {
+        att: att.clone(),
+        url: pictures::inline_url(att, size, ui.ctx().pixels_per_point()),
+        rect: Rect::from_min_size(Pos2::ZERO, size),
+        upload: None,
+        covers: covered(att).then_some(att.id).into_iter().collect(),
+    };
+    let grid = Piece::Grid {
+        cells: vec![cell],
+        more: 0,
+        gallery: gallery(&open),
+    };
+    Media {
+        pieces: vec![(0.0, grid)],
+        height: size.y,
+        editable: None,
+    }
 }
 
 /// Lays out `attachments` in a column `width` wide.
@@ -1033,7 +1086,7 @@ pub fn paint_spoiler(ui: &Ui, rect: Rect) {
 
 /// [`paint_spoiler`] whose press reveals `files`. A file still on its way up
 /// has no id yet and stays covered.
-fn paint_cover(ui: &Ui, rect: Rect, id: egui::Id, files: &[Uuid]) {
+pub(super) fn paint_cover(ui: &Ui, rect: Rect, id: egui::Id, files: &[Uuid]) {
     paint_spoiler(ui, rect);
     if cover_button(ui, rect, id) {
         let sent = files.iter().filter(|file| !file.is_nil());
@@ -1090,6 +1143,16 @@ fn paint_covered_row(ui: &Ui, label: &Block, size: Vec2, at: Pos2) -> Rect {
     let x = rect.left() + 11.0 + 15.0 + 8.0;
     label.paint(ui.painter(), pos2(x, mid - label.height() / 2.0));
     rect
+}
+
+/// A spoiler link's row, [`FILE_H`] tall: its press reveals the link.
+pub(super) fn paint_covered_link(ui: &Ui, at: Pos2, message: Uuid, url: &str) {
+    let row = CoveredFile::layout(ui, Uuid::nil(), None);
+    let rect = paint_covered_row(ui, &row.label, row.size, at);
+    let id = preview_id(message, url);
+    if cover_button(ui, rect, id) {
+        reveal(ui.ctx(), [id]);
+    }
 }
 
 /// The global `:focus-visible` ring around a picture link, for example

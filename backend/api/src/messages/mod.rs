@@ -47,6 +47,7 @@ macro_rules! message_columns {
 pub mod bookmarks;
 pub(crate) mod forwards;
 mod inbox;
+mod links;
 pub mod mentions;
 pub mod pins;
 pub mod polls;
@@ -98,6 +99,7 @@ use self::validate::Cursor;
 pub fn router() -> Router<AppState> {
     Router::new()
         .merge(bookmarks::router())
+        .merge(links::router())
         .merge(pins::router())
         .merge(polls::router())
         .merge(reactions::router())
@@ -2427,7 +2429,7 @@ async fn load_page(
 }
 
 #[derive(Clone, Copy)]
-enum Bound {
+pub(crate) enum Bound {
     Before,
     After,
 }
@@ -2436,7 +2438,7 @@ enum Bound {
 /// A `{time}|{id}` bound is used as-is — the row may already be gone.
 /// A bare id that does not exist is a field error, not an empty page
 /// with `has_more: false` (that would stop the history or search).
-async fn resolve_bound(
+pub(crate) async fn resolve_bound(
     db: &PgPool,
     channels: &[Uuid],
     cursor: Cursor,

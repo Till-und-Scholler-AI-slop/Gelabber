@@ -12,6 +12,7 @@ mod composer;
 pub(crate) mod content;
 mod context;
 pub(crate) mod delete_question;
+mod details;
 mod draft_field;
 mod draft_look;
 mod emoji;
@@ -67,6 +68,7 @@ mod pages;
 use actions::{
     go_back, here, jump_to, pane_quick, row_action, settle_edit, settle_reply, voice_file,
 };
+use details::{DetailsAction, Panel};
 use overlays::overlays;
 #[cfg(test)]
 use overlays::{MenuEntry, MenuRights, menu_entries};
@@ -665,8 +667,14 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         && search_state
             .suggest
             .keys(ui, field, &mut search_state.text, &people);
-    let pins_open = chat.panes.get(&channel).is_some_and(|p| p.pins.is_some())
-        && !search_state.active(ui.input(|i| i.time));
+    let panel = chat
+        .panes
+        .get(&channel)
+        .and_then(|p| p.panel.as_ref())
+        .filter(|_| !search_state.active(ui.input(|i| i.time)));
+    let pins_open = matches!(panel, Some(Panel::Pins(_)));
+    let details_open = matches!(panel, Some(Panel::Details(_)));
+    details::settle(client, channel, details_open);
     let title = match &conv.peer {
         Some(peer) => header::Title::Dm {
             name: &peer.name,
@@ -698,6 +706,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             on: pins_open,
             unseen,
         }),
+        // A server before v0.24 lists nothing shared (remove in v0.25).
+        client.http().shared_lists().then_some(details_open),
         &mut search_state.text,
         app.images,
     );
@@ -724,7 +734,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     if head.pins_clicked {
         search_state.text.clear();
         let pane = chat.panes.entry(channel).or_default();
-        pane.pins = (!pins_open).then(pins::PinsState::default);
+        pane.panel = (!pins_open).then(|| Panel::Pins(Default::default()));
+    }
+    if head.details_clicked {
+        search_state.text.clear();
+        let pane = chat.panes.entry(channel).or_default();
+        pane.panel = (!details_open).then(|| Panel::Details(Default::default()));
     }
     if head.bell_clicked {
         chat.requests.push(ChatRequest::Notifications {
@@ -918,14 +933,14 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     {
         chat.contexts.remove(&channel);
     }
-    let showing_pins = !searching && pane_state.pins.is_some();
+    let showing_panel = !searching && pane_state.panel.is_some();
     let in_context = chat
         .contexts
         .get(&channel)
         .is_some_and(|x| x.query.is_some() == searching);
     let mut list_actions = Vec::new();
     let mut context_actions = Vec::new();
-    if showing_pins {
+    if showing_panel {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
         child.set_clip_rect(list_rect.intersect(ui.clip_rect()));
         let input = pins::PinsInput {
@@ -940,9 +955,23 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             spoilers_shown: prefs::get(ui.ctx()).spoilers.shown(conv.can_moderate),
         };
         let pane = chat.panes.entry(channel).or_default();
-        let list = pane.pins.get_or_insert_default();
-        match pins::show(&mut child, list_rect, list, &input) {
-            Some(pins::PinsAction::Close) => close_pins(ui, pane, channel),
+        let action = match &mut pane.panel {
+            Some(Panel::Pins(state)) => pins::show(&mut child, list_rect, state, &input),
+            Some(Panel::Details(state)) => {
+                let has_pins = pins.is_some();
+                match details::show(&mut child, list_rect, state, &input, app.call, has_pins) {
+                    Some(DetailsAction::Pins(action)) => Some(action),
+                    Some(DetailsAction::Row(row)) => {
+                        list_actions.push(ListAction::Row(row));
+                        None
+                    }
+                    None => None,
+                }
+            }
+            None => None,
+        };
+        match action {
+            Some(pins::PinsAction::Close) => close_panel(ui, pane, channel),
             Some(pins::PinsAction::Jump(id)) => {
                 let from = here(chat, channel, ui.input(|i| i.time));
                 jump_to(chat, client, channel, id, Some(from));
@@ -1392,7 +1421,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             }
         }
     }
-    // Esc nobody else used closes the pin list, or marks the conversation
+    // Esc nobody else used closes the panel, or marks the conversation
     // read; Shift+Esc the
     // server, with the menu's notice and its "Rückgängig" (GEL-225). Not
     // while the search hits are shown, as on the web.
@@ -1408,8 +1437,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             }
         });
         if esc {
-            if showing_pins {
-                close_pins(ui, chat.panes.entry(channel).or_default(), channel);
+            if showing_panel {
+                close_panel(ui, chat.panes.entry(channel).or_default(), channel);
                 return head.close_clicked || leave;
             }
             match (shift, conv.server) {
@@ -1433,10 +1462,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     head.close_clicked || leave
 }
 
-/// Back from the pin list, the keyboard on its button.
-fn close_pins(ui: &Ui, pane: &mut PaneState, channel: Uuid) {
-    pane.pins = None;
-    ui.memory_mut(|m| m.request_focus(header::pins_id(channel)));
+/// Back from the pin list or the details, the keyboard on its button.
+fn close_panel(ui: &Ui, pane: &mut PaneState, channel: Uuid) {
+    if let Some(panel) = pane.panel.take() {
+        ui.memory_mut(|m| m.request_focus(panel.button(channel)));
+    }
 }
 
 /// Whether a menu, picker, dialog or popover of the page or over it is open:
@@ -1530,7 +1560,7 @@ fn conversation_keys(ui: &Ui, chat: &mut ChatState, channel: Uuid) {
     let pane = chat.panes.entry(channel).or_default();
     match jump {
         pane::Jump::FirstUnread => {
-            pane.pins = None;
+            pane.panel = None;
             pane.to_unread = true;
         }
         pane::Jump::Latest => pane.go_latest(),
@@ -1572,6 +1602,8 @@ pub(crate) fn paint_typing(ui: &Ui, rect: Rect, text: &str, style: Option<Typing
 
 #[cfg(test)]
 mod tests_bookmarks;
+#[cfg(test)]
+mod tests_details;
 #[cfg(test)]
 mod tests_edits;
 #[cfg(test)]

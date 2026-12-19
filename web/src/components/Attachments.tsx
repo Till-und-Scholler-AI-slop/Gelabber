@@ -39,7 +39,6 @@ import {
   PREVIEW_LINES,
   previewText,
 } from "../messages/textPreview.ts";
-import { useSpoilersShown } from "../messages/spoilers.ts";
 import type { Attachment } from "../messages/types.ts";
 import { attachmentLabel } from "../messages/voiceMessage.ts";
 import { translate, useT } from "../i18n/catalog.ts";
@@ -48,6 +47,7 @@ import { notifyError } from "./toasts.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { formatNumber } from "../i18n/format.ts";
 import { useDownload } from "./download.ts";
+import { playable, useCovers, type Covers } from "./fileFace.ts";
 import { CheckIcon, PaperclipIcon } from "./Icons.tsx";
 import {
   imageFit,
@@ -135,26 +135,8 @@ export function SmallAttachments({
   );
 }
 
-type Covers = {
-  /** Whether the file is a spoiler not yet revealed (GEL-112). */
-  isCovered: (file: Attachment) => boolean;
-  onReveal: (files: readonly Attachment[]) => void;
-};
-
-/** A reveal lasts as long as the message is on the page. */
-function useCovers(): Covers {
-  const spoilersShown = useSpoilersShown();
-  const [revealed, setRevealed] = useState<readonly string[]>([]);
-  return {
-    isCovered: (file) =>
-      Boolean(file.spoiler) && !spoilersShown && !revealed.includes(file.id),
-    onReveal: (files) =>
-      setRevealed((before) => [...before, ...files.map((file) => file.id)]),
-  };
-}
-
 /** The files that are no pictures; `small`: each one a row. */
-function OtherFiles({
+export function OtherFiles({
   files,
   small,
   isCovered,
@@ -773,16 +755,6 @@ export function AttachmentImageFailed({
  *  Safari (`TYPES` in messages/voiceRecorder.ts). */
 function opusIn(type: string): string {
   return type === "audio/mp4" ? type : `${type}; codecs=opus`;
-}
-
-/** Whether this browser may play the type; "" means it certainly cannot
- *  (QuickTime on Linux, for one). A file it then fails on falls back too. */
-function playable(kind: "video" | "audio", type: string): boolean {
-  try {
-    return document.createElement(kind).canPlayType(type) !== "";
-  } catch {
-    return false;
-  }
 }
 
 function AttachmentMedia({ attachment }: { attachment: Attachment }) {

@@ -106,11 +106,11 @@ fn canonical(value: &str) -> &str {
     }
 }
 
+/// The pictures clients show.
+pub const IMAGE_TYPES: [&str; 4] = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+
 pub fn is_image(content_type: &str) -> bool {
-    matches!(
-        content_type,
-        "image/jpeg" | "image/png" | "image/gif" | "image/webp"
-    )
+    IMAGE_TYPES.contains(&content_type)
 }
 
 /// Shown in the page rather than saved: pictures and the media players.

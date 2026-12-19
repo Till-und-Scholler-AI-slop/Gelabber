@@ -165,6 +165,7 @@ impl Client {
                 {
                     self.load_pins(channel);
                 }
+                self.shared_event(&event);
                 self.schedule_unread_refresh();
                 let tap = self.inner.event_tap.read().clone();
                 if let Some(tap) = tap {
@@ -480,6 +481,9 @@ impl Client {
         // A pin's frame has no number to miss: read them again.
         if let Some(channel) = visible.filter(|_| self.http().can_pin()) {
             self.load_pins(channel);
+        }
+        if let Some(channel) = visible {
+            self.refresh_shared(channel);
         }
         self.write(|s| {
             for (id, history) in s.channels.iter_mut() {

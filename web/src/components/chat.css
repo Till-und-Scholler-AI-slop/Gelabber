@@ -933,7 +933,12 @@ span.lr-md-codeblock {
 .lr-spoiler-label {
   font-weight: 700;
 }
-:is(.lr-attachment-image, .lr-attachment-media, .overview-shared__picture)
+:is(
+    .lr-attachment-image,
+    .lr-attachment-media,
+    .overview-shared__picture,
+    .lr-shared-open
+  )
   > .lr-spoiler-label {
   position: absolute;
   top: 50%;
@@ -1884,11 +1889,13 @@ video.lr-preview-media {
   touch-action: none;
   user-select: none;
 }
-.lr-lightbox-stage > img {
+.lr-lightbox-stage > :is(img, video) {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
   border-radius: var(--lr-radius);
+}
+.lr-lightbox-stage > img {
   transform-origin: center;
   cursor: zoom-in;
   will-change: transform;

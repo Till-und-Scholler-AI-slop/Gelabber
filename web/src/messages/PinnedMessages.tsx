@@ -17,14 +17,24 @@ import type { Message } from "./types.ts";
 
 /** The pin list of a conversation, shown where its history was (GEL-116). */
 export function PinnedMessages({
-  channelId,
-  query,
-  names,
-  fold,
-  onJump,
-  onUnpin,
   onClose,
-}: {
+  ...pins
+}: PinListProps & { onClose: () => void }) {
+  const t = useT(chat);
+  return (
+    <section className="lr-search" aria-label={t("pins.title")}>
+      <div className="lr-search-summary">
+        <span>{t("pins.title")}</span>
+        <button type="button" onClick={onClose} className="lr-search-close">
+          {t("pane.backToChat")}
+        </button>
+      </div>
+      <PinList {...pins} />
+    </section>
+  );
+}
+
+export type PinListProps = {
   channelId: string;
   query: UseQueryResult<Pins>;
   names: Names;
@@ -34,8 +44,16 @@ export function PinnedMessages({
   onJump: (id: string) => void;
   /** None where the user may not unpin. */
   onUnpin?: (message: Message) => void;
-  onClose: () => void;
-}) {
+};
+
+export function PinList({
+  channelId,
+  query,
+  names,
+  fold,
+  onJump,
+  onUnpin,
+}: PinListProps) {
   const t = useT(chat);
   const client = useQueryClient();
   const userId = useUserId();
@@ -55,106 +73,98 @@ export function PinnedMessages({
   );
   const list = useRef<HTMLDivElement>(null);
   return (
-    <section className="lr-search" aria-label={t("pins.title")}>
-      <div className="lr-search-summary">
-        <span>{t("pins.title")}</span>
-        <button type="button" onClick={onClose} className="lr-search-close">
-          {t("pane.backToChat")}
-        </button>
-      </div>
-      <div
-        ref={list}
-        tabIndex={-1}
-        className="lr-search-results"
-        aria-busy={query.isFetching || undefined}
-      >
-        {query.isPending ? <p>{t("pins.loading")}</p> : null}
-        {query.isError && !query.data ? (
-          <div role="alert">
-            <p>{t("pins.failed")}</p>
-            <button type="button" onClick={() => void query.refetch()}>
-              {t("list.reload")}
-            </button>
-          </div>
-        ) : null}
-        {query.data && rows.length === 0 ? <p>{t("pins.none")}</p> : null}
-        {rows.map((message, index) => {
-          const start = runs?.start[index] ?? -1;
-          if (start !== -1 && !unfolded.has(rows[start]!.id))
-            return start === index ? (
-              <BlockedFold
-                key={message.id}
-                count={runs?.length.get(index) ?? 1}
-                onShow={() =>
-                  setUnfolded((current) => new Set(current).add(message.id))
-                }
-              />
-            ) : null;
-          const name = personName(message.author);
-          const text = messageExcerpt(message, names);
-          // A voice message is named by its excerpt already.
-          const files = message.attachments.filter((file) => !file.voice);
-          return (
-            <article
+    <div
+      ref={list}
+      tabIndex={-1}
+      className="lr-search-results"
+      aria-busy={query.isFetching || undefined}
+    >
+      {query.isPending ? <p>{t("pins.loading")}</p> : null}
+      {query.isError && !query.data ? (
+        <div role="alert">
+          <p>{t("pins.failed")}</p>
+          <button type="button" onClick={() => void query.refetch()}>
+            {t("list.reload")}
+          </button>
+        </div>
+      ) : null}
+      {query.data && rows.length === 0 ? <p>{t("pins.none")}</p> : null}
+      {rows.map((message, index) => {
+        const start = runs?.start[index] ?? -1;
+        if (start !== -1 && !unfolded.has(rows[start]!.id))
+          return start === index ? (
+            <BlockedFold
               key={message.id}
-              className="lr-pin"
-              aria-label={t("menu.label", { name })}
-            >
-              <p>
-                <strong>{name}</strong>
-                <time
-                  dateTime={message.created_at}
-                  title={formatFull(message.created_at)}
-                >
-                  {formatWhen(message.created_at)}
-                </time>
-              </p>
-              {text ? <p className="lr-message-excerpt-text">{text}</p> : null}
-              {files.length > 0 ? (
-                <ul
-                  className="lr-composer-attachments"
-                  aria-label={t("composer.attachmentsLabel")}
-                >
-                  {files.map((file) => (
-                    <li key={file.id} className="lr-composer-attachment">
-                      {file.spoiler && !spoilersShown ? (
-                        // "Springen" leads to where it can be revealed.
-                        <div>
-                          <p>{t("attachment.spoiler")}</p>
-                        </div>
-                      ) : (
-                        <FileSummary file={file} />
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-              <div className="lr-pin-actions">
+              count={runs?.length.get(index) ?? 1}
+              onShow={() =>
+                setUnfolded((current) => new Set(current).add(message.id))
+              }
+            />
+          ) : null;
+        const name = personName(message.author);
+        const text = messageExcerpt(message, names);
+        // A voice message is named by its excerpt already.
+        const files = message.attachments.filter((file) => !file.voice);
+        return (
+          <article
+            key={message.id}
+            className="lr-pin"
+            aria-label={t("menu.label", { name })}
+          >
+            <p>
+              <strong>{name}</strong>
+              <time
+                dateTime={message.created_at}
+                title={formatFull(message.created_at)}
+              >
+                {formatWhen(message.created_at)}
+              </time>
+            </p>
+            {text ? <p className="lr-message-excerpt-text">{text}</p> : null}
+            {files.length > 0 ? (
+              <ul
+                className="lr-composer-attachments"
+                aria-label={t("composer.attachmentsLabel")}
+              >
+                {files.map((file) => (
+                  <li key={file.id} className="lr-composer-attachment">
+                    {file.spoiler && !spoilersShown ? (
+                      // "Springen" leads to where it can be revealed.
+                      <div>
+                        <p>{t("attachment.spoiler")}</p>
+                      </div>
+                    ) : (
+                      <FileSummary file={file} />
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <div className="lr-pin-actions">
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => onJump(message.id)}
+              >
+                {t("pane.jump")}
+              </Button>
+              {onUnpin ? (
                 <Button
                   size="sm"
-                  variant="secondary"
-                  onClick={() => onJump(message.id)}
+                  variant="ghost"
+                  onClick={() => {
+                    // The button goes with its row.
+                    list.current?.focus({ preventScroll: true });
+                    onUnpin(message);
+                  }}
                 >
-                  {t("pane.jump")}
+                  {t("pins.unpin")}
                 </Button>
-                {onUnpin ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      // The button goes with its row.
-                      list.current?.focus({ preventScroll: true });
-                      onUnpin(message);
-                    }}
-                  >
-                    {t("pins.unpin")}
-                  </Button>
-                ) : null}
-              </div>
-            </article>
-          );
-        })}
-      </div>
-    </section>
+              ) : null}
+            </div>
+          </article>
+        );
+      })}
+    </div>
   );
 }

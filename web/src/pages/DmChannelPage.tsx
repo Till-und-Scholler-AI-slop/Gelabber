@@ -8,6 +8,7 @@ import { useUserId } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { useGonePlace } from "../components/gonePlace.ts";
 import { personName } from "../components/personName.ts";
+import { DetailsTitle } from "../components/DetailsTitle.tsx";
 import { MessagePane } from "../components/MessagePane.tsx";
 import { OpenProfile } from "../components/messagePaneContext.ts";
 import { NoAccess } from "../components/NoAccess.tsx";
@@ -162,15 +163,12 @@ function DmChat({
       ),
     ],
   };
-  const face = (
-    <>
-      <PresenceAvatar
-        name={dm.peer.name}
-        url={dm.peer.avatar_url}
-        status={status}
-      />
-      <h1>{name}</h1>
-    </>
+  const avatar = (
+    <PresenceAvatar
+      name={dm.peer.name}
+      url={dm.peer.avatar_url}
+      status={status}
+    />
   );
 
   return (
@@ -185,19 +183,25 @@ function DmChat({
               <MessagePane
                 key={dm.id}
                 title={
-                  gone ? (
-                    <div className="dm-peer-button">{face}</div>
-                  ) : (
-                    <button
-                      type="button"
-                      className="dm-peer-button"
-                      aria-haspopup="dialog"
-                      title={t("conversation.profileOf", { name })}
-                      onClick={() => setProfile(dm.peer.id)}
-                    >
-                      {face}
-                    </button>
-                  )
+                  <>
+                    {gone ? (
+                      <div className="dm-peer-button">{avatar}</div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="dm-peer-button"
+                        aria-haspopup="dialog"
+                        aria-label={t("conversation.profileOf", { name })}
+                        title={t("conversation.profileOf", { name })}
+                        onClick={() => setProfile(dm.peer.id)}
+                      >
+                        {avatar}
+                      </button>
+                    )}
+                    <h1>
+                      <DetailsTitle name={name} />
+                    </h1>
+                  </>
                 }
                 channelId={dm.id}
                 channelName={name}

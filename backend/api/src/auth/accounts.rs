@@ -243,6 +243,7 @@ async fn switch(
         pins: true,
         message_forwards: true,
         bookmarks: true,
+        shared_lists: true,
     };
     Ok((AppendHeaders(cookies), Json(body)).into_response())
 }

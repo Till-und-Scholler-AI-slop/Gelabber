@@ -4,6 +4,7 @@ import {
   thumbnailUrl,
 } from "../messages/api.ts";
 import { isPendingId } from "../messages/queries.ts";
+import { isVideoType } from "../messages/rules.ts";
 import type { Attachment } from "../messages/types.ts";
 import type { LightboxImage } from "./ImageLightbox.tsx";
 
@@ -18,6 +19,7 @@ export function lightboxImage(attachment: Attachment): LightboxImage {
     src: thumbed && !plays ? thumbnailUrl(attachment.id, 800) : original,
     full: thumbed && !plays ? original : undefined,
     filename: attachment.filename,
+    video: isVideoType(attachment.content_type) || undefined,
     alt: attachment.description,
     size: attachment.size,
     download: isPendingId(attachment.id)

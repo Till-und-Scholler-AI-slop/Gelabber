@@ -11,6 +11,7 @@ mod operator;
 mod outgoing;
 mod presence;
 mod requests;
+mod shared;
 mod voice;
 
 pub use arrivals::Arrivals;
@@ -24,6 +25,7 @@ pub use outgoing::{
 };
 pub use presence::{MemberGroup, MemberHeading};
 pub use requests::{RequestArrival, RequestKind};
+pub use shared::{SharedList, SharedRead};
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -408,6 +410,10 @@ pub struct State {
     /// Numbered reads of both, as for `scheduled`.
     pub(crate) bookmark_reads_sent: u64,
     pub(crate) bookmark_read_written: u64,
+    /// What conversations share (GEL-148): the lists their open details
+    /// have shown, see [`crate::Client::read_shared`].
+    pub shared: HashMap<(Uuid, SharedKind), SharedList>,
+    pub(crate) shared_reads: u64,
     /// What [`crate::Client::schedule_message`] has on its way, by
     /// conversation, or why the last one failed.
     pub scheduling: HashMap<Uuid, PendingMessage>,

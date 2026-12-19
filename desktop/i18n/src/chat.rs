@@ -60,6 +60,20 @@ crate::strings! {
     pins_not_unpinned = "Nachricht nicht abgepinnt." | "Message not unpinned.";
     error_pins_full = "Dieser Kanal hat schon 50 angepinnte Nachrichten. Pinne zuerst eine ab."
         | "This channel already has 50 pinned messages. Unpin one first.";
+    // What a conversation shares (GEL-148).
+    details_title = "Details" | "Details";
+    details_media = "Medien" | "Media";
+    details_files = "Dateien" | "Files";
+    details_links = "Links" | "Links";
+    details_pins = "Angepinnt" | "Pinned";
+    details_loading = "Wird geladen…" | "Loading…";
+    details_failed = "Die Liste konnte nicht geladen werden." | "Couldn’t load the list.";
+    details_no_media = "Hier wurden noch keine Bilder oder Videos geteilt."
+        | "No images or videos have been shared here yet.";
+    details_no_files = "Hier wurden noch keine Dateien geteilt."
+        | "No files have been shared here yet.";
+    details_no_links = "Hier wurden noch keine Links geteilt."
+        | "No links have been shared here yet.";
     delete_failed = "Nachricht nicht gelöscht." | "Message not deleted.";
     unread_messages = "Ungelesene Nachrichten" | "Unread messages";
     unread_notifications_many = "Mehr als 99 ungelesene Benachrichtigungen" | "More than 99 unread notifications";

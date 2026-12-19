@@ -1423,6 +1423,24 @@ impl Http {
         self.get(&format!("/channels/{channel}/pins")).await
     }
 
+    /// A page of what a conversation shares (GEL-148), from the cursor
+    /// `before` on.
+    pub async fn shared(
+        &self,
+        channel: Uuid,
+        kind: SharedKind,
+        before: Option<String>,
+    ) -> Result<SharedPage> {
+        let (list, kind) = match kind {
+            SharedKind::Media => ("attachments", Some("media".to_owned())),
+            SharedKind::Files => ("attachments", Some("files".to_owned())),
+            SharedKind::Links => ("links", None),
+        };
+        let query = query(&[("kind", kind), ("before", before)]);
+        self.get(&format!("/channels/{channel}/{list}{query}"))
+            .await
+    }
+
     /// Pins the message (`on`) or takes its pin away.
     pub async fn set_pin(&self, channel: Uuid, message: Uuid, on: bool) -> Result<()> {
         let method = if on { Method::PUT } else { Method::DELETE };

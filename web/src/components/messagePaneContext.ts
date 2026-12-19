@@ -65,3 +65,9 @@ export type AttemptActions = {
 export const AttemptActionsContext = createContext<AttemptActions | null>(null);
 
 export type ComposerHandle = { takeBack: (attempt: SendAttempt) => void };
+
+/** Shows or closes what the conversation shared (GEL-148); none outside a
+ * pane's header. */
+export const ToggleDetails = createContext<
+  ((opener: HTMLElement) => void) | null
+>(null);

@@ -369,6 +369,10 @@ pub struct SessionResponse {
     /// Always `true`: the desktop app offers saved messages (GEL-120) only
     /// where it reads it, since a v0.23 server has none. remove in v0.25.
     pub bookmarks: bool,
+    /// Lists what a conversation shares (GEL-148); the desktop app offers
+    /// "Details" only with it, as v0.23 servers have no such routes. Remove
+    /// in v0.25.
+    pub shared_lists: bool,
 }
 
 /// The answer to a right password or provider while the account has
@@ -885,6 +889,7 @@ async fn signed_in_parts(
         pins: true,
         message_forwards: true,
         bookmarks: true,
+        shared_lists: true,
     };
     info!(user_id = %id, "user signed in");
     Ok((cookies, body))
@@ -1277,6 +1282,7 @@ async fn current_session(
         pins: true,
         message_forwards: true,
         bookmarks: true,
+        shared_lists: true,
     });
     Ok(match set_cookie {
         Some(cookie) => (AppendHeaders([cookie.header()]), body).into_response(),

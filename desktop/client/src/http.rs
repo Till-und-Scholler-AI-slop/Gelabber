@@ -466,6 +466,9 @@ pub struct Http {
     /// Messages can be saved for later (`bookmarks`, GEL-120); a v0.23
     /// server does not say it (remove in v0.25).
     bookmarks: Arc<AtomicBool>,
+    /// Lists what a conversation shares (`shared_lists`, GEL-148); a v0.23
+    /// server does not say it (remove in v0.25).
+    shared_lists: Arc<AtomicBool>,
     update_required: Arc<RwLock<Option<Hook>>>,
     /// A sign-out the server has not confirmed yet; see [`Http::sign_out`].
     held: Arc<RwLock<Option<HeldSignOut>>>,
@@ -577,6 +580,7 @@ impl Http {
             pins: Arc::new(AtomicBool::new(false)),
             message_forwards: Arc::new(AtomicBool::new(false)),
             bookmarks: Arc::new(AtomicBool::new(false)),
+            shared_lists: Arc::new(AtomicBool::new(false)),
             update_required: Arc::new(RwLock::new(None)),
             held: Arc::new(RwLock::new(None)),
             signing_out,
@@ -1263,6 +1267,8 @@ impl Http {
             self.message_forwards
                 .store(can("message_forwards"), Ordering::Relaxed);
             self.bookmarks.store(can("bookmarks"), Ordering::Relaxed);
+            self.shared_lists
+                .store(can("shared_lists"), Ordering::Relaxed);
         }
     }
 
@@ -1301,6 +1307,11 @@ impl Http {
     /// Whether messages can be saved for later.
     pub fn can_bookmark(&self) -> bool {
         self.bookmarks.load(Ordering::Relaxed)
+    }
+
+    /// Whether the server lists what a conversation shares.
+    pub fn shared_lists(&self) -> bool {
+        self.shared_lists.load(Ordering::Relaxed)
     }
 
     /// The version the server named last; `None` before it named one.
@@ -1807,9 +1818,10 @@ mod tests {
         assert!(!http.can_pin());
         assert!(!http.message_forwards());
         assert!(!http.can_bookmark());
+        assert!(!http.shared_lists());
         // Any other answer that carries a session, a sign-in say.
         let (login, _) = serve(answer(
-            r#"{"user":null,"csrf_token":"d","operator":false,"server_version":"0.16.1","polls":true,"attachment_removal":true,"attachment_spoilers":true,"pins":true,"message_forwards":true,"bookmarks":true}"#,
+            r#"{"user":null,"csrf_token":"d","operator":false,"server_version":"0.16.1","polls":true,"attachment_removal":true,"attachment_spoilers":true,"pins":true,"message_forwards":true,"bookmarks":true,"shared_lists":true}"#,
         ));
         let http = Http::new(&login).unwrap();
         runtime
@@ -1826,6 +1838,7 @@ mod tests {
         assert!(http.can_pin());
         assert!(http.message_forwards());
         assert!(http.can_bookmark());
+        assert!(http.shared_lists());
     }
 
     /// A server that no longer supports this version answers `426

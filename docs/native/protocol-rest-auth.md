@@ -242,6 +242,7 @@ All on non-safe methods unless noted; windows are in-process per API node. Value
 | `mail_invite` | invited address | 5 / hour (silently not sent; the invitation is still created) | `POST /api/operator/invitations` with `send_mail` (v0.10) |
 | `dir_join` | user | 10 / hour → `429 rate_limited`, shared by both routes | `POST /api/directory/listings/{id}/join` and `/request` (v0.10, §4.7) |
 | `dir_search` | user | 60 / min → `429 rate_limited`, **also on GET** | `GET /api/directory/listings` (v0.10, §4.7) |
+| `shared` | user | 120 / min → `429 rate_limited`, shared by both routes, **also on GET** | `GET /api/channels/{id}/attachments` and `GET /api/channels/{id}/links` (v0.24, §6.3d); `POST …/attachments` counts in its own buckets as before |
 | `feedback` | user | 5 / hour → `429 rate_limited` | `POST /api/feedback`; `POST /api/feedback/images` is refused while it is full (v0.10, §3.5) |
 | `feedback_reply` | user | 30 / hour → `429 rate_limited` | `POST /api/feedback/{id}/messages` (v0.10, §3.5) |
 | `feedback_public` | client IP (IPv6 /64) | 5 / hour → error page | `POST /api/public/feedback`, the static form (v0.10, web only) |
@@ -279,7 +280,7 @@ Browser-only machinery that a native client does **not** need: the `localStorage
 
 ### 2.2 Auth endpoints
 
-`SessionResponse` (`auth/mod.rs:178-182`): `{ "user": User | null, "csrf_token": string, "operator": bool, "server_version": string, "polls": true, "attachment_removal": true, "attachment_spoilers": true, "pins": true, "message_forwards": true, "bookmarks": true }`. `polls` (v0.23, GEL-90) says that the server has polls (§6.5); a v0.22 server omits it, and the clients then offer none (remove in v0.24). `attachment_removal` (v0.24, GEL-108) says that an edit takes `remove_attachment_ids` (§6.3); a v0.23 server omits it and ignores the ids, and the desktop app then offers no removal (remove in v0.25). `attachment_spoilers` (v0.24, GEL-112) says the same of the field of that name; without it the desktop app offers no spoiler mark (remove in v0.25). `pins` (v0.24, GEL-116) says that the server has pinned messages (§6.3b); a v0.23 server omits it, and the desktop app then shows no pin list, menu entry or role switch (remove in v0.25). `message_forwards` (v0.24, GEL-151) says that a message can be sent with `forward_of` (§6.3); without it the desktop app offers no "Weiterleiten" (remove in v0.25). `bookmarks` (v0.24, GEL-120) says that messages can be saved for later (§6.3c); without it the desktop app shows nothing of them (remove in v0.25). `server_version` (v0.15, GEL-283) is the server's version (`0.15.0`), signed out too; servers older than v0.15 omit it, and the clients then show nothing. The web client offers a reload when it differs from its own version and puts a card in place of the page when it is older than the server's previous minor version; the desktop app says which side has to update when they are more than one minor version apart. `operator` (v0.10) is `true` when the signed-in account is an instance operator (`API_OPERATOR_EMAILS`; with account mail on, only once its address is confirmed); the clients then offer "Betrieb" (§4.6). Servers older than v0.10 omit it: read a missing key as `false`. The `202` register answer has no `operator`.
+`SessionResponse` (`auth/mod.rs:178-182`): `{ "user": User | null, "csrf_token": string, "operator": bool, "server_version": string, "polls": true, "attachment_removal": true, "attachment_spoilers": true, "pins": true, "message_forwards": true, "bookmarks": true, "shared_lists": true }`. `polls` (v0.23, GEL-90) says that the server has polls (§6.5); a v0.22 server omits it, and the clients then offer none (remove in v0.24). `attachment_removal` (v0.24, GEL-108) says that an edit takes `remove_attachment_ids` (§6.3); a v0.23 server omits it and ignores the ids, and the desktop app then offers no removal (remove in v0.25). `attachment_spoilers` (v0.24, GEL-112) says the same of the field of that name; without it the desktop app offers no spoiler mark (remove in v0.25). `pins` (v0.24, GEL-116) says that the server has pinned messages (§6.3b); a v0.23 server omits it, and the desktop app then shows no pin list, menu entry or role switch (remove in v0.25). `message_forwards` (v0.24, GEL-151) says that a message can be sent with `forward_of` (§6.3); without it the desktop app offers no "Weiterleiten" (remove in v0.25). `bookmarks` (v0.24, GEL-120) says that messages can be saved for later (§6.3c); without it the desktop app shows nothing of them (remove in v0.25). `shared_lists` (v0.24, GEL-148) says that the server has the two lists of §6.3d; a v0.23 server omits it, and the desktop app then shows no details (remove in v0.25). `server_version` (v0.15, GEL-283) is the server's version (`0.15.0`), signed out too; servers older than v0.15 omit it, and the clients then show nothing. The web client offers a reload when it differs from its own version and puts a card in place of the page when it is older than the server's previous minor version; the desktop app says which side has to update when they are more than one minor version apart. `operator` (v0.10) is `true` when the signed-in account is an instance operator (`API_OPERATOR_EMAILS`; with account mail on, only once its address is confirmed); the clients then offer "Betrieb" (§4.6). Servers older than v0.10 omit it: read a missing key as `false`. The `202` register answer has no `operator`.
 `User` (`auth/user.rs:11-38`, flattened card): see §3.1.
 
 | Method & path | Web caller | Request | Success | Errors |
@@ -1145,6 +1146,17 @@ The push respects Do Not Disturb, a page in front and a device's switch for push
 
 Every change, one by the worker included, sends `{"op":"bm"}` to the account's sockets.
 
+### 6.3d What a conversation shared (v0.24, GEL-148, `attachments/shared.rs`, `messages/links.rs`)
+
+| Request | Answer | Errors |
+|---|---|---|
+| `GET /api/channels/{id}/attachments?kind=media\|files&before=` | `200 {files: (Attachment & {message_id, channel_id, author, created_at})[], before?: string}` | as `GET …/messages`: the list follows the access to the channel; `422` with `kind: invalid` or `before: invalid` |
+| `GET /api/channels/{id}/links?before=` | `200 {links: {url, title?, spoiler?, message_id, author, created_at}[], before?: string}` | the same |
+
+Both list the newest message first, in a server channel as in a DM; `created_at` is the message's. `media` is the pictures (JPEG, PNG, WebP, GIF) and videos, `files` every other attachment. A message's link counts as the search's `has=link` counts it (§6.4), also in code and in `<…>`; a message lists an address once, with the title its preview has and `spoiler: true` when it stands only inside `||…||`.
+
+`before` asks for the next page, as the previous answer gave it; without one in the answer, the list ends there. A page holds about 30 entries: it never splits a message, so it can hold more, and a page of links can hold fewer or none and still name a `before`. Attachments of messages only their sender sees (GEL-21), and of messages from before a member without `read_history` joined, are left out as in the history. Messages of blocked people are in the lists; the clients fold them. A v0.23 server has neither route and no `shared_lists` in the session answer.
+
 ### 6.4 Search and context (`messages/search.rs`, `messages/workflows.rs`; web `messages/search.ts`)
 
 | Method & path | Request | Success | Errors |
@@ -1476,6 +1488,8 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | DELETE | /api/messages/{id}/reactions/{emoji}/users/{user_id}, /api/messages/{id}/reactions/{emoji}/all | yes | 6 (v0.20) |
 | GET, PUT, DELETE | /api/messages/{id}/poll/votes/{idx} | yes | 6.5 (v0.23) |
 | POST | /api/messages/{id}/poll/end | yes | 6.5 (v0.23) |
+| GET | /api/channels/{id}/attachments | yes | 6.3d (v0.24) |
+| GET | /api/channels/{id}/links | yes | 6.3d (v0.24) |
 | GET | /api/channels/{id}/pins | yes | 6.3b (v0.24) |
 | PUT, DELETE | /api/channels/{id}/pins/{message_id} | yes | 6.3b (v0.24) |
 | PUT | /api/channels/{id}/pins/seen | yes | 6.3b (v0.24) |
