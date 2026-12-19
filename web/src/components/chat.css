@@ -2881,10 +2881,14 @@ video.lr-preview-media {
 /* One quiet line above the hits, no second search field (#377). */
 .lr-search-summary {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 10px 20px 0;
   color: var(--lr-muted);
+  font-size: 12px;
+}
+.lr-search-summary .ui-chip {
   font-size: 12px;
 }
 .lr-search-close {
@@ -2930,6 +2934,24 @@ video.lr-preview-media {
 .lr-search-hit time {
   font-size: 11px;
   color: var(--lr-muted);
+}
+.lr-search-hit > p:first-child > * {
+  flex-shrink: 0;
+}
+.lr-search-hit > p:first-child > strong,
+.lr-search-hit > p:first-child > .lr-search-place {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lr-search-place {
+  color: var(--lr-muted);
+}
+/* A hit has no avatar beside it. */
+.lr-search-results .lr-blocked-fold {
+  padding: 10px 12px;
 }
 .lr-search-hit > p:nth-child(2) {
   margin-top: 2px;

@@ -152,6 +152,8 @@ export const shell = defineCatalog(
     "shortcuts.inbox": "Posteingang öffnen",
     "shortcuts.search":
       "In der Unterhaltung suchen, zweimal: Suche des Browsers",
+    "shortcuts.searchWide":
+      "Auf dem Server oder in allen Direktnachrichten suchen",
     "shortcuts.channelList": "Kanalliste ein- oder ausblenden",
     "shortcuts.channel": "Vorheriger oder nächster Kanal",
     "shortcuts.unreadChannel": "Vorheriger oder nächster ungelesener Kanal",
@@ -494,6 +496,7 @@ export const shell = defineCatalog(
     "shortcuts.switcher": "Open a server, channel or conversation",
     "shortcuts.inbox": "Open inbox",
     "shortcuts.search": "Search the conversation, twice: the browser's search",
+    "shortcuts.searchWide": "Search the server or all direct messages",
     "shortcuts.channelList": "Show or hide the channel list",
     "shortcuts.channel": "Previous or next channel",
     "shortcuts.unreadChannel": "Previous or next unread channel",

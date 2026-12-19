@@ -1,4 +1,5 @@
 import { api } from "../api/client.ts";
+import { sideViewKeys } from "./sideViews.ts";
 import { wholeMessage } from "./api.ts";
 import { stampHolds, type ScopeStamp } from "../auth/scope.ts";
 import { notifyError } from "../components/toasts.ts";
@@ -186,12 +187,11 @@ export function answered(
           channelId,
           message,
         );
-        const prefix = ["user", scope.userId, scope.generation];
         const update = (row: Message) =>
           row.id === message.id ? newerMessage(row, message) : row;
-        for (const kind of ["message-search", "message-context"])
+        for (const queryKey of sideViewKeys(scope, channelId))
           client.setQueriesData<InfiniteData<{ messages: Message[] }>>(
-            { queryKey: [...prefix, kind, channelId] },
+            { queryKey },
             (data) =>
               data && {
                 ...data,

@@ -19,6 +19,7 @@ import {
 import { useEffect } from "react";
 
 import { ApiError } from "../api/client.ts";
+import { sideViewKeys } from "./sideViews.ts";
 import { altTextOf } from "./altText.ts";
 import { fileNameOf } from "./fileName.ts";
 import { voiceOf } from "./voiceMessage.ts";
@@ -1069,10 +1070,9 @@ function refreshSideReplies(
   id: string,
   original: Message | null,
 ): void {
-  const prefix = ["user", userId, generation];
-  for (const kind of ["message-search", "message-context"])
+  for (const queryKey of sideViewKeys({ userId, generation }, channelId))
     client.setQueriesData<InfiniteData<{ messages: Message[] }>>(
-      { queryKey: [...prefix, kind, channelId] },
+      { queryKey },
       (data) =>
         data && { ...data, pages: refreshReplies(data.pages, id, original) },
     );

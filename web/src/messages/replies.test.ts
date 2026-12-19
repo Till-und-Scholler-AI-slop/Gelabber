@@ -160,26 +160,30 @@ describe("replies", () => {
     const original = msg("o", { content: "alt" });
     const reply = msg("r", { reply: replyTo(original) });
     const searchKey = ["user", "me", 1, "message-search", "c1", "alt"];
+    const wideKey = ["user", "me", 1, "message-search", "wide", "s1", "alt"];
     const contextKey = ["user", "me", 1, "message-context", "c1", "r"];
-    client.setQueryData<InfiniteData<MessagePage>>(searchKey, {
-      pages: [{ messages: [reply], has_more: false }],
-      pageParams: [undefined],
-    });
+    for (const key of [searchKey, wideKey])
+      client.setQueryData<InfiniteData<MessagePage>>(key, {
+        pages: [{ messages: [reply], has_more: false }],
+        pageParams: [undefined],
+      });
     client.setQueryData(contextKey, {
       pages: [{ messages: [original, reply] }],
       pageParams: [{ around: "r" }],
     });
     applyMessageEdited(client, "me", 1, "c1", { ...original, content: "neu" });
-    const hit = () =>
-      client.getQueryData<InfiniteData<MessagePage>>(searchKey)!.pages[0]!
+    const hit = (key = searchKey) =>
+      client.getQueryData<InfiniteData<MessagePage>>(key)!.pages[0]!
         .messages[0]!.reply;
     const context = () =>
       client.getQueryData<InfiniteData<{ messages: Message[] }>>(contextKey)!
         .pages[0]!.messages[1]!.reply;
     expect(hit()?.excerpt).toBe("neu");
+    expect(hit(wideKey)?.excerpt).toBe("neu");
     expect(context()?.excerpt).toBe("neu");
     applyMessageDeleted(client, "me", 1, "c1", "o");
     expect(hit()).toEqual({ id: "o", deleted: true });
+    expect(hit(wideKey)).toEqual({ id: "o", deleted: true });
     expect(context()).toEqual({ id: "o", deleted: true });
   });
 });
