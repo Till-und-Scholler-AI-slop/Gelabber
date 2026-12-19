@@ -885,12 +885,9 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         child.set_clip_rect(list_rect.intersect(ui.clip_rect()));
         let place = search::Place {
             channel,
-            // A role preview shows only what the role sees; the hits are
-            // what the reader sees.
             all: (!conv.preview).then(|| conv.server.map_or(SearchScope::Dms, SearchScope::Server)),
             fold: conv.server.is_some(),
         };
-        // The hits from other DMs mention their people.
         let names = match conv.server {
             Some(_) => names.clone(),
             None => client.with_state(|s| {
@@ -915,7 +912,6 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                 s.text.clear();
                 ui.memory_mut(|m| m.request_focus(header::search_id(channel)));
             }
-            // A hit of this conversation always opens in its context.
             Some(search::SearchAction::Open {
                 channel: of,
                 message,

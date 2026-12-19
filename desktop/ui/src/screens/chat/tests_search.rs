@@ -148,7 +148,6 @@ fn the_switch_narrows_the_search_and_the_device_remembers_it() {
         h.query_by_label(THERE).is_none() && h.query_by_label(HERE).is_some()
     });
     assert!(crate::screens::settings::prefs::get(&harness.ctx).search_conversation_only);
-    // With Strg+Umschalt+F the whole server again, without changing that.
     harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
     wait_for_label(&mut harness, THERE);
     assert!(crate::screens::settings::prefs::get(&harness.ctx).search_conversation_only);
@@ -162,11 +161,11 @@ fn a_dm_searches_all_dms_or_itself() {
     search(&mut harness, Some(Modifiers::COMMAND));
     wait_for_label(
         &mut harness,
-        "Zur Nachricht von Jonas in Jonas: Snacks von Jonas",
+        "Zur Nachricht von Jonas in @Jonas: Snacks von Jonas",
     );
     assert!(!api.saw("GET /dms/messages/search"));
     harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
-    let mia = "Zur Nachricht von Mia in Mia: Snacks von Mia";
+    let mia = "Zur Nachricht von Mia in @Mia: Snacks von Mia";
     wait_for_label(&mut harness, mia);
     click_role(&mut harness, Role::Button, mia);
     wait_for_path(&mut harness, &format!("/d/{DM_MIA}"));

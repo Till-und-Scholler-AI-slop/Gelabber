@@ -421,9 +421,7 @@ pub fn show(
         pos2(input_left, field.top() + 1.0),
         pos2(input_right, field.bottom() - 1.0),
     );
-    // Strg+F focuses the field for the open conversation, with Umschalt for
-    // the whole server or all DMs; Esc clears it, then leaves it. The one
-    // with Umschalt first: `consume_key` ignores an extra Umschalt.
+    // `consume_key` ignores an extra Umschalt, so the Umschalt chord goes first.
     let command = egui::Modifiers::COMMAND;
     out.search_wide = ui.input_mut(|i| {
         if i.consume_key(command | egui::Modifiers::SHIFT, egui::Key::F) {

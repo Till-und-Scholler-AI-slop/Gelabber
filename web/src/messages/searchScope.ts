@@ -1,6 +1,3 @@
-// Whether the header's search covers the whole server, or all DMs, or the
-// open conversation alone. Remembered per browser.
-
 import { create } from "zustand";
 
 const KEY = "gelabber.search.conversationOnly";

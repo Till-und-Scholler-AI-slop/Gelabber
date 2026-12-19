@@ -330,7 +330,6 @@ pub fn folds(
     unfolded: &HashSet<Uuid>,
 ) -> Vec<Option<Fold>> {
     let mut folds: Vec<Option<Fold>> = Vec::new();
-    // The row a run starts in, and whether the run is open.
     let mut run: Option<(usize, bool)> = None;
     for (i, (id, blocked)) in rows.enumerate() {
         if !blocked {
