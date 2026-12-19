@@ -1208,3 +1208,63 @@ async fn the_archive_holds_the_operators_messages_to_the_person(pool: PgPool) {
         "{messages}"
     );
 }
+
+/// Messages that wait for their time are the person's too (GEL-96).
+#[sqlx::test]
+async fn scheduled_messages_and_their_files_are_in_the_archive(pool: PgPool) {
+    let mut state = common::state(pool);
+    state.workers.account_export = None;
+    state.workers.storage_cleanup = None;
+    state.workers.scheduled_messages = None;
+    let mut ada = signed_up(&state, "ada@example.com", "Ada").await;
+    let ada_id = uuid(ada.user_id());
+    let res = ada
+        .send(
+            Method::POST,
+            "/api/servers",
+            Some(json!({ "name": "Team" })),
+        )
+        .await;
+    let channel_id = res.body["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|ch| ch["kind"] == "text")
+        .map(id_of)
+        .unwrap();
+    let signed = ada
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel_id}/attachments"),
+            Some(json!({ "filename": "plan.txt", "content_type": "text/plain", "size": 4 })),
+        )
+        .await;
+    let file_id = id_of(&signed.body);
+    ada.store
+        .put(&format!("att/{file_id}"), "text/plain", b"Plan".to_vec())
+        .await
+        .unwrap();
+    let res = ada
+        .send(
+            Method::POST,
+            "/api/me/scheduled",
+            Some(json!({
+                "channel_id": channel_id,
+                "content": "Morgen früh",
+                "attachment_ids": [file_id],
+                "send_at": chrono::Utc::now() + chrono::TimeDelta::days(1),
+            })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+
+    assert_eq!(request(&mut ada).await.status, StatusCode::ACCEPTED);
+    assert_eq!(built(&state, ada_id).await, "ready");
+    let entries = download(&mut ada).await;
+    let message = json_entry(&entries, "scheduled_messages.json")["messages"][0].clone();
+    assert_eq!(message["content"], "Morgen früh");
+    assert_eq!(message["target"]["server_name"], "Team");
+    let path = format!("files/{file_id}/plan.txt");
+    assert_eq!(message["attachments"][0]["path"], path.as_str());
+    assert_eq!(entries[&path], b"Plan");
+}

@@ -63,6 +63,7 @@ mod replies;
 mod reports;
 mod roles;
 mod safety_raid;
+mod scheduled;
 mod server_audit;
 mod server_emoji;
 mod server_icons;
