@@ -102,6 +102,13 @@ crate::strings! {
     composer_remove_file = "Anhang entfernen" | "Remove attachment";
     composer_dismiss_file_error = "Hinweis schließen" | "Dismiss note";
     composer_attach_file = "Datei anhängen" | "Attach file";
+    format_bold = "Fett" | "Bold";
+    format_italic = "Kursiv" | "Italic";
+    format_underline = "Unterstrichen" | "Underline";
+    format_strike = "Durchgestrichen" | "Strikethrough";
+    format_spoiler = "Spoiler" | "Spoiler";
+    format_code = "Code" | "Code";
+    format_quote = "Zitat" | "Quote";
     composer_insert_emoji = "Emoji einfügen" | "Insert emoji";
     composer_send_gif = "GIF senden" | "Send GIF";
     composer_gifs_off = "GIFs sind auf dieser Instanz ausgeschaltet." | "GIFs are switched off on this instance.";

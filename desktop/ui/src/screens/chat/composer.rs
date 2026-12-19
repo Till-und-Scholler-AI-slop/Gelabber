@@ -1045,6 +1045,9 @@ pub fn show(
         ui.memory_mut(|m| m.request_focus(edit_id));
     }
     let before = state.draft.clone();
+    if focused {
+        super::format_bar::keys(ui.ctx(), edit_id, &mut state.draft);
+    }
     let output = ui
         .scope_builder(egui::UiBuilder::new().max_rect(text_rect), |ui| {
             egui::ScrollArea::vertical()
@@ -1107,6 +1110,7 @@ pub fn show(
     if std::mem::take(&mut state.focus) {
         ui.memory_mut(|m| m.request_focus(edit_id));
     }
+    super::format_bar::show(ui, edit_id, text_rect, &output, &mut state.draft);
     if state.draft != before {
         // The note was read; writing on moves past it.
         state.set_file_error(None);
@@ -2294,6 +2298,8 @@ mod tests {
             .build_ui(move |ui| {
                 crate::fonts::install(ui.ctx());
                 crate::theme::set(ui.ctx(), crate::theme::Theme::dark());
+                // The shell's keys come first, as in the app.
+                crate::screens::shell::overlays::keys(ui, false);
                 let input = input_for(members, page_height);
                 let pane = ui.max_rect();
                 for action in show(ui, pane, &mut state.borrow_mut(), &input) {
@@ -2312,6 +2318,96 @@ mod tests {
     fn typed(harness: &mut egui_kittest::Harness<'_>, text: &str) {
         harness.event(egui::Event::Text(text.into()));
         harness.run_steps(2);
+    }
+
+    /// Selects the last `count` characters of the draft `text`.
+    fn with_selection<'a>(
+        state: &'a std::cell::RefCell<ComposerState>,
+        covered: &'a std::cell::Cell<bool>,
+        sent: &'a std::cell::RefCell<Vec<String>>,
+        text: &str,
+        count: usize,
+    ) -> egui_kittest::Harness<'a> {
+        state.borrow_mut().focus = true;
+        let mut harness = page(state, &[], 400.0, covered, sent);
+        harness.run_steps(3);
+        typed(&mut harness, text);
+        for _ in 0..count {
+            harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowLeft);
+            harness.run_steps(1);
+        }
+        harness.run_steps(2);
+        harness
+    }
+
+    /// GEL-333: Strg/⌘+B, +I and +U put the marks around the selected text
+    /// and take them away again; without a selection they do nothing.
+    #[test]
+    fn the_keys_format_the_selected_text() {
+        use egui::{Key, Modifiers};
+        let state = std::cell::RefCell::new(ComposerState::default());
+        let (covered, sent) = Default::default();
+        let mut harness = with_selection(&state, &covered, &sent, "ein Wort", 4);
+        let mut press = |key| {
+            harness.key_press_modifiers(Modifiers::COMMAND, key);
+            harness.run_steps(2);
+            state.borrow().draft.clone()
+        };
+        for (key, marked) in [
+            (Key::B, "ein **Wort**"),
+            (Key::I, "ein *Wort*"),
+            (Key::U, "ein __Wort__"),
+        ] {
+            assert_eq!(press(key), marked);
+            assert_eq!(press(key), "ein Wort");
+        }
+        harness.key_press(Key::ArrowRight);
+        harness.run_steps(2);
+        for key in [Key::B, Key::U] {
+            harness.key_press_modifiers(Modifiers::COMMAND, key);
+            harness.run_steps(2);
+            assert_eq!(state.borrow().draft, "ein Wort");
+        }
+        // Strg/⌘+I is the inbox's again.
+        let inbox = |h: &egui_kittest::Harness| crate::screens::shell::overlays::is_open(&h.ctx);
+        assert!(!inbox(&harness));
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::I);
+        harness.run_steps(2);
+        assert!(inbox(&harness));
+        assert_eq!(state.borrow().draft, "ein Wort");
+    }
+
+    /// The bar is there while text is selected; its buttons format it and
+    /// leave the keyboard in the field.
+    #[test]
+    fn the_bar_formats_the_selected_text() {
+        let state = std::cell::RefCell::new(ComposerState::default());
+        let (covered, sent) = Default::default();
+        let mut harness = with_selection(&state, &covered, &sent, "ein Wort", 4);
+        for (name, marked) in [
+            ("Fett", "ein **Wort**"),
+            ("Kursiv", "ein *Wort*"),
+            ("Unterstrichen", "ein __Wort__"),
+            ("Durchgestrichen", "ein ~~Wort~~"),
+            ("Spoiler", "ein ||Wort||"),
+            ("Code", "ein `Wort`"),
+            ("Zitat", "> ein Wort"),
+        ] {
+            for draft in [marked, "ein Wort"] {
+                harness.get_by_label(name).click();
+                harness.run_steps(2);
+                assert_eq!(state.borrow().draft, draft, "{name}");
+            }
+        }
+        // By keyboard, too: Tab goes to its first button.
+        harness.key_press(egui::Key::Tab);
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Space);
+        harness.run_steps(2);
+        assert_eq!(state.borrow().draft, "ein **Wort**");
+        typed(&mut harness, "Satz");
+        assert_eq!(state.borrow().draft, "ein **Satz**");
+        assert!(harness.query_by_label("Fett").is_none());
     }
 
     /// Enter in the `@…` list picks, and does not send.

@@ -1337,6 +1337,9 @@ fn paint_editor(ui: &mut Ui, cx: &RowCx, rect: Rect, edit: Editing, actions: &mu
     {
         actions.push(RowAction::CancelEdit);
     }
+    if focused {
+        super::format_bar::keys(ui.ctx(), edit_id, draft);
+    }
     let color = c.text;
     let mut layouter = move |ui: &Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
         let mut job = crate::text::job(buf.as_str(), EDIT, color, Some(wrap));
@@ -1391,6 +1394,7 @@ fn paint_editor(ui: &mut Ui, cx: &RowCx, rect: Rect, edit: Editing, actions: &mu
         state.last_caret = Some(caret);
         state.caret_seen = Some(caret);
     }
+    super::format_bar::show(ui, edit_id, inner, &output, draft);
     // "Esc bricht ab · Enter speichert" · Abbrechen · Speichern: the
     // actions line starts 6 below the field; its text sits 4 below that.
     let mut line = rect.bottom() + 6.0;
@@ -2002,6 +2006,24 @@ mod tests {
     fn press(harness: &mut egui_kittest::Harness<'_, EditorState>, key: egui::Key) {
         harness.key_press(key);
         harness.run_steps(3);
+    }
+
+    /// GEL-333: Strg/⌘+B and the bar format the selected text in the editor.
+    #[test]
+    fn the_editor_formats_the_selected_text() {
+        use egui_kittest::kittest::Queryable as _;
+        let mut harness = editor();
+        type_text(&mut harness, "Welt");
+        for _ in 0.."Welt".len() {
+            harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowLeft);
+        }
+        harness.run_steps(3);
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::B);
+        harness.run_steps(3);
+        assert_eq!(harness.state().draft, "Hallo **Welt**");
+        harness.get_by_label("Fett").click();
+        harness.run_steps(3);
+        assert_eq!(harness.state().draft, "Hallo Welt");
     }
 
     #[test]

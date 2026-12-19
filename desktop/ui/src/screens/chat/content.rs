@@ -1,6 +1,6 @@
 //! A message's text with its markdown (messages/MessageContent.tsx,
-//! chat.css `.lr-message-text`, `.lr-md-*`): paragraphs, quotes and code
-//! blocks laid out as CSS boxes, inline chips (code, mentions, spoilers)
+//! chat.css `.lr-message-text`, `.lr-md-*`): paragraphs, headings, lists,
+//! quotes and code blocks laid out as CSS boxes, inline chips (code, mentions, spoilers)
 //! painted under the glyphs, links and spoilers clickable.
 
 use std::collections::{HashMap, HashSet};
@@ -12,9 +12,10 @@ use gelabber_i18n::{chat as texts, common};
 use uuid::Uuid;
 
 use super::emoji::{JUMBO_MAX, emoji_len, only_emoji, title_of};
+use super::link_text::{is_masked, real_address};
 use super::markdown::{Block as MdBlock, Inline, parse_message};
 use crate::icons::{self, Icon};
-use crate::text::{Block, TextStyle};
+use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
 
@@ -33,6 +34,13 @@ const HIT_BODY: TextStyle = TextStyle::new(14.0, 400.0, 1.5);
 const HIT_PRE_LINE: f32 = 1374.0 / 64.0;
 /// `span.lr-md-codeblock`: `max-height: 8em` of 14px, overflow hidden.
 const HIT_CODE_MAX: f32 = 112.0;
+
+/// `.lr-md-quote`: a 3px bar, 10px padding.
+const QUOTE_INSET: f32 = 13.0;
+/// `.lr-md-list`: the room of its markers, for numbers of two digits.
+const LIST_INSET: f32 = 24.0;
+/// `.lr-md-list`: what each further digit adds.
+const DIGIT: f32 = 9.0;
 
 /// The room `.role-name__dot` takes after a name: 6px margin, 8px dot.
 const ROLE_DOT: f32 = 6.0 + 8.0;
@@ -123,12 +131,30 @@ struct SectionInfo {
     chars: (usize, usize),
 }
 
-/// One laid-out paragraph or quote.
+/// What stands left of a text part, in its inset.
+enum Lead {
+    None,
+    QuoteBar,
+    /// A list item's bullet, as Blink draws `disc` and, on the second
+    /// level, `circle`.
+    Bullet {
+        nested: bool,
+    },
+    Number(Block),
+}
+
+/// A link's address and whether its text is its own (`[text](url)`).
+struct Link {
+    href: String,
+    masked: bool,
+}
+
+/// One laid-out paragraph, heading, list item or quote.
 pub struct TextPart {
     pub block: Block,
     sections: Vec<SectionInfo>,
-    links: Vec<String>,
-    /// Left inset (quote bar and padding).
+    links: Vec<Link>,
+    lead: Lead,
     inset: f32,
     /// The emoji in this part's plain text: char range in the block and
     /// tooltip (GEL-177).
@@ -178,7 +204,10 @@ impl Laid {
         self.parts
             .iter()
             .map(|part| match &part.kind {
-                PartKind::Text(t) => t.block.visible_text().into_owned(),
+                PartKind::Text(t) => match &t.lead {
+                    Lead::Number(n) => format!("{}{}", n.visible_text(), t.block.visible_text()),
+                    _ => t.block.visible_text().into_owned(),
+                },
                 PartKind::Code(code) => code.text.clone(),
             })
             .collect::<Vec<_>>()
@@ -188,11 +217,11 @@ impl Laid {
     /// The emoji under `pos` when the content is painted at `origin`: its
     /// box (one line high per row it spans) and tooltip.
     fn emoji_at(&self, origin: Pos2, pos: Pos2) -> Option<(Rect, &str)> {
-        let line = self.body.line_px();
         for part in &self.parts {
             let PartKind::Text(t) = &part.kind else {
                 continue;
             };
+            let line = t.block.style.line_px();
             let top = origin.y + part.y;
             // Only the part under the pointer is measured.
             if t.emoji.is_empty() || pos.y < top || pos.y >= top + part.height {
@@ -238,7 +267,7 @@ pub struct Painted {
 struct Builder<'a> {
     job: LayoutJob,
     sections: Vec<SectionInfo>,
-    links: Vec<String>,
+    links: Vec<Link>,
     chars: usize,
     pending_space: f32,
     spoilers: usize,
@@ -400,9 +429,16 @@ impl Builder<'_> {
                 }
                 Inline::Link { href, text, .. } => {
                     let index = self.links.len();
-                    self.links.push(href.clone());
+                    self.links.push(Link {
+                        href: href.clone(),
+                        masked: is_masked(href, text),
+                    });
                     let format = self.style(marks).format(c.accent_text);
                     self.push(text, format, Span::Link(index), marks);
+                    if let Some(address) = real_address(href, text) {
+                        let format = self.style(marks).format(c.muted);
+                        self.push(&format!(" ({address})"), format, Span::Plain, marks);
+                    }
                 }
                 Inline::Mention(id) => {
                     let m = self.mentions;
@@ -518,10 +554,8 @@ fn named_tokens(blocks: &[MdBlock], mentions: &Mentions) -> HashSet<String> {
         }
     }
     let mut out = HashSet::new();
-    for block in blocks {
-        if let MdBlock::Paragraph(n) | MdBlock::Quote(n) = block {
-            walk(n, mentions, &mut out);
-        }
+    for run in blocks.iter().flat_map(MdBlock::inline_runs) {
+        walk(run, mentions, &mut out);
     }
     // Reached by the reply, not by `@here`.
     out.extend(mentions.replied.map(|id| id.to_string()));
@@ -652,57 +686,97 @@ fn layout_as(
     } else {
         body_color(&theme)
     });
-    let mut parts: Vec<Part> = Vec::new();
     let mut spoilers = 0;
+    // One text part, as wide as `inset` leaves it; `marked_edited` appends
+    // the "(bearbeitet)" marker.
+    let mut text_part =
+        |nodes: &[Inline], style: TextStyle, color: Color32, inset: f32, marked_edited: bool| {
+            let mut b = Builder {
+                job: LayoutJob::default(),
+                sections: Vec::new(),
+                links: Vec::new(),
+                chars: 0,
+                pending_space: 0.0,
+                spoilers,
+                revealed,
+                mentions,
+                hereish,
+                color,
+                theme: &theme,
+                body: style,
+                terms,
+                titles: !hit,
+                emoji: Vec::new(),
+            };
+            b.inline(nodes, Marks::default());
+            if marked_edited {
+                push_edited(&mut b, &theme);
+            }
+            spoilers = b.spoilers;
+            b.job.wrap.max_width = (width - inset).max(1.0);
+            b.job.wrap.break_anywhere = false;
+            TextPart {
+                block: hide_spoilers(Block::new(ui, b.job, style), &b.sections),
+                sections: b.sections,
+                links: b.links,
+                lead: Lead::None,
+                inset,
+                emoji: b.emoji,
+            }
+        };
     let mut codes = 0;
     // (height, margin top, margin bottom) per block, stacked with collapsing.
     let mut boxes: Vec<(f32, f32, f32, PartKind)> = Vec::new();
+    let boxed = |part: TextPart, above: f32, below: f32| {
+        (part.block.height(), above, below, PartKind::Text(part))
+    };
     let count = blocks.len();
     for (n, block) in blocks.iter().enumerate() {
-        let last = n + 1 == count;
+        let edited = edited && n + 1 == count;
         match block {
-            MdBlock::Paragraph(nodes) | MdBlock::Quote(nodes) => {
-                let quote = matches!(block, MdBlock::Quote(_));
-                let inset = if quote { 13.0 } else { 0.0 };
-                let mut b = Builder {
-                    job: LayoutJob::default(),
-                    sections: Vec::new(),
-                    links: Vec::new(),
-                    chars: 0,
-                    pending_space: 0.0,
-                    spoilers,
-                    revealed,
-                    mentions,
-                    hereish,
-                    color,
-                    theme: &theme,
-                    body,
-                    terms,
-                    titles: !hit,
-                    emoji: Vec::new(),
-                };
-                b.inline(nodes, Marks::default());
-                if edited && last {
-                    push_edited(&mut b, &theme);
+            MdBlock::Paragraph(nodes) => {
+                boxes.push(boxed(text_part(nodes, body, color, 0.0, edited), 0.0, 0.0));
+            }
+            MdBlock::Quote(nodes) => {
+                let mut part = text_part(nodes, body, color, QUOTE_INSET, edited);
+                part.lead = Lead::QuoteBar;
+                boxes.push(boxed(part, 2.0, 2.0));
+            }
+            MdBlock::Heading(level, nodes) => {
+                let style = heading(*level, body, hit);
+                boxes.push(boxed(text_part(nodes, style, color, 0.0, false), 4.0, 2.0));
+            }
+            MdBlock::Subtext(nodes) => {
+                let part = text_part(nodes, text::META, theme.c.muted, 0.0, false);
+                boxes.push(boxed(part, 0.0, 0.0));
+            }
+            MdBlock::List(list) => {
+                let mut items: Vec<(&[Inline], Option<u32>, f32, bool)> = Vec::new();
+                let inset = list_inset(list.start, list.items.len());
+                for (item, number) in list.items.iter().zip(numbers(list.start)) {
+                    items.push((&item.children, number, inset, false));
+                    for sub in &item.lists {
+                        let inset = inset + list_inset(sub.start, sub.items.len());
+                        items.extend(
+                            sub.items
+                                .iter()
+                                .zip(numbers(sub.start))
+                                .map(|(nodes, number)| (nodes.as_slice(), number, inset, true)),
+                        );
+                    }
                 }
-                spoilers = b.spoilers;
-                b.job.wrap.max_width = (width - inset).max(1.0);
-                b.job.wrap.break_anywhere = false;
-                let block = hide_spoilers(Block::new(ui, b.job, body), &b.sections);
-                let height = block.height();
-                let margin = if quote { 2.0 } else { 0.0 };
-                boxes.push((
-                    height,
-                    margin,
-                    margin,
-                    PartKind::Text(TextPart {
-                        block,
-                        sections: b.sections,
-                        links: b.links,
-                        inset,
-                        emoji: b.emoji,
-                    }),
-                ));
+                let last = items.len() - 1;
+                for (i, (nodes, number, inset, nested)) in items.into_iter().enumerate() {
+                    let mut part = text_part(nodes, body, color, inset, false);
+                    part.lead = match number {
+                        Some(n) => {
+                            Lead::Number(Block::single(ui, &format!("{n}. "), body, theme.c.muted))
+                        }
+                        None => Lead::Bullet { nested },
+                    };
+                    let margin = |edge: bool| if edge { 2.0 } else { 0.0 };
+                    boxes.push(boxed(part, margin(i == 0), margin(i == last)));
+                }
             }
             MdBlock::CodeBlock { lang, text: code } => {
                 let lang_block = lang
@@ -749,45 +823,14 @@ fn layout_as(
             Some(MdBlock::Paragraph(_) | MdBlock::Quote(_))
         )
     {
-        // After a code block (or alone) the marker gets a line of its own.
-        let mut b = Builder {
-            job: LayoutJob::default(),
-            sections: Vec::new(),
-            links: Vec::new(),
-            chars: 0,
-            pending_space: 0.0,
-            spoilers,
-            revealed,
-            mentions,
-            hereish,
-            color,
-            theme: &theme,
-            body,
-            terms,
-            titles: false,
-            emoji: Vec::new(),
-        };
-        push_edited(&mut b, &theme);
-        b.job.wrap.max_width = width.max(1.0);
-        let block = hide_spoilers(Block::new(ui, b.job, body), &b.sections);
-        let height = block.height();
-        boxes.push((
-            height,
-            0.0,
-            0.0,
-            PartKind::Text(TextPart {
-                block,
-                sections: b.sections,
-                links: b.links,
-                inset: 0.0,
-                emoji: Vec::new(),
-            }),
-        ));
+        // After any other block (or alone) the marker gets a line of its own.
+        boxes.push(boxed(text_part(&[], body, color, 0.0, true), 0.0, 0.0));
     }
     // `.lr-message-text` has a 1px top margin, a hit's text paragraph 2px.
     let floor = if hit { 2.0 } else { 1.0 };
     let margin_top = boxes.first().map_or(floor, |b| b.1.max(floor));
     let margin_bottom = boxes.last().map_or(0.0, |b| b.2);
+    let mut parts: Vec<Part> = Vec::new();
     let mut y = 0.0;
     let mut previous_bottom: Option<f32> = None;
     for (height, mt, mb, kind) in boxes {
@@ -807,6 +850,27 @@ fn layout_as(
         body,
         hit,
     }
+}
+
+/// `.lr-md-h1` to `.lr-md-h3`; in a search hit only bold.
+fn heading(level: u8, body: TextStyle, hit: bool) -> TextStyle {
+    match level {
+        1 if !hit => text::TITLE,
+        2 if !hit => text::TITLE_SM,
+        _ => body.weight(600.0),
+    }
+}
+
+/// The numbers of a list's items; None for bullets.
+fn numbers(start: Option<u32>) -> impl Iterator<Item = Option<u32>> {
+    (0..).map(move |n| start.map(|start| start + n))
+}
+
+/// `.lr-md-list`'s padding: wide enough for its last number.
+fn list_inset(start: Option<u32>, items: usize) -> f32 {
+    let last = start.map_or(0, |start| start as usize + items - 1);
+    let digits = last.to_string().len();
+    LIST_INSET + DIGIT * digits.saturating_sub(2) as f32
 }
 
 fn push_edited(b: &mut Builder, theme: &Theme) {
@@ -886,21 +950,45 @@ impl Laid {
                     // Under the spoilers and links sensed below.
                     let selection = t.block.select(ui, id.with(("text", p)), pos2(left, top));
                     crate::text::join(&mut text, selection.clone());
-                    if t.inset > 0.0 {
-                        ui.painter().rect_filled(
-                            crate::widgets::snap(
-                                ui.ctx(),
-                                Rect::from_min_max(
-                                    pos2(origin.x, top),
-                                    pos2(origin.x + 3.0, top + part.height),
+                    let body = t.block.style;
+                    match &t.lead {
+                        Lead::None => {}
+                        Lead::QuoteBar => {
+                            ui.painter().rect_filled(
+                                crate::widgets::snap(
+                                    ui.ctx(),
+                                    Rect::from_min_max(
+                                        pos2(origin.x, top),
+                                        pos2(origin.x + 3.0, top + part.height),
+                                    ),
                                 ),
-                            ),
-                            0.0,
-                            Color32::from_rgba_unmultiplied(c.text.r(), c.text.g(), c.text.b(), 64),
-                        );
+                                0.0,
+                                Color32::from_rgba_unmultiplied(
+                                    c.text.r(),
+                                    c.text.g(),
+                                    c.text.b(),
+                                    64,
+                                ),
+                            );
+                        }
+                        Lead::Bullet { nested } => {
+                            // 5px wide, 17px before the text, from 7px
+                            // above the baseline on.
+                            let center = pos2(left - 14.5, top + body.baseline() - 4.5);
+                            if *nested {
+                                let ring = Stroke::new(1.0, c.muted);
+                                ui.painter().circle_stroke(center, 2.0, ring);
+                            } else {
+                                ui.painter().circle_filled(center, 2.5, c.muted);
+                            }
+                        }
+                        Lead::Number(number) => {
+                            number.paint(ui.painter(), pos2(left - number.width(), top));
+                        }
                     }
-                    let body = self.body;
                     let line = body.line_px();
+                    // The chips' heights are the message text's.
+                    let scale = body.size / self.body.size;
                     let baseline =
                         |r: usize| ((top + r as f32 * line + body.baseline()) * ppp).round() / ppp;
                     // Chips under the glyphs.
@@ -956,8 +1044,8 @@ impl Laid {
                         for (r, lo, hi) in rows {
                             let b = baseline(r);
                             let rect = Rect::from_min_max(
-                                pos2(left + lo - pad, b - up),
-                                pos2(left + hi + pad, b + down),
+                                pos2(left + lo - pad, b - up * scale),
+                                pos2(left + hi + pad, b + down * scale),
                             );
                             let rect = crate::widgets::snap(ui.ctx(), rect);
                             ui.painter().rect(
@@ -993,8 +1081,8 @@ impl Laid {
                             for (r, lo, hi) in extents(&t.block, section.chars) {
                                 let b = baseline(r);
                                 let rect = Rect::from_min_max(
-                                    pos2(left + lo, b - 14.0),
-                                    pos2(left + hi, b + 3.5),
+                                    pos2(left + lo, b - 14.0 * scale),
+                                    pos2(left + hi, b + 3.5 * scale),
                                 );
                                 let entry = spoiler_rects.entry(sid).or_insert((shown, Vec::new()));
                                 match entry
@@ -1078,6 +1166,7 @@ impl Laid {
                         if section.spoiler.is_some_and(|(_, shown)| !shown) {
                             continue;
                         }
+                        let link = &t.links[index];
                         let rows = extents(&t.block, section.chars);
                         let rects: Vec<Rect> = rows
                             .iter()
@@ -1122,7 +1211,14 @@ impl Laid {
                                 hovered |= response.hovered();
                                 clicked |= response.clicked();
                                 if response.secondary_clicked() {
-                                    link_menu = Some(t.links[index].clone());
+                                    link_menu = Some(link.href.clone());
+                                }
+                                if link.masked {
+                                    ui.ctx().accesskit_node_builder(response.id, |node| {
+                                        node.set_description(link.href.as_str());
+                                    });
+                                    Tooltip::new(&link.href)
+                                        .on_hover_or_focus(&response, Side::Above);
                                 }
                             }
                         }
@@ -1150,7 +1246,7 @@ impl Laid {
                             );
                         }
                         if clicked {
-                            action = Some(ContentAction::OpenLink(t.links[index].clone()));
+                            action = Some(ContentAction::OpenLink(link.href.clone()));
                         }
                     }
                     // A role's chip opens its card (GEL-107): one control
@@ -1169,8 +1265,8 @@ impl Laid {
                             {
                                 let b = baseline(r);
                                 let rect = Rect::from_min_max(
-                                    pos2(left + lo - 2.0, b - 14.0),
-                                    pos2(left + hi + 2.0, b + 3.5),
+                                    pos2(left + lo - 2.0, b - 14.0 * scale),
+                                    pos2(left + hi + 2.0, b + 3.5 * scale),
                                 );
                                 let sense = if n == 0 {
                                     Sense::click()
@@ -1603,6 +1699,63 @@ mod tests {
         harness.run_steps(2);
         drop(harness);
         out.into_inner().expect("laid out")
+    }
+
+    /// GEL-333: headings at the title sizes, small text at 12px / 1.4, list
+    /// items indented below their marker.
+    #[test]
+    fn headings_small_text_and_lists_have_their_sizes() {
+        let parts = |content: &str, hit: bool| {
+            with_laid(content, false, &[], hit, |l| {
+                l.parts
+                    .iter()
+                    .map(|p| match &p.kind {
+                        PartKind::Text(t) => (p.height, t.inset),
+                        PartKind::Code(_) => panic!("no code here"),
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        let body = BODY.line_px();
+        assert_eq!(
+            parts("# a\n## b\n### c\n-# d", false),
+            [(25.0, 0.0), (20.8, 0.0), (body, 0.0), (16.8, 0.0)]
+        );
+        assert_eq!(
+            parts("- a\n  - b\n- c", false),
+            [(body, 24.0), (body, 48.0), (body, 24.0)]
+        );
+        // Room for the widest number; a hit keeps its one size.
+        assert_eq!(parts("999. a\n1. b", false), [(body, 42.0); 2]);
+        assert_eq!(parts("# a", true), [(HIT_BODY.line_px(), 0.0)]);
+    }
+
+    #[test]
+    fn a_list_reads_with_its_numbers() {
+        let text = |content: &str| with_laid(content, true, &[], false, Laid::visible_text);
+        assert_eq!(text("3. a\n   - b\n7. c"), "3. a\nb\n4. c\n(bearbeitet)");
+    }
+
+    /// A link with its own text opens its address, which shows on hover, and
+    /// beside a text that names another one.
+    #[test]
+    fn a_link_with_its_own_text_tells_where_it_goes() {
+        use egui_kittest::kittest::NodeT as _;
+        let rules = "https://a.example/rules";
+        let mut harness = harness(format!("Lies [die Regeln]({rules}) bitte"));
+        harness.run();
+        let link = harness.get_by_label("die Regeln");
+        assert_eq!(link.accesskit_node().description(), Some(rules.to_owned()));
+        link.click();
+        harness.run();
+        assert_eq!(harness.state().asked, [rules]);
+
+        let text = |content: &str| with_laid(content, false, &[], false, Laid::visible_text);
+        assert_eq!(
+            text("[bank.example](https://evil.example/login)"),
+            "bank.example (https://evil.example/login)"
+        );
+        assert_eq!(text(&format!("[a.example]({rules})")), "a.example");
     }
 
     /// A message of only emoji (up to 27, with spaces) is drawn at 29px /

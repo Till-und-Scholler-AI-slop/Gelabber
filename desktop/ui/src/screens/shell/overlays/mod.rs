@@ -209,10 +209,12 @@ pub fn is_open(ctx: &egui::Context) -> bool {
 
 /// Strg/⌘+K, Strg/⌘+/ (`shellShortcut`) and Strg/⌘+I, which opens and
 /// closes the inbox (GEL-221): taken before the pages see them, so a
-/// focused composer does not swallow them.
+/// focused composer does not swallow them. Strg/⌘+I over selected text in
+/// a message field is that field's (GEL-333).
 pub fn keys(ui: &Ui, other_dialog: bool) {
     let ctx = ui.ctx();
     let (mut switch, mut help, mut inbox) = (false, false, false);
+    let italic = chat::format_bar::takes_italic(ctx);
     ctx.input_mut(|i| {
         i.events.retain(|event| {
             let egui::Event::Key {
@@ -229,7 +231,7 @@ pub fn keys(ui: &Ui, other_dialog: bool) {
             }
             match key {
                 Key::K if !modifiers.shift => switch = true,
-                Key::I if !modifiers.shift => inbox = true,
+                Key::I if !modifiers.shift && !italic => inbox = true,
                 // "/" needs Umschalt on German keyboards.
                 Key::Slash => help = true,
                 _ => return true,

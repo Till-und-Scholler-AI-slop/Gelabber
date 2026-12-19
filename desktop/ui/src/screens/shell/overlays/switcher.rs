@@ -318,6 +318,15 @@ pub fn shortcut_groups(push_to_talk: Option<&str>) -> Vec<(&'static str, Vec<Sho
             ],
         ),
         (shell::shortcuts_voice(), voice),
+        // The message fields' (chat `format_bar`, GEL-333).
+        (
+            shell::shortcuts_writing(),
+            vec![
+                (keys(&[ctrl, "B"]), shell::shortcuts_bold()),
+                (keys(&[ctrl, "I"]), shell::shortcuts_italic()),
+                (keys(&[ctrl, "U"]), shell::shortcuts_underline()),
+            ],
+        ),
         (
             shell::shortcuts_messages(),
             vec![
@@ -496,7 +505,12 @@ mod tests {
         let titles: Vec<&str> = groups.iter().map(|(t, _)| *t).collect();
         assert_eq!(
             titles,
-            ["Allgemein", "Im Sprachkanal", "In der Nachrichtenliste"]
+            [
+                "Allgemein",
+                "Im Sprachkanal",
+                "Beim Schreiben",
+                "In der Nachrichtenliste"
+            ]
         );
         let voice: Vec<String> = groups[1].1.iter().map(|(k, _)| k.join("+")).collect();
         assert_eq!(

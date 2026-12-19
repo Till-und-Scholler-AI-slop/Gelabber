@@ -67,6 +67,8 @@ pub enum Icon {
     Share,
     Eye,
     EyeOff,
+    Key,
+    QrCode,
     Lock,
     Stop,
     Inbox,
@@ -75,10 +77,18 @@ pub enum Icon {
     External,
     Crown,
     Clock,
+    Bold,
+    Italic,
+    Underline,
+    Strike,
+    Spoiler,
+    Code,
+    Quote,
+    Format,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 71] = [
+    pub const ALL: [Icon; 81] = [
         Icon::Hash,
         Icon::Speaker,
         Icon::Plus,
@@ -142,6 +152,8 @@ impl Icon {
         Icon::Share,
         Icon::Eye,
         Icon::EyeOff,
+        Icon::Key,
+        Icon::QrCode,
         Icon::Lock,
         Icon::Stop,
         Icon::Inbox,
@@ -150,6 +162,14 @@ impl Icon {
         Icon::External,
         Icon::Crown,
         Icon::Clock,
+        Icon::Bold,
+        Icon::Italic,
+        Icon::Underline,
+        Icon::Strike,
+        Icon::Spoiler,
+        Icon::Code,
+        Icon::Quote,
+        Icon::Format,
     ];
 
     /// The SVG source, drawn in white so a tint gives it its colour.
@@ -218,6 +238,8 @@ impl Icon {
             Icon::Share => include_bytes!("../assets/icons/share.svg"),
             Icon::Eye => include_bytes!("../assets/icons/eye.svg"),
             Icon::EyeOff => include_bytes!("../assets/icons/eye-off.svg"),
+            Icon::Key => include_bytes!("../assets/icons/key.svg"),
+            Icon::QrCode => include_bytes!("../assets/icons/qr-code.svg"),
             Icon::Lock => include_bytes!("../assets/icons/lock.svg"),
             Icon::Stop => include_bytes!("../assets/icons/stop.svg"),
             Icon::Inbox => include_bytes!("../assets/icons/inbox.svg"),
@@ -226,6 +248,14 @@ impl Icon {
             Icon::External => include_bytes!("../assets/icons/external.svg"),
             Icon::Crown => include_bytes!("../assets/icons/crown.svg"),
             Icon::Clock => include_bytes!("../assets/icons/clock.svg"),
+            Icon::Bold => include_bytes!("../assets/icons/bold.svg"),
+            Icon::Italic => include_bytes!("../assets/icons/italic.svg"),
+            Icon::Underline => include_bytes!("../assets/icons/underline.svg"),
+            Icon::Strike => include_bytes!("../assets/icons/strike.svg"),
+            Icon::Spoiler => include_bytes!("../assets/icons/spoiler.svg"),
+            Icon::Code => include_bytes!("../assets/icons/code.svg"),
+            Icon::Quote => include_bytes!("../assets/icons/quote.svg"),
+            Icon::Format => include_bytes!("../assets/icons/format.svg"),
         }
     }
 }
