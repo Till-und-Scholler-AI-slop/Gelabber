@@ -57,7 +57,9 @@ export function deleteExcerpt(message: Message, names: Names): string {
   return cut(lines.slice(0, LINES_MAX).join("\n"), lines.length > LINES_MAX);
 }
 
-/** What a screen reader says after the message's author and time. */
+/** What a screen reader says after the message's author and time; a poll's
+ *  card says what it is itself. */
 export function spokenExcerpt(message: Message, names: Names): string {
+  if (message.poll) return cut(message.content);
   return cut(plainExcerpt(message, names).join(" "));
 }

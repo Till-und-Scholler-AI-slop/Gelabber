@@ -185,7 +185,8 @@ export type ShortcutGroup = { title: string; shortcuts: Shortcut[] };
 /** What the shortcut sheet shows, in its order: the workspace's keys, the
  * call's (voice/callShortcuts.ts, kinoKey, VoiceTile), the message fields'
  * (useFormatting.tsx), then the message list's (messageListKeys.ts,
- * messageKeys.ts). `pushToTalk` is the key push-to-talk holds, as the settings name it, when it is on. */
+ * messageKeys.ts). `pushToTalk` is the key push-to-talk holds, as the
+ * settings name it, when it is on. */
 export function shortcutGroups(
   mac: boolean,
   pushToTalk: string | null = null,
