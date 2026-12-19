@@ -1,5 +1,6 @@
-// Editing a message down to nothing and deleting it (GEL-108), in the real
-// message pane with the real question.
+// Editing a message down to nothing and deleting it (GEL-108), also with
+// the keyboard alone (GEL-104), in the real message pane with the real
+// question.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
@@ -75,7 +76,7 @@ beforeEach(() => {
       if (path === "/api/messages/m1") {
         requests.push({ method, path, body });
         if (method === "DELETE") {
-          history = [];
+          history = history.filter(({ id }) => id !== "m1");
           return Promise.resolve(new Response(null, { status: 204 }));
         }
         const edit = body as {
@@ -268,4 +269,64 @@ it("asks to delete once the last attachment and the text are gone", async () => 
   await userEvent.click(page.getByRole("button", { name: "Speichern" }));
   await expect.element(question()).toMatchTextContent(/1 Anhang/);
   expect(requests).toEqual([]);
+});
+
+it("replies to a message and deletes one without the mouse (GEL-104)", async () => {
+  const bea: Message = {
+    ...mine("Kommst du?"),
+    id: "m0",
+    author: { id: BEA, name: "Bea", avatar_url: null },
+    created_at: "2025-11-27T07:00:00.000Z",
+    created_order: 0,
+  };
+  await renderPane(bea, mine("Kann weg"));
+  const composer = page.getByRole("combobox", { name: /#planung/ });
+  const row = (text: string) =>
+    page.getByRole("article").filter({ hasText: text });
+  await expect.element(row("Kann weg")).toBeVisible();
+  (composer.element() as HTMLElement).focus();
+
+  // Up from the composer to the messages, with its end on the newest.
+  while (!document.activeElement?.closest('[role="log"]'))
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  await expect.element(row("Kann weg")).toHaveFocus();
+  await userEvent.keyboard("{ArrowUp}");
+  await expect.element(row("Kommst du?")).toHaveFocus();
+  await userEvent.keyboard("r");
+  await expect.element(composer).toHaveFocus();
+  await expect
+    .element(page.getByRole("button", { name: "Antworten abbrechen" }))
+    .toBeVisible();
+  await expect.element(composer).toHaveValue("");
+
+  // Back on Bea's message: not mine to delete. Esc goes to the composer.
+  while (!document.activeElement?.closest('[role="log"]'))
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  await expect.element(row("Kommst du?")).toHaveFocus();
+  await userEvent.keyboard("{Delete}");
+  await expect.element(question()).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(composer).toHaveFocus();
+
+  while (!document.activeElement?.closest('[role="log"]'))
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  await userEvent.keyboard("{ArrowDown}{Delete}");
+  await expect.element(question()).toMatchTextContent(/Kann weg/);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(row("Kann weg")).toHaveFocus();
+  expect(requests).toEqual([]);
+  await userEvent.keyboard("{Delete}");
+  // The question opens on "Abbrechen".
+  await userEvent.keyboard("{Tab}");
+  await expect
+    .element(question().getByRole("button", { name: "Löschen" }))
+    .toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(requests).toEqual([
+      { method: "DELETE", path: "/api/messages/m1", body: {} },
+    ]),
+  );
+  await expect.element(row("Kann weg")).not.toBeInTheDocument();
+  await expect.element(row("Kommst du?")).toHaveFocus();
 });

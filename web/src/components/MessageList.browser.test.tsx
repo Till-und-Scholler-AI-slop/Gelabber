@@ -1,5 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
@@ -25,6 +33,7 @@ vi.mock("./MessageRow.tsx", async (importOriginal) => {
 import { useSession } from "../auth/store.ts";
 import { resetQuickReactionsForTests } from "../messages/quickReactions.ts";
 import type { Message } from "../messages/types.ts";
+import { registerComposer } from "./composerFocus.ts";
 import { openEdit, resetEditDrafts } from "./editDrafts.ts";
 import { MentionContext } from "./mentionContext.ts";
 import { MessageList } from "./MessagePane.tsx";
@@ -101,6 +110,10 @@ function tree(
   items: Message[],
   focusRequest: FocusRequest | null = null,
   restoreRequest: RestoreRequest | null = null,
+  older: { hasOlder: boolean; onLoadOlder: () => void } = {
+    hasOlder: false,
+    onLoadOlder: () => {},
+  },
 ) {
   return (
     <QueryClientProvider client={queryClient}>
@@ -125,10 +138,10 @@ function tree(
             canModerate={false}
             canSend
             canReact
-            hasOlder={false}
+            hasOlder={older.hasOlder}
             loadingOlder={false}
             reading={false}
-            onLoadOlder={() => {}}
+            onLoadOlder={older.onLoadOlder}
             ready
             loadError={null}
             onRetry={() => {}}
@@ -213,23 +226,28 @@ const gap = (list: Element) =>
   list.scrollHeight - list.scrollTop - list.clientHeight;
 
 describe("message list keys (GEL-438)", () => {
-  it("is one Tab stop, on the newest message, and Tab leaves it", async () => {
+  it("is one Tab stop: the newest message, then its controls (GEL-104)", async () => {
     const { before, after, log, message } = await renderList();
-    // Every press that lands in the list, on the way past it.
+    const row = message(29);
+    const inRow = [
+      row.element(),
+      ...row.getByRole("button").elements(),
+    ] as Element[];
+    // Every press that lands in the list, on the way past it: no other
+    // message's controls.
     expect(
       await tabStops(before.element(), after.element(), log.element()),
-    ).toEqual([message(29).element()]);
+    ).toEqual(inRow);
 
-    before.element().focus();
-    await userEvent.keyboard("{Tab}");
-    expect(active()).toBe(message(29).element());
-    await userEvent.keyboard("{Tab}");
-    expect(active()).toBe(after.element());
-    // Back in from below: the same message.
+    // Back in from below where the focus was last, and up to the message.
     await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-    expect(active()).toBe(message(29).element());
+    expect(active()).toBe(inRow.at(-1));
+    await userEvent.keyboard("{Escape}");
+    expect(active()).toBe(row.element());
     await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
     expect(active()).toBe(before.element());
+    // Outside the list one element of it is left to Tab to.
+    expect(log.element().querySelectorAll('[tabindex="0"]')).toHaveLength(1);
   });
 
   it("names the focused message by its author and time", async () => {
@@ -242,8 +260,17 @@ describe("message list keys (GEL-438)", () => {
       .toHaveAccessibleDescription("Nachricht 29");
   });
 
-  it("moves between messages with ↑ and ↓, and Tab leaves from there", async () => {
-    const { before, after, message } = await renderList();
+  it("cuts a long message's spoken text after 200 characters", async () => {
+    const long = [...messages];
+    long[29] = message(29, `Nachricht 29 **${"a".repeat(300)}**`);
+    const { message: row } = await renderList(long);
+    await expect
+      .element(row(29))
+      .toHaveAccessibleDescription(`Nachricht 29 ${"a".repeat(187)}…`);
+  });
+
+  it("moves between messages with ↑ and ↓, and comes back to the same one", async () => {
+    const { before, message } = await renderList();
     before.element().focus();
     await userEvent.keyboard("{Tab}{ArrowUp}");
     expect(active()).toBe(message(28).element());
@@ -253,10 +280,62 @@ describe("message list keys (GEL-438)", () => {
     expect(active()).toBe(message(27).element());
 
     // The stop moved with the focus: out and back lands on it again.
-    await userEvent.keyboard("{Tab}");
-    expect(active()).toBe(after.element());
     await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(active()).toBe(before.element());
+    await userEvent.keyboard("{Tab}");
     expect(active()).toBe(message(27).element());
+  });
+
+  it("moves by the messages in view with Page Up and Page Down (GEL-104)", async () => {
+    const { before, log, message: row } = await renderList();
+    const list = log.element();
+    const inView = () => {
+      const view = list.getBoundingClientRect();
+      return [...list.querySelectorAll<HTMLElement>("[data-index]")].filter(
+        (box) => {
+          const rect = box.getBoundingClientRect();
+          return rect.top >= view.top - 1 && rect.bottom <= view.bottom + 1;
+        },
+      ).length;
+    };
+    before.element().focus();
+    await userEvent.keyboard("{Tab}");
+    const up = 29 - inView();
+    await userEvent.keyboard("{PageUp}");
+    await expect.element(row(up)).toHaveFocus();
+    await expect.element(row(up)).toBeInViewport();
+    // Up to the oldest message, and down to the newest again.
+    for (let n = 0; n < 30; n += 1) await userEvent.keyboard("{PageUp}");
+    await expect.element(row(0)).toHaveFocus();
+    for (let n = 0; n < 30; n += 1) await userEvent.keyboard("{PageDown}");
+    await expect.element(row(29)).toHaveFocus();
+    expect(gap(list)).toBeLessThanOrEqual(1);
+  });
+
+  it("loads older messages past the top, and keeps the focus where it was", async () => {
+    const onLoadOlder = vi.fn();
+    const { before, message: row, screen } = await renderList();
+    const older = { hasOlder: true, onLoadOlder };
+    await screen.rerender(tree(messages, null, null, older));
+    before.element().focus();
+    await userEvent.keyboard("{Tab}");
+    expect(onLoadOlder).not.toHaveBeenCalled();
+    for (let n = 28; n >= 0; n -= 1) await userEvent.keyboard("{ArrowUp}");
+    await userEvent.keyboard("{ArrowUp}");
+    await expect.poll(() => onLoadOlder).toHaveBeenCalled();
+    const focused = active();
+    expect(focused).toBe(row(0).element());
+    const page = Array.from({ length: 20 }, (_, i) => ({
+      ...message(0, `Älter ${i}`),
+      id: `o${i}`,
+    }));
+    await screen.rerender(tree([...page, ...messages], null, null, older));
+    await expect.element(screen.getByText("Älter 19")).toBeInTheDocument();
+    expect(active()).toBe(focused);
+    await userEvent.keyboard("{ArrowUp}");
+    await expect
+      .element(screen.getByRole("article").filter({ hasText: "Älter 19" }))
+      .toHaveFocus();
   });
 
   it("goes into a message's controls with → or Enter, and back with ← or Esc", async () => {
@@ -295,30 +374,34 @@ describe("message list keys (GEL-438)", () => {
     await userEvent.keyboard("{ArrowLeft}");
     expect(active()).toBe(row.element());
 
-    // From a control, ↓ goes on to the next message, Tab out of the list,
-    // and Shift+Tab back to that control.
-    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+    // Tab goes the same way (GEL-104), and from the last one out of the
+    // list; Shift+Tab comes back to it. ↓ goes on to the next message.
+    await userEvent.keyboard("{Tab}{Tab}");
     expect(active()).toBe(quick.element());
+    await userEvent.keyboard("{Shift>}{Tab}{Tab}{/Shift}");
+    expect(active()).toBe(row.element());
+    await userEvent.keyboard("{Tab}{Tab}{Tab}{Tab}{Tab}{Tab}{Tab}{Tab}");
+    expect(active()).toBe(more.element());
     await userEvent.keyboard("{Tab}");
     expect(active()).toBe(after.element());
     await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-    expect(active()).toBe(quick.element());
+    expect(active()).toBe(more.element());
     await userEvent.keyboard("{ArrowDown}");
     expect(active()).toBe(message(29).element());
   });
 
-  it("reaches a link in a message by the arrow keys, not by Tab", async () => {
-    const { before, after, message } = await renderList();
+  it("reaches a link in a message by the arrow keys and by Tab", async () => {
+    const { before, message } = await renderList();
     const link = message(27).getByRole("link", { name: "https://example.com" });
     before.element().focus();
     await userEvent.keyboard("{Tab}{ArrowUp}{ArrowUp}{ArrowRight}");
     expect(active()).toBe(link.element());
-    await userEvent.keyboard("{Tab}");
-    expect(active()).toBe(after.element());
+    await userEvent.keyboard("{Escape}{Tab}");
+    expect(active()).toBe(link.element());
   });
 
   it("keeps the stop in the row after an edit opened from its button closes", async () => {
-    const { before, after, message } = await renderList();
+    const { before, after, log, message } = await renderList();
     const row = message(28);
     before.element().focus();
     await userEvent.keyboard("{Tab}{ArrowUp}{ArrowRight}{ArrowRight}");
@@ -334,12 +417,12 @@ describe("message list keys (GEL-438)", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(editor).not.toBeInTheDocument();
     // On the row or its edit button (GEL-401), and still the list's stop.
-    const where = active();
+    const where = active() as HTMLElement;
     expect(row.element().contains(where)).toBe(true);
-    await userEvent.keyboard("{Tab}");
-    expect(active()).toBe(after.element());
-    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-    expect(active()).toBe(where);
+    after.element().focus();
+    await expect
+      .poll(() => [...log.element().querySelectorAll('[tabindex="0"]')])
+      .toEqual([where]);
   });
 
   it("takes Home and End to the first and the last message", async () => {
@@ -357,7 +440,7 @@ describe("message list keys (GEL-438)", () => {
     expect(log.element().scrollTop).toBe(0);
   });
 
-  it("keeps a wide code block out of the Tab order, and reaches it by →", async () => {
+  it("keeps a wide code block out of the Tab order of other messages", async () => {
     // Wider than the list: the block scrolls sideways, and Chromium puts
     // a scroller without focusable content in the Tab order by itself.
     const wide = [...messages];
@@ -367,16 +450,14 @@ describe("message list keys (GEL-438)", () => {
     expect(block.scrollWidth).toBeGreaterThan(block.clientWidth);
     expect(
       await tabStops(before.element(), after.element(), log.element()),
-    ).toEqual([row(29).element()]);
+    ).not.toContain(block);
 
-    before.element().focus();
-    await userEvent.keyboard("{Tab}{ArrowUp}{ArrowUp}{ArrowUp}");
-    expect(active()).toBe(row(26).element());
+    row(26).element().focus();
     // Its copy button, then the block, which scrolls with ← and →.
     await userEvent.keyboard("{ArrowRight}{ArrowRight}");
     expect(active()).toBe(block);
-    await userEvent.keyboard("{Tab}");
-    expect(active()).toBe(after.element());
+    await userEvent.keyboard("{Escape}{Tab}{Tab}");
+    expect(active()).toBe(block);
   });
 
   it("keeps a code block out of the Tab order that scrolls only after a resize", async () => {
@@ -391,7 +472,7 @@ describe("message list keys (GEL-438)", () => {
     await expect.poll(() => block.scrollWidth > block.clientWidth).toBe(true);
     expect(
       await tabStops(before.element(), after.element(), log.element()),
-    ).toEqual([row(29).element()]);
+    ).not.toContain(block);
   });
 
   it("keeps following new messages after ↑ and ↓ only moved the focus", async () => {
@@ -433,8 +514,11 @@ describe("message list keys (GEL-438)", () => {
     await rerender(messages.filter((entry) => entry.id !== "m28"));
     await expect.element(row(28)).not.toBeInTheDocument();
     await expect.poll(() => log.element().contains(active())).toBe(true);
-    expect(log.element().querySelectorAll('[tabindex="0"]')).toHaveLength(1);
-    expect(log.element().querySelector('[tabindex="0"]')).toBe(active());
+    // The message now in its place, and only it and its controls are in the
+    // Tab order.
+    expect(active()).toBe(row(29).element());
+    for (const stop of log.element().querySelectorAll('[tabindex="0"]'))
+      expect(active()!.contains(stop)).toBe(true);
   });
 
   it("moves the stop to a new message while focus has not been in the list", async () => {
@@ -443,12 +527,15 @@ describe("message list keys (GEL-438)", () => {
     await rerender([...messages, message(30)]);
     await expect.element(row(30)).toHaveAttribute("tabindex", "0");
     expect(log.element().querySelectorAll('[tabindex="0"]')).toHaveLength(1);
-    expect(
-      await tabStops(before.element(), after.element(), log.element()),
-    ).toEqual([row(30).element()]);
+    const stops = await tabStops(
+      before.element(),
+      after.element(),
+      log.element(),
+    );
+    expect(stops[0]).toBe(row(30).element());
   });
 
-  it("takes Esc on a control back to its message, not to the page", async () => {
+  it("takes Esc on a control back to its message, then to the composer", async () => {
     // The page marks the conversation read on an Esc no one else took
     // (MessagePane): a prevented one.
     const pageGot: boolean[] = [];
@@ -463,9 +550,20 @@ describe("message list keys (GEL-438)", () => {
       expect(active()).not.toBe(row(28).element());
       await userEvent.keyboard("{Escape}");
       expect(active()).toBe(row(28).element());
-      // On the message itself, Esc is the page's again.
+      // Where nobody can write, Esc on the message is the page's.
       await userEvent.keyboard("{Escape}");
       expect(pageGot).toEqual([false, true]);
+
+      const composer = document.createElement("textarea");
+      document.body.append(composer);
+      const unregister = registerComposer(composer);
+      onTestFinished(() => {
+        unregister();
+        composer.remove();
+      });
+      await userEvent.keyboard("{Escape}");
+      expect(active()).toBe(composer);
+      expect(pageGot).toEqual([false, true, false]);
     } finally {
       window.removeEventListener("keydown", onKey);
     }

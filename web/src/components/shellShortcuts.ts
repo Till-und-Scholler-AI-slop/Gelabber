@@ -184,13 +184,14 @@ export type ShortcutGroup = { title: string; shortcuts: Shortcut[] };
 
 /** What the shortcut sheet shows, in its order: the workspace's keys, the
  * call's (voice/callShortcuts.ts, kinoKey, VoiceTile), the message fields'
- * (useFormatting.tsx), then the message list's (messageListKeys.ts). `pushToTalk` is
- * the key push-to-talk holds, as the settings name it, when it is on. */
+ * (useFormatting.tsx), then the message list's (messageListKeys.ts,
+ * messageKeys.ts). `pushToTalk` is the key push-to-talk holds, as the settings name it, when it is on. */
 export function shortcutGroups(
   mac: boolean,
   pushToTalk: string | null = null,
 ): ShortcutGroup[] {
   const { mod, alt, shift } = keyNames(mac);
+  const deleteKeys = `${translate(shell, "keys.delete")} / ${translate(shell, "keys.backspace")}`;
   return [
     {
       title: translate(shell, "shortcuts.general"),
@@ -265,16 +266,10 @@ export function shortcutGroups(
       shortcuts: [
         { keys: ["↑ / ↓"], label: translate(shell, "shortcuts.message") },
         {
-          keys: [`→ / ${translate(shell, "keys.enter")}`],
-          label: translate(shell, "shortcuts.messageControls"),
-        },
-        {
-          keys: ["← / Esc"],
-          label: translate(shell, "shortcuts.messageBack"),
-        },
-        {
-          keys: [alt, translate(shell, "keys.enter")],
-          label: translate(shell, "shortcuts.markUnread"),
+          keys: [
+            `${translate(shell, "keys.pageUp")} / ${translate(shell, "keys.pageDown")}`,
+          ],
+          label: translate(shell, "shortcuts.messagePage"),
         },
         {
           keys: [
@@ -282,7 +277,35 @@ export function shortcutGroups(
           ],
           label: translate(shell, "shortcuts.messageEnds"),
         },
-        { keys: ["Tab"], label: translate(shell, "shortcuts.messagesLeave") },
+        { keys: ["R"], label: translate(shell, "shortcuts.messageReply") },
+        { keys: ["E"], label: translate(shell, "shortcuts.messageEdit") },
+        { keys: ["+"], label: translate(shell, "shortcuts.messageReact") },
+        { keys: ["C"], label: translate(shell, "shortcuts.messageCopy") },
+        {
+          keys: [deleteKeys],
+          label: translate(shell, "shortcuts.messageDelete"),
+        },
+        {
+          keys: [shift, deleteKeys],
+          label: translate(shell, "shortcuts.messageDeleteNow"),
+        },
+        {
+          keys: [shift, "F10"],
+          label: translate(shell, "shortcuts.messageMenu"),
+        },
+        {
+          keys: [alt, translate(shell, "keys.enter")],
+          label: translate(shell, "shortcuts.markUnread"),
+        },
+        {
+          keys: [`Tab / → / ${translate(shell, "keys.enter")}`],
+          label: translate(shell, "shortcuts.messageControls"),
+        },
+        {
+          keys: ["← / Esc"],
+          label: translate(shell, "shortcuts.messageBack"),
+        },
+        { keys: ["Esc"], label: translate(shell, "shortcuts.messagesLeave") },
         {
           keys: [shift, translate(shell, "keys.pageUp")],
           label: translate(shell, "shortcuts.firstUnread"),
