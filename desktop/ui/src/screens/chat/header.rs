@@ -53,6 +53,8 @@ pub struct HeaderOut {
     pub peer_clicked: bool,
     pub bell_clicked: bool,
     pub pins_clicked: bool,
+    /// The button of the details, or the conversation's name.
+    pub details_clicked: bool,
     /// The close button of a voice channel's chat.
     pub close_clicked: bool,
     /// Where the title ends and the search field starts, and the middle
@@ -73,6 +75,10 @@ pub struct PinsButton {
     pub unseen: bool,
 }
 
+pub fn details_id(channel: uuid::Uuid) -> egui::Id {
+    search_id(channel).with("details")
+}
+
 pub fn pins_id(channel: uuid::Uuid) -> egui::Id {
     search_id(channel).with("pins")
 }
@@ -81,7 +87,14 @@ pub fn search_id(channel: uuid::Uuid) -> egui::Id {
     egui::Id::unique(("gelabber-header-search", channel))
 }
 
-/// Draws the header at the top of `page`.
+/// The least of a channel's or a person's name beside the search field;
+/// with less room the field is a button.
+const NAME_MIN: f32 = 80.0;
+/// The lock after the name of a limited channel, with its gap.
+const LOCK_ROOM: f32 = 10.0 + 14.0;
+
+/// Draws the header at the top of `page`. `details`: what was shared here
+/// can be listed (GEL-148), and whether it is now.
 #[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut Ui,
@@ -91,6 +104,7 @@ pub fn show(
     members_toggle: bool,
     muted: bool,
     pins: Option<PinsButton>,
+    details: Option<bool>,
     search: &mut String,
     images: &Images,
 ) -> HeaderOut {
@@ -108,6 +122,7 @@ pub fn show(
         peer_clicked: false,
         bell_clicked: false,
         pins_clicked: false,
+        details_clicked: false,
         close_clicked: false,
         title_right: rect.left(),
         search_left: rect.right(),
@@ -121,8 +136,8 @@ pub fn show(
     let gap = if column { 6.0 } else { 10.0 };
     // Right side, from the end: the member toggle, the chat's close
     // button where it covers the stage (the stage's member toggle goes
-    // with the stage, so the chat has one too), the bell, the pin list,
-    // the search.
+    // with the stage, so the chat has one too), the bell, the details,
+    // the pin list, the search.
     let mut right = rect.right() - 12.0;
     let mut take = || {
         let r = Rect::from_min_size(pos2(right - 32.0, mid - 16.0), Vec2::splat(32.0));
@@ -132,6 +147,12 @@ pub fn show(
     let toggle_rect = (members_toggle || close).then(&mut take);
     let close_rect = close.then(&mut take);
     let bell_rect = take();
+    if let Some(on) = details {
+        let (id, label) = (details_id(channel), texts::details_title());
+        let button = header_icon(ui, take(), Icon::Info, 16.0, on, label, id);
+        button.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, label));
+        out.details_clicked = button.clicked();
+    }
     if let Some(pins) = pins {
         let button = pins_button(ui, take(), pins, pins_id(channel));
         out.pins_clicked = button.clicked();
@@ -139,29 +160,47 @@ pub fn show(
 
     // The title starts after the channel list's button (`HEADER_LEAD`).
     let lead = if column { -4.0 } else { layout::HEADER_LEAD };
-    let max_title = right - 260.0 - 10.0 - rect.left() - lead - 20.0;
     // The search of the narrow column: a button, open over the name while
     // it is focused or filled.
     let id = search_id(channel);
     let focused = ui.memory(|m| m.has_focus(id));
     let wide = focused || !search.is_empty();
-    // Over the stage beside the member list the page can be too narrow
-    // for the name, "Chat" and the field: the search is the column's
-    // button then, as the web's at that width (`chat.css`, max-width 800).
-    let narrow = column
-        || match title {
-            Title::VoiceChat {
-                name,
-                column: false,
-            } => {
-                let need = Block::single(ui, name, TITLE, c.text).width()
-                    + 8.0
-                    + Block::single(ui, texts::voice_chat_title(), crate::text::UI, c.muted)
-                        .width();
-                rect.left() + lead + 20.0 + 26.0 + need + 10.0 > right - 200.0
-            }
-            _ => false,
-        };
+    // Where the name starts, after the icon or the avatar.
+    let (icon, gap_after) = match title {
+        Title::Channel { .. } => (18.0, 10.0),
+        Title::Dm { .. } => (32.0, 10.0),
+        Title::VoiceChat { .. } => (18.0, 8.0),
+    };
+    let icon_left = rect.left() + lead + 20.0;
+    let name_left = icon_left + icon + gap_after;
+    // The page can be too narrow for the name and the field, over the stage
+    // beside the member list also for the whole name and "Chat": the search
+    // is the column's button then, as the web's at that width (`chat.css`,
+    // max-width 800).
+    let chat = Block::single(ui, texts::voice_chat_title(), crate::text::UI, c.muted);
+    let name_need = match title {
+        Title::VoiceChat { name, .. } => {
+            Block::single(ui, name, TITLE, c.text).width() + 8.0 + chat.width()
+        }
+        Title::Channel { limited: true, .. } => NAME_MIN + LOCK_ROOM,
+        _ => NAME_MIN,
+    };
+    let narrow = column || name_left + name_need + 10.0 > right - 200.0;
+    // Narrow, the open search covers the name.
+    let covered = narrow && wide;
+    // The name's room beside the field in use, or beside its button.
+    let name_room = if narrow {
+        right - 34.0 - 10.0 - name_left
+    } else {
+        (right - 260.0 - 10.0 - name_left).max(name_need)
+    };
+    let name_block = |name: &str, room: f32| {
+        let mut job = crate::text::job(name, TITLE, c.text, Some(room.max(40.0)));
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        Block::new(ui, job, TITLE)
+    };
+    let name_top = mid - TITLE.line_px() / 2.0;
     // NotificationBell's aria-label: "#allgemein", the voice channel or
     // the person.
     let bell_name = match &title {
@@ -170,29 +209,32 @@ pub fn show(
             texts::header_bell_label(name, muted)
         }
     };
+    out.title_right = icon_left + icon;
+    // What a click on opens the details: the name as shown.
+    let mut name_shown = None;
+    let glyph = match title {
+        Title::Channel { voice: false, .. } => Some(Icon::Hash),
+        Title::Channel { .. } | Title::VoiceChat { column: false, .. } => Some(Icon::Speaker),
+        Title::VoiceChat { .. } => Some(Icon::ChatLines),
+        Title::Dm { .. } => None,
+    };
+    if let Some(glyph) = glyph {
+        icons::paint(
+            ui.painter(),
+            glyph,
+            pos2(icon_left, mid - 9.0),
+            18.0,
+            c.muted,
+        );
+    }
     match title {
-        Title::Channel {
-            name,
-            voice,
-            limited,
-        } => {
-            let x = rect.left() + lead + 20.0;
-            icons::paint(
-                ui.painter(),
-                if voice { Icon::Speaker } else { Icon::Hash },
-                pos2(x, mid - 9.0),
-                18.0,
-                c.muted,
-            );
+        Title::Channel { name, limited, .. } if !covered => {
             // `.lr-channel-title-lock` keeps its 14 and the 10 gap.
-            let lock_room = if limited { 10.0 + 14.0 } else { 0.0 };
-            let mut job =
-                crate::text::job(name, TITLE, c.text, Some((max_title - lock_room).max(40.0)));
-            job.wrap.max_rows = 1;
-            job.wrap.break_anywhere = true;
-            let block = Block::new(ui, job, TITLE);
-            block.paint(ui.painter(), pos2(x + 28.0, mid - TITLE.line_px() / 2.0));
-            out.title_right = x + 28.0 + block.width();
+            let lock_room = if limited { LOCK_ROOM } else { 0.0 };
+            let block = name_block(name, name_room - lock_room);
+            block.paint(ui.painter(), pos2(name_left, name_top));
+            out.title_right = name_left + block.width();
+            name_shown = Some((name, block.width()));
             if limited {
                 let id = egui::Id::unique(("gelabber-header-title", channel));
                 let lock = crate::screens::shell::access::lock(
@@ -211,13 +253,16 @@ pub fn show(
             presence,
             deleted,
         } => {
-            let mut job = crate::text::job(name, TITLE, c.text, Some(max_title.max(40.0)));
-            job.wrap.max_rows = 1;
-            job.wrap.break_anywhere = true;
-            let block = Block::new(ui, job, TITLE);
+            let block = (!covered).then(|| name_block(name, name_room));
+            // The name opens the details, the avatar alone the profile;
+            // with a server before v0.24 both open it (remove in v0.25).
+            let name_w = match (&block, details) {
+                (Some(block), None) => 10.0 + block.width(),
+                _ => 0.0,
+            };
             let button = Rect::from_min_size(
-                pos2(rect.left() + lead + 14.0, mid - 20.0),
-                vec2(6.0 + 32.0 + 10.0 + block.width() + 6.0, 40.0),
+                pos2(icon_left - 6.0, mid - 20.0),
+                vec2(6.0 + 32.0 + name_w + 6.0, 40.0),
             );
             let response = ui.interact(
                 button,
@@ -248,16 +293,16 @@ pub fn show(
                 c.hover,
             );
             ui.painter().rect_filled(button, corner(7.0), fill);
-            let avatar_rect =
-                Rect::from_min_size(pos2(button.left() + 6.0, mid - 16.0), Vec2::splat(32.0));
+            let avatar_rect = Rect::from_min_size(pos2(icon_left, mid - 16.0), Vec2::splat(32.0));
             Avatar::new(name)
                 .image(avatar, images)
                 .presence((!deleted).then_some(presence))
                 .paint(ui, avatar_rect);
-            block.paint(
-                ui.painter(),
-                pos2(avatar_rect.right() + 10.0, mid - TITLE.line_px() / 2.0),
-            );
+            if let Some(block) = block {
+                block.paint(ui.painter(), pos2(name_left, name_top));
+                out.title_right = name_left + block.width();
+                name_shown = Some((name, block.width()));
+            }
             if !deleted {
                 if response.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -266,50 +311,16 @@ pub fn show(
                 out.peer_clicked = response.clicked();
             }
         }
-        // Narrow, the open search covers the name, as in the column.
-        Title::VoiceChat { column: false, .. } if narrow && wide => {
-            let x = rect.left() + lead + 20.0;
-            icons::paint(
-                ui.painter(),
-                Icon::Speaker,
-                pos2(x, mid - 9.0),
-                18.0,
-                c.muted,
-            );
-            out.title_right = x + 18.0;
-        }
         // In the stage's place it names the channel as the stage's header
         // did, with "Chat" after it (`.voice-chat-title.is-named`).
         Title::VoiceChat {
             name,
             column: false,
-        } => {
-            let x = rect.left() + lead + 20.0;
-            icons::paint(
-                ui.painter(),
-                Icon::Speaker,
-                pos2(x, mid - 9.0),
-                18.0,
-                c.muted,
-            );
-            let chat = Block::single(ui, texts::voice_chat_title(), crate::text::UI, c.muted);
-            // Beside the field, or beside its button where that is narrow.
-            let room = if narrow {
-                right - 34.0 - 10.0 - x - 26.0
-            } else {
-                max_title
-            };
-            let mut job = crate::text::job(
-                name,
-                TITLE,
-                c.text,
-                Some((room - 8.0 - chat.width()).max(40.0)),
-            );
-            job.wrap.max_rows = 1;
-            job.wrap.break_anywhere = true;
-            let block = Block::new(ui, job, TITLE);
-            block.paint(ui.painter(), pos2(x + 26.0, mid - TITLE.line_px() / 2.0));
-            let after = x + 26.0 + block.width() + 8.0;
+        } if !covered => {
+            let block = name_block(name, name_room - 8.0 - chat.width());
+            block.paint(ui.painter(), pos2(name_left, name_top));
+            name_shown = Some((name, block.width()));
+            let after = name_left + block.width() + 8.0;
             chat.paint(
                 ui.painter(),
                 pos2(after, mid - crate::text::UI.line_px() / 2.0),
@@ -317,7 +328,7 @@ pub fn show(
             out.title_right = after + chat.width();
             // The web's `h2`: the channel's name, then "Chat".
             let title = Rect::from_min_max(
-                pos2(x, mid - TITLE.line_px() / 2.0),
+                pos2(icon_left, name_top),
                 pos2(out.title_right, mid + TITLE.line_px() / 2.0),
             );
             ui.interact(
@@ -333,35 +344,33 @@ pub fn show(
                 )
             });
         }
-        Title::VoiceChat { .. } => {
-            let x = rect.left() + lead + 20.0;
-            icons::paint(
-                ui.painter(),
-                Icon::ChatLines,
-                pos2(x, mid - 9.0),
-                18.0,
-                c.muted,
-            );
-            out.title_right = x + 18.0;
-            if !(column && wide) {
-                let block = Block::single(ui, texts::voice_chat_title(), TITLE, c.text);
-                block.paint(ui.painter(), pos2(x + 26.0, mid - TITLE.line_px() / 2.0));
-                out.title_right = x + 26.0 + block.width();
-            }
+        Title::VoiceChat { column: true, .. } if !covered => {
+            let title = texts::voice_chat_title();
+            let block = Block::single(ui, title, TITLE, c.text);
+            block.paint(ui.painter(), pos2(name_left, name_top));
+            out.title_right = name_left + block.width();
+            name_shown = Some((title, block.width()));
         }
+        Title::Channel { .. } | Title::VoiceChat { .. } => {}
+    }
+    if let Some((name, width)) = name_shown.filter(|_| details.is_some()) {
+        let name_rect =
+            Rect::from_min_size(pos2(name_left, name_top), vec2(width, TITLE.line_px()));
+        out.details_clicked |= name_button(ui, name_rect, name, channel).clicked();
     }
 
     // The search field: 200 wide, 260 while focused or filled. Where it is
     // narrow 34, and up to the title's icon while in use.
     let width = if narrow {
         if wide {
-            right - (rect.left() + lead + 20.0 + 18.0 + gap)
+            right - (icon_left + icon + gap)
         } else {
             34.0
         }
     } else {
+        let open = 260f32.min(right - 10.0 - out.title_right);
         ui.ctx()
-            .animate_value_with_time(id.with("width"), if wide { 260.0 } else { 200.0 }, 0.1)
+            .animate_value_with_time(id.with("width"), if wide { open } else { 200.0 }, 0.1)
     };
     let closed = narrow && !wide;
     let field = Rect::from_min_size(pos2(right - width, mid - 15.0), vec2(width, 30.0));
@@ -616,6 +625,24 @@ pub fn members_toggle(ui: &mut Ui, rect: Rect, id: egui::Id) -> egui::Response {
         layout::toggle_members(ui.ctx());
     }
     toggle
+}
+
+/// The conversation's name, which opens its details.
+fn name_button(ui: &Ui, rect: Rect, name: &str, channel: uuid::Uuid) -> egui::Response {
+    let theme = Theme::of(ui.ctx());
+    let id = egui::Id::unique(("gelabber-header-name", channel));
+    let response = ui.interact(rect, id, Sense::click());
+    crate::widgets::announce(&response, egui::Role::Button, name);
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        let (top, color) = (rect.top(), theme.c.text);
+        crate::widgets::link::underline(ui.painter(), TITLE, top, rect.left(), rect.right(), color);
+    }
+    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+        crate::widgets::focus_ring(ui.painter(), rect.expand2(vec2(3.0, 0.0)), 5.0, &theme);
+    }
+    Tooltip::new(texts::details_title()).on_hover(&response, Side::Below);
+    response
 }
 
 fn pins_button(ui: &mut Ui, rect: Rect, pins: PinsButton, id: egui::Id) -> egui::Response {

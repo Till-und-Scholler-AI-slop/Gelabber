@@ -60,9 +60,7 @@ pub fn show(
     input: &PinsInput,
 ) -> Option<PinsAction> {
     let c = Theme::of(ui.ctx()).c;
-    let (client, channel) = (input.client, input.channel);
     ui.painter().rect_filled(rect, 0.0, c.bg);
-    let mut action = None;
     // `.lr-search-summary`: padding 10 20 0.
     let title = Block::single(ui, texts::pins_title(), SUMMARY, c.muted);
     title.paint(
@@ -71,15 +69,26 @@ pub fn show(
     );
     let back = search::back_label(ui);
     let left = rect.right() - 20.0 - back.width() - 16.0;
-    let id = egui::Id::unique(("gelabber-pins-back", channel));
+    let id = egui::Id::unique(("gelabber-pins-back", input.channel));
     let back = search::back_button(ui, &back, pos2(left, rect.top() + 10.0 + 13.0), id);
-    if back.clicked() {
-        action = Some(PinsAction::Close);
-    }
     let body = Rect::from_min_max(
         pos2(rect.left() + 12.0, back.rect.bottom() + 10.0),
         pos2(rect.right() - 12.0, rect.bottom()),
     );
+    let action = list(ui, body, state, input);
+    back.clicked().then_some(PinsAction::Close).or(action)
+}
+
+/// The pins in `body`, without the title.
+pub(super) fn list(
+    ui: &mut Ui,
+    body: Rect,
+    state: &mut PinsState,
+    input: &PinsInput,
+) -> Option<PinsAction> {
+    let c = Theme::of(ui.ctx()).c;
+    let (client, channel) = (input.client, input.channel);
+    let mut action = None;
     let (pins, failed, blocked) = client.with_state(|s| {
         let pins = s.pins.get(&channel).cloned();
         let blocked: Vec<(Uuid, bool)> = pins
@@ -103,15 +112,9 @@ pub fn show(
     area.show(&mut ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         let Some(pins) = pins else {
-            line(
-                ui,
-                if failed {
-                    texts::pins_failed()
-                } else {
-                    texts::pins_loading()
-                },
-            );
-            if failed && ui.add(Button::new(texts::list_reload()).small()).clicked() {
+            if !failed {
+                line(ui, texts::pins_loading());
+            } else if reload(ui, texts::pins_failed()) {
                 action = Some(PinsAction::Reload);
             }
             return;
@@ -127,21 +130,9 @@ pub fn show(
         let mut first = true;
         for (pin, fold) in pins.pins.iter().zip(folds) {
             let message = &pin.message;
-            match fold {
-                Some(pane::Fold::First(count)) => {
-                    let (row, _) = ui.allocate_exact_size(
-                        vec2(ui.available_width(), pane::FOLD + 8.0),
-                        Sense::hover(),
-                    );
-                    let at = row.min + vec2(12.0, 4.0);
-                    if pane::paint_fold(ui, at, count).clicked() {
-                        state.unfolded.insert(message.id);
-                    }
-                    first = true;
-                    continue;
-                }
-                Some(pane::Fold::Hidden) => continue,
-                None => {}
+            if folded(ui, fold, message.id, &mut state.unfolded) {
+                first = true;
+                continue;
             }
             if !std::mem::replace(&mut first, false) {
                 let (rule, _) =
@@ -155,8 +146,32 @@ pub fn show(
     action
 }
 
+/// Whether `message` is in a folded run: its first row is the line that says
+/// so, with "Anzeigen".
+pub(super) fn folded(
+    ui: &mut Ui,
+    fold: Option<pane::Fold>,
+    message: Uuid,
+    unfolded: &mut HashSet<Uuid>,
+) -> bool {
+    if let Some(pane::Fold::First(count)) = fold {
+        let size = vec2(ui.available_width(), pane::FOLD + 8.0);
+        let (row, _) = ui.allocate_exact_size(size, Sense::hover());
+        if pane::paint_fold(ui, row.min + vec2(12.0, 4.0), count).clicked() {
+            unfolded.insert(message);
+        }
+    }
+    fold.is_some()
+}
+
+/// What failed, over "Erneut laden": whether that was pressed.
+pub(super) fn reload(ui: &mut Ui, text: &str) -> bool {
+    line(ui, text);
+    ui.add(Button::new(texts::list_reload()).small()).clicked()
+}
+
 /// `<p>` lines: padding 6 8.
-fn line(ui: &mut Ui, text: &str) {
+pub(super) fn line(ui: &mut Ui, text: &str) {
     let c = Theme::of(ui.ctx()).c;
     egui::Frame::NONE
         .inner_margin(egui::Margin::symmetric(8, 6))

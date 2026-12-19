@@ -36,7 +36,7 @@ use crate::widgets::{Button, ButtonVariant};
 const LATEST_SLACK: f32 = 16.0;
 /// Closer to an end of a context than this, the next page that way is read
 /// (MessageContext.tsx `PAGE_AHEAD`).
-const PAGE_AHEAD: f32 = 400.0;
+pub(super) const PAGE_AHEAD: f32 = 400.0;
 const LOADING_ROW: f32 = 32.0;
 /// "Ältere Nachrichten konnten nicht geladen werden." with its button:
 /// 12 + a 19.5 line + 8 + the 31.5 button + 9.
@@ -166,8 +166,8 @@ pub struct PaneState {
     pub confirm_delete: Option<Uuid>,
     /// "Nachricht anpinnen?" is asked for this message (GEL-116).
     pub confirm_pin: Option<Uuid>,
-    /// The pin list, open over the history.
-    pub pins: Option<super::pins::PinsState>,
+    /// The pin list or the details, open over the history.
+    pub panel: Option<super::details::Panel>,
     /// "Umfrage beenden?" is asked for this poll (GEL-90).
     pub confirm_end_poll: Option<Uuid>,
     pub poll_voters: Option<super::poll_dialogs::Voters>,
@@ -267,7 +267,7 @@ impl PaneState {
     /// message.
     pub fn go_latest(&mut self) {
         self.to_latest = true;
-        self.pins = None;
+        self.panel = None;
         self.back.clear();
     }
 }

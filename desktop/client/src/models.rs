@@ -2221,7 +2221,7 @@ pub struct Attachment {
 }
 
 /// One file of `GET /api/servers/{id}/attachments` (the overview's
-/// "Geteilt"): the attachment with its message, channel and sender, and
+/// "Geteilt") or of a conversation's [`SharedPage`]: the attachment with its message, channel and sender, and
 /// when the message was sent.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SharedFile {
@@ -2447,6 +2447,73 @@ pub struct SavedMessage {
     pub channel_name: Option<String>,
     pub channel_kind: ChannelKind,
     pub peer: Option<Author>,
+}
+
+/// The lists of what a conversation shares (GEL-148).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SharedKind {
+    /// Pictures and videos.
+    Media,
+    /// Every other file, voice messages too.
+    Files,
+    Links,
+}
+
+/// An entry of such a list.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum Shared {
+    File(SharedFile),
+    Link(SharedLink),
+}
+
+/// An address of a message.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SharedLink {
+    pub url: String,
+    /// The title of the message's preview of it.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// The message hides it in `||…||`.
+    #[serde(default)]
+    pub spoiler: bool,
+    pub message_id: Uuid,
+    pub author: Author,
+    pub created_at: Timestamp,
+}
+
+impl Shared {
+    pub fn message(&self) -> Uuid {
+        match self {
+            Self::File(file) => file.message_id,
+            Self::Link(link) => link.message_id,
+        }
+    }
+
+    pub fn author(&self) -> &Author {
+        match self {
+            Self::File(file) => &file.author,
+            Self::Link(link) => &link.author,
+        }
+    }
+
+    /// When the message was sent.
+    pub fn sent_at(&self) -> Timestamp {
+        match self {
+            Self::File(file) => file.created_at,
+            Self::Link(link) => link.created_at,
+        }
+    }
+}
+
+/// `GET /api/channels/{id}/attachments` and `/links`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SharedPage {
+    #[serde(alias = "files", alias = "links", deserialize_with = "lenient_list")]
+    pub entries: Vec<Shared>,
+    /// Where the next page starts, while there is one.
+    #[serde(default)]
+    pub before: Option<String>,
 }
 
 /// `GET /api/channels/{id}/messages/{message_id}/context`.
