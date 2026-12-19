@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
 
 import type { ReadMark } from "../messages/pages.ts";
@@ -537,6 +537,38 @@ describe("message list: an older page above the reader", () => {
     await settled();
     expect(gap(list)).toBeLessThanOrEqual(1);
     expect(state.atLatest).toBe(true);
+  });
+});
+
+describe("message list: a move to the oldest row as an earlier scroll comes to rest", () => {
+  it("asks for the older page when the virtual list sees the move before its scroll event", async () => {
+    state.atLatest = null;
+    releaseOlder = null;
+    const screen = await render(<List older={[message(-1)]} />);
+    const list = screen.container.querySelector<HTMLElement>('[role="log"]')!;
+    await expect.poll(() => state.atLatest).toBe(true);
+    await settled();
+    await expect.poll(() => scrolling()).toBe(false);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      // A scroll near the end, which the virtual list takes as ended 150 ms
+      // after its event.
+      list.scrollTop -= 1;
+      await expect.poll(() => scrolling()).toBe(true);
+      list.scrollTop = list.scrollHeight;
+      await settled();
+      expect(state.atLatest).toBe(true);
+      expect(releaseOlder).toBeNull();
+      // In one task: the list moves to its first row, and those 150 ms are
+      // over. The virtual list reads the new position there and renders the
+      // first rows while the move's own event is still to come.
+      list.scrollTop = 0;
+      flushSync(() => vi.advanceTimersByTime(150));
+      expect(scrolling()).toBe(false);
+      await expect.poll(() => releaseOlder).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
