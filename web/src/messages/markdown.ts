@@ -834,16 +834,22 @@ function textOf(nodes: Inline[]): string {
     .join("");
 }
 
-/** The message as one line of plain text, for a reply line, a preview or a
- *  notification: the formatting marks go, as `textOf` reads them. */
-export function plainText(src: string): string {
-  const words = parseMessage(src)
+/** The message's lines as plain text: the formatting marks go, as `textOf`
+ *  reads them, and so do empty lines. */
+export function plainLines(src: string): string[] {
+  return parseMessage(src)
     .flatMap((block) =>
       block.type === "codeblock" ? block.text : inlineRuns(block).map(textOf),
     )
-    .join(" ")
-    .split(/\s+/)
+    .flatMap((text) => text.split("\n"))
+    .map((line) => line.split(/\s+/).filter(Boolean).join(" "))
     .filter(Boolean);
+}
+
+/** The message as one line of plain text, for a reply line, a preview or a
+ *  notification. */
+export function plainText(src: string): string {
+  const words = plainLines(src).flatMap((line) => line.split(" "));
   // The server cuts a reply's excerpt with "…", maybe inside a mark that
   // then stays unclosed ("so **halb…"): what is left of it goes too.
   return (src.endsWith("…") ? words.map(dropCutMarks) : words).join(" ");

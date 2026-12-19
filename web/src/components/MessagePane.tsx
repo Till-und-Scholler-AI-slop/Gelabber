@@ -69,8 +69,10 @@ import {
   useEditMessage,
   useMessages,
   useSendMessage,
+  type MessageEdit,
 } from "../messages/queries.ts";
 import { isAudioType, isImageType, isVideoType } from "../messages/rules.ts";
+import type { Names } from "../messages/excerpt.ts";
 import type { Message } from "../messages/types.ts";
 import { asGif } from "../messages/types.ts";
 import { voiceOf } from "../messages/voiceMessage.ts";
@@ -95,7 +97,7 @@ import { SkeletonRows } from "./ui/Skeleton.tsx";
 import { useAfterSkeleton } from "./ui/useAfterSkeleton.ts";
 import { OpenImage } from "./openImage.ts";
 import { useServerEmoji } from "./serverEmojiContext.ts";
-import { MentionContext } from "./mentionContext.ts";
+import { MentionContext, useMentions } from "./mentionContext.ts";
 import type { ChannelOption } from "../messages/channelLinks.ts";
 import {
   fromWire,
@@ -110,7 +112,14 @@ import "./chat.css";
 import { Composer } from "./Composer.tsx";
 import { ScheduledLine } from "../scheduled/ScheduledLine.tsx";
 import { MessageRow } from "./MessageRow.tsx";
-import { clearEditDrafts, editLast, openEdit, saveEdit } from "./editDrafts.ts";
+import { DeleteExcerpt } from "./DeleteExcerpt.tsx";
+import {
+  clearEditDrafts,
+  editLast,
+  openEdit,
+  saveEdit,
+  setEditDraft,
+} from "./editDrafts.ts";
 import {
   AttemptActionsContext,
   ConversationPath,
@@ -903,25 +912,15 @@ export function MessagePane({
                         listed={listed}
                         onJoin={showInList}
                         renderMessage={(message) => (
-                          <MessageRow
+                          <ListRow
                             message={message}
-                            continued={false}
+                            meId={user?.id}
                             canSend={canSend}
                             canReact={canReact}
-                            mine={message.author.id === user?.id}
-                            canDelete={
-                              message.author.id === user?.id || canModerate
-                            }
                             canModerate={canModerate}
                             readOnly={preview !== undefined}
-                            onEdit={saveEdit(contextEdit, message.id)}
-                            onDelete={async (skipConfirm) => {
-                              if (
-                                skipConfirm ||
-                                (await confirmDelete(message, user?.id))
-                              )
-                                contextRemove.mutate(message.id);
-                            }}
+                            edit={contextEdit.mutateAsync}
+                            remove={contextRemove.mutate}
                           />
                         )}
                       />
@@ -939,25 +938,15 @@ export function MessagePane({
                         listed={listed}
                         onJoin={showInList}
                         renderMessage={(message) => (
-                          <MessageRow
+                          <ListRow
                             message={message}
-                            continued={false}
+                            meId={user?.id}
                             canSend={canSend}
                             canReact={canReact}
-                            mine={message.author.id === user?.id}
-                            canDelete={
-                              message.author.id === user?.id || canModerate
-                            }
                             canModerate={canModerate}
                             readOnly={preview !== undefined}
-                            onEdit={saveEdit(contextEdit, message.id)}
-                            onDelete={async (skipConfirm) => {
-                              if (
-                                skipConfirm ||
-                                (await confirmDelete(message, user?.id))
-                              )
-                                contextRemove.mutate(message.id);
-                            }}
+                            edit={contextEdit.mutateAsync}
+                            remove={contextRemove.mutate}
                           />
                         )}
                       />
@@ -1332,29 +1321,32 @@ export function MessageList({
   );
 }
 
-/** A row of the list. Memoised: the list renders on every step of a scroll
- * and every measured height, the rows in it mostly unchanged. */
+/** A row of the list, the search hits or the jump-to context. Memoised: the
+ * list renders on every step of a scroll and every measured height, the rows
+ * in it mostly unchanged. */
 const ListRow = memo(function ListRow(props: {
   message: Message;
-  continued: boolean;
-  arrival: Arrival | undefined;
+  continued?: boolean;
+  arrival?: Arrival;
   meId: string | undefined;
   canSend: boolean;
   canReact: boolean;
   canModerate: boolean;
   readOnly: boolean;
-  attempt: SendAttempt | undefined;
+  attempt?: SendAttempt;
   /** Only to render the row's times again when the date changes. */
-  day: string;
-  edit: (input: { id: string; content: string }) => Promise<unknown>;
+  day?: string;
+  edit: (input: MessageEdit) => Promise<unknown>;
   remove: (id: string) => void;
 }) {
   const { message, meId, canModerate, edit, remove } = props;
   const mine = message.author.id === meId;
+  const { members, roles, channels } = useMentions();
+  const emoji = useServerEmoji();
   return (
     <MessageRow
       message={message}
-      continued={props.continued}
+      continued={props.continued ?? false}
       arrival={props.arrival}
       mine={mine}
       canSend={props.canSend}
@@ -1365,14 +1357,22 @@ const ListRow = memo(function ListRow(props: {
       attempt={props.attempt}
       onEdit={saveEdit({ mutateAsync: edit }, message.id)}
       onDelete={async (skipConfirm) => {
-        if (skipConfirm || (await confirmDelete(message, meId)))
-          remove(message.id);
+        const names = { members, roles, channels, emoji };
+        if (!skipConfirm && !(await confirmDelete(message, meId, names)))
+          return;
+        // An edit emptied to delete the message (GEL-108) goes with it.
+        setEditDraft(message.channel_id, message.id, null);
+        remove(message.id);
       }}
     />
   );
 });
 
-function confirmDelete(message: Message, meId: string | undefined) {
+function confirmDelete(
+  message: Message,
+  meId: string | undefined,
+  names: Names,
+) {
   const own = message.author.id === meId;
   return confirmAction({
     title: own
@@ -1380,7 +1380,7 @@ function confirmDelete(message: Message, meId: string | undefined) {
       : translate(chat, "delete.titleOther", {
           name: personName(message.author),
         }),
-    message: translate(chat, "delete.message"),
+    details: <DeleteExcerpt message={message} names={names} />,
     confirmLabel: translate(common, "delete"),
   });
 }

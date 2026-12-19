@@ -438,7 +438,11 @@ describe("a GIF in a message", () => {
     await edit().click();
     await page.getByRole("combobox").fill("");
     await userEvent.keyboard("{Enter}");
-    expect(onEdit).toHaveBeenCalledExactlyOnceWith("", expect.anything());
+    expect(onEdit).toHaveBeenCalledExactlyOnceWith(
+      "",
+      expect.any(Function),
+      [],
+    );
     await screen.unmount();
     await open(message({ id: "m2", content: "" }));
     await expect.element(star("Hund")).toBeInTheDocument();

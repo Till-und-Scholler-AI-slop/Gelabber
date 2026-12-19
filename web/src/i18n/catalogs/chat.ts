@@ -44,6 +44,9 @@ export const chat = defineCatalog(
     "delete.titleOwn": "Nachricht löschen?",
     "delete.titleOther": "Nachricht von {name} löschen?",
     "delete.message": "Das lässt sich nicht rückgängig machen.",
+    "delete.attachments": { one: "{count} Anhang", other: "{count} Anhänge" },
+    "delete.skipHint":
+      "Halte Umschalt gedrückt, um diese Frage zu überspringen.",
     "delete.failed": "Nachricht nicht gelöscht.",
     "unread.messages": "Ungelesene Nachrichten",
     "unread.notifications": {
@@ -76,6 +79,9 @@ export const chat = defineCatalog(
     "inviteCard.loadFailed": "Die Einladung konnte nicht geladen werden.",
     "row.editHint": "Esc bricht ab · Enter speichert",
     "row.editFailed": "Änderung nicht gespeichert.",
+    "row.fileRemoved": "Wird beim Speichern entfernt",
+    "row.keepFile": "Anhang behalten",
+    "row.keepFileLabel": "{name} behalten",
     "row.sending": "Wird gesendet…",
     "row.notSent": "Nicht gesendet",
     "row.resend": "Erneut senden",
@@ -631,6 +637,11 @@ export const chat = defineCatalog(
     "delete.titleOwn": "Delete message?",
     "delete.titleOther": "Delete message from {name}?",
     "delete.message": "This can’t be undone.",
+    "delete.attachments": {
+      one: "{count} attachment",
+      other: "{count} attachments",
+    },
+    "delete.skipHint": "Hold Shift to skip this question.",
     "delete.failed": "Message not deleted.",
     "unread.messages": "Unread messages",
     "unread.notifications": {
@@ -659,6 +670,9 @@ export const chat = defineCatalog(
     "inviteCard.loadFailed": "Couldn’t load the invite.",
     "row.editHint": "Esc cancels · Enter saves",
     "row.editFailed": "Change not saved.",
+    "row.fileRemoved": "Removed when you save",
+    "row.keepFile": "Keep attachment",
+    "row.keepFileLabel": "Keep {name}",
     "row.sending": "Sending…",
     "row.notSent": "Not sent",
     "row.resend": "Send again",
