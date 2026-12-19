@@ -36,8 +36,10 @@ export const RECOVERY_MS = 60_000;
 // from mediasoup's own bandwidth probes, and the SFU takes those back
 // (docs/v0.24-estimate-dip-measurement.md, GEL-668): one that still happens
 // fails the row, with the server's estimates in its evidence. The lossy viewer
-// does not hold it: its estimate would grow, and it then stepped down after
-// up to 11 s of loss, once not within STEP_DOWN_MS.
+// does not hold it: after 5 s or more there it stepped down after up to 11 s
+// of loss, once not within STEP_DOWN_MS. Retransmission brings the layer's
+// whole bitrate through, and mediasoup never estimates less than what arrives
+// (docs/v0.24-late-step-down-measurement.md, GEL-656).
 export const SETTLED_MS = 5_000;
 // The window for each viewer's ramp-up, once it decodes: an allowance, not a
 // measured time. The slowest viewer got to the top layer 10.9 s after its
