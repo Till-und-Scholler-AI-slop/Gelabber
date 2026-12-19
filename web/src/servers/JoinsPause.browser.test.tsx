@@ -55,6 +55,7 @@ const SERVER: ServerDetail = {
   ],
   members: [],
   roles: [],
+  emoji: [],
   joins_pause: null,
 };
 

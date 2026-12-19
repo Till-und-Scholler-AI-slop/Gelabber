@@ -72,11 +72,3 @@ it("goes back to the stored style when the change is not saved", async () => {
   await expect.element(page.getByText(/^Nicht gespeichert/)).toBeVisible();
   await expect.element(radio("Stehende Punkte")).toBeChecked();
 });
-
-// remove in v0.24
-it("is not there on a v0.22 server, which has no styles", async () => {
-  server.api.mockRejectedValue(new ApiError("not_found", 404, ""));
-  await show();
-  await expect.poll(() => document.querySelector("fieldset")).toBeNull();
-  expect(server.api).toHaveBeenCalledTimes(1);
-});

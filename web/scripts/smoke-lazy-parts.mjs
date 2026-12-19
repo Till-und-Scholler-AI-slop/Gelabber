@@ -95,6 +95,7 @@ const detail = {
   ],
   members: [member(ME, "Lena", "owner"), member(JONAS, "Jonas", "member")],
   roles: [],
+  emoji: [],
 };
 function answer(path) {
   if (path === "/api/auth/session")

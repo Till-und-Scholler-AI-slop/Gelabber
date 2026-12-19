@@ -81,6 +81,7 @@ const server = {
   permissions: ["join_voice"],
   members: [],
   roles: [],
+  emoji: [],
   channels: [],
   categories: [],
 } as unknown as ServerDetail;

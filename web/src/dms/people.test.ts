@@ -24,6 +24,7 @@ const server = (id: string, name: string, members: Member[]): ServerDetail => ({
   channels: [],
   members,
   roles: [],
+  emoji: [],
 });
 const dm = (id: string, peer: string): DirectMessage => ({
   id,

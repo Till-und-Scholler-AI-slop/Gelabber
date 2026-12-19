@@ -148,6 +148,7 @@ const server = (channels: string[]): ServerDetail => ({
   channels: channels.map(channel),
   members: [],
   roles: [],
+  emoji: [],
 });
 
 let served: ServerDetail;

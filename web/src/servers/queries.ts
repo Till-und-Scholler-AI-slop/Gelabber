@@ -844,7 +844,7 @@ export function useChangeServerEmoji(serverId: string) {
         (detail) => ({
           ...detail,
           emoji: [
-            ...(detail.emoji ?? []).filter((other) => other.id !== id),
+            ...detail.emoji.filter((other) => other.id !== id),
             ...(emoji ? [emoji] : []),
           ].sort((a, b) =>
             a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1,

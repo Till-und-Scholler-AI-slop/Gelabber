@@ -51,6 +51,7 @@ const server = (permissions: string[]) =>
     permissions,
     members: [],
     roles: [],
+    emoji: [],
     channels: [],
     categories: [],
   }) as unknown as ServerDetail;

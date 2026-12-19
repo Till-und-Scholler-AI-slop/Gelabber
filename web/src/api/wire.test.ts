@@ -108,6 +108,7 @@ describe("what the server hands over", () => {
       channels: [],
       members: [],
       roles: [],
+      emoji: [],
     };
     expect(whole(detail, isServerDetail, "server detail")).toBe(detail);
     expect(() =>
@@ -324,9 +325,9 @@ describe("everything a server sends, filled in", () => {
           created_at: "2026-01-01T00:00:00Z",
         },
       ],
+      emoji: [],
     };
     expect(isServerDetail(full)).toBe(true);
-    // GEL-349; a v0.22 server sends none, remove in v0.24.
     const emoji = {
       id: "e1",
       name: "party",

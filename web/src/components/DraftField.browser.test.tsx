@@ -85,6 +85,7 @@ async function composer(draft: string, width?: number) {
         channelName="allgemein"
         canSend
         canSendFiles={false}
+        canPoll={false}
         mention="#"
         author={{ id: "u1", name: "Eva", avatar_url: null }}
         attempts={[]}

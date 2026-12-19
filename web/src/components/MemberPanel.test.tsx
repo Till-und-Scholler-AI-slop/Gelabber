@@ -58,6 +58,7 @@ function server(members: Member[], roles: ServerRole[] = []): ServerDetail {
     channels: [],
     members,
     roles,
+    emoji: [],
   } as unknown as ServerDetail;
 }
 

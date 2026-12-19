@@ -39,6 +39,7 @@ const server: ServerDetail = {
   channels: [channel("allgemein"), channel("wohnzimmer", "voice")],
   members: [],
   roles: [],
+  emoji: [],
 };
 const dm: DirectMessage = {
   id: "d1",
