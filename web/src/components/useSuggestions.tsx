@@ -1,5 +1,6 @@
 // The suggestions of the composer and the edit field: `@…` for a mention
-// (issue #241), `:…` for an emoji by name (GEL-344).
+// (issue #241) and `@time` for a time, `#…` for a channel (GEL-338), `:…`
+// for an emoji by name (GEL-344).
 import {
   useId,
   useMemo,
@@ -11,6 +12,7 @@ import {
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
+import { channelAt, channelSuggestions } from "../messages/channelLinks.ts";
 import { emojiAt, searchEmoji, useEmojiIndex } from "../messages/emojiCodes.ts";
 import { skinIn, useEmojiTone } from "../messages/emojiTone.ts";
 import {
@@ -26,19 +28,28 @@ import {
 } from "../messages/mentions.ts";
 import { replaceTyped, type Typed } from "../messages/typed.ts";
 import { useMissingEmoji } from "./emojiSupport.ts";
+import { ClockIcon, HashIcon, SpeakerIcon } from "./Icons.tsx";
 import { useMentions } from "./mentionContext.ts";
 import { RoleDot } from "./RoleDot.tsx";
+import { TimeDialog } from "./TimeDialog.tsx";
 
 type Option = {
   key: string;
-  /** What takes the place of the typed text, a space behind it. */
-  inserts: string;
+  /** What takes the place of the typed text, a space behind it; null for a
+   * time, which its dialog asks for. */
+  inserts: string | null;
   row: ReactNode;
   onPick?: () => void;
 };
 
 /** One character that opens the list, for what is typed after it now. */
 type Trigger = { typed: Typed; label: string; options: Option[] };
+
+/** How many rows the list shows. */
+const ROWS_MAX = 8;
+
+/** What opens the time dialog after the `@`, by language. */
+const TIME_WORDS = { de: ["zeit", "time"], en: ["time"] };
 
 /** The triggers, one line each: the first with something typed at `caret`
  * has the list. */
@@ -48,8 +59,9 @@ function useTrigger(
   onMention: (name: string, id: string) => void,
 ): Trigger | null {
   const mention = useMentionTrigger(draft, caret, onMention);
+  const channel = useChannelTrigger(draft, caret, onMention);
   const emoji = useEmojiTrigger(draft, caret);
-  return mention ?? emoji;
+  return mention ?? channel ?? emoji;
 }
 
 function useMentionTrigger(
@@ -58,9 +70,13 @@ function useMentionTrigger(
   onMention: (name: string, id: string) => void,
 ): Trigger | null {
   const t = useT(chat);
+  const locale = useCurrentLocale();
   const { mentionable, roles, me, keywords } = useMentions();
   const typed = caret === null ? null : mentionAt(draft, caret);
   if (!typed) return null;
+  const query = typed.query.toLowerCase();
+  const asksTime =
+    query !== "" && TIME_WORDS[locale].some((word) => word.startsWith(query));
   const option = (suggestion: Suggestion): Option => {
     switch (suggestion.kind) {
       case "user":
@@ -94,14 +110,54 @@ function useMentionTrigger(
         };
     }
   };
+  const options = mentionSuggestions(typed.query, mentionable, {
+    me,
+    keywords,
+    roles,
+    limit: asksTime ? ROWS_MAX - 1 : ROWS_MAX,
+  }).map(option);
+  if (asksTime)
+    options.push({
+      key: "time",
+      inserts: null,
+      row: (
+        <>
+          <ClockIcon size={14} />
+          <span>{t("time.insert")}</span>
+        </>
+      ),
+    });
+  return { typed, label: t("mention.listLabel"), options };
+}
+
+function useChannelTrigger(
+  draft: string,
+  caret: number | null,
+  onPick: (name: string, id: string) => void,
+): Trigger | null {
+  const t = useT(chat);
+  const { channels } = useMentions();
+  const typed =
+    caret === null || channels.length === 0 ? null : channelAt(draft, caret);
+  if (!typed) return null;
   return {
     typed,
-    label: t("mention.listLabel"),
-    options: mentionSuggestions(typed.query, mentionable, {
-      me,
-      keywords,
-      roles,
-    }).map(option),
+    label: t("channel.listLabel"),
+    options: channelSuggestions(typed.query, channels).map((channel) => {
+      const Icon = channel.kind === "voice" ? SpeakerIcon : HashIcon;
+      return {
+        key: channel.id,
+        inserts: `#${channel.name}`,
+        row: (
+          <>
+            <Icon size={14} />
+            <span>{channel.name}</span>
+            {channel.category ? <small>{channel.category}</small> : null}
+          </>
+        ),
+        onPick: () => onPick(`#${channel.name}`, channel.id),
+      };
+    }),
   };
 }
 
@@ -155,11 +211,13 @@ export function useSuggestions(
   const [active, setActive] = useState(0);
   // Escape closes the list until what it was shown for changes.
   const [dismissed, setDismissed] = useState<string | null>(null);
-  // Who was picked for a name: `toWire` sends that person or role even
-  // where two share the name.
+  // Who was picked for a name, and which channel for a `#name`: `toWire`
+  // sends that one even where two share the name.
   const [picked, setPicked] = useState<ReadonlyMap<string, string>>(
     () => new Map(),
   );
+  // Where the time goes that the dialog asks for.
+  const [askingTime, setAskingTime] = useState<Typed | null>(null);
   const listId = useId();
   const trigger = useTrigger(draft, caret, (name, id) =>
     setPicked((was) => new Map(was).set(name, id)),
@@ -169,13 +227,19 @@ export function useSuggestions(
   const open = options.length > 0;
   const current = Math.min(active, options.length - 1);
 
-  const pick = (option: Option) => {
-    if (!trigger) return;
-    const next = replaceTyped(draft, trigger.typed, option.inserts);
-    option.onPick?.();
+  const insert = (typed: Typed, text: string) => {
+    const next = replaceTyped(draft, typed, text);
     setDraft(next.text, next.caret);
     setCaret(next.caret);
     setActive(0);
+  };
+  const pick = (option: Option) => {
+    if (!trigger) return;
+    option.onPick?.();
+    if (option.inserts !== null) return insert(trigger.typed, option.inserts);
+    // Cancelled, the list does not open again for the same text.
+    setDismissed(key);
+    setAskingTime(trigger.typed);
   };
 
   /** True when the key was the list's. */
@@ -246,5 +310,16 @@ export function useSuggestions(
     </ul>
   ) : null;
 
-  return { fieldProps, onKeyDown, list, track, picked };
+  /** Goes outside the field's form: it has one of its own. */
+  const dialog = askingTime ? (
+    <TimeDialog
+      onInsert={(token) => {
+        setAskingTime(null);
+        insert(askingTime, token);
+      }}
+      onClose={() => setAskingTime(null)}
+    />
+  ) : null;
+
+  return { fieldProps, onKeyDown, list, dialog, track, picked };
 }

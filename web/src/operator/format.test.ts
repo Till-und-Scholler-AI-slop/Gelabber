@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 
+import { formatFromNow } from "../i18n/format.ts";
 import { setLocale } from "../i18n/locale.ts";
 import {
   formatBytes as bytesWithNbsp,
   formatCount,
   formatLanguage,
-  formatWhen,
   placePath,
   reportedServerPath,
 } from "./format.ts";
@@ -43,21 +43,21 @@ describe("operator formats", () => {
   });
 
   it("says when, relative to now, in both languages", () => {
-    expect(formatWhen(now - 20_000, now)).toBe("in dieser Minute");
-    expect(formatWhen(now - 5 * MINUTE, now)).toBe("vor 5 Minuten");
-    expect(formatWhen(now - DAY, now)).toBe("gestern");
-    expect(formatWhen(new Date(now + 3 * DAY).toISOString(), now)).toBe(
+    expect(formatFromNow(now - 20_000, now)).toBe("in dieser Minute");
+    expect(formatFromNow(now - 5 * MINUTE, now)).toBe("vor 5 Minuten");
+    expect(formatFromNow(now - DAY, now)).toBe("gestern");
+    expect(formatFromNow(new Date(now + 3 * DAY).toISOString(), now)).toBe(
       "in 3 Tagen",
     );
     // An invitation made for 7 days, a moment later, still reads 7 days.
-    expect(formatWhen(now + 7 * DAY - 5_000, now)).toBe("in 7 Tagen");
-    expect(formatWhen(now + 30 * DAY - 5_000, now)).toBe("in 30 Tagen");
-    expect(formatWhen(now + 59 * MINUTE + 50_000, now)).toBe("in 1 Stunde");
+    expect(formatFromNow(now + 7 * DAY - 5_000, now)).toBe("in 7 Tagen");
+    expect(formatFromNow(now + 30 * DAY - 5_000, now)).toBe("in 30 Tagen");
+    expect(formatFromNow(now + 59 * MINUTE + 50_000, now)).toBe("in 1 Stunde");
     setLocale("en", { persist: false });
-    expect(formatWhen(now - 5 * MINUTE, now)).toBe("5 minutes ago");
-    expect(formatWhen(now - 2 * 60 * MINUTE, now)).toBe("2 hours ago");
-    expect(formatWhen(now - 60 * DAY, now)).toBe("2 months ago");
-    expect(formatWhen(now - 400 * DAY, now)).toBe("last year");
+    expect(formatFromNow(now - 5 * MINUTE, now)).toBe("5 minutes ago");
+    expect(formatFromNow(now - 2 * 60 * MINUTE, now)).toBe("2 hours ago");
+    expect(formatFromNow(now - 60 * DAY, now)).toBe("2 months ago");
+    expect(formatFromNow(now - 400 * DAY, now)).toBe("last year");
   });
 
   it("names a listing's language in the interface's language", () => {

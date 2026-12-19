@@ -458,6 +458,7 @@ describe("„Konto sperren“ for a former member (GEL-121)", () => {
             members: members.map((id) => ({ id, name: id })),
             mentionable: [],
             roles: [],
+            channels: [],
             me: "u1",
             keywords: true,
           }}
@@ -543,6 +544,7 @@ describe("a message of a deleted account", () => {
             members: [{ id: "u1", name: "u1" }],
             mentionable: [],
             roles: [],
+            channels: [],
             me: "u1",
             keywords: true,
           }}
@@ -760,6 +762,7 @@ describe("a row that cannot be drawn", () => {
           members: [],
           mentionable: [],
           roles: [],
+          channels: [],
           me: "u1",
           keywords: false,
         }}
@@ -894,6 +897,7 @@ describe("removing others' reactions (GEL-149)", () => {
         ],
         mentionable: [],
         roles: [],
+        channels: [],
         me: "u1",
         keywords: false,
       }}
@@ -1468,6 +1472,7 @@ describe("role mentions (GEL-107)", () => {
             holders,
           },
         ],
+        channels: [],
         me: "u1",
         keywords: false,
       }}

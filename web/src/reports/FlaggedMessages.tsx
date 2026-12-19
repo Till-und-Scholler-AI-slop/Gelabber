@@ -18,8 +18,10 @@ import { translate, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { reports } from "../i18n/catalogs/reports.ts";
+import { formatFromNow } from "../i18n/format.ts";
 import { mentionRoles, readableMentions } from "../messages/mentions.ts";
-import { conversationPath, formatWhen } from "../operator/format.ts";
+import { conversationPath } from "../operator/format.ts";
+import { useKnownChannels } from "../servers/knownChannels.ts";
 import { can } from "../servers/permissions.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { useFlags, useSettleFlag } from "./queries.ts";
@@ -41,6 +43,7 @@ export function FlaggedMessages({ server }: { server: ServerDetail }) {
     name: member.name,
   }));
   const roles = mentionRoles(server);
+  const channels = useKnownChannels();
 
   const run = (flag: Flag, remove: boolean) => {
     status.clear();
@@ -101,7 +104,10 @@ export function FlaggedMessages({ server }: { server: ServerDetail }) {
                 {t(`reasons.${flag.reason}`)}
                 {" · "}
                 <time dateTime={flag.created_at}>
-                  {formatWhen(Math.min(Date.parse(flag.created_at), now), now)}
+                  {formatFromNow(
+                    Math.min(Date.parse(flag.created_at), now),
+                    now,
+                  )}
                 </time>
               </p>
               {flag.details ? (
@@ -114,7 +120,12 @@ export function FlaggedMessages({ server }: { server: ServerDetail }) {
                 </figcaption>
                 {snapshot.content ? (
                   <blockquote>
-                    {readableMentions(snapshot.content, members, roles)}
+                    {readableMentions(
+                      snapshot.content,
+                      members,
+                      roles,
+                      channels,
+                    )}
                   </blockquote>
                 ) : null}
                 {snapshot.attachments.length > 0 ? (

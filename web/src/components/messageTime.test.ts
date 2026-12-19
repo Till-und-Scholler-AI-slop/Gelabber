@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { setLocale } from "../i18n/locale.ts";
-import { dayLabel, formatFull, formatWhen } from "./messageTime.ts";
+import {
+  dayLabel,
+  formatFull,
+  formatMoment,
+  formatMomentFull,
+  formatWhen,
+} from "./messageTime.ts";
 
 afterEach(() => setLocale("de", { persist: false }));
 
@@ -36,5 +42,36 @@ describe("dayLabel and formatFull", () => {
     // ICU versions differ on the comma after the weekday.
     expect(dayLabel(day)).toMatch(/^Tuesday,? 21 October 2025$/);
     expect(formatFull(day)).toMatch(/^Tuesday,? 21 October 2025 at 14:02$/);
+  });
+});
+
+describe("a time in a message (GEL-338)", () => {
+  const now = new Date(2026, 10, 20, 18, 0);
+  const at = (y: number, m: number, d: number, h: number) =>
+    new Date(y, m, d, h).getTime() / 1000;
+  const soon = at(2026, 10, 20, 20);
+
+  it("reads as a time, a date with the time, or from now", () => {
+    expect(formatMoment(soon, "t", now)).toBe("20:00");
+    expect(formatMoment(soon, "f", now)).toBe("Fr., 20. Nov., 20:00");
+    expect(formatMoment(at(2025, 10, 21, 20), "f", now)).toBe(
+      "Fr., 21. Nov. 2025, 20:00",
+    );
+    expect(formatMoment(soon, "R", now)).toBe("in 2 Stunden");
+    expect(formatMoment(at(2026, 10, 17, 18), "R", now)).toBe("vor 3 Tagen");
+  });
+
+  it("speaks English", () => {
+    setLocale("en", { persist: false });
+    expect(formatMoment(soon, "t", now)).toBe("20:00");
+    // ICU versions differ on the comma after the weekday.
+    expect(formatMoment(soon, "f", now)).toMatch(/^Fri,? 20 Nov, 20:00$/);
+    expect(formatMoment(soon, "R", now)).toBe("in 2 hours");
+  });
+
+  it("names the time zone in full", () => {
+    expect(formatMomentFull(soon)).toMatch(
+      /^Freitag, 20\. November 2026 um 20:00 \S+$/,
+    );
   });
 });

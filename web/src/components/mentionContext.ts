@@ -2,6 +2,7 @@
 // its composer.
 import { createContext, useContext } from "react";
 
+import type { ChannelOption } from "../messages/channelLinks.ts";
 import type { MentionMember, MentionRole } from "../messages/mentions.ts";
 
 type Mentions = {
@@ -11,6 +12,8 @@ type Mentions = {
   mentionable: readonly MentionMember[];
   /** The server's roles (GEL-107); none in a DM. */
   roles: readonly MentionRole[];
+  /** The server's channels a `#name` links (GEL-338); none in a DM. */
+  channels: readonly ChannelOption[];
   me: string | undefined;
   /** `@everyone` / `@here` are offered (server channels), and with them
    * every role. */
@@ -21,6 +24,7 @@ export const MentionContext = createContext<Mentions>({
   members: [],
   mentionable: [],
   roles: [],
+  channels: [],
   me: undefined,
   keywords: false,
 });

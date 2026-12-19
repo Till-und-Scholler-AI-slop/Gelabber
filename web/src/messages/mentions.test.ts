@@ -1,6 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
-import { inlineRuns, parseMessage, plainText, type Inline } from "./markdown.ts";
+import { setLocale } from "../i18n/locale.ts";
+import {
+  inlineRuns,
+  parseMessage,
+  plainText,
+  type Inline,
+} from "./markdown.ts";
 import {
   countsAsMention,
   fromWire,
@@ -441,5 +447,77 @@ describe("role mentions (GEL-107)", () => {
         holders: [ADA, LOVELACE],
       },
     ]);
+  });
+});
+
+describe("channel links (GEL-338)", () => {
+  const GENERAL = "0190f7a2-0000-7000-8000-0000000000c1";
+  const PLANS = "0190f7a2-0000-7000-8000-0000000000c2";
+  const PLANS_OLD = "0190f7a2-0000-7000-8000-0000000000c3";
+  const HIDDEN = "0190f7a2-0000-7000-8000-0000000000cf";
+  const general = { id: GENERAL, name: "allgemein" };
+  const channels = [general, { id: PLANS, name: "allgemein-plan" }];
+  const twice = [
+    { id: PLANS, name: "pläne" },
+    { id: PLANS_OLD, name: "pläne" },
+  ];
+  const wire = (
+    text: string,
+    list = channels,
+    picked?: ReadonlyMap<string, string>,
+  ) => toWire(text, members, [], picked, list);
+
+  afterEach(() => setLocale("de", { persist: false }));
+
+  it("swaps names and tokens both ways", () => {
+    const draft = "@Ada schau in #allgemein, dann (#allgemein-plan).";
+    const sent = `<@${ADA}> schau in <#${GENERAL}>, dann (<#${PLANS}>).`;
+    expect(wire(draft)).toBe(sent);
+    expect(fromWire(sent, members, [], channels)).toBe(draft);
+  });
+
+  it("leaves a # alone that names no channel", () => {
+    for (const text of [
+      "#allgemeines",
+      "#unbekannt",
+      "x#allgemein",
+      "`#allgemein`",
+      "```\n#allgemein\n```",
+      "\\#allgemein",
+      "https://example.org/a#allgemein",
+      "https://example.org/#allgemein",
+    ])
+      expect(wire(text)).toBe(text);
+  });
+
+  it("leaves a name two channels share as text unless one was picked", () => {
+    expect(wire("#pläne", twice)).toBe("#pläne");
+    expect(wire("#pläne", twice, new Map([["#pläne", PLANS_OLD]]))).toBe(
+      `<#${PLANS_OLD}>`,
+    );
+    // An edit keeps the channel the message linked.
+    const content = `siehe <#${PLANS_OLD}>`;
+    const draft = fromWire(content, members, [], twice);
+    expect(draft).toBe("siehe #pläne");
+    expect(wire(draft, twice, namesIn(content, members, [], twice))).toBe(
+      content,
+    );
+  });
+
+  it("keeps a person and a channel of one name apart", () => {
+    const list = [{ id: PLANS, name: "Ada" }];
+    const content = `<@${ADA}> <#${PLANS}>`;
+    const picked = namesIn(content, members, [], list);
+    expect(wire("@Ada #Ada", list, picked)).toBe(content);
+  });
+
+  it("names channels and times in a preview, and no channel the reader does not see", () => {
+    const at = Math.floor(new Date(2030, 10, 22, 20, 0).getTime() / 1000);
+    const content = `<#${GENERAL}> <#${HIDDEN}> <t:${at}:R>`;
+    expect(readableMentions(content, members, [], channels)).toBe(
+      "#allgemein #unbekannter Kanal Fr., 22. Nov. 2030, 20:00",
+    );
+    setLocale("en", { persist: false });
+    expect(readableMentions(`<#${HIDDEN}>`, members)).toBe("#unknown channel");
   });
 });

@@ -37,6 +37,7 @@ import { servers } from "../i18n/catalogs/servers.ts";
 import { VoiceRoomPart } from "../voice/voiceRoomPart.ts";
 import { LiveHint } from "../voice/LiveHint.tsx";
 import { conversationPath } from "../messages/appLinks.ts";
+import { channelOptions } from "../messages/channelLinks.ts";
 import { mentionRoles } from "../messages/mentions.ts";
 import { peekMessageJump, useMessageJump } from "../messages/messageJump.ts";
 import { channelPlace, usePlaceTitle } from "../messages/unreadIndicators.ts";
@@ -286,6 +287,7 @@ function TextChat({
     [server, channel],
   );
   const roles = useMemo(() => mentionRoles(server), [server]);
+  const channels = useMemo(() => channelOptions(server), [server]);
   // "Kanal bearbeiten" at the start opens the dialog the row menu opens.
   const [editing, setEditing] = useState(false);
   // "Konto sperren" on a former member's message (GEL-121).
@@ -340,6 +342,7 @@ function TextChat({
             members={members}
             mentionable={mentionable}
             roles={roles}
+            channels={channels}
             notify={{
               scope: "channel",
               id: channel.id,

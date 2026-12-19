@@ -25,7 +25,7 @@ import { TEXT_MAX, sendFieldErrors } from "../../feedback/rules.ts";
 import { translate, useT } from "../../i18n/catalog.ts";
 import { feedback } from "../../i18n/catalogs/feedback.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
-import { formatDate } from "../../i18n/format.ts";
+import { formatDate, formatFromNow } from "../../i18n/format.ts";
 import { OperatorPageFrame } from "../OperatorPageFrame.tsx";
 import * as remote from "../api.ts";
 import {
@@ -42,7 +42,6 @@ import {
   technicalDetails,
   type FeedbackKindFilter,
 } from "../feedbackActions.ts";
-import { formatWhen } from "../format.ts";
 import { usePaging } from "../paging.ts";
 import { AppLink, Pager, RowMenuButton } from "../parts.tsx";
 import {
@@ -268,7 +267,7 @@ export function FeedbackCard({
               dateTime={entry.last_activity_at}
               title={formatDate(entry.last_activity_at, WHEN)}
             >
-              {formatWhen(entry.last_activity_at)}
+              {formatFromNow(entry.last_activity_at)}
             </time>
           </span>
           {open ? null : (

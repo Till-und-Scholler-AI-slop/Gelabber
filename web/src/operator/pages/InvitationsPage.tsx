@@ -18,10 +18,9 @@ import { Input } from "../../components/ui/Input.tsx";
 import { SkeletonRows } from "../../components/ui/Skeleton.tsx";
 import { useT } from "../../i18n/catalog.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
-import { formatDate } from "../../i18n/format.ts";
+import { formatDate, formatFromNow } from "../../i18n/format.ts";
 import { OperatorPageFrame } from "../OperatorPageFrame.tsx";
 import * as remote from "../api.ts";
-import { formatWhen } from "../format.ts";
 import {
   EMPTY_INVITATION_FORM,
   EXPIRY_CHOICES,
@@ -397,7 +396,7 @@ export function InvitationTable({
                       timeStyle: "short",
                     })}
                   >
-                    {formatWhen(invitation.expires_at)}
+                    {formatFromNow(invitation.expires_at)}
                   </time>
                 ) : (
                   t("invitations.never")

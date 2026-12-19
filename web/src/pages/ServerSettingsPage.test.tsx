@@ -63,6 +63,9 @@ vi.mock("@tanstack/react-router", () => ({
   useParams: () => ({ serverId: "s1" }),
   useRouterState: () => undefined,
 }));
+vi.mock("../servers/knownChannels.ts", () => ({
+  useKnownChannels: () => [],
+}));
 vi.mock("../servers/queries.ts", () => {
   const mutation = () => ({ isPending: false, mutate: vi.fn() });
   return {

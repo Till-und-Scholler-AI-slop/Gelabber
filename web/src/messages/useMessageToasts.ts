@@ -8,6 +8,7 @@ import { scopeGeneration, stampHolds } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { dmKeys } from "../dms/queries.ts";
 import type { DirectMessage } from "../dms/types.ts";
+import { knownChannels } from "../servers/knownChannels.ts";
 import { readDefaultLevel, serverKeys } from "../servers/queries.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
 import { playMessageSound } from "../voice/callSounds.ts";
@@ -384,7 +385,12 @@ export function createMessageNotices(
       : titlePart(where);
     const names = conversationNames(client, userId, generation, event, dm);
     const preview = previewText(
-      readableMentions(plainText(message.content), names.members, names.roles),
+      readableMentions(
+        plainText(message.content),
+        names.members,
+        names.roles,
+        knownChannels(client, userId, generation),
+      ),
       message.attachments.length > 0,
       Boolean(message.gif),
     );

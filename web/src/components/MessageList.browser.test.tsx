@@ -96,6 +96,7 @@ function tree(
           members: [],
           mentionable: [],
           roles: [],
+          channels: [],
           me: "u1",
           keywords: false,
         }}
