@@ -466,7 +466,7 @@ impl AppState {
     /// Applies pending `api/migrations` to the configured database. Called
     /// once at boot, before the listener accepts traffic.
     pub async fn migrate(&self) -> Result<(), sqlx::migrate::MigrateError> {
-        sqlx::migrate!("./migrations").run(&self.db).await
+        crate::migrations::run(&self.db).await
     }
 
     /// Ticket ICE list. Static username/password unless `TURN_AUTH_SECRET`

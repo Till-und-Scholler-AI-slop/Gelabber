@@ -302,7 +302,7 @@ async fn an_incoming_request_id_is_replaced() {
 
 /// What the API logs, as `telemetry::init` writes it, into memory.
 #[derive(Clone, Default)]
-struct LogBuffer(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+pub(crate) struct LogBuffer(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
 
 impl std::io::Write for LogBuffer {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -327,7 +327,7 @@ impl LogBuffer {
     /// Captures what this thread logs until the guard drops. The subscriber
     /// is this thread's only, so the tests that run beside it in the
     /// process log nowhere.
-    fn capture(&self) -> tracing::subscriber::DefaultGuard {
+    pub(crate) fn capture(&self) -> tracing::subscriber::DefaultGuard {
         // While at most one subscriber is alive, tracing-core 0.1 asks the
         // thread that first reaches a log statement whether it is enabled,
         // and remembers the answer for every thread: a test on another
@@ -343,7 +343,7 @@ impl LogBuffer {
     }
 
     /// The JSON lines that mention `id` anywhere.
-    fn lines_with(&self, id: &str) -> Vec<Value> {
+    pub(crate) fn lines_with(&self, id: &str) -> Vec<Value> {
         let bytes = self.0.lock().unwrap().clone();
         String::from_utf8(bytes)
             .unwrap()
