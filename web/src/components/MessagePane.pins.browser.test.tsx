@@ -19,6 +19,7 @@ vi.mock("../blocks/queries.ts", async (importOriginal) => ({
 }));
 
 import { useSession } from "../auth/store.ts";
+import type { ReadState } from "../messages/readState.ts";
 import type { Attachment, Message } from "../messages/types.ts";
 import { useInterfacePreferences } from "../interface/preferences.ts";
 import { useConfirm } from "./confirm.ts";
@@ -62,6 +63,21 @@ const ending = message("m4", "Dora", "", [
 ]);
 const rude = message("m3", "blocked", "something rude");
 
+/** Read to its end. Any other answer to "mark as read" puts a notice over the
+ * chat 600 ms after it opened, which moves what a test is clicking. */
+const read: ReadState = {
+  channel_id: "c1",
+  server_id: "s1",
+  read_message_id: "m3",
+  read_at: "2026-11-27T08:00:00Z",
+  read_order: 1,
+  membership_at: "2026-11-01T00:00:00Z",
+  latest_order: 1,
+  unread_count: 0,
+  mention_count: 0,
+  suppress_everyone: false,
+};
+
 /** The ids of the pinned messages, the newest pin first. */
 let pinned: string[] = [];
 let unseen = false;
@@ -75,6 +91,7 @@ function answer(method: string, path: string): Response {
     });
   if (path === "/api/channels/c1/messages")
     return json({ messages: [rules, plan, rude], has_more: false });
+  if (path === "/api/channels/c1/read") return json(read);
   if (path === "/api/channels/c1/pins")
     return json({
       pins: pinned.map((id) => ({

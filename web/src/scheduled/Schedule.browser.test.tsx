@@ -39,6 +39,7 @@ import { MessagePane } from "../components/MessagePane.tsx";
 import { localDateTime } from "../lib/localDateTime.ts";
 import { saveDraft } from "../messages/drafts.ts";
 import { resetPendingMessages } from "../messages/pending.ts";
+import type { ReadState } from "../messages/readState.ts";
 import type { Scheduled } from "./api.ts";
 import { closeScheduled, openScheduled } from "./dialogStore.ts";
 import { ScheduledDialog } from "./ScheduledDialog.tsx";
@@ -106,6 +107,21 @@ function scheduled(row: Partial<Scheduled> & { id: string }): Scheduled {
   };
 }
 
+/** Read to its end. Any other answer to "mark as read" puts a notice over the
+ * chat 600 ms after it opened, which moves what a test is clicking. */
+const read: ReadState = {
+  channel_id: "c1",
+  server_id: "s1",
+  read_message_id: "m1",
+  read_at: "2026-11-27T08:00:00Z",
+  read_order: 1,
+  membership_at: "2026-11-01T00:00:00Z",
+  latest_order: 1,
+  unread_count: 0,
+  mention_count: 0,
+  suppress_everyone: false,
+};
+
 type Body = Record<string, unknown>;
 /** The server's list; `null`: a server before v0.23. */
 let rows: Scheduled[] | null;
@@ -159,6 +175,7 @@ async function answer(
   if (path === "/api/servers/s1") return [server];
   if (path === "/api/channels/c1/messages")
     return [{ messages: [question], has_more: false }];
+  if (path === "/api/channels/c1/read") return [read];
   if (path === "/api/channels/c1/attachments") {
     uploads += 1;
     return [
