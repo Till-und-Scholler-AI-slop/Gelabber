@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseMessage, plainText, type Inline } from "./markdown.ts";
+import { inlineRuns, parseMessage, plainText, type Inline } from "./markdown.ts";
 import {
   countsAsMention,
   fromWire,
@@ -180,7 +180,7 @@ describe("mentions", () => {
         }
       };
       for (const block of parseMessage(content))
-        if (block.type !== "codeblock") walk(block.children);
+        inlineRuns(block).forEach(walk);
       return found.length > 0;
     };
     for (const content of [
@@ -191,6 +191,8 @@ describe("mentions", () => {
       "<mailto:x.@here>",
       "https://x`c`@here",
       "(https://example.org/@here)",
+      "[@here](https://example.org/)",
+      "- [an @everyone](<https://example.org/>)",
     ])
       expect(pings(content), content).toBe(false);
     for (const content of [

@@ -79,6 +79,7 @@ import { Button } from "./ui/Button.tsx";
 import { Switch } from "./ui/Switch.tsx";
 import { FieldShell } from "./ui/FieldShell.tsx";
 import { Textarea } from "./ui/Textarea.tsx";
+import { useFormatting } from "./useFormatting.tsx";
 import { useMediaQuery } from "./useMediaQuery.ts";
 import { useFileNote } from "./useFileNote.ts";
 
@@ -437,8 +438,9 @@ export function Composer({
     if (longPaste !== null) insertText(longPaste);
   };
 
+  const formatting = useFormatting(composerInput);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (suggestions.onKeyDown(event)) return;
+    if (suggestions.onKeyDown(event) || formatting.onKeyDown(event)) return;
     if (
       event.key === "ArrowUp" &&
       !event.shiftKey &&
@@ -654,7 +656,8 @@ export function Composer({
             </ul>
           ) : null}
           {suggestions.list}
-          <div className="lr-composer-row">
+          {draft ? formatting.docked : null}
+          <div className={`lr-composer-row${draft ? " has-text" : ""}`}>
             {canSendFiles ? (
               <AttachPicker
                 onFiles={(selected) => {
@@ -676,9 +679,15 @@ export function Composer({
                 setPasted(null);
                 onDraftChange?.(e.target.value);
                 suggestions.track(e.target);
+                formatting.track(e.target);
               }}
-              onBlur={() => {
+              onSelect={(event) => {
+                suggestions.fieldProps.onSelect(event);
+                formatting.track(event.currentTarget);
+              }}
+              onBlur={(event) => {
                 suggestions.fieldProps.onBlur();
+                formatting.onBlur(event);
                 onDraftStop?.();
               }}
               onKeyDown={onKeyDown}
@@ -714,6 +723,8 @@ export function Composer({
                     })
               }
             />
+            {formatting.floating}
+            {draft ? formatting.button : null}
             <button
               type="button"
               title={t("composer.insertEmoji")}

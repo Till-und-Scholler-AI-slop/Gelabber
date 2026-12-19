@@ -119,6 +119,17 @@ describe("shell shortcuts", () => {
     expect(row?.keys).toEqual(["⌘", "I"]);
   });
 
+  it("lists the keys that format selected text", () => {
+    const writing = shortcutGroups(true).find(
+      (group) => group.title === "Beim Schreiben",
+    );
+    expect(writing?.shortcuts.map((entry) => entry.keys.join(""))).toEqual([
+      "⌘B",
+      "⌘I",
+      "⌘U",
+    ]);
+  });
+
   it("leaves a second Strg+F to the browser's page search", () => {
     const outside = { modal: false, inSearch: false };
     expect(searchKey(keys("f", { ctrlKey: true }), outside)).toBe(true);

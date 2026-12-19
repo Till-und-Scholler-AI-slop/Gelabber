@@ -66,6 +66,7 @@ import { notify, notifyError } from "./toasts.ts";
 import { AttachmentList } from "./Attachments.tsx";
 import { useMentionRenderer } from "./mentionRenderer.tsx";
 import { useMentions } from "./mentionContext.ts";
+import { useFormatting } from "./useFormatting.tsx";
 import { useMentionSuggestions } from "./useMentionSuggestions.tsx";
 import {
   fromWire,
@@ -208,6 +209,7 @@ function MessageRowContent({
   /** The same, asked for from outside the row (↑ in the composer). */
   const focusAsked = useEditDrafts((state) => state.focus === message.id);
   const editInput = useRef<HTMLTextAreaElement>(null);
+  const formatting = useFormatting(editInput);
   const [editEmoji, setEditEmoji] = useState(false);
   const editSuggestions = useMentionSuggestions(draft, (text, caret) => {
     setDraft(text);
@@ -268,6 +270,7 @@ function MessageRowContent({
     // The next opening says anew whether it takes the keyboard.
     setEditFocus(false);
     setEditEmoji(false);
+    formatting.close();
     setDraft(null);
   };
   // `keepOpen`: picked with Shift, the picker stays for the next one.
@@ -321,10 +324,12 @@ function MessageRowContent({
   const moreButton = useRef<HTMLButtonElement>(null);
   // The actions menu, at the "Mehr" button or for the whole row (sheet).
   const [menu, setMenu] = useState<"more" | "row" | null>(null);
+  const [menuLink, setMenuLink] = useState<string | undefined>(undefined);
   const [gesture] = useState(() =>
-    longPressGesture(() => {
+    longPressGesture(({ link }) => {
       navigator.vibrate?.(10);
       swallowNextClick();
+      setMenuLink(link);
       setMenu("row");
     }),
   );
@@ -463,6 +468,9 @@ function MessageRowContent({
             isPrimary: event.isPrimary,
             x: event.clientX,
             y: event.clientY,
+            link: (event.target as Element).closest<HTMLAnchorElement>(
+              "a.lr-md-link[title]",
+            )?.title,
           });
         },
         // Alt+Enter on the message itself (GEL-225).
@@ -509,6 +517,7 @@ function MessageRowContent({
           )
             return;
           event.preventDefault();
+          setMenuLink(undefined);
           setMenu("more");
         },
       }
@@ -580,7 +589,10 @@ function MessageRowContent({
         buttonRef={moreButton}
         label={t("row.moreLabel")}
         menu={menu === "more"}
-        onClick={() => setMenu(menu === "more" ? null : "more")}
+        onClick={() => {
+          setMenuLink(undefined);
+          setMenu(menu === "more" ? null : "more");
+        }}
       >
         <MoreIcon size={14} />
       </IconButton>
@@ -593,6 +605,7 @@ function MessageRowContent({
       anchor={menu === "row" ? rowRef : moreButton}
       author={authorName}
       actions={menuActions}
+      link={menuLink}
       mine={myReactions}
     />
   ) : null;
@@ -729,6 +742,7 @@ function MessageRowContent({
             }}
           >
             {editSuggestions.list}
+            {formatting.docked}
             <Textarea
               ref={editInput}
               invalid={Boolean(error)}
@@ -737,9 +751,22 @@ function MessageRowContent({
               onChange={(e) => {
                 setDraft(e.target.value);
                 editSuggestions.track(e.target);
+                formatting.track(e.target);
+              }}
+              onSelect={(event) => {
+                editSuggestions.fieldProps.onSelect(event);
+                formatting.track(event.currentTarget);
+              }}
+              onBlur={(event) => {
+                editSuggestions.fieldProps.onBlur();
+                formatting.onBlur(event);
               }}
               onKeyDown={(event) => {
-                if (editSuggestions.onKeyDown(event)) return;
+                if (
+                  editSuggestions.onKeyDown(event) ||
+                  formatting.onKeyDown(event)
+                )
+                  return;
                 if (event.key === "Escape") {
                   event.preventDefault();
                   cancelEdit();
@@ -756,11 +783,13 @@ function MessageRowContent({
               rows={2}
               aria-label={t("row.editLabel")}
             />
+            {formatting.floating}
             {error ? (
               <p className="lr-field-error">{fieldMessage("content", error)}</p>
             ) : null}
             <div className="lr-message-edit-actions">
               <span>{t("row.editHint")}</span>
+              {formatting.button}
               <button
                 type="button"
                 title={t("composer.insertEmoji")}

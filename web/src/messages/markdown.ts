@@ -3,10 +3,16 @@
 // here produces HTML from the text, so a tag stays text and only http(s) and
 // mailto links become links.
 //
-// Blocks: ```lang fenced code```, `> quote` lines and `>>> ` (rest of the
-// message). Inline: **bold**, *italic* / _italic_, __underline__, ~~strike~~,
-// ||spoiler||, `code`, bare http(s) URLs, <url> (a link without preview),
-// <@user-id> and <@&role-id> mentions, @everyone / @here and \-escapes. No headings, lists, tables or images.
+// Blocks: ```lang fenced code```, `> quote` lines, `>>> ` (rest of the
+// message), `# ` to `### ` headings, `-# ` subtext and `- `, `* ` or `1. `
+// lists with one level of indentation (GEL-333), the last three only
+// outside quotes. Inline: **bold**, *italic* / _italic_, __underline__,
+// ~~strike~~, ||spoiler||, `code`, bare http(s) URLs, <url> (a link without
+// preview), [text](url) and [text](<url>), <@user-id> and <@&role-id>
+// mentions, @everyone / @here and \-escapes. No tables or images.
+//
+// The desktop app has the same parser (desktop/ui/src/screens/chat/
+// markdown.rs); both are held to the trees in markdown.cases.json.
 
 export type Inline =
   | { type: "text"; text: string }
@@ -20,9 +26,16 @@ export type Inline =
   | { type: "role"; roleId: string }
   | { type: "everyone" | "here" };
 
+/** A list's first number as typed; null for bullets. */
+type ListStart = number | null;
+/** A list inside a list's item; it holds no further list. */
+export type SubList = { start: ListStart; items: Inline[][] };
+export type ListItem = { children: Inline[]; lists: SubList[] };
+
 export type Block =
-  | { type: "paragraph"; children: Inline[] }
-  | { type: "quote"; children: Inline[] }
+  | { type: "paragraph" | "quote" | "subtext"; children: Inline[] }
+  | { type: "heading"; level: 1 | 2 | 3; children: Inline[] }
+  | { type: "list"; start: ListStart; items: ListItem[] }
   | { type: "codeblock"; lang: string | null; text: string };
 
 const FENCE = "```";
@@ -31,6 +44,15 @@ const MAX_DEPTH = 8;
 const LANG = /^([A-Za-z0-9_+#.-]{1,32})\n/;
 const URL_START = /^https?:\/\/[^\s<>"]+/i;
 const ANGLE_LINK = /^<((?:https?:\/\/|mailto:)[^\s<>"]+)>/i;
+const HEADING = /^(#{1,3}) +([^ ][^]*)$/;
+const SUBTEXT = /^-# +([^ ][^]*)$/;
+const ITEM = /^([ \t]*)(?:[-*]|(\d{1,9})\.) +([^ ][^]*)$/;
+/** `[text](` or `[text](<` before a web or mail address. */
+const MASK =
+  /\[((?:\\[^\n]|[^[\]\\\n])+)\]\((<?)(?=(?:https?:\/\/|mailto:)[^\s<>"])/iy;
+const MASKED_URL = /[^\s<>"]{1,2048}/y;
+/** White space and characters that draw nothing. */
+export const INVISIBLE = /[\s\u0085\u2800\p{Default_Ignorable_Code_Point}]/gu;
 const MENTION =
   /^<@(&?)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})>/i;
 // The word boundaries the server uses for mentions (#241).
@@ -94,45 +116,134 @@ function codeBlock(body: string): Block | null {
   return { type: "codeblock", lang: lang ? lang[1].toLowerCase() : null, text };
 }
 
-/** Plain text between code blocks: paragraphs and quotes, line by line. */
+/** Text between code blocks, line by line. */
 function pushText(blocks: Block[], text: string) {
   if (text === "") return;
   const lines = text.split("\n");
+  const held = heldLines(text);
   let plain: string[] = [];
   let quoted: string[] = [];
-  const flushPlain = () => {
-    if (plain.length) {
-      const joined = plain.join("\n");
-      if (joined !== "")
-        blocks.push({ type: "paragraph", children: parseInline(joined) });
-    }
-    plain = [];
-  };
-  const flushQuote = () => {
+  let list: Extract<Block, { type: "list" }> | null = null;
+  const flush = () => {
+    const joined = plain.join("\n");
+    if (joined !== "")
+      blocks.push({ type: "paragraph", children: parseInline(joined) });
     if (quoted.length)
       blocks.push({ type: "quote", children: parseInline(quoted.join("\n")) });
+    plain = [];
     quoted = [];
   };
   for (let n = 0; n < lines.length; n++) {
     const line = lines[n];
-    if (line.startsWith(">>> ")) {
-      flushPlain();
-      quoted.push(line.slice(4), ...lines.slice(n + 1));
+    const rest = line.startsWith(">>> ");
+    if (rest || line.startsWith("> ")) {
+      if (!quoted.length) flush();
+      list = null;
+      quoted.push(line.slice(rest ? 4 : 2));
+      if (!rest) continue;
+      quoted.push(...lines.slice(n + 1));
       break;
     }
-    if (line.startsWith("> ")) {
-      flushPlain();
-      quoted.push(line.slice(2));
-    } else {
-      flushQuote();
+    if (quoted.length) flush();
+    const marked = held.has(n) ? null : markedLine(line);
+    if (!marked || (marked.type === "item" && marked.nested && !list)) {
+      list = null;
       plain.push(line);
+      continue;
     }
+    flush();
+    const children = parseInline(marked.text);
+    if (marked.type !== "item") {
+      list = null;
+      blocks.push(
+        marked.type === "heading"
+          ? { type: "heading", level: marked.level, children }
+          : { type: "subtext", children },
+      );
+      continue;
+    }
+    const { start } = marked;
+    if (list && marked.nested) {
+      const { lists } = list.items[list.items.length - 1];
+      let sub = lists.at(-1);
+      if (!sub || !sameKind(sub.start, start)) {
+        sub = { start, items: [] };
+        lists.push(sub);
+      }
+      sub.items.push(children);
+      continue;
+    }
+    if (!list || !sameKind(list.start, start)) {
+      list = { type: "list", start, items: [] };
+      blocks.push(list);
+    }
+    list.items.push({ children, lists: [] });
   }
-  flushPlain();
-  flushQuote();
+  flush();
 }
 
-/** Inline formatting of one paragraph or quote. */
+const sameKind = (a: ListStart, b: ListStart) => (a === null) === (b === null);
+
+type MarkedLine =
+  | { type: "heading"; level: 1 | 2 | 3; text: string }
+  | { type: "subtext"; text: string }
+  | { type: "item"; nested: boolean; start: ListStart; text: string };
+
+/** The line as a heading, subtext or list item; null when it is none. */
+function markedLine(line: string): MarkedLine | null {
+  const heading = HEADING.exec(line);
+  if (heading)
+    return {
+      type: "heading",
+      level: heading[1].length as 1 | 2 | 3,
+      text: heading[2],
+    };
+  const subtext = SUBTEXT.exec(line);
+  if (subtext) return { type: "subtext", text: subtext[1] };
+  const item = ITEM.exec(line);
+  if (!item) return null;
+  return {
+    type: "item",
+    nested: item[1] !== "",
+    start: item[2] === undefined ? null : Number(item[2]),
+    text: item[3],
+  };
+}
+
+/** How many characters make a line a quote, a heading, subtext or a list
+ * item; 0 for a line of text. */
+export function linePrefix(line: string): number {
+  const quote = /^>(?:>>)? /.exec(line);
+  if (quote) return quote[0].length;
+  return line.length - (markedLine(line)?.text.length ?? line.length);
+}
+
+/** The lines that share a spoiler or a code span with another line. They
+ * stay text: cut into a block of its own, such a line would show what the
+ * spoiler hides. */
+function heldLines(src: string): Set<number> {
+  const held = new Set<number>();
+  let line = 0;
+  let spoilers = true;
+  let i = 0;
+  while (i < src.length) {
+    let end = atomEnd(src, i);
+    if (spoilers && end === i && src.startsWith("||", i)) {
+      const close = findCloser(src, i + 2, "||");
+      if (close === -1) spoilers = false;
+      else if (close > i + 2) end = close + 2;
+    }
+    if (end === i) end = i + 1;
+    const spans = src[i] === "`" || src[i] === "|";
+    const first = line;
+    for (let k = i; k < end; k++) if (src[k] === "\n") line++;
+    if (spans && line > first) for (let n = first; n <= line; n++) held.add(n);
+    i = end;
+  }
+  return held;
+}
+
+/** Inline formatting of one run of text, such as a paragraph. */
 export function parseInline(src: string, depth = 0): Inline[] {
   const out: Inline[] = [];
   let text = "";
@@ -197,6 +308,14 @@ export function parseInline(src: string, depth = 0): Inline[] {
         continue;
       }
     }
+    const masked = maskedLinkAt(src, i);
+    if (masked) {
+      const { href, label, suppressed } = masked;
+      const shown = textOf(parseInline(label, depth + 1));
+      push({ type: "link", href, text: shown, suppressed });
+      i += masked.length;
+      continue;
+    }
     if (c === "@" && (i === 0 || !KEYWORD_BEFORE.test(src[i - 1]))) {
       const keyword = KEYWORD.exec(src.slice(i, i + 10));
       if (keyword) {
@@ -253,27 +372,9 @@ function findCloser(src: string, from: number, mark: string): number {
     j = Math.max(to, j + 1);
   };
   while (j < src.length) {
-    const c = src[j];
-    if (c === "\\") {
-      step(j + 2);
-      continue;
-    }
-    if (c === "`") {
-      const run = runLength(src, j, "`");
-      const end = codeSpanEnd(src, j, run);
-      step(end === -1 ? j + run : end);
-      continue;
-    }
-    if (c === "<") {
-      const tag = MENTION.exec(src.slice(j)) ?? ANGLE_LINK.exec(src.slice(j));
-      if (tag) {
-        step(j + tag[0].length);
-        continue;
-      }
-    }
-    const url = bareUrlAt(src, j);
-    if (url) {
-      step(j + url.text.length);
+    const atom = atomEnd(src, j);
+    if (atom > j) {
+      step(atom);
       continue;
     }
     if (src.startsWith(mark, j)) {
@@ -304,6 +405,24 @@ function findCloser(src: string, from: number, mark: string): number {
   return -1;
 }
 
+/** Where an escape, code, link or mention that starts at `i` ends: no mark
+ * closes inside one. `i` when none starts there. */
+function atomEnd(src: string, i: number): number {
+  const c = src[i];
+  if (c === "\\") return i + 2;
+  if (c === "`") {
+    const run = runLength(src, i, "`");
+    const end = codeSpanEnd(src, i, run);
+    return end === -1 ? i + run : end;
+  }
+  if (c === "<") {
+    const tag = MENTION.exec(src.slice(i)) ?? ANGLE_LINK.exec(src.slice(i));
+    if (tag) return i + tag[0].length;
+  }
+  const link = maskedLinkAt(src, i)?.length ?? bareUrlAt(src, i)?.text.length;
+  return i + (link ?? 0);
+}
+
 function runLength(src: string, i: number, ch: string): number {
   let n = 0;
   while (src[i + n] === ch) n++;
@@ -323,14 +442,52 @@ function codeSpanEnd(src: string, i: number, run: number): number {
   return -1;
 }
 
-/** The length of the link the parser sees at `i` (bare, or `<url>`), 0 if
- * none: mentions inside it are part of the link (`mentions.ts`). */
+/** The length of the link the parser sees at `i` (bare, `<url>` or
+ * `[text](url)`), 0 if none: mentions inside it are part of the link (`mentions.ts`). */
 export function linkLengthAt(src: string, i: number): number {
   if (src[i] === "<") {
     const angle = ANGLE_LINK.exec(src.slice(i, i + 2050));
     if (angle && safeHref(angle[1])) return angle[0].length;
   }
-  return bareUrlAt(src, i)?.text.length ?? 0;
+  return maskedLinkAt(src, i)?.length ?? bareUrlAt(src, i)?.text.length ?? 0;
+}
+
+/** `[text](url)` or `[text](<url>)` at `i`. Its text is one line without
+ * further brackets, shows something, and holds no mention and no spoiler:
+ * those stay what they are, beside a plain link. The server reads the same
+ * (`masked_link` in backend/api/src/previews/urls.rs). */
+function maskedLinkAt(
+  src: string,
+  i: number,
+): { label: string; href: string; suppressed: boolean; length: number } | null {
+  if (src[i] !== "[") return null;
+  MASK.lastIndex = i;
+  const open = MASK.exec(src);
+  if (!open) return null;
+  const label = open[1];
+  if (label.includes("||") || label.includes("<@")) return null;
+  if (label.replace(INVISIBLE, "") === "") return null;
+  const from = i + open[0].length;
+  MASKED_URL.lastIndex = from;
+  const run = MASKED_URL.exec(src)![0];
+  const suppressed = open[2] !== "";
+  const length = suppressed ? run.length : closingBracket(run);
+  if (length === -1) return null;
+  if (suppressed && !src.startsWith(">)", from + length)) return null;
+  const href = safeHref(run.slice(0, length));
+  if (!href) return null;
+  const end = from + length + (suppressed ? 2 : 1);
+  return { label, href, suppressed, length: end - i };
+}
+
+/** Where the `)` is that no `(` in `url` opened, or -1. */
+function closingBracket(url: string): number {
+  let open = 0;
+  for (let k = 0; k < url.length; k++) {
+    if (url[k] === "(") open++;
+    else if (url[k] === ")" && open-- === 0) return k;
+  }
+  return -1;
 }
 
 /** A bare http(s) URL starting at `i`, trailing punctuation left out. */
@@ -385,8 +542,23 @@ export function safeHref(raw: string): string | null {
   return null;
 }
 
-/** Link targets that may get a preview: bare http(s) links outside code and
- *  spoilers, in order, without duplicates, at most `max`. */
+/** The runs of inline text a block holds, in reading order; none of code. */
+export function inlineRuns(block: Block): Inline[][] {
+  switch (block.type) {
+    case "codeblock":
+      return [];
+    case "list":
+      return block.items.flatMap((item) => [
+        item.children,
+        ...item.lists.flatMap((list) => list.items),
+      ]);
+    default:
+      return [block.children];
+  }
+}
+
+/** Link targets that may get a preview: http(s) links outside code, `<url>`
+ *  and spoilers, in order, without duplicates, at most `max`. */
 export function previewUrls(blocks: Block[], max = 3): string[] {
   const found: string[] = [];
   const walk = (nodes: Inline[]) => {
@@ -403,40 +575,42 @@ export function previewUrls(blocks: Block[], max = 3): string[] {
         walk(node.children);
     }
   };
-  for (const block of blocks)
-    if (block.type !== "codeblock") walk(block.children);
+  for (const block of blocks) inlineRuns(block).forEach(walk);
   return found;
 }
 
+/** Inline text without its marks: a spoiler stays hidden as `▒▒▒` and
+ *  mentions stay tokens for `readableMentions`. */
+function textOf(nodes: Inline[]): string {
+  return nodes
+    .map((node) => {
+      switch (node.type) {
+        case "text":
+        case "code":
+        case "link":
+          return node.text;
+        case "mention":
+          return `<@${node.userId}>`;
+        case "role":
+          return `<@&${node.roleId}>`;
+        case "everyone":
+        case "here":
+          return `@${node.type}`;
+        case "spoiler":
+          return "▒▒▒";
+        default:
+          return textOf(node.children);
+      }
+    })
+    .join("");
+}
+
 /** The message as one line of plain text, for a reply line, a preview or a
- *  notification: the formatting marks go, a spoiler stays hidden as `▒▒▒`
- *  and mentions stay tokens for `readableMentions`. */
+ *  notification: the formatting marks go, as `textOf` reads them. */
 export function plainText(src: string): string {
-  const inline = (nodes: Inline[]): string =>
-    nodes
-      .map((node) => {
-        switch (node.type) {
-          case "text":
-          case "code":
-          case "link":
-            return node.text;
-          case "mention":
-            return `<@${node.userId}>`;
-          case "role":
-            return `<@&${node.roleId}>`;
-          case "everyone":
-          case "here":
-            return `@${node.type}`;
-          case "spoiler":
-            return "▒▒▒";
-          default:
-            return inline(node.children);
-        }
-      })
-      .join("");
   const words = parseMessage(src)
-    .map((block) =>
-      block.type === "codeblock" ? block.text : inline(block.children),
+    .flatMap((block) =>
+      block.type === "codeblock" ? block.text : inlineRuns(block).map(textOf),
     )
     .join(" ")
     .split(/\s+/)

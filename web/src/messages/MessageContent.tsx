@@ -5,6 +5,7 @@ import {
   useEffect,
   useMemo,
   useState,
+  type CSSProperties,
   type MouseEvent,
   type ReactNode,
 } from "react";
@@ -21,7 +22,13 @@ import { ownOrigin, parseAppLink } from "./appLinks.ts";
 import { emojiRuns, isJumbo } from "./emojiText.ts";
 import { confirmLeaving } from "./externalLinks.tsx";
 import { loadEmojiTitles, noTitle, useEmojiTitles } from "./emojiTitles.ts";
-import { parseMessage, type Block, type Inline } from "./markdown.ts";
+import { isMasked, realAddress } from "./linkText.ts";
+import {
+  parseMessage,
+  type Block,
+  type Inline,
+  type ListItem,
+} from "./markdown.ts";
 import { markMatches } from "./searchTerms.ts";
 
 export type MentionPart =
@@ -186,6 +193,25 @@ function renderBlock(block: Block, key: number, ctx: Ctx): ReactNode {
           {renderInline(block.children, ctx)}
         </span>
       );
+    case "heading": {
+      const className = `lr-md-heading lr-md-h${block.level}`;
+      const children = renderInline(block.children, ctx);
+      // Below the page's own headings.
+      const Tag = ctx.interactive ? (`h${block.level + 2}` as "h3") : "span";
+      return (
+        <Tag key={key} className={className}>
+          {children}
+        </Tag>
+      );
+    }
+    case "subtext":
+      return (
+        <span key={key} className="lr-md-subtext">
+          {renderInline(block.children, ctx)}
+        </span>
+      );
+    case "list":
+      return renderList(block.start, block.items, key, ctx);
     case "codeblock":
       return (
         <CodeBlock
@@ -196,6 +222,52 @@ function renderBlock(block: Block, key: number, ctx: Ctx): ReactNode {
         />
       );
   }
+}
+
+/** Lists outside interactive content are spans: a button holds no `<ul>`. */
+function renderList(
+  start: number | null,
+  items: ListItem[],
+  key: number,
+  ctx: Ctx,
+): ReactNode {
+  const Tag = !ctx.interactive ? "span" : start === null ? "ul" : "ol";
+  const Item = ctx.interactive ? "li" : "span";
+  const digits = String((start ?? 0) + items.length - 1).length;
+  return (
+    <Tag
+      key={key}
+      className={`lr-md-list${start === null ? "" : " lr-md-numbers"}`}
+      {...(Tag === "ol" && { start: start ?? undefined })}
+      style={
+        digits > 2
+          ? ({ "--lr-md-more-digits": digits - 2 } as CSSProperties)
+          : undefined
+      }
+    >
+      {items.map((item, n) => (
+        <Item
+          key={n}
+          className="lr-md-item"
+          style={
+            Item === "span" && start !== null
+              ? { counterReset: `list-item ${start + n - 1}` }
+              : undefined
+          }
+        >
+          {renderInline(item.children, ctx)}
+          {item.lists.map((list, m) =>
+            renderList(
+              list.start,
+              list.items.map((children) => ({ children, lists: [] })),
+              m,
+              ctx,
+            ),
+          )}
+        </Item>
+      ))}
+    </Tag>
+  );
 }
 
 function renderInline(nodes: Inline[], ctx: Ctx): ReactNode[] {
@@ -237,19 +309,22 @@ function renderInline(nodes: Inline[], ctx: Ctx): ReactNode[] {
           </code>
         );
       case "link":
-        return ctx.interactive ? (
-          <a
-            key={key}
-            href={node.href}
-            {...linkTarget(node.href, ctx)}
-            className="lr-md-link"
-          >
-            {node.text}
-          </a>
-        ) : (
-          <span key={key} className="lr-md-link">
-            {node.text}
-          </span>
+        return (
+          <Fragment key={key}>
+            {ctx.interactive ? (
+              <a
+                href={node.href}
+                {...linkTarget(node.href, ctx)}
+                className="lr-md-link"
+                title={isMasked(node) ? node.href : undefined}
+              >
+                {node.text}
+              </a>
+            ) : (
+              <span className="lr-md-link">{node.text}</span>
+            )}
+            {withAddress(realAddress(node))}
+          </Fragment>
         );
       case "mention":
       case "role":
@@ -262,6 +337,11 @@ function renderInline(nodes: Inline[], ctx: Ctx): ReactNode[] {
         );
     }
   });
+}
+
+/** Where a link whose text names another address really goes. */
+function withAddress(address: string | null): ReactNode {
+  return address && <span className="lr-md-address">{` (${address})`}</span>;
 }
 
 function rawMention(part: MentionPart): string {
