@@ -111,12 +111,15 @@ async fn usage(State(state): State<AppState>, op: Operator) -> Result<Json<Usage
     )
     .fetch_one(&state.db)
     .await?;
+    // A forwarded file (GEL-151) has several rows and is stored once.
     let storage: Storage = sqlx::query_as(
         "SELECT COALESCE(SUM(size_bytes), 0)::bigint AS attachment_bytes, \
              COUNT(*) AS attachment_count, \
              (SELECT COALESCE(SUM(consumed), 0)::bigint FROM upload_daily_usage \
                  WHERE day = (now() AT TIME ZONE 'UTC')::date) AS uploaded_today_bytes \
-         FROM attachments WHERE message_id IS NOT NULL",
+         FROM attachments a WHERE message_id IS NOT NULL \
+           AND (NOT shared OR NOT EXISTS (SELECT 1 FROM attachments o \
+                   WHERE o.object_key = a.object_key AND o.id < a.id))",
     )
     .fetch_one(&state.db)
     .await?;

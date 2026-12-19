@@ -173,6 +173,37 @@ struct Job {
     attempts: i32,
 }
 
+/// Queues the files of forwarded attachments (GEL-151) whose last row is
+/// gone, thumbnails included.
+///
+/// Every delete of a shared row leaves a release. One that finds the file
+/// still named by another row is dropped: that row leaves its own when it
+/// goes. One that finds none is final: a copy is only ever made of a row
+/// locked until the copy commits (`attachments::share`), so in any snapshot
+/// one of the two is there.
+async fn release_shared(state: &AppState) -> Result<(), ApiError> {
+    sqlx::query(
+        "WITH released AS (DELETE FROM attachment_releases WHERE id IN \
+               (SELECT id FROM attachment_releases ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED) \
+               RETURNING object_key, retain_until, picture), \
+             gone AS (SELECT object_key, max(retain_until) AS retain_until, bool_or(picture) AS picture \
+               FROM released r \
+               WHERE NOT EXISTS (SELECT 1 FROM attachments a WHERE a.object_key = r.object_key) \
+               GROUP BY object_key) \
+         INSERT INTO storage_cleanup (object_key, retain_until) \
+             SELECT object_key, retain_until FROM gone \
+             UNION ALL \
+             SELECT object_key || thumb, now() FROM gone, unnest(ARRAY['/t400', '/t800']) AS thumb \
+               WHERE picture \
+             ON CONFLICT (object_key) DO UPDATE SET next_attempt = now(), \
+                 retain_until = GREATEST(storage_cleanup.retain_until, EXCLUDED.retain_until)",
+    )
+    .bind(BATCH)
+    .execute(&state.db)
+    .await?;
+    Ok(())
+}
+
 /// Claim a bounded batch, release the DB connection, then perform I/O. Claim
 /// expiry handles API crashes; acknowledgements compare the generation so an
 /// older worker cannot delete a newer worker's retry job.
@@ -182,6 +213,7 @@ struct Job {
 /// avatar row only while `attempts = 0`, so a row this worker has claimed
 /// (and may be deleting) is never taken back for a late profile save.
 pub async fn delete_pending(state: &AppState, limit: i64) -> Result<(), ApiError> {
+    release_shared(state).await?;
     let jobs = sqlx::query_as::<_, Job>(
         "WITH due AS (SELECT object_key FROM storage_cleanup \
            WHERE next_attempt <= now() AND (claimed_until IS NULL OR claimed_until <= now()) \

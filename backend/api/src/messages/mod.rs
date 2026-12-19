@@ -30,7 +30,7 @@ macro_rules! message_columns {
                   ELSE m.edited_at END AS edited_at, \
              CASE WHEN m.author_id = $", $n, " THEN GREATEST(m.revision, m.sender_only_revision) \
                   ELSE m.revision END AS revision, \
-             m.created_order, m.gif, m.system, ", $crate::messages::polls::poll_json!($n), " AS poll, \
+             m.created_order, m.gif, m.system, ", $crate::messages::polls::poll_json!($n), " AS poll, ", $crate::messages::forwards::forward_json!($n), " AS forward, \
              mentions_seen_by(m.mentions, m.hidden_mentions, $", $n, ") AS mentions, \
              m.mentions_everyone, m.mention_roles, \
              CASE WHEN m.author_id = $", $n, " THEN m.sender_only_descriptions END AS own_descriptions, \
@@ -44,6 +44,7 @@ macro_rules! message_columns {
     };
 }
 
+pub(crate) mod forwards;
 mod inbox;
 pub mod mentions;
 pub mod pins;
@@ -87,6 +88,7 @@ use crate::servers::permissions::Permission;
 use crate::servers::safety::{self, Safety};
 use crate::state::AppState;
 
+use self::forwards::Forward;
 use self::polls::Poll;
 use self::replies::Reader;
 use self::system::SystemMessage;
@@ -149,6 +151,10 @@ pub struct Message {
     /// own words instead of showing `content`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub system: Option<SystemMessage>,
+    /// Sent on from another conversation (GEL-151): what it says is the
+    /// original's, and nobody edits it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forward: Option<Forward>,
     /// Users the message mentions, resolved when it was written (`mentions.rs`),
     /// as its reader may see them: without anyone else's hidden mention.
     pub mentions: Vec<Uuid>,
@@ -228,6 +234,7 @@ struct MessageRow {
     gif: Option<sqlx::types::Json<Gif>>,
     poll: Option<sqlx::types::Json<Poll>>,
     system: Option<sqlx::types::Json<SystemMessage>>,
+    forward: Option<sqlx::types::Json<Forward>>,
     /// As the viewer reads them: every query selects
     /// `mentions_seen_by(m.mentions, m.hidden_mentions, <viewer>)` (GEL-43).
     mentions: Vec<Uuid>,
@@ -264,6 +271,7 @@ impl From<MessageRow> for Message {
             gif: row.gif.map(|gif| gif.0),
             poll: row.poll.map(|poll| poll.0),
             system: row.system.map(|system| system.0),
+            forward: row.forward.map(|forward| forward.0),
             mentions: row.mentions,
             hidden_mentions: row.hidden_mentions,
             mention_everyone: row.mentions_everyone,
@@ -355,6 +363,7 @@ impl MessageInsert {
             gif: self.gif.map(|gif| gif.0),
             poll: None,
             system: None,
+            forward: None,
             mentions,
             hidden_mentions: hidden,
             mention_everyone: self.mentions_everyone,
@@ -388,6 +397,9 @@ pub struct CreateBody {
     /// Post a poll (GEL-90): nothing else beside it but `reply_to`.
     #[serde(default)]
     pub poll: Option<polls::PollBody>,
+    /// Forward this message (GEL-151): nothing else beside it.
+    #[serde(default)]
+    pub forward_of: Option<Uuid>,
     /// Answer this message of the same channel.
     #[serde(default)]
     pub reply_to: Option<Uuid>,
@@ -509,10 +521,13 @@ struct Checked {
     attachment_ids: Vec<Uuid>,
     descriptions: Vec<(Uuid, Option<String>)>,
     gif: Option<Gif>,
+    /// What is forwarded (GEL-151): `content` and `gif` are its, and it
+    /// brings its files.
+    forward: Option<forwards::Source>,
 }
 
 impl Checked {
-    /// What mentions people and links pages: a poll's question is plain text.
+    /// What links pages: a poll's question is plain text.
     fn formatted(&self) -> &str {
         if self.poll.is_some() {
             ""
@@ -521,10 +536,24 @@ impl Checked {
         }
     }
 
+    /// What mentions people. A forward is not addressed to those its
+    /// original named.
+    fn mentioning(&self) -> &str {
+        if self.forward.is_some() {
+            ""
+        } else {
+            self.formatted()
+        }
+    }
+
+    fn files(&self) -> bool {
+        !self.attachment_ids.is_empty() || self.forward.as_ref().is_some_and(|source| source.files)
+    }
+
     fn draft(&self) -> crate::dms::request::Draft<'_> {
         crate::dms::request::Draft {
             content: &self.content,
-            files: !self.attachment_ids.is_empty(),
+            files: self.files(),
             gif: self.gif.is_some(),
             poll: self.poll.is_some(),
         }
@@ -542,6 +571,9 @@ async fn check_draft(
     body: &CreateBody,
     held: Option<Uuid>,
 ) -> Result<Checked, ApiError> {
+    if let Some(id) = body.forward_of {
+        return check_forward(state, user, channel_id, access, body, id).await;
+    }
     let mut errors = FieldErrors::new();
     let content = validate::content_optional(&body.content, &mut errors);
     let attachment_ids =
@@ -653,7 +685,36 @@ async fn check_draft(
         attachment_ids,
         descriptions,
         gif,
+        forward: None,
     })
+}
+
+/// [`check_draft`] for a forward (GEL-151): its text and files passed the
+/// checks of a message when the original was sent.
+async fn check_forward(
+    state: &AppState,
+    user: &User,
+    channel_id: Uuid,
+    access: &MessagingChannel,
+    body: &CreateBody,
+    id: Uuid,
+) -> Result<Checked, ApiError> {
+    let mut source = forwards::source(&state.db, user.id, id, body).await?;
+    let checked = Checked {
+        content: std::mem::take(&mut source.content),
+        poll: None,
+        attachment_ids: Vec::new(),
+        descriptions: Vec::new(),
+        gif: source.gif.take(),
+        forward: Some(source),
+    };
+    if let MessagingChannel::Dm { .. } = access {
+        crate::dms::request::precheck(&state.db, channel_id, user.id, &checked.draft()).await?;
+    }
+    if checked.files() {
+        access.require_send_files()?;
+    }
+    Ok(checked)
 }
 
 /// Writes a new message and tells everyone. `own_host` is the instance's
@@ -676,6 +737,7 @@ async fn send_message(
         attachment_ids,
         descriptions,
         gif,
+        forward,
     } = &checked;
     let reply_mention = body.reply_mention.unwrap_or(true);
     let replied = match body.reply_to {
@@ -690,7 +752,7 @@ async fn send_message(
         &state,
         &access,
         user.id,
-        checked.formatted(),
+        checked.mentioning(),
         mentions::Granted::default(),
         replied,
     )
@@ -706,7 +768,7 @@ async fn send_message(
     let mut tx = state.db.begin().await?;
     let access = lock_access(&mut tx, channel_id, user.id).await?;
     access.require_send()?;
-    if !attachment_ids.is_empty() {
+    if checked.files() {
         access.require_send_files()?;
     }
     if let Some(due) = due {
@@ -738,9 +800,13 @@ async fn send_message(
         }
         other => other,
     };
+    let suppress_embeds = forward
+        .as_ref()
+        .is_some_and(|source| source.suppress_embeds);
     let row = sqlx::query_as::<_, MessageInsert>(
-        "INSERT INTO messages (channel_id, author_id, content, gif, mentions, mentions_everyone, reply_to, here_users, sender_only, hidden_mentions, client_nonce, mention_roles, reply_mention) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) \
+        "INSERT INTO messages (channel_id, author_id, content, gif, mentions, mentions_everyone, reply_to, here_users, sender_only, hidden_mentions, client_nonce, mention_roles, reply_mention, \
+              forward_channel_id, forward_message_id, forward_created_at, suppress_embeds) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) \
          RETURNING id, channel_id, content, created_at, edited_at, revision, created_order, gif, mentions, hidden_mentions, mentions_everyone, mention_roles",
     )
     .bind(channel_id)
@@ -756,6 +822,10 @@ async fn send_message(
     .bind(body.nonce)
     .bind(&mentioned.roles)
     .bind(reply_to.is_some() && reply_mention)
+    .bind(forward.as_ref().map(|source| source.origin_channel))
+    .bind(forward.as_ref().map(|source| source.origin_message))
+    .bind(forward.as_ref().map(|source| source.origin_created_at))
+    .bind(suppress_embeds)
     .fetch_one(&mut *tx)
     .await?;
     let bound =
@@ -784,6 +854,13 @@ async fn send_message(
             }
         }
     }
+    if let Some(source) = forward {
+        bound = attachments::share(&mut tx, source.id, row.id, channel_id, user.id).await?;
+        // Its files were removed or it was deleted since it was read.
+        if source.files && bound.is_empty() {
+            return Err(forwards::gone());
+        }
+    }
     if let Some(due) = due {
         due.remove(&mut tx).await?;
     }
@@ -795,6 +872,14 @@ async fn send_message(
     message.nonce = body.nonce;
     if let Some(poll) = poll {
         message.poll = polls::insert(&mut tx, message.id, user.id, poll).await?;
+    }
+    if let Some(source) = forward {
+        message.forward = Some(Forward {
+            created_at: source.origin_created_at,
+            origin: forwards::origins(&mut *tx, &[message.id], user.id)
+                .await?
+                .remove(&message.id),
+        });
     }
     message.sender_only = sender_only;
     persist_event(
@@ -851,7 +936,7 @@ async fn send_message(
         }
     }
     // Without `embed_links` the author's links stay plain (GEL-329).
-    if access.embeds_links() {
+    if access.embeds_links() && !suppress_embeds {
         previews::enqueue(
             &state,
             user.id,
@@ -937,6 +1022,7 @@ async fn update_message(
     for (field, fixed) in [
         ("poll", current.poll.is_some()),
         ("system", current.system.is_some()),
+        ("forward", current.forward.is_some()),
     ] {
         if fixed {
             return Err(ApiError::Validation(FieldErrors::from([(
@@ -1657,6 +1743,11 @@ async fn persist_event(
         .execute(&mut *db)
         .await?;
     let mut shared = message.clone();
+    // Whether a reader sees the original's channel is theirs alone: each
+    // socket is given its own ([`forwards::origins`]).
+    if let Some(forward) = &mut shared.forward {
+        forward.origin = None;
+    }
     // The counts everyone reads; whom the event is about keeps their own view.
     if shared.poll.is_some() {
         shared.poll = polls::read(&mut *db, shared.id, None).await?;

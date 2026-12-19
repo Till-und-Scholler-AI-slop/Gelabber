@@ -854,6 +854,16 @@ async fn subscribe(
                     }
                 }
             }
+            let forwards: Vec<Uuid> = frames.iter().filter_map(ServerFrame::forward).collect();
+            if !forwards.is_empty() {
+                let origins =
+                    crate::messages::forwards::origins(&mut *db, &forwards, user.id).await?;
+                for frame in &mut frames {
+                    if let Some(origin) = frame.forward().and_then(|id| origins.get(&id)) {
+                        frame.set_origin(origin);
+                    }
+                }
+            }
             for frame in frames {
                 let json = to_json(&frame)?;
                 if let Some((_, json)) = read_from(frame, json, from)? {
@@ -1194,9 +1204,17 @@ async fn deliver(
                 }
                 _ => None,
             };
-            let Some((frame, json)) = read_from(frame, json, from)? else {
+            let Some((mut frame, mut json)) = read_from(frame, json, from)? else {
                 continue;
             };
+            if let Some(id) = frame.forward()
+                && let Some(origin) = crate::messages::forwards::origins(&mut *db, &[id], user_id)
+                    .await?
+                    .get(&id)
+            {
+                frame.set_origin(origin);
+                json = to_json(&frame)?;
+            }
             // A roster is server-wide: re-serialize it without hidden rooms,
             // and drop it when this socket already has that list.
             match frame {

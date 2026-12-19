@@ -1149,6 +1149,24 @@ impl ServerFrame {
         }
     }
 
+    /// The message of an event that carries a forward (GEL-151).
+    pub fn forward(&self) -> Option<Uuid> {
+        match self {
+            Self::Event {
+                i, d: Some(delta), ..
+            } if delta["forward"].is_object() => *i,
+            _ => None,
+        }
+    }
+
+    /// Puts where the original is on an event that carries a forward, for a
+    /// reader who sees it there ([`crate::messages::forwards::origins`]).
+    pub fn set_origin(&mut self, origin: &crate::messages::forwards::Origin) {
+        if let Self::Event { d: Some(delta), .. } = self {
+            Arc::make_mut(delta)["forward"]["origin"] = serde_json::json!(origin);
+        }
+    }
+
     pub fn presence_snap(server_id: Uuid, snap: Vec<PresenceEntry>) -> Self {
         Self::Presence {
             s: server_id,
