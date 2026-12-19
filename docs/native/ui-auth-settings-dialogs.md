@@ -754,7 +754,7 @@ Modal title **"Dein Profil"** (self) or **"Profil von {name}"**. Body column gap
 2. Details `dl` grid gap 12; rows flex baseline space-between gap 20; dt 13px muted, dd 14px right-aligned: **"Server"** {name}; **"Mitgliedschaft"** "Inhaber"/"Mitglied"; **"Dabei seit"** `dd.mm.yyyy` (de-DE medium).
 3. If in voice: link (flex gap 10, accent-text) `SpeakerIcon 20` "In {channel}".
 4. If in your call: per-user volume control (voice spec).
-5. Actions flex wrap gap 12: `.lr-primary` (inline-flex gap 10, padding 12/18, radius **9**, 650 14px, accent bg/ink, hover brightness 1.08, disabled opacity .55): self → **"Profil bearbeiten"**; others → `ChatIcon 19` **"Nachricht senden"** (pending "Unterhaltung wird geöffnet…"); then ghost **"Schließen"**.
+5. Actions flex wrap gap 12: `.lr-primary` (inline-flex gap 10, padding 12/18, radius **9**, 650 14px, accent bg/ink, hover brightness 1.08, disabled opacity .55): self → **"Profil bearbeiten"**; others → `ChatIcon 19` **"Nachricht senden"** (pending "Unterhaltung wird geöffnet…"); with `manage_messages` or `moderate_members`, self included (v0.24, GEL-144), secondary **"Nachrichten von {name}"**: opens the server's search with `from:{username}` in the channel last open there; then ghost **"Schließen"**.
 6. Moderation disclosure (managers, not owner/self) (`components/MemberActions.tsx:62-86`, `memberActions.css:2-40`): padding-top 12, border-top 1; summary min-height 32, caps 11px muted **"MODERATION"** + `ChevronIcon 14` (margin-left 4, rotated 180° open), hover text; actions margin-top 8 flex gap 8: sm danger-outline **"Vom Server entfernen"**, sm danger **"Sperren"**.
 
 ---
@@ -770,7 +770,7 @@ Arrow keys/Home/End move focus.
 
 ### 9.2 Member row menu (`MemberActions.tsx:89-137`, `memberActions.css:41-68`)
 
-IconButton sm 32 `MoreIcon 18` "Aktionen für {name}" → Popover `bottom-end`: column min-width 200; items min-height 36, padding 0 12, radius 5, 500 13px, hover bg hover: **"Vom Server entfernen"** (text), **"Sperren"** (danger). Each asks first (§2.2).
+IconButton sm 32 `MoreIcon 18` "Aktionen für {name}" → Popover `bottom-end`: column min-width 200; items min-height 36, padding 0 12, radius 5, 500 13px, hover bg hover: **"Nachrichten von {name}"** (as in §8.3, on every row), then for members ranked below oneself **"Vom Server entfernen"** (text), **"Sperren"** (danger), which ask first (§2.2).
 
 ### 9.3 Notification settings dialog (header bell, or "Benachrichtigungseinstellungen…" in a row menu) (`components/NotificationSettingsDialog.tsx:53-296`, `components/notificationSettings.css`)
 
