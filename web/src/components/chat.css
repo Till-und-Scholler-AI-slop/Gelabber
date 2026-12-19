@@ -2841,9 +2841,27 @@ button.lr-md-time:hover {
   align-self: center;
   color: var(--lr-muted);
 }
-.lr-mention-list small {
+.lr-mention-list small,
+.lr-mention-note small {
+  min-width: 0;
+  overflow: hidden;
   color: var(--lr-muted);
   font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* An unknown command (GEL-85), in the place of the list's first row. */
+.lr-mention-note {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--lr-border);
+  font-size: 14px;
+}
+.lr-mention-note span {
+  flex-shrink: 0;
 }
 
 /* Muted conversations (#242), and the crossed bell that says so beside
