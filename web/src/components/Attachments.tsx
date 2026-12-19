@@ -136,6 +136,27 @@ export function AttachmentList({
   );
 }
 
+/** The attachments of a search hit: small pictures, and every other file as
+ * a row (GEL-141). */
+export function SmallAttachments({
+  attachments,
+}: {
+  attachments: Attachment[];
+}) {
+  const images = attachments.filter((a) => isImageType(a.content_type));
+  if (attachments.length === 0) return null;
+  return (
+    <div className="lr-attachments is-small">
+      {images.length > 0 ? <Pictures pictures={images} /> : null}
+      {attachments
+        .filter((a) => !isImageType(a.content_type))
+        .map((attachment) => (
+          <AttachmentFile key={attachment.id} attachment={attachment} />
+        ))}
+    </div>
+  );
+}
+
 /** One picture in its own shape, or several as a mosaic by count (#574):
  *  1 / 2 halves / 1 big and 2 / 2×2 / 2 and 3 / 3×2, the last tile "+N"
  *  past six. Every box is known before a byte loads (imageBox.ts). */

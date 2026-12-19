@@ -2,7 +2,8 @@
 // the searches and the views around one message. A change to a message goes
 // to every one of them.
 
-import type { SearchScope } from "./search.ts";
+import type { SearchOrder, SearchScope } from "./search.ts";
+import type { Search } from "./searchFilters.ts";
 
 type Account = { userId: string; generation: number };
 
@@ -13,13 +14,22 @@ const WIDE = "wide";
 export function searchKey(
   { userId, generation }: Account,
   scope: SearchScope,
-  q: string,
+  search: Search,
+  order: SearchOrder,
 ): readonly unknown[] {
   const where =
     scope.in === "channel"
       ? [scope.channelId]
       : [WIDE, scope.in === "server" ? scope.serverId : scope.in];
-  return ["user", userId, generation, "message-search", ...where, q];
+  return [
+    "user",
+    userId,
+    generation,
+    "message-search",
+    ...where,
+    search,
+    order,
+  ];
 }
 
 /** The prefixes of the side views that can show messages of `channelId`, or

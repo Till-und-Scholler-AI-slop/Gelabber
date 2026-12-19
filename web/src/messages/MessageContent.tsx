@@ -52,7 +52,7 @@ export type MentionRenderer = (
  * A message's text with its markdown (#250). `interactive={false}` is for
  * places that are themselves a button, like search hits: links and the copy
  * button turn into plain text there and spoilers stay hidden. `highlight`
- * marks these words (lower-cased, `searchTerms`) in the text outside
+ * marks these words (lower-cased) in the text outside
  * spoilers, code and links. Interactive content draws a message of only
  * emoji large and names each emoji in its text on hover (GEL-177). A
  * server's own emoji is a picture where the server around it has it

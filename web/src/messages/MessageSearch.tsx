@@ -1,16 +1,24 @@
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import {
+  useContext,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
-import { searchMessages, type SearchScope } from "./search.ts";
+import {
+  searchMessages,
+  TOTAL_MAX,
+  type SearchOrder,
+  type SearchScope,
+} from "./search.ts";
+import { SearchFilterRow } from "./SearchFilterRow.tsx";
+import { looksFor, readSearch } from "./searchFilters.ts";
 import { searchKey } from "./sideViews.ts";
 import { scopeGeneration, useUserId } from "../auth/scope.ts";
 import { messagePreview } from "./notify.ts";
-import type { Message } from "./types.ts";
+import { asGif, type Message } from "./types.ts";
 import { MessageContent } from "./MessageContent.tsx";
 import { MessageContextView } from "./MessageContext.tsx";
 import type { Anchor } from "./messageJump.ts";
@@ -18,7 +26,6 @@ import { useKnownChannels } from "../servers/knownChannels.ts";
 import { readableMentions, type MentionMember } from "./mentions.ts";
 import { plainText } from "./markdown.ts";
 import { plainLine } from "./system.ts";
-import { searchTerms } from "./searchTerms.ts";
 import { formatWhen } from "../components/messageTime.ts";
 import {
   mentionRenderer,
@@ -29,6 +36,10 @@ import { useServerEmoji } from "../components/serverEmojiContext.ts";
 import { BlockedFold } from "../blocks/BlockedFold.tsx";
 import { useBlockedRuns } from "../blocks/useBlockedRuns.ts";
 import { ChipGroup } from "../components/ui/ChipGroup.tsx";
+import { SmallAttachments } from "../components/Attachments.tsx";
+import { OpenImage } from "../components/openImage.ts";
+import { GifMessageButton } from "../components/GifPicker.tsx";
+import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { personName } from "../components/personName.ts";
@@ -45,13 +56,16 @@ export type WideSearch = {
 };
 
 /**
- * The hits for `q` in one conversation, or in all of `wide`, shown where its
- * history was. The query is typed into the header's search field (#377);
- * this only lists.
+ * The hits for `text` in one conversation, or in all of `wide`, shown where
+ * its history was. The text is typed into the header's search field (#377);
+ * this lists, and sets the filters in it (GEL-141).
  */
 export function MessageSearch({
   channelId,
-  q,
+  text,
+  typed,
+  onText,
+  people,
   wide,
   searchesWide,
   onScope,
@@ -62,7 +76,13 @@ export function MessageSearch({
   onJoin,
 }: {
   channelId: string;
-  q: string;
+  /** What is searched for: the field's text once typing paused. */
+  text: string;
+  /** The field's text as it is. */
+  typed: string;
+  onText: (text: string) => void;
+  /** Whom a filter can name. */
+  people: readonly MentionMember[];
   wide?: WideSearch;
   /** The search covers `wide`, not this conversation alone. */
   searchesWide: boolean;
@@ -84,8 +104,10 @@ export function MessageSearch({
   const serverEmoji = useServerEmoji();
   const generation = scopeGeneration();
   // The hit opened in its context, until the query changes underneath it.
-  const [opened, setOpened] = useState<{ q: string; id: string } | null>(null);
-  const selected = opened?.q === q ? opened.id : null;
+  const [opened, setOpened] = useState<{ in: string; id: string } | null>(null);
+  const selected = opened?.in === text ? opened.id : null;
+  const [order, setOrder] = useState<SearchOrder>("newest");
+  const search = readSearch(text, people);
   const resultButtons = useRef(new Map<string, HTMLButtonElement>());
   const lastSelected = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -96,20 +118,19 @@ export function MessageSearch({
   const scope: SearchScope =
     searchesWide && wide ? wide.scope : { in: "channel", channelId };
   const query = useInfiniteQuery({
-    queryKey: searchKey({ userId, generation }, scope, q),
-    // Each page keeps the query it answers, for the words it marks.
+    queryKey: searchKey({ userId, generation }, scope, search, order),
+    // Each page keeps the order it is in: the last hits stay shown while
+    // the other order loads.
     queryFn: async ({ pageParam, signal }) => ({
-      ...(await searchMessages(scope, q, pageParam, signal)),
-      q,
+      ...(await searchMessages(scope, search, order, pageParam, signal)),
+      order,
     }),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (page) => {
-      const oldest = page.messages[0];
-      return page.has_more && oldest
-        ? `${oldest.created_at}|${oldest.id}`
-        : undefined;
-    },
-    enabled: Boolean(userId && q),
+    initialPageParam: undefined as Message | undefined,
+    getNextPageParam: (page) =>
+      page.has_more
+        ? page.messages.at(page.order === "newest" ? 0 : -1)
+        : undefined,
+    enabled: Boolean(userId) && looksFor(search),
     retry: false,
     staleTime: 0,
     // Typing on keeps the last hits instead of flashing "Suche läuft…".
@@ -117,16 +138,23 @@ export function MessageSearch({
   });
   const pages = query.data?.pages;
   const rows = useMemo(
-    () => pages?.flatMap((page) => [...page.messages].reverse()) ?? [],
+    () =>
+      pages?.flatMap(({ messages, order }) =>
+        order === "newest" ? messages.toReversed() : messages,
+      ) ?? [],
     [pages],
   );
   const runs = useBlockedRuns(rows, fold);
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  // Typing on keeps the last hits: they mark the words they were found by.
-  const shownQ = pages?.[0]?.q ?? q;
-  const terms = useMemo(() => searchTerms(shownQ), [shownQ]);
+  const matched = useMemo(
+    () => pages?.flatMap((page) => page.matched) ?? [],
+    [pages],
+  );
+  const reduced = useReducedMotion();
+  const openImage = useContext(OpenImage);
+  const total = pages?.[0]?.total;
   if (selected)
     return (
       <MessageContextView
@@ -167,12 +195,30 @@ export function MessageSearch({
             value={searchesWide ? "wide" : "conversation"}
             onChange={(value) => onScope(value === "wide")}
           />
-        ) : (
-          <span>{t("search.summary")}</span>
-        )}
+        ) : null}
         <button type="button" onClick={onClose} className="lr-search-close">
           {t("pane.backToChat")}
         </button>
+      </div>
+      <SearchFilterRow text={typed} onText={onText} people={people} />
+      <div className="lr-search-summary">
+        <span role="status">
+          {total === undefined
+            ? null
+            : t("search.results", {
+                count: total,
+                n: total > TOTAL_MAX ? `${TOTAL_MAX}+` : String(total),
+              })}
+        </span>
+        <ChipGroup
+          label={t("search.order")}
+          options={[
+            { value: "newest", label: t("search.newest") },
+            { value: "oldest", label: t("search.oldest") },
+          ]}
+          value={order}
+          onChange={setOrder}
+        />
       </div>
       <div
         className="lr-search-results"
@@ -212,7 +258,8 @@ export function MessageSearch({
             ) : null;
           const place = wide?.place(message);
           const name = personName(message.author);
-          const text =
+          const gif = asGif(message.gif);
+          const line =
             plainLine(message) ??
             (readableMentions(
               plainText(message.content),
@@ -233,12 +280,12 @@ export function MessageSearch({
                 onClick={() => {
                   if (wide && message.channel_id !== channelId)
                     wide.open(message);
-                  else setOpened({ q, id: message.id });
+                  else setOpened({ in: text, id: message.id });
                 }}
                 aria-label={
                   place
-                    ? t("search.hitLabelIn", { name, place, text })
-                    : t("search.hitLabel", { name, text })
+                    ? t("search.hitLabelIn", { name, place, text: line })
+                    : t("search.hitLabel", { name, text: line })
                 }
                 className="lr-search-hit"
               >
@@ -263,12 +310,24 @@ export function MessageSearch({
                         messagePing(message),
                       )}
                       interactive={false}
-                      highlight={terms}
+                      highlight={matched}
                     />
                   )}
                 </p>
                 <span>{t("search.openInContext")}</span>
               </button>
+              {message.attachments.length > 0 || gif ? (
+                <OpenImage.Provider
+                  value={(image, gallery) => openImage(image, gallery, message)}
+                >
+                  <div className="lr-search-files">
+                    <SmallAttachments attachments={message.attachments} />
+                    {gif ? (
+                      <GifMessageButton gif={gif} reduced={reduced} />
+                    ) : null}
+                  </div>
+                </OpenImage.Provider>
+              ) : null}
             </article>
           );
         })}
@@ -280,7 +339,11 @@ export function MessageSearch({
             className="lr-button-secondary"
           >
             {t(
-              query.isFetchingNextPage ? "search.loadingMore" : "search.older",
+              query.isFetchingNextPage
+                ? "search.loadingMore"
+                : order === "newest"
+                  ? "search.older"
+                  : "search.newer",
             )}
           </button>
         ) : null}
