@@ -343,14 +343,15 @@ If content is empty and there is no GIF, an empty `.lr-message-text` is still re
 
 `components/MessageActionSheet.tsx`, `components/ui/Popover.tsx`, `ui/popoverPosition.ts`, `ui.css:636-661`, `chat.css:831-908`.
 - Placement bottom-end: top = anchor.bottom + 6; right edges aligned; flips above (top = anchor.top - 6 - height) if it does not fit below within 8px of the window bottom and does fit above; clamped 8px inside the window (`ui/popoverPosition.ts:9-58`). transform-origin = point on the edge facing the anchor, under the anchor's horizontal centre.
-- Anchor: the "Weitere Aktionen" button, OR — for a right-click on the row — the **whole row element** (not the cursor): the menu then opens under the row's bottom edge, right-aligned with the row's right edge (= pane right edge), flipping above the row if needed (`MessageRow.tsx:257-283,313-321`). Right-click on a link, image, video, audio, input/textarea, or with a text selection keeps the system menu.
+- Anchor: the "Weitere Aktionen" button, OR — for a right-click on the row — the **whole row element** (not the cursor): the menu then opens under the row's bottom edge, right-aligned with the row's right edge (= pane right edge), flipping above the row if needed (`MessageRow.tsx:257-283,313-321`). On the web a right-click on a link, a link preview's picture, video, audio, input/textarea, or with a text selection keeps the browser's menu.
 - Surface: fixed, min-width 180, max-width min(360, vw-16), padding 8, border 1px `--lr-border`, radius 10, bg `--lr-elevated`, shadow-1. Opens with opacity 0→1 and scale 0.96→1 (180ms), origin at anchor.
 - Content `.lr-message-menu` column, min-width 220:
   - Quick reactions row (if can react): flex wrap, gap 4, padding 2 2 8, margin-bottom 4, border-bottom 1px `--lr-border`. Buttons 36x36 circles, bg `--lr-surface`, muted, emoji 18px: 👍 ❤️ 😂 😮 😢 🎉, then "+" `PlusIcon` 18 ("Andere Reaktion auswählen"). Hover bg `--lr-hover` + colour text. Already given: bg `--lr-selected` + inset 1px ring `--lr-accent`; label "Reaktion {e} entfernen" (else "Mit {e} reagieren"). Row width 7*36 + 6*4 + 4 = 280 → menu outer width 298 (280 + 2*8 padding + 2*1 border). Without the reactions row the content is min-width 220 → outer 238.
   - Menu height with all parts: 8 + (2+36+8+1) + 4 + 3*32 + (4+1+4) + 32 + 8 + 2 = 206.
   - Items `.lr-message-menu-item`: flex, gap 10, min-height 32, padding 0 10, radius 5, 500 13px/1.35, colour text, icon 18 muted. Hover bg `--lr-hover`. Labels: "Antworten" (ReplyIcon), "Bearbeiten" (PencilIcon), "Text kopieren" (CopyIcon).
   - Divider (margin 4 0, 1px top `--lr-border`), then "Löschen" `TrashIcon` 18 in `--lr-danger` (tooltip "Löschen (Umschalt: ohne Nachfrage)").
-- Copy toast: "Text kopiert." / error "Der Text konnte nicht kopiert werden."
+- Right-click on a file of the message (GEL-132; the web: on a picture, also by a long press), on top with a divider below: "Bild kopieren" `CopyIcon` (the original; the web as PNG, and only where the browser can copy pictures), "Link kopieren" `LinkIcon` (`{instance}/api/attachments/{id}`, needs a session), "Original öffnen" `ExternalIcon`, "Bild speichern" `DownloadIcon`. The desktop app offers "Link kopieren" and "Speichern" for other files. The message's own entry is then called "Nachrichtenlink kopieren".
+- Copy toast: "Text kopiert." / error "Der Text konnte nicht kopiert werden."; "Bild kopiert." / "Das Bild konnte nicht kopiert werden."
 - Delete confirm dialog: title "Nachricht löschen?" (own) or "Nachricht von {name} löschen?", message "Das lässt sich nicht rückgängig machen.", confirm "Löschen" (`MessagePane.tsx:881-890`).
 - Below 640px or touch: bottom sheet titled "Nachricht von {author}" (not relevant on desktop).
 
@@ -447,7 +448,7 @@ Desktop (GEL-309, `chat/player.rs`): no video player. An audio file keeps the ro
 
 ### 13.8 Lightbox
 
-`components/ImageLightbox.tsx:53-95`, `chat.css:1081-1156`. Full-window, backdrop rgba(0,0,0,.85), padding 56 16 16, image centred contain, radius 7. Top bar fixed: padding 10 16, gap 16, 14px white: filename (ellipsis, flex 1), "Herunterladen" link (underlined), close 40x40 round bg rgba(255,255,255,.12) `CloseIcon` 18. Fade in 240ms, image scale 0.97→1.
+`components/ImageLightbox.tsx:53-95`, `chat.css:1081-1156`. Full-window, backdrop rgba(0,0,0,.85), padding 56 16 16, image centred contain, radius 7. Top bar (GEL-132), 56 high, 14px white: the sender's avatar 36, the name (700) with the send time (12px), the filename under them (12px, ellipsis), "n / m", then round 40x40 buttons, bg rgba(255,255,255,.12), icon 18, gap 8: "Zur Nachricht springen" `ChatIcon` (closes the viewer, then the jump of §10's message links), "Bild kopieren" `CopyIcon`, "Link kopieren" `LinkIcon` (files of a message only), the web also "Original öffnen" `ExternalIcon`, "Herunterladen" `DownloadIcon`, "Schließen" `CloseIcon` (first focus). Pictures outside messages have the filename alone and no jump. Up to 640px wide the web's buttons go on a second row (bar 104). Keys: + and − zoom by 1.25, 0 fits again. The web says what was copied in a line of the viewer, as the toasts lie under the dialog. Fade in 240ms, image scale 0.97→1.
 
 ### 13.9 Voice message (v0.23, GEL-309)
 

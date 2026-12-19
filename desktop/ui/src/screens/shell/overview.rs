@@ -298,15 +298,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
 
     // A picture of a card shown large, as the chat shows it.
     let mut view = state::with(ui.ctx(), |s| s.lightbox.take());
-    if let Some(lightbox) = view.as_mut() {
-        let (close, download) = attachments::lightbox(ui.ctx(), app.images, lightbox);
-        if let Some(shown) = lightbox.current().filter(|_| download) {
-            let url = format!("{}?download=1", shown.url);
-            attachments::download(ui.ctx(), app.client, &url, &shown.name);
-        }
-        if close {
-            view = None;
-        }
+    if let Some(from) = attachments::show_lightbox(ui.ctx(), app, &mut view) {
+        open_message(ui, app, server, from.channel, from.message);
     }
     state::with(ui.ctx(), |s| {
         if s.lightbox.is_none() {
@@ -1574,7 +1567,7 @@ fn missed_card(
             );
             y = bottom;
             if let Some(media) = media {
-                media_action(ui, app, media);
+                media_action(ui, app, media.of(m));
             }
         }
     }
@@ -1996,10 +1989,9 @@ fn message_row(
 /// What a card's picture or file asked for: a picture large, a download,
 /// a link in the browser.
 fn media_action(ui: &Ui, app: &AppCtx, action: attachments::MediaAction) {
-    use attachments::{Lightbox, MediaAction};
+    use attachments::MediaAction;
     let lightbox = match action {
-        MediaAction::Open(url, name) => Some(Lightbox::single(url, name)),
-        MediaAction::Gallery(items, index) => Some(Lightbox::new(items, index)),
+        MediaAction::Open(view) => Some(view),
         MediaAction::Download { url, name } => {
             attachments::download(ui.ctx(), app.client, &url, &name);
             None
@@ -2013,8 +2005,9 @@ fn media_action(ui: &Ui, app: &AppCtx, action: attachments::MediaAction) {
             super::overlays::open_link(ui.ctx(), app.client.http().base(), &full);
             None
         }
-        // Only the own messages' alt texts, which the chat edits.
-        MediaAction::EditAlt { .. } | MediaAction::RemovePreviews(_) => None,
+        // Only the own messages' alt texts and link previews, which the chat
+        // edits, and the menu of a message, which a card has not.
+        MediaAction::EditAlt { .. } | MediaAction::RemovePreviews(_) | MediaAction::Menu(_) => None,
         MediaAction::Audio(id, action) => {
             crate::screens::chat::player::run(app.call, id, action);
             None

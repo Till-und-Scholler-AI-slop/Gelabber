@@ -282,7 +282,10 @@ function AttachmentImage({
     .filter(Boolean)
     .join(" ");
   return (
-    <div className={tile ? "lr-picture is-tile" : "lr-picture"}>
+    <div
+      className={tile ? "lr-picture is-tile" : "lr-picture"}
+      data-picture={attachment.id}
+    >
       <a
         href={original}
         // The link stays for "open in new tab"; a click shows the

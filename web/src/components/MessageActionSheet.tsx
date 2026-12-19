@@ -6,6 +6,8 @@ import { common } from "../i18n/catalogs/common.ts";
 import {
   BanIcon,
   CopyIcon,
+  DownloadIcon,
+  ExternalIcon,
   FlagIcon,
   LinkIcon,
   PencilIcon,
@@ -15,7 +17,9 @@ import {
   TrashIcon,
   UnreadIcon,
 } from "./Icons.tsx";
+import type { Copied, ImageActions } from "./imageActions.ts";
 import { moveFocus } from "./menuKeys.ts";
+import { notify, notifyError } from "./toasts.ts";
 import { Popover } from "./ui/Popover.tsx";
 
 /** The quick row of the sheet, in this order. */
@@ -46,8 +50,12 @@ export type MessageActions = {
   remove?: (skipConfirm: boolean) => void;
 };
 
+const toast = ({ text, failed }: Copied) =>
+  failed ? notifyError(new Error(text)) : notify(text);
+
 /**
- * The entries: a row of quick reactions, then reply, edit, copy the text
+ * The entries: a row of quick reactions, what the pressed picture offers
+ * (`image`, GEL-132), then reply, edit, copy the text
  * and the link, mark unread, then flag, report, ban the author and delete
  * last. `mine`
  * marks the reactions the viewer already gave; picking one of those takes it
@@ -57,11 +65,13 @@ export type MessageActions = {
 export function MessageActionItems({
   actions,
   link,
+  image,
   mine = [],
   onDone,
 }: {
   actions: MessageActions;
   link?: string;
+  image?: ImageActions;
   mine?: readonly string[];
   onDone: () => void;
 }) {
@@ -131,6 +141,27 @@ export function MessageActionItems({
           ) : null}
         </div>
       ) : null}
+      {image ? (
+        <>
+          {row(
+            t("image.copy"),
+            <CopyIcon size={18} />,
+            image.copy && (() => void image.copy?.().then(toast)),
+          )}
+          {row(
+            t("link.copy"),
+            <LinkIcon size={18} />,
+            image.copyLink && (() => void image.copyLink?.().then(toast)),
+          )}
+          {row(
+            t("lightbox.openOriginal"),
+            <ExternalIcon size={18} />,
+            image.open,
+          )}
+          {row(t("image.save"), <DownloadIcon size={18} />, image.save)}
+          <hr className="lr-message-menu-divider" />
+        </>
+      ) : null}
       {row(
         t("row.reply"),
         <ReplyIcon size={18} />,
@@ -139,7 +170,11 @@ export function MessageActionItems({
       )}
       {row(t("row.edit"), <PencilIcon size={18} />, actions.edit)}
       {row(t("menu.copyText"), <CopyIcon size={18} />, actions.copy)}
-      {row(t("link.copy"), <LinkIcon size={18} />, actions.copyLink)}
+      {row(
+        image ? t("menu.copyMessageLink") : t("link.copy"),
+        <LinkIcon size={18} />,
+        actions.copyLink,
+      )}
       {row(t("menu.markUnread"), <UnreadIcon size={18} />, actions.markUnread)}
       {actions.flag || actions.report || actions.banAuthor || actions.remove ? (
         <hr className="lr-message-menu-divider" />
@@ -184,6 +219,7 @@ export function MessageActionSheet({
   author,
   actions,
   link,
+  image,
   mine,
 }: {
   open: boolean;
@@ -192,6 +228,7 @@ export function MessageActionSheet({
   author: string;
   actions: MessageActions;
   link?: string;
+  image?: ImageActions;
   mine?: readonly string[];
 }) {
   const t = useT(chat);
@@ -208,6 +245,7 @@ export function MessageActionSheet({
       <MessageActionItems
         actions={actions}
         link={link}
+        image={image}
         mine={mine}
         onDone={onClose}
       />

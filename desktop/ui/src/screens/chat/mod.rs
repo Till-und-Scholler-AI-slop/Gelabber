@@ -1389,6 +1389,8 @@ mod tests_gifs;
 #[cfg(test)]
 mod tests_helpers;
 #[cfg(test)]
+mod tests_images;
+#[cfg(test)]
 mod tests_jumps;
 #[cfg(test)]
 mod tests_links;

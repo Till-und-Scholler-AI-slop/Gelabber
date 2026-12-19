@@ -45,8 +45,13 @@ const LONG_PRESS_SLOP = 10;
 
 type Point = { x: number; y: number };
 /** The touch that may become a long press; `link` is the address behind a
- * pressed link's own text (GEL-333). */
-type Press = Point & { pointerType: string; isPrimary: boolean; link?: string };
+ * pressed link's own text (GEL-333), `image` the id of a pressed picture. */
+type Press = Point & {
+  pointerType: string;
+  isPrimary: boolean;
+  link?: string;
+  image?: string;
+};
 
 /**
  * A long press from pointer events, which iOS Safari also sends (it has no

@@ -1,4 +1,4 @@
-use super::actions::{message_path, open_message_link, react};
+use super::actions::{here, jump_to, message_path, open_message_link, react};
 use super::{
     ChatState, Conversation, alt_text, attachments, clipboard, emoji, emoji_usage, gif, mentions,
     own_emoji, own_emoji::OwnEmoji, row, time_dialog, time_dialog::TimeOutcome,
@@ -8,6 +8,7 @@ use crate::text::{Block, TextStyle};
 use crate::theme::Theme;
 use crate::widgets::{Button, Modal};
 use egui::{Rect, Ui, pos2, vec2};
+use gelabber_client::Attachment;
 use gelabber_i18n::{chat as texts, common};
 use uuid::Uuid;
 
@@ -272,7 +273,7 @@ pub(super) fn overlays(
                         ui.add_space(4.0);
                     }
                     after_target = entry.of_target();
-                    let (icon, label) = entry.look();
+                    let (icon, label) = entry.look(target.file.as_deref());
                     if menu_row(ui, icon, label, entry == MenuEntry::Delete) {
                         chosen = Some(MenuChoice::Entry(entry));
                     }
@@ -291,6 +292,30 @@ pub(super) fn overlays(
                 MenuChoice::Entry(MenuEntry::CopySelection) => {
                     if let Some(text) = &target.selection {
                         clipboard::copy_message(&ctx, text, app.toasts);
+                    }
+                }
+                MenuChoice::Entry(MenuEntry::CopyImage) => {
+                    if let Some(file) = &target.file {
+                        let url = attachments::attachment_url(file.id);
+                        clipboard::copy_image(&ctx, client, &url);
+                    }
+                }
+                MenuChoice::Entry(MenuEntry::CopyFileLink) => {
+                    if let Some(file) = &target.file {
+                        let url = client.http().url(&attachments::attachment_url(file.id));
+                        clipboard::copy_place_link(&ctx, &url, app.toasts);
+                    }
+                }
+                MenuChoice::Entry(MenuEntry::OpenOriginal) => {
+                    if let Some(file) = &target.file {
+                        let url = client.http().url(&attachments::attachment_url(file.id));
+                        open_message_link(&ctx, app, &url);
+                    }
+                }
+                MenuChoice::Entry(MenuEntry::SaveFile) => {
+                    if let Some(file) = &target.file {
+                        let url = attachments::download_url(file.id);
+                        attachments::download(&ctx, client, &url, &file.filename);
                     }
                 }
                 MenuChoice::Entry(MenuEntry::CopyLink) => {
@@ -505,32 +530,9 @@ pub(super) fn overlays(
     }
     // A picture shown large.
     let pane = chat.panes.entry(channel).or_default();
-    if let Some(view) = pane.lightbox.as_mut() {
-        let (close, download) = attachments::lightbox(&ctx, app.images, view);
-        if let Some(shown) = view.current().filter(|_| download) {
-            let (url, name) = (shown.url.clone(), shown.name.clone());
-            // An attachment as a download; a preview's picture as it is.
-            let fetch = if url.starts_with("/api/attachments/") {
-                format!("{url}?download=1")
-            } else {
-                url.clone()
-            };
-            let name = if name.is_empty() {
-                url.rsplit('/')
-                    .next()
-                    .unwrap_or("")
-                    .split('?')
-                    .next()
-                    .unwrap_or("")
-                    .to_owned()
-            } else {
-                name.clone()
-            };
-            attachments::download(&ctx, client, &fetch, &name);
-        }
-        if close {
-            pane.lightbox = None;
-        }
+    if let Some(from) = attachments::show_lightbox(&ctx, app, &mut pane.lightbox) {
+        let place = here(chat, channel, now_t);
+        jump_to(chat, client, channel, from.message, Some(place));
     }
     // An alt text being written for one of my sent pictures (#575), or a
     // composer file being edited (GEL-307).
@@ -690,6 +692,11 @@ enum MenuChoice {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MenuEntry {
     CopySelection,
+    CopyImage,
+    /// The address of the file (GEL-132).
+    CopyFileLink,
+    OpenOriginal,
+    SaveFile,
     CopyLink,
     OpenLink,
     Reply,
@@ -711,18 +718,36 @@ pub(super) enum MenuEntry {
 impl MenuEntry {
     /// Whether it is about what was clicked, not the whole message.
     fn of_target(self) -> bool {
-        matches!(self, Self::CopySelection | Self::CopyLink | Self::OpenLink)
+        matches!(
+            self,
+            Self::CopySelection
+                | Self::CopyImage
+                | Self::CopyFileLink
+                | Self::OpenOriginal
+                | Self::SaveFile
+                | Self::CopyLink
+                | Self::OpenLink
+        )
     }
 
-    fn look(self) -> (crate::icons::Icon, &'static str) {
+    /// `file`: the one the menu is also about.
+    fn look(self, file: Option<&Attachment>) -> (crate::icons::Icon, &'static str) {
         use crate::icons::Icon;
         match self {
             Self::CopySelection => (Icon::Copy, common::copy()),
+            Self::CopyImage => (Icon::Copy, texts::image_copy()),
+            Self::CopyFileLink => (Icon::Link, texts::place_link_copy()),
+            Self::OpenOriginal => (Icon::External, texts::menu_open_original()),
+            Self::SaveFile if file.is_some_and(is_picture) => (Icon::Download, texts::image_save()),
+            Self::SaveFile => (Icon::Download, common::save()),
             Self::CopyLink => (Icon::Copy, texts::menu_copy_link()),
             Self::OpenLink => (Icon::Link, texts::menu_open_link()),
             Self::Reply => (Icon::Reply, texts::row_reply()),
             Self::Edit => (Icon::Pencil, texts::row_edit()),
             Self::CopyText => (Icon::Copy, texts::menu_copy_text()),
+            Self::CopyMessageLink if file.is_some() => {
+                (Icon::Link, texts::menu_copy_message_link())
+            }
             Self::CopyMessageLink => (Icon::Link, texts::place_link_copy()),
             Self::MarkUnread => (Icon::EyeOff, texts::menu_mark_unread()),
             Self::Report => (Icon::Warning, texts::menu_report()),
@@ -731,6 +756,10 @@ impl MenuEntry {
             Self::Delete => (Icon::Trash, common::delete()),
         }
     }
+}
+
+fn is_picture(file: &Attachment) -> bool {
+    attachments::is_image(&file.content_type)
 }
 
 /// Which rows the message's menu may show, besides those `target` decides.
@@ -750,8 +779,14 @@ pub(super) struct MenuRights {
 
 /// The menu's rows below the quick reactions, in order.
 pub(super) fn menu_entries(target: &row::MenuTarget, rights: MenuRights) -> Vec<MenuEntry> {
+    let file = target.file.is_some();
+    let picture = target.file.as_deref().is_some_and(is_picture);
     [
         (target.selection.is_some(), MenuEntry::CopySelection),
+        (picture, MenuEntry::CopyImage),
+        (file, MenuEntry::CopyFileLink),
+        (picture, MenuEntry::OpenOriginal),
+        (file, MenuEntry::SaveFile),
         (target.link.is_some(), MenuEntry::CopyLink),
         (target.link.is_some(), MenuEntry::OpenLink),
         (rights.reply, MenuEntry::Reply),

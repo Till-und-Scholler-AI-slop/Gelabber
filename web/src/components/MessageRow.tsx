@@ -6,6 +6,7 @@ import {
   type ErrorComponentProps,
 } from "@tanstack/react-router";
 import {
+  useCallback,
   useContext,
   useId,
   useLayoutEffect,
@@ -107,6 +108,10 @@ import { PollCard } from "./PollCard.tsx";
 import { RoleName } from "./RoleDot.tsx";
 import { SystemLine } from "./SystemLine.tsx";
 import { copyLink } from "./copyLink.ts";
+import { imageActions } from "./imageActions.ts";
+import type { LightboxImage } from "./ImageLightbox.tsx";
+import { lightboxImage } from "./lightboxImage.ts";
+import { OpenImage } from "./openImage.ts";
 import { openReport } from "../reports/reportTarget.ts";
 import { InviteCards } from "./InviteCard.tsx";
 import { formatClock, formatFull, formatWhen } from "./messageTime.ts";
@@ -141,6 +146,12 @@ type MessageRowProps = {
  *  in its place with "Erneut versuchen"; the other rows stay (GEL-420). */
 export function MessageRow(props: MessageRowProps) {
   const { message } = props;
+  const openImage = useContext(OpenImage);
+  const openFromHere = useCallback(
+    (image: LightboxImage, gallery?: LightboxImage[]) =>
+      openImage(image, gallery, message),
+    [openImage, message],
+  );
   return (
     <CatchBoundary
       getResetKey={() => `${message.id}:${message.revision ?? ""}`}
@@ -148,7 +159,9 @@ export function MessageRow(props: MessageRowProps) {
         <MessageRowFailed message={message} reset={reset} />
       )}
     >
-      <MessageRowContent {...props} />
+      <OpenImage.Provider value={openFromHere}>
+        <MessageRowContent {...props} />
+      </OpenImage.Provider>
     </CatchBoundary>
   );
 }
@@ -348,14 +361,18 @@ function MessageRowContent({
   const moreButton = useRef<HTMLButtonElement>(null);
   // The actions menu, at the "Mehr" button or for the whole row (sheet).
   const [menu, setMenu] = useState<"more" | "row" | null>(null);
-  const [menuLink, setMenuLink] = useState<string | undefined>(undefined);
+  /** What was pressed: a link's address, a picture's attachment id. */
+  const [menuOn, setMenuOn] = useState<{ link?: string; image?: string }>({});
   const [gesture] = useState(() =>
-    longPressGesture(({ link }) => {
+    longPressGesture(({ link, image }) => {
       navigator.vibrate?.(10);
       swallowNextClick();
-      setMenuLink(link);
+      setMenuOn({ link, image });
       setMenu("row");
     }),
+  );
+  const menuPicture = message.attachments?.find(
+    (attachment) => attachment.id === menuOn.image,
   );
   const reaction = useReaction(message, canReact);
 
@@ -477,8 +494,11 @@ function MessageRowContent({
     .filter((entry) => entry.user_ids.includes(reaction.userId))
     .map((entry) => entry.emoji);
 
-  // A finger held on the row opens the sheet; a right click the menu,
-  // except on a link, a picture or selected text, which keep the browser's.
+  const pictureAt = (target: EventTarget) =>
+    (target as Element).closest<HTMLElement>("[data-picture]")?.dataset.picture;
+  // A finger held on the row opens the sheet; a right click the menu, on an
+  // attached picture with its own entries (GEL-132). A link, any other
+  // picture and selected text keep the browser's.
   // Not in what the row opens over the page (the menu, the emoji picker's
   // dialog): React passes their events up to the row too.
   const ownTarget = (event: { currentTarget: Element; target: EventTarget }) =>
@@ -501,6 +521,7 @@ function MessageRowContent({
             link: (event.target as Element).closest<HTMLAnchorElement>(
               "a.lr-md-link[title]",
             )?.title,
+            image: pictureAt(event.target),
           });
         },
         // Alt+Enter on the message itself (GEL-225).
@@ -539,15 +560,17 @@ function MessageRowContent({
             event.preventDefault();
             return;
           }
+          const image = pictureAt(event.target);
           if (
-            (event.target as Element).closest(
+            !image &&
+            ((event.target as Element).closest(
               "a, img, video, audio, input, textarea",
             ) ||
-            String(window.getSelection() ?? "").trim()
+              String(window.getSelection() ?? "").trim())
           )
             return;
           event.preventDefault();
-          setMenuLink(undefined);
+          setMenuOn({ image });
           setMenu("more");
         },
       }
@@ -620,7 +643,7 @@ function MessageRowContent({
         label={t("row.moreLabel")}
         menu={menu === "more"}
         onClick={() => {
-          setMenuLink(undefined);
+          setMenuOn({});
           setMenu(menu === "more" ? null : "more");
         }}
       >
@@ -635,7 +658,8 @@ function MessageRowContent({
       anchor={menu === "row" ? rowRef : moreButton}
       author={authorName}
       actions={menuActions}
-      link={menuLink}
+      link={menuOn.link}
+      image={menuPicture && imageActions(lightboxImage(menuPicture))}
       mine={myReactions}
     />
   ) : null;

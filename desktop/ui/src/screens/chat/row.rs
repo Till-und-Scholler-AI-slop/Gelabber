@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use gelabber_client::{Message, Poll, RoleColor};
+use gelabber_client::{Attachment, Message, Poll, RoleColor};
 use gelabber_i18n::{chat as texts, common, polls};
 use uuid::Uuid;
 
@@ -228,6 +228,8 @@ pub struct MenuTarget {
     pub link: Option<String>,
     /// The text that was selected.
     pub selection: Option<String>,
+    /// The attachment under the pointer (GEL-132).
+    pub file: Option<Box<Attachment>>,
 }
 
 /// What a row asks for after a frame.
@@ -954,6 +956,8 @@ pub struct Painted {
     pub text_menu: bool,
     /// The address of a link in the text that was right-clicked.
     pub link_menu: Option<String>,
+    /// The attachment that was right-clicked.
+    pub file_menu: Option<Box<Attachment>>,
 }
 
 /// Paints the row into `rect` (its full width). `edit` is the editor's
@@ -1102,6 +1106,7 @@ pub fn paint(
     };
     let mut link_menu = None;
     let mut card_menu = false;
+    let mut file_menu = None;
     if let Some(line) = &layout.system {
         let mark = Rect::from_min_size(
             pos2(rect.left() + cx.pad_x, top),
@@ -1149,11 +1154,14 @@ pub fn paint(
     }
     if let Some((y, media)) = &layout.media {
         let origin = pos2(x, top + y);
-        fade(ui, &mut |ui| {
-            if let Some(a) = media.paint(ui, cx.images, origin, id, &mut text) {
-                actions.push(RowAction::Media(a));
-            }
-        });
+        fade(
+            ui,
+            &mut |ui| match media.paint(ui, cx.images, origin, id, &mut text) {
+                Some(MediaAction::Menu(file)) => file_menu = Some(file),
+                Some(a) => actions.push(RowAction::Media(a.of(msg))),
+                None => {}
+            },
+        );
     }
     if let Some((y, previews)) = &layout.previews
         && let Some(a) = previews.paint(
@@ -1165,7 +1173,7 @@ pub fn paint(
             &mut text,
         )
     {
-        actions.push(RowAction::Media(a));
+        actions.push(RowAction::Media(a.of(msg)));
     }
     if let Some(y) = layout.invites
         && let Some(a) =
@@ -1282,6 +1290,7 @@ pub fn paint(
         actions,
         text_menu: card_menu || text.is_some_and(|r| r.secondary_clicked()),
         link_menu,
+        file_menu,
     }
 }
 

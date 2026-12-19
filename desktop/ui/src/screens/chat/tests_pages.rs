@@ -835,6 +835,7 @@ fn menu_entries_follow_what_was_clicked() {
     let on = |link: Option<&str>, selection: Option<&str>| row::MenuTarget {
         link: link.map(str::to_owned),
         selection: selection.map(str::to_owned),
+        file: None,
     };
     let text = MenuRights {
         text: true,
