@@ -89,9 +89,10 @@ describe("message list keys: rows drawn later (GEL-438)", () => {
     expect(scrollToIndex).toHaveBeenCalledWith(4);
     expect(active()).toBe(row(5).element());
     await rerender({ drawn: [4, 5, 6, 7, 8, 9] });
-    // The list took the new row in: its button left the Tab order.
-    await expect.element(button(4)).toHaveAttribute("tabindex", "-1");
-    expect(active()).toBe(row(4).element());
+    await expect.element(row(4)).toHaveFocus();
+    // The Tab order went along, from the row before to this one.
+    await expect.element(button(4)).toHaveAttribute("tabindex", "0");
+    await expect.element(button(5)).toHaveAttribute("tabindex", "-1");
   });
 
   it("leaves the focus where it went meanwhile", async () => {

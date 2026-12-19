@@ -352,6 +352,23 @@ describe("shell shortcuts", () => {
     ]);
   });
 
+  it("lists what single keys do to the focused message (GEL-104)", () => {
+    const messages = shortcutGroups(false).at(-1)?.shortcuts ?? [];
+    const keysOf = (label: string) =>
+      messages.find((entry) => entry.label === label)?.keys;
+    expect(keysOf("Antworten")).toEqual(["R"]);
+    expect(keysOf("Eigene Nachricht bearbeiten")).toEqual(["E"]);
+    expect(keysOf("Reaktion auswählen")).toEqual(["+"]);
+    expect(keysOf("Text kopieren")).toEqual(["C"]);
+    expect(keysOf("Nachricht löschen")).toEqual(["Entf / Rücktaste"]);
+    expect(keysOf("Nachricht ohne Nachfrage löschen")).toEqual([
+      "Umschalt",
+      "Entf / Rücktaste",
+    ]);
+    expect(keysOf("Menü der Nachricht öffnen")).toEqual(["Umschalt", "F10"]);
+    expect(keysOf("Von der Nachricht zum Eingabefeld")).toEqual(["Esc"]);
+  });
+
   it("says what Esc does when nothing is open", () => {
     expect(all(false).find((entry) => entry.keys.join() === "Esc")?.label).toBe(
       "Schließen, sonst Unterhaltung als gelesen markieren",

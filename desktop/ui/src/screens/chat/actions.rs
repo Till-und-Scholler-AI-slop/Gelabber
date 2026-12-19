@@ -1,6 +1,7 @@
 use super::composer::ComposerState;
 use super::content::ContentAction;
 use super::emoji_codes::draft_to_wire;
+use super::overlays::written;
 use super::pane::{PaneState, Saving};
 use super::poll::PollAction;
 use super::row::RowAction;
@@ -228,12 +229,10 @@ pub(super) fn row_action(
             react(ui.ctx(), client, pane, me, id, &emoji, add, now_t);
         }
         RowAction::Picker(id) => pane.picker = Some(id),
-        RowAction::Reply(id) => {
-            // Shift+click starts without notifying the author (GEL-228).
-            let notify = !ui.input(|i| i.modifiers.shift);
+        RowAction::Reply(id, quiet) => {
             let reply = client.with_state(|s| {
                 s.find_message(id)
-                    .map(|m| super::composer::Replying::to(m, notify))
+                    .map(|m| super::composer::Replying::to(m, !quiet))
             });
             if let Some(reply) = reply {
                 composer.reply = Some(reply);
@@ -248,7 +247,18 @@ pub(super) fn row_action(
                 pane.keys.edit_opened(ui.ctx(), id);
             }
         }
+        RowAction::Copy(id) => {
+            let message = client.with_state(|s| s.find_message(id).cloned());
+            if let Some(message) = message {
+                clipboard::copy_message(ui.ctx(), &written(&message, conv), app.toasts);
+            }
+        }
         RowAction::Menu(id, anchor, target) => {
+            // Opened from the keyboard, the menu takes the focus and gives
+            // it back; after a click it stays where it is.
+            let focused = ui.memory(|m| m.focused());
+            pane.menu_opener = focused
+                .filter(|f| pane.keys.within(id, *f) && crate::widgets::keyboard_focus(ui.ctx()));
             pane.menu = if pane.menu.is_some_and(|(m, _)| m == id) {
                 None
             } else {

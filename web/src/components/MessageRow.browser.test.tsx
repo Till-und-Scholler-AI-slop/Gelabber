@@ -1,5 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
@@ -1616,5 +1624,122 @@ describe("role mentions (GEL-107)", () => {
           .getByText("1 Mitglied"),
       )
       .toBeVisible();
+  });
+});
+
+describe("keys on the focused message (GEL-104)", () => {
+  const focusRow = async (shown?: Message, props?: RowProps) => {
+    const rendered = await renderRow(shown, props);
+    const row = rendered.screen.getByRole("article");
+    // From a key, as the list's arrow keys focus it: with its ring.
+    await userEvent.keyboard("{Shift}");
+    (row.element() as HTMLElement).focus();
+    return { ...rendered, row };
+  };
+
+  it("R replies, with Shift without mentioning the author", async () => {
+    await focusRow();
+    await userEvent.keyboard("r");
+    expect(loadDraft("u1", "c1").reply).toMatchObject({
+      original: { id: "m1" },
+      notify: true,
+    });
+    await userEvent.keyboard("{Shift>}R{/Shift}");
+    expect(loadDraft("u1", "c1").reply).toMatchObject({ notify: false });
+  });
+
+  it("E edits an own message, and the editor keeps the letters typed in it", async () => {
+    const { screen, row, onDelete } = await focusRow();
+    await userEvent.keyboard("e");
+    const editor = screen.getByRole("combobox");
+    await expect.element(editor).toHaveFocus();
+    await userEvent.keyboard(" rec+{Backspace}{Delete}");
+    await expect.element(editor).toHaveValue("Treffen wir uns um acht? rec");
+    expect(onDelete).not.toHaveBeenCalled();
+    expect(loadDraft("u1", "c1").reply).toBeUndefined();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(row).toHaveFocus();
+  });
+
+  it("C copies the text as written", async () => {
+    await focusRow({ ...message, content: "**Um acht** im `Hof`" });
+    await userEvent.keyboard("c");
+    expect(clipboard.copyText.mock.calls).toEqual([["**Um acht** im `Hof`"]]);
+  });
+
+  it("Entf and the backspace key ask to delete, with Shift they do not ask", async () => {
+    const { onDelete } = await focusRow();
+    await userEvent.keyboard("{Delete}{Backspace}{Shift>}{Delete}{/Shift}");
+    expect(onDelete.mock.calls).toEqual([[false], [false], [true]]);
+  });
+
+  it("+ opens the emoji picker, and Esc comes back to the message", async () => {
+    const { row } = await focusRow();
+    await userEvent.keyboard("+");
+    const picker = page.getByRole("dialog", { name: "Reaktion auswählen" });
+    await expect.element(picker).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(picker).not.toBeInTheDocument();
+    await expect.element(row).toHaveFocus();
+  });
+
+  it("Umschalt+F10 and the menu key open the menu, and Esc comes back to the message", async () => {
+    const { row, menu } = await focusRow();
+    for (const keys of ["{Shift>}{F10}{/Shift}", "{ContextMenu}"]) {
+      await userEvent.keyboard(keys);
+      await expect.element(menu).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(menu).not.toBeInTheDocument();
+      await expect.element(row).toHaveFocus();
+    }
+  });
+
+  it("does nothing the message does not offer, and keeps the key from the page", async () => {
+    const pageGot: string[] = [];
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.defaultPrevented) pageGot.push(event.key);
+    };
+    const { screen, onDelete } = await focusRow(
+      { ...message, content: "" },
+      { mine: false, canSend: false, canReact: false, canDelete: false },
+    );
+    window.addEventListener("keydown", onKey);
+    onTestFinished(() => window.removeEventListener("keydown", onKey));
+    await userEvent.keyboard("rec+{Delete}x");
+    expect(onDelete).not.toHaveBeenCalled();
+    expect(clipboard.copyText).not.toHaveBeenCalled();
+    expect(loadDraft("u1", "c1").reply).toBeUndefined();
+    await expect.element(screen.getByRole("combobox")).not.toBeInTheDocument();
+    // C would close a voice channel's chat.
+    expect(pageGot).toEqual(["x"]);
+  });
+
+  it("does nothing on a message that was only clicked, nor on its buttons", async () => {
+    const { screen, row, more, onDelete } = await renderRow().then((r) => ({
+      ...r,
+      row: r.screen.getByRole("article"),
+    }));
+    await userEvent.click(screen.getByText("Treffen wir uns um acht?"));
+    await expect.element(row).toHaveFocus();
+    await userEvent.keyboard("{Delete}");
+    expect(onDelete).not.toHaveBeenCalled();
+    (more.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Delete}");
+    expect(onDelete).not.toHaveBeenCalled();
+  });
+
+  it("acts once while a key is held", async () => {
+    const { row, onDelete } = await focusRow();
+    for (const repeat of [false, true, true])
+      row.element().dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Delete",
+          shiftKey: true,
+          repeat,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    expect(onDelete).toHaveBeenCalledOnce();
   });
 });

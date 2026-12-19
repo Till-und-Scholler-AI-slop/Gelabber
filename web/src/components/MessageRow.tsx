@@ -13,6 +13,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
@@ -51,6 +52,7 @@ import {
 import type { Attachment, Gif, Message, Reply } from "../messages/types.ts";
 import { asGif, asPreviewList, asReply } from "../messages/types.ts";
 import { plainLine, pollLine } from "../messages/system.ts";
+import { spokenExcerpt } from "../messages/excerpt.ts";
 import {
   attachmentLabel,
   voiceExcerpt,
@@ -85,6 +87,7 @@ import {
   type MessageActions,
 } from "./MessageActionSheet.tsx";
 import { longPressGesture, swallowNextClick } from "./longPress.ts";
+import { messageKey, type MessageKey } from "./messageKeys.ts";
 import { Modal } from "./Modal.tsx";
 import { Button } from "./ui/Button.tsx";
 import { copyText } from "../servers/clipboard.ts";
@@ -244,6 +247,11 @@ function MessageRowContent({
   const serverEmoji = useServerEmoji();
   const mentioned = !mine && mentionsMe(message, me);
   const renderMention = useMentionRenderer(message);
+  const excerpt = useMemo(
+    () =>
+      spokenExcerpt(message, { members, roles, channels, emoji: serverEmoji }),
+    [message, members, roles, channels, serverEmoji],
+  );
   // Kept by message id outside the row (editDrafts.ts): the row unmounts
   // when it scrolls out of the virtual window.
   const openDraft = useEditDraft(message.id);
@@ -424,6 +432,7 @@ function MessageRowContent({
     message.content,
     asPreviewList(message.previews),
   );
+  const description = (!editing && !linkOnly && excerpt) || undefined;
   const showEdit = mine && canSend && !pending && !editing && hasText(message);
   const offerReactions = canReact && !pending && !editing;
   const canReply = canSend && !pending && !editing;
@@ -531,6 +540,62 @@ function MessageRowContent({
     event.target instanceof Element &&
     event.currentTarget.contains(event.target) &&
     event.target.closest("dialog") === event.currentTarget.closest("dialog");
+  const runKey = (key: MessageKey) => {
+    switch (key.does) {
+      case "reply":
+        return menuActions.reply?.(key.quiet);
+      case "edit":
+        return menuActions.edit?.();
+      case "react":
+        return menuActions.moreReactions?.();
+      case "copy":
+        return menuActions.copy?.();
+      case "delete":
+        return menuActions.remove?.(key.skipConfirm);
+      case "menu":
+        if (!hasMenu) return;
+        setMenuOn({});
+        // At the row, which then gets the focus back.
+        return setMenu("row");
+    }
+  };
+  // A click on the message focuses it too, without a ring that shows which
+  // message Entf would delete: its keys then do nothing. Asked as the focus
+  // comes, for a key press turns the ring on.
+  const ringed = useRef(false);
+  const onFocus = (event: FocusEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget)
+      ringed.current = event.currentTarget.matches(":focus-visible");
+  };
+  // Only on the message itself: what it holds (the editor, a link, the
+  // menu) keeps its keys.
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      event.target !== event.currentTarget ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing
+    )
+      return;
+    // Alt+Enter (GEL-225).
+    if (
+      event.key === "Enter" &&
+      event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      menuActions.markUnread
+    ) {
+      event.preventDefault();
+      menuActions.markUnread();
+      return;
+    }
+    const key = messageKey(event);
+    if (!key || !ringed.current) return;
+    // Also one this message does not offer: C closes no voice chat here.
+    event.preventDefault();
+    // A held key acts once, not on the next message after a deleted one.
+    if (!event.repeat) runKey(key);
+  };
   const menuHandlers = hasMenu
     ? {
         onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
@@ -549,21 +614,6 @@ function MessageRowContent({
             )?.title,
             image: pictureAt(event.target),
           });
-        },
-        // Alt+Enter on the message itself (GEL-225).
-        onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
-          if (
-            event.key !== "Enter" ||
-            !event.altKey ||
-            event.ctrlKey ||
-            event.metaKey ||
-            event.shiftKey ||
-            event.target !== event.currentTarget ||
-            !menuActions.markUnread
-          )
-            return;
-          event.preventDefault();
-          menuActions.markUnread();
         },
         onPointerMove: (event: PointerEvent<HTMLDivElement>) =>
           gesture.move({ x: event.clientX, y: event.clientY }),
@@ -720,6 +770,8 @@ function MessageRowContent({
         aria-labelledby={`${textId} ${whenId}`}
         className={rowClass}
         data-arrival={arrivedAs}
+        onFocus={onFocus}
+        onKeyDown={onKeyDown}
         {...menuHandlers}
       >
         <span className="lr-message-system-icon">
@@ -761,9 +813,11 @@ function MessageRowContent({
         tabIndex={-1}
         role="article"
         aria-labelledby={whoId}
-        aria-describedby={message.content && !linkOnly ? textId : undefined}
+        aria-description={description}
         className={rowClass}
         data-arrival={arrivedAs}
+        onFocus={onFocus}
+        onKeyDown={onKeyDown}
         {...menuHandlers}
       >
         <span className="lr-message-gutter" aria-hidden="true">
@@ -829,11 +883,11 @@ function MessageRowContent({
       tabIndex={-1}
       role="article"
       aria-labelledby={`${whoId} ${whenId}`}
-      aria-describedby={
-        !editing && message.content && !linkOnly ? textId : undefined
-      }
+      aria-description={description}
       className={rowClass}
       data-arrival={arrivedAs}
+      onFocus={onFocus}
+      onKeyDown={onKeyDown}
       {...menuHandlers}
     >
       <Avatar name={message.author.name} url={message.author.avatar_url} />

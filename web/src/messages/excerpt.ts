@@ -1,4 +1,5 @@
-// What the question "Nachricht löschen?" shows of a message (GEL-108).
+// A message in short, as plain text: for the question "Nachricht löschen?"
+// (GEL-108) and for a screen reader on the focused message (GEL-104).
 
 import type { ServerEmoji } from "../servers/types.ts";
 import { plainLines } from "./markdown.ts";
@@ -23,28 +24,42 @@ export type Names = {
   emoji: readonly ServerEmoji[];
 };
 
-/** The message's first lines as plain text, spoilers masked; what it is
- *  where it has no text, and empty for files alone. */
-export function deleteExcerpt(message: Message, names: Names): string {
+/** The message's lines as plain text, spoilers masked; what it is where it
+ *  has no text, and none for files alone. */
+function plainExcerpt(message: Message, names: Names): string[] {
   const said = plainLine(message);
-  const lines =
-    said !== null
-      ? [said]
-      : plainLines(message.content).map((line) =>
-          readableMentions(
-            line,
-            names.members,
-            names.roles,
-            names.channels,
-            names.emoji,
-          ),
-        );
-  if (lines.length === 0) {
-    const voice = message.attachments.find((file) => file.voice)?.voice;
-    if (voice) return voiceExcerpt(voice.duration_ms);
-    return asGif(message.gif) ? "GIF" : ""; // i18n-ok
-  }
-  const text = lines.slice(0, LINES_MAX).join("\n");
-  const cut = Array.from(text).slice(0, CHARS_MAX).join("");
-  return cut === text && lines.length <= LINES_MAX ? text : `${cut.trimEnd()}…`;
+  if (said !== null) return [said];
+  const lines = plainLines(message.content).map((line) =>
+    readableMentions(
+      line,
+      names.members,
+      names.roles,
+      names.channels,
+      names.emoji,
+    ),
+  );
+  if (lines.length > 0) return lines;
+  const voice = message.attachments.find((file) => file.voice)?.voice;
+  if (voice) return [voiceExcerpt(voice.duration_ms)];
+  return asGif(message.gif) ? ["GIF"] : []; // i18n-ok
+}
+
+/** `text` in at most CHARS_MAX characters, with "…" where `more` follows
+ *  or it was cut. */
+function cut(text: string, more = false): string {
+  const short = Array.from(text).slice(0, CHARS_MAX).join("");
+  return short === text && !more ? text : `${short.trimEnd()}…`;
+}
+
+/** The message's first lines for the question. */
+export function deleteExcerpt(message: Message, names: Names): string {
+  const lines = plainExcerpt(message, names);
+  return cut(lines.slice(0, LINES_MAX).join("\n"), lines.length > LINES_MAX);
+}
+
+/** What a screen reader says after the message's author and time; a poll's
+ *  card says what it is itself. */
+export function spokenExcerpt(message: Message, names: Names): string {
+  if (message.poll) return cut(message.content);
+  return cut(plainExcerpt(message, names).join(" "));
 }
