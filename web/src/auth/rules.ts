@@ -565,6 +565,8 @@ export function fieldMessage(
       return translate(auth, "fieldError.pollAnswers");
     case "ended":
       return translate(auth, "fieldError.pollEnded");
+    case "not_forwardable":
+      return translate(chat, "forward.refused");
     case "unchanged":
       return translate(auth, "fieldError.emailUnchanged");
     case "limit":

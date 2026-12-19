@@ -149,7 +149,7 @@ function SwitcherBody({
   );
 }
 
-function EntryIcon({ entry }: { entry: SwitchEntry }) {
+export function EntryIcon({ entry }: { entry: SwitchEntry }) {
   const status = usePresenceStore((state) =>
     entryPresence(state.byServer, entry),
   );

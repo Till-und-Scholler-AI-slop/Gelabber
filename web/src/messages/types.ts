@@ -78,6 +78,10 @@ export type Message = {
   /** A line the server wrote itself (GEL-90); `content` says it for a client
    *  that does not know its `kind`. */
   system?: SystemMessage;
+  /** Sent on from another conversation (GEL-151): `content` and the files are
+   *  copies of the original's, and nobody edits them. A server before v0.24
+   *  sends none. */
+  forward?: Forward;
   /** Link previews (#254), added by an edit event after sending. */
   previews?: LinkPreview[];
   /** The sender's attempt id, echoed by the create response and its live
@@ -115,6 +119,43 @@ export type SystemMessage = {
   /** Plain texts, by the kind's own names (`system.ts`). */
   params: Record<string, unknown>;
 };
+
+/** What a forwarded message says about its original. */
+export type Forward = {
+  /** When the original was written. */
+  created_at: string;
+  /** Where it is, or was: it may be deleted since. Only for a reader who sees
+   *  that conversation; a direct message has neither server nor name. */
+  origin?: {
+    server_id?: string;
+    channel_id: string;
+    channel_name?: string;
+    message_id: string;
+  };
+};
+
+/** The forward part, whole or left out, as {@link asReply}. One with a broken
+ *  origin shows as if the reader did not see it. */
+export function asForward(value: unknown): Forward | null {
+  if (value === null || typeof value !== "object") return null;
+  const { created_at, origin } = value as Partial<Forward>;
+  if (typeof created_at !== "string") return null;
+  const text = (v: unknown) => (typeof v === "string" ? v : undefined);
+  return origin &&
+    typeof origin === "object" &&
+    typeof origin.channel_id === "string" &&
+    typeof origin.message_id === "string"
+    ? {
+        created_at,
+        origin: {
+          server_id: text(origin.server_id),
+          channel_id: origin.channel_id,
+          channel_name: text(origin.channel_name),
+          message_id: origin.message_id,
+        },
+      }
+    : { created_at };
+}
 
 /** Preview of an answered message. A deleted original is only
  *  `{ id, deleted: true }`. */

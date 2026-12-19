@@ -44,8 +44,16 @@ import {
 import { isPendingId } from "../messages/queries.ts";
 import type { FileEdit } from "../messages/api.ts";
 import { normaliseContent, validateContent } from "../messages/rules.ts";
-import type { Attachment, Gif, Message, Reply } from "../messages/types.ts";
-import { asGif, asPreviewList, asReply } from "../messages/types.ts";
+import type {
+  Attachment,
+  Forward,
+  Gif,
+  Message,
+  Reply,
+} from "../messages/types.ts";
+import { asForward, asGif, asPreviewList, asReply } from "../messages/types.ts";
+import { conversationPath, shareLink } from "../messages/appLinks.ts";
+import { useOpenInApp } from "../messages/useOpenInApp.ts";
 import { plainLine, pollLine } from "../messages/system.ts";
 import { spokenExcerpt } from "../messages/excerpt.ts";
 import {
@@ -69,6 +77,7 @@ import { useShiftHeld } from "./shiftHeld.ts";
 import { LinkPreviews } from "./LinkPreviews.tsx";
 import {
   CloseIcon,
+  ForwardIcon,
   MoreIcon,
   PaperclipIcon,
   PencilIcon,
@@ -123,6 +132,7 @@ import { personName } from "./personName.ts";
 import { PollCard } from "./PollCard.tsx";
 import { RoleName } from "./RoleDot.tsx";
 import { SystemLine } from "./SystemLine.tsx";
+import { openForward } from "./forwardTarget.ts";
 import { copyLink } from "./copyLink.ts";
 import { imageActions } from "./imageActions.ts";
 import { lightboxImage } from "./lightboxImage.ts";
@@ -453,6 +463,11 @@ function MessageRowContent({
     !message.author.deleted &&
     !members.some((member) => member.id === message.author.id);
   const reply = asReply(message.reply);
+  const forward = asForward(message.forward);
+  const editAlt =
+    mine && !pending && !readOnly && !message.forward
+      ? { messageId: message.id, channelId: message.channel_id }
+      : undefined;
   const [reactionSlot, setReactionSlot] = useState<HTMLSpanElement | null>(
     null,
   );
@@ -463,6 +478,11 @@ function MessageRowContent({
   /** As its editor shows it, and every emoji of a server as `:name:`. */
   const readable = (content: string) =>
     readableEmoji(fromWire(content, members, roles, channels), serverEmoji);
+  /** What a dialog about the message quotes of it. */
+  const quote = () =>
+    plainLine(message) ??
+    (readable(message.content) ||
+      message.attachments.map(attachmentLabel).join(", "));
   const copy = async () => {
     const text = message.poll
       ? message.content
@@ -485,6 +505,17 @@ function MessageRowContent({
           reply: canReply
             ? (quiet) => setReplyTarget(message.channel_id, message, !quiet)
             : undefined,
+          forward:
+            conversation && !readOnly && !message.poll && !message.system
+              ? () =>
+                  openForward({
+                    id: message.id,
+                    path: conversation,
+                    author: authorName,
+                    excerpt: quote() || (gif ? "GIF" : ""), // i18n-ok
+                    files: message.attachments.length > 0,
+                  })
+              : undefined,
           edit: showEdit ? startEdit : undefined,
           copy: message.content ? () => void copy() : undefined,
           copyLink: conversation
@@ -510,10 +541,7 @@ function MessageRowContent({
                   kind: "flag",
                   id: message.id,
                   author: { id: message.author.id, name: authorName },
-                  excerpt:
-                    plainLine(message) ??
-                    (readable(message.content) ||
-                      message.attachments.map(attachmentLabel).join(", ")),
+                  excerpt: quote(),
                 })
             : undefined,
           report: canReport
@@ -882,11 +910,7 @@ function MessageRowContent({
           ) : null}
           <AttachmentList
             attachments={message.attachments ?? []}
-            editAlt={
-              mine && !pending && !readOnly
-                ? { messageId: message.id, channelId: message.channel_id }
-                : undefined
-            }
+            editAlt={editAlt}
           />
           <LinkPreviews
             messageId={message.id}
@@ -927,6 +951,7 @@ function MessageRowContent({
       <Avatar name={message.author.name} url={message.author.avatar_url} />
       <div className="min-w-0 flex-1">
         {reply ? <ReplyHeader reply={reply} /> : null}
+        {forward ? <ForwardHeader forward={forward} /> : null}
         <div className="flex flex-wrap items-baseline gap-2">
           <span id={whoId} className="lr-message-author">
             <RoleName color={authorColor}>{authorName}</RoleName>
@@ -1055,11 +1080,7 @@ function MessageRowContent({
         {!editing ? (
           <AttachmentList
             attachments={message.attachments ?? []}
-            editAlt={
-              mine && !pending && !readOnly
-                ? { messageId: message.id, channelId: message.channel_id }
-                : undefined
-            }
+            editAlt={editAlt}
           />
         ) : null}
         {!editing ? (
@@ -1301,6 +1322,52 @@ function ReplyHeader({ reply }: { reply: Reply }) {
         ) : null}
       </span>
     </button>
+  );
+}
+
+/** "Weitergeleitet", where from and when it was written. The place only for
+ *  a reader who sees it there, as the server decides. */
+function ForwardHeader({ forward }: { forward: Forward }) {
+  const t = useT(chat);
+  const openInApp = useOpenInApp();
+  const { created_at, origin } = forward;
+  return (
+    <p className="lr-reply-header lr-forward-header">
+      <ForwardIcon size={13} />
+      <span className="lr-reply-excerpt">
+        {t("forward.label")}
+        {origin
+          ? ` · ${origin.server_id ? `#${origin.channel_name ?? ""}` : t("forward.dm")}`
+          : null}
+        {" · "}
+        <time dateTime={created_at} title={formatFull(created_at)}>
+          {formatWhen(created_at)}
+        </time>
+      </span>
+      {origin ? (
+        <button
+          type="button"
+          onClick={() =>
+            openInApp(
+              shareLink(
+                "",
+                conversationPath(
+                  origin.server_id
+                    ? {
+                        serverId: origin.server_id,
+                        channelId: origin.channel_id,
+                      }
+                    : { dmId: origin.channel_id },
+                ),
+                origin.message_id,
+              ),
+            )
+          }
+        >
+          {t("forward.open")}
+        </button>
+      ) : null}
+    </p>
   );
 }
 

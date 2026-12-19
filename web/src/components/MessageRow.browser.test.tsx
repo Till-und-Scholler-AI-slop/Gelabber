@@ -34,6 +34,7 @@ vi.mock("../messages/types.ts", async (original) => ({
 }));
 
 import { useSession } from "../auth/store.ts";
+import { useForwardTarget } from "./forwardTarget.ts";
 import { useReportTarget } from "../reports/reportTarget.ts";
 import {
   bindEmojiUsageAccount,
@@ -1740,5 +1741,89 @@ describe("keys on the focused message (GEL-104)", () => {
         }),
       );
     expect(onDelete).toHaveBeenCalledOnce();
+  });
+});
+
+describe("forwarding (GEL-151)", () => {
+  const forward = {
+    created_at: "2026-11-20T18:00:00Z",
+    origin: {
+      server_id: "s1",
+      channel_id: "c9",
+      channel_name: "spiele",
+      message_id: "m9",
+    },
+  };
+  const inPane = (shown: Message, props?: RowProps) => (
+    <ConversationPath.Provider value="/s/s1/c/c1">
+      {rowElement(shown, () => {}, props)}
+    </ConversationPath.Provider>
+  );
+  const openMenu = async (shown: Message, props?: RowProps) => {
+    const screen = await render(inPane(shown, props));
+    await screen.getByRole("button", { name: "Weitere Aktionen" }).click();
+    const menu = page.getByRole("menu", { name: "Nachricht von Ada" });
+    await expect.element(menu).toBeVisible();
+    return menu;
+  };
+
+  it("opens the dialog for someone else's message too", async () => {
+    onTestFinished(() => useForwardTarget.setState({ target: null }));
+    const menu = await openMenu(message, { mine: false, canSend: false });
+    await menu.getByRole("menuitem", { name: "Weiterleiten" }).click();
+    expect(useForwardTarget.getState().target).toEqual({
+      id: "m1",
+      path: "/s/s1/c/c1",
+      author: "Ada",
+      excerpt: "Treffen wir uns um acht?",
+      files: false,
+    });
+  });
+
+  it("offers it for no poll", async () => {
+    const poll = {
+      answers: [{ text: "Ja", votes: 0 }],
+      multiple: false,
+      voters: 0,
+      ends_at: "2999-01-01T00:00:00Z",
+      ended_at: null,
+    };
+    const menu = await openMenu({ ...message, poll });
+    expect(menu.getByRole("menuitem", { name: "Weiterleiten" }).query()).toBe(
+      null,
+    );
+  });
+
+  it("says where a forwarded message is from and leads there", async () => {
+    const screen = await render(inPane({ ...message, forward }));
+    await expect
+      .element(screen.getByText(/^Weitergeleitet · #spiele · /))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Zum Original" }))
+      .toBeVisible();
+  });
+
+  it("tells who does not see the original only that it was forwarded and when", async () => {
+    const { created_at } = forward;
+    const screen = await render(
+      inPane({ ...message, forward: { created_at } }),
+    );
+    await expect
+      .element(screen.getByText(/^Weitergeleitet · \d/))
+      .toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Zum Original" }).query(),
+    ).toBeNull();
+  });
+
+  it("lets its sender delete a forwarded message, not edit it", async () => {
+    const menu = await openMenu({ ...message, forward });
+    await expect
+      .element(menu.getByRole("menuitem", { name: "Löschen" }))
+      .toBeVisible();
+    expect(menu.getByRole("menuitem", { name: "Bearbeiten" }).query()).toBe(
+      null,
+    );
   });
 });
