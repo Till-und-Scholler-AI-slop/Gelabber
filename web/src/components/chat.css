@@ -84,7 +84,7 @@ button.dm-peer-button:hover {
   top: calc(100% + 6px);
   right: 0;
   z-index: 20;
-  width: min(280px, calc(var(--lr-100vw) - 100px));
+  width: min(280px, calc(var(--lr-100vw) - 120px));
   border: 1px solid var(--lr-border);
   border-radius: var(--lr-radius);
   background: var(--lr-elevated);
@@ -3189,6 +3189,7 @@ video.lr-preview-media {
   padding: 0 12px 10px;
 }
 .lr-attachments.is-small {
+  width: 100%;
   margin-top: 0;
 }
 .lr-attachments.is-small .lr-attachment-grid {
