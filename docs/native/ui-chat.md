@@ -420,7 +420,7 @@ Example: 1920x1080 → s = min(1, 0.1865, 0.2204) = 0.18646 → 358 x 201.4 (+2 
 
 ### 13.4 Upload state badge
 
-"Wird hochgeladen…" / "Wartet" — 11px muted. On images: absolute left 6 bottom 6, padding 2 6, radius 5, bg alpha panel 85% (`chat.css:1214-1217,1270-1277`).
+"Wird hochgeladen … {n} %" for the file going up, with a 3px `--lr-accent` bar as wide as its share at the bottom, "Wartet" for the ones after it and for one whose upload broke off and waits for the next try (GEL-307) — 11px muted. On images: absolute left 6 bottom 6, padding 2 6, radius 5, bg alpha panel 85% (`chat.css:1214-1217,1270-1277`).
 
 ### 13.5 Generic file `.lr-attachment-file`
 
@@ -514,8 +514,10 @@ v0.14 servers in v0.16.
 
 `MessageRow.tsx:540-598`, `chat.css:452-510`.
 - Sending: in place of the time: inline-flex gap 5, font 400 12px/1.4 muted: spinner (10x10 circle, 2px border currentColor with transparent right side, rotating 0.8s linear) + "Wird gesendet…". Appears only after 400ms.
+- Uploading (GEL-307): while files of the message are still missing on the server, the row has `sm ghost` "Abbrechen", also while it waits for the connection. It stops the upload and puts the text (below newer text), the files and the reply back into the composer; where the composer has no room, the row stays as "Nicht gesendet". It goes once the files are up.
+- An upload that breaks off while the gateway is connected goes again by itself, twice; then the row is "Nicht gesendet". Breaks without a connection do not count (GEL-306).
 - Failed: `WarningIcon` 13 + "Nicht gesendet", colour `--lr-danger`, 600.
-- Failure block (margin-top 6, 500→400 13px/1.35 muted): error text; buttons row (wrap, gap 6, margin-top 6): `sm secondary` "Erneut senden" (failed only, and only where the attempt's `retry` says sending the same again can help: not after a refusal that would repeat, such as no permission, a channel that is gone, a message too long or a file the server refused), `sm ghost` "Bearbeiten" (not GIF), `sm ghost` "Verwerfen".
+- Failure block (margin-top 6, 500→400 13px/1.35 muted): error text; buttons row (wrap, gap 6, margin-top 6): `sm secondary` "Erneut senden" (failed only, and only where the attempt's `retry` says sending the same again can help: not after a refusal that would repeat, such as no permission, a channel that is gone, a message too long or a file the server refused), `sm ghost` "Bearbeiten" (not GIF; the reply comes back too), `sm ghost` "Verwerfen".
 - Above the composer field, `.lr-send-summary` (alert): flex gap 8, margin-bottom 8, padding 6 10, radius 5, bg send-summary mix, inset left bar 3px `--lr-danger-bg`, font 500 13px/1.35 text: `WarningIcon` 14 (danger) + "1 Nachricht nicht gesendet" / "{n} Nachrichten nicht gesendet" + button "Anzeigen" (600, underlined offset 2) (`Composer.tsx:341-353`, `chat.css:1623-1648`).
 
 ---
@@ -573,6 +575,7 @@ Flex, `align-items: flex-end`, gap **2**, padding **5**. Children:
 Desktop height: the textarea is ONE line (34px) and scrolls internally for longer drafts — auto-grow (`field-sizing: content`, up to 160) applies only under `pointer: coarse` (`chat.css:1447-1459`, `composerHeight.ts`). So idle field = 1 + 5 + 34 + 5 + 1 = **46**; composer = **60**.
 Horizontal: field inner width = pane - 32 - 2; textarea width = inner - 10 - 2*gaps - buttons (e.g. server 744: 710 - 10 - 4*34 - 4*2 = 556 with attach+emoji+GIF+send).
 Keys: Enter sends, Shift+Enter newline, Esc cancels a reply (`Composer.tsx:309-324`). Paste/drop of files attaches.
+Files dragged over what does not take them (GEL-307): the hint "Zieh Dateien auf den Chat, um sie anzuhängen.", and a drop there says "Nichts angehängt. Zieh Dateien auf den Chat." in a toast. Web: a banner while the pointer is off the pane. Desktop: the window system names no position during a drag, so a drop anywhere in the window attaches while a chat that takes files is open; the hint shows beside the pane, or on the whole window where nothing takes files.
 
 ### 21.3 Read-only
 
@@ -584,7 +587,7 @@ Keys: Enter sends, Shift+Enter newline, Esc cancels a reply (`Composer.tsx:309-3
 
 ### 21.5 Pending attachments
 
-`Composer.tsx:384-410`, `chat.css:1509-1520,1563-1606`. List: flex wrap gap 8, margin 10 10 0. Item: inline-flex align center gap 10, max-width min(100%, 260), padding 8 12 8 8, radius 7, bg `--lr-surface`; image thumbnail 40x40 radius 5 cover (images only); text: name 13px/600 ellipsis, size 11px muted; remove 26x26 circle (margin-left 4) muted `CloseIcon` 14, hover `--lr-hover` + text, tooltip "Anhang entfernen".
+`Composer.tsx:384-410`, `chat.css:1509-1520,1563-1606`. List: flex wrap gap 8, margin 10 10 0. Item: inline-flex align center gap 10, max-width min(100%, 260), padding 8 12 8 8, radius 7, bg `--lr-surface`; image thumbnail 40x40 radius 5 cover (images only); text: name 13px/600 ellipsis, size 11px muted; remove 26x26 circle (margin-left 4) muted `CloseIcon` 14, hover `--lr-hover` + text, tooltip "Anhang entfernen". Before it, the same circle with `PencilIcon` 14, "Anhang bearbeiten" (GEL-307): a dialog with "Dateiname" and, for pictures, "Beschreibung (Alt-Text)". A name without an extension keeps the old one, an empty name is refused, and the file's type never changes (`messages/fileName.ts`, `chat/files.rs` `typed_name`).
 
 ### 21.6 Mention and emoji suggestions (inline list, not a floating popup)
 
@@ -700,9 +703,9 @@ Pane/list: "Suchen", "In dieser Unterhaltung suchen", "Wörter oder eine Phrase 
 Row: "(bearbeitet)", "Bearbeitet am {full}", "Antworten", "Nachricht bearbeiten", "Weitere Aktionen", "Reaktion hinzufügen", "Wird gesendet…", "Nicht gesendet", "Erneut senden", "Bearbeiten", "Verwerfen", "Diesen Kanal oder diese Unterhaltung gibt es nicht mehr, oder du hast keinen Zugriff mehr.", "Die Nachricht ist zu lang.", "Referenz: {reference}", "Die ursprüngliche Nachricht wurde gelöscht.", "GIF", "Anhang", "Esc bricht ab · Enter speichert", "Abbrechen", "Speichern".
 Menu: "Reagieren", "Mit {e} reagieren", "Reaktion {e} entfernen", "Andere Reaktion auswählen", "Text kopieren", "Löschen", "Löschen (Umschalt: ohne Nachfrage)", "Nachricht von {author}", "Text kopiert.", "Der Text konnte nicht kopiert werden.", "Nachricht löschen?", "Nachricht von {name} löschen?", "Das lässt sich nicht rückgängig machen.".
 Content: "Kopieren", "Kopiert", "Kopieren nicht möglich", "Spoiler anzeigen", "@Unbekannt", "Alle, die gerade online waren".
-Attachments/previews: "{file} vergrößern", "Bild konnte nicht geladen werden.", "Herunterladen", "Download gestartet", "Wird hochgeladen…", "Wartet", "Vorschau wird geladen…", "Vorschau nicht verfügbar.", "Vorschau: {name}", "Bild vergrößern", "Vorschauen entfernen", "Video abspielen", "▶", "Schließen".
+Attachments/previews: "{file} vergrößern", "Bild konnte nicht geladen werden.", "Herunterladen", "Download gestartet", "Wird hochgeladen … {n} %", "Wartet", "Vorschau wird geladen…", "Vorschau nicht verfügbar.", "Vorschau: {name}", "Bild vergrößern", "Vorschauen entfernen", "Video abspielen", "▶", "Schließen".
 Reactions: "Reaktionen", "{e}: {n} Reaktion(en), du hast reagiert", "du", "{a} und {b}", "und {n} weitere", "Reaktion auswählen".
-Composer: "Nachricht an #{channel}", "Nachricht an @{peer}", "Datei anhängen", "Emoji einfügen", "GIF senden", "Senden", "Antwort an {name}", " · Esc bricht ab", "Antworten abbrechen", "Loslassen zum Anhängen", "Anhänge", "{file} entfernen", "Anhang entfernen", "{n} Zeichen übrig", "{n} Zeichen zu viel", "1 Nachricht nicht gesendet", "{n} Nachrichten nicht gesendet", "Anzeigen", "Du kannst in diesem Kanal nicht schreiben.", "Nur {Rollen} können hier schreiben.", "Nur Administratoren können hier schreiben.", "Erwähnen", "Alle Mitglieder", "Alle, die gerade online sind", "Nicht angehängt: {names}. {reason}".
+Composer: "Nachricht an #{channel}", "Nachricht an @{peer}", "Datei anhängen", "Emoji einfügen", "GIF senden", "Senden", "Antwort an {name}", " · Esc bricht ab", "Antworten abbrechen", "Loslassen zum Anhängen", "Anhänge", "{file} entfernen", "Anhang entfernen", "Anhang bearbeiten", "Dateiname", "Beschreibung (Alt-Text)", "Gib einen Dateinamen ein.", "Zieh Dateien auf den Chat, um sie anzuhängen.", "Nichts angehängt. Zieh Dateien auf den Chat.", "{n} Zeichen übrig", "{n} Zeichen zu viel", "1 Nachricht nicht gesendet", "{n} Nachrichten nicht gesendet", "Anzeigen", "Du kannst in diesem Kanal nicht schreiben.", "Nur {Rollen} können hier schreiben.", "Nur Administratoren können hier schreiben.", "Erwähnen", "Alle Mitglieder", "Alle, die gerade online sind", "Nicht angehängt: {names}. {reason}".
 Typing: "{a} tippt…", "{a} und {b} tippen…", "{a}, {b} und {n} weitere tippen…", "Jemand".
 Pickers: "Emoji suchen", "Kategorien", "Hautfarbe", "Standard", "Hell", "Mittelhell", "Mittel", "Mitteldunkel", "Dunkel", "{n} Emojis gefunden", "Emoji-Auswahl", "Häufig verwendet", "Unicode {v} / CLDR {c} – Lizenz", "Emoji-Auswahl wird geladen…", "Die Emoji-Auswahl konnte nicht geladen werden.", "Seite neu laden", "GIF suchen", "Search KLIPY", "GIF-Auswahl", "Weitere GIFs anzeigen", "Lädt …", "Powered by KLIPY", "GIFs werden geladen …", "{n} angesagte GIFs", "{n} GIFs zu „{q}“", "Keine GIFs gefunden.".
 Header: "Profil von {peer}", "Online", "Abwesend", "Offline", "Benachrichtigungen", "Stummgeschaltet", "Benachrichtigungen für {name}", " (stumm)", "Mitgliederliste", "Mitgliederliste einblenden", "Mitgliederliste ausblenden", "Live", "Du", "Jemand", "{a} und {b}", "{a}, {b} und {c}", "{a}, {b} und {n} weitere", " in {channel}", " +{n}", "{names} ist live" / "sind live" / "Du bist live" / "seid live", "Zuschauen", "Zum Kanal".
