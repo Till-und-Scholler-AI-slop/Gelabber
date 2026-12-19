@@ -1033,10 +1033,26 @@ fn typing_text_is_german() {
     );
     let mut s = State::default();
     let now = Instant::now();
-    s.apply_typing(id(5), id(6), true, now);
+    s.apply_typing(id(5), id(6), Some(TypingStyle::Dots), now);
     assert_eq!(s.typing_text(id(5), now), "Jemand tippt…");
     assert!(s.prune_typing(now + TYPING_TTL));
     assert_eq!(s.typing_text(id(5), now), "");
+}
+
+/// GEL-81: someone's own style shows while only they type.
+#[test]
+fn a_typing_style_shows_while_one_person_types() {
+    let mut s = State::default();
+    let now = Instant::now();
+    assert_eq!(s.typing_style_in(id(5), now), None);
+    s.apply_typing(id(5), id(6), Some(TypingStyle::Pulse), now);
+    s.apply_typing(id(4), id(8), Some(TypingStyle::Still), now);
+    assert_eq!(s.typing_style_in(id(5), now), Some(TypingStyle::Pulse));
+    s.apply_typing(id(5), id(7), Some(TypingStyle::Still), now);
+    assert_eq!(s.typing_style_in(id(5), now), Some(TypingStyle::Dots));
+    s.apply_typing(id(5), id(6), None, now);
+    assert_eq!(s.typing_style_in(id(5), now), Some(TypingStyle::Still));
+    assert_eq!(s.typing_style_in(id(5), now + TYPING_TTL), None);
 }
 
 #[test]

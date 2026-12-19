@@ -4,7 +4,7 @@ use crate::http::ApiError;
 use crate::models::{
     AccountClosing, DeleteConfirmation, Deletion, EXPORT_DOWNLOAD_PATH, ExportOptions, Gif,
     ModeDuration, ModeState, NotificationLevel, NotificationPrivacy, NotificationSettingBody,
-    PresenceMode, ProfilePatch, ThemeDocument, base_slug,
+    PresenceMode, ProfilePatch, ThemeDocument, TypingStyle, base_slug,
 };
 use crate::store::{AccountClosed, Notice, OpState, Session};
 use std::sync::atomic::Ordering;
@@ -222,6 +222,28 @@ impl Client {
             "privacy",
             async move { http.set_notification_privacy(privacy).await },
             |s, p| s.notification_privacy = Some(p),
+        );
+    }
+
+    /// How the account's typing looks to others (GEL-81). Op key
+    /// `typing_style`: `not_found` from a v0.22 server, which has no styles
+    /// (remove in v0.24).
+    pub fn load_typing_style(&self) {
+        let http = self.http().clone();
+        self.run(
+            "typing_style",
+            async move { http.typing_style().await },
+            |s, saved| s.typing_style = Some(saved.style),
+        );
+    }
+
+    /// Op key `set_typing_style`; the answer is what the server keeps.
+    pub fn set_typing_style(&self, style: TypingStyle) {
+        let http = self.http().clone();
+        self.run(
+            "set_typing_style",
+            async move { http.set_typing_style(style).await },
+            |s, saved| s.typing_style = Some(saved.style),
         );
     }
 

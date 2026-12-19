@@ -36,6 +36,14 @@ use crate::http::ApiError;
 use crate::models::*;
 use crate::preview::Preview;
 
+/// Someone typing in a conversation.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Typist {
+    /// When they stop, unless they type on.
+    pub until: Instant,
+    pub style: TypingStyle,
+}
+
 /// Remote typing entries expire after the last `on: true` (`TYPING_TTL_MS`).
 pub const TYPING_TTL: Duration = Duration::from_millis(6_000);
 /// First page and every older page (`messages/rules.ts`).
@@ -367,6 +375,9 @@ pub struct State {
     pub read: HashMap<Uuid, ReadState>,
     pub notification_settings: Vec<NotificationSetting>,
     pub notification_privacy: Option<NotificationPrivacy>,
+    /// How the account's typing looks to others; read when the settings
+    /// show it.
+    pub typing_style: Option<TypingStyle>,
     /// The account's manual presence (#590), as the server last said.
     pub presence_mode: ModeState,
     /// Who announces the account's messages (GEL-125); empty until the
@@ -381,8 +392,8 @@ pub struct State {
     pub profiles: HashMap<Uuid, PublicProfile>,
     /// server (or DM id) → user → status; absent = offline.
     pub presence: HashMap<Uuid, HashMap<Uuid, PresenceStatus>>,
-    /// channel → user → expiry.
-    pub typing: HashMap<Uuid, HashMap<Uuid, Instant>>,
+    /// channel → user → their typing.
+    pub typing: HashMap<Uuid, HashMap<Uuid, Typist>>,
     /// server → user → seat.
     pub voice: HashMap<Uuid, HashMap<Uuid, VoiceOccupant>>,
     /// server → channel → users who are live, in the order they went live.

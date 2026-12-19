@@ -2159,6 +2159,28 @@ fn the_upload_quota_names_the_attachment_limits() {
     assert_eq!(serde_json::to_value(&quota).unwrap(), json);
 }
 
+/// GEL-81: a typing frame of v0.22 has no style, one of a newer server may
+/// carry a style or a field this app does not know. Both still show typing;
+/// a v0.22 app reads the style's field the same way.
+#[test]
+fn a_typing_frame_with_and_without_a_style() {
+    use serde_json::json;
+    let frame = |more: serde_json::Value| {
+        let mut frame = json!({"op": "y", "s": uuid::Uuid::from_u128(1),
+            "c": uuid::Uuid::from_u128(2), "u": uuid::Uuid::from_u128(3), "on": true});
+        let fields = frame.as_object_mut().unwrap();
+        fields.extend(more.as_object().unwrap().clone());
+        match serde_json::from_value(frame).unwrap() {
+            ServerFrame::Typing { on: true, st, .. } => TypingStyle::from_wire(st),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(frame(json!({})), TypingStyle::Dots);
+    assert_eq!(frame(json!({"st": 1})), TypingStyle::Pulse);
+    assert_eq!(frame(json!({"st": 2})), TypingStyle::Still);
+    assert_eq!(frame(json!({"st": 9, "new": "field"})), TypingStyle::Dots);
+}
+
 /// GEL-231: the account's choice for reactions as the API spells it, both
 /// ways, and the gateway frame `rx` that announces one.
 #[test]

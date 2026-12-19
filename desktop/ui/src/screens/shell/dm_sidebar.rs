@@ -14,7 +14,7 @@ use crate::icons::Icon;
 use crate::route::Route;
 use crate::text::{self, Block};
 use crate::theme::{Theme, mix};
-use crate::widgets::{Button, IconButton, count_badge, hairline_h};
+use crate::widgets::{Button, IconButton, TYPING_DOTS, count_badge, hairline_h, typing_dots};
 
 const SLOT: f32 = 48.0;
 
@@ -183,7 +183,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                 }
                 let menu_open = row_menu::is_open_for(ui.ctx(), dm.id);
                 let is_active = active == Some(dm.id);
-                let (badge, muted, bell, presence) = app.client.with_state(|s| {
+                let (badge, muted, bell, presence, typing) = app.client.with_state(|s| {
                     let read = s.read.get(&dm.id);
                     let muted = read.is_some_and(|r| r.is_muted(now));
                     (
@@ -191,6 +191,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                         muted,
                         notify::row_bell(muted, read.and_then(|r| r.muted_until), None),
                         s.presence_of(dm.id, dm.peer.id),
+                        s.typing_style_in(dm.id, std::time::Instant::now()),
                     )
                 });
                 // Hover wins over active for DM rows (rule order).
@@ -269,6 +270,21 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, active: Option<Uuid>) {
                     crate::widgets::announce(&mark, egui::Role::Label, shell::channel_draft());
                     mark.on_hover_text(shell::channel_draft());
                     right = pencil.left() - 10.0;
+                }
+                if let Some(style) = typing {
+                    // `.dm-row-typing`: after the name (GEL-81).
+                    let dots = Rect::from_min_size(
+                        pos2(right - TYPING_DOTS.x, row.center().y - TYPING_DOTS.y / 2.0),
+                        TYPING_DOTS,
+                    );
+                    typing_dots(ui, dots.left_center(), style, c.muted);
+                    let mark = ui.interact(dots, item.with("typing"), egui::Sense::hover());
+                    crate::widgets::announce(
+                        &mark,
+                        egui::Role::Label,
+                        &shell::typing_one(dm.peer.shown_name()),
+                    );
+                    right = dots.left() - 10.0;
                 }
                 let color = if lit || is_active || unread {
                     c.text
@@ -467,6 +483,58 @@ mod tests {
             .expect("the label");
         let inset = ink - friends.left();
         assert!((10.0..12.0).contains(&inset), "label inset {inset}");
+    }
+
+    /// GEL-81: the row of a conversation that is not open says that the
+    /// other person types, until they stop; someone I block types unseen.
+    #[test]
+    fn a_row_shows_who_types() {
+        const JONAS: &str = "00000000-0000-4000-8000-00000000007c";
+        const MARA: &str = "00000000-0000-4000-8000-00000000007d";
+        const WITH_JONAS: &str = "00000000-0000-4000-8000-0000000000d1";
+        const WITH_MARA: &str = "00000000-0000-4000-8000-0000000000d2";
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let _config = TempConfig::new("dm-typing");
+        let dm = |id: &str, peer: &str, name: &str| {
+            json!({"id": id, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                   "peer": {"id": peer, "name": name, "avatar_url": null}})
+        };
+        let api = FakeApi::with_gateway(true, move |method, path, _| match (method, path) {
+            ("GET", "/dms") => Some(Reply::json(json!([
+                dm(WITH_JONAS, JONAS, "Jonas"),
+                dm(WITH_MARA, MARA, "Mara"),
+            ]))),
+            ("GET", "/users/me/blocks") => Some(Reply::json(json!([
+                {"id": MARA, "name": "Mara", "avatar_url": null,
+                 "created_at": "2026-01-01T00:00:00Z"},
+            ]))),
+            _ => workspace(method, path),
+        });
+        let client = gelabber_client::Client::new(&api.origin).expect("client");
+        let state = client.clone();
+        let mut h = crate::app::testkit::launcher_with(&api, client, "/d");
+        wait_for(&mut h, "both conversations' topics and the blocks", |_| {
+            [WITH_JONAS, WITH_MARA]
+                .iter()
+                .all(|id| api.gateway.subscribed(id, Some(id)))
+                && state.with_state(|s| s.blocks.is_some())
+        });
+        let typing = |dm: &str, who: &str, on: bool| {
+            api.gateway
+                .push(json!({"op": "y", "s": dm, "c": dm, "u": who, "on": on}));
+        };
+        let row = h.get_by_label("Jonas").rect();
+        // Frames arrive in order: Mara's typing is in before Jonas's.
+        typing(WITH_MARA, MARA, true);
+        typing(WITH_JONAS, JONAS, true);
+        wait_for_label(&mut h, "Jonas tippt…");
+        assert!(h.query_by_label("Mara tippt…").is_none(), "blocked");
+        assert_eq!(h.get_by_label("Jonas").rect(), row);
+        assert!(row.contains_rect(h.get_by_label("Jonas tippt…").rect()));
+        typing(WITH_JONAS, JONAS, false);
+        wait_for(&mut h, "the dots to go", |h| {
+            h.query_by_label("Jonas tippt…").is_none()
+        });
     }
 
     /// A waiting request shows its count, but "Anfragen" stays muted: the
