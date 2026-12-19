@@ -56,7 +56,6 @@ use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
 use crate::auth::oidc::routes::Peer;
-use crate::client_version;
 use crate::config::RegistrationMode;
 use crate::cookies::{self, CSRF_COOKIE, SESSION_COOKIE, SetCookie};
 use crate::error::{ApiError, FieldErrors};
@@ -173,10 +172,8 @@ pub struct RegisterBody {
     pub password: String,
     #[serde(default)]
     pub name: String,
-    /// `validate::username`; a v0.21 client sends none and gets a generated
-    /// one. Required: remove in v0.23.
     #[serde(default)]
-    pub username: Option<String>,
+    pub username: String,
     /// `de` or `en`; without it the `Accept-Language` header decides, and
     /// without that German: the API's default, as for the OIDC sign-up. The
     /// web client and the app always send it; scripts and the tests' own
@@ -194,10 +191,10 @@ pub struct RegisterBody {
     /// `true` when the form said that creating the account accepts the
     /// published terms and privacy policy (`validate::consent`).
     #[serde(default)]
-    pub accept_terms: Option<bool>,
+    pub accept_terms: bool,
     /// The checkbox "I am at least {age} years old" (`API_MIN_AGE`).
     #[serde(default)]
-    pub age_confirmed: Option<bool>,
+    pub age_confirmed: bool,
 }
 
 impl std::fmt::Debug for RegisterBody {
@@ -226,10 +223,6 @@ pub struct LoginBody {
     /// by now: an unconfirmed account then gets no new link.
     #[serde(default = "resend_by_default")]
     pub resend_confirmation: bool,
-    /// Whether the client can ask for a two-factor code
-    /// ([`knows_code_step`]).
-    #[serde(default)]
-    pub mfa: bool,
     /// Restores the account if its owner deactivated it (GEL-287); without
     /// it such an account answers `403 account_deactivated`.
     #[serde(default)]
@@ -246,7 +239,6 @@ impl std::fmt::Debug for LoginBody {
             .field("email", &self.email)
             .field("password", &Redacted)
             .field("resend_confirmation", &self.resend_confirmation)
-            .field("mfa", &self.mfa)
             .field("restore", &self.restore)
             .finish()
     }
@@ -301,10 +293,6 @@ pub struct VerifyBody {
     pub token: String,
     #[serde(default)]
     pub password: String,
-    /// Whether the client can ask for a two-factor code
-    /// ([`knows_code_step`]).
-    #[serde(default)]
-    pub mfa: bool,
     /// Restores the account if its owner deactivated it (GEL-287); without
     /// it such an account answers `403 account_deactivated`.
     #[serde(default)]
@@ -316,7 +304,6 @@ impl std::fmt::Debug for VerifyBody {
         f.debug_struct("VerifyBody")
             .field("token", &Redacted)
             .field("password", &Redacted)
-            .field("mfa", &self.mfa)
             .field("restore", &self.restore)
             .finish()
     }
@@ -336,10 +323,6 @@ pub struct ResetConfirmBody {
     pub token: String,
     #[serde(default)]
     pub password: String,
-    /// Whether the client can ask for a two-factor code
-    /// ([`knows_code_step`]).
-    #[serde(default)]
-    pub mfa: bool,
     /// Restores the account if its owner deactivated it (GEL-287); without
     /// it such an account answers `403 account_deactivated`.
     #[serde(default)]
@@ -351,7 +334,6 @@ impl std::fmt::Debug for ResetConfirmBody {
         f.debug_struct("ResetConfirmBody")
             .field("token", &Redacted)
             .field("password", &Redacted)
-            .field("mfa", &self.mfa)
             .field("restore", &self.restore)
             .finish()
     }
@@ -428,10 +410,7 @@ async fn register(
     let mut errors = FieldErrors::new();
     let email = validate::new_email(&body.email, &mut errors);
     let name = validate::display_name(&body.name, None, &mut errors);
-    let username = body
-        .username
-        .as_deref()
-        .and_then(|raw| validate::username(raw, &mut errors));
+    let username = validate::username(&body.username, &mut errors);
     let pw = validate::password(&body.password, &mut errors);
     let consent = validate::consent(
         body.accept_terms,
@@ -452,9 +431,10 @@ async fn register(
         ),
     };
     validate::finish(errors)?;
-    let (email, name, pw, locale) = (
+    let (email, name, username, pw, locale) = (
         email.expect("validated"),
         name.expect("validated"),
+        username.expect("validated"),
         pw.expect("validated"),
         locale.expect("validated"),
     );
@@ -469,19 +449,16 @@ async fn register(
             body.server_invite.as_deref(),
         )
         .await?;
-        if let Some(username) = username.as_deref()
-            && !username::available(&mut conn, username, None).await?
-        {
+        if !username::available(&mut conn, &username, None).await? {
             return Err(username::taken());
         }
         admitted
     };
-    let username = username.as_deref();
 
     let hash = password::hash(pw).await?;
     let Some(mailer) = state.mail.as_ref() else {
         let mut tx = state.db.begin().await?;
-        let user = user::insert_in(&mut tx, &email, &name, username, &hash, locale).await?;
+        let user = user::insert_in(&mut tx, &email, &name, &username, &hash, locale).await?;
         user::record_consent(&mut tx, user.id, consent).await?;
         operator::admission::redeem(&mut tx, &admitted, user.id).await?;
         tx.commit().await?;
@@ -497,7 +474,7 @@ async fn register(
     // taken-over pending row uses up an invitation.
     if limits::mail_allowed(&state, MailBudget::Registration, &email) {
         let outgoing = match register_unverified(
-            &state, &email, &name, username, &hash, locale, consent, &admitted,
+            &state, &email, &name, &username, &hash, locale, consent, &admitted,
         )
         .await
         {
@@ -553,7 +530,7 @@ async fn register_unverified(
     state: &AppState,
     email: &str,
     name: &str,
-    username: Option<&str>,
+    username: &str,
     hash: &str,
     locale: Locale,
     consent: validate::Consent,
@@ -752,7 +729,6 @@ async fn login(
         }
         return Err(ApiError::EmailUnverified);
     }
-    knows_code_step(&state, &headers, credentials.id, body.mfa).await?;
     let user = session::reload(&state.db, credentials.id).await?;
     let (cookies, body) = after_first_factor(&state, &headers, user, body.restore).await?;
     Ok((AppendHeaders(cookies), Json(body)).into_response())
@@ -810,22 +786,6 @@ pub(crate) async fn after_first_factor(
         passkey: passkeys::can_stand_in(state, user.id).await?,
     };
     Ok((Vec::new(), FirstFactor::CodeRequired(code)))
-}
-
-/// Refuses a client from before two-factor sign-in (it sends no
-/// `"mfa": true`) with `426 update_required` when the account asks for a
-/// code, instead of an answer it would take for a session. Called before
-/// anything changes. remove in v0.23: every client then knows the step.
-async fn knows_code_step(
-    state: &AppState,
-    headers: &HeaderMap,
-    user_id: uuid::Uuid,
-    mfa: bool,
-) -> Result<(), ApiError> {
-    if !mfa && two_factor::is_on(&mut *state.db.acquire().await?, user_id).await? {
-        return Err(client_version::update_required(headers));
-    }
-    Ok(())
 }
 
 /// Issues a session + fresh CSRF token for `user` and builds the response.
@@ -1087,8 +1047,6 @@ async fn verify_email(
         return Err(refusal);
     }
 
-    knows_code_step(&state, &headers, user_id, body.mfa).await?;
-
     // Re-registering a pending address in the meantime replaced the token,
     // so this one may be gone already.
     let user_id = tokens::verify_email(&state.db, &body.token)
@@ -1220,7 +1178,6 @@ async fn confirm_password_reset(
     {
         return Err(refusal);
     }
-    knows_code_step(&state, &headers, user_id, body.mfa).await?;
     let hash = password::hash(new_password).await?;
     let mut tx = state.db.begin().await?;
     let reset = tokens::reset_password(&mut tx, &body.token, &hash)

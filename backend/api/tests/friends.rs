@@ -854,7 +854,7 @@ async fn account_deletion_removes_friends_requests_and_code(pool: PgPool) {
         .send(
             Method::DELETE,
             "/api/me",
-            Some(json!({ "password": PASSWORD })),
+            Some(json!({ "password": PASSWORD, "keep_messages": false })),
         )
         .await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);

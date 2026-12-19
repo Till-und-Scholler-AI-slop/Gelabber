@@ -193,8 +193,7 @@ pub enum ApiError {
     /// (`auth::passkeys::MAX_PASSKEYS`).
     PasskeyLimit,
     /// 426: a desktop app older than this server supports
-    /// (`client_version`), or a client that does not know the code step of
-    /// a two-factor sign-in (`auth::knows_code_step`). The message is in the request's language, since
+    /// (`client_version`). The message is in the request's language, since
     /// apps from before the code show it as it is.
     UpdateRequired(Locale),
     /// 403: the role or member is ranked at or above the caller's highest

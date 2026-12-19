@@ -349,7 +349,8 @@ async fn changing_the_password_asks_for_a_code_last(pool: PgPool) {
 async fn deleting_the_account_asks_for_a_code(pool: PgPool) {
     let state = state(pool.clone());
     let (mut ada, app) = with_two_factor(&state).await;
-    let body = |code: &str| Some(json!({ "password": PASSWORD, "code": code }));
+    let body =
+        |code: &str| Some(json!({ "password": PASSWORD, "code": code, "keep_messages": true }));
     refused(
         &ada.send(Method::DELETE, "/api/me", body("")).await,
         "required",
@@ -433,43 +434,6 @@ async fn a_mailed_link_does_not_go_around_the_code(pool: PgPool) {
     let code = app.unused_code(&pool).await;
     let res = send_code(&mut client, &open, &code).await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-}
-
-/// v0.21 does not know the answer with a ticket. It gets a refusal it
-/// shows as an error, and nothing changes. remove in v0.23
-#[sqlx::test]
-async fn a_client_without_the_code_step_is_told_to_update(pool: PgPool) {
-    let state = state(pool.clone());
-    let (_ada, _app) = with_two_factor(&state).await;
-    let id: Uuid = sqlx::query_scalar("SELECT id FROM users")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    let raw = tokens::issue(&pool, id, Purpose::ResetPassword)
-        .await
-        .unwrap();
-    let mut client = browser(&state).await;
-    let reset = json!({ "token": raw, "password": "a brand new one" });
-    for (path, body) in [
-        (
-            "/api/auth/login",
-            json!({ "email": ADA, "password": PASSWORD }),
-        ),
-        ("/api/auth/password-reset/confirm", reset),
-    ] {
-        let res = post(&mut client, path, body).await;
-        assert_eq!(res.status, StatusCode::UPGRADE_REQUIRED, "{}", res.body);
-        assert_eq!(res.body["error"], "update_required");
-        assert!(res.set_cookie(SESSION).is_none());
-    }
-    // The old password and the link both still work.
-    ticket(&login(&mut client).await);
-    let body = json!({ "token": raw, "password": "a brand new one", "mfa": true });
-    ticket(&post(&mut client, "/api/auth/password-reset/confirm", body).await);
-
-    // A wrong password stays a wrong password.
-    let res = client.login(ADA, "wrong").await;
-    assert_eq!(res.status, StatusCode::UNAUTHORIZED, "{}", res.body);
 }
 
 #[sqlx::test]

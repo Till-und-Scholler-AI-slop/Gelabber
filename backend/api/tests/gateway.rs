@@ -2849,7 +2849,7 @@ async fn deleting_the_account_says_deleted(pool: PgPool) {
         .send(
             Method::DELETE,
             "/api/me",
-            Some(json!({ "password": ADA_PASSWORD })),
+            Some(json!({ "password": ADA_PASSWORD, "keep_messages": false })),
         )
         .await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);

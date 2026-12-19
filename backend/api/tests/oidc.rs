@@ -159,7 +159,7 @@ fn token(mail: &Sent) -> String {
 
 async fn oidc_account(pool: &PgPool) -> Uuid {
     let mut conn = pool.acquire().await.unwrap();
-    user::insert_oidc(&mut conn, ADA, "Ada", None, Locale::En)
+    user::insert_oidc(&mut conn, ADA, "Ada", "ada", Locale::En)
         .await
         .unwrap()
         .id
@@ -183,7 +183,7 @@ async fn insert_oidc_creates_a_confirmed_account_without_a_password(pool: PgPool
     assert_eq!(user::password_hash_by_id(&pool, id).await.unwrap(), None);
 
     let mut conn = pool.acquire().await.unwrap();
-    let again = user::insert_oidc(&mut conn, "ADA@example.com", "Ada", None, Locale::De).await;
+    let again = user::insert_oidc(&mut conn, "ADA@example.com", "Ada", "ada2", Locale::De).await;
     assert!(matches!(again, Err(ApiError::EmailTaken)), "{again:?}");
 }
 
@@ -1128,7 +1128,8 @@ mod flows {
         let res = web_sign_in(&issuer, &mut client, sign_in(), lena).await;
         let token = token_of(&location(&res));
 
-        let mut complete = json!({ "token": token, "name": "Lena", "accept_terms": true });
+        let mut complete =
+            json!({ "token": token, "name": "Lena", "username": "lena", "accept_terms": true });
         complete["age_confirmed"] = json!(false);
         let res = client
             .send(
@@ -1161,7 +1162,7 @@ mod flows {
         let mut client = browser(&state).await;
         let res = web_sign_in(&issuer, &mut client, sign_in(), ada()).await;
         let token = token_of(&location(&res));
-        let complete = json!({ "token": token, "name": "Someone" });
+        let complete = json!({ "token": token, "name": "Someone", "username": "someone" });
 
         // Registered while mail was off, between callback and name step.
         registered(&state, false).await;
@@ -1295,7 +1296,7 @@ mod flows {
             .execute(&pool)
             .await
             .unwrap();
-        let complete = json!({ "token": token, "name": "Lena" });
+        let complete = json!({ "token": token, "name": "Lena", "username": "lena" });
         let res = client
             .send(
                 Method::POST,
@@ -1617,8 +1618,7 @@ mod flows {
         assert!(res.set_cookie(common::SESSION).is_none());
 
         // complete with the same code; the verifier is the binding.
-        let complete =
-            |verifier: &str| json!({ "token": code, "name": "Lena", "verifier": verifier });
+        let complete = |verifier: &str| json!({ "token": code, "name": "Lena", "username": "lena", "verifier": verifier });
         let res = app
             .send(
                 Method::POST,
@@ -1692,12 +1692,8 @@ mod flows {
         let mut desktop = browser(&state).await;
         let verifier = pkce::verifier();
         let url = desktop_flow(&issuer, &state, &mut desktop, sign_in(), &verifier, ada()).await;
-        let mut body = json!({ "code": loopback_code(&url), "verifier": verifier });
+        let body = json!({ "code": loopback_code(&url), "verifier": verifier, "mfa": true });
         let path = "/api/auth/oidc/desktop/exchange";
-        // An app from before the code step; remove in v0.23.
-        let res = desktop.send(Method::POST, path, Some(body.clone())).await;
-        assert_eq!(res.status, StatusCode::UPGRADE_REQUIRED, "{}", res.body);
-        body["mfa"] = json!(true);
         let res = desktop.send(Method::POST, path, Some(body)).await;
         assert_eq!(res.status, StatusCode::OK, "{}", res.body);
         assert_eq!(res.body["result"], "mfa_required");
@@ -1747,7 +1743,8 @@ mod flows {
         let code = loopback_code(&url);
         let res = exchange(&mut app, &code, &verifier).await;
         assert_eq!(res.body["result"], "needs_name", "{}", res.body);
-        let body = json!({ "token": code, "name": "Lena", "verifier": verifier });
+        let body =
+            json!({ "token": code, "name": "Lena", "username": "lena", "verifier": verifier });
         let res = app
             .send_with(
                 Method::POST,
@@ -1989,7 +1986,7 @@ mod flows {
             .send(
                 Method::POST,
                 "/api/auth/oidc/complete",
-                Some(json!({ "token": token, "name": "Lena" })),
+                Some(json!({ "token": token, "name": "Lena", "username": "lena" })),
             )
             .await;
         assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);

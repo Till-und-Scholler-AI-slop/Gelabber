@@ -3,6 +3,7 @@
 //! token from the last JSON body that carried one.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -502,7 +503,10 @@ impl Client {
         self.send(
             Method::POST,
             "/api/auth/register",
-            Some(json!({ "email": email, "password": password, "name": name })),
+            Some(json!({
+                "email": email, "password": password, "name": name,
+                "username": unused_username(name),
+            })),
         )
         .await
     }
@@ -521,6 +525,19 @@ impl Client {
         )
         .await
     }
+}
+
+/// A username no other account of this test process has, for tests that do
+/// not care which: the letters of `name` and a number.
+pub fn unused_username(name: &str) -> String {
+    static NEXT: AtomicU32 = AtomicU32::new(1000);
+    let base: String = name
+        .to_lowercase()
+        .chars()
+        .filter(char::is_ascii_lowercase)
+        .take(20)
+        .collect();
+    format!("{base}{}", NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
 /// Makes two accounts friends directly (#563), for tests about DMs that

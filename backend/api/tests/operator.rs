@@ -1447,6 +1447,7 @@ async fn an_operator_creates_lists_and_revokes_invitations(pool: PgPool) {
             "/api/auth/register",
             Some(json!({
                 "email": "mia@example.test", "password": PASSWORD, "name": "Mia",
+                "username": "mia",
                 "invitation": code,
             })),
         )
