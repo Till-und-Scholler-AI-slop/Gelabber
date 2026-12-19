@@ -58,6 +58,8 @@ pub struct HeaderOut {
     /// line: room for the Live pill between them.
     pub title_right: f32,
     pub search_left: f32,
+    /// The search field's frame.
+    pub search_rect: Rect,
     pub mid: f32,
 }
 
@@ -93,6 +95,7 @@ pub fn show(
         close_clicked: false,
         title_right: rect.left(),
         search_left: rect.right(),
+        search_rect: Rect::NOTHING,
         mid,
     };
     // A chat beside the stage is as narrow as a phone
@@ -343,6 +346,7 @@ pub fn show(
     let closed = narrow && !wide;
     let field = Rect::from_min_size(pos2(right - width, mid - 15.0), vec2(width, 30.0));
     out.search_left = field.left();
+    out.search_rect = field;
     // Clicking the frame focuses the input; Tab reaches only the input.
     let field_resp = ui.interact(field, id.with("box"), Sense::CLICK);
     let hot = field_resp.hovered() || focused || !search.is_empty();

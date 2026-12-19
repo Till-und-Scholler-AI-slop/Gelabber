@@ -45,6 +45,7 @@ button.dm-peer-button:hover {
    place, Strg/⌘+F focuses it. */
 .lr-header-search {
   /* The frame, background and focus come from .ui-field-shell (#561). */
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -76,6 +77,33 @@ button.dm-peer-button:hover {
 .lr-header-search:focus-within,
 .lr-header-search[data-active] {
   width: 260px;
+}
+/* What can come next in the field (GEL-141), below it. */
+.lr-search-suggestions {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  width: min(280px, calc(var(--lr-100vw) - 120px));
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius);
+  background: var(--lr-elevated);
+  box-shadow: var(--lr-shadow-1);
+  color: var(--lr-text);
+  cursor: default;
+}
+.lr-search-day {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+}
+.lr-search-day > div:last-child {
+  display: flex;
+  gap: 4px;
+}
+.lr-search-day [type="submit"] {
+  margin-left: auto;
 }
 
 .lr-message-pane {
@@ -3039,6 +3067,45 @@ video.lr-preview-media {
   color: var(--lr-muted);
   font-size: 12px;
 }
+.lr-search-summary > .ui-chip-group:last-child {
+  margin-left: auto;
+}
+/* A filter that is set: its value, and a cross that drops it. */
+.lr-search-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 20px 0;
+  font-size: 12px;
+}
+.lr-search-filters > span {
+  display: inline-flex;
+  max-width: 100%;
+  border: 1px solid var(--lr-border-strong);
+  border-radius: var(--lr-radius-small);
+  color: var(--lr-text);
+}
+.lr-search-filters > span[data-set] {
+  border-color: var(--lr-accent);
+  background: var(--lr-selected);
+}
+.lr-search-filters button {
+  min-width: 0;
+  min-height: 26px;
+  padding: 0 8px;
+  overflow: hidden;
+  border-radius: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lr-search-filters button + button {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+}
+.lr-search-filters button:hover {
+  background: var(--lr-hover);
+}
 .lr-search-close {
   margin-left: auto;
   padding: 4px 8px;
@@ -3114,6 +3181,30 @@ video.lr-preview-media {
 }
 .lr-search-hit:hover > span {
   color: var(--lr-accent-text);
+}
+.lr-search-files {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 0 12px 10px;
+}
+.lr-attachments.is-small {
+  width: 100%;
+  margin-top: 0;
+}
+.lr-attachments.is-small .lr-attachment-grid {
+  width: min(100%, 200px);
+}
+.lr-attachments.is-small .lr-attachment-image.is-unsized {
+  max-width: min(100%, 160px);
+  height: 160px;
+}
+.lr-search-files .lr-message-gif {
+  width: auto !important;
+  height: 100px !important;
+}
+.lr-search-files .lr-message-gif img {
+  width: auto;
 }
 /* The searched words, marked like a mention of you. */
 .lr-search-mark {

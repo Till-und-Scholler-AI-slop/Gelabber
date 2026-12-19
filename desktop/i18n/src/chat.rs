@@ -12,7 +12,8 @@ crate::strings! {
     /// reply and as a DM's other person.
     deleted_user = "Gelöschtes Konto" | "Deleted user";
     // Message list and its header.
-    pane_search_hint = "Wörter oder eine Phrase in Anführungszeichen" | "Words, or a phrase in quotes";
+    pane_search_hint = "Wörter, eine Phrase in Anführungszeichen oder Filter wie from: und has:"
+        | "Words, a phrase in quotes, or filters like from: and has:";
     pane_search_placeholder = "Suchen" | "Search";
     pane_search_label = "In dieser Unterhaltung suchen" | "Search this conversation";
     pane_read_not_saved = "Lesestatus nicht gespeichert." | "Read status not saved.";
@@ -368,6 +369,7 @@ crate::strings! {
 
     // Search in a conversation, and a found message in its context.
     search_label = "Nachrichten suchen" | "Search messages";
+    /// Instead of the count, from a server before v0.24 (remove in v0.25).
     search_summary = "Treffer in dieser Unterhaltung" | "Results in this conversation";
     /// The switch above the hits: a server's whole or the open channel.
     search_this_server = "Dieser Server" | "This server";
@@ -381,6 +383,24 @@ crate::strings! {
     search_open_in_context = "Nachricht im Kontext öffnen" | "Open message in context";
     search_loading_more = "Lädt…" | "Loading…";
     search_older = "Ältere Treffer" | "Older results";
+    search_newer = "Neuere Treffer" | "Newer results";
+    search_newest = "Neueste" | "Newest";
+    search_oldest = "Älteste" | "Oldest";
+    /// What the search filters by: the row above the hits and the
+    /// suggestions under the field.
+    search_filter_from = "Von" | "From";
+    search_filter_mentions = "Erwähnt" | "Mentions";
+    search_filter_has = "Enthält" | "Has";
+    search_filter_date = "Datum" | "Date";
+    search_filter_before = "Vor" | "Before";
+    search_filter_during = "Am" | "On";
+    search_filter_after = "Nach" | "After";
+    search_has_file = "Datei" | "File";
+    search_has_image = "Bild" | "Image";
+    search_has_video = "Video" | "Video";
+    search_has_link = "Link" | "Link";
+    search_no_people = "Niemand mit diesem Namen" | "Nobody with this name";
+    search_use_day = "Übernehmen" | "Apply";
     context_label = "Nachrichtenkontext" | "Message context";
     context_back_to_results = "Zurück zu den Treffern" | "Back to results";
     context_loading = "Nachrichtenkontext wird geladen…" | "Loading message context…";
@@ -1123,6 +1143,23 @@ pub fn search_hit_label(name: &str, text: &str) -> String {
     match get() {
         Locale::De => format!("Zur Nachricht von {name}: {text}"),
         Locale::En => format!("Go to the message from {name}: {text}"),
+    }
+}
+
+/// How many messages the search found; `n` is the count as shown ("1000+").
+pub fn search_results(count: u32, n: &str) -> String {
+    match get() {
+        Locale::De => format!("{n} Treffer"),
+        Locale::En if count == 1 => format!("{n} result"),
+        Locale::En => format!("{n} results"),
+    }
+}
+
+/// The cross of a set filter.
+pub fn search_filter_remove(filter: &str) -> String {
+    match get() {
+        Locale::De => format!("Filter „{filter}“ entfernen"),
+        Locale::En => format!("Remove the filter “{filter}”"),
     }
 }
 

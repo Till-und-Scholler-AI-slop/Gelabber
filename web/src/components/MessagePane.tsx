@@ -20,6 +20,7 @@ import {
   rememberSearchesWide,
   useSearchesWide,
 } from "../messages/searchScope.ts";
+import { looksFor, readSearch } from "../messages/searchFilters.ts";
 import { MessageContextView } from "../messages/MessageContext.tsx";
 import {
   clearMessageJump,
@@ -83,16 +84,8 @@ import { Avatar } from "./Avatar.tsx";
 import { confirmAction } from "./confirm.ts";
 import { personName } from "./personName.ts";
 import { picturesHeight } from "./imageBox.ts";
-import {
-  ArrowDownIcon,
-  BackIcon,
-  HashIcon,
-  SearchIcon,
-  SpeakerIcon,
-} from "./Icons.tsx";
+import { ArrowDownIcon, BackIcon, HashIcon, SpeakerIcon } from "./Icons.tsx";
 import { Button } from "./ui/Button.tsx";
-import { FieldShell } from "./ui/FieldShell.tsx";
-import { Input } from "./ui/Input.tsx";
 import { SkeletonRows } from "./ui/Skeleton.tsx";
 import { useAfterSkeleton } from "./ui/useAfterSkeleton.ts";
 import { KeepPlace } from "./keepPlace.ts";
@@ -136,16 +129,15 @@ import { common } from "../i18n/catalogs/common.ts";
 import { useTextCommands } from "./useTextCommands.ts";
 import { useMessageScroll } from "./useMessageScroll.ts";
 import { useMessageListKeys } from "./messageListKeys.ts";
+import { SearchField } from "./SearchField.tsx";
 import { useDebouncedValue } from "./useDebouncedValue.ts";
-import { isMac, keyNames, paneJump, searchKey } from "./shellShortcuts.ts";
+import { paneJump, searchKey } from "./shellShortcuts.ts";
 import { holdsText } from "./composerFocus.ts";
 
 const NO_MEMBERS: readonly MentionMember[] = [];
 const NO_ROLES: readonly MentionRole[] = [];
 const NO_CHANNELS: readonly ChannelOption[] = [];
 const NO_PLACES: readonly Place[] = [];
-// The key names follow the language, so they are read at render time.
-const mac = isMac();
 /** Where "Neu" stands, to compare two marks. */
 const markKey = (mark: ReadMark | null) =>
   mark === null ? null : "id" in mark ? mark.id : mark.since;
@@ -260,9 +252,11 @@ export function MessagePane({
   const searchesWide =
     wideSearch !== undefined && (askedWide ?? rememberedWide);
   const typed = useDebouncedValue(search, 250);
-  const searchQuery =
-    searchText.trim() && typed.scope === searchScope ? typed.text.trim() : "";
-  const searching = searchQuery !== "";
+  const searched =
+    searchText.trim() && typed.scope === searchScope ? typed.text : "";
+  // The same people in either scope: changing it keeps the filters.
+  const searchPeople = wideSearch?.members ?? members;
+  const searching = looksFor(readSearch(searched, searchPeople));
   // Per channel and account, like the search: a switch closes it.
   const [viewer, setViewer] = useState<{
     scope: string;
@@ -337,6 +331,13 @@ export function MessagePane({
     setSearchText("");
     searchField.current?.focus({ preventScroll: true });
   }, [setSearchText]);
+  const writeSearch = useCallback(
+    (text: string) => {
+      setSearchText(text);
+      searchField.current?.focus();
+    },
+    [setSearchText],
+  );
   const leaveSearchEmpty = () => {
     if (!searchText) setAskedWide(null);
   };
@@ -737,46 +738,20 @@ export function MessagePane({
       <div className="lr-message-pane flex min-h-0 flex-1 flex-col">
         <header className="lr-channel-header">
           {title}
-          <FieldShell
-            as="label"
-            className="lr-header-search"
-            data-active={searchText ? "" : undefined}
-            title={t("pane.searchHint")}
-          >
-            <SearchIcon size={16} />
-            <Input
-              bare
-              ref={searchField}
-              type="search"
-              value={searchText}
-              maxLength={200}
-              onChange={(event) => setSearchText(event.target.value)}
-              onFocus={leaveSearchEmpty}
-              onBlur={leaveSearchEmpty}
-              onKeyDown={(event) => {
-                if (event.key !== "Escape" || event.nativeEvent.isComposing)
-                  return;
-                // Not also "mark as read" (#245).
-                event.preventDefault();
-                if (searchText) setSearchText("");
-                else event.currentTarget.blur();
-              }}
-              placeholder={t("pane.searchPlaceholder")}
-              aria-label={t(
-                !searchesWide
-                  ? "pane.searchLabel"
-                  : wideSearch.scope.in === "dms"
-                    ? "pane.searchLabelDms"
-                    : "pane.searchLabelServer",
-              )}
-              aria-keyshortcuts="Control+F Meta+F Control+Shift+F Meta+Shift+F"
-            />
-            {searchText ? null : (
-              <kbd aria-hidden="true">
-                {keyNames(mac).mod} F{/* i18n-ok: a key name */}
-              </kbd>
+          <SearchField
+            field={searchField}
+            value={searchText}
+            onChange={setSearchText}
+            people={searchPeople}
+            onLeaveEmpty={leaveSearchEmpty}
+            label={t(
+              !searchesWide
+                ? "pane.searchLabel"
+                : wideSearch.scope.in === "dms"
+                  ? "pane.searchLabelDms"
+                  : "pane.searchLabelServer",
             )}
-          </FieldShell>
+          />
           {notify ? <NotificationBell target={notify} muted={muted} /> : null}
           {actions}
         </header>
@@ -896,7 +871,10 @@ export function MessagePane({
                       <MessageSearch
                         key={searchScope}
                         channelId={channelId}
-                        q={searchQuery}
+                        text={searched}
+                        typed={searchText}
+                        onText={writeSearch}
+                        people={searchPeople}
                         wide={wideSearch}
                         searchesWide={searchesWide}
                         onScope={(wide) => {

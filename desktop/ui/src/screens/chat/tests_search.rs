@@ -1,14 +1,15 @@
-//! The header's search over a whole server and all DMs (GEL-137).
+//! The header's search over a whole server and all DMs (GEL-137), its
+//! filters, its count and its order (GEL-141).
 
 use egui::accesskit::Role;
 use egui::{Key, Modifiers};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, Reply, SPIELE, click, click_role, launcher, wait_for, wait_for_label,
-    wait_for_path, workspace,
+    ALLGEMEIN, FakeApi, HOME, LENA, Reply, SPIELE, click, click_role, launcher, member_workspace,
+    query, wait_for, wait_for_label, wait_for_path, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::setup::Launcher;
@@ -43,7 +44,14 @@ fn hit(n: u8, channel: &str, author: u8, content: &str) -> Value {
 }
 
 fn page(hits: &[Value], has_more: bool) -> Option<Reply> {
-    Some(Reply::json(json!({"messages": hits, "has_more": has_more})))
+    Some(Reply::json(json!({
+        "messages": hits, "has_more": has_more, "total": hits.len(), "matched": ["snacks"],
+    })))
+}
+
+/// As a server before v0.24 answers (remove in v0.25).
+fn older_page(hits: &[Value]) -> Option<Reply> {
+    Some(Reply::json(json!({"messages": hits, "has_more": false})))
 }
 
 /// Hits of the server, of all DMs and of the open conversation.
@@ -86,6 +94,10 @@ fn api() -> FakeApi {
 
 /// Types `Snacks` into the search, opened by `keys` with F or by focus.
 fn search(harness: &mut Harness<'_, Launcher>, keys: Option<Modifiers>) {
+    search_for(harness, keys, "Snacks");
+}
+
+fn search_for(harness: &mut Harness<'_, Launcher>, keys: Option<Modifiers>, text: &str) {
     let field = |h: &Harness<'_, Launcher>| {
         h.query_by_role_and_label(Role::TextInput, "Suchen")
             .is_some()
@@ -100,7 +112,7 @@ fn search(harness: &mut Harness<'_, Launcher>, keys: Option<Modifiers>) {
     harness.step();
     harness
         .get_by_role_and_label(Role::TextInput, "Suchen")
-        .type_text("Snacks");
+        .type_text(text);
 }
 
 const HERE: &str = "Zur Nachricht von Jonas in #allgemein: Snacks hier";
@@ -177,7 +189,7 @@ fn an_older_server_searches_the_channel() {
     let _config = TempConfig::new("search-older-server");
     let api = FakeApi::start(true, |method, path, _| {
         if path == format!("/channels/{ALLGEMEIN}/messages/search") {
-            return page(&[hit(2, ALLGEMEIN, JONAS, "Snacks hier")], false);
+            return older_page(&[hit(2, ALLGEMEIN, JONAS, "Snacks hier")]);
         }
         workspace(method, path)
     });
@@ -186,4 +198,194 @@ fn an_older_server_searches_the_channel() {
     wait_for_label(&mut harness, "Zur Nachricht von Jonas: Snacks hier");
     assert!(api.saw(&format!("GET /servers/{HOME}/messages/search")));
     assert!(harness.query_by_label("Dieser Server").is_none());
+}
+
+/// What the field holds.
+fn typed(harness: &Harness<'_, Launcher>) -> String {
+    harness
+        .get_by_role_and_label(Role::TextInput, "Suchen")
+        .accesskit_node()
+        .value()
+        .unwrap_or_default()
+}
+
+/// The server's search, answering a filter's search with a message without
+/// words, and the oldest first in two pages.
+fn filtering_api() -> FakeApi {
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(1200, 900, image::Rgba([200, 90, 40, 255]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .expect("png");
+    FakeApi::start(true, move |method, path, _| {
+        if path.starts_with(&format!("/attachments/{}", hit_id(41))) {
+            return Some(Reply::file(png.clone()));
+        }
+        if path != format!("/servers/{HOME}/messages/search") {
+            return member_workspace(method, path);
+        }
+        let query = query();
+        let mut files = hit(4, SPIELE, JONAS, "");
+        files["attachments"] = json!([
+            {"id": hit_id(41), "filename": "pizza.png", "content_type": "image/png",
+             "size": 2048, "width": 1200, "height": 900},
+            {"id": hit_id(42), "filename": "notizen.txt", "content_type": "text/plain",
+             "size": 4096},
+        ]);
+        let (early, late) = (
+            hit(1, ALLGEMEIN, JONAS, "Snacks zuerst"),
+            hit(2, ALLGEMEIN, JONAS, "Snacks danach"),
+        );
+        if query.contains("has=image") {
+            page(&[files], false)
+        } else if query.contains("after=") {
+            page(&[late], false)
+        } else if query.contains("sort=oldest") {
+            let mut first = json!({"messages": [early], "has_more": true, "matched": ["snacks"]});
+            first["total"] = json!(1001);
+            Some(Reply::json(first))
+        } else {
+            page(&[early, late], false)
+        }
+    })
+}
+
+#[test]
+fn a_filter_alone_finds_messages_with_their_files() {
+    let _config = TempConfig::new("search-filter-alone");
+    let api = filtering_api();
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    search_for(&mut harness, None, "has:image");
+    wait_for_label(&mut harness, "1 Treffer");
+    assert!(api.asked(&format!(
+        "GET /api/servers/{HOME}/messages/search?has=image&sort=newest&limit=25"
+    )));
+    wait_for_label(&mut harness, "pizza.png vergrößern");
+    // A row to download, not the chat's preview to fold out.
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Link, "notizen.txt 4 KB")
+            .is_some()
+    );
+    click_role(&mut harness, Role::Link, "pizza.png vergrößern");
+    wait_for_label(&mut harness, "Schließen");
+    // The hit leads to its message, which may be in another channel.
+    assert!(harness.query_by_label("Zur Nachricht springen").is_none());
+}
+
+#[test]
+fn the_keyboard_takes_a_person_and_the_row_drops_them() {
+    let _config = TempConfig::new("search-filter-person");
+    let api = filtering_api();
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    search_for(&mut harness, None, "vo");
+    wait_for(&mut harness, "the filter", |h| {
+        h.query_by_role_and_label(Role::ListBoxOption, "Von")
+            .is_some()
+    });
+    // A word is a word: only an arrow key takes the suggestion.
+    harness.key_press(Key::ArrowDown);
+    harness.step();
+    harness.key_press(Key::Enter);
+    harness.step();
+    assert_eq!(typed(&harness), "from:");
+    harness
+        .get_by_role_and_label(Role::TextInput, "Suchen")
+        .type_text("le");
+    wait_for(&mut harness, "the person", |h| {
+        h.query_by_role_and_label(Role::ListBoxOption, "Lena")
+            .is_some()
+    });
+    harness.key_press(Key::Enter);
+    harness.step();
+    assert_eq!(typed(&harness), "from:lena ");
+    wait_for_label(&mut harness, "2 Treffer");
+    assert!(api.asked(&format!(
+        "GET /api/servers/{HOME}/messages/search?author={LENA}&sort=newest&limit=25"
+    )));
+    assert!(harness.query_by_label("Von: Lena").is_some());
+    harness
+        .get_by_role_and_label(Role::TextInput, "Suchen")
+        .type_text("snack");
+    click(&mut harness, "Filter „Von“ entfernen");
+    wait_for(&mut harness, "the words alone", |h| typed(h) == "snack");
+}
+
+#[test]
+fn a_day_is_picked_in_the_calendar() {
+    let _config = TempConfig::new("search-filter-day");
+    let api = filtering_api();
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    search(&mut harness, None);
+    wait_for_label(&mut harness, "2 Treffer");
+    click(&mut harness, "Datum");
+    wait_for_label(&mut harness, "Übernehmen");
+    click_role(&mut harness, Role::RadioButton, "Nach");
+    wait_for(&mut harness, "the other filter", |h| {
+        typed(h) == "Snacks after:"
+    });
+    let yesterday = chrono::Local::now().date_naive() - chrono::Days::new(1);
+    click(&mut harness, "Gestern");
+    wait_for(&mut harness, "the day", |h| {
+        typed(h) == format!("Snacks after:{yesterday} ")
+    });
+    let today = super::calendar::instant(yesterday + chrono::Days::new(1), "00:00").unwrap();
+    let since = today
+        .with_timezone(&chrono::Utc)
+        .format("%Y-%m-%dT%H%%3A%M%%3A%SZ");
+    let request = format!(
+        "GET /api/servers/{HOME}/messages/search?q=Snacks&since={since}&sort=newest&limit=25"
+    );
+    wait_for(&mut harness, "the search", |_| api.asked(&request));
+    // Esc closes the calendar for the range's other end and keeps the text.
+    click_role(
+        &mut harness,
+        Role::Button,
+        &format!("Datum: Nach {}", yesterday.format("%d.%m.%Y")),
+    );
+    wait_for_label(&mut harness, "Übernehmen");
+    harness.key_press(Key::Escape);
+    wait_for(&mut harness, "no calendar", |h| {
+        h.query_by_label("Übernehmen").is_none()
+    });
+    assert_eq!(typed(&harness), format!("Snacks after:{yesterday} before:"));
+}
+
+#[test]
+fn the_oldest_hits_come_first_when_asked_for() {
+    let _config = TempConfig::new("search-oldest");
+    let api = filtering_api();
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    search(&mut harness, None);
+    wait_for_label(&mut harness, "2 Treffer");
+    click_role(&mut harness, Role::RadioButton, "Älteste");
+    wait_for_label(&mut harness, "1000+ Treffer");
+    click(&mut harness, "Neuere Treffer");
+    let late = "Zur Nachricht von Jonas in #allgemein: Snacks danach";
+    wait_for_label(&mut harness, late);
+    let top = |label| harness.get_by_label(label).rect().top();
+    assert!(top("Zur Nachricht von Jonas in #allgemein: Snacks zuerst") < top(late));
+}
+
+/// A v0.23 server knows no filters: they are words there, as they were
+/// (remove in v0.25).
+#[test]
+fn an_older_server_takes_filters_as_words() {
+    let _config = TempConfig::new("search-older-filters");
+    let api = FakeApi::start(true, |method, path, _| {
+        if path != format!("/channels/{ALLGEMEIN}/messages/search") {
+            return workspace(method, path);
+        }
+        if query().starts_with("q=") {
+            return older_page(&[hit(2, ALLGEMEIN, JONAS, "has:image Snacks")]);
+        }
+        Some(Reply::status(
+            422,
+            json!({"error": "validation_failed", "message": "", "fields": {"q": "required"}}),
+        ))
+    });
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    search_for(&mut harness, None, "has:image");
+    wait_for_label(&mut harness, "Zur Nachricht von Jonas: has:image Snacks");
+    assert!(harness.query_by_label("Von").is_none());
+    assert!(harness.query_by_label("Älteste").is_none());
 }

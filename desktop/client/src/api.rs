@@ -73,6 +73,22 @@ pub enum SearchScope {
     Dms,
 }
 
+/// What [`Http::search_messages`] looks for; a server before v0.24 reads
+/// only `q`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SearchQuery {
+    pub q: String,
+    pub author: Option<Uuid>,
+    pub mentions: Option<Uuid>,
+    /// `file`, `image`, `video`, `link`: all of them.
+    pub has: Vec<&'static str>,
+    /// Sent at or after this.
+    pub since: Option<Timestamp>,
+    /// Sent before this.
+    pub until: Option<Timestamp>,
+    pub oldest_first: bool,
+}
+
 /// Paging of `GET /api/channels/{id}/messages`; `before` and `after` take
 /// `ts|uuid` cursors ([`Message::cursor`]), a message id or a time.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1270,18 +1286,36 @@ impl Http {
             .await
     }
 
-    /// Full-text search, newest hits first page; page on with `before`.
+    /// Full-text search; the next page goes on from `cursor`, the last hit
+    /// of the one before.
     pub async fn search_messages(
         &self,
         scope: SearchScope,
-        q: &str,
-        before: Option<String>,
+        search: &SearchQuery,
+        cursor: Option<String>,
         limit: Option<u32>,
-    ) -> Result<MessagePage> {
+    ) -> Result<SearchPage> {
+        let (sort, page_on) = if search.oldest_first {
+            ("oldest", "after")
+        } else {
+            ("newest", "before")
+        };
+        let time = |at: Option<Timestamp>| {
+            at.map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        };
         let qs = query(&[
-            ("q", Some(q.to_owned())),
+            ("q", Some(search.q.clone()).filter(|q| !q.is_empty())),
+            ("author", search.author.map(|id| id.to_string())),
+            ("mentions", search.mentions.map(|id| id.to_string())),
+            (
+                "has",
+                (!search.has.is_empty()).then(|| search.has.join(",")),
+            ),
+            ("since", time(search.since)),
+            ("until", time(search.until)),
+            ("sort", Some(sort.to_owned())),
             ("limit", limit.map(|l| l.to_string())),
-            ("before", before),
+            (page_on, cursor),
         ]);
         let place = match scope {
             SearchScope::Channel(id) => format!("/channels/{id}"),

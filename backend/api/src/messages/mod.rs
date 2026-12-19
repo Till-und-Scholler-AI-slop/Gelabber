@@ -51,6 +51,7 @@ pub mod reactions;
 pub mod replies;
 pub mod scheduled;
 mod search;
+mod search_words;
 pub mod system;
 pub mod tokens;
 pub mod validate;
@@ -2093,7 +2094,6 @@ macro_rules! readable_by {
         concat!("(NOT m.sender_only OR m.author_id = $", $n, ")")
     };
 }
-pub(crate) use readable_by;
 
 /// SQL condition: message `m` was written at or after the moment bound at
 /// `$n` (a nullable `timestamptz`, [`MessagingChannel::history_from`]):

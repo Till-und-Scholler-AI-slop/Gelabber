@@ -279,7 +279,13 @@ function TextChat({
   const canWrite = writes && !preview && !hold;
   const typing = useTypingInput(server.id, channel.id, canWrite);
   const members = useMemo(
-    () => server.members.map((m) => ({ id: m.user_id, name: m.name })),
+    () =>
+      server.members.map((m) => ({
+        id: m.user_id,
+        name: m.name,
+        username: m.username,
+        avatar_url: m.avatar_url,
+      })),
     [server.members],
   );
   // `@…` offers only who can read the channel; names in messages still

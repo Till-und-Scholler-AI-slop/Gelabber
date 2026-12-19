@@ -460,6 +460,10 @@ pub struct Media {
     editable: Option<Uuid>,
 }
 
+/// A search hit's single picture and its mosaic, at most.
+const SMALL_BOX: f32 = 160.0;
+const SMALL_GRID: f32 = 200.0;
+
 /// The box of a single picture (`imageFit`, the 1px border inside it)
 /// and whether it is cropped: the server's size, else the one measured.
 pub fn image_box(known: Option<Vec2>, width: f32) -> (Vec2, bool) {
@@ -499,6 +503,18 @@ fn failed(ui: &Ui, images: &Images, att: &Attachment, url: &str) -> bool {
     !att.id.is_nil() && images.failed(ui.ctx(), url, Fit::Inline)
 }
 
+/// The attachments of a search hit (`SmallAttachments`, GEL-141): small
+/// pictures, and every other file as a row.
+pub fn layout_small(
+    ui: &Ui,
+    images: &Images,
+    call: &Call,
+    attachments: &[Attachment],
+    width: f32,
+) -> Option<Media> {
+    lay(ui, images, call, attachments, width, None, None, true)
+}
+
 /// Lays out `attachments` in a column `width` wide; `uploads` are the
 /// files' states while my message is on its way.
 pub fn layout(
@@ -509,6 +525,29 @@ pub fn layout(
     width: f32,
     uploads: Option<&[UploadState]>,
     editable: Option<Uuid>,
+) -> Option<Media> {
+    lay(
+        ui,
+        images,
+        call,
+        attachments,
+        width,
+        uploads,
+        editable,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lay(
+    ui: &Ui,
+    images: &Images,
+    call: &Call,
+    attachments: &[Attachment],
+    width: f32,
+    uploads: Option<&[UploadState]>,
+    editable: Option<Uuid>,
+    small: bool,
 ) -> Option<Media> {
     if attachments.is_empty() {
         return None;
@@ -536,11 +575,16 @@ pub fn layout(
     if pictures.len() == 1 {
         let a = pictures[0];
         let known = pictures::known_size(a);
-        let (shape, _) = image_box(known, width);
+        let image_box = |known| {
+            let (size, cropped) = image_box(known, width);
+            let most = if small { SMALL_BOX } else { f32::INFINITY };
+            (size * 1f32.min(most / size.max_elem()), cropped)
+        };
+        let (shape, _) = image_box(known);
         let url = pictures::inline_url(a, shape, ppp);
         if failed(ui, images, a, &url) {
             // The box the picture would have had.
-            let (size, _) = image_box(known, width);
+            let (size, _) = image_box(known);
             push(
                 &mut pieces,
                 size.y,
@@ -551,7 +595,7 @@ pub fn layout(
             );
         } else {
             let known = known.or_else(|| natural(ui, images, &url));
-            let (size, cropped) = image_box(known, width);
+            let (size, cropped) = image_box(known);
             push(
                 &mut pieces,
                 size.y,
@@ -566,7 +610,8 @@ pub fn layout(
             );
         }
     } else if pictures.len() > 1 {
-        let (size, rects) = pictures::tiles(pictures.len(), width);
+        let most = if small { SMALL_GRID } else { f32::INFINITY };
+        let (size, rects) = pictures::tiles(pictures.len(), width.min(most));
         let more = pictures.len() - rects.len();
         let cells = pictures
             .iter()
@@ -591,6 +636,7 @@ pub fn layout(
     for a in attachments.iter().filter(|a| !is_image(&a.content_type)) {
         let upload = upload_of(a).and_then(|state| Upload::layout(ui, state, c.muted));
         if let Some(voice) = &a.voice
+            && !small
             && player::plays(call, a)
         {
             let row = VoiceRow::layout(ui, call, a, voice, upload, width);
@@ -601,7 +647,7 @@ pub fn layout(
             );
             continue;
         }
-        if text_file::previews(a) {
+        if !small && text_file::previews(a) {
             let card = TextCard::layout(ui, images, a, width);
             push(&mut pieces, card.size().y, Piece::Text(Box::new(card)));
             continue;
@@ -621,7 +667,7 @@ pub fn layout(
             Block::single(ui, &format_size(a.size), SIZE_STYLE, c.muted)
         };
         let upload_w = upload.as_ref().map_or(0.0, |u| 8.0 + u.room);
-        let player = FilePlayer::of(call, a);
+        let player = FilePlayer::of(call, a).filter(|_| !small);
         // The button in the paperclip's place, and the download's arrow.
         let player_w = if player.is_some() {
             PLAYER_INDENT + 8.0 + 15.0

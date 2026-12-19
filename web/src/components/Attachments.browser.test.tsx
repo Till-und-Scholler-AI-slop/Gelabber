@@ -29,7 +29,7 @@ import { scopeGeneration } from "../auth/scope.ts";
 import { useSession } from "../auth/store.ts";
 import { applyMessageDeleted } from "../messages/queries.ts";
 import type { Attachment } from "../messages/types.ts";
-import { AttachmentList } from "./Attachments.tsx";
+import { AttachmentList, SmallAttachments } from "./Attachments.tsx";
 import { MessagePane } from "./MessagePane.tsx";
 import { setPlaybackSpeed } from "./playbackSpeed.ts";
 import "./chat.css";
@@ -104,6 +104,36 @@ it.each([
     expect(getComputedStyle(clip).overflow).toBe("hidden");
   },
 );
+
+// GEL-141: beside a search hit the grid shrank to nothing.
+it("shows a search hit's pictures as small thumbnails", async () => {
+  const picture = {
+    content_type: "image/png",
+    size: 2048,
+    width: 1200,
+    height: 900,
+    preview_url:
+      "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==",
+  };
+  await render(
+    <div className="lr-search-files" style={{ width: 600 }}>
+      <SmallAttachments
+        attachments={[
+          { id: "a", filename: "kuchen.png", ...picture },
+          { id: "b", filename: "pizza.png", ...picture },
+        ]}
+      />
+    </div>,
+  );
+  for (const name of ["kuchen.png", "pizza.png"]) {
+    const thumbnail = page.getByRole("link", { name: `${name} vergrößern` });
+    await expect.element(thumbnail).toBeVisible();
+    const { width, height } = thumbnail.element().getBoundingClientRect();
+    expect(width).toBeGreaterThan(80);
+    expect(width).toBeLessThan(110);
+    expect(height).toBeGreaterThan(80);
+  }
+});
 
 describe("a text file (GEL-128)", () => {
   /** What the server has, by attachment id; an unknown one is a 404. */

@@ -122,7 +122,16 @@ function DmChat({
               avatar_url: dm.peer.avatar_url,
             },
           ]),
-      ...(me ? [{ id: me.id, name: me.name }] : []),
+      ...(me
+        ? [
+            {
+              id: me.id,
+              name: me.name,
+              username: me.username,
+              avatar_url: me.avatar_url,
+            },
+          ]
+        : []),
     ],
     [gone, dm.peer.id, dm.peer.name, dm.peer.avatar_url, me],
   );
@@ -142,7 +151,11 @@ function DmChat({
       }),
     members: [
       ...mentionable,
-      ...dms.map((row) => ({ id: row.peer.id, name: row.peer.name })),
+      ...dms.flatMap(({ peer }) =>
+        peer.deleted || peer.id === dm.peer.id
+          ? []
+          : [{ id: peer.id, name: peer.name, avatar_url: peer.avatar_url }],
+      ),
     ],
   };
   const face = (
