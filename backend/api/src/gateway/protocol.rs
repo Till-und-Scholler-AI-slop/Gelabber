@@ -1713,7 +1713,7 @@ mod tests {
         )
         .to_json()
         .unwrap();
-        // The default style is left out: the frame is the one of v0.22.
+        // The default style is left out.
         assert_eq!(
             json,
             format!(
