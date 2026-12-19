@@ -15,6 +15,7 @@ use super::attachments::{self, Media, MediaAction, Previews};
 use super::content::{self, ContentAction, Laid, Mentions};
 use super::draft_field::DraftField;
 use super::draft_look::{Draft, Names};
+use super::edit_files::EditFiles;
 use super::mentions;
 use super::own_emoji::OwnEmoji;
 use super::poll::{self, PollAction};
@@ -183,6 +184,9 @@ pub struct RowCx<'a> {
     pub poll: Option<Poll>,
     /// The draft while this row is being edited.
     pub edit: Option<Draft<'a>>,
+    /// The attachments that draft takes off the message (GEL-108); `None`
+    /// where the server can take none off.
+    pub edit_removed: Option<&'a [Uuid]>,
     /// Why that draft cannot be saved.
     pub edit_error: Option<&'a str>,
     /// The editor's `@…` suggestions; empty unless this row is edited.
@@ -304,6 +308,7 @@ pub struct RowLayout {
     /// The top of the line with "Abbrechen", for a send that waits.
     cancel: Option<f32>,
     edit: Option<(f32, f32)>,
+    edit_files: Option<EditFiles>,
 }
 
 /// Vertical stacking with CSS margin collapsing between siblings.
@@ -363,6 +368,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         failure: None,
         cancel: None,
         edit: None,
+        edit_files: None,
     };
     let when = time::format_when(msg.created_at, cx.now);
     let mut stack = Stack {
@@ -455,6 +461,11 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
     let link_only = attachments::hides_link_text(&msg.content, &msg.previews);
     if let Some(draft) = cx.edit {
         let editor = edit_field_height(ui, draft, column);
+        let files = cx
+            .edit_removed
+            .filter(|_| !msg.attachments.is_empty())
+            .map(|removed| EditFiles::layout(ui, &msg.attachments, removed, column));
+        let chips = files.as_ref().map_or(0.0, |files| 6.0 + files.height());
         // Form: margin-top 4, gap 6, then the actions line: its buttons
         // (padding 4, 12px/1.5) make it 26 tall; an error line above it.
         let error = if cx.edit_error.is_some() {
@@ -464,9 +475,10 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         };
         // The `@…` suggestions above the field, with the same gap.
         let list = list_space(cx.edit_suggestions.len());
-        let h = list + editor + 6.0 + error + 26.0;
+        let h = list + editor + chips + 6.0 + error + 26.0;
         let top = stack.add(4.0, h, 0.0);
         out.edit = Some((top + list, editor));
+        out.edit_files = files;
     } else if let Some(poll) = &cx.poll {
         let rights = poll::Rights {
             actions: cx.actions && !cx.pending(),
@@ -488,7 +500,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
             column,
             &mentions,
             cx.revealed,
-            msg.edited_at.is_some(),
+            msg.edited_at,
         );
         let top = stack.add(laid.margin_top, laid.height, laid.margin_bottom);
         out.content = Some((top, laid));
@@ -900,6 +912,8 @@ pub struct EditUi {
     list: suggest::List,
     /// Who was picked for a name (`to_wire`).
     pub picked: HashMap<String, Uuid>,
+    /// The attachments that go when the edit is saved.
+    pub removed: Vec<Uuid>,
     pub emoji_open: bool,
     /// The time to insert being asked for (GEL-338).
     pub time: Option<super::time_dialog::TimeDialog>,
@@ -1278,7 +1292,8 @@ pub fn paint(
     }
     if let (Some((y, editor_h)), Some(edit), Some(drawn)) = (layout.edit, edit, cx.edit) {
         let rect = Rect::from_min_size(pos2(x, top + y), vec2(column, editor_h));
-        paint_editor(ui, cx, rect, edit, drawn.names, &mut actions);
+        let files = layout.edit_files.as_ref();
+        paint_editor(ui, cx, rect, edit, files, drawn.names, &mut actions);
     }
     // The hover bar sits over the row's top edge, above the previous row.
     if (hovered || menu_open)
@@ -1534,13 +1549,15 @@ pub fn edit_field_height(ui: &Ui, draft: Draft, width: f32) -> f32 {
     (lines * EDIT.line_px() + 18.0).clamp(50.75, 400.0)
 }
 
-/// The editor with its field at `rect`, its suggestions above it and its
-/// actions below.
+/// The editor with its field at `rect`, its suggestions above it, and the
+/// message's files and its actions below.
+#[allow(clippy::too_many_arguments)]
 fn paint_editor(
     ui: &mut Ui,
     cx: &RowCx,
     rect: Rect,
     edit: Editing,
+    files: Option<&EditFiles>,
     names: Names,
     actions: &mut Vec<RowAction>,
 ) {
@@ -1556,7 +1573,10 @@ fn paint_editor(
         cx.edit_suggestions,
         error.is_some(),
         cx.me,
-        edit,
+        Editing {
+            ui: &mut *edit.ui,
+            ..edit
+        },
         names,
     ) {
         Some(EditKey::Save) => actions.push(RowAction::SaveEdit(id)),
@@ -1564,8 +1584,14 @@ fn paint_editor(
         None => {}
     }
     // "Esc bricht ab · Enter speichert" · Abbrechen · Speichern: the
-    // actions line starts 6 below the field; its text sits 4 below that.
+    // actions line starts 6 below the field or the files; its text sits 4
+    // below that.
     let mut line = rect.bottom() + 6.0;
+    if let Some(files) = files {
+        let at = pos2(rect.left(), line);
+        files.paint(ui, cx.images, at, edit_id, &mut edit.ui.removed);
+        line += files.height() + 6.0;
+    }
     if let Some(error) = error {
         let block = Block::single(ui, error, EDIT_ERROR, c.danger);
         block.paint(ui.painter(), pos2(rect.left(), line));
@@ -1702,6 +1728,7 @@ mod tests {
             call: super::super::player::tests::no_call(),
             reactions: Vec::new(),
             edit: None,
+            edit_removed: None,
             edit_error: None,
             edit_suggestions: &suggest::NONE,
             highlight: 0.0,
@@ -1788,6 +1815,7 @@ mod tests {
                 call: super::super::player::tests::no_call(),
                 reactions: Vec::new(),
                 edit: None,
+                edit_removed: None,
                 edit_error: None,
                 edit_suggestions: &suggest::NONE,
                 highlight: 0.0,
@@ -2055,6 +2083,7 @@ mod tests {
                     call: super::super::player::tests::no_call(),
                     reactions: Vec::new(),
                     edit: Some(plain_names.of(draft)),
+                    edit_removed: None,
                     edit_error: error,
                     edit_suggestions: &suggest::NONE,
                     highlight: 0.0,
@@ -2171,6 +2200,7 @@ mod tests {
                             }
                             .of(&state.draft),
                         ),
+                        edit_removed: None,
                         edit_error: None,
                         edit_suggestions: &suggestions,
                         quick: &[],
@@ -2515,6 +2545,7 @@ mod tests {
                     call: super::super::player::tests::no_call(),
                     reactions: Vec::new(),
                     edit: None,
+                    edit_removed: None,
                     edit_error: None,
                     edit_suggestions: &suggest::NONE,
                     quick: &[],
@@ -2845,6 +2876,7 @@ mod tests {
                         call: super::super::player::tests::no_call(),
                         reactions: Vec::new(),
                         edit: None,
+                        edit_removed: None,
                         edit_error: None,
                         edit_suggestions: &suggest::NONE,
                         highlight: 0.0,

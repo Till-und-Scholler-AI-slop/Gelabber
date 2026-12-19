@@ -144,11 +144,7 @@ pub struct PaneState {
     pub edit_ui: row::EditUi,
     /// Why the edit cannot be saved as it is (`validateContent`).
     pub edit_error: Option<String>,
-    /// An edit on its way: the message, what was typed, what was sent,
-    /// and the `edit:<id>` failure count when it was sent.
-    pub saving: Option<(Uuid, String, String, u64)>,
-    /// Who was picked for its names (`EditUi::picked`).
-    pub saving_picked: HashMap<String, Uuid>,
+    pub saving: Option<Saving>,
     pub menu: Option<(Uuid, Rect)>,
     /// A moderator's menu of one emoji's reactions (GEL-149): the message,
     /// the emoji and its chip.
@@ -209,6 +205,20 @@ pub struct PaneState {
     /// "Als ungelesen markieren" keeps the list from marking the
     /// conversation read (GEL-225).
     pub hold: Option<UnreadHold>,
+}
+
+/// An edit on its way to the server.
+pub struct Saving {
+    pub id: Uuid,
+    /// What was typed, who was picked for its names and the attachments
+    /// taken off: the editor opens again with them if it is turned down.
+    pub draft: String,
+    pub picked: HashMap<String, Uuid>,
+    pub removed: Vec<Uuid>,
+    /// The text as it was sent.
+    pub wire: String,
+    /// The `edit:<id>` failure count when it was sent.
+    pub failures: u64,
 }
 
 impl PaneState {
@@ -517,6 +527,8 @@ struct Snap {
     editing: Option<(Uuid, String)>,
     /// Who was picked for the names of the draft being edited.
     edit_picked: HashMap<String, Uuid>,
+    /// [`row::EditUi::removed`].
+    edit_removed: Vec<Uuid>,
     edit_error: Option<String>,
     edit_suggestions: Suggestions,
     copied: Option<(Uuid, usize, bool, f64)>,
@@ -568,6 +580,10 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
             };
             names.of(text)
         }),
+        // A server before v0.24 takes none off; remove the check in v0.25.
+        edit_removed: edited
+            .filter(|_| input.http.attachment_removal())
+            .map(|_| snap.edit_removed.as_slice()),
         edit_error: snap.edit_error.as_deref().filter(|_| edited.is_some()),
         edit_suggestions: edited.map_or(&super::suggest::NONE, |_| &snap.edit_suggestions),
         highlight: snap
@@ -647,6 +663,7 @@ fn row_key(ctx: &egui::Context, cx: &RowCx, item: &Item, width: f32) -> u64 {
     format!("{:?}", cx.send).hash(&mut h);
     // The editor wraps: its height follows the whole draft.
     cx.edit.hash(&mut h);
+    cx.edit_removed.hash(&mut h);
     cx.edit_error.is_some().hash(&mut h);
     cx.edit_suggestions.len().hash(&mut h);
     cx.revealed.len().hash(&mut h);
@@ -786,6 +803,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         revealed: pane.revealed.clone(),
         editing: pane.editing.clone(),
         edit_picked: pane.edit_ui.picked.clone(),
+        edit_removed: pane.edit_ui.removed.clone(),
         edit_error: pane.edit_error.clone(),
         edit_suggestions: pane
             .editing
@@ -1889,6 +1907,7 @@ pub fn context_rows(
         revealed: revealed.clone(),
         editing: None,
         edit_picked: HashMap::new(),
+        edit_removed: Vec::new(),
         edit_error: None,
         edit_suggestions: Suggestions::default(),
         copied: None,

@@ -1,7 +1,7 @@
 use super::composer::ComposerState;
 use super::content::ContentAction;
 use super::emoji_codes::draft_to_wire;
-use super::pane::PaneState;
+use super::pane::{PaneState, Saving};
 use super::poll::PollAction;
 use super::row::RowAction;
 use super::{
@@ -15,25 +15,30 @@ use gelabber_client::{Client, same_reaction};
 use std::collections::HashMap;
 use uuid::Uuid;
 
-/// Why the edit `draft` of `id` cannot be saved (`validateContent`); an
-/// emptied text is fine while the message keeps files or a GIF.
+/// Why the edit `draft` cannot be saved (`validateContent`). An emptied
+/// text is no error: the message keeps files or a GIF, or the save asks to
+/// delete it ([`leaves_nothing`]).
 fn edit_error(
     ctx: &egui::Context,
-    client: &Client,
     conv: &Conversation,
-    id: Uuid,
     draft: &str,
     picked: &HashMap<String, Uuid>,
 ) -> Option<String> {
-    let keeps = client.with_state(|s| {
-        s.find_message(id)
-            .is_some_and(|m| !m.attachments.is_empty() || m.gif.is_some())
-    });
-    if draft.is_empty() && keeps {
-        return None;
-    }
     let wire = draft_to_wire(ctx, draft, &conv.members, picked);
-    composer::validate_content(&wire).map(|code| crate::rules::field_message("content", code))
+    composer::validate_content(&wire)
+        .filter(|code| *code != "required")
+        .map(|code| crate::rules::field_message("content", code))
+}
+
+/// Whether an edit of `id` to `draft` without `removed` leaves neither text
+/// nor a file nor a GIF of the message.
+fn leaves_nothing(client: &Client, id: Uuid, draft: &str, removed: &[Uuid]) -> bool {
+    draft.trim().is_empty()
+        && client.with_state(|s| {
+            s.find_message(id).is_some_and(|m| {
+                m.gif.is_none() && m.attachments.iter().all(|f| removed.contains(&f.id))
+            })
+        })
 }
 
 /// The editor's error for this frame, and an edit on its way: saved, it is
@@ -44,27 +49,30 @@ pub(super) fn settle_edit(
     client: &Client,
     conv: &Conversation,
 ) {
-    if let Some((id, typed, wire, failures)) = pane.saving.clone() {
+    if let Some(saving) = pane.saving.take() {
         let (failed, saved) = client.with_state(|s| {
             (
-                s.failures(&format!("edit:{id}")) != failures,
-                s.find_message(id).is_none_or(|m| m.content == wire),
+                s.failures(&format!("edit:{}", saving.id)) != saving.failures,
+                s.find_message(saving.id).is_none_or(|m| {
+                    m.content == saving.wire
+                        && !m.attachments.iter().any(|f| saving.removed.contains(&f.id))
+                }),
             )
         });
         if failed {
-            pane.saving = None;
             if pane.editing.is_none() {
-                pane.start_edit(id, typed);
-                pane.edit_ui.picked = std::mem::take(&mut pane.saving_picked);
+                pane.start_edit(saving.id, saving.draft);
+                pane.edit_ui.picked = saving.picked;
+                pane.edit_ui.removed = saving.removed;
             }
-        } else if saved {
-            pane.saving = None;
+        } else if !saved {
+            pane.saving = Some(saving);
         }
     }
     pane.edit_error = pane
         .editing
         .as_ref()
-        .and_then(|(id, draft)| edit_error(ctx, client, conv, *id, draft, &pane.edit_ui.picked));
+        .and_then(|(_, draft)| edit_error(ctx, conv, draft, &pane.edit_ui.picked));
 }
 
 /// The answered message was deleted, here or while a stored draft waited
@@ -332,14 +340,19 @@ pub(super) fn row_action(
             }
         }
         RowAction::SaveEdit(id) => {
-            let valid = pane.editing.as_ref().is_some_and(|(_, draft)| {
-                edit_error(ui.ctx(), client, conv, id, draft, &pane.edit_ui.picked).is_none()
-            });
-            if valid && let Some((_, draft)) = pane.editing.take() {
+            let Some((_, draft)) = &pane.editing else {
+                return;
+            };
+            if leaves_nothing(client, id, draft, &pane.edit_ui.removed) {
+                pane.confirm_delete = Some(id);
+            } else if edit_error(ui.ctx(), conv, draft, &pane.edit_ui.picked).is_none()
+                && let Some((_, draft)) = pane.editing.take()
+            {
                 pane.keys.edit_closed(id);
                 let wire = draft_to_wire(ui.ctx(), &draft, &conv.members, &pane.edit_ui.picked);
                 let picked = std::mem::take(&mut pane.edit_ui.picked);
-                save_edit(client, pane, id, draft, picked, &wire);
+                let removed = std::mem::take(&mut pane.edit_ui.removed);
+                save_edit(client, pane, id, draft, picked, removed, wire);
             }
         }
         RowAction::EditEmoji(id) => {
@@ -361,12 +374,19 @@ pub(super) fn save_edit(
     id: Uuid,
     draft: String,
     picked: HashMap<String, Uuid>,
-    wire: &str,
+    removed: Vec<Uuid>,
+    wire: String,
 ) {
     let failures = client.with_state(|s| s.failures(&format!("edit:{id}")));
-    pane.saving = Some((id, draft, wire.to_owned(), failures));
-    pane.saving_picked = picked;
-    client.edit_message(id, wire);
+    client.edit_message(id, &wire, &removed);
+    pane.saving = Some(Saving {
+        id,
+        draft,
+        picked,
+        removed,
+        wire,
+        failures,
+    });
 }
 
 /// Puts an unsent message back into the composer; without room for it
