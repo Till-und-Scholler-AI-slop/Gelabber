@@ -76,6 +76,7 @@ const SERVER: ServerDetail = {
       username: "lena",
       avatar_url: null,
       joined_at: created_at,
+      deactivated: false,
       role: "owner",
       role_ids: [],
     },

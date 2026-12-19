@@ -25,6 +25,7 @@ const member = (user_id: string, role_ids: string[] = []): Member => ({
   username: user_id.toLowerCase(),
   avatar_url: null,
   joined_at: at,
+  deactivated: false,
   role: "member",
   role_ids,
   status_text: null,

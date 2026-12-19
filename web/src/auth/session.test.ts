@@ -1404,7 +1404,7 @@ describe("signing in by approval on another device (GEL-266)", () => {
           user: ada,
           csrf_token: "c2",
           operator: false,
-          server_version: "0.21.0",
+          server_version: "0.22.0",
         }),
     });
     const fetch = vi.mocked(globalThis.fetch);

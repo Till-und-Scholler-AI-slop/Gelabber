@@ -76,6 +76,7 @@ const member = (
   username: name.toLowerCase(),
   avatar_url: null,
   joined_at: created_at,
+  deactivated: false,
   role: user_id === "lena" ? "owner" : "member",
   role_ids,
 });
@@ -152,6 +153,7 @@ describe("member profile, roles and account (GEL-88)", () => {
       username: "mira",
       avatar_url: null,
       created_at: "2025-03-04T00:00:00Z",
+      deactivated: false,
     };
     const html = render("mira");
     expect(
@@ -205,6 +207,7 @@ describe("member profile, roles and account (GEL-88)", () => {
       username: "mira",
       avatar_url: null,
       created_at: "2025-03-04T00:00:00Z",
+      deactivated: false,
     };
     const html = render("mira", ["manage_server"]);
     expect(Object.keys(details(html))).toEqual(

@@ -7,8 +7,8 @@ import type { AuthProvider } from "./types.ts";
 /** `GET /api/auth/providers`: how this instance lets people sign in. */
 type SignInOptions = {
   providers: AuthProvider[];
-  /** Passkeys (GEL-262); absent from a server before v0.22. */
-  passkeys?: boolean;
+  /** Passkeys (GEL-262). */
+  passkeys: boolean;
 };
 
 /**

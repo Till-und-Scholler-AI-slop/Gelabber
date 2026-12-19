@@ -304,6 +304,7 @@ describe("a text channel that lets only some roles write", () => {
     username: "lena",
     avatar_url: null,
     joined_at: created_at,
+    deactivated: false,
     role: "member" as const,
     role_ids,
   });
@@ -493,6 +494,7 @@ describe("the start of a channel", () => {
     username: name.toLowerCase(),
     avatar_url: null,
     joined_at: created_at,
+    deactivated: false,
     role: user_id === "jonas" ? ("owner" as const) : ("member" as const),
     role_ids: [],
   });
@@ -602,6 +604,7 @@ describe("a DM peer's new profile (pf)", () => {
           username: "bea",
           avatar_url: null,
           joined_at: created_at,
+          deactivated: false,
           role: "member",
           role_ids: [],
         },
@@ -691,6 +694,7 @@ describe("„Konto sperren“ on a former member's message (GEL-121)", () => {
           username: "lena",
           avatar_url: null,
           joined_at: created_at,
+          deactivated: false,
           role: "owner",
           role_ids: [],
         },

@@ -268,6 +268,7 @@ describe("active media UI", () => {
               username: "alice",
               avatar_url: null,
               joined_at: "",
+              deactivated: false,
               role: "member",
               role_ids: [],
             },
@@ -371,6 +372,7 @@ describe("active media UI", () => {
               username: "alice",
               avatar_url: "/real-alice.png",
               joined_at: "",
+              deactivated: false,
               role: "member",
               role_ids: [],
             },
@@ -380,6 +382,7 @@ describe("active media UI", () => {
               username: "bob",
               avatar_url: null,
               joined_at: "",
+              deactivated: false,
               role: "member",
               role_ids: [],
             },
@@ -1167,6 +1170,7 @@ describe("active media UI", () => {
       username: id,
       avatar_url: null,
       joined_at: "",
+      deactivated: false,
       role: "member",
     }));
     const html = renderToStaticMarkup(
@@ -1222,6 +1226,7 @@ describe("active media UI", () => {
       username: id,
       avatar_url: null,
       joined_at: "",
+      deactivated: false,
       role: "member",
     }));
     const room = () =>
@@ -1277,6 +1282,7 @@ describe("active media UI", () => {
       username: id,
       avatar_url: null,
       joined_at: "",
+      deactivated: false,
       role: "member",
     }));
     fixture.roster = {
@@ -1372,6 +1378,7 @@ describe("active media UI", () => {
       username: id,
       avatar_url: null,
       joined_at: "",
+      deactivated: false,
       role: "member",
     }));
     fixture.roster = {
@@ -1455,6 +1462,7 @@ describe("active media UI", () => {
       username: name.toLowerCase(),
       avatar_url: null,
       joined_at: "",
+      deactivated: false,
       role: "member",
       role_ids: [],
     }));

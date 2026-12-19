@@ -117,6 +117,7 @@ it("filters the members as one types into the search (GEL-166)", async () => {
     username: name.toLowerCase(),
     avatar_url: null,
     joined_at: "2026-09-13T00:00:00Z",
+    deactivated: false,
     role: "member" as const,
     role_ids: [],
   });
@@ -397,6 +398,7 @@ const person = (user_id: string, name: string, role_ids: string[] = []) =>
     username: name.toLowerCase(),
     avatar_url: null,
     joined_at: "2026-09-13T00:00:00Z",
+    deactivated: false,
     role: user_id === "lena" ? "owner" : "member",
     role_ids,
   }) satisfies Member;

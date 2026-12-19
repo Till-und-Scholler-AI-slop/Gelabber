@@ -69,6 +69,7 @@ const member = (user_id: string, rest: Partial<Member> = {}): Member => ({
   username: user_id.toLowerCase(),
   avatar_url: null,
   joined_at: created_at,
+  deactivated: false,
   role: "member",
   role_ids: [],
   ...rest,

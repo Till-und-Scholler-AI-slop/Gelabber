@@ -639,7 +639,7 @@ function ProviderRow({
   // Trennen stays focusable while it is off, so its tooltip can say why.
   const locked = !keepsASignIn(methods, { provider: provider.id });
   const lockedTip = useTooltip({
-    label: methods.passkeys?.available
+    label: methods.passkeys.available
       ? t("security.signIn.provider.disconnectNeedsPasswordOrPasskey")
       : t("security.signIn.provider.disconnectNeedsPassword"),
     disabled: !locked,

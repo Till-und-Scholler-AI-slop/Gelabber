@@ -40,8 +40,8 @@ export type PublicProfile = ProfileCard & {
   username: string;
   avatar_url: string | null;
   created_at: string;
-  /** Its owner deactivated the account (GEL-287); absent before v0.22. */
-  deactivated?: boolean;
+  /** Its owner deactivated the account (GEL-287). */
+  deactivated: boolean;
 };
 
 export type SessionResponse = {
@@ -61,9 +61,8 @@ export type SessionResponse = {
 export type CodeRequired = {
   mfa_required: true;
   ticket: string;
-  /** The account has a passkey, which may stand in for the code (GEL-262).
-   * Absent from a server before v0.22, remove in v0.23. */
-  passkey?: boolean;
+  /** The account has a passkey, which may stand in for the code (GEL-262). */
+  passkey: boolean;
 };
 
 /** What a sign-in comes to: the account, or the step that asks for a code. */
@@ -117,18 +116,16 @@ export type SignInMethods = {
     configured: boolean;
     connected: { email: string; since: string } | null;
   })[];
-  /** Two-factor sign-in (GEL-258). Absent from a server before v0.22,
-   * remove in v0.23. */
-  two_factor?: {
+  /** Two-factor sign-in (GEL-258). */
+  two_factor: {
     /** Whether the server can set it up. */
     available: boolean;
     /** When it was turned on; `null` while it is off. */
     since: string | null;
     recovery_codes_left: number;
   };
-  /** Passkeys and security keys (GEL-262). Absent from a server before
-   * v0.22, remove in v0.23. */
-  passkeys?: {
+  /** Passkeys and security keys (GEL-262). */
+  passkeys: {
     /** Whether the server can use them (it knows its public address). */
     available: boolean;
     /** Oldest first. */

@@ -72,7 +72,7 @@ export function PasskeyRows({
   const [adding, setAdding] = useState(() => reopen && supported);
   // Decided as the dialog opens, so it does not change while it is open.
   const [confirmFirst, setConfirmFirst] = useState(false);
-  if (!methods.passkeys?.available) return null;
+  if (!methods.passkeys.available) return null;
   const update = (next: SignInMethods) =>
     queryClient.setQueryData(signInMethodsKey(userId), next);
   return (

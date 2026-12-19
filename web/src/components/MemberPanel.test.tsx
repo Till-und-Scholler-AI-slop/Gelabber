@@ -21,6 +21,7 @@ function member(n: number): Member {
     username: `member.${n}`,
     avatar_url: null,
     joined_at: at,
+    deactivated: false,
     role: "member",
     role_ids: [],
     status_text: null,
