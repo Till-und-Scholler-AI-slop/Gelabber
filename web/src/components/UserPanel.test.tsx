@@ -60,6 +60,9 @@ vi.mock("../feedback/queries.ts", () => ({
 vi.mock("../scheduled/queries.ts", () => ({
   useScheduled: () => ({ data: null }),
 }));
+vi.mock("../bookmarks/queries.ts", () => ({
+  useMarks: () => ({ data: undefined }),
+}));
 vi.mock("../operator/queries.ts", () => ({
   useOperatorOverview: () => ({ data: fixture.overview }),
 }));

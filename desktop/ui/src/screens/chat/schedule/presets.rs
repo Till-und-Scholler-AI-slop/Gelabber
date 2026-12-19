@@ -28,7 +28,8 @@ pub fn presets<Tz: TimeZone>(now: DateTime<Utc>, zone: &Tz) -> Vec<(Preset, Date
     let local = now.with_timezone(zone);
     let today = local.date_naive();
     let nine = |days: u32| at_nine(today.checked_add_days(Days::new(days.into()))?, zone);
-    let mut all = vec![(Preset::InHour, in_an_hour(now).with_timezone(zone))];
+    let in_an_hour = ahead(now, Duration::hours(1)).with_timezone(zone);
+    let mut all = vec![(Preset::InHour, in_an_hour)];
     all.extend(nine(1).map(|at| (Preset::Tomorrow, at)));
     let to_monday = 7 - local.weekday().num_days_from_monday();
     if to_monday > 1 {
@@ -42,9 +43,28 @@ fn at_nine<Tz: TimeZone>(day: NaiveDate, zone: &Tz) -> Option<DateTime<Tz>> {
 }
 
 /// To the minute, as the menu shows it.
-fn in_an_hour(now: DateTime<Utc>) -> DateTime<Utc> {
+fn ahead(now: DateTime<Utc>, by: Duration) -> DateTime<Utc> {
     let whole = now.timestamp() - now.timestamp().rem_euclid(60);
-    DateTime::from_timestamp(whole, 0).unwrap_or(now) + Duration::hours(1)
+    DateTime::from_timestamp(whole, 0).unwrap_or(now) + by
+}
+
+/// The times a reminder of a message offers (GEL-120): tomorrow is the
+/// next day at 9:00 on the clock of `zone`.
+pub fn reminders<Tz: TimeZone>(
+    now: DateTime<Utc>,
+    zone: &Tz,
+) -> Vec<(&'static str, DateTime<Utc>)> {
+    let tomorrow = now.with_timezone(zone).date_naive().succ_opt();
+    let nine = tomorrow.and_then(|day| at_nine(day, zone));
+    [
+        (texts::bookmarks_in_30_minutes(), Duration::minutes(30)),
+        (texts::schedule_in_hour(), Duration::hours(1)),
+        (texts::bookmarks_in_3_hours(), Duration::hours(3)),
+    ]
+    .map(|(label, by)| (label, ahead(now, by)))
+    .into_iter()
+    .chain(nine.map(|at| (texts::schedule_tomorrow(), at.to_utc())))
+    .collect()
 }
 
 #[cfg(test)]
@@ -120,6 +140,28 @@ pub(super) mod tests {
 
     fn row(label: &'static str, shown: &str, sent: &str) -> (&'static str, String, String) {
         (label, shown.into(), sent.into())
+    }
+
+    /// Tomorrow at 9:00 stays 9:00 over the night the clocks change.
+    #[test]
+    fn a_reminder_offers_half_an_hour_one_three_and_tomorrow() {
+        let sent = |now: &str| {
+            reminders(now.parse().unwrap(), &Berlin)
+                .into_iter()
+                .map(|(label, at)| (label, at.format("%m-%dT%H:%MZ").to_string()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            sent("2026-12-16T13:20:45Z"),
+            [
+                ("In 30 Minuten", "12-16T13:50Z".into()),
+                ("In 1 Stunde", "12-16T14:20Z".into()),
+                ("In 3 Stunden", "12-16T16:20Z".into()),
+                ("Morgen um 9:00", "12-17T08:00Z".into()),
+            ]
+        );
+        let summer = sent("2026-10-24T12:00:00Z");
+        assert_eq!(summer[3].1, "10-25T08:00Z");
     }
 
     #[test]

@@ -175,7 +175,7 @@ pub fn closed_on_page(ctx: &egui::Context) -> Option<Uuid> {
 }
 
 /// The fragment of a voice channel's path that opens its chat.
-const FRAGMENT: &str = "chat";
+pub const FRAGMENT: &str = "chat";
 
 /// The voice channel's page with its chat open: where a notification of
 /// the chat's message leads.

@@ -733,6 +733,7 @@ export class Gateway {
       case "mr":
       case "bl":
       case "sc":
+      case "bm":
       case "nf":
       case "pf":
       case "nt":

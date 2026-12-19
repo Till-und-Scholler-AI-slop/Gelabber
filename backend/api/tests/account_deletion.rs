@@ -507,6 +507,14 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
+    sqlx::query(
+        "INSERT INTO bookmarks (user_id, message_id, created_at) \
+         VALUES ($1, gen_random_uuid(), now())",
+    )
+    .bind(ada_id)
+    .execute(&pool)
+    .await
+    .unwrap();
     sqlx::query("INSERT INTO user_totp (user_id, secret_enc) VALUES ($1, '\\x00')")
         .bind(ada_id)
         .execute(&pool)
@@ -564,6 +572,10 @@ async fn the_purge_removes_messages_files_reactions_and_the_row(pool: PgPool) {
         (
             "SELECT COUNT(*) FROM scheduled_messages WHERE author_id = $1",
             "scheduled messages",
+        ),
+        (
+            "SELECT COUNT(*) FROM bookmarks WHERE user_id = $1",
+            "bookmarks",
         ),
     ] {
         assert_eq!(count(&pool, sql, ada_id).await, 0, "{what}");

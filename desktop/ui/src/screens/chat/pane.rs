@@ -646,6 +646,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
             Vec::new()
         },
         author_role: input.author_roles.get(&m.author.id).copied(),
+        saved: input.state.bookmark(m.id).is_some(),
     }
 }
 

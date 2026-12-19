@@ -155,6 +155,8 @@ crate::strings! {
     done_everything_read = "Alles als gelesen markiert" | "Everything marked as read";
     /// The button of a change's notice: puts back what was there before.
     undo = "Rückgängig" | "Undo";
+    /// A due reminder (GEL-120) while the content is hidden.
+    reminder_hidden = "Erinnerung an eine gespeicherte Nachricht" | "Reminder of a saved message";
 }
 
 /// A reaction notice (GEL-231): the system notification's title and the
@@ -172,6 +174,15 @@ pub fn reaction_sentence(name: &str, emoji: &str, others: u32) -> String {
         (Locale::En, 0) => format!("{name} reacted with {emoji} to your message"),
         (Locale::En, 1) => format!("{name} and 1 other reacted with {emoji} to your message"),
         (Locale::En, n) => format!("{name} and {n} others reacted with {emoji} to your message"),
+    }
+}
+
+/// A due reminder (GEL-120): the system notification's title and the
+/// popup's line.
+pub fn reminder_sentence(author: &str) -> String {
+    match get() {
+        Locale::De => format!("Erinnerung: Nachricht von {author}"),
+        Locale::En => format!("Reminder: message from {author}"),
     }
 }
 

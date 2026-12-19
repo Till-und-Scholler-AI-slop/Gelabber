@@ -1436,6 +1436,47 @@ impl Http {
             .await
     }
 
+    /// Which messages the account saved for later (GEL-120).
+    pub async fn bookmarks(&self) -> Result<Bookmarks> {
+        self.get("/me/bookmarks/marks").await
+    }
+
+    /// The saved messages themselves, as the account reads them now.
+    pub async fn saved_messages(&self) -> Result<SavedMessages> {
+        self.get("/me/bookmarks").await
+    }
+
+    /// Saves the message. One saved already keeps its place in the list,
+    /// and without `remind_at` its reminder.
+    pub async fn save_bookmark(
+        &self,
+        message: Uuid,
+        remind_at: Option<Timestamp>,
+    ) -> Result<Bookmark> {
+        let body = match remind_at {
+            Some(at) => json!({ "remind_at": at }),
+            None => json!({}),
+        };
+        self.send(Method::PUT, &format!("/me/bookmarks/{message}"), &body)
+            .await
+    }
+
+    /// Another time for the reminder, or `None`: done, the bookmark stays.
+    pub async fn set_reminder(
+        &self,
+        message: Uuid,
+        remind_at: Option<Timestamp>,
+    ) -> Result<Bookmark> {
+        let body = json!({ "remind_at": remind_at });
+        self.send(Method::PATCH, &format!("/me/bookmarks/{message}"), &body)
+            .await
+    }
+
+    pub async fn remove_bookmark(&self, message: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/me/bookmarks/{message}"))
+            .await
+    }
+
     pub async fn add_reaction(&self, id: Uuid, emoji: &str) -> Result<Message> {
         self.send_empty(
             Method::PUT,

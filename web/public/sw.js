@@ -67,13 +67,21 @@ self.addEventListener("fetch", (event) => {
 // A voice channel's page with its chat open (GEL-511): the one fragment a
 // tap keeps (`VOICE_CHAT_FRAGMENT` in src/messages/notify.ts).
 const VOICE_CHAT = /^\/s\/[^/]+\/c\/[^/]+$/;
+// The one parameter it keeps: the message a reminder leads to (GEL-120).
+const CONVERSATION = /^\/(?:d\/[^/]+|s\/[^/]+\/c\/[^/]+)$/;
+const MESSAGE = /^[\w-]+$/;
 function notificationTarget(data) {
   try {
     const url = new URL(data.path, self.location.origin);
     if (url.origin === self.location.origin && APP_PAGE.test(url.pathname)) {
-      return url.hash === "#chat" && VOICE_CHAT.test(url.pathname)
-        ? `${url.pathname}#chat`
-        : url.pathname;
+      const message = url.searchParams.get("m") ?? "";
+      const at =
+        CONVERSATION.test(url.pathname) && MESSAGE.test(message)
+          ? `?m=${message}`
+          : "";
+      const chat =
+        url.hash === "#chat" && VOICE_CHAT.test(url.pathname) ? "#chat" : "";
+      return url.pathname + at + chat;
     }
   } catch {
     // No usable address on the notification.

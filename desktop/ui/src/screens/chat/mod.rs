@@ -11,7 +11,7 @@ mod commands;
 mod composer;
 pub(crate) mod content;
 mod context;
-mod delete_question;
+pub(crate) mod delete_question;
 mod draft_field;
 mod draft_look;
 mod emoji;
@@ -1570,6 +1570,8 @@ pub(crate) fn paint_typing(ui: &Ui, rect: Rect, text: &str, style: Option<Typing
     block.paint(ui.painter(), pos2(x, rect.center().y - 9.0));
 }
 
+#[cfg(test)]
+mod tests_bookmarks;
 #[cfg(test)]
 mod tests_edits;
 #[cfg(test)]

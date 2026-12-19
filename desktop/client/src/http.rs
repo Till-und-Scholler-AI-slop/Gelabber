@@ -254,7 +254,7 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 65] = [
+const KNOWN_CODES: [&str; 66] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -313,6 +313,7 @@ const KNOWN_CODES: [&str; 65] = [
     "gif_favourites_full",
     "scheduled_full",
     "pins_full",
+    "bookmarks_full",
     "update_required",
     "too_many_mentions",
     "name_blocked",
@@ -386,6 +387,7 @@ pub fn error_message(code: &str) -> &'static str {
         "gif_favourites_full" => auth::error_gif_favourites_full(),
         "scheduled_full" => gelabber_i18n::chat::error_scheduled_full(),
         "pins_full" => gelabber_i18n::chat::error_pins_full(),
+        "bookmarks_full" => gelabber_i18n::chat::error_bookmarks_full(),
         "update_required" => auth::error_update_required(),
         "owns_servers" => auth::error_owns_servers(),
         "export_pending" => auth::error_export_pending(),
@@ -461,6 +463,9 @@ pub struct Http {
     /// Messages can be forwarded (`message_forwards`, GEL-151); a v0.23
     /// server does not say it (remove in v0.25).
     message_forwards: Arc<AtomicBool>,
+    /// Messages can be saved for later (`bookmarks`, GEL-120); a v0.23
+    /// server does not say it (remove in v0.25).
+    bookmarks: Arc<AtomicBool>,
     update_required: Arc<RwLock<Option<Hook>>>,
     /// A sign-out the server has not confirmed yet; see [`Http::sign_out`].
     held: Arc<RwLock<Option<HeldSignOut>>>,
@@ -571,6 +576,7 @@ impl Http {
             attachment_spoilers: Arc::new(AtomicBool::new(false)),
             pins: Arc::new(AtomicBool::new(false)),
             message_forwards: Arc::new(AtomicBool::new(false)),
+            bookmarks: Arc::new(AtomicBool::new(false)),
             update_required: Arc::new(RwLock::new(None)),
             held: Arc::new(RwLock::new(None)),
             signing_out,
@@ -1244,7 +1250,7 @@ impl Http {
     }
 
     /// Session answers name the server's version (GEL-283) and what it can.
-    fn note_server(&self, answer: &serde_json::Value) {
+    pub(crate) fn note_server(&self, answer: &serde_json::Value) {
         if let Some(version) = answer.get("server_version").and_then(|v| v.as_str()) {
             self.note_server_version(version);
             let can = |what: &str| answer.get(what).and_then(|can| can.as_bool()) == Some(true);
@@ -1256,6 +1262,7 @@ impl Http {
             self.pins.store(can("pins"), Ordering::Relaxed);
             self.message_forwards
                 .store(can("message_forwards"), Ordering::Relaxed);
+            self.bookmarks.store(can("bookmarks"), Ordering::Relaxed);
         }
     }
 
@@ -1289,6 +1296,11 @@ impl Http {
     /// Whether messages can be forwarded.
     pub fn message_forwards(&self) -> bool {
         self.message_forwards.load(Ordering::Relaxed)
+    }
+
+    /// Whether messages can be saved for later.
+    pub fn can_bookmark(&self) -> bool {
+        self.bookmarks.load(Ordering::Relaxed)
     }
 
     /// The version the server named last; `None` before it named one.
@@ -1794,9 +1806,10 @@ mod tests {
         assert!(!http.attachment_spoilers());
         assert!(!http.can_pin());
         assert!(!http.message_forwards());
+        assert!(!http.can_bookmark());
         // Any other answer that carries a session, a sign-in say.
         let (login, _) = serve(answer(
-            r#"{"user":null,"csrf_token":"d","operator":false,"server_version":"0.16.1","polls":true,"attachment_removal":true,"attachment_spoilers":true,"pins":true,"message_forwards":true}"#,
+            r#"{"user":null,"csrf_token":"d","operator":false,"server_version":"0.16.1","polls":true,"attachment_removal":true,"attachment_spoilers":true,"pins":true,"message_forwards":true,"bookmarks":true}"#,
         ));
         let http = Http::new(&login).unwrap();
         runtime
@@ -1812,6 +1825,7 @@ mod tests {
         assert!(http.attachment_spoilers());
         assert!(http.can_pin());
         assert!(http.message_forwards());
+        assert!(http.can_bookmark());
     }
 
     /// A server that no longer supports this version answers `426

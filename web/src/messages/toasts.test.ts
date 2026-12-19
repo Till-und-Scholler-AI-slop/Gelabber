@@ -49,7 +49,7 @@ describe("message toast store", () => {
     const reaction = {
       ...sample,
       author: "Ada hat mit 👍 auf deine Nachricht reagiert",
-      reaction: { message: "m1", by: "Ada" },
+      about: { kind: "reaction" as const, message: "m1", by: "Ada" },
     };
     useMessageToasts.getState().push(sample);
     useMessageToasts.getState().push(reaction);
@@ -57,12 +57,18 @@ describe("message toast store", () => {
     const toasts = useMessageToasts.getState().toasts;
     expect(toasts).toHaveLength(2);
     expect(toasts[0]).toMatchObject({ preview: "nochmal", count: 2 });
-    expect(toasts[1]).toMatchObject({ reaction: { message: "m1" }, count: 1 });
+    expect(toasts[1]).toMatchObject({ about: { message: "m1" }, count: 1 });
     // Another message's reactions get a popup of their own.
     useMessageToasts
       .getState()
-      .push({ ...reaction, reaction: { message: "m2", by: "Bea" } });
+      .push({ ...reaction, about: { ...reaction.about, message: "m2" } });
     expect(useMessageToasts.getState().toasts).toHaveLength(3);
+    // So does its reminder (GEL-120).
+    useMessageToasts.getState().push({
+      ...reaction,
+      about: { ...reaction.about, kind: "reminder" },
+    });
+    expect(useMessageToasts.getState().toasts).toHaveLength(4);
   });
 
   it("pauses while pointed at or focused, and resumes with time to read", () => {

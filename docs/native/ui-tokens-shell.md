@@ -746,7 +746,7 @@ max(8, .24·d)).
 
 There are NO microphone / headphone buttons in the user panel. Mute, deafen, camera,
 share, Live and leave live in the call bar (section 10). The panel holds: profile
-button (it opens the account popover) and the settings gear. Since #570 there is no
+button (it opens the account popover), the saved messages and the settings gear. Since #570 there is no
 user-menu chevron: its entries are in the account popover.
 
 | Element | Spec |
@@ -757,10 +757,11 @@ user-menu chevron: its entries are in the account popover.
 | Avatar | 36px with presence dot (own presence for the viewed server, fallback online) and decoration; while a feedback reply is unread, the 8px accent `.unread-dot` at its top right (top and right −1px) with a 2px ring in the panel colour (`--lr-hover` while hovered or open) |
 | Name | 14px weight 600 `--lr-text`, line box 21, ellipsis |
 | Subtitle | margin-top 2; 11px `--lr-muted`, line box 16.5, ellipsis; text = "Online" / "Abwesend" / "Offline", plus `" · <status text>"` when set (`components/userPresence.ts:26-33`); while a reply is unread the button's name ends with ", neue Antwort auf dein Feedback" (sr-only) |
+| Saved (v0.24, GEL-120) | `.shell-icon-button` 30×36 left of the gear, once the account's bookmarks are read; `BookmarkIcon` 21px; title "Gespeichert"; opens the list (ui-chat §24.4). While a reminder is due: the 8px accent `.unread-dot`, 5 from the top and 2 from the right, with a 2px ring in the panel colour, and the name "Gespeichert, {n} Erinnerung(en) fällig". Folded it stands above the gear |
 | Settings | link styled `.shell-icon-button` 30×36 (height `--lr-control-md`), radius 7, `--lr-muted`, hover bg `--lr-hover` + `--lr-text`; `GearIcon` 21px; title "Einstellungen"; opens settings area "darstellung", in a call too |
 
 Geometry at 1280×800: panel x 64..287, y 744..800 (content 745..800, 55 tall).
-Profile button x 72..245. Its height is set by the TEXT, not the avatar:
+Profile button x 72..211, the saved messages x 215..245. Its height is set by the TEXT, not the avatar:
 name line box 21 (14px × 1.5) + 2 margin + subtitle line box 16.5 (11px × 1.5) = 39.5,
 + 2+2 padding = 43.5 → button y 750.75..794.25 (centred in 745..800). Avatar 36 is
 centred in it: x 74..110, y 754.5..790.5. Gear x 249..279, y 754.5..790.5. (At

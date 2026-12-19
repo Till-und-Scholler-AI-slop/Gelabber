@@ -210,6 +210,9 @@ pub fn field_message(field: &str, code: &str) -> String {
         ("send_at", "too_late") => return chat::schedule_too_late().into(),
         ("forward_of", "not_forwardable") => return chat::forward_refused().into(),
         ("forward_of", _) => return chat::forward_gone().into(),
+        // When a reminder comes (GEL-120).
+        ("remind_at", "too_soon") => return chat::schedule_too_soon().into(),
+        ("remind_at", "too_late") => return chat::bookmarks_too_late().into(),
         _ => {}
     }
     match code {
@@ -330,6 +333,7 @@ pub fn error_message(code: &str) -> &'static str {
         "gif_favourites_full" => auth::error_gif_favourites_full(),
         "scheduled_full" => chat::error_scheduled_full(),
         "pins_full" => chat::error_pins_full(),
+        "bookmarks_full" => chat::error_bookmarks_full(),
         "owns_servers" => auth::error_owns_servers(),
         "export_pending" => auth::error_export_pending(),
         "update_required" => auth::error_update_required(),
@@ -1408,6 +1412,7 @@ mod tests {
             "gif_favourites_full",
             "scheduled_full",
             "pins_full",
+            "bookmarks_full",
             "owns_servers",
             "export_pending",
             "update_required",

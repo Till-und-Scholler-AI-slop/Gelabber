@@ -36,7 +36,7 @@ export type FieldCode =
   /** A time that has to lie ahead, such as a measure's end (GEL-176). */
   | "past"
   /** A scheduled message's time under a minute or over 30 days ahead
-   * (GEL-96). */
+   * (GEL-96); a reminder's gone by or over a year ahead (GEL-120). */
   | "too_soon"
   | "too_late"
   /** A name only the operators' conversation may carry: one ending in
@@ -131,6 +131,8 @@ export type ApiErrorCode =
   | "scheduled_full"
   /** The conversation pins as many messages as it may (GEL-116). */
   | "pins_full"
+  /** As many saved messages as an account may have (GEL-120). */
+  | "bookmarks_full"
   | "accounts_full"
   | "role_hierarchy"
   | "permission_not_held"
@@ -599,6 +601,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "gif_favourites_full",
   "scheduled_full",
   "pins_full",
+  "bookmarks_full",
   "accounts_full",
   "role_hierarchy",
   "permission_not_held",

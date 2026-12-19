@@ -76,6 +76,7 @@ import { useReaction } from "./useReaction.ts";
 import { useShiftHeld } from "./shiftHeld.ts";
 import { LinkPreviews } from "./LinkPreviews.tsx";
 import {
+  BookmarkIcon,
   CloseIcon,
   ForwardIcon,
   MoreIcon,
@@ -124,6 +125,7 @@ import {
   AuthorColors,
   BanAuthor,
   ConversationPath,
+  Bookmarking,
   Pinning,
   FlagsToModerators,
   JumpTo,
@@ -475,6 +477,9 @@ function MessageRowContent({
   const conversation = useContext(ConversationPath);
   const markUnread = useMarkUnread();
   const pinning = useContext(Pinning);
+  const bookmarking = useContext(Bookmarking);
+  const mark = bookmarking?.marks.get(message.id);
+  const canSave = bookmarking !== null && !message.system && !readOnly;
   /** As its editor shows it, and every emoji of a server as `:name:`. */
   const readable = (content: string) =>
     readableEmoji(fromWire(content, members, roles, channels), serverEmoji);
@@ -526,6 +531,18 @@ function MessageRowContent({
           unpin: pinning?.pinned.has(message.id)
             ? () => pinning.set(message, false)
             : undefined,
+          save:
+            canSave && !mark ? () => bookmarking.save(message.id) : undefined,
+          unsave:
+            canSave && mark ? () => bookmarking.remove(message.id) : undefined,
+          remind:
+            canSave && !mark?.remind_at
+              ? () => bookmarking.remind(message.id)
+              : undefined,
+          changeReminder:
+            canSave && mark?.remind_at
+              ? () => bookmarking.remind(message.id)
+              : undefined,
           // Only in a pane: leaving it ends the hold (unreadHold.ts).
           markUnread: conversation
             ? () =>
@@ -859,6 +876,16 @@ function MessageRowContent({
         {sheet}
       </div>
     );
+  const savedMark = mark ? (
+    <span
+      role="img"
+      aria-label={t("bookmarks.title")}
+      title={t("bookmarks.title")}
+      className="lr-message-saved"
+    >
+      <BookmarkIcon size={12} />
+    </span>
+  ) : null;
   const poll = message.poll ? (
     <PollCard
       message={{ ...message, poll: message.poll }}
@@ -883,6 +910,7 @@ function MessageRowContent({
         onKeyDown={onKeyDown}
         {...menuHandlers}
       >
+        {savedMark}
         <span className="lr-message-gutter" aria-hidden="true">
           {sendState ? null : (
             <time dateTime={message.created_at} title={fullWhen}>
@@ -949,6 +977,7 @@ function MessageRowContent({
       onKeyDown={onKeyDown}
       {...menuHandlers}
     >
+      {savedMark}
       <Avatar name={message.author.name} url={message.author.avatar_url} />
       <div className="min-w-0 flex-1">
         {reply ? <ReplyHeader reply={reply} /> : null}

@@ -1,6 +1,7 @@
 // Contexts and handles MessagePane shares with its rows and composer.
 
 import { createContext } from "react";
+import type { Mark } from "../bookmarks/api.ts";
 import { type SendAttempt } from "../messages/pending.ts";
 import type { Message } from "../messages/types.ts";
 import type { PaletteColor } from "../servers/types.ts";
@@ -28,6 +29,16 @@ export const ConversationPath = createContext<string | null>(null);
 export const Pinning = createContext<{
   pinned: ReadonlySet<string>;
   set: (message: Message, on: boolean) => void;
+} | null>(null);
+
+/** The account's saved messages (GEL-120) by id, and how to change them; none
+ * until they are known. */
+export const Bookmarking = createContext<{
+  marks: ReadonlyMap<string, Mark>;
+  save: (messageId: string) => void;
+  remove: (messageId: string) => void;
+  /** Asks when to remind of the message. */
+  remind: (messageId: string) => void;
 } | null>(null);
 
 /** Bans the author of a message who is no member of the server any more

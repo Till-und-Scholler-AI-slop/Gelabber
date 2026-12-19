@@ -153,6 +153,8 @@ pub struct MessageToasts {
     request_seen: u64,
     /// The last reaction notice (`State::reactions_arrived`) handled.
     reaction_seen: u64,
+    /// The last due reminder (`State::reminders_arrived`) handled.
+    reminder_seen: u64,
 }
 
 /// What a toast announces.
@@ -165,29 +167,32 @@ enum Source {
     Operator,
     Live(LiveToast),
     Request(RequestToast),
-    Reaction(ReactionToast),
+    AtMessage(AtMessage),
 }
 
 impl Source {
-    /// What a burst stacks on: the reacted message for a reaction notice
-    /// (GEL-231), so it never counts as one of its conversation's
-    /// messages; else the conversation, `channel`.
+    /// What a burst stacks on: [`AtMessage::key`], so it never counts as
+    /// one of its conversation's messages; else the conversation, `channel`.
     fn key(&self, channel: Uuid) -> Uuid {
         match self {
-            Source::Reaction(r) => r.message,
+            Source::AtMessage(at) => at.key,
             _ => channel,
         }
     }
 }
 
-/// Someone reacted to the account's message (GEL-231): the toast's
-/// author line is the sentence, the picture is theirs, and a click opens
-/// the conversation at the message.
+/// A reaction to the account's message (GEL-231) or a due reminder of a
+/// saved one (GEL-120): the toast's author line is the sentence, and a
+/// click opens the conversation at the message.
 #[derive(Clone, Debug)]
-struct ReactionToast {
+struct AtMessage {
     message: Uuid,
-    /// Who reacted, for the picture's initials.
+    /// The reacted message, or the reminder itself.
+    key: Uuid,
+    /// Whose picture it has, for the initials.
     name: String,
+    /// A reminder comes once: it stays as long as a mention.
+    reminder: bool,
 }
 
 /// Someone went live (`MessageToast.live`): who, in which voice channel.
@@ -246,12 +251,13 @@ impl MessageToasts {
     fn push(&mut self, input: Incoming, now: f64) {
         // Same channel within the stack window: bump the count.
         let key = input.source.key(input.channel);
+        let long = input.mentioned || matches!(&input.source, Source::AtMessage(at) if at.reminder);
         if let Some(t) = self
             .items
             .iter_mut()
             .find(|t| t.key() == key && t.countdown.stacks(now))
         {
-            t.countdown.bump(now, input.mentioned);
+            t.countdown.bump(now, long);
             t.voice_chat = input.voice_chat;
             t.label = input.label;
             t.author = input.author;
@@ -276,7 +282,7 @@ impl MessageToasts {
             mentioned: input.mentioned,
             preview: input.preview,
             source: input.source,
-            countdown: Countdown::new(now, input.mentioned),
+            countdown: Countdown::new(now, long),
         });
         let over = self.items.len().saturating_sub(MAX);
         self.items.drain(..over);
@@ -414,9 +420,12 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
         }
     }
     // Taken while quiet too, so they do not all come once it ends.
-    let reactions = app
-        .client
-        .with_state(|s| s.reactions_since(&mut toasts.reaction_seen));
+    let (reactions, reminders) = app.client.with_state(|s| {
+        (
+            s.reactions_arrived.since(&mut toasts.reaction_seen),
+            s.reminders_arrived.since(&mut toasts.reminder_seen),
+        )
+    });
     let device = crate::platform::notify::rules::LiveDevice {
         toasts: prefs::get(ctx).message_toasts,
         desktop: false,
@@ -425,6 +434,11 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
     };
     for notice in reactions {
         if let Some(incoming) = reaction_toast(app, &notice, device, quiet) {
+            toasts.push(incoming, now);
+        }
+    }
+    for notice in reminders {
+        if let Some(incoming) = reminder_toast(app, &notice, device, quiet) {
             toasts.push(incoming, now);
         }
     }
@@ -446,22 +460,7 @@ fn reaction_toast(
         return None;
     }
     let (author, _) = rules::reaction_text(false, notice);
-    let (label, voice_chat) = match notice.server {
-        None => (chat::toast_direct_message().to_owned(), false),
-        Some(server) => app.client.with_state(|s| {
-            let detail = s.detail(server);
-            let found = detail.and_then(|d| d.channels.iter().find(|c| c.id == notice.channel));
-            let voice_chat = found.is_some_and(|c| c.kind == ChannelKind::Voice);
-            let place = found.map_or_else(
-                || chat::toast_channel().to_owned(),
-                |c| channel_label(&c.name, voice_chat),
-            );
-            (
-                with_server(&place, detail.map(|d| d.server.name.as_str())),
-                voice_chat,
-            )
-        }),
-    };
+    let (label, voice_chat) = place(app, notice.server, notice.channel);
     Some(Incoming {
         channel: notice.channel,
         server: notice.server.unwrap_or_default(),
@@ -472,11 +471,68 @@ fn reaction_toast(
         avatar: notice.from.avatar_url.clone(),
         mentioned: false,
         preview: notice.excerpt.clone(),
-        source: Source::Reaction(ReactionToast {
+        source: Source::AtMessage(AtMessage {
             message: notice.message,
+            key: notice.message,
             name: notice.from.name.clone(),
+            reminder: false,
         }),
     })
+}
+
+/// A due reminder (GEL-120) as a popup, also while its conversation is on
+/// screen.
+fn reminder_toast(
+    app: &AppCtx,
+    notice: &gelabber_client::ReminderNotice,
+    device: crate::platform::notify::rules::LiveDevice,
+    quiet: bool,
+) -> Option<Incoming> {
+    use crate::platform::notify::rules;
+    let (toast, _) = rules::reminder_decision(device, quiet);
+    if !toast {
+        return None;
+    }
+    let (author, preview) = rules::reminder_text(false, notice);
+    let (label, _) = place(app, notice.server, notice.channel);
+    Some(Incoming {
+        channel: notice.channel,
+        server: notice.server.unwrap_or_default(),
+        dm: notice.server.is_none(),
+        voice_chat: notice.voice_chat,
+        label,
+        author,
+        avatar: notice.from.avatar_url.clone(),
+        mentioned: false,
+        preview,
+        source: Source::AtMessage(AtMessage {
+            message: notice.message,
+            key: notice.id,
+            name: notice.from.shown_name().to_owned(),
+            reminder: true,
+        }),
+    })
+}
+
+/// Where a message is, as its popup names it, and whether that is a voice
+/// channel's chat.
+fn place(app: &AppCtx, server: Option<Uuid>, channel: Uuid) -> (String, bool) {
+    match server {
+        None => (chat::toast_direct_message().to_owned(), false),
+        Some(server) => app.client.with_state(|s| {
+            let detail = s.detail(server);
+            let found = detail.and_then(|d| d.channels.iter().find(|c| c.id == channel));
+            let voice_chat = found.is_some_and(|c| c.kind == ChannelKind::Voice);
+            let place = found.map_or_else(
+                || chat::toast_channel().to_owned(),
+                |c| channel_label(&c.name, voice_chat),
+            );
+            (
+                with_server(&place, detail.map(|d| d.server.name.as_str())),
+                voice_chat,
+            )
+        }),
+    }
 }
 
 /// The friend and message requests since `seen` (GEL-242): "{name} hat
@@ -965,7 +1021,7 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
                     crate::screens::shell::operator_messages::paint_mark(ui, avatar);
                 } else {
                     let name = match &toast.source {
-                        Source::Reaction(r) => &r.name,
+                        Source::AtMessage(at) => &at.name,
                         _ => &toast.author,
                     };
                     common::avatar(
@@ -1092,9 +1148,8 @@ pub fn show(ui: &Ui, app: &mut AppCtx, toasts: &mut MessageToasts) {
     }
     if let Some(t) = opened {
         toasts.items.retain(|x| x.id != t.id);
-        // A reaction's opens at the message.
         let at = match &t.source {
-            Source::Reaction(r) => format!("?m={}", r.message),
+            Source::AtMessage(at) => format!("?m={}", at.message),
             _ => String::new(),
         };
         if let Source::Request(request) = t.source {
@@ -1270,9 +1325,11 @@ mod tests {
         let a = Uuid::from_u128(1);
         t.push(incoming(a), 0.0);
         let reaction = || Incoming {
-            source: Source::Reaction(ReactionToast {
+            source: Source::AtMessage(AtMessage {
                 message: Uuid::from_u128(9),
+                key: Uuid::from_u128(9),
                 name: "Ada".into(),
+                reminder: false,
             }),
             ..incoming(a)
         };
@@ -1328,6 +1385,41 @@ mod tests {
         let label = popup(&h).unwrap();
         click_role(&mut h, Role::Button, &label);
         wait_for_path(&mut h, &format!("/d/{chat}"));
+    }
+
+    /// GEL-120: a due reminder pops up with whose message it is, also over
+    /// its own conversation.
+    #[test]
+    fn a_due_reminder_pops_up_over_its_own_conversation() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::{By, NodeT, Queryable};
+        use serde_json::json;
+
+        use crate::app::testkit::{ALLGEMEIN, FakeApi, HOME, launcher, wait_for, workspace};
+        use crate::platform::paths::testing::TempConfig;
+
+        let _config = TempConfig::new("reminder-popup");
+        let api = FakeApi::with_gateway(true, |method, path, _| workspace(method, path));
+        let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for(&mut h, "the channel's topic", |_| {
+            api.gateway.subscribed(HOME, Some(ALLGEMEIN))
+        });
+        api.gateway.push(json!({"op": "bm", "n": {
+            "id": "00000000-0000-4000-8000-0000000000b1",
+            "message": "00000000-0000-4000-8000-0000000000b2",
+            "channel": ALLGEMEIN,
+            "server": HOME,
+            "from": {"id": "00000000-0000-4000-8000-0000000000b3", "name": "Ada",
+                     "avatar_url": null},
+            "excerpt": "hallo zusammen",
+            "at": "2026-12-17T10:00:00Z"}}));
+        wait_for(&mut h, "the popup", |h| {
+            h.query_all(By::new().role(Role::Button))
+                .filter_map(|n| n.accesskit_node().label())
+                .any(|l| {
+                    l.contains("Erinnerung: Nachricht von Ada") && l.contains("hallo zusammen")
+                })
+        });
     }
 
     #[test]

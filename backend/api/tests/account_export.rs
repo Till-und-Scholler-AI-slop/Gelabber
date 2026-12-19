@@ -296,6 +296,9 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let saved = format!("/api/me/bookmarks/{}", id_of(&bobs));
+    let res = ada.send(Method::PUT, &saved, Some(json!({}))).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
 
     ada.befriend(bob.user_id()).await;
     let res = ada
@@ -361,6 +364,7 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
         dm_file.as_str(),
         "reactions.json",
         "poll_votes.json",
+        "bookmarks.json",
         "feedback.json",
         "operator_messages.json",
     ];
@@ -470,6 +474,12 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
         json_entry(&entries, "reactions.json"),
         json!([{ "message_id": id_of(&bobs), "channel_id": channel_id, "emoji": "👍" }])
     );
+
+    let saved = json_entry(&entries, "bookmarks.json");
+    assert_eq!(saved.as_array().unwrap().len(), 1, "{saved}");
+    assert_eq!(saved[0]["message_id"], id_of(&bobs).as_str());
+    assert_eq!(saved[0]["channel_id"], channel_id.as_str());
+    assert!(saved[0]["remind_at"].is_null() && saved[0]["created_at"].is_string());
 }
 
 #[sqlx::test]
@@ -721,6 +731,7 @@ async fn the_archive_holds_only_the_chosen_parts(pool: PgPool) {
         (
             "messages",
             vec![
+                "bookmarks.json".to_owned(),
                 format!("messages/servers/{server_id}/{channel_id}.json"),
                 "poll_votes.json".to_owned(),
                 "reactions.json".to_owned(),

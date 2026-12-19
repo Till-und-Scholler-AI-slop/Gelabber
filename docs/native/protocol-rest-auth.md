@@ -176,6 +176,7 @@ Every answer of the API (v0.17) carries its request's id in the `x-request-id` h
 | `gif_favourites_full` | 409 | You already have 100 favourite GIFs. Remove one first. | v0.23: `auth` `error.gifFavouritesFull` |
 | `scheduled_full` | 409 | You already have 25 scheduled messages. Send or delete one first. | v0.23 (§6.3a): `chat` `error.scheduledFull` |
 | `pins_full` | 409 | This channel already has 50 pinned messages. Unpin one first. | v0.24 (§6.3b): `chat` `error.pinsFull` |
+| `bookmarks_full` | 409 | You can save up to 500 messages. Remove some first. | v0.24 (§6.3c): `chat` `error.bookmarksFull` |
 | `accounts_full` | 409 | As many accounts as allowed are signed in here. | v0.22 (GEL-281, §2.6): `shell` `accounts.full` |
 | `update_required` | 426 | v0.15 (GEL-419): the desktop app is older than the server supports (§2.4); `message` is in the request's `Accept-Language` (`de` without one), since older apps show it as it is: "Diese Version der Gelabber-App ist zu alt für diesen Server. Bitte lade die neue Version herunter." / "This version of the Gelabber app is too old for this server. Please download the new version." | The app shows one notice "Update nötig" with the download link in place of its pages |
 | `role_hierarchy` | 403 | This role or member is ranked at or above your highest role. | v0.19 (GEL-317, §4.2a): `auth` `error.roleHierarchy` |
@@ -278,7 +279,7 @@ Browser-only machinery that a native client does **not** need: the `localStorage
 
 ### 2.2 Auth endpoints
 
-`SessionResponse` (`auth/mod.rs:178-182`): `{ "user": User | null, "csrf_token": string, "operator": bool, "server_version": string, "polls": true, "attachment_removal": true, "attachment_spoilers": true, "pins": true, "message_forwards": true }`. `polls` (v0.23, GEL-90) says that the server has polls (§6.5); a v0.22 server omits it, and the clients then offer none (remove in v0.24). `attachment_removal` (v0.24, GEL-108) says that an edit takes `remove_attachment_ids` (§6.3); a v0.23 server omits it and ignores the ids, and the desktop app then offers no removal (remove in v0.25). `attachment_spoilers` (v0.24, GEL-112) says the same of the field of that name; without it the desktop app offers no spoiler mark (remove in v0.25). `pins` (v0.24, GEL-116) says that the server has pinned messages (§6.3b); a v0.23 server omits it, and the desktop app then shows no pin list, menu entry or role switch (remove in v0.25). `message_forwards` (v0.24, GEL-151) says that a message can be sent with `forward_of` (§6.3); without it the desktop app offers no "Weiterleiten" (remove in v0.25). `server_version` (v0.15, GEL-283) is the server's version (`0.15.0`), signed out too; servers older than v0.15 omit it, and the clients then show nothing. The web client offers a reload when it differs from its own version and puts a card in place of the page when it is older than the server's previous minor version; the desktop app says which side has to update when they are more than one minor version apart. `operator` (v0.10) is `true` when the signed-in account is an instance operator (`API_OPERATOR_EMAILS`; with account mail on, only once its address is confirmed); the clients then offer "Betrieb" (§4.6). Servers older than v0.10 omit it: read a missing key as `false`. The `202` register answer has no `operator`.
+`SessionResponse` (`auth/mod.rs:178-182`): `{ "user": User | null, "csrf_token": string, "operator": bool, "server_version": string, "polls": true, "attachment_removal": true, "attachment_spoilers": true, "pins": true, "message_forwards": true, "bookmarks": true }`. `polls` (v0.23, GEL-90) says that the server has polls (§6.5); a v0.22 server omits it, and the clients then offer none (remove in v0.24). `attachment_removal` (v0.24, GEL-108) says that an edit takes `remove_attachment_ids` (§6.3); a v0.23 server omits it and ignores the ids, and the desktop app then offers no removal (remove in v0.25). `attachment_spoilers` (v0.24, GEL-112) says the same of the field of that name; without it the desktop app offers no spoiler mark (remove in v0.25). `pins` (v0.24, GEL-116) says that the server has pinned messages (§6.3b); a v0.23 server omits it, and the desktop app then shows no pin list, menu entry or role switch (remove in v0.25). `message_forwards` (v0.24, GEL-151) says that a message can be sent with `forward_of` (§6.3); without it the desktop app offers no "Weiterleiten" (remove in v0.25). `bookmarks` (v0.24, GEL-120) says that messages can be saved for later (§6.3c); without it the desktop app shows nothing of them (remove in v0.25). `server_version` (v0.15, GEL-283) is the server's version (`0.15.0`), signed out too; servers older than v0.15 omit it, and the clients then show nothing. The web client offers a reload when it differs from its own version and puts a card in place of the page when it is older than the server's previous minor version; the desktop app says which side has to update when they are more than one minor version apart. `operator` (v0.10) is `true` when the signed-in account is an instance operator (`API_OPERATOR_EMAILS`; with account mail on, only once its address is confirmed); the clients then offer "Betrieb" (§4.6). Servers older than v0.10 omit it: read a missing key as `false`. The `202` register answer has no `operator`.
 `User` (`auth/user.rs:11-38`, flattened card): see §3.1.
 
 | Method & path | Web caller | Request | Success | Errors |
@@ -541,7 +542,7 @@ While an export is `pending` or `running`, clients poll `GET /api/me/export` (th
 **Archive layout.** `README.txt` is always there; the other entries follow `ExportOptions`:
 
 - `account`: `account.json`, `profile/`, `feedback.json`, `operator_messages.json`
-- `messages`: `messages/`, `scheduled_messages.json` (v0.23, only if there are any), `reactions.json`, `poll_votes.json` (v0.23)
+- `messages`: `messages/`, `scheduled_messages.json` (v0.23, only if there are any), `reactions.json`, `poll_votes.json` (v0.23), `bookmarks.json` (v0.24)
 - `files`: `files/`, `feedback/`
 - `servers`: `servers/`
 
@@ -572,6 +573,8 @@ scheduled_messages.json                     v0.23: { messages: [ {id, channel_id
                                               reply_to, attachments} ] } as in §6.3a, attachments as in a channel file
 reactions.json                              [ {message_id, channel_id, emoji} ]
 poll_votes.json                             [ {message_id, channel_id, answer, created_at} ]                 v0.23
+bookmarks.json                              [ {message_id, channel_id | null, remind_at | null, created_at} ]
+                                            v0.24, newest first; channel_id null: the message is deleted
 files/<attachment-id>/<file name>           every file the person sent with a message or scheduled
 feedback.json                               the person's feedback with the replies to it (below)
 feedback/<feedback-id>.<ext>                the image of a feedback entry; ext png | jpg | webp from the stored type
@@ -1120,6 +1123,28 @@ Every change, one by the worker included, sends `{"op":"sc"}` to the account's s
 
 `unseen`: someone else pinned a message since the account last called `…/pins/seen` (never called: any pin by someone else). The clients show it as a dot on the pin icon. Deleting a message removes its pin. A message only its sender sees (GEL-21) can be pinned by its sender; the other side sees neither message nor pin, and it does not count towards their 50. Changes go out as `pin` (protocol-gateway §3).
 
+### 6.3c Messages saved for later (v0.24, GEL-120, `messages/bookmarks.rs`)
+
+Only the account itself reads its bookmarks. A server before v0.24 does not say `bookmarks` in the session answer (§2.2) and has no such route.
+
+`Mark`: `{"message_id": uuid, "remind_at": ts | null, "due": bool}`. `due`: the reminder went out and is not done yet.
+
+| Route | Body | Answer | Errors |
+|---|---|---|---|
+| `GET /api/me/bookmarks/marks` | — | `200 {"marks": Mark[]}`, the newest bookmark first | 401 |
+| `GET /api/me/bookmarks` | — | `200 {"bookmarks": [Mark & {created_at: ts, saved: Saved \| null}]}`, the newest first, no pages | 401 |
+| `PUT /api/me/bookmarks/{message_id}` | `{remind_at?: ts}` | `200 Mark`. A message saved already keeps its place in the list, and without `remind_at` its reminder | `404` the account cannot read the message; `422 remind_at: too_soon` (past) or `too_late` (more than 366 days ahead), both with a minute of slack; `409 bookmarks_full` at the 501st |
+| `PATCH /api/me/bookmarks/{message_id}` | `{remind_at: ts \| null}`; `null`: done, the bookmark stays | `200 Mark` | `404` not saved; `422` as above |
+| `DELETE /api/me/bookmarks/{message_id}` | — | `204`, also if it is not saved | 401 |
+
+`Saved`: `{"message": Message, "server_id", "server_name", "channel_name", "channel_kind": "text" | "voice" | "dm", "peer": Author | null}`; a DM has no server and channel name, and `peer` is its other person. The server keeps no copy of the message. Each read checks what the account may read now, by the rules of `GET …/messages`; `saved` is `null` for a message that was deleted or that the account no longer sees. Nothing is sent when that happens, so a client reads the list again when it opens it and keeps none.
+
+A worker looks every two seconds for reminders whose time has come. It marks one as due before it sends anything, so a reminder goes out at most once, also after a restart. If the account still reads the message, the frame `bm` carries a notice (protocol-gateway §3) and a push goes out. Otherwise the bookmark only becomes due.
+
+The push respects Do Not Disturb, a page in front and a device's switch for pushes. The mute of the conversation and the kinds of §8 do not hold it back, since the account asked for it. Title "Reminder: message from {name}", text the excerpt; with `hide_content` the title is "Reminder of a saved message" and the text empty. Its tag is the notice's `id`, its path the conversation's with `?m={message}`.
+
+Every change, one by the worker included, sends `{"op":"bm"}` to the account's sockets.
+
 ### 6.4 Search and context (`messages/search.rs`, `messages/workflows.rs`; web `messages/search.ts`)
 
 | Method & path | Request | Success | Errors |
@@ -1493,6 +1518,9 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | POST | /api/auth/sessions/revoke-others | yes (v0.15) | 2.4 |
 | DELETE | /api/me | yes (v0.10) | 3.4 |
 | GET, POST | /api/me/export | yes (v0.10) | 3.4 |
+| GET | /api/me/bookmarks | yes (v0.24) | 6.3c |
+| GET | /api/me/bookmarks/marks | yes (v0.24) | 6.3c |
+| PUT, PATCH, DELETE | /api/me/bookmarks/{message_id} | yes (v0.24) | 6.3c |
 | GET, POST | /api/me/scheduled | yes (v0.23) | 6.3a |
 | PATCH, DELETE | /api/me/scheduled/{id} | yes (v0.23) | 6.3a |
 | POST | /api/me/scheduled/{id}/send | yes (v0.23) | 6.3a |

@@ -105,6 +105,24 @@ pub fn reacted(locale: Locale, who: &str, emoji: &str, others: i64) -> String {
     }
 }
 
+/// A due reminder of a saved message (GEL-120), by who wrote it. The pages
+/// and the desktop app say the same.
+pub fn reminder_of(locale: Locale, author: &str) -> String {
+    match locale {
+        Locale::De => format!("Erinnerung: Nachricht von {author}"),
+        Locale::En => format!("Reminder: message from {author}"),
+    }
+}
+
+/// The same for an account that hides the content of its notifications
+/// (#268).
+pub fn reminder_due(locale: Locale) -> &'static str {
+    match locale {
+        Locale::De => "Erinnerung an eine gespeicherte Nachricht",
+        Locale::En => "Reminder of a saved message",
+    }
+}
+
 /// A poll as a push previews it (GEL-90): as `row.poll` in both clients.
 pub fn poll(locale: Locale, question: &str) -> String {
     match locale {

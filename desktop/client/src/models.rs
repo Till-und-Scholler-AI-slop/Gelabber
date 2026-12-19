@@ -2406,6 +2406,49 @@ impl Pins {
     }
 }
 
+/// A message the account saved for later (GEL-120), without its content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct Bookmark {
+    pub message_id: Uuid,
+    pub remind_at: Option<Timestamp>,
+    /// The reminder went out and is not done yet.
+    pub due: bool,
+}
+
+/// `GET /api/me/bookmarks/marks`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Bookmarks {
+    #[serde(deserialize_with = "lenient_list")]
+    pub marks: Vec<Bookmark>,
+}
+
+/// `GET /api/me/bookmarks`: the newest bookmark first.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SavedMessages {
+    #[serde(deserialize_with = "lenient_list")]
+    pub bookmarks: Vec<SavedRow>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SavedRow {
+    #[serde(flatten)]
+    pub bookmark: Bookmark,
+    /// None: deleted, or the account no longer sees it.
+    pub saved: Option<SavedMessage>,
+}
+
+/// A saved message as the account reads it now, and where it is. A DM has
+/// no server and names its other person.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SavedMessage {
+    pub message: Message,
+    pub server_id: Option<Uuid>,
+    pub server_name: Option<String>,
+    pub channel_name: Option<String>,
+    pub channel_kind: ChannelKind,
+    pub peer: Option<Author>,
+}
+
 /// `GET /api/channels/{id}/messages/{message_id}/context`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MessageContext {
@@ -3824,6 +3867,27 @@ pub struct ReactionNotice {
     pub at: Timestamp,
 }
 
+/// A reminder of a saved message is due (`bm`, GEL-120). The server sends
+/// it once, after checking that the account still reads the message.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReminderNotice {
+    /// This reminder's own; its push has the same tag.
+    pub id: Uuid,
+    pub message: Uuid,
+    pub channel: Uuid,
+    /// None in a direct message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<Uuid>,
+    /// `channel` is a voice channel: its chat has the message.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub voice_chat: bool,
+    /// Who wrote the message.
+    pub from: Author,
+    /// The message as a push previews it, in the account's language.
+    pub excerpt: String,
+    pub at: Timestamp,
+}
+
 /// A new official message as the gateway frame `om` carries it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OperatorMessageArrived {
@@ -4230,6 +4294,17 @@ pub enum ServerFrame {
     /// The account's scheduled messages changed (GEL-96): fetch them.
     #[serde(rename = "sc")]
     Scheduled,
+    /// The account's bookmarks changed (GEL-120): fetch them. With `n` a
+    /// reminder is due.
+    #[serde(rename = "bm")]
+    Bookmarks {
+        #[serde(
+            default,
+            deserialize_with = "lenient_opt",
+            skip_serializing_if = "Option::is_none"
+        )]
+        n: Option<ReminderNotice>,
+    },
     /// What waits for the operators changed (GEL-172): fetch
     /// `/operator` again. Only operator accounts get it.
     #[serde(rename = "oc")]

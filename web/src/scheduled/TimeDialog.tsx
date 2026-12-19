@@ -1,4 +1,5 @@
-// The date and time a message is scheduled for, or moved to.
+// The date and time a message is scheduled for, or moved to, and the same
+// form for a reminder (bookmarks/ReminderDialog.tsx).
 
 import { useId, useState, type FormEvent } from "react";
 
@@ -23,20 +24,53 @@ type TimeDialogProps = {
   onConfirm: (sendAt: Date) => void;
 };
 
-export function TimeDialog({ open, onClose, title, ...form }: TimeDialogProps) {
+export function TimeDialog({
+  open,
+  onClose,
+  onConfirm,
+  title,
+  ...form
+}: TimeDialogProps) {
   return (
     <Modal open={open} onClose={onClose} title={title}>
-      {open ? <TimeForm onClose={onClose} {...form} /> : null}
+      {open ? (
+        <TimeForm
+          {...form}
+          field="send_at"
+          autoFocus
+          onClose={onClose}
+          onConfirm={(sendAt) => {
+            onClose();
+            onConfirm(sendAt);
+          }}
+        />
+      ) : null}
     </Modal>
   );
 }
 
-function TimeForm({
+export function TimeForm({
+  field,
+  latest = LATEST_MS,
+  autoFocus,
+  pending,
   onClose,
   confirmLabel,
   current,
   onConfirm,
-}: Omit<TimeDialogProps, "open" | "title">) {
+}: {
+  /** As the server names it, for what is wrong with the time. */
+  field: "send_at" | "remind_at";
+  /** How far ahead the time may be, in ms. */
+  latest?: number;
+  autoFocus?: boolean;
+  pending?: boolean;
+  onClose: () => void;
+  confirmLabel: string;
+  /** Where it starts, if that is still ahead. */
+  current?: string;
+  onConfirm: (at: Date) => void;
+}) {
   const t = useT(chat);
   const tc = useT(common);
   const id = useId();
@@ -49,13 +83,12 @@ function TimeForm({
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const at = fromLocalDateTime(value);
-    const problem = timeProblem(at, Date.now());
+    const problem = timeProblem(at, Date.now(), latest);
     if (at === null || problem) {
-      setError(fieldMessage("send_at", problem ?? "too_soon"));
+      setError(fieldMessage(field, problem ?? "too_soon"));
       document.getElementById(id)?.focus();
       return;
     }
-    onClose();
     onConfirm(at);
   };
   return (
@@ -64,9 +97,9 @@ function TimeForm({
         id={id}
         label={t("schedule.when")}
         type="datetime-local"
-        autoFocus
+        autoFocus={autoFocus}
         min={localDateTime(new Date(opened.getTime() + EARLIEST_MS))}
-        max={localDateTime(new Date(opened.getTime() + LATEST_MS))}
+        max={localDateTime(new Date(opened.getTime() + latest))}
         value={value}
         onChange={(event) => {
           setValue(event.target.value);
@@ -76,7 +109,7 @@ function TimeForm({
       />
       <div className="flex justify-end gap-2">
         <GhostButton onClick={onClose}>{tc("cancel")}</GhostButton>
-        <Button type="submit" variant="primary">
+        <Button type="submit" variant="primary" pending={pending}>
           {confirmLabel}
         </Button>
       </div>

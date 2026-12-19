@@ -831,7 +831,7 @@ fn mark_unread_holds_the_lists_own_mark_read() {
 
 #[test]
 fn menu_entries_follow_what_was_clicked() {
-    use super::{MenuEntry::*, MenuRights, menu_entries, row};
+    use super::{MenuEntry::*, MenuRights, menu_entries, overlays::Saved, row};
     let on = |link: Option<&str>, selection: Option<&str>| row::MenuTarget {
         link: link.map(str::to_owned),
         selection: selection.map(str::to_owned),
@@ -921,6 +921,33 @@ fn menu_entries_follow_what_was_clicked() {
             }
         ),
         [Reply, CopyText, CopyMessageLink, MarkUnread, Report]
+    );
+    // Saving for later and a reminder (GEL-120), by what it has already.
+    let saving = |saved| {
+        let rights = MenuRights {
+            saved: Some(saved),
+            mark_unread: true,
+            ..text
+        };
+        menu_entries(&on(None, None), rights)
+    };
+    assert_eq!(
+        saving(Saved::No),
+        [CopyText, CopyMessageLink, Save, Remind, MarkUnread]
+    );
+    assert_eq!(
+        saving(Saved::Bookmark),
+        [CopyText, CopyMessageLink, Unsave, Remind, MarkUnread]
+    );
+    assert_eq!(
+        saving(Saved::Reminder),
+        [
+            CopyText,
+            CopyMessageLink,
+            Unsave,
+            ChangeReminder,
+            MarkUnread
+        ]
     );
     // "Reaktionen ansehen" once someone reacted (GEL-100).
     assert_eq!(

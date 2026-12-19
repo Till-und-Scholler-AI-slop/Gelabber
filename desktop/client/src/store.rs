@@ -2,6 +2,7 @@
 //! ([`crate::Client::state`]). Only the client runtime writes it; the
 //! reducers here are pure so they are tested without a server.
 
+mod arrivals;
 mod badges;
 mod history;
 mod live;
@@ -9,10 +10,10 @@ mod mentions;
 mod operator;
 mod outgoing;
 mod presence;
-mod reactions;
 mod requests;
 mod voice;
 
+pub use arrivals::Arrivals;
 pub use history::{ChannelMessages, excerpt};
 pub use live::{LIVE_NOTICE_COOLDOWN_MS, LIVE_ROSTER_GRACE_MS, LiveStart, LiveStarts};
 pub use mentions::{MentionRead, Mentions};
@@ -22,7 +23,6 @@ pub use outgoing::{
     connection_lost, rejected_uploads,
 };
 pub use presence::{MemberGroup, MemberHeading};
-pub use reactions::ReactionArrival;
 pub use requests::{RequestArrival, RequestKind};
 
 use std::collections::HashMap;
@@ -76,6 +76,18 @@ impl PartialEq for ApiError {
     }
 }
 
+/// The messages saved for later, while their list is open: what can be
+/// read of them changes without a frame, so none is kept for later.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum SavedView {
+    #[default]
+    Closed,
+    /// Open and not read yet.
+    Loading,
+    /// The newest bookmark first.
+    Shown(Vec<SavedRow>),
+}
+
 /// What the user looks at; drives topics, read marks and badges.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct View {
@@ -116,6 +128,10 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "delete" => chat::delete_failed(),
         "pin" => chat::pins_not_pinned(),
         "unpin" => chat::pins_not_unpinned(),
+        "bookmark" => chat::bookmarks_not_saved(),
+        "unbookmark" => chat::bookmarks_not_removed(),
+        // No `reminder`: setting one fails in its dialog.
+        "reminder_done" => chat::bookmarks_reminder_not_done(),
         "react" => chat::reactions_not_saved(),
         "react_remove" => chat::reactions_not_removed(),
         "poll_vote" => polls::vote_failed(),
@@ -385,6 +401,13 @@ pub struct State {
     /// The number of the last read of a conversation's pins: an earlier
     /// one answered late is dropped.
     pub(crate) pin_reads: HashMap<Uuid, u64>,
+    /// The messages the account saved for later (GEL-120); `None` until
+    /// read, and from a server that has none: nothing of them shows then.
+    pub bookmarks: Option<HashMap<Uuid, Bookmark>>,
+    pub saved: SavedView,
+    /// Numbered reads of both, as for `scheduled`.
+    pub(crate) bookmark_reads_sent: u64,
+    pub(crate) bookmark_read_written: u64,
     /// What [`crate::Client::schedule_message`] has on its way, by
     /// conversation, or why the last one failed.
     pub scheduling: HashMap<Uuid, PendingMessage>,
@@ -533,7 +556,10 @@ pub struct State {
     /// The reactions to the account's messages the gateway announced
     /// (`rx`, GEL-231), oldest first, for the popup and the system
     /// notification; each consumer keeps the last `seq` it handled.
-    pub reactions_arrived: Vec<ReactionArrival>,
+    pub reactions_arrived: Arrivals<ReactionNotice>,
+    /// The due reminders of saved messages (`bm` with `n`, GEL-120), as
+    /// `reactions_arrived`.
+    pub reminders_arrived: Arrivals<ReminderNotice>,
     /// Bumped by every `oc` and every recovery after a (re)connect: the
     /// operator counts on screen read themselves again (GEL-172).
     pub operator_changes: u64,

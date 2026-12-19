@@ -23,7 +23,7 @@ const SMALL: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
 
 /// The message's first lines as plain text, spoilers masked; what it is
 /// where it has no text, and empty for files alone.
-pub(super) fn excerpt(
+pub(crate) fn excerpt(
     message: &Message,
     names: &HashMap<String, String>,
     channels: &Channels,

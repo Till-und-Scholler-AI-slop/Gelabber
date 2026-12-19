@@ -5,6 +5,8 @@ import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import {
   BanIcon,
+  BookmarkIcon,
+  ClockIcon,
   CopyIcon,
   DownloadIcon,
   ExternalIcon,
@@ -48,6 +50,14 @@ export type MessageActions = {
    * its pin away. */
   pin?: () => void;
   unpin?: () => void;
+  /** Saves the message for later (GEL-120), or takes it out of the saved
+   * ones; for the account alone. */
+  save?: () => void;
+  unsave?: () => void;
+  /** Asks when to remind of the message. */
+  remind?: () => void;
+  /** The same for one that has a reminder. */
+  changeReminder?: () => void;
   /** The conversation unread again from this message on (GEL-225). */
   markUnread?: () => void;
   /** To the server's moderators (GEL-136): someone else's message in a
@@ -67,11 +77,11 @@ const toast = ({ text, failed }: Copied) =>
 /**
  * The entries: a row of quick reactions, what the pressed picture offers
  * (`image`, GEL-132), then reply, forward, edit, view the reactions, copy
- * the text and the link, pin, mark unread, then flag, report, ban the author
- * and delete last. `mine` marks the reactions the viewer already gave;
- * picking one of those takes it back. `link` is where the pressed link goes
- * whose text is its own (GEL-333). Every entry closes the menu through
- * `onDone`.
+ * the text and the link, pin, save, remind, mark unread, then flag, report,
+ * ban the author and delete last. `mine` marks the reactions the viewer
+ * already gave; picking one of those takes it back. `link` is where the
+ * pressed link goes whose text is its own (GEL-333). Every entry closes the
+ * menu through `onDone`.
  */
 export function MessageActionItems({
   actions,
@@ -194,6 +204,14 @@ export function MessageActionItems({
       )}
       {row(t("menu.pin"), <PinIcon size={18} />, actions.pin)}
       {row(t("menu.unpin"), <PinIcon size={18} />, actions.unpin)}
+      {row(t("bookmarks.save"), <BookmarkIcon size={18} />, actions.save)}
+      {row(t("bookmarks.unsave"), <BookmarkIcon size={18} />, actions.unsave)}
+      {row(t("bookmarks.remindMe"), <ClockIcon size={18} />, actions.remind)}
+      {row(
+        t("bookmarks.changeReminder"),
+        <ClockIcon size={18} />,
+        actions.changeReminder,
+      )}
       {row(t("menu.markUnread"), <UnreadIcon size={18} />, actions.markUnread)}
       {actions.flag || actions.report || actions.banAuthor || actions.remove ? (
         <hr className="lr-message-menu-divider" />

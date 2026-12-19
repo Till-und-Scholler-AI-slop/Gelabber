@@ -1677,6 +1677,20 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   margin: 0;
   box-shadow: 0 0 0 2px var(--lr-panel);
 }
+/* Saved messages (GEL-120): a reminder is due. */
+.user-panel-saved {
+  position: relative;
+}
+.user-panel-saved > .unread-dot {
+  position: absolute;
+  top: 5px;
+  right: 2px;
+  margin: 0;
+  box-shadow: 0 0 0 2px var(--lr-panel);
+}
+.user-panel-saved:hover > .unread-dot {
+  box-shadow: 0 0 0 2px var(--lr-hover);
+}
 .user-panel-profile:hover .user-panel-avatar > .unread-dot,
 .user-panel-profile[aria-expanded="true"] .user-panel-avatar > .unread-dot {
   box-shadow: 0 0 0 2px var(--lr-hover);

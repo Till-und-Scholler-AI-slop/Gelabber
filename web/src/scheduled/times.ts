@@ -43,11 +43,16 @@ export function suggestedTime(now: Date): Date {
   return new Date(at.getTime() + (past === 0 ? 0 : HOUR - past));
 }
 
-/** The code with which the server refuses the time; null when it takes it. */
-export function timeProblem(at: Date | null, now: number): FieldCode | null {
+/** The code with which the server refuses the time; null when it takes it.
+ * `latest`: how far ahead it may be. */
+export function timeProblem(
+  at: Date | null,
+  now: number,
+  latest = LATEST_MS,
+): FieldCode | null {
   const ahead = at === null ? 0 : at.getTime() - now;
   if (ahead < EARLIEST_MS) return "too_soon";
-  return ahead > LATEST_MS ? "too_late" : null;
+  return ahead > latest ? "too_late" : null;
 }
 
 /** "Heute, 15:02", "Morgen, 09:00", else "Mo., 21. Dez., 09:00". */

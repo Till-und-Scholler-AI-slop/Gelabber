@@ -260,6 +260,12 @@ impl Client {
             ServerFrame::MessageRequests { n } => self.dm_requests_changed(n),
             ServerFrame::Blocks => self.blocks_changed(),
             ServerFrame::Scheduled => self.load_scheduled(),
+            ServerFrame::Bookmarks { n } => {
+                if let Some(notice) = n {
+                    self.write(|s| s.reminders_arrived.push(notice));
+                }
+                self.load_bookmarks();
+            }
             ServerFrame::Notifiers { front, native } => {
                 self.write(|s| s.notifiers = Notifiers { front, native });
             }
@@ -267,7 +273,7 @@ impl Client {
             ServerFrame::OperatorNotice => self.load_notice(),
             ServerFrame::OperatorMessages { m } => self.operator_messages_changed(m),
             ServerFrame::OperatorCounts => self.write(|s| s.operator_changes += 1),
-            ServerFrame::Reaction(notice) => self.write(|s| s.reaction_arrive(notice)),
+            ServerFrame::Reaction(notice) => self.write(|s| s.reactions_arrived.push(notice)),
             ServerFrame::VoiceMoved { .. } => self.voice_moved(),
             ServerFrame::VoiceRemoved { s, c, to } => self.voice_removed(s, c, to),
             _ => {}
@@ -442,6 +448,8 @@ impl Client {
         self.load_report_notices();
         // Likewise `sc`: scheduled messages went out or failed (GEL-96).
         self.load_scheduled();
+        // And `bm`: a bookmark changed or a reminder came due (GEL-120).
+        self.load_bookmarks();
         self.reload_flag_counts();
         let http = self.http().clone();
         let epoch = self.epoch();
