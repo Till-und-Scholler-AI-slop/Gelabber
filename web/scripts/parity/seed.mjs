@@ -152,6 +152,8 @@ await lena.call("PUT", `/messages/${code.id}/reactions/${encodeURIComponent("ðŸŽ
 // Lena pins both, so her pin icon has no dot.
 for (const message of [code, rules])
   await lena.call("PUT", `/channels/${g}/pins/${message.id}`);
+for (const message of [plan, rules])
+  await lena.call("PUT", `/me/bookmarks/${message.id}`, {});
 
 await say(tom, games.id, "Neue Runde am Freitag?");
 await say(ada, games.id, "Gerne, ab 19 Uhr.");
