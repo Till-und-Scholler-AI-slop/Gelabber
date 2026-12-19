@@ -410,6 +410,7 @@ export const chat = defineCatalog(
     // Link previews.
     "preview.label": "Vorschau: {name}",
     "preview.enlargeLabel": "Bild vergrößern: {name}",
+    "preview.enlargeNthLabel": "Bild {n} von {total} vergrößern: {name}",
     "preview.enlarge": "Bild vergrößern",
     "preview.remove": "Vorschauen entfernen",
     "preview.youtubeTitle": "YouTube-Video",
@@ -934,6 +935,7 @@ export const chat = defineCatalog(
 
     "preview.label": "Preview: {name}",
     "preview.enlargeLabel": "Enlarge image: {name}",
+    "preview.enlargeNthLabel": "Enlarge image {n} of {total}: {name}",
     "preview.enlarge": "Enlarge image",
     "preview.remove": "Remove previews",
     "preview.youtubeTitle": "YouTube video",

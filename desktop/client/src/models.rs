@@ -2256,6 +2256,22 @@ pub struct LinkPreview {
     pub site_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<PreviewImage>,
+    /// The page's images after `image`, at most three (GEL-124).
+    #[serde(
+        default,
+        deserialize_with = "lenient_vec",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub more_images: Vec<PreviewImage>,
+    /// Who wrote the page, as one line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    /// The day the page gives, `YYYY-MM-DD`, without a time zone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published_on: Option<String>,
+    /// The page's colour, `#rrggbb`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme_color: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub youtube_id: Option<String>,
 }

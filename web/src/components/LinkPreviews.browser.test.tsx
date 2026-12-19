@@ -4,7 +4,10 @@ import { render } from "vitest-browser-react";
 
 import { useInterfacePreferences } from "../interface/preferences.ts";
 import type { LinkPreview } from "../messages/types.ts";
-import { PreviewMedia, PreviewPicture } from "./LinkPreviews.tsx";
+import { contrast } from "../theme/model.ts";
+import { builtinTheme } from "../theme/presets.ts";
+import { applyDefinition } from "../theme/theme.ts";
+import { PageCard, PreviewMedia, PreviewPicture } from "./LinkPreviews.tsx";
 import { OpenImage } from "./openImage.ts";
 // The real layout: the picture keeps its box while its first frame comes
 // and goes, as it does under the pointer in the app.
@@ -27,6 +30,93 @@ function reduceMotion(reducedMotion: boolean) {
 
 const toggle = () => page.getByRole("button", { name: "katze.gif, Animation" });
 const still = () => document.querySelector("canvas.lr-preview-still");
+
+describe("a page's card (GEL-124)", () => {
+  const url = "https://a.example/";
+  const image = (n: number, src = `${TWO_FRAMES}#${n}`) => ({
+    url: src,
+    width: 1200,
+    height: 630,
+  });
+  const large = (n: number, total: number) =>
+    page.getByRole("button", {
+      name: `Bild ${n} von ${total} vergrößern: Artikel`,
+    });
+
+  it("shows several images in a grid and opens the one clicked", async () => {
+    const spy = vi.fn();
+    await render(
+      <OpenImage.Provider value={spy}>
+        <PageCard
+          preview={{
+            url,
+            title: "Artikel",
+            image: image(1),
+            more_images: [image(2), image(3), image(4)],
+          }}
+          onRemove={null}
+        />
+      </OpenImage.Provider>,
+    );
+    const box = (n: number) =>
+      large(n, 4).element().getBoundingClientRect().toJSON();
+    expect(box(2).top).toBe(box(1).top);
+    expect(box(2).left).toBeGreaterThanOrEqual(box(1).right);
+    expect(box(3).left).toBe(box(1).left);
+    expect(box(3).top).toBeGreaterThanOrEqual(box(1).bottom);
+    expect(box(4).top).toBe(box(3).top);
+    await userEvent.click(large(3, 4));
+    const [opened, gallery] = spy.mock.calls[0]!;
+    expect(opened).toMatchObject({ src: image(3).url, filename: "Artikel" });
+    expect(gallery.map((one: { src: string }) => one.src)).toEqual(
+      [1, 2, 3, 4].map((n) => image(n).url),
+    );
+  });
+
+  it("goes on without an image that cannot load", async () => {
+    await render(
+      <PageCard
+        preview={{
+          url,
+          title: "Artikel",
+          image: image(1),
+          // The test server has no such picture.
+          more_images: [image(2, "/api/previews/gone/gone")],
+        }}
+        onRemove={null}
+      />,
+    );
+    await expect
+      .element(page.getByRole("button", { name: "Bild vergrößern: Artikel" }))
+      .toBeVisible();
+    expect(document.querySelectorAll("img")).toHaveLength(1);
+  });
+
+  it("takes the page's colour for its stripe where the theme shows it", async () => {
+    const navy = "#0a1a3a";
+    const stripe = () =>
+      getComputedStyle(document.querySelector("article")!).borderLeftColor;
+    const panel = (id: string) => builtinTheme(id).colors.panel;
+    expect(contrast(navy, panel("light"))).toBeGreaterThan(3);
+    expect(contrast(navy, panel("dark"))).toBeLessThan(3);
+    const card = (theme_color?: string) => (
+      <PageCard
+        preview={{ url, title: "Artikel", theme_color }}
+        onRemove={null}
+      />
+    );
+    applyDefinition(builtinTheme("dark"));
+    const { rerender } = await render(card());
+    const accent = stripe();
+    await rerender(card(navy));
+    expect(stripe()).toBe(accent);
+    // The card follows the theme while it is open.
+    applyDefinition(builtinTheme("light"));
+    await expect.poll(stripe).toBe("rgb(10, 26, 58)");
+    applyDefinition(builtinTheme("dark"));
+    await expect.poll(stripe).toBe(accent);
+  });
+});
 
 describe("a direct picture link (GEL-159)", () => {
   beforeEach(() => reduceMotion(false));

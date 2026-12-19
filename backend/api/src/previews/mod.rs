@@ -10,6 +10,12 @@
 //! site; a YouTube video loads from `youtube-nocookie.com` only once the
 //! viewer presses play.
 //!
+//! A page's card also carries its author, its day, its theme colour and up
+//! to three further images (GEL-124). Those count against the same limits:
+//! the images of one link together stay within the bytes of one, and the
+//! message's time and the author's upload quota pay for them. A card keeps
+//! what it has when a limit is reached.
+//!
 //! A link straight at a picture (PNG, JPEG, WebP or GIF, GEL-159) is its
 //! own preview: the picture is checked and stored like a card's image,
 //! within the same limits and the author's upload quota, and served from
@@ -36,10 +42,12 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, HOST, X_CONTENT_TYPE_OPTIO
 use axum::http::{HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgConnection, PgPool};
 use tokio::sync::{Semaphore, mpsc};
+use tokio::time::{Instant, timeout_at};
 use tracing::{debug, info, warn};
 use url::Url;
 use uuid::Uuid;
@@ -64,6 +72,11 @@ const KEEP_UNUSED_DAYS: i32 = 7;
 const JOB_BUDGET: Duration = Duration::from_secs(8);
 const WORKERS: usize = 4;
 const QUEUE: usize = 256;
+/// What one message's links may spend together, within [`JOB_BUDGET`], on
+/// images after each card's first: they never cost another link its card.
+const MORE_IMAGES_BUDGET: Duration = Duration::from_secs(3);
+/// Left of the budget when the further images stop, to save the card.
+const SAVE_RESERVE: Duration = Duration::from_secs(1);
 /// Largest preview image in pixels; the bytes are capped by `net`.
 const IMAGE_MAX_EDGE: u32 = 4096;
 pub(crate) const SWEEP_EVERY: Duration = Duration::from_secs(3600);
@@ -90,6 +103,20 @@ pub struct LinkPreview {
     /// `/api/previews/{id}/{file}`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image: Option<PreviewImage>,
+    /// The page's images after `image`, at most three.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more_images: Vec<PreviewImage>,
+    /// Who wrote the page, as one line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    /// The day the page gives, `YYYY-MM-DD`: a date without a time zone, so
+    /// every reader sees the page's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub published_on: Option<NaiveDate>,
+    /// The page's colour, `#rrggbb`. Clients use it where it can be seen on
+    /// their theme.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theme_color: Option<String>,
     /// A YouTube video: the client offers a click-to-play embed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub youtube_id: Option<String>,
@@ -333,7 +360,10 @@ async fn process(state: &AppState, author_id: Uuid, job: Job) {
         .as_ref()
         .and_then(|previews| previews.policy().job_budget)
         .unwrap_or(JOB_BUDGET);
-    let deadline = tokio::time::Instant::now() + budget;
+    let time = Time {
+        deadline: Instant::now() + budget,
+        more_images: MORE_IMAGES_BUDGET / job.urls.len().max(1) as u32,
+    };
     // An edit keeps the card a link already has: it is not fetched again,
     // and a slow site cannot take it away by spending the budget.
     let existing: HashMap<String, Uuid> = sqlx::query_as(
@@ -364,7 +394,7 @@ async fn process(state: &AppState, author_id: Uuid, job: Job) {
         if spent {
             continue;
         }
-        match tokio::time::timeout_at(deadline, preview_for(state, author_id, url)).await {
+        match timeout_at(time.deadline, preview_for(state, author_id, url, &time)).await {
             Ok(Ok(Some(id))) => ids.push(id),
             Ok(Ok(None)) => {}
             Ok(Err(err)) => warn!(error = err.code(), "link preview failed"),
@@ -403,6 +433,13 @@ struct Cached {
     last_ok: Option<Uuid>,
 }
 
+/// What is left of one message's time.
+struct Time {
+    deadline: Instant,
+    /// One link's share of [`MORE_IMAGES_BUDGET`].
+    more_images: Duration,
+}
+
 /// The preview for `url`: the newest fetch while it is fresh, otherwise a
 /// new one. A failed fetch leaves the last good one in use; `None` when
 /// there never was one.
@@ -410,6 +447,7 @@ async fn preview_for(
     state: &AppState,
     author_id: Uuid,
     url: &Url,
+    time: &Time,
 ) -> Result<Option<Uuid>, ApiError> {
     let hash = url_hash(url);
     let cached = sqlx::query_as::<_, Cached>(
@@ -461,9 +499,14 @@ async fn preview_for(
         .as_ref()
         .is_some_and(|u| u.kind == PreviewKind::Image);
     let id = Uuid::new_v4();
+    let mut more: Vec<Url> = unfurled
+        .as_ref()
+        .and_then(|u| u.meta.images.get(1..))
+        .unwrap_or_default()
+        .to_vec();
     // An image that cannot be fetched or stored costs the card its image,
     // never its text.
-    let image = match unfurled.as_mut().and_then(|u| u.image.take()) {
+    let first = match unfurled.as_mut().and_then(|u| u.image.take()) {
         None => None,
         Some(Err(reason)) => {
             state.metrics.link_preview_image(reason);
@@ -479,6 +522,7 @@ async fn preview_for(
                 Some(stored)
             }
             Err(ApiError::QuotaExceeded) => {
+                more.clear();
                 state.metrics.link_preview_image("quota");
                 if picture {
                     state.metrics.link_preview("quota");
@@ -497,6 +541,7 @@ async fn preview_for(
                 None
             }
             Err(err) => {
+                more.clear();
                 state.metrics.link_preview_image("store_failed");
                 if picture {
                     state.metrics.link_preview("store_failed");
@@ -520,11 +565,16 @@ async fn preview_for(
     if unfurled.is_some() {
         state.metrics.link_preview("ok");
     }
-    let saved = save(&state.db, id, &hash, url, unfurled.as_ref(), image.as_ref()).await;
-    if saved.is_err()
-        && let Some(stored) = &image
-    {
-        discard(state, &stored.key).await;
+    let mut images: Vec<Stored> = first.into_iter().collect();
+    if !more.is_empty() {
+        let until = (Instant::now() + time.more_images).min(time.deadline - SAVE_RESERVE);
+        store_more_images(state, author_id, id, &more, until, &mut images).await;
+    }
+    let saved = save(&state.db, id, &hash, url, unfurled.as_ref(), &images).await;
+    if saved.is_err() {
+        for stored in &images {
+            discard(state, &stored.key).await;
+        }
     }
     saved?;
     Ok(if unfurled.is_some() {
@@ -555,6 +605,7 @@ struct Image {
 /// A stored image: its object key, size and whether it moves.
 struct Stored {
     key: String,
+    bytes: usize,
     width: u32,
     height: u32,
     animated: bool,
@@ -641,7 +692,7 @@ async fn unfurl(previews: &Inner, url: &Url) -> Result<Unfurled, UnfurlError> {
     if meta.is_empty() {
         return Err(UnfurlError::Empty);
     }
-    let image = match &meta.image {
+    let image = match meta.images.first() {
         Some(image_url) => Some(fetch_image(policy, image_url).await),
         None => None,
     };
@@ -672,6 +723,55 @@ async fn fetch_image(policy: &Fetcher, url: &Url) -> Result<Image, &'static str>
         height,
         animated: false,
     })
+}
+
+/// Fetches and stores the page's images after the first, one at a time,
+/// into `images`. One that cannot be fetched is left out; a limit (`until`,
+/// the link's bytes, the author's quota) or a failing store ends it.
+async fn store_more_images(
+    state: &AppState,
+    author_id: Uuid,
+    id: Uuid,
+    urls: &[Url],
+    until: Instant,
+    images: &mut Vec<Stored>,
+) {
+    let fetcher = &state.previews.as_ref().expect("previews on").inner.fetcher;
+    for url in urls {
+        let used: usize = images.iter().map(|image| image.bytes).sum();
+        let one = async {
+            let image = match fetch_image(fetcher, url).await {
+                Ok(image) => image,
+                Err(reason) => return Ok(Err(reason)),
+            };
+            if used + image.bytes.len() > net::IMAGE_MAX_BYTES {
+                return Err("too_large");
+            }
+            match store_image(state, author_id, id, &image).await {
+                Ok(stored) => Ok(Ok(stored)),
+                Err(ApiError::QuotaExceeded) => Err("quota"),
+                Err(_) => Err("store_failed"),
+            }
+        };
+        let (reason, limit) = match timeout_at(until, one).await {
+            Ok(Ok(Ok(stored))) => {
+                state.metrics.link_preview_image("stored");
+                images.push(stored);
+                continue;
+            }
+            Ok(Ok(Err(reason))) => (reason, false),
+            Ok(Err(reason)) => (reason, true),
+            Err(_) => ("budget", true),
+        };
+        state.metrics.link_preview_image(reason);
+        info!(
+            host = host_of(url),
+            reason, "link preview: card without one of its further images"
+        );
+        if limit {
+            break;
+        }
+    }
 }
 
 /// The last non-empty path segment of a link, percent-decoded (invalid
@@ -793,7 +893,10 @@ async fn youtube(previews: &Inner, id: &str) -> html::Meta {
         title: html::clean(title, html::TITLE_MAX),
         description: html::clean(author, html::SITE_NAME_MAX),
         site_name: Some("YouTube".into()),
-        image: Url::parse(&format!("{thumbnails}/vi/{id}/hqdefault.jpg")).ok(),
+        images: Url::parse(&format!("{thumbnails}/vi/{id}/hqdefault.jpg"))
+            .into_iter()
+            .collect(),
+        ..html::Meta::default()
     }
 }
 
@@ -830,13 +933,14 @@ async fn store_image(
         .map_err(|err| ApiError::Internal(format!("object store: {err}")))?;
     Ok(Stored {
         key,
+        bytes: image.bytes.len(),
         width: image.width,
         height: image.height,
         animated: image.animated,
     })
 }
 
-/// Stores one fetch as a new row and withdraws its image's pending
+/// Stores one fetch as a new row and withdraws its images' pending
 /// cleanup, in one transaction. Rows are never changed afterwards.
 async fn save(
     db: &PgPool,
@@ -844,15 +948,17 @@ async fn save(
     hash: &[u8],
     url: &Url,
     unfurled: Option<&Unfurled>,
-    image: Option<&Stored>,
+    images: &[Stored],
 ) -> Result<(), ApiError> {
+    let image = images.first();
     let meta = unfurled.map(|u| &u.meta);
     let mut tx = db.begin().await?;
     sqlx::query(
         "INSERT INTO link_previews \
            (id, url_hash, url, status, kind, title, description, site_name, youtube_id, \
-            image_key, image_width, image_height, image_animated, fetched_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now())",
+            image_key, image_width, image_height, image_animated, author, published_on, \
+            theme_color, fetched_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, now())",
     )
     .bind(id)
     .bind(hash)
@@ -867,11 +973,28 @@ async fn save(
     .bind(image.map(|i| i.width as i32))
     .bind(image.map(|i| i.height as i32))
     .bind(image.is_some_and(|i| i.animated))
+    .bind(meta.and_then(|m| m.author.clone()))
+    .bind(meta.and_then(|m| m.published_on))
+    .bind(meta.and_then(|m| m.theme_color.clone()))
     .execute(&mut *tx)
     .await?;
-    if let Some(stored) = image {
-        sqlx::query("DELETE FROM storage_cleanup WHERE object_key = $1 AND attempts = 0")
-            .bind(&stored.key)
+    for (position, more) in images.iter().enumerate().skip(1) {
+        sqlx::query(
+            "INSERT INTO link_preview_images (preview_id, position, image_key, width, height) \
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(id)
+        .bind(position as i16)
+        .bind(&more.key)
+        .bind(more.width as i32)
+        .bind(more.height as i32)
+        .execute(&mut *tx)
+        .await?;
+    }
+    if !images.is_empty() {
+        let keys: Vec<&str> = images.iter().map(|stored| stored.key.as_str()).collect();
+        sqlx::query("DELETE FROM storage_cleanup WHERE object_key = ANY($1) AND attempts = 0")
+            .bind(keys)
             .execute(&mut *tx)
             .await?;
     }
@@ -902,19 +1025,20 @@ async fn discard(state: &AppState, key: &str) {
 /// superseded and failed ones, and previews nobody linked again.
 pub async fn sweep(db: &PgPool) -> Result<u64, sqlx::Error> {
     let mut tx = db.begin().await?;
-    let keys: Vec<Option<String>> = sqlx::query_scalar(
+    let dropped: Vec<Vec<Option<String>>> = sqlx::query_scalar(
         "DELETE FROM link_previews lp WHERE fetched_at < now() - make_interval(days => $1) \
          AND NOT EXISTS (SELECT 1 FROM message_previews mp WHERE mp.preview_id = lp.id) \
-         RETURNING image_key",
+         RETURNING array_append(ARRAY(SELECT i.image_key FROM link_preview_images i \
+          WHERE i.preview_id = lp.id), lp.image_key)",
     )
     .bind(KEEP_UNUSED_DAYS)
     .fetch_all(&mut *tx)
     .await?;
-    for key in keys.iter().flatten() {
+    for key in dropped.iter().flatten().flatten() {
         queue_delete(&mut tx, key).await?;
     }
     tx.commit().await?;
-    Ok(keys.len() as u64)
+    Ok(dropped.len() as u64)
 }
 
 #[derive(FromRow)]
@@ -930,21 +1054,39 @@ struct PreviewRow {
     image_height: Option<i32>,
     kind: String,
     image_animated: bool,
+    author: Option<String>,
+    published_on: Option<NaiveDate>,
+    theme_color: Option<String>,
+    /// `link_preview_images` in order, column by column.
+    more_keys: Vec<String>,
+    more_widths: Vec<i32>,
+    more_heights: Vec<i32>,
+}
+
+fn served(key: &str, width: i32, height: i32, animated: bool) -> Option<PreviewImage> {
+    let path = key.strip_prefix("previews/")?;
+    Some(PreviewImage {
+        url: format!("/api/previews/{path}"),
+        width: width as u32,
+        height: height as u32,
+        animated,
+    })
 }
 
 impl From<PreviewRow> for LinkPreview {
     fn from(row: PreviewRow) -> Self {
         let image = match (row.image_key, row.image_width, row.image_height) {
             (Some(key), Some(width), Some(height)) => {
-                key.strip_prefix("previews/").map(|path| PreviewImage {
-                    url: format!("/api/previews/{path}"),
-                    width: width as u32,
-                    height: height as u32,
-                    animated: row.image_animated,
-                })
+                served(&key, width, height, row.image_animated)
             }
             _ => None,
         };
+        let more_images = row
+            .more_keys
+            .iter()
+            .zip(row.more_widths.into_iter().zip(row.more_heights))
+            .filter_map(|(key, (width, height))| served(key, width, height, false))
+            .collect();
         Self {
             url: row.url,
             kind: PreviewKind::from_db(&row.kind),
@@ -952,14 +1094,24 @@ impl From<PreviewRow> for LinkPreview {
             description: row.description,
             site_name: row.site_name,
             image,
+            more_images,
+            author: row.author,
+            published_on: row.published_on,
+            theme_color: row.theme_color,
             youtube_id: row.youtube_id,
         }
     }
 }
 
 const PREVIEWS_SQL: &str = "SELECT mp.message_id, lp.url, lp.title, lp.description, lp.site_name, \
-     lp.youtube_id, lp.image_key, lp.image_width, lp.image_height, lp.kind, lp.image_animated \
+     lp.youtube_id, lp.image_key, lp.image_width, lp.image_height, lp.kind, lp.image_animated, \
+     lp.author, lp.published_on, lp.theme_color, more.more_keys, more.more_widths, more.more_heights \
      FROM message_previews mp JOIN link_previews lp ON lp.id = mp.preview_id \
+     CROSS JOIN LATERAL (SELECT \
+       coalesce(array_agg(i.image_key ORDER BY i.position), '{}') AS more_keys, \
+       coalesce(array_agg(i.width ORDER BY i.position), '{}') AS more_widths, \
+       coalesce(array_agg(i.height ORDER BY i.position), '{}') AS more_heights \
+       FROM link_preview_images i WHERE i.preview_id = lp.id) more \
      WHERE mp.message_id = ANY($1) AND lp.status = 'ok' \
      ORDER BY mp.message_id, mp.position";
 
@@ -1017,13 +1169,15 @@ async fn image(
         return Err(ApiError::NotFound);
     };
     let key = object_key(id, file);
-    let current: Option<String> =
-        sqlx::query_scalar("SELECT image_key FROM link_previews WHERE id = $1 AND image_key = $2")
-            .bind(id)
-            .bind(&key)
-            .fetch_optional(&state.db)
-            .await?;
-    if current.is_none() {
+    let current: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM link_previews WHERE id = $1 AND image_key = $2) \
+         OR EXISTS (SELECT 1 FROM link_preview_images WHERE preview_id = $1 AND image_key = $2)",
+    )
+    .bind(id)
+    .bind(&key)
+    .fetch_one(&state.db)
+    .await?;
+    if !current {
         return Err(ApiError::NotFound);
     }
     let (_, bytes) = match state.store.fetch(&key).await {
@@ -1072,6 +1226,10 @@ mod tests {
             description: None,
             site_name: None,
             image: None,
+            more_images: Vec::new(),
+            author: None,
+            published_on: None,
+            theme_color: None,
             youtube_id: None,
         }
     }

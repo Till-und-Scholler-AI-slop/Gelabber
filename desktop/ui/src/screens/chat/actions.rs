@@ -316,6 +316,7 @@ pub(super) fn row_action(
                 attachments::download(ui.ctx(), client, &url, &name);
             }
             attachments::MediaAction::Audio(id, action) => player::run(app.call, id, action),
+            attachments::MediaAction::RemovePreviews(id) => client.suppress_previews(id),
         },
         RowAction::Star(gif, keep) => client.star_gif(&gif, keep),
         RowAction::Retry(nonce) => client.retry_send(conv.channel, nonce),

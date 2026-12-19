@@ -497,10 +497,13 @@ Web `components/PollCard.tsx`; desktop `chat/poll.rs`. In place of the message t
 - Card `.lr-preview`: grid `[minmax(0,1fr) auto]`, gap 10, max-width 432, padding 10 12, border 1px `--lr-border` with left border **3px** `#b78f48`/`#e4b464`, radius 5, bg `--lr-panel`. The card is a stretched item of a flex column, so its width is **always min(432, text column)** = 432 at both viewports — not shrink-to-fit. Height = 20 + 2 + max(text column, 80 thumbnail).
 - Text line heights: site 12px → 18; title 14px → 21 per line; description 13px × 1.4 = 18.2 per line (max 4 lines = 72.8).
 - Text column: flex column gap 2: site name (`site_name` or host without `www.`) 12px muted; title (if any) 14px / 600, `--lr-accent-text`, wraps anywhere, hover underline, opens URL; description 13px / 1.4, colour text85 mix, clamp 4 lines.
+- Author (GEL-124): under the site name, 12px, colour text85 mix, plain text. Date: last line of the text column, 12px muted, the page's day as `formatDate`'s default writes it ("1. März 2026"), in no time zone. Each only when the page gives it.
+- Left border: the page's `theme_color` where it reaches 3:1 against `--lr-panel`, else the accent mix above.
+- Several images (`image` and `more_images`): single column; a grid of two columns, gap 4, rows 100 high, radius 5, cover, zoom-in. Two side by side; of three the first spans both rows on the left; four as a square. Also on phones. Each is a button "Bild {n} von {total} vergrößern: {name}" and opens the lightbox with all of them.
 - Image (small, width < 400): 80x80 button, radius 5, cover, zoom-in, opens lightbox ("Bild vergrößern").
 - Large (image width ≥ 400 or YouTube): single column; image full width (404px max inner), height auto, img max-height 160 (cover).
 - YouTube: 16:9 full width, radius 5, bg #000, thumbnail cover; centred play badge 56x40 radius 10 bg rgba(0,0,0,.7) white "▶" 18px, hover bg `#cc0000`. Click replaces with embedded player (native: open in browser).
-- Remove button (author/moderator): absolute top 4 right 4, 20x20 circle, muted, `CloseIcon` 12, opacity 0 until card hover; hover bg `--lr-hover` + text. Tooltip "Vorschauen entfernen".
+- Remove button (author/moderator): absolute top 4 right 4, 20x20 circle, muted, `CloseIcon` 12, opacity 0 until card hover; hover bg `--lr-hover` + text; on a direct picture link it lies on `--lr-panel`. Also seen while focused. Tooltip "Vorschauen entfernen". It removes every preview of the message (`DELETE /api/messages/{id}/previews`).
 - Inner widths: text column = 432 - 24 - 4 - 80 - 10 = 314 (with thumbnail).
 
 ### 15.1 Direct picture link (GEL-159, `kind: "image"`)

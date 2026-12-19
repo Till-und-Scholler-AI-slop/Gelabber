@@ -118,6 +118,37 @@ async fn handle(State(site): State<Site>, uri: Uri) -> Response {
         "/card.png" | "/vi/dQw4w9WgXcQ/hqdefault.jpg" => {
             ([(CONTENT_TYPE, "image/png")], png()).into_response()
         }
+        "/artikel" | "/artikel-langsam" | "/artikel-gross" => {
+            let images = match path.as_str() {
+                "/artikel" => ["/b/1.png", "/b/1.png", "/fehlt.png", "/b/2.png", "/b/3.png"],
+                "/artikel-langsam" => ["/b/1.png", "/b/2.png", "/slow", "/b/3.png", "/b/4.png"],
+                _ => ["/b/1.png", "/schwer.png", "/schwer.png?2", "/b/2.png", "/b/3.png"],
+            };
+            let images: String = images
+                .iter()
+                .map(|image| format!(r#"<meta property="og:image" content="{image}">"#))
+                .collect();
+            (
+                [(CONTENT_TYPE, "text/html; charset=utf-8")],
+                format!(
+                    r##"<head><meta property="og:title" content="Artikel">{images}
+                    <meta name="theme-color" content="#F80">
+                    <meta property="article:published_time" content="2026-03-01T23:30:00-05:00">
+                    </head><body><script type="application/ld+json">
+                    {{"@type": "NewsArticle", "author": [{{"name": "Ada"}}, {{"name": "Ben"}}]}}
+                    </script></body>"##
+                ),
+            )
+                .into_response()
+        }
+        "/b/1.png" | "/b/2.png" | "/b/3.png" | "/b/4.png" => {
+            ([(CONTENT_TYPE, "image/png")], png()).into_response()
+        }
+        "/schwer.png" => {
+            let mut bytes = png();
+            bytes.resize(3 * 1024 * 1024, 0);
+            ([(CONTENT_TYPE, "image/png")], bytes).into_response()
+        }
         "/svg-card" => (
             [(CONTENT_TYPE, "text/html")],
             format!(
@@ -395,7 +426,15 @@ async fn a_link_gets_a_card_with_an_image_from_the_api(pool: PgPool) {
     assert_eq!(card["site_name"], "Backstube");
     assert_eq!(card["image"]["width"], 1200);
     assert_eq!(card["image"]["height"], 630);
-    assert!(card.get("youtube_id").is_none());
+    for field in [
+        "youtube_id",
+        "author",
+        "published_on",
+        "theme_color",
+        "more_images",
+    ] {
+        assert!(card.get(field).is_none(), "{field}: {card}");
+    }
 
     let image = card["image"]["url"].as_str().unwrap();
     assert!(image.starts_with("/api/previews/"), "{image}");
@@ -425,6 +464,100 @@ async fn a_link_gets_a_card_with_an_image_from_the_api(pool: PgPool) {
         "gelabber_link_preview_images_total{outcome=\"stored\"} 1",
     ] {
         assert!(text.contains(line), "{line}\n{text}");
+    }
+}
+
+/// How many images a card has beside its first.
+fn more(card: &Value) -> usize {
+    card["more_images"].as_array().map_or(0, Vec::len)
+}
+
+/// Author, day, colour and several images (GEL-124): the card keeps its
+/// single `image` for clients that know no other, leaves out an image that
+/// cannot be fetched, and the API serves every one it names until the sweep
+/// drops the preview.
+#[sqlx::test]
+async fn an_article_shows_its_author_day_color_and_images(pool: PgPool) {
+    let (site, policy) = serve_site().await;
+    let (mut client, channel) =
+        signed_in(pool.clone(), Some(LinkPreviews::with_policy(policy))).await;
+    let url = format!("{}/artikel", site.origin);
+    let sent = post(&mut client, &channel, &url).await;
+    let id = sent["id"].as_str().unwrap();
+    let message = wait_previews(&mut client, &channel, id, Duration::from_secs(10)).await;
+    let card = &message["previews"][0];
+    assert_eq!(card["title"], "Artikel", "{message}");
+    assert_eq!(card["author"], "Ada, Ben");
+    assert_eq!(card["published_on"], "2026-03-01");
+    assert_eq!(card["theme_color"], "#ff8800");
+    assert_eq!(card["image"]["width"], 1200);
+    assert_eq!(more(card), 2, "{card}");
+
+    let mut images = vec![card["image"]["url"].as_str().unwrap().to_owned()];
+    for image in card["more_images"].as_array().unwrap() {
+        assert_eq!(image["width"], 1200);
+        assert_eq!(image["height"], 630);
+        images.push(image["url"].as_str().unwrap().to_owned());
+    }
+    for image in &images {
+        let (status, headers, bytes) = client.send_raw(Method::GET, image, None).await;
+        assert_eq!(status, StatusCode::OK, "{image}");
+        assert_eq!(headers[CONTENT_TYPE], "image/png");
+        assert_eq!(bytes, png());
+    }
+
+    // Once no message shows the card and it is old, every image goes.
+    let res = client
+        .send(
+            Method::DELETE,
+            &format!("/api/messages/{id}/previews"),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT);
+    sqlx::query("UPDATE link_previews SET fetched_at = fetched_at - interval '8 days'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(gelabber_api::previews::sweep(&pool).await.unwrap(), 1);
+    let mut queued: Vec<String> =
+        sqlx::query_scalar("SELECT '/api/' || object_key FROM storage_cleanup")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    queued.sort();
+    images.sort();
+    assert_eq!(queued, images);
+}
+
+/// The images after the first pay with the limits the link already has:
+/// the message's time, the bytes of one image, the author's quota. The card
+/// keeps what came before the limit.
+#[sqlx::test]
+async fn further_images_stop_at_the_links_limits(pool: PgPool) {
+    let (site, policy) = serve_site().await;
+    let mut state = common::state(pool);
+    state.previews = Some(LinkPreviews::with_policy(quick(policy)));
+    let image = png().len() as u64;
+    let heavy = 3 * 1024 * 1024;
+    // Enough for the two pages below and one image more.
+    state.limits.upload_bytes_per_day = heavy + 4 * image + image / 2;
+    let (mut client, channel) = signed_in_with(state).await;
+    for (path, images, reason) in [
+        // The third image never answers.
+        ("/artikel-langsam", 2, "budget"),
+        // The second heavy one would pass the bytes of one image.
+        ("/artikel-gross", 2, "too_large"),
+        ("/artikel", 1, "quota"),
+    ] {
+        let card = previews_of(&mut client, &channel, &format!("{}{path}", site.origin)).await;
+        let card = &card[0];
+        assert_eq!(card["title"], "Artikel", "{path}: {card}");
+        assert!(card.get("image").is_some(), "{path}: {card}");
+        assert_eq!(more(card), images - 1, "{path}: {card}");
+        let text = metrics(&mut client).await;
+        let line = format!("gelabber_link_preview_images_total{{outcome=\"{reason}\"}} 1");
+        assert!(text.contains(&line), "{line}\n{text}");
     }
 }
 

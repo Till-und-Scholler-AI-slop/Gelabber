@@ -222,10 +222,45 @@ export type LinkPreview = {
   title?: string;
   description?: string;
   site_name?: string;
-  /** `animated`: more than one frame (GIF, animated WebP). */
-  image?: { url: string; width: number; height: number; animated?: boolean };
+  image?: PreviewImage;
+  /** The page's images after `image`, at most three (GEL-124). */
+  more_images?: PreviewImage[];
+  /** Who wrote the page, as one line. */
+  author?: string;
+  /** The day the page gives, `YYYY-MM-DD`, without a time zone. */
+  published_on?: string;
+  /** The page's colour, `#rrggbb`. */
+  theme_color?: string;
   youtube_id?: string;
 };
+
+/** `animated`: more than one frame (GIF, animated WebP). */
+export type PreviewImage = {
+  url: string;
+  width: number;
+  height: number;
+  animated?: boolean;
+};
+
+const MORE_IMAGES_MAX = 3;
+
+function asPreviewImage(value: unknown): PreviewImage | undefined {
+  const wire = value as Record<string, unknown> | null | undefined;
+  return wire &&
+    typeof wire.url === "string" &&
+    wire.url.startsWith("/api/previews/") &&
+    typeof wire.width === "number" &&
+    typeof wire.height === "number" &&
+    wire.width > 0 &&
+    wire.height > 0
+    ? {
+        url: wire.url,
+        width: wire.width,
+        height: wire.height,
+        ...(wire.animated === true ? { animated: true } : {}),
+      }
+    : undefined;
+}
 
 const PREVIEW_KINDS: ReadonlySet<unknown> = new Set([
   "image",
@@ -234,6 +269,8 @@ const PREVIEW_KINDS: ReadonlySet<unknown> = new Set([
 ]);
 
 const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const HEX_COLOR = /^#[0-9a-f]{6}$/;
 
 /** Previews from the wire, whole or dropped (the shape checks of `api/wire.ts`
  *  leave optional parts to this): only http(s) pages, API images and
@@ -246,27 +283,18 @@ export function asPreviewList(value: unknown): LinkPreview[] {
     if (raw === null || typeof raw !== "object") continue;
     const p = raw as Record<string, unknown>;
     if (typeof p.url !== "string" || !/^https?:\/\//i.test(p.url)) continue;
-    const wire = p.image as Record<string, unknown> | null | undefined;
     const youtube = text(p.youtube_id);
     // An unknown kind reads as a page: a newer server's card still shows.
     const kind = PREVIEW_KINDS.has(p.kind)
       ? (p.kind as LinkPreview["kind"])
       : undefined;
-    const image =
-      wire &&
-      typeof wire.url === "string" &&
-      wire.url.startsWith("/api/previews/") &&
-      typeof wire.width === "number" &&
-      typeof wire.height === "number" &&
-      wire.width > 0 &&
-      wire.height > 0
-        ? {
-            url: wire.url,
-            width: wire.width,
-            height: wire.height,
-            ...(wire.animated === true ? { animated: true } : {}),
-          }
-        : undefined;
+    const image = asPreviewImage(p.image);
+    const more = (Array.isArray(p.more_images) ? p.more_images : [])
+      .slice(0, MORE_IMAGES_MAX)
+      .map(asPreviewImage)
+      .filter((one) => one !== undefined);
+    const day = text(p.published_on);
+    const color = text(p.theme_color);
     // A picture preview is its picture: without one there is nothing to
     // show, and the address stays as it is.
     if (kind === "image" && !image) continue;
@@ -277,6 +305,13 @@ export function asPreviewList(value: unknown): LinkPreview[] {
       description: text(p.description),
       site_name: text(p.site_name),
       image,
+      ...(more.length > 0 ? { more_images: more } : {}),
+      author: text(p.author),
+      published_on:
+        day && DAY.test(day) && !Number.isNaN(Date.parse(day))
+          ? day
+          : undefined,
+      theme_color: color && HEX_COLOR.test(color) ? color : undefined,
       youtube_id: youtube && YOUTUBE_ID.test(youtube) ? youtube : undefined,
     });
   }

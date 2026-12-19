@@ -2014,7 +2014,7 @@ fn media_action(ui: &Ui, app: &AppCtx, action: attachments::MediaAction) {
             None
         }
         // Only the own messages' alt texts, which the chat edits.
-        MediaAction::EditAlt { .. } => None,
+        MediaAction::EditAlt { .. } | MediaAction::RemovePreviews(_) => None,
         MediaAction::Audio(id, action) => {
             crate::screens::chat::player::run(app.call, id, action);
             None

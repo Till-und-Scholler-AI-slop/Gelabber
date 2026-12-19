@@ -32,6 +32,48 @@ describe("link previews from the wire", () => {
     ]);
   });
 
+  it("keeps what a page says about itself and drops what cannot be shown", () => {
+    const image = (n: number) => ({
+      url: `/api/previews/x/${n}`,
+      width: 10,
+      height: 5,
+    });
+    const url = "https://a.example/";
+    expect(
+      asPreviewList([
+        {
+          url,
+          image: image(1),
+          more_images: [image(2), { ...image(3), url: "https://b.example/" }],
+          author: "Ada",
+          published_on: "2026-03-01",
+          theme_color: "#ff8800",
+        },
+        {
+          url,
+          image: image(1),
+          // Redis' cjson writes an empty list as an object.
+          more_images: {},
+          author: 7,
+          published_on: "2026-13-01",
+          theme_color: "red;--lr-panel:#000",
+        },
+        { url, more_images: [1, 2, 3, 4, 5].map(image) },
+      ]),
+    ).toEqual([
+      {
+        url,
+        image: image(1),
+        more_images: [image(2)],
+        author: "Ada",
+        published_on: "2026-03-01",
+        theme_color: "#ff8800",
+      },
+      { url, image: image(1) },
+      { url, more_images: [1, 2, 3].map(image) },
+    ]);
+  });
+
   it("reads anything but a list as no previews", () => {
     expect(asPreviewList({})).toEqual([]);
     expect(asPreviewList(undefined)).toEqual([]);
