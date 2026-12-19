@@ -105,6 +105,28 @@ crate::strings! {
 
     // The message menu (right click, "Mehr", long press).
     menu_react = "Reagieren" | "React";
+    /// Saved messages and their reminders (GEL-120): the entries of a
+    /// message's menu, the question when to remind, and the list.
+    bookmarks_save = "Für später speichern" | "Save for later";
+    bookmarks_unsave = "Aus „Gespeichert“ entfernen" | "Remove from Saved";
+    bookmarks_remind_me = "Erinnern…" | "Remind me…";
+    bookmarks_change_reminder = "Erinnerung ändern…" | "Change reminder…";
+    bookmarks_remind_title = "Erinnerung" | "Reminder";
+    bookmarks_in_30_minutes = "In 30 Minuten" | "In 30 minutes";
+    bookmarks_in_3_hours = "In 3 Stunden" | "In 3 hours";
+    bookmarks_remind = "Erinnern" | "Remind me";
+    bookmarks_too_late = "Du kannst dich höchstens ein Jahr im Voraus erinnern lassen."
+        | "You can set a reminder up to one year ahead.";
+    bookmarks_title = "Gespeichert" | "Saved";
+    bookmarks_empty = "Keine gespeicherten Nachrichten." | "No saved messages.";
+    bookmarks_done = "Erledigt" | "Done";
+    bookmarks_remove = "Entfernen" | "Remove";
+    bookmarks_gone = "Nachricht nicht mehr verfügbar" | "Message no longer available";
+    bookmarks_not_saved = "Nachricht nicht gespeichert." | "Message not saved.";
+    bookmarks_not_removed = "Nachricht nicht entfernt." | "Message not removed.";
+    bookmarks_reminder_not_done = "Erinnerung nicht beendet." | "Reminder not ended.";
+    error_bookmarks_full = "Du kannst bis zu 500 Nachrichten speichern. Entferne zuerst einige."
+        | "You can save up to 500 messages. Remove some first.";
     menu_other_reaction = "Andere Reaktion auswählen" | "Choose another reaction";
     /// Who reacted (GEL-100).
     menu_view_reactions = "Reaktionen ansehen" | "View reactions";
@@ -654,6 +676,36 @@ pub fn schedule_failed(reason: &str) -> String {
     match get() {
         Locale::De => format!("Konnte nicht gesendet werden: {reason}"),
         Locale::En => format!("Could not be sent: {reason}"),
+    }
+}
+
+pub fn bookmarks_reminder_set(when: &str) -> String {
+    match get() {
+        Locale::De => format!("Erinnerung: {when}"),
+        Locale::En => format!("Reminder: {when}"),
+    }
+}
+
+pub fn bookmarks_due(when: &str) -> String {
+    match get() {
+        Locale::De => format!("Fällig seit: {when}"),
+        Locale::En => format!("Due since: {when}"),
+    }
+}
+
+/// The user panel's button while reminders are due.
+pub fn bookmarks_title_due(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            "Gespeichert, 1 Erinnerung fällig".to_owned(),
+            format!("Gespeichert, {count} Erinnerungen fällig"),
+        ),
+        Locale::En => plural(
+            count,
+            "Saved, 1 reminder due".to_owned(),
+            format!("Saved, {count} reminders due"),
+        ),
     }
 }
 

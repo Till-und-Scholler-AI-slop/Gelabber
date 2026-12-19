@@ -1,22 +1,35 @@
 //! "Datum und Uhrzeit wählen…" (GEL-96): a month to pick the day from and
-//! a field for the time, for a new scheduled message and to move one.
+//! a field for the time, for a new scheduled message and to move one; and
+//! when to remind of a message (GEL-120), with four times to pick from.
 
 use chrono::{DateTime, Days, Duration, Local, NaiveDate, Timelike, Utc};
+use egui::Ui;
 use gelabber_i18n::{chat as texts, common};
 
 use super::super::calendar;
+use super::presets;
 use crate::theme::space;
 use crate::widgets::{Button, Modal, TextField};
 
-/// The server takes a time from a minute to 30 days ahead.
+/// The server takes a time from a minute ahead.
 const EARLIEST: Duration = Duration::minutes(1);
-const LATEST_DAYS: u64 = 30;
 
 /// What the dialog sets the time for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
     New,
     Move,
+    Remind,
+}
+
+impl Purpose {
+    /// How far ahead the server takes a time.
+    fn latest_days(self) -> u64 {
+        match self {
+            Self::New | Self::Move => 30,
+            Self::Remind => 366,
+        }
+    }
 }
 
 pub struct TimeDialog {
@@ -40,10 +53,11 @@ enum Wrong {
 }
 
 impl Wrong {
-    fn text(self) -> &'static str {
+    fn text(self, purpose: Purpose) -> &'static str {
         match self {
             Self::NoTime => texts::time_clock_invalid(),
             Self::TooSoon => texts::schedule_too_soon(),
+            Self::TooLate if purpose == Purpose::Remind => texts::bookmarks_too_late(),
             Self::TooLate => texts::schedule_too_late(),
         }
     }
@@ -57,12 +71,12 @@ impl TimeDialog {
     /// For a message that goes out at `at`, where it starts while that is
     /// still ahead.
     pub fn moving(at: DateTime<Utc>, now: DateTime<Utc>) -> Self {
-        let at = if at > now + EARLIEST {
-            at
-        } else {
-            full_hour(now)
-        };
-        Self::at(Purpose::Move, at)
+        Self::at(Purpose::Move, or_full_hour(Some(at), now))
+    }
+
+    /// When to remind of a message; `at` is the reminder it has.
+    pub fn reminding(at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Self {
+        Self::at(Purpose::Remind, or_full_hour(at, now))
     }
 
     fn at(purpose: Purpose, at: DateTime<Utc>) -> Self {
@@ -80,12 +94,17 @@ impl TimeDialog {
             .to_utc();
         if at < now + EARLIEST {
             Err(Wrong::TooSoon)
-        } else if at > now + Days::new(LATEST_DAYS) {
+        } else if at > now + Days::new(self.purpose.latest_days()) {
             Err(Wrong::TooLate)
         } else {
             Ok(at)
         }
     }
+}
+
+fn or_full_hour(at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> DateTime<Utc> {
+    at.filter(|at| *at > now + EARLIEST)
+        .unwrap_or_else(|| full_hour(now))
 }
 
 /// The next full hour at least an hour ahead, on the local clock: some
@@ -110,17 +129,22 @@ pub fn show(
     let (title, confirm) = match dialog.purpose {
         Purpose::New => (texts::schedule_pick_title(), texts::schedule_confirm()),
         Purpose::Move => (texts::schedule_move_title(), texts::schedule_move_confirm()),
+        Purpose::Remind => (texts::bookmarks_remind_title(), texts::bookmarks_remind()),
     };
+    let mut preset = None;
     let (cancel, submit) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
     let output = Modal::new("schedule-time", title).show(
         ctx,
         |ui| {
             ui.spacing_mut().item_spacing.y = space::S3;
+            if dialog.purpose == Purpose::Remind {
+                preset = reminders(ui, now, pending);
+            }
             let today = |at: DateTime<Utc>| at.with_timezone(&Local).date_naive();
-            let open = today(now)..=today(now + Days::new(LATEST_DAYS));
+            let open = today(now)..=today(now + Days::new(dialog.purpose.latest_days()));
             calendar::show(ui, &mut dialog.day, open);
             let error = match dialog.picked(now) {
-                Err(wrong) => Some(wrong.text()),
+                Err(wrong) => Some(wrong.text(dialog.purpose)),
                 Ok(_) => refused.filter(|_| !pending),
             };
             let field = TextField::new("schedule-time", &mut dialog.time)
@@ -150,10 +174,31 @@ pub fn show(
     if output.close_requested || cancel.get() {
         return Outcome::Close;
     }
+    if let Some(at) = preset {
+        return Outcome::Pick(at);
+    }
     match dialog.picked(now) {
         Ok(at) if submit.get() && !pending => Outcome::Pick(at),
         _ => Outcome::Open,
     }
+}
+
+/// The times to pick from, two in a row.
+fn reminders(ui: &mut Ui, now: DateTime<Utc>, pending: bool) -> Option<DateTime<Utc>> {
+    let width = (ui.available_width() - space::S2) / 2.0;
+    let mut picked = None;
+    for pair in presets::reminders(now, &Local).chunks(2) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S2;
+            for (label, at) in pair {
+                let button = Button::new(label).width(width).disabled(pending);
+                if ui.add(button).clicked() {
+                    picked = Some(*at);
+                }
+            }
+        });
+    }
+    picked
 }
 
 #[cfg(test)]
@@ -200,6 +245,17 @@ mod tests {
         assert_eq!(pick(31, "12:00"), Ok(local(31, 12, 0)));
         assert_eq!(pick(31, "12:01"), Err(Wrong::TooLate));
         assert_eq!(pick(2, " 9:05 "), Ok(local(2, 9, 5)));
+        // A reminder goes as far as a year.
+        dialog = TimeDialog::reminding(None, now);
+        dialog.day = NaiveDate::from_ymd_opt(2027, 12, 1).unwrap();
+        assert!(dialog.picked(now).is_ok());
+        dialog.day = NaiveDate::from_ymd_opt(2027, 12, 4).unwrap();
+        assert_eq!(dialog.picked(now), Err(Wrong::TooLate));
+        let mut pick = |day: u32, time: &str| {
+            dialog.day = NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
+            dialog.time = time.into();
+            dialog.picked(now)
+        };
         for none in ["", "9", "24:00", "12:60", "ab:cd"] {
             assert_eq!(pick(2, none), Err(Wrong::NoTime), "{none:?}");
         }

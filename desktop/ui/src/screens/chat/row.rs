@@ -218,6 +218,8 @@ pub struct RowCx<'a> {
     /// The colour of the author's highest role, in a server channel
     /// (GEL-321); `None` in a DM or without roles.
     pub author_role: Option<RoleColor>,
+    /// The account saved it for later (GEL-120).
+    pub saved: bool,
 }
 
 impl RowCx<'_> {
@@ -1253,6 +1255,16 @@ pub fn paint(
         let response = ui.interact(grect, id.with("gutter"), Sense::hover());
         Tooltip::new(&time::format_full(msg.created_at)).on_hover(&response, Side::Above);
     }
+    if cx.saved {
+        // In the row's margin, where it moves nothing.
+        let down = if layout.head.is_some() { 9.0 } else { 7.0 };
+        let mark = Rect::from_min_size(rect.min + vec2(5.0, down), Vec2::splat(12.0));
+        icons::paint(ui.painter(), Icon::Bookmark, mark.min, 12.0, c.accent);
+        let label = texts::bookmarks_title();
+        let response = ui.interact(mark, id.with("saved"), Sense::hover());
+        crate::widgets::announce(&response, egui::Role::Image, label);
+        Tooltip::new(label).on_hover(&response, Side::Above);
+    }
     let fade = |ui: &mut Ui, f: &mut dyn FnMut(&mut Ui)| {
         if sending {
             ui.scope(|ui| {
@@ -1889,6 +1901,7 @@ mod tests {
             pad_x: PAD_X,
             invites: Vec::new(),
             author_role: None,
+            saved: false,
         };
         // Three quick reactions lead the bar (GEL-177).
         assert_eq!(bar_buttons(&cx).len(), 7);
@@ -1978,6 +1991,7 @@ mod tests {
                 pad_x: PAD_X,
                 invites: Vec::new(),
                 author_role: None,
+                saved: false,
             }
         }
     }
@@ -2248,6 +2262,7 @@ mod tests {
                     pad_x: PAD_X,
                     invites: Vec::new(),
                     author_role: None,
+                    saved: false,
                 };
                 heights.push(layout(ui, &cx, 600.0).edit.expect("editor"));
             }
@@ -2367,6 +2382,7 @@ mod tests {
                         uploads: None,
                         actions: true,
                         author_role: None,
+                        saved: false,
                     };
                     let laid = layout(ui, &cx, 600.0);
                     let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(600.0, laid.height));
@@ -2714,6 +2730,7 @@ mod tests {
                     uploads: None,
                     actions: true,
                     author_role: None,
+                    saved: false,
                 };
                 let row = layout(ui, &cx, 600.0);
                 laid.push(row.content.map(|(_, text)| text.height));
@@ -3048,6 +3065,7 @@ mod tests {
                         pad_x: PAD_X,
                         invites: Vec::new(),
                         author_role: None,
+                        saved: false,
                     };
                     let laid = layout(ui, &cx, 600.0);
                     let rect = Rect::from_min_size(ui.cursor().min, vec2(600.0, laid.height));

@@ -9,7 +9,7 @@ use crate::text::{Block, TextStyle};
 use crate::theme::Theme;
 use crate::widgets::Button;
 use egui::{Rect, Ui, pos2, vec2};
-use gelabber_client::{Attachment, same_reaction};
+use gelabber_client::{Attachment, BookmarkChange, same_reaction};
 use gelabber_i18n::{chat as texts, common};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -173,6 +173,16 @@ pub(super) fn overlays(
         } else {
             None
         };
+        let saved = client
+            .with_state(|s| {
+                s.bookmarks.as_ref()?;
+                Some(match s.bookmark(id) {
+                    None => Saved::No,
+                    Some(mark) if mark.remind_at.is_none() => Saved::Bookmark,
+                    Some(_) => Saved::Reminder,
+                })
+            })
+            .filter(|_| message.system.is_none() && !conv.preview);
         let can_report = !mine && !conv.preview;
         // To the server's moderators: server channels only (GEL-136).
         let can_flag = can_report && conv.server.is_some();
@@ -208,6 +218,7 @@ pub(super) fn overlays(
                 ban: ban_server.is_some(),
                 delete: can_delete,
                 pinned,
+                saved,
                 mark_unread: !conv.preview,
             },
         );
@@ -394,6 +405,15 @@ pub(super) fn overlays(
                 }
                 MenuChoice::Entry(MenuEntry::Pin) => pane.confirm_pin = Some(id),
                 MenuChoice::Entry(MenuEntry::Unpin) => client.set_pin(channel, id, false),
+                MenuChoice::Entry(MenuEntry::Save) => {
+                    client.change_bookmark(id, BookmarkChange::Save);
+                }
+                MenuChoice::Entry(MenuEntry::Unsave) => {
+                    client.change_bookmark(id, BookmarkChange::Remove);
+                }
+                MenuChoice::Entry(MenuEntry::Remind | MenuEntry::ChangeReminder) => {
+                    crate::screens::shell::overlays::open_reminder(&ctx, client, id);
+                }
                 MenuChoice::Entry(MenuEntry::MarkUnread) => {
                     pane.hold = Some(super::hold::UnreadHold::begin(pane.at_latest));
                     client.mark_unread(channel, id);
@@ -743,6 +763,11 @@ pub(super) enum MenuEntry {
     /// For the whole conversation (GEL-116).
     Pin,
     Unpin,
+    /// For this account alone, later (GEL-120).
+    Save,
+    Unsave,
+    Remind,
+    ChangeReminder,
     /// The conversation unread from this message on (GEL-225).
     MarkUnread,
     /// Someone else's message to the operator (GEL-131).
@@ -792,6 +817,10 @@ impl MenuEntry {
             Self::CopyMessageLink => (Icon::Link, texts::place_link_copy()),
             Self::Pin => (Icon::Pin, texts::menu_pin()),
             Self::Unpin => (Icon::Pin, texts::menu_unpin()),
+            Self::Save => (Icon::Bookmark, texts::bookmarks_save()),
+            Self::Unsave => (Icon::Bookmark, texts::bookmarks_unsave()),
+            Self::Remind => (Icon::Clock, texts::bookmarks_remind_me()),
+            Self::ChangeReminder => (Icon::Clock, texts::bookmarks_change_reminder()),
             Self::MarkUnread => (Icon::EyeOff, texts::menu_mark_unread()),
             Self::Report => (Icon::Warning, texts::menu_report()),
             Self::Flag => (Icon::Warning, texts::menu_flag()),
@@ -803,6 +832,14 @@ impl MenuEntry {
 
 fn is_picture(file: &Attachment) -> bool {
     attachments::is_image(&file.content_type)
+}
+
+/// What the account has of a message it can save for later (GEL-120).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Saved {
+    No,
+    Bookmark,
+    Reminder,
 }
 
 /// Which rows the message's menu may show, besides those `target` decides.
@@ -821,6 +858,8 @@ pub(super) struct MenuRights {
     pub delete: bool,
     /// Whether the message is pinned; `None` where it cannot be changed.
     pub pinned: Option<bool>,
+    /// `None` where it cannot be saved.
+    pub saved: Option<Saved>,
     /// Anything but a preview of the server as a role (GEL-110).
     pub mark_unread: bool,
 }
@@ -845,6 +884,19 @@ pub(super) fn menu_entries(target: &row::MenuTarget, rights: MenuRights) -> Vec<
         (true, MenuEntry::CopyMessageLink),
         (rights.pinned == Some(false), MenuEntry::Pin),
         (rights.pinned == Some(true), MenuEntry::Unpin),
+        (rights.saved == Some(Saved::No), MenuEntry::Save),
+        (
+            rights.saved.is_some_and(|s| s != Saved::No),
+            MenuEntry::Unsave,
+        ),
+        (
+            rights.saved.is_some_and(|s| s != Saved::Reminder),
+            MenuEntry::Remind,
+        ),
+        (
+            rights.saved == Some(Saved::Reminder),
+            MenuEntry::ChangeReminder,
+        ),
         (rights.mark_unread, MenuEntry::MarkUnread),
         (rights.flag, MenuEntry::Flag),
         (rights.report, MenuEntry::Report),

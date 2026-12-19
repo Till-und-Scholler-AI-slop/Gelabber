@@ -13,13 +13,16 @@ pub mod message_toasts;
 pub mod notify;
 pub mod picker;
 pub mod profile;
+pub mod reminder;
 pub mod report;
+pub mod saved;
 pub mod scheduled;
 pub mod switcher;
 
 use std::sync::Arc;
 
 use egui::{Key, Modifiers, Ui};
+use gelabber_client::store::SavedView;
 use parking_lot::Mutex;
 use uuid::Uuid;
 
@@ -40,6 +43,8 @@ pub enum Overlay {
     Report(report::ReportDialog),
     Inbox(inbox::Inbox),
     Scheduled(scheduled::ScheduledDialog),
+    Saved(saved::SavedDialog),
+    Reminder(reminder::ReminderDialog),
 }
 
 #[derive(Default)]
@@ -175,6 +180,18 @@ pub fn open_scheduled(ctx: &egui::Context) {
         ctx,
         Overlay::Scheduled(scheduled::ScheduledDialog::default()),
     );
+}
+
+/// The messages saved for later (GEL-120): the user panel's button.
+pub fn open_saved(ctx: &egui::Context, client: &gelabber_client::Client) {
+    client.open_saved();
+    open(ctx, Overlay::Saved(saved::SavedDialog::default()));
+}
+
+/// When to remind of `message`, from its menu.
+pub fn open_reminder(ctx: &egui::Context, client: &gelabber_client::Client, message: Uuid) {
+    let dialog = reminder::ReminderDialog::new(client, message);
+    open(ctx, Overlay::Reminder(dialog));
 }
 
 /// `MemberProfileDialog` for `member` of `server`.
@@ -338,6 +355,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         Some(Overlay::Report(r)) => report::show(ui, app, r),
         Some(Overlay::Inbox(b)) => inbox::show(ui, app, b),
         Some(Overlay::Scheduled(d)) => scheduled::show(ui, app, d),
+        Some(Overlay::Saved(d)) => saved::show(ui, app, d),
+        Some(Overlay::Reminder(d)) => reminder::show(&ctx, app, d),
         None => false,
     };
     let answered = match &mut question {
@@ -350,6 +369,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     }
     if !answered && s.question.is_none() {
         s.question = question;
+    }
+    let saved_open = matches!(s.overlay, Some(Overlay::Saved(_)));
+    if !saved_open && app.client.with_state(|s| s.saved != SavedView::Closed) {
+        app.client.close_saved();
     }
     let mut toasts = std::mem::take(&mut s.toasts);
     drop(s);
