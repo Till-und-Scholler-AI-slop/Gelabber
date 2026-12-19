@@ -212,6 +212,13 @@ crate::strings! {
     reactions_remove_user = "Entfernen" | "Remove";
 
     // Mentions and typing.
+    commands_about_gif = "Nach einem GIF suchen" | "Search for a GIF";
+    commands_about_spoiler = "Text als Spoiler senden" | "Send text as a spoiler";
+    commands_about_me = "Text kursiv senden" | "Send text in italics";
+    commands_about_shrug = "¯\\_(ツ)_/¯ an den Text anhängen" | "Add ¯\\_(ツ)_/¯ to the text";
+    commands_about_msg = "Direktnachricht an eine Person öffnen" | "Open a direct message with someone";
+    commands_unknown = "Diesen Befehl gibt es nicht" | "No such command";
+    commands_literal = "Mit // am Anfang wird der Text gesendet" | "Start with // to send the text";
     mention_list_label = "Erwähnen" | "Mention";
     mention_everyone = "Alle Mitglieder" | "All members";
     mention_here = "Alle, die gerade online sind" | "Everyone online right now";

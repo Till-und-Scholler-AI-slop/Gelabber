@@ -1,6 +1,7 @@
 //! The suggestions of the composer and the message editor
 //! (components/useSuggestions.tsx): `@…` for a mention and `@time` for a
-//! time, `#…` for a channel (GEL-338), `:…` for an emoji by name (GEL-344).
+//! time, `#…` for a channel (GEL-338), `:…` for an emoji by name (GEL-344);
+//! in the composer also `/…` for a command (GEL-85).
 
 use std::collections::HashMap;
 
@@ -9,6 +10,7 @@ use gelabber_client::RoleColor;
 use gelabber_i18n::{Locale, chat as texts};
 use uuid::Uuid;
 
+use super::commands::{self, CommandContext};
 use super::mentions::{self, Kind, Member};
 use super::{emoji, emoji_codes, emoji_tone, emoji_usage};
 use crate::icons::{self, Icon};
@@ -27,37 +29,59 @@ pub struct Source<'a> {
     pub mentionable: &'a [Member],
     pub me: Uuid,
     pub keywords: bool,
+    /// The composer's commands; none in the message editor.
+    pub commands: Option<CommandContext>,
 }
 
 /// A character that opens the list.
 struct Trigger {
     /// What is typed after it at the caret (char index), if anything.
-    typed: fn(&str, usize) -> Option<Typed>,
+    typed: fn(&str, usize, &Source) -> Option<Typed>,
     options: fn(&Context, &str, &Source) -> Vec<Suggestion>,
 }
 
 /// The first with something typed at the caret has the list.
-const TRIGGERS: [Trigger; 3] = [
+const TRIGGERS: [Trigger; 5] = [
     Trigger {
-        typed: mentions::mention_at,
+        typed: command_at,
+        options: command_options,
+    },
+    Trigger {
+        typed: unknown_command_at,
+        options: unknown_note,
+    },
+    Trigger {
+        typed: |draft, caret, _| mentions::mention_at(draft, caret),
         options: mention_options,
     },
     Trigger {
-        typed: mentions::channel_at,
+        typed: |draft, caret, _| mentions::channel_at(draft, caret),
         options: channel_options,
     },
     Trigger {
-        typed: emoji_codes::emoji_at,
+        typed: |draft, caret, _| emoji_codes::emoji_at(draft, caret),
         options: emoji_options,
     },
 ];
 
+/// What picking a row does.
+#[derive(Clone, Debug, Default, PartialEq)]
+enum Pick {
+    /// It is a note.
+    #[default]
+    Nothing,
+    /// This takes the place of the typed text, a space behind it.
+    Inserts(String),
+    /// As `Inserts`, a command: Enter also runs the draft.
+    Runs(String),
+    /// A dialog asks for the time to insert.
+    AsksTime,
+}
+
 /// One row of the list.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Suggestion {
-    /// What takes the place of the typed text, a space behind it; `None`
-    /// for a time, which its dialog asks for.
-    inserts: Option<String>,
+    pick: Pick,
     label: String,
     /// Drawn before the label.
     icon: Option<Icon>,
@@ -81,8 +105,70 @@ fn asks_time(query: &str) -> bool {
     !query.is_empty() && words.iter().any(|word| word.starts_with(&query))
 }
 
+/// The list's rows for what is typed at the caret; none while it is closed.
+#[derive(Default)]
+pub struct Suggestions {
+    typed: Typed,
+    rows: Vec<Suggestion>,
+}
+
+pub static NONE: Suggestions = Suggestions {
+    typed: (0, String::new()),
+    rows: Vec::new(),
+};
+
+impl Suggestions {
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+}
+
+/// The command name in `draft` while the caret is in it and commands start
+/// with it.
+fn command_at(draft: &str, caret: usize, source: &Source) -> Option<Typed> {
+    let name = commands::command_name(draft)?;
+    let inside = (1..=1 + name.chars().count()).contains(&caret);
+    commands::suggestions(name, source.commands?).next()?;
+    inside.then(|| (0, name.to_owned()))
+}
+
+/// The name of a command there is not, wherever the caret is.
+fn unknown_command_at(draft: &str, _: usize, source: &Source) -> Option<Typed> {
+    let name = commands::command_name(draft)?;
+    commands::is_unknown(name, source.commands?).then(|| (0, name.to_owned()))
+}
+
+fn command_options(_: &Context, query: &str, source: &Source) -> Vec<Suggestion> {
+    let commands = source.commands.into_iter();
+    commands
+        .flat_map(|context| commands::suggestions(query, context))
+        .map(|command| {
+            let label = format!("/{}", command.name);
+            Suggestion {
+                pick: Pick::Runs(label.clone()),
+                label,
+                note: Some((command.about)().to_owned()),
+                ..Default::default()
+            }
+        })
+        .collect()
+}
+
+fn unknown_note(_: &Context, _: &str, _: &Source) -> Vec<Suggestion> {
+    vec![Suggestion {
+        label: texts::commands_unknown().to_owned(),
+        note: Some(texts::commands_literal().to_owned()),
+        ..Default::default()
+    }]
+}
+
 fn mention_options(_: &Context, query: &str, source: &Source) -> Vec<Suggestion> {
     let mut time = asks_time(query).then(|| Suggestion {
+        pick: Pick::AsksTime,
         label: texts::time_insert().to_owned(),
         icon: Some(Icon::Clock),
         ..Default::default()
@@ -104,7 +190,7 @@ fn mention_options(_: &Context, query: &str, source: &Source) -> Vec<Suggestion>
                 }
             };
             Suggestion {
-                inserts: Some(label.clone()),
+                pick: Pick::Inserts(label.clone()),
                 label,
                 role,
                 note: note.map(str::to_owned),
@@ -124,7 +210,7 @@ fn channel_options(_: &Context, query: &str, source: &Source) -> Vec<Suggestion>
                 return None;
             };
             Some(Suggestion {
-                inserts: Some(format!("#{}", channel.name)),
+                pick: Pick::Inserts(format!("#{}", channel.name)),
                 label: channel.name.clone(),
                 icon: Some(if *voice { Icon::Speaker } else { Icon::Hash }),
                 note: category.clone(),
@@ -144,7 +230,7 @@ fn emoji_options(ctx: &Context, query: &str, source: &Source) -> Vec<Suggestion>
         .map(|entry| {
             let emoji = entry.in_tone(tone, drawable).to_owned();
             Suggestion {
-                inserts: Some(emoji.clone()),
+                pick: Pick::Inserts(emoji.clone()),
                 label: entry.label().to_owned(),
                 emoji: Some(emoji),
                 ..Default::default()
@@ -184,6 +270,8 @@ pub enum Took {
     Picked(usize),
     /// The time dialog opens for what is typed.
     AsksTime(Typed),
+    /// As `Picked`, a command picked with Enter: it runs if it can.
+    Run(usize),
 }
 
 /// The list's state beside its field.
@@ -195,14 +283,6 @@ pub struct List {
 }
 
 impl List {
-    fn typed(&self, draft: &str, caret: Option<usize>) -> Option<(&'static Trigger, Typed)> {
-        let caret = caret?;
-        TRIGGERS
-            .iter()
-            .find_map(|trigger| Some((trigger, (trigger.typed)(draft, caret)?)))
-            .filter(|(_, typed)| self.dismissed.as_ref() != Some(typed))
-    }
-
     /// The rows for what is typed at `caret` in `draft`; none after Esc
     /// closed them for this.
     pub fn suggestions(
@@ -211,11 +291,24 @@ impl List {
         draft: &str,
         caret: Option<usize>,
         source: &Source,
-    ) -> Vec<Suggestion> {
-        self.typed(draft, caret)
-            .map_or_else(Vec::new, |(trigger, (_, query))| {
-                (trigger.options)(ctx, &query, source)
-            })
+    ) -> Suggestions {
+        let typed = caret.and_then(|caret| {
+            TRIGGERS
+                .iter()
+                .find_map(|trigger| Some((trigger, (trigger.typed)(draft, caret, source)?)))
+        });
+        match typed {
+            Some((trigger, typed)) if self.dismissed.as_ref() != Some(&typed) => Suggestions {
+                rows: (trigger.options)(ctx, &typed.1, source),
+                typed,
+            },
+            _ => Suggestions::default(),
+        }
+    }
+
+    /// Shows the rows again where Esc had closed them.
+    pub fn reopen(&mut self) {
+        self.dismissed = None;
     }
 
     /// The caret moved: the first row is lit again.
@@ -223,7 +316,7 @@ impl List {
         self.active = 0;
     }
 
-    /// Paints `rows` into `rect` (`list_height` tall; rows 4px in, the rule
+    /// Paints `list` into `rect` (`list_height` tall; rows 4px in, the rule
     /// on its last pixel row). With `keys`, takes ↑ ↓ (move, wrapping),
     /// plain Enter and Tab (pick the lit row) and Esc from the input. A
     /// click picks; a pointer moving over a row lights it. A pick goes into
@@ -235,20 +328,22 @@ impl List {
         ui: &mut Ui,
         rect: Rect,
         id: egui::Id,
-        rows: &[Suggestion],
+        list: &Suggestions,
         keys: bool,
         draft: &mut String,
-        caret: Option<usize>,
         picked: &mut HashMap<String, Uuid>,
         me: Uuid,
     ) -> Option<Took> {
+        let Suggestions { typed, rows } = list;
         if rows.is_empty() {
             return None;
         }
         let current = self.active.min(rows.len() - 1);
+        let pickable = rows[current].pick != Pick::Nothing;
         let mut pick = None;
         // A list that opens under a resting pointer lights no row for it.
         let moved = ui.input(|i| i.pointer.delta() != Vec2::ZERO);
+        let mut entered = false;
         for (i, row) in rows.iter().enumerate() {
             let r = Rect::from_min_size(
                 pos2(rect.left() + 4.0, rect.top() + 4.0 + i as f32 * ROW),
@@ -258,8 +353,11 @@ impl List {
             if moved && resp.hovered() {
                 self.active = i;
             }
-            paint_row(ui, r, row, i == current);
-            if resp.clicked() {
+            paint_row(ui, r, row, i == current && pickable);
+            if !pickable {
+                let text = format!("{}. {}", row.label, row.note.as_deref().unwrap_or_default());
+                crate::widgets::announce(&resp, egui::Role::Status, &text);
+            } else if resp.clicked() {
                 pick = Some(i);
             }
         }
@@ -269,10 +367,10 @@ impl List {
         if keys {
             let (down, up, enter, tab, esc) = ui.input_mut(|i| {
                 (
-                    i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
-                    i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
-                    super::consume_plain(i, egui::Key::Enter),
-                    i.consume_key(egui::Modifiers::NONE, egui::Key::Tab),
+                    pickable && i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+                    pickable && i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+                    pickable && super::consume_plain(i, egui::Key::Enter),
+                    pickable && i.consume_key(egui::Modifiers::NONE, egui::Key::Tab),
                     i.consume_key(egui::Modifiers::NONE, egui::Key::Escape),
                 )
             });
@@ -289,17 +387,21 @@ impl List {
             }
             if enter || tab {
                 pick = Some(current);
+                entered = enter;
             }
             dismissed = esc;
         }
-        let (_, typed) = self.typed(draft, caret)?;
         if let Some(row) = pick.map(|i| &rows[i]) {
-            let Some(inserts) = &row.inserts else {
-                // Cancelled, the list does not open again for the same text.
-                self.dismissed = Some(typed.clone());
-                return Some(Took::AsksTime(typed));
+            let inserts = match &row.pick {
+                Pick::Nothing => return None,
+                Pick::Inserts(text) | Pick::Runs(text) => text,
+                Pick::AsksTime => {
+                    // Cancelled, the list does not open again for the same text.
+                    self.dismissed = Some(typed.clone());
+                    return Some(Took::AsksTime(typed.clone()));
+                }
             };
-            let (text, caret) = replace_typed(draft, &typed, inserts);
+            let (text, caret) = replace_typed(draft, typed, inserts);
             if let Some((name, id)) = &row.names {
                 picked.insert(name.clone(), *id);
             }
@@ -308,10 +410,14 @@ impl List {
             }
             *draft = text;
             self.active = 0;
-            return Some(Took::Picked(caret));
+            return Some(if entered && matches!(row.pick, Pick::Runs(_)) {
+                Took::Run(caret)
+            } else {
+                Took::Picked(caret)
+            });
         }
         dismissed.then(|| {
-            self.dismissed = Some(typed);
+            self.dismissed = Some(typed.clone());
             Took::Dismissed
         })
     }
@@ -349,7 +455,9 @@ fn paint_row(ui: &Ui, r: Rect, row: &Suggestion, lit: bool) {
         crate::screens::shell::common::role_name_dot(ui.painter(), &theme, center, color);
     }
     if let Some(note) = &row.note {
-        Block::single(ui, note, TextStyle::new(12.0, 400.0, 1.5), c.muted)
+        let style = TextStyle::new(12.0, 400.0, 1.5);
+        let width = r.right() - 10.0 - (after + 8.0);
+        crate::screens::shell::common::line(ui, note, style, c.muted, width)
             .paint(ui.painter(), pos2(after + 8.0, r.top() + 6.0 + 2.0));
     }
 }

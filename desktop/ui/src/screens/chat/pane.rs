@@ -20,7 +20,7 @@ use super::place::Place;
 use super::reactions;
 use super::row::{self, RowAction, RowCx, SendState};
 use super::start_note::{Audience, StartAction, StartNote};
-use super::suggest::{Source, Suggestion};
+use super::suggest::{Source, Suggestions};
 use super::time;
 use crate::icons::{self, Icon};
 use crate::images::Images;
@@ -505,7 +505,7 @@ struct Snap {
     revealed: HashMap<Uuid, HashSet<usize>>,
     editing: Option<(Uuid, String)>,
     edit_error: Option<String>,
-    edit_suggestions: Vec<Suggestion>,
+    edit_suggestions: Suggestions,
     copied: Option<(Uuid, usize, bool, f64)>,
     highlight: Option<(Uuid, f64)>,
     empty: HashSet<usize>,
@@ -545,7 +545,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         reactions: reactions::displayed(&m.reactions, input.me, intent),
         edit: edited.map(|(_, d)| d.as_str()),
         edit_error: snap.edit_error.as_deref().filter(|_| edited.is_some()),
-        edit_suggestions: edited.map_or(&[], |_| &snap.edit_suggestions),
+        edit_suggestions: edited.map_or(&super::suggest::NONE, |_| &snap.edit_suggestions),
         highlight: snap
             .highlight
             .filter(|(id, _)| *id == m.id)
@@ -747,14 +747,18 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         revealed: pane.revealed.clone(),
         editing: pane.editing.clone(),
         edit_error: pane.edit_error.clone(),
-        edit_suggestions: pane.editing.as_ref().map_or_else(Vec::new, |(_, draft)| {
-            let source = Source {
-                mentionable: input.mentionable,
-                me: input.me,
-                keywords: input.keywords,
-            };
-            pane.edit_ui.suggestions(ui.ctx(), draft, &source)
-        }),
+        edit_suggestions: pane
+            .editing
+            .as_ref()
+            .map_or_else(Suggestions::default, |(_, draft)| {
+                let source = Source {
+                    mentionable: input.mentionable,
+                    me: input.me,
+                    keywords: input.keywords,
+                    commands: None,
+                };
+                pane.edit_ui.suggestions(ui.ctx(), draft, &source)
+            }),
         copied: pane.copied,
         highlight: pane.highlight,
         empty: HashSet::new(),
@@ -1841,7 +1845,7 @@ pub fn context_rows(
         revealed: revealed.clone(),
         editing: None,
         edit_error: None,
-        edit_suggestions: Vec::new(),
+        edit_suggestions: Suggestions::default(),
         copied: None,
         highlight: None,
         empty: HashSet::new(),

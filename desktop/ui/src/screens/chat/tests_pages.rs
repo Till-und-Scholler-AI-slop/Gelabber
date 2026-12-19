@@ -2452,3 +2452,45 @@ fn a_stored_reply_stays_while_the_server_cannot_say() {
         [("Bin dabei".to_owned(), None)]
     );
 }
+
+/// GEL-85: "/gif cats" opens the picker with the search and the keyboard in
+/// it; closed again, the keyboard is back in the composer.
+#[test]
+fn the_gif_command_opens_the_picker_with_its_search() {
+    use crate::app::testkit::{ALLGEMEIN, HOME, wait_until_idle};
+    let _config = TempConfig::new("gif-command");
+    let api = FakeApi::start(true, |method, path, _| match (method, path) {
+        ("GET", "/gifs") => Some(Reply::json(json!({"enabled": true, "provider": "klipy"}))),
+        ("GET", p) if p.starts_with("/gifs/") => {
+            Some(Reply::json(json!({"gifs": [], "next_page": null})))
+        }
+        _ => {
+            let mut reply = workspace(method, path)?;
+            let rights = reply.body.get_mut("permissions");
+            if let Some(list) = rights.and_then(|p| p.as_array_mut()) {
+                list.push(json!("send_messages"));
+            }
+            Some(reply)
+        }
+    });
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    wait_for_label(&mut harness, "GIF senden");
+    wait_until_idle(&mut harness);
+    let typed = |harness: &mut egui_kittest::Harness<'_, _>, text: &str| {
+        harness.event(egui::Event::Text(text.into()));
+        harness.run_steps(3);
+    };
+    let field = |h: &egui_kittest::Harness<'_, _>, value: &str| {
+        h.query_all_by_value(value).next().is_some()
+    };
+    typed(&mut harness, "/gif cats");
+    harness.key_press(egui::Key::Enter);
+    wait_until_idle(&mut harness);
+    assert!(api.asked_starting("GET /api/gifs/search?q=cats"));
+    typed(&mut harness, "!");
+    assert!(field(&harness, "cats!"));
+    harness.key_press(egui::Key::Escape);
+    wait_until_idle(&mut harness);
+    typed(&mut harness, "/m");
+    assert!(field(&harness, "/m"));
+}

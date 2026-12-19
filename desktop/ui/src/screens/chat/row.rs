@@ -15,7 +15,7 @@ use super::attachments::{self, Media, MediaAction, Previews};
 use super::content::{self, ContentAction, Laid, Mentions};
 use super::mentions;
 use super::reactions::{self, ChipAction, Chips, Shown};
-use super::suggest::{self, Suggestion, Took};
+use super::suggest::{self, Suggestions, Took};
 use super::time;
 use crate::icons::{self, Icon};
 use crate::images::{ImageState, Images, cover_uv};
@@ -174,7 +174,7 @@ pub struct RowCx<'a> {
     /// Why that draft cannot be saved.
     pub edit_error: Option<&'a str>,
     /// The editor's `@…` suggestions; empty unless this row is edited.
-    pub edit_suggestions: &'a [Suggestion],
+    pub edit_suggestions: &'a Suggestions,
     /// 0..1: the jump highlight fading out.
     pub highlight: f32,
     /// The GIF's picture through the server's media proxy.
@@ -874,7 +874,7 @@ impl EditUi {
         ctx: &egui::Context,
         draft: &str,
         source: &suggest::Source,
-    ) -> Vec<Suggestion> {
+    ) -> Suggestions {
         self.list.suggestions(ctx, draft, self.last_caret, source)
     }
 
@@ -1349,13 +1349,12 @@ fn paint_editor(ui: &mut Ui, cx: &RowCx, rect: Rect, edit: Editing, actions: &mu
             list,
             had_focus,
             draft,
-            state.last_caret,
             &mut state.picked,
             cx.me,
         );
         match took {
             Some(Took::Dismissed) => ui.memory_mut(|m| m.request_focus(edit_id)),
-            Some(Took::Picked(caret)) => state.caret = Some(caret),
+            Some(Took::Picked(caret) | Took::Run(caret)) => state.caret = Some(caret),
             Some(Took::AsksTime(typed)) => {
                 state.time = Some(super::time_dialog::TimeDialog::new(typed));
             }
@@ -1569,7 +1568,7 @@ mod tests {
             reactions: Vec::new(),
             edit: None,
             edit_error: None,
-            edit_suggestions: &[],
+            edit_suggestions: &suggest::NONE,
             highlight: 0.0,
             gif_url: None,
             star: None,
@@ -1651,7 +1650,7 @@ mod tests {
                 reactions: Vec::new(),
                 edit: None,
                 edit_error: None,
-                edit_suggestions: &[],
+                edit_suggestions: &suggest::NONE,
                 highlight: 0.0,
                 gif_url: None,
                 star: None,
@@ -1907,7 +1906,7 @@ mod tests {
                     reactions: Vec::new(),
                     edit: Some(draft),
                     edit_error: error,
-                    edit_suggestions: &[],
+                    edit_suggestions: &suggest::NONE,
                     highlight: 0.0,
                     gif_url: None,
                     star: None,
@@ -1942,11 +1941,12 @@ mod tests {
     }
 
     impl EditorState {
-        fn suggestions(&self, ctx: &egui::Context) -> Vec<Suggestion> {
+        fn suggestions(&self, ctx: &egui::Context) -> Suggestions {
             let source = suggest::Source {
                 mentionable: &self.members,
                 me: ME,
                 keywords: false,
+                commands: None,
             };
             self.ui.suggestions(ctx, &self.draft, &source)
         }
@@ -2338,7 +2338,7 @@ mod tests {
                     reactions: Vec::new(),
                     edit: None,
                     edit_error: None,
-                    edit_suggestions: &[],
+                    edit_suggestions: &suggest::NONE,
                     quick: &[],
                     shift: false,
                     pad_x: PAD_X,
@@ -2663,7 +2663,7 @@ mod tests {
                         reactions: Vec::new(),
                         edit: None,
                         edit_error: None,
-                        edit_suggestions: &[],
+                        edit_suggestions: &suggest::NONE,
                         highlight: 0.0,
                         gif_url: None,
                         star: None,

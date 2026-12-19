@@ -629,7 +629,9 @@ pub(super) fn overlays(
                 chat.gif = Default::default();
             }
             Some(None) => {
-                chat.composers.entry(channel).or_default().gif_open = false;
+                let composer = chat.composers.entry(channel).or_default();
+                composer.gif_open = false;
+                composer.focus = true;
                 chat.gif = Default::default();
             }
             None => {}
