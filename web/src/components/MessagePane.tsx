@@ -4,6 +4,7 @@
 // error retains an independently recoverable send attempt.
 
 import {
+  memo,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -1041,7 +1042,7 @@ export function MessageList({
   const remove = useDeleteMessage(channelId);
   // Day dividers and the times beside the rows read the clock as they
   // render; this renders them again when the date changes.
-  useLocalDay();
+  const day = useLocalDay();
   // Rows that just came in live fade in (arrivals.ts); each row keeps what
   // it was told when it mounted.
   const [shownItems, setShownItems] = useState(items);
@@ -1220,22 +1221,19 @@ export function MessageList({
                   }
                 />
               ) : (
-                <MessageRow
+                <ListRow
                   message={message}
                   continued={continued}
                   arrival={arrived.get(message.id)}
-                  mine={message.author.id === meId}
+                  meId={meId}
                   canSend={canSend}
                   canReact={canReact}
-                  canDelete={message.author.id === meId || canModerate}
                   canModerate={canModerate}
                   readOnly={readOnly}
                   attempt={attempts.get(message.id)}
-                  onEdit={saveEdit(edit, message.id)}
-                  onDelete={async (skipConfirm) => {
-                    if (skipConfirm || (await confirmDelete(message, meId)))
-                      remove.mutate(message.id);
-                  }}
+                  day={day}
+                  edit={edit.mutateAsync}
+                  remove={remove.mutate}
                 />
               )}
             </div>
@@ -1255,6 +1253,46 @@ export function MessageList({
     </div>
   );
 }
+
+/** A row of the list. Memoised: the list renders on every step of a scroll
+ * and every measured height, the rows in it mostly unchanged. */
+const ListRow = memo(function ListRow(props: {
+  message: Message;
+  continued: boolean;
+  arrival: Arrival | undefined;
+  meId: string | undefined;
+  canSend: boolean;
+  canReact: boolean;
+  canModerate: boolean;
+  readOnly: boolean;
+  attempt: SendAttempt | undefined;
+  /** Only to render the row's times again when the date changes. */
+  day: string;
+  edit: (input: { id: string; content: string }) => Promise<unknown>;
+  remove: (id: string) => void;
+}) {
+  const { message, meId, canModerate, edit, remove } = props;
+  const mine = message.author.id === meId;
+  return (
+    <MessageRow
+      message={message}
+      continued={props.continued}
+      arrival={props.arrival}
+      mine={mine}
+      canSend={props.canSend}
+      canReact={props.canReact}
+      canDelete={mine || canModerate}
+      canModerate={canModerate}
+      readOnly={props.readOnly}
+      attempt={props.attempt}
+      onEdit={saveEdit({ mutateAsync: edit }, message.id)}
+      onDelete={async (skipConfirm) => {
+        if (skipConfirm || (await confirmDelete(message, meId)))
+          remove(message.id);
+      }}
+    />
+  );
+});
 
 /** Blocked runs to fold, in server channels only (#565). */
 function useBlockedRuns(

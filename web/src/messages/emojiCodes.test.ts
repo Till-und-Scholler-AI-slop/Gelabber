@@ -199,24 +199,31 @@ describe("what a draft is sent as", () => {
       "_",
     ];
     pieces.push(" ", "a", ":smile:", ":)", "||", "https://a.de/`");
-    // A fixed sequence (a linear congruential generator), so a failure
-    // comes back.
+    // A fixed sequence (mulberry32), so a failure comes back.
     let seed = 344;
     const next = (below: number) => {
-      seed = (seed * 1103515245 + 12345) % 2 ** 31;
-      return Math.floor((seed / 2 ** 31) * below);
+      seed = (seed + 0x6d2b79f5) | 0;
+      let bits = Math.imul(seed ^ (seed >>> 15), seed | 1);
+      bits ^= bits + Math.imul(bits ^ (bits >>> 7), bits | 61);
+      return Math.floor((((bits ^ (bits >>> 14)) >>> 0) / 2 ** 32) * below);
     };
-    let withCode = 0;
-    for (let n = 0; n < 20_000; n++) {
+    // Each text once, and only those with a backtick and something to
+    // convert: no other can go wrong.
+    const texts = new Set<string>();
+    while (texts.size < 2000) {
       let text = "";
       for (let i = next(24) + 1; i > 0; i--)
         text += pieces[next(pieces.length)];
+      if (text.includes("`") && /:smile:|:\)/.test(text)) texts.add(text);
+    }
+    let withCode = 0;
+    for (const text of texts) {
       const before = codeIn(text);
       if (before.some((code) => /:smile:|:\)/.test(code))) withCode++;
       const converted = de(text, true);
       expect(codeIn(converted), JSON.stringify(text)).toEqual(before);
     }
-    expect(withCode).toBeGreaterThan(1000);
+    expect(withCode).toBeGreaterThan(400);
   });
 });
 

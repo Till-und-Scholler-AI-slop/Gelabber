@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
@@ -8,6 +8,19 @@ vi.mock("../blocks/queries.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../blocks/queries.ts")>()),
   useBlockedIds: () => new Set<string>(),
 }));
+/** How often each row was drawn, by message id. */
+const drawn = new Map<string, number>();
+vi.mock("./MessageRow.tsx", async (importOriginal) => {
+  const { MessageRow } =
+    await importOriginal<typeof import("./MessageRow.tsx")>();
+  return {
+    MessageRow: (props: Parameters<typeof MessageRow>[0]) => {
+      const { id } = props.message;
+      drawn.set(id, (drawn.get(id) ?? 0) + 1);
+      return <MessageRow {...props} />;
+    },
+  };
+});
 
 import { useSession } from "../auth/store.ts";
 import { resetQuickReactionsForTests } from "../messages/quickReactions.ts";
@@ -542,5 +555,44 @@ describe("a place shown again", () => {
     await rerender(messages, null, { id: "m29", offset: 0, n: 1 });
     await expect.poll(() => atLatest.mock.lastCall).toEqual([true]);
     expect(gap(list)).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("drawing the rows (GEL-659)", () => {
+  afterEach(() => void vi.useRealTimers());
+
+  const list = () => document.querySelector<HTMLElement>('[role="log"]')!;
+  const shown = () =>
+    [...list().querySelectorAll<HTMLElement>("[data-index]")].map(
+      (row) => `m${row.dataset.index}`,
+    );
+
+  it("leaves the rows in view alone while the list scrolls", async () => {
+    const { screen } = await renderList();
+    const before = shown();
+    const counts = new Map(drawn);
+    const above = `Nachricht ${Number(before[0]!.slice(1)) - 1}`;
+    list().dispatchEvent(new WheelEvent("wheel", { deltaY: -300 }));
+    list().scrollTop -= 300;
+    // The list has rendered: it has a row it did not have.
+    await expect
+      .element(screen.getByText(above, { exact: true }))
+      .toBeInTheDocument();
+    const still = shown().filter((id) => before.includes(id));
+    expect(still.length).toBeGreaterThan(5);
+    expect(still.filter((id) => drawn.get(id) !== counts.get(id))).toEqual([]);
+  });
+
+  it("dates the rows once their day is over", async () => {
+    const sent = new Date(messages[29]!.created_at).getTime();
+    vi.useFakeTimers({ toFake: ["Date"], now: sent });
+    const screen = await render(tree(messages));
+    const row = screen.getByRole("article", { name: /Bea/ }).last();
+    await expect.element(row).toBeVisible();
+    const time = () => row.element().querySelector("time")!.textContent;
+    expect(time()).toMatch(/^\d\d:\d\d$/);
+    vi.setSystemTime(sent + 24 * 60 * 60 * 1000);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await expect.poll(time).toMatch(/^\d\d\.\d\d\., \d\d:\d\d$/);
   });
 });
