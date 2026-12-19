@@ -19,7 +19,7 @@ use sqlx::{FromRow, PgExecutor};
 use uuid::Uuid;
 
 use super::Message;
-use crate::error::ApiError;
+use crate::{error::ApiError, previews::urls::unmarked};
 
 /// Characters of the original shown above the reply.
 pub const EXCERPT_MAX: usize = 100;
@@ -154,11 +154,13 @@ impl Reply {
     }
 }
 
-/// First [`EXCERPT_MAX`] characters on one line. Spoilers (`||text||`) stay
+/// First [`EXCERPT_MAX`] characters on one line, without the marks of
+/// headings and lists and with links as their text (GEL-333). Spoilers (`||text||`) stay
 /// hidden, and the cut never splits a mention token (`<@id>`), so the
 /// client can still render what it shows.
 pub fn excerpt(content: &str) -> String {
-    let line = mask_spoilers(&content.split_whitespace().collect::<Vec<_>>().join(" "));
+    let line = unmarked(content);
+    let line = mask_spoilers(&line.split_whitespace().collect::<Vec<_>>().join(" "));
     let mut chars = line.chars();
     let mut out: String = chars.by_ref().take(EXCERPT_MAX).collect();
     if chars.next().is_some() {
@@ -265,6 +267,10 @@ mod tests {
     #[test]
     fn excerpt_is_one_short_line() {
         assert_eq!(excerpt("hallo\n  welt"), "hallo welt");
+        assert_eq!(
+            excerpt("# Plan\n- [Regeln](https://a.example/r)\n- ||geheim||"),
+            "Plan Regeln ▒▒▒"
+        );
         let long = "a".repeat(EXCERPT_MAX + 5);
         let cut = excerpt(&long);
         assert_eq!(cut.chars().count(), EXCERPT_MAX + 1);

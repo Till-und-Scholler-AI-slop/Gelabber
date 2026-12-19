@@ -1,7 +1,10 @@
 //! Message markdown, ported 1:1 from web/src/messages/markdown.ts: the
-//! Discord-flavoured subset parsed into a small tree. Indices are chars
+//! Discord-flavoured subset parsed into a small tree. Both are held to the
+//! trees in web/src/messages/markdown.cases.json. Indices are chars
 //! (code points) where the web counts UTF-16 units; both agree outside
 //! astral characters, which no rule here looks at.
+
+use std::collections::HashSet;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Inline {
@@ -29,7 +32,60 @@ pub enum Inline {
 pub enum Block {
     Paragraph(Vec<Inline>),
     Quote(Vec<Inline>),
-    CodeBlock { lang: Option<String>, text: String },
+    /// `# ` to `### `: its level, 1 to 3.
+    Heading(u8, Vec<Inline>),
+    /// `-# `: small muted text.
+    Subtext(Vec<Inline>),
+    List(List),
+    CodeBlock {
+        lang: Option<String>,
+        text: String,
+    },
+}
+
+/// A list's first number as typed; `None` for bullets.
+type ListStart = Option<u32>;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct List {
+    pub start: ListStart,
+    pub items: Vec<ListItem>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListItem {
+    pub children: Vec<Inline>,
+    pub lists: Vec<SubList>,
+}
+
+/// A list inside a list's item; it holds no further list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SubList {
+    pub start: ListStart,
+    pub items: Vec<Vec<Inline>>,
+}
+
+impl Block {
+    /// The runs of inline text a block holds, in reading order; none of
+    /// code.
+    pub fn inline_runs(&self) -> Vec<&[Inline]> {
+        match self {
+            Self::Paragraph(nodes)
+            | Self::Quote(nodes)
+            | Self::Heading(_, nodes)
+            | Self::Subtext(nodes) => vec![nodes],
+            Self::List(list) => list
+                .items
+                .iter()
+                .flat_map(|item| {
+                    let nested = item.lists.iter().flat_map(|list| &list.items);
+                    std::iter::once(&item.children).chain(nested)
+                })
+                .map(Vec::as_slice)
+                .collect(),
+            Self::CodeBlock { .. } => Vec::new(),
+        }
+    }
 }
 
 const MAX_DEPTH: usize = 8;
@@ -172,46 +228,189 @@ fn code_block(body: &[char]) -> Option<Block> {
     })
 }
 
-/// Plain text between code blocks: paragraphs and quotes, line by line.
+/// Text between code blocks, line by line.
 fn push_text(blocks: &mut Vec<Block>, text: &str) {
     if text.is_empty() {
         return;
     }
-    let lines: Vec<&str> = text.split('\n').collect();
-    let mut plain: Vec<&str> = Vec::new();
-    let mut quoted: Vec<&str> = Vec::new();
-    fn flush_plain(blocks: &mut Vec<Block>, plain: &mut Vec<&str>) {
-        if !plain.is_empty() {
-            let joined = plain.join("\n");
-            if !joined.is_empty() {
-                blocks.push(Block::Paragraph(parse_inline(&joined)));
-            }
+    fn flush(blocks: &mut Vec<Block>, plain: &mut Vec<&str>, quoted: &mut Vec<&str>) {
+        let joined = plain.join("\n");
+        if !joined.is_empty() {
+            blocks.push(Block::Paragraph(parse_inline(&joined)));
         }
-        plain.clear();
-    }
-    fn flush_quote(blocks: &mut Vec<Block>, quoted: &mut Vec<&str>) {
         if !quoted.is_empty() {
             blocks.push(Block::Quote(parse_inline(&quoted.join("\n"))));
         }
+        plain.clear();
         quoted.clear();
     }
+    let lines: Vec<&str> = text.split('\n').collect();
+    let held = held_lines(text);
+    let mut plain: Vec<&str> = Vec::new();
+    let mut quoted: Vec<&str> = Vec::new();
+    // Whether the last line went into the list that ends `blocks`.
+    let mut in_list = false;
     for (n, line) in lines.iter().enumerate() {
-        if let Some(rest) = line.strip_prefix(">>> ") {
-            flush_plain(blocks, &mut plain);
-            quoted.push(rest);
-            quoted.extend(lines[n + 1..].iter().copied());
+        let rest = line.strip_prefix(">>> ");
+        if let Some(first) = rest.or_else(|| line.strip_prefix("> ")) {
+            if quoted.is_empty() {
+                flush(blocks, &mut plain, &mut quoted);
+            }
+            in_list = false;
+            quoted.push(first);
+            if rest.is_none() {
+                continue;
+            }
+            quoted.extend(&lines[n + 1..]);
             break;
         }
-        if let Some(rest) = line.strip_prefix("> ") {
-            flush_plain(blocks, &mut plain);
-            quoted.push(rest);
-        } else {
-            flush_quote(blocks, &mut quoted);
+        if !quoted.is_empty() {
+            flush(blocks, &mut plain, &mut quoted);
+        }
+        let marked = marked_line(line).filter(|marked| {
+            !held.contains(&n)
+                && (in_list || !matches!(marked, MarkedLine::Item { nested: true, .. }))
+        });
+        let Some(marked) = marked else {
+            in_list = false;
             plain.push(line);
+            continue;
+        };
+        flush(blocks, &mut plain, &mut quoted);
+        let open = std::mem::replace(&mut in_list, matches!(marked, MarkedLine::Item { .. }));
+        match marked {
+            MarkedLine::Heading(level, text) => {
+                blocks.push(Block::Heading(level, parse_inline(text)));
+            }
+            MarkedLine::Subtext(text) => blocks.push(Block::Subtext(parse_inline(text))),
+            MarkedLine::Item {
+                nested,
+                start,
+                text,
+            } => {
+                let children = parse_inline(text);
+                let same_kind = |other: ListStart| other.is_some() == start.is_some();
+                let list = match blocks.last_mut() {
+                    Some(Block::List(list)) if open => Some(list),
+                    _ => None,
+                };
+                match list {
+                    Some(list) if nested => {
+                        let Some(item) = list.items.last_mut() else {
+                            continue;
+                        };
+                        match item.lists.last_mut() {
+                            Some(sub) if same_kind(sub.start) => sub.items.push(children),
+                            _ => item.lists.push(SubList {
+                                start,
+                                items: vec![children],
+                            }),
+                        }
+                    }
+                    Some(list) if same_kind(list.start) => list.items.push(ListItem {
+                        children,
+                        lists: Vec::new(),
+                    }),
+                    _ => blocks.push(Block::List(List {
+                        start,
+                        items: vec![ListItem {
+                            children,
+                            lists: Vec::new(),
+                        }],
+                    })),
+                }
+            }
         }
     }
-    flush_plain(blocks, &mut plain);
-    flush_quote(blocks, &mut quoted);
+    flush(blocks, &mut plain, &mut quoted);
+}
+
+enum MarkedLine<'a> {
+    Heading(u8, &'a str),
+    Subtext(&'a str),
+    Item {
+        nested: bool,
+        start: ListStart,
+        text: &'a str,
+    },
+}
+
+/// The line as a heading, subtext or list item; `None` when it is none.
+fn marked_line(line: &str) -> Option<MarkedLine<'_>> {
+    /// What follows a mark: at least one space, then something.
+    fn after(rest: &str) -> Option<&str> {
+        let text = rest.trim_start_matches(' ');
+        (text.len() < rest.len() && !text.is_empty()).then_some(text)
+    }
+    let hashes = line.bytes().take_while(|b| *b == b'#').count();
+    if hashes > 0 {
+        let level = u8::try_from(hashes).ok().filter(|level| *level <= 3)?;
+        return after(&line[hashes..]).map(|text| MarkedLine::Heading(level, text));
+    }
+    if let Some(text) = line.strip_prefix("-#").and_then(after) {
+        return Some(MarkedLine::Subtext(text));
+    }
+    let body = line.trim_start_matches([' ', '\t']);
+    let digits = body.bytes().take_while(u8::is_ascii_digit).count();
+    let (start, rest) = if digits == 0 {
+        (None, body.strip_prefix(['-', '*'])?)
+    } else if digits <= 9 {
+        let number = body[..digits].parse().ok()?;
+        (Some(number), body[digits..].strip_prefix('.')?)
+    } else {
+        return None;
+    };
+    Some(MarkedLine::Item {
+        nested: body.len() < line.len(),
+        start,
+        text: after(rest)?,
+    })
+}
+
+/// How many characters make a line a quote, a heading, subtext or a list
+/// item; 0 for a line of text. They are all ASCII.
+pub fn line_prefix(line: &str) -> usize {
+    if line.starts_with("> ") {
+        return 2;
+    }
+    if line.starts_with(">>> ") {
+        return 4;
+    }
+    marked_line(line).map_or(0, |marked| {
+        let (MarkedLine::Heading(_, text)
+        | MarkedLine::Subtext(text)
+        | MarkedLine::Item { text, .. }) = marked;
+        line.len() - text.len()
+    })
+}
+
+/// The lines that share a spoiler or a code span with another line. They
+/// stay text: cut into a block of its own, such a line would show what the
+/// spoiler hides.
+fn held_lines(src: &str) -> HashSet<usize> {
+    let src: Vec<char> = src.chars().collect();
+    let mut held = HashSet::new();
+    let mut line = 0;
+    let mut spoilers = true;
+    let mut i = 0;
+    while i < src.len() {
+        let mut end = atom_end(&src, i);
+        if spoilers && end == i && starts_with(&src, i, "||") {
+            match find_closer(&src, i + 2, Mark::Spoiler) {
+                None => spoilers = false,
+                Some(close) if close > i + 2 => end = close + 2,
+                Some(_) => {}
+            }
+        }
+        let end = end.max(i + 1).min(src.len());
+        let first = line;
+        line += src[i..end].iter().filter(|c| **c == '\n').count();
+        if line > first && matches!(src[i], '`' | '|') {
+            held.extend(first..=line);
+        }
+        i = end;
+    }
+    held
 }
 
 pub fn parse_inline(src: &str) -> Vec<Inline> {
@@ -285,6 +484,18 @@ fn inline(src: &[char], depth: usize) -> Vec<Inline> {
                 i += len;
                 continue;
             }
+        }
+        if let Some(masked) = masked_link_at(src, i) {
+            let mut shown = String::new();
+            text_of(&inline(masked.label, depth + 1), &mut shown);
+            let link = Inline::Link {
+                href: masked.href,
+                text: shown,
+                suppressed: masked.suppressed,
+            };
+            push(&mut out, &mut text, link);
+            i += masked.len;
+            continue;
         }
         if c == '@' && (i == 0 || !keyword_before(src[i - 1])) {
             for (word, node) in [("everyone", Inline::Everyone), ("here", Inline::Here)] {
@@ -368,28 +579,9 @@ fn find_closer(src: &[char], from: usize, mark: Mark) -> Option<usize> {
     let first = text.chars().next().unwrap_or('*');
     let mut j = from;
     while j < src.len() {
-        let c = src[j];
-        if c == '\\' {
-            j += 2;
-            continue;
-        }
-        if c == '`' {
-            let run = run_length(src, j, '`');
-            j = code_span_end(src, j, run).unwrap_or(j + run);
-            continue;
-        }
-        if c == '<' {
-            if let Some((_, _, len)) = mention_at(src, j) {
-                j += len;
-                continue;
-            }
-            if let Some((_, len)) = angle_link_at(src, j) {
-                j += len;
-                continue;
-            }
-        }
-        if let Some((raw, _)) = bare_url_at(src, j) {
-            j += raw.chars().count();
+        let atom = atom_end(src, j);
+        if atom > j {
+            j = atom;
             continue;
         }
         if starts_with(src, j, text) {
@@ -418,6 +610,26 @@ fn find_closer(src: &[char], from: usize, mark: Mark) -> Option<usize> {
         j += 1;
     }
     None
+}
+
+/// Where an escape, code, link or mention that starts at `i` ends: no mark
+/// closes inside one. `i` when none starts there.
+fn atom_end(src: &[char], i: usize) -> usize {
+    match src[i] {
+        '\\' => i + 2,
+        '`' => {
+            let run = run_length(src, i, '`');
+            code_span_end(src, i, run).unwrap_or(i + run)
+        }
+        _ => {
+            let len = mention_at(src, i)
+                .map(|(_, _, len)| len)
+                .or_else(|| angle_link_at(src, i).map(|(_, len)| len))
+                .or_else(|| masked_link_at(src, i).map(|link| link.len))
+                .or_else(|| bare_url_at(src, i).map(|(raw, _)| raw.chars().count()));
+            i + len.unwrap_or(0)
+        }
+    }
 }
 
 fn run_length(src: &[char], i: usize, ch: char) -> usize {
@@ -492,6 +704,81 @@ fn angle_link_at(src: &[char], i: usize) -> Option<(String, usize)> {
     Some((string(&src[start..j]), j + 1 - i))
 }
 
+/// White space and characters that draw nothing (`INVISIBLE`): Unicode's
+/// `Default_Ignorable_Code_Point` and the empty Braille pattern.
+pub fn invisible(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(c as u32,
+            0xAD | 0x34F | 0x61C | 0x115F | 0x1160 | 0x17B4 | 0x17B5 | 0x180B..=0x180F
+                | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0x2800 | 0x3164
+                | 0xFE00..=0xFE0F | 0xFEFF | 0xFFA0 | 0xFFF0..=0xFFF8 | 0x1BCA0..=0x1BCA3
+                | 0x1D173..=0x1D17A | 0xE0000..=0xE0FFF)
+}
+
+struct Masked<'a> {
+    label: &'a [char],
+    href: String,
+    suppressed: bool,
+    len: usize,
+}
+
+/// `[text](url)` or `[text](<url>)` at `i`. Its text is one line without
+/// further brackets, shows something, and holds no mention and no spoiler:
+/// those stay what they are, beside a plain link.
+fn masked_link_at(src: &[char], i: usize) -> Option<Masked<'_>> {
+    if src.get(i) != Some(&'[') {
+        return None;
+    }
+    let mut end = i + 1;
+    loop {
+        match *src.get(end)? {
+            ']' => break,
+            '[' | '\n' => return None,
+            '\\' if *src.get(end + 1)? == '\n' => return None,
+            '\\' => end += 2,
+            _ => end += 1,
+        }
+    }
+    let label = &src[i + 1..end];
+    if !starts_with(src, end, "](")
+        || label.iter().all(|c| invisible(*c))
+        || label
+            .windows(2)
+            .any(|w| matches!(w, ['|', '|'] | ['<', '@']))
+    {
+        return None;
+    }
+    let suppressed = src.get(end + 2) == Some(&'<');
+    let from = end + 2 + usize::from(suppressed);
+    let schemes = ["https://", "http://", "mailto:"];
+    if !schemes.iter().any(|s| starts_with_ci(src, from, s)) {
+        return None;
+    }
+    let mut open = 0;
+    let len = src[from..]
+        .iter()
+        .take(2048)
+        .take_while(|c| {
+            match c {
+                '(' => open += 1,
+                ')' => open -= 1,
+                _ => {}
+            }
+            url_char(**c) && (suppressed || open >= 0)
+        })
+        .count();
+    let close = if suppressed { ">)" } else { ")" };
+    if !starts_with(src, from + len, close) {
+        return None;
+    }
+    Some(Masked {
+        label,
+        href: safe_href(&string(&src[from..from + len]))?,
+        suppressed,
+        len: from + len + close.len() - i,
+    })
+}
+
 /// A bare http(s) URL at `i`, trailing punctuation left out: raw text, href.
 fn bare_url_at(src: &[char], i: usize) -> Option<(String, String)> {
     let c = *src.get(i)?;
@@ -556,8 +843,7 @@ pub fn safe_href(raw: &str) -> Option<String> {
     }
 }
 
-/// The links of a message's text, in order: what its paragraphs and quotes
-/// link to, not what a code block or code span shows, nor a spoiler hides.
+/// The links of a message's text, in order: not what a code block or code span shows, nor a spoiler hides.
 pub fn links(src: &str) -> Vec<String> {
     fn inline(nodes: &[Inline], out: &mut Vec<String>) {
         for node in nodes {
@@ -572,48 +858,53 @@ pub fn links(src: &str) -> Vec<String> {
     }
     let mut out = Vec::new();
     for block in parse_message(src) {
-        if let Block::Paragraph(nodes) | Block::Quote(nodes) = block {
-            inline(&nodes, &mut out);
+        for nodes in block.inline_runs() {
+            inline(nodes, &mut out);
         }
     }
     out
 }
 
-/// `plainText`: the message as one line for a reply line, a preview or a
-/// notification. The formatting marks go, a spoiler stays hidden as `▒▒▒`
+/// `textOf`: inline text without its marks. A spoiler stays hidden as `▒▒▒`
 /// and mentions stay tokens for `mentions::readable`.
-pub fn plain_text(src: &str) -> String {
-    fn inline(nodes: &[Inline], out: &mut String) {
-        for node in nodes {
-            match node {
-                Inline::Text(t) | Inline::Code(t) | Inline::Link { text: t, .. } => {
-                    out.push_str(t);
-                }
-                Inline::Mention(id) => {
-                    out.push_str("<@");
-                    out.push_str(id);
-                    out.push('>');
-                }
-                Inline::RoleMention(id) => {
-                    out.push_str("<@&");
-                    out.push_str(id);
-                    out.push('>');
-                }
-                Inline::Everyone => out.push_str("@everyone"),
-                Inline::Here => out.push_str("@here"),
-                Inline::Spoiler(_) => out.push_str("▒▒▒"),
-                Inline::Strong(c) | Inline::Em(c) | Inline::Underline(c) | Inline::Strike(c) => {
-                    inline(c, out);
-                }
+fn text_of(nodes: &[Inline], out: &mut String) {
+    for node in nodes {
+        match node {
+            Inline::Text(t) | Inline::Code(t) | Inline::Link { text: t, .. } => {
+                out.push_str(t);
+            }
+            Inline::Mention(id) => {
+                out.push_str("<@");
+                out.push_str(id);
+                out.push('>');
+            }
+            Inline::RoleMention(id) => {
+                out.push_str("<@&");
+                out.push_str(id);
+                out.push('>');
+            }
+            Inline::Everyone => out.push_str("@everyone"),
+            Inline::Here => out.push_str("@here"),
+            Inline::Spoiler(_) => out.push_str("▒▒▒"),
+            Inline::Strong(c) | Inline::Em(c) | Inline::Underline(c) | Inline::Strike(c) => {
+                text_of(c, out);
             }
         }
     }
+}
+
+/// `plainText`: the message as one line for a reply line, a preview or a
+/// notification. The formatting marks go, as `text_of` reads them.
+pub fn plain_text(src: &str) -> String {
     let mut out = String::with_capacity(src.len());
     for block in parse_message(src) {
-        out.push(' ');
-        match block {
-            Block::Paragraph(nodes) | Block::Quote(nodes) => inline(&nodes, &mut out),
-            Block::CodeBlock { text, .. } => out.push_str(&text),
+        if let Block::CodeBlock { text, .. } = &block {
+            out.push(' ');
+            out.push_str(text);
+        }
+        for nodes in block.inline_runs() {
+            out.push(' ');
+            text_of(nodes, &mut out);
         }
     }
     let words = out.split_whitespace();
@@ -645,6 +936,88 @@ fn drop_cut_marks(word: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The blocks as one line, as `tree` in
+    /// web/src/messages/markdownTree.ts writes them.
+    fn tree(blocks: &[Block]) -> String {
+        fn join(parts: impl Iterator<Item = String>) -> String {
+            parts.collect::<Vec<_>>().join(" ")
+        }
+        fn list(start: ListStart, items: impl Iterator<Item = String>) -> String {
+            let name = start.map_or("ul".to_owned(), |n| format!("ol{n}"));
+            format!("{name}[{}]", join(items.map(|item| format!("[{item}]"))))
+        }
+        let quoted = |text: &str| serde_json::to_string(text).expect("a JSON string");
+        fn inline(nodes: &[Inline], quoted: &dyn Fn(&str) -> String) -> String {
+            join(nodes.iter().map(|node| {
+                let wrap = |name: &str, c: &[Inline]| format!("{name}[{}]", inline(c, quoted));
+                match node {
+                    Inline::Text(t) => quoted(t),
+                    Inline::Code(t) => format!("code({})", quoted(t)),
+                    Inline::Link {
+                        href,
+                        text,
+                        suppressed,
+                    } => {
+                        let name = if *suppressed { "quietlink" } else { "link" };
+                        format!("{name}({href} {})", quoted(text))
+                    }
+                    Inline::Mention(id) => format!("mention({id})"),
+                    Inline::RoleMention(id) => format!("role({id})"),
+                    Inline::Everyone => "everyone".to_owned(),
+                    Inline::Here => "here".to_owned(),
+                    Inline::Strong(c) => wrap("strong", c),
+                    Inline::Em(c) => wrap("em", c),
+                    Inline::Underline(c) => wrap("underline", c),
+                    Inline::Strike(c) => wrap("strike", c),
+                    Inline::Spoiler(c) => wrap("spoiler", c),
+                }
+            }))
+        }
+        let inline = |nodes: &[Inline]| inline(nodes, &quoted);
+        join(blocks.iter().map(|block| match block {
+            Block::Paragraph(c) => format!("paragraph[{}]", inline(c)),
+            Block::Quote(c) => format!("quote[{}]", inline(c)),
+            Block::Heading(level, c) => format!("h{level}[{}]", inline(c)),
+            Block::Subtext(c) => format!("subtext[{}]", inline(c)),
+            Block::CodeBlock { lang, text } => {
+                let lang = lang.as_deref().unwrap_or_default();
+                format!("codeblock({lang} {})", quoted(text))
+            }
+            Block::List(l) => list(
+                l.start,
+                l.items.iter().map(|item| {
+                    let nested = item
+                        .lists
+                        .iter()
+                        .map(|sub| list(sub.start, sub.items.iter().map(|nodes| inline(nodes))));
+                    join(std::iter::once(inline(&item.children)).chain(nested))
+                }),
+            ),
+        }))
+    }
+
+    /// The web client's parser is held to the same trees
+    /// (web/src/messages/markdown.test.ts).
+    #[test]
+    fn reads_the_shared_cases_as_the_web_client_does() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            what: String,
+            source: String,
+            tree: String,
+            plain: String,
+        }
+        let cases: Vec<Case> = serde_json::from_str(include_str!(
+            "../../../../../web/src/messages/markdown.cases.json"
+        ))
+        .expect("the shared cases");
+        for case in cases {
+            let what = &case.what;
+            assert_eq!(tree(&parse_message(&case.source)), case.tree, "{what}");
+            assert_eq!(plain_text(&case.source), case.plain, "{what}");
+        }
+    }
 
     #[test]
     fn plain_text_drops_the_marks() {

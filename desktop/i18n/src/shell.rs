@@ -141,6 +141,11 @@ crate::strings! {
     shortcuts_title = "Tastenkürzel" | "Keyboard shortcuts";
     shortcuts_general = "Allgemein" | "General";
     shortcuts_inbox = "Posteingang öffnen" | "Open inbox";
+    shortcuts_writing = "Beim Schreiben" | "While writing";
+    shortcuts_bold = "Markierten Text fett setzen" | "Make the selected text bold";
+    shortcuts_italic = "Markierten Text kursiv setzen, ohne Markierung: Posteingang"
+        | "Make the selected text italic, without a selection: inbox";
+    shortcuts_underline = "Markierten Text unterstreichen" | "Underline the selected text";
     shortcuts_switcher = "Server, Kanal oder Unterhaltung öffnen"
         | "Open a server, channel or conversation";
     shortcuts_search = "In der Unterhaltung suchen" | "Search the conversation";

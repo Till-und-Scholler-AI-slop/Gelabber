@@ -122,6 +122,46 @@ describe("message content", () => {
   });
 });
 
+describe("headings, lists and links with their own text (GEL-333)", () => {
+  it("draws headings below the page's own, and small text", () => {
+    expect(html("# Eins\n### **Drei**\n-# klein")).toBe(
+      '<h3 class="lr-md-heading lr-md-h1">Eins</h3>' +
+        '<h5 class="lr-md-heading lr-md-h3"><strong>Drei</strong></h5>' +
+        '<span class="lr-md-subtext">klein</span>',
+    );
+  });
+
+  it("draws lists, with a list in an item, from the number typed", () => {
+    expect(html("- a\n  3. b\n  4. c\n- d")).toBe(
+      '<ul class="lr-md-list"><li class="lr-md-item">a' +
+        '<ol class="lr-md-list lr-md-numbers" start="3">' +
+        '<li class="lr-md-item">b</li><li class="lr-md-item">c</li></ol></li>' +
+        '<li class="lr-md-item">d</li></ul>',
+    );
+  });
+
+  it("names the address of a link with its own text on hover", () => {
+    expect(html("[die Regeln](https://a.example/rules)")).toContain(
+      '<a href="https://a.example/rules" target="_blank" rel="noopener noreferrer nofollow" class="lr-md-link" title="https://a.example/rules">die Regeln</a>',
+    );
+  });
+
+  it("shows the real address beside a text that names another one", () => {
+    const out = html("[https://bank.example](https://evil.example/login)");
+    expect(out).toContain(
+      '<span class="lr-md-address"> (https://evil.example/login)</span>',
+    );
+    // In a search hit, too.
+    expect(
+      html("[https://bank.example](https://evil.example/login)", false),
+    ).toContain("(https://evil.example/login)");
+  });
+
+  it("has no block elements when it sits inside a button", () => {
+    expect(html("# a\n2. b\n-# c", false)).not.toMatch(/<(h\d|ul|ol|li)\b/);
+  });
+});
+
 describe("emoji in message content (GEL-177)", () => {
   afterEach(() => {
     resetEmojiTitlesForTests();

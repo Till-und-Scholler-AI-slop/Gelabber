@@ -698,3 +698,67 @@ export function ClockIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function BoldIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z" />
+    </svg>
+  );
+}
+
+export function ItalicIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M19 4h-9M14 20H5M15 4 9 20" />
+    </svg>
+  );
+}
+
+export function UnderlineIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M6 4v6a6 6 0 0 0 12 0V4M4 20h16" />
+    </svg>
+  );
+}
+
+export function StrikeIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M16 5.5C15 4.5 13.6 4 12 4c-2.8 0-5 1.5-5 4 0 1.6.9 2.7 2.3 3.4M8 18.5c1 1 2.4 1.5 4 1.5 2.8 0 5-1.5 5-4 0-.7-.2-1.4-.5-2M4 12h16" />
+    </svg>
+  );
+}
+
+export function SpoilerIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4 4l16 16M9.9 5.2A9.7 9.7 0 0 1 12 5c5 0 8.5 4 9.5 7a13 13 0 0 1-2.6 4M6.2 7.2A13 13 0 0 0 2.5 12c1 3 4.5 7 9.5 7 1.5 0 2.9-.4 4.1-1" />
+    </svg>
+  );
+}
+
+export function CodeIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="m8 7-5 5 5 5M16 7l5 5-5 5" />
+    </svg>
+  );
+}
+
+export function QuoteIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4 5v14M9 7h11M9 12h11M9 17h7" />
+    </svg>
+  );
+}
+
+export function FormatIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="m3 18 5-13 5 13M4.7 14h6.6M20.5 18v-7M20.5 14.5a3 3.5 0 1 1-6 0 3 3.5 0 0 1 6 0Z" />
+    </svg>
+  );
+}

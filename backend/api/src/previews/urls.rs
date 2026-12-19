@@ -1,7 +1,8 @@
 //! Which links of a message get a preview: the server's reading of the web
 //! client's `previewUrls` (`web/src/messages/markdown.ts`). Bare `http(s)`
-//! links count; links in code, in `||spoilers||` and in `<url>` brackets
-//! (Discord's "no preview") do not. At most [`MAX_PER_MESSAGE`], in order,
+//! links count, and those behind a text (`[text](url)`, GEL-333); links in
+//! code, in `||spoilers||` and in `<url>` brackets (Discord's "no preview")
+//! do not. At most [`MAX_PER_MESSAGE`], in order,
 //! without duplicates.
 
 use url::Url;
@@ -45,20 +46,25 @@ pub fn preview_urls(content: &str) -> Vec<Url> {
             i += len;
             continue;
         }
-        if let Some((url, len)) = bare_url(&chars, i) {
-            if !found.contains(&url) {
-                found.push(url);
+        let link = match masked_link(&chars, i) {
+            Some(link) => {
+                let len = link.len;
+                Some((link.shown_target(), len))
             }
-            i += len;
+            None => bare_url(&chars, i).map(|(url, len)| (Some(url), len)),
+        };
+        let Some((url, len)) = link else {
+            i += 1;
             continue;
-        }
-        i += 1;
+        };
+        found.extend(url.filter(|url| !found.contains(url)));
+        i += len;
     }
     found
 }
 
 /// The text the web client shows as plain prose: code blocks, code spans and
-/// links (bare or in `<…>`) each become one space, the rest stays as typed,
+/// links (bare, in `<…>` or behind a text) each become one space, the rest stays as typed,
 /// escapes included. Mentions read this (`messages/mentions.rs`), so a ping
 /// is highlighted exactly where it reaches someone: `@here` inside a link is
 /// part of the link, `ftp://x/?q=@here` is no link and pings.
@@ -96,7 +102,9 @@ pub fn prose(content: &str) -> String {
         } else if c == '<' {
             angle_link(&chars, i)
         } else {
-            bare_url(&chars, i).map(|(_, len)| len)
+            masked_link(&chars, i)
+                .map(|link| link.len)
+                .or_else(|| bare_url(&chars, i).map(|(_, len)| len))
         };
         match skip {
             Some(len) => {
@@ -110,6 +118,170 @@ pub fn prose(content: &str) -> String {
         }
     }
     out
+}
+
+/// The message without the marks that start a heading, small text or a list
+/// item, and with links that have their own text as that text (GEL-333), for
+/// places that show one line of it. Code and quotes keep their lines.
+pub fn unmarked(content: &str) -> String {
+    let chars: Vec<char> = content.chars().collect();
+    let mut out = String::with_capacity(content.len());
+    let mut i = 0;
+    let mut line_start = true;
+    let mut in_list = false;
+    let mut quoted = false;
+    while i < chars.len() {
+        if std::mem::take(&mut line_start) && !quoted {
+            quoted = starts_with(&chars, i, ">>> ");
+            let mark = line_mark(&chars, i, in_list).filter(|_| !quoted);
+            in_list = mark.is_some_and(|(_, item)| item);
+            if let Some((len, _)) = mark {
+                i += len;
+                continue;
+            }
+        }
+        // What is copied as it is: an escape, code, one character.
+        let mut len = 1;
+        if chars[i] == '\\' && chars.get(i + 1).is_some_and(char::is_ascii_punctuation) {
+            len = 2;
+        } else if starts_with(&chars, i, "```")
+            && let Some(end) = find(&chars, i + 3, "```")
+        {
+            len = end + 3 - i;
+        } else if chars[i] == '`' {
+            let run = run_length(&chars, i, '`');
+            len = code_span_end(&chars, i, run).map_or(run, |end| end - i);
+        } else if let Some(link) = masked_link(&chars, i) {
+            out.extend(link.label);
+            i += link.len;
+            continue;
+        }
+        out.extend(&chars[i..i + len]);
+        line_start = len == 1 && chars[i] == '\n';
+        i += len;
+    }
+    out
+}
+
+/// The length of `# `, `-# `, `- `, `* ` or `1. ` at the start of a line,
+/// and whether it makes a list item; an indented one only below an item.
+fn line_mark(chars: &[char], start: usize, in_list: bool) -> Option<(usize, bool)> {
+    let count =
+        |from: usize, of: fn(&char) -> bool| chars[from..].iter().take_while(|c| of(c)).count();
+    let hashes = count(start, |c| *c == '#');
+    let (mark, item) = if (1..=3).contains(&hashes) {
+        (hashes, false)
+    } else if starts_with(chars, start, "-#") {
+        (2, false)
+    } else {
+        let indent = count(start, |c| matches!(c, ' ' | '\t'));
+        if indent > 0 && !in_list {
+            return None;
+        }
+        let digits = count(start + indent, char::is_ascii_digit);
+        let sign = chars.get(start + indent + digits)?;
+        let marked = match digits {
+            0 => matches!(sign, '-' | '*'),
+            1..=9 => *sign == '.',
+            _ => false,
+        };
+        if !marked {
+            return None;
+        }
+        (indent + digits + 1, true)
+    };
+    let spaces = count(start + mark, |c| *c == ' ');
+    let text = chars.get(start + mark + spaces).filter(|c| **c != '\n');
+    (spaces > 0 && text.is_some()).then_some((mark + spaces, item))
+}
+
+/// `[text](url)` or `[text](<url>)`, the latter without a preview.
+struct MaskedLink<'a> {
+    label: &'a [char],
+    target: Url,
+    suppressed: bool,
+    len: usize,
+}
+
+impl MaskedLink<'_> {
+    /// The address a preview may show.
+    fn shown_target(self) -> Option<Url> {
+        Some(self.target).filter(|url| !self.suppressed && url.scheme() != "mailto")
+    }
+}
+
+/// The link with its own text at `i`, by the clients' rules (`maskedLinkAt`
+/// in `web/src/messages/markdown.ts`): one line without further brackets,
+/// with something to see, no mention and no spoiler in it.
+fn masked_link(chars: &[char], i: usize) -> Option<MaskedLink<'_>> {
+    if chars[i] != '[' {
+        return None;
+    }
+    let mut end = i + 1;
+    loop {
+        match chars.get(end)? {
+            ']' => break,
+            '[' | '\n' => return None,
+            '\\' if *chars.get(end + 1)? == '\n' => return None,
+            '\\' => end += 2,
+            _ => end += 1,
+        }
+    }
+    let label = &chars[i + 1..end];
+    if label.iter().all(|c| invisible(*c))
+        || label
+            .windows(2)
+            .any(|pair| matches!(pair, ['|', '|'] | ['<', '@']))
+        || chars.get(end + 1) != Some(&'(')
+    {
+        return None;
+    }
+    let suppressed = chars.get(end + 2) == Some(&'<');
+    let from = end + 2 + usize::from(suppressed);
+    // Up to the `)` that no `(` in the address opened.
+    let mut open = 0;
+    let target: String = chars
+        .get(from..)?
+        .iter()
+        .take(2048)
+        .take_while(|c| {
+            match c {
+                '(' => open += 1,
+                ')' => open -= 1,
+                _ => {}
+            }
+            !c.is_whitespace() && !matches!(c, '<' | '>' | '"') && (suppressed || open >= 0)
+        })
+        .collect();
+    let after = from + target.chars().count();
+    let close = if suppressed { ">)" } else { ")" };
+    if !starts_with(chars, after, close) {
+        return None;
+    }
+    let lower = target.to_ascii_lowercase();
+    let target = Url::parse(&target).ok()?;
+    let leads = if lower.starts_with("http://") || lower.starts_with("https://") {
+        target.has_host()
+    } else {
+        lower.starts_with("mailto:") && !target.path().is_empty()
+    };
+    leads.then(|| MaskedLink {
+        label,
+        target,
+        suppressed,
+        len: after + close.len() - i,
+    })
+}
+
+/// White space and characters that draw nothing: Unicode's
+/// `Default_Ignorable_Code_Point` and the empty Braille pattern.
+fn invisible(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(c as u32,
+            0xAD | 0x34F | 0x61C | 0x115F | 0x1160 | 0x17B4 | 0x17B5 | 0x180B..=0x180F
+                | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0x2800 | 0x3164
+                | 0xFE00..=0xFE0F | 0xFEFF | 0xFFA0 | 0xFFF0..=0xFFF8 | 0x1BCA0..=0x1BCA3
+                | 0x1D173..=0x1D17A | 0xE0000..=0xE0FFF)
 }
 
 fn starts_with(chars: &[char], i: usize, pat: &str) -> bool {
@@ -213,7 +385,7 @@ fn bare_url(chars: &[char], i: usize) -> Option<(Url, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use super::preview_urls;
+    use super::{preview_urls, unmarked};
 
     fn urls(content: &str) -> Vec<String> {
         preview_urls(content)
@@ -272,5 +444,51 @@ mod tests {
                 "https://f.example/"
             ]
         );
+    }
+
+    /// GEL-333: the address behind a link's own text, never one in the text.
+    #[test]
+    fn reads_the_address_behind_a_links_text() {
+        assert_eq!(
+            urls(
+                "# [die Regeln](https://a.example/r) [https://x.example/y](https://b.example/z_(1))"
+            ),
+            ["https://a.example/r", "https://b.example/z_(1)"]
+        );
+        assert!(
+            urls(
+                "[a](<https://a.example>) ||[b](https://b.example)|| `[c](https://c.example)` [d](mailto:d@d.example)"
+            )
+            .is_empty()
+        );
+        // No link: the address is a bare one.
+        for text in ["\u{200b}", "||a||", "a\nb", ""] {
+            assert_eq!(
+                urls(&format!("[{text}](https://a.example/)")),
+                ["https://a.example/"],
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn unmarked_text_is_without_line_marks_and_addresses() {
+        for (content, line) in [
+            ("# Eins\n### Drei\n-# klein", "Eins\nDrei\nklein"),
+            ("- a\n  * b\n3. c", "a\nb\nc"),
+            (
+                "#a\n#### b\n- \n1234567890. c",
+                "#a\n#### b\n- \n1234567890. c",
+            ),
+            ("  - a\nText\n  - b", "  - a\nText\n  - b"),
+            ("> # a\n- b\n>>> # c\n# d", "> # a\nb\n>>> # c\n# d"),
+            ("```\n# a\n```\n`- b`\n\\# c", "```\n# a\n```\n`- b`\n\\# c"),
+            (
+                "- [die **Regeln**](https://a.example/r), [x](javascript:1)",
+                "die **Regeln**, [x](javascript:1)",
+            ),
+        ] {
+            assert_eq!(unmarked(content), line, "{content:?}");
+        }
     }
 }

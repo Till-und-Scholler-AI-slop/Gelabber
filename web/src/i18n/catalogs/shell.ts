@@ -160,6 +160,11 @@ export const shell = defineCatalog(
     "shortcuts.escape": "Schließen, sonst Unterhaltung als gelesen markieren",
     "shortcuts.serverRead": "Ganzen Server als gelesen markieren",
     "shortcuts.help": "Diese Übersicht",
+    "shortcuts.writing": "Beim Schreiben",
+    "shortcuts.bold": "Markierten Text fett setzen",
+    "shortcuts.italic":
+      "Markierten Text kursiv setzen, ohne Markierung: Posteingang",
+    "shortcuts.underline": "Markierten Text unterstreichen",
     "shortcuts.messages": "In der Nachrichtenliste",
     "shortcuts.message": "Vorherige oder nächste Nachricht",
     "shortcuts.messageControls":
@@ -497,6 +502,11 @@ export const shell = defineCatalog(
     "shortcuts.escape": "Close, otherwise mark the conversation as read",
     "shortcuts.serverRead": "Mark the whole server as read",
     "shortcuts.help": "This overview",
+    "shortcuts.writing": "While writing",
+    "shortcuts.bold": "Make the selected text bold",
+    "shortcuts.italic":
+      "Make the selected text italic, without a selection: inbox",
+    "shortcuts.underline": "Underline the selected text",
     "shortcuts.messages": "In the message list",
     "shortcuts.message": "Previous or next message",
     "shortcuts.messageControls":

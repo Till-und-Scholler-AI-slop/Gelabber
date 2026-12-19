@@ -728,6 +728,142 @@ describe("composer on a touch device (GEL-185)", () => {
   });
 });
 
+describe("formatting the selected text (GEL-333)", () => {
+  const bar = page.getByRole("toolbar", { name: "Text formatieren" });
+  const press = (key: string) =>
+    userEvent.keyboard(`{ControlOrMeta>}${key}{/ControlOrMeta}`);
+
+  /** The composer holding `text`, with `word` selected. */
+  async function withSelection(text: string, word: string) {
+    const composer = await renderComposer(400);
+    const input = composer.field.element() as HTMLTextAreaElement;
+    await userEvent.fill(composer.field, text);
+    const at = text.indexOf(word);
+    input.setSelectionRange(at, at);
+    await userEvent.keyboard(
+      `{Shift>}${"{ArrowRight}".repeat(word.length)}{/Shift}`,
+    );
+    return { ...composer, input };
+  }
+  const selected = (input: HTMLTextAreaElement) =>
+    input.value.slice(input.selectionStart, input.selectionEnd);
+
+  it.each([
+    ["b", "ein **Wort** mehr"],
+    ["i", "ein *Wort* mehr"],
+    ["u", "ein __Wort__ mehr"],
+  ])("sets and takes the marks with Strg/⌘+%s", async (key, marked) => {
+    const { field, input } = await withSelection("ein Wort mehr", "Wort");
+    await press(key);
+    await expect.element(field).toHaveValue(marked);
+    expect(selected(input)).toBe("Wort");
+    await press(key);
+    await expect.element(field).toHaveValue("ein Wort mehr");
+  });
+
+  it("is taken back by the field's undo", async () => {
+    const { field } = await withSelection("ein Wort mehr", "Wort");
+    await press("b");
+    await expect.element(field).toHaveValue("ein **Wort** mehr");
+    await press("z");
+    await expect.element(field).toHaveValue("ein Wort mehr");
+  });
+
+  it("without a selection leaves the text alone, and Strg/⌘+I to the inbox", async () => {
+    const { field, input } = await withSelection("Wort", "");
+    const reached: string[] = [];
+    const listen = (event: KeyboardEvent) => {
+      if (event.key.length === 1 && !event.defaultPrevented)
+        reached.push(event.key);
+    };
+    window.addEventListener("keydown", listen);
+    try {
+      for (const key of ["b", "u", "i"]) await press(key);
+      input.setSelectionRange(0, 4);
+      await press("i");
+    } finally {
+      window.removeEventListener("keydown", listen);
+    }
+    expect(reached).toEqual(["i"]);
+    await expect.element(field).toHaveValue("*Wort*");
+  });
+
+  it("shows the bar above the selected text while there is some", async () => {
+    const { input } = await withSelection("ein Wort mehr", "Wort");
+    await expect.element(bar).toBeVisible();
+    const field = input.getBoundingClientRect();
+    const shown = bar.element().getBoundingClientRect();
+    expect(shown.bottom).toBeLessThan(field.top + 11);
+    expect(shown.left).toBeGreaterThan(field.left);
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect.element(bar).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["Fett", "**a b**"],
+    ["Kursiv", "*a b*"],
+    ["Unterstrichen", "__a b__"],
+    ["Durchgestrichen", "~~a b~~"],
+    ["Spoiler", "||a b||"],
+    ["Code", "`a b`"],
+    ["Zitat", "> a b"],
+  ])(
+    "sets and takes %s from the bar, with the keyboard still in the field",
+    async (name, marked) => {
+      const { field } = await withSelection("a b", "a b");
+      const button = bar.getByRole("button", { name });
+      await expect.element(button).toHaveAttribute("aria-pressed", "false");
+      await userEvent.click(button);
+      await expect.element(field).toHaveValue(marked);
+      await expect.element(field).toHaveFocus();
+      await expect.element(button).toHaveAttribute("aria-pressed", "true");
+      await userEvent.click(button);
+      await expect.element(field).toHaveValue("a b");
+    },
+  );
+
+  it("is reached with Tab and moved through with the arrow keys", async () => {
+    const { field } = await withSelection("a b", "a b");
+    await expect.element(bar).toBeVisible();
+    await userEvent.keyboard("{Tab}{ArrowLeft}");
+    await expect
+      .element(bar.getByRole("button", { name: "Zitat" }))
+      .toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(field).toHaveValue("> a b");
+    await expect.element(field).toHaveFocus();
+  });
+
+  it("opens from a button on a touch screen, above the field", async () => {
+    const real = window.matchMedia.bind(window);
+    const touch = vi.spyOn(window, "matchMedia").mockImplementation((query) =>
+      query === "(pointer: coarse)"
+        ? ({
+            matches: true,
+            addEventListener: () => {},
+            removeEventListener: () => {},
+          } as unknown as MediaQueryList)
+        : real(query),
+    );
+    try {
+      const { screen, field, input } = await withSelection("a b", "b");
+      await expect.element(bar).not.toBeInTheDocument();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Text formatieren" }),
+      );
+      await userEvent.click(bar.getByRole("button", { name: "Fett" }));
+      await expect.element(field).toHaveValue("a **b**");
+      // At a caret the marks go around what is typed next.
+      input.setSelectionRange(0, 0);
+      await userEvent.click(bar.getByRole("button", { name: "Kursiv" }));
+      await userEvent.keyboard("x");
+      await expect.element(field).toHaveValue("*x*a **b**");
+    } finally {
+      touch.mockRestore();
+    }
+  });
+});
+
 describe("composer long text (GEL-185)", () => {
   const asFile = { name: "Als Textdatei anhängen" };
 

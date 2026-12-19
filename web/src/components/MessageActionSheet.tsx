@@ -73,14 +73,17 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
  * and the link, mark unread, then flag, report, ban the author and delete
  * last. `mine`
  * marks the reactions the viewer already gave; picking one of those takes it
- * back. Every entry closes the menu through `onDone`.
+ * back. `link` is where the pressed link goes whose text is its own
+ * (GEL-333). Every entry closes the menu through `onDone`.
  */
 export function MessageActionItems({
   actions,
+  link,
   mine = [],
   onDone,
 }: {
   actions: MessageActions;
+  link?: string;
   mine?: readonly string[];
   onDone: () => void;
 }) {
@@ -110,6 +113,7 @@ export function MessageActionItems({
     ) : null;
   return (
     <div className="lr-message-menu" onKeyDown={moveFocus}>
+      {link ? <p className="lr-message-menu-address">{link}</p> : null}
       {actions.react ? (
         <div
           className="lr-message-menu-reactions"
@@ -201,6 +205,7 @@ export function MessageActionSheet({
   anchor,
   author,
   actions,
+  link,
   mine,
 }: {
   open: boolean;
@@ -208,6 +213,7 @@ export function MessageActionSheet({
   anchor: RefObject<HTMLElement | null>;
   author: string;
   actions: MessageActions;
+  link?: string;
   mine?: readonly string[];
 }) {
   const t = useT(chat);
@@ -221,7 +227,12 @@ export function MessageActionSheet({
       role="menu"
       className="lr-message-menu-host"
     >
-      <MessageActionItems actions={actions} mine={mine} onDone={onClose} />
+      <MessageActionItems
+        actions={actions}
+        link={link}
+        mine={mine}
+        onDone={onClose}
+      />
     </Popover>
   );
 }

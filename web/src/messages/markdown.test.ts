@@ -8,6 +8,8 @@ import {
   safeHref,
   type Inline,
 } from "./markdown.ts";
+import cases from "./markdown.cases.json";
+import { tree } from "./markdownTree.ts";
 
 const text = (text: string): Inline => ({ type: "text", text });
 const link = (href: string, suppressed = false): Inline => ({
@@ -288,6 +290,18 @@ describe("inline markdown", () => {
     expectLinearWork((n) => "**".repeat(n), 500);
     expectLinearWork((n) => "*a".repeat(n), 500);
     expectLinearWork((n) => "`".repeat(n), 1000);
+    expectLinearWork((n) => "[".repeat(n), 1000);
+    expectLinearWork((n) => "[a](https://a.b ".repeat(n), 400);
+    expectLinearWork((n) => "*a [b](https://a.b/) ".repeat(n), 400);
+  });
+});
+
+// The desktop app's parser is held to the same trees
+// (desktop/ui/src/screens/chat/markdown.rs).
+describe("the cases both clients share (GEL-333)", () => {
+  it.each(cases)("$what", ({ source, tree: expected, plain }) => {
+    expect(tree(parseMessage(source))).toBe(expected);
+    expect(plainText(source)).toBe(plain);
   });
 });
 
@@ -555,6 +569,16 @@ describe("edges the parser has to get right", () => {
   it("previews links inside formatting", () => {
     expect(
       previewUrls(parseMessage("**https://a.example** _https://b.example_")),
+    ).toEqual(["https://a.example/", "https://b.example/"]);
+  });
+
+  it("previews masked links like plain ones, in every block", () => {
+    expect(
+      previewUrls(
+        parseMessage(
+          "# [a](https://a.example)\n- b\n  - [https://x.example/](https://b.example)\n[c](<https://c.example>) ||[d](https://d.example)||",
+        ),
+      ),
     ).toEqual(["https://a.example/", "https://b.example/"]);
   });
 

@@ -589,6 +589,46 @@ describe("a message of a deleted account", () => {
   });
 });
 
+describe("formatting (GEL-333)", () => {
+  it("sets and takes the marks in the editor, from the keys and the bar", async () => {
+    const { screen } = await renderRow();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Nachricht bearbeiten" }),
+    );
+    const editor = screen.getByRole("combobox");
+    await expect.element(editor).toHaveFocus();
+    (editor.element() as HTMLTextAreaElement).setSelectionRange(0, 7);
+    await userEvent.keyboard("{ControlOrMeta>}b{/ControlOrMeta}");
+    await expect.element(editor).toHaveValue("**Treffen** wir uns um acht?");
+    await userEvent.click(
+      screen.getByRole("toolbar").getByRole("button", { name: "Fett" }),
+    );
+    await expect.element(editor).toHaveValue("Treffen wir uns um acht?");
+  });
+
+  it("shows where a link with its own text goes on a long press", async () => {
+    const { screen, menu } = await renderRow({
+      ...message,
+      content: "Lies [die Regeln](https://a.example/rules)",
+    });
+    const link = screen.getByRole("link", { name: "die Regeln" });
+    const box = link.element().getBoundingClientRect();
+    link.element().dispatchEvent(
+      new PointerEvent("pointerdown", {
+        pointerType: "touch",
+        isPrimary: true,
+        bubbles: true,
+        clientX: box.left + 2,
+        clientY: box.top + 2,
+      }),
+    );
+    await expect.element(menu).toBeVisible();
+    await expect
+      .element(menu.getByText("https://a.example/rules"))
+      .toBeVisible();
+  });
+});
+
 describe("the editor's emoji button (GEL-188)", () => {
   const picker = page.getByRole("dialog", { name: "Emoji einfügen" });
 
