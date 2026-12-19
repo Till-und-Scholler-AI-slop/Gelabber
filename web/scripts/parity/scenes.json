@@ -1271,6 +1271,19 @@
       "actions": [{ "click": "Gespeichert" }, { "wait": 600 }]
     },
     {
+      "name": "shared-media",
+      "path": "/s/{home}/c/{musik}",
+      "user": "lena",
+      "actions": [
+        {
+          "say": "jonas musik image=community-banner.png Unser neues Banner"
+        },
+        { "say": "mira musik spoiler=image=community-banner.png" },
+        { "click": "Details" },
+        { "wait": 600 }
+      ]
+    },
+    {
       "name": "search-hits",
       "path": "/s/{home}/c/{allgemein}",
       "user": "lena",

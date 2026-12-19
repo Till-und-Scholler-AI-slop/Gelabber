@@ -34,6 +34,8 @@ export type LightboxImage = {
   /** The original, swapped in once it has loaded; absent when `src` is it. */
   full?: string;
   filename: string;
+  /** A video: in the browser's player, without zoom. */
+  video?: boolean;
   /** The uploader's alt text (#575), shown under the picture. */
   alt?: string;
   /** Bytes of the original, for the bar. */
@@ -215,6 +217,7 @@ export function ImageLightbox({
   /** Zoom to `scale` with the point `at` (client coordinates), or the
    *  stage's centre, kept where it is on screen. */
   const zoomTo = (scale: number, at?: { x: number; y: number }) => {
+    if (current.video) return;
     const next = Math.min(ZOOM_MAX, Math.max(1, scale));
     setView((was) => {
       if (next === 1) return FIT;
@@ -264,7 +267,7 @@ export function ImageLightbox({
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
-    if ((event.target as HTMLElement).closest("button, a")) return;
+    if ((event.target as HTMLElement).closest("button, a, video")) return;
     pointers.current.set(event.pointerId, {
       x: event.clientX,
       y: event.clientY,
@@ -385,7 +388,7 @@ export function ImageLightbox({
   // Wheel zoom: a listener of our own, as React's is passive.
   useEffect(() => {
     const element = stage.current;
-    if (!element) return;
+    if (!element || current.video) return;
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
       setView((was) => {
@@ -407,7 +410,7 @@ export function ImageLightbox({
     };
     element.addEventListener("wheel", onWheel, { passive: false });
     return () => element.removeEventListener("wheel", onWheel);
-  }, []);
+  }, [current.video]);
 
   const many = images.length > 1;
   const src = loaded[current.id] && current.full ? current.full : current.src;
@@ -446,6 +449,8 @@ export function ImageLightbox({
         onClose();
       }}
       onKeyDown={(event) => {
+        // The player's own keys: ← and → seek.
+        if (event.target instanceof HTMLVideoElement) return;
         if (event.key === "ArrowRight") {
           event.preventDefault();
           go(1);
@@ -481,15 +486,28 @@ export function ImageLightbox({
           setDrag({ x: 0, y: 0 });
         }}
       >
-        <img
-          ref={picture}
-          key={current.id}
-          src={src}
-          alt={current.alt ?? current.filename}
-          draggable={false}
-          className={drag.x || drag.y || gesturing ? "is-dragging" : undefined}
-          style={box || transform ? { ...box, transform } : undefined}
-        />
+        {current.video ? (
+          <video
+            key={current.id}
+            src={src}
+            controls
+            autoPlay
+            playsInline
+            aria-label={current.filename}
+          />
+        ) : (
+          <img
+            ref={picture}
+            key={current.id}
+            src={src}
+            alt={current.alt ?? current.filename}
+            draggable={false}
+            className={
+              drag.x || drag.y || gesturing ? "is-dragging" : undefined
+            }
+            style={box || transform ? { ...box, transform } : undefined}
+          />
+        )}
       </div>
       {current.alt ? (
         // Read out as the picture's alt already; shown for everyone else.

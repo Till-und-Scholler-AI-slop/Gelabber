@@ -30,12 +30,13 @@ export function hasTabs(): boolean {
 export function imageActions(image: LightboxImage): ImageActions {
   const { open, download } = image;
   return {
-    copy: canCopyImages()
-      ? async () =>
-          (await copyImage(image.full ?? image.src))
-            ? { text: translate(chat, "image.copied"), failed: false }
-            : { text: translate(chat, "image.copyFailed"), failed: true }
-      : undefined,
+    copy:
+      !image.video && canCopyImages()
+        ? async () =>
+            (await copyImage(image.full ?? image.src))
+              ? { text: translate(chat, "image.copied"), failed: false }
+              : { text: translate(chat, "image.copyFailed"), failed: true }
+        : undefined,
     copyLink: open
       ? async () =>
           (await copyText(new URL(open, location.origin).href))

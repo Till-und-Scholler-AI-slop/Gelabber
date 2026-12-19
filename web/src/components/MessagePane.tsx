@@ -90,7 +90,10 @@ import {
 } from "../messages/queries.ts";
 import { isAudioType, isImageType, isVideoType } from "../messages/rules.ts";
 import type { Names } from "../messages/excerpt.ts";
-import { PinnedMessages } from "../messages/PinnedMessages.tsx";
+import {
+  PinnedMessages,
+  type PinListProps,
+} from "../messages/PinnedMessages.tsx";
 import { pinsKey, setPin, usePins } from "../messages/pins.ts";
 import { hasTextPreview } from "../messages/textPreview.ts";
 import type { Message } from "../messages/types.ts";
@@ -107,6 +110,7 @@ import {
   ArrowDownIcon,
   BackIcon,
   HashIcon,
+  InfoIcon,
   PinIcon,
   SpeakerIcon,
 } from "./Icons.tsx";
@@ -130,6 +134,7 @@ import { useMuteClock } from "../messages/notificationSettings.ts";
 import { isMuted } from "../messages/notifyLevel.ts";
 import "./chat.css";
 import { Composer } from "./Composer.tsx";
+import { DetailsPanel, type DetailsTab } from "./DetailsPanel.tsx";
 import { ScheduledLine } from "../scheduled/ScheduledLine.tsx";
 import { MessageRow } from "./MessageRow.tsx";
 import { DeleteQuestion, PinQuestion } from "./MessageExcerpt.tsx";
@@ -146,6 +151,7 @@ import {
   JumpTo,
   Bookmarking,
   Pinning,
+  ToggleDetails,
   type AttemptActions,
   type ComposerHandle,
 } from "./messagePaneContext.ts";
@@ -358,8 +364,13 @@ export function MessagePane({
   >(null);
   useEffect(() => clearMessageJump(channelId), [channelId]);
   const showingContext = contextTarget?.scope === searchScope;
-  // The pin list over the history (GEL-116), per channel and account.
-  const [pinsOpen, setPinsOpen] = useState<string | null>(null);
+  // The pin list (GEL-116) or what was shared (GEL-148) over the history,
+  // per channel and account.
+  const [panel, setPanel] = useState<{
+    scope: string;
+    shows: "pins" | "details";
+  } | null>(null);
+  const [detailsTab, setDetailsTab] = useState<DetailsTab>("media");
   const searchField = useRef<HTMLInputElement>(null);
   const closeSearch = useCallback(() => {
     setSearchText("");
@@ -428,13 +439,25 @@ export function MessagePane({
       .catch(() => {});
   };
   const pinsToggle = useRef<HTMLButtonElement>(null);
-  const showingPins = pinsOpen === searchScope && !searching;
-  const closePins = () => {
-    setPinsOpen(null);
-    pinsToggle.current?.focus({ preventScroll: true });
+  const detailsOpener = useRef<HTMLElement | null>(null);
+  const showing = panel?.scope === searchScope && !searching && panel.shows;
+  const showPanel = (shows: "pins" | "details" | null) => {
+    if (shows) setSearchText("");
+    setPanel(shows && { scope: searchScope, shows });
+  };
+  const toggleDetails = (opener: HTMLElement) => {
+    detailsOpener.current = opener;
+    showPanel(showing === "details" ? null : "details");
+  };
+  const closePanel = () => {
+    const opener =
+      showing === "pins" ? pinsToggle.current : detailsOpener.current;
+    setPanel(null);
+    // On a phone the header with it is back only then.
+    requestAnimationFrame(() => opener?.focus({ preventScroll: true }));
   };
   const onEscape = useEffectEvent((server: boolean) => {
-    if (showingPins) closePins();
+    if (showing) closePanel();
     else markReadNow(server);
   });
   useEffect(() => {
@@ -485,7 +508,7 @@ export function MessagePane({
   const [latestRequest, setLatestRequest] = useState(0);
   // To the newest message, out of a context too: nothing to go back to.
   const toLatest = useCallback(() => {
-    setPinsOpen(null);
+    setPanel(null);
     setContextTarget(null);
     setBack({ scope: searchScope, places: [] });
     setLatestRequest((value) => value + 1);
@@ -544,7 +567,7 @@ export function MessagePane({
   const goTo = useCallback(
     (id: string) => {
       setSearchText("");
-      setPinsOpen(null);
+      setPanel(null);
       if (listed(id)) {
         setContextTarget(null);
         setFocusRequest((previous) => ({ id, n: (previous?.n ?? 0) + 1 }));
@@ -711,10 +734,10 @@ export function MessagePane({
     onEdited: goTo,
     onReacted: toLatest,
   });
-  const overlay = searching || showingContext || showingPins;
+  const overlay = searching || showingContext || Boolean(showing);
   const pills =
     !searching &&
-    !showingPins &&
+    !showing &&
     (places.length > 0 || showingContext || (!atLatest && items.length > 0));
   // Umschalt+Bild↑ to the first unread message, as "Springen" does; with
   // nothing unread it does nothing. Umschalt+Bild↓ and Strg/⌘+Ende to the
@@ -792,7 +815,7 @@ export function MessagePane({
   const read = useMarkRead(
     channelId,
     latest?.id,
-    atLatest && !searching && !showingPins,
+    atLatest && !searching && !showing,
     !query.isFetching && (!query.error || query.isFetchNextPageError),
   );
 
@@ -836,11 +859,22 @@ export function MessagePane({
     ],
   );
 
+  const pinList: PinListProps = {
+    channelId,
+    query: pinsQuery,
+    names: { members, roles, channels, emoji: serverEmoji },
+    fold: !peer,
+    onJump: jumpTo,
+    onUnpin: pinning ? (message) => pinning.set(message, false) : undefined,
+  };
+
   return (
     <MentionContext.Provider value={mentions}>
       <div className="lr-message-pane flex min-h-0 flex-1 flex-col">
         <header className="lr-channel-header">
-          {title}
+          <ToggleDetails.Provider value={toggleDetails}>
+            {title}
+          </ToggleDetails.Provider>
           <SearchField
             field={searchField}
             value={searchText}
@@ -858,22 +892,26 @@ export function MessagePane({
           <button
             ref={pinsToggle}
             type="button"
-            className={`lr-header-icon lr-pins-toggle${showingPins ? " is-on" : ""}`}
-            aria-pressed={showingPins}
+            className={`lr-header-icon lr-pins-toggle${showing === "pins" ? " is-on" : ""}`}
+            aria-pressed={showing === "pins"}
             aria-label={t(pins?.unseen ? "pins.titleNew" : "pins.title")}
             title={t("pins.title")}
-            onClick={() => {
-              if (showingPins) setPinsOpen(null);
-              else {
-                setSearchText("");
-                setPinsOpen(searchScope);
-              }
-            }}
+            onClick={() => showPanel(showing === "pins" ? null : "pins")}
           >
             <PinIcon size={16} />
             {pins?.unseen ? (
               <span className="unread-dot" aria-hidden="true" />
             ) : null}
+          </button>
+          <button
+            type="button"
+            className={`lr-header-icon lr-details-toggle${showing === "details" ? " is-on" : ""}`}
+            aria-pressed={showing === "details"}
+            aria-label={t("details.title")}
+            title={t("details.title")}
+            onClick={(event) => toggleDetails(event.currentTarget)}
+          >
+            <InfoIcon size={16} />
           </button>
           {notify ? <NotificationBell target={notify} muted={muted} /> : null}
           {actions}
@@ -1029,30 +1067,28 @@ export function MessagePane({
                           />
                         </div>
                       ) : null}
-                      {showingPins ? (
-                        <div className="lr-search-pane absolute inset-0 flex min-h-0 flex-col">
-                          <PinnedMessages
-                            key={searchScope}
-                            channelId={channelId}
-                            query={pinsQuery}
-                            names={{
-                              members,
-                              roles,
-                              channels,
-                              emoji: serverEmoji,
-                            }}
-                            fold={!peer}
-                            onJump={jumpTo}
-                            onUnpin={
-                              pinning
-                                ? (message) => pinning.set(message, false)
-                                : undefined
-                            }
-                            onClose={closePins}
-                          />
+                      {showing ? (
+                        <div
+                          className={`lr-search-pane lr-${showing}-pane absolute inset-0 flex min-h-0 flex-col`}
+                        >
+                          {showing === "pins" ? (
+                            <PinnedMessages
+                              key={searchScope}
+                              {...pinList}
+                              onClose={closePanel}
+                            />
+                          ) : (
+                            <DetailsPanel
+                              key={searchScope}
+                              {...pinList}
+                              tab={detailsTab}
+                              onTab={setDetailsTab}
+                              onClose={closePanel}
+                            />
+                          )}
                         </div>
                       ) : null}
-                      {showingContext && !searching && !showingPins ? (
+                      {showingContext && !searching && !showing ? (
                         <div className="lr-search-overlay lr-pill-space absolute inset-0 flex min-h-0 flex-col">
                           <MessageContextView
                             key={contextTarget.n}

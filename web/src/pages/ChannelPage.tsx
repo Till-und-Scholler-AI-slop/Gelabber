@@ -26,6 +26,7 @@ import {
   FlagsToModerators,
   OpenProfile,
 } from "../components/messagePaneContext.ts";
+import { DetailsTitle } from "../components/DetailsTitle.tsx";
 import { MessagePane } from "../components/MessagePane.tsx";
 import "../components/chat.css";
 import { Redirect } from "../components/Redirect.tsx";
@@ -122,7 +123,9 @@ export function ChannelPage() {
       <span className="lr-channel-title-server">{server.name}</span>
       <span className="lr-channel-title-name">
         <Icon size={18} />
-        <h1>{channel.name}</h1>
+        <h1>
+          <DetailsTitle name={channel.name} />
+        </h1>
         {channel.limited ? (
           <span
             className="lr-channel-title-lock"
