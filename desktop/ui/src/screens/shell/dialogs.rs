@@ -141,12 +141,21 @@ pub fn confirm_delete_category(ctx: &egui::Context, server: Uuid, category: &Cat
 }
 
 pub fn open_new_message(ctx: &egui::Context) {
+    open_new_message_to(ctx, "");
+}
+
+/// "Neue Nachricht" with `name` in its search; the DM opens at once when
+/// exactly one person has that name (GEL-85).
+pub fn open_new_message_to(ctx: &egui::Context, name: &str) {
     super::overlays::opened(ctx);
+    let mut picker = PickerState::default();
+    picker.query = name.to_owned();
     state::with(ctx, |s| {
         s.dialog = Some(Dialog::NewMessage {
-            picker: PickerState::default(),
+            picker,
             waiting: None,
             loaded: false,
+            to: Some(name.to_owned()).filter(|name| !name.is_empty()),
         });
     });
 }
@@ -226,7 +235,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             picker,
             waiting,
             loaded,
-        } => new_message(ui, app, picker, waiting, loaded),
+            to,
+        } => new_message(ui, app, picker, waiting, loaded, to),
     };
     if keep {
         let dropped = state::with(ui.ctx(), |s| {
@@ -1439,6 +1449,7 @@ fn new_message(
     picker: &mut PickerState,
     waiting: &mut Option<Uuid>,
     loaded: &mut bool,
+    to: &mut Option<String>,
 ) -> bool {
     let ctx = ui.ctx().clone();
     if let Some(user) = *waiting {
@@ -1566,6 +1577,37 @@ fn new_message(
         }
         *loaded = true;
     }
+    let write = |app: &mut AppCtx, waiting: &mut Option<Uuid>, user: Uuid| {
+        let dm = app
+            .client
+            .with_state(|s| s.dms.iter().find(|d| d.peer.id == user).map(|d| d.id));
+        match dm {
+            Some(dm) => app.nav.navigate(&format!("/d/{dm}")),
+            None => {
+                app.client.start_dm(user);
+                *waiting = Some(user);
+            }
+        }
+        dm.is_some()
+    };
+    // Not before everyone is known: a second person may have the name.
+    let known = missing.is_empty()
+        && app.client.with_state(|s| {
+            let no_friends = matches!(s.op("friends"), Some(OpState::Failed(_)));
+            s.dms_loaded && (s.friends.is_some() || no_friends)
+        });
+    if known
+        && let Some(name) = to.take()
+        && name == picker.query
+    {
+        let wanted = name.to_lowercase();
+        let mut named = people.iter().filter(|p| p.1.to_lowercase() == wanted);
+        if let (Some(person), None) = (named.next(), named.next())
+            && write(app, waiting, person.0)
+        {
+            return false;
+        }
+    }
     // filterCandidates: best match first, the list order among equals.
     let mut scored: Vec<(u8, usize)> = people
         .iter()
@@ -1636,21 +1678,10 @@ fn new_message(
         }
         None => {}
     }
-    if let Some(i) = picked {
-        let user = shown[i].0;
-        match app
-            .client
-            .with_state(|s| s.dms.iter().find(|d| d.peer.id == user).map(|d| d.id))
-        {
-            Some(dm) => {
-                app.nav.navigate(&format!("/d/{dm}"));
-                return false;
-            }
-            None => {
-                app.client.start_dm(user);
-                *waiting = Some(user);
-            }
-        }
+    if let Some(i) = picked
+        && write(app, waiting, shown[i].0)
+    {
+        return false;
     }
     !output.close_requested
 }
@@ -2080,6 +2111,70 @@ mod tests {
                 .is_none(),
             "closed"
         );
+    }
+
+    /// GEL-85: "/msg" in a channel opens the DM of the one person of that
+    /// name; two of a name are asked for in "Neue Nachricht".
+    #[test]
+    fn the_msg_command_opens_the_conversation_or_asks_who_is_meant() {
+        use egui_kittest::kittest::Queryable;
+
+        use crate::app::testkit::{
+            ALLGEMEIN, FakeApi, HOME, Reply, launcher, wait_for_path, wait_until_idle, workspace,
+        };
+        use crate::platform::paths::testing::TempConfig;
+
+        const DM: &str = "00000000-0000-4000-8000-0000000000d9";
+        let _config = TempConfig::new("msg-command");
+        let api = FakeApi::start(true, |method, path, _| {
+            let person = |n: u8, name: &str| {
+                serde_json::json!({
+                    "user_id": format!("00000000-0000-4000-8000-00000000007{n}"),
+                    "name": name, "avatar_url": null,
+                    "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
+                    "accent_color": null, "avatar_decoration": null, "role": "member",
+                    "role_ids": []
+                })
+            };
+            if (method, path) == ("POST", "/dms") || path == format!("/dms/{DM}") {
+                return Some(Reply::json(serde_json::json!({
+                    "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                    "peer": {"id": "00000000-0000-4000-8000-000000000071",
+                             "name": "Jonas", "avatar_url": null}
+                })));
+            }
+            let mut reply = workspace(method, path)?;
+            for server in [&mut reply.body]
+                .into_iter()
+                .filter(|_| path.starts_with("/servers"))
+                .flat_map(|body| match body {
+                    serde_json::Value::Array(list) => list.iter_mut().collect(),
+                    one => vec![one],
+                })
+            {
+                server["permissions"] = serde_json::json!(["view_channels", "send_messages"]);
+                if let Some(members) = server["members"].as_array_mut() {
+                    members.extend([person(1, "Jonas"), person(2, "Mia"), person(3, "Mia")]);
+                }
+            }
+            Some(reply)
+        });
+        let channel = format!("/s/{HOME}/c/{ALLGEMEIN}");
+        let mut h = launcher(&api, &channel);
+        wait_until_idle(&mut h);
+        let run = |h: &mut egui_kittest::Harness<'static, crate::Launcher>, text: &str| {
+            h.event(egui::Event::Text(text.into()));
+            h.run_steps(2);
+            h.key_press(egui::Key::Enter);
+            wait_until_idle(h);
+        };
+        run(&mut h, "/msg Mia");
+        assert!(h.query_by_label("Neue Nachricht").is_some());
+        assert!(h.query_all_by_value("Mia").next().is_some());
+        h.key_press(egui::Key::Escape);
+        wait_until_idle(&mut h);
+        run(&mut h, "/msg jonas");
+        wait_for_path(&mut h, &format!("/d/{DM}"));
     }
 
     /// A link from before may be in someone's chat: replacing it on screen

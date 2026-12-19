@@ -1,6 +1,7 @@
 // The suggestions of the composer and the edit field: `@…` for a mention
 // (issue #241) and `@time` for a time, `#…` for a channel (GEL-338), `:…`
-// for an emoji by name (GEL-344).
+// for an emoji by name (GEL-344); in the composer also `/…` for a command
+// (GEL-85).
 import {
   useEffect,
   useId,
@@ -15,6 +16,11 @@ import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
 import { channelAt, channelSuggestions } from "../messages/channelLinks.ts";
+import {
+  commandName,
+  commandSuggestions,
+  type Command,
+} from "../messages/commands.ts";
 import { emojiAt, searchEmoji, useEmojiIndex } from "../messages/emojiCodes.ts";
 import { skinIn, useEmojiTone } from "../messages/emojiTone.ts";
 import {
@@ -42,10 +48,18 @@ type Option = {
   inserts: string | null;
   row: ReactNode;
   onPick?: () => void;
+  /** Enter goes on with this draft instead of inserting. */
+  runs?: string;
 };
 
 /** One character that opens the list, for what is typed after it now. */
-type Trigger = { typed: Typed; label: string; options: Option[] };
+type Trigger = {
+  typed: Typed;
+  label: string;
+  options: Option[];
+  /** Shown in place of the list where there are no options. */
+  note?: ReactNode;
+};
 
 /** How many rows the list shows. */
 const ROWS_MAX = 8;
@@ -59,11 +73,56 @@ function useTrigger(
   draft: string,
   caret: number | null,
   onMention: (name: string, id: string) => void,
+  commands: readonly Command[] | null,
 ): Trigger | null {
+  const command = useCommandTrigger(draft, caret, commands);
   const mention = useMentionTrigger(draft, caret, onMention);
   const channel = useChannelTrigger(draft, caret, onMention);
   const emoji = useEmojiTrigger(draft, caret);
-  return mention ?? channel ?? emoji;
+  return command ?? mention ?? channel ?? emoji;
+}
+
+/** The commands while the caret is in the name, and the note on an unknown
+ * one wherever it is. */
+function useCommandTrigger(
+  draft: string,
+  caret: number | null,
+  commands: readonly Command[] | null,
+): Trigger | null {
+  const t = useT(chat);
+  const typed = caret === null || !commands ? null : commandName(draft);
+  if (!typed || !commands || caret === null) return null;
+  const end = 1 + typed.query.length;
+  const label = t("commands.listLabel");
+  if (caret > 0 && caret <= end) {
+    const options = commandSuggestions(typed.query, commands).map(
+      ({ name, about }) => ({
+        key: name,
+        inserts: `/${name}`,
+        row: (
+          <>
+            <span>/{name}</span>
+            <small>{t(about)}</small>
+          </>
+        ),
+        runs: `/${name}${draft.slice(end)}`,
+      }),
+    );
+    if (options.length > 0) return { typed, label, options };
+  }
+  const name = typed.query.toLowerCase();
+  if (!name || commands.some((command) => command.name === name)) return null;
+  return {
+    typed,
+    label,
+    options: [],
+    note: (
+      <>
+        <span>{t("commands.unknown")}</span>
+        <small>{t("commands.literal")}</small>
+      </>
+    ),
+  };
 }
 
 function useMentionTrigger(
@@ -204,10 +263,12 @@ function useEmojiTrigger(draft: string, caret: number | null): Trigger | null {
   };
 }
 
-/** The suggestions for what is typed at the caret of a field. */
+/** The suggestions for what is typed at the caret of a field; `commands`
+ * where it takes any. */
 export function useSuggestions(
   draft: string,
   setDraft: (text: string, caret: number) => void,
+  commands: readonly Command[] | null = null,
 ) {
   const [caret, setCaret] = useState<number | null>(null);
   const [active, setActive] = useState(0);
@@ -228,11 +289,15 @@ export function useSuggestions(
     return () => input?.focus();
   }, [askingTime]);
   const listId = useId();
-  const trigger = useTrigger(draft, caret, (name, id) =>
-    setPicked((was) => new Map(was).set(name, id)),
+  const trigger = useTrigger(
+    draft,
+    caret,
+    (name, id) => setPicked((was) => new Map(was).set(name, id)),
+    commands,
   );
   const key = trigger ? `${trigger.typed.start}:${trigger.typed.query}` : null;
-  const options = trigger && key !== dismissed ? trigger.options : [];
+  const shown = key !== dismissed ? trigger : null;
+  const options = shown?.options ?? [];
   const open = options.length > 0;
   const current = Math.min(active, options.length - 1);
 
@@ -251,9 +316,19 @@ export function useSuggestions(
     setAskingTime(trigger.typed);
   };
 
-  /** True when the key was the list's. */
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
-    if (!open || event.nativeEvent.isComposing) return false;
+  /** True when the key was the list's. `run` sends a draft, or says that it
+   * cannot go yet. */
+  const onKeyDown = (
+    event: KeyboardEvent<HTMLTextAreaElement>,
+    run?: (draft: string) => boolean,
+  ): boolean => {
+    if (event.nativeEvent.isComposing) return false;
+    if (event.key === "Escape" && shown?.note) {
+      event.preventDefault();
+      setDismissed(key);
+      return true;
+    }
+    if (!open) return false;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
@@ -262,7 +337,12 @@ export function useSuggestions(
     }
     if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
       event.preventDefault();
-      pick(options[current]);
+      const option = options[current];
+      const ran =
+        event.key === "Enter" &&
+        option.runs !== undefined &&
+        run?.(option.runs);
+      if (!ran) pick(option);
       return true;
     }
     if (event.key === "Escape") {
@@ -279,6 +359,12 @@ export function useSuggestions(
       input.selectionStart === input.selectionEnd ? input.selectionStart : null,
     );
     setActive(0);
+  };
+
+  /** Shows the list or its note again where Escape had closed it. */
+  const reopen = (input: HTMLTextAreaElement) => {
+    track(input);
+    setDismissed(null);
   };
 
   const optionId = (index: number) => `${listId}-${index}`;
@@ -319,6 +405,10 @@ export function useSuggestions(
         </li>
       ))}
     </ul>
+  ) : shown?.note ? (
+    <p role="status" className="lr-mention-note">
+      {shown.note}
+    </p>
   ) : null;
 
   /** Goes outside the field's form: it has one of its own. */
@@ -332,5 +422,5 @@ export function useSuggestions(
     />
   ) : null;
 
-  return { fieldProps, onKeyDown, list, dialog, track, picked };
+  return { fieldProps, onKeyDown, list, dialog, track, reopen, picked };
 }

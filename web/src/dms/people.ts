@@ -87,3 +87,12 @@ export function filterCandidates(
     .sort((a, b) => b.score - a.score || a.index - b.index)
     .map(({ person }) => person);
 }
+
+/** The candidates called `name`, in whatever case. */
+export function peopleNamed(
+  candidates: readonly DmCandidate[],
+  name: string,
+): DmCandidate[] {
+  const wanted = name.toLowerCase();
+  return candidates.filter((person) => person.name.toLowerCase() === wanted);
+}

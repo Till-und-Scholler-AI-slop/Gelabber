@@ -6,6 +6,7 @@ pub(crate) mod alt_text;
 pub(crate) mod attachments;
 pub mod clipboard;
 mod code_tokens;
+mod commands;
 mod composer;
 pub(crate) mod content;
 mod context;
@@ -1036,6 +1037,13 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                     pane_state.focus = Some(id);
                 }
             }
+            ComposerAction::Gif(search) => {
+                composer_state.gif_open = true;
+                chat.gif = gif::GifState::searching(&search);
+            }
+            ComposerAction::Message(name) => {
+                crate::screens::shell::dialogs::open_new_message_to(ui.ctx(), &name);
+            }
             ComposerAction::ShowUnsent => {
                 let first = client.with_state(|s| {
                     s.messages(channel)
@@ -1047,7 +1055,6 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             }
         }
     }
-    let _ = composer_state;
 
     let overlay_open = overlay_open(ui.ctx(), chat, channel);
     overlays(ui, app, &conv, chat, me);

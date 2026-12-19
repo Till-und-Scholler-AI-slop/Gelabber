@@ -154,6 +154,9 @@ export function GifStar({
  *  "more" share the server's per-user GIF budget. */
 const SEARCH_DEBOUNCE_MS = 550;
 
+/** The longest search the server takes. */
+const SEARCH_MAX = 100;
+
 /** Favourites shown before "show all": two rows of the wide picker, so the
  *  topics and trending GIFs stay in reach below a long list. */
 const FAVOURITES_SHOWN = 6;
@@ -172,15 +175,18 @@ const TOPICS = [
 ] as const;
 
 export default function GifPicker({
+  search = "",
   onSelect,
 }: {
+  /** What it opens with in the search field. */
+  search?: string;
   onSelect: (pick: GifPick) => void;
 }) {
   const t = useT(chat);
   const tc = useT(common);
   const id = useId();
   const searchField = useRef<HTMLInputElement>(null);
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState(() => search.slice(0, SEARCH_MAX));
   const [topic, setTopic] = useState("");
   const typed = input.trim();
   const settled = useDebouncedValue(typed, SEARCH_DEBOUNCE_MS);
@@ -219,7 +225,7 @@ export default function GifPicker({
         onChange={(event) => setInput(event.target.value)}
         // Klipy's attribution rule asks for exactly this placeholder.
         placeholder="Search KLIPY" // i18n-ok
-        maxLength={100}
+        maxLength={SEARCH_MAX}
         autoFocus
         enterKeyHint="search"
       />

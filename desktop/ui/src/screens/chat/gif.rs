@@ -39,6 +39,19 @@ pub struct GifState {
     all_favourites: bool,
 }
 
+/// The longest search the server takes.
+const SEARCH_MAX: usize = 100;
+
+impl GifState {
+    /// The picker as it opens with `search` in its field.
+    pub fn searching(search: &str) -> Self {
+        Self {
+            input: search.chars().take(SEARCH_MAX).collect(),
+            ..Self::default()
+        }
+    }
+}
+
 fn status(state: &GifState) -> String {
     if state.request.is_some() && !state.more {
         return texts::gif_loading().into();
@@ -424,7 +437,7 @@ pub fn show(
                         .id(input_id)
                         .frame(egui::Frame::NONE.inner_margin(egui::Margin::same(8)))
                         .desired_width(r.width() - 2.0)
-                        .char_limit(100)
+                        .char_limit(SEARCH_MAX)
                         .layouter(&mut layouter)
                         .show(ui)
                         .response

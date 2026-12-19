@@ -1,7 +1,7 @@
 //! The composer (components/Composer.tsx, chat.css `.lr-composer`): one
 //! field holding attach, the draft (as tall as its lines, up to
 //! `draft_cap`), emoji and send; the reply bar, files to attach and the
-//! `@…` and `:…` suggestions above the row.
+//! `/…`, `@…` and `:…` suggestions above the row.
 
 use std::collections::HashMap;
 
@@ -14,10 +14,11 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::attachments::format_size;
+use super::commands::{self, CommandContext, Plan};
 use super::emoji_codes::draft_to_wire;
 use super::files;
 use super::mentions::Member;
-use super::suggest::{self, Suggestion, Took};
+use super::suggest::{self, Suggestions, Took};
 use crate::icons::{self, Icon};
 use crate::images::Images;
 use crate::task::Pending;
@@ -114,7 +115,7 @@ impl ComposerState {
             return false;
         }
         self.draft = if self.draft.trim().is_empty() {
-            text
+            commands::literal_draft(text)
         } else {
             format!("{}\n{text}", self.draft)
         };
@@ -327,6 +328,10 @@ pub enum ComposerAction {
         files: Vec<OutgoingFile>,
         gif: Option<Box<PickedGif>>,
     },
+    /// Opens the GIF picker with this search (GEL-85).
+    Gif(String),
+    /// Opens the conversation with who has this name (GEL-85).
+    Message(String),
     Typing(String),
     StopTyping,
     EditLast,
@@ -337,11 +342,12 @@ fn suggestions_for(
     ctx: &egui::Context,
     state: &ComposerState,
     input: &ComposerInput,
-) -> Vec<Suggestion> {
+) -> Suggestions {
     let source = suggest::Source {
         mentionable: input.mentionable,
         me: input.me.unwrap_or_default(),
         keywords: input.keywords,
+        commands: Some(command_context(input)),
     };
     state
         .list
@@ -493,9 +499,30 @@ pub fn validate_content(wire: &str) -> Option<&'static str> {
     }
 }
 
+fn command_context(input: &ComposerInput) -> CommandContext {
+    CommandContext {
+        gifs: input.gifs == Gifs::On,
+    }
+}
+
+/// What sending the draft does now.
+fn plan(ctx: &egui::Context, state: &ComposerState, input: &ComposerInput) -> Plan {
+    commands::plan(&state.draft, command_context(input), &|text| {
+        draft_to_wire(ctx, text, input.members, &state.picked)
+    })
+}
+
+/// The characters left in what is sent; a command that sends nothing has
+/// them all.
+fn chars_left(plan: &Plan) -> i64 {
+    match plan {
+        Plan::Send(wire) => CONTENT_MAX - wire.replace("\r\n", "\n").chars().count() as i64,
+        _ => CONTENT_MAX,
+    }
+}
+
 fn remaining(ctx: &egui::Context, state: &ComposerState, input: &ComposerInput) -> i64 {
-    let wire = draft_to_wire(ctx, &state.draft, input.members, &state.picked);
-    CONTENT_MAX - wire.replace("\r\n", "\n").chars().count() as i64
+    chars_left(&plan(ctx, state, input))
 }
 
 /// GEL-483 (`forwardTypingToComposer`): whether the keys of this frame type
@@ -967,6 +994,7 @@ pub fn show(
         }
         fy += 10.0 + chips_height(1);
     }
+    let mut submit = false;
     // The suggestions, inside the field above the row.
     let list = suggestions_for(ui.ctx(), state, input);
     if !list.is_empty() {
@@ -985,12 +1013,12 @@ pub fn show(
             &list,
             had_focus,
             &mut state.draft,
-            state.last_caret,
             &mut state.picked,
             input.me.unwrap_or_default(),
         );
+        submit = matches!(took, Some(Took::Run(_)));
         match took {
-            Some(Took::Picked(caret)) => {
+            Some(Took::Picked(caret) | Took::Run(caret)) => {
                 state.focus = true;
                 state.caret = Some(caret);
                 actions.push(ComposerAction::Typing(state.draft.clone()));
@@ -1044,11 +1072,14 @@ pub fn show(
     // Keys before the field sees them: Enter sends (inside an open code
     // block it breaks the line), ↑ edits my last one, Esc drops the reply.
     let ctx = ui.ctx().clone();
-    let disabled = |state: &ComposerState| {
-        remaining(&ctx, state, input) < 0
-            || (state.draft.trim().is_empty() && state.files.is_empty() && state.gif.is_none())
+    let blocked = |state: &ComposerState, plan: &Plan| match plan {
+        Plan::Send(wire) => {
+            chars_left(plan) < 0
+                || (wire.trim().is_empty() && state.files.is_empty() && state.gif.is_none())
+        }
+        Plan::Incomplete => true,
+        Plan::Gif(_) | Plan::Message(_) | Plan::Unknown => false,
     };
-    let mut submit = false;
     if focused {
         let caret = egui::TextEdit::load_state(ui.ctx(), edit_id)
             .and_then(|s| s.cursor.char_range())
@@ -1254,7 +1285,8 @@ pub fn show(
         }
     }
     // Send: accent, or quiet while there is nothing to send.
-    let off = disabled(state);
+    let planned = plan(&ctx, state, input);
+    let off = blocked(state, &planned);
     let resp = ui.interact(
         send_rect,
         edit_id.with("send"),
@@ -1295,18 +1327,33 @@ pub fn show(
     }
     // What is sent is the draft after the field took this frame's typing:
     // a character typed in the same frame as Enter goes along.
-    if submit && !disabled(state) {
-        actions.push(ComposerAction::Send {
-            text: draft_to_wire(ui.ctx(), &state.draft, input.members, &state.picked),
-            reply: state.reply.take().map(Replying::sent),
-            files: std::mem::take(&mut state.files),
-            gif: state.gif.take().map(Box::new),
-        });
-        state.draft.clear();
-        state.set_file_error(None);
-        state.picked.clear();
-        state.focus = true;
-        actions.push(ComposerAction::StopTyping);
+    if submit && !off {
+        // The GIF picker and the dialog take the keyboard themselves.
+        state.focus = !matches!(planned, Plan::Gif(_) | Plan::Message(_));
+        let action = match planned {
+            Plan::Send(text) => {
+                state.set_file_error(None);
+                Some(ComposerAction::Send {
+                    text,
+                    reply: state.reply.take().map(Replying::sent),
+                    files: std::mem::take(&mut state.files),
+                    gif: state.gif.take().map(Box::new),
+                })
+            }
+            Plan::Gif(search) => Some(ComposerAction::Gif(search)),
+            Plan::Message(name) => Some(ComposerAction::Message(name)),
+            // The text stays, and the list says why.
+            Plan::Unknown | Plan::Incomplete => None,
+        };
+        if let Some(action) = action {
+            actions.push(action);
+            state.draft.clear();
+            state.picked.clear();
+            actions.push(ComposerAction::StopTyping);
+        } else {
+            state.list.reopen();
+            ui.ctx().request_repaint();
+        }
     }
     // "{n} Zeichen übrig" near the limit.
     if status_h > 0.0 {
@@ -1327,7 +1374,8 @@ pub fn show(
         let at = pos2(right - 6.0 - block.width(), field.bottom() + 4.0);
         block.paint(ui.painter(), at);
         // Over the limit the draft can go as message.txt (GEL-185).
-        if left_chars < 0 && input.can_send_files && state.gif.is_none() {
+        let command = commands::command_name(&state.draft).is_some();
+        if left_chars < 0 && input.can_send_files && state.gif.is_none() && !command {
             let label = texts::composer_attach_as_text_file();
             let style = style.weight(600.0);
             let link = Block::single(ui, label, style, c.text);
@@ -1813,6 +1861,15 @@ mod tests {
         state.reply = Some(answering(2, "Kai"));
         assert!(state.take_back("Alt".into(), row, limits));
         assert_eq!(state.reply, Some(answering(2, "Kai")));
+    }
+
+    /// GEL-85: what reads like a command comes back as text.
+    #[test]
+    fn a_message_that_reads_like_a_command_comes_back_as_text() {
+        let row = PendingMessage::new(Uuid::nil(), String::new(), chrono::Utc::now());
+        let mut state = ComposerState::default();
+        assert!(state.take_back("/me winkt".into(), row, AttachmentLimits::default()));
+        assert_eq!(state.draft, "//me winkt");
     }
 
     /// Steps until the files being read are in.
@@ -2811,6 +2868,181 @@ mod tests {
         typed(&mut harness, text);
         key(&mut harness, egui::Key::Enter);
         assert_eq!(*sent.borrow(), ["Hi 😄 `:smile:` :)", "Hi 😄 `:smile:` 🙂"]);
+    }
+
+    /// The composer where GIFs are on; what it asks for lands in `asked`.
+    fn asking<'a>(
+        state: &'a std::cell::RefCell<ComposerState>,
+        asked: &'a std::cell::RefCell<Vec<String>>,
+    ) -> egui_kittest::Harness<'a> {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(800.0, 400.0))
+            // The "ツ" of /shrug comes from the system's fonts, where it has one.
+            .allow_missing_glyphs()
+            .build_ui(move |ui| {
+                crate::fonts::install(ui.ctx());
+                crate::theme::set(ui.ctx(), crate::theme::Theme::dark());
+                let input = ComposerInput {
+                    gifs: Gifs::On,
+                    ..input_for(&[], 400.0)
+                };
+                let pane = ui.max_rect();
+                for action in show(ui, pane, &mut state.borrow_mut(), &input) {
+                    asked.borrow_mut().push(match action {
+                        ComposerAction::Send {
+                            text,
+                            reply,
+                            files,
+                            gif,
+                        } => {
+                            let reply = if reply.is_some() { " as a reply" } else { "" };
+                            let gif = if gif.is_some() { " and a GIF" } else { "" };
+                            format!("send {text}{reply} with {}{gif}", files.len())
+                        }
+                        ComposerAction::Gif(search) => format!("gif {search}"),
+                        ComposerAction::Message(name) => format!("message {name}"),
+                        _ => continue,
+                    });
+                }
+            });
+        harness.run_steps(3);
+        harness
+    }
+
+    fn with_reply_and_file() -> std::cell::RefCell<ComposerState> {
+        std::cell::RefCell::new(ComposerState {
+            focus: true,
+            reply: Some(Replying {
+                id: Uuid::from_u128(9),
+                author_id: Uuid::from_u128(2),
+                author_name: "Jonas".into(),
+                notify: true,
+            }),
+            files: vec![OutgoingFile {
+                filename: "a.txt".into(),
+                content_type: "text/plain".into(),
+                data: std::sync::Arc::new(b"Sonne".to_vec()),
+                description: None,
+            }],
+            ..ComposerState::default()
+        })
+    }
+
+    /// GEL-85: "/" lists the commands, typing filters them, Tab completes
+    /// the lit one.
+    #[test]
+    fn a_typed_command_is_completed_from_the_list() {
+        let (state, asked) = (focused(), Default::default());
+        let mut harness = asking(&state, &asked);
+        let rows = |harness: &egui_kittest::Harness<'_>| {
+            let input = ComposerInput {
+                gifs: Gifs::On,
+                ..input_for(&[], 400.0)
+            };
+            suggestions_for(&harness.ctx, &state.borrow(), &input).len()
+        };
+        typed(&mut harness, "/");
+        assert_eq!(rows(&harness), 5);
+        typed(&mut harness, "s");
+        assert_eq!(rows(&harness), 2);
+        key(&mut harness, egui::Key::ArrowDown);
+        key(&mut harness, egui::Key::Tab);
+        assert_eq!(state.borrow().draft, "/shrug ");
+        assert_eq!(rows(&harness), 0);
+        typed(&mut harness, "na ja");
+        key(&mut harness, egui::Key::Enter);
+        assert_eq!(*asked.borrow(), [r"send na ja ¯\\\_(ツ)\_/¯ with 0"]);
+    }
+
+    /// Enter runs the lit command; one that still needs a text is only
+    /// completed and does not go.
+    #[test]
+    fn enter_runs_the_lit_command() {
+        let (state, asked) = (focused(), Default::default());
+        let mut harness = asking(&state, &asked);
+        typed(&mut harness, "/me");
+        key(&mut harness, egui::Key::Enter);
+        key(&mut harness, egui::Key::Enter);
+        assert_eq!(state.borrow().draft, "/me ");
+        assert!(asked.borrow().is_empty());
+        typed(&mut harness, "winkt");
+        key(&mut harness, egui::Key::Enter);
+        typed(&mut harness, "/g");
+        key(&mut harness, egui::Key::Enter);
+        assert_eq!(*asked.borrow(), ["send *winkt* with 0", "gif "]);
+        assert_eq!(state.borrow().draft, "");
+    }
+
+    /// "/gif" and "/msg" leave the files and the reply; what sends a
+    /// message takes them along, or the GIF that waits.
+    #[test]
+    fn only_a_message_takes_the_files_and_the_reply() {
+        let (state, asked) = (with_reply_and_file(), Default::default());
+        let mut harness = asking(&state, &asked);
+        for text in ["/gif cats", "/msg Ada"] {
+            typed(&mut harness, text);
+            key(&mut harness, egui::Key::Enter);
+            let state = state.borrow();
+            assert_eq!(state.draft, "");
+            assert!(state.reply.is_some() && state.files.len() == 1);
+        }
+        typed(&mut harness, "/spoiler das Ende");
+        key(&mut harness, egui::Key::Enter);
+        assert_eq!(
+            *asked.borrow(),
+            [
+                "gif cats",
+                "message Ada",
+                "send ||das Ende|| as a reply with 1"
+            ]
+        );
+        state.borrow_mut().gif = Some(picked());
+        typed(&mut harness, "/me lacht");
+        key(&mut harness, egui::Key::Enter);
+        assert_eq!(
+            asked.borrow().last().map(String::as_str),
+            Some("send *lacht* with 0 and a GIF")
+        );
+    }
+
+    /// An unknown command stays in the field; the list says so, again on
+    /// Enter and on the send button once Esc closed it. "//" and a path go
+    /// as text.
+    #[test]
+    fn an_unknown_command_is_not_sent() {
+        let (state, asked) = (focused(), Default::default());
+        let mut harness = asking(&state, &asked);
+        let note = |harness: &egui_kittest::Harness<'_>| {
+            harness
+                .query_by_label_contains("Diesen Befehl gibt es nicht")
+                .is_some()
+        };
+        // Not the command that starts like it.
+        typed(&mut harness, "/s bar");
+        assert!(note(&harness));
+        key(&mut harness, egui::Key::Enter);
+        assert_eq!(state.borrow().draft, "/s bar");
+        state.borrow_mut().draft.clear();
+        harness.run_steps(2);
+        typed(&mut harness, "/foo bar");
+        assert!(note(&harness));
+        key(&mut harness, egui::Key::Escape);
+        assert!(!note(&harness));
+        key(&mut harness, egui::Key::Enter);
+        harness.run_steps(2);
+        assert!(note(&harness));
+        assert_eq!(state.borrow().draft, "/foo bar");
+        assert!(asked.borrow().is_empty());
+        for (text, sent) in [
+            ("//foo", "send /foo with 0"),
+            ("/home/x", "send /home/x with 0"),
+        ] {
+            state.borrow_mut().draft.clear();
+            harness.run_steps(2);
+            typed(&mut harness, text);
+            key(&mut harness, egui::Key::Enter);
+            assert_eq!(asked.borrow().last().map(String::as_str), Some(sent));
+        }
     }
 
     /// GEL-143: Enter inside a ``` block that is still open breaks the

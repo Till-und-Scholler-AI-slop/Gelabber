@@ -24,6 +24,13 @@ import {
 import { useChatDraft } from "../messages/drafts.ts";
 import { recordEmojiUse } from "../messages/emojiUsage.ts";
 import { fieldMessage } from "../auth/rules.ts";
+import {
+  commandName,
+  commandsIn,
+  literalDraft,
+  planDraft,
+  type Plan,
+} from "../messages/commands.ts";
 import { discardAttempt, type SendAttempt } from "../messages/pending.ts";
 import { useSendMessage } from "../messages/queries.ts";
 import { useAttachmentLimits } from "../messages/attachmentLimits.ts";
@@ -44,6 +51,7 @@ import {
 import { gifLabel, type GifPick } from "../gifs/api.ts";
 import { useGifStatus } from "../gifs/queries.ts";
 import GifPicker, { GifImage } from "./GifPicker.tsx";
+import { NewMessageDialog } from "./NewMessageDialog.tsx";
 import { capByPane, sizeByDraft, type DraftHeight } from "./composerHeight.ts";
 import { enterSends } from "./composerEnter.ts";
 import {
@@ -150,7 +158,10 @@ export function Composer({
   // The files left out last, and why (GEL-8: it does not stay for good).
   const fileNote = useFileNote();
   const [emojiOpen, setEmojiOpen] = useState(false);
-  const [gifOpen, setGifOpen] = useState(false);
+  /** What the GIF picker opens with in its search; null while closed. */
+  const [gifSearch, setGifSearch] = useState<string | null>(null);
+  /** Whom "/msg" names; null while its dialog is closed. */
+  const [writeTo, setWriteTo] = useState<string | null>(null);
   const gifs = useGifStatus();
   const gifsEnabled = gifs.data?.enabled === true;
   // Hidden until the server answers; switched off, the button says so
@@ -251,39 +262,58 @@ export function Composer({
     text: string;
   } | null>(null);
   const longPaste = pasted?.channelId === channelId ? pasted.text : null;
-  const suggestions = useSuggestions(draft, (text, caret) => {
-    setDraft(text);
-    setPasted(null);
-    onDraftChange?.(text);
-    requestAnimationFrame(() =>
-      composerInput.current?.setSelectionRange(caret, caret),
-    );
-  });
+  const commands = commandsIn({ gifs: gifsEnabled });
+  const suggestions = useSuggestions(
+    draft,
+    (text, caret) => {
+      setDraft(text);
+      setPasted(null);
+      onDraftChange?.(text);
+      requestAnimationFrame(() =>
+        composerInput.current?.setSelectionRange(caret, caret),
+      );
+    },
+    commands,
+  );
   // The field shows `@Name`, `#name` and `:name:`; what is sent and counted
   // is `<@id>`, `<#id>` and the emoji.
   const emojiCodes = useEmojiConversion(draft);
-  const wire = emojiCodes.convert(
-    toWire(draft, members, roles, suggestions.picked, channels),
-  );
-  const remaining = CONTENT_MAX - Array.from(normalisedLength(wire)).length;
-  const emptyText = draft.trim().length === 0;
-  const error =
-    draft.length === 0 || (emptyText && attachedGif)
+  const planOf = (text: string) =>
+    planDraft(text, commands, (typed) =>
+      emojiCodes.convert(
+        toWire(typed, members, roles, suggestions.picked, channels),
+      ),
+    );
+  const isEmpty = (text: string) => text.trim().length === 0;
+  const errorOf = (plan: Plan) =>
+    plan.kind !== "send" ||
+    plan.text.length === 0 ||
+    (isEmpty(plan.text) && attachedGif)
       ? null
-      : validateContent(wire);
+      : validateContent(plan.text);
+  const plan = planOf(draft);
+  const wire = plan.kind === "send" ? plan.text : "";
+  const error = errorOf(plan);
+  const remaining = CONTENT_MAX - Array.from(normalisedLength(wire)).length;
   // One offer at a time: the paste just held back, else the draft.
   const offer =
     longPaste !== null
       ? "paste"
-      : error === "too_long" && canSendFiles && !attachedGif
+      : error === "too_long" &&
+          canSendFiles &&
+          !attachedGif &&
+          !commandName(draft)
         ? "draft"
         : null;
-  const disabled =
+  const blocked = (plan: Plan) =>
     !canSend ||
     !author ||
-    Boolean(error) ||
-    Boolean(files.length > 0 && !canSendFiles) ||
-    (emptyText && files.length === 0 && !attachedGif);
+    plan.kind === "incomplete" ||
+    (plan.kind === "send" &&
+      (Boolean(errorOf(plan)) ||
+        (files.length > 0 && !canSendFiles) ||
+        (isEmpty(plan.text) && files.length === 0 && !attachedGif)));
+  const disabled = blocked(plan);
 
   /** Add files to the composer's files: empty and invalid ones are left
    *  out, and so is whatever would go over the message's limits. One note
@@ -401,18 +431,34 @@ export function Composer({
     };
   }, [canSend, canSendFiles]);
 
-  const submit = () => {
-    if (disabled) return;
-    const text = wire;
-    send.mutate({
-      content: text,
-      files,
-      gif: attachedGif,
-      replyTo: replyTarget,
-    });
-    onSent();
-    updateDraft({ text: "", files: [], gif: undefined, reply: undefined });
-    fileNote.close();
+  const submit = (plan: Plan) => {
+    if (blocked(plan)) return;
+    switch (plan.kind) {
+      case "unknown":
+        if (!composerInput.current) return;
+        composerInput.current.focus();
+        suggestions.reopen(composerInput.current);
+        return;
+      case "send":
+        send.mutate({
+          content: plan.text,
+          files,
+          gif: attachedGif,
+          replyTo: replyTarget,
+        });
+        onSent();
+        updateDraft({ text: "", files: [], gif: undefined, reply: undefined });
+        fileNote.close();
+        break;
+      case "gif":
+        setGifSearch(plan.search);
+        setDraft("");
+        break;
+      case "message":
+        setWriteTo(plan.name);
+        setDraft("");
+        break;
+    }
     setPasted(null);
     onDraftStop?.();
     if (keepKeyboard.current) composerInput.current?.focus();
@@ -422,15 +468,22 @@ export function Composer({
   const submitReady = useWhenReady(
     emojiCodes.ready,
     `${channelId} ${draft}`,
-    submit,
+    () => submit(plan),
   );
+  /** Enter on a command of the list. */
+  const runCommand = (text: string): boolean => {
+    const plan = planOf(text);
+    if (!emojiCodes.ready || blocked(plan)) return false;
+    submit(plan);
+    return true;
+  };
 
   const pickGif = (pick: GifPick) => {
-    setGifOpen(false);
+    setGifSearch(null);
     if (!canSend || !author) return;
     // A server before v0.23 takes a GIF only on its own; remove in v0.24.
     const takesText = gifs.data?.favourites === true;
-    if (takesText && (!emptyText || attachedGif)) {
+    if (takesText && (!isEmpty(draft) || attachedGif)) {
       updateDraft({ gif: pick });
       fileNote.close();
       composerInput.current?.focus();
@@ -460,7 +513,7 @@ export function Composer({
         return;
       }
       const text = fromWire(attempt.content, members, roles, channels);
-      setDraft(draft.trim() ? `${draft}\n${text}` : text);
+      setDraft(draft.trim() ? `${draft}\n${text}` : literalDraft(text));
       setPasted(null);
       addFiles(attempt.files);
       if (attempt.gif) updateDraft({ gif: attempt.gif });
@@ -510,7 +563,8 @@ export function Composer({
 
   const formatting = useFormatting(composerInput);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (suggestions.onKeyDown(event) || formatting.onKeyDown(event)) return;
+    if (suggestions.onKeyDown(event, runCommand) || formatting.onKeyDown(event))
+      return;
     if (
       event.key === "ArrowUp" &&
       !event.shiftKey &&
@@ -839,7 +893,7 @@ export function Composer({
                 // Focusable while off, so the reason can be read.
                 aria-disabled={gifBlocked ? "true" : undefined}
                 aria-description={gifBlocked}
-                onClick={gifBlocked ? undefined : () => setGifOpen(true)}
+                onClick={gifBlocked ? undefined : () => setGifSearch("")}
                 className="lr-composer-icon lr-composer-gif"
               >
                 <span aria-hidden="true">GIF{/* i18n-ok */}</span>
@@ -923,14 +977,21 @@ export function Composer({
       </Modal>
       {gifsEnabled ? (
         <Modal
-          open={gifOpen}
-          onClose={() => setGifOpen(false)}
+          open={gifSearch !== null}
+          onClose={() => setGifSearch(null)}
           title={t("composer.sendGif")}
           wide
         >
-          {gifOpen ? <GifPicker onSelect={pickGif} /> : null}
+          {gifSearch !== null ? (
+            <GifPicker search={gifSearch} onSelect={pickGif} />
+          ) : null}
         </Modal>
       ) : null}
+      <NewMessageDialog
+        open={writeTo !== null}
+        name={writeTo ?? undefined}
+        onClose={() => setWriteTo(null)}
+      />
       {editing ? (
         <AttachmentDialog
           file={editing}
