@@ -822,16 +822,16 @@ Web `bookmarks/`; desktop `shell/overlays/{saved,reminder}.rs`, `commands/bookma
 - **List** "Gespeichert", a large dialog from the user panel's button, the newest bookmark first. A row: "#channel · Server" or "@Name" and at the right the reminder with `ClockIcon` 13, "Erinnerung: {Zeit}" muted or "Fällig seit: {Zeit}" 600; the author and time; the excerpt of the delete question; the files by name, a spoiler file only as "Spoiler". Then "Springen", "Erledigt" (with a reminder: ends it, the bookmark stays), "Erinnern…" / "Erinnerung ändern…" and "Entfernen". A message that is gone or out of reach says only "Nachricht nicht mehr verfügbar" and its reminder, with "Entfernen". Empty: "Keine gespeicherten Nachrichten."
 - **Due reminder:** a toast of 12s, as a direct message's, also over its own conversation: where, "Erinnerung: Nachricht von {Name}", the excerpt. Out of front a system notification with that title, or "Erinnerung an eine gespeicherte Nachricht" alone while the content is hidden. A click opens the message.
 
----
-
 ### 24.5 What a conversation shared (v0.24, GEL-148)
-`components/DetailsPanel.tsx`, `details.css`, native `screens/chat/details.rs`. Over the list area like the pin list; under 801px it fills the pane, header and composer included. Head (padding 0 20, 1px `--lr-border` below): the tabs "Medien", "Dateien", "Links", "Angepinnt" (min height 40, padding 0 12, gap 4; the open one `--lr-text` 600 with a 2px `--lr-accent` line) and "Zurück zum Chat" at the right; in a panel up to 480 wide (a phone, the chat beside a voice stage) that is a `BackIcon` **20** at the left. It opens at "Medien", later at the tab that was open last.
+`components/DetailsPanel.tsx`, `details.css`, native `screens/chat/details.rs`. Over the list area like the pin list; under 801px it fills the pane, header and composer included. Head (padding 0 20, 1px `--lr-border` below): the tabs "Medien", "Dateien", "Links", "Angepinnt" (min height 40, padding 0 12, gap 4; the open one `--lr-text` 600 with a 2px `--lr-accent` line) and "Zurück zum Chat" at the right; in a panel up to 480 wide (a phone, the chat beside a voice stage) that is a `BackIcon` **20** at the left. It opens at "Medien"; on the web, later at the tab that was open last.
 
-- **Medien:** a grid (columns at least 160, gap 12, padding 6 8), each tile a 4:3 cover (radius md, 1px `--lr-border`; a video with a 40px play disc), below it the author 12px bold over the time 11px muted and the 28px button "Zur Nachricht springen". A click opens the viewer, which steps through the pictures of that message; a video plays there.
+- **Medien:** a grid (columns at least 160, gap 12, padding 6 8), each tile a 4:3 cover (radius md, 1px `--lr-border`; a video with a 40px play disc), below it the author 12px bold over the time 11px muted and the 28px button "Zur Nachricht springen". A click opens the viewer, which steps through the pictures of that message; a video plays there. The desktop app plays no video: the tile has its name and size, and a click saves it.
 - **Dateien** and **Links:** rows (padding 10 8, 1px `--lr-border` between them) with the file's download chip (§13), or the title in `--lr-accent-text` over the address 12px muted (only the address where there is no title); author and time below, "Springen" (secondary, small) at the right.
 - **Angepinnt:** the pin list of §24.3 without its summary line.
 
 A spoiler is covered as in the chat until it is clicked. Runs by blocked people are folded as in the list; in a DM nothing is. The next page loads 600px before the end. States "Wird geladen…", "Hier wurden noch keine Bilder oder Videos geteilt.", "Hier wurden noch keine Dateien geteilt.", "Hier wurden noch keine Links geteilt.", "Die Liste konnte nicht geladen werden." + "Erneut laden".
+
+---
 
 ## 25. Breakpoints (for completeness; none active at 1280x800 or 1600x900)
 
