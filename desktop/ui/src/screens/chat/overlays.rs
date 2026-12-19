@@ -4,6 +4,7 @@ use super::{
     own_emoji, own_emoji::OwnEmoji, row, text_file, time_dialog, time_dialog::TimeOutcome,
 };
 use crate::app::AppCtx;
+use crate::screens::shell::row_menu;
 use crate::text::{Block, TextStyle};
 use crate::theme::Theme;
 use crate::widgets::Button;
@@ -186,7 +187,11 @@ pub(super) fn overlays(
             },
         );
         let mut chosen: Option<MenuChoice> = None;
+        let quick = if can_react { QUICK.len() + 1 } else { 0 };
+        let items: Vec<usize> = (0..quick + entries.len()).collect();
+        row_menu::walk(ui, 0, &items);
         let open = crate::widgets::Popover::new(("message-menu", id), anchor)
+            .takes_focus(pane.menu_opener.is_some())
             .align_end()
             .min_width(if can_react { 280.0 } else { 220.0 })
             .show(&ctx, |ui| {
@@ -195,13 +200,9 @@ pub(super) fn overlays(
                     let (row, _) =
                         ui.allocate_exact_size(vec2(280.0, 2.0 + 36.0 + 8.0), egui::Sense::hover());
                     let mut x = row.left() + 2.0;
-                    for emoji in ["👍", "❤️", "😂", "😮", "😢", "🎉"] {
+                    for (i, emoji) in QUICK.into_iter().enumerate() {
                         let r = Rect::from_min_size(pos2(x, row.top() + 2.0), vec2(36.0, 36.0));
-                        let resp = ui.interact(
-                            r,
-                            egui::Id::unique(("gelabber-quick", id, emoji)),
-                            egui::Sense::click(),
-                        );
+                        let resp = ui.interact(r, row_menu::item_id(0, i), egui::Sense::click());
                         let given = reacted.iter().any(|e| e == emoji);
                         let fill = if given {
                             c.selected
@@ -226,6 +227,7 @@ pub(super) fn overlays(
                         } else {
                             texts::menu_react_with(emoji)
                         };
+                        menu_focus(ui, &resp, &label, 18.0);
                         crate::widgets::Tooltip::new(&label)
                             .on_hover(&resp, crate::widgets::tooltip::Side::Above);
                         if resp.clicked() {
@@ -234,11 +236,8 @@ pub(super) fn overlays(
                         x += 40.0;
                     }
                     let r = Rect::from_min_size(pos2(x, row.top() + 2.0), vec2(36.0, 36.0));
-                    let resp = ui.interact(
-                        r,
-                        egui::Id::unique(("gelabber-quick-more", id)),
-                        egui::Sense::click(),
-                    );
+                    let more = row_menu::item_id(0, QUICK.len());
+                    let resp = ui.interact(r, more, egui::Sense::click());
                     ui.painter().circle_filled(
                         r.center(),
                         18.0,
@@ -251,6 +250,7 @@ pub(super) fn overlays(
                         18.0,
                         if resp.hovered() { c.text } else { c.muted },
                     );
+                    menu_focus(ui, &resp, texts::menu_other_reaction(), 18.0);
                     crate::widgets::Tooltip::new(texts::menu_other_reaction())
                         .on_hover(&resp, crate::widgets::tooltip::Side::Above);
                     if resp.clicked() {
@@ -265,7 +265,7 @@ pub(super) fn overlays(
                     ui.add_space(4.0);
                 }
                 let mut after_target = false;
-                for entry in entries {
+                for (i, entry) in entries.into_iter().enumerate() {
                     if entry == MenuEntry::Delete || (after_target && !entry.of_target()) {
                         ui.add_space(4.0);
                         let (line, _) = ui.allocate_exact_size(
@@ -277,11 +277,21 @@ pub(super) fn overlays(
                     }
                     after_target = entry.of_target();
                     let (icon, label) = entry.look(target.file.as_deref());
-                    if menu_row(ui, icon, label, entry == MenuEntry::Delete) {
+                    let item = row_menu::item_id(0, quick + i);
+                    if menu_row(ui, item, icon, label, entry == MenuEntry::Delete) {
                         chosen = Some(MenuChoice::Entry(entry));
                     }
                 }
             });
+        if (open.is_none() || chosen.is_some())
+            && let Some(opener) = pane.menu_opener.take()
+        {
+            // Not after a click elsewhere, which puts the focus itself.
+            if chosen.is_some() || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                ctx.memory_mut(|m| m.request_focus(opener));
+                crate::widgets::opener::opened_from(&ctx, opener);
+            }
+        }
         if open.is_none() {
             pane.menu = None;
         }
@@ -639,7 +649,7 @@ pub(super) fn overlays(
 
 /// The message's text as its author typed it: a poll's question, a line of
 /// the server's as it reads.
-fn written(message: &gelabber_client::Message, conv: &Conversation) -> String {
+pub(super) fn written(message: &gelabber_client::Message, conv: &Conversation) -> String {
     if message.system.is_some() {
         super::system::text(message)
     } else if message.is_plain() {
@@ -648,6 +658,9 @@ fn written(message: &gelabber_client::Message, conv: &Conversation) -> String {
         mentions::copied(&message.content, &conv.members)
     }
 }
+
+/// The reactions that lead a message's menu, before "more".
+const QUICK: [&str; 6] = ["👍", "❤️", "😂", "😮", "😢", "🎉"];
 
 enum MenuChoice {
     React(String, bool),
@@ -792,18 +805,36 @@ fn reactor_row(ui: &mut Ui, name: &str) -> bool {
     .inner
 }
 
+/// An entry of the message menu for the keyboard and screen readers: its
+/// name, the focus as the menu opens and its ring.
+fn menu_focus(ui: &Ui, response: &egui::Response, label: &str, radius: f32) {
+    crate::widgets::announce(response, egui::Role::MenuItem, label);
+    crate::widgets::popover::focus_first(response);
+    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+        let theme = Theme::of(ui.ctx());
+        crate::widgets::focus_ring_edge(ui.painter(), response.rect, radius, &theme);
+    }
+}
+
 /// `.lr-message-menu-item`: gap 10, min-height 32, padding 0 10, icon 18.
-fn menu_row(ui: &mut Ui, icon: crate::icons::Icon, label: &str, danger: bool) -> bool {
+fn menu_row(
+    ui: &mut Ui,
+    id: egui::Id,
+    icon: crate::icons::Icon,
+    label: &str,
+    danger: bool,
+) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let width = ui.available_width().max(220.0);
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, true, label));
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 32.0), egui::Sense::hover());
+    let response = ui.interact(rect, id, egui::Sense::click());
     if response.hovered() {
         ui.painter()
             .rect_filled(rect, crate::theme::corner(5.0), c.hover);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
+    menu_focus(ui, &response, label, 5.0);
     let fg = if danger { c.danger } else { c.text };
     crate::icons::paint(
         ui.painter(),

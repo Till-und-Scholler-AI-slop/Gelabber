@@ -278,6 +278,7 @@ pub type Shortcut = (Vec<String>, &'static str);
 pub fn shortcut_groups(push_to_talk: Option<&str>) -> Vec<(&'static str, Vec<Shortcut>)> {
     let keys = |k: &[&str]| k.iter().map(|k| (*k).to_owned()).collect::<Vec<_>>();
     let (ctrl, alt, shift) = (shell::keys_ctrl(), shell::keys_alt(), shell::keys_shift());
+    let delete = format!("{} / {}", shell::keys_delete(), shell::keys_backspace());
     let mut voice = vec![
         (keys(&[ctrl, shift, "M"]), shell::shortcuts_mute()),
         (keys(&[ctrl, shift, "D"]), shell::shortcuts_deafen()),
@@ -333,15 +334,33 @@ pub fn shortcut_groups(push_to_talk: Option<&str>) -> Vec<(&'static str, Vec<Sho
             vec![
                 (keys(&["↑ / ↓"]), shell::shortcuts_message()),
                 (
-                    vec![format!("→ / {}", shell::keys_enter())],
-                    shell::shortcuts_message_controls(),
+                    vec![format!(
+                        "{} / {}",
+                        shell::keys_page_up(),
+                        shell::keys_page_down()
+                    )],
+                    shell::shortcuts_message_page(),
                 ),
-                (keys(&["← / Esc"]), shell::shortcuts_message_back()),
                 (
                     vec![format!("{} / {}", shell::keys_home(), shell::keys_end())],
                     shell::shortcuts_message_ends(),
                 ),
-                (keys(&["Tab"]), shell::shortcuts_messages_leave()),
+                (keys(&["R"]), shell::shortcuts_message_reply()),
+                (keys(&["E"]), shell::shortcuts_message_edit()),
+                (keys(&["+"]), shell::shortcuts_message_react()),
+                (keys(&["C"]), shell::shortcuts_message_copy()),
+                (keys(&[&delete]), shell::shortcuts_message_delete()),
+                (
+                    keys(&[shift, &delete]),
+                    shell::shortcuts_message_delete_now(),
+                ),
+                (keys(&[shift, "F10"]), shell::shortcuts_message_menu()),
+                (
+                    vec![format!("Tab / → / {}", shell::keys_enter())], // i18n-ok
+                    shell::shortcuts_message_controls(),
+                ),
+                (keys(&["← / Esc"]), shell::shortcuts_message_back()),
+                (keys(&["Esc"]), shell::shortcuts_messages_leave()),
                 // The conversation's own (chat `conversation_key`, GEL-213).
                 (
                     keys(&[shift, shell::keys_page_up()]),
@@ -581,12 +600,26 @@ mod tests {
                 vec![
                     ("↑ / ↓".into(), "Vorherige oder nächste Nachricht"),
                     (
-                        "→ / Eingabe".into(),
+                        "Bild ↑ / Bild ↓".into(),
+                        "Einen Bildschirm nach oben oder unten"
+                    ),
+                    ("Pos1 / Ende".into(), "Erste oder letzte geladene Nachricht"),
+                    ("R".into(), "Antworten"),
+                    ("E".into(), "Eigene Nachricht bearbeiten"),
+                    ("+".into(), "Reaktion auswählen"),
+                    ("C".into(), "Text kopieren"),
+                    ("Entf / Rücktaste".into(), "Nachricht löschen"),
+                    (
+                        "Umschalt+Entf / Rücktaste".into(),
+                        "Nachricht ohne Nachfrage löschen"
+                    ),
+                    ("Umschalt+F10".into(), "Menü der Nachricht öffnen"),
+                    (
+                        "Tab / → / Eingabe".into(),
                         "Zu Links, Reaktionen und Aktionen der Nachricht"
                     ),
                     ("← / Esc".into(), "Zurück zur Nachricht"),
-                    ("Pos1 / Ende".into(), "Erste oder letzte geladene Nachricht"),
-                    ("Tab".into(), "Liste verlassen"),
+                    ("Esc".into(), "Von der Nachricht zum Eingabefeld"),
                     ("Umschalt+Bild ↑".into(), "Zur ersten ungelesenen Nachricht"),
                     ("Umschalt+Bild ↓".into(), "Zur neuesten Nachricht"),
                     ("Strg+Ende".into(), "Zur neuesten Nachricht"),
@@ -600,13 +633,24 @@ mod tests {
                 "In the message list",
                 vec![
                     ("↑ / ↓".into(), "Previous or next message"),
+                    ("Page Up / Page Down".into(), "One screen up or down"),
+                    ("Home / End".into(), "First or last loaded message"),
+                    ("R".into(), "Reply"),
+                    ("E".into(), "Edit your own message"),
+                    ("+".into(), "Pick a reaction"),
+                    ("C".into(), "Copy the text"),
+                    ("Delete / Backspace".into(), "Delete the message"),
                     (
-                        "→ / Enter".into(),
+                        "Shift+Delete / Backspace".into(),
+                        "Delete the message without asking"
+                    ),
+                    ("Shift+F10".into(), "Open the message's menu"),
+                    (
+                        "Tab / → / Enter".into(),
                         "To the message's links, reactions and actions"
                     ),
                     ("← / Esc".into(), "Back to the message"),
-                    ("Home / End".into(), "First or last loaded message"),
-                    ("Tab".into(), "Leave the list"),
+                    ("Esc".into(), "From the message to the message field"),
                     ("Shift+Page Up".into(), "Jump to the first unread message"),
                     ("Shift+Page Down".into(), "Jump to the newest message"),
                     ("Ctrl+End".into(), "Jump to the newest message"),

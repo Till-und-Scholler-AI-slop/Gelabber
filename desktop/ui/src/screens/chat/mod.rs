@@ -33,6 +33,7 @@ mod list_keys;
 pub mod markdown;
 mod mass_mention;
 pub(crate) mod mentions;
+mod message_keys;
 mod notice;
 pub(crate) mod own_emoji;
 mod pane;

@@ -137,6 +137,8 @@ crate::strings! {
     keys_end = "Ende" | "End";
     keys_page_up = "Bild ↑" | "Page Up";
     keys_page_down = "Bild ↓" | "Page Down";
+    keys_delete = "Entf" | "Delete";
+    keys_backspace = "Rücktaste" | "Backspace";
 
     shortcuts_title = "Tastenkürzel" | "Keyboard shortcuts";
     shortcuts_general = "Allgemein" | "General";
@@ -164,11 +166,21 @@ crate::strings! {
     shortcuts_help = "Diese Übersicht" | "This overview";
     shortcuts_messages = "In der Nachrichtenliste" | "In the message list";
     shortcuts_message = "Vorherige oder nächste Nachricht" | "Previous or next message";
+    shortcuts_message_page = "Einen Bildschirm nach oben oder unten" | "One screen up or down";
+    shortcuts_message_reply = "Antworten" | "Reply";
+    shortcuts_message_edit = "Eigene Nachricht bearbeiten" | "Edit your own message";
+    shortcuts_message_react = "Reaktion auswählen" | "Pick a reaction";
+    shortcuts_message_copy = "Text kopieren" | "Copy the text";
+    shortcuts_message_delete = "Nachricht löschen" | "Delete the message";
+    shortcuts_message_delete_now = "Nachricht ohne Nachfrage löschen"
+        | "Delete the message without asking";
+    shortcuts_message_menu = "Menü der Nachricht öffnen" | "Open the message's menu";
     shortcuts_message_controls = "Zu Links, Reaktionen und Aktionen der Nachricht"
         | "To the message's links, reactions and actions";
     shortcuts_message_back = "Zurück zur Nachricht" | "Back to the message";
     shortcuts_message_ends = "Erste oder letzte geladene Nachricht" | "First or last loaded message";
-    shortcuts_messages_leave = "Liste verlassen" | "Leave the list";
+    shortcuts_messages_leave = "Von der Nachricht zum Eingabefeld"
+        | "From the message to the message field";
     shortcuts_first_unread = "Zur ersten ungelesenen Nachricht" | "Jump to the first unread message";
     shortcuts_latest = "Zur neuesten Nachricht" | "Jump to the newest message";
     shortcuts_voice = "Im Sprachkanal" | "In a voice channel";

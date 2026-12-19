@@ -1,24 +1,29 @@
 //! The message list is one Tab stop (GEL-491), as on the web
 //! (`messageListKeys.ts`, GEL-438). Of the messages and what they hold
 //! (links, reactions, the action bar) one element at a time is where Tab
-//! enters the list, and the next Tab leaves it. Inside, the arrow keys
-//! move: ↑ and ↓ between messages, → or Enter from a message into its
-//! controls, ← and → among them, ← from the first one or Esc back to the
-//! message. Home and End go to the first and the last loaded message. The
-//! stop roves: it stays where focus was last, so Tab out and Shift+Tab
-//! back land there again.
+//! enters the list. From there Tab goes through the controls of that
+//! message and then leaves the list (GEL-104). The arrow keys move too: ↑
+//! and ↓ between messages, → or Enter from a message into its controls, ←
+//! and → among them, ← from the first one or Esc back to the message, and
+//! Esc from there to the composer. Page Up and Page Down go by as many
+//! messages as are in view, Home and End to the first and the last loaded
+//! one. The stop roves: it stays where focus was last, so Tab out and
+//! Shift+Tab back land there again. What other keys do to the focused
+//! message: `message_keys.rs`.
 //!
 //! egui's Tab order is the order in which widgets ask for focus in a pass,
 //! and every control of every row asks. The list does not take them out of
 //! that order; it steps around them with two marks that take focus but
 //! draw nothing, one before the rows and one after them. Tab from before
 //! the list lands on the first mark, which hands the focus to the stop;
-//! Tab from inside the list puts the focus on the last mark, which hands it
-//! on past the list. Shift+Tab mirrors both. An open editor keeps its own
+//! Tab that leaves a message puts the focus on the last mark, which hands
+//! it on past the list. Shift+Tab mirrors both. An open editor keeps its own
 //! Tab order and keys.
 
 use egui::{Context, FocusDirection, Id, Key, LayerId, Modifiers, Rect};
 use uuid::Uuid;
+
+use super::message_keys::{self, MessageKey};
 
 /// A row of the list as the last pass drew it.
 #[derive(Clone, Debug)]
@@ -49,6 +54,17 @@ impl Drawn {
     pub fn holds(&self, id: Id) -> bool {
         self.message == Some(id) || self.controls.contains(&id)
     }
+
+    /// Where Tab goes from `id` within the row; none where it leaves it.
+    fn tab(&self, id: Id, direction: FocusDirection) -> Option<Id> {
+        let order: Vec<Id> = self.message.iter().chain(&self.controls).copied().collect();
+        let at = order.iter().position(|o| *o == id)?;
+        let to = match direction {
+            FocusDirection::Next => at + 1,
+            _ => at.checked_sub(1)?,
+        };
+        order.get(to).copied()
+    }
 }
 
 /// An item of the list, in order: its message and whether it is drawn as a
@@ -59,6 +75,8 @@ pub type Item = (Uuid, bool);
 pub struct Keys {
     /// The rows drawn in the last pass, in list order.
     rows: Vec<Drawn>,
+    /// How many of them were in view as a whole.
+    in_view: usize,
     /// The one element Tab enters the list at.
     stop: Option<(Uuid, Id)>,
     /// Placed by focus, not by the list: kept while it is drawn.
@@ -101,6 +119,8 @@ pub struct Pass {
     pub in_list: bool,
     /// Where the keys move the list.
     pub scroll: Option<Scroll>,
+    /// What a key asks of the focused message.
+    pub asked: Option<(Uuid, MessageKey)>,
     /// Marks take part: the list has rows that take focus.
     marks: bool,
 }
@@ -214,8 +234,8 @@ impl Keys {
 
 /// Takes the list's keys before anything of the list is drawn, so that it
 /// can scroll it. `items` are the list's items in order. [`start`] follows
-/// right before the rows.
-pub fn begin(ctx: &Context, layer: LayerId, keys: &mut Keys, items: &[Item]) -> Pass {
+/// right before the rows. `composer` is the message field's id, drawn or not.
+pub fn begin(ctx: &Context, layer: LayerId, keys: &mut Keys, items: &[Item], composer: Id) -> Pass {
     let focused = ctx.memory(|m| m.focused());
     let spot = focused.and_then(|f| {
         keys.rows
@@ -232,6 +252,7 @@ pub fn begin(ctx: &Context, layer: LayerId, keys: &mut Keys, items: &[Item]) -> 
         in_editor,
         in_list: spot.is_some(),
         scroll: None,
+        asked: None,
         marks,
     };
     // Shift+Tab from after the list landed on its last mark: on to the stop.
@@ -239,42 +260,63 @@ pub fn begin(ctx: &Context, layer: LayerId, keys: &mut Keys, items: &[Item]) -> 
         && let Some((row, id)) = keys.stop
     {
         keys.pending = Some((row, Some(id)));
+        crate::widgets::set_keyboard_focus(ctx, true);
     }
-    // egui drops the focus on Esc before the pass. On a control it goes
-    // back to its message, and is not also the page's Esc (marking the
-    // conversation read); on a message it stays there, and the page's Esc
+    // egui drops the focus on Esc before the pass. From a control it goes
+    // back to its message, from the message on to the composer, and neither
+    // is also the page's Esc (marking the conversation read). Where no
+    // composer is drawn the focus stays on the message and the page's Esc
     // runs, as on the web.
     if focused.is_none()
         && let Some((row, id)) = keys.focused
         && pressed_plain(ctx, Key::Escape)
-        && let Some(message) = keys
+    {
+        let message = keys
             .rows
             .iter()
             .find(|r| r.msg == row)
-            .and_then(|r| r.message)
-    {
-        if id != message {
+            .and_then(|r| r.message);
+        if let Some(message) = message.filter(|m| *m != id) {
             take(ctx, Key::Escape);
+            focus(ctx, message);
+            pass.in_list = true;
+        } else if ctx.read_response(composer).is_some_and(|r| r.enabled()) {
+            take(ctx, Key::Escape);
+            focus(ctx, composer);
+        } else if let Some(message) = message {
+            focus(ctx, message);
+            pass.in_list = true;
         }
-        focus(ctx, message);
-        pass.in_list = true;
     }
     if let Some((row, id)) = &spot {
         arrows(ctx, keys, &mut pass, row, *id, items);
+        // Not where a click took the ring away, nor under a menu or dialog.
+        if row.message == Some(*id)
+            && crate::widgets::keyboard_focus(ctx)
+            && !super::composer::covered(ctx)
+        {
+            pass.asked = message_keys::take(ctx).map(|key| (row.msg, key));
+        }
     }
-    // Tab or Shift+Tab from inside the list: past it, from a mark.
-    if spot.is_some()
+    // Tab or Shift+Tab: through the message and its controls, then past the
+    // list, from a mark.
+    if let Some((row, id)) = &spot
         && let Some(direction) = pass.tab
     {
-        pass.leaving = Some(direction);
-        focus(
-            ctx,
-            if direction == FocusDirection::Next {
-                end_mark()
-            } else {
-                start_mark()
-            },
-        );
+        if let Some(next) = row.tab(*id, direction) {
+            focus(ctx, next);
+            keep_arrows(ctx);
+        } else {
+            pass.leaving = Some(direction);
+            focus(
+                ctx,
+                if direction == FocusDirection::Next {
+                    end_mark()
+                } else {
+                    start_mark()
+                },
+            );
+        }
     }
     pass
 }
@@ -295,7 +337,7 @@ pub fn start(ctx: &Context, keys: &mut Keys, pass: &Pass) {
     }
 }
 
-/// ↑ ↓ ← → Enter Home End on `id` in `row`.
+/// ↑ ↓ ← → Enter Page Up Page Down Home End on `id` in `row`.
 fn arrows(ctx: &Context, keys: &mut Keys, pass: &mut Pass, row: &Drawn, id: Id, items: &[Item]) {
     let on_message = row.message == Some(id);
     let Some(at) = items.iter().position(|(m, _)| *m == row.msg) else {
@@ -307,6 +349,8 @@ fn arrows(ctx: &Context, keys: &mut Keys, pass: &mut Pass, row: &Drawn, id: Id, 
         Key::ArrowLeft,
         Key::ArrowRight,
         Key::Enter,
+        Key::PageUp,
+        Key::PageDown,
         Key::Home,
         Key::End,
     ]
@@ -321,23 +365,26 @@ fn arrows(ctx: &Context, keys: &mut Keys, pass: &mut Pass, row: &Drawn, id: Id, 
         return;
     }
     match key {
-        Key::ArrowUp | Key::ArrowDown => {
+        Key::ArrowUp | Key::ArrowDown | Key::PageUp | Key::PageDown => {
+            let page = matches!(key, Key::PageUp | Key::PageDown);
+            let rows = if page { keys.in_view.max(1) } else { 1 };
+            let takes_focus = |i: &usize| items[*i].1;
+            let next = if matches!(key, Key::ArrowDown | Key::PageDown) {
+                (at + 1..items.len()).filter(takes_focus).take(rows).last()
+            } else {
+                (0..at).rev().filter(takes_focus).take(rows).last()
+            };
+            // At the list's ends the key scrolls it, a page in `pane.rs`.
+            if next.is_none() && page {
+                return;
+            }
             take(ctx, key);
             keep_arrows(ctx);
-            let next = if key == Key::ArrowDown {
-                items[at + 1..]
-                    .iter()
-                    .position(|(_, f)| *f)
-                    .map(|n| at + 1 + n)
-            } else {
-                items[..at].iter().rposition(|(_, f)| *f)
-            };
             match next {
                 Some(next) => {
                     keys.pending = Some((items[next].0, None));
                     pass.scroll = Some(Scroll::Show(next));
                 }
-                // At the list's ends the key scrolls it, as before.
                 None => {
                     pass.scroll = Some(Scroll::By(if key == Key::ArrowDown {
                         ARROW_STEP
@@ -506,6 +553,9 @@ pub fn end(ctx: &Context, keys: &mut Keys, pass: &Pass, drawn: Vec<Drawn>, view:
     }
     let now = ctx.memory(|m| m.focused());
     keys.focused = now.and_then(|f| drawn.iter().find(|r| r.holds(f)).map(|r| (r.msg, f)));
+    let whole = view.expand(0.5);
+    let in_view = |r: &&Drawn| r.target().is_some() && whole.contains_rect(r.rect);
+    keys.in_view = drawn.iter().filter(in_view).count();
     keys.rows = drawn;
 }
 
@@ -693,9 +743,9 @@ mod tests {
             .collect()
     }
 
-    /// Tab enters the list once, at its newest message, and the next Tab
-    /// leaves it: one stop for 30 messages, however many controls they
-    /// hold. The message is announced by its author, time and text.
+    /// Tab enters the list once, at its newest message, goes through that
+    /// message's controls and leaves the list: the controls of the other 29
+    /// are no stops. The message is announced by its author, time and text.
     #[test]
     fn the_message_list_is_one_tab_stop() {
         let mut messages = numbered(30);
@@ -715,10 +765,25 @@ mod tests {
         assert_eq!(on(&h), "Button Mitgliederliste ausblenden");
         tab(&mut h);
         assert_eq!(on(&h), "Nachricht 30");
-        tab(&mut h);
-        assert_eq!(on(&h), "MultilineTextInput Nachricht an #allgemein");
-        // Alt+↓ on a message still goes to the next channel.
+        for control in [
+            "Button Mit 👍 reagieren",
+            "Button Mit ❤️ reagieren",
+            "Button Mit 😂 reagieren",
+            "Button Reaktion hinzufügen",
+            "Button Antworten",
+            "Button Weitere Aktionen",
+            "MultilineTextInput Nachricht an #allgemein",
+        ] {
+            tab(&mut h);
+            assert_eq!(on(&h), control);
+        }
+        // Back in at the control left last, and through them to the message.
         shift_tab(&mut h);
+        assert_eq!(on(&h), "Button Weitere Aktionen");
+        shift_tab(&mut h);
+        assert_eq!(on(&h), "Button Antworten");
+        // Alt+↓ on a message still goes to the next channel.
+        press(&mut h, egui::Key::Escape);
         assert_eq!(on(&h), "Nachricht 30");
         h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::ArrowDown);
         // The voice room Wohnzimmer follows #allgemein.
@@ -766,8 +831,10 @@ mod tests {
         assert_eq!(on(&h), "Link https://example.com/a");
         press(&mut h, egui::Key::Escape);
         assert_eq!(on(&h), "Siehe https://example.com/a");
-        // Esc on the message keeps it there.
+        // Esc on the message goes on to the composer; the stop stays.
         press(&mut h, egui::Key::Escape);
+        assert_eq!(on(&h), "MultilineTextInput Nachricht an #allgemein");
+        shift_tab(&mut h);
         assert_eq!(on(&h), "Siehe https://example.com/a");
         // A letter stays with the message, not the composer.
         h.key_press(egui::Key::X);
@@ -781,11 +848,6 @@ mod tests {
                 .values()
                 .all(|c| c.draft.is_empty())
         );
-        // The stop roves: out and back in lands on the same message.
-        tab(&mut h);
-        assert_eq!(on(&h), "MultilineTextInput Nachricht an #allgemein");
-        shift_tab(&mut h);
-        assert_eq!(on(&h), "Siehe https://example.com/a");
     }
 
     /// Home and End go to the first and the last loaded message, and the
@@ -808,17 +870,218 @@ mod tests {
                 "{text} in view: {shown:?}"
             );
         }
-        // PageDown and PageUp scroll the list while a message has focus;
-        // the focus stays in the list, on a message in view.
-        press(&mut h, egui::Key::End);
+    }
+
+    /// Page Up and Page Down move the focus by as many messages as are in
+    /// view, and stop at the first and the last one.
+    #[test]
+    fn page_up_and_page_down_move_the_focus_by_a_screen() {
+        let (_config, _api, mut h) = open("list-pages", numbered(50));
+        into_list(&mut h);
+        let composer = h.get_by_label("Nachricht an #allgemein").rect();
+        let number = |h: &Harness<'_, Launcher>| -> i32 {
+            let text = on(h);
+            let shown = h.get_by_label(&text).rect();
+            assert!(
+                shown.top() >= 0.0 && shown.bottom() <= composer.top(),
+                "{text} in view: {shown:?}"
+            );
+            let n = text.strip_prefix("Nachricht ").expect("a message");
+            n.parse().expect("a number")
+        };
+        assert_eq!(number(&h), 50);
         press(&mut h, egui::Key::PageUp);
-        assert!(h.query_by_label("Nachricht 30").is_none(), "scrolled up");
-        let now = on(&h);
-        let shown = h.get_by_label(&now).rect();
-        assert!(
-            now.starts_with("Nachricht") && shown.bottom() <= composer.top(),
-            "{now} in view: {shown:?}"
+        let screen = 50 - number(&h);
+        assert!(screen > 3, "a screen of messages: {screen}");
+        press(&mut h, egui::Key::PageUp);
+        assert!(number(&h) < 50 - screen - 3, "another screen");
+        for _ in 0..10 {
+            press(&mut h, egui::Key::PageUp);
+        }
+        assert_eq!(number(&h), 1);
+        press(&mut h, egui::Key::PageDown);
+        assert!(number(&h) > 3, "a screen down");
+        for _ in 0..10 {
+            press(&mut h, egui::Key::PageDown);
+        }
+        assert_eq!(number(&h), 50);
+    }
+
+    /// Page Up past the first loaded message loads the older ones.
+    #[test]
+    fn page_up_at_the_top_loads_older_messages() {
+        let pages = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        // Without the gateway: it would ask for the first page again.
+        let (_config, _api, mut h) =
+            launch("list-older", false, Vec::new(), move |method, path| {
+                if method != "GET" || path != format!("/channels/{ALLGEMEIN}/messages") {
+                    return None;
+                }
+                let all = numbered(50);
+                let first = pages.fetch_add(1, std::sync::atomic::Ordering::AcqRel) == 0;
+                let page = if first { &all[10..] } else { &all[..10] };
+                Some(Reply::json(json!({"messages": page, "has_more": first})))
+            });
+        into_list(&mut h);
+        press(&mut h, egui::Key::Home);
+        assert_eq!(on(&h), "Nachricht 11");
+        // The page at the top asked for them; the focus stays meanwhile.
+        wait_for_label(&mut h, "Nachricht 10");
+        assert_eq!(on(&h), "Nachricht 11");
+        press(&mut h, egui::Key::PageUp);
+        assert_eq!(on(&h), "Nachricht 1");
+    }
+
+    /// R answers the focused message, C copies its text, E edits my own,
+    /// and none of it happens from a control or with a key held.
+    #[test]
+    fn single_keys_act_on_the_focused_message() {
+        let (_config, _api, mut h) = open(
+            "list-keys",
+            vec![message(1, "Kommt ihr **heute**?"), mine(2, "Ja, um acht")],
         );
+        crate::screens::chat::clipboard::set_copier(&h.ctx, |ctx, text| {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("copied"), text.to_owned()));
+            true
+        });
+        let copied = |h: &Harness<'_, Launcher>| -> Option<String> {
+            h.ctx.data(|d| d.get_temp(egui::Id::unique("copied")))
+        };
+        let reply = |h: &Harness<'_, Launcher>| {
+            let chat = crate::screens::chat::chat_state(&h.ctx);
+            let chat = chat.lock();
+            let replies = chat.composers.values().filter_map(|c| c.reply.as_ref());
+            replies.map(|r| (r.id, r.notify)).next()
+        };
+        into_list(&mut h);
+        press(&mut h, egui::Key::ArrowUp);
+        assert_eq!(on(&h), "Kommt ihr heute?");
+        press(&mut h, egui::Key::C);
+        assert_eq!(copied(&h).as_deref(), Some("Kommt ihr **heute**?"));
+        assert_eq!(on(&h), "Kommt ihr heute?");
+        // Not mine: nothing to edit or delete.
+        press(&mut h, egui::Key::E);
+        press(&mut h, egui::Key::Delete);
+        assert_eq!(on(&h), "Kommt ihr heute?");
+        // On a control the key is the control's.
+        press(&mut h, egui::Key::ArrowRight);
+        press(&mut h, egui::Key::R);
+        assert_eq!(reply(&h), None);
+        press(&mut h, egui::Key::Escape);
+        press(&mut h, egui::Key::R);
+        let first = "00000000-0000-4000-8000-000000000301".parse().expect("id");
+        assert_eq!(reply(&h), Some((first, true)));
+        assert_eq!(on(&h), "MultilineTextInput Nachricht an #allgemein");
+        // Esc drops the reply, and its bar's controls with it.
+        press(&mut h, egui::Key::Escape);
+        assert_eq!(reply(&h), None);
+        shift_tab(&mut h);
+        assert_eq!(on(&h), "Kommt ihr heute?");
+        press(&mut h, egui::Key::ArrowDown);
+        assert_eq!(on(&h), "Ja, um acht");
+        h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::R);
+        h.run_steps(3);
+        assert_eq!(reply(&h).map(|(_, notify)| notify), Some(false));
+        press(&mut h, egui::Key::Escape);
+        shift_tab(&mut h);
+        press(&mut h, egui::Key::E);
+        wait_for_label(&mut h, "Speichern");
+        h.run_steps(3);
+        assert!(on(&h).starts_with("MultilineTextInput"), "{}", on(&h));
+        press(&mut h, egui::Key::Escape);
+        assert_eq!(on(&h), "Ja, um acht");
+    }
+
+    /// Entf asks first and Esc comes back to the message; with Umschalt it
+    /// deletes at once, and the focus stays in the list.
+    #[test]
+    fn delete_asks_and_shift_delete_does_not() {
+        let all = vec![message(1, "Erste"), mine(2, "Zweite"), message(3, "Dritte")];
+        let kept = parking_lot::Mutex::new(all);
+        let (_config, api, mut h) = open_with("list-delete", Vec::new(), move |method, path| {
+            if method == "DELETE" {
+                kept.lock().retain(|m| m["content"] != "Zweite");
+                return Some(Reply::json(json!({})));
+            }
+            let history = format!("/channels/{ALLGEMEIN}/messages");
+            (method == "GET" && path == history)
+                .then(|| Reply::json(json!({"messages": *kept.lock(), "has_more": false})))
+        });
+        let deleted = |api: &FakeApi| {
+            let seen = api.seen.lock();
+            seen.iter().filter(|r| r.starts_with("DELETE")).count()
+        };
+        into_list(&mut h);
+        press(&mut h, egui::Key::ArrowUp);
+        assert_eq!(on(&h), "Zweite");
+        press(&mut h, egui::Key::Backspace);
+        wait_for_label(&mut h, "Nachricht löschen?");
+        press(&mut h, egui::Key::Escape);
+        assert!(h.query_by_label("Nachricht löschen?").is_none());
+        assert_eq!(on(&h), "Zweite");
+        assert_eq!(deleted(&api), 0);
+        h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Delete);
+        wait_for(&mut h, "the message to go", |h| {
+            h.query_by_label("Zweite").is_none() && on(h) != "Zweite"
+        });
+        h.run_steps(3);
+        assert_eq!(deleted(&api), 1);
+        assert!(["Erste", "Dritte"].contains(&on(&h).as_str()), "{}", on(&h));
+    }
+
+    /// + opens the reaction picker, and Esc in it comes back to the message.
+    #[test]
+    fn plus_opens_the_reaction_picker() {
+        let (_config, _api, mut h) = open("list-plus", numbered(2));
+        into_list(&mut h);
+        press(&mut h, egui::Key::Plus);
+        wait_for_label(&mut h, "Reaktion auswählen");
+        press(&mut h, egui::Key::Escape);
+        assert!(h.query_by_label("Reaktion auswählen").is_none());
+        assert_eq!(on(&h), "Nachricht 2");
+    }
+
+    /// Umschalt+F10 opens the message's menu with the focus in it: ↑ and ↓
+    /// move, Enter picks, and Esc comes back to the message.
+    #[test]
+    fn shift_f10_opens_the_menu_for_the_keyboard() {
+        let (_config, _api, mut h) = open("list-menu", numbered(2));
+        into_list(&mut h);
+        let menu = |h: &mut Harness<'_, Launcher>| {
+            h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F10);
+            h.run_steps(3);
+        };
+        menu(&mut h);
+        assert_eq!(on(&h), "MenuItem Mit 👍 reagieren");
+        press(&mut h, egui::Key::Escape);
+        assert_eq!(on(&h), "Nachricht 2");
+        assert!(h.query_by_label("Nachricht melden").is_none());
+        menu(&mut h);
+        press(&mut h, egui::Key::ArrowUp);
+        assert_eq!(on(&h), "MenuItem Nachricht melden");
+        for _ in 0..20 {
+            if on(&h) == "MenuItem Antworten" {
+                break;
+            }
+            press(&mut h, egui::Key::ArrowDown);
+        }
+        press(&mut h, egui::Key::Enter);
+        assert!(h.query_by_label("Nachricht melden").is_none());
+        assert_eq!(on(&h), "MultilineTextInput Nachricht an #allgemein");
+    }
+
+    /// A long message is announced by its first 200 characters.
+    #[test]
+    fn a_long_message_is_announced_cut() {
+        let long = "ä".repeat(199) + " b" + &"c".repeat(50);
+        let (_config, _api, mut h) = open(
+            "list-long",
+            vec![message(1, &"d".repeat(200)), message(2, &long)],
+        );
+        into_list(&mut h);
+        assert_eq!(on(&h), format!("{}…", "ä".repeat(199)));
+        press(&mut h, egui::Key::ArrowUp);
+        assert_eq!(on(&h), "d".repeat(200));
     }
 
     /// Esc in an editor opened from the edit button puts the focus back on
@@ -843,8 +1106,7 @@ mod tests {
         assert!(h.query_by_label("Speichern").is_none());
         assert_eq!(on(&h), "Button Nachricht bearbeiten");
         // The row keeps the stop: out and back in.
-        tab(&mut h);
-        shift_tab(&mut h);
+        into_list(&mut h);
         assert_eq!(on(&h), "Button Nachricht bearbeiten");
     }
 
@@ -956,8 +1218,7 @@ mod tests {
         h.run_steps(3);
         assert_eq!(on(&h), "Nachricht 2");
         // The stop went with it: out and back in.
-        tab(&mut h);
-        shift_tab(&mut h);
+        into_list(&mut h);
         assert_eq!(on(&h), "Nachricht 2");
     }
 

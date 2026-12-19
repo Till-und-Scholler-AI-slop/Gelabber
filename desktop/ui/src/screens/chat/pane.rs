@@ -158,6 +158,9 @@ pub struct PaneState {
     pub role_card: Option<(Uuid, Rect)>,
     /// What the right click that opened the menu was on.
     pub menu_target: row::MenuTarget,
+    /// What had the focus as a key opened the menu: the menu takes the
+    /// focus then, and gives it back.
+    pub menu_opener: Option<egui::Id>,
     pub picker: Option<Uuid>,
     pub confirm_delete: Option<Uuid>,
     /// "Umfrage beenden?" is asked for this poll (GEL-90).
@@ -982,7 +985,8 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         .iter()
         .map(|it| (it.msg.id, it.fold != Some(Fold::Hidden)))
         .collect();
-    let keys = list_keys::begin(ui.ctx(), ui.layer_id(), &mut pane.keys, &order);
+    let composer = super::composer::edit_id(input.channel);
+    let keys = list_keys::begin(ui.ctx(), ui.layer_id(), &mut pane.keys, &order, composer);
     if let Some(scroll) = keys.scroll {
         let offset = match scroll {
             // Only as far as the message needs: a move that leaves the list
@@ -1010,7 +1014,8 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             pane.scrolled_at = Some(now_t);
         }
     }
-    // PageUp and PageDown scroll the list also while a message has focus.
+    // PageUp and PageDown on the first or last message still scroll the
+    // list.
     let typing_somewhere = ui.memory(|m| m.focused().is_some()) && !keys.in_list
         || crate::widgets::modal::any_open(ui.ctx());
     if !typing_somewhere
@@ -1311,6 +1316,20 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
                 pane.stick &= !on;
                 pane.collapsed = !on;
             }
+        }
+        // Umschalt+F10: the message's own menu, whatever the pointer is on.
+        if crate::screens::shell::row_menu::menu_key(&child, &row_resp)
+            && let Some(anchor) = row::more_rect(&cx, row_rect)
+        {
+            let target = row::MenuTarget::default();
+            actions.push(ListAction::Row(RowAction::Menu(
+                item.msg.id,
+                anchor,
+                target,
+            )));
+        }
+        if let Some((_, key)) = keys.asked.filter(|(msg, _)| *msg == item.msg.id) {
+            actions.extend(row::key_action(&cx, key).map(ListAction::Row));
         }
         actions.extend(painted.actions.into_iter().map(ListAction::Row));
     }

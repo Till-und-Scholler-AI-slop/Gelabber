@@ -17,6 +17,7 @@ use super::draft_field::DraftField;
 use super::draft_look::{Draft, Names};
 use super::edit_files::EditFiles;
 use super::mentions;
+use super::message_keys::MessageKey;
 use super::own_emoji::OwnEmoji;
 use super::poll::{self, PollAction};
 use super::reactions::{self, ChipAction, Chips, Shown};
@@ -240,7 +241,9 @@ pub struct MenuTarget {
 pub enum RowAction {
     React(Uuid, String, bool),
     Picker(Uuid),
-    Reply(Uuid),
+    /// The message, and whether its author is not mentioned (Shift,
+    /// GEL-228).
+    Reply(Uuid, bool),
     StartEdit(Uuid),
     Menu(Uuid, Rect, MenuTarget),
     /// A moderator's menu of one emoji's reactions, under its chip
@@ -260,6 +263,8 @@ pub enum RowAction {
     CancelEdit,
     /// The message, and whether the confirmation is skipped (Shift).
     Delete(Uuid, bool),
+    /// Its text to the clipboard.
+    Copy(Uuid),
     /// The emoji picker for the edit of this message.
     EditEmoji(Uuid),
     /// An invite card's button.
@@ -739,7 +744,7 @@ fn bar_action(item: &BarItem, message: Uuid, at: Rect, shift: bool) -> RowAction
     match item {
         BarItem::React { emoji, given } => RowAction::React(message, emoji.clone(), !given),
         BarItem::Picker => RowAction::Picker(message),
-        BarItem::Reply => RowAction::Reply(message),
+        BarItem::Reply => RowAction::Reply(message, shift),
         BarItem::Edit => RowAction::StartEdit(message),
         BarItem::Delete => RowAction::Delete(message, shift),
         BarItem::More => RowAction::Menu(message, at, MenuTarget::default()),
@@ -750,24 +755,52 @@ fn bar_id(row: egui::Id, item: &BarItem) -> egui::Id {
     row.with(("bar", item.key()))
 }
 
+/// What the reader may do with a message: its bar and its keys offer it.
+struct Offers {
+    react: bool,
+    reply: bool,
+    edit: bool,
+    delete: bool,
+    copy: bool,
+}
+
+/// None for a message on its way, being edited, or only looked at.
+fn offers(cx: &RowCx) -> Option<Offers> {
+    if !cx.actions || cx.pending() || cx.edit.is_some() {
+        return None;
+    }
+    let offers = Offers {
+        react: cx.can_react,
+        reply: cx.can_send,
+        edit: cx.mine && cx.can_send && cx.msg.text_editable(),
+        delete: cx.can_delete,
+        copy: !cx.msg.content.is_empty(),
+    };
+    let any = offers.react || offers.reply || offers.edit || offers.delete || offers.copy;
+    any.then_some(offers)
+}
+
+/// What `key` on the focused message asks for, if the message offers it.
+pub fn key_action(cx: &RowCx, key: MessageKey) -> Option<RowAction> {
+    let offers = offers(cx)?;
+    let id = cx.msg.id;
+    let (offered, action) = match key {
+        MessageKey::Reply { quiet } => (offers.reply, RowAction::Reply(id, quiet)),
+        MessageKey::Edit => (offers.edit, RowAction::StartEdit(id)),
+        MessageKey::React => (offers.react, RowAction::Picker(id)),
+        MessageKey::Copy => (offers.copy, RowAction::Copy(id)),
+        MessageKey::Delete { skip } => (offers.delete, RowAction::Delete(id, skip)),
+    };
+    offered.then_some(action)
+}
+
 /// The hover bar's buttons for this row (`MessageRow.tsx` actions).
 pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
-    if !cx.actions {
+    let Some(offers) = offers(cx) else {
         return Vec::new();
-    }
-    let editing = cx.edit.is_some();
-    let can_react = cx.can_react && !cx.pending() && !editing;
-    let can_reply = cx.can_send && !cx.pending() && !editing;
-    let show_edit = cx.mine && cx.can_send && !cx.pending() && !editing && cx.msg.text_editable();
-    let show_delete = cx.can_delete && !cx.pending() && !editing;
-    let has_menu = !cx.pending()
-        && !editing
-        && (can_react || can_reply || show_edit || show_delete || !cx.msg.content.is_empty());
-    if !has_menu {
-        return Vec::new();
-    }
+    };
     let mut out = Vec::new();
-    if can_react {
+    if offers.react {
         // Three quick reactions lead the bar (GEL-177).
         for emoji in cx.quick {
             let given = cx
@@ -791,14 +824,14 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
             texts::reactions_add().to_owned(),
         ));
     }
-    if can_reply {
+    if offers.reply {
         out.push(BarButton {
             item: BarItem::Reply,
             label: texts::row_reply().to_owned(),
             tooltip: texts::row_reply_hint().to_owned(),
         });
     }
-    if show_edit {
+    if offers.edit {
         out.push(BarButton {
             item: BarItem::Edit,
             label: texts::row_edit_label().to_owned(),
@@ -807,7 +840,7 @@ pub fn bar_buttons(cx: &RowCx) -> Vec<BarButton> {
     }
     // Shift on my own message (GEL-177): between edit and more, so "more"
     // stays last and keeps its place as the menu's anchor.
-    if cx.shift && cx.mine && show_delete {
+    if cx.shift && cx.mine && offers.delete {
         out.push(BarButton {
             item: BarItem::Delete,
             label: common::delete().to_owned(),
@@ -833,8 +866,13 @@ pub fn bar_ids(cx: &RowCx) -> Vec<egui::Id> {
         .collect()
 }
 
+/// The characters of a message a screen reader says as the focus lands on it
+/// (`excerpt.ts` `CHARS_MAX`).
+const SPOKEN_MAX: usize = 200;
+
 /// What a screen reader says for the message (`MessageRow.tsx`'s article):
-/// its name, the author and the time (or the send state), and its text.
+/// its name, the author and the time (or the send state), and its text, cut
+/// at [`SPOKEN_MAX`] characters.
 pub fn spoken(cx: &RowCx, layout: &RowLayout) -> (String, String) {
     let when = match &cx.send {
         Some(send) => send.status().to_owned(),
@@ -844,14 +882,18 @@ pub fn spoken(cx: &RowCx, layout: &RowLayout) -> (String, String) {
         return (line.spoken(cx.msg, &when), String::new());
     }
     let who = cx.msg.author.shown_name().to_owned();
-    if cx.poll.is_some() {
-        return (texts::row_article(&who, &when), cx.msg.content.clone());
+    let mut text = if cx.poll.is_some() {
+        cx.msg.content.clone()
+    } else {
+        let content = layout.content.as_ref();
+        content
+            .map(|(_, laid)| laid.visible_text())
+            .unwrap_or_default()
+    };
+    if let Some((end, _)) = text.char_indices().nth(SPOKEN_MAX) {
+        text.truncate(text[..end].trim_end().len());
+        text.push('…'); // i18n-ok
     }
-    let text = layout
-        .content
-        .as_ref()
-        .map(|(_, laid)| laid.visible_text())
-        .unwrap_or_default();
     (texts::row_article(&who, &when), text)
 }
 
