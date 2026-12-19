@@ -55,7 +55,7 @@ import { channelStart, type ChannelStart } from "../servers/channelStart.ts";
 import { promptInvite } from "../servers/invitePrompt.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { usePreview } from "../servers/preview.ts";
-import { can } from "../servers/permissions.ts";
+import { can, mayPin } from "../servers/permissions.ts";
 import { useServer } from "../servers/queries.ts";
 import {
   membersWhoSee,
@@ -382,6 +382,7 @@ function TextChat({
                   canReact={!preview && !hold && can(server, "add_reactions")}
                   canSendFiles={!preview && !hold && can(server, "send_files")}
                   canModerate={can(server, "manage_messages")}
+                  canPin={!preview && mayPin(server)}
                   canMentionEveryone={can(server, "mention_everyone")}
                   members={members}
                   mentionable={mentionable}

@@ -110,6 +110,8 @@ export const chat = defineCatalog(
     "menu.copyMessageLink": "Nachrichtenlink kopieren",
     "menu.report": "Nachricht melden",
     "menu.flag": "An Moderation melden",
+    "menu.pin": "Nachricht anpinnen",
+    "menu.unpin": "Nachricht abpinnen",
     "menu.markUnread": "Als ungelesen markieren",
     "menu.notMarkedUnread": "Nicht als ungelesen markiert.",
     // A former member's message, for a moderator (GEL-121).
@@ -596,6 +598,22 @@ export const chat = defineCatalog(
     "search.loadingMore": "Lädt…",
     "search.older": "Ältere Treffer",
     "search.newer": "Neuere Treffer",
+
+    // Pinned messages (GEL-116).
+    "pins.title": "Angepinnte Nachrichten",
+    "pins.titleNew": "Angepinnte Nachrichten, neu angepinnt",
+    "pins.questionTitle": "Nachricht anpinnen?",
+    "pins.question":
+      "Alle in dieser Unterhaltung finden sie dann unter „Angepinnte Nachrichten“.",
+    "pins.pin": "Anpinnen",
+    "pins.unpin": "Abpinnen",
+    "pins.loading": "Angepinnte Nachrichten werden geladen…",
+    "pins.failed": "Die angepinnten Nachrichten konnten nicht geladen werden.",
+    "pins.none": "Hier ist noch keine Nachricht angepinnt.",
+    "pins.notPinned": "Nachricht nicht angepinnt.",
+    "pins.notUnpinned": "Nachricht nicht abgepinnt.",
+    "error.pinsFull":
+      "Dieser Kanal hat schon 50 angepinnte Nachrichten. Pinne zuerst eine ab.",
     "context.label": "Nachrichtenkontext",
     "context.backToResults": "Zurück zu den Treffern",
     "context.loading": "Nachrichtenkontext wird geladen…",
@@ -736,6 +754,8 @@ export const chat = defineCatalog(
     "menu.copyMessageLink": "Copy message link",
     "menu.report": "Report message",
     "menu.flag": "Flag to moderators",
+    "menu.pin": "Pin message",
+    "menu.unpin": "Unpin message",
     "menu.markUnread": "Mark unread",
     "menu.notMarkedUnread": "Not marked as unread.",
     "menu.banAccount": "Ban account",
@@ -1172,6 +1192,22 @@ export const chat = defineCatalog(
     "search.loadingMore": "Loading…",
     "search.older": "Older results",
     "search.newer": "Newer results",
+
+    // Pinned messages (GEL-116).
+    "pins.title": "Pinned messages",
+    "pins.titleNew": "Pinned messages, newly pinned",
+    "pins.questionTitle": "Pin message?",
+    "pins.question":
+      "Everyone in this conversation then finds it under “Pinned messages”.",
+    "pins.pin": "Pin",
+    "pins.unpin": "Unpin",
+    "pins.loading": "Loading pinned messages…",
+    "pins.failed": "Couldn’t load the pinned messages.",
+    "pins.none": "No message is pinned here yet.",
+    "pins.notPinned": "Message not pinned.",
+    "pins.notUnpinned": "Message not unpinned.",
+    "error.pinsFull":
+      "This channel already has 50 pinned messages. Unpin one first.",
     "context.label": "Message context",
     "context.backToResults": "Back to results",
     "context.loading": "Loading message context…",

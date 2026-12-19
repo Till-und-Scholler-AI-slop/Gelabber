@@ -126,6 +126,16 @@ export type TypingFrame = {
   st?: number;
 };
 
+/** A message of a subscribed conversation was pinned or unpinned
+ * (GEL-116). */
+export type PinFrame = {
+  op: "pin";
+  s: string;
+  c: string;
+  m: string;
+  on: boolean;
+};
+
 /** Frames for every socket of the account, whatever it subscribed to. */
 export type AccountFrame =
   | {
@@ -289,6 +299,7 @@ export type ServerFrame =
   | ErrFrame
   | PresenceFrame
   | TypingFrame
+  | PinFrame
   | AccountFrame;
 
 export function topicKey(topic: Topic): string {
@@ -319,6 +330,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "err" ||
     op === "p" ||
     op === "y" ||
+    op === "pin" ||
     op === "resync" ||
     op === "dm" ||
     op === "ns" ||

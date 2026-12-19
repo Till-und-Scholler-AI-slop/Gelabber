@@ -42,13 +42,8 @@ import {
   type SendAttempt,
 } from "../messages/pending.ts";
 import { isPendingId } from "../messages/queries.ts";
-import { attachmentUrl, thumbnailUrl, type FileEdit } from "../messages/api.ts";
-import {
-  formatSize,
-  isImageType,
-  normaliseContent,
-  validateContent,
-} from "../messages/rules.ts";
+import type { FileEdit } from "../messages/api.ts";
+import { normaliseContent, validateContent } from "../messages/rules.ts";
 import type { Attachment, Gif, Message, Reply } from "../messages/types.ts";
 import { asGif, asPreviewList, asReply } from "../messages/types.ts";
 import { plainLine, pollLine } from "../messages/system.ts";
@@ -65,6 +60,7 @@ import { GifMessageButton, GifStar } from "./GifPicker.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { recordEmojiUse } from "../messages/emojiUsage.ts";
 import { DraftField } from "./DraftField.tsx";
+import { FileSummary } from "./FileSummary.tsx";
 import { EmojiPickerLoader, ReactionBar } from "./ReactionBar.tsx";
 import { useServerEmoji } from "./serverEmojiContext.ts";
 import { emojiForDraft } from "../messages/emojiCodes.ts";
@@ -119,6 +115,7 @@ import {
   AuthorColors,
   BanAuthor,
   ConversationPath,
+  Pinning,
   FlagsToModerators,
   JumpTo,
 } from "./messagePaneContext.ts";
@@ -462,6 +459,7 @@ function MessageRowContent({
 
   const conversation = useContext(ConversationPath);
   const markUnread = useMarkUnread();
+  const pinning = useContext(Pinning);
   /** As its editor shows it, and every emoji of a server as `:name:`. */
   const readable = (content: string) =>
     readableEmoji(fromWire(content, members, roles, channels), serverEmoji);
@@ -491,6 +489,13 @@ function MessageRowContent({
           copy: message.content ? () => void copy() : undefined,
           copyLink: conversation
             ? () => void copyLink(conversation, message.id)
+            : undefined,
+          pin:
+            pinning && !message.system && !pinning.pinned.has(message.id)
+              ? () => pinning.set(message, true)
+              : undefined,
+          unpin: pinning?.pinned.has(message.id)
+            ? () => pinning.set(message, false)
             : undefined,
           // Only in a pane: leaving it ends the hold (unreadHold.ts).
           markUnread: conversation
@@ -1117,20 +1122,14 @@ function EditAttachments({
             key={file.id}
             className={`lr-composer-attachment${gone ? " is-removed" : ""}`}
           >
-            {isImageType(file.content_type) ? (
-              <img
-                src={
-                  file.thumbnail
-                    ? thumbnailUrl(file.id, 400)
-                    : attachmentUrl(file.id)
-                }
-                alt=""
+            {gone ? (
+              <FileSummary
+                file={file}
+                name={<s>{file.filename}</s>}
+                note={t("row.fileRemoved")}
               />
-            ) : null}
-            <div>
-              <p>{gone ? <s>{file.filename}</s> : file.filename}</p>
-              <p>{gone ? t("row.fileRemoved") : formatSize(file.size)}</p>
-              {gone ? null : (
+            ) : (
+              <FileSummary file={file}>
                 <Checkbox
                   className="lr-message-edit-spoiler"
                   label={t("attachment.markSpoiler")}
@@ -1138,8 +1137,8 @@ function EditAttachments({
                   checked={spoilers[file.id] ?? Boolean(file.spoiler)}
                   onChange={(event) => mark(file, event.target.checked)}
                 />
-              )}
-            </div>
+              </FileSummary>
+            )}
             <button
               type="button"
               onClick={() =>

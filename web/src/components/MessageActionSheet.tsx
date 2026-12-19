@@ -11,6 +11,7 @@ import {
   FlagIcon,
   LinkIcon,
   PencilIcon,
+  PinIcon,
   PlusIcon,
   ReplyIcon,
   ShieldIcon,
@@ -40,6 +41,10 @@ export type MessageActions = {
   copy?: () => void;
   /** The message's address, to send someone. */
   copyLink?: () => void;
+  /** Pins the message for the conversation (GEL-116), or with `unpin` takes
+   * its pin away. */
+  pin?: () => void;
+  unpin?: () => void;
   /** The conversation unread again from this message on (GEL-225). */
   markUnread?: () => void;
   /** To the server's moderators (GEL-136): someone else's message in a
@@ -59,7 +64,7 @@ const toast = ({ text, failed }: Copied) =>
 /**
  * The entries: a row of quick reactions, what the pressed picture offers
  * (`image`, GEL-132), then reply, edit, view the reactions, copy the text
- * and the link, mark unread, then flag, report, ban the author and delete
+ * and the link, pin, mark unread, then flag, report, ban the author and delete
  * last. `mine`
  * marks the reactions the viewer already gave; picking one of those takes it
  * back. `link` is where the pressed link goes whose text is its own
@@ -183,6 +188,8 @@ export function MessageActionItems({
         <LinkIcon size={18} />,
         actions.copyLink,
       )}
+      {row(t("menu.pin"), <PinIcon size={18} />, actions.pin)}
+      {row(t("menu.unpin"), <PinIcon size={18} />, actions.unpin)}
       {row(t("menu.markUnread"), <UnreadIcon size={18} />, actions.markUnread)}
       {actions.flag || actions.report || actions.banAuthor || actions.remove ? (
         <hr className="lr-message-menu-divider" />

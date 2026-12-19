@@ -12,6 +12,7 @@ import type {
   Message,
   MessagePage,
 } from "../messages/types.ts";
+import type { Pin, Pins } from "../messages/pins.ts";
 import type { ReadState } from "../messages/readState.ts";
 import type { ReadSync } from "../ws/protocol.ts";
 import type {
@@ -295,6 +296,18 @@ export function wholePage(value: unknown): MessagePage {
       page.older = `${oldest.created_at}|${oldest.id}`;
   }
   return page;
+}
+
+const isPin: Check<Pin> = (value): value is Pin =>
+  record(value) && isMessage(value.message) && text(value.pinned_at);
+
+/** A conversation's pin list with its whole rows. */
+export function wholePins(value: unknown): Pins {
+  if (!record(value) || !flag(value.unseen)) throw malformed("pin list", value);
+  return {
+    pins: wholeRows(value.pins, isPin, "pin"),
+    unseen: value.unseen,
+  };
 }
 
 const isMention: Check<Mention> = (value): value is Mention =>

@@ -204,6 +204,7 @@ function DmChat({
                 path={conversationPath({ dmId: dm.id })}
                 canSend={!dm.request?.incoming && !dm.blocked && !gone}
                 canReact={!dm.request?.incoming && !dm.blocked && !gone}
+                canPin={!dm.request?.incoming && !dm.blocked && !gone}
                 canSendFiles={!dm.request && !gone}
                 canPoll={!dm.request}
                 composer={

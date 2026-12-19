@@ -1,5 +1,5 @@
-// A message in short, as plain text: for the question "Nachricht löschen?"
-// (GEL-108) and for a screen reader on the focused message (GEL-104).
+// A message in short, as plain text: for a question about it (GEL-108), the
+// pin list (GEL-116) and a screen reader on the focused message (GEL-104).
 
 import type { ServerEmoji } from "../servers/types.ts";
 import { plainLines } from "./markdown.ts";
@@ -51,8 +51,9 @@ function cut(text: string, more = false): string {
   return short === text && !more ? text : `${short.trimEnd()}…`;
 }
 
-/** The message's first lines for the question. */
-export function deleteExcerpt(message: Message, names: Names): string {
+/** The message's first lines, for a question about it and the pin list;
+ *  empty for files alone. */
+export function messageExcerpt(message: Message, names: Names): string {
   const lines = plainExcerpt(message, names);
   return cut(lines.slice(0, LINES_MAX).join("\n"), lines.length > LINES_MAX);
 }

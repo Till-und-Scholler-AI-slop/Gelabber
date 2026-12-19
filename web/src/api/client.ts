@@ -126,6 +126,8 @@ export type ApiErrorCode =
   | "gif_favourites_full"
   /** As many scheduled messages as an account may have (GEL-96). */
   | "scheduled_full"
+  /** The conversation pins as many messages as it may (GEL-116). */
+  | "pins_full"
   | "accounts_full"
   | "role_hierarchy"
   | "permission_not_held"
@@ -593,6 +595,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "blocks_full",
   "gif_favourites_full",
   "scheduled_full",
+  "pins_full",
   "accounts_full",
   "role_hierarchy",
   "permission_not_held",

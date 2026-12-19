@@ -31,11 +31,11 @@ describe("permissions", () => {
       normalisePermissions(["go_live", "send_messages", "go_live"]),
     ).toEqual(["send_messages", "go_live"]);
     expect(normalisePermissions(ALL_PERMISSIONS)).toEqual(ALL_PERMISSIONS);
-    expect(ALL_PERMISSIONS).toHaveLength(18);
+    expect(ALL_PERMISSIONS).toHaveLength(19);
     expect(ALL_PERMISSIONS).toContain("manage_messages");
   });
 
-  it("holds the eighteen flags in the Rust order, administrator first", () => {
+  it("holds the nineteen flags in the Rust order, administrator first", () => {
     expect(ALL_PERMISSIONS).toEqual([
       "administrator",
       "view_channels",
@@ -44,6 +44,7 @@ describe("permissions", () => {
       "create_invites",
       "manage_channels",
       "manage_messages",
+      "pin_messages",
       "mention_everyone",
       "send_messages",
       "send_files",

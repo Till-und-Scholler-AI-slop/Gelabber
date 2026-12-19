@@ -73,7 +73,10 @@ export const serverSettings = defineCatalog(
       "Kategorien und Kanäle anlegen, umbenennen, verschieben und löschen und Kanäle auf Rollen beschränken.",
     "permission.manageMessages.label": "Nachrichten löschen",
     "permission.manageMessages.hint":
-      "Nachrichten anderer löschen und ihre Linkvorschauen entfernen.",
+      "Nachrichten anderer löschen, ihre Linkvorschauen entfernen und Nachrichten anpinnen.",
+    "permission.pinMessages.label": "Nachrichten anpinnen",
+    "permission.pinMessages.hint":
+      "Nachrichten im Kanal anpinnen und wieder abpinnen.",
     "permission.mentionEveryone.label": "@everyone und @here",
     "permission.mentionEveryone.hint":
       "Alle Mitglieder auf einmal erwähnen und benachrichtigen.",
@@ -605,7 +608,9 @@ export const serverSettings = defineCatalog(
       "Create, rename, move and delete categories and channels, and limit channels to roles.",
     "permission.manageMessages.label": "Delete messages",
     "permission.manageMessages.hint":
-      "Delete other people’s messages and remove their link previews.",
+      "Delete other people’s messages, remove their link previews and pin messages.",
+    "permission.pinMessages.label": "Pin messages",
+    "permission.pinMessages.hint": "Pin and unpin messages in a channel.",
     "permission.mentionEveryone.label": "@everyone and @here",
     "permission.mentionEveryone.hint":
       "Mention and notify every member at once.",

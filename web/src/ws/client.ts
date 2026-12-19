@@ -11,6 +11,7 @@ import {
   type ServerFrame,
   type SigEvent,
   type Topic,
+  type PinFrame,
   type TypingFrame,
   decode,
   encode,
@@ -137,6 +138,7 @@ export class Gateway {
   private dmListeners = new Set<(channelId: string) => void>();
   private accountListeners = new Set<(frame: AccountFrame) => void>();
   private typingListeners = new Set<(frame: TypingFrame) => void>();
+  private pinListeners = new Set<(frame: PinFrame) => void>();
   private statusListeners = new Set<(status: GatewayStatus) => void>();
   private currentStatus: GatewayStatus = "idle";
 
@@ -342,6 +344,13 @@ export class Gateway {
     this.typingListeners.add(listener);
     return () => {
       this.typingListeners.delete(listener);
+    };
+  }
+
+  onPin(listener: (frame: PinFrame) => void): () => void {
+    this.pinListeners.add(listener);
+    return () => {
+      this.pinListeners.delete(listener);
     };
   }
 
@@ -745,6 +754,12 @@ export class Gateway {
         return;
       case "y":
         for (const listener of this.typingListeners) {
+          if (!alive()) return;
+          listener(frame);
+        }
+        return;
+      case "pin":
+        for (const listener of this.pinListeners) {
           if (!alive()) return;
           listener(frame);
         }

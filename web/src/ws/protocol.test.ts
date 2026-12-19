@@ -214,6 +214,8 @@ describe("ws protocol", () => {
         excerpt: "Hallo",
         at: "2026-12-17T10:00:00Z",
       },
+      // A message of the conversation was pinned (GEL-116).
+      { op: "pin", s: "srv", c: "ch", m: "m1", on: true },
       // The call moved to another device of the account (GEL-304).
       { op: "vm", s: "srv", c: "voice" },
     ])
