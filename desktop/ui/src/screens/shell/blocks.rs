@@ -4,11 +4,12 @@
 
 use chrono::{Datelike, Timelike};
 use egui::{Id, Rect, Ui, UiBuilder, pos2, vec2};
-use gelabber_client::{DirectMessage, FriendPerson, OpState};
+use gelabber_client::{DirectMessage, OpState};
 use gelabber_i18n::{blocks as t, intl};
 
 use crate::app::AppCtx;
 use crate::screens::settings::controls;
+use crate::screens::shell::friends::{RowPerson, person_row};
 use crate::text::{self, Block};
 use crate::theme::Theme;
 use crate::widgets::{Button, hairline_h, load_error};
@@ -138,19 +139,18 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx) {
         let busy = app
             .client
             .with_state(|s| matches!(s.op(&format!("unblock:{user}")), Some(OpState::Pending)));
-        let row = FriendPerson {
-            id: user,
-            name: person.name.clone(),
-            username: None,
-            avatar_url: person.avatar_url.clone(),
-        };
         let buttons = vec![
             Button::new(t::action_unblock())
                 .small()
                 .ghost()
                 .disabled(busy),
         ];
-        if super::friends::person_row(ui, app, &row, Some(&since), None, buttons, width).is_some() {
+        let row = RowPerson {
+            name: &person.name,
+            avatar_url: person.avatar_url.as_deref(),
+            under: Some(&since),
+        };
+        if person_row(ui, app, &row, None, buttons, width).is_some() {
             app.client.unblock_user(user);
         }
     }

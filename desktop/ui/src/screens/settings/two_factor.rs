@@ -158,7 +158,7 @@ pub(super) fn row(
     methods: &SignInMethods,
     provider: Option<&AuthProvider>,
 ) -> Option<Change> {
-    let two_factor = methods.two_factor.as_ref()?;
+    let two_factor = &methods.two_factor;
     if !two_factor.available && two_factor.since.is_none() && row.dialog.is_none() {
         return None;
     }
@@ -781,7 +781,8 @@ mod tests {
                 "available": account.available,
                 "since": account.on.then_some("2026-12-17T10:00:00Z"),
                 "recovery_codes_left": account.left
-            }
+            },
+            "passkeys": {"available": false, "registered": []}
         }))
     }
 
@@ -986,21 +987,13 @@ mod tests {
         wait_for_label(&mut h, "Einrichten");
     }
 
-    /// A server without a key for it, or from before v0.22, offers nothing.
+    /// A server without a key for it offers nothing.
     #[test]
     fn the_row_shows_only_where_it_can_be_set_up() {
         let _config = TempConfig::new("two-factor-none");
         let (api, _) = server(Account {
             available: false,
             ..OFF
-        });
-        let h = security(&api);
-        assert!(h.query_by_label("Authenticator-App").is_none());
-        let api = FakeApi::start(true, |method, at, _| match (method, at) {
-            ("GET", "/auth/methods") => {
-                Some(Reply::json(json!({"password": true, "providers": []})))
-            }
-            _ => workspace(method, at),
         });
         let h = security(&api);
         assert!(h.query_by_label("Authenticator-App").is_none());

@@ -81,21 +81,11 @@ fn auth_and_account() {
     assert_eq!(saved.locale, "en");
     let profile: PublicProfile = round_trip("user_profile");
     assert_eq!(profile.name, "Jonas");
-    // Recorded from a v0.21 server, without usernames (GEL-269): there is
-    // none to pick. A generated one waits for its owner until they chose.
-    assert_eq!((&me.username, me.username_to_pick()), (&None, None));
     let mut named = fixture("me");
-    named["username"] = "lena".into();
-    for (chosen, to_pick) in [
-        (None, None),
-        (Some(true), None),
-        (Some(false), Some("lena")),
-    ] {
-        if let Some(chosen) = chosen {
-            named["username_chosen"] = chosen.into();
-        }
+    for (chosen, to_pick) in [(true, None), (false, Some("lena"))] {
+        named["username_chosen"] = chosen.into();
         let user: User = serde_json::from_value(named.clone()).unwrap();
-        assert_eq!(user.username.as_deref(), Some("lena"));
+        assert_eq!(user.username, "lena");
         assert_eq!(user.username_to_pick(), to_pick);
         assert_eq!(serde_json::to_value(&user).unwrap(), named);
     }
@@ -1485,7 +1475,7 @@ fn official_messages_and_their_frame() {
 fn request_frames_carry_who_asked_or_accepted() {
     use serde_json::json;
     let jonas = json!({"id": "00000000-0000-0000-0000-00000000007c", "name": "Jonas",
-                       "avatar_url": "/api/files/jonas.webp"});
+                       "username": "jonas", "avatar_url": "/api/files/jonas.webp"});
     let incoming = json!({"op": "fr", "n": {"k": "incoming", "u": jonas}});
     let frame: ServerFrame = serde_json::from_value(incoming.clone()).unwrap();
     let ServerFrame::Friends { n: Some(notice) } = &frame else {
@@ -1530,16 +1520,15 @@ fn request_frames_carry_who_asked_or_accepted() {
 #[test]
 fn sign_in_through_a_provider() {
     use serde_json::json;
-    let providers: AuthProviders =
-        serde_json::from_value(json!({"providers": [{"id": "google", "name": "Google"}]})).unwrap();
+    let providers: AuthProviders = serde_json::from_value(
+        json!({"providers": [{"id": "google", "name": "Google"}], "passkeys": false}),
+    )
+    .unwrap();
     assert_eq!(providers.providers[0].name, "Google");
-    let off: AuthProviders = serde_json::from_value(json!({"providers": []})).unwrap();
-    assert!(off.providers.is_empty());
-    // A server before v0.22 says nothing about passkeys.
-    assert!(!providers.passkeys && !off.passkeys);
+    assert!(!providers.passkeys);
     let passkeys: AuthProviders =
         serde_json::from_value(json!({"providers": [], "passkeys": true})).unwrap();
-    assert!(passkeys.passkeys);
+    assert!(passkeys.providers.is_empty() && passkeys.passkeys);
 
     let methods = json!({
         "password": false,
@@ -1548,14 +1537,16 @@ fn sign_in_through_a_provider() {
              "connected": {"email": "lena@example.test", "since": "2026-11-10T10:00:00Z"}},
             {"id": "old", "name": "old", "configured": false, "connected": null},
         ],
+        "two_factor": {"available": false, "since": null, "recovery_codes_left": 0},
+        "passkeys": {"available": false, "registered": []},
     });
     let read: SignInMethods = serde_json::from_value(methods.clone()).unwrap();
     assert!(!read.password);
     let google = read.providers[0].connected.as_ref().unwrap();
     assert_eq!(google.email, "lena@example.test");
     assert!(!read.providers[1].configured && read.providers[1].connected.is_none());
-    // A server before v0.22 says nothing about two-factor sign-in.
-    assert!(read.two_factor.is_none() && !read.two_factor_on());
+    assert!(!read.two_factor_on());
+    assert_eq!(read.passkeys, Passkeys::default());
     assert_eq!(serde_json::to_value(&read).unwrap(), methods);
     let mut with_code = methods.clone();
     with_code["two_factor"] = json!({
@@ -1564,9 +1555,6 @@ fn sign_in_through_a_provider() {
     let read: SignInMethods = serde_json::from_value(with_code.clone()).unwrap();
     assert!(read.two_factor_on());
     assert_eq!(serde_json::to_value(&read).unwrap(), with_code);
-    // Without passkeys from a server before v0.22; with them after.
-    assert_eq!(read.passkeys, Passkeys::default());
-    assert!(!read.passkeys.available);
     let mut with_passkeys = with_code.clone();
     with_passkeys["passkeys"] = json!({
         "available": true,
@@ -1679,18 +1667,15 @@ fn operator_flags_registration_and_admission_codes() {
     let read: Server = serde_json::from_value(unblocked).unwrap();
     assert_eq!(read.block, None);
 
-    for (mode, expected) in [
-        ("open", RegistrationMode::Open),
-        ("invitation", RegistrationMode::Invitation),
+    for (mode, expected, min_age) in [
+        ("open", RegistrationMode::Open, None),
+        ("invitation", RegistrationMode::Invitation, Some(16)),
     ] {
-        let read: RegistrationStatus = serde_json::from_value(json!({"mode": mode})).unwrap();
+        let read: RegistrationStatus =
+            serde_json::from_value(json!({"mode": mode, "min_age": min_age})).unwrap();
         assert_eq!(read.mode, expected);
-        // A server before v0.22 asks for no age (GEL-251).
-        assert_eq!(read.min_age, None);
+        assert_eq!(read.min_age, min_age);
     }
-    let read: RegistrationStatus =
-        serde_json::from_value(json!({"mode": "open", "min_age": 16})).unwrap();
-    assert_eq!(read.min_age, Some(16));
 
     // Only the codes that are there go out, and the log shows none.
     let mut body = RegisterBody::new("neu@example.test", "geheim123", "Neu", "neu");
@@ -1871,22 +1856,21 @@ fn devices_export_and_deletion() {
          "current": true, "new": true},
         {"id": "00000000-0000-0000-0000-000000000002", "client": "firefox", "os": "windows",
          "created_at": "2026-11-01T18:00:00Z", "last_used_at": "2026-11-09T19:02:00Z",
-         "current": false}]});
+         "current": false, "new": false}]});
     let row: DeviceSession = serde_json::from_value(devices["sessions"][0].clone()).unwrap();
     assert_eq!(
         (row.client, row.os, row.current),
         (DeviceClient::Desktop, DeviceOs::Linux, true)
     );
     assert_eq!(serde_json::to_value(&row).unwrap(), devices["sessions"][0]);
-    // A v0.21 server names no version and marks no device as new.
-    let before: DeviceSession = serde_json::from_value(devices["sessions"][1].clone()).unwrap();
-    assert_eq!(before.version, None);
-    assert!(row.new && !before.new);
+    let unnamed: DeviceSession = serde_json::from_value(devices["sessions"][1].clone()).unwrap();
+    assert_eq!(unnamed.version, None);
+    assert!(row.new && !unnamed.new);
     // A device a newer server knows reads as unknown, not as an error.
     let newer: DeviceSession = serde_json::from_value(json!({
         "id": "00000000-0000-0000-0000-000000000003", "client": "opera", "os": "haiku",
         "created_at": "2026-11-01T18:00:00Z", "last_used_at": "2026-11-01T18:00:00Z",
-        "current": false}))
+        "current": false, "new": false}))
     .unwrap();
     assert_eq!(
         (newer.client, newer.os),
@@ -1905,12 +1889,13 @@ fn devices_export_and_deletion() {
     let view = status.export.unwrap();
     assert_eq!(view.size_bytes, Some(123_456));
     assert_eq!(view.file_name(), "gelabber-export-2026-11-11.zip");
-    // What a server before v0.22 sends: everything is in the archive.
     let pending: ExportStatus = serde_json::from_value(json!({"export": {"state": "pending",
         "requested_at": "2026-11-10T22:00:00Z", "finished_at": null, "expires_at": null,
-        "size_bytes": null}, "mail": false}))
+        "size_bytes": null,
+        "options": {"account": true, "messages": true, "files": true, "servers": true},
+        "failure": null, "can_request_at": null}, "mail": false, "max_bytes": 1}))
     .unwrap();
-    assert!(pending.building() && !pending.takes_options());
+    assert!(pending.building());
     assert_eq!(pending.export.unwrap().options, ExportOptions::default());
     for (code, failure) in [
         ("too_large", ExportFailure::TooLarge),
@@ -1921,7 +1906,7 @@ fn devices_export_and_deletion() {
         assert_eq!(read, failure, "{code}");
     }
     let none: ExportStatus =
-        serde_json::from_value(json!({"export": null, "mail": false})).unwrap();
+        serde_json::from_value(json!({"export": null, "mail": false, "max_bytes": 1})).unwrap();
     assert!(none.export.is_none() && !none.building());
 
     let password = DeleteConfirmation::Password("geheim 1".into());

@@ -222,7 +222,8 @@ fn a_deleted_message_does_not_come_back_with_a_page() {
 fn calls_state() -> State {
     let mut s = State::default();
     let member = |n: u128, name: &str| {
-        serde_json::json!({"user_id": id(n), "name": name, "avatar_url": null,
+        serde_json::json!({"user_id": id(n), "name": name, "username": name.to_lowercase(), "deactivated": false,
+            "avatar_url": null,
             "joined_at": "2026-10-01T00:00:00Z", "role": "member", "role_ids": []})
     };
     let voice = |n: u128, name: &str| {
@@ -334,7 +335,7 @@ fn a_calls_line_names_who_is_live_first() {
     // Bo is the one signed in, and live too.
     s.session = Session::Authenticated(Box::new(
         serde_json::from_value(serde_json::json!({
-            "id": id(2), "email": "bo@example.test", "name": "Bo",
+            "id": id(2), "email": "bo@example.test", "name": "Bo", "username": "bo", "username_chosen": true,
             "email_verified": true, "created_at": "2026-10-01T00:00:00Z",
             "locale": "de",
         }))
@@ -871,7 +872,7 @@ fn frames_queue_only_new_lives_of_others() {
     };
     s.session = Session::Authenticated(Box::new(
         serde_json::from_value(serde_json::json!({
-            "id": me.id, "email": "ich@example.test", "name": "Ich",
+            "id": me.id, "email": "ich@example.test", "name": "Ich", "username": "ich", "username_chosen": true,
             "email_verified": true, "created_at": "2026-10-01T00:00:00Z",
             "locale": "de",
         }))
@@ -1129,7 +1130,7 @@ fn a_seat_elsewhere_is_the_own_one_outside_this_call() {
     assert_eq!(s.seat_elsewhere(None), None, "signed out");
     s.session = Session::Authenticated(Box::new(
         serde_json::from_value(serde_json::json!({
-            "id": me, "email": "ich@example.test", "name": "Ich",
+            "id": me, "email": "ich@example.test", "name": "Ich", "username": "ich", "username_chosen": true,
             "email_verified": true, "created_at": "2026-10-01T00:00:00Z",
             "locale": "de",
         }))
@@ -1682,7 +1683,8 @@ fn workspace() -> State {
     me.id = id(5);
     s.session = Session::Authenticated(Box::new(me));
     let member = |n: u128, name: &str| {
-        serde_json::json!({"user_id": id(n), "name": name, "avatar_url": null,
+        serde_json::json!({"user_id": id(n), "name": name, "username": name.to_lowercase(), "deactivated": false,
+            "avatar_url": null,
             "role_ids": [], "joined_at": "2026-10-01T00:00:00Z", "status_text": null,
             "accent_color": null, "avatar_decoration": null, "role": "member"})
     };
@@ -1806,7 +1808,7 @@ fn an_ownership_move_names_the_new_owner() {
 fn a_join_adds_the_member_once() {
     let mut s = workspace();
     let row = |n: u128, name: &str| {
-        serde_json::json!({"k": "j", "member": {"user_id": id(n), "name": name,
+        serde_json::json!({"k": "j", "member": {"user_id": id(n), "name": name, "username": name.to_lowercase(), "deactivated": false,
             "avatar_url": null, "joined_at": "2026-11-17T10:00:00Z",
             "status_text": "neu hier", "accent_color": null,
             "avatar_decoration": null, "role": "member", "role_ids": []}})
@@ -1909,7 +1911,8 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
     s.dm_requests = Some(vec![dm(202, jonas, "Jonas")]);
     let card = |user: Uuid, name: &str| -> PublicProfile {
         serde_json::from_value(serde_json::json!({
-            "id": user, "name": name, "avatar_url": null,
+            "id": user, "name": name, "username": name.to_lowercase(), "deactivated": false,
+            "avatar_url": null,
             "created_at": "2026-10-01T00:00:00Z", "bio": "alt", "pronouns": null,
             "status_text": null, "accent_color": null, "banner_color": null,
             "banner_url": null, "avatar_decoration": null,
@@ -1932,7 +1935,7 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
     let members = &s.server_details[&id(1)].members;
     let row = &members[0];
     assert_eq!(row.name, "Jonas B.");
-    assert_eq!(row.username.as_deref(), Some("jonas.b"));
+    assert_eq!(row.username, "jonas.b");
     assert_eq!(row.avatar_url.as_deref(), Some("/a/jonas.png"));
     assert_eq!(row.status_text.as_deref(), Some("unterwegs"));
     assert_eq!(row.accent_color.as_deref(), Some("#336699"));
@@ -2014,7 +2017,8 @@ fn member_groups_list_online_members_under_their_role_shown_apart() {
     use crate::store::{MemberGroup, MemberHeading};
     let mut s = State::default();
     let member = |n: u128, name: &str, roles: &[u128]| {
-        serde_json::json!({"user_id": id(n), "name": name, "avatar_url": null,
+        serde_json::json!({"user_id": id(n), "name": name, "username": name.to_lowercase(), "deactivated": false,
+            "avatar_url": null,
             "role_ids": roles.iter().map(|r| id(*r)).collect::<Vec<_>>(),
             "joined_at": "2026-10-01T00:00:00Z", "status_text": null,
             "accent_color": null, "avatar_decoration": null, "role": "member"})
@@ -2098,7 +2102,7 @@ fn member_groups_list_online_members_under_their_role_shown_apart() {
 #[test]
 fn pending_requests_count_outside_the_window() {
     let now = chrono::Utc::now();
-    let person = |n: u128| serde_json::json!({"id": id(n), "name": "Jonas", "avatar_url": null});
+    let person = |n: u128| serde_json::json!({"id": id(n), "name": "Jonas", "username": "jonas", "avatar_url": null});
     let mut s = State::default();
     assert_eq!(s.pending_requests(), 0);
     s.friends = Some(

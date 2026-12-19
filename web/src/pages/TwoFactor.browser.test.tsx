@@ -41,6 +41,7 @@ const GOOGLE = {
 const refused = (fields: Record<string, "wrong" | "required">) =>
   Promise.reject(new ApiError("validation_failed", 422, "", fields));
 
+const NO_PASSKEYS = { available: false, registered: [] };
 const OFF = { available: true, since: null, recovery_codes_left: 0 };
 const ON = {
   available: true,
@@ -116,7 +117,12 @@ const bodyOf = (path: string) =>
 beforeEach(() => {
   setLocale("de", { persist: false });
   search.now = {};
-  methods = { password: true, providers: [], two_factor: OFF };
+  methods = {
+    password: true,
+    providers: [],
+    two_factor: OFF,
+    passkeys: NO_PASSKEYS,
+  };
   api.mockReset();
   api.mockImplementation(server);
 });
@@ -213,7 +219,12 @@ describe("Sicherheit → Authenticator-App", () => {
   });
 
   it("opens again after the fresh sign-in of an account without a password", async () => {
-    methods = { password: false, providers: [GOOGLE], two_factor: OFF };
+    methods = {
+      password: false,
+      providers: [GOOGLE],
+      two_factor: OFF,
+      passkeys: NO_PASSKEYS,
+    };
     search.now = { set_up_authenticator: 1 };
     await security();
     const setUp = dialog("Authenticator-App einrichten");

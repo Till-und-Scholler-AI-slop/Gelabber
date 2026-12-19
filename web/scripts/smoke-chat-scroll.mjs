@@ -102,6 +102,7 @@ const member = (userId, name, role) => ({
   username: name.toLowerCase(),
   avatar_url: null,
   joined_at: AT,
+  deactivated: false,
   status_text: null,
   accent_color: null,
   avatar_decoration: null,

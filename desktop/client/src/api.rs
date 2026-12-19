@@ -2957,11 +2957,11 @@ mod tests {
     fn the_account_calls_go_to_their_routes() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let (base, seen) = fake_api(|line| {
-            let export = r#"{"export":{"state":"pending","requested_at":"2026-11-11T10:00:00Z","finished_at":null,"expires_at":null,"size_bytes":null},"mail":true}"#;
+            let export = r#"{"export":{"state":"pending","requested_at":"2026-11-11T10:00:00Z","finished_at":null,"expires_at":null,"size_bytes":null,"options":{"account":true,"messages":true,"files":true,"servers":true},"failure":null,"can_request_at":null},"mail":true,"max_bytes":1}"#;
             match line.split(' ').take(2).collect::<Vec<_>>().as_slice() {
                 ["GET", "/api/auth/sessions"] => (
                     "200 OK",
-                    r#"{"sessions":[{"id":"00000000-0000-0000-0000-000000000001","client":"desktop","os":"windows","created_at":"2026-11-01T18:00:00Z","last_used_at":"2026-11-10T19:02:00Z","current":true},{"id":"x"}]}"#
+                    r#"{"sessions":[{"id":"00000000-0000-0000-0000-000000000001","client":"desktop","os":"windows","created_at":"2026-11-01T18:00:00Z","last_used_at":"2026-11-10T19:02:00Z","current":true,"new":false},{"id":"x"}]}"#
                         .to_owned(),
                 ),
                 ["DELETE", path] if path.starts_with("/api/auth/sessions/") => {
@@ -2970,7 +2970,7 @@ mod tests {
                 ["POST", "/api/auth/sessions/revoke-others"] => {
                     ("204 No Content", String::new())
                 }
-                ["GET", "/api/me/export"] => ("200 OK", r#"{"export":null,"mail":false}"#.to_owned()),
+                ["GET", "/api/me/export"] => ("200 OK", r#"{"export":null,"mail":false,"max_bytes":1}"#.to_owned()),
                 ["POST", "/api/me/export"] => ("202 Accepted", export.to_owned()),
                 ["GET", "/api/me/deletion"] => (
                     "200 OK",

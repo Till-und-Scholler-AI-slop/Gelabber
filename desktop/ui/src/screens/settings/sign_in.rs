@@ -917,7 +917,7 @@ mod tests {
                     since: "2026-11-10T10:00:00Z".parse().expect("time"),
                 }),
             }],
-            two_factor: None,
+            two_factor: gelabber_client::TwoFactor::default(),
             passkeys: Passkeys::default(),
         }
     }

@@ -75,12 +75,11 @@ export function TwoFactorRow({
   const { status, show } = useInlineStatus();
   const twoFactor = methods.two_factor;
   const [dialog, setDialog] = useState<"setUp" | "newCodes" | "turnOff" | null>(
-    () => (reopen && twoFactor?.since === null ? "setUp" : null),
+    () => (reopen && twoFactor.since === null ? "setUp" : null),
   );
   // Decided as the dialog opens, so it does not change while it is open.
   const [confirmFirst, setConfirmFirst] = useState(false);
-  if (!twoFactor || (!twoFactor.available && twoFactor.since === null))
-    return null;
+  if (!twoFactor.available && twoFactor.since === null) return null;
   const close = () => setDialog(null);
   const open = (next: typeof dialog) => {
     show(null);

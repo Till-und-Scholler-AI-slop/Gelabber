@@ -1167,7 +1167,7 @@ mod tests {
                 p: ProfileUpdate {
                     user_id: id(1),
                     name: "Ada".into(),
-                    username: Some("ada".into()),
+                    username: "ada".into(),
                     avatar_url: None,
                     status_text: Some("da".into()),
                     accent_color: Some("#aabbcc".into()),

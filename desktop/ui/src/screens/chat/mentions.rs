@@ -60,7 +60,7 @@ impl Member {
 
     pub fn of_server(member: &gelabber_client::Member) -> Self {
         let face = Face {
-            username: member.username.clone(),
+            username: Some(member.username.clone()),
             avatar: member.avatar_url.clone(),
         };
         Self::person(member.user_id, member.name.clone()).with_face(face)

@@ -48,7 +48,12 @@ const server = (path: string, { method = "GET", body }: Request = {}) => {
     case "GET /auth/mail":
       return Promise.resolve({ enabled: mail });
     case "GET /auth/methods":
-      return Promise.resolve({ password: true, providers: [] });
+      return Promise.resolve({
+        password: true,
+        providers: [],
+        two_factor: { available: false, since: null, recovery_codes_left: 0 },
+        passkeys: { available: false, registered: [] },
+      });
     case "POST /auth/email":
       return answer(body ?? {});
     default:

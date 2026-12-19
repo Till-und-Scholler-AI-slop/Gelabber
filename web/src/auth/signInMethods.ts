@@ -187,12 +187,12 @@ export function needsReauth(error: unknown): boolean {
 
 /** Whether signing in and the steps that matter ask for a code (GEL-258). */
 export function twoFactorOn(methods: SignInMethods): boolean {
-  return typeof methods.two_factor?.since === "string";
+  return methods.two_factor.since !== null;
 }
 
 /** The account's passkeys (GEL-262), oldest first. */
 export function registeredPasskeys(methods: SignInMethods): Passkey[] {
-  return methods.passkeys?.registered ?? [];
+  return methods.passkeys.registered;
 }
 
 /** A way to sign in that "Trennen" or "Entfernen" would take away. */

@@ -163,6 +163,7 @@ export const isMember: Check<Member> = (value): value is Member =>
   text(value.joined_at) &&
   text(value.role) &&
   texts(value.role_ids) &&
+  flag(value.deactivated) &&
   absentOr(value.status_text, textOrNull) &&
   absentOr(value.accent_color, textOrNull) &&
   absentOr(value.avatar_decoration, textOrNull) &&

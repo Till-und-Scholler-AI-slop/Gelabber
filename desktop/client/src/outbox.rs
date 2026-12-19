@@ -410,7 +410,7 @@ mod tests {
         client.write(|s| {
             s.session = Session::Authenticated(Box::new(
                 serde_json::from_value(serde_json::json!({
-                    "id": ME, "email": "ich@example.test", "name": "Ich",
+                    "id": ME, "email": "ich@example.test", "name": "Ich", "username": "ich", "username_chosen": true,
                     "created_at": "2026-10-01T00:00:00Z", "locale": "de",
                 }))
                 .unwrap(),

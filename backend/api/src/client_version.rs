@@ -73,7 +73,7 @@ pub fn outdated(headers: &HeaderMap, server: Minor) -> bool {
 }
 
 /// `426 update_required` in the request's language.
-pub fn update_required(headers: &HeaderMap) -> ApiError {
+fn update_required(headers: &HeaderMap) -> ApiError {
     ApiError::UpdateRequired(
         headers
             .get(ACCEPT_LANGUAGE)

@@ -19,7 +19,7 @@ export function afterSignIn(
 ): string {
   if (!asksForCode(signedIn)) return redirect ?? "/";
   const search = redirect ? `?${new URLSearchParams({ redirect })}` : "";
-  const passkey = signedIn.passkey === true ? "&passkey=1" : "";
+  const passkey = signedIn.passkey ? "&passkey=1" : "";
   return `/sign-in/code${search}#ticket=${signedIn.ticket}${passkey}`;
 }
 

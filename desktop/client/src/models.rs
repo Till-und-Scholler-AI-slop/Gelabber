@@ -105,14 +105,11 @@ pub struct User {
     pub id: Uuid,
     pub email: String,
     pub name: String,
-    /// Unique on the instance, shown as `@lena` (GEL-269). `None` from a
-    /// v0.21 server (`Option`: remove in v0.23).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub username: Option<String>,
-    /// The person picked their username; `Some(false)`: the server made it
-    /// up, see [`User::username_to_pick`] (`Option`: remove in v0.23).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub username_chosen: Option<bool>,
+    /// Unique on the instance, shown as `@lena` (GEL-269).
+    pub username: String,
+    /// The person picked their username; `false`: the server made it up, see
+    /// [`User::username_to_pick`].
+    pub username_chosen: bool,
     pub avatar_url: Option<String>,
     pub created_at: Timestamp,
     pub bio: Option<String>,
@@ -130,9 +127,7 @@ impl User {
     /// The generated username of an account whose owner has not picked one
     /// yet (GEL-269).
     pub fn username_to_pick(&self) -> Option<&str> {
-        self.username
-            .as_deref()
-            .filter(|_| self.username_chosen == Some(false))
+        (!self.username_chosen).then_some(self.username.as_str())
     }
 }
 
@@ -167,9 +162,8 @@ pub enum EmailChange {
 pub struct PublicProfile {
     pub id: Uuid,
     pub name: String,
-    /// As [`User::username`] (`Option`: remove in v0.23).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub username: Option<String>,
+    /// As [`User::username`].
+    pub username: String,
     pub avatar_url: Option<String>,
     pub created_at: Timestamp,
     pub bio: Option<String>,
@@ -179,8 +173,7 @@ pub struct PublicProfile {
     pub banner_color: Option<String>,
     pub banner_url: Option<String>,
     pub avatar_decoration: Option<String>,
-    /// The account is deactivated (GEL-287); a v0.22 server leaves it out.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// The account is deactivated (GEL-287).
     pub deactivated: bool,
 }
 
@@ -264,8 +257,6 @@ pub struct AuthProviders {
     #[serde(deserialize_with = "lenient_list")]
     pub providers: Vec<AuthProvider>,
     /// Whether the instance takes passkeys ("Mit Passkey anmelden").
-    /// `false` from a server before v0.22; remove the default in v0.23.
-    #[serde(default)]
     pub passkeys: bool,
 }
 
@@ -276,25 +267,19 @@ pub struct SignInMethods {
     pub password: bool,
     #[serde(deserialize_with = "lenient_list")]
     pub providers: Vec<SignInProvider>,
-    /// `None` from a server before v0.22, which has no two-factor sign-in;
-    /// remove the option in v0.23.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub two_factor: Option<TwoFactor>,
-    /// Unavailable and none from a server before v0.22, which has no
-    /// passkeys; remove the default in v0.23.
-    #[serde(default, skip_serializing_if = "Passkeys::is_none")]
+    pub two_factor: TwoFactor,
     pub passkeys: Passkeys,
 }
 
 impl SignInMethods {
     /// Whether the account's changes ask for a code too.
     pub fn two_factor_on(&self) -> bool {
-        self.two_factor.as_ref().is_some_and(|t| t.since.is_some())
+        self.two_factor.since.is_some()
     }
 }
 
 /// The account's authenticator app ([`SignInMethods::two_factor`]).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TwoFactor {
     /// Whether this server can set one up (the operator gave it a key).
     pub available: bool,
@@ -311,13 +296,6 @@ pub struct Passkeys {
     /// Oldest first.
     #[serde(deserialize_with = "lenient_list")]
     pub registered: Vec<Passkey>,
-}
-
-impl Passkeys {
-    /// What a server without passkeys stands for.
-    pub fn is_none(&self) -> bool {
-        *self == Self::default()
-    }
 }
 
 /// One passkey or security key of the account.
@@ -528,7 +506,6 @@ pub struct RegistrationStatus {
     pub mode: RegistrationMode,
     /// `API_MIN_AGE` (GEL-251): a new account confirms it is at least this
     /// old; `None` asks nobody.
-    #[serde(default)]
     pub min_age: Option<u8>,
 }
 
@@ -1261,9 +1238,8 @@ pub struct Channel {
 pub struct Member {
     pub user_id: Uuid,
     pub name: String,
-    /// As [`User::username`] (`Option`: remove in v0.23).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub username: Option<String>,
+    /// As [`User::username`].
+    pub username: String,
     pub avatar_url: Option<String>,
     pub joined_at: Timestamp,
     pub status_text: Option<String>,
@@ -1277,8 +1253,7 @@ pub struct Member {
     /// one's own row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_until: Option<Timestamp>,
-    /// The account is deactivated (GEL-287); a v0.22 server leaves it out.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// The account is deactivated (GEL-287).
     pub deactivated: bool,
 }
 
@@ -1794,9 +1769,8 @@ pub struct BlockedUser {
 pub struct FriendPerson {
     pub id: Uuid,
     pub name: String,
-    /// As [`User::username`] (`Option`: remove in v0.23).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub username: Option<String>,
+    /// As [`User::username`].
+    pub username: String,
     #[serde(default)]
     pub avatar_url: Option<String>,
 }
@@ -1897,9 +1871,8 @@ pub fn deleted_name(name: &str, deleted: bool) -> &str {
 pub struct ProfileUpdate {
     pub user_id: Uuid,
     pub name: String,
-    /// As [`User::username`] (`Option`: remove in v0.23).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub username: Option<String>,
+    /// As [`User::username`].
+    pub username: String,
     pub avatar_url: Option<String>,
     pub status_text: Option<String>,
     pub accent_color: Option<String>,
@@ -3174,16 +3147,14 @@ pub struct DeviceSession {
     pub client: DeviceClient,
     pub os: DeviceOs,
     /// "133" of a browser, "0.22" of this app; `None` when the server does
-    /// not know it or is older than v0.22.
+    /// not know it.
     pub version: Option<String>,
     pub created_at: Timestamp,
     /// Moves with the session's renewal: right to the day, not the minute.
     pub last_used_at: Timestamp,
     /// The session of this app.
     pub current: bool,
-    /// A device the account did not use before, for a day after its sign-in;
-    /// a server older than v0.22 does not say.
-    #[serde(default)]
+    /// A device the account did not use before, for a day after its sign-in.
     pub new: bool,
 }
 
@@ -3210,7 +3181,7 @@ pub struct ExportOptions {
     pub servers: bool,
 }
 
-/// Everything, as the dialog starts and as servers before v0.22 build it.
+/// Everything, as the dialog starts.
 impl Default for ExportOptions {
     fn default() -> Self {
         Self {
@@ -3246,9 +3217,6 @@ pub struct ExportView {
     pub finished_at: Option<Timestamp>,
     pub expires_at: Option<Timestamp>,
     pub size_bytes: Option<u64>,
-    /// Servers before v0.22 send none of the fields below (the `default`:
-    /// remove in v0.23).
-    #[serde(default)]
     pub options: ExportOptions,
     pub failure: Option<ExportFailure>,
     /// From when on a new one can be requested, while this one is ready.
@@ -3270,17 +3238,10 @@ impl ExportView {
 pub struct ExportStatus {
     pub export: Option<ExportView>,
     pub mail: bool,
-    /// Servers before v0.22 send none (`Option`: remove in v0.23).
-    pub max_bytes: Option<u64>,
+    pub max_bytes: u64,
 }
 
 impl ExportStatus {
-    /// Whether the server builds only what a request chooses. One before
-    /// v0.22 ignores the choice and builds everything (remove in v0.23).
-    pub fn takes_options(&self) -> bool {
-        self.max_bytes.is_some()
-    }
-
     /// Pending or running: the page asks again every 10 s
     /// ([`EXPORT_POLL`]).
     pub fn building(&self) -> bool {
@@ -4505,7 +4466,7 @@ mod tests {
 
     /// GEL-291: an author, a reply's author and a DM's other person whose
     /// account was deleted carry `deleted` and read as "Gelöschtes Konto";
-    /// without the field (every other person, and servers before v0.22)
+    /// without the field (every other person)
     /// they keep their name, and it is not written back.
     #[test]
     fn a_deleted_person_reads_as_a_deleted_account() {

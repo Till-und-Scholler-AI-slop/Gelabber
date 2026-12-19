@@ -433,7 +433,6 @@ docker compose exec postgres psql -U gelabber gelabber -c "
 ```
 
 - **Password reset:** a reset link sets a new password, but signing in still takes the code.
-- **Older clients:** a v0.21 client cannot ask for the code. For an account with two-factor sign-in on, the v0.21 desktop app says that it needs an update, and a browser tab still open from before the upgrade shows an error until it is reloaded. Accounts without it sign in as before.
 
 Migration 0091 adds `user_totp` and `user_recovery_codes`. As with every migration, an older API binary does not start against the migrated database.
 
@@ -560,7 +559,7 @@ API_OPERATOR_CONTACT=mailto:abuse@example.org
 
 The page shows the mode but cannot change it; change `.env` and recreate the API.
 
-**Minimum age** is off by default. With `API_MIN_AGE` set to a whole number from `1` to `99` (for example `16`), "Registrieren" and the name step of a provider sign-in show a required checkbox "Ich bin mindestens 16 Jahre alt", and the API refuses a registration without it (`422 {"age_confirmed":"required"}`). No birth date is asked or stored; the account stores when it confirmed (`users.age_confirmed_at`). Any other value stops the API at start. Clients of v0.21 do not show the checkbox and still register until v0.23.
+**Minimum age** is off by default. With `API_MIN_AGE` set to a whole number from `1` to `99` (for example `16`), "Registrieren" and the name step of a provider sign-in show a required checkbox "Ich bin mindestens 16 Jahre alt", and the API refuses a registration without it (`422 {"age_confirmed":"required"}`). No birth date is asked or stored; the account stores when it confirmed (`users.age_confirmed_at`). Any other value stops the API at start.
 
 **Terms and privacy policy:** while terms or a privacy policy are published (see "Public pages"), both registration forms say "Wenn du ein Konto anlegst, akzeptierst du die Nutzungsbedingungen und die Datenschutzerklärung" with links, and the account stores when it registered so (`users.terms_accepted_at`, also in its data export). Without published pages the line is not shown and nothing is stored. Migration 0092 adds both columns.
 
@@ -700,7 +699,7 @@ Other people's messages, push keys, the password hash and session tokens are not
 
 **Deactivating an account** (Einstellungen → Sicherheit → Kontodaten) is the reversible step before deletion. It asks for the same confirmation and is refused while the account owns a server. Every session ends at once; messages, files, memberships and friends stay. Others see the account as deactivated on its profile card and in member lists, and cannot open a new DM with it, send it a friend request or hand it a server. Signing in again offers "Konto wiederherstellen", and then everything is as before. The operator account list shows it as "Deaktiviert" (filter "deactivated"). An operator's block wins: a disabled account cannot restore itself. With `API_ACCOUNT_RETENTION_DAYS` set, a deactivated account counts as unused like any other and is warned and deleted after that time.
 
-**Deleting an account** needs the account's password (wrong guesses count like failed sign-ins), or for an account without a password its address, typed within 10 minutes of signing in. Someone who owns a server must hand it to another member or delete it first; the deletion dialog offers both for each server ("Übergeben…", "Server löschen"), and the API answers `409 owns_servers` with those servers until then, blocked ones included. The person also chooses what becomes of their messages: they stay for the others without the name (the default), or they are deleted too. Clients before v0.22 offer no choice and promise full deletion, so their deletions delete the messages.
+**Deleting an account** needs the account's password (wrong guesses count like failed sign-ins), or for an account without a password its address, typed within 10 minutes of signing in. Someone who owns a server must hand it to another member or delete it first; the deletion dialog offers both for each server ("Übergeben…", "Server löschen"), and the API answers `409 owns_servers` with those servers until then, blocked ones included. The person also chooses what becomes of their messages: they stay for the others without the name (the default), or they are deleted too.
 
 What happens and when:
 

@@ -11,8 +11,8 @@ import type { AdmissionCodes } from "./session.ts";
 export type RegistrationMode = "open" | "invitation";
 
 /** `GET /api/auth/registration`. `min_age` (`API_MIN_AGE`, GEL-251) is
- * `null` without a minimum age and missing from a v0.21 server. */
-type RegistrationStatus = { mode: RegistrationMode; min_age?: number | null };
+ * `null` without a minimum age. */
+type RegistrationStatus = { mode: RegistrationMode; min_age: number | null };
 
 export const REGISTRATION_QUERY_KEY = ["instance", "registration"] as const;
 

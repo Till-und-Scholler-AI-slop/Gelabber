@@ -67,20 +67,28 @@ const CONNECTED = {
 };
 const OPEN = { ...GOOGLE, configured: true, connected: null };
 
+/** An account without a second factor or a passkey. */
+type Methods = Pick<SignInMethods, "password" | "providers">;
+
 function wrap(
   children: ReactNode,
-  methods?: SignInMethods,
+  methods?: Methods,
   prepare?: (client: QueryClient) => void,
 ): string {
   const client = new QueryClient();
-  if (methods) client.setQueryData(signInMethodsKey(USER), methods);
+  if (methods)
+    client.setQueryData(signInMethodsKey(USER), {
+      ...methods,
+      two_factor: { available: false, since: null, recovery_codes_left: 0 },
+      passkeys: { available: false, registered: [] },
+    } satisfies SignInMethods);
   prepare?.(client);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   );
 }
 
-const section = (methods?: SignInMethods) =>
+const section = (methods?: Methods) =>
   wrap(<SignInSection userId={USER} />, methods);
 
 /** The row whose title is `title`, as markup. */
@@ -519,7 +527,7 @@ describe("Sicherheit → Angemeldete Geräte", () => {
 
 describe("the dialog that signs out other devices", () => {
   const dialog = (
-    methods: SignInMethods,
+    methods: Methods,
     target: { id: string } | "others",
     initialReauth = false,
   ) =>
@@ -739,7 +747,7 @@ describe("the dialog Konto löschen", () => {
   const SERVER_ID = "00000000-0000-0000-0000-0000000000b1";
 
   const dialog = (
-    methods: SignInMethods,
+    methods: Methods,
     prepare?: (client: QueryClient) => void,
     initialOwned?: { id: string; name: string; member_count?: number }[],
   ) =>
@@ -905,7 +913,7 @@ describe("the dialog Konto löschen", () => {
 
 describe("the dialog Konto deaktivieren (GEL-287)", () => {
   const dialog = (
-    methods: SignInMethods,
+    methods: Methods,
     initialOwned?: { id: string; name: string; member_count?: number }[],
   ) =>
     wrap(

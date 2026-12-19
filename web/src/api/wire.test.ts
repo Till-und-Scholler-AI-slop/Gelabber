@@ -303,6 +303,7 @@ describe("everything a server sends, filled in", () => {
           username: "bea",
           avatar_url: "/api/avatars/u2",
           joined_at: "2026-01-02T00:00:00Z",
+          deactivated: false,
           status_text: "Im Urlaub",
           accent_color: "#336699",
           avatar_decoration: "ring",

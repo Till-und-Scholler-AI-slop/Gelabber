@@ -31,6 +31,7 @@ const card = (id: string, extra: Partial<PublicProfile>): PublicProfile => ({
   username: "bob",
   avatar_url: null,
   created_at: "2026-10-01T00:00:00Z",
+  deactivated: false,
   ...extra,
 });
 

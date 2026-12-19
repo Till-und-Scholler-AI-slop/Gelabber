@@ -71,7 +71,8 @@ fn moderated(seen: Arc<Mutex<Vec<String>>>) -> FakeApi {
             if server.get("members").is_some() {
                 let member = |id: &str, name: &str, roles: Value| {
                     json!({
-                        "user_id": id, "name": name, "avatar_url": null,
+                        "user_id": id, "name": name, "username": name.to_lowercase(), "deactivated": false,
+                        "avatar_url": null,
                         "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
                         "accent_color": null, "avatar_decoration": null,
                         "role": "member", "role_ids": roles

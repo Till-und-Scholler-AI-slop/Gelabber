@@ -19,7 +19,8 @@ const MIRA: Uuid = Uuid::from_u128(0xb8);
 
 fn member(id: Uuid, name: &str) -> serde_json::Value {
     json!({
-        "user_id": id, "name": name, "avatar_url": null,
+        "user_id": id, "name": name, "username": name.to_lowercase(), "deactivated": false,
+        "avatar_url": null,
         "role_ids": [], "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
         "accent_color": null, "avatar_decoration": null, "role": "member"
     })
@@ -52,7 +53,8 @@ fn state() -> State {
     ]);
     let detail: ServerDetail = serde_json::from_value(detail).expect("detail");
     let user: User = serde_json::from_value(json!({
-        "id": LENA, "email": "lena@example.test", "name": "Lena", "avatar_url": null,
+        "id": LENA, "email": "lena@example.test", "name": "Lena", "username": "lena", "username_chosen": true,
+        "avatar_url": null,
         "created_at": "2026-01-01T00:00:00Z", "bio": null, "pronouns": null,
         "status_text": null, "accent_color": null, "banner_color": null,
         "banner_url": null, "avatar_decoration": null, "locale": "de"

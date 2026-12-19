@@ -152,10 +152,12 @@ mod tests {
             "categories": [category(50, &[]), category(51, &[]), category(52, &[MODS]), category(53, &[])],
             "channels": channels,
             "members": [
-                {"user_id": id(ME), "name": "Lena", "avatar_url": null,
+                {"user_id": id(ME), "name": "Lena", "username": "lena", "deactivated": false,
+                 "avatar_url": null,
                  "joined_at": "2026-01-01T00:00:00Z", "status_text": null, "accent_color": null,
                  "avatar_decoration": null, "role": "member", "role_ids": [id(ADMINS)]},
-                {"user_id": id(OWNER), "name": "Kai", "avatar_url": null,
+                {"user_id": id(OWNER), "name": "Kai", "username": "kai", "deactivated": false,
+                 "avatar_url": null,
                  "joined_at": "2026-01-01T00:00:00Z", "status_text": null, "accent_color": null,
                  "avatar_decoration": null, "role": "owner", "role_ids": []}
             ],
@@ -287,7 +289,8 @@ mod tests {
         let signed_in = || {
             let mut s = State::default();
             let me = json!({
-                "id": id(ME), "email": "lena@example.test", "name": "Lena", "avatar_url": null,
+                "id": id(ME), "email": "lena@example.test", "name": "Lena", "username": "lena", "username_chosen": true,
+                "avatar_url": null,
                 "created_at": "2026-01-01T00:00:00Z", "bio": null, "pronouns": null,
                 "status_text": null, "accent_color": null, "banner_color": null,
                 "banner_url": null, "avatar_decoration": null, "locale": "de"

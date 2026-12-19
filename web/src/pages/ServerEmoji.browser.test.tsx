@@ -58,6 +58,7 @@ const detail = (
       role: "member",
       role_ids: [],
       joined_at: "2026-01-01T00:00:00Z",
+      deactivated: false,
     } as unknown as ServerDetail["members"][number],
   ],
   roles: [],

@@ -50,7 +50,9 @@ fn uuid(value: &str) -> Uuid {
 }
 
 async fn request(client: &mut Client) -> common::Response {
-    client.send(Method::POST, "/api/me/export", None).await
+    client
+        .send(Method::POST, "/api/me/export", Some(json!({})))
+        .await
 }
 
 /// Requests an export of the parts in `options` and expects it queued.
@@ -171,7 +173,6 @@ async fn a_request_is_queued_once_and_needs_a_session(pool: PgPool) {
     ] {
         assert!(queued[field].is_null(), "{field}");
     }
-    // Without a body, as clients before v0.22 ask: everything.
     assert_eq!(
         queued["options"],
         json!({ "account": true, "messages": true, "files": true, "servers": true })

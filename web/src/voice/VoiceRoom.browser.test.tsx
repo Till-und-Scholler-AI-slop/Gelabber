@@ -310,6 +310,7 @@ describe("a moderator's entries in a participant's menu", () => {
     username: name.toLowerCase(),
     avatar_url: null,
     joined_at: "",
+    deactivated: false,
     role: "member",
     role_ids,
   });

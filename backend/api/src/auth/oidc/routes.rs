@@ -45,8 +45,8 @@ use crate::auth::passkeys::{self, Leaving, Passkeys};
 use crate::auth::session::{self, CurrentSession, CurrentUser};
 use crate::auth::two_factor::{self, TwoFactor};
 use crate::auth::{
-    CodeRequired, FirstFactor, Outgoing, Redacted, SessionResponse, after_first_factor,
-    knows_code_step, send_mail, transport_allowed, user, validate,
+    CodeRequired, FirstFactor, Outgoing, Redacted, SessionResponse, after_first_factor, send_mail,
+    transport_allowed, user, validate,
 };
 use crate::config::OidcProvider;
 use crate::cookies::{self, SESSION_COOKIE, SetCookie};
@@ -716,21 +716,18 @@ pub struct CompleteBody {
     #[serde(default)]
     pub name: String,
     #[serde(default)]
-    pub username: Option<String>,
+    pub username: String,
     /// The desktop app's PKCE verifier; the browser leaves it out.
     #[serde(default)]
     pub verifier: Option<String>,
     /// `de` or `en`, as at registration.
     #[serde(default)]
     pub locale: Option<String>,
-    /// As in `LoginBody`.
-    #[serde(default)]
-    pub mfa: bool,
     /// As at registration (`validate::consent`).
     #[serde(default)]
-    pub accept_terms: Option<bool>,
+    pub accept_terms: bool,
     #[serde(default)]
-    pub age_confirmed: Option<bool>,
+    pub age_confirmed: bool,
 }
 
 impl std::fmt::Debug for CompleteBody {
@@ -741,7 +738,6 @@ impl std::fmt::Debug for CompleteBody {
             .field("username", &self.username)
             .field("verifier", &self.verifier.as_ref().map(|_| Redacted))
             .field("locale", &self.locale)
-            .field("mfa", &self.mfa)
             .field("accept_terms", &self.accept_terms)
             .field("age_confirmed", &self.age_confirmed)
             .finish()
@@ -779,10 +775,7 @@ async fn complete(
     }
     let mut errors = FieldErrors::new();
     let name = validate::display_name(&body.name, None, &mut errors);
-    let username = body
-        .username
-        .as_deref()
-        .and_then(|raw| validate::username(raw, &mut errors));
+    let username = validate::username(&body.username, &mut errors);
     let locale = locale_of(body.locale.as_deref(), &headers, &mut errors);
     let consent = validate::consent(
         body.accept_terms,
@@ -791,7 +784,11 @@ async fn complete(
         &mut errors,
     );
     validate::finish(errors)?;
-    let (name, locale) = (name.expect("validated"), locale.expect("validated"));
+    let (name, username, locale) = (
+        name.expect("validated"),
+        username.expect("validated"),
+        locale.expect("validated"),
+    );
 
     let identity = Identity {
         provider: provider.id,
@@ -806,7 +803,6 @@ async fn complete(
     let resolved = link::sign_in(&mut tx, &identity, state.operator_contact.as_ref()).await?;
     let (user_id, revoked) = match resolved {
         SignIn::Known(user_id) | SignIn::Joined(user_id) => {
-            knows_code_step(&state, &headers, user_id, body.mfa).await?;
             refuse_before_commit(&state, &mut tx, user_id, stored.restore).await?;
             (user_id, Vec::new())
         }
@@ -820,15 +816,8 @@ async fn complete(
                 invite_of(stored.redirect.as_deref()),
             )
             .await?;
-            let (account, revoked) = link::create(
-                &mut tx,
-                &identity,
-                takeover,
-                &name,
-                username.as_deref(),
-                locale,
-            )
-            .await?;
+            let (account, revoked) =
+                link::create(&mut tx, &identity, takeover, &name, &username, locale).await?;
             user::record_consent(&mut tx, account.id, consent).await?;
             admission::redeem(&mut tx, &admitted, account.id).await?;
             (account.id, revoked)
@@ -862,9 +851,6 @@ pub struct ExchangeBody {
     pub code: String,
     #[serde(default)]
     pub verifier: String,
-    /// As in `LoginBody`.
-    #[serde(default)]
-    pub mfa: bool,
 }
 
 impl std::fmt::Debug for ExchangeBody {
@@ -872,7 +858,6 @@ impl std::fmt::Debug for ExchangeBody {
         f.debug_struct("ExchangeBody")
             .field("code", &Redacted)
             .field("verifier", &Redacted)
-            .field("mfa", &self.mfa)
             .finish()
     }
 }
@@ -963,7 +948,6 @@ async fn desktop_exchange(
             flow::take_result(&mut tx, &body.code)
                 .await?
                 .ok_or(ApiError::TokenInvalid)?;
-            knows_code_step(&state, &headers, user_id, body.mfa).await?;
             refuse_before_commit(&state, &mut tx, user_id, stored.restore).await?;
             tx.commit().await?;
             let user = session::reload(&state.db, user_id).await?;

@@ -185,7 +185,7 @@ async fn a_deleted_inviter_leaves_the_code_without_a_name(pool: PgPool) {
         .send(
             Method::DELETE,
             "/api/me",
-            Some(json!({ "password": PASSWORD })),
+            Some(json!({ "password": PASSWORD, "keep_messages": false })),
         )
         .await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);

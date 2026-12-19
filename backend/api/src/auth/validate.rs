@@ -153,21 +153,19 @@ pub struct Consent {
 }
 
 /// A registration's `accept_terms` and `age_confirmed`. With `min_age`
-/// (`API_MIN_AGE`) set, an unconfirmed age is `required`. A v0.21 client
-/// sends neither field; it is let through and records nothing: remove in
-/// v0.23, when every client asks.
+/// (`API_MIN_AGE`) set, an unconfirmed age is `required`.
 pub fn consent(
-    accept_terms: Option<bool>,
-    age_confirmed: Option<bool>,
+    accept_terms: bool,
+    age_confirmed: bool,
     min_age: Option<u8>,
     errors: &mut FieldErrors,
 ) -> Consent {
-    if min_age.is_some() && age_confirmed == Some(false) {
+    if min_age.is_some() && !age_confirmed {
         errors.insert("age_confirmed", "required");
     }
     Consent {
-        terms: accept_terms == Some(true),
-        age: min_age.is_some() && age_confirmed == Some(true),
+        terms: accept_terms,
+        age: min_age.is_some() && age_confirmed,
     }
 }
 
@@ -552,7 +550,7 @@ mod tests {
 
     #[test]
     fn the_minimum_age_must_be_confirmed() {
-        let (given, errors) = run(|e| Some(consent(Some(true), Some(true), Some(16), e)));
+        let (given, errors) = run(|e| Some(consent(true, true, Some(16), e)));
         let both = Consent {
             terms: true,
             age: true,
@@ -560,11 +558,11 @@ mod tests {
         assert_eq!(given, Some(both));
         assert!(errors.is_empty());
 
-        let (_, errors) = run(|e| Some(consent(Some(true), Some(false), Some(16), e)));
+        let (_, errors) = run(|e| Some(consent(true, false, Some(16), e)));
         assert_eq!(errors.get("age_confirmed"), Some(&"required"));
 
         // Without a minimum age nothing is asked, and nothing is recorded.
-        let (given, errors) = run(|e| Some(consent(Some(false), Some(true), None, e)));
+        let (given, errors) = run(|e| Some(consent(false, true, None, e)));
         let neither = Consent {
             terms: false,
             age: false,

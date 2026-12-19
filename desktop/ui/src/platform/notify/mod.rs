@@ -1220,7 +1220,7 @@ mod tests {
 
     fn state(me: Uuid) -> State {
         let user: User = serde_json::from_value(json!({
-            "id": me, "email": "lena@example.org", "name": "Lena",
+            "id": me, "email": "lena@example.org", "name": "Lena", "username": "lena", "username_chosen": true,
             "created_at": "2026-01-01T00:00:00Z", "locale": "de",
         }))
         .unwrap();
@@ -1322,7 +1322,7 @@ mod tests {
         let jonas = gelabber_client::FriendPerson {
             id: Uuid::new_v4(),
             name: "Jonas".into(),
-            username: None,
+            username: "jonas".into(),
             avatar_url: None,
         };
         let dm = Uuid::new_v4();
@@ -1624,7 +1624,8 @@ mod tests {
                 "kind": "voice", "created_at": "2026-10-01T00:00:00Z",
             }],
             "members": [{
-                "user_id": ada, "name": "Ada", "avatar_url": null,
+                "user_id": ada, "name": "Ada", "username": "ada", "deactivated": false,
+                "avatar_url": null,
                 "role_ids": [], "joined_at": "2026-10-01T00:00:00Z", "role": "member",
             }],
         }))
@@ -1769,7 +1770,7 @@ mod tests {
         let jonas = gelabber_client::FriendPerson {
             id: Uuid::new_v4(),
             name: "Jonas".into(),
-            username: None,
+            username: "jonas".into(),
             avatar_url: None,
         };
         st.request_arrive(Incoming, RequestKind::Friend, jonas);
@@ -2141,7 +2142,8 @@ mod tests {
         let mut detail = detail(server, channel);
         detail.members = vec![
             serde_json::from_value(json!({
-                "user_id": me, "name": "Lena", "avatar_url": null,
+                "user_id": me, "name": "Lena", "username": "lena", "deactivated": false,
+                "avatar_url": null,
                 "joined_at": "2026-10-01T00:00:00Z", "status_text": null,
                 "accent_color": null, "avatar_decoration": null, "role": "member",
                 "role_ids": [role], "timeout_until": null,

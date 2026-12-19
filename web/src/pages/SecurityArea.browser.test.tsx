@@ -80,6 +80,13 @@ const WITHOUT_PASSWORD: SignInMethods = {
       connected: { email: "lena@example.test", since: "2026-11-10T10:00:00Z" },
     },
   ],
+  two_factor: { available: false, since: null, recovery_codes_left: 0 },
+  passkeys: { available: false, registered: [] },
+};
+const WITH_PASSWORD: SignInMethods = {
+  ...WITHOUT_PASSWORD,
+  password: true,
+  providers: [],
 };
 
 /** This device, signed in `minutes` ago. */
@@ -214,7 +221,6 @@ describe("Trennen without a password", () => {
 // GEL-287: deactivating confirms like deleting, then lands on the sign-in
 // page that says how to restore the account.
 describe("Konto deaktivieren", () => {
-  const WITH_PASSWORD: SignInMethods = { password: true, providers: [] };
   const confirmDialog = () =>
     page.getByRole("dialog", { name: "Konto deaktivieren?" });
 
@@ -285,7 +291,6 @@ describe("Konto deaktivieren", () => {
 // GEL-291: deleting waits out the grace period, and the person chooses
 // whether their messages stay for others.
 describe("Konto löschen with a grace period", () => {
-  const WITH_PASSWORD: SignInMethods = { password: true, providers: [] };
   const confirmDialog = () =>
     page.getByRole("dialog", { name: "Konto endgültig löschen?" });
 
@@ -374,10 +379,7 @@ describe("the servers in the way of Konto löschen", () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity } },
     });
-    client.setQueryData(signInMethodsKey(USER), {
-      password: true,
-      providers: [],
-    });
+    client.setQueryData(signInMethodsKey(USER), WITH_PASSWORD);
     return render(
       <QueryClientProvider client={client}>
         <LeaveAccountDialog

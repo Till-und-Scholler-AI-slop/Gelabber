@@ -19,6 +19,7 @@ const member = (
   username: name.toLowerCase(),
   avatar_url: null,
   joined_at,
+  deactivated: false,
   role: "member",
   role_ids,
 });

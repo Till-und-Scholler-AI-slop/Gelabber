@@ -13,6 +13,17 @@ use common::{Client, Response};
 
 const PASSWORD: &str = "test-pass-123";
 
+/// Signed in to an account whose username the server generated, as for the
+/// accounts from before usernames: its owner has not picked one.
+async fn unasked(pool: &PgPool, state: &AppState) -> Client {
+    let client = person(state, "lena4711").await;
+    sqlx::query("UPDATE users SET username_chosen = false")
+        .execute(pool)
+        .await
+        .unwrap();
+    client
+}
+
 async fn visitor(state: &AppState) -> Client {
     let mut client = Client::from_state(state.clone());
     client.bootstrap().await;
@@ -114,23 +125,14 @@ async fn a_username_belongs_to_one_account_in_any_case(pool: PgPool) {
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
 }
 
-/// A v0.21 client sends no username (remove in v0.23).
 #[sqlx::test]
-async fn without_one_the_account_gets_one_from_its_name_to_replace(pool: PgPool) {
-    let state = common::state(pool);
-    let mut client = visitor(&state).await;
-    let res = client
-        .register("lena@example.com", PASSWORD, "Lena Müller")
-        .await;
-    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
-    let user = &res.body["user"];
-    assert_eq!(user["username_chosen"], false, "{user}");
-    let username = user["username"].as_str().unwrap().to_owned();
-    let digits = username.strip_prefix("lena.mueller").expect(&username);
-    assert!(digits.parse::<u32>().is_ok(), "{username}");
+async fn a_generated_username_can_be_kept(pool: PgPool) {
+    let state = common::state(pool.clone());
+    let mut client = unasked(&pool, &state).await;
+    assert_eq!(me(&mut client).await["username_chosen"], false);
 
     let user = keep(&mut client).await;
-    assert_eq!(user["username"], username.as_str());
+    assert_eq!(user["username"], "lena4711");
     assert_eq!(user["username_chosen"], true);
     assert_eq!(me(&mut client).await["username_chosen"], true);
 }
@@ -138,9 +140,8 @@ async fn without_one_the_account_gets_one_from_its_name_to_replace(pool: PgPool)
 /// The question was still open on a second device.
 #[sqlx::test]
 async fn keeping_takes_back_no_username_picked_elsewhere(pool: PgPool) {
-    let state = common::state(pool);
-    let mut client = visitor(&state).await;
-    client.register("lena@example.com", PASSWORD, "Lena").await;
+    let state = common::state(pool.clone());
+    let mut client = unasked(&pool, &state).await;
     assert_eq!(change(&mut client, "lena").await.status, StatusCode::OK);
     assert_eq!(keep(&mut client).await["username"], "lena");
 }
@@ -148,8 +149,7 @@ async fn keeping_takes_back_no_username_picked_elsewhere(pool: PgPool) {
 #[sqlx::test]
 async fn two_changes_in_seven_days_after_the_first_pick(pool: PgPool) {
     let state = common::state(pool.clone());
-    let mut client = visitor(&state).await;
-    client.register("lena@example.com", PASSWORD, "Lena").await;
+    let mut client = unasked(&pool, &state).await;
 
     // The pick in place of the generated one does not count.
     for username in ["lena", "lena_2", "lena_3"] {

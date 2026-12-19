@@ -57,6 +57,7 @@ const member = (n) => ({
   username: `mitglied.${n}`,
   avatar_url: null,
   joined_at: AT,
+  deactivated: false,
   role: "member",
   role_ids: [],
   // Some rows are taller than the list's guess.
@@ -88,6 +89,7 @@ function detail(count) {
         username: "beobachter",
         avatar_url: null,
         joined_at: AT,
+        deactivated: false,
         role: "owner",
         role_ids: [],
         status_text: null,

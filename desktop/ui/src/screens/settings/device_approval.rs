@@ -289,7 +289,9 @@ mod tests {
     use parking_lot::Mutex;
     use serde_json::{Value, json};
 
-    use crate::app::testkit::{FakeApi, Reply, click_last, launcher, wait_for, wait_for_label};
+    use crate::app::testkit::{
+        FakeApi, Reply, click_last, launcher, password_only, wait_for, wait_for_label,
+    };
     use crate::platform::paths::testing::TempConfig;
     use crate::screens::auth::tests::{input, type_into, wait_for_painted};
 
@@ -318,10 +320,12 @@ mod tests {
             let reply = match (method, at) {
                 ("GET", "/auth/sessions") => return Some(Reply::json(json!({"sessions": []}))),
                 ("GET", "/auth/methods") => {
-                    return Some(Reply::json(json!({"password": true, "providers": []})));
+                    return Some(Reply::json(password_only()));
                 }
                 ("GET", "/me/export") => {
-                    return Some(Reply::json(json!({"export": null, "mail": false})));
+                    return Some(Reply::json(
+                        json!({"export": null, "mail": false, "max_bytes": 1}),
+                    ));
                 }
                 ("POST", "/auth/device-sign-in/lookup" | "/auth/device-sign-in/approve")
                     if body["device_code"] == "ZZZZ2345" =>

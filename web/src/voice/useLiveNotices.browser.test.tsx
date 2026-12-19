@@ -138,6 +138,7 @@ const detail = (
     username: name.toLowerCase(),
     avatar_url: null,
     joined_at: created_at,
+    deactivated: false,
     role: "member",
     role_ids: [],
     status_text: null,

@@ -553,7 +553,7 @@ async fn a_deleted_account_keeps_no_passkey(pool: PgPool) {
         .send(
             Method::DELETE,
             "/api/me",
-            Some(json!({ "password": PASSWORD })),
+            Some(json!({ "password": PASSWORD, "keep_messages": false })),
         )
         .await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
@@ -578,7 +578,7 @@ async fn a_passkey_restores_an_account_waiting_for_deletion(pool: PgPool) {
         .send(
             Method::DELETE,
             "/api/me",
-            Some(json!({ "password": PASSWORD })),
+            Some(json!({ "password": PASSWORD, "keep_messages": false })),
         )
         .await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);

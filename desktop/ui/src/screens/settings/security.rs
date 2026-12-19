@@ -703,7 +703,6 @@ pub fn export_row_for(status: &ExportStatus, now: DateTime<Utc>) -> ExportRowVie
                     );
                     (format!("{ready} {next}"), None)
                 }
-                // A server before v0.22 does not say when (remove in v0.23).
                 None => (ready, None),
             };
             ExportRowView {
@@ -718,9 +717,9 @@ pub fn export_row_for(status: &ExportStatus, now: DateTime<Utc>) -> ExportRowVie
 
 /// `failureHint`: why the export failed, with the way out.
 fn failure_hint(status: &ExportStatus, view: &ExportView) -> String {
-    match (view.failure, status.max_bytes) {
-        (Some(ExportFailure::TooLarge), Some(max)) => {
-            let size = crate::rules::format_quota_bytes(max);
+    match view.failure {
+        Some(ExportFailure::TooLarge) => {
+            let size = crate::rules::format_quota_bytes(status.max_bytes);
             if view.options.files {
                 texts::export_hint_too_large(&size)
             } else {
@@ -865,12 +864,7 @@ fn export_row(ui: &mut Ui, app: &mut AppCtx, row: &mut ExportRow) {
         Some(index) if view.download && index + 1 == buttons.len() => download(&ctx, app, &export),
         Some(_) if !row.requesting => {
             row.status.clear();
-            if export.takes_options() {
-                row.choosing = Some(ExportOptions::default());
-            } else {
-                row.requesting = true;
-                app.client.request_export(ExportOptions::default());
-            }
+            row.choosing = Some(ExportOptions::default());
         }
         _ => {}
     }
@@ -1022,9 +1016,8 @@ impl Closing {
 enum Grace {
     Asking(Pending<Result<DeletionTerms, ApiError>>),
     Known(DeletionTerms),
-    /// No answer: a v0.21 server, which has no grace period and keeps no
-    /// messages (remove in v0.23), or a failed read; the dialog says
-    /// everything goes at once, as such a server does.
+    /// The read failed: the dialog says that everything goes, and the
+    /// deletion asks for that.
     Unknown,
 }
 
@@ -1057,8 +1050,8 @@ impl Grace {
         }
     }
 
-    /// The deletion as sent with `keep_messages` chosen; a server without
-    /// the choice deletes the messages, and the dialog said so.
+    /// The deletion as sent with `keep_messages` chosen; without the terms
+    /// the dialog offered no choice and said that the messages go.
     fn deletion(&self, keep_messages: bool) -> Deletion {
         match self {
             Self::Known(terms) => Deletion {
@@ -1737,7 +1730,7 @@ mod tests {
                 can_request_at: Some(next_export()),
             }),
             mail,
-            max_bytes: Some(10 << 30),
+            max_bytes: 10 << 30,
         }
     }
 
@@ -1796,7 +1789,7 @@ mod tests {
     #[test]
     fn a_ready_export_is_joined_by_a_new_one_after_a_day() {
         let _de = on_this_thread(Locale::De);
-        let mut ready = status(Some(ExportState::Ready), true);
+        let ready = status(Some(ExportState::Ready), true);
         let before = next_export() - chrono::Duration::seconds(1);
         assert_eq!(
             export_row_for(&ready, before),
@@ -1818,11 +1811,6 @@ mod tests {
             export_row_for(&ready, before).hint,
             "Ready until 18 November 2036, 46.0 MB. You can request a new export from 12 November 2036, 13:00."
         );
-        // A server before v0.22 does not say when: the download alone.
-        ready.export.as_mut().expect("export").can_request_at = None;
-        let old = export_row_for(&ready, next_export());
-        assert_eq!((old.ask, old.download), (None, true));
-        assert_eq!(old.hint, "Ready until 18 November 2036, 46.0 MB.");
     }
 
     #[test]
@@ -1917,7 +1905,8 @@ mod drawn {
         }
         list.push(json!({
             "id": "00000000-0000-4000-8000-0000000000d3", "client": "desktop", "os": "windows",
-            "created_at": ago(20), "last_used_at": ago(12), "current": false
+            "created_at": ago(20), "last_used_at": ago(12), "current": false,
+            "new": false
         }));
         json!({ "sessions": list })
     }
@@ -1929,7 +1918,7 @@ mod drawn {
     }
 
     fn methods() -> Value {
-        json!({"password": true, "providers": []})
+        crate::app::testkit::password_only()
     }
 
     fn no_export() -> Value {
@@ -2339,25 +2328,6 @@ mod drawn {
         );
     }
 
-    /// A server before v0.22 builds everything whatever the request says,
-    /// so the app asks nothing (remove in v0.23).
-    #[test]
-    fn an_older_server_is_asked_for_everything_at_once() {
-        let _config = crate::platform::paths::testing::TempConfig::new("security-export-old");
-        let api = FakeApi::start(true, |method, path, _| match (method, path) {
-            ("GET", "/me/export") => Some(Reply::json(json!({"export": null, "mail": false}))),
-            ("POST", "/me/export") => Some(Reply::status(202, export("pending"))),
-            _ => page(method, path),
-        });
-        let mut h = launcher(&api, "/settings/security");
-        wait_for_label(&mut h, "Export anfordern");
-        // Kontodaten lie below the window.
-        to_the_end(&mut h);
-        press(&mut h, "Export anfordern", 0);
-        wait_for_label(&mut h, "Wird erstellt. Das kann eine Weile dauern.");
-        assert!(api.saw("POST /me/export"));
-    }
-
     /// A day after its request a ready export has both buttons; the dialog
     /// of a new one says that the old archive goes.
     #[test]
@@ -2463,7 +2433,8 @@ mod drawn {
         let mut reply = workspace(method, path)?;
         if path == format!("/servers/{HOME}") {
             reply.body["members"].as_array_mut()?.push(json!({
-                "user_id": JONAS, "name": "Jonas", "avatar_url": null,
+                "user_id": JONAS, "name": "Jonas", "username": "jonas", "deactivated": false,
+                "avatar_url": null,
                 "joined_at": "2026-01-02T00:00:00Z", "status_text": null,
                 "accent_color": null, "avatar_decoration": null, "role": "member",
                 "role_ids": []
@@ -2831,6 +2802,7 @@ mod drawn {
             ("GET", "/auth/methods") => Some(Reply::json(json!({
                 "password": false,
                 "providers": [],
+                "passkeys": {"available": false, "registered": []},
                 "two_factor": {"available": true, "since": "2036-01-01T00:00:00Z",
                                "recovery_codes_left": 10}
             }))),
