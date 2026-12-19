@@ -2877,6 +2877,8 @@ mod tests {
     ) -> egui_kittest::Harness<'a> {
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(800.0, 400.0))
+            // The "ツ" of /shrug comes from the system's fonts, where it has one.
+            .allow_missing_glyphs()
             .build_ui(move |ui| {
                 crate::fonts::install(ui.ctx());
                 crate::theme::set(ui.ctx(), crate::theme::Theme::dark());
