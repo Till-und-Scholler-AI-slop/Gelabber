@@ -63,6 +63,16 @@ pub enum FriendTarget {
     Username(String),
 }
 
+/// Where [`Http::search_messages`] looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchScope {
+    Channel(Uuid),
+    /// Every channel of the server whose chat this account reads.
+    Server(Uuid),
+    /// Every DM of the list.
+    Dms,
+}
+
 /// Paging of `GET /api/channels/{id}/messages`; `before` and `after` take
 /// `ts|uuid` cursors ([`Message::cursor`]), a message id or a time.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1263,7 +1273,7 @@ impl Http {
     /// Full-text search, newest hits first page; page on with `before`.
     pub async fn search_messages(
         &self,
-        channel: Uuid,
+        scope: SearchScope,
         q: &str,
         before: Option<String>,
         limit: Option<u32>,
@@ -1273,8 +1283,12 @@ impl Http {
             ("limit", limit.map(|l| l.to_string())),
             ("before", before),
         ]);
-        self.get(&format!("/channels/{channel}/messages/search{qs}"))
-            .await
+        let place = match scope {
+            SearchScope::Channel(id) => format!("/channels/{id}"),
+            SearchScope::Server(id) => format!("/servers/{id}"),
+            SearchScope::Dms => "/dms".to_owned(),
+        };
+        self.get(&format!("{place}/messages/search{qs}")).await
     }
 
     pub async fn create_message(&self, channel: Uuid, body: &NewMessage) -> Result<Sent> {

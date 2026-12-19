@@ -446,6 +446,18 @@ fn describe(ui: &Ui, id: Id, note: Option<&str>) {
 
 // ----------------------------------------------------------------- chips
 
+fn chip_block(ui: &Ui, label: &str, on: bool) -> Block {
+    let style = if on { text::UI.weight(600.0) } else { text::UI };
+    Block::single(ui, label, style, Theme::of(ui.ctx()).c.text)
+}
+
+/// How wide [`chips`] are.
+pub fn chips_width(ui: &Ui, options: &[&str], selected: usize) -> f32 {
+    let chip = |(i, label): (usize, &&str)| chip_block(ui, label, i == selected).width() + 26.0;
+    let gaps = 8.0 * options.len().saturating_sub(1) as f32;
+    options.iter().enumerate().map(chip).sum::<f32>() + gaps
+}
+
 /// `ChipGroup`: pills `gap 8`; returns the newly chosen index. Arrow keys
 /// move the choice while one has focus.
 pub fn chips(
@@ -465,8 +477,7 @@ pub fn chips(
     let mut focused_any = None;
     for (i, label) in options.iter().enumerate() {
         let on = i == selected;
-        let style = if on { text::UI.weight(600.0) } else { text::UI };
-        let block = Block::single(ui, label, style, c.text);
+        let block = chip_block(ui, label, on);
         let w = block.width() + 24.0 + 2.0;
         let rect = Rect::from_min_size(pos2(x, start.y), vec2(w, height));
         // One Tab stop for the group, the chosen chip (`role=radiogroup`

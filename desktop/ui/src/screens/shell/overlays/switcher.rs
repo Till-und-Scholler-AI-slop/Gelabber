@@ -298,6 +298,7 @@ pub fn shortcut_groups(push_to_talk: Option<&str>) -> Vec<(&'static str, Vec<Sho
                 (keys(&[ctrl, "K"]), shell::shortcuts_switcher()),
                 (keys(&[ctrl, "I"]), shell::shortcuts_inbox()),
                 (keys(&[ctrl, "F"]), shell::shortcuts_search()),
+                (keys(&[ctrl, shift, "F"]), shell::shortcuts_search_wide()),
                 (keys(&[ctrl, alt, "S"]), shell::shortcuts_channel_list()),
                 (keys(&[alt, "↑ / ↓"]), shell::shortcuts_channel()),
                 (

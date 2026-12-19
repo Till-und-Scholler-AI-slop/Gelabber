@@ -42,7 +42,7 @@ const OLDER_FAILED: f32 = LOADING_ROW + 48.0;
 const DAY_DIVIDER: f32 = 38.0;
 const NEW_DIVIDER: f32 = 24.5;
 /// `.lr-blocked-fold`: 4px padding and 2px margin around a 13px line.
-const FOLD: f32 = 32.0;
+pub const FOLD: f32 = 32.0;
 /// The pills' 32px and the 10px under them: room under the last row while
 /// they show, so they cover none of it (GEL-213).
 pub const PILL_SPACE: f32 = 10.0 + 32.0;
@@ -316,54 +316,52 @@ struct Item<'a> {
 
 /// A row in a run of messages by someone the user blocks (#565).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Fold {
+pub enum Fold {
     /// The run's first row: "Blockierte Nachricht(en) · Anzeigen" for all
     /// `n` of them.
     First(u64),
     Hidden,
 }
 
-/// `useBlockedRuns` (MessagePane.tsx): folds each run of messages by
-/// people the user blocks, except runs opened with "Anzeigen".
-fn fold_runs(items: &mut [Item], state: &State, unfolded: &HashSet<Uuid>) {
-    let mut first: Option<usize> = None;
-    for i in 0..items.len() {
-        let blocked = items[i].send.is_none() && state.blocks_user(items[i].msg.author.id);
+/// `blockedRuns` (blocks/runs.ts): the folds of `rows`, each a message and
+/// whether its author is blocked, except runs opened with "Anzeigen".
+pub fn folds(
+    rows: impl Iterator<Item = (Uuid, bool)>,
+    unfolded: &HashSet<Uuid>,
+) -> Vec<Option<Fold>> {
+    let mut folds: Vec<Option<Fold>> = Vec::new();
+    // The row a run starts in, and whether the run is open.
+    let mut run: Option<(usize, bool)> = None;
+    for (i, (id, blocked)) in rows.enumerate() {
         if !blocked {
-            first = None;
+            run = None;
+            folds.push(None);
             continue;
         }
-        match first {
-            None => {
-                first = Some(i);
-                items[i].fold = Some(Fold::First(1));
-            }
-            Some(start) => {
-                items[i].fold = Some(Fold::Hidden);
-                if let Some(Fold::First(n)) = &mut items[start].fold {
-                    *n += 1;
-                }
-            }
+        let first = run.is_none();
+        let (start, open) = *run.get_or_insert_with(|| (i, unfolded.contains(&id)));
+        folds.push(match (open, first) {
+            (true, _) => None,
+            (false, true) => Some(Fold::First(1)),
+            (false, false) => Some(Fold::Hidden),
+        });
+        if !first && let Some(Fold::First(n)) = &mut folds[start] {
+            *n += 1;
         }
     }
-    let mut open = false;
-    for item in items.iter_mut() {
-        match item.fold {
-            Some(Fold::First(_)) => {
-                open = unfolded.contains(&item.msg.id);
-                if open {
-                    item.fold = None;
-                }
-            }
-            Some(Fold::Hidden) if open => item.fold = None,
-            Some(Fold::Hidden) => {}
-            None => open = false,
-        }
+    folds
+}
+
+fn fold_runs(items: &mut [Item], state: &State, unfolded: &HashSet<Uuid>) {
+    let blocked = |it: &Item| it.send.is_none() && state.blocks_user(it.msg.author.id);
+    let folds = folds(items.iter().map(|it| (it.msg.id, blocked(it))), unfolded);
+    for (item, fold) in items.iter_mut().zip(folds) {
+        item.fold = fold;
     }
 }
 
 /// The fold line in place of a blocked run, with its "Anzeigen".
-fn paint_fold(ui: &mut Ui, at: egui::Pos2, count: u64) -> egui::Response {
+pub fn paint_fold(ui: &mut Ui, at: egui::Pos2, count: u64) -> egui::Response {
     let c = Theme::of(ui.ctx()).c;
     let style = TextStyle::new(13.0, 400.0, 1.5);
     let note = Block::single(
@@ -373,11 +371,11 @@ fn paint_fold(ui: &mut Ui, at: egui::Pos2, count: u64) -> egui::Response {
         c.muted,
     );
     let y = at.y + 2.0 + 4.0;
-    note.paint(ui.painter(), pos2(at.x + 72.0, y));
+    note.paint(ui.painter(), pos2(at.x, y));
     let label = gelabber_i18n::blocks::folded_show();
     let link = Block::single(ui, label, style, c.accent_text);
     let rect = Rect::from_min_size(
-        pos2(at.x + 72.0 + note.width(), y),
+        pos2(at.x + note.width(), y),
         vec2(link.width(), link.height()),
     );
     ui.put(
@@ -1177,7 +1175,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         }
         match item.fold {
             Some(Fold::First(count)) => {
-                let link = paint_fold(&mut child, pos2(rect.left(), y), count);
+                let link = paint_fold(&mut child, pos2(rect.left() + 72.0, y), count);
                 if link.clicked() {
                     pane.unfolded.insert(item.msg.id);
                 }
