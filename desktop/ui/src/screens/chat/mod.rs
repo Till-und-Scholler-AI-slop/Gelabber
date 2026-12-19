@@ -5,6 +5,7 @@
 pub(crate) mod alt_text;
 pub(crate) mod attachments;
 pub mod clipboard;
+mod code_tokens;
 mod composer;
 pub(crate) mod content;
 mod context;

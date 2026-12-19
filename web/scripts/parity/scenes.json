@@ -56,6 +56,17 @@
       ]
     },
     {
+      "name": "message-code",
+      "path": "/s/{home}/c/{spiele}",
+      "user": "lena",
+      "actions": [
+        {
+          "say": "tom spiele ```js\n// Wer ist dran?\nconst namen = [\"Lena\", \"Tom\"];\nfunction naechster(runde) {\n  return namen[runde % 2] ?? null;\n}\n```\n```diff\n-Freitag um 19 Uhr\n+Freitag um 20 Uhr\n```"
+        },
+        { "wait": 1500 }
+      ]
+    },
+    {
       "name": "other-server",
       "path": "/s/{evening}",
       "user": "lena"

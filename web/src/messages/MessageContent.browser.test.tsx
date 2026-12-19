@@ -99,3 +99,14 @@ it("opens a link to a page of this app in place (GEL-310)", async () => {
   await expect.element(screen.getByText("Audio")).toBeVisible();
   expect(router.state.location.href).toBe("/settings/audio#mic");
 });
+
+it("copies coloured code from a selection as plain text", async () => {
+  const code = 'const a = {\n\tb: "c", // d\n};';
+  const screen = await render(
+    <MessageContent content={`\`\`\`js\n${code}\n\`\`\``} />,
+  );
+  const block = screen.container.querySelector("code")!;
+  expect(block.querySelectorAll("span").length).toBeGreaterThan(1);
+  getSelection()!.selectAllChildren(block);
+  expect(getSelection()!.toString()).toBe(code);
+});

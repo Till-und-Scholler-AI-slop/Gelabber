@@ -4,13 +4,16 @@
 //! painted under the glyphs, links and spoilers clickable.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
+use egui::cache::{ComputerMut, FrameCache};
 use egui::text::LayoutJob;
 use egui::{Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Sense, Stroke, Ui, pos2};
 use gelabber_client::{RoleColor, ServerDetail};
 use gelabber_i18n::{chat as texts, common};
 use uuid::Uuid;
 
+use super::code_tokens::{Token, TokenKind, code_tokens};
 use super::emoji::{JUMBO_MAX, emoji_len, only_emoji, title_of};
 use super::link_text::{is_masked, real_address};
 use super::markdown::{Block as MdBlock, Inline, parse_message};
@@ -784,15 +787,21 @@ fn layout_as(
                     .map(|l| Block::single(ui, l, TextStyle::new(11.0, 400.0, 1.5), theme.c.muted));
                 let mut job = LayoutJob::default();
                 let line = if hit { HIT_PRE_LINE } else { PRE_LINE };
-                let mut format = egui::TextFormat {
+                let format = egui::TextFormat {
                     font_id: FontId::new(mono_size(body), FontFamily::Monospace),
                     line_height: Some(line),
                     color,
                     valign: egui::Align::Center,
                     ..Default::default()
                 };
-                format.extra_letter_spacing = 0.0;
-                job.append(code, 0.0, format);
+                for token in highlighted(ui, lang.as_deref(), code).iter() {
+                    let color = token.kind.map_or(color, |kind| token_color(&theme, kind));
+                    let format = egui::TextFormat {
+                        color,
+                        ..format.clone()
+                    };
+                    job.append(&token.text, 0.0, format);
+                }
                 job.wrap.max_width = f32::INFINITY;
                 let lines = Block::new(ui, job, body.line_height(line / body.size));
                 let height = if hit {
@@ -849,6 +858,39 @@ fn layout_as(
         width,
         body,
         hit,
+    }
+}
+
+/// [`code_tokens`] of a block, kept while it is on screen: rows are laid out
+/// again in every frame.
+fn highlighted(ui: &Ui, lang: Option<&str>, code: &str) -> Arc<[Token]> {
+    #[derive(Default)]
+    struct Highlighter;
+    impl ComputerMut<(Option<&str>, &str), Arc<[Token]>> for Highlighter {
+        fn compute(&mut self, (lang, code): (Option<&str>, &str)) -> Arc<[Token]> {
+            code_tokens(lang, code).into()
+        }
+    }
+    ui.memory_mut(|m| {
+        m.caches
+            .cache::<FrameCache<Arc<[Token]>, Highlighter>>()
+            .get((lang, code))
+            .clone()
+    })
+}
+
+/// `.lr-code-*`.
+fn token_color(theme: &Theme, kind: TokenKind) -> Color32 {
+    let c = &theme.c;
+    match kind {
+        TokenKind::Keyword => c.code.keyword,
+        TokenKind::String => c.code.string,
+        TokenKind::Comment => c.code.comment,
+        TokenKind::Number => c.code.number,
+        TokenKind::Function => c.code.function,
+        TokenKind::Punctuation => c.code.punctuation,
+        TokenKind::Inserted => c.online_text,
+        TokenKind::Deleted => c.danger,
     }
 }
 
@@ -1618,6 +1660,42 @@ mod tests {
         press(&mut harness, at, false);
         harness.run_steps(2);
         assert_eq!(harness.state().asked, vec![line]);
+    }
+
+    /// GEL-334: code in a known language has several colours, in search hits
+    /// too; other code keeps one.
+    #[test]
+    fn code_in_a_known_language_is_coloured() {
+        let colors = |content: &str, hit: bool| {
+            with_laid(content, false, &[], hit, |laid| {
+                let PartKind::Code(code) = &laid.parts[0].kind else {
+                    panic!("no code block");
+                };
+                let sections = &code.lines.galley.job.sections;
+                sections
+                    .iter()
+                    .map(|section| section.format.color)
+                    .collect::<HashSet<_>>()
+                    .len()
+            })
+        };
+        for hit in [false, true] {
+            // Keyword, plain, punctuation, string.
+            assert_eq!(colors("```js\nlet a = 'b'\n```", hit), 4);
+            assert_eq!(colors("```brainfuck\nlet a = 'b'\n```", hit), 1);
+            assert_eq!(colors("```\nlet a = 'b'\n```", hit), 1);
+        }
+    }
+
+    #[test]
+    fn coloured_code_is_copied_as_plain_text() {
+        let code = "let a = 'ä'; // b\nreturn a;";
+        let mut harness = harness(format!("```js\n{code}\n```"));
+        harness.run_steps(2);
+        let text = harness.get_by_label(code).rect();
+        let (from, to) = (text.left_top() + Vec2::new(0.0, 4.0), text.right_bottom());
+        let [copy, _] = drag_and_copy(&mut harness, from, to);
+        assert_eq!(copy, [code]);
     }
 
     /// `MessageContent highlight`: the searched word is marked in plain

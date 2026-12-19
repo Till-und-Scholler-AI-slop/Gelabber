@@ -159,8 +159,29 @@ describe("derived interface colours", () => {
       atLeast(d.live, [c.background, c.panel, c.surface], 3);
       atLeast(d.liveText, [c.background, c.panel, c.surface], 4.5);
       for (const tile of d.tiles) atLeast(c.text, [tile], 4.5);
+      for (const [, hex] of d.code) atLeast(hex, [c.panel], 4.5);
     },
   );
+
+  it("keeps the colours of code the same in every built-in theme of a mode", () => {
+    for (const mode of ["dark", "light"] as const) {
+      const all = BUILTIN_THEMES.filter((theme) => theme.mode === mode);
+      expect(
+        new Set(all.map((theme) => JSON.stringify(derivedColors(theme).code)))
+          .size,
+      ).toBe(1);
+    }
+  });
+
+  it("keeps code readable on a custom theme's panel", () => {
+    const panel = "#8a7f76";
+    const theme = {
+      ...BUILTIN_THEMES[0],
+      colors: { ...BUILTIN_THEMES[0].colors, panel },
+    };
+    for (const [kind, hex] of derivedColors(theme).code)
+      expect(contrast(hex, panel), kind).toBeGreaterThanOrEqual(4.5);
+  });
 
   it("keeps Live apart from danger and the accent", () => {
     // Hue distance on the colour wheel, in degrees.
