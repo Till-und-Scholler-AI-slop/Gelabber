@@ -43,6 +43,12 @@ pub const REPLY_AUTHOR_VIEW: &str = "reply_author_view";
 /// key never goes out.
 pub const AUTHOR_ONLY: &str = "author_only";
 
+/// The key of a poll message event's delta (`{"user", "mine"}`) that says
+/// what the person whose request it is voted for (GEL-90).
+/// [`ServerFrame::for_user`] puts it on their copy as `poll.mine` and drops
+/// it from everyone's; without `mine` a client keeps the choice it knows.
+pub const POLL_VOTER: &str = "poll_voter";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Topic {
     Server(Uuid),
@@ -1036,7 +1042,8 @@ impl ServerFrame {
     /// Under [`AUTHOR_VIEW`] it holds what its author reads otherwise
     /// (GEL-21): only the author's copy carries those fields, as only the
     /// quoted message's author's copy carries [`REPLY_AUTHOR_VIEW`]. An event
-    /// marked [`AUTHOR_ONLY`] is `None` for everyone but its author.
+    /// marked [`AUTHOR_ONLY`] is `None` for everyone but its author, and only
+    /// the copy of the one under [`POLL_VOTER`] says what they voted for.
     pub fn for_user(self, user: Uuid) -> Option<Self> {
         let (t, s, c, n, ep, i, d, r) = match self {
             Self::Event {
@@ -1048,9 +1055,15 @@ impl ServerFrame {
                 i,
                 d: Some(d),
                 r,
-            } if [HIDDEN_MENTIONS, AUTHOR_VIEW, REPLY_AUTHOR_VIEW, AUTHOR_ONLY]
-                .iter()
-                .any(|key| d.get(key).is_some()) =>
+            } if [
+                HIDDEN_MENTIONS,
+                AUTHOR_VIEW,
+                REPLY_AUTHOR_VIEW,
+                AUTHOR_ONLY,
+                POLL_VOTER,
+            ]
+            .iter()
+            .any(|key| d.get(key).is_some()) =>
             {
                 (t, s, c, n, ep, i, d, r)
             }
@@ -1081,6 +1094,14 @@ impl ServerFrame {
         {
             delta["reply"]["excerpt"] = excerpt;
         }
+        let voter = delta
+            .as_object_mut()
+            .and_then(|fields| fields.remove(POLL_VOTER));
+        if let Some(mut voter) = voter
+            && voter["user"].as_str() == Some(me.as_str())
+        {
+            delta["poll"]["mine"] = voter["mine"].take();
+        }
         let hidden = delta
             .as_object_mut()
             .and_then(|fields| fields.remove(HIDDEN_MENTIONS));
@@ -1105,6 +1126,24 @@ impl ServerFrame {
             d: Some(Arc::new(delta)),
             r,
         })
+    }
+
+    /// The message of an event that carries a poll.
+    pub fn poll(&self) -> Option<Uuid> {
+        match self {
+            Self::Event {
+                i, d: Some(delta), ..
+            } if delta["poll"].is_object() => *i,
+            _ => None,
+        }
+    }
+
+    /// Puts what the reader voted for (`mine`) on an event that carries a
+    /// poll ([`ServerFrame::poll`]).
+    pub fn set_votes(&mut self, mine: &[i16]) {
+        if let Self::Event { d: Some(delta), .. } = self {
+            Arc::make_mut(delta)["poll"]["mine"] = serde_json::json!(mine);
+        }
     }
 
     pub fn presence_snap(server_id: Uuid, snap: Vec<PresenceEntry>) -> Self {

@@ -103,6 +103,19 @@ describe("editing from outside the row", () => {
       ],
     });
     expect(lastEditable([...items, withFile], "u1")?.id).toBe("m4");
+    const poll = message("m6", "u1", "Pizza?", {
+      poll: {
+        answers: [],
+        multiple: false,
+        voters: 0,
+        ends_at: "2026-12-20T10:00:00Z",
+        ended_at: null,
+      },
+    });
+    const line = message("m7", "u1", "Beendet", {
+      system: { kind: "poll_ended", params: {} },
+    });
+    expect(lastEditable([...items, poll, line], "u1")?.id).toBe("m1");
     expect(lastEditable(items, undefined)).toBeUndefined();
     expect(lastEditable([theirs], "u1")).toBeUndefined();
   });

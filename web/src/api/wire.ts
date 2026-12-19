@@ -57,6 +57,21 @@ function isReaction(value: unknown): boolean {
   return record(value) && text(value.emoji) && texts(value.user_ids);
 }
 
+function isPoll(value: unknown): boolean {
+  return (
+    record(value) &&
+    listOf(
+      value.answers,
+      (answer) => record(answer) && text(answer.text) && count(answer.votes),
+    ) &&
+    flag(value.multiple) &&
+    count(value.voters) &&
+    text(value.ends_at) &&
+    textOrNull(value.ended_at) &&
+    absentOr(value.mine, (mine) => listOf(mine, count))
+  );
+}
+
 export const isMessage: Check<Message> = (value): value is Message =>
   record(value) &&
   text(value.id) &&
@@ -73,6 +88,11 @@ export const isMessage: Check<Message> = (value): value is Message =>
   texts(value.mentions) &&
   flag(value.mention_everyone) &&
   absentOr(value.mention_roles, texts) &&
+  absentOr(value.poll, isPoll) &&
+  absentOr(
+    value.system,
+    (line) => record(line) && text(line.kind) && record(line.params),
+  ) &&
   // Every message the server sends carries its revision, which orders it
   // against edits and events; only an unsent message lacks one, and that is
   // built here, never checked.

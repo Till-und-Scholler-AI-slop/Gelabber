@@ -35,6 +35,25 @@ function compareTimestamp(a: string, b: string): number {
 }
 
 export function newerMessage(current: Message, incoming: Message): Message {
+  const newer = laterMessage(current, incoming);
+  return withVotes(newer, newer === current ? incoming : current);
+}
+
+/** An event for everyone does not say what the reader chose (GEL-90): the
+ *  newest `mine` that is known stays, whichever of the two has it. */
+function withVotes(message: Message, other: Message): Message {
+  const { poll } = message;
+  const mine = other.poll?.mine;
+  if (!poll || !mine || votesKnownAt(message) >= votesKnownAt(other))
+    return message;
+  return { ...message, poll: { ...poll, mine, mine_at: votesKnownAt(other) } };
+}
+
+function votesKnownAt({ poll, revision }: Message): number {
+  return poll?.mine ? (poll.mine_at ?? revision ?? -1) : -Infinity;
+}
+
+function laterMessage(current: Message, incoming: Message): Message {
   if (current.revision !== undefined || incoming.revision !== undefined) {
     const left = current.revision ?? -1,
       right = incoming.revision ?? -1;
@@ -62,7 +81,13 @@ export function combineMessageChange(
       next.message?.revision ??
       (next.message === null ? left : undefined);
     if (left !== undefined || right !== undefined) {
-      if ((left ?? -1) > (right ?? -1)) return previous;
+      if ((left ?? -1) > (right ?? -1))
+        return previous.message && next.message
+          ? {
+              ...previous,
+              message: newerMessage(previous.message, next.message),
+            }
+          : previous;
       if ((left ?? -1) === (right ?? -1) && previous.message === null)
         return previous;
     }
@@ -307,12 +332,14 @@ export function unreadAnchor(
   return { kind: "row", index };
 }
 
-/** Same author, same 5-minute window — compact row, no repeated avatar. */
+/** Same author, same 5-minute window — compact row, no repeated avatar. A
+ *  line the server wrote stands alone (GEL-90). */
 export function isContinued(
   previous: Message | undefined,
   message: Message,
 ): boolean {
   if (!previous) return false;
+  if (message.system || previous.system) return false;
   // A reply shows whom it answers above its text, so it starts a group.
   if (message.reply) return false;
   if (previous.author.id !== message.author.id) return false;

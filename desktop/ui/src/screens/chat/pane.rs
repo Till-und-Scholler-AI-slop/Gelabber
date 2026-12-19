@@ -159,6 +159,9 @@ pub struct PaneState {
     pub menu_target: row::MenuTarget,
     pub picker: Option<Uuid>,
     pub confirm_delete: Option<Uuid>,
+    /// "Umfrage beenden?" is asked for this poll (GEL-90).
+    pub confirm_end_poll: Option<Uuid>,
+    pub poll_voters: Option<super::poll_dialogs::Voters>,
     pub revealed: HashMap<Uuid, HashSet<usize>>,
     pub copied: Option<(Uuid, usize, bool, f64)>,
     /// My optimistic reaction votes: (message, emoji) → (add, since).
@@ -384,12 +387,13 @@ fn paint_fold(ui: &mut Ui, at: egui::Pos2, count: u64) -> egui::Response {
     )
 }
 
-/// `isContinued`: same author within 5 minutes, no reply.
+/// `isContinued`: same author within 5 minutes, no reply, and no line of the
+/// server's on either side.
 pub fn is_continued(previous: Option<&Message>, message: &Message) -> bool {
     let Some(previous) = previous else {
         return false;
     };
-    if message.reply.is_some() {
+    if message.reply.is_some() || message.system.is_some() || previous.system.is_some() {
         return false;
     }
     if previous.author.id != message.author.id {
@@ -502,6 +506,8 @@ fn pending_message(p: &gelabber_client::PendingMessage, state: &State) -> Messag
         reply: None,
         previews: Vec::new(),
         nonce: Some(p.nonce),
+        poll: None,
+        system: None,
     }
 }
 
@@ -539,6 +545,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         can_react: input.can_react,
         can_delete: mine || input.can_moderate,
         moderate_reactions: input.can_moderate,
+        can_end_poll: mine || input.can_moderate,
         me: input.me,
         names: input.names,
         channels: input.channels,
@@ -552,6 +559,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
             .map(|(_, i, ok, _)| (i, ok)),
         images: input.images,
         reactions: reactions::displayed(&m.reactions, input.me, intent, input.own.list),
+        poll: input.state.shown_poll(m),
         edit: edited.map(|(_, text)| {
             let names = Names {
                 members: input.members,
@@ -590,8 +598,8 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         quick: input.quick,
         shift: input.shift,
         pad_x: input.pad_x,
-        // Not for a message still on its way.
-        invites: if item.send.is_none() {
+        // Not for a message still on its way, nor for plain text.
+        invites: if item.send.is_none() && !m.is_plain() {
             input.invites.cards(input.client, &m.content)
         } else {
             Vec::new()
@@ -612,6 +620,11 @@ fn row_key(ctx: &egui::Context, cx: &RowCx, item: &Item, width: f32) -> u64 {
     cx.msg.edited_at.hash(&mut h);
     cx.msg.content.hash(&mut h);
     cx.own.widths(ctx, &cx.msg.content).hash(&mut h);
+    if let Some(poll) = &cx.poll {
+        poll.hash(&mut h);
+        super::poll::foot(poll, cx.now).hash(&mut h);
+    }
+    cx.can_end_poll.hash(&mut h);
     for r in &cx.reactions {
         r.emoji.hash(&mut h);
         r.users.len().hash(&mut h);

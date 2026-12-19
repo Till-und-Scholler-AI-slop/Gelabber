@@ -197,3 +197,5 @@ pub(crate) fn record_locale(state: &mut State, locale: String) {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_polls;

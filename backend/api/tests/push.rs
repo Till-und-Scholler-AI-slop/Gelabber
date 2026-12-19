@@ -534,6 +534,30 @@ async fn a_dm_pushes_an_encrypted_preview(pool: PgPool) {
     assert_eq!(payload["user"], b.user_id());
     assert_eq!(payload["channel"], dm);
     assert_eq!(payload["message"], message["id"]);
+
+    // A poll says what it is; the line that names its result pushes nothing
+    // (GEL-90): the next push is the message after it.
+    let poll = json!({ "question": "Kino?", "answers": ["ja", "nein"], "duration_hours": 1 });
+    let path = format!("/api/channels/{dm}/messages");
+    let poll = a
+        .send(Method::POST, &path, Some(json!({ "poll": poll })))
+        .await;
+    assert_eq!(poll.status, StatusCode::CREATED, "{}", poll.body);
+    assert_eq!(
+        browser.open(&next(&mut hits).await)["body"],
+        "Umfrage: Kino?"
+    );
+    let path = format!(
+        "/api/messages/{}/poll/end",
+        poll.body["id"].as_str().unwrap()
+    );
+    assert_eq!(
+        a.send(Method::POST, &path, None).await.status,
+        StatusCode::OK
+    );
+    post(&mut a, &dm, "danach").await;
+    assert_eq!(browser.open(&next(&mut hits).await)["body"], "danach");
+
     // Never to the author.
     let ada = Browser::new(&service, "sub/ada");
     subscribe(&mut a, &ada).await;

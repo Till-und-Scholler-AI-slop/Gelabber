@@ -30,7 +30,7 @@ macro_rules! message_columns {
                   ELSE m.edited_at END AS edited_at, \
              CASE WHEN m.author_id = $", $n, " THEN GREATEST(m.revision, m.sender_only_revision) \
                   ELSE m.revision END AS revision, \
-             m.created_order, m.gif, \
+             m.created_order, m.gif, m.system, ", $crate::messages::polls::poll_json!($n), " AS poll, \
              mentions_seen_by(m.mentions, m.hidden_mentions, $", $n, ") AS mentions, \
              m.mentions_everyone, m.mention_roles, \
              CASE WHEN m.author_id = $", $n, " THEN m.sender_only_descriptions END AS own_descriptions, \
@@ -46,9 +46,11 @@ macro_rules! message_columns {
 
 mod inbox;
 pub mod mentions;
+pub mod polls;
 pub mod reactions;
 pub mod replies;
 pub mod scheduled;
+pub mod system;
 pub mod tokens;
 pub mod validate;
 mod workflows;
@@ -82,11 +84,14 @@ use crate::servers::permissions::Permission;
 use crate::servers::safety::{self, Safety};
 use crate::state::AppState;
 
+use self::polls::Poll;
 use self::replies::Reader;
+use self::system::SystemMessage;
 use self::validate::Cursor;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .merge(polls::router())
         .merge(reactions::router())
         .route(
             "/api/channels/{id}/messages",
@@ -131,6 +136,14 @@ pub struct Message {
     /// A GIF, with or without text, never with attachments.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gif: Option<Gif>,
+    /// A poll (GEL-90): `content` is its question, plain text. Never with a
+    /// GIF or attachments.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poll: Option<Poll>,
+    /// A line the server wrote (GEL-90, `system.rs`): clients say it in their
+    /// own words instead of showing `content`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system: Option<SystemMessage>,
     /// Users the message mentions, resolved when it was written (`mentions.rs`),
     /// as its reader may see them: without anyone else's hidden mention.
     pub mentions: Vec<Uuid>,
@@ -208,6 +221,8 @@ struct MessageRow {
     created_order: i64,
     reactions: sqlx::types::Json<Vec<reactions::Reaction>>,
     gif: Option<sqlx::types::Json<Gif>>,
+    poll: Option<sqlx::types::Json<Poll>>,
+    system: Option<sqlx::types::Json<SystemMessage>>,
     /// As the viewer reads them: every query selects
     /// `mentions_seen_by(m.mentions, m.hidden_mentions, <viewer>)` (GEL-43).
     mentions: Vec<Uuid>,
@@ -242,6 +257,8 @@ impl From<MessageRow> for Message {
             attachments: Vec::new(),
             reactions: row.reactions.0,
             gif: row.gif.map(|gif| gif.0),
+            poll: row.poll.map(|poll| poll.0),
+            system: row.system.map(|system| system.0),
             mentions: row.mentions,
             hidden_mentions: row.hidden_mentions,
             mention_everyone: row.mentions_everyone,
@@ -331,6 +348,8 @@ impl MessageInsert {
             attachments: Vec::new(),
             reactions: Vec::new(),
             gif: self.gif.map(|gif| gif.0),
+            poll: None,
+            system: None,
             mentions,
             hidden_mentions: hidden,
             mention_everyone: self.mentions_everyone,
@@ -358,6 +377,9 @@ pub struct CreateBody {
     /// Post this GIF, below the text if there is any. Not with files.
     #[serde(default)]
     pub gif: Option<GifPick>,
+    /// Post a poll (GEL-90): nothing else beside it but `reply_to`.
+    #[serde(default)]
+    pub poll: Option<polls::PollBody>,
     /// Answer this message of the same channel.
     #[serde(default)]
     pub reply_to: Option<Uuid>,
@@ -454,18 +476,30 @@ async fn create_message(
 
 /// The parts of a [`CreateBody`] that [`check_draft`] let through.
 struct Checked {
+    /// The text as it is stored; a poll's is its question.
     content: String,
+    poll: Option<polls::NewPoll>,
     attachment_ids: Vec<Uuid>,
     descriptions: Vec<(Uuid, Option<String>)>,
     gif: Option<Gif>,
 }
 
 impl Checked {
+    /// What mentions people and links pages: a poll's question is plain text.
+    fn formatted(&self) -> &str {
+        if self.poll.is_some() {
+            ""
+        } else {
+            &self.content
+        }
+    }
+
     fn draft(&self) -> crate::dms::request::Draft<'_> {
         crate::dms::request::Draft {
             content: &self.content,
             files: !self.attachment_ids.is_empty(),
             gif: self.gif.is_some(),
+            poll: self.poll.is_some(),
         }
     }
 }
@@ -491,8 +525,19 @@ async fn check_draft(
     let content = content.expect("validated");
     let attachment_ids = attachment_ids.expect("validated");
     let descriptions = descriptions.expect("validated");
+    let poll = match &body.poll {
+        Some(_) if !content.is_empty() || !attachment_ids.is_empty() || body.gif.is_some() => {
+            return Err(ApiError::Validation(FieldErrors::from([(
+                "poll",
+                "exclusive",
+            )])));
+        }
+        Some(poll) => Some(polls::validate(poll)?),
+        None => None,
+    };
     // Before anything is spent: the uploads stay, no `@everyone` is used.
     within_mention_limit(&state.db, access, &content).await?;
+    let content = poll.as_ref().map_or(content, |poll| poll.question.clone());
     if descriptions
         .iter()
         .any(|(id, _)| !attachment_ids.contains(id))
@@ -506,6 +551,7 @@ async fn check_draft(
         content: &content,
         files: !attachment_ids.is_empty(),
         gif: body.gif.is_some(),
+        poll: poll.is_some(),
     };
     if let MessagingChannel::Dm { .. } = access {
         crate::dms::request::precheck(&state.db, channel_id, user.id, &draft).await?;
@@ -560,6 +606,7 @@ async fn check_draft(
     }
     Ok(Checked {
         content,
+        poll,
         attachment_ids,
         descriptions,
         gif,
@@ -582,6 +629,7 @@ async fn send_message(
     let checked = check_draft(&state, &user, channel_id, &access, &body, held).await?;
     let Checked {
         content,
+        poll,
         attachment_ids,
         descriptions,
         gif,
@@ -599,7 +647,7 @@ async fn send_message(
         &state,
         &access,
         user.id,
-        content,
+        checked.formatted(),
         mentions::Granted::default(),
         replied,
     )
@@ -695,6 +743,9 @@ async fn send_message(
     let mut message = row.into_message(&user);
     message.attachments = bound;
     message.nonce = body.nonce;
+    if let Some(poll) = poll {
+        message.poll = polls::insert(&mut tx, message.id, user.id, poll).await?;
+    }
     message.sender_only = sender_only;
     persist_event(
         &mut tx,
@@ -758,7 +809,7 @@ async fn send_message(
                 message_id: message.id,
                 channel_id,
                 server_id: access.event_server_id(),
-                urls: preview_urls(&message.content),
+                urls: preview_urls(checked.formatted()),
                 own_host,
             },
         );
@@ -822,6 +873,17 @@ async fn update_message(
     let (access, current) = message_for(&state.db, message_id, user.id).await?;
     if current.author.id != user.id {
         return Err(ApiError::Forbidden("You can only edit your own messages."));
+    }
+    for (field, fixed) in [
+        ("poll", current.poll.is_some()),
+        ("system", current.system.is_some()),
+    ] {
+        if fixed {
+            return Err(ApiError::Validation(FieldErrors::from([(
+                field,
+                "not_editable",
+            )])));
+        }
     }
     access.require_send()?;
 
@@ -927,6 +989,7 @@ async fn update_message(
                 content: &content,
                 files: false,
                 gif: false,
+                poll: false,
             },
         )
         .await?;
@@ -1415,6 +1478,10 @@ async fn persist_event(
         .execute(&mut *db)
         .await?;
     let mut shared = message.clone();
+    // The counts everyone reads; whom the event is about keeps their own view.
+    if shared.poll.is_some() {
+        shared.poll = polls::read(&mut *db, shared.id, None).await?;
+    }
     if let (Some(reply), Some(reader)) = (&mut message.reply, reader) {
         reply.read_by(reader);
     }
@@ -1442,6 +1509,14 @@ async fn persist_event(
         .and_then(|reply| reply.own_excerpt.clone())
     {
         delta[crate::gateway::protocol::REPLY_AUTHOR_VIEW] = serde_json::json!(excerpt);
+    }
+    // The one whose request this is reads their own choice (GEL-90).
+    if let (Some(mine), Some(reader)) = (
+        message.poll.as_ref().and_then(|poll| poll.mine.as_ref()),
+        reader,
+    ) {
+        delta[crate::gateway::protocol::POLL_VOTER] =
+            serde_json::json!({ "user": reader.id, "mine": mine });
     }
     let message = &shared;
     // Everyone reads the message without the hidden mentions, also when it

@@ -26,10 +26,9 @@ use crate::icons::{self, Icon};
 use crate::images::{Fit, ImageState, cover_uv};
 use crate::platform::notify::rules as notify_rules;
 use crate::screens::chat::emoji_codes::draft_to_wire;
-use crate::screens::chat::markdown as chat_markdown;
 use crate::screens::chat::mentions::{self, Member};
 use crate::screens::chat::own_emoji::OwnEmoji;
-use crate::screens::chat::{self, attachments, content, pictures, time};
+use crate::screens::chat::{self, attachments, content, pictures, poll, time};
 use crate::screens::voice;
 use crate::task::Pending;
 use crate::text::{self, Block, TextStyle};
@@ -1866,7 +1865,7 @@ fn missed_line(
     if let Some(last) = messages.and_then(<[Message]>::last)
         && preview_w > 40.0
     {
-        let text = mentions::readable(&chat_markdown::plain_text(&last.content), names, channels);
+        let text = poll::one_line(last, names, channels);
         let preview =
             notify_rules::preview_text(&text, !last.attachments.is_empty(), last.gif.is_some());
         let style = TextStyle::new(13.0, 400.0, 1.3);
@@ -1948,7 +1947,7 @@ fn message_row(
                 .map(|a| a.id),
             own: Some(own),
         };
-        let laid = content::layout_plain(ui, &m.content, col_w, &mentions, color);
+        let laid = content::layout_plain(ui, &content::blocks_of(m), col_w, &mentions, color);
         laid.paint(
             ui,
             pos2(col_left, y),

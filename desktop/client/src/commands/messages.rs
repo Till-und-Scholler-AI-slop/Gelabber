@@ -1,7 +1,7 @@
 use crate::Client;
 use crate::gateway::GatewayStatus;
 use crate::http::ApiError;
-use crate::models::{DroppedMention, NewMessage, PickedGif, PresignRequest, ReplyTo};
+use crate::models::{DroppedMention, NewMessage, NewPoll, PickedGif, PresignRequest, ReplyTo};
 use crate::outbox::Delivery;
 use crate::store::{
     Notice, OpState, OutgoingFile, PendingMessage, SendError, SendStage, SendStatus, State,
@@ -316,23 +316,25 @@ impl Client {
                 Some(value) => {
                     this.write_in(epoch, |s| apply(s, value));
                 }
-                None => {
-                    // Gone on the server: the newer-than-the-page rule of a
-                    // refetch would keep the row, so it goes here.
-                    let gone = this.with_state(|s| {
-                        matches!(s.op(&op), Some(OpState::Failed(e)) if e.code() == "not_found")
-                    });
-                    if let Some(channel) = channel
-                        && this.epoch() == epoch
-                    {
-                        if gone {
-                            this.write_in(epoch, |s| s.apply_delete(channel, id));
-                        }
-                        this.load_latest(channel, epoch).await;
-                    }
-                }
+                None => this.write_failed(&op, id, channel, epoch).await,
             }
         });
+    }
+
+    async fn write_failed(&self, op: &str, id: Uuid, channel: Option<Uuid>, epoch: u64) {
+        // Gone on the server: the newer-than-the-page rule of a refetch
+        // would keep the row, so it goes here.
+        let gone = self.with_state(
+            |s| matches!(s.op(op), Some(OpState::Failed(e)) if e.code() == "not_found"),
+        );
+        if let Some(channel) = channel
+            && self.epoch() == epoch
+        {
+            if gone {
+                self.write_in(epoch, |s| s.apply_delete(channel, id));
+            }
+            self.load_latest(channel, epoch).await;
+        }
     }
 
     /// One notice naming each instance cap the server applied to a
@@ -426,6 +428,78 @@ impl Client {
             },
             |s, m| s.apply_message(m),
         );
+    }
+
+    /// A click on an answer of a poll (GEL-90): votes for it or takes the
+    /// vote back. It shows at once; the requests follow one at a time, so
+    /// quick clicks end in the last one. Op key `poll_vote:<id>`.
+    pub fn toggle_poll_vote(&self, id: Uuid, answer: usize) {
+        let (start, channel, epoch) = self.write(|s| {
+            let channel = s.find_message(id).map(|m| m.channel_id);
+            (s.toggle_vote(id, answer), channel, s.epoch())
+        });
+        if !start {
+            return;
+        }
+        let this = self.clone();
+        self.spawn(async move {
+            let op = format!("poll_vote:{id}");
+            let mut sent = None;
+            while let Some(Some(next)) = this.write_in(epoch, |s| s.next_vote(id, sent)) {
+                let http = this.http().clone();
+                let vote = async move {
+                    let (answer, on) = next;
+                    if on {
+                        http.add_poll_vote(id, answer).await
+                    } else {
+                        http.remove_poll_vote(id, answer).await
+                    }
+                };
+                let Some(message) = this.op_in(epoch, &op, vote).await else {
+                    this.write_in(epoch, |s| s.poll_votes.remove(&id));
+                    this.write_failed(&op, id, channel, epoch).await;
+                    return;
+                };
+                sent = Some(next);
+                this.write_in(epoch, |s| s.apply_message(message));
+            }
+        });
+    }
+
+    /// Ends a poll before its time. Op key `poll_end:<id>`.
+    pub fn end_poll(&self, id: Uuid) {
+        let http = self.http().clone();
+        self.message_write(
+            format!("poll_end:{id}"),
+            id,
+            async move { http.end_poll(id).await },
+            |s, m| s.apply_message(m),
+        );
+    }
+
+    /// Creates a poll; its dialog waits for the answer. The same `nonce`
+    /// creates it once, however often it is sent. Op key `poll_create`.
+    pub fn create_poll(&self, channel: Uuid, poll: NewPoll, nonce: Uuid) {
+        let op = "poll_create";
+        let epoch = self.write(|s| {
+            s.ops.insert(op.into(), OpState::Pending);
+            s.epoch()
+        });
+        let http = self.http().clone();
+        let this = self.clone();
+        self.spawn(async move {
+            let body = NewMessage {
+                poll: Some(poll),
+                nonce: Some(nonce),
+                ..NewMessage::default()
+            };
+            let create = async {
+                let sent = http.create_message(channel, &body).await?;
+                this.write_in(epoch, |s| s.apply_message(sent.message));
+                Ok(())
+            };
+            this.op_in(epoch, op, create).await;
+        });
     }
 
     /// A moderator takes reactions off a message (GEL-149): `user`'s, or

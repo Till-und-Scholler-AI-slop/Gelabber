@@ -58,6 +58,25 @@ describe("what the server hands over", () => {
     expect(isMessage({ ...message, mention_roles: [1] })).toBe(false);
   });
 
+  it("takes a poll and a line of the server whole or not at all (GEL-90)", () => {
+    const poll = {
+      answers: [{ text: "Pizza", votes: 1 }],
+      multiple: false,
+      voters: 1,
+      ends_at: "2026-12-20T10:00:00Z",
+      ended_at: null,
+    };
+    expect(isMessage({ ...message, poll })).toBe(true);
+    expect(isMessage({ ...message, poll: { ...poll, mine: [0] } })).toBe(true);
+    expect(isMessage({ ...message, poll: without(poll, "answers") })).toBe(
+      false,
+    );
+    expect(isMessage({ ...message, system: { kind: "x", params: {} } })).toBe(
+      true,
+    );
+    expect(isMessage({ ...message, system: { kind: "x" } })).toBe(false);
+  });
+
   it("leaves a malformed row out of a page and keeps the others", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const broken = { ...without(message, "mentions"), id: "m2" };

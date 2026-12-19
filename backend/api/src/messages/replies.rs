@@ -55,6 +55,9 @@ pub struct Reply {
     pub has_attachment: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub has_gif: bool,
+    /// The original is a poll (GEL-90), `excerpt` its question.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub has_poll: bool,
     /// The excerpt of the text the original's author keeps for themselves
     /// (GEL-21), which they read instead ([`Reply::read_by`]). Never sent as
     /// is: an event carries it under
@@ -87,6 +90,8 @@ struct ReplyRow {
     own_content: Option<String>,
     has_attachment: bool,
     has_gif: bool,
+    has_poll: bool,
+    is_system: bool,
 }
 
 impl From<ReplyRow> for Reply {
@@ -106,9 +111,14 @@ impl From<ReplyRow> for Reply {
                 name,
                 deleted: row.author_deleted.unwrap_or(false),
             }),
-            excerpt: Some(excerpt(&content)),
+            excerpt: Some(if row.has_poll || row.is_system {
+                plain_excerpt(&content)
+            } else {
+                excerpt(&content)
+            }),
             has_attachment: row.has_attachment,
             has_gif: row.has_gif,
+            has_poll: row.has_poll,
             own_excerpt: row.own_content.as_deref().map(excerpt),
         }
     }
@@ -125,6 +135,7 @@ impl Reply {
             excerpt: None,
             has_attachment: false,
             has_gif: false,
+            has_poll: false,
             own_excerpt: None,
         }
     }
@@ -160,7 +171,20 @@ impl Reply {
 /// client can still render what it shows.
 pub fn excerpt(content: &str) -> String {
     let line = unmarked(content);
-    let line = mask_spoilers(&line.split_whitespace().collect::<Vec<_>>().join(" "));
+    cut(&mask_spoilers(&fold(&line)))
+}
+
+/// [`excerpt`] of text without formatting: nothing in it is a mark, and only
+/// the cut is the same.
+fn plain_excerpt(content: &str) -> String {
+    cut(&fold(content))
+}
+
+fn fold(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn cut(line: &str) -> String {
     let mut chars = line.chars();
     let mut out: String = chars.by_ref().take(EXCERPT_MAX).collect();
     if chars.next().is_some() {
@@ -201,7 +225,8 @@ const REPLIES_SQL: &str = "SELECT m.id AS message_id, m.reply_to, o.id AS origin
         u.deleted_at IS NOT NULL AS author_deleted, o.content, \
         o.sender_only_content AS own_content, \
         EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = o.id) AS has_attachment, \
-        o.gif IS NOT NULL AS has_gif \
+        o.gif IS NOT NULL AS has_gif, o.system IS NOT NULL AS is_system, \
+        EXISTS (SELECT 1 FROM polls p WHERE p.message_id = o.id) AS has_poll \
      FROM messages m \
      LEFT JOIN messages o ON o.id = m.reply_to AND o.channel_id = m.channel_id \
      LEFT JOIN users u ON u.id = o.author_id \

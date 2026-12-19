@@ -5,7 +5,7 @@
 import type { SessionStamp } from "../auth/scope.ts";
 import type { User } from "../auth/types.ts";
 import { randomUuid } from "../lib/uuid.ts";
-import { reportServerVersion } from "../serverVersion.ts";
+import { reportServerVersion, useServerPolls } from "../serverVersion.ts";
 import { isUser, reportMalformed } from "./shapes.ts";
 
 export type FieldCode =
@@ -45,7 +45,11 @@ export type FieldCode =
   /** One of the most common passwords (GEL-251). */
   | "too_common"
   /** A new address that is the account's own already (GEL-273). */
-  | "unchanged";
+  | "unchanged"
+  /** A poll with fewer than two answers or more than ten (GEL-90). */
+  | "count"
+  /** A vote after the end of its poll (GEL-90). */
+  | "ended";
 
 export type FieldErrors = Partial<Record<string, FieldCode>>;
 
@@ -1002,8 +1006,13 @@ function rememberCsrf(payload: unknown): void {
   ) {
     csrfToken = payload.csrf_token;
     // Session answers name the server's version (GEL-283).
-    if ("server_version" in payload)
+    if ("server_version" in payload) {
       reportServerVersion(payload.server_version);
+      useServerPolls.setState(
+        "polls" in payload && payload.polls === true,
+        true,
+      );
+    }
   }
 }
 

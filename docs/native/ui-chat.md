@@ -460,6 +460,21 @@ Size format (`messages/rules.ts:263-267`): ≥1 MiB → "{x,y} MB" (one decimal,
 - A GIF message has no body text block when content is empty; with text (GEL-351), the text stands above the GIF.
 - Star (GEL-351) top-right, 28 x 28, radius 5, bg rgba(0,0,0,.65), `StarIcon` 16: white outline, set `#ffd24a` filled, with a full list white 55%. A set star always shows, another one with the pointer or the keyboard on the GIF; none on a pending row, in a message's context or on a server without favourites. Label "{GIF label}, Favorit" (toggle), tooltip "Zu Favoriten hinzufügen" / "Aus Favoriten entfernen", or why a full list takes no more.
 
+### 14.1 Poll (v0.23, GEL-90)
+
+Web `components/PollCard.tsx`; desktop `chat/poll.rs`. In place of the message text, below the reply header and author line:
+
+- Card: width min(100%, 420), margin-top 4, padding 12, border 1px `--lr-border`, radius 7, bg `--lr-panel`, column, gap 8.
+- Question: 15px/1.4, weight 650, text colour, plain text, wraps anywhere. Below it, while the poll runs, 12px muted: "Wähle eine Antwort" or "Mehrere Antworten möglich".
+- Answers: column, gap 6. Each is a row of min-height 38, border 1px `--lr-border`, radius 5, with the bar behind it: from the left edge, as wide as the share, `--lr-accent` 16 % (mine and winners 28 %). Left the answer (14px, padding 8 10, wraps), right the count, "{n} Stimmen · {p} %" 12px muted (text colour on my answers and winners, where the bar is stronger). My answers: border `--lr-accent` and `CheckIcon` 14 before the text.
+- A click on the row votes, or takes the vote back; my own change shows at once. The count is a button of its own once someone voted: it opens "Stimmen für „{answer}“", the list of voters with avatar and name, which closes with Esc. People I blocked are folded at its end as in the chat, and open on a click. Share = votes / voters, rounded; 0 % without votes.
+- Without the right to react the rows are quiet, except to take my own vote back. A pending or failed vote leaves the counts of the server and says so in a toast.
+- Foot: 12px muted, "{n} Personen haben abgestimmt" (none: "Noch keine Stimmen", after the end nothing) + " · " + the time left. The time left rounds up: under an hour "Noch {n} Minuten", under a day "Noch {n} Stunden", else "Noch {n} Tage"; in the last minute "Endet gleich". It counts down by itself. For its author and whoever manages messages follows the text button "Umfrage beenden", which asks first.
+- Ended (`ended_at` is set or `ends_at` has passed): no votes, no hint, foot "Beendet". The answers with the most votes are set in weight 650 with the tag "Gewonnen"; on a tie all of them.
+- The row has no edit. Reply headers, toasts, notifications and other one-line places say "Umfrage: {question}".
+
+**Creating one.** The composer's paperclip opens a menu: "Datei" (focused first) and "Umfrage"; without the right to send files only "Umfrage". On a server before v0.23 (its session answer has no `polls`, remove in v0.24) the paperclip opens the file dialog as before. A message request takes no poll. `/poll {question}` opens the same dialog with the question filled in. Dialog "Umfrage erstellen": question (300, counter in the last 50), answers (55 each; two fields to start with, "Antwort hinzufügen" up to 10, × from the third on), the switch "Mehrere Antworten erlauben", the duration (1 Stunde, 1 Tag, 3 Tage, 1 Woche; 1 Tag chosen), "Abbrechen" and "Erstellen". Enter in a field moves on to the next answer. Empty answer fields are left out; "Erstellen" is quiet until there is a question and two answers. An error stays in the dialog. The draft, its files, GIF and reply stay in the composer.
+
 ---
 
 ## 15. Link previews
@@ -511,10 +526,11 @@ Size format (`messages/rules.ts:263-267`): ≥1 MiB → "{x,y} MB" (one decimal,
 
 ## 17. System messages
 
-None since v0.15 (GEL-418): the only kind, the Live notices that servers
-v0.8.0 to v0.8.6 wrote (`live_started`), is deleted by migration 0049, and
-the API sends no `system` any more. The native app stopped showing those of
-v0.14 servers in v0.16.
+Lines the server writes (v0.23, GEL-90): `system` of the message, one kind, `poll_ended`. One muted line in the text column (13.5px/1.5, `overflow-wrap: anywhere`), `PollIcon` 14 centred in the avatar's 36 px, the time at the end; no author, no reply header, never part of a group. Reactions, reply, delete and the menu are those of a message; there is no edit. From someone blocked it folds like their messages.
+
+- Text: "Die Umfrage „{question}“ ist beendet." and then "Gewonnen hat „{answer}“.", on a tie "Gleichstand zwischen „{a}“ und „{b}“." (more: commas, "und" before the last), without votes "Niemand hat abgestimmt.". A kind the client does not know shows `content`.
+- Behind it the link "Umfrage ansehen" jumps to the poll (as a reply header does); it is missing when the poll was deleted or is unavailable.
+- It counts as unread. It raises no toast, sound or system notification.
 
 ---
 
@@ -585,7 +601,7 @@ Flex, `align-items: flex-end`, gap **2**, padding **5**. Children:
 
 | # | Element | Spec |
 |---|---|---|
-| 1 | Attach (only if can send files) | `.lr-composer-icon` 34x34, radius 7, muted; hover bg `--lr-hover` + text. `PaperclipIcon` 18. Tooltip/label "Datei anhängen" |
+| 1 | Attach (only if can send files or, v0.23, polls) | `.lr-composer-icon` 34x34, radius 7, muted; hover bg `--lr-hover` + text. `PaperclipIcon` 18. Tooltip/label "Anhängen"; opens the menu of §14.1 |
 | 2 | Textarea | flex 1, min-width 0, min-height 34, max-height 160, rows 1, padding 6 6, no border/outline, transparent, text colour, 14.5px, line height **22**. Placeholder `Nachricht an #{channel}` (server) / `Nachricht an @{peer name}` (DM) in placeholder colour `#74797c`/`#868889` |
 | 3 | Emoji | 34x34 icon button, `SmileIcon` 18, "Emoji einfügen" |
 | 4 | GIF (only if server GIFs enabled) | 34x34 icon button with text "GIF" 11px / 800 / letter-spacing 0.04em, "GIF senden"; quiet with its reason while files are attached ("Ein GIF geht nicht zusammen mit Dateien."). A GIF picked beside text waits as a chip like a file's (40 x 40 picture, its label, ×) and goes with the text (GEL-351) |
@@ -621,7 +637,7 @@ Files dragged over what does not take them (GEL-307): the hint "Zieh Dateien auf
 - `:` trigger (v0.23, GEL-344): caret right after `:` + at least two letters (then letters, digits, `_`), at start or after whitespace/`(`, not in code and not after `\`. Up to 8 emoji: those this account used (best first, "Häufig verwendet"), then exact name, start of a name, start of a search word; each emoji once, in the skin tone chosen in the emoji picker (§22, GEL-347); none this device cannot draw. German and English names and search words match in either language. Row: emoji 16px in a box 20 wide, gap 8, name in the interface's language. The server's own emoji (GEL-349) come first, with their picture: names that start with the query, then those that contain it; they also match two digits or `_`. Picking one inserts `:name: ` and does not count as a use. Picking inserts the emoji and a space and counts as a use. A name typed in full (`:waving_hand:`) stays the emoji it names; the toned ones have names of their own.
 - On send and on saving an edit, `:name:` becomes its emoji when the name stands for exactly one: the common codes (`emoji-codes.json`, shared by both clients) and the names in the interface's language and English. A name of the server's own emoji (GEL-349), in any case, becomes its token and comes before a Unicode emoji of the same name; a token in the text stays as it is. Editing a message shows known tokens as `:name:`. Code, addresses and `\:name:` stay as typed; the text of a `[text](url)` converts. With the switch in Einstellungen › Chat (off by default), `:)` `:D` `;)` `:(` `<3` between spaces convert too.
 - `/` trigger (v0.23, GEL-85), composer only: "/" as the draft's first character and the caret in the name after it. A command is "/" and letters up to a space or the end, in any case; "/home/x" and "/ text" are text. Row: "/{name}" + small description. Tab and a click complete the name; Enter runs the lit command, or only completes it while it lacks its text. Each client has one registry, `COMMANDS` in `messages/commands.ts` and `chat/commands.rs`; `commands.cases.json` holds both to the same behaviour. A command whose `available` is false for the user is not listed and counts as unknown.
-  - `/gif {search}` opens the GIF picker with the search (only where GIFs are on). `/msg {name}` opens the DM when exactly one person in reach has that name, in any case, else "Neue Nachricht" with the name filled in. Both leave the files, the waiting GIF and the reply in the composer.
+  - `/gif {search}` opens the GIF picker with the search (only where GIFs are on). `/msg {name}` opens the DM when exactly one person in reach has that name, in any case, else "Neue Nachricht" with the name filled in. Both leave the files, the waiting GIF and the reply in the composer, and so does `/poll {question}` (GEL-90), which opens "Umfrage erstellen" (§14.1).
   - `/spoiler {text}`, `/me {text}` (italics) and `/shrug {text}` send a message with the reply and the files or the waiting GIF. Marks in the text that would end the spoiler or the italics early are escaped; `/spoiler` and `/me` without a text send nothing.
   - An unknown command is not sent. In place of the list: "Diesen Befehl gibt es nicht" + small "Mit // am Anfang wird der Text gesendet"; Esc closes it, sending shows it again. "//" at the start is sent as one "/". An unsent message taken back that would read as a command gets the second "/".
 - Text commands (v0.23, GEL-340), composer only. The whole draft is the command; nothing is sent. With files or a GIF attached, or with a space in front, the draft is normal text. The shared cases are `commands.cases.json` and `replace.cases.json`; what the commands do is in `components/useTextCommands.ts` and `chat/text_commands.rs`.
@@ -747,7 +763,8 @@ All: viewBox 24x24, `fill none`, `stroke currentColor`, stroke-width 2 (in viewB
 | SendIcon | composer 17 | `M4 12 20 4l-6 16-3-7-7-1Z`; `m11 13 9-9` |
 | CloseIcon | reply cancel 14, attachment remove 14, preview remove 12, modal/lightbox 18 | `M6 6l12 12M18 6 6 18` |
 | ArrowDownIcon | jump pill 15 | `M12 5v14M6 13l6 6 6-6` |
-| LiveIcon | system row 14 | filled circle (12,12) r3 (no stroke); `M5 12a7 7 0 0 1 2-4.9M19 12a7 7 0 0 0-2-4.9M8.5 7.5a9 9 0 0 1 7 0M8.5 16.5a9 9 0 0 0 7 0` |
+| PollIcon | system row 14, composer menu 16 | `M5 21V10M12 21V4M19 21v-7` |
+| LiveIcon | voice | filled circle (12,12) r3 (no stroke); `M5 12a7 7 0 0 1 2-4.9M19 12a7 7 0 0 0-2-4.9M8.5 7.5a9 9 0 0 1 7 0M8.5 16.5a9 9 0 0 0 7 0` |
 | WarningIcon | send status 13, summary 14 | `M10.3 3.9 2.4 17.6A2 2 0 0 0 4.1 20.6h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z`; `M12 9v4M12 17h.01` |
 | CheckIcon | download started 15, copied 13 | `m5 12.5 4.5 4.5L19 7` |
 | BellIcon | header 16 | `M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9`; `M10.3 21a1.94 1.94 0 0 0 3.4 0` (`Icons.tsx:364-371`) |

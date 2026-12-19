@@ -1371,6 +1371,30 @@ impl Http {
         .await
     }
 
+    pub async fn add_poll_vote(&self, id: Uuid, answer: usize) -> Result<Message> {
+        self.send_empty(Method::PUT, &format!("/messages/{id}/poll/votes/{answer}"))
+            .await
+    }
+
+    pub async fn remove_poll_vote(&self, id: Uuid, answer: usize) -> Result<Message> {
+        self.send_empty(
+            Method::DELETE,
+            &format!("/messages/{id}/poll/votes/{answer}"),
+        )
+        .await
+    }
+
+    pub async fn poll_voters(&self, id: Uuid, answer: usize) -> Result<PollVoters> {
+        self.get(&format!("/messages/{id}/poll/votes/{answer}"))
+            .await
+    }
+
+    /// The author or a moderator ends a poll before its time.
+    pub async fn end_poll(&self, id: Uuid) -> Result<Message> {
+        self.send_empty(Method::POST, &format!("/messages/{id}/poll/end"))
+            .await
+    }
+
     /// Takes `user`'s reaction off a server message (`manage_messages`,
     /// GEL-149).
     pub async fn remove_user_reaction(&self, id: Uuid, emoji: &str, user: Uuid) -> Result<Message> {

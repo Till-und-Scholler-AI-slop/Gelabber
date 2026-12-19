@@ -839,12 +839,25 @@ async fn subscribe(
         CatchUp::None => {}
         CatchUp::Replay(events) => {
             let from = state.gateway.history_from(conn, server_id).await;
-            for event in events {
-                if let Some(frame) = ServerFrame::event(event).for_user(user.id) {
-                    let json = to_json(&frame)?;
-                    if let Some((_, json)) = read_from(frame, json, from)? {
-                        texts.push(json);
+            let mut frames: Vec<ServerFrame> = events
+                .into_iter()
+                .filter_map(|event| ServerFrame::event(event).for_user(user.id))
+                .collect();
+            // A replayed poll carries the choice of whoever voted last; what
+            // this account chose meanwhile on another device is read anew.
+            let polls: Vec<Uuid> = frames.iter().filter_map(ServerFrame::poll).collect();
+            if !polls.is_empty() {
+                let votes = crate::messages::polls::own_votes(&mut *db, &polls, user.id).await?;
+                for frame in &mut frames {
+                    if let Some(id) = frame.poll() {
+                        frame.set_votes(votes.get(&id).map_or(&[], Vec::as_slice));
                     }
+                }
+            }
+            for frame in frames {
+                let json = to_json(&frame)?;
+                if let Some((_, json)) = read_from(frame, json, from)? {
+                    texts.push(json);
                 }
             }
         }

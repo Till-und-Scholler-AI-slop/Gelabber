@@ -1,4 +1,4 @@
-import type { KeyboardEvent, ReactNode, RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 
 import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
@@ -15,6 +15,7 @@ import {
   TrashIcon,
   UnreadIcon,
 } from "./Icons.tsx";
+import { moveFocus } from "./menuKeys.ts";
 import { Popover } from "./ui/Popover.tsx";
 
 /** The quick row of the sheet, in this order. */
@@ -44,29 +45,6 @@ export type MessageActions = {
   /** `skipConfirm` with Shift held, as on desktop. */
   remove?: (skipConfirm: boolean) => void;
 };
-
-/** Moves between the entries with the arrow keys, Pos1 and Ende. */
-function moveFocus(event: KeyboardEvent<HTMLElement>) {
-  const entries = [
-    ...event.currentTarget.querySelectorAll<HTMLElement>(
-      '[role="menuitem"]:not(:disabled)',
-    ),
-  ];
-  const at = entries.indexOf(document.activeElement as HTMLElement);
-  const next =
-    event.key === "ArrowDown" || event.key === "ArrowRight"
-      ? (at + 1) % entries.length
-      : event.key === "ArrowUp" || event.key === "ArrowLeft"
-        ? (at - 1 + entries.length) % entries.length
-        : event.key === "Home"
-          ? 0
-          : event.key === "End"
-            ? entries.length - 1
-            : null;
-  if (next === null || entries.length === 0) return;
-  event.preventDefault();
-  entries[next]?.focus();
-}
 
 /**
  * The entries: a row of quick reactions, then reply, edit, copy the text

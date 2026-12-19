@@ -159,6 +159,7 @@ function DmChat({ dm }: { dm: DirectMessage }) {
               canSend={!dm.request?.incoming && !dm.blocked && !gone}
               canReact={!dm.request?.incoming && !dm.blocked && !gone}
               canSendFiles={!dm.request && !gone}
+              canPoll={!dm.request}
               composer={
                 gone ? (
                   <p className="request-bar request-bar--note" role="status">

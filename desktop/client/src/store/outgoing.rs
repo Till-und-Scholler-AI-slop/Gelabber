@@ -67,6 +67,7 @@ impl PendingMessage {
             reply_to: self.reply.as_ref().map(|r| r.id),
             reply_mention: self.reply.as_ref().map(|r| r.mention),
             nonce: None,
+            poll: None,
         }
     }
 

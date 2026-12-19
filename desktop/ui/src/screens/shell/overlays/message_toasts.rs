@@ -742,11 +742,7 @@ fn incoming(app: &AppCtx, server: Uuid, message: &Message) -> Option<Incoming> {
             }
         };
         let preview = preview_text(
-            &mentions::readable(
-                &crate::screens::chat::markdown::plain_text(&message.content),
-                &names,
-                &mentions::known_channels(s),
-            ),
+            &crate::screens::chat::poll::one_line(message, &names, &mentions::known_channels(s)),
             !message.attachments.is_empty(),
             message.gif.is_some(),
         );

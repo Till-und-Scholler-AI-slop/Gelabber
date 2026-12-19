@@ -357,6 +357,9 @@ type FieldName =
   | "size"
   | "attachment_ids"
   | "gif"
+  | "question"
+  | "answers"
+  | "duration_hours"
   | "q"
   | "token"
   | "color"
@@ -403,6 +406,9 @@ const FIELD_LABEL: Record<FieldName, LabelKey> = {
   size: "fieldLabel.size",
   attachment_ids: "fieldLabel.attachmentIds",
   gif: "fieldLabel.gif",
+  question: "fieldLabel.question",
+  answers: "fieldLabel.answers",
+  duration_hours: "fieldLabel.durationHours",
   q: "fieldLabel.q",
   token: "fieldLabel.token",
   color: "fieldLabel.color",
@@ -555,6 +561,10 @@ export function fieldMessage(
       return field === "password"
         ? translate(auth, "fieldError.passwordTooCommon")
         : labelled(field, "fieldError.invalid");
+    case "count":
+      return translate(auth, "fieldError.pollAnswers");
+    case "ended":
+      return translate(auth, "fieldError.pollEnded");
     case "unchanged":
       return translate(auth, "fieldError.emailUnchanged");
     case "limit":

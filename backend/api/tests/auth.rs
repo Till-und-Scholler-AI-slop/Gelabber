@@ -29,6 +29,7 @@ async fn session_bootstrap_issues_csrf_cookie_without_user(pool: PgPool) {
     assert_eq!(first.body["user"], Value::Null);
     // Signed out too, the clients learn who has to update (GEL-283).
     assert_eq!(first.body["server_version"], gelabber_api::SERVER_VERSION);
+    assert_eq!(first.body["polls"], true);
     let token = first.body["csrf_token"].as_str().unwrap().to_owned();
     assert_eq!(token.len(), 64);
     let cookie = first.set_cookie(CSRF).expect("csrf cookie issued");

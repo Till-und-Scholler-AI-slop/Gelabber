@@ -146,6 +146,7 @@ export function MessagePane({
   preview,
   canReact,
   canSendFiles = false,
+  canPoll,
   canModerate = false,
   canMentionEveryone = false,
   mention = "#",
@@ -184,6 +185,7 @@ export function MessagePane({
    * member can hold without `send_messages` (GEL-329). */
   canReact: boolean;
   canSendFiles?: boolean;
+  canPoll?: boolean;
   canModerate?: boolean;
   /** Offer `@everyone` / `@here` in a server channel's suggestions. */
   canMentionEveryone?: boolean;
@@ -977,6 +979,7 @@ export function MessagePane({
             readOnlyNote={readOnlyNote}
             preview={preview?.writes ?? false}
             canSendFiles={canSendFiles}
+            canPoll={canPoll}
             mention={voice ? "" : mention}
             voice={voice}
             author={author}
@@ -1134,22 +1137,21 @@ export function MessageList({
           (dayBreak(items[index - 1], message) ? 40 : 0) +
           (index === newIndex ? 28 : 0) +
           extra +
-          (message.reply ? 22 : 0);
+          (message.reply && !message.system ? 22 : 0);
+        const head = isContinued(items[index - 1], message) ? 16 : 60;
+        if (message.system) return breaks + 30;
+        if (message.poll)
+          return breaks + head + 70 + message.poll.answers.length * 45;
         const gif = asGif(message.gif);
         if (gif)
           return (
-            breaks +
-            gifBox(gif).height +
-            (message.content ? 28 : 0) +
-            (isContinued(items[index - 1], message) ? 16 : 60)
+            breaks + gifBox(gif).height + (message.content ? 28 : 0) + head
           );
         // One picture's box is at most 400 px, several pictures a mosaic
         // of known shape (imageBox.ts), plus header and gaps.
         if (image) {
           const box = picturesHeight(pictures);
-          return (
-            breaks + box + (isContinued(items[index - 1], message) ? 16 : 60)
-          );
+          return breaks + box + head;
         }
         return breaks + (isContinued(items[index - 1], message) ? 28 : 72);
       },

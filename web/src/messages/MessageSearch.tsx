@@ -15,6 +15,7 @@ import type { Anchor } from "./messageJump.ts";
 import { useKnownChannels } from "../servers/knownChannels.ts";
 import { readableMentions } from "./mentions.ts";
 import { plainText } from "./markdown.ts";
+import { plainLine } from "./system.ts";
 import { searchTerms } from "./searchTerms.ts";
 import { formatWhen } from "../components/messageTime.ts";
 import {
@@ -145,13 +146,15 @@ export function MessageSearch({
               aria-label={t("search.hitLabel", {
                 name: personName(message.author),
                 text:
-                  readableMentions(
+                  plainLine(message) ??
+                  (readableMentions(
                     plainText(message.content),
                     members,
                     roles,
                     channels,
                     serverEmoji,
-                  ) || t("notify.file"),
+                  ) ||
+                    t("notify.file")),
               })}
               className="lr-search-hit"
             >
@@ -162,18 +165,20 @@ export function MessageSearch({
                 </time>
               </p>
               <p>
-                <MessageContent
-                  content={message.content}
-                  renderMention={mentionRenderer(
-                    members,
-                    roles,
-                    me,
-                    message.content,
-                    messagePing(message),
-                  )}
-                  interactive={false}
-                  highlight={terms}
-                />
+                {plainLine(message) ?? (
+                  <MessageContent
+                    content={message.content}
+                    renderMention={mentionRenderer(
+                      members,
+                      roles,
+                      me,
+                      message.content,
+                      messagePing(message),
+                    )}
+                    interactive={false}
+                    highlight={terms}
+                  />
+                )}
               </p>
               <span>{t("search.openInContext")}</span>
             </button>

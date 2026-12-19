@@ -1,10 +1,10 @@
 use super::*;
 
-fn id(n: u128) -> Uuid {
+pub(super) fn id(n: u128) -> Uuid {
     Uuid::from_u128(n)
 }
 
-fn message(n: u128, secs: i64, revision: i64) -> Message {
+pub(super) fn message(n: u128, secs: i64, revision: i64) -> Message {
     Message {
         id: id(n),
         channel_id: id(100),
@@ -28,6 +28,8 @@ fn message(n: u128, secs: i64, revision: i64) -> Message {
         reply: None,
         previews: vec![],
         nonce: None,
+        poll: None,
+        system: None,
     }
 }
 
@@ -73,6 +75,7 @@ fn nonce_confirms_pending_and_delete_marks_replies() {
         excerpt: Some("m1".into()),
         has_attachment: false,
         has_gif: false,
+        has_poll: false,
     });
     c.upsert(reply);
     let mut edit = message(1, 10, 3);
@@ -1697,6 +1700,7 @@ fn workspace() -> State {
         excerpt: Some("m1".into()),
         has_attachment: false,
         has_gif: false,
+        has_poll: false,
     });
     reply.author.id = id(3);
     history.upsert(reply);

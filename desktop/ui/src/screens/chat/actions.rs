@@ -2,10 +2,11 @@ use super::composer::ComposerState;
 use super::content::ContentAction;
 use super::emoji_codes::draft_to_wire;
 use super::pane::PaneState;
+use super::poll::PollAction;
 use super::row::RowAction;
 use super::{
     ChatState, Conversation, alt_text, attachments, clipboard, composer, context, emoji_usage,
-    mentions, place, row,
+    mentions, place, poll_dialogs, row,
 };
 use crate::app::AppCtx;
 use crate::task::{Pending, poll};
@@ -259,6 +260,13 @@ pub(super) fn row_action(
                 pane.confirm_delete = Some(id);
             }
         }
+        RowAction::Poll(id, action) => match action {
+            PollAction::Vote(answer) => client.toggle_poll_vote(id, answer),
+            PollAction::Voters(answer, text) => {
+                pane.poll_voters = Some(poll_dialogs::Voters::new(id, answer, text));
+            }
+            PollAction::End => pane.confirm_end_poll = Some(id),
+        },
         // Taken before the rows' actions get here.
         RowAction::JumpTo(_) | RowAction::Invite(_) => {}
         RowAction::Content(id, content) => match content {

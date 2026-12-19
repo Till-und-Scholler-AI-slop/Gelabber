@@ -317,7 +317,7 @@ pub fn show(
                 .map(|a| a.id),
             own: Some(own),
         };
-        let laid = content::layout_hit(ui, &m.content, width, &mentions, &terms);
+        let laid = content::layout_hit(ui, &content::blocks_of(m), width, &mentions, &terms);
         let open = Block::single(
             ui,
             texts::search_open_in_context(),
@@ -336,8 +336,7 @@ pub fn show(
                 egui::Id::unique(("gelabber-search-hit", m.id)),
                 Sense::click(),
             );
-            let text =
-                mentions::readable(&super::markdown::plain_text(&m.content), names, channels);
+            let text = super::poll::one_line(m, names, channels);
             let label = texts::search_hit_label(
                 m.author.shown_name(),
                 if text.is_empty() {

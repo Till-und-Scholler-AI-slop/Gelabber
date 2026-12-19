@@ -73,13 +73,17 @@ import {
   FileIcon,
   PaperclipIcon,
   PencilIcon,
+  PollIcon,
   ReplyIcon,
   SendIcon,
   SmileIcon,
   WarningIcon,
 } from "./Icons.tsx";
 import { useMentions, useNamed } from "./mentionContext.ts";
+import { moveFocus } from "./menuKeys.ts";
 import { personName } from "./personName.ts";
+import { PollDialog } from "./PollDialog.tsx";
+import { useServerPolls } from "../serverVersion.ts";
 import { useEmojiConversion, useWhenReady } from "./useEmojiConversion.ts";
 import { useSuggestions } from "./useSuggestions.tsx";
 import { fromWire, toWire, withTokens } from "../messages/mentions.ts";
@@ -114,6 +118,7 @@ export function Composer({
   readOnlyNote,
   preview = false,
   canSendFiles,
+  canPoll = true,
   mention,
   voice = false,
   author,
@@ -137,6 +142,8 @@ export function Composer({
    * disabled, above `readOnlyNote`. Only where `canSend` is false. */
   preview?: boolean;
   canSendFiles: boolean;
+  /** A message request takes no poll. */
+  canPoll?: boolean;
   /** Before the name in "Message to …": nothing for a voice channel's chat. */
   mention: "#" | "@" | "";
   /** A voice channel's chat (GEL-512): its column is narrow, so the field
@@ -181,6 +188,11 @@ export function Composer({
   const [gifSearch, setGifSearch] = useState<string | null>(null);
   /** Whom "/msg" names; null while its dialog is closed. */
   const [writeTo, setWriteTo] = useState<string | null>(null);
+  /** "Umfrage erstellen": the question it opens with, and which opening. */
+  const [poll, setPoll] = useState({ question: "", open: false, times: 0 });
+  const openPoll = (question: string) =>
+    setPoll(({ times }) => ({ question, open: true, times: times + 1 }));
+  const polls = useServerPolls() && canPoll;
   const gifs = useGifStatus();
   const gifsEnabled = gifs.data?.enabled === true;
   // Hidden until the server answers; switched off, the button says so
@@ -295,7 +307,7 @@ export function Composer({
   } | null>(null);
   if (asked && (asked.channelId !== channelId || asked.draft !== draft))
     setAsked(null);
-  const commands = commandsIn({ gifs: gifsEnabled });
+  const commands = commandsIn({ gifs: gifsEnabled, polls });
   const suggestions = useSuggestions(
     draft,
     (text, caret) => {
@@ -540,6 +552,10 @@ export function Composer({
         break;
       case "react":
         if (!textCommands?.react(plan.emoji)) return;
+        setDraft("");
+        break;
+      case "poll":
+        openPoll(plan.question);
         setDraft("");
         break;
     }
@@ -969,12 +985,17 @@ export function Composer({
           {suggestions.list}
           {draft ? formatting.docked : null}
           <div className={`lr-composer-row${draft ? " has-text" : ""}`}>
-            {canSendFiles ? (
+            {canSendFiles || polls ? (
               <AttachPicker
-                onFiles={(selected) => {
-                  addFiles(selected);
-                  if (selected.length > 0) composerInput.current?.focus();
-                }}
+                onFiles={
+                  canSendFiles
+                    ? (selected) => {
+                        addFiles(selected);
+                        if (selected.length > 0) composerInput.current?.focus();
+                      }
+                    : undefined
+                }
+                onPoll={polls ? () => openPoll("") : undefined}
               />
             ) : null}
             <DraftField
@@ -1166,6 +1187,16 @@ export function Composer({
         confirmLabel={t("schedule.confirm")}
         onConfirm={scheduleFor}
       />
+      {polls ? (
+        <PollDialog
+          key={poll.times}
+          open={poll.open}
+          channelId={channelId}
+          question={poll.question}
+          onCreated={onSent}
+          onClose={() => setPoll((was) => ({ ...was, open: false }))}
+        />
+      ) : null}
       {editing ? (
         <AttachmentDialog
           file={editing}
@@ -1231,13 +1262,21 @@ function normalisedLength(raw: string): string {
   return raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 }
 
-/** The paperclip (#574). On touch screens a small menu: "Fotos & Videos"
+/** The paperclip (#574): a small menu. On touch screens "Fotos & Videos"
  *  opens the system photo picker (`image/*,video/*`, which Android gives
- *  its photo picker and not the file chooser), "Kamera" takes one picture,
- *  "Datei" is the full list of types. Elsewhere the one file dialog. */
-function AttachPicker({ onFiles }: { onFiles: (files: File[]) => void }) {
+ *  its photo picker and not the file chooser) and "Kamera" takes one picture;
+ *  "Datei" is the full list of types. With nothing else to offer, a mouse
+ *  opens the file dialog at once. */
+function AttachPicker({
+  onFiles,
+  onPoll,
+}: {
+  onFiles?: (files: File[]) => void;
+  onPoll?: () => void;
+}) {
   const t = useT(chat);
   const touch = useMediaQuery("(pointer: coarse)");
+  const asMenu = touch || onPoll !== undefined;
   const [open, setOpen] = useState(false);
   const files = useRef<HTMLInputElement>(null);
   const photos = useRef<HTMLInputElement>(null);
@@ -1259,7 +1298,7 @@ function AttachPicker({ onFiles }: { onFiles: (files: File[]) => void }) {
   const picked = (event: ChangeEvent<HTMLInputElement>) => {
     const selected = Array.from(event.target.files ?? []);
     event.target.value = "";
-    onFiles(selected);
+    onFiles?.(selected);
   };
   const choose = (input: RefObject<HTMLInputElement | null>) => {
     setOpen(false);
@@ -1298,11 +1337,11 @@ function AttachPicker({ onFiles }: { onFiles: (files: File[]) => void }) {
       <button
         ref={toggle}
         type="button"
-        title={t(touch ? "composer.attachMenu" : "composer.attachFile")}
-        aria-label={t(touch ? "composer.attachMenu" : "composer.attachFile")}
-        aria-haspopup={touch ? "menu" : undefined}
-        aria-expanded={touch ? open : undefined}
-        onClick={() => (touch ? setOpen((was) => !was) : choose(files))}
+        title={t(asMenu ? "composer.attachMenu" : "composer.attachFile")}
+        aria-label={t(asMenu ? "composer.attachMenu" : "composer.attachFile")}
+        aria-haspopup={asMenu ? "menu" : undefined}
+        aria-expanded={asMenu ? open : undefined}
+        onClick={() => (asMenu ? setOpen((was) => !was) : choose(files))}
         className="lr-composer-icon"
       >
         <PaperclipIcon size={18} />
@@ -1319,21 +1358,53 @@ function AttachPicker({ onFiles }: { onFiles: (files: File[]) => void }) {
               event.stopPropagation();
               setOpen(false);
               toggle.current?.focus();
-            }
+            } else if (event.key === "Tab") {
+              toggle.current?.focus();
+              setOpen(false);
+            } else moveFocus(event);
           }}
         >
-          <button type="button" role="menuitem" onClick={() => choose(photos)}>
-            <span aria-hidden="true">🖼</span>
-            {t("composer.attachPhotos")}
-          </button>
-          <button type="button" role="menuitem" onClick={() => choose(camera)}>
-            <span aria-hidden="true">📷</span>
-            {t("composer.attachCamera")}
-          </button>
-          <button type="button" role="menuitem" onClick={() => choose(files)}>
-            <PaperclipIcon size={16} />
-            {t("composer.attachDocument")}
-          </button>
+          {onFiles && touch ? (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => choose(photos)}
+              >
+                <span aria-hidden="true">🖼</span>
+                {t("composer.attachPhotos")}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => choose(camera)}
+              >
+                <span aria-hidden="true">📷</span>
+                {t("composer.attachCamera")}
+              </button>
+            </>
+          ) : null}
+          {onFiles ? (
+            <button type="button" role="menuitem" onClick={() => choose(files)}>
+              <PaperclipIcon size={16} />
+              {t("composer.attachDocument")}
+            </button>
+          ) : null}
+          {onPoll ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                // The dialog gives the keyboard back to what had it.
+                toggle.current?.focus();
+                setOpen(false);
+                onPoll();
+              }}
+            >
+              <PollIcon size={16} />
+              {t("composer.attachPoll")}
+            </button>
+          ) : null}
         </div>
       ) : null}
     </span>

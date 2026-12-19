@@ -58,6 +58,7 @@ pub enum Icon {
     Copy,
     Pin,
     Star,
+    Poll,
     Check,
     CheckCheck,
     Unread,
@@ -95,7 +96,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 88] = [
+    pub const ALL: [Icon; 89] = [
         Icon::Hash,
         Icon::Speaker,
         Icon::Plus,
@@ -150,6 +151,7 @@ impl Icon {
         Icon::Copy,
         Icon::Pin,
         Icon::Star,
+        Icon::Poll,
         Icon::Check,
         Icon::CheckCheck,
         Icon::Unread,
@@ -243,6 +245,7 @@ impl Icon {
             Icon::Copy => include_bytes!("../assets/icons/copy.svg"),
             Icon::Pin => include_bytes!("../assets/icons/pin.svg"),
             Icon::Star => include_bytes!("../assets/icons/star.svg"),
+            Icon::Poll => include_bytes!("../assets/icons/poll.svg"),
             Icon::Check => include_bytes!("../assets/icons/check.svg"),
             Icon::CheckCheck => include_bytes!("../assets/icons/check-check.svg"),
             Icon::Unread => include_bytes!("../assets/icons/unread.svg"),

@@ -9,7 +9,7 @@ use egui::{Color32, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use gelabber_client::{
     ApiError, AttachmentLimits, MessageContext, OutgoingFile, PendingMessage, PickedGif,
 };
-use gelabber_i18n::chat as texts;
+use gelabber_i18n::{chat as texts, polls};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -24,9 +24,11 @@ use super::mentions::Member;
 use super::suggest::{self, Suggestions, Took};
 use crate::icons::{self, Icon};
 use crate::images::Images;
+use crate::screens::shell::row_menu::{self, RowLook};
 use crate::task::Pending;
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
+use crate::widgets::Popover;
 use crate::widgets::tooltip::{Side, Tooltip};
 
 /// `CONTENT_MAX` (messages/rules.ts).
@@ -34,6 +36,9 @@ pub(super) const CONTENT_MAX: i64 = 2000;
 const DRAFT: TextStyle = TextStyle::new(14.5, 400.0, 22.0 / 14.5);
 /// The row's padding around the draft and its buttons.
 const ROW_PAD: f32 = 5.0 + 5.0;
+/// A row of the paperclip's menu: the popover's least width inside its
+/// padding and border.
+const ATTACH_ROW: f32 = 180.0 - 18.0;
 /// The draft's field: one line and its padding, the least it is.
 const DRAFT_MIN: f32 = 34.0;
 /// The draft's limit on phones (chat.css), the least it is beside a mouse.
@@ -72,6 +77,10 @@ pub struct ComposerState {
     chip_rows: usize,
     /// A file to attach being renamed or described (#575, GEL-307).
     pub alt: Option<super::alt_text::AltDialog>,
+    /// "Umfrage erstellen" (GEL-90).
+    pub poll: Option<super::poll_dialogs::CreatePoll>,
+    /// The paperclip's menu, where it has one.
+    attach_open: bool,
     /// The time to insert being asked for (GEL-338).
     pub time: Option<super::time_dialog::TimeDialog>,
     /// Where the caret goes once the field shows the new draft.
@@ -244,6 +253,8 @@ pub struct ComposerInput<'a> {
     /// sent.
     pub preview: bool,
     pub can_send_files: bool,
+    /// Polls can be created here (GEL-90).
+    pub polls: bool,
     pub gifs: Gifs,
     pub images: &'a Images,
     pub members: &'a [Member],
@@ -381,6 +392,8 @@ pub enum ComposerAction {
         files: Vec<OutgoingFile>,
         at: chrono::DateTime<chrono::Utc>,
     },
+    /// Opens "Umfrage erstellen" with this question (GEL-90).
+    Poll(String),
     Typing(String),
     StopTyping,
     EditLast,
@@ -455,11 +468,16 @@ pub fn draft_cap(page_height: f32) -> f32 {
     (page_height / 2.0).floor().max(DRAFT_MIN_CAP)
 }
 
+/// Whether the paperclip has something to offer.
+fn attaches(input: &ComposerInput) -> bool {
+    input.can_send_files || input.polls
+}
+
 /// The draft's width in a pane `width` wide: the row less the buttons
 /// beside it (attach, emoji, GIF, send; 34px and a 2px gap each).
 fn draft_width(input: &ComposerInput, width: f32) -> f32 {
     let row = width - 32.0 - 12.0;
-    let buttons = 2 + usize::from(input.can_send_files) + usize::from(input.gifs != Gifs::Unknown);
+    let buttons = 2 + usize::from(attaches(input)) + usize::from(input.gifs != Gifs::Unknown);
     let schedule = if input.schedules.is_some() {
         SCHEDULE_WIDTH + 2.0
     } else {
@@ -560,6 +578,7 @@ pub fn validate_content(wire: &str) -> Option<&'static str> {
 fn command_context(input: &ComposerInput) -> CommandContext {
     CommandContext {
         gifs: input.gifs == Gifs::On,
+        polls: input.polls,
     }
 }
 
@@ -1109,20 +1128,10 @@ pub fn show(
     );
     let foot = row.bottom() - 34.0;
     let mut x = row.left();
-    if input.can_send_files {
+    if attaches(input) {
         let r = Rect::from_min_size(pos2(x, foot), Vec2::splat(34.0));
-        if composer_icon(
-            ui,
-            r,
-            Icon::Paperclip,
-            texts::composer_attach_file(),
-            edit_id.with("attach"),
-        ) && state.chosen.is_none()
-        {
-            state.chosen = Some(crate::platform::files::pick_many(
-                ui.ctx(),
-                texts::composer_attach_file(),
-            ));
+        if attach_button(ui, state, input, r, edit_id.with("attach")) {
+            actions.push(ComposerAction::Poll(String::new()));
         }
         x += 36.0;
     }
@@ -1153,9 +1162,12 @@ pub fn show(
                 || (wire.trim().is_empty() && state.files.is_empty() && state.gif.is_none())
         }
         Plan::Incomplete => true,
-        Plan::Gif(_) | Plan::Message(_) | Plan::Replace { .. } | Plan::React(_) | Plan::Unknown => {
-            false
-        }
+        Plan::Gif(_)
+        | Plan::Message(_)
+        | Plan::Poll(_)
+        | Plan::Replace { .. }
+        | Plan::React(_)
+        | Plan::Unknown => false,
     };
     if focused {
         let caret = egui::TextEdit::load_state(ui.ctx(), edit_id)
@@ -1433,8 +1445,8 @@ pub fn show(
     } else if let (Some(text), Some(at)) = (message, at) {
         actions.push(super::schedule::start(state, text.clone(), at));
     } else if submit {
-        // The GIF picker and the dialog take the keyboard themselves.
-        state.focus = !matches!(planned, Plan::Gif(_) | Plan::Message(_));
+        // The GIF picker and the dialogs take the keyboard themselves.
+        state.focus = !matches!(planned, Plan::Gif(_) | Plan::Message(_) | Plan::Poll(_));
         let action = match planned {
             Plan::Send(text) => {
                 state.set_file_error(None);
@@ -1455,6 +1467,7 @@ pub fn show(
                 actions.push(ComposerAction::React(emoji));
                 None
             }
+            Plan::Poll(question) => Some(ComposerAction::Poll(question)),
             // The text stays, and the list says why.
             Plan::Unknown | Plan::Incomplete => None,
         };
@@ -1717,6 +1730,70 @@ fn chips_height(rows: usize) -> f32 {
     rows * 56.0 + (rows - 1.0) * 8.0
 }
 
+/// The paperclip (`AttachPicker`): a menu with "Datei" and "Umfrage" where
+/// there are polls, else the file dialog at once. True when a poll was
+/// picked.
+fn attach_button(
+    ui: &mut Ui,
+    state: &mut ComposerState,
+    input: &ComposerInput,
+    rect: Rect,
+    id: egui::Id,
+) -> bool {
+    let label = if input.polls {
+        polls::attach()
+    } else {
+        texts::composer_attach_file()
+    };
+    let clicked = composer_icon(ui, rect, Icon::Paperclip, label, id);
+    let mut file = clicked && !input.polls;
+    let mut poll = false;
+    if clicked && input.polls {
+        state.attach_open = !state.attach_open;
+    }
+    state.attach_open &= input.polls;
+    if state.attach_open {
+        let entries: &[(Icon, &str)] = &[
+            (Icon::Paperclip, polls::attach_file()),
+            (Icon::Poll, polls::poll()),
+        ][usize::from(!input.can_send_files)..];
+        row_menu::walk(ui, 0, if entries.len() > 1 { &[0, 1] } else { &[0] });
+        let popover = Popover::new(id, rect).above().show(ui.ctx(), |ui| {
+            let name = ui.interact(ui.max_rect(), id.with("menu"), Sense::hover());
+            crate::widgets::announce(&name, egui::Role::Menu, label);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for (i, (icon, label)) in entries.iter().enumerate() {
+                let look = RowLook {
+                    label,
+                    icon: Some(*icon),
+                    ..RowLook::default()
+                };
+                if row_menu::row(ui, row_menu::item_id(0, i), look, ATTACH_ROW).clicked() {
+                    match icon {
+                        Icon::Poll => poll = true,
+                        _ => file = true,
+                    }
+                }
+            }
+        });
+        let escaped = popover.is_none() && ui.input(|i| i.key_pressed(egui::Key::Escape));
+        state.attach_open = popover.is_some() && !file && !poll;
+        if escaped || file {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+        if poll {
+            crate::widgets::opener::opened_from(ui.ctx(), id);
+        }
+    }
+    if file && state.chosen.is_none() {
+        state.chosen = Some(crate::platform::files::pick_many(
+            ui.ctx(),
+            texts::composer_attach_file(),
+        ));
+    }
+    poll
+}
+
 fn composer_icon(ui: &mut Ui, rect: Rect, icon: Icon, label: &str, id: egui::Id) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
@@ -1744,7 +1821,9 @@ fn composer_icon(ui: &mut Ui, rect: Rect, icon: Icon, label: &str, id: egui::Id)
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    Tooltip::new(label).on_hover(&resp, Side::Above);
+    if !crate::widgets::popover::open_at(ui.ctx(), rect) {
+        Tooltip::new(label).on_hover(&resp, Side::Above);
+    }
     resp.clicked()
 }
 
@@ -1780,6 +1859,7 @@ mod tests {
                     held: None,
                     preview: false,
                     can_send_files,
+                    polls: false,
                     gifs: Gifs::Unknown,
                     images: crate::images::tests::none(),
                     members,
@@ -2202,6 +2282,7 @@ mod tests {
                     held: None,
                     preview: false,
                     can_send_files: true,
+                    polls: false,
                     gifs: Gifs::Unknown,
                     images: crate::images::tests::none(),
                     members: &members,
@@ -2723,6 +2804,7 @@ mod tests {
             held: None,
             preview: false,
             can_send_files: true,
+            polls: false,
             gifs: Gifs::Unknown,
             images: crate::images::tests::none(),
             members,

@@ -414,6 +414,8 @@ without orders compare `read_at`. Never move a cached read position backwards.
 | message edited | channel | `e` | message id | full `Message` | yes | `messages/mod.rs:488-491` |
 | message edited in a DM by the one blocked, of a message the blocker has seen (v0.13, GEL-21) | channel | `e` | message id | full `Message` as its author reads it | yes | **only to the author's sockets**; the blocker gets no event and keeps the text they saw, also after an unblock. `messages/mod.rs` (`own_edit`) |
 | reaction added/removed | channel | `e` | message id | full `Message` with new `reactions` | yes | `messages/reactions.rs:145-148` |
+| poll vote given or taken back (v0.23, GEL-90) | channel | `e` | message id | full `Message` with new `poll` counts | yes | `messages/polls.rs` |
+| poll ended, by its time or early (v0.23) | channel | `e`, then `c` | poll's id, then the line's | full `Message` with `poll.ended_at`, then the line with `system` | yes | `messages/polls.rs` (`close`) |
 | link previews resolved after send (background job) | channel | `e` | message id | full `Message` with `previews` | yes | `messages/mod.rs:720` |
 | previews removed by the author (`DELETE /api/messages/{id}/previews`) | channel | `e` | message id | full `Message` without `previews` (key omitted) | yes | `messages/mod.rs:641-659` |
 | message deleted | channel | `d` | message id | omitted | yes | `messages/mod.rs:542-556` |
@@ -455,9 +457,11 @@ Rust: `backend/api/src/messages/mod.rs:64-108`; TS: `web/src/messages/types.ts:5
 | `attachments` | `[{id, filename, content_type, size}]` | |
 | `reactions` | `[{emoji: string, user_ids: [uuid]}]` | |
 | `gif` | omitted or `{provider, slug, title, width, height, url, still: string\|null}` | |
+| `poll` | omitted or `{answers: [{text, votes}], multiple, voters, ends_at, ended_at, [mine: [int]]}` (v0.23, GEL-90) | counts only, never who voted. `mine` is there on the sockets of the person whose request the event is, and on every event replayed by a resume; **where it is missing, keep the `mine` you have** |
+| `system` | omitted or `{kind, params}` (v0.23, GEL-90) | a line the server wrote, see protocol-rest-auth.md §6.5 |
 | `mentions` | `[uuid]` | as this socket's user may see them: an invisible member `@here` reached is in it only for themselves (messages sent from v0.13 on, GEL-43; older ones keep everyone `@here` reached) |
 | `mention_everyone` | bool | |
-| `reply` | omitted or `{id, deleted, [author:{id,name}], [excerpt], [has_attachment:true], [has_gif:true]}`; deleted original = `{id, deleted:true}` | `excerpt` as this socket's user reads it: the quoted message's author reads their own text of it (v0.13, GEL-21) |
+| `reply` | omitted or `{id, deleted, [author:{id,name}], [excerpt], [has_attachment:true], [has_gif:true], [has_poll:true]}`; deleted original = `{id, deleted:true}` | `excerpt` as this socket's user reads it: the quoted message's author reads their own text of it (v0.13, GEL-21) |
 | `previews` | omitted when empty; `[{url, kind?, title?, description?, site_name?, image?:{url,width,height,animated?}, youtube_id?}]` | image url always `/api/previews/…`; `kind` (`"image"`, `"video"`, `"audio"`, GEL-159) absent = a page card; `animated` only when true |
 | `nonce` | omitted or uuid | only on create response + its event: the sender swaps its pending `tmp:<nonce>` row |
 

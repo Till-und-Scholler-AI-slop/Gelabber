@@ -36,12 +36,15 @@ pub(crate) mod own_emoji;
 mod pane;
 pub(crate) mod pictures;
 mod place;
+pub(crate) mod poll;
+mod poll_dialogs;
 mod reactions;
 mod row;
 pub(crate) mod schedule;
 mod search;
 mod start_note;
 mod suggest;
+mod system;
 mod text_commands;
 pub mod time;
 mod time_dialog;
@@ -682,6 +685,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         held: conv.held.as_deref(),
         preview: conv.preview_writes,
         can_send_files: conv.can_send_files,
+        // A server before v0.23 has no polls; remove the flag in v0.24.
+        polls: client.http().polls() && conv.request.is_none(),
         gifs,
         images: app.images,
         members: &conv.members,
@@ -1133,6 +1138,9 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             ComposerAction::Message(name) => {
                 crate::screens::shell::dialogs::open_new_message_to(ui.ctx(), &name);
             }
+            ComposerAction::Poll(question) => {
+                composer_state.poll = Some(poll_dialogs::CreatePoll::new(&question));
+            }
             ComposerAction::ShowUnsent => {
                 let first = client.with_state(|s| {
                     s.messages(channel)
@@ -1229,7 +1237,11 @@ fn overlay_open(ctx: &egui::Context, chat: &ChatState, channel: Uuid) -> bool {
             || p.picker.is_some()
             || p.edit_ui.emoji_open
             || p.confirm_delete.is_some()
-    }) || composer.is_some_and(|c| c.alt.is_some() || c.time.is_some() || c.gif_open || c.emoji_open)
+            || p.confirm_end_poll.is_some()
+            || p.poll_voters.is_some()
+    }) || composer.is_some_and(|c| {
+        c.alt.is_some() || c.time.is_some() || c.poll.is_some() || c.gif_open || c.emoji_open
+    })
         // A dialog over the page (quick switcher, profile…) owns Esc.
         || ctx.memory(|m| m.top_modal_layer().is_some())
         // So does a menu or popover, also one drawn after the page (the
@@ -1327,6 +1339,8 @@ mod tests_jumps;
 mod tests_links;
 #[cfg(test)]
 mod tests_moderation;
+#[cfg(test)]
+mod tests_polls;
 #[cfg(test)]
 mod tests_schedule;
 #[cfg(test)]

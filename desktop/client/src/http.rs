@@ -3,7 +3,7 @@
 //! non-safe request).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use parking_lot::RwLock;
@@ -444,6 +444,9 @@ pub struct Http {
     /// The version the server named last (`server_version`, the `ok`
     /// frame's `v`); `None` from servers before v0.15.
     server_version: Arc<RwLock<Option<String>>>,
+    /// The server creates polls (`polls` beside `server_version`, GEL-90);
+    /// one before v0.23 does not say it (remove in v0.24).
+    polls: Arc<AtomicBool>,
     update_required: Arc<RwLock<Option<Hook>>>,
     /// A sign-out the server has not confirmed yet; see [`Http::sign_out`].
     held: Arc<RwLock<Option<HeldSignOut>>>,
@@ -549,6 +552,7 @@ impl Http {
             clock_offset: Arc::new(AtomicI64::new(0)),
             unauthenticated: Arc::new(RwLock::new(None)),
             server_version: Arc::new(RwLock::new(None)),
+            polls: Arc::new(AtomicBool::new(false)),
             update_required: Arc::new(RwLock::new(None)),
             held: Arc::new(RwLock::new(None)),
             signing_out,
@@ -982,9 +986,7 @@ impl Http {
         if let Some(token) = session.get("csrf_token").and_then(|t| t.as_str()) {
             *self.csrf.write() = Some(token.to_owned());
         }
-        if let Some(version) = session.get("server_version").and_then(|v| v.as_str()) {
-            self.note_server_version(version);
-        }
+        self.note_server(&session);
         Ok(session)
     }
 
@@ -1220,10 +1222,21 @@ impl Http {
         {
             *self.csrf.write() = Some(token.to_owned());
         }
-        // Session answers name the server's version (GEL-283).
-        if let Some(version) = value.get("server_version").and_then(|v| v.as_str()) {
+        self.note_server(&value);
+    }
+
+    /// Session answers name the server's version (GEL-283) and what it can.
+    fn note_server(&self, answer: &serde_json::Value) {
+        if let Some(version) = answer.get("server_version").and_then(|v| v.as_str()) {
             self.note_server_version(version);
+            let polls = answer.get("polls").and_then(|p| p.as_bool());
+            self.polls.store(polls == Some(true), Ordering::Relaxed);
         }
+    }
+
+    /// Whether the server takes new polls.
+    pub fn polls(&self) -> bool {
+        self.polls.load(Ordering::Relaxed)
     }
 
     /// The version the server named last; `None` before it named one.
@@ -1724,9 +1737,10 @@ mod tests {
         let http = Http::new(&new).unwrap();
         runtime.block_on(http.session()).unwrap();
         assert_eq!(http.server_version().as_deref(), Some("0.15.0"));
+        assert!(!http.polls());
         // Any other answer that carries a session, a sign-in say.
         let (login, _) = serve(answer(
-            r#"{"user":null,"csrf_token":"d","operator":false,"server_version":"0.16.1"}"#,
+            r#"{"user":null,"csrf_token":"d","operator":false,"server_version":"0.16.1","polls":true}"#,
         ));
         let http = Http::new(&login).unwrap();
         runtime
@@ -1737,6 +1751,7 @@ mod tests {
             ))
             .unwrap();
         assert_eq!(http.server_version().as_deref(), Some("0.16.1"));
+        assert!(http.polls());
     }
 
     /// A server that no longer supports this version answers `426
