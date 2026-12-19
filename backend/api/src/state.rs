@@ -131,6 +131,8 @@ pub struct AppState {
     /// The end of operator measures (`operator::measure`).
     pub(crate) measure_worker_started: Arc<AtomicBool>,
     pub(crate) presence_worker_started: Arc<AtomicBool>,
+    /// The sending of scheduled messages (`messages::scheduled`).
+    pub(crate) scheduled_worker_started: Arc<AtomicBool>,
     /// How long one media ticket keeps the session's media authority
     /// renewed (`media::MEDIA_DEMAND`).
     pub media_demand: Duration,
@@ -185,6 +187,8 @@ pub struct Workers {
     /// The end of blocks, delistings and disablings whose end date passed
     /// (`operator::measure`).
     pub measure_expiry: Option<Duration>,
+    /// The sending of scheduled messages (`messages::scheduled`).
+    pub scheduled_messages: Option<Duration>,
 }
 
 impl Workers {
@@ -204,6 +208,7 @@ impl Workers {
             audit_sweep: None,
             report_mail: None,
             measure_expiry: None,
+            scheduled_messages: None,
         }
     }
 }
@@ -224,6 +229,7 @@ impl Default for Workers {
             audit_sweep: Some(crate::servers::audit::SWEEP_EVERY),
             report_mail: Some(crate::operator::report_mail::SWEEP_EVERY),
             measure_expiry: Some(crate::operator::measure::SWEEP_EVERY),
+            scheduled_messages: Some(crate::messages::scheduled::TICK),
         }
     }
 }
@@ -247,6 +253,7 @@ pub enum Worker {
     AuditSweep,
     ReportMail,
     MeasureExpiry,
+    ScheduledMessages,
 }
 
 /// The background workers that finished a pass in this process; a pass
@@ -433,6 +440,7 @@ impl AppState {
             report_mail_worker_started: Arc::new(AtomicBool::new(false)),
             measure_worker_started: Arc::new(AtomicBool::new(false)),
             presence_worker_started: Arc::new(AtomicBool::new(false)),
+            scheduled_worker_started: Arc::new(AtomicBool::new(false)),
             media_demand: crate::media::MEDIA_DEMAND,
             server_lock_wait: crate::servers::membership::SERVER_LOCK_WAIT,
             workers: Workers::default(),
