@@ -220,8 +220,7 @@ jobs:
           key: ${{ steps.key.outputs.key }}
           lookup-only: true
 
-      # As on Linux: the release keeps what the cache loses. Windows' own tar
-      # takes C:\ paths, which Git's does not.
+      # As on Linux: the release keeps what the cache loses.
       - name: Fetch the stored package
         id: stored
         if: steps.cache.outputs.cache-hit != 'true'
@@ -229,31 +228,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           KEY: ${{ steps.key.outputs.key }}
-        run: |
-          $name = "$($env:KEY).tar.gz"
-          $fetch = Join-Path $env:RUNNER_TEMP libwebrtc-fetch
-          New-Item -ItemType Directory -Force C:\libwebrtc-package, $fetch | Out-Null
-          # Only a package whose SHA-256 the repository lists is taken (see Linux).
-          $pin = Select-String -Path desktop\native\libwebrtc-packages.sha256 -SimpleMatch "  $name" | Select-Object -First 1
-          if ($pin) {
-            gh release download libwebrtc-packages --repo $env:GITHUB_REPOSITORY --pattern $name --dir $fetch
-          } else {
-            "desktop/native/libwebrtc-packages.sha256 lists no $name, so the package is built."
-            $global:LASTEXITCODE = 1
-          }
-          if ($LASTEXITCODE -eq 0) {
-            $want = ($pin.Line -split '\s+')[0]
-            $have = (Get-FileHash -Algorithm SHA256 (Join-Path $fetch $name)).Hash.ToLower()
-            if ($have -ne $want) { throw "the stored package's SHA-256 is $have, not the listed $want" }
-            & "$env:SystemRoot\System32\tar.exe" -xzf (Join-Path $fetch $name) -C C:\libwebrtc-package
-            if ($LASTEXITCODE -ne 0) { throw "the stored package does not unpack" }
-            if (-not (Test-Path C:\libwebrtc-package\lib\webrtc.lib)) { throw "the stored package has no webrtc.lib" }
-            "found=true" >> $env:GITHUB_OUTPUT
-          } else {
-            "found=false" >> $env:GITHUB_OUTPUT
-          }
-          Remove-Item -Recurse -Force $fetch
-          $global:LASTEXITCODE = 0
+        run: ./desktop/native/scripts/libwebrtc-fetch.ps1 -OrBuild -Key $env:KEY -Package C:\libwebrtc-package >> $env:GITHUB_OUTPUT
 
       - name: Python
         if: steps.cache.outputs.cache-hit != 'true' && steps.stored.outputs.found != 'true'
@@ -385,12 +360,21 @@ jobs:
         run: sudo mkdir -p /mnt/libwebrtc-package && sudo chown -R "$USER" /mnt/libwebrtc-package
 
       - name: Restore libwebrtc package
+        id: libwebrtc-cache
         if: steps.core-cache.outputs.cache-hit != 'true' || inputs.package
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /mnt/libwebrtc-package
           key: ${{ needs.libwebrtc-linux.outputs.key }}
-          fail-on-cache-miss: true
+
+      # libwebrtc-linux saw the cache or filled it, but cache-cleanup.yml may
+      # have deleted a pull request's entry since.
+      - name: Fetch the stored libwebrtc package
+        if: steps.libwebrtc-cache.outcome == 'success' && steps.libwebrtc-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ needs.libwebrtc-linux.outputs.key }}
+        run: desktop/native/scripts/libwebrtc-fetch.sh "$KEY" /mnt/libwebrtc-package
 
       # The C++ core alone first, as on Windows. With a cache key the steps
       # after this one take the core from the cache's directory, restored or
@@ -821,12 +805,20 @@ jobs:
 
       # Only a core built here reads libwebrtc (GEL-586).
       - name: Restore libwebrtc package
+        id: libwebrtc-cache
         if: steps.core-cache.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: C:\libwebrtc-package
           key: ${{ needs.libwebrtc-windows.outputs.key }}
-          fail-on-cache-miss: true
+
+      # As on Linux: the cache entry may be gone by now.
+      - name: Fetch the stored libwebrtc package
+        if: steps.libwebrtc-cache.outcome == 'success' && steps.libwebrtc-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ needs.libwebrtc-windows.outputs.key }}
+        run: ./desktop/native/scripts/libwebrtc-fetch.ps1 -Key $env:KEY -Package C:\libwebrtc-package
 
       # The C++ core alone first: its compile and link errors come up before
       # the long Rust builds. With a cache key the steps after this one take
