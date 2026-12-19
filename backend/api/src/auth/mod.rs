@@ -359,6 +359,9 @@ pub struct SessionResponse {
     /// spoiler (GEL-112) only where it reads it, since a v0.23 server ignores
     /// `attachment_spoilers` and would show the file openly. remove in v0.25.
     pub attachment_spoilers: bool,
+    /// Always `true`: the desktop app offers pinned messages (GEL-116) only
+    /// where it reads it, since a v0.23 server has none. remove in v0.25.
+    pub pins: bool,
 }
 
 /// The answer to a right password or provider while the account has
@@ -872,6 +875,7 @@ async fn signed_in_parts(
         polls: true,
         attachment_removal: true,
         attachment_spoilers: true,
+        pins: true,
     };
     info!(user_id = %id, "user signed in");
     Ok((cookies, body))
@@ -1261,6 +1265,7 @@ async fn current_session(
         polls: true,
         attachment_removal: true,
         attachment_spoilers: true,
+        pins: true,
     });
     Ok(match set_cookie {
         Some(cookie) => (AppendHeaders([cookie.header()]), body).into_response(),

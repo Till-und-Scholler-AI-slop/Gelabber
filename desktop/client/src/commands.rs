@@ -11,6 +11,7 @@ mod gateway;
 mod mentions;
 mod messages;
 mod operator;
+mod pins;
 mod reports;
 mod scheduled;
 mod servers;
@@ -197,5 +198,7 @@ pub(crate) fn record_locale(state: &mut State, locale: String) {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_pins;
 #[cfg(test)]
 mod tests_polls;

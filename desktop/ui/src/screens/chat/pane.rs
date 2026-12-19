@@ -164,6 +164,10 @@ pub struct PaneState {
     pub menu_opener: Option<egui::Id>,
     pub picker: Option<Uuid>,
     pub confirm_delete: Option<Uuid>,
+    /// "Nachricht anpinnen?" is asked for this message (GEL-116).
+    pub confirm_pin: Option<Uuid>,
+    /// The pin list, open over the history.
+    pub pins: Option<super::pins::PinsState>,
     /// "Umfrage beenden?" is asked for this poll (GEL-90).
     pub confirm_end_poll: Option<Uuid>,
     pub poll_voters: Option<super::poll_dialogs::Voters>,
@@ -263,6 +267,7 @@ impl PaneState {
     /// message.
     pub fn go_latest(&mut self) {
         self.to_latest = true;
+        self.pins = None;
         self.back.clear();
     }
 }

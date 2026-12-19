@@ -254,7 +254,7 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 64] = [
+const KNOWN_CODES: [&str; 65] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -312,6 +312,7 @@ const KNOWN_CODES: [&str; 64] = [
     "blocks_full",
     "gif_favourites_full",
     "scheduled_full",
+    "pins_full",
     "update_required",
     "too_many_mentions",
     "name_blocked",
@@ -384,6 +385,7 @@ pub fn error_message(code: &str) -> &'static str {
         "blocks_full" => auth::error_blocks_full(),
         "gif_favourites_full" => auth::error_gif_favourites_full(),
         "scheduled_full" => gelabber_i18n::chat::error_scheduled_full(),
+        "pins_full" => gelabber_i18n::chat::error_pins_full(),
         "update_required" => auth::error_update_required(),
         "owns_servers" => auth::error_owns_servers(),
         "export_pending" => auth::error_export_pending(),
@@ -453,6 +455,9 @@ pub struct Http {
     /// Attachments can be spoilers (`attachment_spoilers`, GEL-112); a
     /// v0.23 server does not say it (remove in v0.25).
     attachment_spoilers: Arc<AtomicBool>,
+    /// Messages can be pinned (`pins`, GEL-116); a v0.23 server does not say
+    /// it (remove in v0.25).
+    pins: Arc<AtomicBool>,
     update_required: Arc<RwLock<Option<Hook>>>,
     /// A sign-out the server has not confirmed yet; see [`Http::sign_out`].
     held: Arc<RwLock<Option<HeldSignOut>>>,
@@ -561,6 +566,7 @@ impl Http {
             polls: Arc::new(AtomicBool::new(false)),
             attachment_removal: Arc::new(AtomicBool::new(false)),
             attachment_spoilers: Arc::new(AtomicBool::new(false)),
+            pins: Arc::new(AtomicBool::new(false)),
             update_required: Arc::new(RwLock::new(None)),
             held: Arc::new(RwLock::new(None)),
             signing_out,
@@ -1243,6 +1249,7 @@ impl Http {
                 .store(can("attachment_removal"), Ordering::Relaxed);
             self.attachment_spoilers
                 .store(can("attachment_spoilers"), Ordering::Relaxed);
+            self.pins.store(can("pins"), Ordering::Relaxed);
         }
     }
 
@@ -1266,6 +1273,11 @@ impl Http {
     /// not say `attachment_removal` either (remove in v0.25).
     pub fn search_filters(&self) -> bool {
         self.attachment_removal()
+    }
+
+    /// Whether messages can be pinned.
+    pub fn can_pin(&self) -> bool {
+        self.pins.load(Ordering::Relaxed)
     }
 
     /// The version the server named last; `None` before it named one.
@@ -1769,9 +1781,10 @@ mod tests {
         assert!(!http.polls());
         assert!(!http.attachment_removal());
         assert!(!http.attachment_spoilers());
+        assert!(!http.can_pin());
         // Any other answer that carries a session, a sign-in say.
         let (login, _) = serve(answer(
-            r#"{"user":null,"csrf_token":"d","operator":false,"server_version":"0.16.1","polls":true,"attachment_removal":true,"attachment_spoilers":true}"#,
+            r#"{"user":null,"csrf_token":"d","operator":false,"server_version":"0.16.1","polls":true,"attachment_removal":true,"attachment_spoilers":true,"pins":true}"#,
         ));
         let http = Http::new(&login).unwrap();
         runtime
@@ -1785,6 +1798,7 @@ mod tests {
         assert!(http.polls());
         assert!(http.attachment_removal());
         assert!(http.attachment_spoilers());
+        assert!(http.can_pin());
     }
 
     /// A server that no longer supports this version answers `426

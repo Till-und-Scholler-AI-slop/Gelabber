@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { deleteExcerpt } from "./excerpt.ts";
+import { messageExcerpt } from "./excerpt.ts";
 import type { Message } from "./types.ts";
 
 const nobody = { members: [], roles: [], channels: [], emoji: [] };
 const excerpt = (content: string) =>
-  deleteExcerpt({ content, attachments: [] } as unknown as Message, nobody);
+  messageExcerpt({ content, attachments: [] } as unknown as Message, nobody);
 
 describe("the excerpt in the delete question", () => {
   it("keeps the first three lines", () => {

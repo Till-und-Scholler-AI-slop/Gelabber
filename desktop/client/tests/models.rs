@@ -856,8 +856,8 @@ fn roles_and_limited_channels() {
     // moderate_members after manage_server, create_invites after it
     // (GEL-327), the text flags after send_files (GEL-329), the voice flags
     // between join_voice and go_live (GEL-84), view_channels right after
-    // administrator (GEL-103).
-    assert_eq!(Permission::ALL.len(), 18);
+    // administrator (GEL-103), pin_messages after manage_messages (GEL-116).
+    assert_eq!(Permission::ALL.len(), 19);
     assert_eq!(Permission::ALL[0], Permission::Administrator);
     assert_eq!(Permission::ALL[1], Permission::ViewChannels);
     assert_eq!(Permission::ALL[2], Permission::ManageServer);
@@ -876,7 +876,11 @@ fn roles_and_limited_channels() {
         "create_invites"
     );
     assert_eq!(
-        Permission::ALL[10..13],
+        Permission::ALL[6..8],
+        [Permission::ManageMessages, Permission::PinMessages]
+    );
+    assert_eq!(
+        Permission::ALL[11..14],
         [
             Permission::AddReactions,
             Permission::EmbedLinks,
@@ -884,6 +888,7 @@ fn roles_and_limited_channels() {
         ]
     );
     for (flag, name) in [
+        (Permission::PinMessages, "pin_messages"),
         (Permission::AddReactions, "add_reactions"),
         (Permission::EmbedLinks, "embed_links"),
         (Permission::ReadHistory, "read_history"),
@@ -896,7 +901,7 @@ fn roles_and_limited_channels() {
     }
 
     assert_eq!(
-        Permission::ALL[13..18],
+        Permission::ALL[14..19],
         [
             Permission::JoinVoice,
             Permission::Speak,

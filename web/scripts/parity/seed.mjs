@@ -142,13 +142,16 @@ const plan = await say(mira, g, "Ich bin dabei. **Film oder Spiel?**");
 await say(tom, g, `Spiel! Ich hätte Lust auf *Brettspiele* oder etwas Kooperatives.`);
 await say(lena, g, `Klingt gut, @Jonas bringst du die Snacks mit?`);
 await say(jonas, g, "Klar, ich bring Chips und Limo mit 🍿", { reply_to: plan.id });
-await say(ada, g, "Ich habe die Regeln schon mal rausgesucht:\n> Jede Runde zieht jede Person zwei Karten.\n> Wer zuerst zehn Punkte hat, gewinnt.");
+const rules = await say(ada, g, "Ich habe die Regeln schon mal rausgesucht:\n> Jede Runde zieht jede Person zwei Karten.\n> Wer zuerst zehn Punkte hat, gewinnt.");
 const code = await say(tom, g, "Für die Punkte habe ich ein kleines Skript:\n```\nfn punkte(karten: &[u8]) -> u32 {\n    karten.iter().map(|k| *k as u32).sum()\n}\n```");
 await say(mira, g, "Perfekt, dann treffen wir uns um `20:00` im Sofa.");
 await say(lena, g, "Bis später! 🎲");
 await jonas.call("PUT", `/messages/${code.id}/reactions/${encodeURIComponent("👍")}`);
 await mira.call("PUT", `/messages/${code.id}/reactions/${encodeURIComponent("👍")}`);
 await lena.call("PUT", `/messages/${code.id}/reactions/${encodeURIComponent("🎉")}`);
+// Lena pins both, so her pin icon has no dot.
+for (const message of [code, rules])
+  await lena.call("PUT", `/channels/${g}/pins/${message.id}`);
 
 await say(tom, games.id, "Neue Runde am Freitag?");
 await say(ada, games.id, "Gerne, ab 19 Uhr.");

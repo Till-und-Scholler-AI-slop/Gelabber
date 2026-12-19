@@ -240,6 +240,7 @@ async fn switch(
         polls: true,
         attachment_removal: true,
         attachment_spoilers: true,
+        pins: true,
     };
     Ok((AppendHeaders(cookies), Json(body)).into_response())
 }

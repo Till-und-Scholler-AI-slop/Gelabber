@@ -72,8 +72,11 @@ crate::strings! {
     permission_manage_channels_hint = "Kategorien und Kanäle anlegen, umbenennen, verschieben und löschen und Kanäle auf Rollen beschränken."
         | "Create, rename, move and delete categories and channels, and limit channels to roles.";
     permission_manage_messages_label = "Nachrichten löschen" | "Delete messages";
-    permission_manage_messages_hint = "Nachrichten anderer löschen und ihre Linkvorschauen entfernen."
-        | "Delete other people’s messages and remove their link previews.";
+    permission_manage_messages_hint = "Nachrichten anderer löschen, ihre Linkvorschauen entfernen und Nachrichten anpinnen."
+        | "Delete other people’s messages, remove their link previews and pin messages.";
+    permission_pin_messages_label = "Nachrichten anpinnen" | "Pin messages";
+    permission_pin_messages_hint = "Nachrichten im Kanal anpinnen und wieder abpinnen."
+        | "Pin and unpin messages in a channel.";
     permission_mention_everyone_label = "@everyone und @here" | "@everyone and @here";
     permission_mention_everyone_hint = "Alle Mitglieder auf einmal erwähnen und benachrichtigen."
         | "Mention and notify every member at once.";

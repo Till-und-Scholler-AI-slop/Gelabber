@@ -193,6 +193,7 @@ describe("the server as a role sees it", () => {
       "manage_server",
       "manage_channels",
       "manage_messages",
+      "pin_messages",
       "moderate_members",
       "create_invites",
     ] as const)

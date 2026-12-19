@@ -52,6 +52,7 @@ pub struct HeaderOut {
     pub search_wide: Option<bool>,
     pub peer_clicked: bool,
     pub bell_clicked: bool,
+    pub pins_clicked: bool,
     /// The close button of a voice channel's chat.
     pub close_clicked: bool,
     /// Where the title ends and the search field starts, and the middle
@@ -61,6 +62,19 @@ pub struct HeaderOut {
     /// The search field's frame.
     pub search_rect: Rect,
     pub mid: f32,
+}
+
+/// The button of the pin list (GEL-116).
+#[derive(Clone, Copy)]
+pub struct PinsButton {
+    /// The list is open.
+    pub on: bool,
+    /// Someone pinned a message since the list was last opened.
+    pub unseen: bool,
+}
+
+pub fn pins_id(channel: uuid::Uuid) -> egui::Id {
+    search_id(channel).with("pins")
 }
 
 pub fn search_id(channel: uuid::Uuid) -> egui::Id {
@@ -76,6 +90,7 @@ pub fn show(
     title: Title,
     members_toggle: bool,
     muted: bool,
+    pins: Option<PinsButton>,
     search: &mut String,
     images: &Images,
 ) -> HeaderOut {
@@ -92,6 +107,7 @@ pub fn show(
         search_wide: None,
         peer_clicked: false,
         bell_clicked: false,
+        pins_clicked: false,
         close_clicked: false,
         title_right: rect.left(),
         search_left: rect.right(),
@@ -105,7 +121,8 @@ pub fn show(
     let gap = if column { 6.0 } else { 10.0 };
     // Right side, from the end: the member toggle, the chat's close
     // button where it covers the stage (the stage's member toggle goes
-    // with the stage, so the chat has one too), the bell, the search.
+    // with the stage, so the chat has one too), the bell, the pin list,
+    // the search.
     let mut right = rect.right() - 12.0;
     let mut take = || {
         let r = Rect::from_min_size(pos2(right - 32.0, mid - 16.0), Vec2::splat(32.0));
@@ -114,8 +131,11 @@ pub fn show(
     };
     let toggle_rect = (members_toggle || close).then(&mut take);
     let close_rect = close.then(&mut take);
-    let bell_rect = Rect::from_min_size(pos2(right - 32.0, mid - 16.0), Vec2::splat(32.0));
-    right -= 32.0 + gap;
+    let bell_rect = take();
+    if let Some(pins) = pins {
+        let button = pins_button(ui, take(), pins, pins_id(channel));
+        out.pins_clicked = button.clicked();
+    }
 
     // The title starts after the channel list's button (`HEADER_LEAD`).
     let lead = if column { -4.0 } else { layout::HEADER_LEAD };
@@ -596,6 +616,24 @@ pub fn members_toggle(ui: &mut Ui, rect: Rect, id: egui::Id) -> egui::Response {
         layout::toggle_members(ui.ctx());
     }
     toggle
+}
+
+fn pins_button(ui: &mut Ui, rect: Rect, pins: PinsButton, id: egui::Id) -> egui::Response {
+    let c = Theme::of(ui.ctx()).c;
+    let button = header_icon(ui, rect, Icon::Pin, 16.0, pins.on, texts::pins_title(), id);
+    if pins.unseen {
+        // `.unread-dot`, 2 in from the corner, with a ring of the page's fill.
+        let center = rect.right_top() + vec2(-6.0, 6.0);
+        ui.painter().circle_filled(center, 6.0, c.bg);
+        ui.painter().circle_filled(center, 4.0, c.accent);
+    }
+    let label = if pins.unseen {
+        texts::pins_title_new()
+    } else {
+        texts::pins_title()
+    };
+    button.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, pins.on, label));
+    button
 }
 
 fn header_icon(

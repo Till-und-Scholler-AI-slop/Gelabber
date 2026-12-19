@@ -42,7 +42,7 @@ use crate::theme::{Theme, corner};
 use crate::widgets::{Avatar, Button, ButtonVariant, Presence, TextField, eased};
 
 /// `PERMISSIONS` of servers/permissions.ts, in canonical order.
-const PERMISSIONS: [(Permission, Text, Text); 18] = [
+const PERMISSIONS: [(Permission, Text, Text); 19] = [
     (
         Permission::Administrator,
         texts::permission_administrator_label,
@@ -77,6 +77,11 @@ const PERMISSIONS: [(Permission, Text, Text); 18] = [
         Permission::ManageMessages,
         texts::permission_manage_messages_label,
         texts::permission_manage_messages_hint,
+    ),
+    (
+        Permission::PinMessages,
+        texts::permission_pin_messages_label,
+        texts::permission_pin_messages_hint,
     ),
     (
         Permission::MentionEveryone,

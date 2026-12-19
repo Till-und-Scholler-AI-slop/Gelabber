@@ -14,12 +14,12 @@ mod context;
 mod delete_question;
 mod draft_field;
 mod draft_look;
-mod edit_files;
 mod emoji;
 pub(crate) mod emoji_codes;
 mod emoji_tone;
 mod emoji_usage;
 mod field_menu;
+mod file_chips;
 mod files;
 pub(crate) mod format_bar;
 mod formatting;
@@ -38,6 +38,7 @@ mod notice;
 pub(crate) mod own_emoji;
 mod pane;
 pub(crate) mod pictures;
+mod pins;
 mod place;
 pub(crate) mod player;
 pub(crate) mod poll;
@@ -481,6 +482,9 @@ struct Conversation {
     /// Delete others' messages and take their reactions off (GEL-149):
     /// `manage_messages` in a server, never in a DM.
     can_moderate: bool,
+    /// Pin and unpin messages (GEL-116): `Server::may_pin` in a server,
+    /// both people in a DM one can write in.
+    can_pin: bool,
     /// `moderate_members` in a server: the message menu bans the author of
     /// a message who is no member any more (GEL-121).
     can_ban: bool,
@@ -586,6 +590,19 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         let from = (!fresh).then(|| here(chat, channel, ui.input(|i| i.time)));
         jump_to(chat, client, channel, id, from);
     }
+    // A server before v0.24 has no pins: no button, no menu entry (remove in
+    // v0.25).
+    let pins = client.http().can_pin().then(|| {
+        let (asked, unseen) = client.with_state(|s| {
+            let pins = s.pins.get(&channel);
+            let asked = pins.is_some() || s.op(&format!("pins:{channel}")).is_some();
+            (asked, pins.is_some_and(|pins| pins.unseen))
+        });
+        if fresh || !asked {
+            client.load_pins(channel);
+        }
+        unseen
+    });
     let me = client
         .with_state(|s| s.me().map(|u| u.id))
         .unwrap_or_default();
@@ -644,6 +661,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         && search_state
             .suggest
             .keys(ui, field, &mut search_state.text, &people);
+    let pins_open = chat.panes.get(&channel).is_some_and(|p| p.pins.is_some())
+        && !search_state.active(ui.input(|i| i.time));
     let title = match &conv.peer {
         Some(peer) => header::Title::Dm {
             name: &peer.name,
@@ -671,6 +690,10 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         // Beside a voice channel's chat the stage's header has the toggle.
         conv.server.is_some() && conv.voice_chat.is_none(),
         conv.muted,
+        pins.map(|unseen| header::PinsButton {
+            on: pins_open,
+            unseen,
+        }),
         &mut search_state.text,
         app.images,
     );
@@ -694,6 +717,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     search_state.read(&people);
     let in_field = ui.memory(|m| m.has_focus(field));
     search_state.ask(head.search_wide, in_field);
+    if head.pins_clicked {
+        search_state.text.clear();
+        let pane = chat.panes.entry(channel).or_default();
+        pane.pins = (!pins_open).then(pins::PinsState::default);
+    }
     if head.bell_clicked {
         chat.requests.push(ChatRequest::Notifications {
             channel,
@@ -886,13 +914,40 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     {
         chat.contexts.remove(&channel);
     }
+    let showing_pins = !searching && pane_state.pins.is_some();
     let in_context = chat
         .contexts
         .get(&channel)
         .is_some_and(|x| x.query.is_some() == searching);
     let mut list_actions = Vec::new();
     let mut context_actions = Vec::new();
-    if in_context {
+    if showing_pins {
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
+        child.set_clip_rect(list_rect.intersect(ui.clip_rect()));
+        let input = pins::PinsInput {
+            client,
+            channel,
+            names: &names,
+            channels: &channels,
+            images: app.images,
+            now,
+            fold: conv.server.is_some(),
+            can_pin: conv.can_pin,
+            spoilers_shown: prefs::get(ui.ctx()).spoilers.shown(conv.can_moderate),
+        };
+        let pane = chat.panes.entry(channel).or_default();
+        let list = pane.pins.get_or_insert_default();
+        match pins::show(&mut child, list_rect, list, &input) {
+            Some(pins::PinsAction::Close) => close_pins(ui, pane, channel),
+            Some(pins::PinsAction::Jump(id)) => {
+                let from = here(chat, channel, ui.input(|i| i.time));
+                jump_to(chat, client, channel, id, Some(from));
+            }
+            Some(pins::PinsAction::Unpin(id)) => client.set_pin(channel, id, false),
+            Some(pins::PinsAction::Reload) => client.load_pins(channel),
+            None => {}
+        }
+    } else if in_context {
         let state = client.state();
         let input = ListInput {
             channel,
@@ -1333,7 +1388,8 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             }
         }
     }
-    // Esc nobody else used marks the conversation read; Shift+Esc the
+    // Esc nobody else used closes the pin list, or marks the conversation
+    // read; Shift+Esc the
     // server, with the menu's notice and its "Rückgängig" (GEL-225). Not
     // while the search hits are shown, as on the web.
     if !overlay_open && !searching {
@@ -1348,6 +1404,10 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             }
         });
         if esc {
+            if showing_pins {
+                close_pins(ui, chat.panes.entry(channel).or_default(), channel);
+                return head.close_clicked || leave;
+            }
             match (shift, conv.server) {
                 (true, Some(server)) => {
                     let name = client
@@ -1369,6 +1429,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     head.close_clicked || leave
 }
 
+/// Back from the pin list, the keyboard on its button.
+fn close_pins(ui: &Ui, pane: &mut PaneState, channel: Uuid) {
+    pane.pins = None;
+    ui.memory_mut(|m| m.request_focus(header::pins_id(channel)));
+}
+
 /// Whether a menu, picker, dialog or popover of the page or over it is open:
 /// it owns the keys.
 fn overlay_open(ctx: &egui::Context, chat: &ChatState, channel: Uuid) -> bool {
@@ -1383,6 +1449,7 @@ fn overlay_open(ctx: &egui::Context, chat: &ChatState, channel: Uuid) -> bool {
             || p.picker.is_some()
             || p.edit_ui.emoji_open
             || p.confirm_delete.is_some()
+            || p.confirm_pin.is_some()
             || p.confirm_end_poll.is_some()
             || p.poll_voters.is_some()
             || p.reactors.is_some()
@@ -1458,7 +1525,10 @@ fn conversation_keys(ui: &Ui, chat: &mut ChatState, channel: Uuid) {
     chat.contexts.remove(&channel);
     let pane = chat.panes.entry(channel).or_default();
     match jump {
-        pane::Jump::FirstUnread => pane.to_unread = true,
+        pane::Jump::FirstUnread => {
+            pane.pins = None;
+            pane.to_unread = true;
+        }
         pane::Jump::Latest => pane.go_latest(),
     }
 }
@@ -1510,6 +1580,8 @@ mod tests_jumps;
 mod tests_links;
 #[cfg(test)]
 mod tests_moderation;
+#[cfg(test)]
+mod tests_pins;
 #[cfg(test)]
 mod tests_polls;
 #[cfg(test)]

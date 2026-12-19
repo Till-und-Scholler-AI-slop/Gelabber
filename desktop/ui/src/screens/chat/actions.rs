@@ -165,7 +165,7 @@ pub(super) fn here(chat: &mut ChatState, channel: Uuid, now: f64) -> place::Plac
     }
 }
 
-/// `jumpTo`: the search closes; a loaded message is scrolled to, one that
+/// `jumpTo`: the search and the pin list close; a loaded message is scrolled to, one that
 /// is not opens in its context. `from`, where the reader was, is where
 /// "Zurück zur vorherigen Stelle" goes back to.
 pub(super) fn jump_to(
@@ -181,6 +181,7 @@ pub(super) fn jump_to(
     if let Some(s) = chat.searches.get_mut(&channel) {
         s.text.clear();
     }
+    chat.panes.entry(channel).or_default().pins = None;
     let loaded = client.with_state(|s| s.messages(channel).is_some_and(|h| h.get(id).is_some()));
     if loaded {
         chat.contexts.remove(&channel);

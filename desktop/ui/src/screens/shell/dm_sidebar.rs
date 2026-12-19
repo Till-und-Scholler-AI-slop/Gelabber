@@ -523,6 +523,7 @@ mod tests {
             api.gateway
                 .push(json!({"op": "y", "s": dm, "c": dm, "u": who, "on": on}));
         };
+        wait_for_label(&mut h, "Jonas");
         let row = h.get_by_label("Jonas").rect();
         // Frames arrive in order: Mara's typing is in before Jonas's.
         typing(WITH_MARA, MARA, true);

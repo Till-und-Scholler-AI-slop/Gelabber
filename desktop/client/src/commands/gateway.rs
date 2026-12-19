@@ -155,6 +155,16 @@ impl Client {
                         message: Box::new(message),
                     });
                 }
+                // An edit or a delete of a message the pin list shows.
+                if event.t != EventKind::C
+                    && let (Some(channel), Some(message)) = (event.c, event.i)
+                    && self.with_state(|s| {
+                        s.view.channel == Some(channel)
+                            && s.pins.get(&channel).is_some_and(|p| p.holds(message))
+                    })
+                {
+                    self.load_pins(channel);
+                }
                 self.schedule_unread_refresh();
                 let tap = self.inner.event_tap.read().clone();
                 if let Some(tap) = tap {
@@ -203,6 +213,11 @@ impl Client {
                 let now = Instant::now();
                 let typing = on.then(|| TypingStyle::from_wire(st));
                 self.write(|s| s.apply_typing(c, u, typing, now));
+            }
+            ServerFrame::Pin { c, .. } => {
+                if self.with_state(|s| s.view.channel == Some(c)) {
+                    self.load_pins(c);
+                }
             }
             ServerFrame::Err { e, s, c } => {
                 self.write(|st| st.gateway_error = Some((e.clone(), s, c)));
@@ -454,6 +469,10 @@ impl Client {
                 .map_or_else(|e| e.is_gone() || e.code() == "server_blocked", |_| true)
         });
         let visible = self.with_state(|s| s.view.channel);
+        // A pin's frame has no number to miss: read them again.
+        if let Some(channel) = visible.filter(|_| self.http().can_pin()) {
+            self.load_pins(channel);
+        }
         self.write(|s| {
             for (id, history) in s.channels.iter_mut() {
                 if Some(*id) != visible && history.loaded {

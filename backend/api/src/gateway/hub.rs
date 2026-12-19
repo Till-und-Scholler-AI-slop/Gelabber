@@ -833,7 +833,9 @@ impl Gateway {
                     })
             }
             ServerFrame::Presence { s, .. } => socket.servers.contains(s),
-            ServerFrame::Typing { c, .. } => socket.topics.contains(&Topic::Channel(*c)),
+            ServerFrame::Typing { c, .. } | ServerFrame::Pin { c, .. } => {
+                socket.topics.contains(&Topic::Channel(*c))
+            }
             _ => true,
         }
     }

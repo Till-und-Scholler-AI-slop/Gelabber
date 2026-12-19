@@ -8,6 +8,7 @@ export type Permission =
   | "manage_server"
   | "manage_channels"
   | "manage_messages"
+  | "pin_messages"
   | "send_messages"
   | "send_files"
   | "join_voice"

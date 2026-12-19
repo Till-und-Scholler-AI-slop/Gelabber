@@ -175,6 +175,7 @@ Every answer of the API (v0.17) carries its request's id in the `x-request-id` h
 | `blocks_full` | 409 | You already block as many people as you can. | v0.11: `auth` `error.blocksFull` |
 | `gif_favourites_full` | 409 | You already have 100 favourite GIFs. Remove one first. | v0.23: `auth` `error.gifFavouritesFull` |
 | `scheduled_full` | 409 | You already have 25 scheduled messages. Send or delete one first. | v0.23 (§6.3a): `chat` `error.scheduledFull` |
+| `pins_full` | 409 | This channel already has 50 pinned messages. Unpin one first. | v0.24 (§6.3b): `chat` `error.pinsFull` |
 | `accounts_full` | 409 | As many accounts as allowed are signed in here. | v0.22 (GEL-281, §2.6): `shell` `accounts.full` |
 | `update_required` | 426 | v0.15 (GEL-419): the desktop app is older than the server supports (§2.4); `message` is in the request's `Accept-Language` (`de` without one), since older apps show it as it is: "Diese Version der Gelabber-App ist zu alt für diesen Server. Bitte lade die neue Version herunter." / "This version of the Gelabber app is too old for this server. Please download the new version." | The app shows one notice "Update nötig" with the download link in place of its pages |
 | `role_hierarchy` | 403 | This role or member is ranked at or above your highest role. | v0.19 (GEL-317, §4.2a): `auth` `error.roleHierarchy` |
@@ -277,7 +278,7 @@ Browser-only machinery that a native client does **not** need: the `localStorage
 
 ### 2.2 Auth endpoints
 
-`SessionResponse` (`auth/mod.rs:178-182`): `{ "user": User | null, "csrf_token": string, "operator": bool, "server_version": string, "polls": true, "attachment_removal": true, "attachment_spoilers": true }`. `polls` (v0.23, GEL-90) says that the server has polls (§6.5); a v0.22 server omits it, and the clients then offer none (remove in v0.24). `attachment_removal` (v0.24, GEL-108) says that an edit takes `remove_attachment_ids` (§6.3); a v0.23 server omits it and ignores the ids, and the desktop app then offers no removal (remove in v0.25). `attachment_spoilers` (v0.24, GEL-112) says the same of the field of that name; without it the desktop app offers no spoiler mark (remove in v0.25). `server_version` (v0.15, GEL-283) is the server's version (`0.15.0`), signed out too; servers older than v0.15 omit it, and the clients then show nothing. The web client offers a reload when it differs from its own version and puts a card in place of the page when it is older than the server's previous minor version; the desktop app says which side has to update when they are more than one minor version apart. `operator` (v0.10) is `true` when the signed-in account is an instance operator (`API_OPERATOR_EMAILS`; with account mail on, only once its address is confirmed); the clients then offer "Betrieb" (§4.6). Servers older than v0.10 omit it: read a missing key as `false`. The `202` register answer has no `operator`.
+`SessionResponse` (`auth/mod.rs:178-182`): `{ "user": User | null, "csrf_token": string, "operator": bool, "server_version": string, "polls": true, "attachment_removal": true, "attachment_spoilers": true, "pins": true }`. `polls` (v0.23, GEL-90) says that the server has polls (§6.5); a v0.22 server omits it, and the clients then offer none (remove in v0.24). `attachment_removal` (v0.24, GEL-108) says that an edit takes `remove_attachment_ids` (§6.3); a v0.23 server omits it and ignores the ids, and the desktop app then offers no removal (remove in v0.25). `attachment_spoilers` (v0.24, GEL-112) says the same of the field of that name; without it the desktop app offers no spoiler mark (remove in v0.25). `pins` (v0.24, GEL-116) says that the server has pinned messages (§6.3b); a v0.23 server omits it, and the desktop app then shows no pin list, menu entry or role switch (remove in v0.25). `server_version` (v0.15, GEL-283) is the server's version (`0.15.0`), signed out too; servers older than v0.15 omit it, and the clients then show nothing. The web client offers a reload when it differs from its own version and puts a card in place of the page when it is older than the server's previous minor version; the desktop app says which side has to update when they are more than one minor version apart. `operator` (v0.10) is `true` when the signed-in account is an instance operator (`API_OPERATOR_EMAILS`; with account mail on, only once its address is confirmed); the clients then offer "Betrieb" (§4.6). Servers older than v0.10 omit it: read a missing key as `false`. The `202` register answer has no `operator`.
 `User` (`auth/user.rs:11-38`, flattened card): see §3.1.
 
 | Method & path | Web caller | Request | Success | Errors |
@@ -666,7 +667,7 @@ Message { "id", "from": "you"|"operators", "text", "created_at", "new": bool }
 
 ### 4.1 Shapes
 
-`Permission` names, in the canonical order the server serialises (`servers/permissions.rs`, `Permission::ALL`): `administrator`, `view_channels`, `manage_server`, `moderate_members`, `create_invites`, `manage_channels`, `manage_messages`, `mention_everyone`, `send_messages`, `send_files`, `add_reactions`, `embed_links`, `read_history`, `join_voice`, `speak`, `camera`, `voice_activity`, `go_live`. Bits: manage_server 1, manage_channels 2, send_messages 4, send_files 8, join_voice 16, go_live 32, manage_messages 64, mention_everyone 128, moderate_members 256, administrator 512, create_invites 1024, add_reactions 2048, embed_links 4096, read_history 8192, speak 16384, camera 32768, voice_activity 65536, view_channels 131072. New server default member mask = `view_channels, create_invites, send_messages, send_files, add_reactions, embed_links, read_history, join_voice, speak, camera, voice_activity, go_live` (261180); migration 0058 gave every existing server `create_invites`, migration 0059 gave every base role `read_history` and every role with `send_messages` `add_reactions` and `embed_links` (custom roles with it also `read_history`), migration 0060 gave `speak`, `camera` and `voice_activity` to every base role and custom role with `join_voice` (GEL-84), migration 0064 gave `view_channels` to every base role and every custom role (GEL-103). Owner always holds all eighteen. Without `view_channels` (from the base role or any custom role) a member sees no channel and no category at all, single-member access included; with it each channel's own list applies. The owner and administrators see every channel. Custom roles created later start without it, like without every other flag. `join_voice` alone lets a member join a voice channel and listen; `speak` lets the microphone be sent, `camera` the camera, and without `voice_activity` the clients open the microphone only by push-to-talk in that server (enforced in the clients only).
+`Permission` names, in the canonical order the server serialises (`servers/permissions.rs`, `Permission::ALL`): `administrator`, `view_channels`, `manage_server`, `moderate_members`, `create_invites`, `manage_channels`, `manage_messages`, `pin_messages`, `mention_everyone`, `send_messages`, `send_files`, `add_reactions`, `embed_links`, `read_history`, `join_voice`, `speak`, `camera`, `voice_activity`, `go_live`. Bits: manage_server 1, manage_channels 2, send_messages 4, send_files 8, join_voice 16, go_live 32, manage_messages 64, mention_everyone 128, moderate_members 256, administrator 512, create_invites 1024, add_reactions 2048, embed_links 4096, read_history 8192, speak 16384, camera 32768, voice_activity 65536, view_channels 131072, pin_messages 262144 (v0.24, GEL-116; no migration gives it to anyone, `manage_messages` includes it). New server default member mask = `view_channels, create_invites, send_messages, send_files, add_reactions, embed_links, read_history, join_voice, speak, camera, voice_activity, go_live` (261180); migration 0058 gave every existing server `create_invites`, migration 0059 gave every base role `read_history` and every role with `send_messages` `add_reactions` and `embed_links` (custom roles with it also `read_history`), migration 0060 gave `speak`, `camera` and `voice_activity` to every base role and custom role with `join_voice` (GEL-84), migration 0064 gave `view_channels` to every base role and every custom role (GEL-103). Owner always holds all nineteen. Without `view_channels` (from the base role or any custom role) a member sees no channel and no category at all, single-member access included; with it each channel's own list applies. The owner and administrators see every channel. Custom roles created later start without it, like without every other flag. `join_voice` alone lets a member join a voice channel and listen; `speak` lets the microphone be sent, `camera` the camera, and without `voice_activity` the clients open the microphone only by push-to-talk in that server (enforced in the clients only).
 
 German labels (`web/src/servers/permissions.ts:6-51`):
 
@@ -675,7 +676,8 @@ German labels (`web/src/servers/permissions.ts:6-51`):
 | view_channels | Kanäle sehen | Ohne dieses Recht sieht man keinen Kanal. Mit ihm gilt der Zugriff jedes Kanals. |
 | manage_server | Server verwalten | Umbenennen, Einladungen, Rollen unter der eigenen ändern. |
 | manage_channels | Kanäle verwalten | Kategorien und Kanäle anlegen, umbenennen, löschen. |
-| manage_messages | Nachrichten löschen | Fremde Nachrichten im Chat löschen. |
+| manage_messages | Nachrichten löschen | Nachrichten anderer löschen, ihre Linkvorschauen entfernen und Nachrichten anpinnen. |
+| pin_messages | Nachrichten anpinnen | Nachrichten im Kanal anpinnen und wieder abpinnen. |
 | mention_everyone | @everyone und @here | Alle Mitglieder auf einmal erwähnen und benachrichtigen. |
 | create_invites | Einladen | Einladungslinks erstellen. Links, die schon da sind, gelten weiter, auch wenn das Recht wegfällt. |
 | send_messages | Nachrichten schreiben | In Textkanälen schreiben. |
@@ -1106,6 +1108,17 @@ A worker looks every second for messages whose time has come and sends them thro
 
 Every change, one by the worker included, sends `{"op":"sc"}` to the account's sockets (protocol-gateway §3).
 
+### 6.3b Pinned messages (v0.24, GEL-116, `messages/pins.rs`)
+
+| Method & path | Request | Success | Errors |
+|---|---|---|---|
+| `GET /api/channels/{id}/pins` | — | `200 {pins: {message: Message, pinned_at: ts}[], unseen: bool}`, the newest pin first, at most 50 | as `GET …/messages`: the list follows the access to the channel |
+| `PUT /api/channels/{id}/pins/{message_id}` | — | `204`, also if it is pinned already | `403` without `pin_messages` or `manage_messages` on a server; in a DM both people may pin, `403 dm_not_allowed` and the request errors as for writing; `404` message not in the channel or not visible to the caller; `409 pins_full` |
+| `DELETE /api/channels/{id}/pins/{message_id}` | — | `204`, also if it is not pinned | as `PUT`, without `pins_full` |
+| `PUT /api/channels/{id}/pins/seen` | — | `204`; the pins there are now seen on every device | as `GET` |
+
+`unseen`: someone else pinned a message since the account last called `…/pins/seen` (never called: any pin by someone else). The clients show it as a dot on the pin icon. Deleting a message removes its pin. A message only its sender sees (GEL-21) can be pinned by its sender; the other side sees neither message nor pin, and it does not count towards their 50. Changes go out as `pin` (protocol-gateway §3).
+
 ### 6.4 Search and context (`messages/search.rs`, `messages/workflows.rs`; web `messages/search.ts`)
 
 | Method & path | Request | Success | Errors |
@@ -1437,6 +1450,9 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | DELETE | /api/messages/{id}/reactions/{emoji}/users/{user_id}, /api/messages/{id}/reactions/{emoji}/all | yes | 6 (v0.20) |
 | GET, PUT, DELETE | /api/messages/{id}/poll/votes/{idx} | yes | 6.5 (v0.23) |
 | POST | /api/messages/{id}/poll/end | yes | 6.5 (v0.23) |
+| GET | /api/channels/{id}/pins | yes | 6.3b (v0.24) |
+| PUT, DELETE | /api/channels/{id}/pins/{message_id} | yes | 6.3b (v0.24) |
+| PUT | /api/channels/{id}/pins/seen | yes | 6.3b (v0.24) |
 | GET | /api/channels/{id}/messages/search | yes | 6.4 |
 | GET | /api/servers/{id}/messages/search, /api/dms/messages/search | yes | 6.4 (v0.24) |
 | GET | /api/channels/{id}/messages/{message_id}/context | yes | 6.4 |

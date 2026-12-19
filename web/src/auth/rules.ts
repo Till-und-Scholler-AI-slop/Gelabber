@@ -731,6 +731,8 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.gifFavouritesFull");
     case "scheduled_full":
       return translate(chat, "error.scheduledFull");
+    case "pins_full":
+      return translate(chat, "error.pinsFull");
     case "accounts_full":
       return translate(auth, "error.accountsFull");
     case "role_hierarchy":

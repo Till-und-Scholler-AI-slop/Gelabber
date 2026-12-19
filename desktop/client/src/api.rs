@@ -1406,6 +1406,24 @@ impl Http {
             .await
     }
 
+    /// The pinned messages of a conversation (GEL-116).
+    pub async fn pins(&self, channel: Uuid) -> Result<Pins> {
+        self.get(&format!("/channels/{channel}/pins")).await
+    }
+
+    /// Pins the message (`on`) or takes its pin away.
+    pub async fn set_pin(&self, channel: Uuid, message: Uuid, on: bool) -> Result<()> {
+        let method = if on { Method::PUT } else { Method::DELETE };
+        self.send_empty(method, &format!("/channels/{channel}/pins/{message}"))
+            .await
+    }
+
+    /// The pin list was opened: its dot goes on every device.
+    pub async fn mark_pins_seen(&self, channel: Uuid) -> Result<()> {
+        self.send_empty(Method::PUT, &format!("/channels/{channel}/pins/seen"))
+            .await
+    }
+
     pub async fn add_reaction(&self, id: Uuid, emoji: &str) -> Result<Message> {
         self.send_empty(
             Method::PUT,

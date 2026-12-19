@@ -46,6 +46,7 @@ macro_rules! message_columns {
 
 mod inbox;
 pub mod mentions;
+pub mod pins;
 pub mod polls;
 pub mod reactions;
 pub mod replies;
@@ -93,6 +94,7 @@ use self::validate::Cursor;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .merge(pins::router())
         .merge(polls::router())
         .merge(reactions::router())
         .route(
@@ -2008,6 +2010,16 @@ impl MessagingChannel {
         }
     }
 
+    /// Pinning has its own flag, which `manage_messages` includes (GEL-116);
+    /// in a DM both people pin.
+    pub(crate) fn require_pin(&self) -> Result<(), ApiError> {
+        match self {
+            Self::Server { member, .. } if member.can(Permission::ManageMessages) => Ok(()),
+            Self::Server { member, .. } => member.require(Permission::PinMessages),
+            Self::Dm { .. } => Ok(()),
+        }
+    }
+
     /// Whether links in the caller's messages get previews (GEL-329).
     pub(crate) fn embeds_links(&self) -> bool {
         match self {
@@ -2133,6 +2145,7 @@ macro_rules! readable_by {
         concat!("(NOT m.sender_only OR m.author_id = $", $n, ")")
     };
 }
+pub(crate) use readable_by;
 
 /// SQL condition: message `m` was written at or after the moment bound at
 /// `$n` (a nullable `timestamptz`, [`MessagingChannel::history_from`]):

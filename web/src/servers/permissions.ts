@@ -1,8 +1,8 @@
-// The eighteen coarse flags (issue #4, `moderate_members` since v0.10,
+// The nineteen coarse flags (issue #4, `moderate_members` since v0.10,
 // `administrator` since GEL-319, `create_invites` since GEL-327,
 // `add_reactions`, `embed_links` and `read_history` since GEL-329, `speak`,
 // `camera` and `voice_activity` since GEL-84, `view_channels` since
-// GEL-103), in the API's canonical order, with the key of the copy the
+// GEL-103, `pin_messages` since GEL-116), in the API's canonical order, with the key of the copy the
 // settings page shows (`serverSettings` `permission.<key>.label` / `.hint`).
 // Mirrors `backend/api/src/servers/permissions.rs`.
 
@@ -16,6 +16,7 @@ export const PERMISSIONS = [
   { id: "create_invites", key: "createInvites" },
   { id: "manage_channels", key: "manageChannels" },
   { id: "manage_messages", key: "manageMessages" },
+  { id: "pin_messages", key: "pinMessages" },
   { id: "mention_everyone", key: "mentionEveryone" },
   { id: "send_messages", key: "sendMessages" },
   { id: "send_files", key: "sendFiles" },
@@ -67,6 +68,10 @@ export function seesChannels(
 ): boolean {
   return can(server, "view_channels") || can(server, "administrator");
 }
+
+/** Who pins and unpins messages (GEL-116); deleting them includes it. */
+export const mayPin = (server: Pick<Server, "role" | "permissions">) =>
+  can(server, "pin_messages") || can(server, "manage_messages");
 
 /** Who may pause joins to the server and resume them (GEL-157). */
 export const mayPauseJoins = (server: Pick<Server, "role" | "permissions">) =>

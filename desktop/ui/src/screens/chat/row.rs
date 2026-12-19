@@ -15,7 +15,7 @@ use super::attachments::{self, Media, MediaAction, Previews};
 use super::content::{self, ContentAction, Laid, Mentions};
 use super::draft_field::DraftField;
 use super::draft_look::{Draft, Names};
-use super::edit_files::EditFiles;
+use super::file_chips::{FileChips, Purpose};
 use super::mentions;
 use super::message_keys::MessageKey;
 use super::own_emoji::OwnEmoji;
@@ -317,7 +317,7 @@ pub struct RowLayout {
     /// The top of the line with "Abbrechen", for a send that waits.
     cancel: Option<f32>,
     edit: Option<(f32, f32)>,
-    edit_files: Option<EditFiles>,
+    edit_files: Option<FileChips>,
 }
 
 /// Vertical stacking with CSS margin collapsing between siblings.
@@ -474,7 +474,11 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         let files = cx
             .edit_files
             .filter(|_| !msg.attachments.is_empty())
-            .map(|edit| EditFiles::layout(ui, &msg.attachments, edit, cx.can_mark, column));
+            .map(|edit| {
+                let can_mark = cx.can_mark;
+                let purpose = Purpose::Edit { edit, can_mark };
+                FileChips::layout(ui, &msg.attachments, purpose, column)
+            });
         let chips = files.as_ref().map_or(0.0, |files| 6.0 + files.height());
         // Form: margin-top 4, gap 6, then the actions line: its buttons
         // (padding 4, 12px/1.5) make it 26 tall; an error line above it.
@@ -1610,7 +1614,7 @@ fn paint_editor(
     cx: &RowCx,
     rect: Rect,
     edit: Editing,
-    files: Option<&EditFiles>,
+    files: Option<&FileChips>,
     names: Names,
     actions: &mut Vec<RowAction>,
 ) {
@@ -1642,7 +1646,8 @@ fn paint_editor(
     let mut line = rect.bottom() + 6.0;
     if let Some(files) = files {
         let at = pos2(rect.left(), line);
-        files.paint(ui, cx.images, at, edit_id, &mut edit.ui.files);
+        files.paint(ui, cx.images, at);
+        files.controls(ui, at, edit_id, &mut edit.ui.files);
         line += files.height() + 6.0;
     }
     if let Some(error) = error {

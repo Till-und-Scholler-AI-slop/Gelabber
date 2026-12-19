@@ -161,6 +161,15 @@ pub(super) fn overlays(
         let can_react = conv.can_react;
         let can_edit = mine && conv.can_send && message.text_editable();
         let can_delete = (mine || conv.can_moderate) && !conv.preview;
+        // Whether it is pinned, where this account may change that; a line
+        // the server wrote is not offered.
+        let pinned = if conv.can_pin {
+            client
+                .with_state(|s| s.pins.get(&channel).map(|pins| pins.holds(id)))
+                .filter(|pinned| *pinned || message.system.is_none())
+        } else {
+            None
+        };
         let can_report = !mine && !conv.preview;
         // To the server's moderators: server channels only (GEL-136).
         let can_flag = can_report && conv.server.is_some();
@@ -194,6 +203,7 @@ pub(super) fn overlays(
                 flag: can_flag,
                 ban: ban_server.is_some(),
                 delete: can_delete,
+                pinned,
                 mark_unread: !conv.preview,
             },
         );
@@ -372,6 +382,8 @@ pub(super) fn overlays(
                     let text = written(&message, conv);
                     clipboard::copy_message(&ctx, &text, app.toasts);
                 }
+                MenuChoice::Entry(MenuEntry::Pin) => pane.confirm_pin = Some(id),
+                MenuChoice::Entry(MenuEntry::Unpin) => client.set_pin(channel, id, false),
                 MenuChoice::Entry(MenuEntry::MarkUnread) => {
                     pane.hold = Some(super::hold::UnreadHold::begin(pane.at_latest));
                     client.mark_unread(channel, id);
@@ -422,6 +434,7 @@ pub(super) fn overlays(
     let pane = chat.panes.entry(channel).or_default();
 
     super::delete_question::show(&ctx, client, pane, me, names, channels);
+    super::pins::question(&ctx, client, pane, channel, names, channels);
 
     let own = OwnEmoji {
         list: &conv.emoji,
@@ -714,6 +727,9 @@ pub(super) enum MenuEntry {
     CopyText,
     /// The message's own address (GEL-310).
     CopyMessageLink,
+    /// For the whole conversation (GEL-116).
+    Pin,
+    Unpin,
     /// The conversation unread from this message on (GEL-225).
     MarkUnread,
     /// Someone else's message to the operator (GEL-131).
@@ -760,6 +776,8 @@ impl MenuEntry {
                 (Icon::Link, texts::menu_copy_message_link())
             }
             Self::CopyMessageLink => (Icon::Link, texts::place_link_copy()),
+            Self::Pin => (Icon::Pin, texts::menu_pin()),
+            Self::Unpin => (Icon::Pin, texts::menu_unpin()),
             Self::MarkUnread => (Icon::EyeOff, texts::menu_mark_unread()),
             Self::Report => (Icon::Warning, texts::menu_report()),
             Self::Flag => (Icon::Warning, texts::menu_flag()),
@@ -786,6 +804,8 @@ pub(super) struct MenuRights {
     pub flag: bool,
     pub ban: bool,
     pub delete: bool,
+    /// Whether the message is pinned; `None` where it cannot be changed.
+    pub pinned: Option<bool>,
     /// Anything but a preview of the server as a role (GEL-110).
     pub mark_unread: bool,
 }
@@ -807,6 +827,8 @@ pub(super) fn menu_entries(target: &row::MenuTarget, rights: MenuRights) -> Vec<
         (rights.reactions, MenuEntry::ViewReactions),
         (rights.text, MenuEntry::CopyText),
         (true, MenuEntry::CopyMessageLink),
+        (rights.pinned == Some(false), MenuEntry::Pin),
+        (rights.pinned == Some(true), MenuEntry::Unpin),
         (rights.mark_unread, MenuEntry::MarkUnread),
         (rights.flag, MenuEntry::Flag),
         (rights.report, MenuEntry::Report),

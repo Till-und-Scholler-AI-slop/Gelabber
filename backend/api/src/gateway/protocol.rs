@@ -748,6 +748,9 @@ pub enum ServerFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         st: Option<u8>,
     },
+    /// A message was pinned or unpinned in a channel or DM (GEL-116).
+    #[serde(rename = "pin")]
+    Pin { s: Uuid, c: Uuid, m: Uuid, on: bool },
     /// The account's notification settings changed on some device: fetch
     /// them again. Only to that account's own sockets.
     #[serde(rename = "ns")]
@@ -1176,7 +1179,7 @@ impl ServerFrame {
     }
 }
 
-/// Owned presence/typing payload on Redis Pub/Sub. Separate from
+/// Owned presence, typing or pin payload on Redis Pub/Sub. Separate from
 /// [`ServerFrame`] so we do not deserialize the `'static` `err` variant.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op")]
@@ -1201,6 +1204,8 @@ pub enum LiveFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         st: Option<u8>,
     },
+    #[serde(rename = "pin")]
+    Pin { s: Uuid, c: Uuid, m: Uuid, on: bool },
 }
 
 /// News of a friend or message request for its popup (GEL-242), on `fr`
@@ -1356,6 +1361,7 @@ impl From<LiveFrame> for ServerFrame {
         match frame {
             LiveFrame::Presence { s, u, st, snap } => Self::Presence { s, u, st, snap },
             LiveFrame::Typing { s, c, u, on, st } => Self::Typing { s, c, u, on, st },
+            LiveFrame::Pin { s, c, m, on } => Self::Pin { s, c, m, on },
         }
     }
 }

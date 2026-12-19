@@ -2,6 +2,7 @@
 
 import { createContext } from "react";
 import { type SendAttempt } from "../messages/pending.ts";
+import type { Message } from "../messages/types.ts";
 import type { PaletteColor } from "../servers/types.ts";
 
 // Shows an answered message: in the list when it is loaded, else in its
@@ -21,6 +22,13 @@ export const FlagsToModerators = createContext(false);
 /** The address of the pane's conversation (`appLinks.conversationPath`),
  * which a message's copied link is built on; none outside a pane. */
 export const ConversationPath = createContext<string | null>(null);
+
+/** The pins of the conversation (GEL-116) and how to change one; none where
+ * the user may not, or until they are known. */
+export const Pinning = createContext<{
+  pinned: ReadonlySet<string>;
+  set: (message: Message, on: boolean) => void;
+} | null>(null);
 
 /** Bans the author of a message who is no member of the server any more
  * (GEL-121): the moderator's, in a server channel; none elsewhere. */

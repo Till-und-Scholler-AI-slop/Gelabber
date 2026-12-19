@@ -25,10 +25,11 @@ pub struct Preview {
 /// The flags that only open management tools. A preview leaves them out,
 /// so nothing in it can change the server: it shows the member's view,
 /// not the role's tools.
-const MANAGEMENT: [Permission; 5] = [
+const MANAGEMENT: [Permission; 6] = [
     Permission::ManageServer,
     Permission::ManageChannels,
     Permission::ManageMessages,
+    Permission::PinMessages,
     Permission::ModerateMembers,
     Permission::CreateInvites,
 ];
