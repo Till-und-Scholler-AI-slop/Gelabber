@@ -1,7 +1,7 @@
 // Unsent messages per account and conversation. The text and what it answers
 // survive a restart of the app for a week (GEL-342); attached files and GIFs
 // only live in this tab, and so does a reply without a text.
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import { inferContentType, isImageType } from "./rules.ts";
 import { accountsHere } from "../auth/accountsHere.ts";
 import { scopeGeneration, stampHolds } from "../auth/scope.ts";
@@ -239,13 +239,16 @@ export function bindDraftAccount(next: string | null): void {
 
 export function useChatDraft(userId: string, channelId: string) {
   const generation = scopeGeneration();
-  const [draft, setLocal] = useState(() => loadDraft(userId, channelId));
+  // Also what changes it from elsewhere: a message scheduled from it.
+  const load = () => loadDraft(userId, channelId);
+  const draft = useSyncExternalStore(subscribeDrafts, load, load);
   const update = useCallback(
     (patch: Partial<Draft>) => {
       if (!stampHolds({ userId, generation })) return;
-      const next = { ...loadDraft(userId, channelId), ...patch };
-      saveDraft(userId, channelId, next);
-      setLocal(next);
+      saveDraft(userId, channelId, {
+        ...loadDraft(userId, channelId),
+        ...patch,
+      });
     },
     [userId, generation, channelId],
   );

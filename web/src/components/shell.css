@@ -49,6 +49,12 @@
   flex-shrink: 0;
   color: var(--lr-danger);
 }
+.shell-menu-detail {
+  flex-shrink: 0;
+  margin-left: var(--lr-space-3);
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
+}
 .shell-menu-item.is-danger,
 .shell-menu-item.is-danger > svg {
   color: var(--lr-danger);

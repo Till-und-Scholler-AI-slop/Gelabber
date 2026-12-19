@@ -11,6 +11,7 @@ import type {
 } from "../api/client.ts";
 import { translate } from "../i18n/catalog.ts";
 import { auth } from "../i18n/catalogs/auth.ts";
+import { chat } from "../i18n/catalogs/chat.ts";
 import {
   formatDate,
   formatRelative,
@@ -544,6 +545,10 @@ export function fieldMessage(
       return field === "until"
         ? translate(auth, "fieldError.untilPast")
         : labelled(field, "fieldError.invalid");
+    case "too_soon":
+      return translate(chat, "schedule.tooSoon");
+    case "too_late":
+      return translate(chat, "schedule.tooLate");
     case "reserved":
       return translate(auth, "fieldError.nameReserved");
     case "too_common":
@@ -714,6 +719,8 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.blocksFull");
     case "gif_favourites_full":
       return translate(auth, "error.gifFavouritesFull");
+    case "scheduled_full":
+      return translate(chat, "error.scheduledFull");
     case "accounts_full":
       return translate(auth, "error.accountsFull");
     case "role_hierarchy":

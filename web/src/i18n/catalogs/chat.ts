@@ -239,6 +239,56 @@ export const chat = defineCatalog(
     "upload.aborted": "Der Upload wurde abgebrochen.",
     "upload.failed": "Der Upload ist fehlgeschlagen.",
 
+    // Scheduled messages (GEL-96): the menu at the send button, the dialog
+    // with the time, the line above the composer and the list.
+    "schedule.open": "Planen…",
+    "schedule.menu": "Nachricht planen",
+    "schedule.inHour": "In 1 Stunde",
+    "schedule.tomorrow": "Morgen um 9:00",
+    "schedule.monday": "Montag um 9:00",
+    "schedule.pick": "Datum und Uhrzeit wählen…",
+    "schedule.confirm": "Planen",
+    "schedule.moveTitle": "Nachricht verschieben",
+    "schedule.move": "Verschieben",
+    "schedule.when": "Datum und Uhrzeit",
+    "schedule.tooSoon":
+      "Wähle eine Zeit, die mindestens eine Minute in der Zukunft liegt.",
+    "schedule.tooLate": "Du kannst höchstens 30 Tage im Voraus planen.",
+    "schedule.noGif": "Ein GIF lässt sich nicht planen.",
+    "schedule.waiting": {
+      one: "{count} Nachricht geplant",
+      other: "{count} Nachrichten geplant",
+    },
+    // Apart from "{count} Nachricht nicht gesendet" of a normal send.
+    "schedule.failedCount": {
+      one: "Geplant: {count} Nachricht konnte nicht gesendet werden",
+      other: "Geplant: {count} Nachrichten konnten nicht gesendet werden",
+    },
+    "schedule.title": "Geplante Nachrichten",
+    "schedule.empty": "Keine geplanten Nachrichten.",
+    "schedule.isReply": "Antwort",
+    "schedule.goneDm": "Gelöschte Unterhaltung",
+    "schedule.today": "Heute, {time}",
+    "schedule.tomorrowAt": "Morgen, {time}",
+    "schedule.sendNow": "Jetzt senden",
+    "schedule.deleteTitle": "Geplante Nachricht löschen?",
+    "schedule.deleteMessage": "Sie wird nicht gesendet.",
+    "schedule.gone": "Die Nachricht wurde inzwischen gesendet oder gelöscht.",
+    "schedule.failed": "Konnte nicht gesendet werden: {reason}",
+    "schedule.reason.noAccess":
+      "Du hast keinen Zugriff mehr auf diese Unterhaltung.",
+    "schedule.reason.noPermission": "Du durftest dort nicht schreiben.",
+    "schedule.reason.blocked": "Du hast diese Person blockiert.",
+    "schedule.reason.messageRequest":
+      "Deine Nachrichtenanfrage wurde noch nicht angenommen.",
+    "schedule.reason.accountInactive":
+      "Dein Konto war zu dieser Zeit nicht aktiv.",
+    "schedule.reason.files": "Eine Datei fehlt oder ist nicht erlaubt.",
+    "schedule.reason.tooLate": "Der Server war zu lange nicht erreichbar.",
+    "schedule.reason.rejected": "Der Server hat sie abgelehnt.",
+    "error.scheduledFull":
+      "Du hast schon 25 geplante Nachrichten. Sende oder lösche zuerst eine.",
+
     // Attachments and the picture viewer.
     "attachment.download": "Herunterladen",
     "attachment.downloadStarted": "Download gestartet",
@@ -642,6 +692,51 @@ export const chat = defineCatalog(
     "upload.timedOut": "The upload took too long and was cancelled.",
     "upload.aborted": "The upload was cancelled.",
     "upload.failed": "The upload failed.",
+    "schedule.open": "Schedule…",
+    "schedule.menu": "Schedule message",
+    "schedule.inHour": "In 1 hour",
+    "schedule.tomorrow": "Tomorrow at 9:00",
+    "schedule.monday": "Monday at 9:00",
+    "schedule.pick": "Pick date and time…",
+    "schedule.confirm": "Schedule",
+    "schedule.moveTitle": "Reschedule message",
+    "schedule.move": "Reschedule",
+    "schedule.when": "Date and time",
+    "schedule.tooSoon": "Choose a time at least one minute from now.",
+    "schedule.tooLate": "You can schedule up to 30 days ahead.",
+    "schedule.noGif": "A GIF cannot be scheduled.",
+    "schedule.waiting": {
+      one: "{count} message scheduled",
+      other: "{count} messages scheduled",
+    },
+    "schedule.failedCount": {
+      one: "Scheduled: {count} message could not be sent",
+      other: "Scheduled: {count} messages could not be sent",
+    },
+    "schedule.title": "Scheduled messages",
+    "schedule.empty": "No scheduled messages.",
+    "schedule.isReply": "Reply",
+    "schedule.goneDm": "Deleted conversation",
+    "schedule.today": "Today, {time}",
+    "schedule.tomorrowAt": "Tomorrow, {time}",
+    "schedule.sendNow": "Send now",
+    "schedule.deleteTitle": "Delete scheduled message?",
+    "schedule.deleteMessage": "It will not be sent.",
+    "schedule.gone": "The message was sent or deleted in the meantime.",
+    "schedule.failed": "Could not be sent: {reason}",
+    "schedule.reason.noAccess":
+      "You no longer have access to this conversation.",
+    "schedule.reason.noPermission": "You were not allowed to write there.",
+    "schedule.reason.blocked": "You have blocked this person.",
+    "schedule.reason.messageRequest":
+      "Your message request has not been accepted yet.",
+    "schedule.reason.accountInactive":
+      "Your account was not active at that time.",
+    "schedule.reason.files": "A file is missing or not allowed.",
+    "schedule.reason.tooLate": "The server was unavailable for too long.",
+    "schedule.reason.rejected": "The server refused it.",
+    "error.scheduledFull":
+      "You already have 25 scheduled messages. Send or delete one first.",
 
     "attachment.download": "Download",
     "attachment.downloadStarted": "Download started",

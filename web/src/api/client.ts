@@ -35,6 +35,10 @@ export type FieldCode =
   | "not_member"
   /** A time that has to lie ahead, such as a measure's end (GEL-176). */
   | "past"
+  /** A scheduled message's time under a minute or over 30 days ahead
+   * (GEL-96). */
+  | "too_soon"
+  | "too_late"
   /** A name only the operators' conversation may carry: one ending in
    * "(Operator)" (GEL-191). */
   | "reserved"
@@ -116,6 +120,8 @@ export type ApiErrorCode =
   | "blocks_full"
   /** The account keeps as many GIFs as it may (GEL-351). */
   | "gif_favourites_full"
+  /** As many scheduled messages as an account may have (GEL-96). */
+  | "scheduled_full"
   | "accounts_full"
   | "role_hierarchy"
   | "permission_not_held"
@@ -582,6 +588,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set<ApiErrorCode>([
   "dm_closed",
   "blocks_full",
   "gif_favourites_full",
+  "scheduled_full",
   "accounts_full",
   "role_hierarchy",
   "permission_not_held",
