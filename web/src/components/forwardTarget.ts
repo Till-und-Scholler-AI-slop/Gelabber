@@ -13,6 +13,8 @@ export type ForwardTarget = {
   excerpt: string;
   /** It has files: a target has to take them. */
   files: boolean;
+  /** Nothing but text goes into a message request. */
+  textOnly: boolean;
 };
 
 export const useForwardTarget = create<{ target: ForwardTarget | null }>(

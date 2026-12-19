@@ -50,8 +50,8 @@ export type FieldCode =
   | "count"
   /** A vote after the end of its poll (GEL-90). */
   | "ended"
-  /** A poll, a line of the server's own, or a message of a direct message
-   * that is closed to the user (GEL-151). */
+  /** A poll, a line of the server's own, a message only its author reads, or
+   * one of a direct message that is closed to the user (GEL-151). */
   | "not_forwardable";
 
 export type FieldErrors = Partial<Record<string, FieldCode>>;

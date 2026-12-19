@@ -1769,14 +1769,18 @@ describe("forwarding (GEL-151)", () => {
 
   it("opens the dialog for someone else's message too", async () => {
     onTestFinished(() => useForwardTarget.setState({ target: null }));
-    const menu = await openMenu(message, { mine: false, canSend: false });
+    const menu = await openMenu(
+      { ...message, content: "Um **acht** bei ||Mia||" },
+      { mine: false, canSend: false },
+    );
     await menu.getByRole("menuitem", { name: "Weiterleiten" }).click();
     expect(useForwardTarget.getState().target).toEqual({
       id: "m1",
       path: "/s/s1/c/c1",
       author: "Ada",
-      excerpt: "Treffen wir uns um acht?",
+      excerpt: "Um acht bei ▒▒▒",
       files: false,
+      textOnly: true,
     });
   });
 

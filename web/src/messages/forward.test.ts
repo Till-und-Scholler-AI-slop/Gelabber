@@ -55,6 +55,7 @@ const offered = (
     latest: new Map(Object.entries(latest)),
     userId: "u1",
     files,
+    textOnly: !files,
   }).map((entry) => entry.target.channelId);
 
 it("lists the conversation with the newest message first", () => {

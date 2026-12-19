@@ -34,8 +34,8 @@ const NO_BADGES = new Map<string, never>();
 
 /**
  * The conversations the user writes in, and sends files in if `files`, the
- * one with the newest message first. `latest` is each one's newest message
- * by its order.
+ * one with the newest message first; a message request only if `textOnly`.
+ * `latest` is each one's newest message by its order.
  */
 export function forwardConversations({
   servers,
@@ -44,6 +44,7 @@ export function forwardConversations({
   latest,
   userId,
   files,
+  textOnly,
 }: {
   servers: readonly Server[];
   details: readonly ServerDetail[];
@@ -51,6 +52,7 @@ export function forwardConversations({
   latest: ReadonlyMap<string, number>;
   userId: string;
   files: boolean;
+  textOnly: boolean;
 }): Conversation[] {
   const writable = new Set<string>();
   for (const dm of dms)
@@ -58,7 +60,7 @@ export function forwardConversations({
       !dm.blocked &&
       !dm.peer.deleted &&
       (!dm.request ||
-        (!dm.request.incoming && dm.request.remaining > 0 && !files))
+        (!dm.request.incoming && dm.request.remaining > 0 && textOnly))
     )
       writable.add(dm.id);
   for (const server of details) {

@@ -478,11 +478,6 @@ function MessageRowContent({
   /** As its editor shows it, and every emoji of a server as `:name:`. */
   const readable = (content: string) =>
     readableEmoji(fromWire(content, members, roles, channels), serverEmoji);
-  /** What a dialog about the message quotes of it. */
-  const quote = () =>
-    plainLine(message) ??
-    (readable(message.content) ||
-      message.attachments.map(attachmentLabel).join(", "));
   const copy = async () => {
     const text = message.poll
       ? message.content
@@ -512,8 +507,11 @@ function MessageRowContent({
                     id: message.id,
                     path: conversation,
                     author: authorName,
-                    excerpt: quote() || (gif ? "GIF" : ""), // i18n-ok
+                    excerpt:
+                      excerpt ||
+                      message.attachments.map(attachmentLabel).join(", "),
                     files: message.attachments.length > 0,
+                    textOnly: message.attachments.length === 0 && !gif,
                   })
               : undefined,
           edit: showEdit ? startEdit : undefined,
@@ -541,7 +539,10 @@ function MessageRowContent({
                   kind: "flag",
                   id: message.id,
                   author: { id: message.author.id, name: authorName },
-                  excerpt: quote(),
+                  excerpt:
+                    plainLine(message) ??
+                    (readable(message.content) ||
+                      message.attachments.map(attachmentLabel).join(", ")),
                 })
             : undefined,
           report: canReport

@@ -8,12 +8,15 @@ const sent = vi.hoisted(() => ({
   posts: [] as Post[],
   /** Answers for the next posts, in order; an accepted one after them. */
   failures: [] as (Error | null)[],
+  /** The posts answer once this is done. */
+  held: Promise.resolve(),
 }));
 vi.mock("../api/client.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/client.ts")>()),
   api: async (path: string, options?: { body: Post["body"] }) => {
     if (!options?.body) return [];
     sent.posts.push({ path, body: options.body });
+    await sent.held;
     const failure = sent.failures.shift();
     if (failure) throw failure;
     return {
@@ -59,10 +62,12 @@ vi.mock("../dms/queries.ts", async (importOriginal) => {
 
 import { ApiError } from "../api/client.ts";
 import { ForwardDialog } from "./ForwardDialog.tsx";
+import { clearToasts, useToasts } from "./toasts.ts";
 
 beforeEach(() => {
   sent.posts = [];
   sent.failures = [];
+  clearToasts();
 });
 
 async function open() {
@@ -76,6 +81,7 @@ async function open() {
           author: "Ada",
           excerpt: "Treffen um acht",
           files: false,
+          textOnly: true,
         }}
         onClose={onClose}
       />
@@ -161,6 +167,25 @@ it("keeps what failed with its reason and sends only that again", async () => {
     },
     comment,
   ]);
+});
+
+it("sends on after it was closed and tells what failed", async () => {
+  sent.failures = [null, new ApiError("forbidden", 403, "")];
+  const { screen, onClose, pick } = await open();
+  for (const name of ["Mia", "Tom", "Ben"]) await pick(name);
+  let answer = () => {};
+  sent.held = new Promise((resolve) => (answer = resolve));
+  await send().click();
+  await vi.waitFor(() => expect(sent.posts).toHaveLength(1));
+  await screen.unmount();
+  answer();
+  await vi.waitFor(() => expect(sent.posts).toHaveLength(3));
+  await vi.waitFor(() =>
+    expect(useToasts.getState().toasts.map((toast) => toast.message)).toEqual([
+      expect.stringMatching(/^Tom: /),
+    ]),
+  );
+  expect(onClose).not.toHaveBeenCalled();
 });
 
 it("copies the message's link", async () => {

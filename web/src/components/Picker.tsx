@@ -21,7 +21,6 @@ export type PickerOption<T> = {
   /** In a list where several can be picked: whether this one is. Picking it
    * again takes it back. */
   checked?: boolean;
-  /** Cannot be picked now. */
   disabled?: boolean;
 };
 

@@ -39,7 +39,7 @@ import { Picker, type PickerOption } from "./Picker.tsx";
 import { EntryIcon } from "./QuickSwitcher.tsx";
 import { rankEntries } from "./quickSwitch.ts";
 import { SubmitButton } from "./SubmitButton.tsx";
-import { notify } from "./toasts.ts";
+import { notify, notifyError } from "./toasts.ts";
 import { Button } from "./ui/Button.tsx";
 import { fieldDescription } from "./ui/fieldDescription.ts";
 import { FormField } from "./ui/FormField.tsx";
@@ -72,6 +72,8 @@ export function ForwardDialog({
   );
 }
 
+type Chosen = { to: Conversation; delivery: Delivery };
+
 const nameOf = (entry: Conversation) =>
   entry.kind === "text" ? `#${entry.label}` : entry.label;
 
@@ -85,14 +87,12 @@ function ForwardForm({
   const t = useT(chat);
   const client = useQueryClient();
   const commentId = useId();
-  const conversations = useConversations(target.files);
+  const conversations = useConversations(target);
   const [query, setQuery] = useState("");
-  const [chosen, setChosen] = useState<
-    { to: Conversation; delivery: Delivery }[]
-  >([]);
+  const [chosen, setChosen] = useState<Chosen[]>([]);
   const [comment, setComment] = useState("");
   const [sending, setSending] = useState(false);
-  // Closed while it sends: what is not on its way yet stays unsent.
+  // Closed while it sends: the rest still goes, and a toast says what failed.
   const closed = useRef(false);
   useEffect(() => {
     closed.current = false;
@@ -102,6 +102,11 @@ function ForwardForm({
   }, []);
 
   const full = chosen.length >= MAX_FORWARD_TARGETS;
+  const failureOf = ({ to, delivery }: Chosen) =>
+    t(delivery.forwarded ? "forward.commentFailed" : "forward.failed", {
+      name: nameOf(to),
+      reason: delivery.error ?? "",
+    });
   const isChosen = (entry: Conversation) =>
     chosen.some(({ to }) => to.id === entry.id);
   const drop = (entry: Conversation) =>
@@ -138,7 +143,6 @@ function ForwardForm({
     const stamp = takeStamp();
     let left = chosen;
     for (const { to, delivery } of chosen) {
-      if (closed.current) return;
       const rest = await deliver(client, stamp, target.id, text, delivery);
       left = left.flatMap((row) =>
         row.to.id !== to.id ? [row] : rest ? [{ to, delivery: rest }] : [],
@@ -146,9 +150,11 @@ function ForwardForm({
       setChosen(left);
     }
     setSending(false);
-    if (left.length > 0) return;
-    notify(t("forward.done"));
-    if (!closed.current) onClose();
+    if (left.length === 0) {
+      notify(t("forward.done"));
+      if (!closed.current) onClose();
+    } else if (closed.current)
+      for (const row of left) notifyError(new Error(failureOf(row)));
   };
 
   return (
@@ -212,13 +218,10 @@ function ForwardForm({
         />
       </FormField>
       <ul role="alert" className="forward-failures">
-        {chosen.map(({ to, delivery }) =>
-          delivery.error ? (
-            <li key={to.id} className="ui-field-error">
-              {t(
-                delivery.forwarded ? "forward.commentFailed" : "forward.failed",
-                { name: nameOf(to), reason: delivery.error },
-              )}
+        {chosen.map((row) =>
+          row.delivery.error ? (
+            <li key={row.to.id} className="ui-field-error">
+              {failureOf(row)}
             </li>
           ) : null,
         )}
@@ -245,7 +248,7 @@ function ForwardForm({
 
 /** Where the message can go, the conversation with the newest message
  * first. */
-function useConversations(files: boolean): Conversation[] {
+function useConversations({ files, textOnly }: ForwardTarget): Conversation[] {
   const userId = useUserId();
   const { data: servers } = useServers();
   const details = useServerDetails((servers ?? []).map((server) => server.id));
@@ -262,7 +265,8 @@ function useConversations(files: boolean): Conversation[] {
         ),
         userId,
         files,
+        textOnly,
       }),
-    [servers, details, dms, read, userId, files],
+    [servers, details, dms, read, userId, files, textOnly],
   );
 }
