@@ -63,7 +63,7 @@ export const createMessage = (
     method: "POST",
     body: {
       ...(gif
-        ? { content: "", gif: { slug: gif.slug, query: gif.query } }
+        ? { content, gif: { slug: gif.slug, query: gif.query } }
         : {
             content,
             attachment_ids: attachmentIds,

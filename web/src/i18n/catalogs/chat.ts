@@ -125,6 +125,7 @@ export const chat = defineCatalog(
     "composer.attachmentsLabel": "Anhänge",
     "composer.removeFileLabel": "{name} entfernen",
     "composer.removeFile": "Anhang entfernen",
+    "composer.removeGif": "GIF entfernen",
     // The × on the note naming the files left out (GEL-8).
     "composer.dismissFileError": "Hinweis schließen",
     "composer.attachFile": "Datei anhängen",
@@ -139,6 +140,14 @@ export const chat = defineCatalog(
     "composer.insertEmoji": "Emoji einfügen",
     "composer.sendGif": "GIF senden",
     "composer.gifsOff": "GIFs sind auf dieser Instanz ausgeschaltet.",
+    // A GIF and files do not go in one message (GEL-351): on the GIF button,
+    // and where files were to join a GIF.
+    "composer.gifWithFiles": "Ein GIF geht nicht zusammen mit Dateien.",
+    "composer.filesWithGif":
+      "Dateien gehen nicht zusammen mit einem GIF. Entferne zuerst das GIF.",
+    // "Bearbeiten" on an unsent message whose GIF or files have no room.
+    "composer.takeBackBlocked":
+      "Sende oder entferne zuerst, was hier angehängt ist.",
     "composer.send": "Senden",
     "composer.charsLeft": {
       one: "{count} Zeichen übrig",
@@ -296,6 +305,25 @@ export const chat = defineCatalog(
     "gif.gridLabel": "GIF-Auswahl",
     "gif.loadingMore": "Lädt …",
     "gif.more": "Weitere GIFs anzeigen",
+    // The picker with an empty search (GEL-351).
+    "gif.favourites": "Favoriten",
+    "gif.allFavourites": "Alle {count} Favoriten anzeigen",
+    "gif.fewerFavourites": "Weniger anzeigen",
+    "gif.topics": "Themen",
+    "gif.trendingTitle": "Angesagt",
+    // The word on a topic's tile is also the search it runs.
+    "gif.topicHello": "Hallo",
+    "gif.topicLol": "lol",
+    "gif.topicLove": "Liebe",
+    "gif.topicYes": "Ja",
+    "gif.topicNo": "Nein",
+    "gif.topicThanks": "Danke",
+    "gif.topicParty": "Party",
+    "gif.topicSad": "Traurig",
+    // `label` is "GIF: <title>"; pressed while the GIF is a favourite.
+    "gif.starLabel": "{label}, Favorit",
+    "gif.star": "Zu Favoriten hinzufügen",
+    "gif.unstar": "Aus Favoriten entfernen",
     "gif.loading": "GIFs werden geladen …",
     "gif.rateLimited":
       "Zu viele GIF-Anfragen. Bitte in {seconds} s noch einmal versuchen.",
@@ -473,6 +501,7 @@ export const chat = defineCatalog(
     "composer.attachmentsLabel": "Attachments",
     "composer.removeFileLabel": "Remove {name}",
     "composer.removeFile": "Remove attachment",
+    "composer.removeGif": "Remove GIF",
     "composer.dismissFileError": "Dismiss note",
     "composer.attachFile": "Attach file",
     "format.label": "Format text",
@@ -486,6 +515,10 @@ export const chat = defineCatalog(
     "composer.insertEmoji": "Insert emoji",
     "composer.sendGif": "Send GIF",
     "composer.gifsOff": "GIFs are switched off on this instance.",
+    "composer.gifWithFiles": "A GIF can’t go together with files.",
+    "composer.filesWithGif":
+      "Files can’t go together with a GIF. Remove the GIF first.",
+    "composer.takeBackBlocked": "Send or remove what is attached here first.",
     "composer.send": "Send",
     "composer.charsLeft": {
       one: "{count} character left",
@@ -626,6 +659,22 @@ export const chat = defineCatalog(
     "gif.gridLabel": "GIF picker",
     "gif.loadingMore": "Loading…",
     "gif.more": "Show more GIFs",
+    "gif.favourites": "Favourites",
+    "gif.allFavourites": "Show all {count} favourites",
+    "gif.fewerFavourites": "Show fewer",
+    "gif.topics": "Topics",
+    "gif.trendingTitle": "Trending",
+    "gif.topicHello": "Hello",
+    "gif.topicLol": "lol",
+    "gif.topicLove": "Love",
+    "gif.topicYes": "Yes",
+    "gif.topicNo": "No",
+    "gif.topicThanks": "Thanks",
+    "gif.topicParty": "Party",
+    "gif.topicSad": "Sad",
+    "gif.starLabel": "{label}, favourite",
+    "gif.star": "Add to favourites",
+    "gif.unstar": "Remove from favourites",
     "gif.loading": "Loading GIFs…",
     "gif.rateLimited": "Too many GIF requests. Try again in {seconds} s.",
     "gif.quota":

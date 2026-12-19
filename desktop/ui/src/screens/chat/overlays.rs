@@ -144,7 +144,7 @@ pub(super) fn overlays(
         };
         let mine = message.author.id == me;
         let can_react = conv.can_react;
-        let can_edit = mine && conv.can_send && message.gif.is_none();
+        let can_edit = mine && conv.can_send && message.text_editable();
         let can_delete = (mine || conv.can_moderate) && !conv.preview;
         let can_report = !mine && !conv.preview;
         // To the server's moderators: server channels only (GEL-136).
@@ -580,13 +580,22 @@ pub(super) fn overlays(
     let open = chat.composers.get(&channel).is_some_and(|c| c.gif_open);
     if open {
         match gif::show(&ctx, client, app.images, &mut chat.gif) {
-            Some(Some(pick)) => {
+            Some(Some(picked)) => {
+                // A server before v0.23 takes a GIF only on its own; remove
+                // in v0.24.
+                let takes_text =
+                    client.with_state(|s| s.gifs.as_ref().is_some_and(|g| g.favourites));
                 let composer = chat.composers.entry(channel).or_default();
                 composer.gif_open = false;
-                let reply = composer.reply.take().map(super::composer::Replying::sent);
                 composer.focus = true;
-                client.send_gif(channel, pick, reply);
-                chat.panes.entry(channel).or_default().to_latest = true;
+                if takes_text && composer.holds_gifs() {
+                    composer.gif = Some(picked);
+                    composer.set_file_error(None);
+                } else {
+                    let reply = composer.reply.take().map(super::composer::Replying::sent);
+                    client.send_gif(channel, "", picked, reply);
+                    chat.panes.entry(channel).or_default().to_latest = true;
+                }
                 chat.gif = Default::default();
             }
             Some(None) => {

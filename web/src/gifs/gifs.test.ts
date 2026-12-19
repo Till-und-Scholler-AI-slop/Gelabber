@@ -8,7 +8,7 @@ import {
 } from "../messages/pending.ts";
 import { sendMessageAttempt } from "../messages/queries.ts";
 import { asGif, type Gif } from "../messages/types.ts";
-import { gifBox, gifLabel, gifMediaUrl, gifPage } from "./api.ts";
+import { favouriteOf, gifBox, gifLabel, gifMediaUrl, gifPage } from "./api.ts";
 
 const gif: Gif = {
   provider: "klipy",
@@ -92,6 +92,15 @@ describe("gif helpers", () => {
     expect(gifLabel({ title: "" })).toBe("GIF");
   });
 
+  it("knows a favourite by Klipy's lasting name", () => {
+    const kept = [gif, { ...gif, slug: "a--b" }];
+    expect(favouriteOf(kept, { slug: "hello-hi-662" })).toBe(gif);
+    expect(favouriteOf(kept, { slug: "hello-hi-662--kgmD1VZja" })).toBe(gif);
+    // A name that only looks like one with a search's token.
+    expect(favouriteOf(kept, { slug: "a--b" })?.slug).toBe("a--b");
+    expect(favouriteOf(kept, { slug: "a" })).toBeUndefined();
+  });
+
   it("accepts only whole GIFs from live events", () => {
     expect(asGif(gif)).toEqual(gif);
     expect(asGif({ ...gif, still: null, title: undefined })).toEqual({
@@ -122,14 +131,14 @@ describe("gif helpers", () => {
 });
 
 describe("sending a GIF", () => {
-  it("shows it at once and posts only the slug and query", async () => {
+  it("shows it at once and posts its text, slug and query", async () => {
     routes((key) =>
       key === "POST /api/channels/c/messages"
         ? json(201, {
             id: "server-1",
             channel_id: "c",
             author,
-            content: "",
+            content: "Schau mal",
             created_at: "2026-09-28T00:00:00Z",
             edited_at: null,
             attachments: [],
@@ -143,19 +152,19 @@ describe("sending a GIF", () => {
     );
     await login(user.email, "password");
     const sending = sendMessageAttempt("c", author, {
-      content: "draft text stays out",
+      content: "Schau mal",
       gif: { slug: gif.slug, query: "hallo", gif },
     });
     const pending = usePendingMessages.getState().byChannel.c ?? [];
     expect(pending[0]?.gif).toEqual(gif);
-    expect(pending[0]?.content).toBe("");
+    expect(pending[0]?.content).toBe("Schau mal");
     const message = await sending;
     expect(message.gif?.slug).toBe(gif.slug);
     const post = calls.find(
       (call) => call.key === "POST /api/channels/c/messages",
     );
     expect(post?.body).toEqual({
-      content: "",
+      content: "Schau mal",
       gif: { slug: gif.slug, query: "hallo" },
       nonce: expect.any(String),
     });

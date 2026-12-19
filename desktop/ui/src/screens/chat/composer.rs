@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use egui::{Color32, Rect, Sense, Stroke, StrokeKind, TextBuffer, Ui, Vec2, pos2, vec2};
-use gelabber_client::{ApiError, MessageContext, OutgoingFile};
+use gelabber_client::{ApiError, MessageContext, OutgoingFile, PickedGif};
 use gelabber_i18n::chat as texts;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -17,6 +17,7 @@ use super::files;
 use super::mentions::Member;
 use super::suggest::{self, Suggestion, Took};
 use crate::icons::{self, Icon};
+use crate::images::Images;
 use crate::task::Pending;
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
@@ -39,6 +40,8 @@ pub struct ComposerState {
     /// Asks the server for the message a stored draft answers.
     pub reply_check: Option<ReplyCheck>,
     pub files: Vec<OutgoingFile>,
+    /// The GIF that goes with the text (GEL-351): one, and never with files.
+    pub gif: Option<PickedGif>,
     /// The files left out last, and why (`fileError`).
     pub file_error: Option<String>,
     /// When the note's time (`FILE_NOTE_SECS`) last started; `None` starts
@@ -76,6 +79,40 @@ impl ComposerState {
     pub fn set_file_error(&mut self, error: Option<String>) {
         self.file_error = error;
         self.file_error_since = None;
+    }
+
+    /// A picked GIF waits here for its text: there is some, or a GIF waits
+    /// already. With an empty composer it is sent at once.
+    pub fn holds_gifs(&self) -> bool {
+        self.gif.is_some() || !self.draft.trim().is_empty()
+    }
+
+    /// "Bearbeiten" on an unsent message: it comes back after anything
+    /// written since. Not, with a note why, when its GIF or files have no
+    /// room beside what is attached here, which must not be lost.
+    pub fn take_back(
+        &mut self,
+        text: String,
+        files: Vec<OutgoingFile>,
+        gif: Option<PickedGif>,
+    ) -> bool {
+        let blocked = match gif {
+            Some(_) => self.gif.is_some() || !self.files.is_empty(),
+            None => !files.is_empty() && self.gif.is_some(),
+        };
+        if blocked {
+            self.set_file_error(Some(texts::composer_take_back_blocked().to_owned()));
+            return false;
+        }
+        self.draft = if self.draft.trim().is_empty() {
+            text
+        } else {
+            format!("{}\n{text}", self.draft)
+        };
+        self.files.extend(files);
+        self.gif = gif.or(self.gif.take());
+        self.focus = true;
+        true
     }
 
     /// Inserts `text` at the caret (emoji picker). `focus`: the draft takes
@@ -151,6 +188,7 @@ pub struct ComposerInput<'a> {
     pub preview: bool,
     pub can_send_files: bool,
     pub gifs: Gifs,
+    pub images: &'a Images,
     pub members: &'a [Member],
     pub me: Option<Uuid>,
     pub keywords: bool,
@@ -230,6 +268,7 @@ pub enum ComposerAction {
         text: String,
         reply: Option<gelabber_client::ReplyTo>,
         files: Vec<OutgoingFile>,
+        gif: Option<Box<PickedGif>>,
     },
     Typing(String),
     StopTyping,
@@ -363,6 +402,8 @@ pub fn height(
     }
     if !state.files.is_empty() {
         field += 10.0 + chips_height(state.chip_rows);
+    } else if state.gif.is_some() {
+        field += 10.0 + chips_height(1);
     }
     field += suggest::list_height(suggestions_for(ctx, state, input).len());
     let mut h = field + input.bottom;
@@ -915,6 +956,14 @@ pub fn show(
             ui.ctx().request_repaint();
         }
         fy += 10.0 + chips_height(rows);
+    } else if let Some(picked) = &state.gif {
+        let top = pos2(field.left() + 11.0, fy + 10.0);
+        if gif_chip(ui, input.images, picked, top, field.width() - 22.0, edit_id) {
+            state.gif = None;
+            state.set_file_error(None);
+            state.focus = true;
+        }
+        fy += 10.0 + chips_height(1);
     }
     // The suggestions, inside the field above the row.
     let list = suggestions_for(ui.ctx(), state, input);
@@ -990,7 +1039,7 @@ pub fn show(
     let ctx = ui.ctx().clone();
     let disabled = |state: &ComposerState| {
         remaining(&ctx, state, input) < 0
-            || (state.draft.trim().is_empty() && state.files.is_empty())
+            || (state.draft.trim().is_empty() && state.files.is_empty() && state.gif.is_none())
     };
     let mut submit = false;
     if focused {
@@ -1148,7 +1197,14 @@ pub fn show(
         state.emoji_open = true;
     }
     if let Some(r) = gif_rect {
-        let on = input.gifs == Gifs::On;
+        let blocked = if input.gifs == Gifs::Off {
+            Some(texts::composer_gifs_off())
+        } else if !state.files.is_empty() {
+            Some(texts::composer_gif_with_files())
+        } else {
+            None
+        };
+        let on = blocked.is_none();
         // Off, still in the focus order, so the reason can be read.
         let sense = if on {
             Sense::click()
@@ -1176,13 +1232,12 @@ pub fn show(
             },
         );
         label.paint(ui.painter(), r.center() - label.size() / 2.0);
-        if on {
-            Tooltip::new(texts::composer_send_gif()).on_hover(&resp, Side::Above);
+        if let Some(reason) = blocked {
+            resp.ctx
+                .accesskit_node_builder(resp.id, |node| node.set_description(reason));
+            Tooltip::new(reason).on_hover_or_focus(&resp, Side::Above);
         } else {
-            resp.ctx.accesskit_node_builder(resp.id, |node| {
-                node.set_description(texts::composer_gifs_off());
-            });
-            Tooltip::new(texts::composer_gifs_off()).on_hover_or_focus(&resp, Side::Above);
+            Tooltip::new(texts::composer_send_gif()).on_hover(&resp, Side::Above);
         }
         if resp.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
             crate::widgets::focus_ring_edge(ui.painter(), r, 7.0, &theme);
@@ -1238,6 +1293,7 @@ pub fn show(
             text: draft_to_wire(ui.ctx(), &state.draft, input.members, &state.picked),
             reply: state.reply.take().map(Replying::sent),
             files: std::mem::take(&mut state.files),
+            gif: state.gif.take().map(Box::new),
         });
         state.draft.clear();
         state.set_file_error(None);
@@ -1264,7 +1320,7 @@ pub fn show(
         let at = pos2(right - 6.0 - block.width(), field.bottom() + 4.0);
         block.paint(ui.painter(), at);
         // Over the limit the draft can go as message.txt (GEL-185).
-        if left_chars < 0 && input.can_send_files {
+        if left_chars < 0 && input.can_send_files && state.gif.is_none() {
             let label = texts::composer_attach_as_text_file();
             let style = style.weight(600.0);
             let link = Block::single(ui, label, style, c.text);
@@ -1391,6 +1447,10 @@ pub fn show(
             });
         }
     }
+    if state.gif.is_some() && !sources.is_empty() {
+        sources.clear();
+        state.set_file_error(Some(texts::composer_files_with_gif().to_owned()));
+    }
     // Read (and a picture encoded) on a worker: a large file must not stop
     // the window, and one over the limit is not read at all.
     if !sources.is_empty() {
@@ -1404,7 +1464,10 @@ pub fn show(
     while let Some(done) = state.loading.first().and_then(|l| l.lock().take()) {
         state.loading.remove(0);
         let (next, mut notes) = done;
-        if let Some(note) = files::add_files(&mut state.files, next, input.limits) {
+        // Attached while the files were being read.
+        if state.gif.is_some() {
+            notes = vec![texts::composer_files_with_gif().to_owned()];
+        } else if let Some(note) = files::add_files(&mut state.files, next, input.limits) {
             notes.push(note);
         }
         state.set_file_error((!notes.is_empty()).then(|| notes.join(" ")));
@@ -1412,6 +1475,63 @@ pub fn show(
         ui.ctx().request_repaint();
     }
     actions
+}
+
+/// The GIF that goes with the text, as a chip at `min` at most `width`
+/// wide; whether its × was clicked.
+fn gif_chip(
+    ui: &mut Ui,
+    images: &Images,
+    picked: &PickedGif,
+    min: egui::Pos2,
+    width: f32,
+    id: egui::Id,
+) -> bool {
+    let c = Theme::of(ui.ctx()).c;
+    let label = picked
+        .gif
+        .as_ref()
+        .map_or_else(|| "GIF".to_owned(), super::gif::label);
+    let name = Block::single(ui, &label, TextStyle::new(13.0, 600.0, 1.5), c.text);
+    let w = (8.0 + 40.0 + 10.0 + name.width() + 4.0 + 26.0 + 12.0)
+        .min(300.0)
+        .min(width);
+    let r = Rect::from_min_size(min, vec2(w, 56.0));
+    ui.painter().rect_filled(r, corner(7.0), c.surface);
+    let thumb = Rect::from_min_size(r.min + Vec2::splat(8.0), Vec2::splat(40.0));
+    if let Some(gif) = &picked.gif {
+        let playing = !crate::screens::settings::prefs::get(ui.ctx()).reduced_motion;
+        super::gif::paint_picture(ui, images, gif, thumb, 5.0, playing, Color32::WHITE);
+    }
+    let close = Rect::from_min_size(
+        pos2(r.right() - 12.0 - 26.0, r.center().y - 13.0),
+        Vec2::splat(26.0),
+    );
+    name.paint(
+        &ui.painter()
+            .with_clip_rect(r.with_max_x(close.left() - 4.0)),
+        pos2(thumb.right() + 10.0, r.center().y - name.height() / 2.0),
+    );
+    let resp = ui.interact(close, id.with("remove-gif"), Sense::click());
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Button,
+            true,
+            texts::composer_remove_file_label(&label),
+        )
+    });
+    if resp.hovered() {
+        ui.painter().circle_filled(close.center(), 13.0, c.hover);
+    }
+    icons::paint_centered(
+        ui.painter(),
+        Icon::Close,
+        close,
+        14.0,
+        if resp.hovered() { c.text } else { c.muted },
+    );
+    Tooltip::new(texts::composer_remove_gif()).on_hover(&resp, Side::Above);
+    resp.clicked()
 }
 
 /// The chips' height in `rows` rows, 8 apart.
@@ -1484,6 +1604,7 @@ mod tests {
                     preview: false,
                     can_send_files,
                     gifs: Gifs::Unknown,
+                    images: crate::images::tests::none(),
                     members,
                     me: None,
                     keywords: false,
@@ -1546,6 +1667,87 @@ mod tests {
         let mut harness = composer_gifs(&state, Gifs::Unknown);
         harness.run_steps(2);
         assert!(harness.query_by_label("GIF senden").is_none());
+    }
+
+    fn picked() -> PickedGif {
+        PickedGif {
+            pick: gelabber_client::GifPick {
+                slug: "katze".into(),
+                query: String::new(),
+            },
+            gif: None,
+        }
+    }
+
+    /// GEL-351: a message takes files or a GIF, and each side says so.
+    #[test]
+    fn files_and_a_gif_do_not_go_together() {
+        let state = std::cell::RefCell::new(ComposerState {
+            files: vec![files::text_file("Liste")],
+            ..Default::default()
+        });
+        let mut harness = composer_gifs(&state, Gifs::On);
+        harness.run_steps(2);
+        let gif = harness.get_by_role_and_label(egui::accesskit::Role::Button, "GIF senden");
+        assert!(gif.accesskit_node().is_disabled());
+        assert_eq!(
+            gif.accesskit_node().description().as_deref(),
+            Some("Ein GIF geht nicht zusammen mit Dateien.")
+        );
+        gif.click();
+        harness.run_steps(2);
+        assert!(!state.borrow().gif_open);
+        drop(harness);
+
+        let dir = temp_dir("gif-and-files");
+        let path = dir.join("liste.txt");
+        std::fs::write(&path, "Liste").expect("write");
+        let state = std::cell::RefCell::new(ComposerState {
+            gif: Some(picked()),
+            ..Default::default()
+        });
+        let mut harness = composer_gifs(&state, Gifs::On);
+        harness
+            .input_mut()
+            .dropped_files
+            .push(std::sync::Arc::new(Dropped(path)));
+        harness.run_steps(2);
+        let _ = std::fs::remove_dir_all(&dir);
+        let state = state.borrow();
+        assert!(state.files.is_empty() && state.loading.is_empty());
+        assert!(state.gif.is_some());
+        assert_eq!(
+            state.file_error.as_deref(),
+            Some("Dateien gehen nicht zusammen mit einem GIF. Entferne zuerst das GIF.")
+        );
+    }
+
+    /// "Bearbeiten" on an unsent message never loses what is attached.
+    #[test]
+    fn a_message_comes_back_only_where_its_gif_or_files_have_room() {
+        let file = || vec![files::text_file("Liste")];
+        let mut state = ComposerState {
+            draft: "Neu".into(),
+            ..Default::default()
+        };
+        assert!(state.take_back("Alt".into(), Vec::new(), Some(picked())));
+        assert_eq!(state.draft, "Neu\nAlt");
+        assert_eq!(state.gif, Some(picked()));
+        for (files, gif) in [(file(), None), (Vec::new(), Some(picked()))] {
+            assert!(!state.take_back("Noch eins".into(), files, gif));
+            assert_eq!(state.draft, "Neu\nAlt");
+            assert!(state.file_error.is_some());
+        }
+        // Text alone has room beside the GIF, which stays.
+        assert!(state.take_back("Mehr".into(), Vec::new(), None));
+        assert_eq!(state.gif, Some(picked()));
+        let mut state = ComposerState {
+            files: file(),
+            ..Default::default()
+        };
+        assert!(!state.take_back(String::new(), Vec::new(), Some(picked())));
+        assert!(state.take_back(String::new(), file(), None));
+        assert_eq!(state.files.len(), 2);
     }
 
     /// Steps until the files being read are in.
@@ -1765,6 +1967,7 @@ mod tests {
                     preview: false,
                     can_send_files: true,
                     gifs: Gifs::Unknown,
+                    images: crate::images::tests::none(),
                     members: &members,
                     me: None,
                     keywords: false,
@@ -2274,6 +2477,7 @@ mod tests {
             preview: false,
             can_send_files: true,
             gifs: Gifs::Unknown,
+            images: crate::images::tests::none(),
             members,
             me: None,
             keywords: false,

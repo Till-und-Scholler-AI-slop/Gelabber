@@ -111,6 +111,14 @@ crate::strings! {
     format_quote = "Zitat" | "Quote";
     composer_insert_emoji = "Emoji einfügen" | "Insert emoji";
     composer_send_gif = "GIF senden" | "Send GIF";
+    composer_gif_with_files = "Ein GIF geht nicht zusammen mit Dateien." | "A GIF can’t go together with files.";
+    composer_files_with_gif = "Dateien gehen nicht zusammen mit einem GIF. Entferne zuerst das GIF."
+        | "Files can’t go together with a GIF. Remove the GIF first.";
+    /// "Bearbeiten" on an unsent message whose GIF or files have no room
+    /// beside what the composer holds.
+    composer_take_back_blocked = "Sende oder entferne zuerst, was hier angehängt ist."
+        | "Send or remove what is attached here first.";
+    composer_remove_gif = "GIF entfernen" | "Remove GIF";
     composer_gifs_off = "GIFs sind auf dieser Instanz ausgeschaltet." | "GIFs are switched off on this instance.";
     composer_send = "Senden" | "Send";
     composer_attach_as_text_file = "Als Textdatei anhängen" | "Attach as text file";
@@ -212,6 +220,23 @@ crate::strings! {
     gif_failed = "GIFs konnten nicht geladen werden." | "Couldn’t load GIFs.";
     gif_more_failed = "Weitere GIFs konnten nicht geladen werden." | "Couldn’t load more GIFs.";
     gif_none = "Keine GIFs gefunden." | "No GIFs found.";
+    // Favourites and topics (GEL-351).
+    gif_favourites = "Favoriten" | "Favourites";
+    gif_fewer_favourites = "Weniger anzeigen" | "Show fewer";
+    gif_topics = "Themen" | "Topics";
+    gif_trending_title = "Angesagt" | "Trending";
+    /// The topics: the word is the search it runs.
+    gif_topic_hello = "Hallo" | "Hello";
+    gif_topic_lol = "lol" | "lol";
+    gif_topic_love = "Liebe" | "Love";
+    gif_topic_yes = "Ja" | "Yes";
+    gif_topic_no = "Nein" | "No";
+    gif_topic_thanks = "Danke" | "Thanks";
+    gif_topic_party = "Party" | "Party";
+    gif_topic_sad = "Traurig" | "Sad";
+    gif_star = "Zu Favoriten hinzufügen" | "Add to favourites";
+    gif_unstar = "Aus Favoriten entfernen" | "Remove from favourites";
+    gif_star_failed = "Der Favorit wurde nicht gespeichert." | "Couldn’t save the favourite.";
 
     // Search in a conversation, and a found message in its context.
     search_label = "Nachrichten suchen" | "Search messages";
@@ -730,6 +755,22 @@ pub fn gif_animation_label(label: &str) -> String {
     match get() {
         Locale::De => format!("{label}, Animation"),
         Locale::En => format!("{label}, animation"),
+    }
+}
+
+/// "Alle {count} Favoriten anzeigen".
+pub fn gif_all_favourites(count: u64) -> String {
+    match get() {
+        Locale::De => format!("Alle {count} Favoriten anzeigen"),
+        Locale::En => format!("Show all {count} favourites"),
+    }
+}
+
+/// "{label}, Favorit", a star's accessible name.
+pub fn gif_star_label(label: &str) -> String {
+    match get() {
+        Locale::De => format!("{label}, Favorit"),
+        Locale::En => format!("{label}, favourite"),
     }
 }
 

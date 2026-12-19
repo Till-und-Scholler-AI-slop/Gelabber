@@ -446,7 +446,7 @@ Rust: `backend/api/src/messages/mod.rs:64-108`; TS: `web/src/messages/types.ts:5
 | `id` | uuid | |
 | `channel_id` | uuid | |
 | `author` | `{id: uuid, name: string, avatar_url: string\|null}` | |
-| `content` | string | empty for a GIF. As this socket's user reads it: the author of a message they edited for themselves under a block (v0.13, GEL-21) reads their own text on every event of it, everyone else the shared one; `edited_at`, the alt texts and `previews` (only those of links in the text read) likewise |
+| `content` | string | empty for a GIF alone or files alone. As this socket's user reads it: the author of a message they edited for themselves under a block (v0.13, GEL-21) reads their own text on every event of it, everyone else the shared one; `edited_at`, the alt texts and `previews` (only those of links in the text read) likewise |
 | `created_at` | RFC 3339 (µs precision) | |
 | `edited_at` | RFC 3339 \| `null` | |
 | `revision` | i64 | |

@@ -1719,11 +1719,7 @@ pub fn paint_gif(
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let response = ui.interact(rect, id.with("gif"), Sense::click());
-    let label = if gif.title.is_empty() {
-        "GIF".to_owned()
-    } else {
-        texts::attachment_gif_title(&gif.title)
-    };
+    let label = super::gif::label(gif);
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::Role::Button, true, texts::gif_animation_label(&label))
     });

@@ -41,9 +41,9 @@ import {
   validateAttachmentSet,
   validateContent,
 } from "../messages/rules.ts";
-import { type GifPick } from "../gifs/api.ts";
+import { gifLabel, type GifPick } from "../gifs/api.ts";
 import { useGifStatus } from "../gifs/queries.ts";
-import GifPicker from "./GifPicker.tsx";
+import GifPicker, { GifImage } from "./GifPicker.tsx";
 import { capByPane, sizeByDraft, type DraftHeight } from "./composerHeight.ts";
 import { enterSends } from "./composerEnter.ts";
 import {
@@ -79,6 +79,7 @@ import { Button } from "./ui/Button.tsx";
 import { Switch } from "./ui/Switch.tsx";
 import { FieldShell } from "./ui/FieldShell.tsx";
 import { Textarea } from "./ui/Textarea.tsx";
+import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { useFormatting } from "./useFormatting.tsx";
 import { useMediaQuery } from "./useMediaQuery.ts";
 import { useFileNote } from "./useFileNote.ts";
@@ -141,6 +142,8 @@ export function Composer({
   const limits = useAttachmentLimits(author?.id ?? "");
   const draft = savedDraft.text;
   const files = savedDraft.files;
+  const attachedGif = savedDraft.gif;
+  const reducedMotion = useReducedMotion();
   const setDraft = (text: string) => updateDraft({ text });
   const setFiles = (files: File[]) => updateDraft({ files });
   // The files left out last, and why (GEL-8: it does not stay for good).
@@ -152,6 +155,11 @@ export function Composer({
   // Hidden until the server answers; switched off, the button says so
   // (GEL-219).
   const gifsOff = gifs.data?.enabled === false;
+  const gifBlocked = gifsOff
+    ? t("composer.gifsOff")
+    : files.length > 0
+      ? t("composer.gifWithFiles")
+      : undefined;
   const replyTarget = useReplyTarget(channelId);
   useReplyCheck(channelId);
   const replied = replyTarget?.original;
@@ -256,14 +264,17 @@ export function Composer({
   const wire = emojiCodes.convert(
     toWire(draft, members, roles, suggestions.picked),
   );
-  const error = draft.length === 0 ? null : validateContent(wire);
   const remaining = CONTENT_MAX - Array.from(normalisedLength(wire)).length;
   const emptyText = draft.trim().length === 0;
+  const error =
+    draft.length === 0 || (emptyText && attachedGif)
+      ? null
+      : validateContent(wire);
   // One offer at a time: the paste just held back, else the draft.
   const offer =
     longPaste !== null
       ? "paste"
-      : error === "too_long" && canSendFiles
+      : error === "too_long" && canSendFiles && !attachedGif
         ? "draft"
         : null;
   const disabled =
@@ -271,7 +282,7 @@ export function Composer({
     !author ||
     Boolean(error) ||
     Boolean(files.length > 0 && !canSendFiles) ||
-    (emptyText && files.length === 0);
+    (emptyText && files.length === 0 && !attachedGif);
 
   /** Add files to the composer's files: empty and invalid ones are left
    *  out, and so is whatever would go over the message's limits. One note
@@ -279,6 +290,11 @@ export function Composer({
    *  Returns the files the draft holds now. */
   const addFiles = (next: File[], folders = 0): File[] => {
     fileNote.close();
+    if (attachedGif) {
+      if (next.length > 0 || folders > 0)
+        fileNote.show(t("composer.filesWithGif"));
+      return files;
+    }
     let kept = [...files];
     const notes: string[] = folders > 0 ? [t("composer.folder")] : [];
     const over = new Map<string, string[]>();
@@ -383,9 +399,14 @@ export function Composer({
   const submit = () => {
     if (disabled) return;
     const text = wire;
-    send.mutate({ content: text, files, replyTo: replyTarget });
+    send.mutate({
+      content: text,
+      files,
+      gif: attachedGif,
+      replyTo: replyTarget,
+    });
     onSent();
-    updateDraft({ text: "", files: [], reply: undefined });
+    updateDraft({ text: "", files: [], gif: undefined, reply: undefined });
     fileNote.close();
     setPasted(null);
     onDraftStop?.();
@@ -399,9 +420,17 @@ export function Composer({
     submit,
   );
 
-  const sendGif = (pick: GifPick) => {
+  const pickGif = (pick: GifPick) => {
     setGifOpen(false);
     if (!canSend || !author) return;
+    // A server before v0.23 takes a GIF only on its own; remove in v0.24.
+    const takesText = gifs.data?.favourites === true;
+    if (takesText && (!emptyText || attachedGif)) {
+      updateDraft({ gif: pick });
+      fileNote.close();
+      composerInput.current?.focus();
+      return;
+    }
     send.mutate({ content: "", gif: pick, replyTo: replyTarget });
     onSent();
     setReplyTarget(channelId, null);
@@ -411,10 +440,19 @@ export function Composer({
   // here, after anything written since, which must not be lost.
   useImperativeHandle(handle, () => ({
     takeBack: (attempt) => {
+      // A message takes one GIF or files: what is here must not be lost.
+      const taken = attempt.gif
+        ? attachedGif !== undefined || files.length > 0
+        : attempt.files.length > 0 && attachedGif !== undefined;
+      if (taken) {
+        fileNote.show(t("composer.takeBackBlocked"));
+        return;
+      }
       const text = fromWire(attempt.content, members, roles);
       setDraft(draft.trim() ? `${draft}\n${text}` : text);
       setPasted(null);
       addFiles(attempt.files);
+      if (attempt.gif) updateDraft({ gif: attempt.gif });
       discardAttempt(attempt.id);
       composerInput.current?.focus();
     },
@@ -440,6 +478,8 @@ export function Composer({
   const pasteToFile = () => {
     if (longPaste === null) return;
     addFiles([textFile(longPaste)]);
+    // A file has no room beside a GIF: the offer stays.
+    if (attachedGif) return;
     setPasted(null);
     composerInput.current?.focus();
   };
@@ -667,6 +707,40 @@ export function Composer({
               })}
             </ul>
           ) : null}
+          {attachedGif ? (
+            <ul
+              className="lr-composer-attachments"
+              aria-label={t("composer.attachmentsLabel")}
+            >
+              <li className="lr-composer-attachment">
+                <GifImage
+                  gif={attachedGif.gif}
+                  playing={!reducedMotion}
+                  alt=""
+                  width={64}
+                  height={64}
+                  fit="cover"
+                />
+                <div>
+                  <p>{gifLabel(attachedGif.gif)}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateDraft({ gif: undefined });
+                    fileNote.close();
+                    composerInput.current?.focus();
+                  }}
+                  aria-label={t("composer.removeFileLabel", {
+                    name: gifLabel(attachedGif.gif),
+                  })}
+                  title={t("composer.removeGif")}
+                >
+                  <CloseIcon size={14} />
+                </button>
+              </li>
+            </ul>
+          ) : null}
           {suggestions.list}
           {draft ? formatting.docked : null}
           <div className={`lr-composer-row${draft ? " has-text" : ""}`}>
@@ -711,6 +785,8 @@ export function Composer({
                   addFiles(incoming);
                   return;
                 }
+                // A GIF is attached: the text could not become a file.
+                if (attachedGif) return;
                 // As the field will hold it: the caret goes after it.
                 const text = plainLineBreaks(
                   event.clipboardData.getData("text/plain"),
@@ -749,12 +825,12 @@ export function Composer({
             {gifsEnabled || gifsOff ? (
               <button
                 type="button"
-                title={gifsOff ? t("composer.gifsOff") : t("composer.sendGif")}
+                title={gifBlocked ?? t("composer.sendGif")}
                 aria-label={t("composer.sendGif")}
                 // Focusable while off, so the reason can be read.
-                aria-disabled={gifsOff ? "true" : undefined}
-                aria-description={gifsOff ? t("composer.gifsOff") : undefined}
-                onClick={gifsOff ? undefined : () => setGifOpen(true)}
+                aria-disabled={gifBlocked ? "true" : undefined}
+                aria-description={gifBlocked}
+                onClick={gifBlocked ? undefined : () => setGifOpen(true)}
                 className="lr-composer-icon lr-composer-gif"
               >
                 <span aria-hidden="true">GIF{/* i18n-ok */}</span>
@@ -842,7 +918,7 @@ export function Composer({
           title={t("composer.sendGif")}
           wide
         >
-          {gifOpen ? <GifPicker onSelect={sendGif} /> : null}
+          {gifOpen ? <GifPicker onSelect={pickGif} /> : null}
         </Modal>
       ) : null}
       {describing ? (

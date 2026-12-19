@@ -37,7 +37,7 @@ import type { Gif, Message, Reply } from "../messages/types.ts";
 import { asGif, asPreviewList, asReply } from "../messages/types.ts";
 import { hidesLinkText } from "../messages/previews.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
-import { GifMessageButton } from "./GifPicker.tsx";
+import { GifMessageButton, GifStar } from "./GifPicker.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { recordEmojiUse } from "../messages/emojiUsage.ts";
 import { EmojiPickerLoader, ReactionBar } from "./ReactionBar.tsx";
@@ -344,7 +344,7 @@ function MessageRowContent({
   const fullWhen = formatFull(message.created_at);
   const error = editing
     ? draft.length === 0
-      ? message.attachments.length > 0
+      ? message.attachments.length > 0 || asGif(message.gif)
         ? null
         : validateContent(wireDraft)
       : validateContent(wireDraft)
@@ -362,7 +362,9 @@ function MessageRowContent({
     message.content,
     asPreviewList(message.previews),
   );
-  const showEdit = mine && canSend && !pending && !editing && !gif;
+  // A GIF alone has no text to edit.
+  const showEdit =
+    mine && canSend && !pending && !editing && (!gif || message.content !== "");
   const offerReactions = canReact && !pending && !editing;
   const canReply = canSend && !pending && !editing;
   // Someone else's message goes to the operator (GEL-131); a role preview
@@ -673,7 +675,9 @@ function MessageRowContent({
           ) : (
             editedAlone
           )}
-          {gif ? <GifMessage gif={gif} /> : null}
+          {gif ? (
+            <GifMessage gif={gif} canStar={!pending && !readOnly} />
+          ) : null}
           <AttachmentList
             attachments={message.attachments ?? []}
             editAlt={
@@ -834,7 +838,9 @@ function MessageRowContent({
             {editEmoji ? <EmojiPickerLoader onSelect={insertEmoji} /> : null}
           </Modal>
         ) : null}
-        {!editing && gif ? <GifMessage gif={gif} /> : null}
+        {!editing && gif ? (
+          <GifMessage gif={gif} canStar={!pending && !readOnly} />
+        ) : null}
         {!editing ? (
           <AttachmentList
             attachments={message.attachments ?? []}
@@ -929,7 +935,8 @@ function SendFailure({ attempt }: { attempt: SendAttempt }) {
             {t("row.resend")}
           </Button>
         ) : null}
-        {attempt.gif || !actions ? null : (
+        {/* A GIF alone has nothing to write on; its text comes back with it. */}
+        {(attempt.gif && !attempt.content) || !actions ? null : (
           <Button
             size="sm"
             variant="ghost"
@@ -993,8 +1000,20 @@ function ReplyHeader({ reply }: { reply: Reply }) {
   );
 }
 
-function GifMessage({ gif }: { gif: Gif }) {
-  return <GifMessageButton gif={gif} reduced={useReducedMotion()} />;
+function GifMessage({ gif, canStar }: { gif: Gif; canStar: boolean }) {
+  return (
+    <div className="lr-gif-cell lr-message-gif-cell">
+      <GifMessageButton gif={gif} reduced={useReducedMotion()} />
+      {canStar ? (
+        <GifStar
+          gif={gif}
+          onFailed={(text) => {
+            if (text) notifyError(new Error(text));
+          }}
+        />
+      ) : null}
+    </div>
+  );
 }
 
 function IconButton({

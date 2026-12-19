@@ -2496,3 +2496,36 @@ fn another_account_takes_over_the_jar_and_nothing_else() {
     assert_eq!(client.with_state(|s| s.session.clone()), Session::Anonymous);
     assert!(seen.lock().is_empty(), "the server is not asked");
 }
+
+/// GEL-351: a star shows at once; turned down, the list is again what the
+/// server has.
+#[test]
+fn a_star_turned_down_goes_again() {
+    let (url, seen) = routes(|line| {
+        if line.starts_with("PUT ") {
+            let full = r#"{"error":"gif_favourites_full","message":"Full"}"#;
+            ("409 Conflict", full.to_owned())
+        } else {
+            ("200 OK", r#"{"gifs":[],"max":100}"#.to_owned())
+        }
+    });
+    let client = Client::new(&url).unwrap();
+    client.load_gif_favourites();
+    wait("the list", || {
+        client.with_state(|s| s.gif_favourites.is_some())
+    });
+    let gif: Gif = serde_json::from_value(serde_json::json!({
+        "provider": "klipy", "slug": "katze--a1", "width": 200, "height": 150,
+        "url": "https://static.klipy.com/katze.gif",
+    }))
+    .unwrap();
+    client.star_gif(&gif, true);
+    let kept = || client.with_state(|s| s.gif_favourites.as_ref().unwrap().kept(&gif).is_some());
+    assert!(kept(), "the star waits for nobody");
+    wait("the list again", || !kept());
+    assert!(client.with_state(|s| matches!(s.op("gif_star"), Some(OpState::Failed(_)))));
+    assert!(
+        seen.lock()
+            .contains(&"PUT /api/gifs/favourites/katze--a1 HTTP/1.1".to_owned())
+    );
+}

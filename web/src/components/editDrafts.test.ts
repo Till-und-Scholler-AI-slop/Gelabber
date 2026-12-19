@@ -79,23 +79,24 @@ describe("editing from outside the row", () => {
   const members = [{ id: bea, name: "Bea" }];
 
   it("finds the newest own message that can be edited", () => {
+    const gif = {
+      provider: "klipy",
+      slug: "hallo",
+      title: "Hallo",
+      width: 200,
+      height: 100,
+      url: "https://example.org/hallo.webp",
+      still: null,
+    };
     const items = [
       message("m1", "u1", "alt"),
       theirs,
-      message("m3", "u1", "", {
-        gif: {
-          provider: "klipy",
-          slug: "hallo",
-          title: "Hallo",
-          width: 200,
-          height: 100,
-          url: "https://example.org/hallo.webp",
-          still: null,
-        },
-      }),
+      message("m3", "u1", "", { gif }),
       message("tmp:9", "u1", "unterwegs"),
     ];
     expect(lastEditable(items, "u1")?.id).toBe("m1");
+    const withText = message("m5", "u1", "Schau mal", { gif });
+    expect(lastEditable([...items, withText], "u1")?.id).toBe("m5");
     const withFile = message("m4", "u1", "", {
       attachments: [
         { id: "a1", filename: "plan.txt", content_type: "text/plain", size: 4 },

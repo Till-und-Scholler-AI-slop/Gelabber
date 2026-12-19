@@ -481,7 +481,7 @@ fn pending_message(p: &gelabber_client::PendingMessage, state: &State) -> Messag
             })
             .collect(),
         reactions: Vec::new(),
-        gif: None,
+        gif: p.gif.as_ref().and_then(|g| g.gif.clone()),
         mentions: Vec::new(),
         mention_everyone: false,
         mention_roles: Vec::new(),
@@ -555,6 +555,12 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
                 .http
                 .gif_media_url(g.still.as_deref().unwrap_or(&g.url))
         }),
+        // Not for a GIF still on its way.
+        star: m
+            .gif
+            .as_ref()
+            .filter(|_| input.actions && item.send.is_none())
+            .and_then(|g| super::gif::Star::of(input.state.gif_favourites.as_ref(), g)),
         actions: input.actions,
         quick: input.quick,
         shift: input.shift,

@@ -712,6 +712,8 @@ export function errorMessage(code: ApiErrorCode): string {
       return translate(auth, "error.dmClosed");
     case "blocks_full":
       return translate(auth, "error.blocksFull");
+    case "gif_favourites_full":
+      return translate(auth, "error.gifFavouritesFull");
     case "accounts_full":
       return translate(auth, "error.accountsFull");
     case "role_hierarchy":

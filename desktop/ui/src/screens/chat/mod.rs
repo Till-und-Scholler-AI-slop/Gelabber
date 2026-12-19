@@ -90,6 +90,8 @@ struct ChatState {
     /// The account data's epoch the GIF status was asked in, and when that
     /// ask was seen to fail.
     gifs_asked: Option<(u64, Option<std::time::Instant>)>,
+    /// As `gifs_asked`, for the favourite GIFs.
+    gif_favourites_asked: Option<(u64, Option<std::time::Instant>)>,
     /// As `gifs_asked`, for the upload quota with the server's attachment
     /// limits (GEL-614).
     limits_asked: Option<(u64, Option<std::time::Instant>)>,
@@ -146,6 +148,21 @@ fn ensure_workspace(client: &Client, chat: &mut ChatState) {
     let now = std::time::Instant::now();
     if ask_again(&mut chat.gifs_asked, epoch, unknown, failed, now) {
         client.load_gif_status();
+    }
+    let (unknown, failed) = client.with_state(|s| {
+        let on = s.gifs.as_ref().is_some_and(|g| g.favourites);
+        let unknown = on && s.gif_favourites.is_none();
+        (
+            unknown && s.op("gif_favourites").is_none(),
+            unknown
+                && matches!(
+                    s.op("gif_favourites"),
+                    Some(gelabber_client::OpState::Failed(_))
+                ),
+        )
+    });
+    if ask_again(&mut chat.gif_favourites_asked, epoch, unknown, failed, now) {
+        client.load_gif_favourites();
     }
     // The composer's limits come with the upload quota; until it is here,
     // or while it fails, the defaults, and the server refuses the rest.
@@ -245,13 +262,13 @@ pub fn drafts(ctx: &egui::Context) -> HashMap<Uuid, Unsent> {
 }
 
 /// The conversations with an unsent draft (`hasDraft`: text beyond
-/// whitespace, or files), for the sidebars' pencil.
+/// whitespace, files or a GIF), for the sidebars' pencil.
 pub fn with_drafts(ctx: &egui::Context) -> std::collections::HashSet<Uuid> {
     chat_state(ctx)
         .lock()
         .composers
         .iter()
-        .filter(|(_, c)| !c.draft.trim().is_empty() || !c.files.is_empty())
+        .filter(|(_, c)| !c.draft.trim().is_empty() || !c.files.is_empty() || c.gif.is_some())
         .map(|(id, _)| *id)
         .collect()
 }
@@ -622,6 +639,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         preview: conv.preview_writes,
         can_send_files: conv.can_send_files,
         gifs,
+        images: app.images,
         members: &conv.members,
         me: Some(me),
         keywords: conv.server.is_some() && conv.can_everyone,
@@ -965,8 +983,15 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     let composer_state = chat.composers.entry(channel).or_default();
     for action in composer_actions {
         match action {
-            ComposerAction::Send { text, reply, files } => {
-                if files.is_empty() {
+            ComposerAction::Send {
+                text,
+                reply,
+                files,
+                gif,
+            } => {
+                if let Some(gif) = gif {
+                    client.send_gif(channel, &text, *gif, reply);
+                } else if files.is_empty() {
                     client.send_message(channel, &text, reply);
                 } else {
                     client.send_files(channel, &text, files, reply);
@@ -988,7 +1013,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                         h.messages
                             .iter()
                             .rev()
-                            .find(|m| m.author.id == me && m.gif.is_none())
+                            .find(|m| m.author.id == me && m.text_editable())
                             .map(|m| (m.id, m.content.clone()))
                     })
                 });
@@ -1025,7 +1050,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         let edit_id = egui::Id::unique(("gelabber-composer", channel));
         let was_in = ui.memory(|m| m.has_focus(edit_id) || m.had_focus_last_frame(edit_id));
         let empty = chat.composers.get(&channel).is_none_or(|c| {
-            c.draft.is_empty() && c.files.is_empty() && c.reply.is_none() && c.file_error.is_none()
+            c.draft.is_empty()
+                && c.files.is_empty()
+                && c.gif.is_none()
+                && c.reply.is_none()
+                && c.file_error.is_none()
         });
         if was_in
             && empty
@@ -1197,6 +1226,8 @@ fn paint_typing(ui: &Ui, rect: Rect, text: &str) {
     ui.ctx().request_repaint();
 }
 
+#[cfg(test)]
+mod tests_gifs;
 #[cfg(test)]
 mod tests_jumps;
 #[cfg(test)]

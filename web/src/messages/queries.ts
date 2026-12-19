@@ -421,7 +421,7 @@ export type SendInput = {
   content: string;
   /** Up to ATTACHMENTS_MAX files, uploaded in this order. */
   files?: File[];
-  /** Sent alone: no text, no file. */
+  /** Sent without files. */
   gif?: GifPick;
   /** Answer this message of the channel. */
   replyTo?: ReplyTarget;
@@ -472,7 +472,7 @@ export async function sendMessageAttempt(
       id,
       channelId,
       stamp,
-      content: input.gif ? "" : normaliseContent(input.content),
+      content: normaliseContent(input.content),
       files: input.gif ? [] : (input.files ?? []),
       uploadedIds: [],
       gif: input.gif,

@@ -47,7 +47,7 @@ export type Message = {
   edited_at: string | null;
   attachments: Attachment[];
   reactions: Reaction[];
-  /** A GIF message (empty content, no attachments). */
+  /** A GIF, shown below the text if there is any; never with attachments. */
   gif?: Gif | null;
   /** Users the message mentions, as the server resolved them (mentions.ts). */
   mentions: string[];

@@ -109,6 +109,7 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "react" => chat::reactions_not_saved(),
         "react_remove" => chat::reactions_not_removed(),
         "alt" => chat::alt_save_failed(),
+        "gif_star" => chat::gif_star_failed(),
         "dm" => dms::open_failed(),
         "friend_send" => friends::send_failed(),
         "friend_accept" | "friend_decline" | "friend_withdraw" | "friend_remove" | "dm_accept"
@@ -140,8 +141,12 @@ pub fn form_fields(op: &str) -> &'static [&'static str] {
 /// (`notifyError(error, failed, gone)`).
 pub fn gone_text(op: &str) -> Option<&'static str> {
     let kind = op.split_once(':').map_or(op, |(kind, _)| kind);
-    // The message, its conversation or your access to it is gone.
-    matches!(kind, "react" | "react_remove").then(chat::reactions_gone)
+    match kind {
+        // The message, its conversation or your access to it is gone.
+        "react" | "react_remove" => Some(chat::reactions_gone()),
+        "gif_star" => Some(chat::send_gif_gone()),
+        _ => None,
+    }
 }
 
 /// Where someone sits in voice (`voice/roster.ts`).
@@ -370,6 +375,9 @@ pub struct State {
     pub themes: Option<ThemeDocument>,
     pub mail: Option<MailStatus>,
     pub gifs: Option<GifStatus>,
+    /// The account's favourite GIFs; `None` until read, and from a server
+    /// that keeps none.
+    pub gif_favourites: Option<GifFavourites>,
     pub profiles: HashMap<Uuid, PublicProfile>,
     /// server (or DM id) → user → status; absent = offline.
     pub presence: HashMap<Uuid, HashMap<Uuid, PresenceStatus>>,

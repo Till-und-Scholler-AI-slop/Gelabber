@@ -1,10 +1,11 @@
 // Unsent messages per account and conversation. The text and what it answers
-// survive a restart of the app for a week (GEL-342); attached files only live
-// in this tab, and so does a reply without a text.
+// survive a restart of the app for a week (GEL-342); attached files and GIFs
+// only live in this tab, and so does a reply without a text.
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { inferContentType, isImageType } from "./rules.ts";
 import { accountsHere } from "../auth/accountsHere.ts";
 import { scopeGeneration, stampHolds } from "../auth/scope.ts";
+import type { GifPick } from "../gifs/api.ts";
 import { asReply, type AnsweredMessage } from "./types.ts";
 
 /** What the draft answers, and whether the answer mentions the original's
@@ -20,6 +21,8 @@ export type ReplyTarget = {
 export type Draft = {
   text: string;
   files: File[];
+  /** Goes out with the text (GEL-351), never together with `files`. */
+  gif?: GifPick | undefined;
   reply?: ReplyTarget | undefined;
 };
 const memory = new Map<string, Draft>();
@@ -126,15 +129,17 @@ export function loadDraft(userId: string, channelId: string): Draft {
 }
 
 const unsent = (draft: Draft) =>
-  draft.text.trim().length > 0 || draft.files.length > 0;
+  draft.text.trim().length > 0 ||
+  draft.files.length > 0 ||
+  draft.gif !== undefined;
 
-/** Whether the conversation has an unsent text or file. */
+/** Whether the conversation has an unsent text, file or GIF. */
 export function hasDraft(userId: string, channelId: string): boolean {
   return Boolean(userId) && unsent(loadDraft(userId, channelId));
 }
 
-/** Whether any conversation of the account has an unsent text or file, also
- * one written in another tab: signing out drops them all. */
+/** Whether any conversation of the account has an unsent text, file or GIF,
+ * also one written in another tab: signing out drops them all. */
 export function hasDrafts(userId: string): boolean {
   const own = accountPrefix(userId);
   for (const [id, draft] of memory)
@@ -184,7 +189,7 @@ export function saveDraft(
     if (!next.has(file)) URL.revokeObjectURL(url);
   if (next.size > 0) previews.set(id, next);
   else previews.delete(id);
-  if (!draft.text && draft.files.length === 0 && !draft.reply)
+  if (!draft.text && draft.files.length === 0 && !draft.reply && !draft.gif)
     memory.delete(id);
   else memory.set(id, draft);
   try {

@@ -1,6 +1,6 @@
 use crate::Client;
 use crate::http::ApiError;
-use crate::models::{DroppedMention, GifPick, NewMessage, PresignRequest, ReplyTo};
+use crate::models::{DroppedMention, NewMessage, PickedGif, PresignRequest, ReplyTo};
 use crate::outbox::Delivery;
 use crate::store::{
     Notice, OpState, OutgoingFile, PendingMessage, SendError, SendStage, SendStatus, State,
@@ -25,9 +25,9 @@ impl Client {
         self.send_with(channel, text, reply, None, files);
     }
 
-    /// A GIF goes alone: no text, no files.
-    pub fn send_gif(&self, channel: Uuid, gif: GifPick, reply: Option<ReplyTo>) {
-        self.send_with(channel, "", reply, Some(gif), Vec::new());
+    /// A GIF, with or without text above it.
+    pub fn send_gif(&self, channel: Uuid, text: &str, gif: PickedGif, reply: Option<ReplyTo>) {
+        self.send_with(channel, text, reply, Some(gif), Vec::new());
     }
 
     fn send_with(
@@ -35,7 +35,7 @@ impl Client {
         channel: Uuid,
         text: &str,
         reply: Option<ReplyTo>,
-        gif: Option<GifPick>,
+        gif: Option<PickedGif>,
         files: Vec<OutgoingFile>,
     ) {
         if text.trim().is_empty() && gif.is_none() && files.is_empty() {
@@ -157,7 +157,7 @@ impl Client {
                     content: pending.content.clone(),
                     attachment_ids: pending.gif.is_none().then_some(ids),
                     attachment_descriptions,
-                    gif: pending.gif.clone(),
+                    gif: pending.gif.as_ref().map(|g| g.pick.clone()),
                     reply_to: pending.reply.map(|r| r.id),
                     reply_mention: pending.reply.map(|r| r.mention),
                     nonce: Some(nonce),

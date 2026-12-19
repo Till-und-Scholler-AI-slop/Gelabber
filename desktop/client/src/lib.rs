@@ -127,6 +127,11 @@ struct Inner {
     /// What the server confirmed for an older change while a newer one was
     /// still on its way, with the account's epoch.
     locale_meanwhile: Mutex<Option<(u64, String)>>,
+    /// Counts stars set or taken (GEL-351): only the newest one's list is
+    /// the whole truth.
+    star_change: AtomicU64,
+    /// Stars reach the server in the order they were set.
+    star_turn: tokio::sync::Mutex<()>,
     frame_tap: RwLock<Option<FrameTap>>,
     /// The flush of the sends that wait for the connection.
     outbox: Mutex<outbox::Outbox>,
@@ -193,6 +198,8 @@ impl Client {
                 event_tap: RwLock::new(None),
                 locale_change: AtomicU64::new(0),
                 locale_meanwhile: Mutex::new(None),
+                star_change: AtomicU64::new(0),
+                star_turn: Default::default(),
                 frame_tap: RwLock::new(None),
                 outbox: Mutex::new(outbox::Outbox::default()),
             }),

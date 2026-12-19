@@ -125,7 +125,7 @@ pub struct Message {
     pub attachments: Vec<Attachment>,
     #[serde(default)]
     pub reactions: Vec<reactions::Reaction>,
-    /// A GIF message: empty content, no attachments.
+    /// A GIF, with or without text, never with attachments.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gif: Option<Gif>,
     /// Users the message mentions, resolved when it was written (`mentions.rs`),
@@ -352,7 +352,7 @@ pub struct CreateBody {
     /// Alt texts of pictures among `attachment_ids` (#575), by id.
     #[serde(default)]
     pub attachment_descriptions: BTreeMap<Uuid, Option<String>>,
-    /// Post this GIF instead of text or files.
+    /// Post this GIF, below the text if there is any. Not with files.
     #[serde(default)]
     pub gif: Option<GifPick>,
     /// Answer this message of the same channel.
@@ -488,7 +488,7 @@ async fn send_message(
     // Resolving asks Klipy (up to its 8 s timeout) before the channel lock
     // is taken, so a slow provider holds only this request, not the channel.
     let gif = match &body.gif {
-        Some(pick) => Some(resolve_gif(&state, user.id, pick, &content, &attachment_ids).await?),
+        Some(pick) => Some(resolve_gif(&state, user.id, pick, &attachment_ids).await?),
         None => None,
     };
     if content.is_empty() && attachment_ids.is_empty() && gif.is_none() {
@@ -764,12 +764,6 @@ async fn update_message(
         return Err(ApiError::Forbidden("You can only edit your own messages."));
     }
     access.require_send()?;
-    if current.gif.is_some() {
-        return Err(ApiError::Validation(FieldErrors::from([(
-            "gif",
-            "not_editable",
-        )])));
-    }
 
     let mut errors = FieldErrors::new();
     let content = match &body.content {
@@ -782,7 +776,7 @@ async fn update_message(
     let content = content.expect("validated");
     let descriptions = descriptions.expect("validated");
 
-    if content.is_empty() && current.attachments.is_empty() {
+    if content.is_empty() && current.attachments.is_empty() && current.gif.is_none() {
         return Err(ApiError::Validation(FieldErrors::from([(
             "content", "required",
         )])));
@@ -1478,7 +1472,7 @@ async fn shared_view(
     })))
 }
 
-/// A picked GIF as stored: alone in its message, resolved by Klipy so its
+/// A picked GIF as stored: without files beside it, resolved by Klipy so its
 /// URLs and size are Klipy's and not the client's. The lookup is a Klipy API
 /// request, so it counts against the sender's `gif` bucket like a search,
 /// on top of the `msg` bucket the gate already charged.
@@ -1486,11 +1480,10 @@ async fn resolve_gif(
     state: &AppState,
     user_id: Uuid,
     pick: &GifPick,
-    content: &str,
     attachment_ids: &[Uuid],
 ) -> Result<Gif, ApiError> {
     let fail = |code: &'static str| ApiError::Validation(FieldErrors::from([("gif", code)]));
-    if !content.is_empty() || !attachment_ids.is_empty() {
+    if !attachment_ids.is_empty() {
         return Err(fail("exclusive"));
     }
     let gifs = state.gifs.as_ref().ok_or_else(|| fail("unavailable"))?;
@@ -1499,7 +1492,9 @@ async fn resolve_gif(
         return Err(fail("invalid"));
     }
     gifs::rate_limit(state, user_id)?;
-    gifs.resolve(slug).await?.ok_or_else(|| fail("invalid"))
+    gifs.resolve(slug, gifs::klipy::Size::Message)
+        .await?
+        .ok_or_else(|| fail("invalid"))
 }
 
 /// `DELETE /api/messages/{id}/previews`: the author (or, on a server,

@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 /// Why the edit `draft` of `id` cannot be saved (`validateContent`); an
-/// emptied text is fine while the message keeps files.
+/// emptied text is fine while the message keeps files or a GIF.
 fn edit_error(
     ctx: &egui::Context,
     client: &Client,
@@ -24,11 +24,11 @@ fn edit_error(
     draft: &str,
     picked: &HashMap<String, Uuid>,
 ) -> Option<String> {
-    let files = client.with_state(|s| {
+    let keeps = client.with_state(|s| {
         s.find_message(id)
-            .is_some_and(|m| !m.attachments.is_empty())
+            .is_some_and(|m| !m.attachments.is_empty() || m.gif.is_some())
     });
-    if draft.is_empty() && files {
+    if draft.is_empty() && keeps {
         return None;
     }
     let wire = draft_to_wire(ctx, draft, &conv.members, picked);
@@ -306,6 +306,7 @@ pub(super) fn row_action(
                 attachments::download(ui.ctx(), client, &url, &name);
             }
         },
+        RowAction::Star(gif, keep) => client.star_gif(&gif, keep),
         RowAction::Retry(nonce) => client.retry_send(conv.channel, nonce),
         RowAction::Discard(nonce) => client.discard_pending(conv.channel, nonce),
         RowAction::Cancel(nonce) => client.cancel_queued(conv.channel, nonce),
@@ -315,18 +316,12 @@ pub(super) fn row_action(
                     h.pending
                         .iter()
                         .find(|p| p.nonce == nonce)
-                        .map(|p| (p.content.clone(), p.files.clone()))
+                        .map(|p| (p.content.clone(), p.files.clone(), p.gif.clone()))
                 })
             });
-            if let Some((text, files)) = content {
-                let text = mentions::from_wire(&text, &conv.members);
-                composer.draft = if composer.draft.trim().is_empty() {
-                    text
-                } else {
-                    format!("{}\n{text}", composer.draft)
-                };
-                composer.files.extend(files);
-                composer.focus = true;
+            if let Some((text, files, gif)) = content
+                && composer.take_back(mentions::from_wire(&text, &conv.members), files, gif)
+            {
                 client.discard_pending(conv.channel, nonce);
             }
         }
