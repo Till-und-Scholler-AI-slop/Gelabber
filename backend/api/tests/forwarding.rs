@@ -260,6 +260,13 @@ async fn only_who_sees_the_original_learns_where_it_is(pool: PgPool) {
         let replayed = until(&mut later, created).await;
         assert_eq!(&without_null(replayed["d"].clone()), wanted);
     }
+    let pins = format!("/api/channels/{}/pins", w.open);
+    let pin = format!("{pins}/{}", id(&sent));
+    ok(&mut w.ada, Method::PUT, &pin, None).await;
+    for (client, wanted) in [(&mut w.ada, &known), (&mut w.bob, &unknown)] {
+        let listed = ok(client, Method::GET, &pins, None).await;
+        assert_eq!(&without_null(listed["pins"][0]["message"].clone()), wanted);
+    }
 
     // Bob is let in, and from then on he reads where it is.
     ok(

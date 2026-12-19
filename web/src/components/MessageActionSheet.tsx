@@ -69,8 +69,9 @@ const toast = ({ text, failed }: Copied) =>
  * (`image`, GEL-132), then reply, forward, edit, view the reactions, copy
  * the text and the link, pin, mark unread, then flag, report, ban the author
  * and delete last. `mine` marks the reactions the viewer already gave;
- * picking one of those takes it back. `link` is where the pressed link goes whose text is its own
- * (GEL-333). Every entry closes the menu through `onDone`.
+ * picking one of those takes it back. `link` is where the pressed link goes
+ * whose text is its own (GEL-333). Every entry closes the menu through
+ * `onDone`.
  */
 export function MessageActionItems({
   actions,
