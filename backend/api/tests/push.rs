@@ -1669,6 +1669,66 @@ async fn a_push_speaks_the_recipient_language(pool: PgPool) {
     assert_eq!(payload["body"], "Nachricht gelöscht");
 }
 
+/// GEL-338: a push names a linked channel only where every member sees it,
+/// so no name of a hidden one leaks, and gives a time in UTC.
+#[sqlx::test]
+async fn a_push_names_a_linked_channel_only_if_everyone_sees_it(pool: PgPool) {
+    let World {
+        mut a,
+        mut b,
+        server,
+        dm,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let browser = Browser::new(&service, "sub/bob");
+    subscribe(&mut b, &browser).await;
+    let open = channel(&mut a, &server, "plaene").await;
+    let hidden = channel(&mut a, &server, "vorstand").await;
+    let place = channel(&mut a, &server, "treff").await;
+    sqlx::query("UPDATE channels SET limited=true WHERE id=$1::uuid")
+        .bind(&hidden)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let bob = b.user_id().to_owned();
+    let text = format!("<@{bob}> <#{open}> <#{hidden}> <t:1795287600:R>");
+    post(&mut a, &place, &text).await;
+    let body = browser.open(&next(&mut hits).await)["body"].to_string();
+    assert!(
+        body.contains("#plaene #unbekannter Kanal 21.11.2026, 19:00 UTC"),
+        "{body}"
+    );
+
+    // A direct message has no members who all see a server's channel.
+    post(&mut a, &dm, &format!("in <#{open}>")).await;
+    let body = browser.open(&next(&mut hits).await)["body"].clone();
+    assert_eq!(body, "in #unbekannter Kanal");
+
+    // Without `view_channels` for everyone no channel is open to all.
+    sqlx::query(
+        "UPDATE servers SET member_permissions=member_permissions & ~131072 WHERE id=$1::uuid",
+    )
+    .bind(&server)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "WITH r AS (INSERT INTO server_roles (id, server_id, name, color, position, permissions) \
+         VALUES (gen_random_uuid(), $1::uuid, 'Gäste', 'green', 1, 131072) RETURNING id) \
+         INSERT INTO server_member_roles SELECT $1::uuid, $2::uuid, id FROM r",
+    )
+    .bind(&server)
+    .bind(&bob)
+    .execute(&pool)
+    .await
+    .unwrap();
+    post(&mut a, &place, &format!("<@{bob}> in <#{open}>")).await;
+    let body = browser.open(&next(&mut hits).await)["body"].to_string();
+    assert!(body.contains("in #unbekannter Kanal"), "{body}");
+}
+
 #[sqlx::test]
 async fn a_hidden_channel_pushes_nothing(pool: PgPool) {
     let World {

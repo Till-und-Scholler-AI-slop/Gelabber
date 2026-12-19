@@ -3,6 +3,8 @@
 //! The pages carry the same words (`web/src/messages/notificationPrivacy.ts`,
 //! `web/src/messages/mentions.ts`, `web/public/sw.js`).
 
+use chrono::{DateTime, Utc};
+
 use super::Locale;
 
 /// Title of a hidden notification (#268): who wrote, nothing else.
@@ -200,6 +202,24 @@ pub fn unknown_role(locale: Locale) -> &'static str {
         Locale::De => "unbekannte Rolle",
         Locale::En => "unknown role",
     }
+}
+
+/// A linked channel that not everyone in the conversation sees (GEL-338),
+/// without the `#`.
+pub fn unknown_channel(locale: Locale) -> &'static str {
+    match locale {
+        Locale::De => "unbekannter Kanal",
+        Locale::En => "unknown channel",
+    }
+}
+
+/// A time written in a message (GEL-338).
+pub fn time(locale: Locale, at: DateTime<Utc>) -> String {
+    let format = match locale {
+        Locale::De => "%d.%m.%Y, %H:%M UTC",
+        Locale::En => "%d/%m/%Y, %H:%M UTC",
+    };
+    at.format(format).to_string()
 }
 
 /// A message that is only a GIF.

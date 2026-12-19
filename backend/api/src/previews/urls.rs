@@ -7,6 +7,8 @@
 
 use url::Url;
 
+use crate::messages::tokens::token_at;
+
 pub const MAX_PER_MESSAGE: usize = 3;
 
 pub fn preview_urls(content: &str) -> Vec<Url> {
@@ -210,9 +212,17 @@ impl MaskedLink<'_> {
     }
 }
 
+/// Whether a mention, a channel or a time stands in `label`.
+fn holds_token(label: &[char]) -> bool {
+    let label: String = label.iter().collect();
+    label
+        .match_indices('<')
+        .any(|(i, _)| token_at(&label[i..]).is_some())
+}
+
 /// The link with its own text at `i`, by the clients' rules (`maskedLinkAt`
 /// in `web/src/messages/markdown.ts`): one line without further brackets,
-/// with something to see, no mention and no spoiler in it.
+/// with something to see, no token and no spoiler in it.
 fn masked_link(chars: &[char], i: usize) -> Option<MaskedLink<'_>> {
     if chars[i] != '[' {
         return None;
@@ -232,6 +242,7 @@ fn masked_link(chars: &[char], i: usize) -> Option<MaskedLink<'_>> {
         || label
             .windows(2)
             .any(|pair| matches!(pair, ['|', '|'] | ['<', '@']))
+        || holds_token(label)
         || chars.get(end + 1) != Some(&'(')
     {
         return None;
@@ -444,6 +455,19 @@ mod tests {
                 "https://f.example/"
             ]
         );
+    }
+
+    /// GEL-338: a channel or a time is no address, and a link's text holds
+    /// none, as in the web client.
+    #[test]
+    fn channels_and_times_are_no_links() {
+        let channel = "<#0190f7a2-0000-7000-8000-00000000000a>";
+        for token in [channel, "<t:1795287600>", "<t:1795287600:R>"] {
+            assert!(urls(&format!("{token} a{token}b")).is_empty());
+            let linked = format!("[zu {token}](https://a.example/r)");
+            assert_eq!(unmarked(&linked), linked);
+        }
+        assert_eq!(unmarked("[<t:x>](https://a.example/r)"), "<t:x>");
     }
 
     /// GEL-333: the address behind a link's own text, never one in the text.
