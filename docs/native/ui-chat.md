@@ -558,14 +558,15 @@ Emoji inside messages render at the surrounding font size (14.5px body, 13px in 
 ### 21.1 Structure (top to bottom inside `form.lr-composer`, padding **0 16 14**)
 
 1. Send summary (§18) if unsent attempts.
-2. Field `.lr-composer-field`: border 1px `--lr-border-strong`, radius **11** (7+4), bg `--lr-panel`; focus-within border `#b78f48`/`#e4b464` (120ms). File dragged over pane: border `--lr-accent`, pane outline 2px dashed alpha accent 70% inset 6px.
+2. The question before `@everyone` (§21.9) while it waits for an answer.
+3. Field `.lr-composer-field`: border 1px `--lr-border-strong`, radius **11** (7+4), bg `--lr-panel`; focus-within border `#b78f48`/`#e4b464` (120ms). File dragged over pane: border `--lr-accent`, pane outline 2px dashed alpha accent 70% inset 6px.
    1. Reply bar (§21.4)
    2. Drop hint "Loslassen zum Anhängen" (padding 10 14 0, 13px/600, accent-text) while dragging files
    3. Pending attachments (§21.5)
    4. Command, mention and emoji suggestions (§21.6)
    5. Row `.lr-composer-row`
-3. Status line (§21.7)
-4. File error `p` (padding 4 6 0, 12px danger)
+4. Status line (§21.7)
+5. File error `p` (padding 4 6 0, 12px danger)
 
 ### 21.2 Row
 
@@ -601,7 +602,7 @@ Files dragged over what does not take them (GEL-307): the hint "Zieh Dateien auf
 `components/useSuggestions.tsx`, `messages/mentions.ts`, `messages/emojiCodes.ts`, `.lr-mention-list` in `chat.css`; desktop `chat/suggest.rs`, `chat/mentions.rs`, `chat/emoji_codes.rs`. A trigger is one entry in `useTrigger` (web) and `TRIGGERS` (desktop). The message editor has the same list, without the commands.
 - `@` trigger: caret right after `@` + up to 32 non-space, non-@ chars, at start or after whitespace/`(`.
 - Candidates: members (not me) whose name starts with the query (case-insensitive), then those containing it; then `@everyone`, `@here` (server channels with permission) whose keyword starts with the query; max 8.
-- Rendered inside the composer field above the row (pushes the field taller; the list area shrinks): `ul` padding 4, as tall as its eight rows (273 with the rule), border-bottom 1px `--lr-border`. `li`: flex, baseline, gap 8, padding 6 10, radius 5, 14px (21px line → 33px rows). Active (keyboard or hover): bg `--lr-hover`. User: "@{name}". Keyword: "@everyone" + small "Alle Mitglieder" / "@here" + "Alle, die gerade online sind" (12px muted).
+- Rendered inside the composer field above the row (pushes the field taller; the list area shrinks): `ul` padding 4, as tall as its eight rows (273 with the rule), border-bottom 1px `--lr-border`. `li`: flex, baseline, gap 8, padding 6 10, radius 5, 14px (21px line → 33px rows). Active (keyboard or hover): bg `--lr-hover`. User: avatar 21px (initials 9px), gap 8, "@{name}"; where another member who can be named here has the same name, also the username as small "@{username}" (12px muted, GEL-340). Keyword: "@everyone" + small "Alle Mitglieder" / "@here" + "Alle, die gerade online sind" (12px muted).
 - Keys: ↑/↓ cycle, Enter/Tab pick, Esc dismiss. Picking inserts "@{name} ". Sent as `<@id>`.
 - `#` trigger (v0.23, GEL-338), only in a server: caret right after `#` + a letter. Text and voice channels the writer sees, by the start of the name, then containing it; max 8. Row: icon, name, category (12px muted). Picking inserts "#{name} ". Sent as `<#id>`; of channels with one name, the one picked.
 - `@time` (German also `@zeit`) offers "Zeit einfügen", which opens a dialog: day and time, and how the message shows it ("Datum und Uhrzeit" first). It inserts the token, `<t:1795287600:f>`; the field shows it as that.
@@ -611,6 +612,11 @@ Files dragged over what does not take them (GEL-307): the hint "Zieh Dateien auf
   - `/gif {search}` opens the GIF picker with the search (only where GIFs are on). `/msg {name}` opens the DM when exactly one person in reach has that name, in any case, else "Neue Nachricht" with the name filled in. Both leave the files, the waiting GIF and the reply in the composer.
   - `/spoiler {text}`, `/me {text}` (italics) and `/shrug {text}` send a message with the reply and the files or the waiting GIF. Marks in the text that would end the spoiler or the italics early are escaped; `/spoiler` and `/me` without a text send nothing.
   - An unknown command is not sent. In place of the list: "Diesen Befehl gibt es nicht" + small "Mit // am Anfang wird der Text gesendet"; Esc closes it, sending shows it again. "//" at the start is sent as one "/". An unsent message taken back that would read as a command gets the second "/".
+- Text commands (v0.23, GEL-340), composer only. The whole draft is the command; nothing is sent. With files or a GIF attached, or with a space in front, the draft is normal text. The shared cases are `commands.cases.json` and `replace.cases.json`; what the commands do is in `components/useTextCommands.ts` and `chat/text_commands.rs`.
+  - `s/old/new` (`^s/[^/]+/[^/]*$`) edits my last message with text in this conversation: the first "old" becomes "new", compared letter by letter against the sent text. A match that would cut a mention, a channel or a time does not count. `s/old/` removes the text. The edit is refused if the message would be empty and has neither files nor a GIF.
+  - `+` and one emoji, or a name that stands for one (`+:tada:`), reacts to the newest message, whoever wrote it. In a server, folded messages of blocked people are skipped. A reaction I gave before stays. "+1" is text.
+  - When the server refuses the edit, the message's editor opens with the new text.
+  - When a command cannot run (no match, none of my messages loaded, an empty result, no message, no right to react, or the last message not sent yet), a toast says why and the draft stays.
 
 ### 21.7 Status line
 
@@ -624,6 +630,13 @@ The composer and the message editor (§19) show the draft's formatting and take 
 - The caret never stands inside a unit: ← and → and typing go on to its far end, a click, ↑ and ↓ to the nearer one; a selection covers it whole. Every deletion that cuts it, Cut and Paste too, removes all of it, and one undo brings it back. An input method's composition is left alone until it ends.
 - Web: the field stays a `<textarea>`, its own letters transparent over a styled copy (`components/DraftField.tsx`, `draftLayer.ts`). No look changes a letter's width: bold is a stroke, italic the upright Inter slanted by the browser (other fonts' letters are only coloured), a unit has no padding, and kerning and ligatures are off in both. Where the copy does not match the field, and in forced colours, the field shows its own text.
 - Desktop: one `TextEdit` for both (`chat/draft_field.rs`) with the fonts a message has.
+
+### 21.9 The question before `@everyone` (v0.23, GEL-340)
+
+`MassMentionBar` in `components/Composer.tsx`, `messages/massMention.ts`, `.lr-composer-ask` in `chat.css`; desktop `chat/mass_mention.rs`. In a server with more than 25 members, a message with `@everyone` or `@here` asks first, if its writer may use them. Role mentions ask nothing, and neither does a message that reaches nobody else.
+- Bar above the field, 8px under it: padding 6 6 6 10, radius 7, bg `--lr-panel`, 3px `--lr-accent` on the left, 13px/500. Text "Das benachrichtigt {n} Personen.", then "Bearbeiten" (ghost) and "Senden" (primary), both small. The buttons go under the text where the bar is too narrow.
+- {n} is everyone else who can see the channel; for `@here`, those online as far as the client knows. While it does not know who is online, the text says "Das benachrichtigt bis zu {n} Personen."
+- "Senden" has the focus, so Enter sends; a held Enter does not. Esc and "Bearbeiten" go back to the draft. An edit drops the question.
 
 ---
 

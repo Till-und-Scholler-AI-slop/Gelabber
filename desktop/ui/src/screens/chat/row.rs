@@ -1353,6 +1353,7 @@ fn paint_editor(
         );
         let took = state.list.show(
             ui,
+            cx.images,
             list_rect,
             edit_id,
             list,

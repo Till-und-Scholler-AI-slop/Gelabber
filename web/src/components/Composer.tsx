@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useId,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -31,6 +32,7 @@ import {
   planDraft,
   type Plan,
 } from "../messages/commands.ts";
+import { massMentionReach, type Reach } from "../messages/massMention.ts";
 import { discardAttempt, type SendAttempt } from "../messages/pending.ts";
 import { useSendMessage } from "../messages/queries.ts";
 import { useAttachmentLimits } from "../messages/attachmentLimits.ts";
@@ -93,6 +95,8 @@ import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { useFormatting } from "./useFormatting.tsx";
 import { useMediaQuery } from "./useMediaQuery.ts";
 import { useFileNote } from "./useFileNote.ts";
+import type { TextCommands } from "./useTextCommands.ts";
+import { usePresenceStore } from "../ws/live.ts";
 
 export function Composer({
   handle,
@@ -109,6 +113,8 @@ export function Composer({
   onSent,
   onShowAttempt,
   onEditLast,
+  textCommands,
+  serverId,
   onDraftChange,
   onDraftStop,
 }: {
@@ -137,6 +143,10 @@ export function Composer({
   /** ↑ in the empty field: open my last message's editor; false when there
    *  is none. */
   onEditLast?: () => boolean;
+  /** What "s/old/new" and "+👍" do here. */
+  textCommands?: TextCommands;
+  /** The channel's server; none for a DM. */
+  serverId?: string;
   onDraftChange?: (value: string) => void;
   onDraftStop?: () => void;
 }) {
@@ -255,7 +265,7 @@ export function Composer({
     };
   }, [canSend]);
   useLayoutEffect(() => draftHeight.current?.fit(), [draft, canSend]);
-  const { members, roles, channels } = useMentions();
+  const { members, mentionable, roles, channels, me, keywords } = useMentions();
   // A paste over the limit, held back until the user says what to do with
   // it. The next edit or send drops it, and so does another conversation.
   const [pasted, setPasted] = useState<{
@@ -263,6 +273,18 @@ export function Composer({
     text: string;
   } | null>(null);
   const longPaste = pasted?.channelId === channelId ? pasted.text : null;
+  // The message that waits for "Senden" in the question whether it should
+  // notify so many people; the next edit drops it.
+  const [asked, setAsked] = useState<{
+    channelId: string;
+    draft: string;
+    plan: Plan;
+    reach: Reach;
+    /** Counts the times it was asked. */
+    n: number;
+  } | null>(null);
+  if (asked && (asked.channelId !== channelId || asked.draft !== draft))
+    setAsked(null);
   const commands = commandsIn({ gifs: gifsEnabled });
   const suggestions = useSuggestions(
     draft,
@@ -281,12 +303,16 @@ export function Composer({
   const emojiCodes = useEmojiConversion(draft);
   const named = useNamed(draft, suggestions.picked);
   const planOf = (text: string) =>
-    planDraft(text, commands, (typed) =>
-      emojiCodes.convert(
-        typed === draft
-          ? withTokens(draft, named)
-          : toWire(typed, members, roles, suggestions.picked, channels),
-      ),
+    planDraft(
+      text,
+      commands,
+      (typed) =>
+        emojiCodes.convert(
+          typed === draft
+            ? withTokens(draft, named)
+            : toWire(typed, members, roles, suggestions.picked, channels),
+        ),
+      files.length > 0 || attachedGif !== undefined,
     );
   const isEmpty = (text: string) => text.trim().length === 0;
   const errorOf = (plan: Plan) =>
@@ -435,8 +461,31 @@ export function Composer({
     };
   }, [canSend, canSendFiles]);
 
-  const submit = (plan: Plan) => {
+  /** Whom `text` notifies all at once, where the user is asked first. */
+  const reachOf = (text: string): Reach | null =>
+    keywords && serverId !== undefined
+      ? massMentionReach(text, {
+          memberCount: members.length,
+          audience: mentionable,
+          me,
+          online: usePresenceStore.getState().byServer[serverId],
+        })
+      : null;
+  const submit = (plan: Plan, confirmed = false) => {
     if (blocked(plan)) return;
+    const reach =
+      plan.kind === "send" && !confirmed ? reachOf(plan.text) : null;
+    if (reach) {
+      setAsked((was) => ({
+        channelId,
+        draft,
+        plan,
+        reach,
+        n: (was?.n ?? 0) + 1,
+      }));
+      return;
+    }
+    setAsked(null);
     switch (plan.kind) {
       case "unknown":
         if (!composerInput.current) return;
@@ -460,6 +509,14 @@ export function Composer({
         break;
       case "message":
         setWriteTo(plan.name);
+        setDraft("");
+        break;
+      case "replace":
+        if (!textCommands?.replace(plan.find, plan.by)) return;
+        setDraft("");
+        break;
+      case "react":
+        if (!textCommands?.react(plan.emoji)) return;
         setDraft("");
         break;
     }
@@ -660,6 +717,21 @@ export function Composer({
               {t("composer.showUnsent")}
             </button>
           </div>
+        ) : null}
+        {asked ? (
+          <MassMentionBar
+            // Asked again, it takes the keyboard again.
+            key={asked.n}
+            reach={asked.reach}
+            onSend={() => {
+              submit(asked.plan, true);
+              composerInput.current?.focus();
+            }}
+            onEdit={() => {
+              setAsked(null);
+              composerInput.current?.focus();
+            }}
+          />
         ) : null}
         <label className="sr-only" htmlFor={`compose-${channelId}`}>
           {t("composer.messageTo", { target: `${mention}${channelName}` })}
@@ -1005,6 +1077,52 @@ export function Composer({
         />
       ) : null}
     </>
+  );
+}
+
+/** "This notifies 40 people." above the field, before an `@everyone` or
+ * `@here` goes out (GEL-340). It has the keyboard: Enter sends. */
+function MassMentionBar({
+  reach,
+  onSend,
+  onEdit,
+}: {
+  reach: Reach;
+  onSend: () => void;
+  onEdit: () => void;
+}) {
+  const t = useT(chat);
+  const textId = useId();
+  const { count } = reach;
+  return (
+    <div
+      className="lr-composer-ask"
+      onKeyDown={(event) => {
+        // The Enter that asked, held down, does not answer.
+        if (event.key === "Enter" && event.repeat) event.preventDefault();
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        onEdit();
+      }}
+    >
+      <p id={textId}>
+        {reach.exact
+          ? t("composer.notifies", { count })
+          : t("composer.notifiesUpTo", { count })}
+      </p>
+      <Button size="sm" variant="ghost" onClick={onEdit}>
+        {t("composer.notifiesEdit")}
+      </Button>
+      <Button
+        size="sm"
+        variant="primary"
+        autoFocus
+        aria-describedby={textId}
+        onClick={onSend}
+      >
+        {t("composer.notifiesSend")}
+      </Button>
+    </div>
   );
 }
 

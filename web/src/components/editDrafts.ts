@@ -48,6 +48,12 @@ export function setEditDraft(
   });
 }
 
+/** Whether an edit can change the message's text: not where it is a GIF
+ *  alone. */
+export function hasText(message: Message): boolean {
+  return message.content !== "" || !asGif(message.gif);
+}
+
 /** The newest message `meId` may edit: own, sent, not a GIF alone. */
 export function lastEditable(
   items: readonly Message[],
@@ -58,20 +64,22 @@ export function lastEditable(
     (message) =>
       message.author.id === meId &&
       !message.id.startsWith("tmp:") &&
-      (message.content !== "" || !asGif(message.gif)),
+      hasText(message),
   );
 }
 
-/** Opens the message's edit from outside its row and gives it the keyboard.
- *  An edit that is already open keeps its text. */
+/** Opens the message's edit from outside its row and, unless `focus` is
+ *  false, gives it the keyboard. An edit that is already open keeps its
+ *  text. */
 export function openEdit(
   channelId: string,
   messageId: string,
   text: string,
+  focus = true,
 ): void {
   useEditDrafts.setState((state) => ({
     byMessage: { [messageId]: { channelId, text }, ...state.byMessage },
-    focus: messageId,
+    focus: focus ? messageId : state.focus,
   }));
 }
 

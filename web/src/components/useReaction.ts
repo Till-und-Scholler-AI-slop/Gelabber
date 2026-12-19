@@ -40,8 +40,8 @@ export function useReaction(message: Message, canReact: boolean) {
     const scope = takeStamp();
     if (!scope || scope.userId !== userId || busy || (add && !canReact)) return;
     mutation.mutate({ emoji, add, scope });
-    // The one place a reaction is counted, for the picker's "Frequently
-    // used"; one taken back is not a use.
+    // Counted for the picker's "Frequently used", as in `useTextCommands`;
+    // one taken back is not a use.
     if (add) recordEmojiUse(emoji, "reaction");
     setPopped(add && !reduced ? emoji : null);
     return scope;

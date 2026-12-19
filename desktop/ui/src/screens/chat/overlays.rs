@@ -91,7 +91,7 @@ pub(super) fn overlays(
         let name_of = |user: Uuid| {
             conv.members
                 .iter()
-                .find(|m| m.id == user && m.kind == mentions::Kind::Person)
+                .find(|m| m.id == user && m.is_person())
                 .map(|m| m.name.clone())
         };
         let mut chosen: Option<Option<Uuid>> = None;

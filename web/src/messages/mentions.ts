@@ -14,7 +14,13 @@ import { linkLengthAt, proseSpans } from "./markdown.ts";
 import type { Typed } from "./typed.ts";
 import type { Message } from "./types.ts";
 
-export type MentionMember = { id: string; name: string };
+export type MentionMember = {
+  id: string;
+  name: string;
+  /** For the suggestions: what tells two people of one name apart. */
+  username?: string;
+  avatar_url?: string | null;
+};
 /** A channel a `#name` can name. */
 export type LinkedChannel = { id: string; name: string };
 
@@ -52,6 +58,17 @@ const NAMED =
   /<(@&?|#)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})>/gi;
 const TIME = /<t:(-?\d{1,12})(?::[tTdDfFR])?>/g;
 const KEYWORD = /(^|[^\p{L}\p{N}_@/-])@(everyone|here)(?![\p{L}\p{N}_@-])/gu;
+
+/** Where `content` has tokens, as `[start, end)` pairs: each is shown as one
+ * piece with another text. */
+export function tokenSpans(content: string): [number, number][] {
+  return [NAMED, TIME].flatMap((token) =>
+    [...content.matchAll(token)].map(({ 0: text, index }): [number, number] => [
+      index,
+      index + text.length,
+    ]),
+  );
+}
 
 /** Whether the message mentions `me`, as the server resolved it. */
 export function mentionsMe(
@@ -396,7 +413,14 @@ export function mentionAt(text: string, caret: number): Typed | null {
 }
 
 export type Suggestion =
-  | { kind: "user"; id: string; name: string }
+  | {
+      kind: "user";
+      id: string;
+      name: string;
+      avatar_url: string | null;
+      /** Only where another member has the same name. */
+      username?: string;
+    }
   | { kind: "role"; id: string; name: string; color: RoleColor }
   | { kind: "everyone" | "here" };
 
@@ -430,10 +454,21 @@ export function mentionSuggestions(
   },
 ): Suggestion[] {
   const q = query.toLocaleLowerCase();
-  const users: Suggestion[] = matching(
+  const limit = options.limit ?? 8;
+  const shared = (member: MentionMember) =>
+    members.some((m) => m.id !== member.id && m.name === member.name);
+  const users = matching(
     query,
     members.filter((m) => m.id !== options.me),
-  ).map((m) => ({ kind: "user", id: m.id, name: m.name }));
+  )
+    .slice(0, limit)
+    .map((m): Suggestion => ({
+      kind: "user",
+      id: m.id,
+      name: m.name,
+      avatar_url: m.avatar_url ?? null,
+      username: shared(m) ? m.username : undefined,
+    }));
   const roles: Suggestion[] = matching(
     query,
     (options.roles ?? []).filter((r) => r.mentionable || options.keywords),
@@ -443,5 +478,5 @@ export function mentionSuggestions(
         .filter((word) => word.startsWith(q))
         .map((kind) => ({ kind }))
     : [];
-  return [...users, ...roles, ...keywords].slice(0, options.limit ?? 8);
+  return [...users, ...roles, ...keywords].slice(0, limit);
 }

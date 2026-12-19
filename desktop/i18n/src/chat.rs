@@ -93,6 +93,9 @@ crate::strings! {
     /// nothing is sent during a preview.
     composer_preview = "Vorschau: Hier wird nichts gesendet." | "Preview: nothing is sent here.";
     composer_show_unsent = "Anzeigen" | "Show";
+    /// The question before `@everyone` in a large server (GEL-340).
+    composer_notifies_send = "Senden" | "Send";
+    composer_notifies_edit = "Bearbeiten" | "Edit";
     /// The reply strip: `{name}` goes into the `<b>` piece.
     composer_reply_to = "Antwort an <b>{name}</b>" | "Replying to <b>{name}</b>";
     composer_reply_hint = "· Esc bricht ab" | "· Esc cancels";
@@ -149,6 +152,18 @@ crate::strings! {
     send_gone = "Diesen Kanal oder diese Unterhaltung gibt es nicht mehr, oder du hast keinen Zugriff mehr."
         | "This channel or conversation no longer exists, or you no longer have access to it.";
     send_too_long = "Die Nachricht ist zu lang." | "The message is too long.";
+    /// Why "s/old/new" or "+👍" did nothing (GEL-340).
+    text_command_no_own = "Nichts geändert: In den geladenen Nachrichten ist keine von dir."
+        | "Nothing changed: none of the loaded messages is yours.";
+    text_command_no_match = "Nichts geändert: Dieser Text steht nicht in deiner letzten Nachricht."
+        | "Nothing changed: your last message does not contain this text.";
+    text_command_empty = "Nichts geändert: Die Nachricht wäre danach leer."
+        | "Nothing changed: the message would be empty.";
+    text_command_unsent = "Die letzte Nachricht ist noch nicht gesendet."
+        | "The last message has not been sent yet.";
+    text_command_no_message = "Hier ist noch keine Nachricht zum Reagieren."
+        | "There is no message to react to yet.";
+    text_command_no_reactions = "Du kannst hier nicht reagieren." | "You can't react here.";
     /// An instance cap the server applied to a sent or edited message
     /// (`dropped_mentions`, GEL-154).
     send_dropped_named = "Nur die ersten 100 Erwähnungen wurden gesendet."
@@ -522,6 +537,38 @@ pub fn menu_remove_reaction(emoji: &str) -> String {
     match get() {
         Locale::De => format!("Reaktion {emoji} entfernen"),
         Locale::En => format!("Remove reaction {emoji}"),
+    }
+}
+
+/// "Das benachrichtigt {count} Personen.", before `@everyone` (GEL-340).
+pub fn composer_notifies(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("Das benachrichtigt {count} Person."),
+            format!("Das benachrichtigt {count} Personen."),
+        ),
+        Locale::En => plural(
+            count,
+            format!("This notifies {count} person."),
+            format!("This notifies {count} people."),
+        ),
+    }
+}
+
+/// [`composer_notifies`] where it is at most that many.
+pub fn composer_notifies_up_to(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("Das benachrichtigt höchstens {count} Person."),
+            format!("Das benachrichtigt bis zu {count} Personen."),
+        ),
+        Locale::En => plural(
+            count,
+            format!("This notifies up to {count} person."),
+            format!("This notifies up to {count} people."),
+        ),
     }
 }
 
