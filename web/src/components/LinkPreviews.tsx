@@ -16,7 +16,7 @@ import { contrast } from "../theme/model.ts";
 import { useShownTheme } from "../theme/theme.ts";
 import { CloseIcon } from "./Icons.tsx";
 import { imageFit } from "./imageBox.ts";
-import { OpenImage } from "./openImage.ts";
+import { OpenViewer } from "./openViewer.ts";
 import { notifyError } from "./toasts.ts";
 
 /** Below this width the image is a thumbnail beside the text; on phones
@@ -108,7 +108,7 @@ const STILL_MAX_EDGE = 800;
  */
 export function PreviewPicture({ preview, onRemove }: CardProps) {
   const t = useT(chat);
-  const openImage = useContext(OpenImage);
+  const openViewer = useContext(OpenViewer);
   const reduced = useReducedMotion();
   // The stored picture can be gone: the address then stands in its place,
   // since the message text no longer shows it.
@@ -167,10 +167,12 @@ export function PreviewPicture({ preview, onRemove }: CardProps) {
         "aria-label": t("preview.enlargeLabel", { name }),
         title: t("preview.enlarge"),
         onClick: () =>
-          openImage({
-            id: `preview:${preview.url}`,
-            src: image.url,
-            filename: name,
+          openViewer({
+            image: {
+              id: `preview:${preview.url}`,
+              src: image.url,
+              filename: name,
+            },
           }),
       };
   return (
@@ -392,7 +394,7 @@ function PageImages({
   onError: (image: PreviewImage) => void;
 }) {
   const t = useT(chat);
-  const openImage = useContext(OpenImage);
+  const openViewer = useContext(OpenViewer);
   if (images.length === 0) return null;
   const many = images.length > 1;
   const large = images.map((image) => ({
@@ -415,7 +417,7 @@ function PageImages({
           : t("preview.enlargeLabel", { name })
       }
       title={t("preview.enlarge")}
-      onClick={() => openImage(large[n]!, large)}
+      onClick={() => openViewer({ image: large[n]!, gallery: large })}
     >
       <img
         src={image.url}

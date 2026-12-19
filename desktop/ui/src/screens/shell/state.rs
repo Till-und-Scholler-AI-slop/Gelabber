@@ -211,6 +211,8 @@ pub struct ShellState {
     pub replies: HashMap<Uuid, String>,
     /// A picture of the overview's cards shown large.
     pub lightbox: Option<crate::screens::chat::attachments::Lightbox>,
+    /// A text file of the overview's cards opened large.
+    pub text_view: Option<crate::screens::chat::text_file::TextView>,
     /// The location the route effects ran for last.
     pub effects_for: Option<String>,
     /// A server just created: its overview opens the invite dialog.

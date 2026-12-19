@@ -1338,12 +1338,6 @@
         },
         {
           "wait": 2000
-        },
-        {
-          "clicktext": "playlist.txt"
-        },
-        {
-          "wait": 1000
         }
       ]
     },

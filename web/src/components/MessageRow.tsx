@@ -119,9 +119,8 @@ import { RoleName } from "./RoleDot.tsx";
 import { SystemLine } from "./SystemLine.tsx";
 import { copyLink } from "./copyLink.ts";
 import { imageActions } from "./imageActions.ts";
-import type { LightboxImage } from "./ImageLightbox.tsx";
 import { lightboxImage } from "./lightboxImage.ts";
-import { OpenImage } from "./openImage.ts";
+import { OpenViewer, type Viewed } from "./openViewer.ts";
 import { openReport } from "../reports/reportTarget.ts";
 import { InviteCards } from "./InviteCard.tsx";
 import { formatClock, formatFull, formatWhen } from "./messageTime.ts";
@@ -161,11 +160,11 @@ type MessageRowProps = {
  *  in its place with "Erneut versuchen"; the other rows stay (GEL-420). */
 export function MessageRow(props: MessageRowProps) {
   const { message } = props;
-  const openImage = useContext(OpenImage);
+  const openViewer = useContext(OpenViewer);
   const openFromHere = useCallback(
-    (image: LightboxImage, gallery?: LightboxImage[]) =>
-      openImage(image, gallery, message),
-    [openImage, message],
+    (viewed: Viewed) =>
+      openViewer("image" in viewed ? { ...viewed, from: message } : viewed),
+    [openViewer, message],
   );
   return (
     <CatchBoundary
@@ -174,9 +173,9 @@ export function MessageRow(props: MessageRowProps) {
         <MessageRowFailed message={message} reset={reset} />
       )}
     >
-      <OpenImage.Provider value={openFromHere}>
+      <OpenViewer.Provider value={openFromHere}>
         <MessageRowContent {...props} />
-      </OpenImage.Provider>
+      </OpenViewer.Provider>
     </CatchBoundary>
   );
 }

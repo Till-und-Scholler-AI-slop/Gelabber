@@ -13,6 +13,7 @@ use gelabber_client::{ChannelMessages, Message, ReadState, SendStatus, State};
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
+use super::attachments::MediaAction;
 use super::draft_look::Names;
 use super::hold::{self, UnreadHold};
 use super::list_keys::{self, Drawn, Keys, Scroll};
@@ -127,9 +128,13 @@ pub struct PaneState {
     /// Scroll position from the top of the scroll content.
     offset: f32,
     stick: bool,
+    /// A text file was collapsed in the last frame: a list that is at its end
+    /// now follows it again.
+    collapsed: bool,
     initialised: bool,
-    /// The first row in view and its distance below the viewport top.
-    anchor: Option<(Uuid, f32)>,
+    /// The first row in view, its distance below the viewport top and its
+    /// height.
+    anchor: Option<(Uuid, f32, f32)>,
     heights: HashMap<Uuid, (u64, f32)>,
     /// `undefined` (None) until the read state is known.
     pub new_after: Option<Option<ReadMark>>,
@@ -191,6 +196,8 @@ pub struct PaneState {
     pub edit_autofocus: bool,
     /// Pictures shown large.
     pub lightbox: Option<super::attachments::Lightbox>,
+    /// A text file opened large (GEL-128).
+    pub text_view: Option<super::text_file::TextView>,
     /// The alt text of one of my sent pictures being written (#575).
     pub alt: Option<super::alt_text::AltDialog>,
     /// Runs of blocked messages opened with "Anzeigen", by their first
@@ -654,6 +661,7 @@ fn row_key(ctx: &egui::Context, cx: &RowCx, item: &Item, width: f32) -> u64 {
             cx.call.playback(att.id).is_some(),
         )
             .hash(&mut h);
+        super::text_file::look(ctx, cx.images, att).hash(&mut h);
     }
     for upload in cx.uploads.iter().flatten() {
         std::mem::discriminant(upload).hash(&mut h);
@@ -942,27 +950,27 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     {
         pane.opened = true;
         pane.stick = false;
-        pane.anchor = Some((target, offset - pre_height(&items[i], start_h)));
+        let delta = offset - pre_height(&items[i], start_h);
+        pane.anchor = Some((target, delta, heights[i]));
     }
     // Hold the row that was on top in place (older pages, rows above
     // changing height); at the end, stay at the end.
+    let collapsed = std::mem::take(&mut pane.collapsed);
     if pane.stick {
         pane.offset = max_offset;
-    } else if let Some((id, delta)) = pane.anchor
+    } else if let Some((id, delta, was)) = pane.anchor
         && let Some(i) = items.iter().position(|it| it.msg.id == id)
     {
-        pane.offset = (starts[i] - delta).clamp(0.0, max_offset);
+        let held = held_top(delta, was, heights[i]);
+        pane.offset = (starts[i] - held).clamp(0.0, max_offset);
+        // The pill's room goes in the next frame.
+        pane.stick = collapsed && pane.offset >= max_offset - pill_space - 0.5;
     }
     // Wheel and keys scroll; the reader takes the position over.
     let pointer_in = ui.rect_contains_pointer(rect);
     if pointer_in {
         let delta = ui.input(|i| i.smooth_scroll_delta.y);
-        // A text preview under the pointer scrolls first.
-        let inner = ui
-            .ctx()
-            .pointer_hover_pos()
-            .is_some_and(|p| super::attachments::takes_wheel(ui.ctx(), p, delta));
-        if delta != 0.0 && !inner {
+        if delta != 0.0 {
             pane.offset = (pane.offset - delta).clamp(0.0, max_offset);
             pane.stick = pane.offset >= max_offset - 0.5;
             pane.scrolled_at = Some(now_t);
@@ -1003,7 +1011,8 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         }
     }
     // PageUp and PageDown scroll the list also while a message has focus.
-    let typing_somewhere = ui.memory(|m| m.focused().is_some()) && !keys.in_list;
+    let typing_somewhere = ui.memory(|m| m.focused().is_some()) && !keys.in_list
+        || crate::widgets::modal::any_open(ui.ctx());
     if !typing_somewhere
         && let Some(offset) = ui.input(|i| key_scroll(i, pane.offset, max_offset, viewport))
     {
@@ -1023,7 +1032,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         .iter()
         .zip(&heights)
         .position(|(s, h)| s + h > view_top);
-    pane.anchor = first_visible.map(|i| (items[i].msg.id, starts[i] - view_top));
+    pane.anchor = first_visible.map(|i| (items[i].msg.id, starts[i] - view_top, heights[i]));
     pane.top = first_visible.map(|i| {
         let message = starts[i] + pre_height(&items[i], start_h);
         (items[i].msg.id, message - view_top)
@@ -1296,6 +1305,13 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
                 target,
             )));
         }
+        // What expands under the reader's eyes stays in place, also at the end.
+        for action in &painted.actions {
+            if let RowAction::Media(MediaAction::ExpandText(_, on)) = action {
+                pane.stick &= !on;
+                pane.collapsed = !on;
+            }
+        }
         actions.extend(painted.actions.into_iter().map(ListAction::Row));
     }
     pane.hover_bar = new_bar;
@@ -1398,9 +1414,21 @@ fn focusable_since(
     })
 }
 
+/// How far below the viewport's top the row on top goes, which was `delta`
+/// below it and `was` high. Of a row that starts above the top only the end
+/// shows: that stays in place when the row gets lower, as a text file does
+/// that collapses.
+fn held_top(delta: f32, was: f32, height: f32) -> f32 {
+    if delta < 0.0 {
+        (delta + (was - height).max(0.0)).min(0.0)
+    } else {
+        delta
+    }
+}
+
 /// Where a list key takes the reader: a page of 90% of the view, or Home
 /// and End to the oldest loaded and newest row (End sticks to the end).
-fn key_scroll(
+pub(super) fn key_scroll(
     input: &egui::InputState,
     offset: f32,
     max_offset: f32,
@@ -1845,6 +1873,8 @@ pub struct ContextScroll {
     /// there while pages come in above. Set before the rows are placed, the
     /// view opens with it.
     pub top: Option<(Uuid, f32)>,
+    /// Its height, once it was placed.
+    height: f32,
     /// The rows were placed: around `top`, or the found message in the
     /// middle.
     placed: bool,
@@ -1856,6 +1886,7 @@ impl ContextScroll {
         Self {
             offset: 0.0,
             top: Some((id, offset)),
+            height: 0.0,
             placed: false,
         }
     }
@@ -1952,10 +1983,10 @@ pub fn context_rows(
     let row_of = |id: Uuid| items.iter().position(|it| it.msg.id == id);
     // The row on top stays where it was; the first time, the found
     // message goes to the middle unless a row was asked for.
-    match scroll
-        .top
-        .and_then(|(id, delta)| row_of(id).map(|i| spans[i].0 - delta))
-    {
+    match scroll.top.and_then(|(id, delta)| {
+        let (top, height) = spans[row_of(id)?];
+        Some(top - held_top(delta, scroll.height, height))
+    }) {
         Some(offset) => scroll.offset = offset,
         None if !scroll.placed => {
             if let Some(i) = target.and_then(row_of) {
@@ -1969,11 +2000,7 @@ pub fn context_rows(
     let mut scrolled = None;
     if ui.rect_contains_pointer(rect) {
         let delta = ui.input(|i| i.smooth_scroll_delta.y);
-        let inner = ui
-            .ctx()
-            .pointer_hover_pos()
-            .is_some_and(|p| super::attachments::takes_wheel(ui.ctx(), p, delta));
-        if !inner && delta != 0.0 {
+        if delta != 0.0 {
             scroll.offset -= delta;
             scrolled = Some(if delta > 0.0 {
                 Scrolled::Up
@@ -1983,10 +2010,9 @@ pub fn context_rows(
         }
     }
     scroll.offset = scroll.offset.clamp(0.0, max_offset);
-    scroll.top = spans
-        .iter()
-        .position(|(top, h)| top + h > scroll.offset)
-        .map(|i| (items[i].msg.id, spans[i].0 - scroll.offset));
+    let on_top = spans.iter().position(|(top, h)| top + h > scroll.offset);
+    scroll.top = on_top.map(|i| (items[i].msg.id, spans[i].0 - scroll.offset));
+    scroll.height = on_top.map_or(0.0, |i| spans[i].1);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     child.set_clip_rect(rect.intersect(ui.clip_rect()));
     let pointer = ui.input(|i| i.pointer.hover_pos());

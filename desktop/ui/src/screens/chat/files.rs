@@ -87,7 +87,7 @@ pub fn validate_attachment(
 /// `extensionOf` (messages/fileName.ts): the extension with its dot, ""
 /// without one: short, with a letter ("v1.2" has none) and after a name
 /// (".gitignore" has none).
-fn extension(name: &str) -> &str {
+pub(super) fn extension(name: &str) -> &str {
     let Some((stem, ext)) = name.rsplit_once('.') else {
         return "";
     };

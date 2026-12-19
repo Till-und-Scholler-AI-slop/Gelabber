@@ -31,6 +31,8 @@ type ModalProps = {
   wide?: boolean;
   /** Wider still, for tables and forms with a label column. */
   large?: boolean;
+  /** As large as the window lets it, for reading a whole file. */
+  reader?: boolean;
   /** `alertdialog` for questions that interrupt, like a confirm. */
   role?: "dialog" | "alertdialog";
   /** Id of the element that explains the dialog. */
@@ -42,6 +44,8 @@ type ModalProps = {
    * asks before discarding it.
    */
   dirty?: boolean;
+  /** Takes the focus when what opened the dialog is gone. */
+  fallbackFocus?: () => void;
 };
 
 /**
@@ -58,18 +62,20 @@ export function Modal({
   children,
   wide,
   large,
+  reader,
   role,
   describedBy,
   footer,
   dirty = false,
+  fallbackFocus,
 }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const titleId = useId();
   const t = useT(common);
-  const latest = useRef({ open, onClose });
+  const latest = useRef({ open, onClose, fallbackFocus });
   useLayoutEffect(() => {
-    latest.current = { open, onClose };
+    latest.current = { open, onClose, fallbackFocus };
   });
   const close = () => void requestClose({ dirty, onClose });
   const [backdrop] = useState(backdropClicks);
@@ -94,8 +100,11 @@ export function Modal({
       // Closed right away, not after the exit: whatever the close led to
       // can take focus on the page at once (ui.css keeps it drawn).
       dialog.close();
-      if (focusLeftWith(dialog, document.activeElement))
-        restoreFocus(openerRef.current);
+      if (
+        focusLeftWith(dialog, document.activeElement) &&
+        !restoreFocus(openerRef.current)
+      )
+        latest.current.fallbackFocus?.();
       openerRef.current = null;
     }
   }, [open]);
@@ -146,6 +155,7 @@ export function Modal({
         "gel-modal",
         wide ? "gel-modal--wide" : null,
         large ? "gel-modal--large" : null,
+        reader ? "gel-modal--reader" : null,
       ]
         .filter(Boolean)
         .join(" ")}

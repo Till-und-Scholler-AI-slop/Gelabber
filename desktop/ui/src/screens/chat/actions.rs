@@ -6,7 +6,7 @@ use super::poll::PollAction;
 use super::row::RowAction;
 use super::{
     ChatState, Conversation, alt_text, attachments, clipboard, composer, context, emoji_usage,
-    mentions, place, player, poll_dialogs, row,
+    mentions, place, player, poll_dialogs, row, text_file,
 };
 use crate::app::AppCtx;
 use crate::task::{Pending, poll};
@@ -321,6 +321,10 @@ pub(super) fn row_action(
                 attachments::download(ui.ctx(), client, &url, &name);
             }
             attachments::MediaAction::Audio(id, action) => player::run(app.call, id, action),
+            attachments::MediaAction::ExpandText(id, on) => text_file::expand(ui.ctx(), id, on),
+            attachments::MediaAction::OpenText(att) => {
+                pane.text_view = Some(text_file::TextView::new(*att));
+            }
             attachments::MediaAction::RemovePreviews(id) => client.suppress_previews(id),
         },
         RowAction::Star(gif, keep) => client.star_gif(&gif, keep),

@@ -33,6 +33,8 @@ import {
 import { formatFull, formatWhen } from "../components/messageTime.ts";
 import { isMac, keyNames } from "../components/shellShortcuts.ts";
 import { showInbox } from "../components/inboxView.ts";
+import { OpenViewer, type Viewed } from "../components/openViewer.ts";
+import { Viewer } from "../components/Viewer.tsx";
 import { openSwitcher } from "../components/switcherOpen.ts";
 import {
   useEmojiConversion,
@@ -874,6 +876,7 @@ function OverviewMessage({
 }) {
   const me = useUserId();
   const locale = useCurrentLocale();
+  const [viewed, setViewed] = useState<Viewed | null>(null);
   const renderMention = useMemo(
     () =>
       mentionRenderer(
@@ -915,7 +918,10 @@ function OverviewMessage({
             />
           </div>
         ) : null}
-        <AttachmentList attachments={message.attachments ?? []} />
+        <OpenViewer.Provider value={setViewed}>
+          <AttachmentList attachments={message.attachments ?? []} />
+        </OpenViewer.Provider>
+        <Viewer viewed={viewed} onClose={() => setViewed(null)} />
       </div>
     </article>
   );

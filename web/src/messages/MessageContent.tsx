@@ -23,6 +23,7 @@ import type { ServerEmoji } from "../servers/types.ts";
 import { isPlainClick } from "../components/plainClick.ts";
 import { copyText } from "../servers/clipboard.ts";
 import { ownOrigin, parseAppLink } from "./appLinks.ts";
+import { CodeText } from "./CodeText.tsx";
 import { codeTokens } from "./codeTokens.ts";
 import { emojiRuns, isJumbo } from "./emojiText.ts";
 import { confirmLeaving } from "./externalLinks.tsx";
@@ -490,16 +491,7 @@ function CodeBlock({
   // Plain spans, built again only when the code changes, as the rest of the
   // message's text is.
   const code = useMemo(
-    () =>
-      codeTokens(lang, text).map(({ kind, text }, n) =>
-        kind ? (
-          <span key={n} className={`lr-code-${kind}`}>
-            {text}
-          </span>
-        ) : (
-          text
-        ),
-      ),
+    () => <CodeText tokens={codeTokens(lang, text)} />,
     [lang, text],
   );
   useEffect(() => {

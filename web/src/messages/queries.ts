@@ -9,6 +9,7 @@
 import {
   useInfiniteQuery,
   useMutation,
+  useQuery,
   useQueryClient,
   type InfiniteData,
   type QueryClient,
@@ -117,6 +118,28 @@ export function useMentions(enabled: boolean) {
     enabled: userId.length > 0 && enabled,
     refetchOnMount: "always",
     retry: false,
+  });
+}
+
+/** A text attachment's content (GEL-128). It never changes: a row that
+ * scrolls back into view has it at once. */
+export function useAttachmentText(attachmentId: string, enabled: boolean) {
+  const userId = useSession((state) => state.user)?.id ?? "";
+  const generation = scopeGeneration();
+  return useQuery({
+    queryKey: [
+      "user",
+      userId,
+      generation,
+      "attachment-text",
+      attachmentId,
+    ] as const,
+    queryFn: ({ signal }) => remote.attachmentText(attachmentId, signal),
+    enabled,
+    staleTime: Infinity,
+    retry: false,
+    // A file that is gone stays gone: its row would jump at each focus.
+    refetchOnWindowFocus: false,
   });
 }
 

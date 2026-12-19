@@ -959,7 +959,6 @@ fn layout_as(
                 let lang_block = lang
                     .as_deref()
                     .map(|l| Block::single(ui, l, TextStyle::new(11.0, 400.0, 1.5), theme.c.muted));
-                let mut job = LayoutJob::default();
                 let line = if hit { HIT_PRE_LINE } else { PRE_LINE };
                 let format = egui::TextFormat {
                     font_id: FontId::new(mono_size(body), FontFamily::Monospace),
@@ -968,15 +967,8 @@ fn layout_as(
                     valign: egui::Align::Center,
                     ..Default::default()
                 };
-                for token in highlighted(ui, lang.as_deref(), code).iter() {
-                    let color = token.kind.map_or(color, |kind| token_color(&theme, kind));
-                    let format = egui::TextFormat {
-                        color,
-                        ..format.clone()
-                    };
-                    job.append(&token.text, 0.0, format);
-                }
-                job.wrap.max_width = f32::INFINITY;
+                let tokens = highlighted(ui, lang.as_deref(), code);
+                let job = code_job(&theme, &tokens, &format);
                 let lines = Block::new(ui, job, body.line_height(line / body.size));
                 let height = if hit {
                     // Border, padding 6 … 6, at most 8em of lines.
@@ -1035,9 +1027,27 @@ fn layout_as(
     }
 }
 
+/// The tokens in their colours, `format`'s where they have none; no line
+/// wraps.
+pub(super) fn code_job(theme: &Theme, tokens: &[Token], format: &egui::TextFormat) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    for token in tokens {
+        let color = token
+            .kind
+            .map_or(format.color, |kind| token_color(theme, kind));
+        let format = egui::TextFormat {
+            color,
+            ..format.clone()
+        };
+        job.append(&token.text, 0.0, format);
+    }
+    job.wrap.max_width = f32::INFINITY;
+    job
+}
+
 /// [`code_tokens`] of a block, kept while it is on screen: rows are laid out
 /// again in every frame.
-fn highlighted(ui: &Ui, lang: Option<&str>, code: &str) -> Arc<[Token]> {
+pub(super) fn highlighted(ui: &Ui, lang: Option<&str>, code: &str) -> Arc<[Token]> {
     #[derive(Default)]
     struct Highlighter;
     impl ComputerMut<(Option<&str>, &str), Arc<[Token]>> for Highlighter {

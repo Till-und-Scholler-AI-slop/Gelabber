@@ -30,6 +30,7 @@ AREAS = {
                 # Both clients read messages alike (GEL-333).
                 'web/src/messages/markdown.cases.json', 'web/src/messages/linkText.cases.json',
                 'web/src/messages/formatting.cases.json', 'web/src/messages/codeTokens.cases.json',
+                'web/src/messages/textPreview.cases.json',
                 # The table both clients colour code with (GEL-334).
                 'web/src/messages/codeLanguages.json',
                 # The packaging tests skip or fail through it (GEL-375), and

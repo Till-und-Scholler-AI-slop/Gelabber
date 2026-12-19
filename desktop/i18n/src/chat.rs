@@ -260,6 +260,12 @@ crate::strings! {
     attachment_reload = "Erneut laden" | "Reload";
     attachment_preview_failed = "Vorschau nicht verfügbar." | "Preview not available.";
     attachment_preview_loading = "Vorschau wird geladen…" | "Loading preview…";
+    attachment_expand = "Ausklappen" | "Expand";
+    attachment_collapse = "Einklappen" | "Collapse";
+    attachment_open = "Öffnen" | "Open";
+    attachment_wrap_lines = "Zeilenumbruch" | "Wrap lines";
+    attachment_rendered = "Formatiert" | "Rendered";
+    attachment_source = "Quelltext" | "Source";
     /// The desktop app's save dialog for a downloaded file.
     attachment_save_title = "Datei speichern" | "Save file";
     attachment_animated = "GIF" | "GIF";
@@ -834,6 +840,22 @@ pub fn attachment_more(count: usize) -> String {
     match get() {
         Locale::De => format!("{count} weitere Bilder"),
         Locale::En => format!("{count} more pictures"),
+    }
+}
+
+/// "{count} weitere Zeile(n)": what a text file's preview leaves out.
+pub fn attachment_more_lines(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            "1 weitere Zeile".to_owned(),
+            format!("{count} weitere Zeilen"),
+        ),
+        Locale::En => plural(
+            count,
+            "1 more line".to_owned(),
+            format!("{count} more lines"),
+        ),
     }
 }
 

@@ -52,7 +52,7 @@ import {
   FlagsToModerators,
 } from "./messagePaneContext.ts";
 import { MessageRow } from "./MessageRow.tsx";
-import { OpenImage } from "./openImage.ts";
+import { OpenViewer } from "./openViewer.ts";
 import { releaseUnreadHold } from "../messages/unreadHold.ts";
 
 const message: Message = {
@@ -358,22 +358,22 @@ describe("message menu", () => {
   });
 
   it("opens a picture with the message it belongs to", async () => {
-    const openImage = vi.fn();
+    const openViewer = vi.fn();
     const screen = await render(
-      <OpenImage.Provider value={openImage}>
+      <OpenViewer.Provider value={openViewer}>
         {rowElement(withPictures, () => {})}
-      </OpenImage.Provider>,
+      </OpenViewer.Provider>,
     );
     const link = screen.getByRole("link", { name: "zwei.png vergrößern" });
     (link.element() as HTMLElement).click();
-    expect(openImage).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ id: "zwei" }),
-      [
+    expect(openViewer).toHaveBeenCalledExactlyOnceWith({
+      image: expect.objectContaining({ id: "zwei" }),
+      gallery: [
         expect.objectContaining({ id: "eins" }),
         expect.objectContaining({ id: "zwei" }),
       ],
-      withPictures,
-    );
+      from: withPictures,
+    });
   });
 
   it("offers no link and no „Als ungelesen markieren“ outside a conversation's pane", async () => {

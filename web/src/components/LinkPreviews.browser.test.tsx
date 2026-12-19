@@ -8,7 +8,7 @@ import { contrast } from "../theme/model.ts";
 import { builtinTheme } from "../theme/presets.ts";
 import { applyDefinition } from "../theme/theme.ts";
 import { PageCard, PreviewMedia, PreviewPicture } from "./LinkPreviews.tsx";
-import { OpenImage } from "./openImage.ts";
+import { OpenViewer } from "./openViewer.ts";
 // The real layout: the picture keeps its box while its first frame comes
 // and goes, as it does under the pointer in the app.
 import "./chat.css";
@@ -46,7 +46,7 @@ describe("a page's card (GEL-124)", () => {
   it("shows several images in a grid and opens the one clicked", async () => {
     const spy = vi.fn();
     await render(
-      <OpenImage.Provider value={spy}>
+      <OpenViewer.Provider value={spy}>
         <PageCard
           preview={{
             url,
@@ -56,7 +56,7 @@ describe("a page's card (GEL-124)", () => {
           }}
           onRemove={null}
         />
-      </OpenImage.Provider>,
+      </OpenViewer.Provider>,
     );
     const box = (n: number) =>
       large(n, 4).element().getBoundingClientRect().toJSON();
@@ -66,7 +66,7 @@ describe("a page's card (GEL-124)", () => {
     expect(box(3).top).toBeGreaterThanOrEqual(box(1).bottom);
     expect(box(4).top).toBe(box(3).top);
     await userEvent.click(large(3, 4));
-    const [opened, gallery] = spy.mock.calls[0]!;
+    const { image: opened, gallery } = spy.mock.calls[0]![0];
     expect(opened).toMatchObject({ src: image(3).url, filename: "Artikel" });
     expect(gallery.map((one: { src: string }) => one.src)).toEqual(
       [1, 2, 3, 4].map((n) => image(n).url),
@@ -171,17 +171,19 @@ describe("a direct picture link (GEL-159)", () => {
       image: { url: TWO_FRAMES, width: 120, height: 80 },
     };
     await render(
-      <OpenImage.Provider value={spy}>
+      <OpenViewer.Provider value={spy}>
         <PreviewPicture preview={photo} onRemove={null} />
-      </OpenImage.Provider>,
+      </OpenViewer.Provider>,
     );
     await userEvent.click(
       page.getByRole("button", { name: "Bild vergrößern: foto.png" }),
     );
     expect(spy).toHaveBeenCalledWith({
-      id: "preview:https://pics.example/foto.png",
-      src: TWO_FRAMES,
-      filename: "foto.png",
+      image: {
+        id: "preview:https://pics.example/foto.png",
+        src: TWO_FRAMES,
+        filename: "foto.png",
+      },
     });
   });
 

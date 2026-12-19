@@ -256,6 +256,24 @@ export function useMessageScroll({
     heldTop.current = null;
     opening.current = "done";
   };
+  // The row on top stays in place while a row in view changes its height: a
+  // list at its end would follow that end, and one whose top row grows would
+  // keep what is below it. That is right only for a row that shrinks with
+  // the pressed control in view, which then stays under the pointer.
+  const keepPlace = useCallback((control: Element, grows: boolean) => {
+    const list = scrollRef.current;
+    if (!list) return;
+    const below =
+      control.getBoundingClientRect().top >=
+      list.getBoundingClientRect().bottom;
+    if (!grows && !below) return;
+    opening.current = "done";
+    stickToBottom.current = false;
+    hold.current = pin.current;
+    heldTop.current = null;
+    // A clamp after it shrank is the list's end, for good.
+    heldAfterVanish.current = true;
+  }, []);
   // Any difference from where the hold put the list, unless the browser
   // clamped that position: the rows above were not laid out yet, and the
   // browser moves a clamped scrollTop on its own as they are.
@@ -497,6 +515,7 @@ export function useMessageScroll({
     contentRef,
     virtualizer,
     highlighted,
+    keepPlace,
     /** The list's own listeners: what the reader does decides between the
      * newest row and a place in the history. */
     handlers: {
