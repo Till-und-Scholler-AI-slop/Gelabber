@@ -44,6 +44,7 @@ macro_rules! message_columns {
     };
 }
 
+pub mod bookmarks;
 pub(crate) mod forwards;
 mod inbox;
 pub mod mentions;
@@ -96,6 +97,7 @@ use self::validate::Cursor;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .merge(bookmarks::router())
         .merge(pins::router())
         .merge(polls::router())
         .merge(reactions::router())

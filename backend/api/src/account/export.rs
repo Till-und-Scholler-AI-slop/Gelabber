@@ -36,7 +36,8 @@
 //!   operators sent them in `operator_messages.json` (GEL-191);
 //! - **messages:** their own messages per channel under `messages/`, those
 //!   not sent yet in `scheduled_messages.json` (GEL-96),
-//!   `reactions.json` and `poll_votes.json`;
+//!   `reactions.json`, `poll_votes.json` and which messages they saved in
+//!   `bookmarks.json` (GEL-120);
 //! - **files:** the files they sent or scheduled under `files/` and the images of their
 //!   feedback under `feedback/` (#542);
 //! - **servers:** the servers they own under `servers/`
@@ -756,6 +757,7 @@ impl Archive {
         if self.options.messages {
             self.reactions()?;
             self.poll_votes()?;
+            self.bookmarks()?;
         }
         if self.options.servers {
             self.owned_servers()?;
@@ -1171,6 +1173,22 @@ impl Archive {
         self.json_stream("poll_votes.json", &votes)
     }
 
+    /// `bookmarks.json`: the messages the person saved, by id, newest first;
+    /// what others wrote in them is not theirs.
+    fn bookmarks(&mut self) -> Result<(), ApiError> {
+        let db = self.db.clone();
+        let bookmarks: Vec<BookmarkRow> = self.wait(
+            sqlx::query_as(
+                "SELECT b.message_id, m.channel_id, b.remind_at, b.created_at \
+                 FROM bookmarks b LEFT JOIN messages m ON m.id = b.message_id \
+                 WHERE b.user_id = $1 ORDER BY b.created_at DESC, b.message_id",
+            )
+            .bind(self.user_id)
+            .fetch_all(&db),
+        )?;
+        self.json("bookmarks.json", &bookmarks)
+    }
+
     /// `feedback.json`: the person's feedback and the replies to it.
     fn feedback(&mut self, copied: &HashSet<Uuid>) -> Result<(), ApiError> {
         let entries = FeedbackPages {
@@ -1236,6 +1254,16 @@ impl Archive {
         )?;
         self.json("operator_messages.json", &json!({ "messages": messages }))
     }
+}
+
+/// One entry of `bookmarks.json`; `channel_id` is none once the message is
+/// deleted.
+#[derive(Serialize, FromRow)]
+struct BookmarkRow {
+    message_id: Uuid,
+    channel_id: Option<Uuid>,
+    remind_at: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
 }
 
 /// One entry of `operator_messages.json`.

@@ -242,6 +242,7 @@ async fn switch(
         attachment_spoilers: true,
         pins: true,
         message_forwards: true,
+        bookmarks: true,
     };
     Ok((AppendHeaders(cookies), Json(body)).into_response())
 }

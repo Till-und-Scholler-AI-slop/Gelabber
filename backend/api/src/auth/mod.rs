@@ -366,6 +366,9 @@ pub struct SessionResponse {
     /// only where it reads it, since a v0.23 server knows no `forward_of`.
     /// remove in v0.25.
     pub message_forwards: bool,
+    /// Always `true`: the desktop app offers saved messages (GEL-120) only
+    /// where it reads it, since a v0.23 server has none. remove in v0.25.
+    pub bookmarks: bool,
 }
 
 /// The answer to a right password or provider while the account has
@@ -881,6 +884,7 @@ async fn signed_in_parts(
         attachment_spoilers: true,
         pins: true,
         message_forwards: true,
+        bookmarks: true,
     };
     info!(user_id = %id, "user signed in");
     Ok((cookies, body))
@@ -1272,6 +1276,7 @@ async fn current_session(
         attachment_spoilers: true,
         pins: true,
         message_forwards: true,
+        bookmarks: true,
     });
     Ok(match set_cookie {
         Some(cookie) => (AppendHeaders([cookie.header()]), body).into_response(),

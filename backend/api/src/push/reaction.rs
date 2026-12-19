@@ -49,7 +49,7 @@ async fn deliver(
     } else {
         Kind::Dm
     };
-    let targets = own_targets(state, to, kind).await?;
+    let targets = own_targets(state, to, Some(kind)).await?;
     if targets.is_empty() {
         return Ok(());
     }

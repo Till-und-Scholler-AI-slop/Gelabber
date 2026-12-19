@@ -53,6 +53,7 @@
 
 pub mod last_call;
 pub mod reaction;
+pub mod reminder;
 pub mod voice;
 pub mod webpush;
 
@@ -1167,7 +1168,7 @@ async fn deliver_operator_message(
     message: &Arrived,
 ) -> Result<(), ApiError> {
     // An operator message is a direct message to the account (GEL-235).
-    let targets = own_targets(state, to, Kind::Dm).await?;
+    let targets = own_targets(state, to, Some(Kind::Dm)).await?;
     if targets.is_empty() {
         return Ok(());
     }
@@ -1220,8 +1221,13 @@ async fn deliver_operator_message(
 
 /// The subscriptions of `to` that a push about them alone reaches: none
 /// while a page of the app is in front, none in do not disturb (#590), and
-/// only those of a device that takes `kind` (GEL-235).
-async fn own_targets(state: &AppState, to: Uuid, kind: Kind) -> Result<Vec<Target>, ApiError> {
+/// only those of a device that takes `kind` (GEL-235); without one, of every
+/// device that takes pushes.
+async fn own_targets(
+    state: &AppState,
+    to: Uuid,
+    kind: Option<Kind>,
+) -> Result<Vec<Target>, ApiError> {
     if state.gateway.has_focus(to).await.unwrap_or(false) {
         return Ok(Vec::new());
     }
@@ -1231,7 +1237,7 @@ async fn own_targets(state: &AppState, to: Uuid, kind: Kind) -> Result<Vec<Targe
          FROM push_subscriptions p
          JOIN sessions s ON s.token_hash=p.session_hash AND s.expires_at>now()
          JOIN users u ON u.id=p.user_id
-         WHERE p.user_id=$1 AND p.enabled AND $2=ANY(p.kinds) AND NOT ",
+         WHERE p.user_id=$1 AND p.enabled AND ($2 IS NULL OR $2=ANY(p.kinds)) AND NOT ",
         crate::dnd_active!()
     ))
     .bind(to)
