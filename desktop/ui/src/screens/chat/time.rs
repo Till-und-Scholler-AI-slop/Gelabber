@@ -44,6 +44,21 @@ fn long_date(at: DateTime<Local>, year: bool) -> String {
     }
 }
 
+/// "1. März 2026": the day of a page (`YYYY-MM-DD`), which has no time
+/// zone and is the same for every reader.
+pub fn page_day(day: &str) -> Option<String> {
+    let day = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?;
+    let fields = intl::DateTime {
+        year: day.year(),
+        month: day.month(),
+        day: day.day(),
+        weekday: day.weekday().num_days_from_monday(),
+        hour: 0,
+        minute: 0,
+    };
+    Some(intl::format_date(&fields, intl::DateStyle::Long))
+}
+
 /// "Heute", "Gestern", "Mittwoch, 21. Oktober", "Dienstag, 4. März 2025".
 pub fn day_label(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
     let (at, now) = (local(at), local(now));

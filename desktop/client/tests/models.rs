@@ -620,6 +620,31 @@ fn previews_say_their_kind_and_older_servers_send_pages() {
     assert!(!previews[5].image.as_ref().unwrap().animated);
 }
 
+/// What a page says about itself (GEL-124) is optional, and a list of
+/// images this app cannot read costs the images, not the card.
+#[test]
+fn previews_read_what_a_page_says_about_itself() {
+    let previews: Vec<LinkPreview> = serde_json::from_value(serde_json::json!([
+        {"url": "https://a.example/", "author": "Ada", "published_on": "2026-03-01",
+         "theme_color": "#ff8800",
+         "image": {"url": "/api/previews/x/1", "width": 2, "height": 1},
+         "more_images": [{"url": "/api/previews/x/2", "width": 2, "height": 1}, {"url": 7}]},
+        {"url": "https://a.example/", "more_images": {}},
+    ]))
+    .unwrap();
+    assert_eq!(previews[0].author.as_deref(), Some("Ada"));
+    assert_eq!(previews[0].published_on.as_deref(), Some("2026-03-01"));
+    assert_eq!(previews[0].theme_color.as_deref(), Some("#ff8800"));
+    let more: Vec<&str> = previews[0]
+        .more_images
+        .iter()
+        .map(|image| image.url.as_str())
+        .collect();
+    assert_eq!(more, ["/api/previews/x/2"]);
+    assert!(previews[1].more_images.is_empty());
+    assert!(previews[1].author.is_none());
+}
+
 /// A newer server: an unknown role, channel kind, status or event kind, or
 /// one element the client cannot read, costs that element at most, never
 /// the whole answer.

@@ -886,6 +886,14 @@ pub fn preview_enlarge_label(name: &str) -> String {
     }
 }
 
+/// "Bild {n} von {total} vergrößern: {name}".
+pub fn preview_enlarge_nth_label(n: usize, total: usize, name: &str) -> String {
+    match get() {
+        Locale::De => format!("Bild {n} von {total} vergrößern: {name}"),
+        Locale::En => format!("Enlarge image {n} of {total}: {name}"),
+    }
+}
+
 /// "Video abspielen: {title}".
 pub fn preview_play_titled_label(title: &str) -> String {
     match get() {

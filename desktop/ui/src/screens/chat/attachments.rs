@@ -22,7 +22,7 @@ use uuid::Uuid;
 use crate::icons::{self, Icon};
 use crate::images::{Fit, ImageState, Images, MAX_PIXELS, TextState, cover_uv};
 use crate::text::{Block, TextStyle};
-use crate::theme::{Theme, corner, mix};
+use crate::theme::{Colors, Theme, contrast, corner, mix};
 
 use super::pictures::{self, PICTURE_BOX, UNKNOWN_BOX_HEIGHT};
 use super::player::{self, AudioAction, FilePlayer, VoiceRow};
@@ -160,6 +160,8 @@ pub enum MediaAction {
     Download { url: String, name: String },
     /// Play, pause or go through an audio file.
     Audio(Uuid, AudioAction),
+    /// Take every link preview off this message, for good.
+    RemovePreviews(Uuid),
 }
 
 impl MediaAction {
@@ -2014,11 +2016,11 @@ pub struct Previews {
 /// One preview as it is drawn.
 enum Shape {
     /// A page: today's card.
-    Page(Card),
+    Page(Box<Card>),
     /// A direct picture link: the picture alone (GEL-159).
-    Picture(PictureCard),
+    Picture(Box<PictureCard>),
     /// A direct video or audio link: a card that opens it (GEL-159).
-    Media(MediaCard),
+    Media(Box<MediaCard>),
 }
 
 struct PictureCard {
@@ -2042,13 +2044,49 @@ struct MediaCard {
 
 struct Card {
     url: String,
+    /// The title, else the host: what its pictures are called.
+    name: String,
+    stripe: Color32,
     site: Block,
+    author: Option<Block>,
     title: Option<Block>,
     description: Option<Block>,
-    image: Option<(String, bool)>,
-    youtube: Option<String>,
+    date: Option<Block>,
+    /// Each picture and its place in the card.
+    images: Vec<(String, Rect)>,
+    youtube: bool,
     size: Vec2,
-    text_h: f32,
+}
+
+/// Left of a card's text: the 3px bar and the padding.
+const CARD_TEXT_X: f32 = 3.0 + 12.0;
+const CARD_PAD_Y: f32 = 11.0;
+/// `.lr-preview-tiles`: the height of a row and the space between tiles.
+const TILE_H: f32 = 100.0;
+const TILE_GAP: f32 = 4.0;
+
+/// The places of two to four pictures in `width`, as `.lr-preview-tiles`:
+/// two side by side; of three the first beside the other two; four as a
+/// square.
+fn tiles(count: usize, width: f32) -> Vec<Rect> {
+    let tile = vec2((width - TILE_GAP) / 2.0, TILE_H);
+    let cell = |column: usize, row: usize| {
+        let step = tile + Vec2::splat(TILE_GAP);
+        Rect::from_min_size(pos2(column as f32 * step.x, row as f32 * step.y), tile)
+    };
+    match count {
+        3 => vec![cell(0, 0).union(cell(0, 1)), cell(1, 0), cell(1, 1)],
+        _ => (0..count).map(|n| cell(n % 2, n / 2)).collect(),
+    }
+}
+
+/// The bar at the left of a page's card: the page's own colour where it
+/// stands out from the card (3:1, WCAG 1.4.11), else the accent's.
+fn stripe(theme_color: Option<&str>, c: &Colors) -> Color32 {
+    theme_color
+        .and_then(|hex| Color32::from_hex(hex).ok())
+        .filter(|color| contrast(*color, c.panel) >= 3.0)
+        .unwrap_or(mix(c.border, c.accent, 0.7))
 }
 
 fn host(url: &str) -> String {
@@ -2081,14 +2119,14 @@ pub fn layout_previews(ui: &Ui, previews: &[LinkPreview], width: f32) -> Option<
                     c.accent_text,
                     (size.x - 16.0).max(1.0),
                 );
-                Some(Shape::Picture(PictureCard {
+                Some(Shape::Picture(Box::new(PictureCard {
                     url: p.url.clone(),
                     image: image.url.clone(),
                     name: link_file_name(&p.url).unwrap_or_else(|| host(&p.url)),
                     animated: image.animated,
                     size,
                     address,
-                }))
+                })))
             }
             (PreviewKind::Video | PreviewKind::Audio, _) => {
                 let inner = card_w - 3.0 - 1.0 - 24.0;
@@ -2110,14 +2148,14 @@ pub fn layout_previews(ui: &Ui, previews: &[LinkPreview], width: f32) -> Option<
                     inner,
                 );
                 let text_h = site.height() + 2.0 + title.height() + 2.0 + note.height();
-                Some(Shape::Media(MediaCard {
+                Some(Shape::Media(Box::new(MediaCard {
                     url: p.url.clone(),
                     site,
                     title,
                     note,
                     video: p.kind == PreviewKind::Video,
                     size: vec2(card_w, 22.0 + text_h + 10.0 + 40.0),
-                }))
+                })))
             }
             // A picture without its picture (the web drops it), or a page.
             (PreviewKind::Image, None) => continue,
@@ -2136,19 +2174,31 @@ pub fn layout_previews(ui: &Ui, previews: &[LinkPreview], width: f32) -> Option<
             y += h;
             continue;
         }
-        let youtube = p.youtube_id.clone();
-        let large = youtube.is_some() || p.image.as_ref().is_some_and(|i| i.width >= 400);
-        let thumb = p.image.is_some() && !large;
+        let youtube = p.youtube_id.is_some();
+        let images: Vec<_> = p.image.iter().chain(p.more_images.iter().take(3)).collect();
+        // A YouTube card has the one picture its play button lies on.
+        let images = if youtube {
+            &images[..images.len().min(1)]
+        } else {
+            &images[..]
+        };
+        let gallery = images.len() > 1;
+        let large = youtube || gallery || images.first().is_some_and(|i| i.width >= 400);
+        let thumb = !images.is_empty() && !large;
         let inner = card_w - 3.0 - 1.0 - 24.0;
         let text_w = if thumb { inner - 80.0 - 10.0 } else { inner };
-        let site_name = p.site_name.clone().unwrap_or_else(|| host(&p.url));
-        let site = Block::wrapped(
-            ui,
-            &site_name,
-            TextStyle::new(12.0, 400.0, 1.5),
-            c.muted,
-            text_w,
-        );
+        let host = host(&p.url);
+        let small = |text: &str, color: Color32| {
+            Block::wrapped(ui, text, TextStyle::new(12.0, 400.0, 1.5), color, text_w)
+        };
+        let quiet = mix(c.muted, c.text, 0.85);
+        let site = small(p.site_name.as_deref().unwrap_or(&host), c.muted);
+        let author = p.author.as_deref().map(|author| small(author, quiet));
+        let date = p
+            .published_on
+            .as_deref()
+            .and_then(super::time::page_day)
+            .map(|day| small(&day, c.muted));
         let title = p.title.as_deref().map(|t| {
             Block::wrapped(
                 ui,
@@ -2159,55 +2209,58 @@ pub fn layout_previews(ui: &Ui, previews: &[LinkPreview], width: f32) -> Option<
             )
         });
         let description = p.description.as_deref().map(|d| {
-            let mut job = crate::text::job(
-                d,
-                TextStyle::new(13.0, 400.0, 1.4),
-                mix(c.muted, c.text, 0.85),
-                Some(text_w),
-            );
+            let mut job =
+                crate::text::job(d, TextStyle::new(13.0, 400.0, 1.4), quiet, Some(text_w));
             job.wrap.max_rows = 4;
             Block::new(ui, job, TextStyle::new(13.0, 400.0, 1.4))
         });
-        let mut text_h = site.height();
-        if let Some(t) = &title {
-            text_h += 2.0 + t.height();
-        }
-        if let Some(d) = &description {
-            text_h += 2.0 + d.height();
-        }
-        let media_h = if youtube.is_some() {
-            inner * 9.0 / 16.0
-        } else if large {
-            p.image
-                .as_ref()
-                .map(|i| (inner * i.height as f32 / i.width.max(1) as f32).min(160.0))
-                .unwrap_or(0.0)
-        } else {
-            0.0
+        let text_h = site.height()
+            + [&author, &title, &description, &date]
+                .into_iter()
+                .flatten()
+                .map(|block| 2.0 + block.height())
+                .sum::<f32>();
+        let below = pos2(CARD_TEXT_X, CARD_PAD_Y + text_h + 10.0);
+        let places = match images {
+            // Also without its thumbnail: the player's room stays.
+            _ if youtube => vec![Rect::from_min_size(below, vec2(inner, inner * 9.0 / 16.0))],
+            _ if gallery => tiles(images.len(), inner)
+                .into_iter()
+                .map(|tile| tile.translate(below.to_vec2()))
+                .collect(),
+            [] => Vec::new(),
+            [_] if thumb => vec![Rect::from_min_size(
+                pos2(card_w - 13.0 - 80.0, CARD_PAD_Y),
+                vec2(80.0, 80.0),
+            )],
+            [image, ..] => {
+                let height = inner * image.height as f32 / image.width.max(1) as f32;
+                vec![Rect::from_min_size(below, vec2(inner, height.min(160.0)))]
+            }
         };
-        let body = if thumb {
-            text_h.max(80.0)
-        } else if large {
-            text_h + 10.0 + media_h
-        } else {
-            text_h
-        };
-        let size = vec2(card_w, body + 22.0);
+        let bottom = places
+            .iter()
+            .map(Rect::bottom)
+            .fold(CARD_PAD_Y + text_h, f32::max);
+        let size = vec2(card_w, bottom + CARD_PAD_Y);
         if !cards.is_empty() {
             y += 6.0;
         }
         cards.push((
             y,
-            Shape::Page(Card {
+            Shape::Page(Box::new(Card {
                 url: p.url.clone(),
+                name: p.title.clone().unwrap_or(host),
+                stripe: stripe(p.theme_color.as_deref(), &c),
                 site,
+                author,
                 title,
                 description,
-                image: p.image.as_ref().map(|i| (i.url.clone(), large)),
+                date,
+                images: images.iter().map(|i| i.url.clone()).zip(places).collect(),
                 youtube,
                 size,
-                text_h,
-            }),
+            })),
         ));
         y += size.y;
     }
@@ -2219,155 +2272,199 @@ pub fn layout_previews(ui: &Ui, previews: &[LinkPreview], width: f32) -> Option<
 }
 
 impl Previews {
-    /// Paints the cards; their site, title and description are selectable
-    /// text, added to `text`.
+    /// Paints the cards; their texts are selectable, added to `text`. With
+    /// `remove`, the message they are under, each carries the ✕ that takes
+    /// all of them off it: the reader wrote it or may manage messages.
     pub fn paint(
         &self,
         ui: &mut Ui,
         images: &Images,
         origin: Pos2,
         id: egui::Id,
+        remove: Option<Uuid>,
+        text: &mut Option<egui::Response>,
+    ) -> Option<MediaAction> {
+        let mut action = None;
+        for (n, (y, shape)) in self.cards.iter().enumerate() {
+            let at = pos2(origin.x, origin.y + y);
+            let id = id.with(("preview", n));
+            let (asked, size) = match shape {
+                Shape::Page(card) => (card.paint(ui, images, at, id, text), card.size),
+                Shape::Picture(picture) => (picture.paint(ui, images, at, id), picture.size),
+                Shape::Media(media) => (media.paint(ui, at, id, text), media.size),
+            };
+            action = asked.or(action);
+            if let Some(message) = remove {
+                let card = Rect::from_min_size(at, size);
+                let on_picture = matches!(shape, Shape::Picture(_));
+                if remove_button(ui, card, on_picture, id.with("remove")) {
+                    action = Some(MediaAction::RemovePreviews(message));
+                }
+            }
+        }
+        action
+    }
+}
+
+/// `.lr-preview-remove`: the ✕ in the top right corner of `card`, seen while
+/// the pointer is on the card or the button has the focus. True on a click.
+fn remove_button(ui: &Ui, card: Rect, on_picture: bool, id: egui::Id) -> bool {
+    let rect = Rect::from_min_size(
+        pos2(card.right() - 5.0 - 20.0, card.top() + 5.0),
+        Vec2::splat(20.0),
+    );
+    // Registered also while unseen, so Tab and AccessKit reach it.
+    let response = ui.interact(rect, id, Sense::click());
+    let label = texts::preview_remove();
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    if !(ui.rect_contains_pointer(card) || response.has_focus()) {
+        return false;
+    }
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let fill = match (response.hovered(), on_picture) {
+        (true, _) => c.hover,
+        (false, true) => c.panel,
+        (false, false) => Color32::TRANSPARENT,
+    };
+    ui.painter().circle_filled(rect.center(), 10.0, fill);
+    let color = if response.hovered() { c.text } else { c.muted };
+    icons::paint_centered(ui.painter(), Icon::Close, rect, 12.0, color);
+    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+        crate::widgets::focus_ring(ui.painter(), rect, 10.0, &theme);
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    crate::widgets::Tooltip::new(label)
+        .on_hover_or_focus(&response, crate::widgets::tooltip::Side::Above);
+    response.clicked()
+}
+
+impl Card {
+    /// The frame, then site, author, title, description and date, then the
+    /// pictures.
+    fn paint(
+        &self,
+        ui: &mut Ui,
+        images: &Images,
+        at: Pos2,
+        id: egui::Id,
         text: &mut Option<egui::Response>,
     ) -> Option<MediaAction> {
         let theme = Theme::of(ui.ctx());
         let c = theme.c;
         let mut action = None;
-        for (n, (y, shape)) in self.cards.iter().enumerate() {
-            let at = pos2(origin.x, origin.y + y);
-            let card = match shape {
-                Shape::Page(card) => card,
-                Shape::Picture(picture) => {
-                    if let Some(a) = picture.paint(ui, images, at, id.with(("preview-picture", n)))
-                    {
-                        action = Some(a);
-                    }
-                    continue;
-                }
-                Shape::Media(media) => {
-                    if let Some(a) = media.paint(ui, at, id.with(("preview-media", n)), text) {
-                        action = Some(a);
-                    }
-                    continue;
-                }
-            };
-            let rect = Rect::from_min_size(at, card.size);
-            let painter = ui.painter();
-            painter.rect(
-                rect,
-                corner(5.0),
-                c.panel,
-                Stroke::new(1.0, c.border),
-                StrokeKind::Inside,
-            );
-            painter.rect_filled(
-                Rect::from_min_max(rect.min, pos2(rect.left() + 3.0, rect.bottom())),
-                CornerRadius {
-                    nw: 5,
-                    sw: 5,
-                    ne: 0,
-                    se: 0,
-                },
-                mix(c.border, c.accent, 0.7),
-            );
-            let x = rect.left() + 3.0 + 12.0;
-            let mut ty = rect.top() + 11.0;
-            let at = pos2(x, ty);
-            let site = card.site.select(ui, id.with(("preview-site", n)), at);
-            card.site.paint_selectable(ui, &site, at);
-            crate::text::join(text, site);
-            ty += card.site.height() + 2.0;
-            if let Some(title) = &card.title {
-                let title_rect = Rect::from_min_size(pos2(x, ty), title.size());
-                // Selectable like a link in a message: the link on top.
-                let selection =
-                    title.select(ui, id.with(("preview-title-text", n)), title_rect.min);
-                let response =
-                    ui.interact(title_rect, id.with(("preview-title", n)), Sense::click());
-                title.paint_selectable(ui, &selection, title_rect.min);
-                crate::text::join(text, selection);
-                if response.hovered() {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    crate::widgets::link::underline(
-                        ui.painter(),
-                        TextStyle::new(14.0, 600.0, 1.5),
-                        ty,
-                        x,
-                        x + title.width(),
-                        c.accent_text,
-                    );
-                }
-                if response.clicked() {
-                    action = Some(MediaAction::External(card.url.clone()));
-                }
-                ty += title.height() + 2.0;
+        let rect = Rect::from_min_size(at, self.size);
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            corner(5.0),
+            c.panel,
+            Stroke::new(1.0, c.border),
+            StrokeKind::Inside,
+        );
+        painter.rect_filled(
+            Rect::from_min_max(rect.min, pos2(rect.left() + 3.0, rect.bottom())),
+            CornerRadius {
+                nw: 5,
+                sw: 5,
+                ne: 0,
+                se: 0,
+            },
+            self.stripe,
+        );
+        let x = rect.left() + CARD_TEXT_X;
+        let mut ty = rect.top() + CARD_PAD_Y;
+        let mut line = |ui: &mut Ui, block: &Block, ty: &mut f32, key: &str| {
+            let at = pos2(x, *ty);
+            let selection = block.select(ui, id.with(key), at);
+            block.paint_selectable(ui, &selection, at);
+            crate::text::join(text, selection);
+            *ty += block.height() + 2.0;
+        };
+        line(ui, &self.site, &mut ty, "site");
+        if let Some(author) = &self.author {
+            line(ui, author, &mut ty, "author");
+        }
+        if let Some(title) = &self.title {
+            let title_rect = Rect::from_min_size(pos2(x, ty), title.size());
+            line(ui, title, &mut ty, "title-text");
+            // Selectable like a link in a message: the link on top.
+            let response = ui.interact(title_rect, id.with("title"), Sense::click());
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                crate::widgets::link::underline(
+                    ui.painter(),
+                    TextStyle::new(14.0, 600.0, 1.5),
+                    title_rect.top(),
+                    x,
+                    title_rect.right(),
+                    c.accent_text,
+                );
             }
-            if let Some(d) = &card.description {
-                let at = pos2(x, ty);
-                let description = d.select(ui, id.with(("preview-description", n)), at);
-                d.paint_selectable(ui, &description, at);
-                crate::text::join(text, description);
+            if response.clicked() {
+                action = Some(MediaAction::External(self.url.clone()));
             }
-            if let Some((url, large)) = &card.image {
-                let inner_w = card.size.x - 3.0 - 1.0 - 24.0;
-                let img_rect = if *large {
-                    Rect::from_min_max(
-                        pos2(x, rect.top() + 11.0 + card.text_h + 10.0),
-                        pos2(x + inner_w, rect.bottom() - 11.0),
-                    )
-                } else {
-                    Rect::from_min_size(
-                        pos2(rect.right() - 13.0 - 80.0, rect.top() + 11.0),
-                        vec2(80.0, 80.0),
-                    )
+        }
+        if let Some(description) = &self.description {
+            line(ui, description, &mut ty, "description");
+        }
+        if let Some(date) = &self.date {
+            line(ui, date, &mut ty, "date");
+        }
+        for (n, (url, place)) in self.images.iter().enumerate() {
+            let place = place.translate(at.to_vec2());
+            if self.youtube {
+                ui.painter().rect_filled(place, corner(5.0), Color32::BLACK);
+            }
+            if let ImageState::Ready(t) = images.shown(ui.ctx(), url, Fit::Inline) {
+                ui.painter().add(
+                    egui::epaint::RectShape::filled(place, CornerRadius::same(5), Color32::WHITE)
+                        .with_texture(t.id(), cover_uv(t.resolution_vec2(), place.size())),
+                );
+            }
+            let response = ui.interact(place, id.with(("image", n)), Sense::click());
+            response.widget_info(|| {
+                let label = match self.images.len() {
+                    _ if self.youtube => texts::preview_play_titled_label(&self.name),
+                    1 => texts::preview_enlarge_label(&self.name),
+                    total => texts::preview_enlarge_nth_label(n + 1, total, &self.name),
                 };
-                if card.youtube.is_some() {
-                    ui.painter()
-                        .rect_filled(img_rect, corner(5.0), Color32::BLACK);
-                }
-                if let ImageState::Ready(t) = images.shown(ui.ctx(), url, Fit::Inline) {
-                    ui.painter().add(
-                        egui::epaint::RectShape::filled(
-                            img_rect,
-                            CornerRadius::same(5),
-                            Color32::WHITE,
-                        )
-                        .with_texture(t.id(), cover_uv(t.resolution_vec2(), img_rect.size())),
-                    );
-                }
-                let response = ui.interact(img_rect, id.with(("preview-image", n)), Sense::click());
-                if card.youtube.is_some() {
-                    let badge = Rect::from_center_size(img_rect.center(), vec2(56.0, 40.0));
-                    let fill = if response.hovered() {
-                        Color32::from_rgb(0xcc, 0, 0)
-                    } else {
-                        Color32::from_black_alpha(178)
+                egui::WidgetInfo::labeled(egui::Role::Button, true, label)
+            });
+            if self.youtube {
+                let badge = Rect::from_center_size(place.center(), vec2(56.0, 40.0));
+                let fill = if response.hovered() {
+                    Color32::from_rgb(0xcc, 0, 0)
+                } else {
+                    Color32::from_black_alpha(178)
+                };
+                ui.painter()
+                    .rect_filled(badge, CornerRadius::same(10), fill);
+                let play = Block::single(ui, "▶", TextStyle::new(18.0, 400.0, 1.5), Color32::WHITE);
+                play.paint(ui.painter(), badge.center() - play.size() / 2.0);
+            }
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(if self.youtube {
+                    egui::CursorIcon::PointingHand
+                } else {
+                    egui::CursorIcon::ZoomIn
+                });
+            }
+            if response.clicked() {
+                action = Some(if self.youtube {
+                    MediaAction::External(self.url.clone())
+                } else {
+                    let picture = |(url, _): &(String, Rect)| Picture {
+                        url: url.clone(),
+                        preview: None,
+                        name: self.name.clone(),
+                        size: None,
+                        alt: None,
                     };
-                    ui.painter()
-                        .rect_filled(badge, CornerRadius::same(10), fill);
-                    let play =
-                        Block::single(ui, "▶", TextStyle::new(18.0, 400.0, 1.5), Color32::WHITE);
-                    play.paint(ui.painter(), badge.center() - play.size() / 2.0);
-                }
-                if response.hovered() {
-                    ui.ctx().set_cursor_icon(if card.youtube.is_some() {
-                        egui::CursorIcon::PointingHand
-                    } else {
-                        egui::CursorIcon::ZoomIn
-                    });
-                }
-                if response.clicked() {
-                    action = Some(if card.youtube.is_some() {
-                        MediaAction::External(card.url.clone())
-                    } else {
-                        MediaAction::Open(
-                            url.clone(),
-                            card.title
-                                .as_ref()
-                                .map(|_| String::new())
-                                .unwrap_or_default(),
-                        )
-                    });
-                }
+                    MediaAction::Gallery(self.images.iter().map(picture).collect(), n)
+                });
             }
         }
         action
@@ -2635,7 +2732,27 @@ mod tests {
             description: None,
             site_name: None,
             image: None,
+            more_images: Vec::new(),
+            author: None,
+            published_on: None,
+            theme_color: None,
             youtube_id: None,
+        }
+    }
+
+    /// A page's card with `count` pictures, `/api/previews/x/0` and on.
+    fn page_preview(count: usize) -> LinkPreview {
+        let mut images = (0..count).map(|n| gelabber_client::PreviewImage {
+            url: format!("/api/previews/x/{n}"),
+            width: 1200,
+            height: 630,
+            animated: false,
+        });
+        LinkPreview {
+            title: Some("Artikel".into()),
+            image: images.next(),
+            more_images: images.collect(),
+            ..link_preview("https://a.example/artikel", PreviewKind::Page)
         }
     }
 
@@ -2689,6 +2806,7 @@ mod tests {
                         &drawn,
                         pos2(10.0, 10.0),
                         egui::Id::unique("previews"),
+                        None,
                         &mut text,
                     ) {
                         *keep.lock() = Some(action);
@@ -2736,6 +2854,87 @@ mod tests {
         });
         output.textures_delta.clear();
         assert!(!laid_out, "no card, so no space kept for one");
+    }
+
+    #[test]
+    fn a_page_names_its_author_and_day() {
+        let page = LinkPreview {
+            author: Some("Ada, Ben".into()),
+            published_on: Some("2026-03-01".into()),
+            ..page_preview(0)
+        };
+        let plain = page_preview(0);
+        let (harness, ..) = preview_harness(vec![page, plain], "http://127.0.0.1:9");
+        // One card with both lines; the other has neither.
+        assert_eq!(harness.query_all_by_label("a.example").count(), 2);
+        assert_eq!(harness.query_all_by_label("Ada, Ben").count(), 1);
+        assert_eq!(harness.query_all_by_label("1. März 2026").count(), 1);
+    }
+
+    #[test]
+    fn a_page_with_several_pictures_opens_the_one_clicked() {
+        let (mut harness, _, clicked) =
+            preview_harness(vec![page_preview(4)], "http://127.0.0.1:9");
+        let place = |harness: &egui_kittest::Harness<'_>, n: usize| {
+            harness
+                .get_by_label(&format!("Bild {n} von 4 vergrößern: Artikel"))
+                .rect()
+        };
+        let [first, second, third, fourth] = [1, 2, 3, 4].map(|n| place(&harness, n));
+        assert!(second.left() > first.right() && second.top() == first.top());
+        assert!(third.top() > first.bottom() && third.left() == first.left());
+        assert!(fourth.top() == third.top() && fourth.left() == second.left());
+        harness
+            .get_by_label("Bild 3 von 4 vergrößern: Artikel")
+            .click();
+        harness.run_steps(2);
+        match clicked.lock().take() {
+            Some(MediaAction::Gallery(items, 2)) => {
+                let urls: Vec<_> = items.iter().map(|item| item.url.as_str()).collect();
+                assert_eq!(urls, [0, 1, 2, 3].map(|n| format!("/api/previews/x/{n}")));
+                assert!(items.iter().all(|item| item.name == "Artikel"));
+            }
+            _ => panic!("the third picture does not open large"),
+        }
+    }
+
+    /// Cards without the new fields keep their size: 22 for the padding,
+    /// the text, and a banner of at most 160 below it.
+    #[test]
+    fn a_card_with_one_picture_keeps_its_banner() {
+        let height = |preview: LinkPreview| {
+            let ctx = egui::Context::default();
+            let mut height = 0.0;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                crate::fonts::install(ui.ctx());
+                height = layout_previews(ui, std::slice::from_ref(&preview), 600.0)
+                    .expect("laid out")
+                    .height;
+            });
+            output.textures_delta.clear();
+            height
+        };
+        let text = height(page_preview(0));
+        assert_eq!(height(page_preview(1)), text + 10.0 + 160.0);
+        assert_eq!(height(page_preview(2)), text + 10.0 + 100.0);
+        assert_eq!(height(page_preview(3)), text + 10.0 + 204.0);
+        let mut small = page_preview(1);
+        small.image.as_mut().expect("image").width = 399;
+        assert_eq!(height(small), 22.0 + 80.0);
+    }
+
+    #[test]
+    fn the_stripe_takes_the_pages_color_where_it_can_be_seen() {
+        let navy = Color32::from_rgb(0x0a, 0x1a, 0x3a);
+        let (dark, light) = (Theme::dark().c, Theme::light().c);
+        assert_eq!(stripe(Some("#0a1a3a"), &light), navy);
+        for color in [Some("#0a1a3a"), Some("rot"), None] {
+            assert_eq!(
+                stripe(color, &dark),
+                mix(dark.border, dark.accent, 0.7),
+                "{color:?}"
+            );
+        }
     }
 
     /// The name a picture or play card shows; the host stands in when the

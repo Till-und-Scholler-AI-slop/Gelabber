@@ -1156,7 +1156,14 @@ pub fn paint(
         });
     }
     if let Some((y, previews)) = &layout.previews
-        && let Some(a) = previews.paint(ui, cx.images, pos2(x, top + y), id, &mut text)
+        && let Some(a) = previews.paint(
+            ui,
+            cx.images,
+            pos2(x, top + y),
+            id,
+            (cx.actions && cx.can_delete && !cx.pending()).then_some(msg.id),
+            &mut text,
+        )
     {
         actions.push(RowAction::Media(a));
     }
