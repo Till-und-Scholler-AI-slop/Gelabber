@@ -100,6 +100,17 @@ crate::strings! {
     composer_drop_hint = "Loslassen zum Anhängen" | "Drop to attach";
     composer_attachments_label = "Anhänge" | "Attachments";
     composer_remove_file = "Anhang entfernen" | "Remove attachment";
+    /// The pencil on an attached file (GEL-307): its name, a picture's alt
+    /// text.
+    composer_edit_file = "Anhang bearbeiten" | "Edit attachment";
+    composer_file_name = "Dateiname" | "File name";
+    composer_file_name_required = "Gib einen Dateinamen ein." | "Enter a file name.";
+    composer_alt_text = "Beschreibung (Alt-Text)" | "Description (alt text)";
+    /// Files dragged over, and dropped on, what does not take them
+    /// (GEL-307).
+    drop_hint = "Zieh Dateien auf den Chat, um sie anzuhängen." | "Drop files on the chat to attach them";
+    drop_not_attached = "Nichts angehängt. Zieh Dateien auf den Chat."
+        | "Nothing attached. Drop files on the chat.";
     composer_dismiss_file_error = "Hinweis schließen" | "Dismiss note";
     composer_attach_file = "Datei anhängen" | "Attach file";
     format_bold = "Fett" | "Bold";
@@ -129,6 +140,7 @@ crate::strings! {
     send_wrong_channel = "Falscher Kanal für den Sendeversuch." | "Wrong channel for this send.";
     send_presign_failed = "Dateifreigabe fehlgeschlagen." | "Preparing the upload failed.";
     send_upload_failed = "Dateiübertragung fehlgeschlagen." | "File upload failed.";
+    send_upload_stopped = "Der Upload wurde abgebrochen." | "The upload was cancelled.";
     send_bind_failed = "Nachricht speichern fehlgeschlagen." | "Saving the message failed.";
     send_gif_gone = "Dieses GIF ist nicht mehr verfügbar." | "This GIF is no longer available.";
     send_gif_rate_limited = "Zu viele GIFs. Warte einen Moment." | "Too many GIFs. Wait a moment.";
@@ -157,7 +169,6 @@ crate::strings! {
     // Attachments and the picture viewer.
     attachment_download = "Herunterladen" | "Download";
     attachment_download_started = "Download gestartet" | "Download started";
-    attachment_uploading = "Wird hochgeladen…" | "Uploading…";
     attachment_waiting = "Wartet" | "Waiting";
     attachment_image_failed = "Bild konnte nicht geladen werden." | "Couldn’t load the image.";
     attachment_reload = "Erneut laden" | "Reload";
@@ -171,7 +182,6 @@ crate::strings! {
     alt_badge = "ALT" | "ALT";
     alt_show = "Alt-Text anzeigen" | "Show alt text";
     alt_add = "Alt-Text hinzufügen" | "Add alt text";
-    alt_edit = "Alt-Text bearbeiten" | "Edit alt text";
     alt_title = "Bild beschreiben" | "Describe this picture";
     alt_hint = "Für alle, die das Bild nicht sehen können, etwa mit Screenreader." | "For everyone who can’t see the picture, for example with a screen reader.";
     alt_save_failed = "Alt-Text nicht gespeichert." | "Alt text not saved.";
@@ -534,6 +544,11 @@ pub fn composer_remove_file_label(name: &str) -> String {
     }
 }
 
+/// "Anhang bearbeiten: {name}", a picked file's pencil.
+pub fn composer_edit_file_label(name: &str) -> String {
+    format!("{}: {name}", composer_edit_file())
+}
+
 /// "{count} Zeichen übrig".
 pub fn composer_chars_left(count: u64) -> String {
     let n = crate::intl::count(count);
@@ -581,6 +596,14 @@ pub fn composer_pasted_image_name(stamp: &str) -> String {
     match get() {
         Locale::De => format!("Bild-{stamp}"),
         Locale::En => format!("Image-{stamp}"),
+    }
+}
+
+/// "Wird hochgeladen … {percent} %", the file going up.
+pub fn attachment_uploading(percent: u8) -> String {
+    match get() {
+        Locale::De => format!("Wird hochgeladen … {percent} %"),
+        Locale::En => format!("Uploading … {percent} %"),
     }
 }
 

@@ -66,12 +66,56 @@ pub fn download_url(id: Uuid) -> String {
 }
 
 /// The upload state's words (`UploadState`), none once it arrived.
-pub fn upload_text(state: Option<UploadState>) -> Option<&'static str> {
-    match state? {
-        UploadState::Uploading => Some(texts::attachment_uploading()),
-        UploadState::Waiting => Some(texts::attachment_waiting()),
+pub fn upload_text(state: UploadState) -> Option<String> {
+    match state {
+        UploadState::Uploading { percent } => Some(texts::attachment_uploading(percent)),
+        UploadState::Waiting => Some(texts::attachment_waiting().to_owned()),
         UploadState::Done => None,
     }
+}
+
+struct Upload {
+    state: UploadState,
+    text: String,
+    block: Block,
+    /// Room for "100 %" from the start: the line keeps its width, and the
+    /// name its line breaks, while the percents grow.
+    room: f32,
+}
+
+impl Upload {
+    fn layout(ui: &Ui, state: UploadState, color: Color32) -> Option<Self> {
+        let text = upload_text(state)?;
+        let block = Block::single(ui, &text, SIZE_STYLE, color);
+        let room = match state {
+            UploadState::Uploading { .. } => {
+                let full = texts::attachment_uploading(100);
+                Block::single(ui, &full, SIZE_STYLE, color).width()
+            }
+            _ => block.width(),
+        };
+        Some(Self {
+            state,
+            text,
+            block,
+            room,
+        })
+    }
+}
+
+/// The share of a file that is up (`.lr-attachment-progress`): a 3px bar
+/// along the bottom of `rect`, inside its rounded corners.
+fn paint_progress(ui: &Ui, rect: Rect, radius: f32, state: UploadState) {
+    let UploadState::Uploading { percent } = state else {
+        return;
+    };
+    let bar = Rect::from_min_size(
+        pos2(rect.left(), rect.bottom() - 3.0),
+        vec2(rect.width() * f32::from(percent) / 100.0, 3.0),
+    );
+    ui.painter()
+        .with_clip_rect(bar.intersect(ui.clip_rect()))
+        .rect_filled(rect, corner(radius), Theme::of(ui.ctx()).c.accent);
 }
 
 /// What a click on a piece asks for.
@@ -339,13 +383,14 @@ struct Cell {
     url: String,
     /// Relative to the mosaic's top left corner.
     rect: Rect,
+    upload: Option<UploadState>,
 }
 
 struct FilePiece {
     att: Attachment,
     name: Block,
     size: Block,
-    upload: Option<(Block, &'static str)>,
+    upload: Option<Upload>,
     started: bool,
     width: f32,
     /// The link's name: what it shows.
@@ -356,7 +401,7 @@ struct TextPiece {
     att: Attachment,
     name: Block,
     size: Block,
-    upload: Option<(Block, &'static str)>,
+    upload: Option<Upload>,
     width: f32,
     open: bool,
     body: TextBody,
@@ -492,6 +537,7 @@ pub fn layout(
                 att: (*a).clone(),
                 url: pictures::inline_url(a, rect.size(), ppp),
                 rect,
+                upload: upload_of(a),
             })
             .collect();
         push(
@@ -506,8 +552,7 @@ pub fn layout(
     }
     let state = shown(ui.ctx());
     for a in attachments.iter().filter(|a| !is_image(&a.content_type)) {
-        let upload =
-            upload_text(upload_of(a)).map(|t| (Block::single(ui, t, SIZE_STYLE, c.muted), t));
+        let upload = upload_of(a).and_then(|state| Upload::layout(ui, state, c.muted));
         if is_text(&a.content_type) && a.size <= TEXT_PREVIEW_MAX {
             let name = Block::single(ui, &a.filename, FILE_STYLE, c.text);
             let size = Block::single(ui, &format_size(a.size), SIZE_STYLE, c.muted);
@@ -587,7 +632,7 @@ pub fn layout(
         } else {
             Block::single(ui, &format_size(a.size), SIZE_STYLE, c.muted)
         };
-        let upload_w = upload.as_ref().map_or(0.0, |(u, _)| 8.0 + u.width());
+        let upload_w = upload.as_ref().map_or(0.0, |u| 8.0 + u.room);
         let around = 10.0 + 15.0 + 8.0 + 8.0 + size.width() + upload_w + 12.0 + 2.0;
         // The whole name, its extension too: a file can be a program
         // (GEL-305).
@@ -1008,22 +1053,30 @@ fn paint_failed(
     action
 }
 
-/// The upload state over a picture's bottom-left corner.
-fn paint_upload_badge(ui: &Ui, rect: Rect, text: &str) {
+/// The upload state over a picture's bottom-left corner; the one going up
+/// takes the picture's width, with its bar (`.has-progress`).
+fn paint_upload_badge(ui: &Ui, rect: Rect, state: Option<UploadState>) {
+    let Some((state, text)) = state.and_then(|s| Some((s, upload_text(s)?))) else {
+        return;
+    };
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let block = Block::single(ui, text, SIZE_STYLE, c.muted);
-    let badge = Rect::from_min_size(
-        pos2(
-            rect.left() + 6.0,
-            rect.bottom() - 6.0 - block.height() - 4.0,
-        ),
-        vec2(block.width() + 12.0, block.height() + 4.0),
-    );
+    let block = Block::single(ui, &text, SIZE_STYLE, c.muted);
+    let room = rect.width() - 12.0;
+    let (width, below) = match state {
+        UploadState::Uploading { .. } => (room, 5.0),
+        _ => ((block.width() + 12.0).min(room), 2.0),
+    };
+    let size = vec2(width, 2.0 + block.height() + below);
+    let badge = Rect::from_min_size(pos2(rect.left() + 6.0, rect.bottom() - 6.0 - size.y), size);
     ui.painter()
         .rect_filled(badge, corner(theme.radius.xs), c.panel.gamma_multiply(0.85));
-    block.paint(ui.painter(), pos2(badge.left() + 6.0, badge.top() + 2.0));
-    status(ui, badge, text);
+    block.paint(
+        &ui.painter().with_clip_rect(badge.intersect(ui.clip_rect())),
+        pos2(badge.left() + 6.0, badge.top() + 2.0),
+    );
+    paint_progress(ui, badge, theme.radius.xs, state);
+    status(ui, badge, &text);
 }
 
 /// `role="status"`: the words are read out (and found by tests).
@@ -1045,7 +1098,7 @@ fn paint_file_line(
     icon: Icon,
     name: &Block,
     size: &Block,
-    upload: Option<&(Block, &'static str)>,
+    upload: Option<&Upload>,
 ) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
@@ -1064,10 +1117,12 @@ fn paint_file_line(
     name.paint(&clip, pos2(x, mid - name.height() / 2.0));
     let sx = x + name.width() + 8.0;
     size.paint(&clip, pos2(sx, mid - size.height() / 2.0 + 0.5));
-    if let Some((upload, text)) = upload {
-        let at = pos2(sx + size.width() + 8.0, mid - upload.height() / 2.0 + 0.5);
-        upload.paint(&clip, at);
-        status(ui, Rect::from_min_size(at, upload.size()), text);
+    if let Some(upload) = upload {
+        let block = &upload.block;
+        let at = pos2(sx + size.width() + 8.0, mid - block.height() / 2.0 + 0.5);
+        block.paint(&clip, at);
+        status(ui, Rect::from_min_size(at, block.size()), &upload.text);
+        paint_progress(ui, rect.shrink(1.0), 6.0, upload.state);
     }
 }
 
@@ -1102,9 +1157,7 @@ impl Media {
                     paint_animated_badge(ui, att, url, rect);
                     paint_capped_badge(ui, images, url, Fit::Inline, rect);
                     let hovered = ui.rect_contains_pointer(rect);
-                    if let Some(text) = upload_text(*upload) {
-                        paint_upload_badge(ui, rect, text);
-                    }
+                    paint_upload_badge(ui, rect, *upload);
                     let response = ui.interact(rect, id.with(("image", n)), Sense::click());
                     response.widget_info(|| {
                         egui::WidgetInfo::labeled(
@@ -1144,7 +1197,12 @@ impl Media {
                 } => {
                     let last = cells.len().saturating_sub(1);
                     for (i, cell) in cells.iter().enumerate() {
-                        let Cell { att, url, rect } = cell;
+                        let Cell {
+                            att,
+                            url,
+                            rect,
+                            upload,
+                        } = cell;
                         let rect = rect.translate(vec2(origin.x, top));
                         let hidden = if i == last { *more } else { 0 };
                         if failed(ui, images, att, url) {
@@ -1166,6 +1224,7 @@ impl Media {
                         if hidden > 0 {
                             paint_more(ui, rect, hidden);
                         }
+                        paint_upload_badge(ui, rect, *upload);
                         let response = ui.interact(rect, id.with(("cell", n, i)), Sense::click());
                         response.widget_info(|| {
                             let label = if hidden > 0 {
@@ -2768,13 +2827,23 @@ mod tests {
             attachment(0, "c.png", "image/png"),
         ];
         let uploads = vec![
-            UploadState::Uploading,
+            UploadState::Uploading { percent: 40 },
             UploadState::Waiting,
             UploadState::Waiting,
         ];
         let (mut harness, images) = harness(files, Some(uploads));
         settle(&mut harness, &images);
-        harness.get_by_label("Wird hochgeladen…");
+        harness.get_by_label("Wird hochgeladen … 40 %");
+        let file = harness.get_by_label("a.pdf 2 KB").rect();
+        let bar = bar(&harness);
+        assert_eq!(
+            (bar.left(), bar.bottom()),
+            (file.left() + 1.0, file.bottom() - 1.0)
+        );
+        assert!(
+            (bar.width() - (file.width() - 2.0) * 0.4).abs() < 0.5,
+            "{bar:?}"
+        );
         assert_eq!(harness.query_all_by_label("Wartet").count(), 2);
         // A picture still uploading is no failed picture.
         assert!(
@@ -2782,7 +2851,54 @@ mod tests {
                 .query_by_label("Bild konnte nicht geladen werden.")
                 .is_none()
         );
-        assert_eq!(upload_text(Some(UploadState::Done)), None);
+        assert_eq!(upload_text(UploadState::Done), None);
+    }
+
+    /// The painted progress bar: the only accent strip 3px high.
+    fn bar(harness: &egui_kittest::Harness<'_>) -> Rect {
+        let accent = Theme::dark().c.accent;
+        let bars: Vec<Rect> = harness
+            .output()
+            .shapes
+            .iter()
+            .filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == accent))
+            .map(|s| s.clip_rect)
+            .filter(|r| (r.height() - 3.0).abs() < 0.01)
+            .collect();
+        assert_eq!(bars.len(), 1, "{bars:?}");
+        bars[0]
+    }
+
+    /// GEL-307: over a picture, also a tile of several, the state has the
+    /// picture's width, and its bar the share that is up.
+    #[test]
+    fn a_picture_going_up_shows_its_percents_and_a_bar() {
+        for count in [1, 3] {
+            let files = (0..count)
+                .map(|n| attachment(0, &format!("{n}.png"), "image/png"))
+                .collect();
+            let mut uploads = vec![UploadState::Done; count];
+            uploads[count - 1] = UploadState::Uploading { percent: 75 };
+            let (mut harness, images) = harness(files, Some(uploads));
+            settle(&mut harness, &images);
+            let picture = harness
+                .get_by_label(&format!("{}.png vergrößern", count - 1))
+                .rect();
+            harness.get_by_label("Wird hochgeladen … 75 %");
+            let bar = bar(&harness);
+            assert_eq!(bar.left(), picture.left() + 6.0);
+            assert!(
+                (bar.width() - (picture.width() - 12.0) * 0.75).abs() < 0.5,
+                "{bar:?}"
+            );
+            assert_eq!(bar.bottom(), picture.bottom() - 6.0);
+            assert_eq!(
+                harness
+                    .query_all_by_label_contains("Wird hochgeladen")
+                    .count(),
+                1
+            );
+        }
     }
 
     /// GEL-305: a file of any type may be a program, so the end of its name

@@ -1,11 +1,17 @@
 use crate::Client;
+use crate::gateway::GatewayStatus;
 use crate::http::ApiError;
 use crate::models::{DroppedMention, NewMessage, PickedGif, PresignRequest, ReplyTo};
 use crate::outbox::Delivery;
 use crate::store::{
     Notice, OpState, OutgoingFile, PendingMessage, SendError, SendStage, SendStatus, State,
+    connection_lost,
 };
 use uuid::Uuid;
+
+/// How often an upload that breaks off goes again by itself while the
+/// gateway is open; breaks without a connection do not count (GEL-306).
+const UPLOAD_RETRIES: u8 = 2;
 
 impl Client {
     /// Sends text, optionally as a reply. A pending row with a fresh nonce
@@ -74,76 +80,103 @@ impl Client {
         });
     }
 
-    /// Changes the pending row `nonce` of `channel`, if it is still there
-    /// (the live event may have confirmed it meanwhile).
+    /// Changes the pending row `nonce` of `channel` for the delivery that
+    /// has it on its way. `None`: it is not any more, the live event
+    /// confirmed it or the user stopped it meanwhile.
     fn update_pending(
         &self,
         epoch: u64,
         channel: Uuid,
         nonce: Uuid,
         f: impl FnOnce(&mut PendingMessage),
-    ) {
-        self.write_in(epoch, |s| {
-            if let Some(row) = s
-                .channel_mut(channel)
-                .pending
-                .iter_mut()
-                .find(|p| p.nonce == nonce)
-            {
-                f(row);
-            }
-        });
+    ) -> Option<()> {
+        self.write_in(epoch, |s| s.sending_mut(channel, nonce).map(f))?
     }
 
-    /// Uploads the files one after another (a retry continues after those
-    /// that arrived), then binds them: each stage is kept on the row, so a
-    /// failure names where it stopped (`sendMessageAttempt`). A send the
-    /// missing connection stopped is queued and goes again by itself.
+    /// Uploads the files one after another, after those that arrived, and
+    /// answers all their ids, or the stage and the error it ended with.
+    /// `None` once the row is not on its way any more.
+    async fn upload_files(
+        &self,
+        epoch: u64,
+        pending: &PendingMessage,
+    ) -> Option<Result<Vec<Uuid>, (SendStage, ApiError)>> {
+        let http = self.http();
+        let (channel, nonce) = (pending.channel_id, pending.nonce);
+        let mut ids = pending.uploaded.clone();
+        for file in pending.files.iter().skip(ids.len()) {
+            self.update_pending(epoch, channel, nonce, |p| p.stage = SendStage::Presign)?;
+            let size = file.data.len();
+            let request = PresignRequest {
+                filename: file.filename.clone(),
+                content_type: file.content_type.clone(),
+                size: size as i64,
+            };
+            let presigned = match http.presign_attachment(channel, &request).await {
+                Ok(presigned) => presigned,
+                Err(error) => return Some(Err((SendStage::Presign, error))),
+            };
+            self.update_pending(epoch, channel, nonce, |p| p.stage = SendStage::Upload)?;
+            let this = self.clone();
+            let mut shown = 0;
+            let progress = move |sent: usize| {
+                let percent = (sent * 100 / size) as u8;
+                if percent != shown {
+                    shown = percent;
+                    this.update_pending(epoch, channel, nonce, |p| p.percent = percent);
+                }
+            };
+            let put = http
+                .put_upload(
+                    &presigned.upload_url,
+                    &presigned.headers,
+                    file.data.clone(),
+                    progress,
+                )
+                .await;
+            if let Err(error) = put {
+                return Some(Err((SendStage::Upload, error)));
+            }
+            ids.push(presigned.attachment.id);
+            self.update_pending(epoch, channel, nonce, |p| {
+                p.arrived = p.arrived.max(ids.len());
+                p.uploaded = ids.clone();
+                p.percent = 0;
+            })?;
+        }
+        Some(Ok(ids))
+    }
+
+    /// Uploads the files (a retry continues after those that arrived),
+    /// then binds them: each stage is kept on the row, so a failure names
+    /// where it stopped (`sendMessageAttempt`). A send the missing
+    /// connection stopped is queued and goes again by itself.
     pub(crate) async fn deliver(&self, pending: PendingMessage) -> Delivery {
         let epoch = self.epoch();
         let http = self.http().clone();
         let (channel, nonce) = (pending.channel_id, pending.nonce);
-        let mut ids = pending.uploaded.clone();
-        let mut failure = None;
-        if pending.gif.is_none() {
-            for file in pending.files.iter().skip(ids.len()) {
-                self.update_pending(epoch, channel, nonce, |p| p.stage = SendStage::Presign);
-                let request = PresignRequest {
-                    filename: file.filename.clone(),
-                    content_type: file.content_type.clone(),
-                    size: file.data.len() as i64,
-                };
-                let presigned = match http.presign_attachment(channel, &request).await {
-                    Ok(presigned) => presigned,
-                    Err(error) => {
-                        failure = Some((SendStage::Presign, error));
-                        break;
-                    }
-                };
-                self.update_pending(epoch, channel, nonce, |p| p.stage = SendStage::Upload);
-                let put = http
-                    .put_upload(
-                        &presigned.upload_url,
-                        &presigned.headers,
-                        file.data.as_ref().clone(),
-                    )
-                    .await;
-                if let Err(error) = put {
-                    failure = Some((SendStage::Upload, error));
-                    break;
+        let uploaded = if pending.uploading() {
+            let stop = self.upload_started(nonce);
+            let uploaded = tokio::select! {
+                biased;
+                () = stop.notified() => None,
+                uploaded = self.upload_files(epoch, &pending) => uploaded,
+            };
+            self.upload_ended(nonce, &stop);
+            uploaded
+        } else {
+            Some(Ok(pending.uploaded.clone()))
+        };
+        let result = match uploaded {
+            None => return Delivery::Stopped,
+            Some(Err(failure)) => Err(failure),
+            Some(Ok(ids)) => {
+                // From here on nothing stops it, so a stopped one ends here.
+                let bound =
+                    self.update_pending(epoch, channel, nonce, |p| p.stage = SendStage::Bind);
+                if bound.is_none() {
+                    return Delivery::Stopped;
                 }
-                ids.push(presigned.attachment.id);
-                let uploaded = ids.clone();
-                self.update_pending(epoch, channel, nonce, |p| {
-                    p.arrived = p.arrived.max(uploaded.len());
-                    p.uploaded = uploaded;
-                });
-            }
-        }
-        let result = match failure {
-            Some(failure) => Err(failure),
-            None => {
-                self.update_pending(epoch, channel, nonce, |p| p.stage = SendStage::Bind);
                 let attachment_descriptions = pending
                     .files
                     .iter()
@@ -153,13 +186,14 @@ impl Client {
                         (!text.is_empty()).then(|| (*id, text.to_owned()))
                     })
                     .collect();
+                let reply = pending.reply.as_ref();
                 let body = NewMessage {
                     content: pending.content.clone(),
                     attachment_ids: pending.gif.is_none().then_some(ids),
                     attachment_descriptions,
                     gif: pending.gif.as_ref().map(|g| g.pick.clone()),
-                    reply_to: pending.reply.map(|r| r.id),
-                    reply_mention: pending.reply.map(|r| r.mention),
+                    reply_to: reply.map(|r| r.id),
+                    reply_mention: reply.map(|r| r.mention),
                     nonce: Some(nonce),
                 };
                 // A repeated nonce answers 200 with the message saved
@@ -190,7 +224,9 @@ impl Client {
             // failed row; the DM reloads to its "blocked" bar.
             Err((_, error)) if error.code() == "blocked" => {
                 let dropped = self.write_in(epoch, |s| {
-                    s.channel_mut(channel).pending.retain(|p| p.nonce != nonce);
+                    s.channel_mut(channel)
+                        .pending
+                        .retain(|p| p.nonce != nonce || p.status != SendStatus::Sending);
                 });
                 if dropped.is_some() {
                     self.blocks_changed();
@@ -201,16 +237,27 @@ impl Client {
                 // The server turned these ids down: a retry uploads the
                 // files again.
                 let rejected = crate::store::rejected_uploads(&error).is_some();
-                let status = SendStatus::after(error, chrono::Utc::now());
-                let queued = status == SendStatus::Queued;
-                self.update_pending(epoch, channel, nonce, |row| {
+                let broke = stage == SendStage::Upload && connection_lost(&error);
+                let at = chrono::Utc::now();
+                let queued = self.write_in(epoch, |s| {
+                    let connected = s.gateway == GatewayStatus::Open;
+                    let row = s.sending_mut(channel, nonce)?;
                     row.stage = stage;
+                    row.percent = 0;
                     if rejected {
                         row.uploaded.clear();
                     }
-                    row.status = status;
+                    if broke && connected {
+                        row.breaks += 1;
+                    }
+                    row.status = if row.breaks > UPLOAD_RETRIES {
+                        SendStatus::Failed(SendError::Request { error, at })
+                    } else {
+                        SendStatus::after(error, at)
+                    };
+                    (row.status == SendStatus::Queued).then_some(())
                 });
-                if queued {
+                if queued.flatten().is_some() {
                     self.schedule_outbox_retry();
                     Delivery::Queued
                 } else {
@@ -222,7 +269,7 @@ impl Client {
 
     /// Sends a failed pending row again with the same nonce; never one
     /// that lost its files. Behind the sends waiting for the connection in
-    /// its conversation.
+    /// its conversation. Its uploads may break off as often as at first.
     pub fn retry_send(&self, channel: Uuid, nonce: Uuid) {
         let this = self.clone();
         self.spawn(async move {
@@ -230,8 +277,12 @@ impl Client {
                 let behind = s.queue_ahead(channel);
                 let row = s.channel_mut(channel).pending.iter_mut().find(|p| {
                     p.nonce == nonce
-                        && matches!(p.status, SendStatus::Failed(SendError::Request { .. }))
+                        && matches!(
+                            p.status,
+                            SendStatus::Failed(SendError::Request { .. } | SendError::Stopped)
+                        )
                 })?;
+                row.breaks = 0;
                 row.status = if behind {
                     SendStatus::Queued
                 } else {

@@ -1468,8 +1468,13 @@ impl Http {
                 },
             )
             .await?;
-        self.put_upload(&presigned.upload_url, &presigned.headers, data)
-            .await?;
+        self.put_upload(
+            &presigned.upload_url,
+            &presigned.headers,
+            data.into(),
+            |_| {},
+        )
+        .await?;
         Ok(presigned.attachment)
     }
 

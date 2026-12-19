@@ -307,6 +307,7 @@ fn messages_typing_and_presence_arrive_over_the_gateway() {
         Some(ReplyTo {
             id: message.id,
             mention: true,
+            author: Default::default(),
         }),
     );
     wait(&jonas, "reply arrives", |s| {

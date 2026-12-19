@@ -1990,7 +1990,7 @@ pub struct Reply {
     pub has_gif: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReplyAuthor {
     pub id: Uuid,
     pub name: String,
@@ -2118,10 +2118,12 @@ pub struct NewMessage {
 
 /// The message a send answers, and whether the answer mentions its author
 /// like an @mention (GEL-228).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReplyTo {
     pub id: Uuid,
     pub mention: bool,
+    /// Not sent: the composer names it when an unsent reply comes back.
+    pub author: ReplyAuthor,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

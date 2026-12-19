@@ -285,11 +285,9 @@ pub(super) fn row_action(
                 name,
                 text,
             } => {
-                pane.alt = Some(alt_text::AltDialog::new(
-                    alt_text::AltTarget::Sent {
-                        message,
-                        attachment,
-                    },
+                pane.alt = Some(alt_text::AltDialog::sent(
+                    message,
+                    attachment,
                     &name,
                     text.as_deref(),
                 ));
@@ -309,20 +307,17 @@ pub(super) fn row_action(
         RowAction::Star(gif, keep) => client.star_gif(&gif, keep),
         RowAction::Retry(nonce) => client.retry_send(conv.channel, nonce),
         RowAction::Discard(nonce) => client.discard_pending(conv.channel, nonce),
-        RowAction::Cancel(nonce) => client.cancel_queued(conv.channel, nonce),
+        RowAction::Cancel(nonce) => match client.stop_upload(conv.channel, nonce) {
+            Some(row) => take_back(client, conv, composer, row),
+            None => client.cancel_queued(conv.channel, nonce),
+        },
         RowAction::TakeBack(nonce) => {
-            let content = client.with_state(|s| {
-                s.messages(conv.channel).and_then(|h| {
-                    h.pending
-                        .iter()
-                        .find(|p| p.nonce == nonce)
-                        .map(|p| (p.content.clone(), p.files.clone(), p.gif.clone()))
-                })
+            let row = client.with_state(|s| {
+                let history = s.messages(conv.channel)?;
+                history.pending.iter().find(|p| p.nonce == nonce).cloned()
             });
-            if let Some((text, files, gif)) = content
-                && composer.take_back(mentions::from_wire(&text, &conv.members), files, gif)
-            {
-                client.discard_pending(conv.channel, nonce);
+            if let Some(row) = row {
+                take_back(client, conv, composer, row);
             }
         }
         RowAction::SaveEdit(id) => {
@@ -348,6 +343,21 @@ pub(super) fn row_action(
                 pane.keys.edit_closed(id);
             }
         }
+    }
+}
+
+/// Puts an unsent message back into the composer; without room for it
+/// there, it stays in the list.
+fn take_back(
+    client: &Client,
+    conv: &Conversation,
+    composer: &mut ComposerState,
+    row: gelabber_client::PendingMessage,
+) {
+    let text = mentions::from_wire(&row.content, &conv.members);
+    let (nonce, limits) = (row.nonce, client.with_state(super::attachment_limits));
+    if composer.take_back(text, row, limits) {
+        client.discard_pending(conv.channel, nonce);
     }
 }
 

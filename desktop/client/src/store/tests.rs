@@ -548,12 +548,18 @@ fn a_send_without_connection_waits_and_an_answer_is_final() {
 #[test]
 fn a_kept_send_comes_back_queued_or_as_it_was_and_without_its_files() {
     let at = chrono::Utc::now();
+    let jonas = ReplyAuthor {
+        id: id(60),
+        name: "Jonas".into(),
+        deleted: false,
+    };
     let row = |n: u128, status: SendStatus| PendingMessage {
         nonce: id(n),
         status,
         reply: Some(ReplyTo {
             id: id(50),
             mention: n != 2,
+            author: jonas.clone(),
         }),
         ..PendingMessage::new(id(100), format!("Nachricht {n}"), at)
     };
@@ -597,21 +603,23 @@ fn a_kept_send_comes_back_queued_or_as_it_was_and_without_its_files() {
     assert_eq!(again[2].content, "Nachricht 3");
     assert!(again[2].files.is_empty());
     assert_eq!(
-        (again[0].nonce, again[0].reply, again[0].channel_id),
+        (again[0].nonce, again[0].reply.clone(), again[0].channel_id),
         (
             id(1),
             Some(ReplyTo {
                 id: id(50),
-                mention: true
+                mention: true,
+                author: jonas.clone(),
             }),
             id(100)
         )
     );
     // GEL-228: the reply bar's switch comes back as it was, and a reply
     // kept before it existed mentions, as the server takes it.
-    assert_eq!(again[1].reply.map(|r| r.mention), Some(false));
+    assert_eq!(again[1].reply.as_ref().map(|r| r.mention), Some(false));
     let mut before = serde_json::to_value(&kept[0]).unwrap();
     before.as_object_mut().unwrap().remove("reply_mention");
+    before.as_object_mut().unwrap().remove("reply_author");
     let before: StoredSend = serde_json::from_value(before).unwrap();
     assert!(PendingMessage::restored(before).reply.unwrap().mention);
 }
@@ -683,24 +691,37 @@ fn a_pending_send_names_its_stage_and_its_uploads() {
     ];
     p.stage = SendStage::Upload;
     p.uploaded = vec![id(1)];
+    p.percent = 40;
     assert_eq!(p.upload_state(0), UploadState::Done);
-    assert_eq!(p.upload_state(1), UploadState::Uploading);
+    assert_eq!(p.upload_state(1), UploadState::Uploading { percent: 40 });
     assert_eq!(p.upload_state(2), UploadState::Waiting);
+    assert!(p.uploading());
+    // Waiting for the next try nothing goes up.
+    p.status = SendStatus::Queued;
+    assert_eq!(p.upload_state(0), UploadState::Done);
+    assert_eq!(p.upload_state(1), UploadState::Waiting);
+    assert!(p.uploading());
     // Failed on the second file: it stays going up, the third waits.
     p.status = SendStatus::Failed(SendError::Request {
         error: api(500, "internal", none.clone()),
         at: chrono::Utc::now(),
     });
-    assert_eq!(p.upload_state(1), UploadState::Uploading);
+    assert_eq!(p.upload_state(1), UploadState::Uploading { percent: 40 });
     assert_eq!(p.upload_state(2), UploadState::Waiting);
+    assert!(!p.uploading());
     // A retry that uploads again keeps those that arrived before done.
     p.status = SendStatus::Sending;
     p.arrived = 2;
     p.uploaded.clear();
     p.stage = SendStage::Presign;
-    assert_eq!(p.upload_state(0), UploadState::Uploading);
+    p.percent = 0;
+    assert_eq!(p.upload_state(0), UploadState::Uploading { percent: 0 });
     assert_eq!(p.upload_state(1), UploadState::Done);
     assert_eq!(p.upload_state(2), UploadState::Waiting);
+    // All up, the message itself goes: too late to stop it.
+    p.uploaded = vec![id(1), id(2), id(3)];
+    p.stage = SendStage::Bind;
+    assert!(!p.uploading());
 
     let rejected = api(
         422,

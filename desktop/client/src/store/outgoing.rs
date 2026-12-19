@@ -1,5 +1,5 @@
 use crate::http::ApiError;
-use crate::models::{PickedGif, ReplyTo, Timestamp};
+use crate::models::{PickedGif, ReplyAuthor, ReplyTo, Timestamp};
 use gelabber_i18n::chat;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -22,6 +22,11 @@ pub struct PendingMessage {
     /// How many files ever arrived: a retry that uploads them again keeps
     /// them marked as done until it gets there (`markUpload`).
     pub arrived: usize,
+    /// How much of the file going up has left, in whole percents.
+    pub percent: u8,
+    /// How often an upload broke off since the user last sent it, while the
+    /// gateway was open (GEL-307).
+    pub breaks: u8,
 }
 
 impl PendingMessage {
@@ -38,15 +43,29 @@ impl PendingMessage {
             stage: SendStage::Bind,
             uploaded: Vec::new(),
             arrived: 0,
+            percent: 0,
+            breaks: 0,
         }
     }
 
+    /// Files are still missing on the server and it goes by itself: "Abbrechen"
+    /// stops it ([`crate::Client::stop_upload`]).
+    pub fn uploading(&self) -> bool {
+        !self.stopped() && self.gif.is_none() && self.uploaded.len() < self.files.len()
+    }
+
     /// File `index` (`attachment.upload`): arrived, going up now, or
-    /// waiting for the ones before it. A failure keeps the marks where it
-    /// stopped, as the web does: the file it failed on still goes up.
+    /// waiting for the ones before it or, queued, for the next try. A
+    /// failure keeps the marks where it stopped, as the web does: the file
+    /// it failed on still goes up.
     pub fn upload_state(&self, index: usize) -> UploadState {
         if index == self.uploaded.len() && self.stage != SendStage::Bind {
-            UploadState::Uploading
+            if self.status == SendStatus::Queued {
+                return UploadState::Waiting;
+            }
+            UploadState::Uploading {
+                percent: self.percent,
+            }
         } else if index < self.uploaded.len().max(self.arrived) {
             UploadState::Done
         } else {
@@ -66,8 +85,9 @@ impl PendingMessage {
             nonce: self.nonce,
             channel_id: self.channel_id,
             content: self.content.clone(),
-            reply_to: self.reply.map(|r| r.id),
-            reply_mention: self.reply.is_none_or(|r| r.mention),
+            reply_to: self.reply.as_ref().map(|r| r.id),
+            reply_mention: self.reply.as_ref().is_none_or(|r| r.mention),
+            reply_author: self.reply.as_ref().map(|r| r.author.clone()),
             gif: self.gif.clone(),
             created_at: self.created_at,
             stage: self.stage,
@@ -98,6 +118,7 @@ impl PendingMessage {
             reply: stored.reply_to.map(|id| ReplyTo {
                 id,
                 mention: stored.reply_mention,
+                author: stored.reply_author.unwrap_or_default(),
             }),
             gif: stored.gif,
             files: Vec::new(),
@@ -106,6 +127,8 @@ impl PendingMessage {
             stage: stored.stage,
             uploaded: Vec::new(),
             arrived: 0,
+            percent: 0,
+            breaks: 0,
         }
     }
 }
@@ -149,6 +172,9 @@ pub enum SendError {
     /// Back after a restart without its files, whose bytes are not kept:
     /// their names.
     FilesLost(Vec<String>),
+    /// "Abbrechen" while its files went up, and the composer had no room
+    /// for them.
+    Stopped,
 }
 
 /// What the app keeps of an unsent message across a restart, per account:
@@ -164,6 +190,9 @@ pub struct StoredSend {
     /// before reads as one that does, as the server takes a missing one.
     #[serde(default = "mentions")]
     pub reply_mention: bool,
+    /// Whom the reply answers; none in a send stored before v0.23.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_author: Option<ReplyAuthor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gif: Option<PickedGif>,
     pub created_at: Timestamp,
@@ -215,11 +244,12 @@ impl SendStage {
     }
 }
 
-/// One file of a pending send (`upload: "waiting" | "uploading" | "done"`).
+/// One file of a pending send (`upload: "waiting" | "uploading" | "done"`,
+/// `progress`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UploadState {
     Waiting,
-    Uploading,
+    Uploading { percent: u8 },
     Done,
 }
 

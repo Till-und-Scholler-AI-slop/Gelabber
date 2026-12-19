@@ -591,6 +591,9 @@ fn row_key(cx: &RowCx, item: &Item, width: f32) -> u64 {
         r.users.len().hash(&mut h);
     }
     cx.msg.attachments.len().hash(&mut h);
+    for upload in cx.uploads.iter().flatten() {
+        std::mem::discriminant(upload).hash(&mut h);
+    }
     cx.msg.previews.len().hash(&mut h);
     cx.invites.len().hash(&mut h);
     format!("{:?}", cx.send).hash(&mut h);
@@ -668,6 +671,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
         let state = match &p.status {
             SendStatus::Sending => SendState::Sending {
                 visible: (input.now - p.created_at).num_milliseconds() >= 400,
+                uploading: p.uploading(),
             },
             SendStatus::Queued => SendState::Queued,
             SendStatus::Failed(_) => {
@@ -682,9 +686,10 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(100));
         }
-        // Only a send on its way shows its files' upload states; a failed
-        // row hides them (`.is-failed`).
-        let uploads = sending.then(|| (0..p.files.len()).map(|i| p.upload_state(i)).collect());
+        // Only a send that goes by itself shows its files' upload states; a
+        // failed row hides them (`.is-failed`).
+        let uploads =
+            (!p.stopped()).then(|| (0..p.files.len()).map(|i| p.upload_state(i)).collect());
         all.push((m, Some(state), uploads));
     }
     let refs: Vec<&Message> = all.iter().map(|(m, _, _)| *m).collect();

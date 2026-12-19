@@ -6,7 +6,9 @@
 use std::collections::HashMap;
 
 use egui::{Color32, Rect, Sense, Stroke, StrokeKind, TextBuffer, Ui, Vec2, pos2, vec2};
-use gelabber_client::{ApiError, MessageContext, OutgoingFile, PickedGif};
+use gelabber_client::{
+    ApiError, AttachmentLimits, MessageContext, OutgoingFile, PendingMessage, PickedGif,
+};
 use gelabber_i18n::chat as texts;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -62,7 +64,7 @@ pub struct ComposerState {
     loading: Vec<files::Loading>,
     /// Rows of attached-file chips the last frame drew.
     chip_rows: usize,
-    /// The alt text of a picture to attach being written (#575).
+    /// A file to attach being renamed or described (#575, GEL-307).
     pub alt: Option<super::alt_text::AltDialog>,
     /// Where the caret goes once the field shows the new draft.
     caret: Option<usize>,
@@ -87,18 +89,23 @@ impl ComposerState {
         self.gif.is_some() || !self.draft.trim().is_empty()
     }
 
-    /// "Bearbeiten" on an unsent message: it comes back after anything
-    /// written since. Not, with a note why, when its GIF or files have no
-    /// room beside what is attached here, which must not be lost.
+    /// "Bearbeiten" on an unsent message, or "Abbrechen" while it uploads:
+    /// its `text` comes back after anything written since, its reply unless
+    /// another one was chosen. Not, with a note why, when its GIF or files
+    /// have no room beside what is attached here, which must not be lost.
     pub fn take_back(
         &mut self,
         text: String,
-        files: Vec<OutgoingFile>,
-        gif: Option<PickedGif>,
+        row: PendingMessage,
+        limits: AttachmentLimits,
     ) -> bool {
+        let PendingMessage {
+            files, gif, reply, ..
+        } = row;
         let blocked = match gif {
             Some(_) => self.gif.is_some() || !self.files.is_empty(),
-            None => !files.is_empty() && self.gif.is_some(),
+            None if files.is_empty() => false,
+            None => self.gif.is_some() || !self.has_room(&files, limits),
         };
         if blocked {
             self.set_file_error(Some(texts::composer_take_back_blocked().to_owned()));
@@ -111,8 +118,25 @@ impl ComposerState {
         };
         self.files.extend(files);
         self.gif = gif.or(self.gif.take());
+        if self.reply.is_none()
+            && let Some(reply) = reply.map(Replying::unsent)
+        {
+            self.reply_check = Some(ReplyCheck::of(&reply));
+            self.reply = Some(reply);
+        }
         self.focus = true;
         true
+    }
+
+    /// Whether `files` fit into one message with those attached here.
+    fn has_room(&self, files: &[OutgoingFile], limits: AttachmentLimits) -> bool {
+        let sizes: Vec<usize> = self
+            .files
+            .iter()
+            .chain(files)
+            .map(|f| f.data.len())
+            .collect();
+        self.files.is_empty() || files::validate_attachment_set(&sizes, limits).is_none()
     }
 
     /// Inserts `text` at the caret (emoji picker). `focus`: the draft takes
@@ -238,6 +262,27 @@ impl Replying {
         gelabber_client::ReplyTo {
             id: self.id,
             mention: self.notify,
+            author: gelabber_client::ReplyAuthor {
+                id: self.author_id,
+                name: self.author_name,
+                deleted: false,
+            },
+        }
+    }
+
+    /// [`Self::sent`] of a message that was not sent after all.
+    fn unsent(reply: gelabber_client::ReplyTo) -> Self {
+        Self {
+            id: reply.id,
+            author_id: reply.author.id,
+            // A send stored before v0.23 has none; the reply check finds it.
+            // Remove in v0.24.
+            author_name: if reply.author.name.is_empty() {
+                texts::mention_unknown().to_owned()
+            } else {
+                reply.author.name
+            },
+            notify: reply.mention,
         }
     }
 }
@@ -291,14 +336,16 @@ fn suggestions_for(
         .suggestions(ctx, &state.draft, state.last_caret, &source)
 }
 
+/// Whether files dropped on the window attach here. Not under a dialog: a
+/// drop there is the dialog's.
+pub fn takes_files(ctx: &egui::Context, input: &ComposerInput) -> bool {
+    input.can_send && input.can_send_files && !crate::widgets::modal::any_open(ctx)
+}
+
 /// Files hover the window while they are dragged over it: the pane says
-/// where they go ("Loslassen zum Anhängen"). Not under a dialog: a drop
-/// there is the dialog's.
+/// where they go ("Loslassen zum Anhängen").
 pub fn dropping(ctx: &egui::Context, input: &ComposerInput) -> bool {
-    input.can_send
-        && input.can_send_files
-        && ctx.input(|i| !i.raw.hovered_files.is_empty())
-        && !crate::widgets::modal::any_open(ctx)
+    takes_files(ctx, input) && crate::drops::hovering(ctx)
 }
 
 const NOTE: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
@@ -841,7 +888,6 @@ pub fn show(
         let mut remove = None;
         let mut describe = None;
         for (i, file) in state.files.iter().enumerate() {
-            let picture = super::attachments::is_image(&file.content_type);
             let name = Block::single(ui, &file.filename, TextStyle::new(13.0, 600.0, 1.5), c.text);
             let size = Block::single(
                 ui,
@@ -849,9 +895,8 @@ pub fn show(
                 TextStyle::new(11.0, 400.0, 1.5),
                 c.muted,
             );
-            let alt_w = if picture { 40.0 } else { 0.0 };
-            let w = (8.0 + name.width().max(size.width()) + 10.0 + 4.0 + 26.0 + 12.0 + alt_w)
-                .min(260.0 + alt_w)
+            let w = (8.0 + name.width().max(size.width()) + 10.0 + 2.0 * (4.0 + 26.0) + 12.0)
+                .min(260.0)
                 .min(field.width() - 22.0);
             if x > field.left() + 11.0 && x + w > field.right() - 11.0 {
                 x = field.left() + 11.0;
@@ -860,81 +905,30 @@ pub fn show(
             }
             let r = Rect::from_min_size(pos2(x, top), vec2(w, 56.0));
             ui.painter().rect_filled(r, corner(7.0), c.surface);
-            let clip = ui
-                .painter()
-                .with_clip_rect(r.with_max_x(r.right() - 12.0 - 26.0 - 4.0 - alt_w));
-            name.paint(&clip, pos2(r.left() + 8.0, r.top() + 8.0));
-            size.paint(&clip, pos2(r.left() + 8.0, r.top() + 8.0 + 19.5));
             let close = Rect::from_min_size(
                 pos2(r.right() - 12.0 - 26.0, r.center().y - 13.0),
                 Vec2::splat(26.0),
             );
-            let resp = ui.interact(close, edit_id.with(("remove", i)), Sense::click());
-            resp.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, texts::composer_remove_file())
-            });
-            if resp.hovered() {
-                ui.painter().circle_filled(close.center(), 13.0, c.hover);
+            let edit = close.translate(vec2(-26.0 - 4.0, 0.0));
+            let clip = ui.painter().with_clip_rect(r.with_max_x(edit.left() - 4.0));
+            name.paint(&clip, pos2(r.left() + 8.0, r.top() + 8.0));
+            size.paint(&clip, pos2(r.left() + 8.0, r.top() + 8.0 + 19.5));
+            let label = texts::composer_edit_file_label(&file.filename);
+            let id = edit_id.with(("edit", i));
+            if chip_button(
+                ui,
+                edit,
+                Icon::Pencil,
+                &label,
+                texts::composer_edit_file(),
+                id,
+            ) {
+                describe = Some(i);
             }
-            icons::paint_centered(
-                ui.painter(),
-                Icon::Close,
-                close,
-                14.0,
-                if resp.hovered() { c.text } else { c.muted },
-            );
-            Tooltip::new(texts::composer_remove_file()).on_hover(&resp, Side::Above);
-            if resp.clicked() {
+            let label = texts::composer_remove_file();
+            let id = edit_id.with(("remove", i));
+            if chip_button(ui, close, Icon::Close, label, label, id) {
                 remove = Some(i);
-            }
-            if picture {
-                // "ALT": the picture's alt text, filled once written (#575).
-                let set = file.description.is_some();
-                let label = Block::single(
-                    ui,
-                    texts::alt_badge(),
-                    TextStyle::new(11.0, 800.0, 1.5),
-                    if set { c.accent_ink } else { c.text },
-                );
-                let alt = Rect::from_min_size(
-                    pos2(
-                        close.left() - 4.0 - (label.width() + 14.0),
-                        close.center().y - 12.0,
-                    ),
-                    vec2(label.width() + 14.0, 24.0),
-                );
-                let resp = ui.interact(alt, edit_id.with(("alt", i)), Sense::click());
-                resp.widget_info(|| {
-                    let what = if set {
-                        texts::alt_edit()
-                    } else {
-                        texts::alt_add()
-                    };
-                    egui::WidgetInfo::labeled(
-                        egui::Role::Button,
-                        true,
-                        format!("{what}: {}", file.filename),
-                    )
-                });
-                if set {
-                    ui.painter().rect_filled(alt, corner(4.0), c.accent);
-                } else {
-                    ui.painter().rect_stroke(
-                        alt,
-                        corner(4.0),
-                        egui::Stroke::new(1.0, c.border),
-                        egui::StrokeKind::Inside,
-                    );
-                }
-                if resp.hovered() && !set {
-                    ui.painter().rect_filled(alt, corner(4.0), c.hover);
-                }
-                label.paint(ui.painter(), alt.center() - label.size() / 2.0);
-                let tip = file.description.as_deref().unwrap_or(texts::alt_add());
-                Tooltip::new(tip).on_hover(&resp, Side::Above);
-                if resp.clicked() {
-                    describe = Some(i);
-                }
             }
             x += w + 8.0;
         }
@@ -944,11 +938,7 @@ pub fn show(
         }
         if let Some(i) = describe {
             let file = &state.files[i];
-            state.alt = Some(super::alt_text::AltDialog::new(
-                super::alt_text::AltTarget::Composer(i),
-                &file.filename,
-                file.description.as_deref(),
-            ));
+            state.alt = Some(super::alt_text::AltDialog::composer(i, file));
         }
         if rows != state.chip_rows {
             // `height()` laid out the last frame's rows.
@@ -1424,18 +1414,14 @@ pub fn show(
         sources.extend(paths.into_iter().map(files::Source::Path));
         state.focus = true;
     }
-    if input.can_send_files {
-        // Files dropped on the window attach like the paperclip, unless a
-        // dialog covers the chat.
-        let dropped = if crate::widgets::modal::any_open(ui.ctx()) {
-            Vec::new()
-        } else {
-            ui.input(|i| i.raw.dropped_files.clone())
-        };
-        for file in dropped {
+    // Files dropped on the window attach like the paperclip.
+    if takes_files(ui.ctx(), input) {
+        for file in ui.input(|i| i.raw.dropped_files.clone()) {
             sources.push(files::Source::Path(file.path().to_path_buf()));
             state.focus = true;
         }
+    }
+    if input.can_send_files {
         // A picture pasted into the draft (`pastedFiles`).
         if had_focus {
             ui.input(|i| {
@@ -1531,6 +1517,20 @@ fn gif_chip(
         if resp.hovered() { c.text } else { c.muted },
     );
     Tooltip::new(texts::composer_remove_gif()).on_hover(&resp, Side::Above);
+    resp.clicked()
+}
+
+/// A round button of an attached file's chip; whether it was clicked.
+fn chip_button(ui: &Ui, rect: Rect, icon: Icon, label: &str, tooltip: &str, id: egui::Id) -> bool {
+    let c = Theme::of(ui.ctx()).c;
+    let resp = ui.interact(rect, id, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    if resp.hovered() {
+        ui.painter().circle_filled(rect.center(), 13.0, c.hover);
+    }
+    let color = if resp.hovered() { c.text } else { c.muted };
+    icons::paint_centered(ui.painter(), icon, rect, 14.0, color);
+    Tooltip::new(tooltip).on_hover(&resp, Side::Above);
     resp.clicked()
 }
 
@@ -1730,24 +1730,72 @@ mod tests {
             draft: "Neu".into(),
             ..Default::default()
         };
-        assert!(state.take_back("Alt".into(), Vec::new(), Some(picked())));
+        let limits = AttachmentLimits::default();
+        let row = |files, gif| PendingMessage {
+            files,
+            gif,
+            ..PendingMessage::new(Uuid::nil(), String::new(), chrono::Utc::now())
+        };
+        assert!(state.take_back("Alt".into(), row(Vec::new(), Some(picked())), limits));
         assert_eq!(state.draft, "Neu\nAlt");
         assert_eq!(state.gif, Some(picked()));
         for (files, gif) in [(file(), None), (Vec::new(), Some(picked()))] {
-            assert!(!state.take_back("Noch eins".into(), files, gif));
+            assert!(!state.take_back("Noch eins".into(), row(files, gif), limits));
             assert_eq!(state.draft, "Neu\nAlt");
             assert!(state.file_error.is_some());
         }
         // Text alone has room beside the GIF, which stays.
-        assert!(state.take_back("Mehr".into(), Vec::new(), None));
+        assert!(state.take_back("Mehr".into(), row(Vec::new(), None), limits));
         assert_eq!(state.gif, Some(picked()));
         let mut state = ComposerState {
             files: file(),
             ..Default::default()
         };
-        assert!(!state.take_back(String::new(), Vec::new(), Some(picked())));
-        assert!(state.take_back(String::new(), file(), None));
+        assert!(!state.take_back(String::new(), row(Vec::new(), Some(picked())), limits));
+        assert!(state.take_back(String::new(), row(file(), None), limits));
         assert_eq!(state.files.len(), 2);
+        // GEL-307: more than one message takes; the files here stay alone.
+        let nine = vec![files::text_file("Liste"); 9];
+        assert!(!state.take_back("Alt".into(), row(nine.clone(), None), limits));
+        assert_eq!((state.files.len(), state.draft.as_str()), (2, ""));
+        assert_eq!(
+            state.file_error.as_deref(),
+            Some("Sende oder entferne zuerst, was hier angehängt ist.")
+        );
+        let small = AttachmentLimits {
+            file: 10,
+            message: 12,
+        };
+        assert!(!state.take_back(String::new(), row(file(), None), small));
+        state.files.clear();
+        assert!(state.take_back(String::new(), row(nine, None), limits));
+    }
+
+    /// GEL-307: the reply comes back with its switch and is checked, unless
+    /// another message is answered meanwhile.
+    #[test]
+    fn a_message_comes_back_with_its_reply() {
+        let answering = |n: u128, name: &str| Replying {
+            id: Uuid::from_u128(n),
+            author_id: Uuid::from_u128(n + 100),
+            author_name: name.into(),
+            notify: false,
+        };
+        let row = PendingMessage {
+            reply: Some(answering(1, "Jonas").sent()),
+            ..PendingMessage::new(Uuid::nil(), String::new(), chrono::Utc::now())
+        };
+        let limits = AttachmentLimits::default();
+        let mut state = ComposerState::default();
+        assert!(state.take_back("Alt".into(), row.clone(), limits));
+        assert_eq!(state.reply, Some(answering(1, "Jonas")));
+        assert_eq!(
+            state.reply_check.as_ref().map(|c| c.message),
+            Some(Uuid::from_u128(1))
+        );
+        state.reply = Some(answering(2, "Kai"));
+        assert!(state.take_back("Alt".into(), row, limits));
+        assert_eq!(state.reply, Some(answering(2, "Kai")));
     }
 
     /// Steps until the files being read are in.
@@ -2056,6 +2104,11 @@ mod tests {
             [Some(gelabber_client::ReplyTo {
                 id: Uuid::from_u128(9),
                 mention: false,
+                author: gelabber_client::ReplyAuthor {
+                    id: jonas,
+                    name: "Jonas".into(),
+                    deleted: false,
+                },
             })]
         );
 

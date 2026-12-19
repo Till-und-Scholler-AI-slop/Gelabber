@@ -286,6 +286,15 @@ pub fn editing(ctx: &egui::Context) -> bool {
         .is_some_and(|pane| pane.editing.is_some())
 }
 
+/// The server's largest file and message (GEL-614); the defaults until the
+/// upload quota is read.
+fn attachment_limits(s: &gelabber_client::State) -> gelabber_client::AttachmentLimits {
+    s.upload_quota
+        .as_ref()
+        .map(gelabber_client::UploadQuota::attachment_limits)
+        .unwrap_or_default()
+}
+
 /// Puts stored drafts back where this run has none yet.
 pub fn restore_drafts(ctx: &egui::Context, drafts: HashMap<Uuid, Unsent>) {
     let state = chat_state(ctx);
@@ -647,12 +656,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         unsent,
         mentionable: &conv.mentionable,
         page_height: page.height(),
-        limits: client.with_state(|s| {
-            s.upload_quota
-                .as_ref()
-                .map(gelabber_client::UploadQuota::attachment_limits)
-                .unwrap_or_default()
-        }),
+        limits: client.with_state(attachment_limits),
     };
     let composer_state = chat.composers.entry(channel).or_default();
     settle_reply(ui.ctx(), composer_state, client, channel);
@@ -870,6 +874,9 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
                     ui.painter(),
                     pos2(composer_rect.left() + 16.0, composer_rect.top() + 4.0),
                 );
+            }
+            if composer::takes_files(ui.ctx(), &composer_input) {
+                crate::drops::chat_takes(ui.ctx(), page);
             }
             composer::show(
                 ui,
@@ -1235,6 +1242,8 @@ mod tests_jumps;
 mod tests_links;
 #[cfg(test)]
 mod tests_moderation;
+#[cfg(test)]
+mod tests_uploads;
 
 #[cfg(test)]
 mod tests;
