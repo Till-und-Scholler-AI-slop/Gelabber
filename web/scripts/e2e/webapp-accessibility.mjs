@@ -295,16 +295,19 @@ try {
         exact: true,
       });
       const search = picker.getByRole("searchbox");
-      await until(() => focused(search), Boolean, "reaction-search-focus");
+      // On a touch screen the keyboard would cover the emoji, so the focus
+      // starts on the picker, one Tab before the search field (GEL-347).
+      const start = touch ? picker.locator(".lr-emoji-picker") : search;
+      await until(() => focused(start), Boolean, "reaction-picker-focus");
       await page.keyboard.press("Escape");
       await picker.waitFor({ state: "hidden" });
       assert.ok(await focused(add), "first picker Escape lost opener focus");
       // The cached picker mounts its autofocus child in the same React commit.
       await page.keyboard.press("Enter");
       await until(
-        () => focused(search),
+        () => focused(start),
         Boolean,
-        "cached-reaction-search-focus",
+        "cached-reaction-picker-focus",
       );
       await page.keyboard.press("Escape");
       await picker.waitFor({ state: "hidden" });
@@ -312,10 +315,11 @@ try {
       assert.ok(await focused(add), "cached picker Escape lost opener focus");
       await page.keyboard.press("Enter");
       await until(
-        () => focused(search),
+        () => focused(start),
         Boolean,
-        "selection-reaction-search-focus",
+        "selection-reaction-picker-focus",
       );
+      await tabTo(search, 1);
       await page.keyboard.type("rotes Herz");
       const heart = picker.getByRole("button", {
         name: "rotes Herz",
