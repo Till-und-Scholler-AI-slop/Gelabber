@@ -952,14 +952,9 @@ pub struct ServerDetail {
     /// "Alle Mitglieder" is `member_permissions`, the owner is fixed.
     #[serde(deserialize_with = "lenient_list")]
     pub roles: Vec<ServerRole>,
-    /// The server's own emoji (GEL-349), by name. A v0.22 server has none
-    /// and leaves the field out; an `Option` until then, remove in v0.24.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "lenient_opt_list"
-    )]
-    pub emoji: Option<Vec<ServerEmoji>>,
+    /// The server's own emoji (GEL-349), by name.
+    #[serde(deserialize_with = "lenient_list")]
+    pub emoji: Vec<ServerEmoji>,
 }
 
 /// A server's own emoji (GEL-349).
@@ -1013,11 +1008,6 @@ pub fn same_reaction(a: &str, b: &str) -> bool {
 }
 
 impl ServerDetail {
-    /// The server's own emoji; none from a server without the field.
-    pub fn own_emoji(&self) -> &[ServerEmoji] {
-        self.emoji.as_deref().unwrap_or_default()
-    }
-
     pub fn role(&self, id: Uuid) -> Option<&ServerRole> {
         self.roles.iter().find(|r| r.id == id)
     }
@@ -2707,10 +2697,7 @@ pub struct GifPick {
 pub struct PickedGif {
     #[serde(flatten)]
     pub pick: GifPick,
-    /// `None` in an unsent message an app before v0.23 stored, remove in
-    /// v0.24.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gif: Option<Gif>,
+    pub gif: Gif,
 }
 
 // ------------------------------------------------------- unread / read state
@@ -3058,10 +3045,6 @@ pub struct IceServer {
 pub struct GifStatus {
     pub enabled: bool,
     pub provider: Option<String>,
-    /// This server keeps favourites and takes a GIF together with text
-    /// (GEL-351). Absent from a server before v0.23, remove in v0.24.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub favourites: bool,
 }
 
 /// The GIFs the account keeps, newest first, and how many it may keep.
@@ -4291,7 +4274,7 @@ pub enum ServerFrame {
         u: Uuid,
         on: bool,
         /// The typist's style ([`TypingStyle::from_wire`]), absent for the
-        /// default and from a server before v0.23.
+        /// default.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         st: Option<u8>,
     },
@@ -4802,23 +4785,19 @@ mod tests {
         assert_eq!((dm.server_id, dm.channel_name), (None, None));
     }
 
-    /// GEL-349: a server without emoji of its own and a v0.22 server, which
-    /// has no such field, are two things.
+    /// GEL-349: a server without emoji of its own, and one with.
     #[test]
-    fn a_server_tells_of_its_emoji_or_does_not() {
+    fn a_server_tells_of_its_emoji() {
         let mut detail = serde_json::json!({
             "id": Uuid::nil(), "name": "W", "owner_id": Uuid::nil(), "icon_url": null,
             "created_at": "2026-01-01T00:00:00Z", "role": "member", "permissions": [],
             "default_notify_level": "all", "blocked": false, "member_permissions": [], "categories": [],
-            "channels": [], "members": [], "roles": []
+            "channels": [], "members": [], "roles": [], "emoji": []
         });
         let read = |detail: &serde_json::Value| -> ServerDetail {
             serde_json::from_value(detail.clone()).unwrap()
         };
-        assert_eq!(read(&detail).emoji, None);
-        assert!(read(&detail).own_emoji().is_empty());
-        detail["emoji"] = serde_json::json!([]);
-        assert_eq!(read(&detail).emoji, Some(Vec::new()));
+        assert_eq!(read(&detail).emoji, []);
         let id = "00000000-0000-4000-8000-0000000000e1";
         detail["emoji"] = serde_json::json!([{
             "id": id, "name": "party", "url": "/api/server-emoji/s/e", "uploader_id": null,
@@ -4826,7 +4805,7 @@ mod tests {
         }]);
         let detail = read(&detail);
         let token = format!("<:party:{id}>");
-        assert_eq!(detail.own_emoji()[0].token(), token);
+        assert_eq!(detail.emoji[0].token(), token);
         // What the client writes, it reads again.
         let written = serde_json::to_value(&detail).unwrap();
         assert_eq!(read(&written), detail);

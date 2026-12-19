@@ -172,7 +172,7 @@ pub fn server_members(detail: &ServerDetail) -> Vec<Member> {
         .map(Member::of_server)
         .chain(detail.roles.iter().map(Member::role))
         .chain(server_channels(detail))
-        .chain(detail.own_emoji().iter().map(Member::emoji))
+        .chain(detail.emoji.iter().map(Member::emoji))
         .collect()
 }
 
@@ -185,7 +185,7 @@ pub fn mentionable(detail: &ServerDetail, channel: &Channel) -> Vec<Member> {
         .map(Member::of_server)
         .chain(offered_roles(detail))
         .chain(server_channels(detail))
-        .chain(detail.own_emoji().iter().map(Member::emoji))
+        .chain(detail.emoji.iter().map(Member::emoji))
         .collect()
 }
 
@@ -837,7 +837,7 @@ mod tests {
                     {"id": Uuid::from_u128(11), "server_id": Uuid::nil(), "name": "Spieler",
                      "color": "green", "permissions": [], "position": 1,
                      "created_at": "2026-01-01T00:00:00Z", "mentionable": true},
-                ],
+                ], "emoji": [],
             }))
             .expect("detail")
         };

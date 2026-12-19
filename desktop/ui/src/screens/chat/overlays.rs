@@ -676,14 +676,10 @@ pub(super) fn overlays(
     if open {
         match gif::show(&ctx, client, app.images, &mut chat.gif) {
             Some(Some(picked)) => {
-                // A server before v0.23 takes a GIF only on its own; remove
-                // in v0.24.
-                let takes_text =
-                    client.with_state(|s| s.gifs.as_ref().is_some_and(|g| g.favourites));
                 let composer = chat.composers.entry(channel).or_default();
                 composer.gif_open = false;
                 composer.focus = true;
-                if takes_text && composer.holds_gifs() {
+                if composer.holds_gifs() {
                     composer.gif = Some(picked);
                     composer.set_file_error(None);
                 } else {

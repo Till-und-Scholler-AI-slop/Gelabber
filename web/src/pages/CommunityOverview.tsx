@@ -97,7 +97,6 @@ import { listSharedFiles, type SharedFile } from "../servers/sharedFiles.ts";
 import { useActiveHold } from "../servers/timeout.ts";
 import type { ServerDetail, ServerEmoji } from "../servers/types.ts";
 import {
-  NO_SERVER_EMOJI,
   ServerEmojiContext,
   useServerEmoji,
 } from "../components/serverEmojiContext.ts";
@@ -146,9 +145,7 @@ export function CommunityOverview({ server }: { server: ServerDetail }) {
               <Calls server={server} />
               <Streams server={server} />
               {missed.cards.length > 0 ? (
-                <ServerEmojiContext.Provider
-                  value={server.emoji ?? NO_SERVER_EMOJI}
-                >
+                <ServerEmojiContext.Provider value={server.emoji}>
                   <Missed server={server} missed={missed} />
                 </ServerEmojiContext.Provider>
               ) : null}
@@ -788,13 +785,7 @@ export function MissedChannel({
                 <span className="overview-card__preview-author">
                   {personName(last.author)}:
                 </span>{" "}
-                {linePreview(
-                  last,
-                  members,
-                  roles,
-                  knownChannels,
-                  server.emoji ?? NO_SERVER_EMOJI,
-                )}
+                {linePreview(last, members, roles, knownChannels, server.emoji)}
               </>
             ) : null}
           </span>

@@ -687,6 +687,7 @@ pub fn workspace(method: &str, path: &str) -> Option<Reply> {
                 "role_ids": []
             }]);
             detail["roles"] = roles();
+            detail["emoji"] = json!([]);
             Some(Reply::json(detail))
         }
         ("GET", p) if p.starts_with("/channels/") && p.ends_with("/messages") => {

@@ -251,6 +251,7 @@ describe("the channels with their own setting in a server's dialog", () => {
       channels,
       members: [],
       roles: [],
+      emoji: [],
     }) as unknown as ServerDetail;
   const own = (
     id: string,

@@ -1418,7 +1418,7 @@ fn missed(
     let channels = app.client.with_state(mentions::known_channels);
     let me = app.client.with_state(|s| s.me().map(|m| m.id));
     let own = OwnEmoji {
-        list: detail.own_emoji(),
+        list: &detail.emoji,
         images: app.images,
     };
     let spoilers_shown = spoilers_shown(ui, detail);

@@ -340,15 +340,8 @@ function finishAuthIntent(intent: number): void {
   synchronizeSharedSession();
 }
 
-/** Says that this client knows the code step of an account with two-factor
- * sign-in (GEL-258); remove in v0.24. */
-const KNOWS_CODE_STEP = { mfa: true } as const;
-
 async function signIn(path: string, body: object): Promise<SignInResult> {
-  const answer = await signInSession<SignInAnswer>(path, {
-    ...body,
-    ...KNOWS_CODE_STEP,
-  });
+  const answer = await signInSession<SignInAnswer>(path, body);
   return asksForCode(answer) ? answer : answer.user;
 }
 
@@ -571,7 +564,6 @@ export async function resetPassword(
     token,
     password,
     ...restoreField(restore),
-    ...KNOWS_CODE_STEP,
   });
   return {
     signedIn: asksForCode(answer) ? answer : answer.user,
@@ -888,7 +880,6 @@ export function completeOidc(
     name,
     username,
     locale: currentLocale(),
-    ...KNOWS_CODE_STEP,
     ...consent,
   });
 }

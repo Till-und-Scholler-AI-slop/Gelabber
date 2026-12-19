@@ -123,8 +123,8 @@ const read: ReadState = {
 };
 
 type Body = Record<string, unknown>;
-/** The server's list; `null`: a server before v0.23. */
-let rows: Scheduled[] | null;
+/** The server's list. */
+let rows: Scheduled[];
 /** What it answers to the next change instead of doing it. */
 let refusal: { status: number; error: string } | null;
 /** The server of channel c1, as far as it answers. */
@@ -142,17 +142,17 @@ function change(method: string, path: string, body: Body): unknown {
       content: String(body.content),
       send_at: String(body.send_at),
     });
-    rows = [...rows!, row];
+    rows = [...rows, row];
     return row;
   }
-  const row = rows!.find((known) => known.id === id)!;
+  const row = rows.find((known) => known.id === id)!;
   if (method === "PATCH") {
     const changed = { ...row, ...body };
     if (body.send_at) changed.failure = null;
-    rows = rows!.map((known) => (known === row ? changed : known));
+    rows = rows.map((known) => (known === row ? changed : known));
     return changed;
   }
-  rows = rows!.filter((known) => known !== row);
+  rows = rows.filter((known) => known !== row);
   return method === "DELETE" ? null : question;
 }
 
@@ -162,8 +162,7 @@ async function answer(
   body: Body,
 ): Promise<[unknown, number?]> {
   if (path.startsWith("/api/me/scheduled")) {
-    if (method === "GET")
-      return rows ? [{ messages: rows }] : [{ error: "not_found" }, 404];
+    if (method === "GET") return [{ messages: rows }];
     changes.push({ method, path, body });
     await held;
     const refused = refusal;
@@ -186,8 +185,7 @@ async function answer(
       },
     ];
   }
-  if (path === "/api/gifs")
-    return [{ enabled: true, provider: "klipy", favourites: true }];
+  if (path === "/api/gifs") return [{ enabled: true, provider: "klipy" }];
   if (path === "/api/gifs/favourites") return [{ gifs: [], max: 100 }];
   if (path === "/api/gifs/trending") return [{ gifs: [gif], next_page: null }];
   return [[]];
@@ -420,7 +418,6 @@ describe("the composer", () => {
     expect(created()[0]!.body.content).toBe("*winkt*");
   });
 
-  // Remove in v0.24.
   it("asks before it schedules an @everyone in a large server", async () => {
     await open({
       canMentionEveryone: true,
@@ -465,22 +462,6 @@ describe("the composer", () => {
     await expect.element(arrow()).toBeDisabled();
     await field().fill("+👍");
     await expect.element(arrow()).toBeDisabled();
-  });
-
-  it("offers nothing on a server before v0.23", async () => {
-    rows = null;
-    await open();
-    await field().fill("Guten Morgen");
-    await vi.waitFor(() =>
-      expect(fetch).toHaveBeenCalledWith(
-        expect.stringContaining("/me/scheduled"),
-        expect.anything(),
-      ),
-    );
-    await expect.element(button("Senden")).toBeEnabled();
-    await expect.element(arrow()).not.toBeInTheDocument();
-    await button("Senden").click({ button: "right" });
-    await expect.element(menu()).not.toBeInTheDocument();
   });
 });
 
@@ -772,7 +753,7 @@ describe("the list", () => {
       scheduled({ id: "b", content: "Bleibt" }),
     );
     await expect.element(row("Los")).toBeVisible();
-    rows = rows!.slice(1);
+    rows = rows.slice(1);
     refusal = { status: 404, error: "not_found" };
     await act("Los", "Jetzt senden").click();
     await expect

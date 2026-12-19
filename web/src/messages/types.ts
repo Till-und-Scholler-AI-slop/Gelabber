@@ -72,8 +72,7 @@ export type Message = {
   mention_roles?: string[];
   /** The message this one answers; absent when it answers none. */
   reply?: Reply | null;
-  /** A poll, its question in `content` (GEL-90). A server before v0.23 sends
-   *  none. */
+  /** A poll, its question in `content` (GEL-90). */
   poll?: Poll;
   /** A line the server wrote itself (GEL-90); `content` says it for a client
    *  that does not know its `kind`. */

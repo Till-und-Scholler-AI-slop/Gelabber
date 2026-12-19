@@ -166,7 +166,7 @@ mod tests {
                  "permissions": ["administrator"], "position": 0, "created_at": "2026-01-01T00:00:00Z"},
                 {"id": id(MODS), "server_id": id(100), "name": "Mods", "color": "blue",
                  "permissions": [], "position": 1, "created_at": "2026-01-01T00:00:00Z"}
-            ]
+            ], "emoji": []
         }))
         .expect("server detail")
     }

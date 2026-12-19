@@ -259,7 +259,7 @@ function useNames(saved: Saved, detail: ServerDetail | undefined): Names {
       })),
       roles: mentionRoles(detail),
       channels: channelOptions(detail),
-      emoji: detail.emoji ?? NO_SERVER_EMOJI,
+      emoji: detail.emoji,
     };
   return {
     members: [saved.peer, self].flatMap((person) =>

@@ -95,6 +95,7 @@ const detail: ServerDetail = {
   channels: [spiele],
   members: [member("lena"), member("jonas", ["r-mod"]), member("mira")],
   roles: [moderation, regulars],
+  emoji: [],
 };
 
 const json = (body: unknown, status = 200) =>

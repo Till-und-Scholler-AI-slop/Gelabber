@@ -1,10 +1,7 @@
 // `/s/$serverId/c/$channelId`: header, virtualised messages, members.
 // Voice uses the own-protocol room, not LiveKit.
 
-import {
-  NO_SERVER_EMOJI,
-  ServerEmojiContext,
-} from "../components/serverEmojiContext.ts";
+import { ServerEmojiContext } from "../components/serverEmojiContext.ts";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
@@ -363,9 +360,7 @@ function TextChat({
           value={can(server, "moderate_members") ? setBanning : null}
         >
           <ModeratesHere.Provider value={can(server, "manage_messages")}>
-            <ServerEmojiContext.Provider
-              value={server.emoji ?? NO_SERVER_EMOJI}
-            >
+            <ServerEmojiContext.Provider value={server.emoji}>
               <OpenProfile.Provider value={setProfile}>
                 <MessagePane
                   key={channel.id}

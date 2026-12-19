@@ -46,11 +46,6 @@ export const useServerVersion = create<{ server: string | null }>(() => ({
   server: null,
 }));
 
-/** Whether the server takes polls (GEL-90), as its session answers say
- *  (`polls`). One before v0.23 does not: no way to make one shows there
- *  (remove in v0.24). */
-export const useServerPolls = create<boolean>(() => false);
-
 /** Takes `server_version` or `v` as the server sent it, if it sent one. */
 export function reportServerVersion(value: unknown): void {
   if (typeof value !== "string" || !value.trim()) return;

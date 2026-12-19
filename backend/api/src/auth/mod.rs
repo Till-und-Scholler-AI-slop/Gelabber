@@ -348,8 +348,8 @@ pub struct SessionResponse {
     pub operator: bool,
     /// [`crate::SERVER_VERSION`]: each client compares it with its own.
     pub server_version: &'static str,
-    /// Always `true`: the clients offer polls (GEL-90) only where they read
-    /// it, since a v0.22 server has none. remove in v0.24.
+    /// Always `true`: v0.23 clients offer polls (GEL-90) only where they read
+    /// it. remove in v0.25.
     pub polls: bool,
     /// Always `true`: the desktop app offers to remove an attachment from a
     /// message (GEL-108) only where it reads it, since a v0.23 server ignores

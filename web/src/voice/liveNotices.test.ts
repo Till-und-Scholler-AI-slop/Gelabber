@@ -81,6 +81,7 @@ const server: ServerDetail = {
     },
   ],
   roles: [],
+  emoji: [],
 };
 
 const start = (

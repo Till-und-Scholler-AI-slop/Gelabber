@@ -16,8 +16,7 @@ import { listScheduled, type Scheduled } from "./api.ts";
 export const scheduledKey = (stamp: ScopeStamp) =>
   ["user", stamp.userId, stamp.generation, "scheduled"] as const;
 
-/** `data` is `null` where the server has no scheduling: then, and until the
- * first answer, nothing of it shows. */
+/** Until the first answer nothing of it shows. */
 export function useScheduled() {
   const userId = useUserId();
   return useQuery({
@@ -35,10 +34,7 @@ export function changeScheduled(
   change: (rows: Scheduled[]) => Scheduled[],
 ): void {
   const queryKey = scheduledKey(stamp);
-  client.setQueryData<Scheduled[] | null>(
-    queryKey,
-    (rows) => rows && change(rows),
-  );
+  client.setQueryData<Scheduled[]>(queryKey, (rows) => rows && change(rows));
   void client.invalidateQueries({ queryKey });
 }
 

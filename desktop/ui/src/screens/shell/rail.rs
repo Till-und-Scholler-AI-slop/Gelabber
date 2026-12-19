@@ -1819,6 +1819,7 @@ mod tests {
                     member(MIRA, "Mira")
                 ]);
                 detail["roles"] = json!([]);
+                detail["emoji"] = json!([]);
                 Some(Reply::json(detail))
             }
             _ => workspace(method, path),
@@ -2196,7 +2197,7 @@ mod tests {
             ("GET", p) if p.starts_with("/servers/") => {
                 let n = (0..16).find(|n| p == format!("/servers/{}", id(*n)))?;
                 let mut detail = server(&id(n), &format!("Server {n:02}"));
-                for list in ["categories", "channels", "members", "roles"] {
+                for list in ["categories", "channels", "members", "roles", "emoji"] {
                     detail[list] = json!([]);
                 }
                 Some(Reply::json(detail))

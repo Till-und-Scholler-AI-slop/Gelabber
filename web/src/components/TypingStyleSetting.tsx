@@ -21,7 +21,6 @@ export function TypingStyleSetting() {
   const { data } = useTypingStyle();
   const change = useChangeTypingStyle();
   const status = useInlineStatus();
-  if (data === null) return null;
   const shown = change.isPending ? change.variables : data?.style;
   return (
     <SettingsGroup title={t("chat.typingStyle")} scope="account">

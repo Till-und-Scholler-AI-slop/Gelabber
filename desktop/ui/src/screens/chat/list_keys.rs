@@ -730,10 +730,12 @@ mod tests {
         }
     }
 
-    /// From the composer, Shift+Tab into the list.
+    /// From the composer, Shift+Tab past its first button into the list.
     fn into_list(h: &mut Harness<'_, Launcher>) {
         crate::app::testkit::click(h, "Nachricht an #allgemein");
         h.run_steps(3);
+        shift_tab(h);
+        assert_eq!(on(h), "Button Anhängen");
         shift_tab(h);
     }
 
@@ -772,12 +774,14 @@ mod tests {
             "Button Reaktion hinzufügen",
             "Button Antworten",
             "Button Weitere Aktionen",
+            "Button Anhängen",
             "MultilineTextInput Nachricht an #allgemein",
         ] {
             tab(&mut h);
             assert_eq!(on(&h), control);
         }
         // Back in at the control left last, and through them to the message.
+        shift_tab(&mut h);
         shift_tab(&mut h);
         assert_eq!(on(&h), "Button Weitere Aktionen");
         shift_tab(&mut h);
@@ -834,6 +838,7 @@ mod tests {
         // Esc on the message goes on to the composer; the stop stays.
         press(&mut h, egui::Key::Escape);
         assert_eq!(on(&h), "MultilineTextInput Nachricht an #allgemein");
+        shift_tab(&mut h);
         shift_tab(&mut h);
         assert_eq!(on(&h), "Siehe https://example.com/a");
         // A letter stays with the message, not the composer.
@@ -976,6 +981,7 @@ mod tests {
         press(&mut h, egui::Key::Escape);
         assert_eq!(reply(&h), None);
         shift_tab(&mut h);
+        shift_tab(&mut h);
         assert_eq!(on(&h), "Kommt ihr heute?");
         press(&mut h, egui::Key::ArrowDown);
         assert_eq!(on(&h), "Ja, um acht");
@@ -983,6 +989,7 @@ mod tests {
         h.run_steps(3);
         assert_eq!(reply(&h).map(|(_, notify)| notify), Some(false));
         press(&mut h, egui::Key::Escape);
+        shift_tab(&mut h);
         shift_tab(&mut h);
         press(&mut h, egui::Key::E);
         wait_for_label(&mut h, "Speichern");
@@ -1311,11 +1318,7 @@ mod tests {
             tab(&mut h);
             assert_eq!(on(&h), "Button Speichern");
             tab(&mut h);
-            assert_eq!(
-                on(&h),
-                "MultilineTextInput Nachricht an #allgemein",
-                "{name}"
-            );
+            assert_eq!(on(&h), "Button Anhängen", "{name}");
         }
     }
 }

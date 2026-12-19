@@ -91,6 +91,7 @@ vi.mock("../servers/queries.ts", () => {
     }),
     usePruneMembers: mutation,
     useBanMember: mutation,
+    useChangeServerEmoji: mutation,
     useBanMembers: mutation,
     useKickMember: mutation,
     useTimeoutMember: mutation,
@@ -231,6 +232,7 @@ function detail(
     channels: [],
     members: [],
     roles: [],
+    emoji: [],
     ...overrides,
   };
 }
@@ -299,6 +301,7 @@ describe("server settings sections", () => {
   it("follow manage_server and moderate_members", () => {
     expect(sections(["manage_server", "moderate_members"])).toEqual([
       "allgemein",
+      "emojis",
       "rollen",
       "einladungen",
       "sicherheit",
@@ -312,6 +315,7 @@ describe("server settings sections", () => {
     // log either (GEL-140).
     expect(sections(["manage_server"])).toEqual([
       "allgemein",
+      "emojis",
       "rollen",
       "einladungen",
       "sicherheit",
@@ -320,35 +324,27 @@ describe("server settings sections", () => {
       "gefahrenzone",
     ]);
     expect(sections(["moderate_members"])).toEqual([
+      "emojis",
       "gemeldet",
       "mitglieder",
       "sperren",
       "protokoll",
       "gefahrenzone",
     ]);
-    expect(sections(["send_messages"])).toEqual(["mitglieder", "gefahrenzone"]);
+    expect(sections(["send_messages"])).toEqual([
+      "emojis",
+      "mitglieder",
+      "gefahrenzone",
+    ]);
     expect(sections([], true)).toEqual(
       sections(["manage_server", "moderate_members"]),
     );
   });
 
-  // GEL-349: a v0.22 server has no `emoji`; remove in v0.24.
-  it("show Emoji to every member where the server has it", () => {
-    const emoji: ServerDetail["emoji"] = [];
-    const of = (permissions: Permission[]) =>
-      serverSettingsSections({ role: "member", permissions, emoji }, undefined);
-    expect(of([])).toEqual(["emojis", "mitglieder", "gefahrenzone"]);
-    expect(of(["manage_server"]).slice(0, 3)).toEqual([
-      "allgemein",
-      "emojis",
-      "rollen",
-    ]);
-    expect(sections(["manage_server"])).not.toContain("emojis");
-  });
-
   it("show in the anchor row, with Rollen where Rechte was", () => {
     expect(anchors(page(["manage_server", "moderate_members"]))).toEqual([
       "Allgemein",
+      "Emoji",
       "Rollen",
       "Einladungen",
       "Sicherheit",
@@ -359,6 +355,7 @@ describe("server settings sections", () => {
       "Gefahrenzone",
     ]);
     expect(anchors(page(["moderate_members"]))).toEqual([
+      "Emoji",
       "Gemeldete Nachrichten",
       "Mitglieder",
       "Sperren",
@@ -376,6 +373,7 @@ describe("server settings sections", () => {
       "gemeldet",
     );
     expect(anchors(page(["manage_messages"]))).toEqual([
+      "Emoji",
       "Gemeldete Nachrichten",
       "Mitglieder",
       "Gefahrenzone",
@@ -397,8 +395,8 @@ describe("server settings page", () => {
 
   it("marks the first section in the anchor row, and only that one", () => {
     expect(marked(page(["manage_server"]))).toEqual(["Allgemein"]);
-    // Members without manage_server start at Mitglieder.
-    expect(marked(page([]))).toEqual(["Mitglieder"]);
+    // Members without manage_server start at Emoji.
+    expect(marked(page([]))).toEqual(["Emoji"]);
   });
 
   it("says what applies at once and what waits for Speichern", () => {
@@ -417,7 +415,7 @@ describe("server settings page", () => {
       expect(page([])).toContain("Server verlassen");
       fixture.preview = { server: "s1", roles: [] };
       const html = page([]);
-      expect(anchors(html)).toEqual(["Mitglieder"]);
+      expect(anchors(html)).toEqual(["Emoji", "Mitglieder"]);
       expect(html).not.toContain("Server verlassen");
     } finally {
       fixture.user = null;
@@ -1280,6 +1278,7 @@ describe("server settings Verzeichnis", () => {
       );
     expect(sections([], true)).toEqual([
       "allgemein",
+      "emojis",
       "rollen",
       "einladungen",
       "sicherheit",
@@ -1291,6 +1290,7 @@ describe("server settings Verzeichnis", () => {
       "gefahrenzone",
     ]);
     expect(sections(["moderate_members"])).toEqual([
+      "emojis",
       "verzeichnis",
       "gemeldet",
       "mitglieder",
@@ -1317,6 +1317,7 @@ describe("server settings Verzeichnis", () => {
   it("shows in the anchor row once the instance answered", () => {
     expect(anchors(owner())).toEqual([
       "Allgemein",
+      "Emoji",
       "Rollen",
       "Einladungen",
       "Sicherheit",

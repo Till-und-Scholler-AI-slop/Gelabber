@@ -2748,13 +2748,7 @@ mod tests {
     fn a_refused_gif_says_why() {
         let mut p =
             gelabber_client::PendingMessage::new(Uuid::nil(), String::new(), chrono::Utc::now());
-        p.gif = Some(gelabber_client::PickedGif {
-            pick: gelabber_client::GifPick {
-                slug: "hello-hi-662--kgmD1VZja".into(),
-                query: "hallo".into(),
-            },
-            gif: None,
-        });
+        p.gif = Some(super::super::gif::tests::picked());
         p.status = failed(gelabber_client::ApiError::Api {
             status: 422,
             code: "validation_failed".into(),

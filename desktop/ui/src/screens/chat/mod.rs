@@ -188,7 +188,7 @@ fn ensure_workspace(client: &Client, chat: &mut ChatState) {
         client.load_gif_status();
     }
     let (unknown, failed) = client.with_state(|s| {
-        let on = s.gifs.as_ref().is_some_and(|g| g.favourites);
+        let on = s.gifs.as_ref().is_some_and(|g| g.enabled);
         let unknown = on && s.gif_favourites.is_none();
         (
             unknown && s.op("gif_favourites").is_none(),
@@ -825,8 +825,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         held: conv.held.as_deref(),
         preview: conv.preview_writes,
         can_send_files: conv.can_send_files,
-        // A server before v0.23 has no polls; remove the flag in v0.24.
-        polls: client.http().polls() && conv.request.is_none(),
+        polls: conv.request.is_none(),
         mark_spoilers: client.http().attachment_spoilers(),
         gifs,
         images: app.images,

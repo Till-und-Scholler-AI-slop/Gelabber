@@ -56,11 +56,11 @@ export function useGifFeed(query: string, enabled: boolean) {
 const favouritesKey = (userId: string, generation: number) =>
   ["user", userId, generation, "gifs", "favourites"] as const;
 
-/** The account's favourite GIFs; off where the server keeps none. */
+/** The account's favourite GIFs; off where the server relays no GIFs. */
 export function useGifFavourites() {
   const userId = useUserId();
   const generation = scopeGeneration();
-  const on = useGifStatus().data?.favourites === true;
+  const on = useGifStatus().data?.enabled === true;
   const { data } = useQuery({
     queryKey: favouritesKey(userId, generation),
     queryFn: ({ signal }) => gifFavourites(signal),

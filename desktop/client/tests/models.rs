@@ -112,8 +112,6 @@ fn auth_and_account() {
     assert_eq!(serde_json::to_value(privacy).unwrap(), answer);
     let gifs: GifStatus = round_trip("gifs");
     assert!(!gifs.enabled && gifs.provider.is_none());
-    // Recorded from a server before v0.23, remove in v0.24.
-    assert!(!gifs.favourites);
 }
 
 #[test]
@@ -2174,9 +2172,9 @@ fn the_upload_quota_names_the_attachment_limits() {
     assert_eq!(serde_json::to_value(&quota).unwrap(), json);
 }
 
-/// GEL-81: a typing frame of v0.22 has no style, one of a newer server may
-/// carry a style or a field this app does not know. Both still show typing;
-/// a v0.22 app reads the style's field the same way.
+/// GEL-81: a typing frame in the default style names none, one of a newer
+/// server may carry a style or a field this app does not know. Both still
+/// show typing.
 #[test]
 fn a_typing_frame_with_and_without_a_style() {
     use serde_json::json;

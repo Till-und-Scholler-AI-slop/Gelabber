@@ -126,6 +126,7 @@ const detail = {
   ],
   members: [member(ME, "Lena", "member"), member(JONAS, "Jonas", "owner")],
   roles: [],
+  emoji: [],
 };
 const WORDS =
   "Das ist ein ganz gewöhnlicher Satz in einer Unterhaltung, der eine Zeile füllt und dann weitergeht. ";

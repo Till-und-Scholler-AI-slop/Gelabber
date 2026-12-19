@@ -406,12 +406,7 @@ pub fn show(
         }
         state.more = false;
     }
-    let (kept, keeps) = client.with_state(|s| {
-        (
-            s.gif_favourites.clone(),
-            s.gifs.as_ref().is_some_and(|g| g.favourites),
-        )
-    });
+    let kept = client.with_state(|s| s.gif_favourites.clone());
     let mut asked = None;
     let output = Modal::new("gif-picker", texts::composer_send_gif())
         .width(ModalWidth::Wide)
@@ -456,9 +451,7 @@ pub fn show(
                     state.mounted = true;
                     ui.memory_mut(|m| m.request_focus(input_id));
                     // A star set on another device shows with the next look.
-                    if keeps {
-                        client.load_gif_favourites();
-                    }
+                    client.load_gif_favourites();
                 }
                 crate::text::label(ui, &status(state), SMALL, c.muted);
                 if state.error.is_some()
@@ -542,7 +535,7 @@ pub fn show(
                     slug: gif.slug.clone(),
                     query: state.query.clone().unwrap_or_default(),
                 },
-                gif: Some(gif),
+                gif,
             }));
         }
         Some(Asked::Star(gif, keep)) => client.star_gif(&gif, keep),
@@ -572,4 +565,19 @@ fn retry_button(ui: &mut Ui, width: f32, label: &str) -> bool {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     resp.clicked()
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    /// A GIF without a title, as the picker gives it to the composer.
+    pub fn picked() -> super::PickedGif {
+        serde_json::from_value(serde_json::json!({
+            "slug": "katze", "query": "",
+            "gif": {
+                "provider": "klipy", "slug": "katze", "width": 200, "height": 150,
+                "url": "https://static.klipy.com/katze.gif"
+            }
+        }))
+        .unwrap()
+    }
 }

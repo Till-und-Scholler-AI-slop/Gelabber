@@ -96,6 +96,7 @@ const server = (channels: Channel[]): ServerDetail => ({
   channels,
   members: [],
   roles: [role("r-mod", "Moderation", 0), role("r-reg", "Stammgäste", 1)],
+  emoji: [],
 });
 // "termine" matches Planung; "lager" is open, "laut" lets only Stammgäste
 // talk; "anderswo" differs but lies in another category.

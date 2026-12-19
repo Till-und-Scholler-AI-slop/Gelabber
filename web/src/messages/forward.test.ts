@@ -33,6 +33,7 @@ const server = (more: Partial<ServerDetail>): ServerDetail => ({
   channels: [],
   members: [],
   roles: [],
+  emoji: [],
   ...more,
 });
 const dm = (id: string, more: Partial<DirectMessage> = {}): DirectMessage => ({

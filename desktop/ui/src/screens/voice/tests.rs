@@ -45,6 +45,7 @@ fn state() -> State {
     let mut detail = server.clone();
     detail["categories"] = json!([]);
     detail["roles"] = json!([]);
+    detail["emoji"] = json!([]);
     detail["channels"] = json!([channel(SOFA, "Sofa"), channel(KINO, "Kino")]);
     detail["members"] = json!([
         member(LENA, "Lena"),

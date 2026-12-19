@@ -106,6 +106,7 @@ const detail = (
     avatar_decoration: null,
   })),
   roles: [],
+  emoji: [],
 });
 const boDm: DirectMessage = {
   id: "d-bo",
