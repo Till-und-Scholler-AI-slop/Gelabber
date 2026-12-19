@@ -20,6 +20,8 @@ use std::path::Path;
 use std::process::Command;
 
 use axum::http::{Method, StatusCode};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::migrate::Migrator;
@@ -52,7 +54,13 @@ const PLAN: &str = "00000000-0000-4000-8000-000000000202";
 const GIF: &str = "00000000-0000-4000-8000-000000000203";
 const ORPHAN_REPLY: &str = "00000000-0000-4000-8000-000000000205";
 const BOBS_OWN: &str = "00000000-0000-4000-8000-000000000206";
+const ENDED_POLL: &str = "00000000-0000-4000-8000-000000000207";
+const ENDED_POLL_LINE: &str = "00000000-0000-4000-8000-000000000208";
+const VOICE_MESSAGE: &str = "00000000-0000-4000-8000-000000000209";
+const GIF_WITH_TEXT: &str = "00000000-0000-4000-8000-00000000020a";
+const RUNNING_POLL: &str = "00000000-0000-4000-8000-00000000020b";
 const FILE: &str = "00000000-0000-4000-8000-000000000301";
+const SCHEDULED_FILE: &str = "00000000-0000-4000-8000-000000000303";
 // The client's id for the send attempt that wrote Bob's plan.
 const PLAN_NONCE: &str = "00000000-0000-4000-8000-000000000601";
 const NOTICE: &str = "00000000-0000-4000-8000-000000000701";
@@ -60,6 +68,10 @@ const REPORT_NOTICE: &str = "00000000-0000-4000-8000-000000000702";
 const FLAG: &str = "00000000-0000-4000-8000-000000000801";
 const OPERATOR_MESSAGE: &str = "00000000-0000-4000-8000-000000000901";
 const PASSKEY: &str = "00000000-0000-4000-8000-000000000a01";
+const EMOJI: &str = "00000000-0000-4000-8000-000000000b01";
+const SCHEDULED: &str = "00000000-0000-4000-8000-000000000c01";
+const SCHEDULED_DM: &str = "00000000-0000-4000-8000-000000000c02";
+const SCHEDULED_FAILED: &str = "00000000-0000-4000-8000-000000000c03";
 /// The link that moves Ada to her new address.
 const EMAIL_TOKEN: &str = "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1";
 /// What Ada's authenticator app holds.
@@ -84,11 +96,12 @@ INSERT INTO users (id, email, name, password_hash, email_verified_at, locale, bi
                    status_text, accent_color, banner_color, avatar_decoration, friend_code,
                    presence_mode, presence_mode_until, notifications_hide_content,
                    reaction_notices, live_notices, username, username_chosen,
-                   username_changed_at, terms_accepted_at, age_confirmed_at)
+                   username_changed_at, terms_accepted_at, age_confirmed_at, typing_style)
 VALUES ('00000000-0000-4000-8000-00000000000a', 'ada@example.test', 'Ada', '{hash}', now(), 'en',
         'Baut Möbel', 'sie/ihr', 'In der Werkstatt', '#336699', '#996633', 'ring', 'ABCD-EFGH',
         'dnd', now() + interval '1 hour', true, 'all', false, 'ada', true,
-        ARRAY[now() - interval '2 days'], now() - interval '90 days', now() - interval '90 days');
+        ARRAY[now() - interval '2 days'], now() - interval '90 days', now() - interval '90 days',
+        'pulse');
 INSERT INTO users (id, email, name, password_hash, email_verified_at, locale, username)
 VALUES ('00000000-0000-4000-8000-00000000000b', 'bob@example.test', 'Bob', '{hash}', now(), 'de',
         'bob1');
@@ -145,6 +158,9 @@ VALUES ('google', 'cara-sub', '00000000-0000-4000-8000-00000000000c', 'cara@exam
 INSERT INTO account_themes (user_id, revision, document)
 VALUES ('00000000-0000-4000-8000-00000000000a', 3,
         '{"version":1,"revision":3,"active":"light","customThemes":[]}');
+INSERT INTO gif_favourites (user_id, slug, gif)
+VALUES ('00000000-0000-4000-8000-00000000000a', 'saw',
+        '{"provider":"klipy","slug":"saw","title":"Säge","url":"https://static.klipy.com/saw.webp","still":"https://static.klipy.com/saw.jpg","width":220,"height":124}');
 INSERT INTO friendships (user_low, user_high)
 VALUES ('00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-00000000000b');
 INSERT INTO friend_requests (sender_id, recipient_id)
@@ -166,6 +182,9 @@ INSERT INTO server_members (server_id, user_id, joined_at, joined_via, invite_co
    now() - interval '40 days'),
   ('00000000-0000-4000-8000-000000000101', '00000000-0000-4000-8000-00000000000c',
    now() - interval '1 hour', 'directory', NULL, NULL, now());
+INSERT INTO server_emoji (id, server_id, name, uploader_id)
+VALUES ('00000000-0000-4000-8000-000000000b01', '00000000-0000-4000-8000-000000000101', 'Hobel',
+        '00000000-0000-4000-8000-00000000000b');
 INSERT INTO server_safety (server_id, mention_limit, blocked_name_words, wait_minutes,
                            min_account_age_days, joins_paused_at, joins_paused_until, dms_paused)
 VALUES ('00000000-0000-4000-8000-000000000101', 10, '{gratis}', 10, 1, now(),
@@ -308,6 +327,66 @@ INSERT INTO channel_members (channel_id, user_id) VALUES
 INSERT INTO messages (channel_id, author_id, content) VALUES
   ('00000000-0000-4000-8000-000000000107', '00000000-0000-4000-8000-00000000000b', 'Kommst du morgen?'),
   ('00000000-0000-4000-8000-000000000108', '00000000-0000-4000-8000-00000000000c', 'Hallo Ada');
+
+INSERT INTO messages (id, channel_id, author_id, content, created_at, reply_to, system) VALUES
+  ('00000000-0000-4000-8000-000000000207', '00000000-0000-4000-8000-000000000105',
+   '00000000-0000-4000-8000-00000000000b', 'Wann räumen wir auf?', now() - interval '2 days', NULL, NULL),
+  ('00000000-0000-4000-8000-000000000208', '00000000-0000-4000-8000-000000000105',
+   '00000000-0000-4000-8000-00000000000b', E'Wann räumen wir auf?\nSamstag', now() - interval '1 day',
+   '00000000-0000-4000-8000-000000000207',
+   '{"kind":"poll_ended","params":{"question":"Wann räumen wir auf?","winners":["Samstag"]}}'),
+  ('00000000-0000-4000-8000-000000000209', '00000000-0000-4000-8000-000000000105',
+   '00000000-0000-4000-8000-00000000000a', '', now() - interval '2 hours', NULL, NULL),
+  ('00000000-0000-4000-8000-00000000020b', '00000000-0000-4000-8000-000000000107',
+   '00000000-0000-4000-8000-00000000000a', 'Was bringst du mit?', now() - interval '1 hour', NULL, NULL);
+INSERT INTO messages (id, channel_id, author_id, content, created_at, gif)
+VALUES ('00000000-0000-4000-8000-00000000020a', '00000000-0000-4000-8000-000000000105',
+        '00000000-0000-4000-8000-00000000000a',
+        'Fertig <:Hobel:00000000-0000-4000-8000-000000000b01>', now() - interval '1 hour',
+        '{"provider":"klipy","slug":"done","title":"Fertig","url":"https://static.klipy.com/done.webp","width":200,"height":150}');
+INSERT INTO message_reactions (message_id, user_id, emoji)
+VALUES ('00000000-0000-4000-8000-00000000020a', '00000000-0000-4000-8000-00000000000b',
+        '<:Hobel:00000000-0000-4000-8000-000000000b01>');
+INSERT INTO polls (message_id, multiple, ends_at, ended_at) VALUES
+  ('00000000-0000-4000-8000-000000000207', false, now() - interval '1 day', now() - interval '1 day'),
+  ('00000000-0000-4000-8000-00000000020b', true, now() + interval '23 hours', NULL);
+INSERT INTO poll_answers (message_id, idx, text) VALUES
+  ('00000000-0000-4000-8000-000000000207', 0, 'Freitag'),
+  ('00000000-0000-4000-8000-000000000207', 1, 'Samstag'),
+  ('00000000-0000-4000-8000-00000000020b', 0, 'Kuchen'),
+  ('00000000-0000-4000-8000-00000000020b', 1, 'Kaffee');
+INSERT INTO poll_votes (message_id, idx, user_id, sender_only, created_at) VALUES
+  ('00000000-0000-4000-8000-000000000207', 1, '00000000-0000-4000-8000-00000000000b', false,
+   now() - interval '40 hours'),
+  ('00000000-0000-4000-8000-000000000207', 1, '00000000-0000-4000-8000-00000000000a', false,
+   now() - interval '30 hours'),
+  ('00000000-0000-4000-8000-00000000020b', 0, '00000000-0000-4000-8000-00000000000a', false, now()),
+  ('00000000-0000-4000-8000-00000000020b', 1, '00000000-0000-4000-8000-00000000000a', false, now()),
+  ('00000000-0000-4000-8000-00000000020b', 1, '00000000-0000-4000-8000-00000000000b', true, now());
+INSERT INTO scheduled_messages (id, author_id, channel_id, server_name, channel_name, content,
+                                reply_to, reply_mention, send_at, next_attempt, state, failure,
+                                failed_at) VALUES
+  ('00000000-0000-4000-8000-000000000c01', '00000000-0000-4000-8000-00000000000a',
+   '00000000-0000-4000-8000-000000000103', 'Werkstatt', 'allgemein', 'Die Einkaufsliste',
+   '00000000-0000-4000-8000-000000000202', false, now() + interval '1 day', now() + interval '1 day',
+   'scheduled', NULL, NULL),
+  ('00000000-0000-4000-8000-000000000c02', '00000000-0000-4000-8000-00000000000a',
+   '00000000-0000-4000-8000-000000000107', NULL, NULL, 'Alles Gute!', NULL, true,
+   now() + interval '2 days', now() + interval '2 days', 'scheduled', NULL, NULL),
+  ('00000000-0000-4000-8000-000000000c03', '00000000-0000-4000-8000-00000000000a',
+   NULL, 'Werkstatt', 'Lager', 'Das Lager ist leer', NULL, true,
+   now() - interval '1 day', now() - interval '1 day', 'failed', 'no_access', now() - interval '1 day');
+INSERT INTO attachments (id, message_id, channel_id, uploader_id, object_key, filename,
+                         content_type, size_bytes, quota_state, voice, duration_ms, waveform,
+                         scheduled_id) VALUES
+  ('00000000-0000-4000-8000-000000000302', '00000000-0000-4000-8000-000000000209',
+   '00000000-0000-4000-8000-000000000105', '00000000-0000-4000-8000-00000000000a',
+   'att/00000000-0000-4000-8000-000000000302', 'voice.ogg', 'audio/ogg', 2048, 'consumed',
+   true, 4200, decode(repeat('40ff', 32), 'hex'), NULL),
+  ('00000000-0000-4000-8000-000000000303', NULL,
+   '00000000-0000-4000-8000-000000000103', '00000000-0000-4000-8000-00000000000a',
+   'att/00000000-0000-4000-8000-000000000303', 'liste.pdf', 'application/pdf', 1024, 'consumed',
+   false, NULL, NULL, '00000000-0000-4000-8000-000000000c01');
 
 INSERT INTO push_subscriptions (endpoint, user_id, session_hash, p256dh, auth, enabled, kinds)
 VALUES ('https://push.example.test/ada', '00000000-0000-4000-8000-00000000000a', '\x{session}',
@@ -486,8 +565,9 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         .await
         .unwrap_or_else(|err| panic!("upgrading {tag}'s rows: {err}"));
 
-    // Ada's session from before the upgrade still holds.
-    let mut with_directory = common::state(pool.clone());
+    // Ada's session from before the upgrade still holds. GIFs are on only
+    // with a key; listing the favourites asks Klipy nothing.
+    let mut with_directory = common::state_with(pool.clone(), &[("KLIPY_API_KEY", "unused")]);
     with_directory.directory = true;
     let mut ada = Client::from_state(with_directory);
     ada.jar.insert(SESSION.to_owned(), token);
@@ -505,6 +585,16 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     let presence = get(&mut ada, "/api/me/presence").await;
     assert_eq!(presence["mode"], "dnd", "{presence}");
     assert!(presence["until"].is_string(), "{presence}");
+    let typing = get(&mut ada, "/api/me/typing-style").await;
+    assert_eq!(typing["style"], "pulse", "{typing}");
+    let favourites = get(&mut ada, "/api/gifs/favourites").await;
+    assert_eq!(
+        favourites["gifs"],
+        json!([{"provider": "klipy", "slug": "saw", "title": "Säge", "width": 220, "height": 124,
+                "url": "https://static.klipy.com/saw.webp",
+                "still": "https://static.klipy.com/saw.jpg"}]),
+        "{favourites}"
+    );
     let code = get(&mut ada, "/api/me/friend-code").await;
     assert_eq!(code["code"], "ABCD-EFGH", "{code}");
     let sessions = get(&mut ada, "/api/auth/sessions").await;
@@ -671,6 +761,9 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         "{server}"
     );
     assert_eq!(server["default_notify_level"], "mentions", "{server}");
+    let emoji = find(&server["emoji"], "id", EMOJI);
+    assert_eq!(emoji["name"], "Hobel", "{emoji}");
+    assert_eq!(emoji["uploader_id"], BOB, "{emoji}");
     let listing = get(&mut ada, &format!("/api/servers/{SERVER}/listing")).await;
     assert_eq!(listing["listed"], true, "{listing}");
     assert_eq!(listing["description"], "Holz und Metall", "{listing}");
@@ -743,6 +836,56 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(resent.status, StatusCode::OK, "{}", resent.body);
     assert_eq!(resent.body["id"], PLAN, "{}", resent.body);
 
+    // In the Stammtisch: Bob's poll, which ended, the line that says so,
+    // Ada's voice message, and her GIF with a text.
+    let page = get(&mut ada, &format!("/api/channels/{LIMITED}/messages")).await;
+    let messages = &page["messages"];
+    assert_eq!(messages.as_array().map(Vec::len), Some(4), "{page}");
+    let ended = find(messages, "id", ENDED_POLL);
+    assert_eq!(ended["content"], "Wann räumen wir auf?", "{ended}");
+    let poll = &ended["poll"];
+    assert_eq!(poll["multiple"], false, "{poll}");
+    assert!(poll["ended_at"].is_string(), "{poll}");
+    assert_eq!(
+        poll["answers"],
+        json!([{"text": "Freitag", "votes": 0}, {"text": "Samstag", "votes": 2}]),
+        "{poll}"
+    );
+    assert_eq!(poll["voters"], 2, "{poll}");
+    assert_eq!(poll["mine"], json!([1]), "{poll}");
+    // First vote first.
+    let voters = get(
+        &mut ada,
+        &format!("/api/messages/{ENDED_POLL}/poll/votes/1"),
+    )
+    .await;
+    assert_eq!(voters["voters"][0]["id"], BOB, "{voters}");
+    assert_eq!(voters["voters"][1]["id"], ADA, "{voters}");
+    let line = find(messages, "id", ENDED_POLL_LINE);
+    assert_eq!(
+        line["system"],
+        json!({"kind": "poll_ended",
+               "params": {"question": "Wann räumen wir auf?", "winners": ["Samstag"]}}),
+        "{line}"
+    );
+    assert_eq!(line["reply"]["id"], ENDED_POLL, "{line}");
+    let file = &find(messages, "id", VOICE_MESSAGE)["attachments"][0];
+    assert_eq!(file["content_type"], "audio/ogg", "{file}");
+    assert_eq!(
+        file["voice"],
+        json!({"duration_ms": 4200, "waveform": STANDARD.encode([0x40, 0xff].repeat(32))}),
+        "{file}"
+    );
+    let done = find(messages, "id", GIF_WITH_TEXT);
+    let token = format!("<:Hobel:{EMOJI}>");
+    assert_eq!(done["content"], format!("Fertig {token}"), "{done}");
+    assert_eq!(done["gif"]["slug"], "done", "{done}");
+    assert_eq!(
+        done["reactions"],
+        json!([{"emoji": token, "user_ids": [BOB]}]),
+        "{done}"
+    );
+
     // Ada read up to Bob's plan: of what came after, Bob's reply is unread
     // (her own GIF is not, his message only for him is not hers).
     let unread = get(&mut ada, "/api/messages/unread").await;
@@ -753,10 +896,48 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     let dms = get(&mut ada, "/api/dms").await;
     find(&dms, "id", DM);
     let page = get(&mut ada, &format!("/api/channels/{DM}/messages")).await;
+    find(&page["messages"], "content", "Kommst du morgen?");
+    // Ada's poll still runs. Bob voted while she had him blocked: only he
+    // reads that vote.
+    let poll = &find(&page["messages"], "id", RUNNING_POLL)["poll"];
+    assert_eq!(poll["multiple"], true, "{poll}");
+    assert!(poll["ends_at"].is_string(), "{poll}");
+    assert!(poll["ended_at"].is_null(), "{poll}");
     assert_eq!(
-        page["messages"][0]["content"], "Kommst du morgen?",
-        "{page}"
+        poll["answers"],
+        json!([{"text": "Kuchen", "votes": 1}, {"text": "Kaffee", "votes": 1}]),
+        "{poll}"
     );
+    assert_eq!(poll["mine"], json!([0, 1]), "{poll}");
+    let bobs_page = get(&mut bob, &format!("/api/channels/{DM}/messages")).await;
+    let poll = &find(&bobs_page["messages"], "id", RUNNING_POLL)["poll"];
+    assert_eq!(poll["answers"][1]["votes"], 2, "{poll}");
+    assert_eq!(poll["mine"], json!([1]), "{poll}");
+    // What Ada scheduled: two wait for their time, one could not be sent.
+    let scheduled = get(&mut ada, "/api/me/scheduled").await;
+    let scheduled = &scheduled["messages"];
+    assert_eq!(scheduled.as_array().map(Vec::len), Some(3), "{scheduled}");
+    let waiting = find(scheduled, "id", SCHEDULED);
+    assert_eq!(waiting["channel_id"], TEXT, "{waiting}");
+    assert_eq!(
+        waiting["target"],
+        json!({"kind": "channel", "server_id": SERVER, "server_name": "Werkstatt",
+               "channel_name": "allgemein"}),
+        "{waiting}"
+    );
+    assert_eq!(waiting["content"], "Die Einkaufsliste", "{waiting}");
+    assert_eq!(waiting["reply_to"], PLAN, "{waiting}");
+    assert!(waiting["send_at"].is_string(), "{waiting}");
+    assert!(waiting["failure"].is_null(), "{waiting}");
+    let file = &waiting["attachments"][0];
+    assert_eq!(file["id"], SCHEDULED_FILE, "{waiting}");
+    assert_eq!(file["filename"], "liste.pdf", "{waiting}");
+    let to_bob = find(scheduled, "id", SCHEDULED_DM);
+    assert_eq!(to_bob["target"]["kind"], "dm", "{to_bob}");
+    assert_eq!(to_bob["target"]["peer"]["id"], BOB, "{to_bob}");
+    let failed = find(scheduled, "id", SCHEDULED_FAILED);
+    assert_eq!(failed["failure"], "no_access", "{failed}");
+    assert_eq!(failed["target"]["channel_name"], "Lager", "{failed}");
     let requests = get(&mut ada, "/api/dms/requests").await;
     let request = &find(&requests, "id", REQUEST_DM)["request"];
     assert_eq!(request["incoming"], true, "{requests}");
