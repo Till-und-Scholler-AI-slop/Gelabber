@@ -50,6 +50,7 @@ pub mod polls;
 pub mod reactions;
 pub mod replies;
 pub mod scheduled;
+mod search;
 pub mod system;
 pub mod tokens;
 pub mod validate;
@@ -103,6 +104,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/messages/{id}/previews", delete(suppress_previews))
         .merge(workflows::router())
+        .merge(search::router())
         .merge(inbox::router())
         .merge(scheduled::router())
 }
@@ -1970,6 +1972,7 @@ macro_rules! readable_by {
         concat!("(NOT m.sender_only OR m.author_id = $", $n, ")")
     };
 }
+pub(crate) use readable_by;
 
 /// SQL condition: message `m` was written at or after the moment bound at
 /// `$n` (a nullable `timestamptz`, [`MessagingChannel::history_from`]):
@@ -2074,7 +2077,7 @@ async fn load_page(
 ) -> Result<MessagePage, ApiError> {
     let take = limit + 1;
     let rows = if let Some(cursor) = before {
-        let (at, id) = resolve_bound(db, channel_id, cursor, Bound::Before, "before").await?;
+        let (at, id) = resolve_bound(db, &[channel_id], cursor, Bound::Before, "before").await?;
         sqlx::query_as::<_, MessageRow>(concat!(
             "SELECT ",
             message_columns!("5"),
@@ -2095,7 +2098,7 @@ async fn load_page(
         .fetch_all(db)
         .await?
     } else if let Some(cursor) = after {
-        let (at, id) = resolve_bound(db, channel_id, cursor, Bound::After, "after").await?;
+        let (at, id) = resolve_bound(db, &[channel_id], cursor, Bound::After, "after").await?;
         let mut newer = sqlx::query_as::<_, MessageRow>(concat!(
             "SELECT ",
             message_columns!("5"),
@@ -2166,10 +2169,10 @@ enum Bound {
 /// Turns a cursor into the exclusive `(created_at, id)` pair used in SQL.
 /// A `{time}|{id}` bound is used as-is — the row may already be gone.
 /// A bare id that does not exist is a field error, not an empty page
-/// with `has_more: false` (that would stop channel-local history).
+/// with `has_more: false` (that would stop the history or search).
 async fn resolve_bound(
     db: &PgPool,
-    channel_id: Uuid,
+    channels: &[Uuid],
     cursor: Cursor,
     bound: Bound,
     field: &'static str,
@@ -2178,10 +2181,10 @@ async fn resolve_bound(
         Cursor::Bound { at, id } => Ok((at, id)),
         Cursor::Id(id) => {
             let row: Option<(DateTime<Utc>, Uuid)> = sqlx::query_as(
-                "SELECT created_at, id FROM messages WHERE id = $1 AND channel_id = $2",
+                "SELECT created_at, id FROM messages WHERE id = $1 AND channel_id = ANY($2)",
             )
             .bind(id)
-            .bind(channel_id)
+            .bind(channels)
             .fetch_optional(db)
             .await?;
             row.ok_or_else(|| ApiError::Validation(FieldErrors::from([(field, "invalid")])))
