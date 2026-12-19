@@ -30,6 +30,7 @@ pub(super) fn message(n: u128, secs: i64, revision: i64) -> Message {
         nonce: None,
         poll: None,
         system: None,
+        forward: None,
     }
 }
 

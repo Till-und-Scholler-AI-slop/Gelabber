@@ -414,13 +414,17 @@ pub fn paint_fold(ui: &mut Ui, at: egui::Pos2, count: u64) -> egui::Response {
     )
 }
 
-/// `isContinued`: same author within 5 minutes, no reply, and no line of the
-/// server's on either side.
+/// `isContinued`: same author within 5 minutes, no reply or forwarded
+/// message, and no line of the server's on either side.
 pub fn is_continued(previous: Option<&Message>, message: &Message) -> bool {
     let Some(previous) = previous else {
         return false;
     };
-    if message.reply.is_some() || message.system.is_some() || previous.system.is_some() {
+    if message.reply.is_some()
+        || message.forward.is_some()
+        || message.system.is_some()
+        || previous.system.is_some()
+    {
         return false;
     }
     if previous.author.id != message.author.id {
@@ -537,6 +541,7 @@ fn pending_message(p: &gelabber_client::PendingMessage, state: &State) -> Messag
         nonce: Some(p.nonce),
         poll: None,
         system: None,
+        forward: None,
     }
 }
 
@@ -655,6 +660,7 @@ fn row_key(ctx: &egui::Context, cx: &RowCx, item: &Item, width: f32) -> u64 {
     cx.msg.revision.hash(&mut h);
     cx.msg.edited_at.hash(&mut h);
     cx.msg.content.hash(&mut h);
+    cx.msg.forward.hash(&mut h);
     cx.own.widths(ctx, &cx.msg.content).hash(&mut h);
     if let Some(poll) = &cx.poll {
         poll.hash(&mut h);
@@ -2175,6 +2181,15 @@ mod tests {
         assert!(!is_continued(Some(&a), &message(1, 5)));
         assert!(!is_continued(Some(&a), &message(2, 1)));
         assert!(!is_continued(None, &a));
+        // A forwarded message shows where it is from, so it starts a group
+        // (GEL-151), and the next message goes on with it.
+        let mut copy = message(1, 1);
+        copy.forward = Some(gelabber_client::Forward {
+            created_at: a.created_at,
+            origin: None,
+        });
+        assert!(!is_continued(Some(&a), &copy));
+        assert!(is_continued(Some(&copy), &message(1, 2)));
     }
 
     fn pressed(key: egui::Key) -> egui::InputState {

@@ -34,18 +34,18 @@ enum Kind {
 }
 
 #[derive(Clone, Copy)]
-enum Target {
+pub(crate) enum Target {
     Server(Uuid),
     Channel(Uuid, Uuid),
     Dm(Uuid),
 }
 
-struct Entry {
+pub(crate) struct Entry {
     kind: Kind,
     label: String,
     detail: String,
-    target: Target,
-    badge: Badge,
+    pub(crate) target: Target,
+    pub(crate) badge: Badge,
     avatar: Option<String>,
     /// A DM's other person: the presence the DM list shows (GEL-164).
     presence: Option<gelabber_client::PresenceStatus>,
@@ -60,7 +60,7 @@ fn entries(app: &AppCtx, current: Option<Uuid>) -> (Vec<Entry>, Vec<Uuid>) {
 
 /// [`entries`] from the client's state; also the servers whose details
 /// are missing.
-fn entries_of(
+pub(crate) fn entries_of(
     s: &gelabber_client::State,
     current: Option<Uuid>,
     now: gelabber_client::Timestamp,
@@ -135,7 +135,7 @@ fn unread_rank(b: Badge) -> u8 {
 }
 
 /// `rankEntries`: best match first, unread leading among equals, at most 50.
-fn rank(entries: Vec<Entry>, query: &str) -> Vec<Entry> {
+pub(crate) fn rank(entries: Vec<Entry>, query: &str) -> Vec<Entry> {
     let mut scored: Vec<(u8, usize, Entry)> = entries
         .into_iter()
         .enumerate()
@@ -152,7 +152,7 @@ fn rank(entries: Vec<Entry>, query: &str) -> Vec<Entry> {
 
 /// An entry's row in the picker: a person's picture carries their presence
 /// (GEL-164).
-fn row_of(e: &Entry, theme: &Theme) -> Row {
+pub(crate) fn row_of(e: &Entry, theme: &Theme) -> Row {
     Row {
         label: if e.kind == Kind::Text {
             format!("#{}", e.label)
@@ -178,6 +178,8 @@ fn row_of(e: &Entry, theme: &Theme) -> Row {
         // A voice channel's badge is that of its chat (GEL-211), as its
         // row in the channel list shows it.
         badge: e.badge,
+        checked: None,
+        disabled: false,
     }
 }
 

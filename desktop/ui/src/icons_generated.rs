@@ -10,6 +10,7 @@ pub enum Icon {
     Gear,
     Pencil,
     Reply,
+    Forward,
     Trash,
     Link,
     Chat,
@@ -97,13 +98,14 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 90] = [
+    pub const ALL: [Icon; 91] = [
         Icon::Hash,
         Icon::Speaker,
         Icon::Plus,
         Icon::Gear,
         Icon::Pencil,
         Icon::Reply,
+        Icon::Forward,
         Icon::Trash,
         Icon::Link,
         Icon::Chat,
@@ -199,6 +201,7 @@ impl Icon {
             Icon::Gear => include_bytes!("../assets/icons/gear.svg"),
             Icon::Pencil => include_bytes!("../assets/icons/pencil.svg"),
             Icon::Reply => include_bytes!("../assets/icons/reply.svg"),
+            Icon::Forward => include_bytes!("../assets/icons/forward.svg"),
             Icon::Trash => include_bytes!("../assets/icons/trash.svg"),
             Icon::Link => include_bytes!("../assets/icons/link.svg"),
             Icon::Chat => include_bytes!("../assets/icons/chat.svg"),

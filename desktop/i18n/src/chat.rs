@@ -87,6 +87,22 @@ crate::strings! {
     row_reply_deleted = "Die ursprüngliche Nachricht wurde gelöscht." | "The original message was deleted.";
     row_reply_attachment = "Anhang" | "Attachment";
 
+    // A forwarded message and the dialog that forwards one (GEL-151).
+    forward_action = "Weiterleiten" | "Forward";
+    forward_label = "Weitergeleitet" | "Forwarded";
+    forward_dm = "Direktnachricht" | "Direct message";
+    forward_open = "Zum Original" | "Go to original";
+    forward_title = "Nachricht weiterleiten" | "Forward message";
+    forward_search = "Kanal oder Person" | "Channel or person";
+    forward_search_placeholder = "Kanal oder Person suchen" | "Search for a channel or person";
+    forward_none = "Es gibt keine Unterhaltung, in der du schreiben kannst."
+        | "There is no conversation you can write in.";
+    forward_limit = "Höchstens 5 Unterhaltungen." | "At most 5 conversations.";
+    forward_comment = "Kommentar (optional)" | "Comment (optional)";
+    forward_done = "Weitergeleitet." | "Forwarded.";
+    forward_refused = "Diese Nachricht lässt sich nicht weiterleiten." | "This message can’t be forwarded.";
+    forward_gone = "Diese Nachricht gibt es nicht mehr." | "This message no longer exists.";
+
     // The message menu (right click, "Mehr", long press).
     menu_react = "Reagieren" | "React";
     menu_other_reaction = "Andere Reaktion auswählen" | "Choose another reaction";
@@ -607,6 +623,30 @@ pub fn schedule_failed_count(count: u64) -> String {
             "Scheduled: 1 message could not be sent".to_owned(),
             format!("Scheduled: {count} messages could not be sent"),
         ),
+    }
+}
+
+/// No conversation to forward to has `query` in its name.
+pub fn forward_empty(query: &str) -> String {
+    match get() {
+        Locale::De => format!("Nichts gefunden für „{query}“."),
+        Locale::En => format!("Nothing found for “{query}”."),
+    }
+}
+
+/// The button that takes a chosen conversation back.
+pub fn forward_drop(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} entfernen"),
+        Locale::En => format!("Remove {name}"),
+    }
+}
+
+/// The message is there, the comment after it is not.
+pub fn forward_comment_failed(name: &str, reason: &str) -> String {
+    match get() {
+        Locale::De => format!("{name}: Weitergeleitet, aber der Kommentar fehlt. {reason}"),
+        Locale::En => format!("{name}: Forwarded, but the comment is missing. {reason}"),
     }
 }
 

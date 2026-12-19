@@ -1330,6 +1330,18 @@ impl Http {
             .await
     }
 
+    /// Posts a copy of the message `of` in `channel` (GEL-151). The same
+    /// `nonce` posts it once, however often it is sent.
+    pub async fn forward_message(&self, channel: Uuid, of: Uuid, nonce: Uuid) -> Result<Sent> {
+        let body = json!({"forward_of": of, "nonce": nonce});
+        self.send(
+            Method::POST,
+            &format!("/channels/{channel}/messages"),
+            &body,
+        )
+        .await
+    }
+
     pub async fn edit_message(&self, id: Uuid, content: &str, files: &FileEdit) -> Result<Sent> {
         let mut body = json!({"content": content});
         if !files.removed.is_empty() {

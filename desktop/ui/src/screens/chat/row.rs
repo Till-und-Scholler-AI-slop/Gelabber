@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use gelabber_client::{Attachment, FileEdit, Message, Poll, RoleColor};
+use gelabber_client::{Attachment, FileEdit, Forward, Message, Poll, RoleColor};
 use gelabber_i18n::{chat as texts, common, polls};
 use uuid::Uuid;
 
@@ -254,6 +254,8 @@ pub enum RowAction {
     /// (GEL-149).
     Reactions(Uuid, String, Rect),
     JumpTo(Uuid),
+    /// The address a forwarded message was copied from.
+    Original(String),
     Content(Uuid, ContentAction),
     Media(MediaAction),
     /// Keep the GIF (`true`) or let the favourite go.
@@ -283,6 +285,7 @@ struct Head {
     time: Block,
     status: Option<Block>,
     reply: Option<ReplyLine>,
+    forward: Option<ForwardLine>,
 }
 
 struct ReplyLine {
@@ -291,6 +294,82 @@ struct ReplyLine {
     excerpt: Block,
     clip: bool,
     target: Uuid,
+}
+
+/// "Weitergeleitet", where from and when it was written (GEL-151). The
+/// place only for a reader who sees it, as the server decides.
+struct ForwardLine {
+    place: String,
+    from: Block,
+    when: Block,
+    at: DateTime<Utc>,
+    /// "Zum Original" and the original's address.
+    open: Option<(Block, String)>,
+}
+
+impl ForwardLine {
+    fn layout(ui: &Ui, forward: &Forward, now: DateTime<Utc>, column: f32) -> Self {
+        let c = Theme::of(ui.ctx()).c;
+        let mut place = texts::forward_label().to_owned();
+        if let Some(origin) = &forward.origin {
+            place.push_str(" · "); // i18n-ok
+            match origin.server_id {
+                Some(_) => {
+                    place.push('#');
+                    place.push_str(origin.channel_name.as_deref().unwrap_or_default());
+                }
+                None => place.push_str(texts::forward_dm()),
+            }
+        }
+        let when = format!(" · {}", time::format_when(forward.created_at, now)); // i18n-ok
+        let when = Block::single(ui, &when, REPLY, c.muted);
+        let open = forward.origin.as_ref().map(|origin| {
+            let label = Block::single(ui, texts::forward_open(), REPLY, c.text);
+            let path = super::actions::message_path(
+                origin.server_id,
+                origin.channel_id,
+                origin.message_id,
+            );
+            (label, path)
+        });
+        let after = open.as_ref().map_or(0.0, |(label, _)| 6.0 + label.width());
+        let room = (column - 13.0 - 6.0 - when.width() - after).max(10.0);
+        Self {
+            from: crate::screens::shell::common::line(ui, &place, REPLY, c.muted, room),
+            place,
+            when,
+            at: forward.created_at,
+            open,
+        }
+    }
+
+    /// Paints the line with its left top at `at`; the original's address
+    /// once it is asked for.
+    fn paint(&self, ui: &mut Ui, id: egui::Id, at: Pos2) -> Option<String> {
+        let c = Theme::of(ui.ctx()).c;
+        icons::paint(
+            ui.painter(),
+            Icon::Forward,
+            at + vec2(0.0, 3.5),
+            13.0,
+            c.muted,
+        );
+        let from = Rect::from_min_size(at + vec2(13.0 + 6.0, 0.0), self.from.size());
+        self.from.paint(ui.painter(), from.min);
+        let when = Rect::from_min_size(from.right_top(), self.when.size());
+        self.when.paint(ui.painter(), when.min);
+        let line = ui.interact(from.union(when), id.with("forward"), Sense::hover());
+        let said = format!("{}{}", self.place, self.when.visible_text());
+        crate::widgets::announce(&line, egui::Role::Label, &said);
+        let time = ui.interact(when, id.with("forward-time"), Sense::hover());
+        Tooltip::new(&time::format_full(self.at)).on_hover(&time, Side::Above);
+        let (label, path) = self.open.as_ref()?;
+        let button = Rect::from_min_size(when.right_top() + vec2(6.0, 0.0), label.size());
+        let link = crate::widgets::Link::new(texts::forward_open())
+            .style(REPLY)
+            .color(c.text);
+        ui.put(button, link).clicked().then(|| path.clone())
+    }
 }
 
 struct Failure {
@@ -443,6 +522,10 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         if reply.is_some() {
             stack.add(0.0, 20.0, 2.0);
         }
+        let forward = msg.forward.as_ref().map(|forward| {
+            stack.add(0.0, 20.0, 2.0);
+            ForwardLine::layout(ui, forward, cx.now, column)
+        });
         let status = cx.send.as_ref().map(|s| status_block(ui, s, c));
         // The author's role colour where the theme reads it, else the
         // text colour and the role's dot (GEL-321).
@@ -458,6 +541,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
             time: Block::single(ui, &when, TIME, c.muted),
             status,
             reply,
+            forward,
         });
         stack.add(0.0, 21.0, 0.0);
     } else if cx.send.is_none() {
@@ -582,7 +666,7 @@ fn add_extras(ui: &Ui, cx: &RowCx, out: &mut RowLayout, stack: &mut Stack, colum
         column,
         attachments::Around {
             uploads: cx.uploads.as_deref(),
-            editable: (cx.mine && !cx.pending()).then_some(msg.id),
+            editable: (cx.mine && !cx.pending() && msg.forward.is_none()).then_some(msg.id),
             spoilers_shown: cx.spoilers_shown,
             small: false,
         },
@@ -1118,6 +1202,10 @@ pub fn paint(
                     actions.push(RowAction::JumpTo(reply.target));
                 }
             }
+            y += 22.0;
+        }
+        if let Some(forward) = &head.forward {
+            actions.extend(forward.paint(ui, id, pos2(x, y)).map(RowAction::Original));
             y += 22.0;
         }
         head.name.paint(ui.painter(), pos2(x, y));

@@ -160,6 +160,9 @@ pub(super) fn overlays(
         let mine = message.author.id == me;
         let can_react = conv.can_react;
         let can_edit = mine && conv.can_send && message.text_editable();
+        let blocked = matches!(conv.closed, Some(super::Closed::Blocked(_)));
+        let can_forward =
+            client.http().message_forwards() && !message.is_plain() && !conv.preview && !blocked;
         let can_delete = (mine || conv.can_moderate) && !conv.preview;
         // Whether it is pinned, where this account may change that; a line
         // the server wrote is not offered.
@@ -196,6 +199,7 @@ pub(super) fn overlays(
             &target,
             MenuRights {
                 reply: conv.can_send,
+                forward: can_forward,
                 edit: can_edit,
                 reactions: !shown.is_empty(),
                 text: !message.content.is_empty(),
@@ -363,7 +367,7 @@ pub(super) fn overlays(
                     }
                 }
                 MenuChoice::Entry(MenuEntry::CopyMessageLink) => {
-                    let link = client.http().url(&message_path(conv, id));
+                    let link = client.http().url(&message_path(conv.server, channel, id));
                     clipboard::copy_place_link(&ctx, &link, app.toasts);
                 }
                 MenuChoice::Entry(MenuEntry::Reply) => {
@@ -371,6 +375,12 @@ pub(super) fn overlays(
                     let notify = !ctx.input(|i| i.modifiers.shift);
                     composer.reply = Some(super::composer::Replying::to(&message, notify));
                     composer.focus = true;
+                }
+                MenuChoice::Entry(MenuEntry::Forward) => {
+                    let path = message_path(conv.server, channel, id);
+                    let dialog =
+                        super::forward::ForwardDialog::new(&message, path, names, channels);
+                    chat.forward = Some(dialog);
                 }
                 MenuChoice::Entry(MenuEntry::Edit) => {
                     pane.edit_message(id, &message.content, &conv.members);
@@ -431,6 +441,7 @@ pub(super) fn overlays(
         }
     }
     super::poll_dialogs::show(&ctx, client, app.images, chat, channel);
+    super::forward::show(&ctx, app, &mut chat.forward);
     let pane = chat.panes.entry(channel).or_default();
 
     super::delete_question::show(&ctx, client, pane, me, names, channels);
@@ -721,6 +732,8 @@ pub(super) enum MenuEntry {
     CopyLink,
     OpenLink,
     Reply,
+    /// Into other conversations (GEL-151).
+    Forward,
     Edit,
     /// Who reacted (GEL-100).
     ViewReactions,
@@ -769,6 +782,7 @@ impl MenuEntry {
             Self::CopyLink => (Icon::Copy, texts::menu_copy_link()),
             Self::OpenLink => (Icon::Link, texts::menu_open_link()),
             Self::Reply => (Icon::Reply, texts::row_reply()),
+            Self::Forward => (Icon::Forward, texts::forward_action()),
             Self::Edit => (Icon::Pencil, texts::row_edit()),
             Self::ViewReactions => (Icon::Smile, texts::menu_view_reactions()),
             Self::CopyText => (Icon::Copy, texts::menu_copy_text()),
@@ -795,6 +809,7 @@ fn is_picture(file: &Attachment) -> bool {
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct MenuRights {
     pub reply: bool,
+    pub forward: bool,
     pub edit: bool,
     /// Someone reacted.
     pub reactions: bool,
@@ -823,6 +838,7 @@ pub(super) fn menu_entries(target: &row::MenuTarget, rights: MenuRights) -> Vec<
         (target.link.is_some(), MenuEntry::CopyLink),
         (target.link.is_some(), MenuEntry::OpenLink),
         (rights.reply, MenuEntry::Reply),
+        (rights.forward, MenuEntry::Forward),
         (rights.edit, MenuEntry::Edit),
         (rights.reactions, MenuEntry::ViewReactions),
         (rights.text, MenuEntry::CopyText),

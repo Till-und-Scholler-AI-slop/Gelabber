@@ -208,6 +208,8 @@ pub fn field_message(field: &str, code: &str) -> String {
         // When a scheduled message goes out (GEL-96).
         ("send_at", "too_soon") => return chat::schedule_too_soon().into(),
         ("send_at", "too_late") => return chat::schedule_too_late().into(),
+        ("forward_of", "not_forwardable") => return chat::forward_refused().into(),
+        ("forward_of", _) => return chat::forward_gone().into(),
         _ => {}
     }
     match code {

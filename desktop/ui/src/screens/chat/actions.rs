@@ -140,11 +140,12 @@ pub(super) fn open_message_link(ctx: &egui::Context, app: &mut AppCtx, href: &st
     }
 }
 
-/// The address of a message: its conversation's with `?m=`.
-pub(super) fn message_path(conv: &Conversation, message: Uuid) -> String {
-    let route = match conv.server {
-        Some(server) => crate::route::Route::Channel(server, conv.channel),
-        None => crate::route::Route::Dm(conv.channel),
+/// The address of a message: its conversation's with `?m=`; a direct
+/// message has no server.
+pub(super) fn message_path(server: Option<Uuid>, channel: Uuid, message: Uuid) -> String {
+    let route = match server {
+        Some(server) => crate::route::Route::Channel(server, channel),
+        None => crate::route::Route::Dm(channel),
     };
     format!("{}?m={message}", route.path())
 }
@@ -291,6 +292,10 @@ pub(super) fn row_action(
             }
             PollAction::End => pane.confirm_end_poll = Some(id),
         },
+        RowAction::Original(path) => {
+            let url = client.http().url(&path);
+            open_message_link(ui.ctx(), app, &url);
+        }
         // Taken before the rows' actions get here.
         RowAction::JumpTo(_) | RowAction::Invite(_) => {}
         RowAction::Content(id, content) => match content {
