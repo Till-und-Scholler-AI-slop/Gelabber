@@ -11,6 +11,7 @@ import { inOpenFence } from "../components/composerEnter.ts";
 import { loadEnglishNames } from "../components/emojiNames.ts";
 import type { Locale } from "../i18n/locale.ts";
 import codes from "./emoji-codes.json";
+import type { EmojiEntry, Glyph } from "./emojiData.ts";
 import { shortName } from "./emojiTitles.ts";
 import { proseSpans } from "./markdown.ts";
 import type { Typed } from "./typed.ts";
@@ -25,21 +26,21 @@ type Entry = {
    * search words, each between line breaks: "\nfire\nfeuer\n". */
   names: string;
   keywords: string;
-  /** A variant in a skin tone, named after the emoji without one. */
-  toned: boolean;
+  skins: EmojiEntry["skins"];
 };
 
 export type EmojiIndex = {
   version: string;
+  /** One per emoji, without the variants in a skin tone. */
   entries: Entry[];
-  /** Every emoji, in the data's order. */
-  all: string[];
+  /** Every emoji, the toned ones too. */
+  all: readonly string[];
+  /** A toned emoji → the one without a tone. */
+  baseOf: Map<string, string>;
   /** What `:name:` stands for: a common code, or a name in that language
    * or in English; null where it names more than one emoji. */
   byName: Record<Locale, Map<string, string | null>>;
 };
-
-const SKIN_TONE = /[\u{1F3FB}-\u{1F3FF}]/u;
 
 /** "thumbs up" → "thumbs_up". */
 const nameOf = (label: string) => shortName(label).slice(1, -1);
@@ -47,8 +48,8 @@ const lines = (words: readonly string[]) =>
   `\n${[...new Set(words)].join("\n")}\n`;
 
 async function buildIndex(): Promise<EmojiIndex> {
-  const [{ default: data }, english] = await Promise.all([
-    import("./emoji-data.json"),
+  const [data, english] = await Promise.all([
+    import("./emojiData.ts"),
     loadEnglishNames(),
   ]);
   const codesOf = new Map<string, string[]>();
@@ -64,24 +65,36 @@ async function buildIndex(): Promise<EmojiIndex> {
     name("de", code, emoji);
     name("en", code, emoji);
   }
-  const entries = data.emoji.map(({ emoji, label, keywords }): Entry => {
-    const [labelEn, keywordsEn] = english.emoji[emoji] ?? [label, []];
+  const namesOf = ({ emoji, label }: Glyph) => {
+    const labelEn = english.emoji[emoji]?.[0] ?? label;
     const [de, en] = [nameOf(label), nameOf(labelEn)];
     name("de", de, emoji);
     name("de", en, emoji);
     name("en", en, emoji);
+    return { labelEn, de, en };
+  };
+  const baseOf = new Map<string, string>();
+  const entries = data.emojiEntries.map((entry): Entry => {
+    const { emoji, label, keywords, skins } = entry;
+    const { labelEn, de, en } = namesOf(entry);
+    const keywordsEn = english.emoji[emoji]?.[1] ?? [];
+    for (const variant of data.variantsOf(entry)) {
+      namesOf(variant);
+      baseOf.set(variant.emoji, emoji);
+    }
     return {
       emoji,
       label: { de: label, en: labelEn },
       names: lines([...(codesOf.get(emoji) ?? []), de, en]),
       keywords: lines([...keywords, ...keywordsEn].map(nameOf)),
-      toned: SKIN_TONE.test(emoji),
+      skins,
     };
   });
   return {
     version: data.version,
     entries,
-    all: entries.map((entry) => entry.emoji),
+    all: data.allEmoji,
+    baseOf,
     byName,
   };
 }
@@ -139,8 +152,8 @@ export function emojiAt(text: string, caret: number): Typed | null {
 }
 
 /** The emoji whose names or search words start with `query`: those in
- * `used` first and in its order, then by exact name, start of a name and
- * search word. Skin tones come after every other match. */
+ * `used`, in any skin tone, first and in its order, then by exact name,
+ * start of a name and search word. */
 export function searchEmoji(
   index: EmojiIndex,
   query: string,
@@ -153,15 +166,19 @@ export function searchEmoji(
     if (entry.names.includes(word)) return 1;
     return entry.keywords.includes(word) ? 2 : null;
   };
-  const order = new Map(used.map((emoji, at) => [emoji, at]));
+  const order = new Map<string, number>();
+  used.forEach((emoji, at) => {
+    const base = index.baseOf.get(emoji) ?? emoji;
+    if (!order.has(base)) order.set(base, at);
+  });
   return index.entries
     .flatMap((entry) => {
       const by = rank(entry);
       if (by === null || missing.has(entry.emoji)) return [];
       const use = order.get(entry.emoji) ?? used.length;
-      return [{ entry, use, toned: entry.toned ? 1 : 0, by }];
+      return [{ entry, use, by }];
     })
-    .sort((a, b) => a.use - b.use || a.toned - b.toned || a.by - b.by)
+    .sort((a, b) => a.use - b.use || a.by - b.by)
     .slice(0, SUGGESTED_MAX)
     .map(({ entry }) => entry);
 }

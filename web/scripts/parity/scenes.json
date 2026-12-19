@@ -2308,6 +2308,58 @@
       ]
     },
     {
+      "name": "emoji-picker-tones",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "actions": [
+        {
+          "click": "Emoji einfügen"
+        },
+        {
+          "wait": 1000
+        },
+        {
+          "click": "Menschen und Körper"
+        },
+        {
+          "wait": 500
+        },
+        {
+          "click": "Hautfarbe: Standard"
+        },
+        {
+          "wait": 500
+        }
+      ]
+    },
+    {
+      "name": "emoji-picker-phone",
+      "path": "/s/{home}/c/{allgemein}",
+      "user": "lena",
+      "actions": [
+        {
+          "click": "Emoji einfügen"
+        },
+        {
+          "wait": 1000
+        },
+        {
+          "click": "Hautfarbe: Standard"
+        },
+        {
+          "click": "Mittel"
+        },
+        {
+          "click": "Menschen und Körper"
+        },
+        {
+          "wait": 500
+        }
+      ],
+      "webOnly": true,
+      "size": [390, 844]
+    },
+    {
       "name": "home-en",
       "path": "/",
       "user": "lena",

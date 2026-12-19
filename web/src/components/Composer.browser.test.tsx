@@ -29,6 +29,10 @@ import {
   useEmojiUsage,
 } from "../messages/emojiUsage.ts";
 import { useInterfacePreferences } from "../interface/preferences.ts";
+import {
+  chooseEmojiTone,
+  resetEmojiToneForTests,
+} from "../messages/emojiTone.ts";
 import { altTextOf } from "../messages/altText.ts";
 import { setReplyTarget } from "../messages/replyTarget.ts";
 import type { Message } from "../messages/types.ts";
@@ -727,6 +731,7 @@ describe("emoji by name (GEL-344)", () => {
   beforeEach(() => {
     localStorage.clear();
     resetEmojiUsageForTests();
+    resetEmojiToneForTests();
     bindEmojiUsageAccount("u1");
     useInterfacePreferences.setState({ emoticons: false });
   });
@@ -782,6 +787,20 @@ describe("emoji by name (GEL-344)", () => {
     await expect.element(list).toBeVisible();
     await userEvent.keyboard("{Enter}");
     await expect.element(field).toHaveValue("😸 ");
+  });
+
+  it("offers an emoji once, in the skin tone chosen in the picker", async () => {
+    chooseEmojiTone(4);
+    const { field } = await renderComposer();
+    await userEvent.click(field);
+    await userEvent.keyboard(":waving_h");
+    await expect.element(list).toBeVisible();
+    expect(list.getByRole("option").elements()).toHaveLength(1);
+    await userEvent.keyboard("{Tab}");
+    await expect.element(field).toHaveValue("👋🏾 ");
+    // A whole name typed out stays the emoji it names.
+    await userEvent.keyboard(":waving_hand:{Enter}");
+    expect(content()).toBe("👋🏾 👋");
   });
 
   it("opens no list for a time or in code", async () => {

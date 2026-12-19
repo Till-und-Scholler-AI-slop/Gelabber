@@ -12,10 +12,7 @@ import { describe, expect, it } from "vitest";
 const src = fileURLToPath(new URL(".", import.meta.url));
 const RAW = /\b(?:bg-white|(?:neutral|red|emerald|amber)-\d{2,3})\b/g;
 
-const ALLOWED = new Set([
-  "components/EmojiPicker.tsx",
-  "components/GifPicker.tsx",
-]);
+const ALLOWED = new Set(["components/GifPicker.tsx"]);
 
 /** Component files by path under src, with the raw palette classes in each. */
 function rawPaletteUse() {

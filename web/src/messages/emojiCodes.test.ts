@@ -73,10 +73,11 @@ describe("emoji search", () => {
     expect(found("fire", [], new Set(["🔥"]))).not.toContain("🔥");
   });
 
-  it("offers skin tones only after everything else", () => {
-    expect(found("wave")[0]).toBe("👋");
-    expect(found("wave").slice(0, 3)).not.toContain("👋🏻");
-    expect(found("waving_hand_light")).toEqual(["👋🏻"]);
+  it("lists an emoji once, whatever skin tone was used (GEL-347)", () => {
+    expect(found("wave").filter((emoji) => emoji.startsWith("👋"))).toEqual([
+      "👋",
+    ]);
+    expect(found("hand", ["👏🏽", "👋🏿", "👏"]).slice(0, 2)).toEqual(["👏", "👋"]);
   });
 });
 
@@ -99,6 +100,7 @@ describe("what a draft is sent as", () => {
     expect(de(":smile::heart: :+1:!")).toBe("😄❤️ 👍!");
     expect(de("(:Daumen_Hoch:) :thumbs_up:")).toBe("(👍) 👍");
     expect(en(":thumbs_up:")).toBe("👍");
+    expect(en(":waving_hand_light_skin_tone:")).toBe("👋🏻");
     expect(de("> :fire:\n||:fire:||")).toBe("> 🔥\n||🔥||");
   });
 

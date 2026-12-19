@@ -35,10 +35,8 @@ async function fetchNames(locale: Locale): Promise<Map<string, string>> {
     );
   }
   // The picker's data: a lazy chunk, never imported statically here.
-  const data = (await import("./emoji-data.json")).default as {
-    emoji: { emoji: string; label: string }[];
-  };
-  return new Map(data.emoji.map((entry) => [entry.emoji, entry.label]));
+  const { allGlyphs } = await import("./emojiData.ts");
+  return new Map(allGlyphs.map(({ emoji, label }) => [emoji, label]));
 }
 
 /** Loads the names for `locale` once. A failed load is tried again by the
