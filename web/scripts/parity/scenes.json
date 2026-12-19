@@ -1289,7 +1289,7 @@
           "wait": 600
         },
         {
-          "click": "Zur Nachricht von Jonas: Hallo zusammen! 👋"
+          "click": "Zur Nachricht von Jonas in #allgemein: Hallo zusammen! 👋"
         },
         {
           "wait": 500

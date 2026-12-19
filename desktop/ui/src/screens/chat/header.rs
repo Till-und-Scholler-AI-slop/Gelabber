@@ -47,6 +47,9 @@ pub enum Title<'a> {
 pub struct HeaderOut {
     pub search_changed: bool,
     pub search_focused: bool,
+    /// The scope a shortcut asked for: the whole server or all DMs, or the
+    /// open conversation alone.
+    pub search_wide: Option<bool>,
     pub peer_clicked: bool,
     pub bell_clicked: bool,
     /// The close button of a voice channel's chat.
@@ -84,6 +87,7 @@ pub fn show(
     let mut out = HeaderOut {
         search_changed: false,
         search_focused: false,
+        search_wide: None,
         peer_clicked: false,
         bell_clicked: false,
         close_clicked: false,
@@ -417,8 +421,16 @@ pub fn show(
         pos2(input_left, field.top() + 1.0),
         pos2(input_right, field.bottom() - 1.0),
     );
-    // Strg+F focuses the field; Esc clears it, then leaves it.
-    if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
+    // `consume_key` ignores an extra Umschalt, so the Umschalt chord goes first.
+    let command = egui::Modifiers::COMMAND;
+    out.search_wide = ui.input_mut(|i| {
+        if i.consume_key(command | egui::Modifiers::SHIFT, egui::Key::F) {
+            Some(true)
+        } else {
+            i.consume_key(command, egui::Key::F).then_some(false)
+        }
+    });
+    if out.search_wide.is_some() {
         ui.memory_mut(|m| m.request_focus(id));
     }
     let had_focus = focused || ui.memory(|m| m.had_focus_last_frame(id));

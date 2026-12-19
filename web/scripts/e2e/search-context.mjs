@@ -190,7 +190,9 @@ try {
   });
   assert.equal(created.status, 201);
   server = created.body.id;
-  const channel = created.body.channels.find((c) => c.kind === "text").id;
+  const { id: channel, name: channelName } = created.body.channels.find(
+    (c) => c.kind === "text",
+  );
   const second = (
     await api(owner, `/servers/${server}/channels`, "POST", {
       name: "draft-room",
@@ -347,7 +349,7 @@ try {
   const search = async (value) => {
     // Typing filters in place (#377); there is no submit button.
     await member.page
-      .getByRole("searchbox", { name: "In dieser Unterhaltung suchen" })
+      .getByRole("searchbox", { name: "Auf diesem Server suchen" })
       .fill(value);
   };
   const contextRegion = () =>
@@ -372,7 +374,7 @@ try {
     async () => {
       await search(needle);
       const hit = member.page.getByRole("button", {
-        name: `Zur Nachricht von Chat owner: ${needle} original`,
+        name: `Zur Nachricht von Chat owner in #${channelName}: ${needle} original`,
         exact: true,
       });
       await hit.focus();
@@ -448,7 +450,7 @@ try {
         .tap();
       await member.page
         .getByRole("button", {
-          name: `Zur Nachricht von Chat owner: ${needle} original`,
+          name: `Zur Nachricht von Chat owner in #${channelName}: ${needle} original`,
           exact: true,
         })
         .tap();
@@ -619,7 +621,7 @@ try {
     await search(marker);
     await member.page
       .getByRole("button", {
-        name: `Zur Nachricht von Chat owner: ${marker}`,
+        name: `Zur Nachricht von Chat owner in #${channelName}: ${marker}`,
         exact: true,
       })
       .click();
@@ -678,7 +680,7 @@ try {
     await search("cancelneedle");
     await member.page
       .getByRole("button", {
-        name: /Zur Nachricht von Chat owner: cancelneedle/,
+        name: /Zur Nachricht von Chat owner in .*: cancelneedle/,
       })
       .click();
     await requestStarted;

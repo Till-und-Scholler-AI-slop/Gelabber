@@ -1106,11 +1106,13 @@ A worker looks every second for messages whose time has come and sends them thro
 
 Every change, one by the worker included, sends `{"op":"sc"}` to the account's sockets (protocol-gateway §3).
 
-### 6.4 Search and context (`messages/workflows.rs:438-545`; web `messages/search.ts`)
+### 6.4 Search and context (`messages/search.rs`, `messages/workflows.rs`; web `messages/search.ts`)
 
 | Method & path | Request | Success | Errors |
 |---|---|---|---|
 | `GET /api/channels/{id}/messages/search?q=&limit=&before=` | `q` trimmed 1..=200 chars (PostgreSQL `websearch_to_tsquery('simple', q)`); web sends `limit=25`; next page `before={oldest.created_at}\|{oldest.id}` while `has_more` | `200 MessagePage` (oldest → newest within the page, newest hits first page) | `422 q: required\|too_long\|invalid`, `limit`, `before`, all in the JSON envelope (1.5). A missing `q` is `q: required`, not a plain 400; `invalid` is a control character in `q` |
+| `GET /api/servers/{id}/messages/search?q=&limit=&before=` | as above; v0.24 (GEL-137) | `200 MessagePage` of hits in every channel of the server the caller sees, the chats of voice channels included. Each message's `channel_id` says where it is; the cursor goes across channels | as above; `404` not a member, or a server before v0.24 (remove in v0.25) |
+| `GET /api/dms/messages/search?q=&limit=&before=` | as above; v0.24 (GEL-137) | `200 MessagePage` of hits in the DMs of `GET /api/dms`: a request someone sent the caller is not among them until it is accepted | as above |
 | `GET /api/channels/{id}/messages/{message_id}/context` | — | `200 {target_id: uuid, messages: Message[] (≤ 30 older + target + ≤ 30 newer, oldest → newest), before: "ts\|uuid", after: "ts\|uuid"}` — use `before`/`after` as cursors for further history | `404` message not in channel |
 
 ### 6.5 Polls (v0.23, GEL-90; `messages/polls.rs`)
@@ -1426,6 +1428,7 @@ Set-Cookie: gelabber_csrf=c3…; Path=/; Max-Age=31536000; HttpOnly; SameSite=La
 | GET, PUT, DELETE | /api/messages/{id}/poll/votes/{idx} | yes | 6.5 (v0.23) |
 | POST | /api/messages/{id}/poll/end | yes | 6.5 (v0.23) |
 | GET | /api/channels/{id}/messages/search | yes | 6.4 |
+| GET | /api/servers/{id}/messages/search, /api/dms/messages/search | yes | 6.4 (v0.24) |
 | GET | /api/channels/{id}/messages/{message_id}/context | yes | 6.4 |
 | GET | /api/messages/unread | yes | 7 |
 | PUT | /api/channels/{id}/read, /api/servers/{id}/read, /api/messages/read-all | yes | 7 |

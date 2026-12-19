@@ -266,7 +266,7 @@ try {
     "search shows scoped results and stays outside read tracking",
     async () => {
       await member.page
-        .getByRole("searchbox", { name: "In dieser Unterhaltung suchen" })
+        .getByRole("searchbox", { name: "Auf diesem Server suchen" })
         .fill("searchneedle");
       const results = member.page.getByRole("region", {
         name: "Nachrichten suchen",
@@ -476,7 +476,7 @@ try {
     // On a phone the field is an icon until it is tapped (#561).
     await member.page.locator(".lr-header-search").click();
     await member.page
-      .getByRole("searchbox", { name: "In dieser Unterhaltung suchen" })
+      .getByRole("searchbox", { name: "In allen Direktnachrichten suchen" })
       .fill("searchneedle");
     await member.page
       .getByRole("region", { name: "Nachrichten suchen" })

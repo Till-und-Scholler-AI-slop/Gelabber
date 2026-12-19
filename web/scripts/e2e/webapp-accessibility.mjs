@@ -189,9 +189,9 @@ try {
   });
   assert.equal(created.status, 201);
   server = created.body.id;
-  const textId = created.body.channels.find(
+  const { id: textId, name: textName } = created.body.channels.find(
     (channel) => channel.kind === "text",
-  ).id;
+  );
   const voice = await api(owner, `/servers/${server}/channels`, "POST", {
     name: "keyboard-call",
     kind: "voice",
@@ -490,7 +490,7 @@ try {
       assert.ok(await focused(trigger));
       await page.keyboard.type(needle);
       const hit = page.getByRole("button", {
-        name: `Zur Nachricht von A11y owner: ${needle}`,
+        name: `Zur Nachricht von A11y owner in #${textName}: ${needle}`,
         exact: true,
       });
       await hit.waitFor();
@@ -818,13 +818,13 @@ try {
       await page.setViewportSize({ width: 390, height: 400 });
       await composer.fill("unsent short-height draft");
       const searchInput = page.getByRole("searchbox", {
-        name: "In dieser Unterhaltung suchen",
+        name: "Auf diesem Server suchen",
         exact: true,
       });
       await searchInput.focus();
       await searchInput.fill("Call dock keyboard send");
       const hit = page.getByRole("button", {
-        name: "Zur Nachricht von A11y member: Call dock keyboard send",
+        name: `Zur Nachricht von A11y member in #${textName}: Call dock keyboard send`,
         exact: true,
       });
       await hit.waitFor();

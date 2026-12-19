@@ -146,6 +146,10 @@ pub struct Prefs {
     /// `localStorage["gelabber.signOutUnasked"]`): a sign-out that loses
     /// nothing goes through without the question.
     pub sign_out_unasked: bool,
+    /// The header's search covers the open conversation alone, not the whole
+    /// server or all DMs (GEL-137; the web's
+    /// `localStorage["gelabber.search.conversationOnly"]`).
+    pub search_conversation_only: bool,
 }
 
 impl Default for Prefs {
@@ -203,6 +207,7 @@ impl Default for Prefs {
             notice_dismissed: None,
             trusted_domains: Vec::new(),
             sign_out_unasked: false,
+            search_conversation_only: false,
         }
     }
 }
@@ -318,6 +323,7 @@ impl Prefs {
                     list
                 }),
             sign_out_unasked: b("signOutUnasked", d.sign_out_unasked),
+            search_conversation_only: b("searchConversationOnly", d.search_conversation_only),
         }
     }
 
@@ -372,6 +378,10 @@ impl Prefs {
         put("liveFloat", json!(self.live_float));
         put("trustedDomains", json!(self.trusted_domains));
         put("signOutUnasked", json!(self.sign_out_unasked));
+        put(
+            "searchConversationOnly",
+            json!(self.search_conversation_only),
+        );
         if let Some(theme) = &self.theme {
             put("theme", serde_json::to_value(theme).unwrap_or(Value::Null));
         }
@@ -540,6 +550,7 @@ mod tests {
             notice_dismissed: Some(uuid::Uuid::from_u128(7)),
             trusted_domains: vec!["a.example".into(), "example.org".into()],
             sign_out_unasked: true,
+            search_conversation_only: true,
             emoticons: true,
             ..Prefs::default()
         };
@@ -572,6 +583,7 @@ mod tests {
         assert!(partial.voice_chat_preview);
         assert!(partial.trusted_domains.is_empty());
         assert!(!partial.sign_out_unasked);
+        assert!(!partial.search_conversation_only);
         assert!(!partial.emoticons);
     }
 
