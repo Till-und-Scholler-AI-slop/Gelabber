@@ -23,6 +23,7 @@ import { useMuteClock } from "../messages/notificationSettings.ts";
 import { previewText, VOICE_CHAT_FRAGMENT } from "../messages/notify.ts";
 import { useMentions } from "../messages/queries.ts";
 import { useMarkManyRead, useReadState } from "../messages/readState.ts";
+import { plainLine } from "../messages/system.ts";
 import type { Mention } from "../messages/types.ts";
 import { useServerDetails, useServers } from "../servers/queries.ts";
 import type { ServerDetail } from "../servers/types.ts";
@@ -295,23 +296,24 @@ function MentionRow({
             </time>
           </span>
           <span className="inbox-mention__text">
-            {message.content ? (
-              <ServerEmojiContext.Provider
-                value={detail?.emoji ?? NO_SERVER_EMOJI}
-              >
-                <MessageContent
-                  content={message.content}
-                  renderMention={renderMention}
-                  interactive={false}
-                />
-              </ServerEmojiContext.Provider>
-            ) : (
-              previewText(
-                "",
-                (message.attachments ?? []).length > 0,
-                Boolean(message.gif),
-              )
-            )}
+            {plainLine(message) ??
+              (message.content ? (
+                <ServerEmojiContext.Provider
+                  value={detail?.emoji ?? NO_SERVER_EMOJI}
+                >
+                  <MessageContent
+                    content={message.content}
+                    renderMention={renderMention}
+                    interactive={false}
+                  />
+                </ServerEmojiContext.Provider>
+              ) : (
+                previewText(
+                  "",
+                  (message.attachments ?? []).length > 0,
+                  Boolean(message.gif),
+                )
+              ))}
           </span>
         </span>
       </span>

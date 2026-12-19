@@ -49,6 +49,9 @@ export type SessionResponse = {
   csrf_token: string;
   /** An instance operator, who may open "Betrieb" (v0.10). */
   operator?: boolean;
+  /** The server takes polls (GEL-90). Absent from a server before v0.23,
+   * remove in v0.24. */
+  polls?: boolean;
 };
 
 /**

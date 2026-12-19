@@ -28,6 +28,7 @@ import {
   takeEditFocus,
   useEditDraft,
   useEditDrafts,
+  hasText,
 } from "./editDrafts.ts";
 import { fieldMessage } from "../auth/rules.ts";
 import { type Arrival } from "../messages/arrivals.ts";
@@ -40,6 +41,7 @@ import { isPendingId } from "../messages/queries.ts";
 import { validateContent } from "../messages/rules.ts";
 import type { Gif, Message, Reply } from "../messages/types.ts";
 import { asGif, asPreviewList, asReply } from "../messages/types.ts";
+import { plainLine, pollLine } from "../messages/system.ts";
 import { hidesLinkText } from "../messages/previews.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { GifMessageButton, GifStar } from "./GifPicker.tsx";
@@ -56,6 +58,7 @@ import {
   MoreIcon,
   PaperclipIcon,
   PencilIcon,
+  PollIcon,
   ReplyIcon,
   SmileIcon,
   TrashIcon,
@@ -95,7 +98,9 @@ import {
   JumpTo,
 } from "./messagePaneContext.ts";
 import { personName } from "./personName.ts";
+import { PollCard } from "./PollCard.tsx";
 import { RoleName } from "./RoleDot.tsx";
+import { SystemLine } from "./SystemLine.tsx";
 import { copyLink } from "./copyLink.ts";
 import { openReport } from "../reports/reportTarget.ts";
 import { InviteCards } from "./InviteCard.tsx";
@@ -371,9 +376,7 @@ function MessageRowContent({
     message.content,
     asPreviewList(message.previews),
   );
-  // A GIF alone has no text to edit.
-  const showEdit =
-    mine && canSend && !pending && !editing && (!gif || message.content !== "");
+  const showEdit = mine && canSend && !pending && !editing && hasText(message);
   const offerReactions = canReact && !pending && !editing;
   const canReply = canSend && !pending && !editing;
   // Someone else's message goes to the operator (GEL-131); a role preview
@@ -400,8 +403,10 @@ function MessageRowContent({
   const readable = (content: string) =>
     readableEmoji(fromWire(content, members, roles, channels), serverEmoji);
   const copy = async () => {
-    if (await copyText(readable(message.content)))
-      notify(translate(chat, "row.copied"));
+    const text = message.poll
+      ? message.content
+      : (plainLine(message) ?? readable(message.content));
+    if (await copyText(text)) notify(translate(chat, "row.copied"));
     else notifyError(new Error(translate(chat, "row.copyFailed")));
   };
   const menuActions: MessageActions =
@@ -434,8 +439,11 @@ function MessageRowContent({
                   id: message.id,
                   author: { id: message.author.id, name: authorName },
                   excerpt:
-                    readable(message.content) ||
-                    message.attachments.map((file) => file.filename).join(", "),
+                    plainLine(message) ??
+                    (readable(message.content) ||
+                      message.attachments
+                        .map((file) => file.filename)
+                        .join(", ")),
                 })
             : undefined,
           report: canReport
@@ -650,6 +658,49 @@ function MessageRowContent({
     mentioned ? "is-mentioned" : "",
   ].join(" ");
 
+  if (message.system)
+    return (
+      <div
+        ref={rowRef}
+        tabIndex={-1}
+        role="article"
+        aria-labelledby={`${textId} ${whenId}`}
+        className={rowClass}
+        data-arrival={arrivedAs}
+        {...menuHandlers}
+      >
+        <span className="lr-message-system-icon">
+          <PollIcon size={14} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <SystemLine
+            message={{ ...message, system: message.system }}
+            textId={textId}
+            whenId={whenId}
+          />
+          <ReactionBar
+            message={message}
+            canReact={canReact}
+            canModerate={canModerate}
+            readOnly={readOnly}
+            reaction={reaction}
+            addSlot={reactionSlot}
+          />
+        </div>
+        {actions}
+        {sheet}
+      </div>
+    );
+  const poll = message.poll ? (
+    <PollCard
+      message={{ ...message, poll: message.poll }}
+      questionId={textId}
+      canVote={canReact}
+      canEnd={mine || canModerate}
+      readOnly={readOnly}
+    />
+  ) : null;
+
   if (continued && !editing) {
     return (
       <div
@@ -673,17 +724,18 @@ function MessageRowContent({
           <span id={whoId} className="sr-only">
             {authorName}, {when}
           </span>
-          {message.content && !linkOnly ? (
-            <div id={textId} className="lr-message-text">
-              <MessageContent
-                content={message.content}
-                renderMention={renderMention}
-              />
-              {edited}
-            </div>
-          ) : (
-            editedAlone
-          )}
+          {poll ??
+            (message.content && !linkOnly ? (
+              <div id={textId} className="lr-message-text">
+                <MessageContent
+                  content={message.content}
+                  renderMention={renderMention}
+                />
+                {edited}
+              </div>
+            ) : (
+              editedAlone
+            ))}
           {gif ? (
             <GifMessage gif={gif} canStar={!pending && !readOnly} />
           ) : null}
@@ -700,7 +752,7 @@ function MessageRowContent({
             previews={message.previews}
             canRemove={canDelete && !pending}
           />
-          {pending ? null : <InviteCards content={message.content} />}
+          {pending || poll ? null : <InviteCards content={message.content} />}
           <ReactionBar
             message={message}
             canReact={canReact}
@@ -825,6 +877,8 @@ function MessageRowContent({
               </button>
             </div>
           </form>
+        ) : poll ? (
+          poll
         ) : (message.content || !gif) && !linkOnly ? (
           <div id={textId} className="lr-message-text">
             <MessageContent
@@ -869,7 +923,7 @@ function MessageRowContent({
             canRemove={canDelete && !pending}
           />
         ) : null}
-        {!editing && !pending ? (
+        {!editing && !pending && !poll ? (
           <InviteCards content={message.content} />
         ) : null}
         {!editing && (
@@ -988,20 +1042,21 @@ function ReplyHeader({ reply }: { reply: Reply }) {
         </span>
       </p>
     );
-  const summary =
-    (reply.excerpt &&
-      readableMentions(
-        plainText(reply.excerpt),
-        members,
-        roles,
-        channels,
-        serverEmoji,
-      )) ||
-    (reply.has_gif
-      ? "GIF" // i18n-ok
-      : reply.has_attachment
-        ? t("row.replyAttachment")
-        : "");
+  const summary = reply.has_poll
+    ? pollLine(reply.excerpt ?? "")
+    : (reply.excerpt &&
+        readableMentions(
+          plainText(reply.excerpt),
+          members,
+          roles,
+          channels,
+          serverEmoji,
+        )) ||
+      (reply.has_gif
+        ? "GIF" // i18n-ok
+        : reply.has_attachment
+          ? t("row.replyAttachment")
+          : "");
   return (
     <button
       type="button"

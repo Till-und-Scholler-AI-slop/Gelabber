@@ -44,6 +44,7 @@ import {
   type MentionMember,
 } from "./mentions.ts";
 import { plainText } from "./markdown.ts";
+import { plainLine } from "./system.ts";
 import { wantsNotification } from "./notifyLevel.ts";
 import {
   messageNotificationText,
@@ -85,7 +86,8 @@ function announcedMessage(
 ): { message: Message; at: string; key: string } | null {
   if (!event.c || (event.t !== "c" && event.t !== "e")) return null;
   const message = asCreated(event.d);
-  if (!message) return null;
+  // A line the server wrote only counts as unread (GEL-90).
+  if (!message || message.system) return null;
   if (event.t === "c")
     return { message, at: message.created_at, key: message.id };
   if (!message.mentioned_now?.includes(userId)) return null;
@@ -390,13 +392,14 @@ export function createMessageNotices(
       : titlePart(where);
     const names = conversationNames(client, userId, generation, event, dm);
     const preview = previewText(
-      readableMentions(
-        plainText(message.content),
-        names.members,
-        names.roles,
-        knownChannels(client, userId, generation),
-        names.emoji,
-      ),
+      plainLine(message) ??
+        readableMentions(
+          plainText(message.content),
+          names.members,
+          names.roles,
+          knownChannels(client, userId, generation),
+          names.emoji,
+        ),
       message.attachments.length > 0,
       Boolean(message.gif),
     );

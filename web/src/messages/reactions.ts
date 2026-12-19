@@ -6,6 +6,7 @@ import { translate } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import type { QueryClient, InfiniteData } from "@tanstack/react-query";
 import { applyMessageEdited, messageKeys } from "./queries.ts";
+import { newerMessage } from "./pages.ts";
 import { type Message, type Reaction } from "./types.ts";
 
 export type ReactionIntent = {
@@ -163,12 +164,17 @@ export function removalMutationOptions(
   };
 }
 
-/** What a vote's or a removal's answer does to the cache: the message
- *  replaces its older revisions; a failure says `failed` and reloads. */
-function answered(
+/** What the answer to a reaction, its removal or a poll's vote does to the
+ *  cache: the message replaces its older revisions; a failure says `failed`
+ *  and reloads. */
+export function answered(
   client: QueryClient,
   channelId: string,
-  failed: "reactions.notSaved" | "reactions.notRemoved",
+  failed:
+    | "reactions.notSaved"
+    | "reactions.notRemoved"
+    | "poll.voteFailed"
+    | "poll.endFailed",
 ) {
   return {
     onSuccess: (message: Message, { scope }: { scope: ScopeStamp }) => {
@@ -182,10 +188,7 @@ function answered(
         );
         const prefix = ["user", scope.userId, scope.generation];
         const update = (row: Message) =>
-          row.id === message.id &&
-          (row.revision ?? 0) <= (message.revision ?? 0)
-            ? message
-            : row;
+          row.id === message.id ? newerMessage(row, message) : row;
         for (const kind of ["message-search", "message-context"])
           client.setQueriesData<InfiniteData<{ messages: Message[] }>>(
             { queryKey: [...prefix, kind, channelId] },

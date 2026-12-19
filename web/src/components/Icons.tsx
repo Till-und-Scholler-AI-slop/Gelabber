@@ -514,6 +514,14 @@ export function StarIcon(props: IconProps) {
   );
 }
 
+export function PollIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M5 21V10M12 21V4M19 21v-7" />
+    </svg>
+  );
+}
+
 export function CheckIcon(props: IconProps) {
   return (
     <svg {...base(props)}>

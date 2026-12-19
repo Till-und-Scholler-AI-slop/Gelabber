@@ -22,12 +22,13 @@ export type Plan =
   | { kind: "replace"; find: string; by: string }
   /** The emoji goes on the newest message. */
   | { kind: "react"; emoji: string }
+  | { kind: "poll"; question: string }
   /** A command that lacks the text it needs. */
   | { kind: "incomplete" }
   | { kind: "unknown" };
 
 /** Where the draft is written and what its author may do there. */
-export type CommandContext = { gifs: boolean };
+export type CommandContext = { gifs: boolean; polls: boolean };
 
 export type Command = {
   name: string;
@@ -48,6 +49,12 @@ const COMMANDS: readonly Command[] = [
     about: "commands.about.gif",
     available: ({ gifs }) => gifs,
     run: (args) => ({ kind: "gif", search: args }),
+  },
+  {
+    name: "poll",
+    about: "commands.about.poll",
+    available: ({ polls }) => polls,
+    run: (args) => ({ kind: "poll", question: args }),
   },
   {
     name: "spoiler",

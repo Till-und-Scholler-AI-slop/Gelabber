@@ -159,6 +159,9 @@ export const auth = defineCatalog(
     "fieldLabel.size": "Datei",
     "fieldLabel.attachmentIds": "Anhang",
     "fieldLabel.gif": "GIF",
+    "fieldLabel.question": "Frage",
+    "fieldLabel.answers": "Antwort",
+    "fieldLabel.durationHours": "Dauer",
     "fieldLabel.q": "Suche",
     "fieldLabel.token": "Link",
     "fieldLabel.color": "Farbe",
@@ -246,6 +249,8 @@ export const auth = defineCatalog(
     "fieldError.usernameUnknown":
       "Niemand hat diesen Benutzernamen oder Freundescode.",
     "fieldError.tooManyRoles": "Ein Server hat höchstens 50 Rollen.",
+    "fieldError.pollAnswers": "Eine Umfrage braucht 2 bis 10 Antworten.",
+    "fieldError.pollEnded": "Diese Umfrage ist beendet.",
     "fieldError.reactionLimit":
       "Eine Nachricht kann höchstens 20 verschiedene Reaktionen haben.",
     "fieldError.roleIdsInvalid":
@@ -667,6 +672,9 @@ export const auth = defineCatalog(
     "fieldLabel.size": "File",
     "fieldLabel.attachmentIds": "Attachment",
     "fieldLabel.gif": "GIF",
+    "fieldLabel.question": "Question",
+    "fieldLabel.answers": "Answer",
+    "fieldLabel.durationHours": "Duration",
     "fieldLabel.q": "Search",
     "fieldLabel.token": "Link",
     "fieldLabel.color": "Colour",
@@ -748,6 +756,8 @@ export const auth = defineCatalog(
     "fieldError.usernameTaken": "This username is taken.",
     "fieldError.usernameUnknown": "Nobody has this username or friend code.",
     "fieldError.tooManyRoles": "A server has at most 50 roles.",
+    "fieldError.pollAnswers": "A poll needs 2 to 10 answers.",
+    "fieldError.pollEnded": "This poll has ended.",
     "fieldError.reactionLimit":
       "A message can have at most 20 different reactions.",
     "fieldError.roleIdsInvalid":

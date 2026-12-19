@@ -50,12 +50,17 @@ export function setEditDraft(
 }
 
 /** Whether an edit can change the message's text: not where it is a GIF
- *  alone. */
+ *  alone, a poll or a line the server wrote. */
 export function hasText(message: Message): boolean {
-  return message.content !== "" || !asGif(message.gif);
+  return (
+    !message.poll &&
+    !message.system &&
+    (message.content !== "" || !asGif(message.gif))
+  );
 }
 
-/** The newest message `meId` may edit: own, sent, not a GIF alone. */
+/** The newest message `meId` may edit: own, sent, with text to
+ *  change. */
 export function lastEditable(
   items: readonly Message[],
   meId: string | undefined,

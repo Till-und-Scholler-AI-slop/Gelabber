@@ -13,7 +13,7 @@ import {
 } from "./commands.ts";
 import { parseInline, parseMessage } from "./markdown.ts";
 
-const all = commandsIn({ gifs: true });
+const all = commandsIn({ gifs: true, polls: true });
 const plan = (draft: string, commands = all) =>
   planDraft(draft, commands, (text) => text);
 
@@ -25,17 +25,19 @@ type Case = {
   replace?: [find: string, by: string];
   react?: string;
   attached?: true;
+  poll?: string;
   incomplete?: true;
   unknown?: true;
 };
 
 function planOf(entry: Case): Plan {
-  const { send, gif, message, replace, react, incomplete } = entry;
+  const { send, gif, message, replace, react, poll, incomplete } = entry;
   if (send !== undefined) return { kind: "send", text: send };
   if (gif !== undefined) return { kind: "gif", search: gif };
   if (message !== undefined) return { kind: "message", name: message };
   if (replace) return { kind: "replace", find: replace[0], by: replace[1] };
   if (react !== undefined) return { kind: "react", emoji: react };
+  if (poll !== undefined) return { kind: "poll", question: poll };
   return { kind: incomplete ? "incomplete" : "unknown" };
 }
 
@@ -118,7 +120,7 @@ it("lists the commands that start with what is typed", () => {
     commandSuggestions(commandName(draft)!.query, commands).map(
       ({ name }) => name,
     );
-  expect(names("/")).toEqual(["gif", "spoiler", "me", "shrug", "msg"]);
+  expect(names("/")).toEqual(["gif", "poll", "spoiler", "me", "shrug", "msg"]);
   expect(names("/S")).toEqual(["spoiler", "shrug"]);
   expect(names("/foo")).toEqual([]);
   expect(commandName("/home/x")).toBeNull();
@@ -126,10 +128,13 @@ it("lists the commands that start with what is typed", () => {
   expect(commandName("a /gif")).toBeNull();
 });
 
-it("has no /gif where GIFs are off", () => {
-  const without = commandsIn({ gifs: false });
-  expect(without.map(({ name }) => name)).not.toContain("gif");
+it("has no /gif where GIFs are off, and no /poll without polls", () => {
+  const without = commandsIn({ gifs: false, polls: false });
+  const names = without.map(({ name }) => name);
+  expect(names).not.toContain("gif");
+  expect(names).not.toContain("poll");
   expect(plan("/gif cats", without)).toEqual({ kind: "unknown" });
+  expect(plan("/poll Pizza?", without)).toEqual({ kind: "unknown" });
 });
 
 it.each(["/me winkt", "/foo", "//x", "/home/x", "Hallo", "/"])(

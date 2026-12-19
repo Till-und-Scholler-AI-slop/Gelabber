@@ -64,6 +64,7 @@ import { requestMessageJump } from "../messages/messageJump.ts";
 import { useSendMessage } from "../messages/queries.ts";
 import { useMarkManyRead, useReadState } from "../messages/readState.ts";
 import { formatSize } from "../messages/rules.ts";
+import { plainLine } from "../messages/system.ts";
 import type { Message } from "../messages/types.ts";
 import { useBadges } from "../messages/useBadge.ts";
 import {
@@ -846,13 +847,14 @@ function linePreview(
   emoji: readonly ServerEmoji[],
 ): string {
   return previewText(
-    readableMentions(
-      plainText(message.content),
-      members,
-      roles,
-      channels,
-      emoji,
-    ),
+    plainLine(message) ??
+      readableMentions(
+        plainText(message.content),
+        members,
+        roles,
+        channels,
+        emoji,
+      ),
     (message.attachments ?? []).length > 0,
     Boolean(message.gif),
   );
@@ -882,6 +884,7 @@ function OverviewMessage({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `locale` remakes it
     [members, roles, me, message, locale],
   );
+  const line = plainLine(message);
   return (
     <article
       className="overview-message"
@@ -900,7 +903,9 @@ function OverviewMessage({
             {formatWhen(message.created_at)}
           </time>
         </div>
-        {message.content ? (
+        {line ? (
+          <div className="overview-message__text">{line}</div>
+        ) : message.content ? (
           <div className="overview-message__text">
             <MessageContent
               content={message.content}

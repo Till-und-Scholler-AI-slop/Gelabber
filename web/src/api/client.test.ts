@@ -9,7 +9,7 @@ import {
   setCsrfToken,
   timeoutSignal,
 } from "./client.ts";
-import { useServerVersion } from "../serverVersion.ts";
+import { useServerPolls, useServerVersion } from "../serverVersion.ts";
 
 type Call = { url: string; init: RequestInit };
 
@@ -82,6 +82,23 @@ describe("api client", () => {
     await api("/auth/session");
     expect(useServerVersion.getState().server).toBe("0.15.0");
     useServerVersion.setState({ server: null });
+  });
+
+  // GEL-90: a sign-out or a step of a sign-in hands out a token alone.
+  it("knows that the server has polls until a session answer says otherwise", async () => {
+    const session = { user: null, csrf_token: "tok-1", server_version: "1" };
+    const answers = [
+      { ...session, polls: true },
+      { csrf_token: "tok-2" },
+      session,
+    ];
+    install(() => jsonResponse(200, answers.shift()));
+    const seen = [];
+    for (let i = 0; i < 3; i++) {
+      await api("/auth/session");
+      seen.push(useServerPolls.getState());
+    }
+    expect(seen).toEqual([true, true, false]);
   });
 
   it("remembers the csrf token from any body and sends it on mutations only", async () => {

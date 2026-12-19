@@ -58,6 +58,12 @@ export type Message = {
   mention_roles?: string[];
   /** The message this one answers; absent when it answers none. */
   reply?: Reply | null;
+  /** A poll, its question in `content` (GEL-90). A server before v0.23 sends
+   *  none. */
+  poll?: Poll;
+  /** A line the server wrote itself (GEL-90); `content` says it for a client
+   *  that does not know its `kind`. */
+  system?: SystemMessage;
   /** Link previews (#254), added by an edit event after sending. */
   previews?: LinkPreview[];
   /** The sender's attempt id, echoed by the create response and its live
@@ -70,6 +76,30 @@ export type Message = {
    *  channel the edit mentions for the first time. They hear of it as of a
    *  new message that mentions them. */
   mentioned_now?: string[];
+};
+
+export type PollAnswer = { text: string; votes: number };
+
+export type Poll = {
+  answers: PollAnswer[];
+  multiple: boolean;
+  /** People who voted, whatever number of answers each chose. */
+  voters: number;
+  ends_at: string;
+  /** When it ended; null while it runs. */
+  ended_at: string | null;
+  /** The answers the reader chose, by index. Absent from an event that goes
+   *  to everyone: what is known stays (`newerMessage`). */
+  mine?: number[];
+  /** Client-only: the revision `mine` is from, once a newer message without
+   *  one took it over. */
+  mine_at?: number;
+};
+
+export type SystemMessage = {
+  kind: string;
+  /** Plain texts, by the kind's own names (`system.ts`). */
+  params: Record<string, unknown>;
 };
 
 /** Preview of an answered message. A deleted original is only
@@ -85,6 +115,8 @@ export type Reply = {
   excerpt?: string;
   has_attachment?: boolean;
   has_gif?: boolean;
+  /** `excerpt` is a poll's question, plain text (GEL-90). */
+  has_poll?: boolean;
 };
 
 /** Characters of the original the server puts in `excerpt`. */
@@ -93,18 +125,28 @@ export const REPLY_EXCERPT_MAX = 100;
 /** Same rule as the server (`replies::excerpt`): one line, spoilers
  *  hidden, cut after REPLY_EXCERPT_MAX without splitting a mention token. */
 export function replyExcerpt(content: string): string {
-  const parts = content.split(/\s+/).filter(Boolean).join(" ").split("||");
+  const parts = oneLine(content).split("||");
   const line = parts
     .map((part, index) =>
       index % 2 === 0 ? part : index + 1 < parts.length ? "▒▒▒" : `||${part}`,
     )
     .join("");
-  const chars = Array.from(line);
-  if (chars.length <= REPLY_EXCERPT_MAX) return line;
-  let cut = chars.slice(0, REPLY_EXCERPT_MAX).join("");
+  let cut = Array.from(line).slice(0, REPLY_EXCERPT_MAX).join("");
+  if (cut === line) return line;
   const token = cut.lastIndexOf("<@");
   if (token >= 0 && !cut.slice(token).includes(">")) cut = cut.slice(0, token);
   return `${cut}…`;
+}
+
+const oneLine = (content: string) =>
+  content.split(/\s+/).filter(Boolean).join(" ");
+
+/** The same for text without markup, a poll's question or the server's own
+ *  line: nothing in it is a spoiler or a mention. */
+function plainExcerpt(content: string): string {
+  const line = oneLine(content);
+  const cut = Array.from(line).slice(0, REPLY_EXCERPT_MAX).join("");
+  return cut === line ? line : `${cut}…`;
 }
 
 /** The preview of a message that is there: its author is known. */
@@ -118,9 +160,12 @@ export function replyTo(original: Message): AnsweredMessage {
     author: original.author.deleted
       ? { id: original.author.id, name: original.author.name, deleted: true }
       : { id: original.author.id, name: original.author.name },
-    excerpt: replyExcerpt(original.content),
+    excerpt: (original.poll || original.system ? plainExcerpt : replyExcerpt)(
+      original.content,
+    ),
     has_attachment: original.attachments.length > 0,
     has_gif: Boolean(original.gif),
+    ...(original.poll ? { has_poll: true } : {}),
   };
 }
 
@@ -149,6 +194,7 @@ export function asReply(value: unknown): Reply | null {
     excerpt: typeof reply.excerpt === "string" ? reply.excerpt : "",
     has_attachment: reply.has_attachment === true,
     has_gif: reply.has_gif === true,
+    ...(reply.has_poll === true ? { has_poll: true } : {}),
   };
 }
 
