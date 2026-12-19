@@ -331,6 +331,21 @@ describe("a member's messages (GEL-144)", () => {
     await shown();
   });
 
+  it("keeps the server's scope when a frame comes before the pane draws", async () => {
+    rememberSearchesWide(false);
+    await renderPane({ in: "server", serverId: "s1" });
+    // A busy browser: the next frame is there before React has rendered.
+    const frame = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementationOnce((run) => {
+        queueMicrotask(() => run(0));
+        return 0;
+      });
+    requestSearch("c1", "from:bea ");
+    await shown();
+    frame.mockRestore();
+  });
+
   it("leaves a search asked for in another channel alone", async () => {
     requestSearch("c2", "from:bea ");
     await renderPane({ in: "server", serverId: "s1" });

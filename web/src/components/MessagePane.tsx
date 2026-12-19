@@ -586,22 +586,25 @@ export function MessagePane({
   useEffect(() => useMessageJump.subscribe(() => takeJump()), []);
   // A search asked for elsewhere (GEL-144): the pane opened with it, or is
   // open already. The focus follows once the dialog or menu it was asked
-  // from has closed.
-  const searchTaken = useCallback(() => {
+  // from has closed, and only once the pane holds the text: focusing the
+  // empty field drops the scope.
+  const [searchesTaken, setSearchesTaken] = useState(() =>
+    peekSearchRequest(channelId) === null ? 0 : 1,
+  );
+  useEffect(() => {
+    if (searchesTaken === 0) return;
     clearSearchRequest(channelId);
-    requestAnimationFrame(() =>
+    const frame = requestAnimationFrame(() =>
       searchField.current?.focus({ preventScroll: true }),
     );
-  }, [channelId]);
-  useEffect(() => {
-    if (peekSearchRequest(channelId) !== null) searchTaken();
-  }, [channelId, searchTaken]);
+    return () => cancelAnimationFrame(frame);
+  }, [channelId, searchesTaken]);
   const takeSearch = useEffectEvent(() => {
     const text = peekSearchRequest(channelId);
     if (text === null) return;
-    searchTaken();
     setSearchText(text);
     setAskedWide(true);
+    setSearchesTaken((n) => n + 1);
   });
   useEffect(() => useSearchRequest.subscribe(() => takeSearch()), []);
   const serverEmoji = useServerEmoji();
