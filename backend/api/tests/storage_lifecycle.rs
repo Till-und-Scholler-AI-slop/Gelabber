@@ -274,6 +274,45 @@ async fn the_running_cleanup_worker_deletes_a_queued_object(pool: PgPool) {
     .expect("the cleanup worker deletes the queued object");
 }
 
+/// GEL-108: an attachment the author removes by editing leaves the storage;
+/// the rest of the message keeps its files.
+#[sqlx::test]
+async fn an_attachment_removed_by_an_edit_is_deleted(pool: PgPool) {
+    let state = state(pool, 0);
+    let (mut client, _server, channel) = owner(&state).await;
+    let mut ids = Vec::new();
+    for name in ["falsch.txt", "richtig.txt"] {
+        let signed = presign_named(&mut client, &channel, name).await;
+        let id = signed["id"].as_str().unwrap().to_owned();
+        state
+            .store
+            .put(&format!("att/{id}"), "text/plain", vec![1, 2, 3, 4])
+            .await
+            .unwrap();
+        ids.push(id);
+    }
+    let sent = client
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel}/messages"),
+            Some(json!({ "attachment_ids": ids })),
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
+    let edited = client
+        .send(
+            Method::PATCH,
+            &format!("/api/messages/{}", sent.body["id"].as_str().unwrap()),
+            Some(json!({ "remove_attachment_ids": [ids[0]] })),
+        )
+        .await;
+    assert_eq!(edited.status, StatusCode::OK, "{}", edited.body);
+    due(&state).await;
+    deleted(&state, &format!("att/{}", ids[0])).await;
+    let kept = state.store.head(&format!("att/{}", ids[1])).await.unwrap();
+    assert_eq!(kept.size, 4);
+}
+
 #[sqlx::test]
 async fn cascades_enqueue_objects_and_rollback_never_deletes_bytes(pool: PgPool) {
     let state = state(pool.clone(), 0);

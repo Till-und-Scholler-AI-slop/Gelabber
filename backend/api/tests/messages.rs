@@ -496,6 +496,193 @@ async fn cannot_edit_or_delete_someone_elses_message(pool: PgPool) {
     assert_eq!(still.body["messages"].as_array().unwrap().len(), 1);
 }
 
+/// Posts a message with one text file per name; returns it as answered.
+async fn post_files(client: &mut Client, channel_id: &str, content: &str, names: &[&str]) -> Value {
+    let mut files = Vec::new();
+    for name in names {
+        let signed = client
+            .send(
+                Method::POST,
+                &format!("/api/channels/{channel_id}/attachments"),
+                Some(json!({ "filename": name, "content_type": "text/plain", "size": 4 })),
+            )
+            .await;
+        assert_eq!(signed.status, StatusCode::CREATED, "{}", signed.body);
+        let id = signed.body["id"].as_str().unwrap().to_owned();
+        client
+            .store
+            .put(&format!("att/{id}"), "text/plain", b"text".to_vec())
+            .await
+            .unwrap();
+        files.push(id);
+    }
+    let sent = client
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel_id}/messages"),
+            Some(json!({ "content": content, "attachment_ids": files })),
+        )
+        .await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{}", sent.body);
+    sent.body
+}
+
+async fn edit_message(client: &mut Client, message: &Value, body: Value) -> common::Response {
+    let id = message["id"].as_str().unwrap();
+    client
+        .send(Method::PATCH, &format!("/api/messages/{id}"), Some(body))
+        .await
+}
+
+/// The id of the message's attachment called `name`.
+fn file_id(message: &Value, name: &str) -> String {
+    message["attachments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|file| file["filename"] == name)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn file_names(message: &Value) -> Vec<&str> {
+    message["attachments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file["filename"].as_str().unwrap())
+        .collect()
+}
+
+/// GEL-108: the author takes one attachment off; everyone gets the message
+/// without it, marked edited.
+#[sqlx::test]
+async fn the_author_removes_one_attachment(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let channel_id = text_channel_id(&server);
+    let sent = post_files(&mut member, &channel_id, "Pläne", &["a.txt", "b.txt"]).await;
+    let wrong = file_id(&sent, "a.txt");
+    let remove = json!({ "remove_attachment_ids": [wrong] });
+
+    // Nobody else may, not even the server's owner.
+    let others = edit_message(&mut owner, &sent, remove.clone()).await;
+    assert_eq!(others.status, StatusCode::FORBIDDEN, "{}", others.body);
+
+    let edited = edit_message(&mut member, &sent, remove.clone()).await;
+    assert_eq!(edited.status, StatusCode::OK, "{}", edited.body);
+    assert_eq!(edited.body["content"], "Pläne");
+    assert_eq!(file_names(&edited.body), ["b.txt"]);
+    assert!(edited.body["edited_at"].is_string(), "{}", edited.body);
+    assert!(edited.body["revision"].as_i64() > sent["revision"].as_i64());
+    let events = delivered_events(&pool, &server, &channel_id).await;
+    let event = events.iter().rfind(|e| e.t == EventKind::E).unwrap();
+    assert_eq!(file_names(event.d.as_ref().unwrap()), ["b.txt"]);
+    let page = owner
+        .send(
+            Method::GET,
+            &format!("/api/channels/{channel_id}/messages"),
+            None,
+        )
+        .await;
+    assert_eq!(file_names(&page.body["messages"][0]), ["b.txt"]);
+
+    // A second device removing it too changes nothing more.
+    let again = edit_message(&mut member, &sent, remove).await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+    assert_eq!(again.body["revision"], edited.body["revision"]);
+
+    // Text and attachments in one edit.
+    let last = file_id(&sent, "b.txt");
+    let both = edit_message(
+        &mut member,
+        &sent,
+        json!({ "content": "Ohne Pläne", "remove_attachment_ids": [last] }),
+    )
+    .await;
+    assert_eq!(both.status, StatusCode::OK, "{}", both.body);
+    assert_eq!(both.body["content"], "Ohne Pläne");
+    assert!(file_names(&both.body).is_empty(), "{}", both.body);
+}
+
+/// GEL-108: an edit that would leave neither text nor attachment is
+/// refused whole.
+#[sqlx::test]
+async fn an_edit_leaves_text_or_an_attachment(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let channel_id = text_channel_id(&server);
+    let sent = post_files(&mut owner, &channel_id, "Pläne", &["a.txt", "b.txt"]).await;
+    let (a, b) = (file_id(&sent, "a.txt"), file_id(&sent, "b.txt"));
+
+    let nothing = edit_message(
+        &mut owner,
+        &sent,
+        json!({ "content": " ", "remove_attachment_ids": [a, b] }),
+    )
+    .await;
+    assert_eq!(
+        nothing.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        nothing.body
+    );
+    assert_eq!(nothing.body["fields"]["content"], "required");
+
+    let one_left = edit_message(
+        &mut owner,
+        &sent,
+        json!({ "content": "", "remove_attachment_ids": [a] }),
+    )
+    .await;
+    assert_eq!(one_left.status, StatusCode::OK, "{}", one_left.body);
+    assert_eq!(file_names(&one_left.body), ["b.txt"]);
+}
+
+/// GEL-108: two devices each remove the attachment the other leaves. The
+/// second to get the channel's lock is refused.
+#[sqlx::test]
+async fn racing_removals_leave_an_attachment(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let channel_id = text_channel_id(&server);
+    let sent = post_files(&mut owner, &channel_id, "", &["a.txt", "b.txt"]).await;
+    let mut second = Client::new(pool.clone());
+    second.bootstrap().await;
+    let login = second.login("owner@example.com", "test-pass-123").await;
+    assert_eq!(login.status, StatusCode::OK, "{}", login.body);
+
+    let mut blocker = pool.begin().await.unwrap();
+    delivery::lock_channel(&mut blocker, channel_id.parse().unwrap())
+        .await
+        .unwrap();
+    let removes = |name| json!({ "remove_attachment_ids": [file_id(&sent, name)] });
+    let (first_body, second_body) = (removes("a.txt"), removes("b.txt"));
+    let one = tokio::spawn({
+        let sent = sent.clone();
+        async move { edit_message(&mut owner, &sent, first_body).await }
+    });
+    let other = tokio::spawn({
+        let sent = sent.clone();
+        async move { edit_message(&mut second, &sent, second_body).await }
+    });
+    common::advisory_waiters(&pool, 2, || one.is_finished() || other.is_finished()).await;
+    blocker.commit().await.unwrap();
+    let mut statuses = [one.await.unwrap().status, other.await.unwrap().status];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::OK, StatusCode::UNPROCESSABLE_ENTITY]);
+    let page = member
+        .send(
+            Method::GET,
+            &format!("/api/channels/{channel_id}/messages"),
+            None,
+        )
+        .await;
+    assert_eq!(file_names(&page.body["messages"][0]).len(), 1);
+}
+
 /// Holds the server row as a kick, ban or permission change does.
 async fn hold_server_row(
     pool: &PgPool,
