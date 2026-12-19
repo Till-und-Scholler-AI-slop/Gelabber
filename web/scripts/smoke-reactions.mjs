@@ -137,12 +137,6 @@ for (const engine of [chromium, firefox]) {
         null,
         { timeout: 3000 },
       );
-      assert.equal(
-        await row(member)
-          .getByRole("button", { name: "Reaktion hinzufügen", exact: true })
-          .getAttribute("aria-disabled"),
-        "true",
-      );
       await composer.focus();
       await composer.fill("typing while the reaction is pending");
     } finally {
@@ -156,9 +150,9 @@ for (const engine of [chromium, firefox]) {
     );
     await member.waitForFunction(
       () =>
-        !document.querySelector(
-          '[aria-label="Reaktion hinzufügen"][aria-disabled="true"]',
-        ),
+        document
+          .querySelector('[aria-label="❤️: 1 Reaktion, du hast reagiert"]')
+          ?.getAttribute("aria-disabled") === null,
     );
     assert.equal(
       await composer.evaluate((element) => document.activeElement === element),
@@ -238,6 +232,48 @@ for (const engine of [chromium, firefox]) {
       path: `${output}/${engine.name()}-mobile.png`,
       fullPage: true,
     });
+    // A held finger on a chip shows who reacted (GEL-100), on a phone's
+    // width; a profile opens over the list and goes back to it.
+    const given = row(member).getByRole("button", {
+      name: "👍: 2 Reaktionen, du hast reagiert",
+      exact: true,
+    });
+    const chipBox = await given.boundingBox();
+    assert.ok(chipBox);
+    await given.dispatchEvent("pointerdown", {
+      pointerType: "touch",
+      isPrimary: true,
+      clientX: chipBox.x + 5,
+      clientY: chipBox.y + 5,
+    });
+    const reactors = member.getByRole("dialog", {
+      name: "Reaktionen",
+      exact: true,
+    });
+    await reactors
+      .getByRole("tab", { name: "👍: 2 Reaktionen", selected: true })
+      .waitFor();
+    const dialogBox = await reactors.boundingBox();
+    assert.ok(
+      dialogBox && dialogBox.x >= 0 && dialogBox.x + dialogBox.width <= 390,
+      "the list of people fits a phone",
+    );
+    await member.screenshot({ path: `${output}/${engine.name()}-people.png` });
+    await reactors.getByRole("button", { name: "Reactions 0" }).click();
+    const card = member
+      .getByRole("dialog")
+      .filter({ hasText: `@reactions.${nonce.slice(0, 8)}.0` });
+    await card.waitFor();
+    await member.keyboard.press("Escape");
+    await card.waitFor({ state: "detached" });
+    await reactors
+      .getByRole("button", { name: "Reaktion 👍 entfernen" })
+      .click();
+    await reactors.getByRole("tab", { name: "👍: 1 Reaktion" }).waitFor();
+    await member.keyboard.press("Escape");
+    await row(member)
+      .getByRole("button", { name: "👍: 1 Reaktion", exact: true })
+      .waitFor();
     await member.setViewportSize({ width: 320, height: 520 });
     // The add button sits in the row's hover toolbar.
     await row(member).hover();
@@ -590,6 +626,7 @@ for (const engine of [chromium, firefox]) {
         "reload",
         "keyboard + Escape focus",
         "320px picker",
+        "who reacted on a phone's width",
         "remote wrapping chips preserve the visible history anchor",
       ],
       physicalDevice: false,

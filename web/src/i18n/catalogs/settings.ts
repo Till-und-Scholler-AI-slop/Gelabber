@@ -72,6 +72,11 @@ export const settings = defineCatalog(
     "chat.writing": "Beim Schreiben",
     "chat.emoticons": "Emoticons wie :) in Emojis umwandeln",
     "chat.emoticonsHint": "Beim Senden, für :) :D ;) :( und <3.",
+    "chat.reactions": "Reaktionen",
+    "chat.defaultReaction": "Standardreaktion",
+    "chat.defaultReactionHint":
+      "Auf Touchscreens reagiert ein Doppeltipp auf eine Nachricht damit.",
+    "chat.defaultReactionLabel": "Standardreaktion ändern: {emoji}",
     "chat.typingStyle": "Meine Tippanzeige",
     "chat.typingStyle.dots": "Punkte",
     "chat.typingStyle.pulse": "Pulsieren",
@@ -370,6 +375,11 @@ export const settings = defineCatalog(
     "chat.writing": "While writing",
     "chat.emoticons": "Convert emoticons like :) to emoji",
     "chat.emoticonsHint": "When sending, for :) :D ;) :( and <3.",
+    "chat.reactions": "Reactions",
+    "chat.defaultReaction": "Default reaction",
+    "chat.defaultReactionHint":
+      "On touch screens, a double tap on a message reacts with it.",
+    "chat.defaultReactionLabel": "Change default reaction: {emoji}",
     "chat.typingStyle": "My typing indicator",
     "chat.typingStyle.dots": "Dots",
     "chat.typingStyle.pulse": "Pulse",

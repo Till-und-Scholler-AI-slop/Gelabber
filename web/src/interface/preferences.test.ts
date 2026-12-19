@@ -10,6 +10,14 @@ describe("interface preferences", () => {
     expect(parsePreferences({ uiScale: "large" }).uiScale).toBe("large");
   });
 
+  it("double taps with 👍 until another emoji is chosen (GEL-100)", () => {
+    expect(parsePreferences(null).defaultReaction).toBe("👍");
+    expect(parsePreferences({ defaultReaction: 1 }).defaultReaction).toBe("👍");
+    expect(parsePreferences({ defaultReaction: "🎉" }).defaultReaction).toBe(
+      "🎉",
+    );
+  });
+
   it("converts emoticons only once switched on (GEL-344)", () => {
     expect(parsePreferences(null).emoticons).toBe(false);
     expect(parsePreferences({ compactRooms: true }).emoticons).toBe(false);

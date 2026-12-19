@@ -59,6 +59,7 @@ import {
   voiceOf,
 } from "../messages/voiceMessage.ts";
 import { hidesLinkText } from "../messages/previews.ts";
+import { useInterfacePreferences } from "../interface/preferences.ts";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { GifMessageButton, GifStar } from "./GifPicker.tsx";
 import { Avatar } from "./Avatar.tsx";
@@ -86,7 +87,11 @@ import {
   MessageActionSheet,
   type MessageActions,
 } from "./MessageActionSheet.tsx";
-import { longPressGesture, swallowNextClick } from "./longPress.ts";
+import {
+  doubleTapGesture,
+  longPressGesture,
+  swallowNextClick,
+} from "./longPress.ts";
 import { messageKey, type MessageKey } from "./messageKeys.ts";
 import { Modal } from "./Modal.tsx";
 import { Button } from "./ui/Button.tsx";
@@ -130,6 +135,10 @@ import { formatClock, formatFull, formatWhen } from "./messageTime.ts";
 import { translate, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
+
+/** What a double tap leaves alone: it has a meaning of its own there. */
+const TAPPED =
+  "a, button, input, textarea, video, audio, img:not(.lr-server-emoji)";
 
 type MessageRowProps = {
   message: Message;
@@ -435,6 +444,7 @@ function MessageRowContent({
   const description = (!editing && !linkOnly && excerpt) || undefined;
   const showEdit = mine && canSend && !pending && !editing && hasText(message);
   const offerReactions = canReact && !pending && !editing;
+  const [taps] = useState(doubleTapGesture);
   const canReply = canSend && !pending && !editing;
   // Someone else's message goes to the operator (GEL-131); a role preview
   // changes nothing, so it files nothing either.
@@ -474,6 +484,10 @@ function MessageRowContent({
           moreReactions: offerReactions
             ? () => reaction.setPicking(true)
             : undefined,
+          viewReactions:
+            reaction.reactions.length > 0
+              ? () => reaction.setViewing(reaction.reactions[0]!.emoji)
+              : undefined,
           reply: canReply
             ? (quiet) => setReplyTarget(message.channel_id, message, !quiet)
             : undefined,
@@ -525,8 +539,8 @@ function MessageRowContent({
       canReport ||
       conversation !== null ||
       Boolean(message.content));
-  const myReactions = message.reactions
-    .filter((entry) => entry.user_ids.includes(reaction.userId))
+  const myReactions = reaction.reactions
+    .filter((entry) => entry.mine)
     .map((entry) => entry.emoji);
 
   const pictureAt = (target: EventTarget) =>
@@ -596,6 +610,10 @@ function MessageRowContent({
     // A held key acts once, not on the next message after a deleted one.
     if (!event.repeat) runKey(key);
   };
+  const endTouch = () => {
+    gesture.end();
+    taps.stop();
+  };
   const menuHandlers = hasMenu
     ? {
         onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
@@ -604,22 +622,37 @@ function MessageRowContent({
             (event.target as Element).closest("textarea, input")
           )
             return;
-          gesture.down({
+          const touch = {
             pointerType: event.pointerType,
             isPrimary: event.isPrimary,
             x: event.clientX,
             y: event.clientY,
+          };
+          if ((event.target as Element).closest(TAPPED)) taps.stop();
+          else taps.down({ ...touch, at: event.timeStamp });
+          gesture.down({
+            ...touch,
             link: (event.target as Element).closest<HTMLAnchorElement>(
               "a.lr-md-link[title]",
             )?.title,
             image: pictureAt(event.target),
           });
         },
-        onPointerMove: (event: PointerEvent<HTMLDivElement>) =>
-          gesture.move({ x: event.clientX, y: event.clientY }),
-        onPointerUp: gesture.end,
-        onPointerCancel: gesture.end,
-        onPointerLeave: gesture.end,
+        onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
+          const point = { x: event.clientX, y: event.clientY };
+          gesture.move(point);
+          taps.move(point);
+        },
+        onPointerUp: (event: PointerEvent<HTMLDivElement>) => {
+          gesture.end();
+          // Two quick taps give the default reaction, or take it back
+          // (GEL-100).
+          if (!taps.up(event.timeStamp) || !offerReactions) return;
+          navigator.vibrate?.(10);
+          reaction.toggle(useInterfacePreferences.getState().defaultReaction);
+        },
+        onPointerCancel: endTouch,
+        onPointerLeave: endTouch,
         onContextMenu: (event: MouseEvent<HTMLDivElement>) => {
           if (!ownTarget(event)) return;
           // Already open, e.g. by the long press before a browser's own
@@ -669,7 +702,7 @@ function MessageRowContent({
                   aria-label={label}
                   title={label}
                   aria-pressed={given}
-                  aria-disabled={reaction.busy || undefined}
+                  aria-disabled={reaction.busy(emoji) || undefined}
                   onClick={() => reaction.toggle(emoji)}
                 >
                   <span aria-hidden="true">{emoji}</span>

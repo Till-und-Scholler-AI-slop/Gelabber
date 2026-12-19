@@ -26,6 +26,7 @@ export type MenuIcon =
   | "plus"
   | "trash"
   | "link"
+  | "smile"
   | "arrow-right";
 
 export type LeafEntry =

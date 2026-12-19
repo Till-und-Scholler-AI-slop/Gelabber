@@ -9,7 +9,15 @@ vi.mock("../components/TypingStyleSetting.tsx", () => ({
   TypingStyleSetting: () => null,
 }));
 
-afterEach(() => useInterfacePreferences.getState().patch({ emoticons: false }));
+vi.mock("../components/emojiSupport.ts", () => ({
+  useMissingEmoji: () => new Set(),
+}));
+
+afterEach(() =>
+  useInterfacePreferences
+    .getState()
+    .patch({ emoticons: false, defaultReaction: "👍" }),
+);
 
 // GEL-344.
 it("converts emoticons only once switched on, and keeps that on the device", async () => {
@@ -22,5 +30,23 @@ it("converts emoticons only once switched on, and keeps that on the device", asy
   await expect.element(convert).toBeChecked();
   expect(JSON.parse(localStorage.getItem("gelabber.interface")!)).toMatchObject(
     { emoticons: true },
+  );
+});
+
+it("changes what a double tap reacts with, and keeps that on the device (GEL-100)", async () => {
+  await render(<ChatSettings />);
+  const button = (emoji: string) =>
+    page.getByRole("button", { name: `Standardreaktion ändern: ${emoji}` });
+  await userEvent.click(button("👍"));
+  const picker = page.getByRole("dialog", { name: "Standardreaktion" });
+  const search = picker.getByRole("searchbox", { name: "Emoji suchen" });
+  await search.fill("Konfettibombe");
+  await userEvent.click(
+    picker.getByRole("button", { name: "Konfettibombe", exact: true }),
+  );
+  await expect.element(picker).not.toBeInTheDocument();
+  await expect.element(button("🎉")).toBeVisible();
+  expect(JSON.parse(localStorage.getItem("gelabber.interface")!)).toMatchObject(
+    { defaultReaction: "🎉" },
   );
 });

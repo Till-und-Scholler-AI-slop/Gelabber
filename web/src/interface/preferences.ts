@@ -15,6 +15,8 @@ export type UiScale = keyof typeof UI_SCALES;
 
 type Preferences = {
   compactRooms: boolean;
+  /** What a double tap on a message reacts with (GEL-100). */
+  defaultReaction: string;
   /** ":)" and its like are sent as emoji (GEL-344). */
   emoticons: boolean;
   reducedMotion: boolean;
@@ -22,6 +24,7 @@ type Preferences = {
 };
 const defaults: Preferences = {
   compactRooms: false,
+  defaultReaction: "👍",
   emoticons: false,
   reducedMotion: false,
   uiScale: "compact",
@@ -35,6 +38,12 @@ export function parsePreferences(saved: unknown): Preferences {
   if (!saved || typeof saved !== "object") return defaults;
   return {
     compactRooms: "compactRooms" in saved && saved.compactRooms === true,
+    defaultReaction:
+      "defaultReaction" in saved &&
+      typeof saved.defaultReaction === "string" &&
+      saved.defaultReaction
+        ? saved.defaultReaction
+        : defaults.defaultReaction,
     emoticons: "emoticons" in saved && saved.emoticons === true,
     reducedMotion: "reducedMotion" in saved && saved.reducedMotion === true,
     uiScale:
@@ -62,6 +71,7 @@ export const useInterfacePreferences = create<
     set((current) => {
       const value = {
         compactRooms: next.compactRooms ?? current.compactRooms,
+        defaultReaction: next.defaultReaction ?? current.defaultReaction,
         emoticons: next.emoticons ?? current.emoticons,
         reducedMotion: next.reducedMotion ?? current.reducedMotion,
         uiScale: next.uiScale ?? current.uiScale,

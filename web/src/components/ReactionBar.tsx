@@ -6,14 +6,13 @@ import {
   type PointerEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import { displayedReactions, reactorNames } from "../messages/reactions.ts";
-import { emojiInWords, parseEmojiToken } from "../messages/serverEmoji.ts";
-import { useServerEmoji } from "./serverEmojiContext.ts";
+import { reactorNames } from "../messages/reactions.ts";
 import { useMentions } from "./mentionContext.ts";
-import type { Reacting } from "./useReaction.ts";
+import type { Reacting, ShownReaction } from "./useReaction.ts";
 import type { Message } from "../messages/types.ts";
 import { SmileIcon } from "./Icons.tsx";
 import { Modal } from "./Modal.tsx";
+import { ReactionsDialog } from "./ReactionsDialog.tsx";
 import { RowMenu } from "./RowMenu.tsx";
 import type { MenuEntry } from "./rowMenuEntries.ts";
 import { isMenuKey } from "./rowMenuTrigger.ts";
@@ -23,16 +22,20 @@ import { useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { emoji as emojiCatalog } from "../i18n/catalogs/emoji.ts";
 
-/** `keepOpen`: picked with Shift held, the caller leaves the picker open. */
+/** `keepOpen`: picked with Shift held, the caller leaves the picker open.
+ *  `marked`: the emoji the grid shows as picked. */
 export function EmojiPickerLoader({
   onSelect,
+  marked,
 }: {
   onSelect: (emoji: string, keepOpen: boolean) => void;
+  marked?: ReadonlySet<string>;
 }) {
   const t = useT(emojiCatalog);
   return (
     <EmojiPickerPart.Component
       onSelect={onSelect}
+      marked={marked}
       fallback={<p role="status">{t("picker.loading")}</p>}
     />
   );
@@ -60,44 +63,33 @@ export function ReactionBar({
 }) {
   const {
     userId,
-    intent,
-    removal,
+    reactions,
     busy,
     react,
     remove,
     toggle,
     picking,
     setPicking,
+    setViewing,
     popped,
     popDone,
   } = reaction;
   const t = useT(chat);
   const { members } = useMentions();
+  const bar = useRef<HTMLDivElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
-  const serverEmoji = useServerEmoji();
-  const pictures = new Map(serverEmoji.map(({ id, url }) => [id, url]));
-  // A reaction with an emoji the server no longer has goes with it.
-  const reactions = displayedReactions(
-    message.reactions,
-    userId,
-    intent,
-    removal,
-  ).flatMap((reaction) => {
-    const own = parseEmojiToken(reaction.emoji);
-    const picture = own ? pictures.get(own.id) : undefined;
-    if (own && !picture) return [];
-    const name = emojiInWords(reaction.emoji, serverEmoji);
-    return [{ ...reaction, picture, name }];
-  });
   // The moderation menu of one chip, opened by a right click, a held
-  // finger or the menu keys; the chip names its emoji.
+  // finger or the menu keys; the chip names its emoji. For everyone else a
+  // held finger shows who reacted (GEL-100); a moderator's menu leads there.
   const menuAnchor = useRef<HTMLElement | null>(null);
   const [menuEmoji, setMenuEmoji] = useState<string | null>(null);
   const openMenu = (chip: HTMLElement) => {
     menuAnchor.current = chip;
     setMenuEmoji(chip.dataset.emoji ?? null);
   };
-  const hold = useHoldMenu(canModerate ? openMenu : undefined);
+  const hold = useHoldMenu(
+    canModerate ? openMenu : (chip) => setViewing(chip.dataset.emoji ?? null),
+  );
   if (
     !userId ||
     message.id.startsWith("tmp:") ||
@@ -107,6 +99,13 @@ export function ReactionBar({
   const nameOf = (id: string) =>
     members.find((member) => member.id === id)?.name;
   // Not the row's menu as well: the chip's events stop here.
+  const chipHold = {
+    ...hold,
+    onPointerDown: (event: PointerEvent<HTMLElement>) => {
+      event.stopPropagation();
+      hold.onPointerDown?.(event);
+    },
+  };
   const chipMenu = canModerate
     ? {
         onContextMenu: (event: MouseEvent<HTMLElement>) => {
@@ -120,11 +119,6 @@ export function ReactionBar({
           event.stopPropagation();
           openMenu(event.currentTarget);
         },
-        ...hold,
-        onPointerDown: (event: PointerEvent<HTMLElement>) => {
-          event.stopPropagation();
-          hold.onPointerDown?.(event);
-        },
       }
     : {};
   const shown = reactions.find(({ emoji }) => emoji === menuEmoji);
@@ -132,7 +126,13 @@ export function ReactionBar({
     emoji,
     name,
     user_ids: userIds,
-  }: (typeof reactions)[number]): MenuEntry[] => [
+  }: ShownReaction): MenuEntry[] => [
+    {
+      kind: "item",
+      label: t("menu.viewReactions"),
+      icon: "smile",
+      onSelect: () => setViewing(emoji),
+    },
     {
       kind: "item",
       label: t("reactions.removeAll", { emoji: name }),
@@ -151,11 +151,11 @@ export function ReactionBar({
   ];
   return (
     <div
+      ref={bar}
       className={`lr-reactions${reactions.length === 0 ? " is-empty" : ""}`}
       aria-label={t("reactions.label")}
     >
-      {reactions.map(({ emoji, name, picture, user_ids }) => {
-        const mine = user_ids.includes(userId);
+      {reactions.map(({ emoji, name, picture, user_ids, mine }) => {
         // As the tooltip, also the chip's description for screen readers.
         const who = reactorNames(user_ids, nameOf, userId);
         return (
@@ -168,14 +168,20 @@ export function ReactionBar({
               { emoji: name, count: user_ids.length },
             )}
             title={who ? who[0]!.toUpperCase() + who.slice(1) : undefined}
-            // A moderator who may not react (a timeout) still opens the
-            // menu; the click itself then does nothing (useReaction).
-            disabled={readOnly || (!mine && !canReact && !canModerate)}
-            aria-disabled={busy || undefined}
+            // Not `disabled` where a click does nothing: a held finger and a
+            // moderator's menu still work there.
+            aria-disabled={
+              readOnly ||
+              (!mine && !canReact && !canModerate) ||
+              busy(emoji) ||
+              undefined
+            }
             data-emoji={emoji}
             aria-haspopup={canModerate ? "menu" : undefined}
+            {...chipHold}
             {...chipMenu}
             onClick={(event) => {
+              if (readOnly) return;
               const focused = document.activeElement === event.currentTarget;
               const accepted = react(emoji, !mine);
               if (accepted && mine && user_ids.length === 1 && focused) {
@@ -213,11 +219,7 @@ export function ReactionBar({
                 type="button"
                 aria-label={t("reactions.add")}
                 title={t("reactions.add")}
-                // Transient API work must not make the modal's opener unfocusable.
-                aria-disabled={busy || undefined}
-                onClick={() => {
-                  if (!busy) setPicking(true);
-                }}
+                onClick={() => setPicking(true)}
                 className={addSlot ? "lr-message-action" : "lr-reaction"}
               >
                 <SmileIcon size={addSlot ? 16 : 15} />
@@ -243,6 +245,11 @@ export function ReactionBar({
       >
         {picking && (
           <EmojiPickerLoader
+            marked={
+              new Set(
+                reactions.flatMap(({ mine, token }) => (mine ? [token] : [])),
+              )
+            }
             onSelect={(emoji, keepOpen) => {
               toggle(emoji);
               if (!keepOpen) setPicking(false);
@@ -250,6 +257,15 @@ export function ReactionBar({
           />
         )}
       </Modal>
+      <ReactionsDialog
+        reaction={reaction}
+        readOnly={readOnly}
+        fallbackFocus={() =>
+          bar.current
+            ?.closest<HTMLElement>(".lr-message-row")
+            ?.focus({ preventScroll: true })
+        }
+      />
     </div>
   );
 }

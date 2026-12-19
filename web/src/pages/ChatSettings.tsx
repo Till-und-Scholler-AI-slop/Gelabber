@@ -1,3 +1,7 @@
+import { useState } from "react";
+
+import { Modal } from "../components/Modal.tsx";
+import { EmojiPickerLoader } from "../components/ReactionBar.tsx";
 import { SettingsGroup } from "../components/SettingsGroup.tsx";
 import { TypingStyleSetting } from "../components/TypingStyleSetting.tsx";
 import { Switch } from "../components/ui/Switch.tsx";
@@ -6,7 +10,8 @@ import { settings } from "../i18n/catalogs/settings.ts";
 import { useInterfacePreferences } from "../interface/preferences.ts";
 
 /** Settings area "Chat" (GEL-344): what happens to a message being
- * written, and how others see that it is (GEL-81). */
+ * written, what a double tap reacts with (GEL-100), and how others see
+ * that this account writes (GEL-81). */
 export function ChatSettings() {
   const t = useT(settings);
   const preferences = useInterfacePreferences();
@@ -23,7 +28,51 @@ export function ChatSettings() {
           }
         />
       </SettingsGroup>
+      <DefaultReactionSetting />
       <TypingStyleSetting />
     </>
+  );
+}
+
+/** The emoji a double tap on a message reacts with, on touch screens. */
+function DefaultReactionSetting() {
+  const t = useT(settings);
+  const { defaultReaction, patch } = useInterfacePreferences();
+  const [picking, setPicking] = useState(false);
+  return (
+    <SettingsGroup title={t("chat.reactions")} scope="device">
+      <div className="settings-row settings-default-reaction">
+        <span className="ui-choice-text">
+          {t("chat.defaultReaction")}
+          <small>{t("chat.defaultReactionHint")}</small>
+        </span>
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          aria-label={t("chat.defaultReactionLabel", {
+            emoji: defaultReaction,
+          })}
+          onClick={() => setPicking(true)}
+        >
+          <span aria-hidden="true">{defaultReaction}</span>
+        </button>
+      </div>
+      <Modal
+        open={picking}
+        onClose={() => setPicking(false)}
+        title={t("chat.defaultReaction")}
+        wide
+      >
+        {picking ? (
+          <EmojiPickerLoader
+            marked={new Set([defaultReaction])}
+            onSelect={(emoji) => {
+              patch({ defaultReaction: emoji });
+              setPicking(false);
+            }}
+          />
+        ) : null}
+      </Modal>
+    </SettingsGroup>
   );
 }

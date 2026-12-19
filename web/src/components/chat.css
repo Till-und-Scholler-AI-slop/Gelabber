@@ -2989,7 +2989,7 @@ video.lr-preview-media {
   color: var(--lr-text);
   font-size: 13px;
 }
-.lr-reaction:hover:not(:disabled) {
+.lr-reaction:hover:not([aria-disabled="true"]) {
   border-color: color-mix(in srgb, var(--lr-border), var(--lr-text) 22%);
 }
 .lr-reaction.is-mine {
@@ -3005,7 +3005,6 @@ video.lr-preview-media {
     scale: 1.14;
   }
 }
-.lr-reaction:disabled,
 .lr-reaction[aria-disabled="true"],
 .lr-message-action[aria-disabled="true"] {
   opacity: 0.5;
@@ -3013,6 +3012,97 @@ video.lr-preview-media {
 .lr-reactions > .lr-reaction:last-child:not([aria-pressed]) {
   /* The inline add chip (no toolbar slot yet) stays quiet. */
   color: var(--lr-muted);
+}
+
+/* "View reactions" (GEL-100): the emoji on the left, their people beside. */
+.lr-reactors {
+  display: flex;
+  gap: 16px;
+  /* One height for every emoji, so nothing jumps between them. */
+  height: min(320px, calc(var(--lr-100dvh, 100dvh) * 0.5));
+}
+.lr-reactors-emoji,
+.lr-reactors-people {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.lr-reactors-emoji {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: 2px;
+  padding-inline-end: 8px;
+  border-inline-end: 1px solid var(--lr-border);
+}
+.lr-reactors-emoji > button {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  min-width: 64px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--lr-radius-sm);
+  color: var(--lr-muted);
+  font: var(--lr-type-ui);
+  cursor: pointer;
+}
+.lr-reactors-emoji > button:hover {
+  background: var(--lr-hover);
+}
+.lr-reactors-emoji > button[aria-selected="true"] {
+  background: var(--lr-selected);
+  color: var(--lr-text);
+}
+.lr-reactors-emoji > button:focus-visible {
+  outline-offset: -2px;
+}
+.lr-reactors-emoji img {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+}
+.lr-reactors-emoji > button > span:first-child {
+  font-size: 18px;
+}
+.lr-reactors-people {
+  flex: 1;
+  min-width: 0;
+  outline: none;
+}
+.lr-reactors-people li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lr-reactors-person {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px 8px;
+  border-radius: var(--lr-radius-sm);
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+button.lr-reactors-person {
+  cursor: pointer;
+}
+button.lr-reactors-person:hover {
+  background: var(--lr-hover);
+}
+button.lr-reactors-person:focus-visible {
+  outline-offset: -2px;
+}
+span.lr-reactors-person {
+  color: var(--lr-muted);
+}
+/* A former member has no picture: the names stay in line. */
+.lr-reactors-gone {
+  flex-shrink: 0;
+  width: 32px;
 }
 
 /* A run of messages by someone the user blocks (#565). */

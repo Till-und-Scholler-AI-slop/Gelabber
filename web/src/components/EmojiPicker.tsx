@@ -115,11 +115,15 @@ function inLanguage(names: EmojiNames | null): readonly EmojiEntry[] {
  * the picker open for the next one. The server's own emoji come first and
  * are picked as their token `<:name:id>`. The picker counts no use itself;
  * the caller knows whether a pick inserts, adds a reaction or takes one back.
+ * With `marked` a cell also says whether its emoji is picked already, such as
+ * the viewer's reactions.
  */
 export default function EmojiPicker({
   onSelect,
+  marked,
 }: {
   onSelect: (emoji: string, keepOpen: boolean) => void;
+  marked?: ReadonlySet<string>;
 }) {
   const t = useT(catalog);
   // English names once they are loaded; German until then.
@@ -314,6 +318,7 @@ export default function EmojiPicker({
         type="button"
         title={label}
         aria-label={label}
+        aria-pressed={marked?.has(emoji)}
         data-cell={index}
         tabIndex={index === current ? 0 : -1}
         onClick={(event) => {
