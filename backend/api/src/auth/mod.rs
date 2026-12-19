@@ -351,6 +351,10 @@ pub struct SessionResponse {
     /// Always `true`: the clients offer polls (GEL-90) only where they read
     /// it, since a v0.22 server has none. remove in v0.24.
     pub polls: bool,
+    /// Always `true`: the desktop app offers to remove an attachment from a
+    /// message (GEL-108) only where it reads it, since a v0.23 server ignores
+    /// `remove_attachment_ids`. remove in v0.25.
+    pub attachment_removal: bool,
 }
 
 /// The answer to a right password or provider while the account has
@@ -862,6 +866,7 @@ async fn signed_in_parts(
         operator,
         server_version: crate::SERVER_VERSION,
         polls: true,
+        attachment_removal: true,
     };
     info!(user_id = %id, "user signed in");
     Ok((cookies, body))
@@ -1249,6 +1254,7 @@ async fn current_session(
         operator,
         server_version: crate::SERVER_VERSION,
         polls: true,
+        attachment_removal: true,
     });
     Ok(match set_cookie {
         Some(cookie) => (AppendHeaders([cookie.header()]), body).into_response(),

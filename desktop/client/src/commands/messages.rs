@@ -354,16 +354,17 @@ impl Client {
         }
     }
 
-    /// Op key `edit:<id>`.
-    pub fn edit_message(&self, id: Uuid, content: &str) {
+    /// `removed` are the attachments the edit takes off. Op key `edit:<id>`.
+    pub fn edit_message(&self, id: Uuid, content: &str, removed: &[Uuid]) {
         let http = self.http().clone();
         let content = content.to_owned();
+        let removed = removed.to_vec();
         let this = self.clone();
         self.message_write(
             format!("edit:{id}"),
             id,
             async move {
-                let sent = http.edit_message(id, &content).await?;
+                let sent = http.edit_message(id, &content, &removed).await?;
                 this.say_dropped(&sent.dropped_mentions);
                 Ok(sent.message)
             },

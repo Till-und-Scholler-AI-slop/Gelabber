@@ -1383,6 +1383,46 @@ video.lr-preview-media {
 .lr-message-edit .lr-draft-look {
   border: 1px solid transparent;
 }
+.lr-composer-attachments.lr-message-edit-files {
+  margin: 0;
+}
+.lr-composer-attachment.is-removed :is(img, p:first-child) {
+  opacity: 0.55;
+}
+.lr-delete-question {
+  display: grid;
+  gap: 10px;
+}
+.lr-delete-excerpt {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--lr-radius);
+  background: var(--lr-surface);
+  font-size: 14px;
+}
+.lr-delete-excerpt > p:not(.lr-delete-excerpt-text) {
+  color: var(--lr-muted);
+  font-size: 12px;
+}
+.lr-delete-excerpt strong {
+  color: var(--lr-text);
+  font-size: 14px;
+}
+.lr-delete-excerpt-text {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.lr-delete-hint {
+  color: var(--lr-muted);
+  font-size: 12px;
+}
+/* No Shift key to hold. */
+@media (hover: none) and (pointer: coarse) {
+  .lr-delete-hint {
+    display: none;
+  }
+}
 .lr-message-edit-actions {
   display: flex;
   flex-wrap: wrap;

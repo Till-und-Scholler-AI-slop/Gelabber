@@ -590,6 +590,41 @@ describe("per-row rollback using real mutation observers", () => {
     await done;
     expect(cached().map((r) => r.content)).toEqual(["one", "new event"]);
   });
+  it("an edit takes its removed attachments off at once and a failure puts them back", async () => {
+    const files = ["keep", "drop"].map((id) => ({
+      id,
+      filename: `${id}.txt`,
+      content_type: "text/plain",
+      size: 1,
+      url: `/${id}`,
+    }));
+    seed();
+    client.setQueryData<InfiniteData<MessagePage>>(
+      key(),
+      (cache) =>
+        cache && {
+          ...cache,
+          pages: cache.pages.map((page) => ({
+            ...page,
+            messages: page.messages.map((message) =>
+              message.id === "one"
+                ? { ...message, attachments: files }
+                : message,
+            ),
+          })),
+        },
+    );
+    const shown = () => cached()[0]?.attachments.map((file) => file.id);
+    const response = held();
+    routes(() => response.promise);
+    const done = new MutationObserver(client, editMessageOptions(client, "c"))
+      .mutate({ id: "one", content: "one", removed: ["drop"] })
+      .catch(() => undefined);
+    await vi.waitFor(() => expect(shown()).toEqual(["keep"]));
+    response.resolve(json(503, { error: "unavailable" }));
+    await done;
+    expect(shown()).toEqual(["keep", "drop"]);
+  });
   it("does not undo a newer event on the same edited row", async () => {
     seed();
     const response = held();

@@ -377,7 +377,7 @@ fn row(
         replied: None,
         own: None,
     };
-    let laid = content::layout(ui, &message.content, column, &mentions, revealed, false);
+    let laid = content::layout(ui, &message.content, column, &mentions, revealed, None);
     let name = line(ui, title, NAME, c.text, column);
     let when = Block::single(
         ui,
