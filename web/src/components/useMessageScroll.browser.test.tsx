@@ -492,7 +492,10 @@ async function mountAtOldest(count: number) {
   const list = screen.container.querySelector<HTMLElement>('[role="log"]')!;
   await expect.poll(() => state.atLatest).toBe(true);
   await settled();
-  // Up to the first row: the list asks for the older page.
+  // Up to the first row: the list asks for the older page. From a task, as a
+  // reader's scroll: one written in the frame that settled() ends in is undone
+  // if the list changes size in that frame, and the page is never asked for.
+  await task();
   list.scrollTop = 0;
   await expect.poll(() => releaseOlder).not.toBeNull();
   await expect.poll(scrolling).toBe(false);
