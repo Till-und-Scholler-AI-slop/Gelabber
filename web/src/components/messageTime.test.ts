@@ -59,6 +59,9 @@ describe("a time in a message (GEL-338)", () => {
     );
     expect(formatMoment(soon, "R", now)).toBe("in 2 Stunden");
     expect(formatMoment(at(2026, 10, 17, 18), "R", now)).toBe("vor 3 Tagen");
+    const morning = new Date(2026, 10, 20, 5);
+    const tomorrow = at(2026, 10, 21, 20);
+    expect(formatMoment(tomorrow, "R", morning)).toBe("morgen");
   });
 
   it("speaks English", () => {

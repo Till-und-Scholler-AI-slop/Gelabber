@@ -90,6 +90,12 @@ pub fn format_full(at: DateTime<Utc>) -> String {
     texts::time_full(&long_date(at, true), &format_clock_local(at))
 }
 
+/// `formatFromNow`: "vor 5 Minuten", "morgen", "in 3 Tagen".
+pub fn format_from_now(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    let days = local(at).date_naive() - local(now).date_naive();
+    intl::format_when((at - now).num_milliseconds(), days.num_days())
+}
+
 /// `formatMoment`: a time written into a message (GEL-338), `at` in Unix
 /// seconds: "20:00", "Fr., 20. Nov., 20:00" (with the year outside this
 /// one) or "in 2 Stunden".
@@ -100,9 +106,7 @@ pub fn format_moment(at: i64, style: TimeStyle, now: DateTime<Utc>) -> String {
     let local = local(moment);
     match style {
         TimeStyle::Clock => format_clock_local(local),
-        TimeStyle::Relative => {
-            intl::format_when(moment.timestamp_millis() - now.timestamp_millis())
-        }
+        TimeStyle::Relative => format_from_now(moment, now),
         TimeStyle::Date => {
             let weekday = intl::weekday_name(local.weekday().num_days_from_monday(), true);
             let month = intl::month_name(local.month(), true);
@@ -164,6 +168,12 @@ mod tests {
             assert_eq!(read(soon, TimeStyle::Relative), "in 2 Stunden");
             let before = at(2026, 11, 17, 18);
             assert_eq!(read(before, TimeStyle::Relative), "vor 3 Tagen");
+            let morning = DateTime::from_timestamp(at(2026, 11, 20, 5), 0).unwrap();
+            let tomorrow = at(2026, 11, 21, 20);
+            assert_eq!(
+                format_moment(tomorrow, TimeStyle::Relative, morning),
+                "morgen"
+            );
             let full = format_moment_full(soon);
             assert!(
                 full.starts_with("Freitag, 20. November 2026 um 20:00 GMT"),
