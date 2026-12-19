@@ -639,7 +639,10 @@ pub enum Permission {
     ViewChannels,
     ManageServer,
     ManageChannels,
+    /// Delete others' messages, remove their previews and pin.
     ManageMessages,
+    /// Pin and unpin messages, without `manage_messages` too (GEL-116).
+    PinMessages,
     MentionEveryone,
     SendMessages,
     SendFiles,
@@ -670,7 +673,7 @@ pub enum Permission {
 
 impl Permission {
     /// The canonical order the server serialises (`servers/permissions.rs`).
-    pub const ALL: [Permission; 18] = [
+    pub const ALL: [Permission; 19] = [
         Self::Administrator,
         Self::ViewChannels,
         Self::ManageServer,
@@ -678,6 +681,7 @@ impl Permission {
         Self::CreateInvites,
         Self::ManageChannels,
         Self::ManageMessages,
+        Self::PinMessages,
         Self::MentionEveryone,
         Self::SendMessages,
         Self::SendFiles,
@@ -885,6 +889,11 @@ impl Server {
     /// own away needs no flag.
     pub fn may_react(&self) -> bool {
         self.can(Permission::AddReactions)
+    }
+
+    /// Who pins and unpins messages (GEL-116); deleting them includes it.
+    pub fn may_pin(&self) -> bool {
+        self.can(Permission::PinMessages) || self.can(Permission::ManageMessages)
     }
 
     /// Whether the caller sees channels at all (GEL-103): the owner and
@@ -2337,6 +2346,29 @@ pub struct SearchPage {
     /// v0.25).
     #[serde(default)]
     pub matched: Option<Vec<String>>,
+}
+
+/// A pinned message (GEL-116).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Pin {
+    pub message: Message,
+    pub pinned_at: Timestamp,
+}
+
+/// `GET /api/channels/{id}/pins`.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct Pins {
+    /// The newest pin first.
+    #[serde(deserialize_with = "lenient_list")]
+    pub pins: Vec<Pin>,
+    /// Someone else pinned one since the account last opened the list.
+    pub unseen: bool,
+}
+
+impl Pins {
+    pub fn holds(&self, message: Uuid) -> bool {
+        self.pins.iter().any(|pin| pin.message.id == message)
+    }
 }
 
 /// `GET /api/channels/{id}/messages/{message_id}/context`.
@@ -4097,6 +4129,10 @@ pub enum ServerFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         st: Option<u8>,
     },
+    /// The message `m` of `c` was pinned, or its pin taken away (GEL-116):
+    /// fetch the channel's pins.
+    #[serde(rename = "pin")]
+    Pin { s: Uuid, c: Uuid, m: Uuid, on: bool },
     #[serde(rename = "ns")]
     NotificationSettings,
     #[serde(rename = "rd")]

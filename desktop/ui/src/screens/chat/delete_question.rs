@@ -1,4 +1,4 @@
-//! "Nachricht löschen?" (GEL-108; components/DeleteExcerpt.tsx): which
+//! "Nachricht löschen?" (GEL-108; components/MessageExcerpt.tsx): which
 //! message goes, that it goes for good, and how to skip the question.
 
 use std::collections::HashMap;
@@ -23,7 +23,11 @@ const SMALL: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
 
 /// The message's first lines as plain text, spoilers masked; what it is
 /// where it has no text, and empty for files alone.
-fn excerpt(message: &Message, names: &HashMap<String, String>, channels: &Channels) -> String {
+pub(super) fn excerpt(
+    message: &Message,
+    names: &HashMap<String, String>,
+    channels: &Channels,
+) -> String {
     let lines = match poll::plain_line(message) {
         Some(line) => vec![line],
         None => markdown::plain_lines(&message.content)
@@ -75,7 +79,13 @@ pub(super) fn show(
     let mut cancel = false;
     let output = Modal::new(("delete", id), &title).show(
         ctx,
-        |ui| body(ui, &message, &text, now),
+        |ui| {
+            let c = Theme::of(ui.ctx()).c;
+            ui.spacing_mut().item_spacing.y = 10.0;
+            message_box(ui, &message, &text, now);
+            label(ui, texts::delete_message(), BODY, c.muted);
+            label(ui, texts::delete_skip_hint(), SMALL, c.muted);
+        },
         Some(&mut |ui: &mut Ui| {
             confirm |= ui.add(Button::new(common::delete()).danger()).clicked();
             cancel |= ui.add(Button::new(common::cancel())).clicked();
@@ -98,14 +108,14 @@ pub(super) fn show(
 }
 
 /// A text of the question, which screen readers hear too.
-fn label(ui: &mut Ui, text: &str, style: TextStyle, color: Color32) {
+pub(super) fn label(ui: &mut Ui, text: &str, style: TextStyle, color: Color32) {
     let response = crate::text::label(ui, text, style, color);
     announce(&response, egui::Role::Label, text);
 }
 
-fn body(ui: &mut Ui, message: &Message, text: &str, now: DateTime<Utc>) {
+/// Which message a question is about, `text` its excerpt.
+pub(super) fn message_box(ui: &mut Ui, message: &Message, text: &str, now: DateTime<Utc>) {
     let c = Theme::of(ui.ctx()).c;
-    ui.spacing_mut().item_spacing.y = 10.0;
     egui::Frame::NONE
         .fill(c.surface)
         .corner_radius(corner(7.0))
@@ -133,8 +143,6 @@ fn body(ui: &mut Ui, message: &Message, text: &str, now: DateTime<Utc>) {
                 label(ui, &texts::delete_attachments(files), SMALL, c.muted);
             }
         });
-    label(ui, texts::delete_message(), BODY, c.muted);
-    label(ui, texts::delete_skip_hint(), SMALL, c.muted);
 }
 
 #[cfg(test)]

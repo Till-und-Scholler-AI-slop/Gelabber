@@ -1145,6 +1145,15 @@ mod tests {
         }
     }
 
+    /// `pin` (GEL-116) names the message and whether it is pinned now.
+    #[test]
+    fn a_pin_frame_decodes_like_the_server_sends_it() {
+        let text = r#"{"op":"pin","s":"00000000-0000-0000-0000-000000000001","c":"00000000-0000-0000-0000-000000000002","m":"00000000-0000-0000-0000-000000000003","on":true}"#;
+        let f: ServerFrame = serde_json::from_str(text).unwrap();
+        let (s, c, m) = (id(1), id(2), id(3));
+        assert_eq!(f, ServerFrame::Pin { s, c, m, on: true });
+    }
+
     /// `oc` (GEL-172) carries nothing but its op.
     #[test]
     fn the_operator_counts_frame_decodes_like_the_server_sends_it() {

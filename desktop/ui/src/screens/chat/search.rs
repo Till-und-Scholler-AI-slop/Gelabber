@@ -386,6 +386,32 @@ fn filter_row(
     (y + HEIGHT, then)
 }
 
+/// "Zurück zum Chat" at the end of an overlay's summary line.
+pub(super) fn back_label(ui: &Ui) -> Block {
+    let c = Theme::of(ui.ctx()).c;
+    let style = TextStyle::new(12.0, 600.0, 1.5);
+    Block::single(ui, texts::pane_back_to_chat(), style, c.muted)
+}
+
+/// The button of [`back_label`], from `at`, the middle of its left side.
+pub(super) fn back_button(ui: &Ui, back: &Block, at: egui::Pos2, id: egui::Id) -> egui::Response {
+    let c = Theme::of(ui.ctx()).c;
+    let rect = Rect::from_min_size(at - vec2(0.0, 13.0), vec2(back.width() + 16.0, 26.0));
+    let response = ui.interact(rect, id, Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, true, texts::pane_back_to_chat())
+    });
+    if response.hovered() {
+        ui.painter().rect_filled(rect, corner(7.0), c.hover);
+    }
+    back.paint_tinted(
+        ui.painter(),
+        rect.min + vec2(8.0, 4.0),
+        response.hovered().then_some(c.text),
+    );
+    response
+}
+
 /// `.lr-button-secondary`: 13px, padding 5 12, the panel fill; disabled
 /// like the shared button, a readable subtle label.
 fn secondary(ui: &mut Ui, at: egui::Pos2, label: &str, enabled: bool, id: egui::Id) -> bool {
@@ -539,31 +565,14 @@ pub fn show(
         let summary = Block::single(ui, texts::search_summary(), style, c.muted);
         summary.paint(ui.painter(), pos2(left, rect.top() + 10.0 + 4.0));
     }
-    let back = Block::single(
-        ui,
-        texts::pane_back_to_chat(),
-        TextStyle::new(12.0, 600.0, 1.5),
-        c.muted,
-    );
+    let back = back_label(ui);
     let back_left = rect.right() - 20.0 - back.width() - 16.0;
     if switch_right.is_some_and(|right| right + 8.0 > back_left) {
         mid += SWITCH / 2.0 + 8.0 + 13.0;
     }
-    let back_rect =
-        Rect::from_min_size(pos2(back_left, mid - 13.0), vec2(back.width() + 16.0, 26.0));
-    let resp = ui.interact(
-        back_rect,
-        egui::Id::unique(("gelabber-search-back", channel)),
-        Sense::click(),
-    );
-    if resp.hovered() {
-        ui.painter().rect_filled(back_rect, corner(7.0), c.hover);
-    }
-    back.paint_tinted(
-        ui.painter(),
-        pos2(back_rect.left() + 8.0, back_rect.top() + 4.0),
-        resp.hovered().then_some(c.text),
-    );
+    let id = egui::Id::unique(("gelabber-search-back", channel));
+    let resp = back_button(ui, &back, pos2(back_left, mid), id);
+    let back_rect = resp.rect;
     if resp.clicked() {
         action = Some(SearchAction::Close);
     }

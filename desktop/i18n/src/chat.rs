@@ -44,6 +44,22 @@ crate::strings! {
     delete_message = "Das lässt sich nicht rückgängig machen." | "This can’t be undone.";
     delete_skip_hint = "Halte Umschalt gedrückt, um diese Frage zu überspringen."
         | "Hold Shift to skip this question.";
+    // Pinned messages (GEL-116).
+    pins_title = "Angepinnte Nachrichten" | "Pinned messages";
+    pins_title_new = "Angepinnte Nachrichten, neu angepinnt" | "Pinned messages, newly pinned";
+    pins_question_title = "Nachricht anpinnen?" | "Pin message?";
+    pins_question = "Alle in dieser Unterhaltung finden sie dann unter „Angepinnte Nachrichten“."
+        | "Everyone in this conversation then finds it under “Pinned messages”.";
+    pins_pin = "Anpinnen" | "Pin";
+    pins_unpin = "Abpinnen" | "Unpin";
+    pins_loading = "Angepinnte Nachrichten werden geladen…" | "Loading pinned messages…";
+    pins_failed = "Die angepinnten Nachrichten konnten nicht geladen werden."
+        | "Couldn’t load the pinned messages.";
+    pins_none = "Hier ist noch keine Nachricht angepinnt." | "No message is pinned here yet.";
+    pins_not_pinned = "Nachricht nicht angepinnt." | "Message not pinned.";
+    pins_not_unpinned = "Nachricht nicht abgepinnt." | "Message not unpinned.";
+    error_pins_full = "Dieser Kanal hat schon 50 angepinnte Nachrichten. Pinne zuerst eine ab."
+        | "This channel already has 50 pinned messages. Unpin one first.";
     delete_failed = "Nachricht nicht gelöscht." | "Message not deleted.";
     unread_messages = "Ungelesene Nachrichten" | "Unread messages";
     unread_notifications_many = "Mehr als 99 ungelesene Benachrichtigungen" | "More than 99 unread notifications";
@@ -78,6 +94,8 @@ crate::strings! {
     menu_view_reactions = "Reaktionen ansehen" | "View reactions";
     menu_copy_text = "Text kopieren" | "Copy text";
     /// The read position goes to just before the message (GEL-225).
+    menu_pin = "Nachricht anpinnen" | "Pin message";
+    menu_unpin = "Nachricht abpinnen" | "Unpin message";
     menu_mark_unread = "Als ungelesen markieren" | "Mark unread";
     menu_report = "Nachricht melden" | "Report message";
     /// To the server's moderators, not the operator (GEL-136).

@@ -114,6 +114,8 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "voice_deafen" => gelabber_i18n::voice::error_deafen_not_changed(),
         "edit" => chat::row_edit_failed(),
         "delete" => chat::delete_failed(),
+        "pin" => chat::pins_not_pinned(),
+        "unpin" => chat::pins_not_unpinned(),
         "react" => chat::reactions_not_saved(),
         "react_remove" => chat::reactions_not_removed(),
         "poll_vote" => polls::vote_failed(),
@@ -377,6 +379,12 @@ pub struct State {
     /// Numbered reads of the list, as for `/notice`.
     pub(crate) scheduled_reads_sent: u64,
     pub(crate) scheduled_read_written: u64,
+    /// The pinned messages by conversation (GEL-116), read anew whenever
+    /// one opens; none from a server that has no pins.
+    pub pins: HashMap<Uuid, Pins>,
+    /// The number of the last read of a conversation's pins: an earlier
+    /// one answered late is dropped.
+    pub(crate) pin_reads: HashMap<Uuid, u64>,
     /// What [`crate::Client::schedule_message`] has on its way, by
     /// conversation, or why the last one failed.
     pub scheduling: HashMap<Uuid, PendingMessage>,
