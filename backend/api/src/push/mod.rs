@@ -78,6 +78,7 @@ use crate::{
     json::Body,
     messages::Message,
     operator::{self, messages::Arrived},
+    previews::urls::unmarked,
     servers::DefaultLevel,
     state::AppState,
 };
@@ -2007,10 +2008,12 @@ pub(crate) async fn excerpt(
 }
 
 /// Tokens of people no longer around as "@Unbekannt", of roles not of the
-/// server as "@unbekannte Rolle", whitespace folded.
+/// server as "@unbekannte Rolle", without line marks and addresses behind
+/// a link's text ([`unmarked`]), whitespace folded.
 fn readable(text: &str, locale: Locale) -> String {
+    let text = unmarked(text);
     let mut out = String::with_capacity(text.len());
-    let mut rest = text;
+    let mut rest = text.as_str();
     while let Some(start) = rest.find("<@") {
         out.push_str(&rest[..start]);
         let after = &rest[start + 2..];
@@ -2280,6 +2283,10 @@ mod tests {
             "hi @Unbekannt !"
         );
         assert_eq!(readable("a <@x> b", Locale::De), "a <@x> b");
+        assert_eq!(
+            readable("## Plan\n1. [Regeln](https://a.example/r)", Locale::De),
+            "Plan Regeln"
+        );
         // GEL-107: a role that is not the server's (any more).
         assert_eq!(
             readable("an <@&0190f7a2-0000-7000-8000-00000000000a>", Locale::De),
