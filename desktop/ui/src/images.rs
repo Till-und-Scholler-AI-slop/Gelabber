@@ -515,11 +515,17 @@ impl Images {
         self.cache.lock().bytes
     }
 
+    /// The text attachment as far as it is known; unlike [`Self::text`]
+    /// this fetches nothing.
+    pub fn peek_text(&self, url: &str) -> Option<TextState> {
+        self.texts.lock().get(url).cloned()
+    }
+
     /// A text attachment as text (`decodeText`); starts fetching it the
     /// first time.
     pub fn text(&self, ctx: &egui::Context, url: &str) -> TextState {
-        if let Some(state) = self.texts.lock().get(url) {
-            return state.clone();
+        if let Some(state) = self.peek_text(url) {
+            return state;
         }
         self.texts.lock().insert(url.to_owned(), TextState::Loading);
         self.loading.fetch_add(1, Ordering::AcqRel);

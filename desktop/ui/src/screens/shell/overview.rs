@@ -28,7 +28,7 @@ use crate::platform::notify::rules as notify_rules;
 use crate::screens::chat::emoji_codes::draft_to_wire;
 use crate::screens::chat::mentions::{self, Member};
 use crate::screens::chat::own_emoji::OwnEmoji;
-use crate::screens::chat::{self, attachments, content, pictures, poll, time};
+use crate::screens::chat::{self, attachments, content, pictures, poll, text_file, time};
 use crate::screens::voice;
 use crate::task::Pending;
 use crate::text::{self, Block, TextStyle};
@@ -304,6 +304,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid) {
     state::with(ui.ctx(), |s| {
         if s.lightbox.is_none() {
             s.lightbox = view;
+        }
+    });
+    let mut view = state::with(ui.ctx(), |s| s.text_view.take());
+    text_file::show(ui.ctx(), app, &mut view);
+    state::with(ui.ctx(), |s| {
+        if s.text_view.is_none() {
+            s.text_view = view;
         }
     });
 
@@ -2008,6 +2015,15 @@ fn media_action(ui: &Ui, app: &AppCtx, action: attachments::MediaAction) {
         // Only the own messages' alt texts and link previews, which the chat
         // edits, and the menu of a message, which a card has not.
         MediaAction::EditAlt { .. } | MediaAction::RemovePreviews(_) | MediaAction::Menu(_) => None,
+        MediaAction::ExpandText(id, on) => {
+            text_file::expand(ui.ctx(), id, on);
+            None
+        }
+        MediaAction::OpenText(att) => {
+            let view = text_file::TextView::new(*att);
+            state::with(ui.ctx(), |s| s.text_view = Some(view));
+            None
+        }
         MediaAction::Audio(id, action) => {
             crate::screens::chat::player::run(app.call, id, action);
             None

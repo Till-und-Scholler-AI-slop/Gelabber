@@ -1,7 +1,7 @@
 use super::actions::{here, jump_to, message_path, open_message_link, react};
 use super::{
     ChatState, Conversation, alt_text, attachments, clipboard, emoji, emoji_usage, gif, mentions,
-    own_emoji, own_emoji::OwnEmoji, row, time_dialog, time_dialog::TimeOutcome,
+    own_emoji, own_emoji::OwnEmoji, row, text_file, time_dialog, time_dialog::TimeOutcome,
 };
 use crate::app::AppCtx;
 use crate::text::{Block, TextStyle};
@@ -493,8 +493,9 @@ pub(super) fn overlays(
             chat.picker = Default::default();
         }
     }
-    // A picture shown large.
+    // A text file or a picture shown large.
     let pane = chat.panes.entry(channel).or_default();
+    text_file::show(&ctx, app, &mut pane.text_view);
     if let Some(from) = attachments::show_lightbox(&ctx, app, &mut pane.lightbox) {
         let place = here(chat, channel, now_t);
         jump_to(chat, client, channel, from.message, Some(place));

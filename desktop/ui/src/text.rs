@@ -438,11 +438,14 @@ impl Block {
         } else {
             self.galley.clone()
         };
+        // From the first row with a glyph: a text may start with empty lines,
+        // and each row is one line box high.
+        let top = galley.rows.first().map_or(0.0, |r| r.pos.y);
         let first_baseline = galley
             .rows
-            .first()
-            .and_then(|r| r.glyphs.first().map(|g| r.pos.y + g.pos.y))
-            .unwrap_or(0.0);
+            .iter()
+            .find_map(|r| r.glyphs.first())
+            .map_or(0.0, |g| top + g.pos.y);
         let baseline = ((top_left.y + self.style.baseline()) * ppp).round() / ppp;
         (
             Pos2::new(x_px.floor() / ppp, baseline - first_baseline),

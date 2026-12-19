@@ -50,6 +50,7 @@ mod start_note;
 mod suggest;
 mod system;
 mod text_commands;
+pub mod text_file;
 pub mod time;
 mod time_dialog;
 
@@ -1318,6 +1319,7 @@ fn overlay_open(ctx: &egui::Context, chat: &ChatState, channel: Uuid) -> bool {
     pane.is_some_and(|p| {
         p.menu.is_some()
             || p.lightbox.is_some()
+            || p.text_view.is_some()
             || p.alt.is_some()
             || p.edit_ui.time.is_some()
             || p.picker.is_some()
@@ -1435,6 +1437,8 @@ mod tests_polls;
 mod tests_schedule;
 #[cfg(test)]
 mod tests_search;
+#[cfg(test)]
+mod tests_text_files;
 #[cfg(test)]
 mod tests_uploads;
 #[cfg(test)]

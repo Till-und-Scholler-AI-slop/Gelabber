@@ -18,6 +18,9 @@ pub enum ModalWidth {
     Wide,
     /// 640px.
     Large,
+    /// 1152px, and as tall as the window leaves: the body gets all of the
+    /// height and scrolls in itself.
+    Page,
 }
 
 impl ModalWidth {
@@ -26,6 +29,7 @@ impl ModalWidth {
             Self::Default => 448.0,
             Self::Wide => 512.0,
             Self::Large => 640.0,
+            Self::Page => 1152.0,
         }
     }
 }
@@ -100,7 +104,8 @@ impl<'a> Modal<'a> {
             ui.painter().rect_filled(screen, 0.0, c.backdrop);
             let width = self.width.px().min(screen.width() - 32.0);
             let max_h = screen.height() - 32.0;
-            let height = last_height.min(max_h);
+            let page = self.width == ModalWidth::Page;
+            let height = if page { max_h } else { last_height.min(max_h) };
             let card = Rect::from_center_size(screen.center(), Vec2::new(width, height));
             let card = super::snap(ctx, card);
             if backdrop.clicked()
@@ -149,26 +154,37 @@ impl<'a> Modal<'a> {
             // The bottom padding scrolls with the body, so a scrolled body shows
             // its content down to the footer, as `.gel-modal__body` does.
             let body_max = (card.top() + max_h - body_top - footer_h - 1.0).max(0.0) + 8.0;
-            ui.scope_builder(UiBuilder::new().max_rect(body_rect), |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt(self.id.with("body"))
-                    .max_height(body_max)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        egui::Frame::NONE
-                            .inner_margin(egui::Margin {
-                                left: 24,
-                                right: 24,
-                                top: 8,
-                                bottom: 24,
-                            })
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                inner = Some(body(ui));
-                            });
-                    });
-                used_bottom = ui.min_rect().bottom().max(body_top + 24.0);
-            });
+            if page {
+                used_bottom = card.bottom() - 1.0 - footer_h;
+                let room = Rect::from_min_max(
+                    pos2(card.left() + 25.0, body_top),
+                    pos2(card.right() - 25.0, used_bottom - 24.0),
+                );
+                ui.scope_builder(UiBuilder::new().max_rect(room), |ui| {
+                    inner = Some(body(ui));
+                });
+            } else {
+                ui.scope_builder(UiBuilder::new().max_rect(body_rect), |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt(self.id.with("body"))
+                        .max_height(body_max)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            egui::Frame::NONE
+                                .inner_margin(egui::Margin {
+                                    left: 24,
+                                    right: 24,
+                                    top: 8,
+                                    bottom: 24,
+                                })
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    inner = Some(body(ui));
+                                });
+                        });
+                    used_bottom = ui.min_rect().bottom().max(body_top + 24.0);
+                });
+            }
             let mut bottom = used_bottom;
             if let Some(footer) = footer {
                 crate::widgets::rule_h(

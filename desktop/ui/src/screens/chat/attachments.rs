@@ -1,12 +1,12 @@
 //! What a message carries besides text (components/Attachments.tsx,
 //! imageBox.ts, download.ts, GifPicker.tsx `GifMessageButton`,
 //! LinkPreviews.tsx; chat.css `.lr-attachments`, `.lr-gif`, `.lr-preview`):
-//! pictures (or the box saying one did not load), text files as a preview
-//! to open, audio with a player (`player`), every other file as a download,
-//! GIFs and link previews, each sized before its image arrives. Video has no
-//! player here: it is a download, as on the web where the browser cannot
-//! play it, and a direct video or audio link (GEL-159) opens in the system
-//! browser.
+//! pictures (or the box saying one did not load), text files as a card with
+//! their first lines (`text_file`), audio with a player (`player`), every
+//! other file as a download, GIFs and link previews, each sized before its
+//! image arrives. Video has no player here: it is a download, as on the web
+//! where the browser cannot play it, and a direct video or audio link
+//! (GEL-159) opens in the system browser.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -20,42 +20,33 @@ use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::icons::{self, Icon};
-use crate::images::{Fit, ImageState, Images, MAX_PIXELS, TextState, cover_uv};
+use crate::images::{Fit, ImageState, Images, MAX_PIXELS, cover_uv};
 use crate::text::{Block, TextStyle};
 use crate::theme::{Colors, Theme, contrast, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
 
 use super::pictures::{self, PICTURE_BOX, UNKNOWN_BOX_HEIGHT};
 use super::player::{self, AudioAction, FilePlayer, VoiceRow};
+use super::text_file::{self, TextCard};
 
-/// `TEXT_PREVIEW_MAX`: larger text files are plain downloads.
-const TEXT_PREVIEW_MAX: i64 = 100 * 1024;
 /// `DOWNLOAD_STARTED_MS`.
 const DOWNLOAD_STARTED: f64 = 4.0;
-/// `.lr-attachment-file` and the text summary: padding 7, a 13px line.
-const FILE_H: f32 = 35.5;
+/// `.lr-attachment-file` and a text card's head: padding 7, a 13px line.
+pub(super) const FILE_H: f32 = 35.5;
 /// What [`FILE_H`] adds to the name's line or lines.
 const FILE_PAD: f32 = FILE_H - 13.0 * 1.5;
 /// How much further in the name of an audio file starts: its button is
 /// wider than the paperclip.
 const PLAYER_INDENT: f32 = 6.0;
-const FILE_STYLE: TextStyle = TextStyle::new(13.0, 600.0, 1.5);
-const SIZE_STYLE: TextStyle = TextStyle::new(11.0, 400.0, 1.5);
-const STATE_STYLE: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
-/// `line-height: 1.45` on the `<pre>`; the `<code>` in it, in another monospace
-/// font, makes each line 19.2px in Chromium.
-const PRE_STYLE: TextStyle = TextStyle::new(12.5, 400.0, 19.2 / 12.5);
+pub(super) const FILE_STYLE: TextStyle = TextStyle::new(13.0, 600.0, 1.5);
+pub(super) const SIZE_STYLE: TextStyle = TextStyle::new(11.0, 400.0, 1.5);
+pub(super) const STATE_STYLE: TextStyle = TextStyle::new(12.0, 400.0, 1.5);
 
 pub fn is_image(content_type: &str) -> bool {
     matches!(
         content_type,
         "image/jpeg" | "image/png" | "image/gif" | "image/webp"
     )
-}
-
-/// `isTextType`.
-pub fn is_text(content_type: &str) -> bool {
-    content_type.starts_with("text/") || content_type == "application/json"
 }
 
 /// `formatSize` ([`crate::rules::format_size`]) of a size the server sent.
@@ -162,6 +153,10 @@ pub enum MediaAction {
     Download { url: String, name: String },
     /// Play, pause or go through an audio file.
     Audio(Uuid, AudioAction),
+    /// Show more of a text file's lines in its card, or fewer again.
+    ExpandText(Uuid, bool),
+    /// Open a text file large.
+    OpenText(Box<Attachment>),
     /// Take every link preview off this message, for good.
     RemovePreviews(Uuid),
 }
@@ -363,31 +358,15 @@ pub fn take_download_errors(ctx: &egui::Context) -> Vec<String> {
     std::mem::take(&mut *download_errors(ctx).lock())
 }
 
-/// What the attachments remember between frames: open text previews, and
-/// when a download link was last pressed.
+/// What the attachments remember between frames: when a download link was
+/// last pressed, and what plays.
 #[derive(Default)]
 struct Shown {
-    open: HashMap<Uuid, bool>,
     started: HashMap<Uuid, f64>,
     /// GIF messages the reader started or stopped (`chosen`).
     gifs: HashMap<Uuid, bool>,
     /// Animated preview pictures the reader started or stopped (GEL-159).
     pictures: HashMap<egui::Id, bool>,
-    /// How far each open text preview is scrolled.
-    scroll: HashMap<Uuid, Vec2>,
-    /// The text preview under the pointer and the frame it was drawn in.
-    wheel: Option<(Rect, bool, bool, u64)>,
-}
-
-/// Whether a text preview under `pointer` takes a wheel of `delta_y`:
-/// it scrolls until its end, then the list does (scroll chaining).
-pub fn takes_wheel(ctx: &egui::Context, pointer: Pos2, delta_y: f32) -> bool {
-    let frame = ctx.cumulative_frame_nr();
-    shown(ctx).lock().wheel.is_some_and(|(rect, up, down, f)| {
-        f + 1 >= frame
-            && rect.contains(pointer)
-            && ((delta_y > 0.0 && up) || (delta_y < 0.0 && down))
-    })
 }
 
 fn shown(ctx: &egui::Context) -> Arc<Mutex<Shown>> {
@@ -449,7 +428,7 @@ enum Piece {
     },
     File(Box<FilePiece>),
     Voice(Box<VoiceRow>),
-    Text(Box<TextPiece>),
+    Text(Box<TextCard>),
 }
 
 struct Cell {
@@ -471,24 +450,6 @@ struct FilePiece {
     label: String,
     /// Plays it; the name is the download.
     player: Option<FilePlayer>,
-}
-
-struct TextPiece {
-    att: Attachment,
-    name: Block,
-    size: Block,
-    upload: Option<Upload>,
-    width: f32,
-    open: bool,
-    body: TextBody,
-}
-
-enum TextBody {
-    Closed,
-    /// "Vorschau wird geladen…" or "Vorschau nicht verfügbar." with the link.
-    State(Block, bool),
-    /// The text (at most 320 high, scrolling) and "Herunterladen".
-    Text(Block, f32),
 }
 
 /// Laid-out attachments: pieces at y offsets inside a column.
@@ -627,7 +588,6 @@ pub fn layout(
             },
         );
     }
-    let state = shown(ui.ctx());
     for a in attachments.iter().filter(|a| !is_image(&a.content_type)) {
         let upload = upload_of(a).and_then(|state| Upload::layout(ui, state, c.muted));
         if let Some(voice) = &a.voice
@@ -641,69 +601,9 @@ pub fn layout(
             );
             continue;
         }
-        if is_text(&a.content_type) && a.size <= TEXT_PREVIEW_MAX {
-            let name = Block::single(ui, &a.filename, FILE_STYLE, c.text);
-            let size = Block::single(ui, &format_size(a.size), SIZE_STYLE, c.muted);
-            let open = state.lock().open.get(&a.id).copied().unwrap_or(false);
-            let width = width.min(560.0);
-            let inner = width - 2.0 - 24.0;
-            let body = if !open {
-                TextBody::Closed
-            } else {
-                match (a.id.is_nil(), images.text(ui.ctx(), &attachment_url(a.id))) {
-                    (false, TextState::Ready(text)) => {
-                        let mut format = PRE_STYLE.format(c.text);
-                        format.font_id = egui::FontId::new(12.5, crate::fonts::mono_family());
-                        format.line_height = Some(PRE_STYLE.line_px());
-                        let mut job = egui::text::LayoutJob::single_section(
-                            text.trim_end_matches('\n').to_owned(),
-                            format,
-                        );
-                        job.wrap.max_width = f32::INFINITY;
-                        let block = Block::new(ui, job, PRE_STYLE);
-                        let shown_h = block.height().min(320.0 - 20.0);
-                        TextBody::Text(block, shown_h)
-                    }
-                    (false, TextState::Failed) => TextBody::State(
-                        Block::wrapped(
-                            ui,
-                            texts::attachment_preview_failed(),
-                            STATE_STYLE,
-                            c.muted,
-                            inner,
-                        ),
-                        true,
-                    ),
-                    _ => TextBody::State(
-                        Block::wrapped(
-                            ui,
-                            texts::attachment_preview_loading(),
-                            STATE_STYLE,
-                            c.muted,
-                            inner,
-                        ),
-                        false,
-                    ),
-                }
-            };
-            let body_h = match &body {
-                TextBody::Closed => 0.0,
-                TextBody::State(block, _) => 6.0 + block.height() + 8.0,
-                TextBody::Text(_, shown_h) => 1.0 + 10.0 + shown_h + 10.0 + 6.0 + 18.0 + 8.0,
-            };
-            push(
-                &mut pieces,
-                FILE_H + body_h,
-                Piece::Text(Box::new(TextPiece {
-                    att: a.clone(),
-                    name,
-                    size,
-                    upload,
-                    width,
-                    open,
-                    body,
-                })),
-            );
+        if text_file::previews(a) {
+            let card = TextCard::layout(ui, images, a, width);
+            push(&mut pieces, card.size().y, Piece::Text(Box::new(card)));
             continue;
         }
         let started = download_started(ui.ctx(), a.id);
@@ -1182,7 +1082,7 @@ fn paint_upload_badge(ui: &Ui, rect: Rect, state: Option<UploadState>) {
 }
 
 /// `role="status"`: the words are read out (and found by tests).
-fn status(ui: &Ui, rect: Rect, text: &str) {
+pub(super) fn status(ui: &Ui, rect: Rect, text: &str) {
     let id = egui::Id::unique((
         "gelabber-attachment-status",
         text,
@@ -1194,7 +1094,7 @@ fn status(ui: &Ui, rect: Rect, text: &str) {
 }
 
 /// Icon, name and size (and the upload state) of a file line.
-fn paint_file_line(
+pub(super) fn paint_file_line(
     ui: &Ui,
     rect: Rect,
     icon: Icon,
@@ -1380,11 +1280,13 @@ impl Media {
                         action = Some(a);
                     }
                 }
-                Piece::Text(piece) => {
+                Piece::Text(card) => {
                     let at = pos2(origin.x, top);
-                    if let Some(a) = paint_text(ui, piece, at, id.with(("text", n)), text) {
+                    if let Some(a) = card.paint(ui, images, at, id.with(("text", n)), text) {
                         action = Some(a);
                     }
+                    let rect = Rect::from_min_size(at, card.size());
+                    action = file_menu(ui, rect, card.att()).or(action);
                 }
             }
         }
@@ -1453,137 +1355,6 @@ fn paint_file(ui: &Ui, file: &FilePiece, at: Pos2, id: egui::Id) -> Option<Media
         action = Some(MediaAction::download(att));
     }
     file_menu(ui, row, att).or(action)
-}
-
-/// `AttachmentText`: a `<details>` whose summary is the file line; open,
-/// the text (or its state) and "Herunterladen". The file's text is a
-/// `<pre>`: selectable, added to `text`.
-fn paint_text(
-    ui: &mut Ui,
-    piece: &TextPiece,
-    at: Pos2,
-    id: egui::Id,
-    text: &mut Option<egui::Response>,
-) -> Option<MediaAction> {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let body_h = match &piece.body {
-        TextBody::Closed => 0.0,
-        TextBody::State(block, _) => 6.0 + block.height() + 8.0,
-        TextBody::Text(_, shown_h) => 1.0 + 10.0 + shown_h + 10.0 + 6.0 + 18.0 + 8.0,
-    };
-    let rect = Rect::from_min_size(at, vec2(piece.width, FILE_H + body_h));
-    ui.painter().rect(
-        rect,
-        corner(7.0),
-        c.panel,
-        Stroke::new(1.0, c.border),
-        StrokeKind::Inside,
-    );
-    let summary = Rect::from_min_size(at, vec2(piece.width, FILE_H));
-    let response = ui.interact(summary, id.with("summary"), Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::DisclosureTriangle, true, &piece.att.filename)
-    });
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    if response.clicked() {
-        shown(ui.ctx())
-            .lock()
-            .open
-            .insert(piece.att.id, !piece.open);
-        // A clicked `<summary>` keeps the focus: its row looks hovered.
-        response.request_focus();
-        ui.ctx().request_repaint();
-    }
-    paint_file_line(
-        ui,
-        summary,
-        Icon::Paperclip,
-        &piece.name,
-        &piece.size,
-        piece.upload.as_ref(),
-    );
-    let mut action = None;
-    let link = |ui: &mut Ui, pos: Pos2, action: &mut Option<MediaAction>| {
-        let started = download_started(ui.ctx(), piece.att.id);
-        let label = if started {
-            texts::attachment_download_started()
-        } else {
-            texts::attachment_download()
-        };
-        let block = Block::single(ui, label, STATE_STYLE, c.muted);
-        let r = Rect::from_min_size(pos, block.size());
-        let response = ui.interact(r, id.with("download"), Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, label));
-        block.paint(ui.painter(), r.min);
-        if response.hovered() && !started {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if response.clicked() && start_download(ui.ctx(), piece.att.id) {
-            *action = Some(MediaAction::download(&piece.att));
-        }
-    };
-    match &piece.body {
-        TextBody::Closed => {}
-        TextBody::State(block, failed) => {
-            let p = pos2(at.x + 1.0 + 12.0, summary.bottom() + 6.0);
-            block.paint(ui.painter(), p);
-            if *failed {
-                // "Vorschau nicht verfügbar. " and the link on its line.
-                let space = Block::single(ui, " ", STATE_STYLE, c.muted).width();
-                link(ui, pos2(p.x + block.width() + space, p.y), &mut action);
-            }
-        }
-        TextBody::Text(block, shown_h) => {
-            let line = summary.bottom();
-            ui.painter().rect_filled(
-                Rect::from_min_size(pos2(at.x + 1.0, line), vec2(piece.width - 2.0, 1.0)),
-                0.0,
-                c.border,
-            );
-            let pre = Rect::from_min_size(
-                pos2(at.x + 1.0, line + 1.0),
-                vec2(piece.width - 2.0, 10.0 + shown_h + 10.0),
-            );
-            // The text scrolls both ways inside its box (`overflow: auto`).
-            let seen = vec2(pre.width() - 24.0, *shown_h);
-            let max = (block.size() - seen).max(Vec2::ZERO);
-            let state = shown(ui.ctx());
-            let mut offset = state
-                .lock()
-                .scroll
-                .get(&piece.att.id)
-                .copied()
-                .unwrap_or_default();
-            if ui.rect_contains_pointer(pre) {
-                let delta = ui.input(|i| i.smooth_scroll_delta);
-                let next = (offset - delta).clamp(Vec2::ZERO, max);
-                if next != offset {
-                    offset = next;
-                    ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
-                }
-                state.lock().wheel = Some((
-                    pre,
-                    offset.y > 0.0,
-                    offset.y < max.y,
-                    ui.ctx().cumulative_frame_nr(),
-                ));
-            }
-            state.lock().scroll.insert(piece.att.id, offset.min(max));
-            let lines = crate::text::selectable_in(
-                ui,
-                block,
-                id.with("preview"),
-                pos2(pre.left() + 12.0, pre.top() + 10.0) - offset,
-                pre,
-            );
-            crate::text::join(text, lines);
-            link(ui, pos2(at.x + 1.0 + 12.0, pre.bottom() + 6.0), &mut action);
-        }
-    }
-    file_menu(ui, rect, &piece.att).or(action)
 }
 
 /// The largest zoom, as a multiple of the picture's actual size.
@@ -3418,70 +3189,6 @@ mod tests {
         });
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(errors[0].starts_with("Datei nicht heruntergeladen."));
-    }
-
-    #[test]
-    fn a_long_text_preview_scrolls() {
-        let id = Uuid::from_u128(7);
-        let path: &'static str = Box::leak(attachment_url(id).into_boxed_str());
-        let text: String = (1..=60).map(|n| format!("Zeile {n}\n")).collect();
-        let origin = crate::images::tests::serve(vec![(path, text.into_bytes())]);
-        let images = Images::new(gelabber_client::Client::new(&origin).expect("client"));
-        let drawn = images.clone();
-        let file = Attachment {
-            size: 600,
-            ..attachment(7, "log.txt", "text/plain")
-        };
-        let mut harness = egui_kittest::Harness::builder()
-            .with_size(egui::vec2(700.0, 500.0))
-            .build_ui(move |ui| {
-                crate::fonts::install(ui.ctx());
-                crate::theme::set(ui.ctx(), Theme::dark());
-                shown(ui.ctx()).lock().open.insert(id, true);
-                if let Some(media) = layout(
-                    ui,
-                    &drawn,
-                    player::tests::no_call(),
-                    std::slice::from_ref(&file),
-                    600.0,
-                    None,
-                    None,
-                ) {
-                    let mut text = None;
-                    let _ = media.paint(
-                        ui,
-                        &drawn,
-                        pos2(10.0, 10.0),
-                        egui::Id::unique("t"),
-                        &mut text,
-                    );
-                }
-            });
-        settle(&mut harness, &images);
-        assert!(matches!(
-            images.text(&harness.ctx, path),
-            TextState::Ready(_)
-        ));
-        let offset = |h: &egui_kittest::Harness<'_>| shown(&h.ctx).lock().scroll.get(&id).copied();
-        assert_eq!(offset(&harness), Some(Vec2::ZERO));
-        harness.event(egui::Event::PointerMoved(pos2(100.0, 150.0)));
-        for _ in 0..10 {
-            harness.event(egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                delta: vec2(0.0, -200.0),
-                phase: egui::TouchPhase::Move,
-                source: egui::MouseWheelSource::Unknown,
-                modifiers: egui::Modifiers::NONE,
-            });
-            harness.step();
-        }
-        harness.run_steps(30);
-        // 60 lines of 19.2 in a 300 high box: scrolled to its end, no further.
-        let y = offset(&harness).expect("scrolled").y;
-        assert!((y - (60.0 * 19.2 - 300.0)).abs() < 20.0, "{y}");
-        // The list under it gets the wheel back at the end.
-        assert!(!takes_wheel(&harness.ctx, pos2(100.0, 150.0), -10.0));
-        assert!(takes_wheel(&harness.ctx, pos2(100.0, 150.0), 10.0));
     }
 
     /// Lays out `attachments` once, on the first frame: nothing has loaded.
