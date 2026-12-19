@@ -292,6 +292,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                 },
             ),
             ChatRequest::Profile { user } => open_user(&ctx, user),
+            ChatRequest::Member { server, user } => open_member(&ctx, server, user),
             ChatRequest::Report {
                 message,
                 author,

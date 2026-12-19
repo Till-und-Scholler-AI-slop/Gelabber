@@ -922,6 +922,18 @@ fn menu_entries_follow_what_was_clicked() {
         ),
         [Reply, CopyText, CopyMessageLink, MarkUnread, Report]
     );
+    // "Reaktionen ansehen" once someone reacted (GEL-100).
+    assert_eq!(
+        menu_entries(
+            &on(None, None),
+            MenuRights {
+                edit: true,
+                reactions: true,
+                ..text
+            }
+        ),
+        [Edit, ViewReactions, CopyText, CopyMessageLink]
+    );
 }
 
 /// Keeps what was copied for [`copied`] instead of the system clipboard.
@@ -1921,6 +1933,7 @@ fn moderators_take_reactions_off_from_the_chip() {
             .get_by_label("🎉: 2 Reaktionen, du hast reagiert")
             .click_secondary();
         wait_for_label(&mut harness, "Alle 🎉-Reaktionen entfernen");
+        harness.get_by_label("Reaktionen ansehen");
         // The people who reacted, I as "Du"; not the message's menu.
         harness.get_by_label("Mia");
         harness.get_by_label("Du");

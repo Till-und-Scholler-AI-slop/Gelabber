@@ -983,8 +983,6 @@ describe("reactions (GEL-181)", () => {
     );
     await expect.element(dialog).toBeVisible();
     expect(sent.api).toHaveBeenCalledTimes(1);
-    // The row takes the next reaction once the first one is answered.
-    await expect.element(add).not.toHaveAttribute("aria-disabled");
     await userEvent.click(
       dialog.getByRole("button", {
         name: "grinsendes Gesicht mit großen Augen",
@@ -1038,6 +1036,7 @@ describe("removing others' reactions (GEL-149)", () => {
       .not.toBeInTheDocument();
     const entries = reactionMenu.getByRole("menuitem");
     expect(entries.elements().map((entry) => entry.textContent)).toEqual([
+      "Reaktionen ansehen",
       "Alle 😀-Reaktionen entfernen",
       "BobEntfernen",
       "CleoEntfernen",

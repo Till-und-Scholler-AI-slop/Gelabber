@@ -74,6 +74,20 @@ describe("message action sheet", () => {
     expect(html).not.toContain("<hr");
   });
 
+  it("offers Reaktionen ansehen before copying where someone reacted (GEL-100)", () => {
+    const html = renderToStaticMarkup(
+      <MessageActionItems
+        actions={{ reply: noop, viewReactions: noop, copy: noop }}
+        onDone={noop}
+      />,
+    );
+    expect(labels(html)).toEqual([
+      "Antworten",
+      "Reaktionen ansehen",
+      "Text kopieren",
+    ]);
+  });
+
   it("marks a reaction already given as one to take back", () => {
     const html = renderToStaticMarkup(
       <MessageActionItems

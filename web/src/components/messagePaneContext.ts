@@ -28,6 +28,12 @@ export const BanAuthor = createContext<
   ((author: { id: string; name: string }) => void) | null
 >(null);
 
+/** Opens the profile card of someone of the conversation (GEL-100); none
+ * outside a pane. */
+export const OpenProfile = createContext<((userId: string) => void) | null>(
+  null,
+);
+
 /** What a row that is not sent yet offers besides "Verwerfen". */
 export type AttemptActions = {
   retry: (attempt: SendAttempt) => void;

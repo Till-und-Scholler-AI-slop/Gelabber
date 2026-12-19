@@ -166,6 +166,9 @@ pub struct PaneState {
     /// "Umfrage beenden?" is asked for this poll (GEL-90).
     pub confirm_end_poll: Option<Uuid>,
     pub poll_voters: Option<super::poll_dialogs::Voters>,
+    /// "Reaktionen ansehen" (GEL-100): the message and the emoji whose
+    /// people show.
+    pub reactors: Option<(Uuid, String)>,
     pub revealed: HashMap<Uuid, HashSet<usize>>,
     pub copied: Option<(Uuid, usize, bool, f64)>,
     /// My optimistic reaction votes: (message, emoji) → (add, since).
@@ -551,11 +554,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
     let m: &Message = &item.msg;
     let mine = m.author.id == input.me;
     let edited = snap.editing.as_ref().filter(|(id, _)| *id == m.id);
-    let intent = snap
-        .intents
-        .iter()
-        .find(|((id, _), _)| *id == m.id)
-        .map(|((_, e), (add, _))| (e.as_str(), *add));
+    let votes = reactions::votes(&snap.intents, m.id);
     RowCx {
         msg: m,
         continued: item.continued,
@@ -580,7 +579,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
             .map(|(_, i, ok, _)| (i, ok)),
         images: input.images,
         call: input.call,
-        reactions: reactions::displayed(&m.reactions, input.me, intent, input.own.list),
+        reactions: reactions::displayed(&m.reactions, input.me, &votes, input.own.list),
         poll: input.state.shown_poll(m),
         edit: edited.map(|(_, text)| {
             let names = Names {

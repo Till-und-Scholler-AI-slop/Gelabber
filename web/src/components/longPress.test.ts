@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  DOUBLE_TAP_MS,
+  doubleTapGesture,
   isChromeLongPress,
   LONG_PRESS_MS,
   longPressGesture,
@@ -125,5 +127,60 @@ describe("long press gesture", () => {
     gesture.down({ ...finger, pointerType: "mouse" });
     vi.advanceTimersByTime(LONG_PRESS_MS);
     expect(pressed).not.toHaveBeenCalled();
+  });
+});
+
+describe("double tap gesture", () => {
+  const finger = { pointerType: "touch", isPrimary: true, x: 10, y: 10 };
+  function setup() {
+    const gesture = doubleTapGesture();
+    /** A finger down for 50 ms; it also leaves, as after every lift. */
+    const tap = (at: number, over: Partial<typeof finger> = {}) => {
+      gesture.down({ ...finger, ...over, at });
+      const double = gesture.up(at + 50);
+      gesture.stop();
+      return double;
+    };
+    return { gesture, tap };
+  }
+
+  it("is two quick taps on one spot, and four are two of them", () => {
+    const { tap } = setup();
+    expect([tap(0), tap(200), tap(400), tap(600)]).toEqual([
+      false,
+      true,
+      false,
+      true,
+    ]);
+  });
+
+  it("leaves two slow taps and two in different places alone", () => {
+    const { tap } = setup();
+    tap(0);
+    expect(tap(50 + DOUBLE_TAP_MS + 1)).toBe(false);
+    tap(5000);
+    expect(tap(5200, { y: 80 })).toBe(false);
+  });
+
+  it("is no double tap when the second finger rests, as for a long press", () => {
+    const { gesture, tap } = setup();
+    tap(0);
+    gesture.down({ ...finger, at: 200 });
+    expect(gesture.up(200 + LONG_PRESS_MS)).toBe(false);
+    expect(tap(200 + LONG_PRESS_MS + 100)).toBe(false);
+  });
+
+  it("is no double tap after a scroll, with a second finger or a mouse", () => {
+    const { gesture, tap } = setup();
+    tap(0);
+    gesture.down({ ...finger, at: 100 });
+    gesture.move({ x: 10, y: 40 });
+    expect(gesture.up(150)).toBe(false);
+    expect(tap(200)).toBe(false);
+    tap(5000);
+    expect(tap(5100, { isPrimary: false })).toBe(false);
+    expect(tap(5200)).toBe(false);
+    tap(9000, { pointerType: "mouse" });
+    expect(tap(9200, { pointerType: "mouse" })).toBe(false);
   });
 });

@@ -13,6 +13,7 @@ import {
   displayedReactions,
   reactionMutationOptions,
   reactorNames,
+  reactorsOf,
   removalMutationOptions,
 } from "./reactions.ts";
 import type { Message, MessagePage } from "./types.ts";
@@ -115,29 +116,48 @@ describe("separate reaction intent overlay", () => {
     const original = structuredClone(canonical);
     const s = takeStamp()!;
     expect(
-      displayedReactions(canonical, "me", { emoji: "❤️", add: true, scope: s }),
+      displayedReactions(canonical, "me", [
+        { emoji: "❤️", add: true, scope: s },
+      ]),
     ).toEqual([
       { emoji: "❤️", user_ids: ["other", "me"] },
       { emoji: "👍", user_ids: ["me", "other"] },
     ]);
     expect(
-      displayedReactions(canonical, "me", {
-        emoji: "👍",
-        add: false,
-        scope: s,
-      }),
+      displayedReactions(canonical, "me", [
+        {
+          emoji: "👍",
+          add: false,
+          scope: s,
+        },
+      ]),
     ).toEqual([
       { emoji: "❤️", user_ids: ["other"] },
       { emoji: "👍", user_ids: ["other"] },
     ]);
     expect(canonical).toEqual(original);
     expect(
-      displayedReactions(canonical, "new-account", {
-        emoji: "❤️",
-        add: true,
-        scope: s,
-      }),
+      displayedReactions(canonical, "new-account", [
+        {
+          emoji: "❤️",
+          add: true,
+          scope: s,
+        },
+      ]),
     ).toEqual(canonical);
+  });
+  it("shows several votes on their way at once, the last on an emoji (GEL-100)", () => {
+    const scope = takeStamp()!;
+    expect(
+      displayedReactions([{ emoji: "👍", user_ids: ["other"] }], "me", [
+        { emoji: "👍", add: true, scope },
+        { emoji: "🎉", add: true, scope },
+        { emoji: "👍", add: false, scope },
+      ]),
+    ).toEqual([
+      { emoji: "👍", user_ids: ["other"] },
+      { emoji: "🎉", user_ids: ["me"] },
+    ]);
   });
   it("a moderator's removal hides another user's vote or the whole emoji at once (GEL-149)", () => {
     const canonical = [
@@ -360,6 +380,19 @@ describe("separate reaction intent overlay", () => {
       }),
     ).rejects.toHaveProperty("name", "AbortError");
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("reactors of one emoji", () => {
+  it("are everyone who reacted, former members without a name (GEL-100)", () => {
+    const lena = { id: "l", name: "Lena", avatar_url: "/lena.png" };
+    const tom = { id: "t", name: "Tom" };
+    expect(reactorsOf(["t", "gone", "l", "gone-too"], [lena, tom])).toEqual([
+      { id: "t", member: tom },
+      { id: "gone", member: undefined },
+      { id: "l", member: lena },
+      { id: "gone-too", member: undefined },
+    ]);
   });
 });
 

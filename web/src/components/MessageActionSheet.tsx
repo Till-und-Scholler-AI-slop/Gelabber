@@ -14,6 +14,7 @@ import {
   PlusIcon,
   ReplyIcon,
   ShieldIcon,
+  SmileIcon,
   TrashIcon,
   UnreadIcon,
 } from "./Icons.tsx";
@@ -30,6 +31,8 @@ export type MessageActions = {
   react?: (emoji: string) => void;
   /** The full emoji picker. */
   moreReactions?: () => void;
+  /** Who reacted with what (GEL-100): only where someone did. */
+  viewReactions?: () => void;
   /** `quiet` with Shift held: the reply starts without mentioning the
    * author (GEL-228). */
   reply?: (quiet: boolean) => void;
@@ -55,7 +58,7 @@ const toast = ({ text, failed }: Copied) =>
 
 /**
  * The entries: a row of quick reactions, what the pressed picture offers
- * (`image`, GEL-132), then reply, edit, copy the text
+ * (`image`, GEL-132), then reply, edit, view the reactions, copy the text
  * and the link, mark unread, then flag, report, ban the author and delete
  * last. `mine`
  * marks the reactions the viewer already gave; picking one of those takes it
@@ -169,6 +172,11 @@ export function MessageActionItems({
         t("row.replyHint"),
       )}
       {row(t("row.edit"), <PencilIcon size={18} />, actions.edit)}
+      {row(
+        t("menu.viewReactions"),
+        <SmileIcon size={18} />,
+        actions.viewReactions,
+      )}
       {row(t("menu.copyText"), <CopyIcon size={18} />, actions.copy)}
       {row(
         image ? t("menu.copyMessageLink") : t("link.copy"),
