@@ -1,8 +1,8 @@
-//! Private account read positions and scoped PostgreSQL full-text search.
+//! Private account read positions and the context around a message.
 
 use axum::{
     Router,
-    extract::{Query, State},
+    extract::State,
     response::Json,
     routing::{get, put},
 };
@@ -11,10 +11,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
-use super::{
-    Bound, Message, MessagePage, MessageRow, messaging_channel, resolve_bound, validate,
-    written_from,
-};
+use super::{Message, MessageRow, messaging_channel, written_from};
 use crate::{
     attachments,
     auth::session::{CurrentSession, CurrentUser},
@@ -38,7 +35,6 @@ pub(super) fn router() -> Router<AppState> {
         .route("/api/messages/read-all", put(mark_all_read))
         .route("/api/channels/{id}/unread", put(mark_unread))
         .route("/api/messages/read-restore", put(restore_read))
-        .route("/api/channels/{id}/messages/search", get(search))
         .route(
             "/api/channels/{id}/messages/{message_id}/context",
             get(context),
@@ -676,80 +672,6 @@ const READ_ALL_ATTEMPTS: u32 = 3;
 fn raced(err: &sqlx::Error) -> bool {
     // 23503 foreign_key_violation, 40P01 deadlock_detected.
     matches!(err, sqlx::Error::Database(db) if matches!(db.code().as_deref(), Some("23503" | "40P01")))
-}
-
-#[derive(Deserialize)]
-struct SearchParams {
-    // Optional so that a missing `q` is a field error, not axum's plain 400.
-    q: Option<String>,
-    before: Option<String>,
-    limit: Option<i64>,
-}
-
-async fn search(
-    State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
-    Id(channel_id): Id,
-    Query(params): Query<SearchParams>,
-) -> Result<Json<MessagePage>, ApiError> {
-    let access = messaging_channel(&state.db, channel_id, user.id).await?;
-    let mut fields = FieldErrors::new();
-    let q = params.q.as_deref().unwrap_or_default().trim();
-    if q.is_empty() {
-        fields.insert("q", "required");
-    } else if q.chars().count() > 200 {
-        fields.insert("q", "too_long");
-    } else if q.chars().any(char::is_control) {
-        // Postgres refuses NUL in text, which would answer 500.
-        fields.insert("q", "invalid");
-    }
-    let limit = validate::limit(params.limit, &mut fields);
-    let before = validate::cursor(params.before.as_deref(), "before", &mut fields);
-    validate::finish(fields)?;
-    let limit = limit.expect("validated limit");
-    let bound = if let Some(cursor) = before {
-        Some(resolve_bound(&state.db, channel_id, cursor, Bound::Before, "before").await?)
-    } else {
-        None
-    };
-    // By the text the caller reads: an author who edited a message for
-    // themselves (GEL-21) finds their own text, not the one others read.
-    let rows: Vec<MessageRow> = sqlx::query_as(concat!(
-        "SELECT ",
-        message_columns!("6"),
-        " FROM messages m JOIN users u ON u.id=m.author_id
-        WHERE m.channel_id=$1
-          AND ((to_tsvector('simple',m.content) @@ websearch_to_tsquery('simple',$2)
-                AND (m.sender_only_content IS NULL OR m.author_id<>$6))
-            OR (m.sender_only_content IS NOT NULL AND m.author_id=$6
-                AND to_tsvector('simple',m.sender_only_content) @@ websearch_to_tsquery('simple',$2)))
-          AND ($3::timestamptz IS NULL OR (m.created_at,m.id)<($3,$4))
-          AND (NOT m.sender_only OR m.author_id=$6)
-          AND ",
-        written_from!("7"),
-        "
-        ORDER BY m.created_at DESC,m.id DESC LIMIT $5"
-    ))
-    .bind(channel_id)
-    .bind(q)
-    .bind(bound.map(|b| b.0))
-    .bind(bound.map(|b| b.1))
-    .bind(limit + 1)
-    .bind(user.id)
-    .bind(access.history_from())
-    .fetch_all(&state.db)
-    .await?;
-    let has_more = rows.len() as i64 > limit;
-    let mut messages: Vec<Message> = rows
-        .into_iter()
-        .take(limit as usize)
-        .map(Message::from)
-        .collect();
-    messages.reverse();
-    attachments::for_messages(&state.db, &mut messages).await?;
-    super::replies::for_messages(&state.db, &mut messages, Some(access.reader(user.id))).await?;
-    crate::previews::for_messages(&state.db, &mut messages).await?;
-    Ok(Json(MessagePage { messages, has_more }))
 }
 
 #[derive(Serialize)]

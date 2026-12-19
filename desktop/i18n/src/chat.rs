@@ -349,6 +349,12 @@ crate::strings! {
     // Search in a conversation, and a found message in its context.
     search_label = "Nachrichten suchen" | "Search messages";
     search_summary = "Treffer in dieser Unterhaltung" | "Results in this conversation";
+    /// The switch above the hits: a server's whole or the open channel.
+    search_this_server = "Dieser Server" | "This server";
+    search_this_channel = "Dieser Kanal" | "This channel";
+    /// The same in a DM.
+    search_all_dms = "Alle Direktnachrichten" | "All DMs";
+    search_this_conversation = "Diese Unterhaltung" | "This conversation";
     search_running = "Suche läuft…" | "Searching…";
     search_failed = "Die Suche konnte nicht geladen werden." | "Couldn’t load the search.";
     search_none = "Keine Nachrichten gefunden." | "No messages found.";
@@ -1066,6 +1072,14 @@ pub fn search_hit_label(name: &str, text: &str) -> String {
     match get() {
         Locale::De => format!("Zur Nachricht von {name}: {text}"),
         Locale::En => format!("Go to the message from {name}: {text}"),
+    }
+}
+
+/// [`search_hit_label`] with the channel or DM the hit is in.
+pub fn search_hit_label_in(name: &str, place: &str, text: &str) -> String {
+    match get() {
+        Locale::De => format!("Zur Nachricht von {name} in {place}: {text}"),
+        Locale::En => format!("Go to the message from {name} in {place}: {text}"),
     }
 }
 

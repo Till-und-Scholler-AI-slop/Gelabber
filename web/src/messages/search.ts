@@ -32,15 +32,33 @@ export function messageContext(
   });
 }
 
+/** Where a search looks: one conversation, a server's channels the reader
+ * sees, or all their DMs (GEL-137). */
+export type SearchScope =
+  | { in: "channel"; channelId: string }
+  | { in: "server"; serverId: string }
+  | { in: "dms" };
+
+function searchPath(scope: SearchScope): string {
+  switch (scope.in) {
+    case "channel":
+      return `/channels/${scope.channelId}/messages/search`;
+    case "server":
+      return `/servers/${scope.serverId}/messages/search`;
+    case "dms":
+      return "/dms/messages/search";
+  }
+}
+
 export function searchMessages(
-  channelId: string,
+  scope: SearchScope,
   q: string,
   before?: string,
   signal?: AbortSignal,
 ) {
   const params = new URLSearchParams({ q, limit: "25" });
   if (before) params.set("before", before);
-  return api<unknown>(`/channels/${channelId}/messages/search?${params}`, {
-    signal,
-  }).then(wholePage);
+  return api<unknown>(`${searchPath(scope)}?${params}`, { signal }).then(
+    wholePage,
+  );
 }

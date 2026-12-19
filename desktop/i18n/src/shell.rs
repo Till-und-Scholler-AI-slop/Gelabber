@@ -149,6 +149,8 @@ crate::strings! {
     shortcuts_switcher = "Server, Kanal oder Unterhaltung öffnen"
         | "Open a server, channel or conversation";
     shortcuts_search = "In der Unterhaltung suchen" | "Search the conversation";
+    shortcuts_search_wide = "Auf dem Server oder in allen Direktnachrichten suchen"
+        | "Search the server or all direct messages";
     shortcuts_channel_list = "Kanalliste ein- oder ausblenden" | "Show or hide the channel list";
     shortcuts_channel = "Vorheriger oder nächster Kanal" | "Previous or next channel";
     shortcuts_unread_channel = "Vorheriger oder nächster ungelesener Kanal"

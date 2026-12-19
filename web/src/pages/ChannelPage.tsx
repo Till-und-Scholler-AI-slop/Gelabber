@@ -5,7 +5,7 @@ import {
   NO_SERVER_EMOJI,
   ServerEmojiContext,
 } from "../components/serverEmojiContext.ts";
-import { useParams } from "@tanstack/react-router";
+import { useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { useUserId } from "../auth/scope.ts";
@@ -42,9 +42,11 @@ import { VoiceRoomPart } from "../voice/voiceRoomPart.ts";
 import { LiveHint } from "../voice/LiveHint.tsx";
 import { conversationPath } from "../messages/appLinks.ts";
 import { channelOptions } from "../messages/channelLinks.ts";
+import type { WideSearch } from "../messages/MessageSearch.tsx";
 import { mentionRoles } from "../messages/mentions.ts";
 import { peekMessageJump, useMessageJump } from "../messages/messageJump.ts";
 import { channelPlace, usePlaceTitle } from "../messages/unreadIndicators.ts";
+import { channelTag, chatHash } from "../servers/overview.ts";
 import { channelStart, type ChannelStart } from "../servers/channelStart.ts";
 import { promptInvite } from "../servers/invitePrompt.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
@@ -300,6 +302,23 @@ function TextChat({
   const [banning, setBanning] = useState<{ id: string; name: string } | null>(
     null,
   );
+  const navigate = useNavigate();
+  const wideSearch: WideSearch = {
+    scope: { in: "server", serverId: server.id },
+    place: (message) => {
+      const of = server.channels.find((c) => c.id === message.channel_id);
+      return of ? channelTag(of) : "";
+    },
+    open: (message) =>
+      void navigate({
+        to: "/s/$serverId/c/$channelId",
+        params: { serverId: server.id, channelId: message.channel_id },
+        search: { m: message.id },
+        hash: chatHash(
+          server.channels.find((c) => c.id === message.channel_id),
+        ),
+      }),
+  };
   const start = (empty: boolean) => (
     <ChannelStartLines
       start={channelStart(server, channel, empty)}
@@ -357,6 +376,7 @@ function TextChat({
                 serverId: server.id,
               }}
               start={start}
+              wideSearch={preview ? undefined : wideSearch}
               footer={
                 <TypingBar channelId={channel.id} members={server.members} />
               }

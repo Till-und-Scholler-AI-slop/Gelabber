@@ -19,6 +19,7 @@ import {
   type ScopeStamp,
 } from "../auth/scope.ts";
 import { create } from "zustand";
+import { sideViewKeys } from "./sideViews.ts";
 import type { Message } from "./types.ts";
 import { getGateway, type Gateway } from "../ws/client.ts";
 import type { ReadSync } from "../ws/protocol.ts";
@@ -184,14 +185,7 @@ export function attachReadRecovery(
     void client.invalidateQueries({ queryKey }, { cancelRefetch: false });
   };
   const invalidateWorkflows = (channel?: string) => {
-    for (const kind of ["message-search", "message-context"])
-      invalidate([
-        "user",
-        stamp.userId,
-        stamp.generation,
-        kind,
-        ...(channel ? [channel] : []),
-      ]);
+    for (const key of sideViewKeys(stamp, channel)) invalidate(key);
   };
   const channels = new Set<string>();
   let all = false;
@@ -289,33 +283,14 @@ export async function refreshChatWorkflows(
   channelId?: string,
 ): Promise<void> {
   if (!stampHolds(stamp)) return;
-  const filter = {
-    queryKey: [
-      "user",
-      stamp.userId,
-      stamp.generation,
-      "message-search",
-      ...(channelId ? [channelId] : []),
-    ],
-  };
-  const contextFilter = {
-    queryKey: [
-      "user",
-      stamp.userId,
-      stamp.generation,
-      "message-context",
-      ...(channelId ? [channelId] : []),
-    ],
-  };
-  await Promise.all([
-    client.cancelQueries(filter),
-    client.cancelQueries(contextFilter),
-  ]);
+  const views = sideViewKeys(stamp, channelId);
+  await Promise.all(
+    views.map((queryKey) => client.cancelQueries({ queryKey })),
+  );
   if (!stampHolds(stamp)) return;
   await Promise.all([
     refreshReadState(client, stamp),
-    client.invalidateQueries(filter),
-    client.invalidateQueries(contextFilter),
+    ...views.map((queryKey) => client.invalidateQueries({ queryKey })),
   ]);
 }
 

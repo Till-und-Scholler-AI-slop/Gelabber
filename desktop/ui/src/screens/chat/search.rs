@@ -1,19 +1,23 @@
 //! The header search's hits over the list (messages/MessageSearch.tsx,
 //! chat.css `.lr-search-*`): after 250ms of typing, newest first, 25 a
-//! page with "Ältere Treffer" for the next; a hit opens in its context.
+//! page with "Ältere Treffer" for the next; a hit opens in its context. A
+//! switch above them leads from the whole server or all DMs to the open
+//! conversation alone and back (GEL-137).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use egui::{Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
-use gelabber_client::{ApiError, Client, MessagePage};
+use gelabber_client::{ApiError, Client, MessagePage, SearchScope};
 use gelabber_i18n::chat as texts;
 use uuid::Uuid;
 
 use super::content::{self, Mentions, RoleTag};
 use super::mentions;
 use super::own_emoji::OwnEmoji;
-use super::time;
+use super::{pane, time};
+use crate::screens::settings::{controls, prefs};
+use crate::screens::shell::common::line;
 use crate::task::{Pending, poll};
 use crate::text::{Block, Rich, TextStyle};
 use crate::theme::{Theme, corner};
@@ -21,6 +25,8 @@ use crate::theme::{Theme, corner};
 const DEBOUNCE: f64 = 0.25;
 /// `limit: "25"` (messages/search.ts).
 const PAGE: u32 = 25;
+/// `.ui-chip` (`--lr-control-sm`).
+const SWITCH: f32 = 32.0;
 
 type Request = Option<Pending<Result<MessagePage, ApiError>>>;
 
@@ -29,6 +35,17 @@ pub struct SearchState {
     pub text: String,
     changed_at: f64,
     query: String,
+    /// Where `query` was asked for.
+    scope: Option<SearchScope>,
+    /// What a shortcut asked for, until the field is left empty: the whole
+    /// server or all DMs, or the conversation alone. Else the choice this
+    /// device remembers.
+    asked_wide: Option<bool>,
+    /// The server has no search beyond a channel (before v0.24, remove in
+    /// v0.25).
+    channel_only: bool,
+    /// Runs of blocked hits opened with "Anzeigen", by their first.
+    unfolded: HashSet<Uuid>,
     /// The query of the shown hits, whose words they mark (typing on keeps
     /// the last hits until the new ones are there).
     shown: String,
@@ -57,8 +74,20 @@ impl SearchState {
         if self.text.trim().is_empty() && !(self.query.is_empty() && self.pages.is_empty()) {
             *self = Self {
                 text: std::mem::take(&mut self.text),
+                asked_wide: self.asked_wide,
+                channel_only: self.channel_only,
                 ..Self::default()
             };
+        }
+    }
+
+    /// The scope a shortcut asked for in this frame, if one did; `focused`
+    /// is the field's.
+    pub fn ask(&mut self, wide: Option<bool>, focused: bool) {
+        if wide.is_some() {
+            self.asked_wide = wide;
+        } else if self.text.is_empty() && !focused {
+            self.asked_wide = None;
         }
     }
 
@@ -87,18 +116,60 @@ impl SearchState {
         })
     }
 
-    fn fetch(&self, client: &Client, channel: Uuid, before: Option<String>) -> Request {
+    fn fetch(&self, client: &Client, before: Option<String>) -> Request {
+        let scope = self.scope?;
         let http = client.http().clone();
         let q = self.query.clone();
         Some(Pending::spawn(client, async move {
-            http.search_messages(channel, &q, before, Some(PAGE)).await
+            http.search_messages(scope, &q, before, Some(PAGE)).await
         }))
     }
 }
 
 pub enum SearchAction {
     Close,
-    Open(Uuid),
+    Open { channel: Uuid, message: Uuid },
+}
+
+/// The conversation the search belongs to.
+pub struct Place {
+    pub channel: Uuid,
+    /// The whole of its server, or all DMs; `None` where the search stays in
+    /// the conversation.
+    pub all: Option<SearchScope>,
+    /// Fold the hits of people the user blocks, as the list does (#565).
+    pub fold: bool,
+}
+
+/// Where a hit is: `channelTag`, or `@` and the DM's person.
+fn place_name(client: &Client, channels: &mentions::Channels, channel: Uuid) -> Option<String> {
+    match channels.get(&channel) {
+        Some(tag) if tag.voice => Some(tag.name.clone()),
+        Some(tag) => Some(format!("#{}", tag.name)),
+        None => client.with_state(|s| Some(format!("@{}", s.dm(channel)?.peer.shown_name()))),
+    }
+}
+
+/// The switch between `all` and the open conversation: where it ends and,
+/// pressed, whether the search covers `all` now.
+fn scope_switch(
+    ui: &mut Ui,
+    at: egui::Pos2,
+    (channel, all): (Uuid, SearchScope),
+    wide: bool,
+) -> (f32, Option<bool>) {
+    let labels = if all == SearchScope::Dms {
+        [texts::search_all_dms(), texts::search_this_conversation()]
+    } else {
+        [texts::search_this_server(), texts::search_this_channel()]
+    };
+    let selected = usize::from(!wide);
+    let width = controls::chips_width(ui, &labels, selected);
+    let rect = Rect::from_min_size(at, vec2(width, SWITCH));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    let id = ("gelabber-search-scope", channel);
+    let chosen = controls::chips(&mut child, id, &labels, selected, SWITCH, None);
+    (rect.right(), chosen.map(|i| i == 0))
 }
 
 /// `.lr-button-secondary`: 13px, padding 5 12, the panel fill; disabled
@@ -147,7 +218,7 @@ pub fn show(
     ui: &mut Ui,
     rect: Rect,
     client: &Client,
-    channel: Uuid,
+    place: &Place,
     state: &mut SearchState,
     // Who mentions name: by token key, and the server's roles (GEL-107);
     // the channels the reader knows and the server's own emoji.
@@ -163,16 +234,24 @@ pub fn show(
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let t = ui.input(|i| i.time);
+    let channel = place.channel;
+    let all = place.all.filter(|_| !state.channel_only);
+    let remembered = !prefs::get(ui.ctx()).search_conversation_only;
+    let wide = all.is_some() && state.asked_wide.unwrap_or(remembered);
+    let scope = all
+        .filter(|_| wide)
+        .unwrap_or(SearchScope::Channel(channel));
     let wanted = state.text.trim().to_owned();
     if t - state.changed_at < DEBOUNCE {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_secs_f64(DEBOUNCE));
-    } else if wanted != state.query {
+    } else if wanted != state.query || state.scope != Some(scope) {
         // Typing on keeps the last hits until the new ones are there.
         state.query = wanted;
+        state.scope = Some(scope);
         state.more = None;
         state.more_failed = false;
-        state.request = state.fetch(client, channel, None);
+        state.request = state.fetch(client, None);
     }
     if let Some(result) = poll(&mut state.request) {
         match result {
@@ -181,6 +260,13 @@ pub fn show(
                 state.shown = state.query.clone();
                 state.result = Some(Ok(()));
                 state.scroll = 0.0;
+                state.unfolded.clear();
+            }
+            // A server before v0.24 has only the channel's search: the next
+            // frame asks for that (remove in v0.25).
+            Err(e) if e.code() == "not_found" && wide => {
+                state.channel_only = true;
+                ui.ctx().request_repaint();
             }
             Err(e) => {
                 state.pages.clear();
@@ -203,26 +289,35 @@ pub fn show(
     ui.painter().rect_filled(rect, 0.0, c.bg);
     let mut action = None;
     // Summary line: padding 10 20 0.
-    let summary = Block::single(
-        ui,
-        texts::search_summary(),
-        TextStyle::new(12.0, 400.0, 1.5),
-        c.muted,
-    );
-    summary.paint(
-        ui.painter(),
-        pos2(rect.left() + 20.0, rect.top() + 10.0 + 4.0),
-    );
+    let left = rect.left() + 20.0;
+    let mut mid = rect.top() + 10.0 + 13.0;
+    let mut switch_right = None;
+    if let Some(all) = all {
+        mid = rect.top() + 10.0 + SWITCH / 2.0;
+        let at = pos2(left, rect.top() + 10.0);
+        let (right, chosen) = scope_switch(ui, at, (channel, all), wide);
+        switch_right = Some(right);
+        if let Some(wide) = chosen {
+            state.asked_wide = None;
+            prefs::update(ui.ctx(), |p| p.search_conversation_only = !wide);
+        }
+    } else {
+        let style = TextStyle::new(12.0, 400.0, 1.5);
+        let summary = Block::single(ui, texts::search_summary(), style, c.muted);
+        summary.paint(ui.painter(), pos2(left, rect.top() + 10.0 + 4.0));
+    }
     let back = Block::single(
         ui,
         texts::pane_back_to_chat(),
         TextStyle::new(12.0, 600.0, 1.5),
         c.muted,
     );
-    let back_rect = Rect::from_min_size(
-        pos2(rect.right() - 20.0 - back.width() - 16.0, rect.top() + 10.0),
-        vec2(back.width() + 16.0, 26.0),
-    );
+    let back_left = rect.right() - 20.0 - back.width() - 16.0;
+    if switch_right.is_some_and(|right| right + 8.0 > back_left) {
+        mid += SWITCH / 2.0 + 8.0 + 13.0;
+    }
+    let back_rect =
+        Rect::from_min_size(pos2(back_left, mid - 13.0), vec2(back.width() + 16.0, 26.0));
     let resp = ui.interact(
         back_rect,
         egui::Id::unique(("gelabber-search-back", channel)),
@@ -240,7 +335,12 @@ pub fn show(
         action = Some(SearchAction::Close);
     }
     let body = Rect::from_min_max(
-        pos2(rect.left() + 12.0, back_rect.bottom() + 10.0),
+        pos2(
+            rect.left() + 12.0,
+            switch_right.map_or(back_rect.bottom(), |_| {
+                back_rect.bottom().max(rect.top() + 10.0 + SWITCH)
+            }) + 10.0,
+        ),
         pos2(rect.right() - 12.0, rect.bottom()),
     );
     let line_style = TextStyle::new(14.0, 400.0, 1.5);
@@ -274,9 +374,9 @@ pub fn show(
         if retry {
             if state.more_failed {
                 state.more_failed = false;
-                state.more = state.fetch(client, channel, state.next_cursor());
+                state.more = state.fetch(client, state.next_cursor());
             } else {
-                state.request = state.fetch(client, channel, None);
+                state.request = state.fetch(client, None);
             }
         }
     }
@@ -290,10 +390,33 @@ pub fn show(
     }
     let width = body.width() - 24.0;
     let terms = search_terms(&state.shown);
-    for m in hits {
-        // `p:first-child`: the name and, 8 apart on its baseline, the time.
+    let folds = if place.fold {
+        let rows: Vec<(Uuid, bool)> = client.with_state(|s| {
+            hits.iter()
+                .map(|m| (m.id, s.blocks_user(m.author.id)))
+                .collect()
+        });
+        pane::folds(rows.into_iter(), &state.unfolded)
+    } else {
+        vec![None; hits.len()]
+    };
+    let mut unfold = None;
+    for (m, fold) in hits.into_iter().zip(folds) {
+        match fold {
+            Some(pane::Fold::First(count)) => {
+                let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(body));
+                inner.set_clip_rect(body.intersect(ui.clip_rect()));
+                let at = pos2(body.left() + 12.0, y + 4.0);
+                if pane::paint_fold(&mut inner, at, count).clicked() {
+                    unfold = Some(m.id);
+                }
+                y += pane::FOLD + 8.0;
+                continue;
+            }
+            Some(pane::Fold::Hidden) => continue,
+            None => {}
+        }
         let style = TextStyle::new(13.0, 400.0, 1.5);
-        let name = Block::single(ui, m.author.shown_name(), style.weight(700.0), c.text);
         let when = Rich::new(style)
             .push(
                 &time::format_when(m.created_at, now),
@@ -301,6 +424,18 @@ pub fn show(
                 c.muted,
             )
             .layout(ui);
+        let room = width - when.width() - 8.0;
+        let name = line(
+            ui,
+            m.author.shown_name(),
+            style.weight(700.0),
+            c.text,
+            if all.is_some() { room * 0.6 } else { room },
+        );
+        let conversation = all.and_then(|_| place_name(client, channels, m.channel_id));
+        let tag = conversation
+            .as_deref()
+            .map(|place| line(ui, place, style, c.muted, room - name.width() - 8.0));
         // The message's markdown, as MessageContent draws it here.
         let mentions = Mentions {
             names,
@@ -338,14 +473,16 @@ pub fn show(
             );
             let text = super::poll::one_line(m, names, channels);
             let voice = m.voice().map(gelabber_client::Voice::name);
-            let label = texts::search_hit_label(
-                m.author.shown_name(),
-                if text.is_empty() {
-                    voice.as_deref().unwrap_or_else(|| texts::notify_file())
-                } else {
-                    &text
-                },
-            );
+            let text = if text.is_empty() {
+                voice.as_deref().unwrap_or_else(|| texts::notify_file())
+            } else {
+                &text
+            };
+            let author = m.author.shown_name();
+            let label = match &conversation {
+                Some(place) => texts::search_hit_label_in(author, place, text),
+                None => texts::search_hit_label(author, text),
+            };
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
             // The hit's text lies over it (selectable), so its hover is
             // the pointer's place, and a click on the text opens it too.
@@ -358,7 +495,12 @@ pub fn show(
             }
             let x = hit.left() + 12.0;
             name.paint(&clip, pos2(x, y + 10.0));
-            when.paint(&clip, pos2(x + name.width() + 8.0, y + 10.0));
+            let mut end = x + name.width() + 8.0;
+            if let Some(tag) = &tag {
+                tag.paint(&clip, pos2(end, y + 10.0));
+                end += tag.width() + 8.0;
+            }
+            when.paint(&clip, pos2(end, y + 10.0));
             let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(body));
             inner.set_clip_rect(body.intersect(ui.clip_rect()));
             let painted = laid.paint(
@@ -370,18 +512,22 @@ pub fn show(
             );
             open.paint_tinted(&clip, pos2(x, y + open_top), hot.then_some(c.accent_text));
             if resp.clicked() || painted.text.is_some_and(|t| t.clicked()) {
-                action = Some(SearchAction::Open(m.id));
+                action = Some(SearchAction::Open {
+                    channel: m.channel_id,
+                    message: m.id,
+                });
             }
         }
         y += h;
     }
+    state.unfolded.extend(unfold);
     if let Some((label, enabled)) = state.more_button() {
         let at = pos2(body.left(), y + 8.0);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
         child.set_clip_rect(body.intersect(ui.clip_rect()));
         let id = egui::Id::unique(("gelabber-search-more", channel));
         if secondary(&mut child, at, label, enabled, id) {
-            state.more = state.fetch(client, channel, state.next_cursor());
+            state.more = state.fetch(client, state.next_cursor());
         }
         // The button (13px line, padding 6) under its 8px gap, and 8 below.
         y += 8.0 + 19.5 + 12.0 + 8.0;
@@ -552,6 +698,7 @@ mod tests {
         let state = std::cell::RefCell::new(SearchState {
             text: "Snacks".into(),
             query: "Snacks".into(),
+            scope: Some(SearchScope::Channel(Uuid::nil())),
             shown: "Snacks".into(),
             pages: vec![page(&(1..=12).collect::<Vec<_>>(), false)],
             result: Some(Ok(())),
@@ -569,7 +716,11 @@ mod tests {
                     ui,
                     rect,
                     &client,
-                    Uuid::nil(),
+                    &Place {
+                        channel: Uuid::nil(),
+                        all: None,
+                        fold: false,
+                    },
                     &mut state.borrow_mut(),
                     (
                         &names,
@@ -613,10 +764,11 @@ mod tests {
         let client = Client::new("http://127.0.0.1:9").expect("client");
         let mut s = SearchState {
             query: "Snacks".into(),
+            scope: Some(SearchScope::Channel(Uuid::nil())),
             pages: vec![page(&[30], true)],
             ..SearchState::default()
         };
-        s.more = s.fetch(&client, Uuid::nil(), s.next_cursor());
+        s.more = s.fetch(&client, s.next_cursor());
         assert_eq!(s.more_button(), Some(("Lädt…", false)));
     }
 }

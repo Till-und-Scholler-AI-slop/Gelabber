@@ -27,7 +27,7 @@ use std::time::Instant;
 
 use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 
-pub use api::{FriendTarget, HistoryQuery};
+pub use api::{FriendTarget, HistoryQuery, SearchScope};
 pub use commands::{ScheduledChange, SettingTarget};
 pub use device_sign_in::{
     DeviceSignInCode, DeviceSignInLookup, DeviceSignInPoll, approve_device_url, format_device_code,
