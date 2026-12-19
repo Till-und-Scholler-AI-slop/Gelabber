@@ -177,6 +177,27 @@ export const chat = defineCatalog(
       "Der eingefügte Text ist zu lang für eine Nachricht.",
     "composer.pasteAnyway": "Trotzdem einfügen",
     "composer.draftTooLong": "Der Text ist zu lang für eine Nachricht.",
+    // Before @everyone or @here in a large server (GEL-340). `upTo`: who is
+    // online is not known.
+    "composer.notifies": {
+      one: "Das benachrichtigt {count} Person.",
+      other: "Das benachrichtigt {count} Personen.",
+    },
+    "composer.notifiesUpTo": {
+      one: "Das benachrichtigt höchstens {count} Person.",
+      other: "Das benachrichtigt bis zu {count} Personen.",
+    },
+    "composer.notifiesSend": "Senden",
+    "composer.notifiesEdit": "Bearbeiten",
+    // Why "s/alt/neu" or "+👍" did nothing (GEL-340).
+    "textCommand.noOwn":
+      "Nichts geändert: In den geladenen Nachrichten ist keine von dir.",
+    "textCommand.noMatch":
+      "Nichts geändert: Dieser Text steht nicht in deiner letzten Nachricht.",
+    "textCommand.empty": "Nichts geändert: Die Nachricht wäre danach leer.",
+    "textCommand.unsent": "Die letzte Nachricht ist noch nicht gesendet.",
+    "textCommand.noMessage": "Hier ist noch keine Nachricht zum Reagieren.",
+    "textCommand.noReactions": "Du kannst hier nicht reagieren.",
 
     // Sending.
     "send.running":
@@ -570,6 +591,24 @@ export const chat = defineCatalog(
     "composer.pasteTooLong": "The pasted text is too long for one message.",
     "composer.pasteAnyway": "Paste anyway",
     "composer.draftTooLong": "The text is too long for one message.",
+    "composer.notifies": {
+      one: "This notifies {count} person.",
+      other: "This notifies {count} people.",
+    },
+    "composer.notifiesUpTo": {
+      one: "This notifies up to {count} person.",
+      other: "This notifies up to {count} people.",
+    },
+    "composer.notifiesSend": "Send",
+    "composer.notifiesEdit": "Edit",
+    "textCommand.noOwn":
+      "Nothing changed: none of the loaded messages is yours.",
+    "textCommand.noMatch":
+      "Nothing changed: your last message does not contain this text.",
+    "textCommand.empty": "Nothing changed: the message would be empty.",
+    "textCommand.unsent": "The last message has not been sent yet.",
+    "textCommand.noMessage": "There is no message to react to yet.",
+    "textCommand.noReactions": "You can't react here.",
 
     "send.running": "This send is already running or no longer exists.",
     "send.wrongChannel": "Wrong channel for this send.",

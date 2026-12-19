@@ -36,6 +36,7 @@ import {
 } from "../messages/mentions.ts";
 import { replaceTyped, type Typed } from "../messages/typed.ts";
 import { useMissingEmoji } from "./emojiSupport.ts";
+import { Avatar } from "./Avatar.tsx";
 import { ClockIcon, HashIcon, SpeakerIcon } from "./Icons.tsx";
 import { useMentions } from "./mentionContext.ts";
 import { RoleDot } from "./RoleDot.tsx";
@@ -150,8 +151,13 @@ function useMentionTrigger(
             <>
               {suggestion.kind === "role" ? (
                 <RoleDot color={suggestion.color} />
-              ) : null}
+              ) : (
+                <Avatar name={name} url={suggestion.avatar_url} decorative />
+              )}
               <span>@{name}</span>
+              {suggestion.kind === "user" && suggestion.username ? (
+                <small>@{suggestion.username}</small>
+              ) : null}
             </>
           ),
           onPick: () => onMention(name, id),

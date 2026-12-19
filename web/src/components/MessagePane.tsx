@@ -89,7 +89,11 @@ import { useAfterSkeleton } from "./ui/useAfterSkeleton.ts";
 import { OpenImage } from "./openImage.ts";
 import { MentionContext } from "./mentionContext.ts";
 import type { ChannelOption } from "../messages/channelLinks.ts";
-import { type MentionMember, type MentionRole } from "../messages/mentions.ts";
+import {
+  fromWire,
+  type MentionMember,
+  type MentionRole,
+} from "../messages/mentions.ts";
 import { NotificationBell } from "./NotificationSettingsDialog.tsx";
 import type { NotificationTarget } from "./notificationTarget.ts";
 import { useMuteClock } from "../messages/notificationSettings.ts";
@@ -99,7 +103,7 @@ import { Composer } from "./Composer.tsx";
 import { useBlockedIds } from "../blocks/queries.ts";
 import { blocks as blocksCatalog } from "../i18n/catalogs/blocks.ts";
 import { MessageRow } from "./MessageRow.tsx";
-import { clearEditDrafts, editLast, saveEdit } from "./editDrafts.ts";
+import { clearEditDrafts, editLast, openEdit, saveEdit } from "./editDrafts.ts";
 import {
   AttemptActionsContext,
   ConversationPath,
@@ -111,6 +115,7 @@ import { dayBreak, dayLabel, formatWhen } from "./messageTime.ts";
 import { translate, useT } from "../i18n/catalog.ts";
 import { chat } from "../i18n/catalogs/chat.ts";
 import { common } from "../i18n/catalogs/common.ts";
+import { useTextCommands } from "./useTextCommands.ts";
 import { useMessageScroll } from "./useMessageScroll.ts";
 import { useMessageListKeys } from "./messageListKeys.ts";
 import { useDebouncedValue } from "./useDebouncedValue.ts";
@@ -545,6 +550,21 @@ export function MessagePane({
     if (id) goTo(id);
     return id !== null;
   };
+  const textCommands = useTextCommands({
+    // Turned down, its result waits in the message's editor, as a row's
+    // own save does.
+    edit: (id, content) =>
+      saveEdit(contextEdit, id)(content, () => {
+        const text = fromWire(content, members, roles, channels);
+        openEdit(channelId, id, text, false);
+      }),
+    items,
+    me: user?.id,
+    canReact,
+    folds: !peer,
+    onEdited: goTo,
+    onReacted: toLatest,
+  });
   const overlay = searching || showingContext;
   const pills =
     !searching &&
@@ -952,6 +972,8 @@ export function MessagePane({
             onSent={toLatest}
             onShowAttempt={showAttempt}
             onEditLast={editLastOwn}
+            textCommands={textCommands}
+            serverId={notify?.serverId}
             onDraftChange={onDraftChange}
             onDraftStop={onDraftStop}
           />

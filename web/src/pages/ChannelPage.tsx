@@ -283,6 +283,8 @@ function TextChat({
       membersWhoSee(server, channel).map((m) => ({
         id: m.user_id,
         name: m.name,
+        username: m.username,
+        avatar_url: m.avatar_url,
       })),
     [server, channel],
   );

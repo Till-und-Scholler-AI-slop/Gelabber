@@ -2,10 +2,13 @@
 // a name runs one instead of going out as a message. A new command is one
 // entry in COMMANDS here and one in the desktop app's
 // desktop/ui/src/screens/chat/commands.rs; both are held to
-// commands.cases.json.
+// commands.cases.json. So are the two text commands (GEL-340): "s/old/new"
+// edits my last message, and "+" with an emoji reacts to the newest one.
 
 import type { chat } from "../i18n/catalogs/chat.ts";
+import { onlyEmojiCount } from "./emojiText.ts";
 import { linePrefix, parseInline, parseMessage } from "./markdown.ts";
+import { tokenSpans } from "./mentions.ts";
 import type { Typed } from "./typed.ts";
 
 /** What a draft does when it is sent. */
@@ -13,6 +16,11 @@ export type Plan =
   | { kind: "send"; text: string }
   | { kind: "gif"; search: string }
   | { kind: "message"; name: string }
+  /** In my last message, `by` takes the place of the first `find`; both as
+   * they are sent. */
+  | { kind: "replace"; find: string; by: string }
+  /** The emoji goes on the newest message. */
+  | { kind: "react"; emoji: string }
   /** A command that lacks the text it needs. */
   | { kind: "incomplete" }
   | { kind: "unknown" };
@@ -89,14 +97,36 @@ export function commandSuggestions(
   return commands.filter(({ name }) => name.startsWith(typed));
 }
 
-/** What sending `draft` does. */
+const REPLACE = /^s\/([^/]+)\/([^/]*)$/;
+
+/** The text command `draft` is; null for any other text, one with a space in
+ * front too. */
+function textCommand(
+  draft: string,
+  wire: (text: string) => string,
+): Plan | null {
+  const replace = REPLACE.exec(draft);
+  if (replace)
+    return { kind: "replace", find: wire(replace[1]), by: wire(replace[2]) };
+  if (!draft.startsWith("+")) return null;
+  const emoji = wire(draft).slice(1).trimEnd();
+  return emoji === emoji.trimStart() && onlyEmojiCount(emoji) === 1
+    ? { kind: "react", emoji }
+    : null;
+}
+
+/** What sending `draft` does; with files or a GIF `attached`, a text command
+ * is text. */
 export function planDraft(
   draft: string,
   commands: readonly Command[],
   wire: (text: string) => string,
+  attached = false,
 ): Plan {
   const typed = commandName(draft);
   if (!typed?.query) {
+    const command = attached ? null : textCommand(draft, wire);
+    if (command) return command;
     const text = draft.startsWith("//") ? draft.slice(1) : draft;
     return { kind: "send", text: wire(text) };
   }
@@ -108,7 +138,32 @@ export function planDraft(
 
 /** The draft that sends `text` as it is. */
 export function literalDraft(text: string): string {
-  return commandName(text)?.query || text.startsWith("//") ? `/${text}` : text;
+  if (commandName(text)?.query || text.startsWith("//")) return `/${text}`;
+  // The space does not go out: a message is sent trimmed.
+  return textCommand(text, (typed) => typed) ? ` ${text}` : text;
+}
+
+/** `content` with `by` in the place of the first `find`, compared letter by
+ * letter; null without one. What is only part of a mention's, a channel's or
+ * a time's token is no match: nobody sees that text. */
+export function replaceFirst(
+  content: string,
+  find: string,
+  by: string,
+): string | null {
+  const tokens = tokenSpans(content);
+  for (
+    let at = content.indexOf(find);
+    at >= 0;
+    at = content.indexOf(find, at + 1)
+  ) {
+    const end = at + find.length;
+    const cuts = tokens.some(
+      ([from, to]) => at < to && end > from && (at > from || end < to),
+    );
+    if (!cuts) return content.slice(0, at) + by + content.slice(end);
+  }
+  return null;
 }
 
 /** `text` inside the first of `marks` that formats all of it and leaves the

@@ -2320,6 +2320,24 @@ video.lr-preview-media {
   gap: 4px;
   margin-left: auto;
 }
+/* The question before @everyone or @here in a large server (GEL-340). */
+.lr-composer-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-bottom: 8px;
+  padding: 6px 6px 6px 10px;
+  border-radius: var(--lr-radius);
+  background: var(--lr-panel);
+  box-shadow: inset 3px 0 0 var(--lr-accent);
+  color: var(--lr-text);
+  font: var(--lr-type-ui);
+}
+.lr-composer-ask p {
+  flex: 1 1 12em;
+  min-width: 0;
+}
 /* The files left out, with a × like the reply bar's (GEL-8). */
 .lr-composer-file-error {
   display: flex;
@@ -2952,6 +2970,11 @@ button.lr-md-time:hover {
   font-size: 16px;
   line-height: 21px;
   text-align: center;
+}
+.lr-mention-list .gel-avatar {
+  --avatar-size: 21px;
+  align-self: center;
+  font-size: 9px;
 }
 .lr-mention-list svg {
   flex-shrink: 0;

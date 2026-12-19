@@ -282,6 +282,21 @@ describe("mentions", () => {
     expect(names("h")).toEqual(["@here"]);
     expect(names("h", false)).toEqual([]);
   });
+
+  it("gives the username where two members share a name", () => {
+    const people = [
+      { id: "1", name: "Lena", username: "lena" },
+      { id: "2", name: "Lena", username: "lena.b" },
+      { id: "3", name: "Lenard", username: "lenard" },
+    ];
+    const usernames = (me: string) =>
+      mentionSuggestions("len", people, { me, keywords: false }).map(
+        (s) => s.kind === "user" && s.username,
+      );
+    expect(usernames("3")).toEqual(["lena", "lena.b"]);
+    // One of the two is me, and not offered.
+    expect(usernames("1")).toEqual(["lena.b", undefined]);
+  });
 });
 
 describe("role mentions (GEL-107)", () => {

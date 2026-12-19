@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import cases from "./commands.cases.json";
+import replacements from "./replace.cases.json";
 import {
   commandName,
   commandsIn,
   commandSuggestions,
   literalDraft,
   planDraft,
+  replaceFirst,
   type Plan,
 } from "./commands.ts";
 import { parseInline, parseMessage } from "./markdown.ts";
@@ -20,14 +22,20 @@ type Case = {
   send?: string;
   gif?: string;
   message?: string;
+  replace?: [find: string, by: string];
+  react?: string;
+  attached?: true;
   incomplete?: true;
   unknown?: true;
 };
 
-function planOf({ send, gif, message, incomplete }: Case): Plan {
+function planOf(entry: Case): Plan {
+  const { send, gif, message, replace, react, incomplete } = entry;
   if (send !== undefined) return { kind: "send", text: send };
   if (gif !== undefined) return { kind: "gif", search: gif };
   if (message !== undefined) return { kind: "message", name: message };
+  if (replace) return { kind: "replace", find: replace[0], by: replace[1] };
+  if (react !== undefined) return { kind: "react", emoji: react };
   return { kind: incomplete ? "incomplete" : "unknown" };
 }
 
@@ -35,7 +43,30 @@ function planOf({ send, gif, message, incomplete }: Case): Plan {
 // (desktop/ui/src/screens/chat/commands.rs).
 describe("what a draft does", () => {
   it.each(cases as Case[])("$draft", (entry) => {
-    expect(plan(entry.draft)).toEqual(planOf(entry));
+    const wire = (text: string) => text;
+    expect(planDraft(entry.draft, all, wire, entry.attached)).toEqual(
+      planOf(entry),
+    );
+  });
+});
+
+it("puts names and emoji into a text command", () => {
+  const wire = (text: string) =>
+    text.replace("@Ada", "<@1>").replace(":smile:", "😄");
+  expect(planDraft("s/@Ada/:smile:", all, wire)).toEqual({
+    kind: "replace",
+    find: "<@1>",
+    by: "😄",
+  });
+  expect(planDraft("+:smile:", all, wire)).toEqual({
+    kind: "react",
+    emoji: "😄",
+  });
+});
+
+describe("replacing the first match", () => {
+  it.each(replacements)("$find in $in", ({ in: content, find, by, out }) => {
+    expect(replaceFirst(content, find, by)).toBe(out);
   });
 });
 
@@ -107,3 +138,8 @@ it.each(["/me winkt", "/foo", "//x", "/home/x", "Hallo", "/"])(
     expect(plan(literalDraft(text))).toEqual({ kind: "send", text });
   },
 );
+
+it.each(["s/alt/neu", "+👍"])("takes the message %s back as text", (text) => {
+  const taken = plan(literalDraft(text));
+  expect(taken.kind === "send" && taken.text.trim()).toBe(text);
+});

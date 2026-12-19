@@ -82,12 +82,33 @@ export function reactorNames(
   });
 }
 
+const reactionKey = (messageId: string) => ["reaction", messageId];
+
+/** Whether `userId`'s reaction is on the message, once the votes on their
+ * way are through. */
+export function hasReacted(
+  client: QueryClient,
+  message: Message,
+  emoji: string,
+  userId: string,
+): boolean {
+  const vote = client
+    .getMutationCache()
+    .findAll({ mutationKey: reactionKey(message.id), status: "pending" })
+    .map((mutation) => mutation.state.variables as ReactionIntent)
+    .findLast((intent) => intent.emoji === emoji && stampHolds(intent.scope));
+  if (vote) return vote.add;
+  const given = message.reactions.find((reaction) => reaction.emoji === emoji);
+  return given?.user_ids.includes(userId) ?? false;
+}
+
 export function reactionMutationOptions(
   client: QueryClient,
   channelId: string,
   messageId: string,
 ) {
   return {
+    mutationKey: reactionKey(messageId),
     mutationFn: async (intent: ReactionIntent) => {
       if (!stampHolds(intent.scope) || messageId.startsWith("tmp:"))
         throw new DOMException("Session changed", "AbortError");
@@ -100,6 +121,24 @@ export function reactionMutationOptions(
     },
     ...answered(client, channelId, "reactions.notSaved"),
   };
+}
+
+/** Adds my reaction from outside the message's row. */
+export function addReaction(
+  client: QueryClient,
+  message: Message,
+  emoji: string,
+  scope: ScopeStamp,
+): void {
+  // A failure is said and the messages are read again (`answered`).
+  client
+    .getMutationCache()
+    .build(
+      client,
+      reactionMutationOptions(client, message.channel_id, message.id),
+    )
+    .execute({ emoji, add: true, scope })
+    .catch(() => {});
 }
 
 /** A moderator's removal (`manage_messages`, GEL-149). */
