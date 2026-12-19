@@ -47,6 +47,8 @@ mod recorder_bar;
 mod row;
 pub(crate) mod schedule;
 mod search;
+mod search_filters;
+mod search_suggest;
 mod start_note;
 mod suggest;
 mod system;
@@ -608,6 +610,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     // Header.
     let search_state = chat.searches.entry(channel).or_default();
     search_state.settle();
+    let field = header::search_id(channel);
+    let people = search_people(client, &conv);
+    let mut written = search_state.has_filters()
+        && search_state
+            .suggest
+            .keys(ui, field, &mut search_state.text, &people);
     let title = match &conv.peer {
         Some(peer) => header::Title::Dm {
             name: &peer.name,
@@ -639,9 +647,24 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         app.images,
     );
     if head.search_changed {
+        search_state.suggest.typed();
+        written = true;
+    }
+    if search_state.has_filters() {
+        written |= search_state.suggest.show(
+            ui,
+            app.images,
+            field,
+            head.search_rect,
+            &mut search_state.text,
+            &people,
+        );
+    }
+    if written {
         search_state.changed(ui.input(|i| i.time));
     }
-    let in_field = ui.memory(|m| m.has_focus(header::search_id(channel)));
+    search_state.read(&people);
+    let in_field = ui.memory(|m| m.has_focus(field));
     search_state.ask(head.search_wide, in_field);
     if head.bell_clicked {
         chat.requests.push(ChatRequest::Notifications {
@@ -911,7 +934,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             (&names, &roles, &channels, own),
             me,
             now,
+            (&people, app.images, app.call),
         ) {
+            Some(search::SearchAction::Media(media)) => {
+                list_actions.push(ListAction::Row(RowAction::Media(media)));
+            }
             Some(search::SearchAction::Close) => {
                 s.text.clear();
                 ui.memory_mut(|m| m.request_focus(header::search_id(channel)));
@@ -1336,6 +1363,26 @@ fn overlay_open(ctx: &egui::Context, chat: &ChatState, channel: Uuid) -> bool {
         // So does a menu or popover, also one drawn after the page (the
         // call bar's), as Popover.tsx stops the key on the web.
         || crate::widgets::popover::any_open(ctx)
+}
+
+/// Whom a filter of the search can name: the server's members, or whoever
+/// has a DM with the reader, and the reader.
+fn search_people(client: &Client, conv: &Conversation) -> Vec<Member> {
+    let here = conv.members.iter().filter(|m| m.is_person()).cloned();
+    if conv.server.is_some() {
+        return here.collect();
+    }
+    client.with_state(|s| {
+        let peers = s.dms.iter().map(|dm| &dm.peer);
+        let me = here.filter(|m| !s.dms.iter().any(|dm| dm.peer.id == m.id));
+        let peers = peers.filter(|peer| !peer.deleted).map(|peer| {
+            Member::person(peer.id, peer.name.clone()).with_face(mentions::Face {
+                username: None,
+                avatar: peer.avatar_url.clone(),
+            })
+        });
+        me.chain(peers).collect()
+    })
 }
 
 /// GEL-213: Umschalt+Bild↑ to the first unread message, Umschalt+Bild↓ and

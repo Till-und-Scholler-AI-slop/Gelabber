@@ -1110,10 +1110,20 @@ Every change, one by the worker included, sends `{"op":"sc"}` to the account's s
 
 | Method & path | Request | Success | Errors |
 |---|---|---|---|
-| `GET /api/channels/{id}/messages/search?q=&limit=&before=` | `q` trimmed 1..=200 chars (PostgreSQL `websearch_to_tsquery('simple', q)`); web sends `limit=25`; next page `before={oldest.created_at}\|{oldest.id}` while `has_more` | `200 MessagePage` (oldest → newest within the page, newest hits first page) | `422 q: required\|too_long\|invalid`, `limit`, `before`, all in the JSON envelope (1.5). A missing `q` is `q: required`, not a plain 400; `invalid` is a control character in `q` |
-| `GET /api/servers/{id}/messages/search?q=&limit=&before=` | as above; v0.24 (GEL-137) | `200 MessagePage` of hits in every channel of the server the caller sees, the chats of voice channels included. Each message's `channel_id` says where it is; the cursor goes across channels | as above; `404` not a member, or a server before v0.24 (remove in v0.25) |
-| `GET /api/dms/messages/search?q=&limit=&before=` | as above; v0.24 (GEL-137) | `200 MessagePage` of hits in the DMs of `GET /api/dms`: a request someone sent the caller is not among them until it is accepted | as above |
+| `GET /api/channels/{id}/messages/search?q=&author=&mentions=&has=&since=&until=&sort=&limit=&before=&after=` | All optional, but `q` or one filter is needed; see below. Web sends `limit=25`. The next page is `before={oldest.created_at}\|{oldest.id}` while `has_more`, with `sort=oldest` `after={newest.created_at}\|{newest.id}` | `200 SearchPage` | `422 q: required\|too_long\|invalid`, `author`, `mentions`, `has`, `since`, `until`, `sort`, `limit`, `before`, `after`: `invalid`, all in the JSON envelope (1.5). `q: required` means neither words nor a filter; `q: invalid` is a control character |
+| `GET /api/servers/{id}/messages/search?…` | as above; v0.24 (GEL-137) | `200 SearchPage` of hits in every channel of the server the caller sees, the chats of voice channels included. Each message's `channel_id` says where it is; the cursor goes across channels | as above; `404` not a member, or a server before v0.24 (remove in v0.25) |
+| `GET /api/dms/messages/search?…` | as above; v0.24 (GEL-137) | `200 SearchPage` of hits in the DMs of `GET /api/dms`: a request someone sent the caller is not among them until it is accepted | as above |
 | `GET /api/channels/{id}/messages/{message_id}/context` | — | `200 {target_id: uuid, messages: Message[] (≤ 30 older + target + ≤ 30 newer, oldest → newest), before: "ts\|uuid", after: "ts\|uuid"}` — use `before`/`after` as cursors for further history | `404` message not in channel |
+
+Search parameters and answer (v0.24, GEL-141; a server before it knows only `q`, `limit` and `before`, remove in v0.25):
+
+- `q`: trimmed, ≤ 200 characters, in PostgreSQL's web search syntax (`"…"`, `or`, `-word`). A word finds its German and English forms ("spiel" finds "Spiele"). The last word also finds words it begins, unless it is quoted or excluded. Words in quotes are found only as written, any case.
+- `author`, `mentions`: an account's id. `mentions` is a mention of the person, not of a role or of everyone.
+- `has`: comma list of `file` (any attachment), `image`, `video`, `link` (an http or https address in the text). A message must have all of them.
+- `since` (inclusive), `until` (exclusive): timestamps. The client turns the reader's days into them.
+- `sort`: `newest` (default) or `oldest`.
+
+`SearchPage`: a `MessagePage` (always oldest → newest within the page) with `total?: int` and `matched: string[]`. `total` counts the hits, on the first page only; 1001 means more than 1000. `matched` holds the words of the page's messages that the query found, in lower case, for marking them.
 
 ### 6.5 Polls (v0.23, GEL-90; `messages/polls.rs`)
 

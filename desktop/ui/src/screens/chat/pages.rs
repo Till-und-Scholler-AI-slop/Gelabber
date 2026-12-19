@@ -173,7 +173,12 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
         };
         let mut members = vec![Member::person(dm.peer.id, name.clone()).with_face(face)];
         if let Some(me) = me {
-            members.push(Member::person(me.id, me.name.clone()));
+            members.push(
+                Member::person(me.id, me.name.clone()).with_face(mentions::Face {
+                    avatar: me.avatar_url.clone(),
+                    username: Some(me.username.clone()),
+                }),
+            );
         }
         Some(Conversation {
             channel,

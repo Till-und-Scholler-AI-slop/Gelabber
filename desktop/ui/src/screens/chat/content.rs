@@ -327,7 +327,7 @@ struct Builder<'a> {
     color: Color32,
     theme: &'a Theme,
     body: TextStyle,
-    /// Words to mark, lower-cased (`search::search_terms`).
+    /// Words to mark, lower-cased.
     terms: &'a [String],
     /// Name the emoji of plain text (the chat's rows only).
     titles: bool,

@@ -1,6 +1,5 @@
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import {
-  useContext,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -37,7 +36,6 @@ import { BlockedFold } from "../blocks/BlockedFold.tsx";
 import { useBlockedRuns } from "../blocks/useBlockedRuns.ts";
 import { ChipGroup } from "../components/ui/ChipGroup.tsx";
 import { SmallAttachments } from "../components/Attachments.tsx";
-import { OpenImage } from "../components/openImage.ts";
 import { GifMessageButton } from "../components/GifPicker.tsx";
 import { useReducedMotion } from "../interface/useReducedMotion.ts";
 import { useT } from "../i18n/catalog.ts";
@@ -153,7 +151,6 @@ export function MessageSearch({
     [pages],
   );
   const reduced = useReducedMotion();
-  const openImage = useContext(OpenImage);
   const total = pages?.[0]?.total;
   if (selected)
     return (
@@ -317,16 +314,12 @@ export function MessageSearch({
                 <span>{t("search.openInContext")}</span>
               </button>
               {message.attachments.length > 0 || gif ? (
-                <OpenImage.Provider
-                  value={(image, gallery) => openImage(image, gallery, message)}
-                >
-                  <div className="lr-search-files">
-                    <SmallAttachments attachments={message.attachments} />
-                    {gif ? (
-                      <GifMessageButton gif={gif} reduced={reduced} />
-                    ) : null}
-                  </div>
-                </OpenImage.Provider>
+                <div className="lr-search-files">
+                  <SmallAttachments attachments={message.attachments} />
+                  {gif ? (
+                    <GifMessageButton gif={gif} reduced={reduced} />
+                  ) : null}
+                </div>
               ) : null}
             </article>
           );

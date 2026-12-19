@@ -2,20 +2,27 @@
 //! chat.css `.lr-search-*`): after 250ms of typing, newest first, 25 a
 //! page with "Ältere Treffer" for the next; a hit opens in its context. A
 //! switch above them leads from the whole server or all DMs to the open
-//! conversation alone and back (GEL-137).
+//! conversation alone and back (GEL-137). Under it are the filters of the
+//! search (messages/SearchFilterRow.tsx), how many hits it has and their
+//! order (GEL-141).
 
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use egui::{Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
-use gelabber_client::{ApiError, Client, MessagePage, SearchScope};
-use gelabber_i18n::chat as texts;
+use gelabber_client::{ApiError, Client, Message, SearchPage, SearchScope};
+use gelabber_i18n::{chat as texts, intl};
 use uuid::Uuid;
 
+use super::attachments::{self, MediaAction};
 use super::content::{self, Mentions, RoleTag};
-use super::mentions;
+use super::mentions::{self, Member};
 use super::own_emoji::OwnEmoji;
-use super::{pane, time};
+use super::search_filters::{self as filters, Filter, Key, Search};
+use super::search_suggest::{self, Suggest};
+use super::{calendar, header, pane, time};
+use crate::icons::{self, Icon};
+use crate::images::Images;
 use crate::screens::settings::{controls, prefs};
 use crate::screens::shell::common::line;
 use crate::task::{Pending, poll};
@@ -27,33 +34,44 @@ const DEBOUNCE: f64 = 0.25;
 const PAGE: u32 = 25;
 /// `.ui-chip` (`--lr-control-sm`).
 const SWITCH: f32 = 32.0;
+/// `TOTAL_MAX` (messages/search.ts).
+const TOTAL_MAX: u32 = 1000;
+/// `.lr-search-files .lr-message-gif`.
+const GIF_HEIGHT: f32 = 100.0;
 
-type Request = Option<Pending<Result<MessagePage, ApiError>>>;
+type Request = Option<Pending<Result<SearchPage, ApiError>>>;
 
 #[derive(Default)]
 pub struct SearchState {
+    /// The field's text: the filters are in it.
     pub text: String,
+    pub suggest: Suggest,
     changed_at: f64,
-    query: String,
-    /// Where `query` was asked for.
+    /// What `text` looks for now, and what the hits were asked for.
+    wanted: Search,
+    asked: Search,
+    /// Where and in which order `asked` was asked for.
     scope: Option<SearchScope>,
+    asked_oldest: bool,
+    oldest_first: bool,
     /// What a shortcut asked for, until the field is left empty: the whole
     /// server or all DMs, or the conversation alone. Else the choice this
     /// device remembers.
     asked_wide: Option<bool>,
-    /// The server has no search beyond a channel (before v0.24, remove in
-    /// v0.25).
-    channel_only: bool,
+    /// The server is from before v0.24: it searches a channel for words,
+    /// newest first, and nothing else (remove in v0.25).
+    older_server: bool,
     /// Runs of blocked hits opened with "Anzeigen", by their first.
     unfolded: HashSet<Uuid>,
-    /// The query of the shown hits, whose words they mark (typing on keeps
-    /// the last hits until the new ones are there).
-    shown: String,
     request: Request,
     /// The first page's answer, or its error.
     result: Option<Result<(), String>>,
-    /// Loaded pages, newest first; each page oldest → newest.
-    pages: Vec<MessagePage>,
+    /// Loaded pages, in the order of `pages_oldest`; each page oldest →
+    /// newest.
+    pages: Vec<SearchPage>,
+    pages_oldest: bool,
+    /// The words the hits mark, lower-cased.
+    marks: Vec<String>,
     /// The next page on its way (`isFetchingNextPage`).
     more: Request,
     /// The next page failed (`isFetchNextPageError`).
@@ -71,11 +89,12 @@ impl SearchState {
     /// An emptied field forgets the hits: the same words typed again later
     /// ask the server again.
     pub fn settle(&mut self) {
-        if self.text.trim().is_empty() && !(self.query.is_empty() && self.pages.is_empty()) {
+        if self.text.trim().is_empty() && (self.asked.looks_for() || !self.pages.is_empty()) {
             *self = Self {
                 text: std::mem::take(&mut self.text),
+                suggest: std::mem::take(&mut self.suggest),
                 asked_wide: self.asked_wide,
-                channel_only: self.channel_only,
+                older_server: self.older_server,
                 ..Self::default()
             };
         }
@@ -91,18 +110,69 @@ impl SearchState {
         }
     }
 
-    /// Whether the hits replace the list (typing paused with text).
-    pub fn active(&mut self, now: f64) -> bool {
-        !self.text.trim().is_empty()
-            && (now - self.changed_at >= DEBOUNCE || !self.query.is_empty())
+    /// Reads the field's text, which can name these people.
+    pub fn read(&mut self, people: &[Member]) {
+        self.wanted = if self.older_server {
+            Search::words(&self.text)
+        } else {
+            Search::read(&self.text, people)
+        };
     }
 
-    /// `getNextPageParam`: `<created_at>|<id>` of the oldest hit of the
-    /// last page, while the server has more.
+    /// Whether the field offers filters.
+    pub fn has_filters(&self) -> bool {
+        !self.older_server
+    }
+
+    /// Whether the hits replace the list (typing paused with something to
+    /// look for).
+    pub fn active(&self, now: f64) -> bool {
+        !self.text.trim().is_empty()
+            && if now - self.changed_at >= DEBOUNCE {
+                self.wanted.looks_for()
+            } else {
+                self.asked.looks_for()
+            }
+    }
+
+    /// `getNextPageParam`: `<created_at>|<id>` of the last page's last hit,
+    /// while the server has more.
     pub fn next_cursor(&self) -> Option<String> {
-        let last = self.pages.last()?;
-        let oldest = last.messages.first()?;
-        last.has_more.then(|| oldest.cursor())
+        let page = self.pages.last()?;
+        let last = if self.pages_oldest {
+            page.messages.last()?
+        } else {
+            page.messages.first()?
+        };
+        page.has_more.then(|| last.cursor())
+    }
+
+    fn hits(&self) -> Vec<&Message> {
+        let mut hits: Vec<&Message> = Vec::new();
+        for page in &self.pages {
+            if self.pages_oldest {
+                hits.extend(&page.messages);
+            } else {
+                hits.extend(page.messages.iter().rev());
+            }
+        }
+        hits
+    }
+
+    /// The marks of a page: what the server says, or for an older one the
+    /// words themselves.
+    fn mark(&mut self, page: &SearchPage) {
+        match &page.matched {
+            Some(matched) => self.marks.extend_from_slice(matched),
+            None => self.marks = search_terms(&self.asked.q),
+        }
+    }
+
+    /// Writes the field from the row above the hits.
+    fn write(&mut self, ui: &Ui, channel: Uuid, text: String) {
+        let field = header::search_id(channel);
+        search_suggest::write(ui.ctx(), field, &mut self.text, text);
+        self.changed(ui.input(|i| i.time));
     }
 
     /// The button under the hits: its label and whether it can be pressed,
@@ -111,24 +181,32 @@ impl SearchState {
         self.next_cursor()?;
         Some(if self.more.is_some() {
             (texts::search_loading_more(), false)
+        } else if self.pages_oldest {
+            (texts::search_newer(), true)
         } else {
             (texts::search_older(), true)
         })
     }
 
-    fn fetch(&self, client: &Client, before: Option<String>) -> Request {
+    fn fetch(&self, client: &Client, cursor: Option<String>) -> Request {
         let scope = self.scope?;
         let http = client.http().clone();
-        let q = self.query.clone();
+        let search = self.asked.query(self.asked_oldest);
         Some(Pending::spawn(client, async move {
-            http.search_messages(scope, &q, before, Some(PAGE)).await
+            http.search_messages(scope, &search, cursor, Some(PAGE))
+                .await
         }))
     }
 }
 
 pub enum SearchAction {
     Close,
-    Open { channel: Uuid, message: Uuid },
+    Open {
+        channel: Uuid,
+        message: Uuid,
+    },
+    /// A press on a hit's file.
+    Media(MediaAction),
 }
 
 /// The conversation the search belongs to.
@@ -170,6 +248,122 @@ fn scope_switch(
     let id = ("gelabber-search-scope", channel);
     let chosen = controls::chips(&mut child, id, &labels, selected, SWITCH, None);
     (rect.right(), chosen.map(|i| i == 0))
+}
+
+/// A day as the filter row says it: "Nach 28.03.2026".
+fn day_label(key: Key, day: chrono::NaiveDate) -> String {
+    let day = calendar::date_fields(day);
+    let day = intl::format_date(&day, intl::DateStyle::Medium);
+    format!("{} {day}", key.label())
+}
+
+/// The filters of the search from `at` on, in rows up to `right` (`.lr-search-filters`):
+/// a press sets or changes one, its cross drops it. Where the row ends, and
+/// the field's new text.
+fn filter_row(
+    ui: &Ui,
+    at: egui::Pos2,
+    right: f32,
+    text: &str,
+    people: &[Member],
+    channel: Uuid,
+) -> (f32, Option<String>) {
+    const HEIGHT: f32 = 28.0;
+    const GAP: f32 = 6.0;
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let (mut from, mut mentioned) = (String::new(), String::new());
+    let (mut kinds, mut days, mut dates) = (Vec::new(), Vec::new(), Vec::new());
+    for filter in filters::filters_in(text, people) {
+        match filter {
+            Filter::From(person) => from = person.name,
+            Filter::Mentions(person) => mentioned = person.name,
+            Filter::Has(has) => kinds.push(has.label()),
+            Filter::Date(key, day) => {
+                days.push(day_label(key, day));
+                dates.push(key);
+            }
+        }
+    }
+    // The other end of a range, once it has one.
+    let asks = if dates.contains(&Key::After) {
+        Key::Before
+    } else if dates.contains(&Key::Before) {
+        Key::After
+    } else {
+        Key::During
+    };
+    let chips: [(&str, &[Key], Key, String); 4] = [
+        (Key::From.label(), &[Key::From], Key::From, from),
+        (
+            Key::Mentions.label(),
+            &[Key::Mentions],
+            Key::Mentions,
+            mentioned,
+        ),
+        (Key::Has.label(), &[Key::Has], Key::Has, kinds.join(", ")),
+        (
+            texts::search_filter_date(),
+            &Key::DATES,
+            asks,
+            days.join(", "),
+        ),
+    ];
+    let style = TextStyle::new(12.0, 400.0, 1.5);
+    let (mut x, mut y) = (at.x, at.y);
+    let mut then = None;
+    for (n, (name, keys, asks, value)) in chips.into_iter().enumerate() {
+        let set = !value.is_empty();
+        let label = if set {
+            format!("{name}: {value}")
+        } else {
+            name.to_owned()
+        };
+        let cross = if set { HEIGHT } else { 0.0 };
+        let words = line(ui, &label, style, c.text, right - at.x - 18.0 - cross);
+        let width = words.width() + 18.0 + cross;
+        if x > at.x && x + width > right {
+            x = at.x;
+            y += HEIGHT + GAP;
+        }
+        let rect = Rect::from_min_size(pos2(x, y), vec2(width, HEIGHT));
+        let (fill, border) = if set {
+            (c.selected, c.accent)
+        } else {
+            (egui::Color32::TRANSPARENT, c.border_strong)
+        };
+        let round = theme.radius.sm;
+        let stroke = Stroke::new(1.0, border);
+        ui.painter()
+            .rect(rect, corner(round), fill, stroke, StrokeKind::Inside);
+        let id = egui::Id::unique(("gelabber-search-filter", channel, n));
+        let button = |rect: Rect, id: egui::Id, label: &str| {
+            let response = ui.interact(rect, id, Sense::click());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+            if response.hovered() {
+                ui.painter()
+                    .rect_filled(rect.shrink(1.0), corner(round - 1.0), c.hover);
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+                crate::widgets::focus_ring_edge(ui.painter(), rect, round, &theme);
+            }
+            response.clicked()
+        };
+        let (main, end) = rect.split_left_right_at_x(rect.right() - cross);
+        if button(main, id, &label) {
+            then = Some(filters::put(text, asks, ""));
+        }
+        words.paint(ui.painter(), pos2(x + 9.0, y + 5.0));
+        if set {
+            if button(end, id.with("drop"), &texts::search_filter_remove(name)) {
+                then = Some(filters::drop_filters(text, keys));
+            }
+            icons::paint_centered(ui.painter(), Icon::Close, end, 12.0, c.text);
+        }
+        x += width + GAP;
+    }
+    (y + HEIGHT, then)
 }
 
 /// `.lr-button-secondary`: 13px, padding 5 12, the panel fill; disabled
@@ -230,25 +424,31 @@ pub fn show(
     ),
     me: Uuid,
     now: DateTime<Utc>,
+    // Whom a filter can name, and what draws a hit's files.
+    (people, images, call): (&[Member], &Images, &gelabber_call::Call),
 ) -> Option<SearchAction> {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let t = ui.input(|i| i.time);
     let channel = place.channel;
-    let all = place.all.filter(|_| !state.channel_only);
+    let all = place.all.filter(|_| !state.older_server);
     let remembered = !prefs::get(ui.ctx()).search_conversation_only;
     let wide = all.is_some() && state.asked_wide.unwrap_or(remembered);
     let scope = all
         .filter(|_| wide)
         .unwrap_or(SearchScope::Channel(channel));
-    let wanted = state.text.trim().to_owned();
+    let oldest = state.oldest_first && !state.older_server;
     if t - state.changed_at < DEBOUNCE {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_secs_f64(DEBOUNCE));
-    } else if wanted != state.query || state.scope != Some(scope) {
+    } else if state.wanted != state.asked
+        || state.scope != Some(scope)
+        || state.asked_oldest != oldest
+    {
         // Typing on keeps the last hits until the new ones are there.
-        state.query = wanted;
+        state.asked = state.wanted.clone();
         state.scope = Some(scope);
+        state.asked_oldest = oldest;
         state.more = None;
         state.more_failed = false;
         state.request = state.fetch(client, None);
@@ -256,16 +456,28 @@ pub fn show(
     if let Some(result) = poll(&mut state.request) {
         match result {
             Ok(page) => {
+                // Only words were looked for, whatever filters there are:
+                // the next frame searches for the text as it stands.
+                if page.matched.is_none() {
+                    state.older_server = true;
+                    ui.ctx().request_repaint();
+                }
+                state.marks.clear();
+                state.mark(&page);
                 state.pages = vec![page];
-                state.shown = state.query.clone();
+                state.pages_oldest = state.asked_oldest;
                 state.result = Some(Ok(()));
                 state.scroll = 0.0;
                 state.unfolded.clear();
             }
-            // A server before v0.24 has only the channel's search: the next
-            // frame asks for that (remove in v0.25).
-            Err(e) if e.code() == "not_found" && wide => {
-                state.channel_only = true;
+            // A server before v0.24 has only the channel's search, which
+            // needs words: the next frame asks for that (remove in v0.25).
+            Err(e)
+                if !state.older_server
+                    && (e.code() == "not_found" && wide
+                        || e.field("q") == Some("required") && state.asked.q.is_empty()) =>
+            {
+                state.older_server = true;
                 ui.ctx().request_repaint();
             }
             Err(e) => {
@@ -280,6 +492,7 @@ pub fn show(
     if let Some(result) = poll(&mut state.more) {
         match result {
             Ok(page) => {
+                state.mark(&page);
                 state.pages.push(page);
                 state.more_failed = false;
             }
@@ -301,7 +514,7 @@ pub fn show(
             state.asked_wide = None;
             prefs::update(ui.ctx(), |p| p.search_conversation_only = !wide);
         }
-    } else {
+    } else if state.older_server {
         let style = TextStyle::new(12.0, 400.0, 1.5);
         let summary = Block::single(ui, texts::search_summary(), style, c.muted);
         summary.paint(ui.painter(), pos2(left, rect.top() + 10.0 + 4.0));
@@ -334,13 +547,25 @@ pub fn show(
     if resp.clicked() {
         action = Some(SearchAction::Close);
     }
+    let mut head = switch_right.map_or(back_rect.bottom(), |_| {
+        back_rect.bottom().max(rect.top() + 10.0 + SWITCH)
+    });
+    if !state.older_server {
+        let at = pos2(left, head + 8.0);
+        let (bottom, then) = filter_row(ui, at, rect.right() - 20.0, &state.text, people, channel);
+        if let Some(text) = then {
+            state.write(ui, channel, text);
+        }
+        head = bottom + 10.0 + SWITCH;
+        count_and_order(
+            ui,
+            state,
+            channel,
+            (left, rect.right() - 20.0, head - SWITCH),
+        );
+    }
     let body = Rect::from_min_max(
-        pos2(
-            rect.left() + 12.0,
-            switch_right.map_or(back_rect.bottom(), |_| {
-                back_rect.bottom().max(rect.top() + 10.0 + SWITCH)
-            }) + 10.0,
-        ),
+        pos2(rect.left() + 12.0, head + 10.0),
         pos2(rect.right() - 12.0, rect.bottom()),
     );
     let line_style = TextStyle::new(14.0, 400.0, 1.5);
@@ -380,16 +605,11 @@ pub fn show(
             }
         }
     }
-    let hits: Vec<&gelabber_client::Message> = state
-        .pages
-        .iter()
-        .flat_map(|page| page.messages.iter().rev())
-        .collect();
+    let hits = state.hits();
     if matches!(state.result, Some(Ok(()))) && hits.is_empty() {
         state_line(ui, &mut y, texts::search_none());
     }
     let width = body.width() - 24.0;
-    let terms = search_terms(&state.shown);
     let folds = if place.fold {
         let rows: Vec<(Uuid, bool)> = client.with_state(|s| {
             hits.iter()
@@ -452,7 +672,7 @@ pub fn show(
                 .map(|a| a.id),
             own: Some(own),
         };
-        let laid = content::layout_hit(ui, &content::blocks_of(m), width, &mentions, &terms);
+        let laid = content::layout_hit(ui, &content::blocks_of(m), width, &mentions, &state.marks);
         let open = Block::single(
             ui,
             texts::search_open_in_context(),
@@ -519,6 +739,35 @@ pub fn show(
             }
         }
         y += h;
+        let files = attachments::layout_small(ui, images, call, &m.attachments, width);
+        let gif = m.gif.as_ref().map(|gif| {
+            let size = attachments::gif_box(gif);
+            (gif, size * 1f32.min(GIF_HEIGHT / size.y))
+        });
+        let height =
+            files.as_ref().map_or(0.0, |files| files.height) + gif.map_or(0.0, |(_, size)| size.y);
+        if height == 0.0 {
+            continue;
+        }
+        if y + height > body.top() && y < body.bottom() {
+            let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(body));
+            inner.set_clip_rect(body.intersect(ui.clip_rect()));
+            let at = pos2(body.left() + 12.0, y);
+            let id = egui::Id::unique(("gelabber-search-files", m.id));
+            let pressed = match (&files, gif) {
+                (Some(files), _) => files.paint(&mut inner, images, at, id, &mut None),
+                (None, Some((gif, size))) => {
+                    let still = gif.still.as_deref().unwrap_or(&gif.url);
+                    let still = client.http().gif_media_url(still);
+                    let rect = Rect::from_min_size(at, size);
+                    attachments::paint_gif(&mut inner, images, gif, &still, m.id, rect, id)
+                }
+                (None, None) => None,
+            };
+            // The viewer names no message to go to: the hit does that.
+            action = pressed.map(SearchAction::Media).or(action);
+        }
+        y += height + 10.0;
     }
     state.unfolded.extend(unfold);
     if let Some((label, enabled)) = state.more_button() {
@@ -541,10 +790,44 @@ pub fn show(
     action
 }
 
-// messages/searchTerms.ts: the server searches with
-// `websearch_to_tsquery('simple', q)`: whole words in any case, `"…"` for a
-// phrase, `-word` to leave out, `or` between alternatives. A word is a run
-// of letters and digits.
+/// How many hits there are and the switch of their order, in the line from
+/// `left` to `right` at `top`.
+fn count_and_order(
+    ui: &mut Ui,
+    state: &mut SearchState,
+    channel: Uuid,
+    (left, right, top): (f32, f32, f32),
+) {
+    if let Some(total) = state.pages.first().and_then(|page| page.total) {
+        let n = if total > TOTAL_MAX {
+            format!("{TOTAL_MAX}+")
+        } else {
+            total.to_string()
+        };
+        let text = texts::search_results(total, &n);
+        let style = TextStyle::new(12.0, 400.0, 1.5);
+        let count = Block::single(ui, &text, style, Theme::of(ui.ctx()).c.muted);
+        let at = Rect::from_min_size(
+            pos2(left, top + (SWITCH - count.height()) / 2.0),
+            count.size(),
+        );
+        count.paint(ui.painter(), at.min);
+        let id = egui::Id::unique(("gelabber-search-count", channel));
+        let response = ui.interact(at, id, Sense::hover());
+        crate::widgets::announce(&response, egui::Role::Status, &text);
+    }
+    let labels = [texts::search_newest(), texts::search_oldest()];
+    let selected = usize::from(state.oldest_first);
+    let width = controls::chips_width(ui, &labels, selected);
+    let rect = Rect::from_min_size(pos2(right - width, top), vec2(width, SWITCH));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    let id = ("gelabber-search-order", channel);
+    if let Some(chosen) = controls::chips(&mut child, id, &labels, selected, SWITCH, None) {
+        state.oldest_first = chosen == 1;
+    }
+}
+
+// messages/searchTerms.ts. A word is a run of letters and digits.
 
 fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
     text.char_indices()
@@ -563,8 +846,10 @@ fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
         })
 }
 
-/// `searchTerms`: the words of `q` a hit can contain, lower-cased.
-pub fn search_terms(q: &str) -> Vec<String> {
+/// The words of `q` a server before v0.24 finds, which does not name them:
+/// whole words, `"…"` for a phrase, `-word` to leave out, `or` between
+/// alternatives (remove in v0.25).
+fn search_terms(q: &str) -> Vec<String> {
     let mut terms: Vec<String> = Vec::new();
     for token in q.replace('"', " ").split_whitespace() {
         if token.starts_with('-') || token.eq_ignore_ascii_case("or") {
@@ -613,13 +898,16 @@ mod tests {
             ["film", "oder", "chips"]
         );
         assert!(search_terms("  ").is_empty());
-        let terms = vec!["snacks".to_owned()];
+        // The word forms the server names, whole and in any case.
+        let terms = vec!["snack".to_owned(), "snacks".to_owned()];
         assert_eq!(
-            mark_matches("Bringst du die Snacks mit? snacksalat", &terms),
+            mark_matches("Bringst du die Snacks mit? Snack, snacksalat", &terms),
             [
                 ("Bringst du die ", false),
                 ("Snacks", true),
-                (" mit? snacksalat", false)
+                (" mit? ", false),
+                ("Snack", true),
+                (", snacksalat", false)
             ]
         );
         let terms = vec!["äpfel".to_owned()];
@@ -630,7 +918,7 @@ mod tests {
         assert_eq!(mark_matches("nichts", &[]), [("nichts", false)]);
     }
 
-    fn page(ids: &[u128], has_more: bool) -> MessagePage {
+    fn page(ids: &[u128], has_more: bool) -> SearchPage {
         let messages: Vec<serde_json::Value> = ids
             .iter()
             .map(|n| {
@@ -670,25 +958,34 @@ mod tests {
         s.pages.push(page(&[5], false));
         assert_eq!(s.next_cursor(), None);
         assert_eq!(s.more_button(), None);
+        // Oldest first, the newest hit of the page is its last.
+        s.pages = vec![page(&[5, 6], true)];
+        s.pages_oldest = true;
+        assert!(
+            s.next_cursor()
+                .unwrap()
+                .starts_with("2026-11-05T16:06:00Z|")
+        );
+        assert_eq!(s.more_button(), Some(("Neuere Treffer", true)));
     }
 
     #[test]
     fn an_emptied_field_forgets_the_hits() {
         let mut s = SearchState {
             text: "Snacks".into(),
-            query: "Snacks".into(),
-            shown: "Snacks".into(),
+            asked: Search::words("Snacks"),
             pages: vec![page(&[30], false)],
             result: Some(Ok(())),
             ..SearchState::default()
         };
         s.settle();
-        assert_eq!(s.query, "Snacks");
+        assert_eq!(s.pages.len(), 1);
         s.text.clear();
         s.settle();
-        assert!(s.query.is_empty() && s.pages.is_empty() && s.result.is_none());
+        assert!(s.pages.is_empty() && s.result.is_none());
         // The same words again: a new request, not the old hits.
         s.text = "Snacks".into();
+        s.read(&[]);
         assert!(s.active(10.0));
     }
 
@@ -697,15 +994,16 @@ mod tests {
         let client = Client::new("http://127.0.0.1:9").expect("client");
         let state = std::cell::RefCell::new(SearchState {
             text: "Snacks".into(),
-            query: "Snacks".into(),
+            wanted: Search::words("Snacks"),
+            asked: Search::words("Snacks"),
             scope: Some(SearchScope::Channel(Uuid::nil())),
-            shown: "Snacks".into(),
             pages: vec![page(&(1..=12).collect::<Vec<_>>(), false)],
             result: Some(Ok(())),
             changed_at: -10.0,
             ..SearchState::default()
         });
         let names = HashMap::new();
+        let images = Images::new(client.clone());
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(600.0, 400.0))
             .build_ui(|ui| {
@@ -730,6 +1028,7 @@ mod tests {
                     ),
                     Uuid::nil(),
                     Utc::now(),
+                    (&[], &images, crate::screens::chat::player::tests::no_call()),
                 );
             });
         harness.run_steps(2);
@@ -763,7 +1062,7 @@ mod tests {
     fn a_running_page_shows_loading() {
         let client = Client::new("http://127.0.0.1:9").expect("client");
         let mut s = SearchState {
-            query: "Snacks".into(),
+            asked: Search::words("Snacks"),
             scope: Some(SearchScope::Channel(Uuid::nil())),
             pages: vec![page(&[30], true)],
             ..SearchState::default()

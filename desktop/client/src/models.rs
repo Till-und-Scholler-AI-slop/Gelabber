@@ -2315,6 +2315,24 @@ pub struct MessagePage {
     pub has_more: bool,
 }
 
+/// A page of search hits.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SearchPage {
+    /// Oldest → newest, in either order.
+    #[serde(deserialize_with = "lenient_list")]
+    pub messages: Vec<Message>,
+    pub has_more: bool,
+    /// How many messages the search finds, on its first page; past 1000 it
+    /// is not counted on.
+    #[serde(default)]
+    pub total: Option<u32>,
+    /// The words of these messages that matched, lower-cased. A server
+    /// before v0.24 has none, nor the filters (remove the `Option` in
+    /// v0.25).
+    #[serde(default)]
+    pub matched: Option<Vec<String>>,
+}
+
 /// `GET /api/channels/{id}/messages/{message_id}/context`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MessageContext {

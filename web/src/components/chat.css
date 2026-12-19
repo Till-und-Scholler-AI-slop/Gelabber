@@ -3194,8 +3194,9 @@ video.lr-preview-media {
 .lr-attachments.is-small .lr-attachment-grid {
   width: min(100%, 200px);
 }
-.lr-attachments.is-small .lr-picture:not(.is-tile) {
+.lr-attachments.is-small .lr-attachment-image.is-unsized {
   max-width: min(100%, 160px);
+  height: 160px;
 }
 .lr-search-files .lr-message-gif {
   width: auto !important;

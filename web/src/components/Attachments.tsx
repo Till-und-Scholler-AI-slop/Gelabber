@@ -147,7 +147,7 @@ export function SmallAttachments({
   if (attachments.length === 0) return null;
   return (
     <div className="lr-attachments is-small">
-      {images.length > 0 ? <Pictures pictures={images} /> : null}
+      {images.length > 0 ? <Pictures pictures={images} small /> : null}
       {attachments
         .filter((a) => !isImageType(a.content_type))
         .map((attachment) => (
@@ -162,9 +162,11 @@ export function SmallAttachments({
  *  past six. Every box is known before a byte loads (imageBox.ts). */
 function Pictures({
   pictures,
+  small,
   onEditAlt,
 }: {
   pictures: Attachment[];
+  small?: boolean;
   onEditAlt?: (attachment: Attachment) => void;
 }) {
   const t = useT(chat);
@@ -173,6 +175,7 @@ function Pictures({
       <AttachmentImage
         attachment={pictures[0]!}
         gallery={pictures}
+        small={small}
         onEditAlt={onEditAlt}
       />
     );
@@ -250,6 +253,9 @@ function UploadState({ attachment }: { attachment: Attachment }) {
   );
 }
 
+/** The box of a search hit's picture. */
+const SMALL_BOX = 160;
+
 /** Animated pictures up to this size play inline; larger ones show their
  *  first frame and play in the viewer (#574). */
 const ANIMATED_INLINE_MAX = 5 * 1024 * 1024;
@@ -259,6 +265,7 @@ function AttachmentImage({
   attachment,
   gallery,
   tile = false,
+  small = false,
   more,
   moreCount = 0,
   onEditAlt,
@@ -266,6 +273,8 @@ function AttachmentImage({
   attachment: Attachment;
   gallery: Attachment[];
   tile?: boolean;
+  /** No side longer than SMALL_BOX. */
+  small?: boolean;
   /** "+N" over the last tile, for the pictures the mosaic leaves out. */
   more?: string;
   moreCount?: number;
@@ -279,7 +288,15 @@ function AttachmentImage({
   const [attempt, setAttempt] = useState(0);
   const [natural, setNatural] = useState(() => knownImageSize(attachment));
   const size = knownImageSize(attachment) ?? natural;
-  const fit = !tile && size ? imageFit(size) : undefined;
+  const whole = !tile && size ? imageFit(size) : undefined;
+  const shrink =
+    small && whole
+      ? Math.min(1, SMALL_BOX / Math.max(whole.width, whole.height))
+      : 1;
+  const fit = whole && {
+    width: whole.width * shrink,
+    height: whole.height * shrink,
+  };
   // Size known: the picture's own box, reserved before it arrives, so
   // loading does not move the list.
   const sized = fit

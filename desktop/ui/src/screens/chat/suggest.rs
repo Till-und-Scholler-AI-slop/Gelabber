@@ -109,6 +109,29 @@ struct Avatar {
     url: Option<String>,
 }
 
+impl Suggestion {
+    /// For another list than the composer's, which picks by itself.
+    pub fn noted(label: &str, note: String) -> Self {
+        Self {
+            label: label.to_owned(),
+            note: Some(note),
+            ..Self::default()
+        }
+    }
+
+    pub fn person(name: &str, face: &Face) -> Self {
+        Self {
+            label: name.to_owned(),
+            avatar: Some(Avatar {
+                name: name.to_owned(),
+                url: face.avatar.clone(),
+            }),
+            note: face.username.as_ref().map(|name| format!("@{name}")),
+            ..Self::default()
+        }
+    }
+}
+
 /// Whether `query` starts a word that inserts a time (`TIME_WORDS`).
 fn asks_time(query: &str) -> bool {
     let words: &[&str] = match gelabber_i18n::get() {
@@ -467,7 +490,7 @@ impl List {
     }
 }
 
-fn paint_row(ui: &Ui, images: &Images, r: Rect, row: &Suggestion, lit: bool) {
+pub fn paint_row(ui: &Ui, images: &Images, r: Rect, row: &Suggestion, lit: bool) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     if lit {
