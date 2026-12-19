@@ -74,6 +74,8 @@ crate::strings! {
     // The message menu (right click, "Mehr", long press).
     menu_react = "Reagieren" | "React";
     menu_other_reaction = "Andere Reaktion auswählen" | "Choose another reaction";
+    /// Who reacted (GEL-100).
+    menu_view_reactions = "Reaktionen ansehen" | "View reactions";
     menu_copy_text = "Text kopieren" | "Copy text";
     /// The read position goes to just before the message (GEL-225).
     menu_mark_unread = "Als ungelesen markieren" | "Mark unread";
@@ -308,6 +310,8 @@ crate::strings! {
     reactions_gone = "Die Nachricht gibt es nicht mehr." | "That message no longer exists.";
     reactions_not_removed = "Reaktion nicht entfernt." | "Reaction not removed.";
     reactions_remove_user = "Entfernen" | "Remove";
+    /// Someone who reacted and left, or deleted their account.
+    reactions_former_member = "Ehemaliges Mitglied" | "Former member";
 
     // Mentions and typing.
     commands_about_gif = "Nach einem GIF suchen" | "Search for a GIF";

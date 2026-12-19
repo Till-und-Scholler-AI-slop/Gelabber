@@ -42,6 +42,7 @@ mod place;
 pub(crate) mod player;
 pub(crate) mod poll;
 mod poll_dialogs;
+mod reaction_dialog;
 mod reactions;
 mod recorder_bar;
 mod row;
@@ -372,8 +373,11 @@ pub enum ChatRequest {
         server: Option<Uuid>,
         name: String,
     },
-    /// The DM header's person (`UserProfileDialog`).
+    /// The DM header's person or someone who reacted there
+    /// (`UserProfileDialog`).
     Profile { user: Uuid },
+    /// Someone of a server who reacted (`MemberProfileDialog`, GEL-100).
+    Member { server: Uuid, user: Uuid },
     /// The message menu's "Nachricht melden" (GEL-131): `name` is the
     /// author's.
     Report {
@@ -1355,6 +1359,7 @@ fn overlay_open(ctx: &egui::Context, chat: &ChatState, channel: Uuid) -> bool {
             || p.confirm_delete.is_some()
             || p.confirm_end_poll.is_some()
             || p.poll_voters.is_some()
+            || p.reactors.is_some()
     }) || composer.is_some_and(|c| {
         c.alt.is_some() || c.time.is_some() || c.poll.is_some() || c.gif_open || c.emoji_open
     })
@@ -1481,6 +1486,8 @@ mod tests_links;
 mod tests_moderation;
 #[cfg(test)]
 mod tests_polls;
+#[cfg(test)]
+mod tests_reactions;
 #[cfg(test)]
 mod tests_schedule;
 #[cfg(test)]

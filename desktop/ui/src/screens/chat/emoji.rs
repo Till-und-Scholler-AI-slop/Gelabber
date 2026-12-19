@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use egui::{Color32, Rect, Sense, Stroke, StrokeKind, TextBuffer, Ui, Vec2, pos2, vec2};
-use gelabber_client::ServerEmoji;
+use gelabber_client::{ServerEmoji, same_reaction};
 use gelabber_i18n::{Locale, emoji as texts};
 use serde_json::Value;
 use uuid::Uuid;
@@ -738,13 +738,15 @@ fn consume_enter(input: &mut egui::InputState) -> Option<bool> {
 
 /// Shows the picker for the account `me` (whose frequently used emoji it
 /// shows) with the server's `own` emoji, which are picked as their token; the
-/// caller counts the use, the picker does not.
+/// caller counts the use, the picker does not. `marked`: the emoji given
+/// already, which the grid shows as picked (GEL-100).
 pub fn show(
     ctx: &egui::Context,
     id: impl std::hash::Hash + std::fmt::Debug + Copy,
     title: &str,
     me: Uuid,
     own: OwnEmoji,
+    marked: &[String],
     state: &mut PickerState,
 ) -> Option<PickerEvent> {
     let theme = Theme::of(ctx);
@@ -979,11 +981,20 @@ pub fn show(
                                             Rect::from_min_size(pos2(origin.x + left, top), cell);
                                         let resp = ui.interact(r, cell_id.with(n), Sense::click());
                                         let Glyph { emoji, label, .. } = glyph;
+                                        let given = marked.iter().any(|m| same_reaction(m, emoji));
                                         resp.widget_info(|| {
                                             let role = egui::Role::Button;
-                                            egui::WidgetInfo::labeled(role, true, label)
+                                            if given {
+                                                egui::WidgetInfo::selected(role, true, true, label)
+                                            } else {
+                                                egui::WidgetInfo::labeled(role, true, label)
+                                            }
                                         });
-                                        let fill = Color32::TRANSPARENT;
+                                        let fill = if given {
+                                            c.selected
+                                        } else {
+                                            Color32::TRANSPARENT
+                                        };
                                         match &glyph.picture {
                                             Some(url) => {
                                                 paint_button(ui, r, &resp, fill);
@@ -1117,7 +1128,8 @@ mod tests {
                         list: own,
                         images: crate::images::tests::none(),
                     };
-                    if let Some(event) = show(&ctx, "test", "Emoji einfügen", me, own, state) {
+                    if let Some(event) = show(&ctx, "test", "Emoji einfügen", me, own, &[], state)
+                    {
                         events.push(event);
                     }
                 },

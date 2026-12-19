@@ -9,7 +9,7 @@ use crate::text::{Block, TextStyle};
 use crate::theme::Theme;
 use crate::widgets::Button;
 use egui::{Rect, Ui, pos2, vec2};
-use gelabber_client::Attachment;
+use gelabber_client::{Attachment, same_reaction};
 use gelabber_i18n::{chat as texts, common};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -88,7 +88,7 @@ pub(super) fn overlays(
     if let Some((id, emoji, anchor)) = pane.reaction_menu.clone() {
         let users = client.with_state(|s| {
             let message = s.messages(channel)?.get(id)?;
-            super::reactions::displayed(&message.reactions, me, None, &conv.emoji)
+            super::reactions::displayed(&message.reactions, me, &[], &conv.emoji)
                 .into_iter()
                 .find(|r| r.emoji == emoji)
                 .map(|r| r.users)
@@ -100,11 +100,16 @@ pub(super) fn overlays(
                 .map(|m| m.name.clone())
         };
         let mut chosen: Option<Option<Uuid>> = None;
+        let mut view = false;
         let open = users.and_then(|users| {
             crate::widgets::Popover::new(("reaction-menu", id, &emoji), anchor)
                 .min_width(220.0)
                 .show(&ctx, |ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                    let smile = Some(crate::icons::Icon::Smile);
+                    view =
+                        crate::widgets::menu_item(ui, smile, texts::menu_view_reactions(), false)
+                            .clicked();
                     let all =
                         texts::reactions_remove_all(&own_emoji::in_words(&emoji, &conv.emoji));
                     if crate::widgets::menu_item(ui, Some(crate::icons::Icon::Trash), &all, true)
@@ -130,6 +135,10 @@ pub(super) fn overlays(
         });
         if open.is_none() {
             pane.reaction_menu = None;
+        }
+        if view {
+            pane.reaction_menu = None;
+            pane.reactors = Some((id, emoji.clone()));
         }
         if let Some(user) = chosen {
             pane.reaction_menu = None;
@@ -166,18 +175,20 @@ pub(super) fn overlays(
                         .is_some_and(|d| !d.members.iter().any(|m| m.user_id == message.author.id))
                 })
         });
-        let reacted: Vec<String> = message
-            .reactions
-            .iter()
-            .filter(|r| r.user_ids.contains(&me))
-            .map(|r| r.emoji.clone())
-            .collect();
+        let shown = super::reactions::displayed(
+            &message.reactions,
+            me,
+            &super::reactions::votes(&pane.intents, id),
+            &conv.emoji,
+        );
+        let reacted = super::reactions::given_by(&shown, me);
         let target = pane.menu_target.clone();
         let entries = menu_entries(
             &target,
             MenuRights {
                 reply: conv.can_send,
                 edit: can_edit,
+                reactions: !shown.is_empty(),
                 text: !message.content.is_empty(),
                 report: can_report,
                 flag: can_flag,
@@ -354,6 +365,9 @@ pub(super) fn overlays(
                 MenuChoice::Entry(MenuEntry::Edit) => {
                     pane.edit_message(id, &message.content, &conv.members);
                 }
+                MenuChoice::Entry(MenuEntry::ViewReactions) => {
+                    pane.reactors = shown.into_iter().next().map(|first| (id, first.emoji));
+                }
                 MenuChoice::Entry(MenuEntry::CopyText) => {
                     let text = written(&message, conv);
                     clipboard::copy_message(&ctx, &text, app.toasts);
@@ -413,20 +427,28 @@ pub(super) fn overlays(
         list: &conv.emoji,
         images: app.images,
     };
+    super::reaction_dialog::show(&ctx, client, conv, pane, &mut chat.requests, me, own, now_t);
     // The reaction picker.
     if let Some(id) = pane.picker {
+        let given = client.with_state(|s| {
+            let message = s.find_message(id)?;
+            let votes = super::reactions::votes(&pane.intents, id);
+            let shown = super::reactions::displayed(&message.reactions, me, &votes, &conv.emoji);
+            Some(super::reactions::given_by(&shown, me))
+        });
+        let given = given.unwrap_or_default();
         match emoji::show(
             &ctx,
             ("reaction", id),
             texts::reactions_pick(),
             me,
             own,
+            &given,
             &mut chat.picker,
         ) {
             Some(emoji::PickerEvent::Picked { emoji, keep_open }) => {
                 let pane = chat.panes.entry(channel).or_default();
-                let add = !client
-                    .with_state(|s| s.find_message(id).is_some_and(|m| m.reacted(&emoji, me)));
+                let add = !given.iter().any(|g| same_reaction(g, &emoji));
                 react(&ctx, client, pane, me, id, &emoji, add, now_t);
                 // With Shift the picker stays for the next reaction.
                 if !keep_open {
@@ -450,6 +472,7 @@ pub(super) fn overlays(
             texts::composer_insert_emoji(),
             me,
             own,
+            &[],
             &mut chat.picker,
         ) {
             Some(emoji::PickerEvent::Picked { emoji, keep_open }) => {
@@ -484,6 +507,7 @@ pub(super) fn overlays(
                 texts::composer_insert_emoji(),
                 me,
                 own,
+                &[],
                 &mut chat.picker,
             ),
             // The edit closed under it.
@@ -680,6 +704,8 @@ pub(super) enum MenuEntry {
     OpenLink,
     Reply,
     Edit,
+    /// Who reacted (GEL-100).
+    ViewReactions,
     CopyText,
     /// The message's own address (GEL-310).
     CopyMessageLink,
@@ -723,6 +749,7 @@ impl MenuEntry {
             Self::OpenLink => (Icon::Link, texts::menu_open_link()),
             Self::Reply => (Icon::Reply, texts::row_reply()),
             Self::Edit => (Icon::Pencil, texts::row_edit()),
+            Self::ViewReactions => (Icon::Smile, texts::menu_view_reactions()),
             Self::CopyText => (Icon::Copy, texts::menu_copy_text()),
             Self::CopyMessageLink if file.is_some() => {
                 (Icon::Link, texts::menu_copy_message_link())
@@ -746,6 +773,8 @@ fn is_picture(file: &Attachment) -> bool {
 pub(super) struct MenuRights {
     pub reply: bool,
     pub edit: bool,
+    /// Someone reacted.
+    pub reactions: bool,
     /// The message has text to copy.
     pub text: bool,
     pub report: bool,
@@ -770,6 +799,7 @@ pub(super) fn menu_entries(target: &row::MenuTarget, rights: MenuRights) -> Vec<
         (target.link.is_some(), MenuEntry::OpenLink),
         (rights.reply, MenuEntry::Reply),
         (rights.edit, MenuEntry::Edit),
+        (rights.reactions, MenuEntry::ViewReactions),
         (rights.text, MenuEntry::CopyText),
         (true, MenuEntry::CopyMessageLink),
         (rights.mark_unread, MenuEntry::MarkUnread),
