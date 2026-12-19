@@ -1,5 +1,7 @@
 //! PostgreSQL full-text search in one conversation, and in all of a server
-//! or all of the caller's DMs (GEL-137).
+//! or all of the caller's DMs (GEL-137), by words and by filters (GEL-141).
+
+use std::str::FromStr;
 
 use axum::{
     Router,
@@ -8,16 +10,16 @@ use axum::{
     routing::get,
 };
 use chrono::{DateTime, Utc};
-use serde::Deserialize;
-use sqlx::PgPool;
+use serde::{Deserialize, Serialize};
+use sqlx::{PgPool, Postgres, QueryBuilder};
 use uuid::Uuid;
 
 use super::{
-    Bound, Message, MessagePage, MessageRow, messaging_channel, readable_by,
+    Bound, Message, MessagePage, MessageRow, messaging_channel,
     replies::{self, Reader},
     resolve_bound,
+    search_words::Words,
     validate::{self, Cursor},
-    written_from,
 };
 use crate::{
     attachments,
@@ -36,25 +38,76 @@ pub(super) fn router() -> Router<AppState> {
         .route("/api/dms/messages/search", get(in_dms))
 }
 
+/// The most hits that are counted: one more stands for "over 1000".
+const COUNTED: usize = 1001;
+/// How many messages at the end the page starts from are looked through when
+/// there are more hits than are counted.
+const WINDOW: i64 = 5000;
+
 #[derive(Deserialize)]
 struct SearchParams {
-    // Optional so that a missing `q` is a field error, not axum's plain 400.
     q: Option<String>,
+    author: Option<String>,
+    mentions: Option<String>,
+    /// Of `file`, `image`, `video` and `link`, with commas between.
+    has: Option<String>,
+    since: Option<String>,
+    until: Option<String>,
+    sort: Option<String>,
     before: Option<String>,
+    after: Option<String>,
     limit: Option<i64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Has {
+    /// Any attachment.
+    File,
+    Image,
+    Video,
+    /// An http or https address in the text.
+    Link,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sort {
+    Newest,
+    Oldest,
+}
+
 struct Search {
-    q: String,
-    before: Option<Cursor>,
+    /// `None`: the filters alone.
+    q: Option<String>,
+    author: Option<Uuid>,
+    mentions: Option<Uuid>,
+    /// All of these.
+    has: Vec<Has>,
+    /// From this moment on.
+    since: Option<DateTime<Utc>>,
+    /// Up to this moment, without it.
+    until: Option<DateTime<Utc>>,
+    sort: Sort,
+    /// The last hit already shown: in the order of `sort` the page starts
+    /// behind it.
+    cursor: Option<Cursor>,
     limit: i64,
 }
 
 impl SearchParams {
     fn checked(self) -> Result<Search, ApiError> {
         let mut fields = FieldErrors::new();
+        let author = parsed(self.author, "author", &mut fields);
+        let mentions = parsed(self.mentions, "mentions", &mut fields);
+        let since = parsed(self.since, "since", &mut fields);
+        let until = parsed(self.until, "until", &mut fields);
+        let has = has(self.has.as_deref().unwrap_or_default(), &mut fields);
+        let filtered = author.is_some()
+            || mentions.is_some()
+            || since.is_some()
+            || until.is_some()
+            || !has.is_empty();
         let q = self.q.as_deref().unwrap_or_default().trim();
-        if q.is_empty() {
+        if q.is_empty() && !filtered && fields.is_empty() {
             fields.insert("q", "required");
         } else if q.chars().count() > 200 {
             fields.insert("q", "too_long");
@@ -62,52 +115,88 @@ impl SearchParams {
             // Postgres refuses NUL in text, which would answer 500.
             fields.insert("q", "invalid");
         }
+        let sort = match self.sort.as_deref() {
+            None | Some("newest") => Sort::Newest,
+            Some("oldest") => Sort::Oldest,
+            Some(_) => {
+                fields.insert("sort", "invalid");
+                Sort::Newest
+            }
+        };
         let limit = validate::limit(self.limit, &mut fields);
         let before = validate::cursor(self.before.as_deref(), "before", &mut fields);
+        let after = validate::cursor(self.after.as_deref(), "after", &mut fields);
+        let cursor = match sort {
+            Sort::Newest if after.is_some() => {
+                fields.insert("after", "invalid");
+                None
+            }
+            Sort::Oldest if before.is_some() => {
+                fields.insert("before", "invalid");
+                None
+            }
+            Sort::Newest => before,
+            Sort::Oldest => after,
+        };
         validate::finish(fields)?;
         Ok(Search {
-            q: q.to_owned(),
-            before,
+            q: (!q.is_empty()).then(|| q.to_owned()),
+            author,
+            mentions,
+            has,
+            since,
+            until,
+            sort,
+            cursor,
             limit: limit.expect("validated limit"),
         })
     }
 }
 
-/// SQL condition: message `m` has the words of query `$q` in the text the
-/// viewer `$viewer` reads. An author who edited a message for themselves
-/// (GEL-21) finds their own text, not the one others read.
-macro_rules! text_matches {
-    ($q:literal, $viewer:literal) => {
-        concat!(
-            "((",
-            shared_text_matches!($q, $viewer),
-            ") OR (",
-            own_text_matches!($q, $viewer),
-            "))"
-        )
-    };
+/// An optional parameter; an empty one counts as left out.
+fn parsed<T: FromStr>(
+    raw: Option<String>,
+    field: &'static str,
+    fields: &mut FieldErrors,
+) -> Option<T> {
+    let raw = raw.filter(|raw| !raw.is_empty())?;
+    let value = raw.parse().ok();
+    if value.is_none() {
+        fields.insert(field, "invalid");
+    }
+    value
 }
-macro_rules! shared_text_matches {
-    ($q:literal, $viewer:literal) => {
-        concat!(
-            "to_tsvector('simple',m.content) @@ websearch_to_tsquery('simple',$",
-            $q,
-            ") AND (m.sender_only_content IS NULL OR m.author_id<>$",
-            $viewer,
-            ")"
-        )
-    };
+
+fn has(raw: &str, fields: &mut FieldErrors) -> Vec<Has> {
+    let mut all = Vec::new();
+    for word in raw.split(',').filter(|word| !word.is_empty()) {
+        let one = match word {
+            "file" => Has::File,
+            "image" => Has::Image,
+            "video" => Has::Video,
+            "link" => Has::Link,
+            _ => {
+                fields.insert("has", "invalid");
+                continue;
+            }
+        };
+        if !all.contains(&one) {
+            all.push(one);
+        }
+    }
+    all
 }
-macro_rules! own_text_matches {
-    ($q:literal, $viewer:literal) => {
-        concat!(
-            "m.sender_only_content IS NOT NULL AND m.author_id=$",
-            $viewer,
-            " AND to_tsvector('simple',m.sender_only_content) @@ websearch_to_tsquery('simple',$",
-            $q,
-            ")"
-        )
-    };
+
+#[derive(Serialize)]
+struct SearchPage {
+    #[serde(flatten)]
+    page: MessagePage,
+    /// How many messages the search finds, on its first page: 1001 stands
+    /// for more than 1000.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total: Option<usize>,
+    /// The words of these messages that the search matched, in lower case.
+    matched: Vec<String>,
 }
 
 async fn in_channel(
@@ -115,35 +204,10 @@ async fn in_channel(
     CurrentUser(user): CurrentUser,
     Id(channel_id): Id,
     Query(params): Query<SearchParams>,
-) -> Result<Json<MessagePage>, ApiError> {
+) -> Result<Json<SearchPage>, ApiError> {
     let access = messaging_channel(&state.db, channel_id, user.id).await?;
-    let search = params.checked()?;
-    let bound = before(&state.db, &[channel_id], search.before).await?;
-    let rows: Vec<MessageRow> = sqlx::query_as(concat!(
-        "SELECT ",
-        message_columns!("6"),
-        " FROM messages m JOIN users u ON u.id=m.author_id
-        WHERE m.channel_id=$1
-          AND ",
-        text_matches!("2", "6"),
-        " AND ($3::timestamptz IS NULL OR (m.created_at,m.id)<($3,$4))
-          AND ",
-        readable_by!("6"),
-        " AND ",
-        written_from!("7"),
-        "
-        ORDER BY m.created_at DESC,m.id DESC LIMIT $5"
-    ))
-    .bind(channel_id)
-    .bind(&search.q)
-    .bind(bound.map(|b| b.0))
-    .bind(bound.map(|b| b.1))
-    .bind(search.limit + 1)
-    .bind(user.id)
-    .bind(access.history_from())
-    .fetch_all(&state.db)
-    .await?;
-    page(&state.db, rows, search.limit, access.reader(user.id)).await
+    let reader = access.reader(user.id);
+    across(&state.db, &[channel_id], params.checked()?, reader).await
 }
 
 /// Every channel of the server the caller sees, the chats of its voice
@@ -153,7 +217,7 @@ async fn in_server(
     CurrentUser(user): CurrentUser,
     Id(server_id): Id,
     Query(params): Query<SearchParams>,
-) -> Result<Json<MessagePage>, ApiError> {
+) -> Result<Json<SearchPage>, ApiError> {
     let member = membership::load(&state.db, server_id, user.id).await?;
     let channels: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM channels WHERE server_id=$1 AND channel_visible_to(id,$2)",
@@ -175,7 +239,7 @@ async fn in_dms(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
     Query(params): Query<SearchParams>,
-) -> Result<Json<MessagePage>, ApiError> {
+) -> Result<Json<SearchPage>, ApiError> {
     let channels: Vec<Uuid> = sqlx::query_scalar(
         "SELECT c.id FROM channels c JOIN channel_members me ON me.channel_id=c.id
          WHERE me.user_id=$1 AND c.kind='dm' AND (c.dm_request_by IS NULL OR c.dm_request_by=$1)",
@@ -190,106 +254,208 @@ async fn in_dms(
     across(&state.db, &channels, params.checked()?, reader).await
 }
 
-/// `$1` the channels, `$2` the query, `$3` and `$4` the cursor, `$5` how many
-/// rows, `$6` the reader, `$7` where their history starts.
-///
-/// Among the newest 5000 messages of the instance only.
-const RECENT: &str = concat!(
-    "SELECT ",
-    message_columns!("6"),
-    " FROM (SELECT * FROM messages
-            WHERE (created_at,id)<(COALESCE($3,'infinity'::timestamptz),COALESCE($4,'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid))
-            ORDER BY created_at DESC,id DESC LIMIT 5000) m
-      JOIN users u ON u.id=m.author_id
-      WHERE m.channel_id=ANY($1) AND ",
-    text_matches!("2", "6"),
-    " AND ",
-    readable_by!("6"),
-    " AND ",
-    written_from!("7"),
-    " ORDER BY m.created_at DESC,m.id DESC LIMIT $5"
-);
+/// The condition that message `m` is a hit in `channels`, as `reader` reads
+/// it: an author who edited a message for themselves (GEL-21) finds their
+/// own text, not the one others read.
+fn push_is_hit(
+    sql: &mut QueryBuilder<Postgres>,
+    channels: &[Uuid],
+    search: &Search,
+    words: Option<&Words>,
+    reader: Reader,
+) {
+    sql.push("m.channel_id = ANY(").push_bind(channels.to_vec());
+    sql.push(") AND (NOT m.sender_only OR m.author_id = ");
+    sql.push_bind(reader.id).push(")");
+    if let Some(from) = reader.from {
+        sql.push(" AND m.created_at >= ").push_bind(from);
+    }
+    if let Some(words) = words {
+        // Two sides, so that each can use its index.
+        sql.push(" AND (((m.sender_only_content IS NULL OR m.author_id <> ");
+        sql.push_bind(reader.id).push(") AND ");
+        words.push(sql, "m.content");
+        sql.push(") OR (m.sender_only_content IS NOT NULL AND m.author_id = ");
+        sql.push_bind(reader.id).push(" AND ");
+        words.push(sql, "m.sender_only_content");
+        sql.push("))");
+    }
+    if let Some(author) = search.author {
+        sql.push(" AND m.author_id = ").push_bind(author);
+    }
+    if let Some(mentioned) = search.mentions {
+        sql.push(" AND m.mentions <> '{}' AND m.mentions @> ARRAY[");
+        sql.push_bind(mentioned).push("]");
+        // Nobody else learns of a hidden mention (GEL-43).
+        if mentioned != reader.id {
+            sql.push(" AND ").push_bind(mentioned);
+            sql.push(" <> ALL(m.hidden_mentions)");
+        }
+    }
+    for has in &search.has {
+        let content_type = match has {
+            Has::File => "%",
+            Has::Image => "image/%",
+            Has::Video => "video/%",
+            Has::Link => {
+                sql.push(" AND CASE WHEN m.author_id = ")
+                    .push_bind(reader.id);
+                sql.push(
+                    " THEN COALESCE(m.sender_only_content, m.content) ELSE m.content END
+                     ~* 'https?://[^[:space:]]'",
+                );
+                continue;
+            }
+        };
+        sql.push(
+            " AND EXISTS (SELECT 1 FROM attachments a
+                          WHERE a.message_id = m.id AND a.content_type LIKE ",
+        );
+        sql.push_bind(content_type).push(")");
+    }
+}
 
-/// The parameters of [`RECENT`], over all messages.
-///
-/// Without the materialized list the planner walks the messages back in
-/// time: 1.9 s among 1 million for a word that was common only long ago.
-const INDEXED: &str = concat!(
-    "WITH found AS MATERIALIZED (
-       SELECT m.id,m.created_at FROM messages m WHERE m.channel_id=ANY($1) AND ",
-    shared_text_matches!("2", "6"),
-    " AND ($3::timestamptz IS NULL OR (m.created_at,m.id)<($3,$4)) AND ",
-    readable_by!("6"),
-    " AND ",
-    written_from!("7"),
-    " UNION ALL
-       SELECT m.id,m.created_at FROM messages m WHERE m.channel_id=ANY($1) AND ",
-    own_text_matches!("2", "6"),
-    " AND ($3::timestamptz IS NULL OR (m.created_at,m.id)<($3,$4)) AND ",
-    written_from!("7"),
-    "), newest AS (SELECT id FROM found ORDER BY created_at DESC,id DESC LIMIT $5)
-     SELECT ",
-    message_columns!("6"),
-    " FROM newest JOIN messages m ON m.id=newest.id JOIN users u ON u.id=m.author_id
-      ORDER BY m.created_at DESC,m.id DESC"
-);
+type At = (DateTime<Utc>, Uuid);
 
-/// The newest hits in `channels`, all of which `reader` reads.
+/// The bounds of the page in time, for message `m`.
+fn push_bounds(sql: &mut QueryBuilder<Postgres>, search: &Search, cursor: Option<At>) {
+    if let Some(since) = search.since {
+        sql.push(" AND m.created_at >= ").push_bind(since);
+    }
+    if let Some(until) = search.until {
+        sql.push(" AND m.created_at < ").push_bind(until);
+    }
+    if let Some((at, id)) = cursor {
+        sql.push(match search.sort {
+            Sort::Newest => " AND (m.created_at, m.id) < (",
+            Sort::Oldest => " AND (m.created_at, m.id) > (",
+        });
+        sql.push_bind(at).push(", ").push_bind(id).push(")");
+    }
+}
+
+/// Planned for its own values: a plan for any word is a bad one for most.
+async fn hits(db: &PgPool, sql: &mut QueryBuilder<Postgres>) -> Result<Vec<At>, ApiError> {
+    Ok(sql
+        .build_query_as::<At>()
+        .persistent(false)
+        .fetch_all(db)
+        .await?)
+}
+
+/// The hits in `channels`, all of which `reader` reads.
 async fn across(
     db: &PgPool,
     channels: &[Uuid],
     search: Search,
     reader: Reader,
-) -> Result<Json<MessagePage>, ApiError> {
-    let bound = before(db, channels, search.before).await?;
-    let mut rows = Vec::new();
-    for sql in [RECENT, INDEXED] {
-        rows = sqlx::query_as::<_, MessageRow>(sql)
-            .bind(channels)
-            .bind(&search.q)
-            .bind(bound.map(|b| b.0))
-            .bind(bound.map(|b| b.1))
-            .bind(search.limit + 1)
-            .bind(reader.id)
-            .bind(reader.from)
-            .fetch_all(db)
-            .await?;
-        if rows.len() as i64 > search.limit {
-            break;
+) -> Result<Json<SearchPage>, ApiError> {
+    let words = match &search.q {
+        Some(q) => Some(Words::read(db, q).await?),
+        None => None,
+    };
+    let cursor = match search.cursor {
+        Some(cursor) => Some(match search.sort {
+            Sort::Newest => resolve_bound(db, channels, cursor, Bound::Before, "before").await?,
+            Sort::Oldest => resolve_bound(db, channels, cursor, Bound::After, "after").await?,
+        }),
+        None => None,
+    };
+    let is_hit = |sql: &mut QueryBuilder<Postgres>| {
+        push_is_hit(sql, channels, &search, words.as_ref(), reader);
+    };
+
+    // Any hits up to the count: for most searches that is all of them.
+    let mut sql = QueryBuilder::new("SELECT m.created_at, m.id FROM messages m WHERE ");
+    is_hit(&mut sql);
+    push_bounds(&mut sql, &search, cursor);
+    sql.push(" LIMIT ").push_bind(COUNTED as i64);
+    let mut found = hits(db, &mut sql).await?;
+    let total = search.cursor.is_none().then_some(found.len());
+    let take = search.limit as usize + 1;
+    if found.len() < COUNTED {
+        found.sort_unstable();
+        if search.sort == Sort::Newest {
+            found.reverse();
         }
+        found.truncate(take);
+    } else {
+        found = first_of_many(db, channels, &search, cursor, is_hit).await?;
     }
-    page(db, rows, search.limit, reader).await
+
+    let has_more = found.len() == take;
+    found.truncate(search.limit as usize);
+    let ids: Vec<Uuid> = found.into_iter().map(|(_, id)| id).collect();
+    let messages = read(db, &ids, reader).await?;
+    let matched = match &words {
+        Some(words) => {
+            let texts = messages.iter().map(|m| m.content.as_str());
+            words.matched_in(db, texts).await?
+        }
+        None => Vec::new(),
+    };
+    Ok(Json(SearchPage {
+        page: MessagePage { messages, has_more },
+        total,
+        matched,
+    }))
 }
 
-async fn before(
+/// The first page of a search with many hits, and one hit more: from the
+/// messages next to the bound if they have that many, else from all.
+async fn first_of_many(
     db: &PgPool,
     channels: &[Uuid],
-    cursor: Option<Cursor>,
-) -> Result<Option<(DateTime<Utc>, Uuid)>, ApiError> {
-    match cursor {
-        Some(cursor) => Ok(Some(
-            resolve_bound(db, channels, cursor, Bound::Before, "before").await?,
-        )),
-        None => Ok(None),
+    search: &Search,
+    cursor: Option<At>,
+    is_hit: impl Fn(&mut QueryBuilder<Postgres>),
+) -> Result<Vec<At>, ApiError> {
+    let order = match search.sort {
+        Sort::Newest => " ORDER BY m.created_at DESC, m.id DESC LIMIT ",
+        Sort::Oldest => " ORDER BY m.created_at, m.id LIMIT ",
+    };
+    let take = search.limit + 1;
+    let mut sql =
+        QueryBuilder::new("SELECT m.created_at, m.id FROM (SELECT * FROM messages m WHERE true");
+    if let [channel] = channels {
+        sql.push(" AND m.channel_id = ").push_bind(*channel);
     }
+    push_bounds(&mut sql, search, cursor);
+    sql.push(order).push_bind(WINDOW).push(") m WHERE ");
+    is_hit(&mut sql);
+    sql.push(order).push_bind(take);
+    let found = hits(db, &mut sql).await?;
+    if found.len() as i64 == take {
+        return Ok(found);
+    }
+    // Without the materialized list the planner walks the messages in order
+    // of time: 1.9 s among 1 million for a word that was common only long
+    // ago.
+    let mut sql = QueryBuilder::new(
+        "WITH m AS MATERIALIZED (SELECT m.created_at, m.id FROM messages m WHERE ",
+    );
+    is_hit(&mut sql);
+    push_bounds(&mut sql, search, cursor);
+    sql.push(") SELECT m.created_at, m.id FROM m");
+    sql.push(order).push_bind(take);
+    hits(db, &mut sql).await
 }
 
-/// `rows` newest first, one more than `limit` when there are older hits.
-async fn page(
-    db: &PgPool,
-    rows: Vec<MessageRow>,
-    limit: i64,
-    reader: Reader,
-) -> Result<Json<MessagePage>, ApiError> {
-    let has_more = rows.len() as i64 > limit;
-    let mut messages: Vec<Message> = rows
-        .into_iter()
-        .take(limit as usize)
-        .map(Message::from)
-        .collect();
-    messages.reverse();
+/// The messages `ids`, oldest first.
+async fn read(db: &PgPool, ids: &[Uuid], reader: Reader) -> Result<Vec<Message>, ApiError> {
+    let rows: Vec<MessageRow> = sqlx::query_as(concat!(
+        "SELECT ",
+        message_columns!("2"),
+        " FROM messages m JOIN users u ON u.id = m.author_id
+          WHERE m.id = ANY($1) ORDER BY m.created_at, m.id"
+    ))
+    .bind(ids)
+    .bind(reader.id)
+    .fetch_all(db)
+    .await?;
+    let mut messages: Vec<Message> = rows.into_iter().map(Message::from).collect();
     attachments::for_messages(db, &mut messages).await?;
     replies::for_messages(db, &mut messages, Some(reader)).await?;
     previews::for_messages(db, &mut messages).await?;
-    Ok(Json(MessagePage { messages, has_more }))
+    Ok(messages)
 }
