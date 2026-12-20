@@ -14,12 +14,14 @@ use egui::{Rect, Ui, vec2};
 use gelabber_call::Frame;
 
 /// How a picture fills its tile (`object-fit`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Fit {
     /// Cameras: cut to the tile.
     Cover,
     /// Lives, the focus and fullscreen: all of it, letterboxed.
     Contain,
+    /// Contained, then enlarged: a part of someone's Live (GEL-218).
+    Zoomed(super::zoom::Zoom),
 }
 
 const SHADER: &str = r#"// i18n-ok: WGSL, not interface text.
@@ -481,6 +483,7 @@ pub fn placement(tile: Rect, shown: (f32, f32), fit: Fit) -> (Rect, [f32; 4]) {
                 (tile, [0.0, (1.0 - scale) / 2.0, 1.0, scale])
             }
         }
+        Fit::Zoomed(zoom) => zoom.placement(tile, placement(tile, shown, Fit::Contain).0),
         Fit::Contain => {
             let size = if picture > room {
                 vec2(tile.width(), tile.width() / picture)
@@ -669,6 +672,7 @@ pub fn ask(
             // The tile's height (wide) or width, the other side open.
             ((if wide { (0, th) } else { (tw, 0) }), Some(wide))
         }
+        (Fit::Zoomed(zoom), _) => ((tw * zoom.detail(), th * zoom.detail()), None),
         _ => ((tw, th), None),
     };
     (size, wide)
@@ -931,7 +935,7 @@ pub(crate) mod tests {
                                 w as f32 * 1.04 >= tw as f32 && h as f32 * 1.04 >= th as f32,
                                 "{what}: {w}×{h}"
                             ),
-                            Fit::Cover => {}
+                            Fit::Cover | Fit::Zoomed(_) => {}
                         }
                         // Contained, it fills the tile on one side at least.
                         if fit == Fit::Contain && shrunk {
