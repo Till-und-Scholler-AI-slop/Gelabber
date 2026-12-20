@@ -543,6 +543,7 @@ Server menu popup (`ChannelSidebar.tsx:220-278`, `index.css:713-748`, `shell.css
 | category | 34 | 34 |
 | channel (text or voice) | 36 | 34 (top-aligned, so 2px gap below each channel) |
 | voice participant | 28 | 28 |
+| busy voice channel's avatars (GEL-165) | 28 | 28 |
 | empty category ("Leer") | 28 | text only |
 
 - Order (`servers/rows.ts:53-79`): uncategorised text channels; if any uncategorised
