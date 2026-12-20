@@ -60,6 +60,8 @@ const secretDm: DirectMessage = {
 
 const secretServer: Server = {
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
   id: "srv-a",
   name: "secret-server-a",
   owner_id: ada.id,

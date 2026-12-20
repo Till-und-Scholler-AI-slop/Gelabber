@@ -551,8 +551,9 @@ export class Gateway {
         );
       }
       if (this.inFront) this.sendFocus();
-      // The server counts the subscribes above as activity. It also learns
-      // that this client reports its input, before a call is joined again.
+      // The server counts the subscribes above as activity. A v0.25 server
+      // also learns that this client reports its input, before a call is
+      // joined again.
       this.send({
         op: "p",
         st: this.idle ? "i" : "o",

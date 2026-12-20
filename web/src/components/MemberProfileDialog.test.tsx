@@ -94,6 +94,8 @@ const user = (id: string, name: string): User => ({
 function server(permissions: Permission[]): ServerDetail {
   return {
     default_notify_level: "all",
+    afk_channel_id: null,
+    afk_timeout_s: 900,
     id: "s1",
     name: "Wohnzimmer",
     owner_id: "lena",
@@ -116,6 +118,8 @@ function server(permissions: Permission[]): ServerDetail {
         created_at,
         limited: false,
         role_ids: [],
+        user_limit: null,
+        audio_quality: "standard",
       },
     ],
     // Out of position order on purpose.

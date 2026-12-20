@@ -164,7 +164,7 @@ describe("the stage's header in a call", () => {
   });
 
   it("cuts the facts short before the channel's name", async () => {
-    const screen = await stage(660);
+    const screen = await stage(780);
     const name = screen.getByRole("heading", { name: "Gaming-Lounge" });
     const facts = screen.container.querySelector<HTMLElement>(
       "header .voice-header-facts",

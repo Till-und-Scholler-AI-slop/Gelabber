@@ -93,6 +93,8 @@ const server = {
   waiting_until: null,
   joins_pause: null,
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
 };
 const person = (userId, name) => ({ id: userId, name, avatar_url: null });
 /** A member as `GET /api/servers/{id}` lists them. */
@@ -122,6 +124,8 @@ const detail = {
       created_at: AT,
       limited: false,
       role_ids: [],
+      user_limit: null,
+      audio_quality: "standard",
     },
   ],
   members: [member(ME, "Lena", "member"), member(JONAS, "Jonas", "owner")],

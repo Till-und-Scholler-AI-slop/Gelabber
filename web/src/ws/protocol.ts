@@ -33,11 +33,10 @@ export type VoiceEntry = {
   /** With `s`: when the Live began (ms since the epoch). Lives stand in
    * this order. */
   ls?: number;
-  /** Publishes a camera (GEL-165). Absent: a v0.24 server, which does not
-   * say. */
+  /** Publishes a camera (GEL-165). */
   v?: boolean;
-  /** Their seat in the room view, from 0 (GEL-205). Absent: all are taken,
-   * or a v0.24 server, which has none. */
+  /** Their seat in the room view, from 0 (GEL-205). Absent: all are
+   * taken. */
   seat?: number;
 };
 
@@ -101,7 +100,7 @@ export type ClientFrame =
   | { op: "s"; s: string; c?: string; n?: number; ep?: string }
   | { op: "u"; s: string; c?: string }
   /** `a`: input or speech on this device in the last seconds, for the AFK
-   * channel (GEL-198); a v0.24 server ignores it. */
+   * channel (GEL-198). */
   | { op: "p"; st?: "o" | "i"; a?: boolean }
   /** The page is in front (#243): no Web Push for the account meanwhile.
    * `c`: the conversation it shows there, for the account's `nf` (GEL-125). */
@@ -136,8 +135,7 @@ export type SigEvent = {
   sm?: boolean;
   sd?: boolean;
   snap?: VoiceEntry[];
-  /** With `snap`: the channels' calls (GEL-162). Absent: a v0.24 server,
-   * which knows none. */
+  /** With `snap`: the channels' calls (GEL-162). */
   calls?: CallEntry[];
   /** Existing occupant replay, not a new arrival. */
   replay?: boolean;

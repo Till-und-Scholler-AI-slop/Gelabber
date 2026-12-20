@@ -6,16 +6,10 @@ const sending = vi.hoisted(() => ({
   mutate: vi.fn(),
   /** What the dialog runs once the server took the feedback. */
   onSent: undefined as (() => void) | undefined,
-  /** The status says the server takes diagnostics (v0.25). */
-  diagnostics: true,
 }));
 vi.mock("./queries.ts", () => ({
   useFeedbackStatus: () => ({
-    data: {
-      enabled: true,
-      unread: 0,
-      ...(sending.diagnostics ? { diagnostics: true } : {}),
-    },
+    data: { enabled: true, unread: 0 },
   }),
   useSendFeedback: (onSent: () => void) => {
     sending.onSent = onSent;
@@ -46,7 +40,6 @@ import type { FeedbackContext } from "./types.ts";
 
 beforeEach(() => {
   sending.mutate.mockReset();
-  sending.diagnostics = true;
   resetDiagnostics();
   closeFeedbackDialog();
   clearFeedbackDraft();
@@ -215,17 +208,9 @@ describe("the last call's diagnostics", () => {
     expect(sent().diagnostics).toBeNull();
   });
 
-  it("are not offered before a call, nor by a v0.24 server", async () => {
+  it("are not offered before a call", async () => {
     const { box } = await problem();
     await expect.element(box).not.toBeInTheDocument();
-    sending.diagnostics = false;
-    called();
-    closeFeedbackDialog();
-    openFeedbackDialog();
-    await expect
-      .element(page.getByRole("radio", { name: "Problem" }))
-      .toBeVisible();
-    expect(box.query()).toBeNull();
   });
 });
 

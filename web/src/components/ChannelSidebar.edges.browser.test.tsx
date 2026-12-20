@@ -50,10 +50,14 @@ const channel = (id: string): Channel => ({
   created_at,
   limited: false,
   role_ids: [],
+  user_limit: null,
+  audio_quality: "standard",
 });
 // 30 text channels, far more than the 300 px column holds.
 const long: ServerDetail = {
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",

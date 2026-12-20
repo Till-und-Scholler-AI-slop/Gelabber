@@ -76,11 +76,15 @@ const channel = (
   created_at,
   limited: access !== null,
   role_ids: access ?? [],
+  user_limit: null,
+  audio_quality: "standard",
   send_limited: send !== null,
   send_role_ids: send ?? [],
 });
 const server = (channels: Channel[]): ServerDetail => ({
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",
@@ -398,16 +402,11 @@ describe("editing a voice channel (GEL-158)", () => {
     expect(fixture.updateChannel).not.toHaveBeenCalled();
   });
 
-  // remove in v0.26
-  it("offers neither on a v0.24 server, nor on a text channel", async () => {
-    const old: Channel = { ...channel("lounge", null, null), kind: "voice" };
-    for (const ch of [old, channel("chat", null, null)]) {
-      const { screen } = await edit(ch);
-      await expect.element(screen.getByLabelText("Kategorie")).toBeVisible();
-      expect(limit(screen).query()).toBeNull();
-      expect(quality(screen).query()).toBeNull();
-      await screen.unmount();
-    }
+  it("offers neither on a text channel", async () => {
+    const { screen } = await edit(channel("chat", null, null));
+    await expect.element(screen.getByLabelText("Kategorie")).toBeVisible();
+    expect(limit(screen).query()).toBeNull();
+    expect(quality(screen).query()).toBeNull();
   });
 });
 

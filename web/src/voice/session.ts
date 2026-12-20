@@ -2244,8 +2244,7 @@ export function setLiveViewMode(
  * one shown again. The room's page hides it by the same store, so a refusal
  * costs only the bandwidth. Without a seat the next one's join says it. */
 function followHiddenCameras(next: string[], prev: string[]): void {
-  if (!voice.hidesCameras || !voice.seat.isOpen() || !voice.seat.accepted)
-    return;
+  if (!voice.seat.isOpen() || !voice.seat.accepted) return;
   for (const userId of next)
     if (!prev.includes(userId)) sendCameraShown(userId, false);
   for (const userId of prev)
@@ -2433,7 +2432,6 @@ async function startPeer(
     if (voice.seat.generation !== mine) return;
     voice.mediaPath = { ...voice.mediaPath, signalling: "answered" };
     // Ahead of the receive transport, so no hidden camera arrives at all.
-    voice.hidesCameras = joined.hideCameras === true;
     followHiddenCameras(hiddenCameras(), []);
     pc = makeMediaConnection(
       voice.seat,

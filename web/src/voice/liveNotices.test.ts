@@ -24,6 +24,8 @@ const MINUTE = 60_000;
 
 const server: ServerDetail = {
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
   id: "srv",
   name: "Runde",
   owner_id: "owner",
@@ -46,6 +48,8 @@ const server: ServerDetail = {
       created_at: "2026-10-01T00:00:00Z",
       limited: false,
       role_ids: [],
+      user_limit: null,
+      audio_quality: "standard",
     },
     {
       id: "bar",
@@ -56,6 +60,8 @@ const server: ServerDetail = {
       created_at: "2026-10-01T00:00:00Z",
       limited: false,
       role_ids: [],
+      user_limit: null,
+      audio_quality: "standard",
     },
     {
       id: "chat",
@@ -66,6 +72,8 @@ const server: ServerDetail = {
       created_at: "2026-10-01T00:00:00Z",
       limited: false,
       role_ids: [],
+      user_limit: null,
+      audio_quality: "standard",
     },
   ],
   members: [

@@ -82,8 +82,7 @@ type RosterState = {
    * there (`sig t:"w"`). Per channel: the gateway sends each room's set,
    * and one person's seats can sit in two rooms. */
   watches: Record<string, ChannelWatches>;
-  /** serverId → its calls. A v0.24 server sends none and has no entry here
-   * (remove in v0.26). */
+  /** serverId → its calls. */
   calls: Record<string, ServerCalls>;
 };
 
@@ -393,22 +392,18 @@ function byLiveStart(a: VoiceEntry, b: VoiceEntry): number {
 export function applyVoiceSnap(
   serverId: string,
   entries: VoiceEntry[],
-  calls?: CallEntry[],
+  calls: CallEntry[] = [],
 ): void {
-  const before = useVoiceRoster.getState().byServer[serverId];
   const next: Record<string, VoiceFlags> = {};
   const live: Record<string, LivePeople> = {};
   for (const entry of entries) {
-    const seat = before?.[entry.u];
     next[entry.u] = {
       channelId: entry.c,
       muted: entry.m === true,
       deafened: entry.d === true,
       modMuted: entry.sm === true,
       modDeafened: entry.sd === true,
-      // A v0.24 server leaves `v` out: what its `p` and `u` frames said
-      // stays (remove in v0.26).
-      camera: entry.v ?? (seat?.channelId === entry.c && seat.camera === true),
+      camera: entry.v === true,
       seat: entry.seat,
     };
   }
@@ -434,19 +429,17 @@ export function applyVoiceSnap(
       }
       if (Object.keys(kept).length > 0) watches[channel] = kept;
     }
-    const { [serverId]: before, ...otherCalls } = state.calls;
+    const before = state.calls[serverId];
     return {
       byServer: { ...state.byServer, [serverId]: next },
       live: { ...state.live, [serverId]: live },
       watches: { ...state.watches, [serverId]: watches },
-      calls: calls
-        ? {
-            ...otherCalls,
-            [serverId]: Object.fromEntries(
-              calls.map((entry) => [entry.c, callOf(entry, before?.[entry.c])]),
-            ),
-          }
-        : otherCalls,
+      calls: {
+        ...state.calls,
+        [serverId]: Object.fromEntries(
+          calls.map((entry) => [entry.c, callOf(entry, before?.[entry.c])]),
+        ),
+      },
     };
   });
 }

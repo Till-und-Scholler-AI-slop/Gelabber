@@ -44,6 +44,8 @@ import { applyVoiceSig, applyVoiceStatus, resetVoiceRoster } from "./roster.ts";
 const created_at = "2026-09-13T00:00:00Z";
 const server: ServerDetail = {
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
   id: "s1",
   name: "Spieleabend",
   owner_id: "bob",
@@ -66,6 +68,8 @@ const server: ServerDetail = {
       created_at,
       limited: false,
       role_ids: [],
+      user_limit: null,
+      audio_quality: "standard",
     },
   ],
   members: ["ada", "bob"].map(
@@ -215,14 +219,5 @@ describe("a channel's status", () => {
     await row().click({ button: "right" });
     await page.getByRole("menuitem", { name: "Kanalstatus entfernen" }).click();
     expect(sent.mock.calls).toEqual([[{ op: "vst", s: "s1", c: "sofa" }]]);
-  });
-
-  it("is not offered on a v0.24 server", async () => {
-    seated(["ada"]);
-    await mount();
-    await row().click({ button: "right" });
-    await expect.element(page.getByRole("menuitem").first()).toBeVisible();
-    expect(page.getByText(/Kanalstatus/).elements()).toEqual([]);
-    expect(pencil().elements()).toEqual([]);
   });
 });
