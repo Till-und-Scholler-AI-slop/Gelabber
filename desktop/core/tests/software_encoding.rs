@@ -1,6 +1,7 @@
 //! "Video nur in Software kodieren" (GEL-190) against mediasoup: the switch
-//! takes the next encoder off the system's hardware and leaves a running one
-//! alone. A file of its own, as the switch holds for the whole process.
+//! takes the next encoder off the system's hardware, and a video that already
+//! runs keeps sending. A file of its own, as the switch holds for the whole
+//! process.
 //!
 //! Machines without AV1 hardware have GStreamer's av1enc stand in for it on
 //! Linux, as it sits in front of libaom like a GPU's encoder.
@@ -47,6 +48,20 @@ async fn encoder(producer: &Producer) -> (String, bool) {
     found().expect("an encoder")
 }
 
+fn frames_encoded(producer: &Producer) -> u64 {
+    let stats = producer.stats().unwrap();
+    let sent = stats.as_array().unwrap().iter();
+    sent.filter_map(|s| s["framesEncoded"].as_u64()).sum()
+}
+
+async fn sends_on(producer: &Producer) {
+    let before = frames_encoded(producer);
+    wait_for("another picture", Duration::from_secs(20), || async {
+        frames_encoded(producer) > before
+    })
+    .await;
+}
+
 async fn switch(server: &Server) {
     let engine = Engine::new(Audio::Dummy).unwrap();
     let device = Device::new(&engine).unwrap();
@@ -84,10 +99,14 @@ async fn switch(server: &Server) {
     );
 
     set_software_video_encoding(true);
+    sends_on(&before).await;
+    assert_eq!(encoder(&before).await, first, "the switch alone");
     let soft = produce("video/AV1").await;
     let (name, hardware) = encoder(&soft).await;
     assert!(name.contains("libaom") && !hardware, "{name}");
-    assert_eq!(encoder(&before).await, first, "a running one stays");
+    // The new video made libwebrtc create this one's encoder anew, then in
+    // software as well.
+    sends_on(&before).await;
     drop((before, soft));
 
     let software = &codecs["h264"]["softwareEncoder"];

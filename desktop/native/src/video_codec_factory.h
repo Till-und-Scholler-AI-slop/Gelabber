@@ -16,7 +16,7 @@ namespace gelabber
 	std::unique_ptr<webrtc::VideoDecoderFactory> CreateVideoDecoderFactory();
 
 	// Whether the encoders created from now on, by every encoder factory,
-	// leave out the hardware ones.
+	// leave out the hardware ones; see gm_set_software_video_encoding.
 	void SetSoftwareVideoEncoding(bool on);
 } // namespace gelabber
 

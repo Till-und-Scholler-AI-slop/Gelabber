@@ -5,6 +5,7 @@
 
 // AV1 on the GPU in front of libaom and dav1d (both systems).
 #include "codec_fallback.h"
+#include "h264_encoder_choice.h"
 
 #include <api/video_codecs/video_decoder_factory_template.h>
 #include <api/video_codecs/video_decoder_factory_template_dav1d_adapter.h>
@@ -159,10 +160,11 @@ namespace gelabber
 		// to the software element. Windows: Media Foundation, for H264 the GPU's
 		// encoder else Microsoft's software one.
 		//
-		// With SetSoftwareVideoEncoding no encoder is created on hardware. The
-		// formats stay the same, as a running call has negotiated them; H264
-		// without a software encoder then gets no encoder, and the app offers
-		// it only where gm_video_codecs names one.
+		// With SetSoftwareVideoEncoding encoders are created in software, also
+		// the ones libwebrtc creates anew for a running video. The formats stay
+		// the same, as a running call has negotiated them. H264 without a
+		// software encoder stays on the hardware (ChooseH264Encoder); the app
+		// starts no H264 video then, see gm_video_codecs.
 		class EncoderFactory : public webrtc::VideoEncoderFactory
 		{
 		public:
@@ -173,6 +175,7 @@ namespace gelabber
 				if (!codecs.encoder.empty())
 					h264 = SystemH264Formats();
 				h264Hardware = codecs.hardwareEncoder;
+				h264Software = !codecs.softwareEncoder.empty();
 				const auto& av1Codecs = gelabber::FindMfCodecs(gelabber::SystemCodec::kAv1);
 				av1System             = !av1Codecs.encoder.empty();
 				av1Hardware           = av1Codecs.hardwareEncoder;
@@ -187,6 +190,7 @@ namespace gelabber
 					if (const auto software = gelabber::FindGstSoftwareEncoder(gelabber::SystemCodec::kH264);
 					    h264Hardware && !software.empty())
 						fallback = gelabber::CreateGstEncoderFactory(gelabber::SystemCodec::kH264, software, h264);
+					h264Software = fallback != nullptr;
 					RTC_LOG(LS_INFO) << "H264 encoder: GStreamer " << element;
 				}
 				av1Element  = gelabber::FindGstEncoder(gelabber::SystemCodec::kAv1);
@@ -220,7 +224,7 @@ namespace gelabber
 				CodecSupport support;
 				support.is_supported = !h264.empty() && format.IsCodecInList(h264) &&
 				                       (!scalabilityMode || *scalabilityMode == "L1T1");
-				support.is_power_efficient = support.is_supported && h264Hardware && !softwareOnly;
+				support.is_power_efficient = support.is_supported && h264Hardware && H264() == H264Encoder::kSystem;
 				return support;
 			}
 
@@ -230,18 +234,14 @@ namespace gelabber
 				const auto name = Lower(format.name);
 				if (name == "h264")
 				{
-					if (h264.empty())
+					const auto choice = H264();
+					if (choice == H264Encoder::kNone)
 						return nullptr;
 	#if defined(WEBRTC_WIN)
-					return gelabber::CreateMfEncoder(gelabber::SystemCodec::kH264, softwareOnly);
+					return gelabber::CreateMfEncoder(gelabber::SystemCodec::kH264, choice == H264Encoder::kSoftware);
 	#elif defined(WEBRTC_LINUX)
-					// `fallback` is the software element behind a hardware one.
-					if (h264Hardware && softwareOnly)
-					{
-						if (!fallback)
-							return nullptr;
+					if (choice == H264Encoder::kSoftware)
 						return std::make_unique<webrtc::SimulcastEncoderAdapter>(env, fallback.get(), nullptr, format);
-					}
 					return std::make_unique<webrtc::SimulcastEncoderAdapter>(
 					  env, primary.get(), fallback.get(), format);
 	#else
@@ -267,9 +267,16 @@ namespace gelabber
 			}
 
 		private:
+			H264Encoder H264() const
+			{
+				return ChooseH264Encoder(softwareOnly, !h264.empty(), h264Software);
+			}
+
 			SoftwareEncoderFactory software;
 			std::vector<webrtc::SdpVideoFormat> h264;
 			bool h264Hardware{ false };
+			// Linux: only beside a hardware encoder, in `fallback`.
+			bool h264Software{ false };
 			// The system has an AV1 encoder; on the GPU (else only a forced
 			// software element, for tests).
 			bool av1System{ false };

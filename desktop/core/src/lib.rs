@@ -115,7 +115,8 @@ pub fn set_log_level(level: LogLevel) {
 
 /// Whether the video encoders created from now on, by every engine, leave
 /// out the hardware ones: H264 takes the system's software encoder, AV1
-/// libaom. A running encoder stays what it is. libwebrtc creates a producer's
+/// libaom. A running video follows when another video starts or ends, as
+/// libwebrtc then creates its encoder anew. libwebrtc creates a producer's
 /// encoder with its first frame, not in [`Transport::produce`].
 pub fn set_software_video_encoding(on: bool) {
     // SAFETY: plain value argument.
@@ -127,8 +128,8 @@ pub fn set_software_video_encoding(on: bool) {
 /// "hardwareDecoder"},"av1":{...}}`, the encoders and the decoder being
 /// GStreamer elements (Linux), Media Foundation MFTs (Windows) or null; a
 /// codec is null where the core has no such codecs. `softwareEncoder`: what
-/// [`set_software_video_encoding`] takes; without one H264 cannot be sent
-/// then. `hardwareDecoder`: the decoder runs on the GPU (Windows: the GPU has
+/// [`set_software_video_encoding`] takes; without one H264 stays on the
+/// hardware then. `hardwareDecoder`: the decoder runs on the GPU (Windows: the GPU has
 /// the DXVA profile).
 /// AV1 lists only codecs in front of libaom and dav1d, which the core always
 /// has: an encoder or decoder of null means AV1 on the CPU. Blocks while
