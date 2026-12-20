@@ -98,7 +98,9 @@ async fn registration_waits_for_the_confirmation_link(pool: PgPool) {
     assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
     assert_eq!(res.body["error"], "email_unverified");
     assert!(res.set_cookie(common::SESSION).is_none());
-    let sent = outbox(&mailer, 2).await;
+    // The earlier link ends once the relay took the new one.
+    let sent = common::settled_mails(&mailer).await;
+    assert_eq!(sent.len(), 2);
 
     // Only the newest link works, and only once.
     let old = post(
@@ -233,7 +235,8 @@ async fn whoever_confirms_a_pending_address_gets_the_password_they_typed(pool: P
     let mut ada = client(&state).await;
     let res = ada.register(ADA, PASSWORD, "Ada").await;
     assert_eq!(res.status, StatusCode::ACCEPTED, "{}", res.body);
-    let sent = outbox(&mailer, 2).await;
+    let sent = common::settled_mails(&mailer).await;
+    assert_eq!(sent.len(), 2);
     assert!(
         sent[1].body.contains("/verify-email#token="),
         "{}",
