@@ -2248,3 +2248,36 @@ fn reaction_notices_and_their_frame() {
     assert_eq!(notice.server, None);
     assert_eq!(serde_json::to_value(&frame).unwrap(), dm);
 }
+
+/// GEL-202: the gateway frame `rg` that rings the account into a voice
+/// channel, quiet or not, and the one that ends the ring. One this client
+/// cannot read ends nothing.
+#[test]
+fn rings_and_their_frame() {
+    use serde_json::json;
+    let mut ring = json!({"op": "rg",
+        "s": "00000000-0000-4000-8000-000000000001",
+        "c": "00000000-0000-4000-8000-000000000002",
+        "n": {"id": "00000000-0000-4000-8000-000000000003", "at": "2026-12-20T10:00:00Z",
+              "u": {"id": "00000000-0000-4000-8000-000000000004", "name": "Ada",
+                    "avatar_url": null}}});
+    let frame: ServerFrame = serde_json::from_value(ring.clone()).unwrap();
+    let ServerFrame::Ring {
+        n: Some(notice), ..
+    } = &frame
+    else {
+        panic!("{frame:?}");
+    };
+    assert_eq!((notice.u.name.as_str(), notice.q), ("Ada", false));
+    assert_eq!(serde_json::to_value(&frame).unwrap(), ring);
+
+    ring["n"]["q"] = json!(true);
+    let frame: ServerFrame = serde_json::from_value(ring.clone()).unwrap();
+    assert!(matches!(&frame, ServerFrame::Ring { n: Some(n), .. } if n.q));
+
+    ring["n"] = json!({"id": 7});
+    assert!(serde_json::from_value::<ServerFrame>(ring.clone()).is_err());
+    ring.as_object_mut().unwrap().remove("n");
+    let frame: ServerFrame = serde_json::from_value(ring).unwrap();
+    assert!(matches!(frame, ServerFrame::Ring { n: None, .. }));
+}

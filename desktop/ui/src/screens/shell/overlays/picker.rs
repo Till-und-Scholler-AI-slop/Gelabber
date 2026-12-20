@@ -35,6 +35,8 @@ pub struct Row {
     pub detail: Option<String>,
     /// A third line: what picking it means (a message request's rule).
     pub note: Option<String>,
+    /// A word at the row's end ("Angefragt").
+    pub trailing: Option<String>,
     pub icon: RowIcon,
     /// The unread mark after the name: a count pill or a dot.
     pub badge: gelabber_client::Badge,
@@ -172,12 +174,16 @@ pub fn show(
             for (i, row) in rows.iter().enumerate() {
                 let (rect, response) =
                     ui.allocate_exact_size(Vec2::new(width, row_height(row)), Sense::click());
+                let said = match &row.trailing {
+                    Some(trailing) => format!("{} {trailing}", row.label),
+                    None => row.label.clone(),
+                };
                 response.widget_info(|| {
                     egui::WidgetInfo::selected(
                         egui::Role::ListBoxOption,
                         !row.disabled,
                         row.checked.unwrap_or(i == active),
-                        &row.label,
+                        &said,
                     )
                 });
                 if response.hovered() && !row.disabled {
@@ -316,6 +322,12 @@ fn paint_row(ui: &Ui, images: &Images, theme: &Theme, rect: Rect, row: &Row, act
         icons::paint(painter, Icon::Check, mark, 16.0, c.accent);
         right -= 16.0 + 10.0;
     }
+    if let Some(trailing) = &row.trailing {
+        let block = Block::single(ui, trailing, text::UI, c.text);
+        right -= block.width();
+        common::paint_mid(painter, &block, right, rect.center().y);
+        right -= 10.0;
+    }
     let left = icon.right() + 10.0;
     let width = (right - left).max(0.0);
     let label = line(ui, &row.label, text::UI, c.text, width);
@@ -403,6 +415,7 @@ mod tests {
                 label: format!("#kanal-{i}"),
                 detail: None,
                 note: None,
+                trailing: None,
                 icon: RowIcon::Glyph(Icon::Hash),
                 badge: gelabber_client::Badge::default(),
                 checked: None,
@@ -453,6 +466,7 @@ mod tests {
             note: Some(gelabber_i18n::friends::new_message_request_rule(
                 gelabber_client::REQUEST_MESSAGE_LIMIT,
             )),
+            trailing: None,
             icon: RowIcon::Glyph(Icon::Hash),
             badge: gelabber_client::Badge::default(),
             checked: None,

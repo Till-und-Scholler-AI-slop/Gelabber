@@ -436,6 +436,9 @@ impl Platform {
         if let Some(path) = outcome.navigate {
             app.navigate(&path);
         }
+        if let Some((server, channel)) = outcome.join {
+            crate::screens::voice::ring::join_soon(ctx, server, channel);
+        }
         // A notice waiting for its sender's picture shows when the wait
         // ends, hidden in the tray too.
         if let Some(ms) = outcome.wake_in_ms {

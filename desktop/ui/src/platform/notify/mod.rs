@@ -12,8 +12,10 @@ mod toast;
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use chrono::{DateTime, Utc};
+use gelabber_client::store::OpenRing;
 use gelabber_client::{Client, EventFrame, EventKind, EventTap, State};
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -196,6 +198,9 @@ pub struct Outcome {
     pub focus: bool,
     /// Its conversation, for this account.
     pub navigate: Option<String>,
+    /// The voice channel of a clicked ring, `(server, channel)`, to join
+    /// (GEL-202).
+    pub join: Option<(Uuid, Uuid)>,
     /// A direct message while the window is not in front: the taskbar
     /// button flashes (`requestDesktopAttention`).
     pub attention: bool,
@@ -326,6 +331,8 @@ pub struct Notifier {
     reaction_seen: u64,
     /// The last due reminder (`State::reminders_arrived`) handled.
     reminder_seen: u64,
+    /// The open rings (`State::open_rings`) already announced.
+    rings: Vec<Uuid>,
     /// The instance's host, which names the official messages'
     /// conversation until the server's answer does.
     host: String,
@@ -369,6 +376,7 @@ impl Notifier {
             request_seen: 0,
             reaction_seen: 0,
             reminder_seen: 0,
+            rings: Vec::new(),
             host: String::new(),
         }
     }
@@ -455,6 +463,7 @@ impl Notifier {
             self.silenced = None;
             self.hid_content = false;
         }
+        let open_rings = state.open_rings(Instant::now());
         for report in clicks {
             let tag = match report {
                 Report::Clicked { tag, .. } => {
@@ -462,7 +471,13 @@ impl Notifier {
                     if let Some((user, path)) = self.targets.remove(&tag)
                         && Some(user) == me
                     {
-                        out.navigate = Some(path);
+                        out.join = open_rings
+                            .iter()
+                            .find(|open| rules::ring_tag(user, open.ring.id) == tag)
+                            .map(|open| (open.ring.server, open.ring.channel));
+                        if out.join.is_none() {
+                            out.navigate = Some(path);
+                        }
                     }
                     tag
                 }
@@ -502,6 +517,7 @@ impl Notifier {
             }
             self.silenced = reading;
         }
+        self.rings(state, me, open_rings, cx, &mut out);
         // Do not disturb (#590): no notification, cue or flash; what came
         // meanwhile is dropped, not saved up for later.
         if state.presence_mode_now() == gelabber_client::PresenceMode::Dnd {
@@ -930,6 +946,64 @@ impl Notifier {
                     reminder.message,
                     reminder.voice_chat,
                 ),
+                picture: Lookup::None,
+                missed: 0,
+            };
+            self.show(me, notice, shown, cx, out);
+        }
+    }
+
+    /// Rings into voice channels (GEL-202): the cue, and out of front a
+    /// system notification, which goes with the ring. A quiet ring has only
+    /// its card in the app.
+    fn rings(
+        &mut self,
+        state: &State,
+        me: Uuid,
+        open: Vec<OpenRing>,
+        cx: Context,
+        out: &mut Outcome,
+    ) {
+        let (stay, over): (Vec<Uuid>, Vec<Uuid>) = std::mem::take(&mut self.rings)
+            .into_iter()
+            .partition(|id| open.iter().any(|open| open.ring.id == *id));
+        self.rings = stay;
+        for id in over {
+            let tag = rules::ring_tag(me, id);
+            self.counts.remove(&tag);
+            if let (Some(_), Some(backend)) = (self.targets.remove(&tag), &self.backend) {
+                backend.close(&tag, false);
+            }
+        }
+        let dnd = state.presence_mode_now() == gelabber_client::PresenceMode::Dnd;
+        for rung in open {
+            if self.rings.contains(&rung.ring.id) {
+                continue;
+            }
+            self.rings.push(rung.ring.id);
+            let channel = rung.ring.channel;
+            // `front` names what this window shows, too.
+            let elsewhere = viewed(state, cx) != Some(channel)
+                && rules::shown_elsewhere(&state.notifiers, channel);
+            if rung.ring.quiet || dnd || elsewhere {
+                continue;
+            }
+            if self.sound.take(Uuid::nil(), cx.now_ms) {
+                out.sound = true;
+            }
+            if !cx.in_front && cx.flash && self.attention.take(Uuid::nil(), cx.now_ms) {
+                out.attention = true;
+            }
+            if !rules::wants_desktop(cx.desktop(Kind::Voice), cx.in_front, false) {
+                continue;
+            }
+            let (title, body) = rules::ring_text(hides_content(state), &rung);
+            let tag = rules::ring_tag(me, rung.ring.id);
+            let Some(notice) = Notice::new(tag, title, body) else {
+                continue;
+            };
+            let shown = Shown {
+                path: rules::conversation_path(false, rung.ring.server, channel),
                 picture: Lookup::None,
                 missed: 0,
             };
@@ -1453,6 +1527,100 @@ mod tests {
         let out = notifier.pass(&st, at(6, false, true));
         assert!(!out.sound && !out.attention);
         assert_eq!(fake.shown.lock().len(), 2);
+    }
+
+    /// GEL-202: a ring notifies as its push says it, with the cue, and a
+    /// click joins; with the ring the notification goes. In front only the
+    /// cue; quiet, under do-not-disturb or while another client shows the
+    /// channel, nothing.
+    #[test]
+    fn a_ring_notifies_until_it_is_over() {
+        let (mut notifier, fake) = notifier();
+        let (me, server, lounge, ada) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let mut st = state(me);
+        st.server_details
+            .insert(server, voice_detail(server, lounge, ada));
+        let ring = |st: &mut State, quiet: bool| {
+            let notice = gelabber_client::RingNotice {
+                id: Uuid::new_v4(),
+                at: Utc::now(),
+                u: gelabber_client::Author {
+                    id: ada,
+                    name: "Ada".into(),
+                    avatar_url: None,
+                    deleted: false,
+                },
+                q: quiet,
+            };
+            st.ring_arrived(server, lounge, notice, Instant::now());
+        };
+        let at = |minute: i64, in_front: bool| Context {
+            now_ms: minute * 60_000,
+            ..cx(in_front)
+        };
+        let shown = || fake.shown.lock().len();
+
+        ring(&mut st, false);
+        let out = notifier.pass(&st, at(1, false));
+        assert!(out.sound && out.attention);
+        let first = fake.shown.lock()[0].clone();
+        assert_eq!(
+            (first.title.as_str(), first.body.as_str()),
+            ("Ada · Runde", "Ada holt dich in Lounge")
+        );
+        assert_eq!(notifier.pass(&st, at(2, false)), Outcome::default(), "once");
+        notifier.clicks.lock().push(Report::Clicked {
+            tag: first.tag,
+            activation: None,
+        });
+        let out = notifier.pass(&st, at(3, false));
+        assert_eq!((out.focus, out.join), (true, Some((server, lounge))));
+        assert_eq!(out.navigate, None);
+
+        // Rung again, and answered on another device.
+        ring(&mut st, false);
+        notifier.pass(&st, at(4, false));
+        let tag = fake.shown.lock()[1].tag.clone();
+        assert!(fake.closed.lock().is_empty());
+        st.ring_over(lounge);
+        notifier.pass(&st, at(5, false));
+        assert_eq!(*fake.closed.lock(), [(tag, false)]);
+
+        ring(&mut st, false);
+        assert!(notifier.pass(&st, at(6, true)).sound);
+        ring(&mut st, true);
+        assert_eq!(notifier.pass(&st, at(7, false)), Outcome::default());
+        st.notifiers.front = vec![lounge];
+        ring(&mut st, false);
+        assert_eq!(notifier.pass(&st, at(8, false)), Outcome::default());
+        // Shown in front by this window itself, it has the cue.
+        st.view.channel = Some(lounge);
+        ring(&mut st, false);
+        assert!(notifier.pass(&st, at(9, true)).sound);
+        st.notifiers.front.clear();
+        st.presence_mode = gelabber_client::ModeState {
+            mode: gelabber_client::PresenceMode::Dnd,
+            until: None,
+        };
+        ring(&mut st, false);
+        assert_eq!(notifier.pass(&st, at(10, false)), Outcome::default());
+        assert_eq!(shown(), 2);
+
+        // With hidden content neither the server nor the channel.
+        st.presence_mode = gelabber_client::ModeState::default();
+        st.notification_privacy = None;
+        ring(&mut st, false);
+        notifier.pass(&st, at(11, false));
+        let hidden = fake.shown.lock()[2].clone();
+        assert_eq!(
+            (hidden.title.as_str(), hidden.body.as_str()),
+            ("Ada holt dich in einen Sprachkanal", "")
+        );
     }
 
     /// An official message from the operators (GEL-191) notifies like a

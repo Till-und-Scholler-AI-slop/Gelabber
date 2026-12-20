@@ -277,6 +277,24 @@ crate::strings! {
         | "Anyone missing?";
     room_invite = "Einladen"
         | "Invite";
+    ring_open = "Leute holen"
+        | "Call people in";
+    ring_search = "Mitglied"
+        | "Member";
+    ring_search_placeholder = "Mitglied suchen"
+        | "Search for a member";
+    ring_none = "Es gibt niemanden, der noch beitreten kann."
+        | "There is nobody else who can join.";
+    ring_failed = "Die Mitglieder konnten nicht geladen werden."
+        | "The members could not be loaded.";
+    ring_asked = "Angefragt"
+        | "Asked";
+    ring_invite = "Per Link einladen"
+        | "Invite by link";
+    ring_join = "Beitreten"
+        | "Join";
+    ring_later = "Später"
+        | "Later";
     participant_deafened = "Taub"
         | "Deafened";
     participant_muted = "Stumm"
@@ -536,6 +554,29 @@ pub fn call_resumed(channel: &str) -> String {
     match get() {
         Locale::De => format!("Anruf in {channel} fortgesetzt."),
         Locale::En => format!("Call in {channel} resumed."),
+    }
+}
+
+pub fn ring_empty(query: &str) -> String {
+    match get() {
+        Locale::De => format!("Niemand gefunden für „{query}“."),
+        Locale::En => format!("Nobody found for “{query}”."),
+    }
+}
+
+/// Someone rings the account into a voice channel (GEL-202).
+pub fn ring_notice(name: &str, channel: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} holt dich in {channel}"),
+        Locale::En => format!("{name} is calling you into {channel}"),
+    }
+}
+
+/// [`ring_notice`] while notifications hide what they are about.
+pub fn ring_notice_hidden(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} holt dich in einen Sprachkanal"),
+        Locale::En => format!("{name} is calling you into a voice channel"),
     }
 }
 

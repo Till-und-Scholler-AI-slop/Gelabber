@@ -914,6 +914,34 @@ impl Http {
         Ok(answer.channel_ids)
     }
 
+    /// The members the account can ring into `channel` (GEL-202), where it
+    /// sits: those who can join it and are not in it.
+    pub async fn ring_candidates(&self, channel: Uuid) -> Result<Vec<RingCandidate>> {
+        #[derive(serde::Deserialize)]
+        struct Candidates {
+            members: Vec<RingCandidate>,
+        }
+        let answer: Candidates = self.get(&format!("/channels/{channel}/ring")).await?;
+        Ok(answer.members)
+    }
+
+    /// Rings `user` into `channel`.
+    pub async fn ring_member(&self, channel: Uuid, user: Uuid) -> Result<()> {
+        self.send(
+            Method::POST,
+            &format!("/channels/{channel}/ring"),
+            &json!({"user_id": user}),
+        )
+        .await
+    }
+
+    /// Ends the notices of a ring into `channel` on every device of the
+    /// account.
+    pub async fn answer_ring(&self, channel: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/channels/{channel}/ring"))
+            .await
+    }
+
     /// Pauses every way into `server` (GEL-157), replacing a running
     /// pause; `manage_server` or `moderate_members`. Answers the pause.
     pub async fn pause_joins(&self, server: Uuid, pause: PauseJoins) -> Result<JoinsPause> {
@@ -2835,6 +2863,46 @@ mod tests {
                 "GET /api/servers/00000000-0000-0000-0000-000000000001/invites HTTP/1.1",
                 "DELETE /api/invites/abc123 HTTP/1.1",
                 "DELETE /api/invites/gone99 HTTP/1.1",
+            ]
+        );
+    }
+
+    /// Rings (GEL-202): who can be rung, the ring and its answer.
+    #[test]
+    fn rings_go_to_their_routes() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = fake_api(|line| {
+            if line.starts_with("GET ") {
+                let body = serde_json::json!({"members": [
+                    {"user_id": Uuid::from_u128(4)},
+                    {"user_id": Uuid::from_u128(5), "retry_after": 87},
+                ]});
+                ("200 OK", body.to_string())
+            } else {
+                ("204 No Content", String::new())
+            }
+        });
+        let http = Http::new(&base).unwrap();
+        let (channel, ada, ben) = (Uuid::from_u128(3), Uuid::from_u128(4), Uuid::from_u128(5));
+        runtime.block_on(async {
+            let members = http.ring_candidates(channel).await.unwrap();
+            let shown: Vec<_> = members.iter().map(|m| (m.user_id, m.retry_after)).collect();
+            assert_eq!(shown, [(ada, None), (ben, Some(87))]);
+            http.ring_member(channel, ada).await.unwrap();
+            http.answer_ring(channel).await.unwrap();
+        });
+        let route = format!("/api/channels/{channel}/ring");
+        let seen: Vec<(String, String)> = seen
+            .lock()
+            .iter()
+            .map(|r| (r.0.replace(" HTTP/1.1", ""), r.1.clone()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (format!("GET {route}"), String::new()),
+                (format!("POST {route}"), format!(r#"{{"user_id":"{ada}"}}"#)),
+                (format!("DELETE {route}"), String::new()),
             ]
         );
     }

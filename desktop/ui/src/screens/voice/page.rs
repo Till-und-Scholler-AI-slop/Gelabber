@@ -197,8 +197,8 @@ pub(super) fn header(
         pos2(rect.right() - 12.0 - 32.0, mid - 16.0),
         Vec2::splat(32.0),
     );
-    // The stage's menu, Kino, then the view switch, right to left before the
-    // members.
+    // The stage's menu, Kino, the view switch, then "Leute holen", right to
+    // left before the members.
     let ctx = ui.ctx().clone();
     // The chat's button before the members' (GEL-211), where the server
     // has a chat for the room.
@@ -260,6 +260,14 @@ pub(super) fn header(
             stage::choose_view(&ctx, (server, channel), v);
         }
         end = frame.left();
+    }
+    if room.can_ring() {
+        let compact = rect.width() <= COMPACT_HEADER;
+        let (r, pressed) = chips::ring_button(ui, end - 10.0, mid, compact);
+        if pressed {
+            super::ring::open(&ctx, app, server, channel);
+        }
+        end = r.left();
     }
     // A room limited to roles: the lock after its name (14, gap 10).
     let limited = crate::screens::shell::access::is_limited(app, server, channel);
@@ -472,7 +480,8 @@ pub(super) fn room_content(
         left_out.paint(ui, left, y + left_out.height() / 2.0);
         y += left_out.height();
     }
-    if room.others.is_empty() && room.may_invite {
+    // A v0.24 server has no "Leute holen" (remove in v0.26).
+    if room.others.is_empty() && room.may_invite && !room.rings {
         y += 24.0;
         y = invite_prompt(ui, app, room, left, y, w);
     }

@@ -204,13 +204,17 @@ impl Client {
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| d.as_millis() as i64);
                 let at = self.http().server_now();
-                self.write(|s| {
+                let joined = self.write(|s| {
                     s.live_event(&sig, now_ms, at);
                     s.apply_sig(&sig);
                     if sig.t == SigKind::R {
                         s.apply_calls(sig.s, sig.calls.as_deref(), at - chrono::Utc::now());
                     }
-                })
+                    s.settle_rings()
+                });
+                for channel in joined {
+                    self.answer_ring(channel);
+                }
             }
             ServerFrame::VoiceStatus { s, c, text } => {
                 self.write(|st| st.apply_voice_status(s, c, text));
@@ -294,6 +298,11 @@ impl Client {
             ServerFrame::OperatorMessages { m } => self.operator_messages_changed(m),
             ServerFrame::OperatorCounts => self.write(|s| s.operator_changes += 1),
             ServerFrame::Reaction(notice) => self.write(|s| s.reactions_arrived.push(notice)),
+            ServerFrame::Ring { s, c, n: Some(n) } => {
+                self.write(|st| st.ring_arrived(s, c, n, Instant::now()));
+                self.load_server_names(s, false);
+            }
+            ServerFrame::Ring { c, n: None, .. } => self.write(|s| s.ring_over(c)),
             ServerFrame::VoiceMoved { .. } => self.voice_moved(),
             ServerFrame::VoiceRemoved { s, c, to } => self.voice_removed(s, c, to),
             _ => {}
