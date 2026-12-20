@@ -17,6 +17,7 @@ import {
 import { dropForeignUserQueries, setQueryScope } from "../queryClient.ts";
 import { endPreview } from "../servers/preview.ts";
 import { stopCallSounds } from "../voice/callSounds.ts";
+import { bindLiveVolumeAccount } from "../voice/liveVolume.ts";
 import { bindUserVolumeAccount } from "../voice/userVolume.ts";
 import { leaveVoice } from "../voice/session.ts";
 import { resetVoiceRoster } from "../voice/roster.ts";
@@ -34,6 +35,7 @@ export function releaseUserScope(nextUserId: string | null): void {
   bindDraftAccount(nextUserId);
   bindOutboxAccount(nextUserId);
   bindUserVolumeAccount(nextUserId);
+  bindLiveVolumeAccount(nextUserId);
   bindEmojiUsageAccount(nextUserId);
   bindEmojiToneAccount(nextUserId);
   setQueryScope(nextUserId, generation);

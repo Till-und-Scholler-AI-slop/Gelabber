@@ -413,7 +413,7 @@ fn person(id: uuid::Uuid, name: &str, me: bool) -> Person {
     }
 }
 
-fn picture(user: uuid::Uuid, kind: Kind, label: &str, own: bool) -> Picture {
+pub(super) fn picture(user: uuid::Uuid, kind: Kind, label: &str, own: bool) -> Picture {
     Picture {
         id: PicId { user, kind },
         key: Some(match kind {
@@ -2176,7 +2176,7 @@ fn the_own_live_button_lists_who_watches() {
     assert!(h.query_by_label("Dein Live in Sofa").is_none());
 }
 
-/// GEL-32: a watched Live's gear opens "Bildqualität" with the three
+/// GEL-32: a watched Live's gear opens a menu with "Bildqualität", the three
 /// choices, the current one checked; a choice comes back once and closes it.
 #[test]
 fn a_watched_live_offers_its_picture_quality() {
@@ -2214,7 +2214,7 @@ fn a_watched_live_offers_its_picture_quality() {
         }
     });
     h.run_steps(6);
-    h.get_by_label("Bildqualität").click();
+    h.get_by_label("Ton und Bild").click();
     h.run_steps(6);
     let radios: Vec<(String, bool)> = h
         .query_all_by_role(egui::accesskit::Role::MenuItemRadio)
@@ -2268,7 +2268,7 @@ fn only_a_watched_live_of_someone_else_has_picture_quality() {
             );
         });
         h.run_steps(6);
-        assert!(h.query_by_label("Bildqualität").is_none());
+        assert!(h.query_by_label("Ton und Bild").is_none());
     }
 }
 

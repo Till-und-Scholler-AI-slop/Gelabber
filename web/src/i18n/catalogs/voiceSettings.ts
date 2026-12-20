@@ -29,6 +29,14 @@ export const voiceSettings = defineCatalog(
     "output.liveSoundHint":
       "Der Ton von Lives hat eine eigene Lautstärke. Taub schaltet auch diesen Ton aus.",
     "output.muteLiveSound": "Live-Ton stummschalten",
+    "output.ducking": "Live-Ton absenken, wenn jemand spricht",
+    "output.duckingHint":
+      "Lives werden leiser, solange du jemanden im Anruf sprechen hörst. Stimmen und Signaltöne bleiben gleich laut.",
+    "output.duckingStrength": "Wie stark der Live-Ton sinkt",
+    "output.ducking.light": "Leicht",
+    "output.ducking.medium": "Mittel",
+    "output.ducking.strong": "Stark",
+    "output.duckingOwn": "Auch wenn du selbst sprichst",
     "output.spatial": "Räumlicher Klang",
     "output.spatialHint":
       "Jede Stimme kommt etwas von links oder rechts, passend zu ihrem Platz auf der Bühne. Mit einem Mono-Gerät hörst du keinen Unterschied.",
@@ -326,6 +334,14 @@ export const voiceSettings = defineCatalog(
     "output.liveSoundHint":
       "Live audio has its own volume. Deafen turns it off too.",
     "output.muteLiveSound": "Mute Live audio",
+    "output.ducking": "Lower Live audio when someone speaks",
+    "output.duckingHint":
+      "Lives get quieter while you hear someone speak in the call. Voices and call sounds stay as loud as they are.",
+    "output.duckingStrength": "How far Live audio goes down",
+    "output.ducking.light": "Light",
+    "output.ducking.medium": "Medium",
+    "output.ducking.strong": "Strong",
+    "output.duckingOwn": "Also when you speak yourself",
     "output.spatial": "Spatial audio",
     "output.spatialHint":
       "Each voice comes slightly from the left or right, matching its place on the stage. On a mono device you hear no difference.",

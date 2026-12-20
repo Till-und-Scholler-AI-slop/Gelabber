@@ -17,7 +17,6 @@ import {
   useEffect,
   useRef,
   useState,
-  type CSSProperties,
   type Dispatch,
   type KeyboardEvent,
   type ReactNode,
@@ -39,18 +38,16 @@ import { Button } from "../components/ui/Button.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { toggleMute, useVoice } from "./session.ts";
 import {
-  PLAYBACK_SLIDER_MAX,
-  playbackSliderFill,
-  playbackSliderPosition,
-  playbackSliderVolume,
-  useMediaSettings,
-} from "./settings.ts";
-import {
   FRAME_LOADING_MS,
   FRAME_STALLED_MS,
   fullscreenMutes,
   fullscreenRoute,
 } from "./stage.ts";
+import {
+  AllLivesStripVolume,
+  LiveSoundAction,
+  LiveStripVolume,
+} from "./LiveSound.tsx";
 import { LiveViewMenu } from "./LiveViewMenu.tsx";
 import { useLiveZoom } from "./useLiveZoom.ts";
 import { useWake } from "./useWake.ts";
@@ -82,7 +79,8 @@ type VoiceTileProps = {
   /** False where the name is written next to the tile already. */
   caption?: boolean;
   /** Someone else's Live in the call: whether it plays here, and its
-   * owner, whose picture quality this viewer can choose (GEL-32). */
+   * owner, whose sound (GEL-215) and picture quality (GEL-32) this viewer
+   * can choose. */
   sourceWatch?: { watching: boolean; toggle: () => void; owner?: string };
   /** The own Live's sound, in words: a tag beside the Live tag, the full
    * sentence for screen readers and on hover. */
@@ -628,10 +626,8 @@ function VideoSurface({
                 className="voice-video-action"
               />
             ) : null}
-            {spotlight &&
-            streamSound &&
-            !(sourceWatch && !sourceWatch.watching) ? (
-              <StreamSoundAction />
+            {sourceWatch?.watching && sourceWatch.owner ? (
+              <LiveSoundAction owner={sourceWatch.owner} />
             ) : null}
             {onTogglePin ? (
               <IconButton
@@ -661,9 +657,9 @@ function VideoSurface({
   );
 }
 
-/** Mute, deafen, the stream's sound, its picture quality, stop watching and
- * the way out, while the call bar is out of sight: over one picture or the
- * stage in full screen. */
+/** Mute, deafen, the stream's sound, its menu, stop watching and the way
+ * out, while the call bar is out of sight: over one picture or the stage
+ * in full screen. */
 export function WatchStrip({
   label,
   joined,
@@ -676,7 +672,8 @@ export function WatchStrip({
   label: string;
   joined: boolean;
   streamSound: boolean;
-  /** Whose Live plays: its picture quality can be chosen. */
+  /** Whose one Live plays: its sound and picture quality can be chosen;
+   * without one, the sound is that of all Lives. */
   viewOwner: string | undefined;
   autoFocus: boolean;
   onStopWatching: (() => void) | undefined;
@@ -695,7 +692,11 @@ export function WatchStrip({
           <VoiceAudioToggles />
         </div>
       ) : null}
-      {streamSound ? <StreamVolume /> : null}
+      {!streamSound ? null : viewOwner ? (
+        <LiveStripVolume owner={viewOwner} />
+      ) : (
+        <AllLivesStripVolume />
+      )}
       {viewOwner ? (
         <LiveViewMenu userId={viewOwner} name={label} strip />
       ) : null}
@@ -719,66 +720,6 @@ export function WatchStrip({
         <CollapseIcon size={16} />
         <span>{t("tile.exitFullscreen")}</span>
       </button>
-    </div>
-  );
-}
-
-/** The stream sound on and off, on the picture in front. */
-function StreamSoundAction() {
-  const t = useT(voice);
-  const muted = useMediaSettings((s) => s.sourceAudioMuted);
-  const patch = useMediaSettings((s) => s.patch);
-  return (
-    <IconButton
-      size="sm"
-      label={t("tile.muteLiveSound")}
-      pressed={muted}
-      icon={muted ? <SpeakerOffIcon size={16} /> : <SpeakerIcon size={16} />}
-      onClick={() => patch({ sourceAudioMuted: !muted })}
-      className="voice-video-action"
-    />
-  );
-}
-
-/** The stream sound's own volume, next to the picture it belongs to. */
-function StreamVolume() {
-  const t = useT(voice);
-  const volume = useMediaSettings((s) => s.sourceAudioVolume);
-  const muted = useMediaSettings((s) => s.sourceAudioMuted);
-  const deafened = useVoice((s) => s.deafened);
-  const patch = useMediaSettings((s) => s.patch);
-  return (
-    <div className="voice-watch-strip-group voice-watch-volume">
-      <button
-        type="button"
-        aria-pressed={muted}
-        aria-label={t("tile.muteLiveSound")}
-        title={muted ? t("tile.unmuteLiveSound") : t("tile.muteLiveSound")}
-        className={`voice-control voice-control-compact${muted ? " is-off" : ""}`}
-        onClick={() => patch({ sourceAudioMuted: !muted })}
-      >
-        {muted ? <SpeakerOffIcon size={17} /> : <SpeakerIcon size={17} />}
-      </button>
-      <input
-        type="range"
-        min={0}
-        max={PLAYBACK_SLIDER_MAX}
-        value={playbackSliderPosition(volume)}
-        style={
-          {
-            "--lr-range-value": playbackSliderFill(volume),
-          } as CSSProperties
-        }
-        aria-label={t("tile.liveSoundVolume")}
-        aria-valuetext={t("percent", { percent: Math.round(volume * 100) })}
-        disabled={muted || deafened}
-        onChange={(event) =>
-          patch({
-            sourceAudioVolume: playbackSliderVolume(Number(event.target.value)),
-          })
-        }
-        className="lr-range"
-      />
     </div>
   );
 }

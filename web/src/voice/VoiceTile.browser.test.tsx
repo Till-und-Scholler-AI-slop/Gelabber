@@ -5,6 +5,12 @@ import { render } from "vitest-browser-react";
 import "../index.css";
 import "../theme/startup.ts";
 import "./viewer.css";
+import {
+  liveVolumeOf,
+  resetLiveVolumesForTests,
+  useLiveVolumes,
+} from "./liveVolume.ts";
+import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
 import { VoiceTile } from "./VoiceTile.tsx";
 
 class Sentinel extends EventTarget {
@@ -127,6 +133,79 @@ describe("screen wake lock of a video tile", () => {
     await screen.rerender(<VoiceTile stream={stream} label="Mia" own mirror />);
     await expect.poll(() => sentinels[0]?.release.mock.calls.length).toBe(1);
     expect(request).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the sound of one watched Live (GEL-215)", () => {
+  afterEach(() => {
+    resetLiveVolumesForTests();
+    resetMediaSettingsForTests();
+  });
+  const tile = (owner: string) => (
+    <VoiceTile
+      stream={null}
+      label={owner}
+      screen
+      sourceWatch={{ watching: true, toggle: () => undefined, owner }}
+    />
+  );
+  const of = (owner: string, name: string) =>
+    page
+      .getByRole("figure", { name: owner })
+      .getByRole("button", { name, exact: true });
+
+  it("goes off and on with the speaker on its picture, the others play on", async () => {
+    await render(
+      <>
+        {tile("mia")}
+        {tile("ben")}
+      </>,
+    );
+    await of("mia", "Ton aus").click();
+    await expect
+      .element(of("mia", "Ton aus"))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(of("ben", "Ton aus"))
+      .toHaveAttribute("aria-pressed", "false");
+    expect(liveVolumeOf("mia").muted).toBe(true);
+    expect(liveVolumeOf("ben").muted).toBe(false);
+    expect(useMediaSettings.getState().sourceAudioMuted).toBe(false);
+    await of("mia", "Ton aus").click();
+    expect(liveVolumeOf("mia").muted).toBe(false);
+  });
+
+  it("shows Live-Ton's mute on every picture and ends it from there", async () => {
+    useMediaSettings.getState().patch({ sourceAudioMuted: true });
+    useLiveVolumes.getState().setMuted("mia", true);
+    await render(tile("mia"));
+    const speaker = of("mia", "Ton aus");
+    await expect.element(speaker).toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(speaker)
+      .toHaveAttribute("title", "Live-Ton für alle Lives wieder einschalten");
+    await speaker.click();
+    await expect.element(speaker).toHaveAttribute("aria-pressed", "false");
+    expect(useMediaSettings.getState().sourceAudioMuted).toBe(false);
+  });
+
+  it("has its volume and mute first in the picture's menu", async () => {
+    await render(tile("mia"));
+    await of("mia", "Ton und Bild").click();
+    const menu = page.getByRole("dialog", { name: "Ton und Bild: mia" });
+    const volume = menu.getByRole("slider", { name: "Lautstärke" });
+    await expect.element(volume).toHaveValue("100");
+    volume.element().focus();
+    await userEvent.keyboard("{End}");
+    expect(liveVolumeOf("mia").volume).toBe(2);
+    await menu.getByRole("switch", { name: "Ton aus" }).click();
+    await expect.element(volume).toBeDisabled();
+    expect(liveVolumeOf("mia")).toEqual({ volume: 2, muted: true });
+
+    const quality = menu.getByRole("menu", { name: "Bildqualität" });
+    await expect
+      .element(quality.getByRole("menuitemradio", { name: /^Wie gesendet/ }))
+      .toBeChecked();
   });
 });
 

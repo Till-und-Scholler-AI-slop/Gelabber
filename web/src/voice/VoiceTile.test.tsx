@@ -9,7 +9,17 @@ vi.mock("./session.ts", async (original) => {
     select(actual.useVoice.getState());
   return { ...actual, useVoice: Object.assign(current, actual.useVoice) };
 });
+vi.mock("./liveVolume.ts", async (original) => {
+  const actual = await original<typeof import("./liveVolume.ts")>();
+  const current = (select: (state: unknown) => unknown) =>
+    select(actual.useLiveVolumes.getState());
+  return {
+    ...actual,
+    useLiveVolumes: Object.assign(current, actual.useLiveVolumes),
+  };
+});
 
+import { resetLiveVolumesForTests, useLiveVolumes } from "./liveVolume.ts";
 import { resetVoiceForTests, useVoice } from "./session.ts";
 import { StreamViewer, VoiceTile } from "./VoiceTile.tsx";
 
@@ -24,6 +34,7 @@ function surface(html: string): { tag: string; classes: string[] } {
 
 afterEach(() => {
   resetVoiceForTests();
+  resetLiveVolumesForTests();
 });
 
 describe("video tile in a browser", () => {
@@ -107,25 +118,23 @@ describe("tile actions", () => {
     expect(tile(true)).toMatch(/aria-label="Anheften" aria-pressed="true"/);
   });
 
-  it("has the stream sound on a watched Live in front only", () => {
-    const tile = (spotlight: boolean, watching: boolean) =>
+  it("has the sound on every watched Live, muted or not", () => {
+    const tile = (owner: string, watching = true) =>
       renderToStaticMarkup(
         <VoiceTile
           stream={null}
-          label="Mia — Live"
+          label="Live"
           screen
-          spotlight={spotlight}
-          sourceWatch={{ watching, toggle: () => undefined }}
+          sourceWatch={{ watching, toggle: () => undefined, owner }}
         />,
       );
-    expect(tile(true, true)).toMatch(
-      /aria-label="Live-Ton stummschalten" aria-pressed="false"/,
-    );
-    expect(tile(false, true)).not.toContain("Live-Ton");
-    expect(tile(true, false)).not.toContain("Live-Ton");
+    useLiveVolumes.getState().setMuted("mia", true);
+    expect(tile("mia")).toMatch(/aria-label="Ton aus" aria-pressed="true"/);
+    expect(tile("ben")).toMatch(/aria-label="Ton aus" aria-pressed="false"/);
+    expect(tile("ben", false)).not.toContain("Ton aus");
   });
 
-  it("lets a viewer choose a watched Live's picture quality (GEL-32)", () => {
+  it("lets a viewer set a watched Live's sound and picture (GEL-32, GEL-215)", () => {
     const tile = (watching: boolean, owner?: string) =>
       renderToStaticMarkup(
         <VoiceTile
@@ -136,10 +145,10 @@ describe("tile actions", () => {
         />,
       );
     expect(tile(true, "mia")).toMatch(
-      /aria-label="Bildqualität"[^>]*aria-haspopup="menu" aria-expanded="false"/,
+      /aria-label="Ton und Bild"[^>]*aria-haspopup="dialog" aria-expanded="false"/,
     );
-    expect(tile(false, "mia")).not.toContain("Bildqualität");
-    expect(tile(true)).not.toContain("Bildqualität");
+    expect(tile(false, "mia")).not.toContain("Ton und Bild");
+    expect(tile(true)).not.toContain("Ton und Bild");
   });
 
   it("names a camera in a participant's place without a second caption", () => {

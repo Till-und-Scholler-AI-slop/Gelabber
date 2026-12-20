@@ -12,6 +12,8 @@ pub mod diagnostics;
 pub mod dialogs;
 pub mod floating;
 pub mod hint;
+pub mod levels;
+pub mod live_sound;
 pub mod look;
 pub mod page;
 pub mod quick;

@@ -2719,7 +2719,7 @@
           "wait": 3000
         },
         {
-          "click": "Bildqualität"
+          "click": "Ton und Bild"
         },
         {
           "wait": 500

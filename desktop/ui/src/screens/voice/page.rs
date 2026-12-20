@@ -24,7 +24,7 @@ use super::stage::{self, Kind, KinoKey, PicId, StageRect, StageView, Thumb, View
 use super::tile::{self, Place};
 use super::video::{self, Fit};
 use super::zoom::{self, Zoom};
-use super::{chips, hint, quick, room_view, summary, watchers};
+use super::{chips, hint, live_sound, quick, room_view, summary, watchers};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::layout;
@@ -1345,12 +1345,13 @@ fn watch_strip(
     let button_label = |ui: &Ui, s: &str| Block::single(ui, s, text::UI, white);
     let end = button_label(ui, texts::tile_exit_fullscreen());
     let stop = watched.map(|_| button_label(ui, texts::tile_stop_watching()));
-    // `LiveViewMenu`: the picture quality of someone else's watched Live.
+    // `LiveViewMenu`: the sound and picture of someone else's watched Live.
     let view = watched
         .filter(|pic| !pic.own)
         .map(|pic| (pic, button_label(ui, texts::view_label())));
     let toggles = room.here;
-    // `StreamVolume`: someone else's Live has the stream sound beside it.
+    // `StripVolume`: someone else's Live has its sound beside it, the whole
+    // stage that of all Lives.
     let stream_sound = pic.map_or(room.watching_any, |pic| {
         pic.id.kind == Kind::Live && !pic.own
     });
@@ -1363,7 +1364,7 @@ fn watch_strip(
         w += 1.0 + 8.0 + COMPACT + 4.0 + COMPACT + 8.0;
     }
     if stream_sound {
-        w += 1.0 + 8.0 + COMPACT + 4.0 + 112.0 + 8.0;
+        w += 1.0 + 8.0 + COMPACT + 4.0 + live_sound::STRIP_SLIDER + 8.0;
     }
     for s in view.iter().map(|(_, s)| s).chain(&stop) {
         w += 12.0 + 16.0 + 6.0 + s.width() + 12.0 + 8.0;
@@ -1469,69 +1470,9 @@ fn watch_strip(
             cy - 18.0..=cy + 18.0,
         );
         x += 9.0;
-        let mut p = crate::screens::settings::prefs::get(ui.ctx());
-        let muted = p.source_audio_muted;
-        let r = Rect::from_min_size(pos2(x, cy - 18.0), vec2(COMPACT, 36.0));
-        let resp = common::click(ui, r, Id::unique("watch-strip-stream-mute"));
-        resp.widget_info(|| {
-            egui::WidgetInfo::selected(
-                egui::Role::Button,
-                true,
-                muted,
-                texts::tile_mute_live_sound(),
-            )
-        });
-        let resp = resp.on_hover_text(if muted {
-            texts::tile_unmute_live_sound()
-        } else {
-            texts::tile_mute_live_sound()
-        });
-        let fill = if muted {
-            c.danger_bg.gamma_multiply(0.45)
-        } else if resp.hovered() {
-            Color32::from_white_alpha(36)
-        } else {
-            Color32::TRANSPARENT
-        };
-        painter.rect_filled(r, corner(theme.radius.md), fill);
-        icons::paint_centered(
-            &painter,
-            if muted {
-                Icon::SpeakerOff
-            } else {
-                Icon::Speaker
-            },
-            r,
-            17.0,
-            white,
-        );
-        if resp.clicked() {
-            p.source_audio_muted = !muted;
-        }
-        x += COMPACT + 4.0;
-        let slider = Rect::from_min_size(pos2(x, cy - 10.0), vec2(112.0, 20.0));
-        let mut pos = super::volume::position(p.source_audio_volume);
-        let changed = crate::screens::settings::controls::place(
-            ui,
-            UiBuilder::new().max_rect(slider),
-            |ui| {
-                crate::screens::settings::controls::slider_named(
-                    ui,
-                    "watch-strip-stream-volume",
-                    texts::tile_live_sound_volume(),
-                    &mut pos,
-                    (0.0, 200.0, 1.0),
-                    muted || state.deafened,
-                )
-            },
-        );
-        if changed {
-            p.source_audio_volume = super::volume::volume(pos);
-        }
-        if p != crate::screens::settings::prefs::get(ui.ctx()) {
-            crate::screens::settings::prefs::update(ui.ctx(), |q| *q = p);
-        }
-        x += 112.0 + 8.0;
+        let owner = view.as_ref().map(|(pic, _)| pic.id.user);
+        live_sound::strip(ui, app.call, owner, (x, cy), COMPACT);
+        x += COMPACT + 4.0 + live_sound::STRIP_SLIDER + 8.0;
     }
     let pill_button =
         |ui: &mut Ui, x: &mut f32, icon: Icon, block: &Block, id: &str| -> (bool, Rect) {
@@ -1555,7 +1496,7 @@ fn watch_strip(
         if clicked {
             super::tile::toggle_view(ui.ctx(), pic.id, true);
         }
-        if let Some(mode) = super::tile::view_menu(ui, pic, r, true) {
+        if let Some(mode) = super::tile::view_menu(ui, app.call, pic, r, true) {
             app.call.set_view_mode(pic.id.user, mode);
         }
     }

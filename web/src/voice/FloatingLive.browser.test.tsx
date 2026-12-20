@@ -900,7 +900,7 @@ describe("the floating view's bar, motion and reports", () => {
       .element(view().getByRole("button", { name: "Nicht mehr zuschauen" }))
       .toBeInTheDocument();
     await expect
-      .element(view().getByRole("button", { name: "Bildqualität" }))
+      .element(view().getByRole("button", { name: "Ton und Bild" }))
       .toBeInTheDocument();
     expect(view().getByRole("button", { name: "Vollbild" }).query()).toBeNull();
     expect(view().getByRole("button", { name: "Anheften" }).query()).toBeNull();

@@ -51,6 +51,8 @@ pub(crate) const RELEASED: VideoRequest = VideoRequest {
 };
 /// How often a Live's capture is asked whether it still runs.
 const SCREEN_POLL: Duration = Duration::from_millis(1000);
+/// Between two steps of the Lives' fade while someone speaks.
+const DUCKING_STEP: Duration = Duration::from_millis(10);
 /// How often a camera's background effect is asked how it fares.
 const BACKGROUND_POLL: Duration = Duration::from_millis(250);
 /// How often an open desktop picker is asked for an answer.
@@ -290,6 +292,7 @@ pub(crate) fn join(
         stopped: AtomicBool::new(false),
         gating: Mutex::new(()),
         seats: AtomicU64::new(0),
+        ducking: Mutex::default(),
     });
     *inner.media.session.lock() = Some(session.clone());
     session.publish_participants();
@@ -1143,6 +1146,8 @@ pub(crate) struct Session {
     /// Held while the microphone's track flag is decided and set.
     gating: Mutex<()>,
     seats: AtomicU64,
+    /// Locked after a seat's `consumers`.
+    ducking: Mutex<Ducking>,
 }
 
 /// Marks [`St::connecting`] for one `run_seat` until it returns.
@@ -2480,7 +2485,54 @@ impl Session {
         seat.hide_cameras(hidden);
     }
 
+    /// Fades the Lives to where [`ducking_target`] wants them now.
+    fn duck_lives(&self) {
+        let Some(inner) = self.inner() else { return };
+        // The task needs an `Arc`; a session that is over fades nothing.
+        let Some(session) = inner.media.current().filter(|s| std::ptr::eq(&**s, self)) else {
+            return;
+        };
+        {
+            let target = ducking_target(&inner);
+            let mut ducking = self.ducking.lock();
+            ducking.target = target;
+            if ducking.db == target || ducking.fading {
+                return;
+            }
+            ducking.fading = true;
+        }
+        let session = Arc::downgrade(&session);
+        spawn(&inner, async move {
+            let mut stepped_at = Instant::now();
+            loop {
+                tokio::time::sleep(DUCKING_STEP).await;
+                let Some(session) = session.upgrade() else {
+                    return;
+                };
+                let now = Instant::now();
+                if session.step_ducking(now - stepped_at) {
+                    return;
+                }
+                stepped_at = now;
+            }
+        });
+    }
+
+    /// Moves the Lives on by `elapsed`; whether they have arrived.
+    fn step_ducking(&self, elapsed: Duration) -> bool {
+        let seat = self.seat();
+        let consumers = seat.as_ref().map(|seat| seat.consumers.lock());
+        let mut ducking = self.ducking.lock();
+        ducking.db = logic::duck_step(ducking.db, ducking.target, elapsed);
+        for r in consumers.iter().flat_map(|c| c.values()) {
+            r.duck(&ducking);
+        }
+        ducking.fading = ducking.db != ducking.target;
+        !ducking.fading
+    }
+
     fn apply_volumes(&self) {
+        self.duck_lives();
         let Some(inner) = self.inner() else { return };
         let Some(seat) = self.seat() else { return };
         let deafened = inner.read(CallState::headset_closed);
@@ -2911,6 +2963,7 @@ impl Session {
         }
         drop(st);
         inner.write(|s| s.participants = people);
+        self.duck_lives();
     }
 
     // -------------------------------------------------------- recovery
@@ -3626,7 +3679,7 @@ fn received_key(k: Kind, owner: Uuid) -> Option<VideoKey> {
     }
 }
 
-/// A voice at its person's volume, a Live's sound at the stream volume.
+/// A voice and a Live's sound at their person's levels for each.
 fn received_volume(
     k: Kind,
     owner: Uuid,
@@ -3635,11 +3688,52 @@ fn received_volume(
     deafened: bool,
 ) -> f64 {
     match k {
-        Kind::Sa => logic::stream_volume(settings.stream_volume, settings.stream_muted, deafened),
+        Kind::Sa => {
+            let live = inner.live_levels.lock().get(&owner).copied();
+            let live = live.unwrap_or_default();
+            let muted = live.muted || settings.stream_muted;
+            logic::received_volume(settings.stream_volume, live.volume, muted, deafened)
+        }
         _ => {
             let user = inner.volume_of(owner);
-            logic::voice_volume(settings.output_volume, user.volume, user.muted, deafened)
+            logic::received_volume(settings.output_volume, user.volume, user.muted, deafened)
         }
+    }
+}
+
+/// How far the Lives go down now, in dB: not at all unless someone speaks
+/// whom this person hears (web voice/liveDucking.ts).
+fn ducking_target(inner: &Inner) -> f64 {
+    let settings = inner.settings();
+    let Some(strength) = settings.live_ducking else {
+        return 0.0;
+    };
+    let heard = inner.read(|s| {
+        let deafened = s.headset_closed();
+        s.participants.iter().any(|p| {
+            p.speaking
+                && if p.me {
+                    settings.live_ducking_own && !deafened
+                } else {
+                    received_volume(Kind::A, p.user, inner, &settings, deafened) > 0.0
+                }
+        })
+    });
+    if heard { strength.db() } else { 0.0 }
+}
+
+/// Where the fade of the Lives is (GEL-215), in dB.
+#[derive(Default)]
+struct Ducking {
+    db: f64,
+    target: f64,
+    /// A task steps it.
+    fading: bool,
+}
+
+impl Ducking {
+    fn gain(&self) -> f64 {
+        10f64.powf(self.db / 20.0)
     }
 }
 
@@ -3657,6 +3751,13 @@ impl Received {
         if self.kind == "audio" {
             let pan = received_pan(self.k, self.owner, inner, settings);
             let _ = self.consumer.lock().set_pan(pan);
+        }
+    }
+
+    /// Lowers a Live; voices keep their level.
+    fn duck(&self, ducking: &Ducking) {
+        if self.k == Kind::Sa {
+            let _ = self.consumer.lock().set_fade(ducking.gain());
         }
     }
 
@@ -4617,6 +4718,7 @@ impl Seat {
         {
             let mut consumers = self.consumers.lock();
             received.place(&inner, &inner.settings());
+            received.duck(&session.ducking.lock());
             consumers.insert(id.clone(), received);
         }
         let ready = self
@@ -4787,8 +4889,8 @@ fn forward(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Call;
     use crate::synth::Cue;
+    use crate::{Call, LiveLevel};
 
     fn offline() -> Call {
         Call::new(Client::new("http://127.0.0.1:9").expect("client"))
@@ -4843,6 +4945,7 @@ mod tests {
             stopped: AtomicBool::new(false),
             gating: Mutex::new(()),
             seats: AtomicU64::new(0),
+            ducking: Mutex::default(),
         });
         *call.inner.media.session.lock() = Some(session.clone());
         session
@@ -5317,6 +5420,108 @@ mod tests {
             call.take_notices(),
             ["Du hast in diesem Server eine Auszeit."]
         );
+    }
+
+    /// GEL-215: each Live plays at "Live-Ton" times its own level, up to
+    /// 400 %, and its person's voice does not move with it.
+    #[test]
+    fn a_live_has_its_own_level_on_top_of_live_ton() {
+        let call = offline();
+        let [ada, bea] = [1, 2].map(Uuid::from_u128);
+        let level = |volume, muted| LiveLevel { volume, muted };
+        let played = |k, user, stream_volume| {
+            let settings = CallSettings {
+                stream_volume,
+                ..CallSettings::default()
+            };
+            received_volume(k, user, &call.inner, &settings, false)
+        };
+        call.set_live_levels(HashMap::from([(ada, level(1.5, false))]));
+        assert_eq!(played(Kind::Sa, ada, 0.5), 0.75);
+        assert_eq!(played(Kind::Sa, bea, 0.5), 0.5);
+        assert_eq!(played(Kind::Sa, ada, 4.0), 4.0);
+        assert_eq!(played(Kind::A, ada, 0.5), 1.0);
+        call.set_live_levels(HashMap::from([(ada, level(1.5, true))]));
+        assert_eq!(played(Kind::Sa, ada, 0.5), 0.0);
+        assert_eq!(played(Kind::Sa, bea, 0.5), 0.5);
+        assert_eq!(played(Kind::A, ada, 0.5), 1.0);
+    }
+
+    /// GEL-215: only a voice this person hears lowers the Lives, the own
+    /// one only when that is chosen.
+    #[test]
+    fn the_lives_go_down_only_for_voices_heard_here() {
+        let call = offline();
+        let [me, ada] = [1, 2].map(Uuid::from_u128);
+        let speaks = |user: Uuid| {
+            call.inner.write(|s| {
+                s.participants = vec![Participant {
+                    user,
+                    me: user == me,
+                    speaking: true,
+                    ..Participant::default()
+                }];
+            });
+        };
+        let set = |live_ducking, live_ducking_own| {
+            call.set_settings(CallSettings {
+                live_ducking,
+                live_ducking_own,
+                ..CallSettings::default()
+            });
+        };
+        let target = || ducking_target(&call.inner);
+        speaks(ada);
+        assert_eq!(target(), 0.0, "off by default");
+        for (strength, db) in [
+            (logic::DuckingStrength::Light, -6.0),
+            (logic::DuckingStrength::Medium, -12.0),
+            (logic::DuckingStrength::Strong, -18.0),
+        ] {
+            set(Some(strength), false);
+            assert_eq!(target(), db);
+        }
+        call.set_user_muted(ada, true);
+        assert_eq!(target(), 0.0, "muted here");
+        call.set_user_muted(ada, false);
+
+        speaks(me);
+        assert_eq!(target(), 0.0, "the own voice");
+        set(Some(logic::DuckingStrength::Medium), true);
+        assert_eq!(target(), -12.0);
+        call.inner.write(|s| s.moderator_deafened = true);
+        assert_eq!(target(), 0.0, "deafened by a moderator");
+        speaks(ada);
+        assert_eq!(target(), 0.0);
+        call.inner.write(|s| s.participants.clear());
+        assert_eq!(target(), 0.0, "a pause");
+    }
+
+    /// GEL-215: who speaks fades the Lives, without another word from the
+    /// interface, and a pause brings them back.
+    #[test]
+    fn the_lives_fade_while_someone_speaks() {
+        let call = offline();
+        let session = session(&call);
+        call.set_settings(CallSettings {
+            live_ducking: Some(logic::DuckingStrength::Medium),
+            ..CallSettings::default()
+        });
+        let ada = Uuid::from_u128(2);
+        session.on_sig(&sig(&session, SigKind::J, ada, None));
+        let settles_at = |db: f64| {
+            let until = Instant::now() + Duration::from_secs(10);
+            while session.ducking.lock().db != db || session.ducking.lock().fading {
+                assert!(Instant::now() < until, "the Lives never reached {db} dB");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        session.st.lock().speaking_now.insert(ada);
+        session.publish_participants();
+        settles_at(-12.0);
+        session.st.lock().speaking_now.clear();
+        session.publish_participants();
+        settles_at(0.0);
     }
 
     /// GEL-194: off, every voice is in the centre, as before; on, a voice

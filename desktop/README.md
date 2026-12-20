@@ -627,6 +627,14 @@ and the installed uninstaller (`authenticode.ps1 verify`).
   app's own sounds have no place. With the switch off, or an output with
   one channel, the mixer passes every voice on unchanged.
   `core/tests/voice.rs` measures both sides of the speakers.
+- "Live-Ton absenken, wenn jemand spricht" (GEL-215): while a voice this
+  person hears is speaking, the Lives go down by 6, 12 or 18 dB, 95 % of the
+  way in 50 ms, and come back in 600 ms (`duck_step` in `call/src/logic.rs`,
+  the web's `duckStep`). The call looks every 250 ms who speaks. The fade
+  goes through `gm_consumer_set_fade` (`native/src/voice_fade.h`, in the
+  mixer before the mix) and not through the volume: a volume above 100 %
+  plays through a gain that all streams share, and each step would be heard
+  in the voices.
 - Voice messages and audio files (GEL-309, `call/src/voice_message.rs`): a
   recording is the microphone test with a sink
   (`gm_audio_monitor`), so it has the devices and the voice processing of

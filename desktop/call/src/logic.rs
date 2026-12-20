@@ -1228,13 +1228,14 @@ pub fn clamp_playback_volume(volume: f64) -> f64 {
     }
 }
 
-/// A participant's voice: output volume times their own, silent while
-/// deafened or muted here (`effectiveVoiceVolume`).
-pub fn voice_volume(output: f64, user: f64, locally_muted: bool, deafened: bool) -> f64 {
-    if deafened || locally_muted {
+/// One person's voice at "Anrufe" times their own volume, or their Live at
+/// "Live-Ton" times its own; silent while muted here or deafened
+/// (`effectiveVoiceVolume`, `effectiveLiveVolume`).
+pub fn received_volume(overall: f64, own: f64, muted: bool, deafened: bool) -> f64 {
+    if deafened || muted {
         return 0.0;
     }
-    (clamp_playback_volume(output) * clamp_playback_volume(user)).min(MAX_PLAYBACK_VOLUME)
+    (clamp_playback_volume(overall) * clamp_playback_volume(own)).min(MAX_PLAYBACK_VOLUME)
 }
 
 /// Where the voices of `others` play (`placeVoices`): `places` without the
@@ -1284,12 +1285,63 @@ impl HiddenCameras {
     }
 }
 
-/// A Live's sound: its own volume, silent when muted or deafened.
-pub fn stream_volume(volume: f64, muted: bool, deafened: bool) -> f64 {
-    if deafened || muted {
-        0.0
+/// "Live-Ton absenken, wenn jemand spricht" (GEL-215, web
+/// voice/liveDucking.ts): how far the Lives go down.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DuckingStrength {
+    Light,
+    #[default]
+    Medium,
+    Strong,
+}
+
+impl DuckingStrength {
+    pub const ALL: [Self; 3] = [Self::Light, Self::Medium, Self::Strong];
+
+    /// As the settings keep it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Medium => "medium",
+            Self::Strong => "strong",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|strength| strength.as_str() == value)
+            .unwrap_or_default()
+    }
+
+    pub fn db(self) -> f64 {
+        match self {
+            Self::Light => -6.0,
+            Self::Medium => -12.0,
+            Self::Strong => -18.0,
+        }
+    }
+}
+
+/// The fade is 95 % of the way after this long, down and up.
+const DUCKING_ATTACK: Duration = Duration::from_millis(50);
+const DUCKING_RELEASE: Duration = Duration::from_millis(600);
+/// Closer than this to its end, in dB, a fade is over.
+const DUCKING_ARRIVED: f64 = 0.1;
+
+/// Where a fade at `db` towards `target` is after `elapsed` (`duckStep`).
+pub fn duck_step(db: f64, target: f64, elapsed: Duration) -> f64 {
+    let whole = if target < db {
+        DUCKING_ATTACK
     } else {
-        clamp_playback_volume(volume)
+        DUCKING_RELEASE
+    };
+    let time_constant = whole.as_secs_f64() / 3.0;
+    let next = target + (db - target) * (-elapsed.as_secs_f64() / time_constant).exp();
+    if (next - target).abs() < DUCKING_ARRIVED {
+        target
+    } else {
+        next
     }
 }
 
@@ -2739,12 +2791,23 @@ mod tests {
 
     #[test]
     fn volumes() {
-        assert_eq!(voice_volume(1.0, 2.0, false, false), 2.0);
-        assert_eq!(voice_volume(3.0, 3.0, false, false), 4.0);
-        assert_eq!(voice_volume(1.0, 1.0, true, false), 0.0);
-        assert_eq!(voice_volume(1.0, 1.0, false, true), 0.0);
-        assert_eq!(stream_volume(0.5, false, false), 0.5);
-        assert_eq!(stream_volume(0.5, true, false), 0.0);
+        assert_eq!(received_volume(1.0, 2.0, false, false), 2.0);
+        assert_eq!(received_volume(3.0, 3.0, false, false), 4.0);
+        assert_eq!(received_volume(1.0, 1.0, true, false), 0.0);
+        assert_eq!(received_volume(1.0, 1.0, false, true), 0.0);
+    }
+
+    /// GEL-215: down within 50 ms, back over 600 ms, the same way in many
+    /// steps as in one (web liveDucking.test.ts).
+    #[test]
+    fn the_lives_go_down_quickly_and_come_back_slowly() {
+        let after = |db, target, ms| duck_step(db, target, Duration::from_millis(ms));
+        assert!((after(0.0, -12.0, 50) + 11.4).abs() < 0.05);
+        assert!((after(-12.0, 0.0, 600) + 0.6).abs() < 0.05);
+        assert!(after(-12.0, 0.0, 100) < -7.0, "a pause brings back little");
+        let steps = |count| (0..count).fold(-12.0, |db, _| after(db, 0.0, 10));
+        assert!((steps(30) - after(-12.0, 0.0, 300)).abs() < 1e-6);
+        assert_eq!(steps(100), 0.0);
     }
 
     #[test]

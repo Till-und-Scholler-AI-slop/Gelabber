@@ -856,6 +856,38 @@ fn the_call_sounds_have_a_switch_per_group_and_a_button_per_sound() {
     });
 }
 
+/// GEL-215: lowering the Lives is off until someone asks for it; then its
+/// strength and the own voice can be chosen, and the call follows.
+#[test]
+fn lowering_the_lives_is_switched_on_under_the_output() {
+    use egui::accesskit::Role;
+    use gelabber_call::logic::DuckingStrength;
+    with_config("live-ducking", || {
+        let (mut h, _world, _client, _call) = harness("/settings/audio", settings_page("audio"));
+        h.set_size(vec2(1280.0, 3200.0));
+        h.run_steps(4);
+        let follows = |h: &H| {
+            let settings = crate::screens::voice::sync::settings(&super::prefs::get(&h.ctx));
+            (settings.live_ducking, settings.live_ducking_own)
+        };
+        let press = |h: &mut H, role: Role, label: &str| {
+            h.get_by_role_and_label(role, label).click();
+            h.run_steps(4);
+        };
+        assert_eq!(follows(&h), (None, false));
+        press(&mut h, Role::RadioButton, "Stark");
+        press(
+            &mut h,
+            Role::Switch,
+            "Live-Ton absenken, wenn jemand spricht",
+        );
+        assert_eq!(follows(&h), (Some(DuckingStrength::Medium), false));
+        press(&mut h, Role::RadioButton, "Stark");
+        press(&mut h, Role::Switch, "Auch wenn du selbst sprichst");
+        assert_eq!(follows(&h), (Some(DuckingStrength::Strong), true));
+    });
+}
+
 /// GEL-194: "Räumlicher Klang" is off until someone asks for it; the call
 /// follows it.
 #[test]

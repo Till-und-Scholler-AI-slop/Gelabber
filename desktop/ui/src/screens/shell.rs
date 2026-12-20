@@ -503,7 +503,8 @@ fn is_voice(app: &AppCtx, channel: Uuid) -> bool {
 /// `cols`: the shell's columns, or `None` for a bar across the window.
 pub(crate) fn call_bar(ui: &mut Ui, app: &mut AppCtx, screen: Rect, cols: Option<Columns>) {
     let account = app.client.with_state(|s| s.me().map(|m| m.id));
-    voice::volume::sync(ui.ctx(), app.call, account);
+    voice::levels::sync::<voice::volume::Level>(ui.ctx(), app.call, account);
+    voice::levels::sync::<gelabber_call::LiveLevel>(ui.ctx(), app.call, account);
     voice::dialogs::show(ui, app);
     if !voice::call_bar::visible(app) {
         return;
