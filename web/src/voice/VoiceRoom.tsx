@@ -978,6 +978,7 @@ export function VoiceRoom({
             (tile) => voice.sourceSubscriptions[tile.userId]?.s,
           )}
           viewOwner={undefined}
+          hasMenu={false}
           autoFocus={false}
           onStopWatching={undefined}
           onExit={leaveFull}

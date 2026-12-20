@@ -57,6 +57,8 @@ import {
 } from "../voice/session.ts";
 import type { LiveSeat } from "../voice/voiceStore.ts";
 import { useCapabilities } from "../voice/capabilities.ts";
+import { LiveQuality } from "../voice/LiveQuality.tsx";
+import { LiveSending } from "../voice/PictureStats.tsx";
 import { switchLiveSource } from "../voice/liveSource.ts";
 import { micLockHint, useVoicePolicy } from "../voice/voicePolicy.ts";
 import { LiveWatchersPopover } from "../voice/LiveWatchers.tsx";
@@ -482,9 +484,9 @@ function liveUnavailable(canLive: boolean, seat: LiveSeat): string | null {
  * several people at once. Where a Live can carry sound it is a menu, so
  * that choice is in sight before the picker opens; otherwise one toggle.
  * While live a press lists who watches, with "Live beenden" and, where a
- * Live can carry sound, that switch; the button beside it ends the Live at
- * once. One Live button in every state, so focus stays on it when a Live
- * starts or ends. */
+ * Live can carry sound, that switch, then the quality and what is sent; the
+ * button beside it ends the Live at once. One Live button in every state, so
+ * focus stays on it when a Live starts or ends. */
 function LiveControl({
   canLive = false,
   server,
@@ -545,7 +547,7 @@ function LiveControl({
         type="button"
         aria-pressed={live}
         aria-label={t("live.goLive")}
-        aria-haspopup={live ? "dialog" : "menu"}
+        aria-haspopup="dialog"
         aria-expanded={open}
         aria-keyshortcuts={live ? undefined : callShortcutKeys("live")}
         onClick={() => openLivePanel(open ? null : panel)}
@@ -603,6 +605,9 @@ function LiveControl({
               ) : null}
               <KeepSharpSwitch role="switch" />
               {capable.appAudio ? <ShareSoundSwitch role="switch" /> : null}
+              <LiveQuality>
+                <LiveSending watchers={count} />
+              </LiveQuality>
             </>
           }
         />
@@ -612,11 +617,11 @@ function LiveControl({
           onClose={close}
           anchor={anchor}
           label={t("live.goLive")}
-          role="menu"
           placement="top-end"
           className="voice-share-menu"
         >
           <LiveMenuItems canLive={canLive} onDone={close} />
+          <LiveQuality />
         </Popover>
       )}
     </span>
@@ -700,7 +705,12 @@ export function LiveMenuItems({
   };
 
   return (
-    <div role="none" className="voice-menu" onKeyDown={walkMenu}>
+    <div
+      role="menu"
+      aria-label={t("live.goLive")}
+      className="voice-menu"
+      onKeyDown={walkMenu}
+    >
       {live ? (
         <MenuEntry
           icon={<LiveIcon size={17} />}

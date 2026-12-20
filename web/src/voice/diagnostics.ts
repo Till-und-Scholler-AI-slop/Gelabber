@@ -6,6 +6,7 @@ import type { HardwareVideo } from "./videoCodec.ts";
 // unknown (null), and a counter that goes backwards is a reset, not a loss.
 // Export drops SDP, ICE candidates, IPs, tokens, cookies, and message text.
 
+import { useEffect } from "react";
 import { create } from "zustand";
 
 import { translate } from "../i18n/catalog.ts";
@@ -24,6 +25,7 @@ import {
 
 export const DIAGNOSTIC_LIMITS = {
   intervalMs: 2_000,
+  picturesMs: 1_000,
   samples: 48,
   events: 64,
   phases: 16,
@@ -137,6 +139,16 @@ export type FlowStats = {
   encoderHardware: boolean | null;
 };
 
+/** One picture: what is measured over all its layers as one. */
+export type PictureStats = {
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  codec: string | null;
+  /** 0 while no picture is sent or received. */
+  bitrateBps: number | null;
+};
+
 export type TransportSnapshot = {
   path: "direct" | "turn" | null;
   availableOutgoingBps: number | null;
@@ -247,12 +259,16 @@ type DiagnosticsState = {
   events: DiagnosticEvent[];
   phases: PhaseMark[];
   latest: DiagnosticSample | null;
+  /** By the id of a received track, or "camera" and "screen" for what is
+   * sent. Never part of the export: the ids name people. */
+  pictures: Readonly<Record<string, PictureStats>>;
   polling: { voice: boolean; watch: boolean };
 };
 
 type Poll = {
   token: number;
   timer: ReturnType<typeof setInterval>;
+  reading: boolean;
   getReport: () => Promise<readonly StatsEntry[] | null>;
   videoSources: () => Readonly<Record<string, VideoSource>>;
   audioSources: () => Readonly<Record<string, AudioSource>>;
@@ -265,12 +281,15 @@ const emptyState = (): DiagnosticsState => ({
   events: [],
   phases: [],
   latest: null,
+  pictures: {},
   polling: { voice: false, watch: false },
 });
 
 export const useVoiceDiagnostics = create<DiagnosticsState>(emptyState);
 
 const baselines = new Map<ConnectionRole, Map<string, Baseline>>();
+let pictureBaselines: ReadonlyMap<string, Baseline> = new Map();
+let pictureWatchers = 0;
 const polls = new Map<ConnectionRole, Poll>();
 const faulted = new Set<ConnectionRole>();
 let tokenSeq = 0;
@@ -348,8 +367,9 @@ function finiteNumber(value: unknown): number | undefined {
 const TOKEN_CHARS = /^[A-Za-z0-9_.:/+-]+$/;
 /** Ids also take `=` and `;`: libwebrtc ends a codec's id with its fmtp line
  * (`CIT01_111_minptime=10;useinbandfec=1`), and without that id the flows
- * that point to the codec lose their codec. */
-const ID_CHARS = /^[A-Za-z0-9_.:/+=;-]+$/;
+ * that point to the codec lose their codec. Firefox puts a track's id in
+ * braces. */
+const ID_CHARS = /^[A-Za-z0-9_.:/+=;{}-]+$/;
 const ENCODER_CHARS = /^[A-Za-z0-9_.:/+(), -]+$/;
 
 function shortToken(
@@ -412,7 +432,7 @@ function sanitizeEntry(
   }
   for (const field of STRING_FIELDS) {
     if (field === "id" || field === "type") continue;
-    const isId = field.endsWith("Id");
+    const isId = field.endsWith("Id") || field === "trackIdentifier";
     const token = shortToken(
       source[field],
       field === "mimeType" ? 40 : isId ? 256 : 64,
@@ -561,7 +581,11 @@ export function reduceConnection(input: {
   caps: Caps;
   videoSources: Readonly<Record<string, VideoSource>>;
   audioSources?: Readonly<Record<string, AudioSource>>;
-}): { snapshot: ConnectionSnapshot; next: Map<string, Baseline> } {
+}): {
+  snapshot: ConnectionSnapshot;
+  pictures: Record<string, PictureStats>;
+  next: Map<string, Baseline>;
+} {
   const byId = new Map(input.entries.map((entry) => [entry.id, entry]));
   const codecs = new Map(
     input.entries
@@ -585,6 +609,7 @@ export function reduceConnection(input: {
       : null;
 
   const flows: FlowStats[] = [];
+  const layers: Record<string, FlowStats[]> = {};
   for (const entry of rtp) {
     const kind = mediaKind(entry, codecs);
     if (!kind) continue;
@@ -682,7 +707,7 @@ export function reduceConnection(input: {
           ? fpsGauge
           : bitrateLikeFps(frameDelta, dt)
         : null;
-    flows.push({
+    const flow: FlowStats = {
       direction,
       kind,
       source,
@@ -746,7 +771,10 @@ export function reduceConnection(input: {
         kind === "video" && direction === "send"
           ? (entry.powerEfficientEncoder ?? null)
           : null,
-    });
+    };
+    flows.push(flow);
+    const picture = direction === "send" ? source : track;
+    if (kind === "video" && picture) (layers[picture] ??= []).push(flow);
   }
 
   return {
@@ -755,7 +783,28 @@ export function reduceConnection(input: {
       transport: reduceTransport(input.entries, byId),
       flows,
     },
+    pictures: Object.fromEntries(
+      Object.entries(layers).map(([key, group]) => [key, pictureOf(group)]),
+    ),
     next,
+  };
+}
+
+/** A layer the browser has stopped keeps its last size in the report. */
+function pictureOf(layers: readonly FlowStats[]): PictureStats {
+  const area = (flow: FlowStats) => (flow.width ?? 0) * (flow.height ?? 0);
+  const running = layers.filter((flow) => flow.measuredBitrateBps !== 0);
+  const { width, height, fps, codec } = (
+    running.length > 0 ? running : layers
+  ).reduce((best, flow) => (area(flow) > area(best) ? flow : best));
+  const rates = layers.flatMap((flow) => flow.measuredBitrateBps ?? []);
+  return {
+    width,
+    height,
+    fps,
+    codec,
+    bitrateBps:
+      rates.length > 0 ? rates.reduce((sum, rate) => sum + rate, 0) : null,
   };
 }
 
@@ -982,24 +1031,73 @@ function syncPolling(): void {
   });
 }
 
-async function tick(role: ConnectionRole, token: number): Promise<void> {
+function applyPictures(
+  role: ConnectionRole,
+  entries: readonly StatsEntry[],
+  caps: Caps,
+  videoSources: Readonly<Record<string, VideoSource>>,
+): void {
+  const { pictures, next } = reduceConnection({
+    role,
+    entries,
+    previous: pictureBaselines,
+    caps,
+    videoSources,
+  });
+  pictureBaselines = next;
+  useVoiceDiagnostics.setState({ pictures });
+}
+
+async function tick(
+  role: ConnectionRole,
+  token: number,
+  picturesOnly: boolean,
+): Promise<void> {
   const poll = polls.get(role);
   if (!poll || poll.token !== token) return;
+  if (picturesOnly && (poll.reading || pictureWatchers === 0)) return;
   let entries: readonly StatsEntry[] | null;
+  poll.reading = true;
   try {
     entries = await poll.getReport();
   } catch {
     entries = null;
   }
+  poll.reading = false;
   const current = polls.get(role);
   if (!current || current.token !== token) return;
   if (!entries) return;
+  const caps = current.caps();
+  const videoSources = current.videoSources();
+  if (role === "voice") applyPictures(role, entries, caps, videoSources);
+  if (picturesOnly) return;
   applyStatsReport(role, entries, {
     streaming: current.streaming(),
-    caps: current.caps(),
-    videoSources: current.videoSources(),
+    caps,
+    videoSources,
     audioSources: current.audioSources(),
   });
+}
+
+/** Has `pictures` read every second until the returned release is called,
+ * once for the whole connection however many watch. */
+export function watchPictures(): () => void {
+  pictureWatchers += 1;
+  let watching = true;
+  return () => {
+    if (!watching) return;
+    watching = false;
+    pictureWatchers -= 1;
+  };
+}
+
+/** One picture's figures, every second while the caller is mounted; null
+ * before the first measurement. */
+export function usePictureStats(key: string | undefined): PictureStats | null {
+  useEffect(watchPictures, []);
+  return useVoiceDiagnostics((s) =>
+    key === undefined ? null : (s.pictures[key] ?? null),
+  );
 }
 
 export function attachDiagnostics(input: {
@@ -1015,16 +1113,20 @@ export function attachDiagnostics(input: {
   const poll: Poll = {
     token,
     timer: 0 as ReturnType<typeof setInterval>,
+    reading: false,
     getReport: input.getReport,
     videoSources: input.videoSources ?? (() => ({})),
     audioSources: input.audioSources ?? (() => ({})),
     streaming: input.streaming ?? (() => false),
     caps: input.caps ?? defaultCaps,
   };
+  const perSample = DIAGNOSTIC_LIMITS.intervalMs / DIAGNOSTIC_LIMITS.picturesMs;
+  let count = 0;
   const run = () => {
-    void tick(input.role, token);
+    void tick(input.role, token, count % perSample !== 0);
+    count += 1;
   };
-  poll.timer = setInterval(run, DIAGNOSTIC_LIMITS.intervalMs);
+  poll.timer = setInterval(run, DIAGNOSTIC_LIMITS.picturesMs);
   const unref = poll.timer as { unref?: () => void };
   unref.unref?.();
   polls.set(input.role, poll);
@@ -1052,8 +1154,11 @@ export function detachDiagnostics(role: ConnectionRole): void {
     polls.delete(role);
   }
   baselines.delete(role);
-  if (role === "voice") liveVoice = null;
-  else liveWatch = null;
+  if (role === "voice") {
+    liveVoice = null;
+    pictureBaselines = new Map();
+    useVoiceDiagnostics.setState({ pictures: {} });
+  } else liveWatch = null;
   syncPolling();
 }
 

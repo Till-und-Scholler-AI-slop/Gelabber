@@ -12,6 +12,7 @@ import { Popover } from "../components/ui/Popover.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
 import { LiveSoundSettings } from "./LiveSound.tsx";
+import { PictureStatsSwitch } from "./PictureStats.tsx";
 import { setLiveViewMode, useVoice, type LiveViewMode } from "./session.ts";
 import "./room.css";
 
@@ -25,22 +26,21 @@ const CHOICES = [
   hint: string;
 }[];
 
-/** The menu's button on a watched Live: an icon on the tile, a labelled
- * button in the fullscreen strip. */
-export function LiveViewMenu({
-  userId,
+export function PictureMenu({
+  liveOwner,
   name,
   strip = false,
 }: {
-  userId: string;
+  /** Whose watched Live it is; without one, a camera or the own Live. */
+  liveOwner: string | undefined;
   name: string;
   strip?: boolean;
 }) {
   const t = useT(voice);
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const current = useVoice((s) => s.liveViewModes[userId] ?? null);
   const toggle = () => setOpen((was) => !was);
+  const label = t(liveOwner ? "view.label" : "view.options");
   return (
     <>
       {strip ? (
@@ -53,68 +53,90 @@ export function LiveViewMenu({
           onClick={toggle}
         >
           <GearIcon size={16} />
-          <span>{t("view.label")}</span>
+          <span>{label}</span>
         </button>
       ) : (
         <IconButton
           ref={anchor}
           size="sm"
-          label={t("view.label")}
+          label={label}
           aria-haspopup="dialog"
           aria-expanded={open}
           icon={<GearIcon size={16} />}
           onClick={toggle}
-          className="voice-video-action"
+          className={`voice-video-action${liveOwner ? "" : " voice-picture-options"}`}
         />
       )}
       <Popover
         open={open}
         onClose={() => setOpen(false)}
         anchor={anchor}
-        label={t("view.menuLabel", { name })}
+        label={t(liveOwner ? "view.menuLabel" : "view.optionsLabel", { name })}
         placement={strip ? "top-end" : "bottom-end"}
         className="voice-share-menu"
       >
-        <div
-          role="group"
-          aria-label={t("liveSound.title")}
-          className="voice-quick voice-live-sound"
-        >
-          <LiveSoundSettings owner={userId} />
-        </div>
-        <h3 className="voice-live-menu-title">{t("view.quality")}</h3>
-        <div
-          role="menu"
-          aria-label={t("view.quality")}
-          className="voice-menu"
-          onKeyDown={walkRadios}
-        >
-          {CHOICES.map((choice) => (
-            <button
-              key={choice.label}
-              type="button"
-              role="menuitemradio"
-              aria-checked={current === choice.mode}
-              data-view-mode={choice.mode ?? "auto"}
-              className="voice-menu-item"
-              onClick={() => {
-                setOpen(false);
-                setLiveViewMode(userId, choice.mode);
-              }}
-            >
-              {current === choice.mode ? (
-                <CheckIcon size={17} />
-              ) : (
-                <span className="voice-menu-check" aria-hidden="true" />
-              )}
-              <span>
-                <strong>{t(choice.label)}</strong>
-                <small>{t(choice.hint)}</small>
-              </span>
-            </button>
-          ))}
-        </div>
+        {liveOwner ? (
+          <>
+            <LiveChoices userId={liveOwner} onDone={() => setOpen(false)} />
+            <div role="separator" className="voice-menu-separator" />
+          </>
+        ) : null}
+        <PictureStatsSwitch />
       </Popover>
+    </>
+  );
+}
+
+function LiveChoices({
+  userId,
+  onDone,
+}: {
+  userId: string;
+  onDone: () => void;
+}) {
+  const t = useT(voice);
+  const current = useVoice((s) => s.liveViewModes[userId] ?? null);
+  return (
+    <>
+      <div
+        role="group"
+        aria-label={t("liveSound.title")}
+        className="voice-quick voice-live-sound"
+      >
+        <LiveSoundSettings owner={userId} />
+      </div>
+      <h3 className="voice-live-menu-title">{t("view.quality")}</h3>
+      <div
+        role="menu"
+        aria-label={t("view.quality")}
+        className="voice-menu"
+        onKeyDown={walkRadios}
+      >
+        {CHOICES.map((choice) => (
+          <button
+            key={choice.label}
+            type="button"
+            role="menuitemradio"
+            aria-checked={current === choice.mode}
+            data-view-mode={choice.mode ?? "auto"}
+            className="voice-menu-item"
+            onClick={() => {
+              onDone();
+              setLiveViewMode(userId, choice.mode);
+            }}
+          >
+            {current === choice.mode ? (
+              <CheckIcon size={17} />
+            ) : (
+              <span className="voice-menu-check" aria-hidden="true" />
+            )}
+            <span>
+              <strong>{t(choice.label)}</strong>
+              <small>{t(choice.hint)}</small>
+            </span>
+          </button>
+        ))}
+      </div>
     </>
   );
 }

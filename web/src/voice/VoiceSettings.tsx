@@ -36,12 +36,13 @@ import { Button } from "../components/ui/Button.tsx";
 import { ChipGroup } from "../components/ui/ChipGroup.tsx";
 import { Input } from "../components/ui/Input.tsx";
 import { RadioCard } from "../components/ui/RadioCard.tsx";
-import { Select as UiSelect } from "../components/ui/Select.tsx";
 import { Switch } from "../components/ui/Switch.tsx";
 import "./quality.css";
 import { CallSoundSettings } from "./CallSoundSettings.tsx";
 import { useVoice } from "./voiceStore.ts";
+import { StreamProfileFields } from "./StreamProfileFields.tsx";
 import {
+  Select,
   SettingRow,
   SettingsGroup,
   Slider,
@@ -58,17 +59,10 @@ import {
   type DeviceOption,
   DUCKING_STRENGTHS,
   type DuckingStrength,
-  type StreamApply,
-  type StreamKind,
   type StreamProfileId,
   STREAM_PROFILES,
-  VIDEO_RESOLUTIONS,
-  VIDEO_FRAME_RATES,
   VIDEO_SEND_BUDGET,
-  explicitStreamProfile,
   isLocalFilter,
-  type VideoResolution,
-  type VideoFrameRate,
   formatVideoBitrate,
   MAX_PLAYBACK_VOLUME,
   PLAYBACK_SLIDER_MAX,
@@ -714,86 +708,6 @@ function profileSummary(t: T, value: StreamProfileId): string {
   return `${height === 2160 ? "4K" : `${height}p`} · ${fps} FPS`;
 }
 
-function StreamProfileFields({
-  kind,
-  name,
-  value,
-  apply,
-  onChange,
-}: {
-  kind: StreamKind;
-  name: string;
-  value: StreamProfileId;
-  apply: StreamApply;
-  onChange: (value: StreamProfileId) => void;
-}) {
-  const t = useT(voiceSettings);
-  const profile = STREAM_PROFILES[value];
-  const automatic = value === "balanced";
-  const height = (
-    automatic && kind === "screen" ? 1080 : profile.height
-  ) as VideoResolution;
-  const fps = profile.fps as VideoFrameRate;
-  return (
-    <>
-      <div className="stream-quality-fields">
-        <Select
-          id={`${name}-resolution`}
-          label={t("quality.resolution")}
-          value={automatic ? "auto" : String(height)}
-          onChange={(next) =>
-            onChange(
-              next === "auto"
-                ? "balanced"
-                : explicitStreamProfile(Number(next) as VideoResolution, fps),
-            )
-          }
-          options={[
-            { id: "auto", label: t("quality.resolutionAuto") },
-            ...VIDEO_RESOLUTIONS.map((resolution) => ({
-              id: String(resolution),
-              label: resolution === 2160 ? "4K · 2160p" : `${resolution}p`,
-            })),
-          ]}
-        />
-        <Select
-          id={`${name}-fps`}
-          label={t("quality.frameRate")}
-          value={automatic ? "auto" : String(fps)}
-          onChange={(next) =>
-            onChange(
-              next === "auto"
-                ? "balanced"
-                : explicitStreamProfile(height, Number(next) as VideoFrameRate),
-            )
-          }
-          options={[
-            ...(automatic
-              ? [{ id: "auto", label: t("quality.frameRateAuto") }]
-              : []),
-            ...VIDEO_FRAME_RATES.map((rate) => ({
-              id: String(rate),
-              label: `${rate} FPS`,
-            })),
-          ]}
-        />
-      </div>
-      <ApplyNote apply={apply} />
-    </>
-  );
-}
-
-function ApplyNote({ apply }: { apply: StreamApply }) {
-  const t = useT(voiceSettings);
-  if (apply === "live") {
-    return <p className="media-hint">{t("quality.appliedLive")}</p>;
-  }
-  if (apply === "next") {
-    return <p className="media-hint">{t("quality.appliesNext")}</p>;
-  }
-  return null;
-}
-
 /** A device field: the system's choice, then the devices the browser
  * lists (devices.ts). Its row names it. */
 function DeviceSelect({
@@ -815,46 +729,6 @@ function DeviceSelect({
       onChange={onChange}
       options={choices.options}
     />
-  );
-}
-
-function Select({
-  id,
-  label,
-  value,
-  onChange,
-  options,
-  defaultLabel = null,
-}: {
-  id: string;
-  /** A small label above the field; without it, the row names the field. */
-  label?: string;
-  value: string;
-  onChange: (value: string) => void;
-  options: { id: string; label: string }[];
-  /** An empty first entry, for "none chosen". */
-  defaultLabel?: string | null;
-}) {
-  const field = (
-    <UiSelect
-      id={id}
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-    >
-      {defaultLabel !== null && <option value="">{defaultLabel}</option>}
-      {options.map((option) => (
-        <option key={option.id} value={option.id}>
-          {option.label}
-        </option>
-      ))}
-    </UiSelect>
-  );
-  if (!label) return field;
-  return (
-    <div className="media-field">
-      <label htmlFor={id}>{label}</label>
-      {field}
-    </div>
   );
 }
 

@@ -416,8 +416,10 @@ html[data-kino] .app-shell-workspace .voice-session-dock {
   top: 6px;
   left: 6px;
 }
-/* A small picture has no room for the Live's speaker; its menu has the sound. */
+/* A small picture has no room for the Live's speaker; its menu has the
+   sound. Nor for the technical details, which only a large one shows. */
 .voice-stage > .is-strip .voice-live-sound-action,
+.voice-stage > .is-strip .voice-picture-options,
 .voice-stage > .is-strip .voice-video-sound {
   display: none;
 }
@@ -1736,6 +1738,24 @@ a.voice-session-link:hover > span {
   font: var(--lr-type-meta);
   font-weight: 600;
 }
+.voice-live-quality {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 6px 6px;
+}
+.voice-live-quality > .voice-live-menu-title {
+  margin: 8px -6px 0;
+}
+.voice-live-quality > .stream-quality-fields {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.voice-live-quality .media-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 172px;
+  align-items: center;
+}
 /* The gear's quick settings: fields stacked, each volume as label, value
    and slider, the full dialog linked below a rule. */
 .ui-popover.voice-quick-settings {
@@ -1959,6 +1979,9 @@ a.voice-session-link:hover > span {
 /* In line with the entries' labels, past their icons. */
 .voice-menu-switch > span:first-child {
   padding-left: 27px;
+}
+.voice-menu-switch:only-child > span:first-child {
+  padding-left: 0;
 }
 .voice-menu-switch-track {
   position: relative;

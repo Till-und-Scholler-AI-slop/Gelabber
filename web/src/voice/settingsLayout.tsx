@@ -4,6 +4,7 @@
 
 import { useId, type CSSProperties, type ReactNode } from "react";
 
+import { Select as UiSelect } from "../components/ui/Select.tsx";
 import { Switch } from "../components/ui/Switch.tsx";
 
 export function SettingsGroup({
@@ -142,6 +143,46 @@ export function Slider({
         </div>
       ) : null}
       {hint ? <p className="media-hint media-slider-hint">{hint}</p> : null}
+    </div>
+  );
+}
+
+export function Select({
+  id,
+  label,
+  value,
+  onChange,
+  options,
+  defaultLabel = null,
+}: {
+  id: string;
+  /** A small label above the field; without it, the row names the field. */
+  label?: string;
+  value: string;
+  onChange: (value: string) => void;
+  options: { id: string; label: string }[];
+  /** An empty first entry, for "none chosen". */
+  defaultLabel?: string | null;
+}) {
+  const field = (
+    <UiSelect
+      id={id}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    >
+      {defaultLabel !== null && <option value="">{defaultLabel}</option>}
+      {options.map((option) => (
+        <option key={option.id} value={option.id}>
+          {option.label}
+        </option>
+      ))}
+    </UiSelect>
+  );
+  if (!label) return field;
+  return (
+    <div className="media-field">
+      <label htmlFor={id}>{label}</label>
+      {field}
     </div>
   );
 }
