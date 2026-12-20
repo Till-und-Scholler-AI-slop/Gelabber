@@ -33,6 +33,9 @@ mod socket;
 mod sounds;
 mod speakers;
 mod synth;
+// The video player (GEL-271) is the one to call it.
+#[cfg_attr(not(test), allow(dead_code))]
+mod video_file;
 mod voice_message;
 mod waveform;
 
