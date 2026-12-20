@@ -9,6 +9,7 @@
 //! alive, a transport its [`Device`], a device its [`Engine`]. Dropping the last
 //! handle closes the native object.
 
+pub mod background;
 mod ffi;
 pub mod opus;
 pub mod strong_filter;
@@ -169,6 +170,8 @@ impl Engine {
         }
         // "strong" microphones get DeepFilterNet3 from this crate.
         strong_filter::register();
+        // Cameras get their background effects from gelabber-background.
+        background::register();
         let options = json_arg(&serde_json::json!({
             "audio": match audio { Audio::Default => "default", Audio::Dummy => "dummy" }
         }))?;
@@ -692,7 +695,11 @@ impl Source {
     }
 
     /// Camera at the closest format it supports: `{"device"?: id, "width"?,
-    /// "height"?, "fps"?}` (default: first camera, 1280x720 at 30).
+    /// "height"?, "fps"?, "background"?}` (default: first camera, 1280x720
+    /// at 30, no effect). With a background effect
+    /// ([`gelabber_background::picture::Effect::from_id`]) only finished
+    /// pictures leave the source; [`Self::state`] says under `"background"`
+    /// how it fares, `"slow"` and `"failed"` being the end of it.
     pub fn camera(engine: &Engine, options: &Value) -> Result<Self> {
         let options = json_arg(options)?;
         // SAFETY: live engine, NUL-terminated JSON.

@@ -20,6 +20,7 @@ thiserror = "2"
 # "default-model" embeds that commit's models/DeepFilterNet3_onnx.tar.gz.
 deep_filter = { git = "https://github.com/Rikorose/DeepFilterNet", rev = "9b8790dca0fbc6e3625b5d0b9aef7b90740f3563", default-features = false, features = ["tract", "default-model"] }
 ndarray = "0.17.2"
+gelabber-background = { path = "../background" }
 
 [build-dependencies]
 cmake = "0.1.54"

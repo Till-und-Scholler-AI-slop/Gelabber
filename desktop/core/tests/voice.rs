@@ -934,6 +934,15 @@ fn the_source_audio_mix_follows_a_sound_card_whose_clock_is_off() {
     run_host_test("app_audio_mix_test", "the mix against simulated cards");
 }
 
+/// The camera's background slot (GEL-184): desktop/native/tests/
+/// background_filter_test.cc pushes pictures through it with a fake effect.
+/// Without an effect they pass unchanged, with one only finished pictures
+/// come out, and none any more once the effect failed or was too slow.
+#[test]
+fn the_background_slot_never_delivers_an_unfinished_picture() {
+    run_host_test("background_filter_test", "the camera's background slot");
+}
+
 /// Application sound read from PipeWire's buffers (GEL-47): desktop/native/
 /// tests/pipewire_chunk_test.cc checks that a chunk's offset and size never
 /// lead past the mapped memory.

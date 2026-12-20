@@ -126,7 +126,7 @@ pub(crate) fn register() {
 }
 
 /// Copies `message` into the core's buffer, cut to fit with its NUL.
-fn write_error(message: &str, error: *mut c_char, size: usize) {
+pub(crate) fn write_error(message: &str, error: *mut c_char, size: usize) {
     if error.is_null() || size == 0 {
         return;
     }

@@ -41,7 +41,7 @@
 extern "C" {
 #endif
 
-#define GM_ABI_VERSION 12
+#define GM_ABI_VERSION 13
 
 typedef struct gm_engine gm_engine;
 typedef struct gm_device gm_device;
@@ -98,6 +98,23 @@ typedef struct gm_strong_filter {
   void (*destroy)(void* filter);
 } gm_strong_filter;
 GM_API void gm_set_strong_filter(const gm_strong_filter* filter);
+/* The camera's background effects (GEL-184), which the embedder brings
+ * (desktop/background). Cameras opened afterwards use these functions; NULL,
+ * or a filter missing one of them, makes gm_source_new_camera refuse a
+ * "background". All three run on a thread of the camera's own, one at a time
+ * for one filter, and must not unwind into the core.
+ * - create: builds the effect of that name; may take a moment. NULL on
+ *   failure, with a NUL-terminated reason in error (error_size bytes).
+ * - process: one I420 picture from in to out, which do not overlap; three
+ *   planes each, both chroma planes half the size, rounded up. 0, or anything
+ *   else on failure (the camera then delivers no more pictures). */
+typedef struct gm_background_filter {
+  void* (*create)(const char* effect, char* error, size_t error_size);
+  int (*process)(void* filter, int width, int height, const uint8_t* const in[3], const int in_stride[3],
+                 uint8_t* const out[3], const int out_stride[3]);
+  void (*destroy)(void* filter);
+} gm_background_filter;
+GM_API void gm_set_background_filter(const gm_background_filter* filter);
 /* Route libwebrtc logs to stderr: 0 none, 1 error, 2 warning, 3 info, 4 verbose. */
 GM_API void gm_set_log_level(int level);
 /* The system's video codecs beside libwebrtc's own, as an engine would use
@@ -288,7 +305,12 @@ GM_API gm_source* gm_source_new_app_audio(gm_engine* engine, const char* options
 GM_API char* gm_video_devices(gm_engine* engine);
 /* Camera at the closest format it supports:
  * {"device"?: id (default: first camera), "width"?: 1280, "height"?: 720,
- *  "fps"?: 30}. Fails when the camera is missing or busy. */
+ *  "fps"?: 30, "background"?: an effect for gm_set_background_filter (default:
+ *  none)}. Fails when the camera is missing or busy. With an effect nothing is
+ * delivered before its first finished picture, and nothing any more once it
+ * failed or took more than 40 ms per picture over five seconds; gm_source_state
+ * has it as "background": {"state": "off|loading|active|slow|failed",
+ * "msPerPicture"}. */
 GM_API gm_source* gm_source_new_camera(gm_engine* engine, const char* options_json);
 /* {"state":"pending|live|cancelled|ended|failed","width"?,"height"?,"frames"?}.
  * Microphone and test pattern are always live. */
