@@ -8,6 +8,11 @@ import type { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
 import { formatNumber } from "../i18n/format.ts";
 import { createJSONStorage, persist } from "zustand/middleware";
 import {
+  ALL_CALL_SOUND_GROUPS,
+  storedCallSoundGroups,
+  type CallSoundGroups,
+} from "./callSoundGroups.ts";
+import {
   asVoiceInputMode,
   clampReleaseDelay,
   keptKeyLabel,
@@ -196,8 +201,8 @@ export type MediaSettings = {
   videoUploadLimit: number;
   callSounds: boolean;
   callSoundVolume: number;
-  /** A cue when someone else in the call mutes or unmutes. */
-  otherMuteSounds: boolean;
+  /** Which of them, while `callSounds` is on (GEL-175). */
+  callSoundGroups: CallSoundGroups;
   messageToasts: boolean;
   /** A new message of a voice channel's closed chat shows over the stage
    * for a moment (GEL-211). */
@@ -270,7 +275,7 @@ export const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   videoUploadLimit: 0,
   callSounds: true,
   callSoundVolume: 0.35,
-  otherMuteSounds: true,
+  callSoundGroups: ALL_CALL_SOUND_GROUPS,
   messageToasts: true,
   voiceChatPreview: true,
   desktopNotify: false,
@@ -451,7 +456,7 @@ function snapshot(state: MediaSettingsState): MediaSettings {
     videoUploadLimit: state.videoUploadLimit,
     callSounds: state.callSounds,
     callSoundVolume: state.callSoundVolume,
-    otherMuteSounds: state.otherMuteSounds,
+    callSoundGroups: state.callSoundGroups,
     messageToasts: state.messageToasts,
     voiceChatPreview: state.voiceChatPreview,
     desktopNotify: state.desktopNotify,
@@ -553,7 +558,7 @@ export const useMediaSettings = create<MediaSettingsState>()(
             partial.callSoundVolume !== undefined
               ? clampVolume(partial.callSoundVolume)
               : prev.callSoundVolume,
-          otherMuteSounds: partial.otherMuteSounds ?? prev.otherMuteSounds,
+          callSoundGroups: partial.callSoundGroups ?? prev.callSoundGroups,
           messageToasts:
             partial.messageToasts !== undefined
               ? partial.messageToasts
@@ -648,10 +653,7 @@ export const useMediaSettings = create<MediaSettingsState>()(
           callSounds:
             typeof stored.callSounds === "boolean" ? stored.callSounds : true,
           callSoundVolume: clampVolume(stored.callSoundVolume ?? 0.35),
-          otherMuteSounds:
-            typeof stored.otherMuteSounds === "boolean"
-              ? stored.otherMuteSounds
-              : true,
+          callSoundGroups: storedCallSoundGroups(stored),
           messageSound:
             typeof stored.messageSound === "boolean"
               ? stored.messageSound

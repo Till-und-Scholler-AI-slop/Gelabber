@@ -1,12 +1,15 @@
+import {
+  ALL_CALL_SOUND_GROUPS,
+  CALL_SOUND_GROUP,
+  type CallSound,
+} from "./callSoundGroups.ts";
 import { renderCue, type CueName } from "./callSoundSynth.ts";
 import { useMediaSettings, type MediaSettings } from "./settings.ts";
 import { useToasts } from "../components/toasts.ts";
 import { SOUND_NOTICE_MS, soundUnlockOffer } from "./soundUnlock.ts";
 import { notificationOfferShown } from "../pwa/notificationOffer.ts";
 
-/** A call cue: every call event has its own (callSoundSynth.ts). */
-export type CallSound = Exclude<CueName, "message">;
-/** Plus a message notification on a desktop (issue #247). */
+/** A call cue, or a message notification's on a desktop (issue #247). */
 type Cue = CueName;
 
 /** Arriving, leaving and what the others do are the call's events, also
@@ -83,13 +86,15 @@ function source(kind: Cue | "silent"): string {
   return value;
 }
 
+function audible(settings: MediaSettings): boolean {
+  return settings.callSoundVolume > 0 && settings.outputVolume > 0;
+}
+
 function wanted(settings: MediaSettings, kind: Cue): boolean {
   return (
+    audible(settings) &&
     settings.callSounds &&
-    settings.callSoundVolume > 0 &&
-    settings.outputVolume > 0 &&
-    (settings.otherMuteSounds ||
-      (kind !== "muteOther" && kind !== "unmuteOther"))
+    (kind === "message" || settings.callSoundGroups[CALL_SOUND_GROUP[kind]])
   );
 }
 
@@ -162,7 +167,17 @@ export class CallSoundPlayer {
   /** `remote`: an event of the call, not your own control; by default
    * as REMOTE_CUES says. A cue that does not play leaves the current one. */
   play(kind: Cue, { remote = REMOTE_CUES.has(kind) } = {}): void {
-    if (!wanted(this.settings(), kind) || (this.deafened && remote)) return;
+    if (!this.deafened || !remote)
+      this.sound(kind, (settings) => wanted(settings, kind));
+  }
+
+  /** The settings' play button: whatever the switches and deafen say. */
+  preview(kind: Cue): void {
+    this.sound(kind, audible);
+  }
+
+  private sound(kind: Cue, may: (settings: MediaSettings) => boolean): void {
+    if (!may(this.settings())) return;
     this.stop();
     const settings = this.settings();
     this.audio ??= this.createAudio();
@@ -172,7 +187,7 @@ export class CallSoundPlayer {
     const play = () => {
       if (generation !== this.generation) return;
       const latest = this.settings();
-      if (!wanted(latest, kind)) return;
+      if (!may(latest)) return;
       this.start(
         audio,
         source(kind),
@@ -216,13 +231,19 @@ export const playCallSound = (
   kind: CallSound,
   options?: { remote?: boolean },
 ): void => player.play(kind, options);
+export const previewCallSound = (kind: CallSound): void => player.preview(kind);
 
 // Its own element and switch: a message cue neither cuts off a call cue nor
-// plays when only call sounds are on. Same volume as the call cues.
+// plays when only call sounds are on, and no group of theirs holds it back.
+// Same volume as the call cues.
 const messagePlayer: CallSoundPlayer = new CallSoundPlayer(
   () => {
     const settings = useMediaSettings.getState();
-    return { ...settings, callSounds: settings.messageSound };
+    return {
+      ...settings,
+      callSounds: settings.messageSound,
+      callSoundGroups: ALL_CALL_SOUND_GROUPS,
+    };
   },
   () => (typeof Audio === "undefined" ? null : new Audio()),
   // Blocked until the page gets a click or a key (GEL-125): say so once.

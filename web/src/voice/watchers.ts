@@ -33,3 +33,36 @@ export function watchersOf(args: {
   }
   return { watching, notWatching };
 }
+
+export const VIEWER_SOUND_GAP_MS = 2000;
+
+/**
+ * Who watches the own Live, and the cue for someone who starts or stops:
+ * at most one every `VIEWER_SOUND_GAP_MS`, the first of several. The desktop
+ * app's is `LiveViewers` in desktop/call/src/logic.rs.
+ */
+export class LiveViewers {
+  private readonly watching = new Set<string>();
+  private soundedAt = -Infinity;
+
+  /** `userId` watches the own Live now, or does not. `quiet`: no news, as
+   * in a replay. */
+  note(
+    userId: string,
+    watches: boolean,
+    quiet: boolean,
+  ): "viewerJoin" | "viewerLeave" | null {
+    if (this.watching.has(userId) === watches) return null;
+    if (watches) this.watching.add(userId);
+    else this.watching.delete(userId);
+    const now = performance.now();
+    if (quiet || now - this.soundedAt < VIEWER_SOUND_GAP_MS) return null;
+    this.soundedAt = now;
+    return watches ? "viewerJoin" : "viewerLeave";
+  }
+
+  /** The Live or the call ended. */
+  clear(): void {
+    this.watching.clear();
+  }
+}

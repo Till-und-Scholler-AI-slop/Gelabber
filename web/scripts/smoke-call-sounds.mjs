@@ -127,23 +127,25 @@ for (const engine of [chromium, firefox]) {
     probe = await page.evaluate(() => window.probe);
     assert.equal(probe.plays[1].volume, 0.1);
     assert.deepEqual(probe.errors, []);
-    await page.getByRole("button", { name: "Testton abspielen" }).click();
+    const listen = page.getByRole("button", {
+      name: "„Jemand schaut dir zu“ abspielen",
+    });
+    await listen.click();
     await page.waitForFunction(() => window.probe.ended === 3);
-    const others = page.getByLabel("Töne, wenn andere sich stumm schalten");
+    const others = page.getByLabel("Andere schalten stumm");
     await others.uncheck();
     assert.equal(
-      await page.evaluate(() => window.settings.getState().otherMuteSounds),
+      await page.evaluate(
+        () => window.settings.getState().callSoundGroups.otherMute,
+      ),
       false,
     );
     await others.check();
     await page.getByLabel("Signaltöne", { exact: true }).uncheck();
-    assert.equal(
-      await page
-        .getByRole("button", { name: "Testton abspielen" })
-        .isDisabled(),
-      true,
-    );
     assert.equal(await others.isDisabled(), true);
+    // A sound can be heard before it is switched on.
+    await listen.click();
+    await page.waitForFunction(() => window.probe.ended === 4);
     if (process.env.GELABBER_CALL_SOUNDS_SCREENSHOT)
       await page.screenshot({
         path: `${process.env.GELABBER_CALL_SOUNDS_SCREENSHOT}-${engine.name()}.png`,
@@ -162,7 +164,7 @@ for (const engine of [chromium, firefox]) {
         "persistence",
         "combined volume",
         "mobile settings and preview",
-        "others' mute switch",
+        "group switch",
       ],
     });
   } finally {

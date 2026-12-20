@@ -35,6 +35,7 @@ import {
 import { pushToTalkOpen } from "./pushToTalk.ts";
 import type { VoicePolicy } from "./voicePolicy.ts";
 import { useVoice, type VoiceMic } from "./voiceStore.ts";
+import { LiveViewers } from "./watchers.ts";
 
 export type RtpSender = MediaSender;
 
@@ -182,6 +183,9 @@ export type VoiceSession = {
    * while its picture still arrived. A seat that comes back keeps the
    * watch; a picture that ends first ends the Live and the watch. */
   watchedAway: Set<string>;
+  /** Who watches the own Live. Kept over a reconnect, so whoever still
+   * watches then is no new viewer. */
+  viewers: LiveViewers;
 };
 
 /** The epochs an answer is held to. They only ever move on, also across a
@@ -261,6 +265,7 @@ export function createVoiceSession(previous?: VoiceSession): VoiceSession {
     }),
     receivedVideo: new Map(),
     watchedAway: new Set(),
+    viewers: new LiveViewers(),
   };
   if (previous) for (const key of VOICE_EPOCHS) session[key] = previous[key];
   return session;

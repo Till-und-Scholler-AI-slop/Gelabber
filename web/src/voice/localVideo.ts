@@ -496,6 +496,7 @@ export function stopLocalVideo(kind: LocalVideo): void {
     useVoice.setState({ camera: false, localCamera: null });
   } else {
     voice.screenStream = null;
+    voice.viewers.clear();
     useVoice.setState({ sharing: false, localScreen: null });
   }
   const self = currentUserId();
