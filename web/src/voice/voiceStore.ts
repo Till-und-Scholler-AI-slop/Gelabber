@@ -32,6 +32,12 @@ export type LostCall = {
   cause: LostCause;
 };
 
+/** Whether the seat's ticket lets the user go live (GEL-234). The server
+ * mints `go_live` into a ticket and never adds it later: a seat that is
+ * `outdated` was taken without it and needs a new one, which "Neu beitreten"
+ * fetches (`renewing`). */
+export type LiveSeat = "ready" | "outdated" | "renewing";
+
 export type VoiceParticipant = {
   pubs: TrackKind[];
 };
@@ -66,6 +72,7 @@ export type VoiceState = {
   camera: boolean;
   /** The own Live: a screen or window. */
   sharing: boolean;
+  liveSeat: LiveSeat;
   sourceWatchSupported: boolean;
   /** The own Live's sound. */
   sourceAudio: Record<"s", SourceAudioStatus>;
@@ -100,6 +107,7 @@ export const IDLE_VOICE: VoiceState = {
   cameraPreview: false,
   camera: false,
   sharing: false,
+  liveSeat: "ready",
   sourceWatchSupported: false,
   sourceAudio: { s: "off" },
   sourceSubscriptions: {},

@@ -178,16 +178,24 @@ export function holdToTalk(down: boolean): void {
   setHeld("touch", down);
 }
 
-export type CallShortcut = "mute" | "deafen";
+export type CallShortcut = "mute" | "deafen" | "live";
+
+const CALL_SHORTCUT_LETTERS: Record<CallShortcut, string> = {
+  mute: "M",
+  deafen: "D",
+  live: "L",
+};
 
 const CALL_SHORTCUT_KEYS: Record<string, CallShortcut> = {
   KeyM: "mute",
   KeyD: "deafen",
+  KeyL: "live",
 };
 
-/** Strg+Umschalt+M mutes and Strg+Umschalt+D deafens (⌘ instead of Strg on
- * a Mac), in text fields too: the combination types nothing. A push-to-talk
- * key on the same letter keeps it, so one press never does both. */
+/** Strg+Umschalt+M mutes, Strg+Umschalt+D deafens and Strg+Umschalt+L opens
+ * the Live menu or ends the own Live (⌘ instead of Strg on a Mac), in text
+ * fields too: the combination types nothing. A push-to-talk key on the same
+ * letter keeps it, so one press never does both. */
 export function callShortcut(
   event: Pick<
     KeyboardEvent,
@@ -216,14 +224,14 @@ function applePlatform(): boolean {
 export function callShortcutLabel(action: CallShortcut): string {
   const mac = applePlatform();
   const { mod, shift } = keyNames(mac);
-  return [mod, shift, action === "mute" ? "M" : "D"].join(mac ? "" : "+");
+  return [mod, shift, CALL_SHORTCUT_LETTERS[action]].join(mac ? "" : "+");
 }
 
 /** The tooltip of the microphone or headset button: what a press does,
  * and beneath it the shortcut, with push-to-talk's key while that holds
  * the open microphone. */
 export function callTip(
-  action: CallShortcut,
+  action: "mute" | "deafen",
   off: boolean,
   pushToTalkKey: string | null = null,
 ): { label: string; detail: string } {
@@ -252,8 +260,7 @@ export function callTip(
 
 /** The same shortcut for `aria-keyshortcuts`: "Control+Shift+M". */
 export function callShortcutKeys(action: CallShortcut): string {
-  const key = action === "mute" ? "M" : "D";
-  return `${applePlatform() ? "Meta" : "Control"}+Shift+${key}`;
+  return `${applePlatform() ? "Meta" : "Control"}+Shift+${CALL_SHORTCUT_LETTERS[action]}`;
 }
 
 /** Keys that write nothing into a text field; only these count while the

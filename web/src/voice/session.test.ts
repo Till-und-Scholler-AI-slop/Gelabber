@@ -28,6 +28,7 @@ import {
   toggleDeafen,
   toggleMute,
   toggleStartMute,
+  renewLiveSeat,
   toggleShare,
   toggleSourceWatch,
   turnCameraOn,
@@ -5490,7 +5491,7 @@ describe("display-source audio", () => {
     expect(useVoice.getState().sourceAudio.s).toBe("off");
   });
 
-  it("asks to rejoin when the media server refuses a screen for a ticket without go_live", async () => {
+  it("ends a Live the media server refuses for want of go_live, and asks for a new seat before the next one", async () => {
     const capture = fakeVideoStream("stale-ticket", false);
     const env = await joined({
       displayStreamFor: () => capture,
@@ -5503,8 +5504,11 @@ describe("display-source audio", () => {
     expect(streamStopped(capture)).toBe(true);
     expect(useVoice.getState().status).toBe("joined");
     expect(env.errors.map((error) => (error as Error).message)).toEqual([
-      "Betritt den Sprachkanal neu, um live zu gehen.",
+      "Dein Recht, live zu gehen, gilt erst nach einem neuen Beitritt.",
     ]);
+    toggleShare();
+    expect(useVoice.getState().sharing).toBe(false);
+    expect(env.getDisplayMediaCalls()).toBe(1);
     expect(
       env.sent.some(
         (frame) => frame.op === "sig" && frame.t === "p" && frame.k === "s",
@@ -6504,6 +6508,110 @@ describe("what the call's server allows (GEL-84)", () => {
     speakIn([]);
     expect(useVoice.getState().muted).toBe(true);
     expect(f.peers[1]?.sender("a")).toBeUndefined();
+  });
+});
+
+describe("the right to go live (GEL-234)", () => {
+  const allow = (...permissions: Permission[]) =>
+    queryClient.setQueryData(
+      serverKeys.detail("u-self", scopeGeneration(), "srv"),
+      { id: "srv", role: "member", permissions } as unknown as ServerDetail,
+    );
+  const MEMBER: Permission[] = ["join_voice", "speak", "voice_activity"];
+  const connected = () =>
+    until(() => expect(useVoice.getState().connection).toBe("connected"));
+  const texts = (errors: unknown[]) =>
+    errors.map((error) => (error as Error).message);
+
+  beforeEach(() => setQueryScope("u-self", scopeGeneration()));
+  afterEach(() => {
+    resetVoiceForTests();
+    resetVoiceRoster();
+    resetMediaSettingsForTests();
+    queryClient.clear();
+    setQueryScope(null, 0);
+    trackSeq = 0;
+    vi.restoreAllMocks();
+  });
+
+  it("opens no picker on a seat older than the right; after rejoining it does, with mute and the watched Lives as they were", async () => {
+    allow(...MEMBER);
+    const f = installCall({});
+    joinVoice({
+      serverId: "srv",
+      channelId: "voice",
+      channelName: "Lounge",
+      watch: ["u-bob"],
+    });
+    await until(() => expect(f.peers[0]?.audio).toBeTruthy());
+    await connected();
+    toggleMute();
+    toggleShare();
+    expect(useVoice.getState().sharing).toBe(false);
+
+    // The right comes: the seat stays as it is until the user asks.
+    allow(...MEMBER, "go_live");
+    await vi.advanceTimersByTimeAsync(QUIET_MS);
+    expect(f.ticketCalls()).toBe(1);
+    expect(useVoice.getState().liveSeat).toBe("outdated");
+    toggleShare();
+    expect(useVoice.getState().sharing).toBe(false);
+
+    renewLiveSeat();
+    expect(useVoice.getState().liveSeat).toBe("renewing");
+    toggleShare();
+    renewLiveSeat();
+    expect(useVoice.getState().sharing).toBe(false);
+    await until(() => expect(useVoice.getState().liveSeat).toBe("ready"));
+    expect(f.ticketCalls()).toBe(2);
+    expect(f.getDisplayMediaCalls()).toBe(0);
+    expect(useVoice.getState().muted).toBe(true);
+    expect(useVoice.getState().sourceSubscriptions).toEqual({
+      "u-bob": { s: true },
+    });
+    // The same microphone, without asking for it again.
+    await until(() => expect(f.peers[1]?.sender("a")).toBeTruthy());
+    expect(f.getUserMediaCalls()).toBe(1);
+
+    toggleShare();
+    await until(() => expect(useVoice.getState().localScreen).not.toBeNull());
+    expect(f.getDisplayMediaCalls()).toBe(1);
+    expect(f.errors).toEqual([]);
+  });
+
+  it("says once when rejoining fails, keeps trying and opens no picker", async () => {
+    allow(...MEMBER);
+    const f = installCall({
+      ticketError: (index) =>
+        index === 1 || index === 2 ? new Error("offline") : undefined,
+    });
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    await connected();
+    allow(...MEMBER, "go_live");
+    renewLiveSeat();
+    await until(() =>
+      expect(texts(f.errors)).toEqual([
+        "Der Sprachkanal ließ sich nicht neu betreten. Gelabber versucht es weiter.",
+      ]),
+    );
+    toggleShare();
+    expect(useVoice.getState().sharing).toBe(false);
+    await connected();
+    expect(f.ticketCalls()).toBe(4);
+    expect(useVoice.getState().liveSeat).toBe("ready");
+    expect(f.errors).toHaveLength(1);
+    expect(f.getDisplayMediaCalls()).toBe(0);
+  });
+
+  it("needs a new seat for a right that was taken and given back", async () => {
+    allow(...MEMBER, "go_live");
+    installCall({});
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    await connected();
+    expect(useVoice.getState().liveSeat).toBe("ready");
+    allow(...MEMBER);
+    allow(...MEMBER, "go_live");
+    expect(useVoice.getState().liveSeat).toBe("outdated");
   });
 });
 

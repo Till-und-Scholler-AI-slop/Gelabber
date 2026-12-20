@@ -754,11 +754,19 @@
   overflow-wrap: anywhere;
   min-width: 0;
 }
+.member-profile__place {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
 .member-profile__room {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
   color: var(--lr-accent-text);
+  overflow-wrap: anywhere;
 }
 .member-profile__actions {
   display: flex;

@@ -2609,7 +2609,11 @@ html[data-reduced-motion="true"] *::after {
 @media (hover: hover) {
   /* Out of sight they are out of the accessibility tree and the Tab order
      too; the row's link is its way in, and its menu holds the rest. */
-  :is(.channel-row, .dm-row-item):not(:hover, :focus-within, .is-menu-open)
+  :is(.channel-row, .dm-row-item, .sidebar-participant-row):not(
+      :hover,
+      :focus-within,
+      .is-menu-open
+    )
     > .sidebar-row-actions {
     visibility: hidden;
     /* Hidden only once faded out, so they fade both ways. */
@@ -2617,7 +2621,8 @@ html[data-reduced-motion="true"] *::after {
       opacity var(--lr-dur-fast) var(--lr-ease-exit),
       visibility 0s linear var(--lr-dur-fast);
   }
-  :is(.channel-row, .dm-row-item) > .sidebar-row-actions {
+  :is(.channel-row, .dm-row-item, .sidebar-participant-row)
+    > .sidebar-row-actions {
     transition:
       opacity var(--lr-dur-fast) var(--lr-ease-enter),
       visibility 0s;
@@ -2633,6 +2638,11 @@ html[data-reduced-motion="true"] *::after {
      makes room for as many buttons as the row has. */
   .channel-row:is(:hover, :focus-within, .is-menu-open) > .channel-row-link {
     padding-right: calc(var(--row-actions, 0) * 26px + 10px);
+  }
+  /* The same for "Zuschauen" beside a person who is live. */
+  .sidebar-participant-row.has-watch:is(:hover, :focus-within, .is-menu-open)
+    > .sidebar-participant {
+    padding-right: 36px;
   }
   /* A conversation's link carries the fill; its "…" covers the badge in
      the same colour. */
@@ -2807,7 +2817,10 @@ dialog:not(.gel-modal, .ui-sheet),
   border-radius: var(--lr-radius);
   cursor: pointer;
 }
-.sidebar-participant:hover {
+.sidebar-participant-row {
+  position: relative;
+}
+.sidebar-participant-row:is(:hover, .is-menu-open) > .sidebar-participant {
   background: var(--lr-hover);
 }
 .sidebar-participant:focus-visible {

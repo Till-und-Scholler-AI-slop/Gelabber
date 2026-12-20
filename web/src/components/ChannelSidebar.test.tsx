@@ -394,7 +394,7 @@ describe("sidebar voice participant", () => {
     const html = renderToStaticMarkup(
       <ParticipantRowView
         row={participant}
-        serverId="srv"
+        server={server}
         onOpenProfile={() => {}}
       />,
     );
@@ -406,7 +406,7 @@ describe("sidebar voice participant", () => {
     return renderToStaticMarkup(
       <ParticipantRowView
         row={{ ...participant, flags: { ...participant.flags, ...flags } }}
-        serverId="srv"
+        server={server}
         onOpenProfile={() => {}}
       />,
     );

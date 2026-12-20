@@ -257,6 +257,7 @@ describe("call shortcuts", () => {
   it("mutes with Strg+Umschalt+M and deafens with Strg+Umschalt+D", () => {
     expect(callShortcut(key("KeyM"), null)).toBe("mute");
     expect(callShortcut(key("KeyD"), null)).toBe("deafen");
+    expect(callShortcut(key("KeyL"), null)).toBe("live");
     expect(
       callShortcut(key("KeyM", { ctrlKey: false, metaKey: true }), null),
     ).toBe("mute");
@@ -278,14 +279,17 @@ describe("call shortcuts", () => {
     expect(callShortcut(key("KeyM"), "KeyM")).toBeNull();
     expect(callShortcut(key("KeyD"), "KeyM")).toBe("deafen");
     expect(callShortcut(key("KeyM"), "ControlLeft")).toBe("mute");
+    expect(callShortcut(key("KeyL"), "KeyL")).toBeNull();
   });
 
   it("writes the shortcut the way the platform does", () => {
     vi.stubGlobal("navigator", { platform: "MacIntel", userAgent: "" });
     expect(callShortcutLabel("mute")).toBe("⌘⇧M");
     expect(callShortcutKeys("mute")).toBe("Meta+Shift+M");
+    expect(callShortcutLabel("live")).toBe("⌘⇧L");
     vi.stubGlobal("navigator", { platform: "Linux x86_64", userAgent: "" });
     expect(callShortcutLabel("deafen")).toBe("Strg+Umschalt+D");
     expect(callShortcutKeys("deafen")).toBe("Control+Shift+D");
+    expect(callShortcutLabel("live")).toBe("Strg+Umschalt+L");
   });
 });

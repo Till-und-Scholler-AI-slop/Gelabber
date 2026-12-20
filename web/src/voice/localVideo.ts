@@ -26,7 +26,7 @@ import {
   videoConstraintLadder,
   videoConstraintsFor,
 } from "./settings.ts";
-import { callVoicePolicy } from "./voicePolicy.ts";
+import { callVoicePolicy, mayGoLive } from "./voicePolicy.ts";
 import { useVoice } from "./voiceStore.ts";
 import { bindSourceAudio, setSourceAudio } from "./localSourceAudio.ts";
 import {
@@ -700,12 +700,20 @@ export async function publishLocal(
     }
   } catch (error) {
     if (current()) {
-      if (error instanceof MediaError && error.code === "forbidden")
-        // The seat's ticket predates a go_live grant: only a new one has it.
+      if (error instanceof MediaError && error.code === "forbidden") {
+        // The server knew better than the cached rights: the Live menu
+        // offers a new seat from here on.
+        useVoice.setState({ liveSeat: "outdated" });
         voice.deps?.onError?.(
-          new Error(translate(texts, "video.rejoinToGoLive")),
+          new Error(
+            translate(
+              texts,
+              mayGoLive() ? "live.rejoinNeeded" : "live.notAllowed",
+            ),
+          ),
         );
-      else reportStreamOnce(error instanceof Error ? error.message : "produce");
+      } else
+        reportStreamOnce(error instanceof Error ? error.message : "produce");
       stopLocalVideo(kind);
     }
   }

@@ -286,6 +286,7 @@ describe("shell shortcuts", () => {
     expect(voice?.shortcuts.map((entry) => entry.keys.join("+"))).toEqual([
       "Strg+Umschalt+M",
       "Strg+Umschalt+D",
+      "Strg+Umschalt+L",
       "K",
       "C",
       "M / Leertaste",
@@ -294,6 +295,7 @@ describe("shell shortcuts", () => {
     for (const [code, action] of [
       ["KeyM", "mute"],
       ["KeyD", "deafen"],
+      ["KeyL", "live"],
     ] as const)
       expect(
         callShortcut(

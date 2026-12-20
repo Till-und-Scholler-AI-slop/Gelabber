@@ -75,6 +75,7 @@ beforeEach(() => {
     deafened: false,
     camera: false,
     sharing: false,
+    liveSeat: "ready",
     sourceAudio: { s: "off" },
     sourceSubscriptions: {},
     playbackBlocked: false,

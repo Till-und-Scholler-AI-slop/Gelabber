@@ -36,6 +36,7 @@ import { useVoice } from "../voice/session.ts";
 import { canJoinVoice, joinChannel } from "../voice/joinChannel.ts";
 import { askForVoiceChat } from "./voiceChatState.ts";
 import { useSpeaking } from "../voice/speaking.ts";
+import { useWatchLive } from "../voice/useWatchLive.ts";
 import {
   EMPTY_LIVE,
   EMPTY_LIVE_PEOPLE,
@@ -52,7 +53,7 @@ import { occupancyOf, type Occupancy } from "../voice/userLimit.ts";
 import { isAfkChannel } from "../voice/voicePolicy.ts";
 import { can, mayPauseJoins, seesChannels } from "../servers/permissions.ts";
 import { useHoldMenu } from "./useHoldMenu.ts";
-import { rowMenuKeys } from "./rowMenuTrigger.ts";
+import { rowMenuKeys, useRowMenu } from "./rowMenuTrigger.ts";
 import { copyLink } from "./copyLink.ts";
 import { rowBell } from "./notificationActions.ts";
 import { useRowBell } from "./RowBell.tsx";
@@ -89,6 +90,7 @@ import {
   CameraIcon,
   ChatIcon,
   ChevronIcon,
+  EyeIcon,
   FlagIcon,
   GearIcon,
   HashIcon,
@@ -813,7 +815,8 @@ export function ChannelList({
                 ) : row.kind === "participant" ? (
                   <ParticipantRowView
                     row={row}
-                    serverId={server.id}
+                    server={server}
+                    coarse={touch}
                     stop={row.key === stop}
                     hintId={hintId}
                     onOpenProfile={onOpenProfile}
@@ -1087,13 +1090,16 @@ function SidebarRowMenu({
 
 export function ParticipantRowView({
   row,
-  serverId,
+  server,
+  coarse = false,
   stop = true,
   hintId,
   onOpenProfile,
 }: {
   row: ParticipantRow;
-  serverId: string;
+  server: ServerDetail;
+  /** A touch screen: "Zuschauen" is in the row's menu only. */
+  coarse?: boolean;
   /** Whether this row holds the list's Tab stop. */
   stop?: boolean;
   hintId?: string;
@@ -1116,21 +1122,31 @@ export function ParticipantRowView({
           ? t("participant.muted")
           : null;
   const speaking =
-    useSpeaking(serverId, flags.channelId, member.user_id) && !silenced(flags);
-  return (
+    useSpeaking(server.id, flags.channelId, member.user_id) && !silenced(flags);
+  // Someone live can be watched from here (GEL-234): a button while the row
+  // is pointed at or focused, and a menu. Without one a right click opens the
+  // profile, as a click does.
+  const offer = useWatchLive(server, {
+    userId: member.user_id,
+    channelId: flags.channelId,
+    live,
+  });
+  const menu = useRowMenu();
+  // A menu does not outlast the Live it was opened for.
+  if (!offer && menu.open) menu.close();
+  const roving = useRovingRow(true, stop, true);
+  const openProfile = () => onOpenProfile(member.user_id);
+  const profile = (
     // A button, so a tap (iOS sends no contextmenu on long-press) and the
     // keyboard reach the profile with its volume controls too.
     <button
       type="button"
       className={`sidebar-participant${speaking ? " is-speaking" : ""}`}
       title={t(self ? "participant.ownProfile" : "participant.profile")}
-      tabIndex={stop ? 0 : -1}
+      tabIndex={roving.tabIndex(0)}
       aria-describedby={hintId}
-      onClick={() => onOpenProfile(member.user_id)}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        onOpenProfile(member.user_id);
-      }}
+      onClick={openProfile}
+      {...(offer ? menu.hold : {})}
       {...ROW_ITEM}
     >
       <Avatar
@@ -1178,6 +1194,58 @@ export function ParticipantRowView({
         </span>
       ) : null}
     </button>
+  );
+  return (
+    <>
+      <div
+        className={`group sidebar-participant-row${offer && !coarse ? " has-watch" : ""}${menu.open ? " is-menu-open" : ""}`}
+        {...roving.keys}
+        {...(offer
+          ? rowMenuKeys(menu.show, roving.keys.onKeyDown)
+          : {
+              onContextMenu: (event: MouseEvent) => {
+                event.preventDefault();
+                openProfile();
+              },
+            })}
+      >
+        {profile}
+        {offer && !coarse ? (
+          <span className={HOVER_ACTIONS}>
+            <IconButton
+              label={offer.label}
+              onClick={offer.watch}
+              small
+              tabIndex={roving.tabIndex(1)}
+            >
+              <EyeIcon size={14} />
+            </IconButton>
+          </span>
+        ) : null}
+      </div>
+      {offer ? (
+        <RowMenu
+          open={menu.open}
+          onClose={menu.close}
+          anchor={menu.anchor}
+          label={member.name}
+          entries={[
+            {
+              kind: "item",
+              label: offer.label,
+              icon: "eye",
+              onSelect: offer.watch,
+            },
+            {
+              kind: "item",
+              label: t("participant.profile"),
+              icon: "users",
+              onSelect: openProfile,
+            },
+          ]}
+        />
+      ) : null}
+    </>
   );
 }
 

@@ -18,8 +18,9 @@ import { rolesOf } from "../servers/roles.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { useVoiceRoster, voiceOf } from "../voice/roster.ts";
 import { useVoice } from "../voice/session.ts";
+import { useWatchLive } from "../voice/useWatchLive.ts";
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
-import { ChatIcon, SpeakerIcon } from "./Icons.tsx";
+import { ChatIcon, LiveIcon, SpeakerIcon } from "./Icons.tsx";
 import { MemberActions } from "./MemberActions.tsx";
 import { MemberRoleChips, MemberRolePicker } from "./MemberRoles.tsx";
 import { GhostButton, Modal } from "./Modal.tsx";
@@ -47,6 +48,14 @@ export function MemberProfileDialog({
   const room = useVoiceRoster((s) =>
     voiceOf(s.byServer, server.id, memberId ?? ""),
   );
+  const live = useVoiceRoster((s) =>
+    Boolean(room && s.live[server.id]?.[room.channelId]?.[memberId ?? ""]),
+  );
+  const offer = useWatchLive(server, {
+    userId: memberId ?? "",
+    channelId: room?.channelId ?? null,
+    live,
+  });
   // Whose volume you can set: someone you are in a voice room with.
   const myRoom = useVoice((s) =>
     s.status === "joined" && s.serverId === server.id ? s.channelId : null,
@@ -167,15 +176,30 @@ export function MemberProfileDialog({
             </div>
           ) : null}
           {channel ? (
-            <Link
-              className="member-profile__room"
-              to="/s/$serverId/c/$channelId"
-              params={{ serverId: server.id, channelId: channel.id }}
-              onClick={close}
-            >
-              <SpeakerIcon size={20} />
-              {t("profile.inRoom", { channel: channel.name })}
-            </Link>
+            <div className="member-profile__place">
+              <Link
+                className="member-profile__room"
+                to="/s/$serverId/c/$channelId"
+                params={{ serverId: server.id, channelId: channel.id }}
+                onClick={close}
+              >
+                {live ? <LiveIcon size={20} /> : <SpeakerIcon size={20} />}
+                {t(live ? "profile.liveIn" : "profile.inRoom", {
+                  channel: channel.name,
+                })}
+              </Link>
+              {offer ? (
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    close();
+                    offer.watch();
+                  }}
+                >
+                  {offer.label}
+                </Button>
+              ) : null}
+            </div>
           ) : null}
           {!self && room && room.channelId === myRoom ? (
             <UserVolumeControl userId={member.user_id} name={member.name} />
