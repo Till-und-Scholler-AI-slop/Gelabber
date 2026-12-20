@@ -687,7 +687,7 @@ Groups (`voice/callSoundGroups.ts`, native `SoundGroup`): `presence` `Kommen und
 | `viewerJoin` / `viewerLeave` | .18/.15 | someone starts/stops watching the own Live (`w`, or `l` of a viewer); not from a replay, at most one every 2000 ms, the first of several | yes | `watchers.ts` `LiveViewers` |
 | `pttOn` / `pttOff` | .12 | the push-to-talk key opens/closes the own microphone: at the press and at the release, not after the release delay; silent while muted | no | `pushToTalk.ts` `onPushToTalkKey` |
 
-Desktop: cues play on the output device chosen for calls.
+Desktop: cues play on the output device chosen for calls, in a call through its own output.
 
 ## 11. Voice signalling used by this UI (gateway WebSocket, `op:"sig"`)
 Sent: `{op:"sig",t:"j",s,c}` join; `t:"l"` leave; `t:"m"|"d", on` mute/deafen; `t:"p"|"u", k:"v"|"s"|"sa"` publish/unpublish (`sessionState.ts:415-431`); `t:"w", o, k:"s", on` watch a Live (#521). Received in room: `j`, `l`, `m`(on), `p`/`u`(k), `w`(the watcher's full set of owners). Media seat requests: `"j" {tk, v}` → router caps; `"w" {u,k,on}`; mediasoup requests `capabilities`, `closeProducer`, `closeTransport`, `restartIce`, `consumerReady`, `consumerFailed` (`mediasoupConnection.ts`). Full protocol belongs to the protocol spec.

@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+use crate::call_output::{CallOutput, OutputSound};
 use crate::logic::{self, Kind};
 use crate::socket::{MediaError, MediaSocket, SocketEvent};
 use crate::{
@@ -147,12 +148,40 @@ impl Media {
         self.session.lock().clone()
     }
 
+    /// The output of the call that runs. Not of one that ends: the sound for
+    /// leaving plays after it.
+    pub(crate) fn call_output(&self) -> Option<Arc<dyn CallOutput>> {
+        self.current()?;
+        let engine = self.engine.lock().clone()?;
+        Some(Arc::new(EngineOutput(engine)))
+    }
+
     /// The app goes away in a call: leave like the web's page unload.
     pub(crate) fn shutdown(&self, client: &Client) {
         if let Some(session) = self.session.lock().take() {
             session.stop();
             client.voice_leave();
         }
+    }
+}
+
+struct EngineOutput(core::Engine);
+
+impl CallOutput for EngineOutput {
+    fn play(&self, samples: &[f32], rate: u32) -> Option<Box<dyn OutputSound>> {
+        match core::OutputSound::play(&self.0, samples, rate) {
+            Ok(sound) => Some(Box::new(sound)),
+            Err(error) => {
+                tracing::debug!(%error, "a sound does not play in the call's output");
+                None
+            }
+        }
+    }
+}
+
+impl OutputSound for core::OutputSound {
+    fn position(&self) -> u64 {
+        self.position()
     }
 }
 
@@ -4595,6 +4624,26 @@ mod tests {
         drop(made);
         let kept = media.engine_made_by(|| panic!("a made engine is kept"));
         assert!(kept.is_ok());
+    }
+
+    /// GEL-494: the app's sounds are for the call's output from its start
+    /// until it is left, so the sound for leaving is not.
+    #[test]
+    fn sounds_are_for_the_calls_output_until_it_is_left() {
+        let call = offline();
+        let media = &call.inner.media;
+        media
+            .engine_made_by(|| core::Engine::new(core::Audio::Dummy))
+            .expect("an engine");
+        assert!(media.call_output().is_none(), "an engine without a call");
+        let _session = session(&call);
+        let output = media.call_output().expect("the call's output");
+        assert!(
+            output.play(&[0.0; 480], 48_000).is_none(),
+            "it plays nobody"
+        );
+        leave(&call.inner);
+        assert!(media.call_output().is_none(), "left");
     }
 
     /// A session as `join` leaves it, without its media connection.

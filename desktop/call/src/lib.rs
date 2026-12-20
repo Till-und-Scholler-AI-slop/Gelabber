@@ -13,6 +13,7 @@
 #![cfg_attr(not(feature = "media"), allow(dead_code))]
 
 mod audio_file;
+mod call_output;
 pub mod diagnostics;
 #[cfg(any(test, feature = "testing"))]
 pub mod fakes;
@@ -697,8 +698,17 @@ impl Inner {
             let settings = self.settings.read();
             (settings.sounds(), settings.output.clone())
         };
+        let call = self.call_output();
         self.player
-            .play(synth::Cue::of(sound), remote, settings, &device);
+            .play(synth::Cue::of(sound), remote, settings, &device, call);
+    }
+
+    /// The output of the call that runs, for the app's own sounds.
+    fn call_output(&self) -> Option<Arc<dyn call_output::CallOutput>> {
+        #[cfg(feature = "media")]
+        return self.media.call_output();
+        #[cfg(not(feature = "media"))]
+        None
     }
 
     pub(crate) fn set_sounds_deafened(&self, deafened: bool) {
@@ -1363,9 +1373,8 @@ impl Call {
         let Some(file) = self.inner.mic_clips.lock().get(&id).cloned() else {
             return;
         };
-        let device = self.inner.settings().output;
         let player = self.inner.voice_messages.player();
-        player.play(id, device, Box::new(move |_| Ok(file)));
+        player.play(id, self.clip_output(), Box::new(move |_| Ok(file)));
     }
 
     /// Goes to `millis` of one of [`MicTest::clips`], as
@@ -1374,9 +1383,16 @@ impl Call {
         let Some(file) = self.inner.mic_clips.lock().get(&id).cloned() else {
             return;
         };
-        let device = self.inner.settings().output;
+        let output = self.clip_output();
         let player = self.inner.voice_messages.player();
-        player.seek(id, millis, None, device, Box::new(move |_| Ok(file)));
+        player.seek(id, millis, None, output, Box::new(move |_| Ok(file)));
+    }
+
+    fn clip_output(&self) -> playback::Output {
+        playback::Output {
+            device: self.inner.settings().output,
+            call: self.inner.call_output(),
+        }
     }
 
     /// Tests: a block of the microphone, as the running test hears it.
@@ -1727,9 +1743,13 @@ impl Call {
             groups: SoundGroups::default(),
             ..settings.sounds()
         };
-        self.inner
-            .player
-            .play(synth::Cue::of(sound), Some(false), sounds, &settings.output);
+        self.inner.player.play(
+            synth::Cue::of(sound),
+            Some(false),
+            sounds,
+            &settings.output,
+            self.inner.call_output(),
+        );
     }
 
     /// The last measured sound level per person in the call, 0..1 RMS

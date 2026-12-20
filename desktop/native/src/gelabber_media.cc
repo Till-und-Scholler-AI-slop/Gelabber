@@ -9,6 +9,7 @@
 #include "audio_pipeline.h"
 #include "capture_dsp.h"
 #include "local_video_source.h"
+#include "output_sound.h"
 #include "playout_limiter.h"
 #include "transport_bridge.h"
 #include "video_codec_factory.h"
@@ -39,6 +40,7 @@
 #include <api/video/video_sink_interface.h>
 #include <audio/utility/audio_frame_operations.h>
 #include <media/base/adapted_video_track_source.h>
+#include <modules/audio_mixer/audio_mixer_impl.h>
 #include <modules/audio_processing/audio_buffer.h>
 #include <modules/audio_processing/include/audio_frame_proxies.h>
 #include <modules/audio_device/include/fake_audio_device.h>
@@ -95,6 +97,7 @@ using gelabber::MicrophoneSource;
 using gelabber::MonitoringAudioDevice;
 using gelabber::NoiseFilter;
 using gelabber::NoiseFilterName;
+using gelabber::OutputSound;
 using gelabber::PlayoutDevices;
 using gelabber::PreviousAudioDevice;
 using gelabber::PushAudioSource;
@@ -468,6 +471,8 @@ struct gm_engine
 	webrtc::scoped_refptr<MonitoringAudioDevice> monitor;
 	std::shared_ptr<MicrophoneHub> microphones{ std::make_shared<MicrophoneHub>() };
 	std::unique_ptr<CaptureTransport> capture;
+	// What the voice engine plays: the received streams and gm_sounds.
+	webrtc::scoped_refptr<webrtc::AudioMixer> mixer;
 	webrtc::scoped_refptr<webrtc::AudioProcessing> apm;
 	std::shared_ptr<gelabber::CaptureDsp> dsp;
 	webrtc::scoped_refptr<webrtc::PeerConnectionFactoryInterface> factory;
@@ -495,6 +500,12 @@ struct gm_engine
 	{
 		return std::string(prefix) + "-" + std::to_string(++nextTrack);
 	}
+};
+
+struct gm_sound
+{
+	gm_engine* engine;
+	OutputSound source;
 };
 
 struct gm_opus_encoder
@@ -765,7 +776,7 @@ gm_engine* gm_engine_new(const char* optionsJson)
 			adm             = engine->monitor;
 		}
 
-
+		engine->mixer   = webrtc::AudioMixerImpl::Create();
 		engine->factory = webrtc::CreatePeerConnectionFactory(
 		  engine->network.get(),
 		  engine->worker.get(),
@@ -775,7 +786,7 @@ gm_engine* gm_engine_new(const char* optionsJson)
 		  webrtc::CreateBuiltinAudioDecoderFactory(),
 		  gelabber::CreateVideoEncoderFactory(),
 		  gelabber::CreateVideoDecoderFactory(),
-		  nullptr,
+		  engine->mixer,
 		  engine->apm);
 		if (!engine->factory)
 			throw std::runtime_error("failed to create PeerConnectionFactory");
@@ -1023,6 +1034,44 @@ int gm_audio_set_test_sink(gm_engine* engine, gm_test_fn fn, void* user)
 {
 	return guarded<int>(-1, [&] {
 		engine->capture->SetTestSink(fn, user);
+		return 0;
+	});
+}
+
+gm_sound* gm_sound_play(gm_engine* engine, const float* samples, size_t count, int rate)
+{
+	return guarded<gm_sound*>(nullptr, [&]() -> gm_sound* {
+		if (!samples || rate < 8000 || rate > 48000 || rate % 100 != 0)
+			throw std::invalid_argument("a sound needs samples at 8 to 48 kHz");
+		std::unique_ptr<gm_sound> sound(
+		  new gm_sound{ engine, OutputSound(samples, count, rate, engine->capture->Playout()) });
+		const bool playing = engine->worker->BlockingCall([&] {
+			if (!engine->monitor || !engine->monitor->HoldPlayout())
+				return false;
+			engine->mixer->AddSource(&sound->source);
+			return true;
+		});
+		if (!playing)
+			throw std::runtime_error("no audio output is running");
+		return sound.release();
+	});
+}
+
+uint64_t gm_sound_position(gm_sound* sound)
+{
+	return sound->source.Position();
+}
+
+void gm_sound_free(gm_sound* sound)
+{
+	guarded<int>(0, [&] {
+		if (!sound)
+			return 0;
+		sound->engine->worker->BlockingCall([&] {
+			sound->engine->mixer->RemoveSource(&sound->source);
+			sound->engine->monitor->ReleasePlayout();
+		});
+		delete sound;
 		return 0;
 	});
 }

@@ -16,7 +16,7 @@ mod common;
 
 use common::{Server, blocking, run_host_test, wait_for};
 use gelabber_media_core::{
-    Audio, Consumer, Device, Direction, Engine, Producer, Source, Transport,
+    Audio, Consumer, Device, Direction, Engine, OutputSound, Producer, Source, Transport,
 };
 use mediasoup::prelude::Transport as _;
 use mediasoup::prelude::*;
@@ -31,6 +31,30 @@ async fn produce(send: &Transport, source: &Source, options: Value) -> Producer 
     blocking(move || send.produce(&source, &options))
         .await
         .unwrap()
+}
+
+/// Plays `producer` here, once the server's half is resumed; that half ends
+/// the sound when it is dropped.
+async fn consume(
+    device: &Device,
+    server_recv: &WebRtcTransport,
+    recv: &Transport,
+    producer: &mediasoup::prelude::Producer,
+) -> (mediasoup::prelude::Consumer, Consumer) {
+    let caps: RtpCapabilities = serde_json::from_value(device.rtp_capabilities().unwrap()).unwrap();
+    let mut options = ConsumerOptions::new(producer.id(), caps);
+    options.paused = true;
+    let server_consumer = server_recv.consume(options).await.unwrap();
+    let announcement = json!({
+        "id": server_consumer.id(),
+        "producerId": producer.id(),
+        "kind": "audio",
+        "rtpParameters": server_consumer.rtp_parameters(),
+    });
+    let recv = recv.clone();
+    let consumer = blocking(move || recv.consume(&announcement)).await.unwrap();
+    server_consumer.resume().await.unwrap();
+    (server_consumer, consumer)
 }
 
 /// Polls the microphone meters until `ready` accepts a window that was
@@ -285,8 +309,13 @@ async fn captured_streams(source: &Source, expected: u64) -> u64 {
     streams()
 }
 
+/// The tests on the session's devices run one after the other, also under
+/// `cargo test`.
+static SESSION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn voice_modes_reach_a_consumer() {
+    let _session = SESSION.lock().await;
     if std::env::var_os("GELABBER_TEST_AUDIO").is_none() {
         eprintln!("skipped: set GELABBER_TEST_AUDIO=1 inside fake-desktop-session.sh");
         return;
@@ -452,21 +481,8 @@ async fn voice_modes(server: &Server, mic_id: &str, speakers_id: &str) {
     })
     .await;
 
-    let caps: RtpCapabilities = serde_json::from_value(device.rtp_capabilities().unwrap()).unwrap();
-    let mut options = ConsumerOptions::new(server_producer.id(), caps);
-    options.paused = true;
-    let server_consumer = server_recv.consume(options).await.unwrap();
-    let announcement = json!({
-        "id": server_consumer.id(),
-        "producerId": server_producer.id(),
-        "kind": "audio",
-        "rtpParameters": server_consumer.rtp_parameters(),
-    });
-    let consumer: Consumer = {
-        let recv = recv.clone();
-        blocking(move || recv.consume(&announcement)).await.unwrap()
-    };
-    server_consumer.resume().await.unwrap();
+    let (_server_consumer, consumer) =
+        consume(&device, &server_recv, &recv, &server_producer).await;
     let playing = &consumer;
     wait_for("remote audio played out", Duration::from_secs(20), || {
         let consumer = playing;
@@ -703,21 +719,8 @@ async fn voice_modes(server: &Server, mic_id: &str, speakers_id: &str) {
     .await;
     let server_app = server_producers.lock().unwrap().last().cloned().unwrap();
     assert_ne!(server_app.id(), server_producer.id());
-    let caps: RtpCapabilities = serde_json::from_value(device.rtp_capabilities().unwrap()).unwrap();
-    let mut options = ConsumerOptions::new(server_app.id(), caps);
-    options.paused = true;
-    let server_app_consumer = server_recv.consume(options).await.unwrap();
-    let announcement = json!({
-        "id": server_app_consumer.id(),
-        "producerId": server_app.id(),
-        "kind": "audio",
-        "rtpParameters": server_app_consumer.rtp_parameters(),
-    });
-    let app_consumer: Consumer = {
-        let recv = recv.clone();
-        blocking(move || recv.consume(&announcement)).await.unwrap()
-    };
-    server_app_consumer.resume().await.unwrap();
+    let (_server_app_consumer, app_consumer) =
+        consume(&device, &server_recv, &recv, &server_app).await;
     let hearing = &app_consumer;
     wait_for(
         "application sound played out",
@@ -919,6 +922,163 @@ async fn voice_modes(server: &Server, mic_id: &str, speakers_id: &str) {
         .await;
     }
     drop(original_producer);
+}
+
+/// GEL-494: a sound of the app's own in a call leaves through the call's
+/// output, and the echo canceller knows it. The microphone here hears the
+/// speakers and nothing else, so what it records before the processing is
+/// the output, and what is left after the echo cancellation is what the
+/// others would hear of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sound_in_the_calls_output_is_no_echo() {
+    let _session = SESSION.lock().await;
+    if std::env::var_os("GELABBER_TEST_AUDIO").is_none() {
+        eprintln!("skipped: set GELABBER_TEST_AUDIO=1 inside fake-desktop-session.sh");
+        return;
+    }
+    let speakers_id = std::env::var("GELABBER_TEST_SPEAKERS").expect("GELABBER_TEST_SPEAKERS");
+    let echo = pactl(&[
+        "load-module",
+        "module-remap-source",
+        "master=gelabber-speakers.monitor",
+        "source_name=gelabber-echo",
+        "source_properties=device.description=Gelabber-Echo",
+    ])
+    .await;
+    let server = Server::start().await;
+    sound_in_a_call(&server, &speakers_id).await;
+    server.close().await;
+    pactl(&["unload-module", echo.trim()]).await;
+}
+
+/// White noise (uniform, `peak` at most) at 24 kHz.
+fn noise(peak: f32, seconds: f32) -> Vec<f32> {
+    let mut state = 1u64;
+    (0..(24_000.0 * seconds) as usize)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((state >> 40) as f32 / (1u32 << 23) as f32 - 1.0) * peak
+        })
+        .collect()
+}
+
+/// The microphone's RMS before and after the processing, over a second from
+/// when it first hears something and the canceller had a second to adapt.
+async fn heard_and_sent(engine: &Engine) -> (f64, f64) {
+    let (blocks, received) = mpsc::channel();
+    engine
+        .set_test_sink(Some(Box::new(move |raw: &[f32], processed: &[f32]| {
+            let energy = |block: &[f32]| block.iter().map(|s| f64::from(s * s)).sum::<f64>();
+            let _ = blocks.send((energy(raw), energy(processed)));
+        })))
+        .unwrap();
+    let measured = blocking(move || {
+        let next = || received.recv_timeout(Duration::from_secs(10)).unwrap();
+        let start = Instant::now();
+        while next().0 < 0.1 {
+            assert!(start.elapsed() < Duration::from_secs(10), "nothing heard");
+        }
+        (0..100).for_each(|_| {
+            next();
+        });
+        let (raw, processed) = (0..100)
+            .map(|_| next())
+            .fold((0.0, 0.0), |sum, block| (sum.0 + block.0, sum.1 + block.1));
+        let rms = |energy: f64| (energy / 48_000.0).sqrt();
+        (rms(raw), rms(processed))
+    })
+    .await;
+    engine.set_test_sink(None).unwrap();
+    measured
+}
+
+/// The call of the test above, dropped on return.
+async fn sound_in_a_call(server: &Server, speakers_id: &str) {
+    let engine = Engine::new(Audio::Default).unwrap();
+    engine
+        .configure_audio(&json!({"input": "Gelabber-Echo", "output": speakers_id}))
+        .unwrap();
+    let play = |samples: &[f32]| OutputSound::play(&engine, samples, 24_000);
+    assert!(play(&noise(0.2, 1.0)).is_err(), "no output runs yet");
+
+    let device = Device::new(&engine).unwrap();
+    device
+        .load(&serde_json::to_value(server.router.rtp_capabilities()).unwrap())
+        .unwrap();
+    let producers = Arc::new(Mutex::new(Vec::new()));
+    let (server_send, send_params) = server.transport().await;
+    let (send, events) = Transport::new(&device, Direction::Send, &send_params).unwrap();
+    server.serve(send.clone(), server_send.clone(), events, producers.clone());
+    let (server_recv, recv_params) = server.transport().await;
+    let (recv, events) = Transport::new(&device, Direction::Recv, &recv_params).unwrap();
+    server.serve(recv.clone(), server_recv.clone(), events, Arc::default());
+    let microphone = Source::microphone(
+        &engine,
+        &json!({"processingMode": "original", "echoCancellation": true}),
+    )
+    .unwrap();
+    let _producer = produce(
+        &send,
+        &microphone,
+        json!({"codecOptions": {"opusDtx": false}}),
+    )
+    .await;
+    let server_producer = producers.lock().unwrap().last().cloned().unwrap();
+    let (_server_consumer, consumer) =
+        consume(&device, &server_recv, &recv, &server_producer).await;
+    // Only the sound, not what the microphone makes of it.
+    consumer.set_volume(0.0).unwrap();
+    playout_when(&engine, "the output runs", |p| level(p, "peak") == 0.0).await;
+
+    let sound = play(&noise(0.2, 4.0)).expect("the output runs");
+    let (heard, sent) = heard_and_sent(&engine).await;
+    eprintln!("sound in the call's output: heard {heard:.4}, sent {sent:.4}");
+    assert!(heard > 0.05, "the sound is in the output: {heard}");
+    assert!(sent * 10.0 < heard, "and no echo: {heard}, {sent}");
+    drop(sound);
+
+    // The same microphone with a sound the call does not know.
+    let outside = Player(
+        std::process::Command::new("sh")
+            .args(["-c", &format!("exec {NOISE_PLAYER}"), "gelabber-outside"])
+            .spawn()
+            .expect("paplay"),
+    );
+    let (heard, sent) = heard_and_sent(&engine).await;
+    eprintln!("sound of another player: heard {heard:.4}, sent {sent:.4}");
+    assert!(sent * 2.0 > heard, "that is an echo: {heard}, {sent}");
+    drop(outside);
+
+    // A volume above 1 is a gain on the whole mix, but not on the sound.
+    // What the microphone heard of the other player has to be through first.
+    microphone.set_enabled(false).unwrap();
+    consumer.set_volume(4.0).unwrap();
+    playout_when(&engine, "silence at a volume of 4", |p| {
+        p["gain"] == 4.0 && level(p, "peak") < 0.01
+    })
+    .await;
+    let sound = play(&noise(0.2, 4.0)).expect("the output runs");
+    let loud = playout_when(&engine, "a sound beside a volume of 4", |p| {
+        p["gain"] == 4.0 && level(p, "peak") > 0.1
+    })
+    .await;
+    assert!(level(&loud, "peak") < 0.4, "at its own level: {loud}");
+    drop(sound);
+
+    // Nobody is left to hear: the output ends after the sound, not before.
+    let samples = noise(0.2, 1.0);
+    let sound = play(&samples).expect("the output runs");
+    blocking(move || drop(consumer)).await;
+    assert!(sound.position() < samples.len() as u64, "still playing");
+    let playing = &sound;
+    wait_for("the sound's end", Duration::from_secs(10), || async move {
+        playing.position() > 24_000
+    })
+    .await;
+    drop(sound);
+    assert!(play(&samples).is_err(), "the output has stopped");
 }
 
 /// Source audio against sound cards whose clocks are off the system clock,

@@ -14,6 +14,7 @@ use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::audio_file::{self, AudioFile, MakeOpus};
+use crate::call_output::{self, CallOutput, InCall};
 
 /// A jump waits this long for another one, so a held arrow key does not
 /// start the sound at every step.
@@ -41,6 +42,8 @@ pub struct Playback {
 pub struct Progress {
     rate: AtomicU64,
     frames: AtomicU64,
+    /// Those that sounded elsewhere before ([`Self::go_on_from`]).
+    before: AtomicU64,
     /// With a clock, `frames` are those handed over, which sound in real
     /// time from then on; without, those that sounded.
     clock: OnceLock<Instant>,
@@ -51,6 +54,12 @@ impl Progress {
         self.frames.store(frames, Ordering::Release);
     }
 
+    /// The stream goes on at `frames` in other speakers, which count from 0.
+    fn go_on_from(&self, frames: u64) {
+        self.frames.store(0, Ordering::Release);
+        self.before.store(frames, Ordering::Release);
+    }
+
     /// The first samples sound from `at` on.
     pub(crate) fn start_clock(&self, at: Instant) {
         let _ = self.clock.set(at);
@@ -58,14 +67,16 @@ impl Progress {
 
     fn millis(&self) -> u64 {
         let rate = self.rate.load(Ordering::Acquire).max(1);
-        let millis = self.frames.load(Ordering::Acquire) * 1000 / rate;
-        match self.clock.get() {
+        let millis = |frames: &AtomicU64| frames.load(Ordering::Acquire) * 1000 / rate;
+        let here = millis(&self.frames);
+        let here = match self.clock.get() {
             Some(clock) => {
                 let passed = Instant::now().saturating_duration_since(*clock);
-                millis.min(passed.as_millis() as u64)
+                here.min(passed.as_millis() as u64)
             }
-            None => millis,
-        }
+            None => here,
+        };
+        millis(&self.before) + here
     }
 }
 
@@ -97,6 +108,43 @@ pub enum Ended {
 pub trait Speakers: Send + Sync {
     /// Plays the stream, until it ended.
     fn play(&self, stream: Stream) -> Ended;
+}
+
+/// Where a file sounds.
+pub(crate) struct Output {
+    /// The media core's id of the output device, empty for the default.
+    pub(crate) device: String,
+    /// The output of the call that runs, which comes first. For short mono
+    /// files: it takes all of one at once.
+    pub(crate) call: Option<Arc<dyn CallOutput>>,
+}
+
+impl From<String> for Output {
+    fn from(device: String) -> Self {
+        Self { device, call: None }
+    }
+}
+
+/// Plays the stream in the call's `output`, or gives back what is left of it
+/// for the speakers.
+fn play_in_call(output: &dyn CallOutput, mut stream: Stream) -> Result<Ended, Stream> {
+    debug_assert_eq!(stream.channels, 1);
+    let (mut samples, mut next) = (Vec::new(), Vec::new());
+    while (stream.source)(&mut next) {
+        samples.extend_from_slice(&next);
+    }
+    let sound: Vec<f32> = samples.iter().map(|s| f32::from(*s) / 32768.0).collect();
+    let heard = |frames| stream.progress.set(frames);
+    match call_output::play(output, &sound, stream.rate, &stream.stopped, heard) {
+        InCall::Finished => Ok(Ended::Finished),
+        InCall::Stopped => Ok(Ended::Stopped),
+        InCall::Left(from) => {
+            stream.progress.go_on_from(from as u64);
+            let mut rest = Some(samples.split_off(from));
+            stream.source = Box::new(move |next| rest.take().map(|rest| *next = rest).is_some());
+            Err(stream)
+        }
+    }
 }
 
 /// Gets the file; the error is text for the person. Asked now and then
@@ -213,12 +261,12 @@ impl Player {
     }
 
     /// Plays `id` from where it stands and pauses what plays.
-    pub(crate) fn play(&self, id: Uuid, device: String, fetch: Fetch) {
+    pub(crate) fn play(&self, id: Uuid, output: Output, fetch: Fetch) {
         let mut state = self.0.state.lock();
         if state.run.is_some() && state.current.as_ref().is_some_and(|(c, _)| *c == id) {
             return;
         }
-        self.start(&mut state, id, device, fetch, Duration::ZERO);
+        self.start(&mut state, id, output, fetch, Duration::ZERO);
     }
 
     /// Goes to `millis`. A file that plays goes on from there; another waits
@@ -228,7 +276,7 @@ impl Player {
         id: Uuid,
         millis: u64,
         length: Option<u64>,
-        device: String,
+        output: Output,
         fetch: Fetch,
     ) {
         let mut state = self.0.state.lock();
@@ -239,13 +287,13 @@ impl Player {
         if playing {
             // The place is the new one, not where the sound was.
             state.run = None;
-            self.start(&mut state, id, device, fetch, SETTLE);
+            self.start(&mut state, id, output, fetch, SETTLE);
         }
         drop(state);
         (self.0.repaint)();
     }
 
-    fn start(&self, state: &mut State, id: Uuid, device: String, fetch: Fetch, settle: Duration) {
+    fn start(&self, state: &mut State, id: Uuid, output: Output, fetch: Fetch, settle: Duration) {
         state.pause();
         state.begun.entry(id).or_default();
         let data = match state.current.take() {
@@ -264,7 +312,7 @@ impl Player {
         let shared = Arc::downgrade(&self.0);
         std::thread::spawn(move || {
             if matches!(stopped.recv_timeout(settle), Err(RecvTimeoutError::Timeout)) {
-                let run = || run(&shared, turn, id, data, fetch, device, stopped);
+                let run = || run(&shared, turn, id, data, fetch, output, stopped);
                 // Symphonia panics over some damaged files, and this one may
                 // be anybody's.
                 if catch_unwind(AssertUnwindSafe(run)).is_err() {
@@ -315,7 +363,7 @@ fn run(
     id: Uuid,
     data: Option<Arc<[u8]>>,
     fetch: Fetch,
-    device: String,
+    output: Output,
     stopped: mpsc::Receiver<()>,
 ) {
     let wanted = || {
@@ -371,7 +419,7 @@ fn run(
     let damaged = Arc::new(AtomicBool::new(false));
     let found = damaged.clone();
     let stream = Stream {
-        device,
+        device: output.device,
         rate: file.rate,
         channels: file.channels,
         source: Box::new(move |samples| {
@@ -388,7 +436,11 @@ fn run(
     };
     // The call may go while this plays.
     drop(shared_now);
-    match speakers.play(stream) {
+    let played = match output.call {
+        Some(call) => play_in_call(&*call, stream),
+        None => Err(stream),
+    };
+    match played.unwrap_or_else(|stream| speakers.play(stream)) {
         _ if damaged.load(Ordering::Acquire) => fail(shared, turn, id, true, no_audio()),
         Ended::Finished => finish(shared, turn, id),
         Ended::Stopped => {}
@@ -432,6 +484,7 @@ fn fail(shared: &Weak<Shared>, turn: u64, id: Uuid, unplayable: bool, text: Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::call_output::fake::FakeOutput;
     use crate::fakes::{self, FakeSpeakers};
     use crate::synth;
 
@@ -485,7 +538,7 @@ mod tests {
         }
 
         fn play(&self, id: Uuid, fetch: Fetch, streams: usize) {
-            self.player.play(id, "Headset".into(), fetch);
+            self.player.play(id, "Headset".to_owned().into(), fetch);
             self.wait_playing(id, streams);
         }
     }
@@ -514,6 +567,44 @@ mod tests {
         assert_eq!(streams[0].device, "Headset");
         assert_eq!((streams[0].rate, streams[0].channels), (8_000, 1));
         assert_eq!((streams[0].frames, streams[1].frames), (80_000, 56_000));
+    }
+
+    /// GEL-494: a clip of the microphone test in a call.
+    #[test]
+    fn a_clip_plays_in_the_calls_output_and_goes_on_elsewhere_if_that_stops() {
+        let bench = bench();
+        let call = FakeOutput::running();
+        let play = |id, fetch| {
+            let output = Output {
+                device: "Headset".into(),
+                call: Some(call.of_call()),
+            };
+            bench.player.play(id, output, fetch);
+        };
+        let id = Uuid::new_v4();
+        play(id, ten_seconds());
+        let heard = call.wait(|sounds| sounds.len() == 1).remove(0);
+        assert_eq!((heard.samples.len(), heard.rate), (80_000, 8_000));
+        assert!((heard.samples[0] - 0.5).abs() < 0.001);
+        call.take(16_000);
+        while bench.player.playback(id) != at(PlaybackPhase::Playing, 2000) {
+            std::thread::yield_now();
+        }
+        bench.player.pause(id);
+        call.wait(|sounds| sounds[0].over);
+        assert_eq!(bench.player.playback(id), at(PlaybackPhase::Paused, 2000));
+        assert!(bench.speakers.streams().is_empty());
+
+        // From there on, and the output stops a second later.
+        play(id, no_fetch());
+        let heard = call.wait(|sounds| sounds.len() == 2).remove(1);
+        assert_eq!(heard.samples.len(), 64_000);
+        call.take(8_000);
+        bench.wait_playing(id, 1);
+        assert_eq!(bench.speakers.streams()[0].device, "Headset");
+        assert_eq!(bench.speakers.streams()[0].frames, 56_000);
+        bench.speakers.heard(1000);
+        assert_eq!(bench.player.playback(id), at(PlaybackPhase::Playing, 4000));
     }
 
     #[test]
@@ -551,7 +642,7 @@ mod tests {
             let device = "Headset".to_owned();
             bench
                 .player
-                .seek(id, millis, Some(10_000), device, ten_seconds());
+                .seek(id, millis, Some(10_000), device.into(), ten_seconds());
         };
         seek(99_000);
         assert_eq!(
@@ -575,7 +666,7 @@ mod tests {
         let bench = bench();
         let id = Uuid::new_v4();
         let text: Fetch = Box::new(|_| Ok(b"Das ist kein Ton.".repeat(99)));
-        bench.player.play(id, String::new(), text);
+        bench.player.play(id, String::new().into(), text);
         bench.until(|| bench.player.unplayable(id));
         assert_eq!(bench.player.playback(id), None);
         assert_eq!(bench.player.take_notices().len(), 1);
@@ -593,7 +684,7 @@ mod tests {
     fn a_damaged_file_is_no_audio_file_from_then_on() {
         let bench = bench();
         let id = Uuid::new_v4();
-        bench.player.play(id, String::new(), damaged());
+        bench.player.play(id, String::new().into(), damaged());
         bench.until(|| bench.player.unplayable(id));
         assert_eq!(bench.player.playback(id), None);
         assert_eq!(bench.player.take_notices().len(), 1);
@@ -605,8 +696,10 @@ mod tests {
         let id = Uuid::new_v4();
         // With its length known, the file is read only as it plays.
         let device = String::new();
-        bench.player.seek(id, 0, Some(3000), device, no_fetch());
-        bench.player.play(id, String::new(), damaged());
+        bench
+            .player
+            .seek(id, 0, Some(3000), device.into(), no_fetch());
+        bench.player.play(id, String::new().into(), damaged());
         bench.speakers.finish();
         bench.until(|| bench.player.unplayable(id));
         assert!(bench.speakers.streams()[0].frames > 0);
@@ -619,7 +712,7 @@ mod tests {
         let bench = bench();
         let id = Uuid::new_v4();
         let offline: Fetch = Box::new(|_| Err("Keine Verbindung.".into()));
-        bench.player.play(id, String::new(), offline);
+        bench.player.play(id, String::new().into(), offline);
         bench.until(|| bench.player.playback(id).is_none());
         assert_eq!(bench.player.take_notices(), ["Keine Verbindung."]);
         assert!(!bench.player.unplayable(id));
@@ -639,7 +732,7 @@ mod tests {
             let _ = asked.send(wanted());
             ten_seconds()(wanted)
         });
-        bench.player.play(id, String::new(), slow);
+        bench.player.play(id, String::new().into(), slow);
         began.recv().unwrap();
         assert_eq!(bench.phase(id), Some(PlaybackPhase::Loading));
         bench.player.pause(id);
@@ -656,8 +749,8 @@ mod tests {
         bench.speakers.break_down();
         bench
             .player
-            .seek(id, 2000, Some(10_000), String::new(), no_fetch());
-        bench.player.play(id, String::new(), ten_seconds());
+            .seek(id, 2000, Some(10_000), String::new().into(), no_fetch());
+        bench.player.play(id, String::new().into(), ten_seconds());
         bench.until(|| !bench.player.take_notices().is_empty());
         assert_eq!(bench.player.playback(id), at(PlaybackPhase::Paused, 2000));
         assert!(!bench.player.unplayable(id));

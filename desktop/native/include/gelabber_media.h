@@ -49,6 +49,7 @@ typedef struct gm_transport gm_transport;
 typedef struct gm_source gm_source;
 typedef struct gm_producer gm_producer;
 typedef struct gm_consumer gm_consumer;
+typedef struct gm_sound gm_sound;
 typedef struct gm_opus_encoder gm_opus_encoder;
 typedef struct gm_opus_decoder gm_opus_decoder;
 
@@ -201,6 +202,22 @@ typedef void (*gm_test_fn)(void* user, const float* raw, const float* processed,
 /* Hands both to fn for the microphone test's recording, beside the capture
  * sink and under its rules. */
 GM_API int gm_audio_set_test_sink(gm_engine* engine, gm_test_fn fn, void* user);
+
+/* A sound of the app's own in the output that plays the consumers: on its
+ * device, and known to the echo canceller like a voice. samples: count mono
+ * samples in -1..1 at rate (8000..48000, whole blocks of 10 ms), copied. They
+ * play at that level whatever volumes above 1 the consumers have
+ * (gm_consumer_set_volume). Sounds mix with each other.
+ * NULL while the output does not run: no consumer plays, or dummy audio. Once
+ * it plays, the output keeps running until gm_sound_free, also when the last
+ * consumer goes. Free every sound before its engine. */
+GM_API gm_sound* gm_sound_play(gm_engine* engine, const float* samples, size_t count, int rate);
+/* Samples the output has taken so far, counting on in silence past the last
+ * one. What it took last still has the device's buffer ahead of it. A count
+ * that stands still means an output that stopped. */
+GM_API uint64_t gm_sound_position(gm_sound* sound);
+/* Cuts the sound if it still plays. */
+GM_API void gm_sound_free(gm_sound* sound);
 
 /* Opus, with the libopus inside libwebrtc: 48 kHz, float samples. One thread
  * at a time per handle. Both need no engine.

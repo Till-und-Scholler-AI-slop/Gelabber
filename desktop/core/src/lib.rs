@@ -287,6 +287,48 @@ impl Engine {
     }
 }
 
+/// A sound of the app's own in the output that plays the consumers: on its
+/// device, and known to the echo canceller like a voice. Dropping it cuts it.
+pub struct OutputSound {
+    ptr: NonNull<ffi::gm_sound>,
+    _engine: Engine,
+}
+// SAFETY: the calls marshal onto the engine's worker thread or read an atomic.
+unsafe impl Send for OutputSound {}
+impl Drop for OutputSound {
+    fn drop(&mut self) {
+        // SAFETY: owned sound, freed before its engine.
+        unsafe { ffi::gm_sound_free(self.ptr.as_ptr()) }
+    }
+}
+
+impl OutputSound {
+    /// Plays mono `samples` (-1..1) at `rate` (8000..=48000, whole blocks of
+    /// 10 ms), at that level whatever volumes above 1 the consumers have.
+    /// Fails while the output does not run: no consumer plays, or dummy
+    /// audio. The output then runs until the sound is dropped, also when the
+    /// last consumer goes.
+    pub fn play(engine: &Engine, samples: &[f32], rate: u32) -> Result<Self> {
+        let rate = i32::try_from(rate).map_err(|_| Error::Invalid("sample rate"))?;
+        // SAFETY: live engine; the samples are copied during the call.
+        let ptr =
+            unsafe { ffi::gm_sound_play(engine.raw(), samples.as_ptr(), samples.len(), rate) };
+        NonNull::new(ptr)
+            .map(|ptr| Self {
+                ptr,
+                _engine: engine.clone(),
+            })
+            .ok_or_else(last_error)
+    }
+
+    /// Samples the output has taken so far, counting on in silence past the
+    /// last one; it stands still when the output stopped.
+    pub fn position(&self) -> u64 {
+        // SAFETY: live sound.
+        unsafe { ffi::gm_sound_position(self.ptr.as_ptr()) }
+    }
+}
+
 struct DeviceInner {
     ptr: NonNull<ffi::gm_device>,
     _engine: Engine,

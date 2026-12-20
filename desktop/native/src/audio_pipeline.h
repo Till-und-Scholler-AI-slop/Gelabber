@@ -489,7 +489,9 @@ namespace gelabber
 	// The platform audio device module as the engine's voice pipeline sees
 	// it. libwebrtc records only while a microphone stream sends and stops
 	// the module when the last one goes; the microphone test needs meters
-	// without a call, so the module records while either wants it.
+	// without a call, so the module records while either wants it. Likewise
+	// it plays until the last sound of the app's own is over (OutputSound),
+	// not only while a stream is received.
 	// Everything else is passed through. Called on the worker thread only.
 	class MonitoringAudioDevice : public webrtc::AudioDeviceModule
 	{
@@ -514,6 +516,21 @@ namespace gelabber
 			if (!streamsRecording && inner->Recording())
 				inner->StopRecording();
 			return true;
+		}
+
+		// Keeps a running output running for a sound of the app's own, until
+		// as many ReleasePlayout; false where it does not run.
+		bool HoldPlayout()
+		{
+			if (!inner->Playing())
+				return false;
+			++sounds;
+			return true;
+		}
+		void ReleasePlayout()
+		{
+			if (--sounds == 0 && !streamsPlaying)
+				inner->StopPlayout();
 		}
 
 		// Whether capture should run, for a stream or for the test. The
@@ -611,7 +628,7 @@ namespace gelabber
 		}
 		int32_t InitPlayout() override
 		{
-			return inner->InitPlayout();
+			return inner->Playing() ? 0 : inner->InitPlayout();
 		}
 		bool PlayoutIsInitialized() const override
 		{
@@ -627,15 +644,20 @@ namespace gelabber
 		}
 		int32_t StartPlayout() override
 		{
-			return inner->StartPlayout();
+			const int32_t result = inner->Playing() ? 0 : inner->StartPlayout();
+			streamsPlaying       = result == 0;
+			return result;
 		}
 		int32_t StopPlayout() override
 		{
-			return inner->StopPlayout();
+			streamsPlaying = false;
+			return sounds > 0 ? 0 : inner->StopPlayout();
 		}
+		// Also false after a device switch that failed stopped the module:
+		// the voice pipeline then starts it again for its next stream.
 		bool Playing() const override
 		{
-			return inner->Playing();
+			return streamsPlaying && inner->Playing();
 		}
 		int32_t InitSpeaker() override
 		{
@@ -787,6 +809,8 @@ namespace gelabber
 		CaptureTransport* const capture;
 		bool monitoring{ false };
 		bool streamsRecording{ false };
+		bool streamsPlaying{ false };
+		int sounds{ 0 };
 	};
 } // namespace gelabber
 

@@ -595,6 +595,17 @@ and the installed uninstaller (`authenticode.ps1 verify`).
   ten minutes from the session's start; the test says so when it is started
   too late in it, so build it before the session
   (`cargo test --no-run`).
+- The app's own sounds in a call (GEL-494): the call sounds, the message
+  sound and the microphone test's clips play in the call's output
+  (`gm_sound_play`), each as one more source of libwebrtc's audio mixer
+  (`native/src/output_sound.h`). The mix is the echo canceller's reference,
+  so others do not hear them back; `core/tests/voice.rs` measures it with a
+  microphone that hears only the speakers. The output runs while somebody
+  is received, and until a sound that plays then is over. Where it does not
+  run (alone in the channel, after leaving, without a call) or stops, the
+  system's player has the sound or the rest of it (`paplay`, `pw-play` or
+  `aplay`; `waveOut` on Windows; `call/src/sounds.rs`). Voice messages and
+  audio files always take that way: they are too long to hand over at once.
 - Voice messages and audio files (GEL-309, `call/src/voice_message.rs`): a
   recording is the microphone test with a sink
   (`gm_audio_monitor`), so it has the devices and the voice processing of
