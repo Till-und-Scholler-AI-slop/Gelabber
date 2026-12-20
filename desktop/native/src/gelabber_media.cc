@@ -8,6 +8,7 @@
 #include "audio_devices.h"
 #include "audio_pipeline.h"
 #include "capture_dsp.h"
+#include "file_video_decoder.h"
 #include "frame_counter.h"
 #include "local_video_source.h"
 #include "output_sound.h"
@@ -1041,6 +1042,34 @@ int gm_opus_decoder_reset(gm_opus_decoder* decoder)
 			ThrowOpus("cannot reset the Opus decoder", error);
 		return 0;
 	});
+}
+
+struct gm_video_decoder
+{
+	gelabber::FileVideoDecoder decoder;
+};
+
+gm_video_decoder* gm_video_decoder_new(
+  const char* codec, const gm_video_sink_limits* limits, gm_video_frame_fn fn, void* user)
+{
+	return guarded<gm_video_decoder*>(nullptr, [&]() -> gm_video_decoder* {
+		if (!codec)
+			throw std::invalid_argument("codec is null");
+		return new gm_video_decoder{ { codec, limits, fn, user } };
+	});
+}
+
+int gm_video_decoder_decode(gm_video_decoder* decoder, const uint8_t* data, size_t size, int64_t timestampUs, int keyframe)
+{
+	return guarded<int>(-1, [&] {
+		decoder->decoder.Decode(data, size, timestampUs, keyframe != 0);
+		return 0;
+	});
+}
+
+void gm_video_decoder_free(gm_video_decoder* decoder)
+{
+	delete decoder;
 }
 
 gm_device* gm_device_new(gm_engine* engine)
