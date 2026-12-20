@@ -187,6 +187,8 @@ fn take(ctx: &egui::Context, s: &mut State, p: &mut Prefs, action: CallAction, g
         }
         Recorded::Key { shortcut, alt_gr } => {
             s.recording = None;
+            let alt_gr =
+                alt_gr || (cfg!(windows) && crate::shortcuts::alt_gr_on_windows(&shortcut.binding));
             let refused = if alt_gr {
                 Some(Refusal::AltGr)
             } else {

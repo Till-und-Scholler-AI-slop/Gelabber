@@ -641,7 +641,18 @@ export function recordShortcut(
     [...press.key].length === 1 &&
     press.key.trim() !== "" &&
     press.key.toLowerCase() !== plainCharacter(press.code);
-  if (press.altGraph || (press.ctrlKey && press.altKey && typedSomething))
+  // On a Mac ⌥ types characters ("@" for ⌥L on a German keyboard, or a
+  // dead key for an accent) unless ⌘ is held.
+  const optionTypes =
+    mac &&
+    press.altKey &&
+    !press.metaKey &&
+    (typedSomething || press.key === "Dead");
+  if (
+    press.altGraph ||
+    (press.ctrlKey && press.altKey && typedSomething) ||
+    optionTypes
+  )
     return { refused: { kind: "altGraph" } };
   // A modifier key is recorded alone, as it went up.
   const alone = ownModifier(press.code) !== null;

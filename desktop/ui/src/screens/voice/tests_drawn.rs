@@ -310,7 +310,7 @@ fn assigned_keys_work_in_the_window_unless_bound_globally() {
         Some(GlobalShortcuts {
             actions: vec![CallAction::Leave],
             status: Some(GlobalStatus::Bound {
-                triggers: Vec::new(),
+                triggers: vec![(CallAction::Leave, "F13".into())],
             }),
         }),
     );
@@ -319,6 +319,23 @@ fn assigned_keys_work_in_the_window_unless_bound_globally() {
         call.leaves(),
         1,
         "the global binding's press, not the window's"
+    );
+    // A portal shortcut the desktop gave no key (Hyprland without a bind
+    // line) stays the window's: the assigned key works at least there.
+    show_global_shortcuts(
+        &h.ctx,
+        Some(GlobalShortcuts {
+            actions: vec![CallAction::Leave],
+            status: Some(GlobalStatus::Bound {
+                triggers: Vec::new(),
+            }),
+        }),
+    );
+    press(&mut h, Key::F13, egui::Modifiers::NONE);
+    assert_eq!(
+        call.leaves(),
+        if cfg!(windows) { 1 } else { 2 },
+        "the window's own press where the binding does not see the key"
     );
 }
 

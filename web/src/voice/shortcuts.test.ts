@@ -318,6 +318,35 @@ describe("recording a shortcut", () => {
     ).toBeNull();
   });
 
+  // GEL-256 review: on a Mac ⌥ types characters, so ⌥L ("@" on a German
+  // keyboard) would leave the call while someone types "@".
+  it("refuses ⌥ with a key that types on a Mac, but not with ⌘", () => {
+    const altGr = "Mit Alt Gr geht es nicht, Alt Gr schreibt Zeichen.";
+    expect(refusal("leave", press("KeyL", "@", { altKey: true }), MAC)).toBe(
+      altGr,
+    );
+    expect(refusal("mute", press("KeyE", "Dead", { altKey: true }), MAC)).toBe(
+      altGr,
+    );
+    expect(
+      refusal(
+        "pushToTalk",
+        press("KeyL", "@", { altKey: true, shiftKey: true }),
+        MAC,
+      ),
+    ).toBe(altGr);
+    expect(
+      recordShortcut(
+        "leave",
+        press("KeyL", "@", { altKey: true, metaKey: true }),
+        MAC,
+      ),
+    ).toEqual({ shortcut: { key: "Alt+Meta+KeyL", label: "" } });
+    expect(
+      recordShortcut("camera", press("F5", "F5", { altKey: true }), MAC),
+    ).toEqual({ shortcut: { key: "Alt+F5", label: "" } });
+  });
+
   it("refuses a key that types for every action but push-to-talk", () => {
     const typing =
       "Dazu gehört Strg, Alt oder Super, sonst löst die Taste beim Schreiben aus. Allein geht nur eine Taste, die nichts schreibt, etwa F1 bis F24 oder Maustaste 4 und 5.";

@@ -362,6 +362,11 @@ const MODIFIER_KEYS: [(u32, usize); 8] = [
     (0x5c, 3),
 ];
 
+/// The scan code of the left Strg that Windows makes up with Alt Gr: not
+/// a Strg the user holds.
+#[cfg_attr(not(windows), allow(dead_code))]
+const ALT_GR_CONTROL_SCAN: u32 = 0x21d;
+
 /// A key or side button as the Windows hook sees it go down or up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -453,7 +458,12 @@ impl Watcher {
     /// key's repeated key-down changes nothing.
     pub fn note(&mut self, input: Input) -> Vec<(CallAction, bool)> {
         let mods = self.mods();
-        if let Input::Key { vk, down, .. } = input
+        // The right Alt is Alt Gr on a German keyboard: what it types is
+        // text, so no key with Strg or Alt counts while it is down, as the
+        // recorder refuses it.
+        let alt_gr = self.held[1][1];
+        if let Input::Key { vk, scan, down, .. } = input
+            && scan != ALT_GR_CONTROL_SCAN
             && let Some(at) = MODIFIER_KEYS.iter().position(|(key, _)| *key == vk)
         {
             self.held[MODIFIER_KEYS[at].1][at % 2] = down;
@@ -463,7 +473,10 @@ impl Watcher {
             let Some(down) = matches(t.trigger, input) else {
                 continue;
             };
-            if down && !self.down[at] && t.mods.is_none_or(|m| m == mods) {
+            let wanted = t
+                .mods
+                .is_none_or(|m| m == mods && !(alt_gr && (m.ctrl || m.alt)));
+            if down && !self.down[at] && wanted {
                 self.down[at] = true;
                 changes.push((t.action, true));
             } else if !down && self.down[at] {
@@ -513,8 +526,8 @@ fn matches(trigger: Trigger, input: Input) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::{
-        CallAction, Event, HookTrigger, Input, KEYS, Trigger, Wanted, Watcher, hook_triggers,
-        portal_trigger, windows_trigger, xkb_trigger,
+        ALT_GR_CONTROL_SCAN, CallAction, Event, HookTrigger, Input, KEYS, Trigger, Wanted, Watcher,
+        hook_triggers, portal_trigger, windows_trigger, xkb_trigger,
     };
     use crate::shortcuts::{Binding, Mods, Shortcut};
     use std::collections::HashSet;
@@ -680,7 +693,7 @@ mod tests {
             [(CallAction::PushToTalk, true)]
         );
         assert!(w.note(key(SHIFT, 0x36, false, false)).is_empty());
-        // Alt+Maustaste 5, with the right Alt.
+        // Alt+Maustaste 5, with the left Alt.
         assert!(
             w.note(Input::Mouse {
                 button: 2,
@@ -695,7 +708,7 @@ mod tests {
             })
             .is_empty()
         );
-        assert!(w.note(key(0xa5, 0x38, true, true)).is_empty());
+        assert!(w.note(key(0xa4, 0x38, false, true)).is_empty());
         assert_eq!(
             w.note(Input::Mouse {
                 button: 2,
@@ -709,6 +722,45 @@ mod tests {
             [(CallAction::PushToTalk, false), (CallAction::Leave, false)]
         );
         assert!(w.release_all().is_empty());
+    }
+
+    /// GEL-256 review: Alt Gr comes as a made-up left Strg (scan 0x21D)
+    /// and the right Alt. Typing "@" or "€" with it in another program
+    /// must not count as Strg+Alt, nor as Alt; the real left Strg and Alt
+    /// still do.
+    #[test]
+    fn alt_gr_is_neither_strg_nor_alt() {
+        let mut w = Watcher::new(hook_triggers(&[
+            Wanted {
+                action: CallAction::Mute,
+                shortcut: shortcut("Control+Alt+F5", ""),
+            },
+            Wanted {
+                action: CallAction::Leave,
+                shortcut: shortcut("Alt+F6", ""),
+            },
+        ]));
+        let f5 = |down| key(0x74, 0x3f, false, down);
+        let f6 = |down| key(0x75, 0x40, false, down);
+        let alt_gr = |down| {
+            [
+                key(CTRL, ALT_GR_CONTROL_SCAN, false, down),
+                key(0xa5, 0x38, true, down),
+            ]
+        };
+        for k in alt_gr(true) {
+            assert!(w.note(k).is_empty());
+        }
+        assert!(w.note(f5(true)).is_empty(), "Alt Gr is no Strg+Alt");
+        assert!(w.note(f5(false)).is_empty());
+        assert!(w.note(f6(true)).is_empty(), "Alt Gr is no Alt");
+        assert!(w.note(f6(false)).is_empty());
+        for k in alt_gr(false) {
+            assert!(w.note(k).is_empty());
+        }
+        assert!(w.note(key(CTRL, 0x1d, false, true)).is_empty());
+        assert!(w.note(key(0xa4, 0x38, false, true)).is_empty());
+        assert_eq!(w.note(f5(true)), [(CallAction::Mute, true)]);
     }
 
     #[test]

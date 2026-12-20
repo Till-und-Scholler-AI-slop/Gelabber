@@ -550,6 +550,14 @@ fn fixed(shortcut: &Shortcut) -> Option<Fixed> {
     })
 }
 
+/// Whether `binding` is Alt Gr on Windows: there Strg+Alt is Alt Gr, so
+/// with a key that types it types "@", "€" or "{" on a German keyboard
+/// instead of being a shortcut.
+pub fn alt_gr_on_windows(binding: &Binding) -> bool {
+    let m = binding.mods;
+    m.ctrl && m.alt && !m.meta && !binding.is_lone_modifier() && !types_nothing(&binding.code)
+}
+
 /// Why `action` may not have `shortcut`, if it may not (Alt Gr aside,
 /// which only the recorder sees).
 pub fn refusal(action: CallAction, shortcut: &Shortcut) -> Option<Refusal> {
@@ -667,6 +675,22 @@ mod tests {
 
     fn shortcut(text: &str, label: &str) -> Shortcut {
         Shortcut::new(Binding::parse(text).expect(text), label)
+    }
+
+    /// GEL-256 review: on Windows Strg+Alt is Alt Gr, so Strg+Alt+Q types
+    /// "@" on a German keyboard and is refused; with a key that types
+    /// nothing, or with Super, it stays a shortcut.
+    #[test]
+    fn strg_alt_with_a_typing_key_is_alt_gr_on_windows() {
+        let is = |text: &str| alt_gr_on_windows(&Binding::parse(text).expect(text));
+        assert!(is("Control+Alt+KeyQ"));
+        assert!(is("Control+Alt+Digit7"));
+        assert!(is("Control+Alt+Shift+Minus"));
+        assert!(!is("Control+Alt+F5"));
+        assert!(!is("Control+Alt+Mouse4"));
+        assert!(!is("Control+Alt+Meta+KeyQ"));
+        assert!(!is("Alt+KeyQ"));
+        assert!(!is("Control+KeyQ"));
     }
 
     #[test]

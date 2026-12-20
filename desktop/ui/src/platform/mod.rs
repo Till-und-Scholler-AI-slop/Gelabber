@@ -241,10 +241,16 @@ pub struct GlobalShortcuts {
 }
 
 impl GlobalShortcuts {
-    /// `action`'s key works outside the window (and the window leaves it
-    /// to the binding, so one press does not count twice).
-    pub fn bound(&self, action: CallAction) -> bool {
-        matches!(self.status, Some(GlobalStatus::Bound { .. })) && self.actions.contains(&action)
+    /// The window leaves `action`'s key to the binding, so one press does
+    /// not count twice: only where the binding sees that key too. The
+    /// Windows hook (`hook`) watches every key it was given; a portal
+    /// shortcut has a key only once the desktop names one (Hyprland binds
+    /// none by itself, KDE none on a conflict), and the desktop takes that
+    /// key from the window.
+    pub fn bound(&self, action: CallAction, hook: bool) -> bool {
+        matches!(self.status, Some(GlobalStatus::Bound { .. }))
+            && self.actions.contains(&action)
+            && (hook || self.trigger(action).is_some())
     }
 
     /// The key the desktop reports for `action`.
@@ -275,9 +281,10 @@ pub(crate) fn show_global_shortcuts(ctx: &Context, shown: Option<GlobalShortcuts
     ctx.data_mut(|d| d.insert_temp(global_id(), shown));
 }
 
-/// `action`'s key is bound outside the window now.
+/// `action`'s key is bound outside the window now, and the binding sees
+/// it ([`GlobalShortcuts::bound`]).
 pub fn bound_globally(ctx: &Context, action: CallAction) -> bool {
-    global_shortcuts(ctx).is_some_and(|g| g.bound(action))
+    global_shortcuts(ctx).is_some_and(|g| g.bound(action, cfg!(windows)))
 }
 
 /// Pointer or key input in the window: presence counts it as activity
@@ -1961,7 +1968,7 @@ mod tests {
             &mut platform,
             &mut app,
             &[ptt::Event::Bound {
-                triggers: Vec::new(),
+                triggers: vec![(CallAction::Camera, "Alt+F13".into())],
             }],
         );
         assert!(bound_globally(&ctx, CallAction::Camera));
@@ -1995,6 +2002,34 @@ mod tests {
         assert!(crate::screens::voice::call_bar::live_menu_open(&ctx));
         assert_eq!(call.live_stops(), 0);
         drop(config);
+    }
+
+    /// GEL-256 review: a portal shortcut the desktop gave no key (Hyprland
+    /// without a `bind` line, a KDE conflict) stays the window's, so the
+    /// assigned key works at least there; the Windows hook sees every key
+    /// it was given, so the window leaves those to it.
+    #[test]
+    fn the_window_keeps_keys_the_binding_does_not_see() {
+        let shortcuts = GlobalShortcuts {
+            actions: vec![CallAction::Mute, CallAction::Camera],
+            status: Some(GlobalStatus::Bound {
+                triggers: vec![(CallAction::Camera, "Alt+F13".into())],
+            }),
+        };
+        assert!(shortcuts.bound(CallAction::Camera, false));
+        assert!(
+            !shortcuts.bound(CallAction::Mute, false),
+            "no key from the desktop"
+        );
+        assert!(shortcuts.bound(CallAction::Mute, true), "the hook sees it");
+        assert!(!shortcuts.bound(CallAction::Live, true), "not bound at all");
+        let failed = GlobalShortcuts {
+            status: Some(GlobalStatus::Failed {
+                reason: "none".into(),
+            }),
+            ..shortcuts
+        };
+        assert!(!failed.bound(CallAction::Camera, true));
     }
 
     /// "Instanz wechseln …" in a push-to-talk call: the setup screen has no
