@@ -149,11 +149,14 @@ describe("a call's duration", () => {
     await expect.poll(time).toMatch(/^1:02:\d\d$/);
     const first = time();
     await expect.poll(time, { timeout: 5_000 }).not.toBe(first);
-    expect(row().element().getAttribute("title") ?? "").not.toContain("1:02");
+    const title = () => row().element().getAttribute("title") ?? "";
+    // The pointer may rest on the row from an earlier test.
+    await userEvent.hover(timer);
+    await expect.poll(title).not.toContain("Anrufdauer");
     await userEvent.hover(row());
-    await expect
-      .element(row())
-      .toHaveAttribute("title", expect.stringMatching(/Anrufdauer 1:02:\d\d$/));
+    await expect.poll(title).toMatch(/Anrufdauer 1:02:\d\d$/);
+    await userEvent.hover(timer);
+    await expect.poll(title).not.toContain("Anrufdauer");
   });
 
   it("is not shown when the server lost the start", async () => {
