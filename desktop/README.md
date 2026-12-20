@@ -26,9 +26,11 @@ client dropped its Tauri code.
 | `native/tests/playout_limiter_test.cc` | The playout limiter for volumes above 100 % on generated mixes; plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/signal_level_test.cc` | The capture's level in dB of full scale (`native/src/signal_level.h`, `inputDb` of `gm_audio_levels`), which the app holds against -80 dBFS for the notice of a microphone that sends no sound (GEL-169): a signal at -69 dBFS stays above it, zeros, a constant offset and a converter's last bit below; plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/strong_filter_test.cc` | The "strong" microphone filter's slot (`native/src/strong_filter.h`) against a fake filter: built off the audio thread, warm-up, restart per stream, fallback to RNNoise when it cannot be built, fails or is too slow; plain C++, built and run by `core/tests/voice.rs` like the mix test |
+| `native/tests/background_filter_test.cc` | The camera's background slot (`native/src/background_filter.h`, GEL-184) against a fake effect: without an effect pictures pass unchanged, with one only finished pictures come out, and none once it failed or took more than 40 ms per picture over five seconds; plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/audio_device_switch_test.cc` | Switching the microphone or speakers against a fake device module that refuses devices: restart, and rollback to the previous device; plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/audio_device_list_test.cc` | The audio device list (`native/src/audio_device_list.h`) from a fake module that cuts names as libwebrtc's PulseAudio module does: every name and id is valid UTF-8, a character the cut splits is dropped, and each id finds its device (GEL-492); plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/decoder_restart_test.cc` | A GStreamer decoder in front of a software one whose pipeline fails while it runs (`native/src/decoder_restart.h`): after frames it starts afresh once, before its first frame or a second time the software decoder takes over (GEL-520); plain C++, built and run by `core/tests/mediasoup_loopback.rs` |
+| `background/` | Rust crate `gelabber-background`, without dependencies: finds the person in a picture with MediaPipe's selfie segmentation model (`model/PROVENANCE.json`) and replaces the background; the web client's WASM is built from it too (`web/scripts/video/build-segmentation.sh`) |
 | `core/` | Rust crate `gelabber-media-core`: safe API over the C ABI |
 | `core/tests/mediasoup_loopback.rs` | Loopback call against mediasoup 0.36 with the server's router codecs (VP8 and H264 in three layers, VP9 as SVC, AV1 as one stream); on Windows also application sound through process loopback |
 | `core/tests/source_preview.rs` | Video sinks for views in the app: a local source without a producer, scaling and rate limits, sinks going away mid-frame |
@@ -533,6 +535,16 @@ and the installed uninstaller (`authenticode.ps1 verify`).
   (`ui/src/screens/voice/floating.rs`). It draws the call's one decoded
   picture of that video, as the stage's tile does, and asks for it at the
   view's size.
+- Camera backgrounds (GEL-184): `core/src/background.rs` hands the effects
+  of `background/` to the core as three C functions
+  (`gm_set_background_filter`), and the camera source runs the chosen one
+  before any encoder or view gets a picture (`native/src/background_filter.h`,
+  on a thread of its own, the newest picture only). The model is 256x256 and
+  runs on the CPU, on a small runtime of our own (`background/src/network.rs`).
+  Nothing is sent before the effect's first finished picture; an effect that
+  fails or takes more than 40 ms per picture over five seconds ends the
+  pictures (`"background"` of `gm_source_state`), and the app turns the
+  camera off and offers it without an effect. The test pattern has none.
 - Voice: libwebrtc's audio device module (Linux: PulseAudio API, served by
   pipewire-pulse) with its APM for echo cancellation, noise suppression and
   AGC. The web client's modes carry over: `enhanced` runs RNNoise (same

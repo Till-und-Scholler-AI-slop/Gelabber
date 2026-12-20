@@ -79,6 +79,15 @@ export const voiceSettings = defineCatalog(
     "camera.device": "Gerät",
     "camera.preview": "Vorschau",
     "camera.previewHint": "Nur du siehst dieses Bild.",
+    "camera.background": "Hintergrund",
+    "camera.background.off": "Aus",
+    "camera.background.blur": "Weichzeichnen",
+    "camera.background.dusk": "Dämmerung",
+    "camera.background.sea": "Meer",
+    "camera.background.forest": "Wald",
+    "camera.background.sand": "Sand",
+    "camera.backgroundHint":
+      "Die anderen sehen nur das fertige Bild. Berechnet wird es auf deinem Gerät.",
     "camera.askFirst": "Vorschau vor dem Einschalten",
     "camera.askFirstHint":
       "Die Kamerataste zeigt dir zuerst dein Bild. Die anderen sehen es erst, wenn du bestätigst.",
@@ -344,6 +353,15 @@ export const voiceSettings = defineCatalog(
     "camera.device": "Device",
     "camera.preview": "Preview",
     "camera.previewHint": "Only you can see this picture.",
+    "camera.background": "Background",
+    "camera.background.off": "Off",
+    "camera.background.blur": "Blur",
+    "camera.background.dusk": "Dusk",
+    "camera.background.sea": "Sea",
+    "camera.background.forest": "Forest",
+    "camera.background.sand": "Sand",
+    "camera.backgroundHint":
+      "The others only see the finished picture. Your device does the work.",
     "camera.askFirst": "Preview before turning on",
     "camera.askFirstHint":
       "The camera button shows you your picture first. The others see it only once you confirm.",

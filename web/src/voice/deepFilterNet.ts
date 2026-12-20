@@ -3,7 +3,7 @@
 // the model built in a worker, and what the worklet reports about it.
 import { translate } from "../i18n/catalog.ts";
 import { diagnostics } from "../i18n/catalogs/diagnostics.ts";
-import { fetchVerified, onceWithRetry } from "./audioAssets.ts";
+import { fetchVerified, onceWithRetry } from "./pinnedAssets.ts";
 
 export const DFN_WASM_HASH =
   "18929d4fed09a64173cd26e958a712ac6466d821b3e327035d8eaa7d2e5fbb33";
@@ -86,8 +86,8 @@ export function setStrongBuilderForTests(next?: Builder): void {
  * stay in this page for the next capture. */
 const strongFilter = onceWithRetry(async (): Promise<StrongFilter> => {
   const [wasm, model] = await Promise.all([
-    fetchVerified("deepfilternet.wasm", DFN_WASM_HASH),
-    fetchVerified("deepfilternet3-model.bin", DFN_MODEL_HASH),
+    fetchVerified("audio/deepfilternet.wasm", DFN_WASM_HASH),
+    fetchVerified("audio/deepfilternet3-model.bin", DFN_MODEL_HASH),
   ]);
   const module = await WebAssembly.compile(wasm);
   return { module, ...(await builder(module, model)) };

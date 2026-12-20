@@ -42,7 +42,7 @@ use gelabber_client::{
 use parking_lot::{Mutex, RwLock};
 use uuid::Uuid;
 
-pub use logic::{MAX_PLAYBACK_VOLUME, ProcessingMode};
+pub use logic::{BackgroundProblem, MAX_PLAYBACK_VOLUME, ProcessingMode};
 pub use mic_clips::{MAX_LENGTH as MAX_MIC_CLIP, MicClips};
 pub use playback::{Playback, PlaybackPhase};
 pub use recorder::{MAX_MILLIS as MAX_VOICE_MILLIS, RecorderState, RecordingEnd, VoiceRecording};
@@ -436,6 +436,9 @@ pub struct CallSettings {
     pub input: String,
     pub output: String,
     pub camera: String,
+    /// What is behind one in the camera's picture (GEL-184): `off` or an
+    /// effect of the media core.
+    pub camera_background: String,
     /// "Anrufe", up to 4.0.
     pub output_volume: f64,
     /// "Stream-Ton".
@@ -483,6 +486,7 @@ impl Default for CallSettings {
             input: String::new(),
             output: String::new(),
             camera: String::new(),
+            camera_background: "off".into(),
             output_volume: 1.0,
             stream_volume: 1.0,
             stream_muted: false,
@@ -575,6 +579,10 @@ pub(crate) struct Inner {
     /// The files of [`MicTest::clips`].
     mic_clips: Mutex<HashMap<Uuid, Vec<u8>>>,
     camera_preview: Mutex<CameraPreview>,
+    /// The background effect that last ended and why, until it has kept up.
+    background_problem: Mutex<Option<(String, BackgroundProblem)>>,
+    /// The effect took the camera off air; the interface has yet to say so.
+    camera_off_for: Mutex<Option<BackgroundProblem>>,
     player: sounds::Player,
     voice_messages: voice_message::VoiceMessages,
     gate: Mutex<ptt::Gate>,
@@ -860,6 +868,18 @@ impl Inner {
         }
     }
 
+    #[cfg(feature = "media")]
+    pub(crate) fn set_background_problem(&self, effect: &str, problem: Option<BackgroundProblem>) {
+        let mut last = self.background_problem.lock();
+        match problem {
+            Some(problem) => *last = Some((effect.to_owned(), problem)),
+            None if last.as_ref().is_some_and(|(ended, _)| ended == effect) => *last = None,
+            None => return,
+        }
+        drop(last);
+        self.client.repaint();
+    }
+
     pub(crate) fn mic_test_turn(&self) -> u64 {
         self.mic_test_turn.load(Ordering::Acquire)
     }
@@ -936,6 +956,8 @@ impl Call {
                 mic_tape: Arc::default(),
                 mic_clips: Mutex::new(HashMap::new()),
                 camera_preview: Mutex::default(),
+                background_problem: Mutex::default(),
+                camera_off_for: Mutex::default(),
                 player: sounds::Player::default(),
                 voice_messages: voice_message::VoiceMessages::new(&client),
                 gate: Mutex::new(ptt::Gate::default()),
@@ -1440,6 +1462,32 @@ impl Call {
     #[cfg(feature = "testing")]
     pub fn camera_presses(&self) -> Vec<bool> {
         self.inner.camera_presses.lock().clone()
+    }
+
+    /// Why the chosen background effect last ended here (GEL-184), until it
+    /// has kept up for a while.
+    pub fn background_problem(&self) -> Option<BackgroundProblem> {
+        let chosen = self.inner.settings.read().camera_background.clone();
+        let last = self.inner.background_problem.lock();
+        last.as_ref()
+            .filter(|(effect, _)| *effect == chosen)
+            .map(|(_, problem)| *problem)
+    }
+
+    /// Told once after the background effect took the camera off air: it
+    /// goes off rather than show the room.
+    pub fn take_camera_off_for_background(&self) -> Option<BackgroundProblem> {
+        self.inner.camera_off_for.lock().take()
+    }
+
+    /// Tests: the background effect ended, on air or in the preview.
+    #[cfg(feature = "testing")]
+    pub fn end_background(&self, problem: BackgroundProblem, on_air: bool) {
+        let effect = self.inner.settings.read().camera_background.clone();
+        *self.inner.background_problem.lock() = Some((effect, problem));
+        if on_air {
+            *self.inner.camera_off_for.lock() = Some(problem);
+        }
     }
 
     /// Where the own camera's preview stands.

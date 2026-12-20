@@ -50,6 +50,8 @@ pub(crate) const RELEASED: VideoRequest = VideoRequest {
 };
 /// How often a Live's capture is asked whether it still runs.
 const SCREEN_POLL: Duration = Duration::from_millis(1000);
+/// How often a camera's background effect is asked how it fares.
+const BACKGROUND_POLL: Duration = Duration::from_millis(250);
 /// How often an open desktop picker is asked for an answer.
 const PICKER_POLL: Duration = Duration::from_millis(250);
 /// How often the quality bars are measured, on a speaking poll.
@@ -907,8 +909,9 @@ pub(crate) fn settings_changed(inner: &Arc<Inner>, previous: &CallSettings, next
             });
         }
         inner.write(|s| s.devices.camera = Some(next.camera.clone()));
-        let camera_changed =
-            previous.camera != next.camera || previous.camera_profile != next.camera_profile;
+        let camera_changed = previous.camera != next.camera
+            || previous.camera_profile != next.camera_profile
+            || previous.camera_background != next.camera_background;
         if camera_changed {
             camera_preview::settings_changed(&inner);
         }
@@ -973,6 +976,8 @@ struct Peer {
 #[derive(Clone)]
 struct Local {
     source: core::Source,
+    /// The camera's background effect, `off` for anything else.
+    background: String,
     epoch: Uuid,
     height: u32,
 }
@@ -1582,6 +1587,7 @@ impl Session {
             return None;
         }
         let local = Local {
+            background: "off".into(),
             source,
             epoch: st.mic_epoch,
             height: 0,
@@ -1703,6 +1709,7 @@ impl Session {
             }
             let epoch = st.mic_epoch;
             let local = Local {
+                background: "off".into(),
                 source,
                 epoch,
                 height: 0,
@@ -1753,10 +1760,19 @@ impl Session {
             st.camera_turn
         };
         let fake = self.fake;
+        let background = settings.camera_background.clone();
+        // Others see no more of a room that is to be hidden while the new
+        // capture starts.
+        if let Some(running) = &self.st.lock().camera
+            && running.background != background
+        {
+            let _ = running.source.set_enabled(false);
+        }
         let device = settings.camera.clone();
         let open = || {
             let (engine, device) = (engine.clone(), device.clone());
-            blocking(move || capture_camera(&engine, &device, size, fake))
+            let background = background.clone();
+            blocking(move || capture_camera(&engine, &device, &background, size, fake))
         };
         let mut captured = match opened {
             Some(source) => Some(Ok(source)),
@@ -1818,12 +1834,16 @@ impl Session {
                 .unwrap_or_else(Uuid::new_v4);
             let local = Local {
                 source: source.clone(),
+                background: background.clone(),
                 epoch,
                 height: size.height,
             };
             st.camera.replace(local).is_some() || released.is_some()
         };
         self.preview(Kind::V, &source);
+        if background != "off" {
+            tokio::spawn(self.clone().watch_background(turn));
+        }
         if !replacing {
             inner.play(Sound::CameraOn, None);
         }
@@ -1848,6 +1868,30 @@ impl Session {
         })
         .await;
         Some(epoch)
+    }
+
+    /// Turns the camera off when its background effect ended: it failed or
+    /// is too slow, and delivers no more pictures. The interface says so.
+    async fn watch_background(self: Arc<Self>, turn: u64) {
+        loop {
+            tokio::time::sleep(BACKGROUND_POLL).await;
+            let camera = {
+                let st = self.st.lock();
+                if st.camera_turn != turn || !self.live() {
+                    return;
+                }
+                st.camera.clone()
+            };
+            let (Some(camera), Some(inner)) = (camera, self.inner()) else {
+                return;
+            };
+            if let Some(problem) = background_fares(&inner, &camera.source, &camera.background) {
+                *inner.camera_off_for.lock() = Some(problem);
+                drop(camera);
+                self.stop_video(Kind::V).await;
+                return;
+            }
+        }
     }
 
     async fn start_screen(self: &Arc<Self>, with_audio: bool) {
@@ -1944,11 +1988,13 @@ impl Session {
             }
             let epoch = Uuid::new_v4();
             let screen = Local {
+                background: "off".into(),
                 source: source.clone(),
                 epoch,
                 height,
             };
             let screen_audio = audio.map(|source| Local {
+                background: "off".into(),
                 source,
                 epoch,
                 height: 0,
@@ -2061,6 +2107,7 @@ impl Session {
                 return;
             }
             let local = Local {
+                background: "off".into(),
                 source,
                 epoch,
                 height: 0,
@@ -3257,11 +3304,28 @@ fn limits(request: VideoRequest) -> core::VideoSinkLimits {
     }
 }
 
+/// Whether `source`'s background effect ended, noted for the settings as is
+/// that it has kept up.
+fn background_fares(
+    inner: &Inner,
+    source: &core::Source,
+    effect: &str,
+) -> Option<logic::BackgroundProblem> {
+    let state = source.state().unwrap_or(Value::Null);
+    let problem = logic::BackgroundProblem::of(&state);
+    if problem.is_some() || logic::background_keeps_up(&state) {
+        inner.set_background_problem(effect, problem);
+    }
+    problem
+}
+
 /// The chosen camera, or the system's when that one does not open; the
-/// test pattern in its place for fake media. Blocking.
+/// test pattern in its place for fake media. With a background effect it
+/// delivers nothing before the effect's first finished picture. Blocking.
 fn capture_camera(
     engine: &core::Engine,
     device: &str,
+    background: &str,
     size: logic::StreamProfile,
     fake: bool,
 ) -> Result<core::Source, core::Error> {
@@ -3269,9 +3333,12 @@ fn capture_camera(
         return core::Source::test_pattern(engine, size.width, size.height, size.fps);
     }
     let open = |device: &str| {
-        let options = json!({
+        let mut options = json!({
             "width": size.width, "height": size.height, "fps": size.fps, "device": device,
         });
+        if background != "off" {
+            options["background"] = background.into();
+        }
         core::Source::camera(engine, &options)
     };
     open(device).or_else(|e| if device.is_empty() { Err(e) } else { open("") })

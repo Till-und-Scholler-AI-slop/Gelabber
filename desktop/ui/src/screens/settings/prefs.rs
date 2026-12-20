@@ -92,6 +92,10 @@ impl Spoilers {
     }
 }
 
+/// The camera's backgrounds, as the media core names them: none, the blur and
+/// the built-in pictures (web voice/settings.ts).
+pub const CAMERA_BACKGROUNDS: [&str; 6] = ["off", "blur", "dusk", "sea", "forest", "sand"];
+
 /// Every device-local setting, with the web's defaults.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
@@ -110,6 +114,9 @@ pub struct Prefs {
     /// "Vorschau vor dem Einschalten" (GEL-170): the camera button shows the
     /// own picture first.
     pub camera_preview: bool,
+    /// What is behind one in the camera's picture (GEL-184), one of
+    /// [`CAMERA_BACKGROUNDS`].
+    pub camera_background: String,
     pub echo_cancellation: bool,
     pub noise_suppression: bool,
     pub auto_gain_control: bool,
@@ -210,6 +217,7 @@ impl Default for Prefs {
             audio_output_id: String::new(),
             video_input_id: String::new(),
             camera_preview: true,
+            camera_background: "off".into(),
             echo_cancellation: true,
             noise_suppression: true,
             auto_gain_control: true,
@@ -370,6 +378,11 @@ impl Prefs {
             live_float_size: s("liveFloatSize", &d.live_float_size),
             live_float: b("liveFloat", d.live_float),
             camera_preview: b("cameraPreview", d.camera_preview),
+            camera_background: CAMERA_BACKGROUNDS
+                .into_iter()
+                .find(|id| *id == s("cameraBackground", ""))
+                .unwrap_or("off")
+                .into(),
             theme: v
                 .get("theme")
                 .and_then(|t| serde_json::from_value(t.clone()).ok()),
@@ -459,6 +472,7 @@ impl Prefs {
         put("liveFloatSize", json!(self.live_float_size));
         put("liveFloat", json!(self.live_float));
         put("cameraPreview", json!(self.camera_preview));
+        put("cameraBackground", json!(self.camera_background));
         put("trustedDomains", json!(self.trusted_domains));
         put("signOutUnasked", json!(self.sign_out_unasked));
         put(
@@ -629,6 +643,7 @@ mod tests {
             live_float_size: "large".into(),
             live_float: false,
             camera_preview: false,
+            camera_background: "sea".into(),
             voice_chat_preview: false,
             locale: Some(gelabber_i18n::Locale::En),
             whats_new_seen: Some("0.17.0".into()),
@@ -667,6 +682,10 @@ mod tests {
         // The floating view floats top right, small, until chosen otherwise.
         assert!(partial.live_float);
         assert!(partial.camera_preview);
+        // No effect until someone asks for one, nor for one unknown here.
+        assert_eq!(partial.camera_background, "off");
+        let unknown = Prefs::from_json(&json!({"cameraBackground": "beach"}));
+        assert_eq!(unknown.camera_background, "off");
         assert_eq!(partial.live_float_corner, "top-right");
         assert_eq!(partial.live_float_size, "small");
         assert!(partial.voice_chat_preview);

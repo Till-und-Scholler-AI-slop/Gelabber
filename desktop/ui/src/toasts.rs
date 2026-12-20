@@ -13,6 +13,8 @@ use crate::widgets::{Button, IconButton};
 /// `INFO_MS`, `ERROR_MS`.
 const INFO: f64 = 4.0;
 const ERROR: f64 = 10.0;
+/// Long enough to read why the camera went off and press the button.
+const CAMERA_OFF: f64 = 20.0;
 /// Back from a hold, there is always a moment left to finish reading.
 const RELEASE_MIN: f64 = 1.5;
 
@@ -40,6 +42,8 @@ enum Action {
     Copy(String),
     /// Leaves the call (GEL-290).
     LeaveCall,
+    /// Turns the camera on again without a background effect (GEL-184).
+    CameraWithoutBackground,
     /// Puts back what a change replaced (GEL-195, GEL-225).
     Undo(Undo),
 }
@@ -51,6 +55,8 @@ pub enum Acted {
     Open(String),
     /// Leave the call.
     LeaveCall,
+    /// Turn the camera on again without a background effect.
+    CameraWithoutBackground,
     /// Put back what a change replaced: a notification setting, read
     /// positions.
     Undo(Undo),
@@ -196,6 +202,23 @@ impl Toasts {
                 Action::LeaveCall,
             )),
         );
+    }
+
+    /// The camera went off because its background effect ended, with "Ohne
+    /// Effekt einschalten" (GEL-184).
+    pub fn camera_off_for_background(&mut self, problem: gelabber_call::BackgroundProblem) {
+        use gelabber_i18n::voice::{camera_off_for_background, camera_without_background};
+        self.push(
+            camera_off_for_background(problem.text()),
+            false,
+            Some((
+                camera_without_background().to_owned(),
+                Action::CameraWithoutBackground,
+            )),
+        );
+        if let Some(toast) = self.items.last_mut() {
+            toast.left = CAMERA_OFF;
+        }
     }
 
     /// A change went through (GEL-195, GEL-225): `text` with
@@ -492,6 +515,9 @@ impl Toasts {
                             match action {
                                 Action::Open(href) => acted = Some(Acted::Open(href.clone())),
                                 Action::LeaveCall => acted = Some(Acted::LeaveCall),
+                                Action::CameraWithoutBackground => {
+                                    acted = Some(Acted::CameraWithoutBackground);
+                                }
                                 Action::Undo(undo) => acted = Some(Acted::Undo(undo.clone())),
                                 Action::Copy(reference) => {
                                     copy = Some((reference.clone(), toast.text.clone()));

@@ -35,6 +35,10 @@ crate::strings! {
     live_not_allowed = "In diesem Server darfst du nicht live gehen."
         | "You can’t go live on this server.";
     camera_unavailable = "Die Kamera ist nicht verfügbar." | "The camera isn’t available.";
+    camera_background_slow = "Dieses Gerät ist zu langsam für den Hintergrund der Kamera."
+        | "This device is too slow for the camera background.";
+    camera_background_failed = "Der Hintergrund der Kamera funktioniert hier gerade nicht."
+        | "The camera background isn’t working here right now.";
     rejoin_to_go_live = "Betritt den Sprachkanal neu, um live zu gehen."
         | "Rejoin the voice channel to go live.";
     screen_failed = "Die Bildschirmaufnahme konnte nicht gestartet werden."

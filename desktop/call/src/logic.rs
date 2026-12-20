@@ -1508,6 +1508,39 @@ pub fn live_forbidden_message() -> &'static str {
 pub fn camera_unavailable() -> &'static str {
     texts::camera_unavailable()
 }
+
+/// What ended the camera's background effect (GEL-184), from
+/// `Source::state` of the media core.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackgroundProblem {
+    /// More than 40 ms per picture over five seconds.
+    Slow,
+    Failed,
+}
+
+impl BackgroundProblem {
+    pub fn of(source: &serde_json::Value) -> Option<Self> {
+        match source["background"]["state"].as_str()? {
+            "slow" => Some(Self::Slow),
+            "failed" => Some(Self::Failed),
+            _ => None,
+        }
+    }
+
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Slow => texts::camera_background_slow(),
+            Self::Failed => texts::camera_background_failed(),
+        }
+    }
+}
+
+/// Whether the effect has kept up over a full window of five seconds.
+pub fn background_keeps_up(source: &serde_json::Value) -> bool {
+    let background = &source["background"];
+    background["state"] == "active" && background["msPerPicture"].as_f64() > Some(0.0)
+}
+
 /// A Live the seat refused (`forbidden`): its ticket predates the grant.
 pub fn live_needs_rejoin() -> &'static str {
     texts::rejoin_to_go_live()
@@ -2943,6 +2976,32 @@ mod tests {
         }
         // An older core reports neither.
         assert_eq!(noise_filter_levels(&json!({"denoised": true})), None);
+    }
+
+    /// GEL-184: only "slow" and "failed" end the camera; a source without
+    /// an effect, or one whose effect still loads, goes on.
+    #[test]
+    fn a_background_effect_ends_the_camera_when_it_is_slow_or_failed() {
+        let source = |state: &str, ms: f64| {
+            serde_json::json!({"state": "live",
+                "background": {"state": state, "msPerPicture": ms}})
+        };
+        assert_eq!(
+            BackgroundProblem::of(&source("slow", 41.0)),
+            Some(BackgroundProblem::Slow)
+        );
+        assert_eq!(
+            BackgroundProblem::of(&source("failed", 0.0)),
+            Some(BackgroundProblem::Failed)
+        );
+        for state in ["off", "loading", "active"] {
+            assert_eq!(BackgroundProblem::of(&source(state, 12.0)), None, "{state}");
+        }
+        assert_eq!(BackgroundProblem::of(&serde_json::Value::Null), None);
+        // Nothing is known before the first window of five seconds is over.
+        assert!(!background_keeps_up(&source("active", 0.0)));
+        assert!(background_keeps_up(&source("active", 12.0)));
+        assert!(!background_keeps_up(&source("slow", 41.0)));
     }
 
     #[test]

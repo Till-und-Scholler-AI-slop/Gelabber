@@ -41,6 +41,7 @@ export const voice = defineCatalog(
     "cameraPreview.picture": "Vorschau deiner Kamera",
     "cameraPreview.starting": "Die Kamera startet …",
     "cameraPreview.dontAsk": "Nicht mehr fragen",
+    "cameraPreview.noBackground": "Hintergrund ausschalten",
     "mic.none": "Kein Mikrofon",
     "mic.notFound": "Mikrofon nicht gefunden oder belegt.",
     "mic.blocked":
@@ -271,6 +272,12 @@ export const voice = defineCatalog(
       "Die Bildschirmaufnahme unterstützt das Streamprofil nicht.",
     "video.cameraSwitchFailed":
       "Kamerawechsel fehlgeschlagen; bisherige Kamera bleibt aktiv",
+    "video.backgroundSlow":
+      "Dieses Gerät ist zu langsam für den Hintergrund der Kamera.",
+    "video.backgroundFailed":
+      "Der Hintergrund der Kamera funktioniert hier gerade nicht.",
+    "video.backgroundCameraOff": "Deine Kamera ist aus. {reason}",
+    "video.backgroundWithout": "Ohne Effekt einschalten",
     "video.cameraUnavailable": "Die Kamera ist nicht verfügbar.",
     "video.cameraBlocked":
       "Der Browser blockiert die Kamera. Erlaube den Zugriff in den Website-Einstellungen.",
@@ -358,6 +365,7 @@ export const voice = defineCatalog(
     "cameraPreview.picture": "Preview of your camera",
     "cameraPreview.starting": "The camera is starting…",
     "cameraPreview.dontAsk": "Don’t ask again",
+    "cameraPreview.noBackground": "Turn background off",
     "mic.none": "No microphone",
     "mic.notFound": "Microphone not found or in use.",
     "mic.blocked":
@@ -582,6 +590,12 @@ export const voice = defineCatalog(
       "Screen capture doesn’t support the stream profile.",
     "video.cameraSwitchFailed":
       "Couldn’t switch camera; the previous one stays on",
+    "video.backgroundSlow":
+      "This device is too slow for the camera background.",
+    "video.backgroundFailed":
+      "The camera background isn’t working here right now.",
+    "video.backgroundCameraOff": "Your camera is off. {reason}",
+    "video.backgroundWithout": "Turn on without effect",
     "video.cameraUnavailable": "The camera isn’t available.",
     "video.cameraBlocked":
       "Your browser is blocking the camera. Allow access in the site settings.",

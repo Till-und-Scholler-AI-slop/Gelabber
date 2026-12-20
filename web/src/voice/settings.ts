@@ -8,6 +8,7 @@ import type { ChannelAudioQuality } from "../servers/types.ts";
 import type { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
 import { formatNumber } from "../i18n/format.ts";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { BACKDROPS } from "./backgroundMessages.ts";
 import {
   ALL_CALL_SOUND_GROUPS,
   storedCallSoundGroups,
@@ -159,6 +160,13 @@ export const STREAM_PROFILES = {
 } as const;
 export type StreamProfileId = keyof typeof STREAM_PROFILES;
 export type StreamKind = "camera" | "screen";
+
+/** What is behind you in your camera's picture (GEL-184). */
+export const CAMERA_BACKGROUNDS = ["off", "blur", ...BACKDROPS] as const;
+export type CameraBackground = (typeof CAMERA_BACKGROUNDS)[number];
+export function asCameraBackground(value: unknown): CameraBackground {
+  return CAMERA_BACKGROUNDS.find((id) => id === value) ?? "off";
+}
 /** What a Live gives up first on a tight connection (GEL-26): "sharp"
  * keeps the resolution and lowers the frame rate, so text stays readable;
  * "smooth" keeps the frame rate and lowers the resolution. */
@@ -189,6 +197,7 @@ export type MediaSettings = {
   liveFloat: boolean;
   /** The camera button shows the picture to the user first (GEL-170). */
   cameraPreview: boolean;
+  cameraBackground: CameraBackground;
   quality: AudioQuality;
   processingMode: AudioProcessingMode;
   /** Explicit bandwidth-saving option; false means no application audio/video cap. */
@@ -270,6 +279,7 @@ export const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   sourceAudioMuted: false,
   liveFloat: true,
   cameraPreview: true,
+  cameraBackground: "off",
   quality: "normal",
   processingMode: "enhanced",
   economyMode: false,
@@ -452,6 +462,7 @@ function snapshot(state: MediaSettingsState): MediaSettings {
     sourceAudioMuted: state.sourceAudioMuted,
     liveFloat: state.liveFloat,
     cameraPreview: state.cameraPreview,
+    cameraBackground: state.cameraBackground,
     quality: state.quality,
     processingMode: state.processingMode,
     economyMode: state.economyMode,
@@ -534,6 +545,7 @@ export const useMediaSettings = create<MediaSettingsState>()(
           sourceAudioMuted: partial.sourceAudioMuted ?? prev.sourceAudioMuted,
           liveFloat: partial.liveFloat ?? prev.liveFloat,
           cameraPreview: partial.cameraPreview ?? prev.cameraPreview,
+          cameraBackground: partial.cameraBackground ?? prev.cameraBackground,
           quality:
             partial.quality !== undefined
               ? asQuality(partial.quality)
@@ -693,6 +705,7 @@ export const useMediaSettings = create<MediaSettingsState>()(
           sourceAudioMuted: stored.sourceAudioMuted === true,
           liveFloat: flag(stored.liveFloat, current.liveFloat),
           cameraPreview: flag(stored.cameraPreview, current.cameraPreview),
+          cameraBackground: asCameraBackground(stored.cameraBackground),
           voiceInput: asVoiceInputMode(stored.voiceInput),
           pttKey: typeof stored.pttKey === "string" ? stored.pttKey : "",
           pttKeyLabel: keptKeyLabel(stored.pttKeyLabel),

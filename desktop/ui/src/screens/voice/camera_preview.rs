@@ -182,6 +182,13 @@ fn question(ctx: &egui::Context, app: &mut AppCtx) {
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
             let width = ui.available_width();
             picture(ui, app);
+            if failed && app.call.background_problem().is_some() {
+                ui.add_space(12.0);
+                let off = Button::new(texts::camera_preview_no_background()).small();
+                if ui.add(off).clicked() {
+                    prefs::update(ctx, |p| p.camera_background = "off".into());
+                }
+            }
             ui.add_space(20.0);
             let muted = Theme::of(ui.ctx()).c.muted;
             let hint = texts::camera_preview_hint();

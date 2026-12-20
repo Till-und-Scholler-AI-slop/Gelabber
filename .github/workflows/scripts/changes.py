@@ -21,7 +21,9 @@ AREAS = {
     # desktop app, and checked in web-lint-build; landingImage.test.mjs reads the
     # drawn preview the landing page must not show.
     'web': ('web/', 'backend/shared/data/', 'desktop/ui/assets/emoji/',
-            'docs/design/v0.10/landing-preview-en.png', CI),
+            'docs/design/v0.10/landing-preview-en.png',
+            # backgroundAssets.test.ts holds segmentation.wasm to its source.
+            'desktop/background/', CI),
     'desktop': ('desktop/', 'rust-toolchain.toml',
                 # theme.rs checks its tokens against the web's (#561).
                 'web/src/theme/tokens.fixture.json',
@@ -47,7 +49,7 @@ AREAS = {
     # C++ and libwebrtc, its test kit, the nextest profiles, the toolchain,
     # the test packages and the steps. A pull request that changes none of it
     # skips them (GEL-559). Each of these starts desktop too.
-    'desktop-core': ('desktop/core/', 'desktop/native/', 'desktop/testing/', 'desktop/Cargo.toml',
+    'desktop-core': ('desktop/core/', 'desktop/background/', 'desktop/native/', 'desktop/testing/', 'desktop/Cargo.toml',
                      'desktop/Cargo.lock', 'desktop/.config/', 'rust-toolchain.toml',
                      '.github/workflows/scripts/rust-toolchain.sh', CI, '.github/workflows/desktop-native.yml',
                      '.github/workflows/scripts/apt-install.sh', '.github/workflows/scripts/install-nextest.sh',

@@ -1,0 +1,17 @@
+{
+  "wasm": "segmentation.wasm",
+  "wasmSha256": "d31f4d65950dd1c95b199386400c7fe7a2fced4b957a293aed47a6264fa6120c",
+  "source": "desktop/background/src and web/scripts/video/segmentation (Gelabber's own, MIT; no dependencies)",
+  "sourceSha256": "1835396733bf5dc732b5e51bd24b720c23c0895638021ef733fa0516356c5663",
+  "model": "selfie_segmentation.tflite, inside the module, unchanged",
+  "modelSha256": "8d13b7fae74af625c641226813616a2117bd6bca19eb3b75574621fc08557f27",
+  "modelProvenance": "desktop/background/model/PROVENANCE.json",
+  "modelLicense": "Apache-2.0 (The MediaPipe Authors)",
+  "license": "SEGMENTATION-LICENSE.txt",
+  "rustToolchain": "1.100.0",
+  "target": "wasm32-unknown-unknown",
+  "rustflags": "-C target-feature=+simd128 --remap-path-prefix=/tmp/gelabber-segmentation-build=/build",
+  "buildDirectory": "/tmp/gelabber-segmentation-build",
+  "reproducibility": "Two builds in that directory on one Apple silicon Mac gave this hash; a build in another directory did not. Other machines are not verified.",
+  "rebuild": "web/scripts/video/build-segmentation.sh"
+}

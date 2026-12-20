@@ -5,7 +5,7 @@
 //! native media core reports devices.
 
 use egui::{Color32, Id, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Widget, pos2, vec2};
-use gelabber_call::{MicTestUse, Sound, SoundGroup, SoundGroups};
+use gelabber_call::{CameraPreview, MicTestUse, Sound, SoundGroup, SoundGroups};
 use gelabber_i18n::{Locale, Text, settings as texts, voice_settings as voice_texts};
 
 use super::controls;
@@ -1443,6 +1443,17 @@ fn mbit(bits: f64) -> String {
     texts::mbit(bits / 1_000_000.0)
 }
 
+fn background_name(id: &str) -> &'static str {
+    match id {
+        "blur" => texts::media_camera_background_blur(),
+        "dusk" => texts::media_camera_background_dusk(),
+        "sea" => texts::media_camera_background_sea(),
+        "forest" => texts::media_camera_background_forest(),
+        "sand" => texts::media_camera_background_sand(),
+        _ => texts::media_camera_background_off(),
+    }
+}
+
 pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     let ctx = ui.ctx().clone();
     let theme = Theme::of(&ctx);
@@ -1465,6 +1476,24 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 &mut p.video_input_id,
             ) {
                 app.call.set_camera_device(chosen(&p.video_input_id));
+            }
+        });
+        setting_row(ui, texts::media_camera_background(), false, |ui| {
+            let options =
+                prefs::CAMERA_BACKGROUNDS.map(|id| (id.to_owned(), background_name(id).to_owned()));
+            controls::select(ui, "camera-background", &options, &mut p.camera_background);
+            if p.camera_background != "off" {
+                gap(ui);
+                // A preview that failed says it already.
+                let previewed = !matches!(app.call.camera_preview(), CameraPreview::Failed(_));
+                let problem = app.call.background_problem().filter(|_| previewed);
+                let (role, words) = match problem {
+                    Some(problem) => (egui::Role::Status, problem.text()),
+                    None => (egui::Role::Label, texts::media_camera_background_hint()),
+                };
+                let id = "gelabber-camera-background-note";
+                let width = ui.available_width();
+                controls::read_paragraph(ui, id, role, words, HINT, c.muted, width);
             }
         });
         if app.call.with_state(camera_preview::available) {

@@ -270,9 +270,10 @@ describe("production nginx config", () => {
       expect(location(directory), directory).toContain(
         'add_header Cache-Control "public, max-age=86400"',
       );
-    expect(location("/audio/")).toContain(
-      'add_header Cache-Control "no-cache"',
-    );
+    for (const directory of ["/audio/", "/video/"])
+      expect(location(directory), directory).toContain(
+        'add_header Cache-Control "no-cache"',
+      );
   });
 
   it("answers 404 for a missing file in every static directory", () => {
@@ -282,7 +283,7 @@ describe("production nginx config", () => {
       .filter((entry) => entry.isDirectory())
       .map((entry) => `/${entry.name}/`);
     expect(directories).toEqual(
-      expect.arrayContaining(["/audio/", "/icons/", "/images/"]),
+      expect.arrayContaining(["/audio/", "/icons/", "/images/", "/video/"]),
     );
     for (const directory of directories) {
       expect(location(directory), directory).toContain(MISSING_IS_404);
@@ -361,6 +362,7 @@ describe("production nginx config", () => {
         "/assets/",
         "/icons/",
         "/audio/",
+        "/video/",
         "/images/",
         "/",
         "= /",

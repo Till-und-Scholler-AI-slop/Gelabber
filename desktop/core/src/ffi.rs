@@ -3,7 +3,7 @@
 
 use std::os::raw::{c_char, c_int, c_void};
 
-pub const GM_ABI_VERSION: u32 = 12;
+pub const GM_ABI_VERSION: u32 = 13;
 
 /// `GM_ERROR_NO_AUDIO_DEVICE`: gm_last_error() after gm_engine_new when the
 /// platform's audio device module cannot start.
@@ -95,6 +95,29 @@ pub struct gm_strong_filter {
     pub destroy: Option<unsafe extern "C" fn(filter: *mut c_void)>,
 }
 
+#[repr(C)]
+pub struct gm_background_filter {
+    pub create: Option<
+        unsafe extern "C" fn(
+            effect: *const c_char,
+            error: *mut c_char,
+            error_size: usize,
+        ) -> *mut c_void,
+    >,
+    pub process: Option<
+        unsafe extern "C" fn(
+            filter: *mut c_void,
+            width: c_int,
+            height: c_int,
+            input: *const *const u8,
+            input_stride: *const c_int,
+            output: *const *mut u8,
+            output_stride: *const c_int,
+        ) -> c_int,
+    >,
+    pub destroy: Option<unsafe extern "C" fn(filter: *mut c_void)>,
+}
+
 #[link(name = "gelabber_media")]
 unsafe extern "C" {
     pub fn gm_abi_version() -> u32;
@@ -102,6 +125,7 @@ unsafe extern "C" {
     pub fn gm_string_free(s: *mut c_char);
     pub fn gm_set_log_level(level: c_int);
     pub fn gm_set_strong_filter(filter: *const gm_strong_filter);
+    pub fn gm_set_background_filter(filter: *const gm_background_filter);
     pub fn gm_video_codecs() -> *mut c_char;
 
     pub fn gm_engine_new(options_json: *const c_char) -> *mut gm_engine;

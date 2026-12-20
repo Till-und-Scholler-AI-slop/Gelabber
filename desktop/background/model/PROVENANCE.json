@@ -1,0 +1,15 @@
+{
+  "upstream": "https://github.com/google-ai-edge/mediapipe",
+  "model": "selfie_segmentation.tflite",
+  "modelSource": "package/selfie_segmentation.tflite in the npm package, unchanged",
+  "modelSha256": "8d13b7fae74af625c641226813616a2117bd6bca19eb3b75574621fc08557f27",
+  "modelLicense": "Apache-2.0 (the npm package's license field)",
+  "license": "LICENSE.txt",
+  "package": "@mediapipe/selfie_segmentation",
+  "packageVersion": "0.1.1675465747",
+  "packageUrl": "https://registry.npmjs.org/@mediapipe/selfie_segmentation/-/selfie_segmentation-0.1.1675465747.tgz",
+  "packageSha256": "7767b33eaa68990ee06c28bbb89f39a13a47ebb07ff0f1fd4947d9e817bb9bf9",
+  "input": "1 x 256 x 256 x 3, red, green, blue, 0 to 1",
+  "output": "1 x 256 x 256 x 1, how likely each pixel is a person, 0 to 1",
+  "runtime": "desktop/background/src/network.rs (Gelabber's own, MIT)"
+}

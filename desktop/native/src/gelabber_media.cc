@@ -437,6 +437,9 @@ namespace
 	// created from then on.
 	std::mutex strongFilterMutex;
 	std::optional<StrongFilterApi> strongFilterApi;
+	// The same for cameras opened afterwards (gm_set_background_filter).
+	std::mutex backgroundFilterMutex;
+	std::optional<gelabber::BackgroundFilterApi> backgroundFilterApi;
 
 #if defined(WEBRTC_WIN)
 	// libwebrtc leaves Winsock to its embedder, and the network thread's
@@ -673,6 +676,15 @@ void gm_set_strong_filter(const gm_strong_filter* filter)
 		strongFilterApi = StrongFilterApi{ filter->create, filter->reset, filter->process, filter->destroy };
 	else
 		strongFilterApi.reset();
+}
+
+void gm_set_background_filter(const gm_background_filter* filter)
+{
+	std::lock_guard lock(backgroundFilterMutex);
+	if (filter && filter->create && filter->process && filter->destroy)
+		backgroundFilterApi = gelabber::BackgroundFilterApi{ filter->create, filter->process, filter->destroy };
+	else
+		backgroundFilterApi.reset();
 }
 
 void gm_set_log_level(int level)
@@ -1392,10 +1404,15 @@ gm_source* gm_source_new_camera(gm_engine* engine, const char* optionsJson)
 	return guarded<gm_source*>(nullptr, [&]() -> gm_source* {
 		const auto options = optionsJson ? parseJson(optionsJson, "camera options") : json::object();
 		gelabber::CameraOptions camera;
-		camera.device = options.value("device", std::string());
-		camera.width  = options.value("width", 1280);
-		camera.height = options.value("height", 720);
-		camera.fps    = options.value("fps", 30);
+		camera.device     = options.value("device", std::string());
+		camera.width      = options.value("width", 1280);
+		camera.height     = options.value("height", 720);
+		camera.fps        = options.value("fps", 30);
+		camera.background = options.value("background", std::string());
+		{
+			std::lock_guard lock(backgroundFilterMutex);
+			camera.backgroundFilter = backgroundFilterApi;
+		}
 		if (camera.width < 16 || camera.height < 16 || camera.width > 7680 || camera.height > 4320 ||
 		    camera.fps < 1 || camera.fps > 120)
 			throw std::invalid_argument("camera size or rate out of range");

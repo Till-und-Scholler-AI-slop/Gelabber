@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { translate } from "../i18n/catalog.ts";
 import { diagnostics } from "../i18n/catalogs/diagnostics.ts";
-import { fetchVerified, onceWithRetry } from "./audioAssets.ts";
+import { fetchVerified, onceWithRetry } from "./pinnedAssets.ts";
 import {
   clearStrongFailure,
   forgetStrongFallback,
@@ -194,7 +194,7 @@ const ASSET_HASH =
 /** RNNoise, checked and compiled once per page. After a failed load,
  * captures use the browser filters for a while before it is fetched again. */
 const rnnoise = onceWithRetry(async () =>
-  WebAssembly.compile(await fetchVerified("rnnoise.wasm", ASSET_HASH)),
+  WebAssembly.compile(await fetchVerified("audio/rnnoise.wasm", ASSET_HASH)),
 );
 export function resetNoiseModelForTests(): void {
   rnnoise.reset();

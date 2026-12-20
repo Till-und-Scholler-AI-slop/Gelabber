@@ -61,7 +61,7 @@ If the proxy in front instead writes a port into `Host` that the browser does no
   4. Last resort, `GELABBER_TRUSTED_PROXIES=`: every client then shares one window, which one client can use up for all.
 - An empty value (`GELABBER_TRUSTED_PROXIES=`) trusts no proxy, as before v0.7.1.
 
-**Content-Security-Policy.** Since v0.7.1 the web image sends one with the app shell: `script-src 'self' 'wasm-unsafe-eval'` plus the hash of the inline theme script (`'wasm-unsafe-eval'` lets the RNNoise noise suppression compile), `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`, `frame-src https://www.youtube-nocookie.com` and `frame-ancestors 'none'`.
+**Content-Security-Policy.** Since v0.7.1 the web image sends one with the app shell: `script-src 'self' 'wasm-unsafe-eval'` plus the hash of the inline theme script (`'wasm-unsafe-eval'` lets the noise filters and the camera backgrounds compile), `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`, `frame-src https://www.youtube-nocookie.com` and `frame-ancestors 'none'`.
 
 Since v0.8 it also limits where the app may load from and connect to, once the web container knows the MinIO origin. `compose.yaml` hands it `MINIO_PUBLIC_ENDPOINT`, the same value the API signs upload and attachment links with, and the policy then adds:
 

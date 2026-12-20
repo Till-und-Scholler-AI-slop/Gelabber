@@ -1,6 +1,7 @@
 // Cameras through libwebrtc's video capture module (V4L2 on Linux,
 // DirectShow on Windows). The module captures on its own thread and hands
-// over I420 frames; they are adapted to the sinks' wants here.
+// over I420 frames; they are adapted to the sinks' wants here, and pass
+// through the background effect, if one was chosen, before any sink.
 //
 // Device lists and modules are created, started, stopped and destroyed on one
 // thread of their own. DirectShow initialises COM on the thread that creates
@@ -24,6 +25,7 @@
 #include <exception>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -116,7 +118,9 @@ namespace gelabber
 				std::lock_guard lock(mutex);
 				return std::string(R"({"state":")") + (stopped ? "ended" : "live") + R"(","width":)" +
 				       std::to_string(width) + R"(,"height":)" + std::to_string(height) +
-				       R"(,"frames":)" + std::to_string(frames) + "}";
+				       R"(,"frames":)" + std::to_string(frames) + R"(,"background":{"state":")" +
+				       BackgroundStateName(background ? background->State() : BackgroundState::Off) +
+				       R"(","msPerPicture":)" + std::to_string(background ? background->PictureMs() : 0.0) + "}}";
 			}
 
 			~CameraSource() override
@@ -149,6 +153,7 @@ namespace gelabber
 				if (info->GetBestMatchedCapability(id.c_str(), wanted, chosen) < 0)
 					chosen = wanted;
 
+				StartBackground(options);
 				module = webrtc::VideoCaptureFactory::Create(id.c_str());
 				if (!module)
 					throw std::runtime_error("cannot open camera " + id);
@@ -162,6 +167,50 @@ namespace gelabber
 				}
 				RTC_LOG(LS_INFO) << "Camera " << id << ": " << chosen.width << "x" << chosen.height << " @ "
 				                 << chosen.maxFPS;
+			}
+
+			// Camera thread only, before the capture starts.
+			void StartBackground(const CameraOptions& options)
+			{
+				using Filter = BackgroundFilter<webrtc::VideoFrame>;
+				Filter::Hooks hooks;
+				hooks.deliver = [this](const webrtc::VideoFrame& frame) { OnFrame(frame); };
+				std::unique_ptr<Filter> made;
+				if (options.background.empty())
+					made = std::make_unique<Filter>(std::move(hooks));
+				else
+				{
+					if (!options.backgroundFilter)
+						throw std::runtime_error("this core has no background effects");
+					const auto api = *options.backgroundFilter;
+					hooks.render   = [api](void* filter, const webrtc::VideoFrame& frame) {
+						return Render(api, filter, frame);
+					};
+					hooks.ended = [](const std::string& why) {
+						RTC_LOG(LS_WARNING) << "Camera background: " << why;
+					};
+					made = std::make_unique<Filter>(api, options.background, std::move(hooks));
+				}
+				std::lock_guard lock(mutex);
+				background = std::move(made);
+			}
+
+			static std::optional<webrtc::VideoFrame> Render(
+			  const BackgroundFilterApi& api, void* filter, const webrtc::VideoFrame& frame)
+			{
+				const auto from = frame.video_frame_buffer()->ToI420();
+				if (!from)
+					return std::nullopt;
+				const auto to             = webrtc::I420Buffer::Create(from->width(), from->height());
+				const uint8_t* const in[] = { from->DataY(), from->DataU(), from->DataV() };
+				const int inStride[]      = { from->StrideY(), from->StrideU(), from->StrideV() };
+				uint8_t* const out[]      = { to->MutableDataY(), to->MutableDataU(), to->MutableDataV() };
+				const int outStride[]     = { to->StrideY(), to->StrideU(), to->StrideV() };
+				if (api.process(filter, from->width(), from->height(), in, inStride, out, outStride) != 0)
+					return std::nullopt;
+				webrtc::VideoFrame finished(frame);
+				finished.set_video_frame_buffer(to);
+				return finished;
 			}
 
 			// Camera thread only; the module's last reference goes here.
@@ -180,6 +229,9 @@ namespace gelabber
 					running->StopCapture();
 					running->DeRegisterCaptureDataCallback();
 				}
+				// Set once, before the capture started; StateJson still reads it.
+				if (background)
+					background->Stop();
 			}
 
 			void Deliver(const webrtc::VideoFrame& frame)
@@ -212,11 +264,11 @@ namespace gelabber
 					scaled->CropAndScaleFrom(*buffer->ToI420(), cropX, cropY, cropWidth, cropHeight);
 					buffer = scaled;
 				}
-				OnFrame(webrtc::VideoFrame::Builder()
-				          .set_video_frame_buffer(buffer)
-				          .set_timestamp_us(nowUs)
-				          .set_rotation(webrtc::kVideoRotation_0)
-				          .build());
+				background->Push(webrtc::VideoFrame::Builder()
+				                   .set_video_frame_buffer(buffer)
+				                   .set_timestamp_us(nowUs)
+				                   .set_rotation(webrtc::kVideoRotation_0)
+				                   .build());
 			}
 
 			// The module's callback; a member so its OnFrame does not clash
@@ -240,6 +292,8 @@ namespace gelabber
 			int width{ 0 };
 			int height{ 0 };
 			uint64_t frames{ 0 };
+			// Last: its thread delivers through the rest of this source.
+			std::unique_ptr<BackgroundFilter<webrtc::VideoFrame>> background;
 		};
 	} // namespace
 

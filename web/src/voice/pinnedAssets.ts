@@ -1,5 +1,5 @@
-// The pinned files of public/audio: downloaded from this origin, checked
-// against their SHA-256 and loaded once per page.
+// The pinned files of public/audio and public/video: downloaded from this
+// origin, checked against their SHA-256 and loaded once per page.
 import { translate } from "../i18n/catalog.ts";
 import { diagnostics } from "../i18n/catalogs/diagnostics.ts";
 
@@ -54,13 +54,13 @@ async function fetchAsset(url: string): Promise<ArrayBuffer> {
   }
 }
 
-/** `/audio/<name>`, refused unless its SHA-256 is `sha256`. The hash in
- * the URL keeps a cached copy of another version out. */
+/** `/<path>` of this origin, refused unless its SHA-256 is `sha256`. The hash
+ * in the URL keeps a cached copy of another version out. */
 export async function fetchVerified(
-  name: string,
+  path: string,
   sha256: string,
 ): Promise<ArrayBuffer> {
-  const bytes = await fetchAsset(`/audio/${name}?sha256=${sha256}`);
+  const bytes = await fetchAsset(`/${path}?sha256=${sha256}`);
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   const hash = Array.from(new Uint8Array(digest), (byte) =>
     byte.toString(16).padStart(2, "0"),

@@ -240,6 +240,16 @@ crate::strings! {
     media_camera_preview = "Vorschau" | "Preview";
     media_camera_preview_hint = "Nur du siehst dieses Bild."
         | "Only you can see this picture.";
+    /// What is behind one in the own camera's picture (GEL-184).
+    media_camera_background = "Hintergrund" | "Background";
+    media_camera_background_off = "Aus" | "Off";
+    media_camera_background_blur = "Weichzeichnen" | "Blur";
+    media_camera_background_dusk = "Dämmerung" | "Dusk";
+    media_camera_background_sea = "Meer" | "Sea";
+    media_camera_background_forest = "Wald" | "Forest";
+    media_camera_background_sand = "Sand" | "Sand";
+    media_camera_background_hint = "Die anderen sehen nur das fertige Bild. Berechnet wird es auf deinem Gerät."
+        | "The others only see the finished picture. Your device does the work.";
     /// The device setting that has the camera button show the own picture
     /// first.
     media_camera_ask_first = "Vorschau vor dem Einschalten"

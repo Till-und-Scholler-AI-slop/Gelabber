@@ -1936,6 +1936,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "gelabber-background"
+version = "0.24.0"
+
+[[package]]
 name = "gelabber-call"
 version = "0.24.0"
 dependencies = [
@@ -1991,6 +1995,7 @@ version = "0.24.0"
 dependencies = [
  "cmake",
  "deep_filter",
+ "gelabber-background",
  "gelabber-testing",
  "mediasoup",
  "ndarray",
