@@ -1755,6 +1755,13 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 p.screen_mode = if sharp { "sharp" } else { "smooth" }.into();
             }
         });
+        setting_row(ui, texts::media_live_auto_watch(), false, |ui| {
+            let name = texts::media_live_auto_watch();
+            let on = &mut p.auto_watch_lives;
+            let hint = texts::media_live_auto_watch_hint();
+            let switch = switch_line(ui, "auto-watch-lives", hint, on, false);
+            switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, *on, name));
+        });
         setting_row(ui, texts::media_live_share_sound(), false, |ui| {
             // `sharesSourceAudio` where "every application" leaves Gelabber
             // out: unchosen means on, so off is a choice to keep.

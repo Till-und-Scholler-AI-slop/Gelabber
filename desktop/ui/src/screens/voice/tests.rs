@@ -329,6 +329,10 @@ mod live;
 #[path = "tests_go_live.rs"]
 mod go_live;
 
+// The picture of a Live before joining it (GEL-222).
+#[path = "tests_live_preview.rs"]
+mod live_preview;
+
 // "Beitreten" without an audio device (GEL-505).
 #[cfg(all(feature = "media", target_os = "linux"))]
 #[path = "tests_no_audio.rs"]

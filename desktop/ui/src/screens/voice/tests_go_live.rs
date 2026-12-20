@@ -22,7 +22,7 @@ use crate::platform::paths::testing::TempConfig;
 use crate::screens::shell::overlays;
 use crate::setup::Launcher;
 
-const GO_LIVE: &str = "Live gehen";
+pub(super) const GO_LIVE: &str = "Live gehen";
 const END: &str = "Live beenden";
 const REJOIN: &str = "Neu beitreten";
 /// A line only the open Live menu has.
@@ -187,11 +187,11 @@ fn hint(h: &H) -> Option<String> {
 }
 
 /// The voice channel "Wohnzimmer" of the stand-in's server.
-const LOUNGE: &str = "00000000-0000-4000-8000-0000000000c2";
+pub(super) const LOUNGE: &str = "00000000-0000-4000-8000-0000000000c2";
 const MUSIK: &str = "00000000-0000-4000-8000-0000000000c4";
-const JONAS: &str = "00000000-0000-4000-8000-00000000007c";
+pub(super) const JONAS: &str = "00000000-0000-4000-8000-00000000007c";
 
-fn id(text: &str) -> Uuid {
+pub(super) fn id(text: &str) -> Uuid {
     text.parse().expect("an id")
 }
 
@@ -202,7 +202,19 @@ fn channel_page(channel: &str) -> String {
 /// [`workspace`] with Jonas in the server, for a member who may go live
 /// while `may_go_live` says so, and join with `may_join`.
 fn home(may_join: bool, may_go_live: Arc<AtomicBool>) -> FakeApi {
+    home_with(may_join, may_go_live, |_, _| None)
+}
+
+/// [`home`], where `first` answers before it does.
+pub(super) fn home_with(
+    may_join: bool,
+    may_go_live: Arc<AtomicBool>,
+    first: impl Fn(&str, &str) -> Option<Reply> + Send + Sync + 'static,
+) -> FakeApi {
     FakeApi::with_gateway(true, move |method, path, _| {
+        if let Some(reply) = first(method, path) {
+            return Some(reply);
+        }
         if (method, path) == ("GET", "/auth/session") {
             return Some(Reply::json(json!({
                 "user": lena(), "csrf_token": "csrf", "operator": false,
@@ -237,7 +249,7 @@ fn home(may_join: bool, may_go_live: Arc<AtomicBool>) -> FakeApi {
 
 /// The app on #allgemein, with `user` in Wohnzimmer, live or not. Its call counts
 /// the joins and starts none (`Call::count_joins_only`).
-fn open(api: &FakeApi, user: &str, live: bool) -> (Harness<'static, Launcher>, Call) {
+pub(super) fn open(api: &FakeApi, user: &str, live: bool) -> (Harness<'static, Launcher>, Call) {
     let mut h = launcher(api, &channel_page(ALLGEMEIN));
     wait_for(&mut h, "the server and its subscription", |h| {
         h.query_by_label("musik").is_some() && api.gateway.subscribed(HOME, None)
@@ -250,7 +262,7 @@ fn open(api: &FakeApi, user: &str, live: bool) -> (Harness<'static, Launcher>, C
     (h, call)
 }
 
-fn seated(api: &FakeApi, user: &str, live: bool) {
+pub(super) fn seated(api: &FakeApi, user: &str, live: bool) {
     api.gateway
         .push(json!({"op": "sig", "t": "r", "s": HOME, "snap": [
             {"u": user, "c": LOUNGE, "s": live},
@@ -258,7 +270,7 @@ fn seated(api: &FakeApi, user: &str, live: bool) {
 }
 
 /// Where Jonas's or Lena's row under the voice channel lies.
-fn person_row(h: &Harness<'_, Launcher>) -> Option<egui::Rect> {
+pub(super) fn person_row(h: &Harness<'_, Launcher>) -> Option<egui::Rect> {
     [JONAS, LENA].into_iter().find_map(|user| {
         h.ctx
             .read_response(egui::Id::unique(("voice-person", id(LOUNGE), id(user))))
@@ -266,7 +278,7 @@ fn person_row(h: &Harness<'_, Launcher>) -> Option<egui::Rect> {
     })
 }
 
-fn hover_person(h: &mut Harness<'_, Launcher>) {
+pub(super) fn hover_person(h: &mut Harness<'_, Launcher>) {
     let at = person_row(h).expect("the row").center();
     h.hover_at(at);
     h.run_steps(3);
@@ -446,7 +458,7 @@ fn the_bar_while_live_fits_a_narrow_window() {
     }
 }
 
-fn in_lounge(live: bool) -> CallState {
+pub(super) fn in_lounge(live: bool) -> CallState {
     CallState {
         status: CallStatus::Connected,
         server: Some(id(HOME)),

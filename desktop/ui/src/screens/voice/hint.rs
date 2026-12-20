@@ -9,11 +9,12 @@ use egui::{Id, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 use gelabber_i18n::voice as texts;
 use uuid::Uuid;
 
-use super::{session, summary};
+use super::{live_preview, session, summary};
 use crate::app::AppCtx;
 use crate::screens::shell::common::{self, paint_mid};
 use crate::text::{Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
+use crate::widgets::tooltip;
 
 /// One voice channel with people live in it.
 struct Entry {
@@ -76,12 +77,17 @@ struct Pill {
     channel: Uuid,
     others: Vec<Uuid>,
     badge: Block,
+    /// The preview picture of the Live it names first (GEL-222).
+    picture: Option<egui::TextureHandle>,
     link: Block,
     link_text: String,
     title: String,
     action: Option<(Action, Block)>,
     width: f32,
 }
+
+/// The small preview picture, 16:9.
+const PICTURE: egui::Vec2 = vec2(36.0, 20.0);
 
 /// The least width of the pill's link.
 const LINK_MIN: f32 = 20.0;
@@ -167,7 +173,17 @@ fn measure(ui: &Ui, app: &AppCtx, server: Uuid, max_width: f32) -> Option<Pill> 
     let action = action_of(ui.ctx(), app, server, first, allowed, joined)
         .map(|a| (a, Block::single(ui, a.label(), style.weight(650.0), c.text)))
         .filter(|(a, b)| !matches!(a, Action::ToOwn) || bare + action_w(b) + LINK_MIN <= max_width);
-    let fixed = bare + action.as_ref().map_or(0.0, |(_, b)| action_w(b));
+    let mut fixed = bare + action.as_ref().map_or(0.0, |(_, b)| action_w(b));
+    let picture = first.others.first().filter(|_| {
+        let room = fixed + PICTURE.x + 8.0 + LINK_MIN <= max_width;
+        room && !first.own
+    });
+    let picture = picture.and_then(|user| {
+        live_preview::texture(ui.ctx(), app.client, (server, first.channel, *user))
+    });
+    if picture.is_some() {
+        fixed += PICTURE.x + 8.0;
+    }
     let link_max = (max_width - fixed).max(LINK_MIN);
     let link = common::line(ui, &link_text, style, c.text, link_max);
     let width = fixed + link.width();
@@ -176,6 +192,7 @@ fn measure(ui: &Ui, app: &AppCtx, server: Uuid, max_width: f32) -> Option<Pill> 
         others: first.others.clone(),
         title,
         badge,
+        picture,
         link,
         link_text,
         action,
@@ -209,6 +226,15 @@ fn paint_pill(ui: &mut Ui, app: &mut AppCtx, server: Uuid, pill: Pill, x: f32, m
     painter.rect_filled(b, corner(9.0), c.live);
     paint_mid(&painter, &pill.badge, b.left() + 6.0, mid);
     cx = b.right() + 8.0;
+    if let Some(picture) = &pill.picture {
+        let at = Rect::from_min_size(pos2(cx, mid - PICTURE.y / 2.0), PICTURE);
+        live_preview::cover(&painter, at, 4.0, picture);
+        let id = Id::unique(("live-pill-picture", server));
+        if tooltip::hovered(&ui.interact(at, id, egui::Sense::hover())) {
+            live_preview::card(ui.ctx(), at, picture);
+        }
+        cx = at.right() + 8.0;
+    }
     let link_rect = Rect::from_min_size(pos2(cx, mid - 9.0), vec2(pill.link.width(), 18.0));
     let response = common::click(ui, link_rect, Id::unique(("live-pill-link", server)));
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, &pill.link_text));

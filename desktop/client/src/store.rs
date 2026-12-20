@@ -7,6 +7,7 @@ mod arrivals;
 mod badges;
 mod history;
 mod live;
+mod live_previews;
 mod mentions;
 mod operator;
 mod outgoing;
@@ -20,6 +21,8 @@ pub use active_calls::{ActiveCall, ActiveRow, CallPerson, PersonCall, fresh_rows
 pub use arrivals::Arrivals;
 pub use history::{ChannelMessages, excerpt};
 pub use live::{LIVE_NOTICE_COOLDOWN_MS, LIVE_ROSTER_GRACE_MS, LiveStart, LiveStarts};
+pub(crate) use live_previews::LiveKey;
+pub use live_previews::{LivePicture, PREVIEW_KEPT};
 pub use mentions::{MentionRead, Mentions};
 pub use operator::OperatorArrival;
 pub use outgoing::{
@@ -485,6 +488,10 @@ pub struct State {
     pub voice: HashMap<Uuid, HashMap<Uuid, VoiceOccupant>>,
     /// server → channel → users who are live, in the order they went live.
     pub live: HashMap<Uuid, HashMap<Uuid, Vec<Uuid>>>,
+    /// server → (channel, who is live) → when their Live there began, on the
+    /// server's clock (ms); only what a roster told (`ls`).
+    pub(crate) live_since: HashMap<Uuid, HashMap<(Uuid, Uuid), u64>>,
+    pub(crate) live_previews: live_previews::LivePreviews,
     /// server → channel → watcher → the owners whose Live they watch there
     /// (`sig t:"w"`). Per channel, as the web keeps it: the gateway sends
     /// each room's set, and one person's seats can sit in two rooms.
@@ -1185,6 +1192,8 @@ impl State {
         self.presence.remove(&server);
         self.voice.remove(&server);
         self.live.remove(&server);
+        let began = self.live_since.remove(&server).unwrap_or_default();
+        self.lives_told(server, &began);
         self.watches.remove(&server);
         self.calls.remove(&server);
         if self.view.server == Some(server) {

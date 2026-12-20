@@ -89,6 +89,7 @@ impl Client {
                 self.write(|s| {
                     s.notifiers = Notifiers::default();
                     s.session_end_said = None;
+                    s.live_previews_missed();
                 });
                 let this = self.clone();
                 self.spawn(async move { this.reload_presence_mode().await });
@@ -177,6 +178,12 @@ impl Client {
             GatewayEvent::SessionEnded(reason) => {
                 self.write(|s| s.session_end_said = Some(SessionEnd::parse(&reason)));
             }
+            ref event @ GatewayEvent::LivePreviews(offered) => {
+                if self.with_state(|s| s.live_previews_offered()) != offered {
+                    self.write(|s| s.offer_live_previews(offered));
+                    self.voice_hook(event);
+                }
+            }
             GatewayEvent::Frame(frame) => {
                 let voice = match &frame {
                     // A refused channel status or room seat leaves the call
@@ -219,6 +226,9 @@ impl Client {
             }
             ServerFrame::VoiceStatus { s, c, text } => {
                 self.write(|st| st.apply_voice_status(s, c, text));
+            }
+            ServerFrame::LivePreview { s, c, u, n } => {
+                self.write(|st| st.apply_live_preview((s, c, u), n));
             }
             ServerFrame::Err { e, r, .. } if r.as_deref() == Some(VOICE_STATUS) => {
                 use gelabber_i18n::voice;
