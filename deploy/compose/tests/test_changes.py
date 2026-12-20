@@ -51,6 +51,10 @@ class Areas(unittest.TestCase):
     def test_emoji_data_concerns_web_too(self):
         self.assertIn('web', changes.areas(['backend/shared/data/emoji-18.0.json']))
 
+    def test_the_camera_backgrounds_concern_web_too(self):
+        # The web client's WASM is built from the desktop's crate (GEL-184).
+        self.assertTrue({'web', 'desktop', 'desktop-core'} <= changes.areas(['desktop/background/src/lib.rs']))
+
     def test_a_github_file_starts_the_areas_whose_jobs_it_runs(self):
         # GEL-390: before, any change under .github/ started every area.
         for path, expected in (
@@ -196,6 +200,7 @@ class CoreTests(unittest.TestCase):
 
     def test_each_input_starts_them(self):
         for path in ('desktop/core/src/lib.rs', 'desktop/core/build.rs', 'desktop/core/tests/voice.rs',
+                     'desktop/background/src/lib.rs',
                      'desktop/native/libwebrtc.env', 'desktop/native/windows-build.env',
                      'desktop/native/scripts/fake-desktop-session.sh', 'desktop/testing/src/lib.rs',
                      'desktop/Cargo.toml', 'desktop/Cargo.lock', 'desktop/.config/nextest.toml',
