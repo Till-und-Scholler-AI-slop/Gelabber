@@ -13,6 +13,9 @@ pub mod background;
 mod ffi;
 pub mod opus;
 pub mod strong_filter;
+mod video_decoder;
+
+pub use video_decoder::{VideoCodec, VideoDecoder};
 
 /// C ABI version of the native core this crate was written against.
 pub const ABI_VERSION: u32 = ffi::GM_ABI_VERSION;
@@ -1003,8 +1006,8 @@ unsafe extern "C" fn test_sink_trampoline(
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sink(raw, processed)));
 }
 
-/// Receives a video consumer's decoded frames on a decoder thread, or a
-/// local video source's frames on its capture thread.
+/// Receives a video consumer's decoded frames on a decoder thread, a local
+/// video source's frames on its capture thread, or a [`VideoDecoder`]'s.
 pub type VideoSink = Box<dyn FnMut(&VideoFrame<'_>) + Send>;
 
 /// What a video sink gets at most; `0` leaves a value unlimited. A picture

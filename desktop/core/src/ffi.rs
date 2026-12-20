@@ -3,7 +3,7 @@
 
 use std::os::raw::{c_char, c_int, c_void};
 
-pub const GM_ABI_VERSION: u32 = 16;
+pub const GM_ABI_VERSION: u32 = 17;
 
 /// `GM_ERROR_NO_AUDIO_DEVICE`: gm_last_error() after gm_engine_new when the
 /// platform's audio device module cannot start.
@@ -68,6 +68,10 @@ pub struct gm_opus_encoder {
 }
 #[repr(C)]
 pub struct gm_opus_decoder {
+    _private: [u8; 0],
+}
+#[repr(C)]
+pub struct gm_video_decoder {
     _private: [u8; 0],
 }
 
@@ -179,6 +183,21 @@ unsafe extern "C" {
         max_count: c_int,
     ) -> c_int;
     pub fn gm_opus_decoder_reset(decoder: *mut gm_opus_decoder) -> c_int;
+
+    pub fn gm_video_decoder_new(
+        codec: *const c_char,
+        limits: *const gm_video_sink_limits,
+        sink: gm_video_frame_fn,
+        user: *mut c_void,
+    ) -> *mut gm_video_decoder;
+    pub fn gm_video_decoder_decode(
+        decoder: *mut gm_video_decoder,
+        data: *const u8,
+        size: usize,
+        timestamp_us: i64,
+        keyframe: c_int,
+    ) -> c_int;
+    pub fn gm_video_decoder_free(decoder: *mut gm_video_decoder);
 
     pub fn gm_device_new(engine: *mut gm_engine) -> *mut gm_device;
     pub fn gm_device_free(device: *mut gm_device);
