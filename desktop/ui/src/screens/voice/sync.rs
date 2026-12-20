@@ -19,6 +19,7 @@ pub fn settings(p: &Prefs) -> CallSettings {
         input: p.audio_input_id.clone(),
         output: p.audio_output_id.clone(),
         camera: p.video_input_id.clone(),
+        camera_background: p.camera_background.clone(),
         output_volume: p.output_volume,
         stream_volume: p.source_audio_volume,
         stream_muted: p.source_audio_muted,
@@ -53,6 +54,9 @@ pub fn sync(ctx: &egui::Context, call: &Call, toasts: &mut Toasts, signed_in: bo
     for text in call.take_notices() {
         toasts.error(text);
     }
+    if let Some(problem) = call.take_camera_off_for_background() {
+        toasts.camera_off_for_background(problem);
+    }
     if !signed_in {
         if call.with_state(|s| s.channel.is_some()) {
             call.leave();
@@ -62,6 +66,16 @@ pub fn sync(ctx: &egui::Context, call: &Call, toasts: &mut Toasts, signed_in: bo
             call.stop_mic_test();
         }
         call.preview_camera(false);
+    }
+}
+
+/// The camera again, without the background effect that took it off air
+/// (GEL-184). The call follows the setting before the camera opens.
+pub fn camera_without_background(ctx: &egui::Context, call: &Call) {
+    prefs::update(ctx, |p| p.camera_background = "off".into());
+    call.set_settings(settings(&prefs::get(ctx)));
+    if call.with_state(|s| s.channel.is_some() && !s.camera) {
+        call.set_camera(true);
     }
 }
 

@@ -8,8 +8,8 @@ use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 use gelabber_call::fakes::{FakeMicrophone, FakeSpeakers};
 use gelabber_call::{
-    CallState, CameraPreview, Device, Devices, MicStatus, MicTest, MicTestPhase, MicTestUse,
-    VideoKey,
+    BackgroundProblem, CallState, CameraPreview, Device, Devices, MicStatus, MicTest, MicTestPhase,
+    MicTestUse, VideoKey,
 };
 
 use super::drawn::{H, bar, harness, in_sofa, offline};
@@ -17,7 +17,8 @@ use crate::app::testkit::eventually;
 use crate::platform::inhibit;
 use crate::platform::paths::testing::TempConfig;
 use crate::screens::settings::{media, prefs};
-use crate::screens::voice::{dialogs, video};
+use crate::screens::voice::{dialogs, sync, video};
+use crate::toasts::Acted;
 
 const CAMERA: &str = "Kamera";
 const PICTURE: &str = "Vorschau deiner Kamera";
@@ -284,4 +285,62 @@ fn the_settings_preview_the_camera_while_they_are_open() {
     call.set_state(state(true));
     h.run_steps(4);
     assert_eq!(call.camera_preview(), CameraPreview::Off, "the call has it");
+}
+
+/// GEL-184: an effect that cannot run here took the camera off air. The
+/// notice says why and turns the camera on again without it, and the
+/// settings say so while the effect is chosen.
+#[test]
+fn a_background_too_slow_for_the_device_says_so_and_offers_the_camera_without_it() {
+    const SLOW: &str = "Dieses Gerät ist zu langsam für den Hintergrund der Kamera.";
+    let _config = TempConfig::new("camera-background-slow");
+    let (client, call) = offline();
+    call.set_state(in_sofa(MicStatus::Live));
+    let mut form = media::State::default();
+    let toasts = std::cell::RefCell::new(crate::toasts::Toasts::default());
+    let mut h = harness(client, call.clone(), move |ui, app| {
+        sync::sync(ui.ctx(), app.call, &mut toasts.borrow_mut(), true);
+        media::video(ui, app, &mut form);
+        if toasts.borrow_mut().show(ui, true) == Some(Acted::CameraWithoutBackground) {
+            sync::camera_without_background(ui.ctx(), app.call);
+        }
+    });
+    prefs::update(&h.ctx, |p| p.camera_background = "blur".into());
+    h.run_steps(4);
+    assert_eq!(call.settings().camera_background, "blur");
+    h.get_by_label("Die anderen sehen nur das fertige Bild. Berechnet wird es auf deinem Gerät.");
+
+    call.end_background(BackgroundProblem::Slow, true);
+    h.run_steps(4);
+    h.get_by_label(SLOW);
+    h.get_by_label(&format!("Deine Kamera ist aus. {SLOW}"));
+    h.get_by_role_and_label(Role::Button, "Ohne Effekt einschalten")
+        .click();
+    h.run_steps(4);
+    assert_eq!(prefs::get(&h.ctx).camera_background, "off");
+    assert_eq!(call.settings().camera_background, "off");
+    assert_eq!(call.camera_presses(), [true]);
+    assert!(h.query_by_label(SLOW).is_none());
+}
+
+/// The question before the camera goes on air: a background that does not
+/// work can be turned off there.
+#[test]
+fn a_failed_background_is_turned_off_in_the_question() {
+    let _config = TempConfig::new("camera-background-question");
+    let (mut h, call) = in_call();
+    click(&mut h, CAMERA);
+    let why = "Die Kamera ist nicht verfügbar.";
+    call.set_camera_preview(CameraPreview::Failed(why.into()));
+    h.run_steps(4);
+    let off = "Hintergrund ausschalten";
+    assert!(h.query_by_label(off).is_none(), "another reason");
+
+    prefs::update(&h.ctx, |p| p.camera_background = "sea".into());
+    call.set_settings(sync::settings(&prefs::get(&h.ctx)));
+    call.end_background(BackgroundProblem::Failed, false);
+    h.run_steps(4);
+    click(&mut h, off);
+    assert_eq!(prefs::get(&h.ctx).camera_background, "off");
+    assert!(call.camera_presses().is_empty(), "nothing on air yet");
 }

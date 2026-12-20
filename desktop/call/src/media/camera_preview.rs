@@ -5,13 +5,13 @@
 //! change after the other, so a camera that opens only once is let go of
 //! before it opens again.
 
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Weak};
 
 use gelabber_media_core as core;
 use parking_lot::Mutex;
 
-use super::{capture_camera, frame_sink, limits, sink_request};
+use super::{BACKGROUND_POLL, background_fares, capture_camera, frame_sink, limits, sink_request};
 use crate::{CallSettings, CameraPreview, Inner, VideoKey, VideoRequest, logic};
 
 const KEY: VideoKey = VideoKey::CAMERA_PREVIEW;
@@ -21,6 +21,7 @@ const KEY: VideoKey = VideoKey::CAMERA_PREVIEW;
 struct Want {
     device: String,
     profile: String,
+    background: String,
 }
 
 impl Want {
@@ -28,6 +29,7 @@ impl Want {
         Self {
             device: settings.camera.clone(),
             profile: settings.camera_profile.clone(),
+            background: settings.camera_background.clone(),
         }
     }
 }
@@ -68,7 +70,7 @@ pub(crate) fn set(inner: &Arc<Inner>, on: bool) {
     });
 }
 
-/// Another camera or quality was chosen.
+/// Another camera, quality or background was chosen.
 pub(crate) fn settings_changed(inner: &Arc<Inner>) {
     if inner.media.preview.wanted.lock().is_some() {
         set(inner, true);
@@ -76,7 +78,7 @@ pub(crate) fn settings_changed(inner: &Arc<Inner>) {
 }
 
 /// The running capture for the call, which releases it from now on; `None`
-/// when there is none of the camera and quality chosen now.
+/// when there is none of the camera, quality and background chosen now.
 pub(crate) fn take(inner: &Inner) -> Option<core::Source> {
     let preview = &inner.media.preview;
     let mut wanted = preview.wanted.lock();
@@ -119,7 +121,7 @@ fn follow(inner: &Arc<Inner>) {
     let opened = inner.media.engine().and_then(|engine| {
         let size = logic::capture_size(false, &want.profile);
         let fake = crate::fake_media();
-        capture_camera(&engine, &want.device, size, fake)
+        capture_camera(&engine, &want.device, &want.background, size, fake)
     });
     // Chosen anew meanwhile: the change waits for its turn behind this one.
     let wanted = preview.wanted.lock();
@@ -132,6 +134,10 @@ fn follow(inner: &Arc<Inner>) {
             let sink = frame_sink(&Arc::downgrade(inner), KEY, frames.clone());
             let _ = source.set_video_sink_limits(limits(sink_request(inner, KEY)));
             let _ = source.set_video_sink(Some(sink));
+            if want.background != "off" {
+                let (call, frames) = (Arc::downgrade(inner), frames.clone());
+                inner.runtime().spawn(watch(call, frames));
+            }
             *preview.running.lock() = Some(Running {
                 want,
                 source,
@@ -144,6 +150,35 @@ fn follow(inner: &Arc<Inner>) {
             let why = logic::camera_unavailable().to_owned();
             inner.set_camera_preview(CameraPreview::Failed(why));
         }
+    }
+}
+
+/// Ends the preview whose sink has the flag `frames` when its background
+/// effect ended; the picture stopped by itself then.
+async fn watch(call: Weak<Inner>, frames: Arc<AtomicBool>) {
+    loop {
+        tokio::time::sleep(BACKGROUND_POLL).await;
+        let Some(inner) = call.upgrade() else { return };
+        let problem = {
+            let mut running = inner.media.preview.running.lock();
+            let Some(this) = running.as_ref().filter(|r| Arc::ptr_eq(&r.frames, &frames)) else {
+                drop(running);
+                return crate::release_elsewhere(inner);
+            };
+            let problem = background_fares(&inner, &this.source, &this.want.background);
+            problem.map(|problem| (problem, running.take()))
+        };
+        if let Some((problem, ended)) = problem {
+            inner.close_sink(KEY, &frames);
+            inner.set_camera_preview(CameraPreview::Failed(problem.text().to_owned()));
+            // Stopping a capture waits for its threads.
+            std::thread::spawn(move || {
+                drop(ended);
+                drop(inner);
+            });
+            return;
+        }
+        crate::release_elsewhere(inner);
     }
 }
 

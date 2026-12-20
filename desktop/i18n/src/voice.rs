@@ -65,6 +65,8 @@ crate::strings! {
         | "Preview of your camera";
     camera_preview_starting = "Die Kamera startet …"
         | "The camera is starting…";
+    camera_preview_no_background = "Hintergrund ausschalten"
+        | "Turn background off";
     camera_preview_dont_ask = "Nicht mehr fragen"
         | "Don’t ask again";
     mic_none = "Kein Mikrofon"
@@ -493,6 +495,22 @@ pub fn percent(percent: &str) -> String {
     match get() {
         Locale::De => format!("{percent} %"),
         Locale::En => format!("{percent}%"),
+    }
+}
+
+/// The camera went off rather than show the room (GEL-184); the notice
+/// offers [`camera_without_background`].
+pub fn camera_off_for_background(reason: &str) -> String {
+    match get() {
+        Locale::De => format!("Deine Kamera ist aus. {reason}"),
+        Locale::En => format!("Your camera is off. {reason}"),
+    }
+}
+
+pub fn camera_without_background() -> &'static str {
+    match get() {
+        Locale::De => "Ohne Effekt einschalten",
+        Locale::En => "Turn on without effect",
     }
 }
 
