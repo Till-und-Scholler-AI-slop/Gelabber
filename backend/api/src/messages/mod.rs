@@ -44,6 +44,16 @@ macro_rules! message_columns {
     };
 }
 
+/// SQL: when a message written now to channel `$1` was sent, for a caller
+/// that holds the channel's lock. After its last one: the order is by
+/// `(created_at, id)`, and the clock of the host may step back (GEL-676).
+macro_rules! sent_now {
+    () => {
+        "GREATEST(clock_timestamp(), (SELECT max(created_at) + interval '1 microsecond' \
+                                      FROM messages WHERE channel_id = $1))"
+    };
+}
+
 pub mod bookmarks;
 pub(crate) mod forwards;
 mod inbox;
@@ -808,10 +818,12 @@ async fn send_message(
         .as_ref()
         .is_some_and(|source| source.suppress_embeds);
     let row = sqlx::query_as::<_, MessageInsert>(
-        "INSERT INTO messages (channel_id, author_id, content, gif, mentions, mentions_everyone, reply_to, here_users, sender_only, hidden_mentions, client_nonce, mention_roles, reply_mention, \
-              forward_channel_id, forward_message_id, forward_created_at, suppress_embeds) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) \
-         RETURNING id, channel_id, content, created_at, edited_at, revision, created_order, gif, mentions, hidden_mentions, mentions_everyone, mention_roles",
+        concat!(
+            "INSERT INTO messages (channel_id, author_id, content, gif, mentions, mentions_everyone, reply_to, here_users, sender_only, hidden_mentions, client_nonce, mention_roles, reply_mention, \
+                  forward_channel_id, forward_message_id, forward_created_at, suppress_embeds, created_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, ", sent_now!(), ") \
+             RETURNING id, channel_id, content, created_at, edited_at, revision, created_order, gif, mentions, hidden_mentions, mentions_everyone, mention_roles"
+        ),
     )
     .bind(channel_id)
     .bind(user.id)

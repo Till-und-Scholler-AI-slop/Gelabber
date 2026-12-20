@@ -469,10 +469,12 @@ async fn close(
     let hidden = message.sender_only
         || crate::blocks::in_dm(&mut *tx, message.channel_id, message.author.id).await?
             == Block::Theirs;
-    let line_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO messages (channel_id, author_id, content, reply_to, sender_only, system) \
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
-    )
+    let line_id: Uuid = sqlx::query_scalar(concat!(
+        "INSERT INTO messages (channel_id, author_id, content, reply_to, sender_only, system, created_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, ",
+        sent_now!(),
+        ") RETURNING id",
+    ))
     .bind(message.channel_id)
     .bind(message.author.id)
     .bind(line.plain())
