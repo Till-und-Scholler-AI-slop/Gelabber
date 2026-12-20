@@ -967,6 +967,17 @@ pub fn attachment_uploading(percent: u8) -> String {
     }
 }
 
+/// "Wird geladen … {percent} %", a file fetched to open in another program
+/// (GEL-271); "Wird geladen …" while its size is unknown.
+pub fn attachment_loading(percent: Option<u8>) -> String {
+    match (get(), percent) {
+        (Locale::De, Some(percent)) => format!("Wird geladen … {percent} %"),
+        (Locale::De, None) => "Wird geladen …".to_owned(),
+        (Locale::En, Some(percent)) => format!("Loading … {percent} %"),
+        (Locale::En, None) => "Loading …".to_owned(),
+    }
+}
+
 /// "{name} vergrößern", a picture's accessible name.
 pub fn attachment_enlarge_label(name: &str) -> String {
     match get() {

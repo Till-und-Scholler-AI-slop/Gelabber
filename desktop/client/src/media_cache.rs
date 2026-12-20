@@ -86,6 +86,7 @@ impl MediaCache {
         *self.shared.folder.write() = Some(folder);
     }
 
+    /// Where the files go; none until it is set.
     pub fn folder(&self) -> Option<PathBuf> {
         self.shared.folder.read().clone()
     }

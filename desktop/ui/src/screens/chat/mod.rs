@@ -1614,6 +1614,8 @@ mod tests_links;
 #[cfg(test)]
 mod tests_moderation;
 #[cfg(test)]
+mod tests_open;
+#[cfg(test)]
 mod tests_pins;
 #[cfg(test)]
 mod tests_polls;

@@ -341,6 +341,9 @@ pub(super) fn row_action(
             attachments::MediaAction::Download { url, name } => {
                 attachments::download(ui.ctx(), client, &url, &name);
             }
+            attachments::MediaAction::OpenOutside { id, name } => {
+                attachments::open_outside(ui.ctx(), client, id, &name);
+            }
             attachments::MediaAction::Audio(id, action) => player::run(app.call, id, action),
             attachments::MediaAction::ExpandText(id, on) => text_file::expand(ui.ctx(), id, on),
             attachments::MediaAction::OpenText(att) => {

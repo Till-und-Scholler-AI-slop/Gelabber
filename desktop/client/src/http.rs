@@ -1162,7 +1162,7 @@ impl Http {
     }
 
     /// Streams a resource of the own origin (the data export, an
-    /// attachment) into the file at `path`, at most `kind`'s cap, without
+    /// attachment) into the file `target`, at most `kind`'s cap, without
     /// holding it in memory as [`Self::bytes`] would; `progress` hears of
     /// each piece written. A redirect to the object store is followed. The
     /// bytes go to a hidden partial file next to `target` first and replace
