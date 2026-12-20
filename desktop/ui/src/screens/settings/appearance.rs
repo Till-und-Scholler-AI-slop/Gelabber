@@ -336,7 +336,8 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     let mut p = prefs::get(ui.ctx());
     let before = p.clone();
     controls::group_legend(ui, texts::appearance_view(), Some(Scope::Device));
-    // Stacked row: label, hint, chips.
+    // Stacked row: label, hint, the select and, in a narrow window, which
+    // size it draws meanwhile.
     let row_top = ui.cursor().min;
     ui.add_space(12.0);
     controls::paint(
@@ -355,13 +356,37 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         c.muted,
     );
     ui.add_space(18.0 + 10.0);
-    let labels: Vec<&str> = UiScale::ALL.iter().map(|s| s.label()).collect();
-    let current = UiScale::ALL
+    let options: Vec<(String, String)> = UiScale::ALL
         .iter()
-        .position(|s| *s == p.ui_scale)
-        .unwrap_or(0);
-    if let Some(i) = controls::chips(ui, "ui-scale", &labels, current, 32.0, None) {
-        p.ui_scale = UiScale::ALL[i];
+        .map(|s| (s.key().to_owned(), s.label().to_owned()))
+        .collect();
+    // As wide as the longest step, as the web's select in a stacked row.
+    let widest = UiScale::ALL
+        .iter()
+        .map(|s| Block::single(ui, s.label(), text::BODY, c.text).width())
+        .fold(0.0, f32::max);
+    let mut key = p.ui_scale.key().to_owned();
+    let name = texts::appearance_text_size();
+    if controls::column(ui, widest + 12.0 + 34.0, |ui| {
+        controls::select_named(ui, "ui-scale", Some(name), &options, &mut key)
+    }) {
+        p.ui_scale = UiScale::parse(&key);
+    }
+    let drawn = prefs::drawn_scale(ui.ctx(), &p);
+    if drawn != p.ui_scale {
+        ui.add_space(10.0);
+        let said = super::text_size::said(p.ui_scale, drawn);
+        let w = ui.available_width();
+        let id = "gelabber-text-size-narrow";
+        controls::read_paragraph(
+            ui,
+            id,
+            egui::Role::Status,
+            &said,
+            controls::HINT,
+            c.muted,
+            w,
+        );
     }
     ui.add_space(12.0);
     let bottom = ui.cursor().min.y;
@@ -791,9 +816,9 @@ mod tab_tests {
     }
 
     /// The area's heading holds the focus on arrival, then the controls
-    /// are named Tab stops, each radio group once (the checked radio, the
-    /// chosen chip), as the browser has them; the radio marks inside the
-    /// cards used to swallow the Tab after the first card.
+    /// are named Tab stops, each radio group once (the checked radio), as
+    /// the browser has them; the radio marks inside the cards used to
+    /// swallow the Tab after the first card.
     #[test]
     fn tab_reaches_every_control_once() {
         let _config = TempConfig::new("appearance-tab");
@@ -821,7 +846,7 @@ mod tab_tests {
                 "Deutsch",
                 "Dunkel",
                 "Weitere Themes",
-                "Normal (100 %)",
+                "Textgröße",
                 "Kompakte Sprachkanäle",
                 "Teilnehmernamen immer anzeigen",
                 "Bewegung reduzieren"

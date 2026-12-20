@@ -37,6 +37,8 @@ struct Toast {
     /// Buttons such as "Ansehen": each label and what it does, in reading
     /// order.
     actions: Vec<(String, Action)>,
+    /// The text size after Strg+Plus and its like, replaced by the next.
+    text_size: bool,
 }
 
 /// What a toast's button does.
@@ -244,6 +246,19 @@ impl Toasts {
         );
     }
 
+    /// The text size after Strg+Plus, Strg+Minus or Strg+0 (GEL-259): one
+    /// toast, the newest size in place of the one before.
+    pub fn text_size(&mut self, text: String) {
+        self.items.retain(|t| !t.text_size);
+        let next = self.next;
+        self.push(text, false, Vec::new());
+        if self.next != next
+            && let Some(toast) = self.items.last_mut()
+        {
+            toast.text_size = true;
+        }
+    }
+
     /// The notices queued on the context since the last pass
     /// ([`crate::platform::files::notice`]): where a save went or why not,
     /// a link the system could not open.
@@ -349,6 +364,7 @@ impl Toasts {
             hover: false,
             focus: false,
             actions,
+            text_size: false,
         });
     }
 

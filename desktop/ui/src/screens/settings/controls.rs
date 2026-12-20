@@ -145,8 +145,10 @@ pub fn place<R>(ui: &mut Ui, builder: UiBuilder, content: impl FnOnce(&mut Ui) -
     content(&mut child)
 }
 
-/// A child column `width` wide at the cursor; the cursor moves past it.
+/// A child column `width` wide at the cursor, at most as wide as what is
+/// left (a narrow window, a large text size); the cursor moves past it.
 pub fn column<R>(ui: &mut Ui, width: f32, content: impl FnOnce(&mut Ui) -> R) -> R {
+    let width = width.min(ui.available_width());
     let rect = Rect::from_min_size(ui.cursor().min, vec2(width, f32::INFINITY));
     let mut child = ui.new_child(
         UiBuilder::new()
@@ -1627,6 +1629,22 @@ pub fn action_row_buttons(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A form's column (Servereinstellungen' 560) stays inside a page that
+    /// a large text size made narrower, so its fields wrap and fit.
+    #[test]
+    fn a_column_is_no_wider_than_its_page() {
+        let ctx = egui::Context::default();
+        let mut width = 0.0;
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let page = Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 400.0));
+            let mut page = ui.new_child(UiBuilder::new().max_rect(page));
+            width = column(&mut page, 560.0, |ui| ui.available_width());
+        })
+        .textures_delta
+        .clear();
+        assert_eq!(width, 300.0);
+    }
 
     /// A plain success line goes after 4 s; one with an action keeps it
     /// for the time it asked for, then goes too. An error stays.

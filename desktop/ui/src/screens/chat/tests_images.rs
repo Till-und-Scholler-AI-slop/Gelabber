@@ -180,3 +180,31 @@ fn the_viewer_names_the_sender_copies_and_jumps_to_the_message() {
     });
     wait_for_label(&mut harness, "Vom Wochenende");
 }
+
+/// The viewer's picture's width in points.
+fn picture_width(h: &egui_kittest::Harness<'_, Launcher>) -> Option<f32> {
+    let node = h.query_by_role_and_label(Role::Image, "strand.png")?;
+    Some(node.rect().width())
+}
+
+/// GEL-259: + zooms the picture in the viewer; with Strg it is the
+/// window's text size, and the picture keeps its zoom.
+#[test]
+fn strg_plus_in_the_viewer_is_the_text_size_not_the_pictures_zoom() {
+    let _config = TempConfig::new("images-viewer-text-size");
+    let api = api();
+    let mut harness = open(&api);
+    click(&mut harness, "strand.png vergrößern");
+    wait_for(&mut harness, "the picture", |h| picture_width(h).is_some());
+    let fitted = picture_width(&harness).expect("the picture");
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Plus);
+    harness.run_steps(3);
+    assert_eq!(harness.ctx.zoom_factor(), 1.125);
+    let shown = picture_width(&harness).expect("the picture");
+    assert!((shown - fitted).abs() < 0.5, "{fitted} → {shown}");
+    harness.key_press(egui::Key::Plus);
+    harness.run_steps(3);
+    let zoomed = picture_width(&harness).expect("the picture");
+    assert!(zoomed > fitted * 1.2, "{fitted} → {zoomed}");
+    assert_eq!(harness.ctx.zoom_factor(), 1.125);
+}

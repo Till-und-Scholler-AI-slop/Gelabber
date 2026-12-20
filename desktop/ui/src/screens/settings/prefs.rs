@@ -12,48 +12,106 @@ use gelabber_call::{SoundGroup, SoundGroups};
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
-/// `UI_SCALES` of interface/preferences.ts.
+/// `UI_SCALES` of interface/preferences.ts: the text sizes, smallest
+/// first. The stored keys of 100, 112.5 and 125 % are their old names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum UiScale {
+    Percent75,
+    Percent90,
     #[default]
     Compact,
     Standard,
     Large,
+    Percent150,
+    Percent175,
+    Percent200,
 }
 
+/// The width in points at 100 % that a text size above 125 % leaves at
+/// least (GEL-259): a narrower window draws a smaller step.
+pub const NARROWEST: f32 = 320.0;
+
 impl UiScale {
-    pub const ALL: [UiScale; 3] = [Self::Compact, Self::Standard, Self::Large];
+    pub const ALL: [UiScale; 8] = [
+        Self::Percent75,
+        Self::Percent90,
+        Self::Compact,
+        Self::Standard,
+        Self::Large,
+        Self::Percent150,
+        Self::Percent175,
+        Self::Percent200,
+    ];
 
     pub fn factor(self) -> f32 {
         match self {
+            Self::Percent75 => 0.75,
+            Self::Percent90 => 0.9,
             Self::Compact => 1.0,
             Self::Standard => 1.125,
             Self::Large => 1.25,
+            Self::Percent150 => 1.5,
+            Self::Percent175 => 1.75,
+            Self::Percent200 => 2.0,
         }
     }
 
     pub fn label(self) -> &'static str {
+        use gelabber_i18n::settings as texts;
         match self {
-            Self::Compact => gelabber_i18n::settings::appearance_scale_compact(),
-            Self::Standard => gelabber_i18n::settings::appearance_scale_standard(),
-            Self::Large => gelabber_i18n::settings::appearance_scale_large(),
+            Self::Percent75 => texts::appearance_scale_75(),
+            Self::Percent90 => texts::appearance_scale_90(),
+            Self::Compact => texts::appearance_scale_compact(),
+            Self::Standard => texts::appearance_scale_standard(),
+            Self::Large => texts::appearance_scale_large(),
+            Self::Percent150 => texts::appearance_scale_150(),
+            Self::Percent175 => texts::appearance_scale_175(),
+            Self::Percent200 => texts::appearance_scale_200(),
         }
     }
 
-    fn key(self) -> &'static str {
+    pub(crate) fn key(self) -> &'static str {
         match self {
+            Self::Percent75 => "75",
+            Self::Percent90 => "90",
             Self::Compact => "compact",
             Self::Standard => "standard",
             Self::Large => "large",
+            Self::Percent150 => "150",
+            Self::Percent175 => "175",
+            Self::Percent200 => "200",
         }
     }
 
-    fn parse(s: &str) -> Self {
-        match s {
-            "standard" => Self::Standard,
-            "large" => Self::Large,
-            _ => Self::Compact,
-        }
+    pub(crate) fn parse(s: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|scale| scale.key() == s)
+            .unwrap_or_default()
+    }
+
+    /// The next step up, `None` at 200 %.
+    pub fn larger(self) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.factor() > self.factor())
+    }
+
+    /// The next step down, `None` at 75 %.
+    pub fn smaller(self) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .rev()
+            .find(|s| s.factor() < self.factor())
+    }
+
+    /// The step a window `width` points wide at 100 % draws for this
+    /// chosen size: the largest up to it that is 125 % or smaller, or
+    /// leaves [`NARROWEST`] points.
+    pub fn drawn(self, width: f32) -> Self {
+        Self::ALL
+            .into_iter()
+            .filter(|s| s.factor() <= self.factor())
+            .rfind(|s| s.factor() <= 1.25 || width / s.factor() >= NARROWEST)
+            .unwrap_or(self)
     }
 }
 
@@ -687,10 +745,26 @@ pub fn show_locale(ctx: &Context, locale: gelabber_i18n::Locale) {
     update(ctx, |p| p.locale = Some(locale));
 }
 
-/// Text size as egui zoom (the web's `zoom: var(--lr-ui-scale)`) and
-/// reduced motion as instant animations.
+/// The main window's width in points at 100 %: its points at the drawn
+/// size times that size, so it stays the same when the size changes.
+pub fn window_width(ctx: &Context) -> f32 {
+    let points = ctx.input_for(egui::ViewportId::ROOT, |i| i.content_rect().width());
+    (points * ctx.zoom_factor()).round()
+}
+
+/// The text size the window draws now ([`UiScale::drawn`]).
+pub fn drawn_scale(ctx: &Context, prefs: &Prefs) -> UiScale {
+    prefs.ui_scale.drawn(window_width(ctx))
+}
+
+/// Text size as egui zoom (the web's `zoom: var(--lr-ui-scale)`), limited
+/// by the window's width, and reduced motion as instant animations. Strg+Plus
+/// and its like are the app's ([`super::text_size`]), not egui's own zoom.
 pub fn apply(ctx: &Context, prefs: &Prefs) {
-    let factor = prefs.ui_scale.factor();
+    if ctx.options(|o| o.zoom_with_keyboard) {
+        ctx.options_mut(|o| o.zoom_with_keyboard = false);
+    }
+    let factor = drawn_scale(ctx, prefs).factor();
     if (ctx.zoom_factor() - factor).abs() > 0.001 {
         ctx.set_zoom_factor(factor);
     }
@@ -708,28 +782,145 @@ pub fn apply(ctx: &Context, prefs: &Prefs) {
 mod tests {
     use super::*;
 
-    /// The text sizes say how large they are (GEL-257); what is stored
-    /// stays the web's `compact`, `standard` and `large`.
+    /// The eight text sizes say how large they are (GEL-257, GEL-259), and
+    /// what older versions stored keeps its size.
     #[test]
     fn the_text_sizes_describe_their_size() {
         use gelabber_i18n::{Locale, on_this_thread};
         for (locale, labels) in [
             (
                 Locale::De,
-                ["Normal (100 %)", "Größer (112,5 %)", "Groß (125 %)"],
+                [
+                    "75 %",
+                    "90 %",
+                    "Normal (100 %)",
+                    "112,5 %",
+                    "125 %",
+                    "150 %",
+                    "175 %",
+                    "200 %",
+                ],
             ),
             (
                 Locale::En,
-                ["Normal (100%)", "Larger (112.5%)", "Large (125%)"],
+                [
+                    "75%",
+                    "90%",
+                    "Normal (100%)",
+                    "112.5%",
+                    "125%",
+                    "150%",
+                    "175%",
+                    "200%",
+                ],
             ),
         ] {
             let _locale = on_this_thread(locale);
             assert_eq!(UiScale::ALL.map(UiScale::label), labels);
         }
         assert_eq!(
-            UiScale::ALL.map(UiScale::key),
-            ["compact", "standard", "large"]
+            UiScale::ALL.map(UiScale::factor),
+            [0.75, 0.9, 1.0, 1.125, 1.25, 1.5, 1.75, 2.0]
         );
+        let stored = |key: &str| Prefs::from_json(&json!({ "uiScale": key })).ui_scale;
+        for (key, factor) in [("compact", 1.0), ("standard", 1.125), ("large", 1.25)] {
+            assert_eq!(stored(key).factor(), factor, "{key}");
+        }
+        for scale in UiScale::ALL {
+            let json = Prefs {
+                ui_scale: scale,
+                ..Prefs::default()
+            }
+            .to_json();
+            assert_eq!(Prefs::from_json(&json).ui_scale, scale);
+        }
+        assert_eq!(
+            UiScale::ALL.map(UiScale::key),
+            [
+                "75", "90", "compact", "standard", "large", "150", "175", "200"
+            ]
+        );
+        // What this version does not know, and nothing stored, is 100 %.
+        assert_eq!(stored("huge"), UiScale::Compact);
+        assert_eq!(Prefs::from_json(&json!({})).ui_scale, UiScale::Compact);
+        assert_eq!(UiScale::Percent75.smaller(), None);
+        assert_eq!(UiScale::Percent200.larger(), None);
+        assert_eq!(UiScale::Large.larger(), Some(UiScale::Percent150));
+        assert_eq!(UiScale::Compact.smaller(), Some(UiScale::Percent90));
+    }
+
+    /// A window narrower than 320 points at the chosen size draws the
+    /// largest step that leaves them; up to 125 % nothing is limited.
+    #[test]
+    fn a_narrow_window_draws_a_smaller_step() {
+        use UiScale::*;
+        for (chosen, width, drawn) in [
+            (Percent200, 1280.0, Percent200),
+            (Percent200, 640.0, Percent200),
+            (Percent200, 639.0, Percent175),
+            (Percent200, 560.0, Percent175),
+            (Percent200, 559.0, Percent150),
+            (Percent200, 480.0, Percent150),
+            (Percent200, 479.0, Large),
+            (Percent175, 480.0, Percent150),
+            (Percent150, 480.0, Percent150),
+            (Percent150, 300.0, Large),
+            (Large, 300.0, Large),
+            (Standard, 100.0, Standard),
+            (Percent75, 100.0, Percent75),
+        ] {
+            assert_eq!(chosen.drawn(width), drawn, "{chosen:?} at {width}");
+        }
+    }
+
+    /// egui's own Strg+Plus is off: where no page takes the key (a video's
+    /// own window), the text size does not jump for a frame.
+    #[test]
+    fn egui_does_not_zoom_by_itself() {
+        let ctx = Context::default();
+        let prefs = Prefs::default();
+        for events in [
+            vec![egui::Event::Key {
+                key: egui::Key::Plus,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            }],
+            vec![],
+        ] {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| apply(ui.ctx(), &prefs));
+            out.textures_delta.clear();
+            assert_eq!(ctx.zoom_factor(), 1.0);
+        }
+    }
+
+    /// The drawn size follows the window, not the zoom it drew last: the
+    /// same window gives the same size in every pass.
+    #[test]
+    fn the_drawn_size_holds_still_in_a_window() {
+        let ctx = Context::default();
+        let prefs = Prefs {
+            ui_scale: UiScale::Percent200,
+            ..Prefs::default()
+        };
+        let mut zooms = Vec::new();
+        for pass in 0..4 {
+            let input = egui::RawInput {
+                screen_rect: (pass == 0)
+                    .then(|| egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480.0, 360.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| apply(ui.ctx(), &prefs));
+            out.textures_delta.clear();
+            zooms.push(ctx.zoom_factor());
+        }
+        assert_eq!(zooms, [1.0, 1.5, 1.5, 1.5]);
+        assert_eq!(window_width(&ctx), 480.0);
     }
 
     #[test]

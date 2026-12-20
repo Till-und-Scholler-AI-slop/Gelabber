@@ -274,7 +274,8 @@ fn go(ui: &Ui, app: &mut AppCtx, target: Target) {
 pub type Shortcut = (Vec<String>, &'static str);
 
 /// `shortcutGroups` with the key names of a non-Mac keyboard: the
-/// workspace's keys, with the desktop app's Strg+Umschalt+S, the call's
+/// workspace's keys, with the desktop app's Strg+Umschalt+S and text size
+/// keys, the call's
 /// (`call_bar::shortcuts`, `kino_key`, the large view's M and Leertaste),
 /// then the message list's (`chat::list_keys`). `push_to_talk` is the key
 /// push-to-talk holds, when on.
@@ -320,6 +321,10 @@ pub fn shortcut_groups(push_to_talk: Option<&str>) -> Vec<(&'static str, Vec<Sho
                 (keys(&[shift, "Esc"]), shell::shortcuts_server_read()),
                 // The desktop app's own (setup.rs), as "Instanz wechseln …".
                 (keys(&[ctrl, shift, "S"]), shell::shortcuts_switch_server()),
+                // The desktop app's text size (settings `text_size`, GEL-259).
+                (keys(&[ctrl, "+"]), shell::shortcuts_text_larger()),
+                (keys(&[ctrl, "-"]), shell::shortcuts_text_smaller()),
+                (keys(&[ctrl, "0"]), shell::shortcuts_text_normal()),
                 (keys(&[ctrl, "/"]), shell::shortcuts_help()),
             ],
         ),
@@ -576,6 +581,19 @@ mod tests {
                 "Strg+Alt+Umschalt+↑ / ↓".to_owned(),
                 "Vorheriger oder nächster Kanal mit Erwähnung"
             )
+        );
+        // GEL-259: the text size's keys, the desktop app's own.
+        let at = general
+            .iter()
+            .position(|(k, _)| k == "Strg++")
+            .expect("the text size");
+        assert_eq!(
+            general[at..at + 3],
+            [
+                ("Strg++".to_owned(), "Text größer"),
+                ("Strg+-".to_owned(), "Text kleiner"),
+                ("Strg+0".to_owned(), "Text in normaler Größe (100 %)"),
+            ]
         );
         let with_ptt = shortcut_groups(Some("F"));
         assert!(

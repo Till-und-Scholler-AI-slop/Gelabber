@@ -349,6 +349,10 @@ impl GelabberApp {
             self.nav.forward();
         }
 
+        // Strg+Plus, Strg+Minus and Strg+0, before any page takes the keys.
+        if let Some(said) = screens::settings::text_size::keys(&ctx) {
+            self.toasts.text_size(said);
+        }
         // The account's theme (or the one stored for the first paint), text
         // size and motion, on every page.
         screens::settings::apply_preferences(&ctx, &self.client);

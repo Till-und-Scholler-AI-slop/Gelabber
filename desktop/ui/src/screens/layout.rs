@@ -296,16 +296,19 @@ pub fn columns(ctx: &Context, screen: Rect, members_shown: bool) -> Columns {
     }
 }
 
-/// The page column between the sidebar and the member panel.
+/// The page column between the sidebar and the member panel; none wide in
+/// a window narrower than the columns beside it (the smallest window at a
+/// large text size).
 pub fn page_rect(screen: Rect, columns: Columns, members: bool) -> Rect {
     let right = if members {
         screen.right() - columns.members
     } else {
         screen.right()
     };
+    let left = columns.page_left(screen);
     Rect::from_min_max(
-        pos2(columns.page_left(screen), screen.top()),
-        pos2(right, screen.bottom()),
+        pos2(left, screen.top()),
+        pos2(right.max(left), screen.bottom()),
     )
 }
 
@@ -472,6 +475,22 @@ mod tests {
         assert_eq!(fit(1000.0, folded, true), (360.0, 360.0));
         // Never under the minimum.
         assert_eq!(fit(600.0, chosen(360.0, 360.0), true), (200.0, 200.0));
+    }
+
+    /// The smallest window at 125 % is 384 points: the rail and both
+    /// sidebars at their minimum leave the page nothing, not less.
+    #[test]
+    fn a_window_narrower_than_the_columns_leaves_the_page_empty() {
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(384.0, 288.0));
+        let (sidebar, members) = fit(screen.width(), Sidebars::default(), true);
+        let columns = Columns {
+            sidebar,
+            members,
+            sidebar_open: sidebar,
+        };
+        let page = page_rect(screen, columns, true);
+        assert_eq!(page.left(), RAIL_WIDTH + WIDTH_MIN);
+        assert_eq!(page.width(), 0.0);
     }
 
     #[test]

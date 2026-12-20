@@ -165,6 +165,10 @@ crate::strings! {
         | "Close, otherwise mark the conversation as read";
     shortcuts_server_read = "Ganzen Server als gelesen markieren" | "Mark the whole server as read";
     shortcuts_help = "Diese Übersicht" | "This overview";
+    /// The desktop app's own (GEL-259): the text size of Darstellung.
+    shortcuts_text_larger = "Text größer" | "Larger text";
+    shortcuts_text_smaller = "Text kleiner" | "Smaller text";
+    shortcuts_text_normal = "Text in normaler Größe (100 %)" | "Text at normal size (100%)";
     shortcuts_messages = "In der Nachrichtenliste" | "In the message list";
     shortcuts_message = "Vorherige oder nächste Nachricht" | "Previous or next message";
     shortcuts_message_page = "Einen Bildschirm nach oben oder unten" | "One screen up or down";
