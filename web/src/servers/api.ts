@@ -330,6 +330,28 @@ export const voiceDestinations = (
     { signal },
   );
 
+/** Whom the caller may ring into the voice channel they sit in (GEL-202),
+ * with the seconds until the next ring of those they rang. */
+export const ringCandidates = (channelId: string, signal?: AbortSignal) =>
+  api<{ members: { user_id: string; retry_after?: number }[] }>(
+    `/channels/${channelId}/ring`,
+    { signal },
+  );
+
+export const ringMember = (channelId: string, userId: string) =>
+  api<null>(`/channels/${channelId}/ring`, {
+    method: "POST",
+    body: { user_id: userId },
+  });
+
+/** Answers a ring into the channel on all of the account's devices. Whether
+ * one was open; without an answer from the server it counts as none. */
+export const answerRing = (channelId: string): Promise<boolean> =>
+  api<null>(`/channels/${channelId}/ring`, { method: "DELETE" }).then(
+    () => true,
+    () => false,
+  );
+
 /** The inactivity choices of "Remove inactive members" (GEL-126). */
 export const PRUNE_DAYS = [7, 30, 90] as const;
 export type PruneDays = (typeof PRUNE_DAYS)[number];

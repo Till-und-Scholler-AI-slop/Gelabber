@@ -11,6 +11,7 @@ mod operator;
 mod outgoing;
 mod presence;
 mod requests;
+mod rings;
 mod shared;
 mod voice;
 
@@ -25,6 +26,7 @@ pub use outgoing::{
 };
 pub use presence::{MemberGroup, MemberHeading};
 pub use requests::{RequestArrival, RequestKind};
+pub use rings::{OpenRing, RING_FOR, Ring};
 pub use shared::{SharedList, SharedRead};
 
 use std::collections::HashMap;
@@ -602,6 +604,9 @@ pub struct State {
     /// The due reminders of saved messages (`bm` with `n`, GEL-120), as
     /// `reactions_arrived`.
     pub reminders_arrived: Arrivals<ReminderNotice>,
+    /// The rings into voice channels (`rg`, GEL-202), as
+    /// [`State::open_rings`] reads them.
+    pub(crate) rings: Vec<Ring>,
     /// Bumped by every `oc` and every recovery after a (re)connect: the
     /// operator counts on screen read themselves again (GEL-172).
     pub operator_changes: u64,

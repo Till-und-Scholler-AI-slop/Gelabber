@@ -35,6 +35,7 @@ import { Button } from "./ui/Button.tsx";
 import { IconButton } from "./ui/IconButton.tsx";
 import "./ui/ui.css";
 import { useVoiceChat, type VoiceChatView } from "./useVoiceChat.ts";
+import { useRings } from "../voice/ring.ts";
 import { useMediaSettings } from "../voice/settings.ts";
 import { modalOpen, typingIn } from "../voice/stage.ts";
 import {
@@ -372,7 +373,8 @@ const PUSH = "--voice-chat-preview-push";
  * (design review F17): chat.css adds `--voice-chat-preview-push` to its
  * top. */
 function useBelowToasts(box: RefObject<HTMLElement | null>, active: boolean) {
-  const toasts = useMessageToasts((state) => state.toasts.length);
+  const messages = useMessageToasts((state) => state.toasts.length);
+  const toasts = messages + useRings((state) => state.rings.length);
   useLayoutEffect(() => {
     const own = box.current;
     if (!own) return;

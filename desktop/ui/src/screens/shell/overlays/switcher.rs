@@ -161,6 +161,7 @@ pub(crate) fn row_of(e: &Entry, theme: &Theme) -> Row {
         },
         detail: Some(e.detail.clone()),
         note: None,
+        trailing: None,
         icon: match (e.kind, e.target) {
             (Kind::Dm, _) => RowIcon::Avatar {
                 name: e.label.clone(),

@@ -1691,6 +1691,7 @@ fn new_message(
             label: name.clone(),
             detail: Some(detail.clone()),
             note: note.clone(),
+            trailing: None,
             icon: RowIcon::Avatar {
                 name: name.clone(),
                 url: avatar.clone(),

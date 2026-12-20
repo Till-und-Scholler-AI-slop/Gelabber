@@ -101,6 +101,18 @@ impl Client {
         });
     }
 
+    /// "Beitreten" or "Später" on a ring into `channel` (GEL-202): its
+    /// notice goes here and, through the server, on the account's other
+    /// devices. The caller is not told. Should the request fail, the notice
+    /// there goes by itself after two minutes.
+    pub fn answer_ring(&self, channel: Uuid) {
+        self.write(|s| s.ring_over(channel));
+        let this = self.clone();
+        self.spawn(async move {
+            let _ = this.http().answer_ring(channel).await;
+        });
+    }
+
     /// A moderator took this socket's seat in `channel` (`vr`, GEL-145):
     /// the gateway dropped it already, so it goes here without a leave,
     /// and a notice says so; with `to` the call joins there next. A frame

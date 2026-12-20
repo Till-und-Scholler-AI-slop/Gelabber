@@ -355,8 +355,12 @@ pub struct Room {
     /// page says so.
     pub full: bool,
     pub can_live: bool,
-    /// `create_invites`: an empty room asks for company (GEL-327).
+    /// `create_invites`: an empty room asks for company (GEL-327),
+    /// and "Leute holen" offers a link.
     pub may_invite: bool,
+    /// The server rings members into a call (GEL-202); one before v0.25
+    /// cannot, and its empty rooms ask for company (remove in v0.26).
+    pub rings: bool,
     pub me: Option<Uuid>,
     pub occupants: Vec<Person>,
     pub shares: Vec<Picture>,
@@ -386,6 +390,11 @@ impl Room {
         room.cameras.retain(|picture| !picture.own);
         room.own_picture_hidden = room.cameras.len() < self.cameras.len();
         room
+    }
+
+    /// "Leute holen" is there: in the call, and not in a preview.
+    pub fn can_ring(&self) -> bool {
+        self.rings && self.here && !self.preview
     }
 
     /// How many cameras run, the hidden ones too.
@@ -431,12 +440,9 @@ pub fn room(app: &AppCtx, server: Uuid, channel: Uuid) -> Option<Room> {
 /// [`room`] from the two states (tests build them by hand).
 pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option<Room> {
     let detail = s.detail(server)?;
-    let channel_name = detail
-        .channels
-        .iter()
-        .find(|c| c.id == channel)
-        .map(|c| c.name.clone())
-        .unwrap_or_default();
+    let found = detail.channels.iter().find(|c| c.id == channel);
+    let channel_name = found.map(|c| c.name.clone()).unwrap_or_default();
+    let rings = found.is_some_and(|c| c.audio_quality.is_some());
     let me_user = s.me();
     let me = me_user.map(|u| u.id);
     let current = joined(call);
@@ -477,6 +483,7 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
         preview: s.previewing(server),
         can_live,
         may_invite,
+        rings,
         me,
         own_live: here && call.live,
         ..Room::default()

@@ -3967,6 +3967,31 @@ pub struct ReminderNotice {
     pub at: Timestamp,
 }
 
+/// Someone in a voice channel rings the account (`rg`, GEL-202).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RingNotice {
+    /// The ring's own; its push carries the same.
+    pub id: Uuid,
+    pub at: Timestamp,
+    /// Who rings.
+    pub u: Author,
+    /// The notice comes alone, with no sound and no system notification:
+    /// the account is on "Nicht stören" or muted the server.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub q: bool,
+}
+
+/// A member who can be rung into a voice channel, as
+/// `GET /api/channels/{id}/ring` lists them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RingCandidate {
+    pub user_id: Uuid,
+    /// The account rang them less than two minutes ago: the seconds until
+    /// it can again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_after: Option<u64>,
+}
+
 /// A new official message as the gateway frame `om` carries it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OperatorMessageArrived {
@@ -4458,6 +4483,15 @@ pub enum ServerFrame {
     /// Someone reacted to one of the account's messages (GEL-231).
     #[serde(rename = "rx")]
     Reaction(ReactionNotice),
+    /// Someone rings the account into the voice channel `c` (GEL-202);
+    /// without `n` the ring was answered, on this device or another.
+    #[serde(rename = "rg")]
+    Ring {
+        s: Uuid,
+        c: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        n: Option<RingNotice>,
+    },
     /// The account took its call to another device (GEL-304): the gateway
     /// dropped this socket's seat. `s`/`c` name where the call went.
     #[serde(rename = "vm")]

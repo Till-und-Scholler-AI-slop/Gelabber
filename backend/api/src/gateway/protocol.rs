@@ -941,6 +941,31 @@ pub enum ServerFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
     },
+    /// With `n` someone rings the account into voice channel `c` of server
+    /// `s` (GEL-202): clients show a notice for two minutes. Without it the
+    /// account answered on some device, and the others close theirs. Only
+    /// to that account's own sockets.
+    #[serde(rename = "rg")]
+    Ring {
+        s: Uuid,
+        c: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        n: Option<RingNotice>,
+    },
+}
+
+/// Who rings, and how (GEL-202).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RingNotice {
+    /// Its push names the ring by the same two, so that a device which hears
+    /// both shows one notification.
+    pub id: Uuid,
+    pub at: DateTime<Utc>,
+    pub u: crate::messages::Author,
+    /// Do not disturb is on or the server muted: the notice comes without a
+    /// sound and without a system notification.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub q: bool,
 }
 
 /// What the author of a message hears of a reaction to it (GEL-231): the
@@ -1455,6 +1480,13 @@ pub enum UserFrame {
     },
     #[serde(rename = "rx")]
     Reaction(ReactionNotice),
+    #[serde(rename = "rg")]
+    Ring {
+        s: Uuid,
+        c: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        n: Option<RingNotice>,
+    },
 }
 
 impl UserFrame {
@@ -1483,6 +1515,7 @@ impl UserFrame {
             UserFrame::VoiceMoved { s, c, .. } => ServerFrame::VoiceMoved { s, c },
             UserFrame::VoiceRemoved { s, c, to } => ServerFrame::VoiceRemoved { s, c, to },
             UserFrame::Reaction(notice) => ServerFrame::Reaction(notice),
+            UserFrame::Ring { s, c, n } => ServerFrame::Ring { s, c, n },
             UserFrame::VoiceModerated { .. } => return None,
         })
     }
@@ -2419,6 +2452,38 @@ mod tests {
             None,
             "no socket gets the flags as such"
         );
+    }
+
+    /// GEL-202: a ring, a quiet one, and its end.
+    #[test]
+    fn ring_frames_wire_format() {
+        let (s, c) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let ring = |q| UserFrame::Ring {
+            s,
+            c,
+            n: Some(RingNotice {
+                id: Uuid::from_u128(4),
+                at: DateTime::UNIX_EPOCH,
+                u: crate::messages::Author {
+                    id: Uuid::from_u128(3),
+                    name: "Tom".into(),
+                    avatar_url: None,
+                    deleted: false,
+                },
+                q,
+            }),
+        };
+        let ids = r#""op":"rg","s":"00000000-0000-0000-0000-000000000001","c":"00000000-0000-0000-0000-000000000002""#;
+        let tom = r#""id":"00000000-0000-0000-0000-000000000004","at":"1970-01-01T00:00:00Z","u":{"id":"00000000-0000-0000-0000-000000000003","name":"Tom","avatar_url":null}"#;
+        for (frame, wire) in [
+            (ring(false), format!(r#"{{{ids},"n":{{{tom}}}}}"#)),
+            (ring(true), format!(r#"{{{ids},"n":{{{tom},"q":true}}}}"#)),
+            (UserFrame::Ring { s, c, n: None }, format!(r#"{{{ids}}}"#)),
+        ] {
+            let raw = serde_json::to_string(&frame).unwrap();
+            assert_eq!(serde_json::from_str::<UserFrame>(&raw).unwrap(), frame);
+            assert_eq!(frame.for_sockets().unwrap().to_json().unwrap(), wire);
+        }
     }
 
     /// Only the join that moves the call here carries `x`; older clients'

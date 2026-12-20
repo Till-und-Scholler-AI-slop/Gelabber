@@ -352,8 +352,9 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | `bm` | `{"op":"bm"[,"n":{"id":"<uuid>","message":"<message>","channel":"<chan>"[,"server":"<srv>"][,"voice_chat":true],"from":Author,"excerpt":"…","at":ts}]}` | v0.24 (GEL-120): this account's saved messages changed → refetch `GET /api/me/bookmarks/marks`, and the list if it is open. With `n` a reminder is due: announce it as a direct message, also for the conversation in front; a click opens the message. `from` wrote the message, `excerpt` is in the account's language, `voice_chat` says that the channel is a voice channel. Each notice is sent once and not replayed: a client that missed it finds the bookmark `due`. Older clients ignore it | `protocol.rs` (`ServerFrame::Bookmarks`, `UserFrame::Bookmarks`), `messages/bookmarks.rs` |
 | `nf` | `{"op":"nf","front":["<chan>"],"native":true}` | v0.15 (GEL-125): who announces this account's messages. `front`: the conversations its clients show in front (from their `f` with `c`), `native`: a client with `n:true` is connected. Sent to every socket of the account when that changes, and to a socket right after it connects while either is set; a socket that hears none has the empty state. A client shows no system notification for a conversation in `front`, and a browser tab none while `native` is true: the native app announces | `protocol.rs` (`ServerFrame::Notifiers`, `UserFrame::Notifiers`), `live.rs` (`set_notifier`, `publish_notifiers`), `conn.rs` |
 | `vr` | `{"op":"vr","s":"<srv>","c":"<chan>"[,"to":"<chan>"]}` | v0.20 (GEL-145): a moderator took this socket's seat in `c`; the server dropped it already. Without `to`: disconnected → end the call without `l`, notice "A moderator disconnected you from {channel}". With `to`: moved → end the call without `l` and send `j` for `to` at once, keeping the own mute and deafen. Only to the sockets that held the seat. Older clients ignore it | `protocol.rs` (`ServerFrame::VoiceRemoved`), `hub/fanout.rs`, `servers/voice_moderation.rs` |
+| `rg` | `{"op":"rg","s":"<srv>","c":"<chan>"[,"n":{"id":"<uuid>","at":ts,"u":{"id","name","avatar_url"}[,"q":true]}]}` | v0.25 (GEL-202): `u` rings this account into the voice channel `c` (§5.2.3): show the notice for two minutes. `q`: no sound and no system notification. `id` and `at` are those of its push. Without `n` the ring was answered on some device: take its notice down. Older clients ignore it | `protocol.rs` (`ServerFrame::Ring`, `UserFrame::Ring`), `servers/ring.rs` |
 
-`ns`, `rd`, `lc`, `pm`, `jn`, `jq`, `fl`, `rh`, `fr`, `mr`, `bl`, `sc`, `bm`, `nf`, `dm`, `resync` go to every socket of the account regardless of subscriptions (`hub.rs:659-665`, `hub/fanout.rs:123-161`). `jn` and `jq` are best effort: they are not replayed, `n` is read after the change commits (two quick changes can both carry the final count), and a client that missed one catches up on its next REST read. Servers older than v0.10 never send them; `fr`, `mr` and `bl` are best effort the same way and come from v0.11 on. `fl` and `rh` (v0.20) are best effort the same way: `fl` carries the count read after the commit, and a missed `rh` shows up in `GET /api/report-notices`.
+`ns`, `rd`, `lc`, `pm`, `jn`, `jq`, `fl`, `rh`, `fr`, `mr`, `bl`, `sc`, `bm`, `nf`, `rg`, `dm`, `resync` go to every socket of the account regardless of subscriptions (`hub.rs:659-665`, `hub/fanout.rs:123-161`). `jn` and `jq` are best effort: they are not replayed, `n` is read after the change commits (two quick changes can both carry the final count), and a client that missed one catches up on its next REST read. Servers older than v0.10 never send them; `fr`, `mr` and `bl` are best effort the same way and come from v0.11 on. `fl` and `rh` (v0.20) are best effort the same way: `fl` carries the count read after the commit, and a missed `rh` shows up in `GET /api/report-notices`.
 
 ### 3.1 Error codes on `/ws`
 
@@ -609,6 +610,30 @@ formatting in it. A change is sent as `vst` at once; `since` and `status` also
 come with every `r` snapshot, so a client that just saw a channel fill learns
 the start with the next one. A client drops a channel's call when its roster
 of the channel is empty.
+
+### 5.2.3 Ringing a member into the call (v0.25, GEL-202)
+
+Whoever sits in a voice channel may ring a member who may join it and is not
+in it; a timed-out caller may not. `/api/channels/{id}/ring`:
+
+| Call | Answer |
+|---|---|
+| `GET` | `200 {"members":[{"user_id"[,"retry_after"]}]}`: whom the caller may ring. `retry_after`: rung less than two minutes ago, the seconds until the next ring |
+| `POST {"user_id"}` | `204`; `429 rate_limited` with `retry_after` (one ring per caller and person in two minutes, ten people per caller in ten minutes); `403` without a seat, in a timeout, or for someone who may not join or whom the caller blocked |
+| `DELETE` | the one rung answers, by joining or not: `204` while a ring of the last hour is open, which then goes on all their devices; else `404` |
+
+The one rung gets `rg`, and a push (kind "Voice", kept for two minutes) when
+no page is in front. On do not disturb or with the server muted `rg` has `q`
+and there is no push. A ring to someone who blocked the caller, and the sixth
+ring to one person in ten minutes, answer `204` and reach nobody. Rings are
+not stored and not in the audit log.
+
+The push leads to `/s/{server}/c/{channel}#ring`. The page asks `DELETE` and
+joins the call only on `204`, so a link with `#ring` from elsewhere joins
+nothing.
+
+A server without rings (v0.24) leaves `audio_quality` out of its voice
+channels: the client hides "Leute holen" there (remove in v0.26).
 
 ### 5.3 Client-side roster (server-wide occupancy)
 

@@ -15,6 +15,7 @@ pub mod hint;
 pub mod look;
 pub mod page;
 pub mod quick;
+pub mod ring;
 pub mod session;
 pub mod stage;
 pub mod summary;

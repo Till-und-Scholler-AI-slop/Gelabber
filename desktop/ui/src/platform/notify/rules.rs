@@ -497,6 +497,24 @@ pub fn reminder_text(hide: bool, notice: &gelabber_client::ReminderNotice) -> (S
     (title, notice.excerpt.clone())
 }
 
+/// A ring's title and text (GEL-202), as its push has them.
+pub fn ring_text(hide: bool, rung: &gelabber_client::store::OpenRing) -> (String, String) {
+    use gelabber_i18n::voice as texts;
+    let name = title_part(rung.ring.from.shown_name());
+    if hide {
+        return (texts::ring_notice_hidden(&name), String::new());
+    }
+    (
+        format!("{name} · {}", title_part(&rung.server_name)),
+        texts::ring_notice(&name, &rung.channel_name),
+    )
+}
+
+/// The tag of a ring: each its own, as it goes with it.
+pub fn ring_tag(user: Uuid, ring: Uuid) -> String {
+    format!("{}ring:{ring}", tag_of(user, None))
+}
+
 /// The tag of a due reminder: each its own.
 pub fn reminder_tag(user: Uuid, reminder: Uuid) -> String {
     format!("{}reminder:{reminder}", tag_of(user, None))

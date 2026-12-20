@@ -296,6 +296,10 @@ mod blocked;
 #[path = "tests_moderation.rs"]
 mod moderation;
 
+// "Leute holen" and a ring's card (GEL-202).
+#[path = "tests_ring.rs"]
+mod ring;
+
 // The floating view off the call's page (GEL-147).
 #[path = "tests_floating.rs"]
 mod floating;

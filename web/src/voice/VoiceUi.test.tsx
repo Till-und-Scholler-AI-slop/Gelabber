@@ -1394,6 +1394,43 @@ describe("active media UI", () => {
     expect(page()).toContain('data-invite-dialog="closed"');
   });
 
+  it("brings people in from the call, alone or not (GEL-202)", () => {
+    fixture.live = {};
+    const lounge = {
+      ...server,
+      channels: [{ id: "stage", kind: "voice", audio_quality: "standard" }],
+      permissions: ["join_voice"],
+    } as unknown as ServerDetail;
+    const page = (of: ServerDetail = lounge) =>
+      renderToStaticMarkup(
+        <VoiceRoom server={of} channelId="stage" channelName="Stage" />,
+      );
+    // Who rings sits in the channel; the old prompt is gone.
+    expect(page()).not.toContain("Leute holen");
+    expect(page({ ...lounge, permissions: server.permissions })).not.toContain(
+      "voice-room-invite",
+    );
+
+    Object.assign(fixture.voice, {
+      status: "joined",
+      serverId: "a",
+      channelId: "stage",
+    });
+    const entry = /<button[^>]*>(?:<svg.*?<\/svg>)?<span[^>]*>Leute holen</;
+    expect(page()).toMatch(entry);
+    fixture.roster = {
+      a: { alice: { channelId: "stage", muted: false, deafened: false } },
+    };
+    expect(page()).toMatch(entry);
+    // On a phone its icon stands in the header.
+    fixture.width = 390;
+    expect(page()).toContain('aria-label="Leute holen"');
+    fixture.width = null;
+
+    // A v0.24 server cannot ring (remove in v0.26).
+    expect(page(server)).not.toContain("Leute holen");
+  });
+
   it("puts the people on the stage in a call without pictures", () => {
     fixture.live = {};
     const members = ["alice", "bob"].map((id) => ({

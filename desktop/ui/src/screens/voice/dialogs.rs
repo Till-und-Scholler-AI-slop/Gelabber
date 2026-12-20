@@ -1,7 +1,7 @@
 //! The voice dialogs, drawn once per frame by the shell: "Mikrofon testen"
 //! (voice/MicrophoneTest.tsx), opened from the room and the settings, the
-//! own picture before the camera goes on (GEL-170, [`camera_preview`]), and
-//! the questions before a join (voice/joinChannel.ts): while someone blocked
+//! own picture before the camera goes on (GEL-170, [`camera_preview`]),
+//! "Leute holen" (GEL-202, [`super::ring`]), and the questions before a join (voice/joinChannel.ts): while someone blocked
 //! is in the channel (GEL-155), and while the account sits in a call on
 //! another device (GEL-304). The call's settings are a page: Settings →
 //! Audio and Video (#570, [`crate::screens::settings::open_media`]).
@@ -105,7 +105,9 @@ fn level_check(ctx: &egui::Context) -> bool {
 
 /// A voice dialog is open (the room's keys keep off then).
 pub fn open(ctx: &egui::Context) -> bool {
-    with(ctx, |o| o.mic_test || o.join.is_some()) || camera_preview::asking(ctx)
+    with(ctx, |o| o.mic_test || o.join.is_some())
+        || camera_preview::asking(ctx)
+        || super::ring::is_open(ctx)
 }
 
 /// The open dialog, and a way to the call's settings asked for this frame.
@@ -113,6 +115,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     let ctx = ui.ctx().clone();
     super::window::show(&ctx, app.call);
     crate::screens::settings::follow_media_link(&ctx, app);
+    super::ring::show(&ctx, app);
     join_question(&ctx, app);
     let in_tray = inhibit::is_in_tray(&ctx);
     camera_preview::show(&ctx, app, in_tray);

@@ -13,7 +13,7 @@ use crate::screens::settings::prefs;
 use crate::screens::shell::common::{self, paint_mid};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
-use crate::widgets::{eased, focus_ring, keyboard_focus, snap};
+use crate::widgets::{IconButton, eased, focus_ring, keyboard_focus, snap};
 
 /// The primary lg join button (`.voice-room-join`): min-width 180,
 /// `SpeakerIcon 20` + label, at the left of `row`.
@@ -182,18 +182,48 @@ pub fn view_switch(ui: &mut Ui, right: f32, center_y: f32, view: View) -> (Rect,
     (frame, chosen)
 }
 
-/// The Kino button (`.voice-stage-kino`): 34 high, `TheaterIcon 15` +
-/// "Kino", tooltip "Kino (K)". `right` is its right edge.
+/// The Kino button, tooltip "Kino (K)". `right` is its right edge.
 pub fn kino_button(ui: &mut Ui, right: f32, center_y: f32) -> (Rect, bool) {
+    let label = texts::room_cinema();
+    let response = header_button(ui, right, center_y, kino_button_id(), Icon::Theater, label);
+    let response = response.on_hover_text(texts::room_cinema_title());
+    (response.rect, response.clicked())
+}
+
+/// "Leute holen" (GEL-202); in a `compact` header its icon alone. `right`
+/// is its right edge.
+pub fn ring_button(ui: &mut Ui, right: f32, center_y: f32, compact: bool) -> (Rect, bool) {
+    let label = texts::ring_open();
+    if compact {
+        let at = Rect::from_min_size(pos2(right - 32.0, center_y - 16.0), Vec2::splat(32.0));
+        let button = IconButton::new(Icon::Users, label)
+            .size(32.0)
+            .icon_size(18.0)
+            .at(at);
+        return (at, ui.add(button).clicked());
+    }
+    let id = Id::unique("gelabber-ring-open");
+    let response = header_button(ui, right, center_y, id, Icon::Users, label);
+    (response.rect, response.clicked())
+}
+
+/// A header button with its label (`.voice-stage-kino`): 34 high, a 15px
+/// icon before it.
+fn header_button(
+    ui: &mut Ui,
+    right: f32,
+    center_y: f32,
+    id: Id,
+    icon: Icon,
+    name: &str,
+) -> Response {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let label = Block::single(ui, texts::room_cinema(), text::UI, c.text);
+    let label = Block::single(ui, name, text::UI, c.text);
     let w = 12.0 + 15.0 + 6.0 + label.width() + 12.0 + 2.0;
     let rect = Rect::from_min_size(pos2(right - w, center_y - 17.0), vec2(w, 34.0));
-    let response = common::click(ui, rect, kino_button_id());
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, texts::room_cinema()));
-    let response = response.on_hover_text(texts::room_cinema_title());
+    let response = common::click(ui, rect, id);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     let fill = eased(
         ui.ctx(),
         response.id.with("hover"),
@@ -210,7 +240,7 @@ pub fn kino_button(ui: &mut Ui, right: f32, center_y: f32) -> (Rect, bool) {
     );
     icons::paint(
         ui.painter(),
-        Icon::Theater,
+        icon,
         pos2(rect.left() + 13.0, center_y - 7.5),
         15.0,
         c.text,
@@ -224,7 +254,7 @@ pub fn kino_button(ui: &mut Ui, right: f32, center_y: f32) -> (Rect, bool) {
     if response.has_focus() && keyboard_focus(ui.ctx()) {
         focus_ring(ui.painter(), rect, theme.radius.md, &theme);
     }
-    (rect, response.clicked())
+    response
 }
 
 /// What the stage's menu chose.

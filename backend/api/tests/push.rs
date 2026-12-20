@@ -3256,6 +3256,152 @@ async fn a_call_that_begins_pushes_who_asked(pool: PgPool) {
     assert!(hits.try_recv().is_err());
 }
 
+async fn ring(client: &mut Client, channel: &str, person: &str) {
+    let r = client
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel}/ring"),
+            Some(json!({"user_id": person})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+}
+
+/// A ring into a voice channel (GEL-202) pushes to the one rung, whatever
+/// they chose for the server, and wakes the phone while the notice lasts.
+/// Answered on another device it goes from this one.
+#[sqlx::test]
+async fn a_ring_pushes_until_it_is_answered(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        server,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let phone = Browser::new(&service, "sub/phone");
+    subscribe(&mut b, &phone).await;
+    let mut laptop = second_device(&state, "b@test.example").await;
+    level(&mut b, "servers", &server, json!("none")).await;
+    let lounge = voice(&mut a, &server, "Lounge").await;
+    let addr = serve(&state).await;
+    let mut ada = ws::connect(addr, &a).await;
+    sig(&mut ada, &server, &lounge, "j", None).await;
+
+    ring(&mut a, &lounge, b.user_id()).await;
+    let hit = next(&mut hits).await;
+    assert_eq!(hit.headers["urgency"], "high");
+    assert_eq!(hit.headers["ttl"], "120");
+    let payload = phone.open(&hit);
+    assert_eq!(payload["title"], "Ada · Chat");
+    assert_eq!(payload["body"], "Ada holt dich in Lounge");
+    assert_eq!(payload["path"], format!("/s/{server}/c/{lounge}#ring"));
+    assert_eq!(payload["channel"], lounge);
+    let ring_id = payload["message"].as_str().unwrap();
+    receipts_are(&pool, ring_id, 1).await;
+
+    let r = laptop
+        .send(
+            Method::DELETE,
+            &format!("/api/channels/{lounge}/ring"),
+            None,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    let withdrawn = phone.open(&next(&mut hits).await);
+    assert_eq!(withdrawn["read"], true, "{withdrawn}");
+    assert_eq!(withdrawn["message"], ring_id);
+    assert_eq!(withdrawn["channel"], lounge);
+    settled(&state).await;
+    assert!(hits.try_recv().is_err());
+}
+
+/// No push of a ring on Do not disturb, with the server muted, on a device
+/// that takes no voice pushes, or with the app in front. With content
+/// hidden it says who, not where.
+#[sqlx::test]
+async fn a_ring_pushes_only_where_it_may_disturb(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        b,
+        server,
+        mut hits,
+        service,
+        ..
+    } = setup(pool.clone()).await;
+    let lounge = voice(&mut a, &server, "Lounge").await;
+    let addr = serve(&state).await;
+    let mut ada = ws::connect(addr, &a).await;
+    sig(&mut ada, &server, &lounge, "j", None).await;
+    let invite = a
+        .send(
+            Method::POST,
+            &format!("/api/servers/{server}/invites"),
+            Some(json!({})),
+        )
+        .await;
+    let code = invite.body["code"].as_str().unwrap().to_owned();
+    drop(b);
+    let mut people = Vec::new();
+    for name in ["Dnd", "Mute", "Kinds", "Front", "Hidden"] {
+        let mut client = user(&state, &format!("{name}@test.example"), name).await;
+        let joined = client
+            .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+            .await;
+        assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+        let browser = Browser::new(&service, &format!("sub/{name}"));
+        subscribe(&mut client, &browser).await;
+        people.push((client, browser));
+    }
+    let [dnd, mute, kinds, front, hidden] = &mut people[..] else {
+        unreachable!()
+    };
+    let r = dnd
+        .0
+        .send(
+            Method::PUT,
+            "/api/me/presence",
+            Some(json!({"mode": "dnd", "duration": "1h"})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = mute
+        .0
+        .send(
+            Method::PUT,
+            &format!("/api/servers/{server}/notification-settings"),
+            Some(json!({"level": null, "muted": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    subscribe_with(&mut kinds.0, &kinds.1, json!({"kinds": ["dm", "server"]})).await;
+    let mut page = ws::connect(addr, &front.0).await;
+    ws::send(&mut page, json!({"op": "f", "on": true})).await;
+    focus_is(&state, front.0.user_id(), true).await;
+    sqlx::query("UPDATE users SET notifications_hide_content=true WHERE name='Hidden'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Each hears the notice; by then its push is under way or will not be.
+    for (client, _) in [&*dnd, &*mute, &*kinds, &*front] {
+        let mut open = ws::connect(addr, client).await;
+        ring(&mut a, &lounge, client.user_id()).await;
+        ws::until(&mut open, |f| f["op"] == "rg").await;
+    }
+    ring(&mut a, &lounge, hidden.0.user_id()).await;
+    let hit = next(&mut hits).await;
+    assert_eq!(hit.path, "sub/Hidden");
+    let payload = hidden.1.open(&hit);
+    assert_eq!(payload["title"], "Ada holt dich in einen Sprachkanal");
+    assert_eq!(payload["body"], "");
+    settled(&state).await;
+    assert!(hits.try_recv().is_err());
+}
+
 /// A second seat of someone already in the call (another device, or a
 /// rejoin after a reconnect while the old seat lasts) begins no call: the
 /// channel was not empty.

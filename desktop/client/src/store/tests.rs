@@ -2371,3 +2371,62 @@ fn a_status_is_for_those_inside_and_managers() {
         assert_eq!(rights(&[right], false, None), (false, false));
     }
 }
+
+/// GEL-202: one ring per voice channel, the latest, for two minutes; none
+/// into the channel the account sits in, here or on another device.
+#[test]
+fn a_ring_stays_until_it_is_over_or_the_account_is_there() {
+    let mut s = calls_state();
+    s.session = Session::Authenticated(Box::new(
+        serde_json::from_value(serde_json::json!({
+            "id": id(1), "email": "ada@example.test", "name": "Ada", "username": "ada",
+            "username_chosen": true, "created_at": "2026-10-01T00:00:00Z", "locale": "de",
+        }))
+        .unwrap(),
+    ));
+    let notice = |n: u128, name: &str| RingNotice {
+        id: id(n),
+        at: chrono::Utc::now(),
+        u: Author {
+            id: id(n),
+            name: name.into(),
+            avatar_url: None,
+            deleted: false,
+        },
+        q: false,
+    };
+    let now = Instant::now();
+    let names = |s: &State, at: Instant| -> Vec<(String, String)> {
+        s.open_rings(at)
+            .into_iter()
+            .map(|open| (open.ring.from.name, open.channel_name))
+            .collect()
+    };
+    let shown = |from: &str, channel: &str| (from.to_owned(), channel.to_owned());
+
+    s.ring_arrived(id(1), id(10), notice(2, "Bo"), now);
+    s.ring_arrived(id(1), id(11), notice(3, "Cy"), now);
+    s.ring_arrived(id(1), id(10), notice(4, "Dee"), now);
+    assert_eq!(
+        names(&s, now),
+        [shown("Cy", "Kino"), shown("Dee", "Lounge")],
+        "Dee stands for the Lounge"
+    );
+    assert!(names(&s, now + RING_FOR).is_empty());
+
+    // Another device took the Lounge's call: only its notice goes here.
+    seat(&mut s, 1, 10);
+    assert!(s.settle_rings().is_empty());
+    assert_eq!(names(&s, now), [shown("Cy", "Kino")]);
+    s.ring_arrived(id(1), id(10), notice(2, "Bo"), now);
+    assert_eq!(names(&s, now).len(), 1, "already there");
+
+    // This app joins Kino: the other devices are to hear of it.
+    s.voice_self.channel = Some(id(11));
+    assert_eq!(s.settle_rings(), [id(11)]);
+    assert!(names(&s, now).is_empty());
+
+    s.ring_arrived(id(1), id(12), notice(2, "Bo"), now);
+    s.ring_over(id(12));
+    assert!(names(&s, now).is_empty(), "answered");
+}
