@@ -1,6 +1,7 @@
-// "Feedback geben": a kind, a text, one optional image, and the list of
-// what goes along. One dialog for the whole app, opened through
-// `openFeedbackDialog()`; its draft outlives closing it.
+// "Feedback geben": a kind, a text, one optional image, for a problem the
+// last call's diagnostics, and the list of what goes along. One dialog for
+// the whole app, opened through `openFeedbackDialog()`; its draft outlives
+// closing it.
 
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
@@ -20,6 +21,7 @@ import { GhostButton, Modal } from "../components/Modal.tsx";
 import { SubmitButton } from "../components/SubmitButton.tsx";
 import { notify } from "../components/toasts.ts";
 import { Button } from "../components/ui/Button.tsx";
+import { Checkbox } from "../components/ui/Checkbox.tsx";
 import { ChipGroup } from "../components/ui/ChipGroup.tsx";
 import { fieldDescription } from "../components/ui/fieldDescription.ts";
 import { FormField } from "../components/ui/FormField.tsx";
@@ -29,7 +31,13 @@ import { T, translate, useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { feedback } from "../i18n/catalogs/feedback.ts";
 import { language } from "../i18n/catalogs/language.ts";
+import { formatWholeBytes } from "../i18n/format.ts";
 import { useCurrentLocale } from "../i18n/locale.ts";
+import {
+  feedbackDiagnostics,
+  useVoiceDiagnostics,
+  type DiagnosticExport,
+} from "../voice/diagnostics.ts";
 import { currentPath, feedbackContext } from "./context.ts";
 import {
   clearFeedbackDraft,
@@ -106,6 +114,14 @@ function FeedbackForm({ descriptionId }: { descriptionId: string }) {
       },
     });
   });
+  const hasDiagnostics = useVoiceDiagnostics(
+    (state) => state.samples.length > 0 || state.events.length > 0,
+  );
+  const offersDiagnostics =
+    draft.kind === "problem" &&
+    status.data?.diagnostics === true &&
+    (hasDiagnostics || draft.diagnostics !== null);
+  const diagnostics = offersDiagnostics ? draft.diagnostics : null;
   // A send from before a close and reopen still counts.
   const sending = useFeedbackSending();
   const pending = send.isPending || sending;
@@ -146,6 +162,7 @@ function FeedbackForm({ descriptionId }: { descriptionId: string }) {
         kind: draft.kind,
         text: draft.text,
         image: draft.image,
+        diagnostics,
         context,
       },
       {
@@ -163,9 +180,10 @@ function FeedbackForm({ descriptionId }: { descriptionId: string }) {
   const left = charactersLeft(draft.text);
   const textError = errors.fields.text;
   const imageError = errors.fields.image;
+  const diagnosticsError = errors.fields.diagnostics;
   // A refused context field has no control here: the form says it.
   const otherError = Object.entries(errors.fields).find(
-    ([field]) => field !== "text" && field !== "image",
+    ([field]) => !["text", "image", "diagnostics"].includes(field),
   )?.[1];
   const counterId = "feedback-text-counter";
   const imageHint = t("image.hint");
@@ -305,7 +323,32 @@ function FeedbackForm({ descriptionId }: { descriptionId: string }) {
           {imageNote}
         </p>
       </div>
-      <SentAlong context={context} />
+      {offersDiagnostics ? (
+        <div>
+          <Checkbox
+            label={t("diagnostics.label")}
+            checked={diagnostics !== null}
+            disabled={pending}
+            aria-describedby="feedback-diagnostics-hint"
+            onChange={(event) => {
+              updateFeedbackDraft({
+                diagnostics: event.target.checked
+                  ? feedbackDiagnostics()
+                  : null,
+              });
+              clearField("diagnostics");
+            }}
+          />
+          <p
+            id="feedback-diagnostics-hint"
+            className={diagnosticsError ? "ui-field-error" : "ui-hint"}
+            role={diagnosticsError ? "alert" : undefined}
+          >
+            {diagnosticsError ?? t("diagnostics.hint")}
+          </p>
+        </div>
+      ) : null}
+      <SentAlong context={context} diagnostics={diagnostics} />
       <FormError
         message={errors.form ?? otherError ?? null}
         reference={errors.form ? errors.reference : null}
@@ -325,7 +368,13 @@ function FeedbackForm({ descriptionId }: { descriptionId: string }) {
 }
 
 /** "Wird mitgeschickt": exactly the values that go along. */
-function SentAlong({ context }: { context: FeedbackContext }) {
+function SentAlong({
+  context,
+  diagnostics,
+}: {
+  context: FeedbackContext;
+  diagnostics: DiagnosticExport | null;
+}) {
   const t = useT(feedback);
   const tl = useT(language);
   return (
@@ -348,6 +397,18 @@ function SentAlong({ context }: { context: FeedbackContext }) {
         <dd>
           <code>{context.page}</code>
         </dd>
+        {diagnostics ? (
+          <>
+            <dt>{t("context.diagnostics")}</dt>
+            <dd>
+              {formatWholeBytes(new Blob([JSON.stringify(diagnostics)]).size)}
+              <details>
+                <summary>{t("diagnostics.show")}</summary>
+                <pre tabIndex={0}>{JSON.stringify(diagnostics, null, 2)}</pre>
+              </details>
+            </dd>
+          </>
+        ) : null}
       </dl>
       <p>{t("context.nothingElse")}</p>
     </details>

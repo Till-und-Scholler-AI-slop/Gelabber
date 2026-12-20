@@ -653,7 +653,7 @@ namespace gelabber
 		class MfEncoder : public webrtc::VideoEncoder
 		{
 		public:
-			explicit MfEncoder(SystemCodec codec) : codec(codec)
+			MfEncoder(SystemCodec codec, bool softwareOnly) : codec(codec), softwareOnly(softwareOnly)
 			{
 			}
 
@@ -838,7 +838,8 @@ namespace gelabber
 				auto next = std::make_shared<EncoderSession>(
 				  codec,
 				  [this](const uint8_t* data, size_t size, LONGLONG time, bool key) { Deliver(data, size, time, key); });
-				if (!next->Open(HardwareEncoders(codec), excluded, width, height, fps, bitrate.load()) &&
+				if ((softwareOnly ||
+				     !next->Open(HardwareEncoders(codec), excluded, width, height, fps, bitrate.load())) &&
 				    !next->Open(SoftwareEncoders(codec), excluded, width, height, fps, bitrate.load()))
 				{
 					RTC_LOG(LS_WARNING) << "no Media Foundation " << CodecName(codec) << " encoder takes " << width
@@ -890,6 +891,7 @@ namespace gelabber
 			}
 
 			const SystemCodec codec;
+			const bool softwareOnly;
 			std::shared_ptr<EncoderSession> session;
 			std::set<std::string> excluded;
 			int width{ 0 };
@@ -911,6 +913,10 @@ namespace gelabber
 		class LayeredEncoder : public webrtc::VideoEncoder
 		{
 		public:
+			explicit LayeredEncoder(bool softwareOnly) : softwareOnly(softwareOnly)
+			{
+			}
+
 			~LayeredEncoder() override
 			{
 				Release();
@@ -942,7 +948,7 @@ namespace gelabber
 					layer->owner    = this;
 					layer->width    = single.width;
 					layer->height   = single.height;
-					layer->encoder  = std::make_unique<MfEncoder>(SystemCodec::kH264);
+					layer->encoder  = std::make_unique<MfEncoder>(SystemCodec::kH264, softwareOnly);
 					layer->encoder->RegisterEncodeCompleteCallback(layer.get());
 					const int result = layer->encoder->InitEncode(&single, settings);
 					if (result != WEBRTC_VIDEO_CODEC_OK)
@@ -1030,7 +1036,7 @@ namespace gelabber
 
 			EncoderInfo GetEncoderInfo() const override
 			{
-				EncoderInfo info = layers.empty() ? MfEncoder(SystemCodec::kH264).GetEncoderInfo()
+				EncoderInfo info = layers.empty() ? MfEncoder(SystemCodec::kH264, softwareOnly).GetEncoderInfo()
 				                                  : layers.front()->encoder->GetEncoderInfo();
 				info.supports_simulcast                     = true;
 				info.apply_alignment_to_all_simulcast_layers = true;
@@ -1059,6 +1065,7 @@ namespace gelabber
 				std::unique_ptr<MfEncoder> encoder;
 			};
 
+			const bool softwareOnly;
 			std::vector<std::unique_ptr<Layer>> layers;
 			std::mutex mutex;
 			webrtc::EncodedImageCallback* callback{ nullptr };
@@ -1468,13 +1475,15 @@ namespace gelabber
 		MfCodecs Look(SystemCodec codec)
 		{
 			MfCodecs found;
+			if (auto software = SoftwareEncoders(codec); !software.empty())
+				found.softwareEncoder = Name(software.front().get(), codec);
 			if (auto hardware = HardwareEncoders(codec); !hardware.empty())
 			{
 				found.encoder         = Name(hardware.front().get(), codec);
 				found.hardwareEncoder = true;
 			}
-			else if (auto software = SoftwareEncoders(codec); !software.empty())
-				found.encoder = Name(software.front().get(), codec);
+			else
+				found.encoder = found.softwareEncoder;
 			if (auto decoders = Decoders(codec); !decoders.empty())
 			{
 				found.decoder         = Name(decoders.front().get(), codec);
@@ -1506,13 +1515,14 @@ namespace gelabber
 		return codec == SystemCodec::kH264 ? h264 : av1;
 	}
 
-	std::unique_ptr<webrtc::VideoEncoder> CreateMfEncoder(SystemCodec codec)
+	std::unique_ptr<webrtc::VideoEncoder> CreateMfEncoder(SystemCodec codec, bool softwareOnly)
 	{
-		if (FindMfCodecs(codec).encoder.empty())
+		const auto& codecs = FindMfCodecs(codec);
+		if ((softwareOnly ? codecs.softwareEncoder : codecs.encoder).empty())
 			return nullptr;
 		if (codec == SystemCodec::kH264)
-			return std::make_unique<LayeredEncoder>();
-		return std::make_unique<MfEncoder>(codec);
+			return std::make_unique<LayeredEncoder>(softwareOnly);
+		return std::make_unique<MfEncoder>(codec, softwareOnly);
 	}
 
 	std::unique_ptr<webrtc::VideoDecoder> CreateMfDecoder(SystemCodec codec)

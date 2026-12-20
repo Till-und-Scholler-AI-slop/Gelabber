@@ -43,7 +43,8 @@ Entfernen
   Einstellungen und Anmeldung bleiben, außer man bestätigt ihr Löschen.
 
 Fehlersuche
-  In der Eingabeaufforderung (cmd.exe):
+  Einstellungen > App öffnet den Ordner von gelabber.log und schaltet das
+  ausführliche Log ein. In der Eingabeaufforderung (cmd.exe):
     set RUST_LOG=info
     set GELABBER_MEDIA_LOG=1
     "%LOCALAPPDATA%\Gelabber\gelabber.exe" > "%USERPROFILE%\gelabber.log" 2>&1

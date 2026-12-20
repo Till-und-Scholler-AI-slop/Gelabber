@@ -681,7 +681,11 @@ pub(crate) fn refresh_devices(inner: &Arc<Inner>) {
             move || {
                 let inner = call.upgrade()?;
                 let engine = inner.media.engine().ok()?;
-                Some(list_devices(&engine))
+                let (_, encoders) = inner.media.codecs();
+                Some(Devices {
+                    encoders: Some(encoders),
+                    ..list_devices(&engine)
+                })
             }
         })
         .await
@@ -2905,7 +2909,7 @@ impl Session {
                 })
             };
             if let Err(e) = seat.restart_ice(direction).await {
-                tracing::debug!("restart ICE {direction}: {e}");
+                tracing::debug!("restart ICE {direction}: {}", logic::for_log(&e));
                 deadline.abort();
                 session.schedule_rebuild(generation);
             }
@@ -3316,7 +3320,7 @@ impl Session {
         let mut diag = inner.diagnostics();
         diag.video = Some(diagnostics::VideoCaps {
             room_codecs,
-            encoders: seat.hardware,
+            encoders: seat.hardware.for_choice(inner.settings().video),
             decodes_av1,
         });
         let mut flows = Vec::new();
@@ -3508,6 +3512,8 @@ struct Held {
     id: String,
     epoch: Uuid,
     mime: String,
+    /// The settings a video started with; changed ones wait for the next.
+    video: logic::VideoChoice,
     paused: bool,
     /// The Live mode the server last confirmed for this screen producer
     /// (it starts smooth).
@@ -3763,12 +3769,12 @@ impl Seat {
 
     /// Sends video again where the best codec changed, its sound after it.
     async fn recode(self: &Arc<Self>, session: &Arc<Session>) {
-        let Some(best) = self.choose_codec().map(|(m, _)| m) else {
-            return;
-        };
+        let now = session
+            .inner()
+            .map(|i| i.settings().video)
+            .unwrap_or_default();
         for kind in [Kind::V, Kind::S] {
-            let current = self.producers.lock().get(&kind).map(|h| h.mime.clone());
-            if current.is_none() || current.as_deref() == Some(best.as_str()) {
+            if !self.sends(kind) || self.keeps_codec(kind, now) {
                 continue;
             }
             let local = {
@@ -3795,11 +3801,32 @@ impl Seat {
         }
     }
 
+    fn sends(&self, kind: Kind) -> bool {
+        self.producers.lock().contains_key(&kind)
+    }
+
+    /// Whether the codec a running video is sent in is still the one to
+    /// choose, by the settings it started with or by those of `now`.
+    fn keeps_codec(&self, kind: Kind, now: logic::VideoChoice) -> bool {
+        // Not under `producers`: `note_codecs` takes the locks the other way.
+        let Some((held, started)) = self
+            .producers
+            .lock()
+            .get(&kind)
+            .map(|h| (h.mime.clone(), h.video))
+        else {
+            return false;
+        };
+        [started, now]
+            .into_iter()
+            .any(|choice| self.choose_codec(choice).is_some_and(|(m, _)| m == held))
+    }
+
     /// The codec to send video in and whether VP9 goes in layers.
-    fn choose_codec(&self) -> Option<(String, bool)> {
+    fn choose_codec(&self, choice: logic::VideoChoice) -> Option<(String, bool)> {
         let allowed = self.codecs.lock().as_ref().map(|(v, _)| v.clone());
         let codecs = self.rtp["codecs"].as_array().cloned().unwrap_or_default();
-        let chosen = logic::choose_video_codec(&codecs, allowed.as_deref(), self.hardware)?;
+        let chosen = logic::choose_video_codec(&codecs, allowed.as_deref(), self.hardware, choice)?;
         Some((
             chosen["mimeType"].as_str()?.to_lowercase(),
             self.hardware.vp9_svc,
@@ -3909,20 +3936,21 @@ impl Seat {
         if !can {
             return Err(MediaError::new("unsupported_codec"));
         }
-        let (mime, svc) = if kind.video() {
-            self.choose_codec()
-                .ok_or_else(|| MediaError::new("unsupported_codec"))?
-        } else {
-            ("audio/opus".to_owned(), false)
-        };
         let settings = self
             .session
             .upgrade()
             .and_then(|s| s.inner())
             .map(|i| i.settings())
             .unwrap_or_default();
+        let (mime, svc) = if kind.video() {
+            self.choose_codec(settings.video)
+                .ok_or_else(|| MediaError::new("unsupported_codec"))?
+        } else {
+            ("audio/opus".to_owned(), false)
+        };
+        let same = !kind.video() || self.keeps_codec(kind, settings.video);
         let replace = self.producers.lock().get(&kind).and_then(|h| {
-            (h.mime == mime && h.epoch == local.epoch).then(|| (h.producer.clone(), h.id.clone()))
+            (same && h.epoch == local.epoch).then(|| (h.producer.clone(), h.id.clone()))
         });
         if let Some((producer, _)) = replace {
             let source = local.source.clone();
@@ -3996,6 +4024,9 @@ impl Seat {
         {
             options["encodings"] = encodings;
         }
+        if kind.video() {
+            core::set_software_video_encoding(settings.video.software);
+        }
         let source = local.source.clone();
         tp.refusal.lock().take();
         let produced = {
@@ -4012,7 +4043,7 @@ impl Seat {
                     && !self.closed.load(Ordering::Acquire)
                     && tp.refusal.lock().is_none() =>
             {
-                tracing::debug!("produce {kind:?} in layers: {e}");
+                tracing::debug!("produce {kind:?} in layers: {}", logic::for_log(&e));
                 options.as_object_mut().map(|o| o.remove("encodings"));
                 let source = local.source.clone();
                 let retry = tp.clone();
@@ -4038,6 +4069,7 @@ impl Seat {
                 id,
                 epoch: local.epoch,
                 mime,
+                video: settings.video,
                 paused,
                 sharp: false,
             },
@@ -4083,7 +4115,7 @@ impl Seat {
         match tp.refusal.lock().take() {
             Some(code) => MediaError(code),
             None => {
-                tracing::debug!("produce: {error}");
+                tracing::debug!("produce: {}", logic::for_log(error));
                 MediaError::new("sdk_failed")
             }
         }
@@ -4163,7 +4195,7 @@ impl Seat {
             logic::audio_parameters(&current, bitrate)
         };
         if let Err(e) = producer.set_parameters(&parameters) {
-            tracing::debug!("sender parameters {kind:?}: {e}");
+            tracing::debug!("sender parameters {kind:?}: {}", logic::for_log(&e));
         }
     }
 
@@ -4435,7 +4467,7 @@ impl Seat {
             Some(Ok(consumer)) => consumer,
             other => {
                 if let Some(Err(e)) = other {
-                    tracing::debug!("consume {id}: {e}");
+                    tracing::debug!("consume {id}: {}", logic::for_log(&e));
                 }
                 if logic::reports_consumer_failure(self.wanted(k, owner), None) {
                     self.consumer_failed(&id, &generation).await;

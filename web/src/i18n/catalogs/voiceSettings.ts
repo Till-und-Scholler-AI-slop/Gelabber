@@ -175,6 +175,23 @@ export const voiceSettings = defineCatalog(
     "gate.thresholdHint":
       "Unter dieser Schwelle sendet dein Mikrofon Stille. Sprich und tippe: Beim Sprechen sollte der Balken über die Linie gehen, beim Tippen nicht.",
     "gate.meter": "Pegel deines Mikrofons",
+    "trouble.title": "Fehlerbehebung",
+    "trouble.software": "Video nur in Software kodieren",
+    "trouble.softwareHint":
+      "Gelabber wählt dann keinen Codec mehr wegen deiner Hardware. Am Ende entscheidet der Browser; welcher Encoder läuft, steht in der Diagnose. Gilt ab der nächsten Kamera oder dem nächsten Live.",
+    "trouble.codec": "Bevorzugter Codec",
+    "trouble.codecAuto": "Automatisch",
+    "trouble.codecHint":
+      "Gilt ab der nächsten Kamera oder dem nächsten Live. Können nicht alle im Anruf den Codec empfangen, wählt Gelabber automatisch.",
+    "trouble.codecNotAllowed":
+      "{codec} ist in diesem Anruf nicht möglich. Gelabber wählt den Codec automatisch.",
+    "trouble.settings": "Einstellungen",
+    "trouble.reset": "Auf Standard zurücksetzen",
+    "trouble.resetHint":
+      "Setzt die Audio- und Videoeinstellungen dieses Geräts zurück. Deine gewählten Geräte, der Hintergrund deiner Kamera, Push-to-Talk und die Lautstärken einzelner Personen bleiben.",
+    "trouble.resetTitle": "Audio und Video zurücksetzen?",
+    "trouble.resetConfirm": "Zurücksetzen",
+    "trouble.resetDone": "Audio- und Videoeinstellungen zurückgesetzt.",
     "gate.db": "{db} dB",
     "gate.autoAt": "automatisch {db} dB",
     "gate.open": "Über der Schwelle: wird gesendet",
@@ -449,6 +466,23 @@ export const voiceSettings = defineCatalog(
     "gate.thresholdHint":
       "Below this threshold your microphone sends silence. Speak and type: the bar should cross the line when you speak, not when you type.",
     "gate.meter": "Your microphone’s level",
+    "trouble.title": "Troubleshooting",
+    "trouble.software": "Encode video in software only",
+    "trouble.softwareHint":
+      "Gelabber then no longer picks a codec because of your hardware. The browser decides in the end; the diagnostics show which encoder runs. Applies from the next camera or Live.",
+    "trouble.codec": "Preferred codec",
+    "trouble.codecAuto": "Automatic",
+    "trouble.codecHint":
+      "Applies from the next camera or Live. If not everyone in the call can receive the codec, Gelabber chooses automatically.",
+    "trouble.codecNotAllowed":
+      "{codec} is not possible in this call. Gelabber chooses the codec automatically.",
+    "trouble.settings": "Settings",
+    "trouble.reset": "Reset to defaults",
+    "trouble.resetHint":
+      "Resets the audio and video settings of this device. Your chosen devices, camera background, push-to-talk and the volumes of individual people stay.",
+    "trouble.resetTitle": "Reset audio and video?",
+    "trouble.resetConfirm": "Reset",
+    "trouble.resetDone": "Audio and video settings reset.",
     "gate.db": "{db} dB",
     "gate.autoAt": "automatic {db} dB",
     "gate.open": "Above the threshold: sending",

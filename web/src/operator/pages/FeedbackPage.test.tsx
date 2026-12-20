@@ -80,6 +80,7 @@ const entry = (
   },
   text: "Beim Bildschirm teilen bleibt das Vorschaubild schwarz.",
   image: null,
+  diagnostics: null,
   context: {
     client: "web",
     os: "linux",
@@ -228,6 +229,22 @@ describe("Feedback page", () => {
     expect(html).toContain('aria-expanded="true"');
     expect(html.indexOf("operator-feedback-mail")).toBeLessThan(
       html.indexOf("Kein offenes Feedback."),
+    );
+  });
+
+  it("links the diagnostics of an open entry as a download", () => {
+    fixture.result = { data: page([]) };
+    fixture.entry = { data: entry({ id: "f9" }) };
+    const html = () => renderToStaticMarkup(<FeedbackPage entry="f9" />);
+    expect(html()).not.toContain("Diagnose herunterladen");
+    const url = "/api/operator/feedback/f9/diagnostics";
+    fixture.entry = {
+      data: entry({ id: "f9", diagnostics: { url, size: 48 * 1024 } }),
+    };
+    expect(html()).toMatch(
+      new RegExp(
+        `<a href="${url}" download=""[^>]*>Diagnose herunterladen \\(48 KB\\)</a>`,
+      ),
     );
   });
 

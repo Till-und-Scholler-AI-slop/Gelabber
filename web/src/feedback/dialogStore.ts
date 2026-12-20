@@ -1,10 +1,11 @@
 // The one "Feedback geben" dialog and its draft. The user menu, the settings
 // area and the dialog's own link share them, and closing keeps the draft
-// (kind, text and image) until it is sent or the page reloads.
+// (kind, text, image and diagnostics) until it is sent or the page reloads.
 
 import { create } from "zustand";
 
 import { scopeGeneration } from "../auth/scope.ts";
+import type { DiagnosticExport } from "../voice/diagnostics.ts";
 import type { FeedbackKind } from "./types.ts";
 
 export type FeedbackDraft = {
@@ -13,6 +14,9 @@ export type FeedbackDraft = {
   image: File | null;
   /** An object URL of `image` for the thumbnail, owned by this store. */
   preview: string | null;
+  /** What "Diagnose mitschicken" took when it was ticked: the dialog shows
+   * and sends exactly this. */
+  diagnostics: DiagnosticExport | null;
 };
 
 type FeedbackDialogState = {
@@ -27,6 +31,7 @@ export const EMPTY_DRAFT: FeedbackDraft = {
   text: "",
   image: null,
   preview: null,
+  diagnostics: null,
 };
 
 function release(draft: FeedbackDraft): void {
@@ -74,7 +79,7 @@ export function closeFeedbackDialog(): void {
 }
 
 export function updateFeedbackDraft(
-  patch: Partial<Pick<FeedbackDraft, "kind" | "text">>,
+  patch: Partial<Pick<FeedbackDraft, "kind" | "text" | "diagnostics">>,
 ): void {
   useFeedbackDialog.setState((state) => ({
     draft: { ...state.draft, ...patch },

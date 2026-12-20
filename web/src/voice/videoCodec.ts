@@ -69,18 +69,61 @@ export function publishableH264(codec: RtpCodecCapability): boolean {
   );
 }
 
-/** The video codec to send: the best of the device's `codecs` that every
- * receiver decodes. When no codec is allowed, the first the device has of
+/** The codec someone prefers to send (GEL-190), or "auto" for the order
+ * above. The desktop app stores the same values. */
+export const PREFERRED_CODECS = ["auto", "vp8", "h264", "av1"] as const;
+export type PreferredCodec = (typeof PREFERRED_CODECS)[number];
+export const CODEC_NAMES = {
+  vp8: "VP8",
+  h264: "H.264",
+  av1: "AV1",
+} as const satisfies Record<Exclude<PreferredCodec, "auto">, string>;
+export function asPreferredCodec(value: unknown): PreferredCodec {
+  return PREFERRED_CODECS.find((codec) => codec === value) ?? "auto";
+}
+
+/** What of `PREFERRED_CODECS` this browser can send, as it says outside a
+ * call; nothing where it does not say. */
+export function sendableCodecs(): PreferredCodec[] {
+  const codecs =
+    typeof RTCRtpSender === "undefined"
+      ? []
+      : (RTCRtpSender.getCapabilities?.("video")?.codecs ?? []);
+  const sendable = new Set(
+    codecs
+      .map(({ mimeType, clockRate, sdpFmtpLine }): RtpCodecCapability => ({
+        kind: "video",
+        mimeType: mimeType as RtpCodecCapability["mimeType"],
+        clockRate,
+        preferredPayloadType: 0,
+        parameters: Object.fromEntries(
+          (sdpFmtpLine ?? "").split(";").map((pair) => pair.trim().split("=")),
+        ),
+      }))
+      .filter(
+        (codec) =>
+          codec.mimeType.toLowerCase() !== H264 || publishableH264(codec),
+      )
+      .map((codec) => codec.mimeType.toLowerCase()),
+  );
+  return PREFERRED_CODECS.filter((codec) => sendable.has(`video/${codec}`));
+}
+
+/** The video codec to send: `preferred` where every receiver decodes it and
+ * the device has it, else the best of the device's `codecs` that they
+ * decode. When no codec is allowed, the first the device has of
  * VP8, H.264, VP9 and AV1. */
 export function chooseVideoCodec(
   codecs: readonly RtpCodecCapability[],
   allowed: readonly string[],
   hardware: HardwareVideo,
+  preferred: PreferredCodec = "auto",
 ): RtpCodecCapability | undefined {
   const find = (mime: string, usable: (c: RtpCodecCapability) => boolean) =>
     codecs.find((c) => c.mimeType.toLowerCase() === mime && usable(c));
   if (allowed.length) {
     const order = [
+      ...(preferred === "auto" ? [] : [`video/${preferred}`]),
       ...(hardware.av1 ? [AV1] : []),
       ...(hardware.h264 ? [H264] : []),
       VP8,

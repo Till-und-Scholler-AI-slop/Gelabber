@@ -21,6 +21,7 @@ import {
 } from "./media.ts";
 import { statsEntriesFromReport, type StatsEntry } from "./diagnostics.ts";
 import type { MediaPriority } from "./mediaPriority.ts";
+import { useMediaSettings } from "./settings.ts";
 import {
   chooseVideoCodec,
   decodesAv1,
@@ -777,13 +778,18 @@ export class MediasoupConnection implements MediaConnection {
       hardware.vp9Svc &&
       !this.vp9SvcRefused &&
       device.handlerName?.startsWith("Chrome") === true;
-    const gated = { ...hardware, vp9Svc };
+    const { videoEncoder, preferredCodec } = useMediaSettings.getState();
+    const gated = {
+      ...(videoEncoder === "software" ? SOFTWARE_VIDEO : hardware),
+      vp9Svc,
+    };
     if (asked) this.probedEncoders = gated;
     return {
       codec: chooseVideoCodec(
         device.sendRtpCapabilities.codecs ?? [],
         allowed,
         gated,
+        preferredCodec,
       ),
       vp9Svc,
     };

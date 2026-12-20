@@ -90,6 +90,8 @@ export type StatsEntry = {
   framesDecoded?: number;
   framesSent?: number;
   qualityLimitationReason?: string;
+  encoderImplementation?: string;
+  powerEfficientEncoder?: boolean;
   selected?: boolean;
   nominated?: boolean;
   state?: string;
@@ -129,6 +131,10 @@ export type FlowStats = {
   height: number | null;
   fps: number | null;
   qualityLimitationReason: string | null;
+  /** The encoder at work, as the browser names it, and whether it runs in
+   * hardware; null where the browser does not say. */
+  encoder: string | null;
+  encoderHardware: boolean | null;
 };
 
 export type TransportSnapshot = {
@@ -214,6 +220,8 @@ export type RelevantSettings = {
   customAudioInput: boolean;
   customAudioOutput: boolean;
   customVideoInput: boolean;
+  videoEncoder: string;
+  preferredCodec: string;
 };
 
 export type DiagnosticExport = {
@@ -342,6 +350,7 @@ const TOKEN_CHARS = /^[A-Za-z0-9_.:/+-]+$/;
  * (`CIT01_111_minptime=10;useinbandfec=1`), and without that id the flows
  * that point to the codec lose their codec. */
 const ID_CHARS = /^[A-Za-z0-9_.:/+=;-]+$/;
+const ENCODER_CHARS = /^[A-Za-z0-9_.:/+(), -]+$/;
 
 function shortToken(
   value: unknown,
@@ -411,6 +420,10 @@ function sanitizeEntry(
     );
     if (token !== undefined) entry[field] = token;
   }
+  const encoder = shortToken(source.encoderImplementation, 120, ENCODER_CHARS);
+  if (encoder) entry.encoderImplementation = encoder;
+  if (typeof source.powerEfficientEncoder === "boolean")
+    entry.powerEfficientEncoder = source.powerEfficientEncoder;
   if (typeof source.selected === "boolean") entry.selected = source.selected;
   if (typeof source.nominated === "boolean") entry.nominated = source.nominated;
   if (entry.state && !ICE_TOKENS.has(entry.state)) delete entry.state;
@@ -724,6 +737,14 @@ export function reduceConnection(input: {
       qualityLimitationReason:
         kind === "video" && direction === "send"
           ? qualityLimit(entry.qualityLimitationReason)
+          : null,
+      encoder:
+        kind === "video" && direction === "send"
+          ? (entry.encoderImplementation ?? null)
+          : null,
+      encoderHardware:
+        kind === "video" && direction === "send"
+          ? (entry.powerEfficientEncoder ?? null)
           : null,
     });
   }
@@ -1120,6 +1141,8 @@ export function relevantSettings(
     customAudioInput: settings.audioInputId !== "",
     customAudioOutput: settings.audioOutputId !== "",
     customVideoInput: settings.videoInputId !== "",
+    videoEncoder: settings.videoEncoder,
+    preferredCodec: settings.preferredCodec,
   };
 }
 
@@ -1184,6 +1207,25 @@ export function buildDiagnosticExport(now = new Date()): DiagnosticExport {
       language: scrubString(browser.language, true),
     },
   };
+}
+
+/** Below the server's 256 KiB, as it writes some numbers longer. */
+export const FEEDBACK_DIAGNOSTICS_MAX_BYTES = 240 * 1024;
+
+/** The export for a feedback entry (GEL-190): null before the first call,
+ * without its oldest samples where it would be too large. */
+export function feedbackDiagnostics(): DiagnosticExport | null {
+  const { samples, events } = useVoiceDiagnostics.getState();
+  if (samples.length === 0 && events.length === 0) return null;
+  const payload = buildDiagnosticExport();
+  const size = (value: unknown) =>
+    new TextEncoder().encode(JSON.stringify(value)).length;
+  const comma = 1;
+  let over = size(payload) - FEEDBACK_DIAGNOSTICS_MAX_BYTES;
+  let drop = 0;
+  while (over > 0 && drop < payload.samples.length)
+    over -= size(payload.samples[drop++]) + comma;
+  return { ...payload, samples: payload.samples.slice(drop) };
 }
 
 type DiagnosticsKey = keyof typeof diagnostics.de;

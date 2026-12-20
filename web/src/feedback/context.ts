@@ -1,5 +1,6 @@
 // The technical details that go along with an entry: app, system, version,
-// language and page. The dialog shows exactly these; nothing else is sent.
+// language and page. The dialog shows exactly these; only the diagnostics
+// someone ticks go along beside them.
 
 import type { DeviceOs } from "../auth/devices.ts";
 import type { Locale } from "../i18n/locale.ts";

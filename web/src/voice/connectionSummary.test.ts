@@ -35,6 +35,8 @@ function flow(partial: Partial<FlowStats>): FlowStats {
     height: null,
     fps: null,
     qualityLimitationReason: null,
+    encoder: null,
+    encoderHardware: null,
     ...partial,
   };
 }

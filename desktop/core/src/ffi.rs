@@ -3,7 +3,7 @@
 
 use std::os::raw::{c_char, c_int, c_void};
 
-pub const GM_ABI_VERSION: u32 = 13;
+pub const GM_ABI_VERSION: u32 = 14;
 
 /// `GM_ERROR_NO_AUDIO_DEVICE`: gm_last_error() after gm_engine_new when the
 /// platform's audio device module cannot start.
@@ -128,6 +128,7 @@ unsafe extern "C" {
     pub fn gm_last_error() -> *const c_char;
     pub fn gm_string_free(s: *mut c_char);
     pub fn gm_set_log_level(level: c_int);
+    pub fn gm_set_software_video_encoding(on: c_int);
     pub fn gm_set_strong_filter(filter: *const gm_strong_filter);
     pub fn gm_set_background_filter(filter: *const gm_background_filter);
     pub fn gm_video_codecs() -> *mut c_char;

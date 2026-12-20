@@ -83,7 +83,7 @@ impl MediaSocket {
             .await
             .map_err(|_| MediaError::new("connect_timeout"))?
             .map_err(|e| {
-                tracing::debug!("media socket: {e}");
+                tracing::debug!("media socket: {}", gelabber_client::http::ws_failure(&e));
                 MediaError::new("network")
             })?;
         let (mut sink, mut source) = stream.split();

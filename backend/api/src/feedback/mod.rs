@@ -11,6 +11,10 @@
 //! object under `feedback/{user}/{file}` with a pending `storage_cleanup`
 //! row, and creating the entry claims that row. The `feedback_image_cleanup`
 //! trigger (0036) queues the object again once its entry goes.
+//!
+//! A problem can carry the diagnostics of the sender's last call (GEL-190):
+//! a JSON object the clients have cleared of addresses, tokens and device
+//! names. Only operators read it back (`operator::diagnostics`).
 
 pub mod notify;
 pub mod operator;
@@ -42,6 +46,8 @@ pub const TEXT_MAX: usize = 4000;
 pub const IMAGE_MAX_BYTES: usize = 5 * 1024 * 1024;
 /// Largest width and height an image may declare (`image_size::fits`).
 pub const IMAGE_MAX_EDGE: u32 = 8192;
+/// Largest `diagnostics` as compact JSON (the column's check).
+pub const DIAGNOSTICS_MAX_BYTES: usize = 256 * 1024;
 /// Most messages one thread holds; a reply past it is `text: too_many`.
 pub const MESSAGES_MAX: i64 = 200;
 /// Longest `app_version` (the column's check).
@@ -196,6 +202,22 @@ pub fn context(body: Option<ContextBody>, errors: &mut FieldErrors) -> Option<Co
         locale: locale?,
         page: Some(page?),
     })
+}
+
+/// The call diagnostics a client may send along, as the compact JSON that is
+/// stored: an object of at most [`DIAGNOSTICS_MAX_BYTES`].
+pub fn diagnostics(raw: Option<&serde_json::Value>, errors: &mut FieldErrors) -> Option<String> {
+    let raw = raw?;
+    if !raw.is_object() {
+        errors.insert("diagnostics", "invalid");
+        return None;
+    }
+    let json = raw.to_string();
+    if json.len() > DIAGNOSTICS_MAX_BYTES {
+        errors.insert("diagnostics", "too_large");
+        return None;
+    }
+    Some(json)
 }
 
 /// One of the codes of `auth::device::DeviceOs`, as its serde reads them.
@@ -535,6 +557,30 @@ mod tests {
         assert_eq!(check(Some(&lines)).1, None);
         assert_eq!(check(Some("a\u{0}b")), (None, Some("invalid")));
         assert_eq!(check(Some("a\u{1b}b")), (None, Some("invalid")));
+    }
+
+    #[test]
+    fn diagnostics_are_an_object_within_the_limit() {
+        let check = |raw: serde_json::Value| {
+            let mut errors = FieldErrors::new();
+            let json = diagnostics(Some(&raw), &mut errors);
+            (json.map(|j| j.len()), errors.get("diagnostics").copied())
+        };
+        let of = |bytes: usize| {
+            let empty = serde_json::json!({ "a": "" }).to_string().len();
+            serde_json::json!({ "a": "x".repeat(bytes - empty) })
+        };
+        assert_eq!(
+            check(of(DIAGNOSTICS_MAX_BYTES)),
+            (Some(DIAGNOSTICS_MAX_BYTES), None)
+        );
+        assert_eq!(
+            check(of(DIAGNOSTICS_MAX_BYTES + 1)),
+            (None, Some("too_large"))
+        );
+        for raw in [serde_json::json!([]), serde_json::json!("{}")] {
+            assert_eq!(check(raw), (None, Some("invalid")));
+        }
     }
 
     #[test]

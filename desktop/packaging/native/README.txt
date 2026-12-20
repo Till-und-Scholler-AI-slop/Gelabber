@@ -46,7 +46,8 @@ app takes the key through the desktop's GlobalShortcuts portal. On Hyprland
 bind it yourself in hyprland.conf:
   bind = , F13, global, gelabber:push-to-talk
 
-Logs: RUST_LOG=info GELABBER_MEDIA_LOG=1 ./gelabber ...
+Logs: Settings > App opens the folder of gelabber.log and has "Verbose log".
+In a terminal: RUST_LOG=info GELABBER_MEDIA_LOG=1 ./gelabber ...
 
 Licences: THIRD-PARTY-NOTICES.txt lists the third-party software in the two
 binaries and the fonts and data built into the app, with their licences and

@@ -659,6 +659,8 @@ namespace gelabber
 			return {};
 		if (!CanEncode(codec))
 			return {};
+		if (forced && IsSoftware(forced))
+			return HasElement(forced) ? forced : "";
 		return FirstElement({ "openh264enc", "x264enc" });
 	}
 

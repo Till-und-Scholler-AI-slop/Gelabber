@@ -42,14 +42,14 @@ crate::strings! {
     area_advanced_label = "Erweitert" | "Advanced";
     area_advanced_description = "Konto-ID für Support-Anfragen." | "Account ID for support requests.";
     area_app_label = "App" | "App";
-    /// The desktop app's "App" area: its updates and its window.
-    area_app_description_desktop = "Updates und was beim Schließen des Fensters passiert."
-        | "Updates and what closing the window does.";
+    /// The desktop app's "App" area: its updates, its window and its log.
+    area_app_description_desktop = "Updates, Fenster und Log dieser App."
+        | "Updates, window and log of this app.";
     /// The desktop app's "App" area with a tray but no updates.
-    area_app_description_window = "Was beim Schließen des Fensters passiert."
-        | "What closing the window does.";
+    area_app_description_window = "Fenster und Log dieser App." | "Window and log of this app.";
     /// The desktop app's "App" area with updates but no tray.
-    area_app_description_updates = "Updates dieser App." | "Updates for this app.";
+    area_app_description_updates = "Updates und Log dieser App." | "Updates and log of this app.";
+    area_app_description_log = "Log dieser App." | "Log of this app.";
     area_about_label = "Über" | "About";
     area_about_description = "Version, Instanz und rechtliche Seiten."
         | "Version, instance and legal pages.";
@@ -287,6 +287,22 @@ crate::strings! {
         | "The desktop app adapts the actual bitrate to the connection. The limit is a cap, not a fixed rate.";
     media_apply_note = "Änderungen gelten beim nächsten Start und werden, soweit unterstützt, auch auf laufende Streams angewendet."
         | "Changes apply from the next start and, where supported, to running streams too.";
+    media_trouble_title = "Fehlerbehebung" | "Troubleshooting";
+    media_trouble_software = "Video nur in Software kodieren" | "Encode video in software only";
+    media_trouble_software_hint = "Nutzt die Hardware-Encoder nicht. Das kostet mehr Rechenleistung. Gilt ab der nächsten Kamera oder dem nächsten Live."
+        | "Does not use the hardware encoders. This takes more computing power. Applies from the next camera or Live.";
+    media_trouble_codec = "Bevorzugter Codec" | "Preferred codec";
+    media_trouble_codec_auto = "Automatisch" | "Automatic";
+    media_trouble_codec_hint = "Gilt ab der nächsten Kamera oder dem nächsten Live. Können nicht alle im Anruf den Codec empfangen, wählt Gelabber automatisch."
+        | "Applies from the next camera or Live. If not everyone in the call can receive the codec, Gelabber chooses automatically.";
+    media_trouble_settings = "Einstellungen" | "Settings";
+    media_trouble_reset = "Auf Standard zurücksetzen" | "Reset to defaults";
+    media_trouble_reset_hint = "Setzt die Audio- und Videoeinstellungen dieses Geräts zurück. Deine gewählten Geräte, der Hintergrund deiner Kamera, Push-to-Talk und die Lautstärken einzelner Personen bleiben."
+        | "Resets the audio and video settings of this device. Your chosen devices, camera background, push-to-talk and the volumes of individual people stay.";
+    media_trouble_reset_title = "Audio und Video zurücksetzen?" | "Reset audio and video?";
+    media_trouble_reset_confirm = "Zurücksetzen" | "Reset";
+    media_trouble_reset_done = "Audio- und Videoeinstellungen zurückgesetzt."
+        | "Audio and video settings reset.";
     media_mode_enhanced = "Standard" | "Standard";
     media_mode_enhanced_hint = "Lokale Rauschunterdrückung (RNNoise)" | "Local noise suppression (RNNoise)";
     media_mode_strong = "Stark" | "Strong";
@@ -356,6 +372,13 @@ crate::strings! {
         | "Closing the window minimises it to the notification area";
     app_close_to_tray_hint = "Ein laufender Anruf geht weiter. Beenden über das Symbol im Infobereich."
         | "A running call goes on. Quit from the icon in the notification area.";
+    app_log_title = "Log" | "Log";
+    app_log_open = "Log-Ordner öffnen" | "Open log folder";
+    app_log_verbose = "Ausführliches Log" | "Verbose log";
+    app_log_verbose_hint = "Schreibt mehr Einzelheiten ins Log, bis zum nächsten Start der App."
+        | "Writes more details to the log until the app starts again.";
+    app_log_from_env = "Die Umgebungsvariable RUST_LOG bestimmt, was im Log steht."
+        | "The environment variable RUST_LOG decides what the log holds.";
     app_setting_failed = "Die Einstellung konnte nicht gespeichert werden."
         | "The setting could not be saved.";
 
@@ -486,6 +509,18 @@ crate::strings! {
         | "Deleting files does not free up the quota.";
     upload_quota_load_failed = "Die heutigen Uploads konnten nicht geladen werden."
         | "Couldn't load today's uploads.";
+}
+
+/// The preferred codec is not one everyone in the call receives.
+pub fn media_trouble_codec_not_possible(codec: &str) -> String {
+    match get() {
+        Locale::De => format!(
+            "{codec} ist in diesem Anruf nicht möglich. Gelabber wählt den Codec automatisch."
+        ),
+        Locale::En => format!(
+            "{codec} is not possible in this call. Gelabber chooses the codec automatically."
+        ),
+    }
 }
 
 /// `uploadQuota.used`: today's uploads, the daily limit and the local clock

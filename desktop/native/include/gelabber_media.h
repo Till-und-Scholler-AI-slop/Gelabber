@@ -41,7 +41,7 @@
 extern "C" {
 #endif
 
-#define GM_ABI_VERSION 13
+#define GM_ABI_VERSION 14
 
 typedef struct gm_engine gm_engine;
 typedef struct gm_device gm_device;
@@ -118,12 +118,18 @@ typedef struct gm_background_filter {
 GM_API void gm_set_background_filter(const gm_background_filter* filter);
 /* Route libwebrtc logs to stderr: 0 none, 1 error, 2 warning, 3 info, 4 verbose. */
 GM_API void gm_set_log_level(int level);
+/* With `on` not 0, encoders created from now on leave out the hardware ones:
+ * H264 takes the system's software encoder, AV1 libaom. Without a software
+ * H264 encoder H264 stays on the hardware. A running video follows when
+ * another video starts or ends, as libwebrtc then creates its encoder anew.
+ * Off by default; for every engine. */
+GM_API void gm_set_software_video_encoding(int on);
 /* The system's video codecs beside libwebrtc's own, as an engine would use
- * them: {"h264":{"encoder","hardwareEncoder","decoder","hardwareDecoder"},
- * "av1":{...the same}}, encoder and decoder being the GStreamer element
- * (Linux) or the Media Foundation MFT's name (Windows), or null; a codec is
- * null on other platforms. Needs no engine; the first call may take a while
- * (GStreamer scans its plugins). */
+ * them: {"h264":{"encoder","hardwareEncoder","softwareEncoder","decoder",
+ * "hardwareDecoder"},"av1":{...the same}}, the encoders and the decoder being
+ * the GStreamer element (Linux) or the Media Foundation MFT's name (Windows),
+ * or null; a codec is null on other platforms. Needs no engine; the first
+ * call may take a while (GStreamer scans its plugins). */
 GM_API char* gm_video_codecs(void);
 
 /* gm_last_error() of gm_engine_new when the platform's audio device module

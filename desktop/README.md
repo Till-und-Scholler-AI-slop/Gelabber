@@ -30,6 +30,7 @@ client dropped its Tauri code.
 | `native/tests/audio_device_switch_test.cc` | Switching the microphone or speakers against a fake device module that refuses devices: restart, and rollback to the previous device; plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/audio_device_list_test.cc` | The audio device list (`native/src/audio_device_list.h`) from a fake module that cuts names as libwebrtc's PulseAudio module does: every name and id is valid UTF-8, a character the cut splits is dropped, and each id finds its device (GEL-492); plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/decoder_restart_test.cc` | A GStreamer decoder in front of a software one whose pipeline fails while it runs (`native/src/decoder_restart.h`): after frames it starts afresh once, before its first frame or a second time the software decoder takes over (GEL-520); plain C++, built and run by `core/tests/mediasoup_loopback.rs` |
+| `native/tests/h264_encoder_choice_test.cc` | Which H264 encoder "Video nur in Software kodieren" leaves a video with (`native/src/h264_encoder_choice.h`): the software one, or without one the hardware's, so that a running picture does not stop (GEL-190); plain C++, built and run by `core/tests/mediasoup_loopback.rs` |
 | `background/` | Rust crate `gelabber-background`, without dependencies: finds the person in a picture with MediaPipe's selfie segmentation model (`model/PROVENANCE.json`) and replaces the background; the web client's WASM is built from it too (`web/scripts/video/build-segmentation.sh`) |
 | `core/` | Rust crate `gelabber-media-core`: safe API over the C ABI |
 | `core/tests/mediasoup_loopback.rs` | Loopback call against mediasoup 0.36 with the server's router codecs (VP8 and H264 in three layers, VP9 as SVC, AV1 as one stream); on Windows also application sound through process loopback |
@@ -447,6 +448,15 @@ and the installed uninstaller (`authenticode.ps1 verify`).
     (`nvav1enc` from GStreamer 1.24, `vaav1enc`, `vaav1lpenc`; with
     `av1parse` from gst-plugins-bad), `GELABBER_AV1_ENCODER=<element>|none`
     (`av1enc` in CI). VP8/VP9 are libvpx's.
+  - "Video nur in Software kodieren" (Settings › Video › Fehlerbehebung)
+    calls `gm_set_software_video_encoding`. Encoders created after it skip
+    the hardware, also one named in a variable above: H264 runs on the
+    software element or Microsoft's software encoder, AV1 on libaom. Without
+    a software H264 encoder (`softwareEncoder` in `gm_video_codecs`) the app
+    starts no H264 video then, and one that already runs stays on the
+    hardware. Other running videos follow as soon as another video starts or
+    ends, as libwebrtc then creates their encoders anew. The decoders stay as
+    they are.
   - Linux decode: through GStreamer. H264: a hardware decoder
     (`nvh264dec`, `vah264dec`, `vaapih264dec`) behind libwebrtc's software
     fallback to a software element (`avdec_h264`, `openh264dec`), else the

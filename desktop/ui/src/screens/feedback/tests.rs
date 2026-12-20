@@ -565,3 +565,149 @@ fn refusals_without_a_field_show_for_the_form() {
         "Das Bild ließ sich nicht verwenden. Versuch ein anderes.",
     );
 }
+
+fn open_on(
+    status: serde_json::Value,
+    refused: Option<serde_json::Value>,
+    posts: Arc<Mutex<Vec<(String, String)>>>,
+) -> (FakeApi, App) {
+    let api = FakeApi::start(true, move |method, path, body| match (method, path) {
+        ("GET", "/feedback/status") => Some(Reply::json(status.clone())),
+        ("POST", "/feedback") => {
+            posts.lock().push((path.to_owned(), body.to_owned()));
+            Some(match &refused {
+                Some(fields) => Reply::status(
+                    422,
+                    json!({"error": "validation_failed", "message": "x", "fields": fields}),
+                ),
+                None => Reply::status(201, entry()),
+            })
+        }
+        _ => workspace(method, path),
+    });
+    let mut harness = launcher(&api, &format!("/s/{HOME}"));
+    open_dialog(&mut harness);
+    (api, harness)
+}
+
+fn measured(harness: &mut App, at: &str) {
+    let sample = gelabber_call::diagnostics::Sample {
+        at: at.to_owned(),
+        phase: "voice-only",
+        transport: Default::default(),
+        flows: Vec::new(),
+    };
+    harness
+        .state_mut()
+        .app()
+        .expect("signed in")
+        .call()
+        .push_sample(sample);
+    harness.run_steps(3);
+}
+
+fn offers_diagnostics(harness: &App) -> bool {
+    harness
+        .query_by_role_and_label(Role::CheckBox, "Diagnose mitschicken")
+        .is_some()
+}
+
+#[test]
+fn a_problem_sends_the_diagnostics_it_shows() {
+    let _config = TempConfig::new("feedback-diagnostics");
+    let posts: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+    let status = json!({"enabled": true, "unread": 0, "diagnostics": true});
+    let (_api, mut harness) = open_on(status, None, posts.clone());
+    click_role(&mut harness, Role::RadioButton, "Problem");
+    harness.run_steps(2);
+    assert!(!offers_diagnostics(&harness), "no call was measured");
+
+    measured(&mut harness, "2026-12-20T10:00:00.000Z");
+    assert!(harness.query_by_label("Diagnose").is_none(), "off at first");
+    click_role(&mut harness, Role::CheckBox, "Diagnose mitschicken");
+    wait_for_label(&mut harness, "Diagnose");
+    measured(&mut harness, "2026-12-20T10:00:02.000Z");
+    type_text(&mut harness, "Das Bild ruckelt.");
+    click_role(&mut harness, Role::DisclosureTriangle, "Inhalt ansehen");
+    harness.run_steps(2);
+
+    click_role(&mut harness, Role::RadioButton, "Idee");
+    harness.run_steps(2);
+    assert!(!offers_diagnostics(&harness));
+    assert!(harness.query_by_label("Diagnose").is_none());
+    click_role(&mut harness, Role::RadioButton, "Problem");
+    wait_for_label(&mut harness, "Diagnose");
+
+    let shown: Vec<String> = harness
+        .query_all_by_role(Role::Label)
+        .filter_map(|n| n.accesskit_node().value())
+        .collect();
+    click_role(&mut harness, Role::DisclosureTriangle, "Inhalt ansehen");
+    click_role(&mut harness, Role::Button, "Senden");
+    wait_for_label(&mut harness, "Danke! Dein Feedback ist angekommen.");
+    let body: serde_json::Value = serde_json::from_str(&posts.lock()[0].1).expect("json");
+    let sent = &body["diagnostics"];
+    assert_eq!(sent["samples"].as_array().map(Vec::len), Some(1), "{sent}");
+    assert_eq!(sent["samples"][0]["at"], "2026-12-20T10:00:00.000Z");
+    let lines = format!("{sent:#}");
+    let first: Vec<&str> = lines.lines().take(8).collect();
+    assert!(
+        shown.windows(first.len()).any(|w| w == first),
+        "{first:?} in {shown:?}"
+    );
+    let size = crate::rules::format_quota_bytes(sent.to_string().len() as u64);
+    assert!(shown.contains(&size), "{size} in {shown:?}");
+}
+
+#[test]
+fn an_idea_leaves_the_diagnostics_out() {
+    let _config = TempConfig::new("feedback-diagnostics-idea");
+    let posts: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+    let status = json!({"enabled": true, "unread": 0, "diagnostics": true});
+    let (_api, mut harness) = open_on(status, None, posts.clone());
+    measured(&mut harness, "2026-12-20T10:00:00.000Z");
+    click_role(&mut harness, Role::RadioButton, "Problem");
+    click_role(&mut harness, Role::CheckBox, "Diagnose mitschicken");
+    wait_for_label(&mut harness, "Diagnose");
+    click_role(&mut harness, Role::RadioButton, "Idee");
+    type_text(&mut harness, "Bitte dunkler.");
+    click_role(&mut harness, Role::Button, "Senden");
+    wait_for_label(&mut harness, "Danke! Dein Feedback ist angekommen.");
+    let body: serde_json::Value = serde_json::from_str(&posts.lock()[0].1).expect("json");
+    assert!(body.get("diagnostics").is_none(), "{body}");
+}
+
+/// A v0.24 server says nothing of diagnostics: remove in v0.26.
+#[test]
+fn an_older_server_is_offered_no_diagnostics() {
+    let _config = TempConfig::new("feedback-diagnostics-old");
+    let status = json!({"enabled": true, "unread": 0});
+    let (_api, mut harness) = open_on(status, None, Arc::default());
+    measured(&mut harness, "2026-12-20T10:00:00.000Z");
+    click_role(&mut harness, Role::RadioButton, "Problem");
+    harness.run_steps(3);
+    assert!(!offers_diagnostics(&harness));
+}
+
+#[test]
+fn refused_diagnostics_say_to_send_without_them() {
+    let _config = TempConfig::new("feedback-diagnostics-refused");
+    let status = json!({"enabled": true, "unread": 0, "diagnostics": true});
+    let refused = Some(json!({"diagnostics": "too_large"}));
+    let (_api, mut harness) = open_on(status, refused, Arc::default());
+    measured(&mut harness, "2026-12-20T10:00:00.000Z");
+    click_role(&mut harness, Role::RadioButton, "Problem");
+    click_role(&mut harness, Role::CheckBox, "Diagnose mitschicken");
+    type_text(&mut harness, "Das Bild ruckelt.");
+    click_role(&mut harness, Role::Button, "Senden");
+    let message = "Die Diagnose ließ sich nicht mitschicken. Schick dein Feedback ohne sie.";
+    wait_for(&mut harness, message, |h| {
+        h.query_by_role_and_label(Role::Alert, message).is_some()
+    });
+    click_role(&mut harness, Role::CheckBox, "Diagnose mitschicken");
+    wait_for(&mut harness, "the hint again", |h| {
+        h.query_by_label(message).is_none()
+            && h.query_by_label("Messwerte deines letzten Anrufs, ohne Adressen und Gerätenamen.")
+                .is_some()
+    });
+}

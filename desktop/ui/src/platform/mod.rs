@@ -11,6 +11,7 @@ pub mod files;
 pub mod idle;
 pub mod inhibit;
 pub mod instance;
+pub mod log;
 pub mod notify;
 mod open;
 pub mod paths;
@@ -29,7 +30,7 @@ pub mod update;
 
 #[cfg(test)]
 pub(crate) use open::testing as open_testing;
-pub use open::{open_link, open_url};
+pub use open::{open_folder, open_link, open_url};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

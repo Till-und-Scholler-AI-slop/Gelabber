@@ -33,8 +33,9 @@ namespace gelabber
 	// or "none".
 	std::string FindGstEncoder(SystemCodec codec);
 
-	// A software element to fall back to (H264: openh264enc, x264enc), or "";
-	// always "" for AV1, which falls back to libaom.
+	// A software element to fall back to or for software encoding (H264:
+	// openh264enc, x264enc, or a forced software element), or ""; always ""
+	// for AV1, which falls back to libaom.
 	std::string FindGstSoftwareEncoder(SystemCodec codec);
 
 	// Whether `element` encodes on a GPU or media engine, not on the CPU.

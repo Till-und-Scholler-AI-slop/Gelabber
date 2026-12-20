@@ -1081,6 +1081,11 @@ async fn the_archive_holds_the_persons_feedback_with_its_replies(pool: PgPool) {
         .unwrap();
     let with_image = feedback_entry(&pool, ada_id, "Es hakt", Some((&key, PNG.len() as i32))).await;
     let plain = feedback_entry(&pool, ada_id, "Toll", None).await;
+    sqlx::query("UPDATE feedback SET diagnostics = '{\"samples\": []}' WHERE id = $1")
+        .bind(plain)
+        .execute(&pool)
+        .await
+        .unwrap();
     feedback_entry(&pool, lena_id, "Not Ada's", None).await;
     for (author_kind, author, text) in [
         ("operator", lena_id, "Danke, schauen wir uns an"),
@@ -1126,6 +1131,7 @@ async fn the_archive_holds_the_persons_feedback_with_its_replies(pool: PgPool) {
                     "page": "/settings/appearance",
                 },
                 "image": format!("feedback/{with_image}.png"),
+                "diagnostics": null,
                 "messages": [
                     {
                         "from": "operators",
@@ -1153,6 +1159,7 @@ async fn the_archive_holds_the_persons_feedback_with_its_replies(pool: PgPool) {
                     "page": "/settings/appearance",
                 },
                 "image": null,
+                "diagnostics": { "samples": [] },
                 "messages": [],
             },
         ])

@@ -15,6 +15,7 @@ import { CameraPicture } from "./CameraPreview.tsx";
 import { useCameraPreview } from "./cameraPreview.ts";
 import { MicrophoneTest } from "./MicrophoneTest.tsx";
 import { PushToTalkSettings } from "./PushToTalkSettings.tsx";
+import { Troubleshooting } from "./Troubleshooting.tsx";
 import {
   deviceChoices,
   needsDeviceLabels,
@@ -549,6 +550,7 @@ export function MediaSettingsForm({
       {showVideo && (
         <p className="stream-quality-budget">{t("form.applyNote")}</p>
       )}
+      <Troubleshooting video={showVideo} />
       {microphoneTest && (
         <MicrophoneTest onClose={() => setMicrophoneTest(false)} />
       )}

@@ -632,7 +632,8 @@ pub fn run_pending() -> Result<bool, String> {
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
     let parameters = installer_parameters(&args, &dir);
-    tracing::info!("update: {} {parameters}", installer.display());
+    // Not the parameters: the app's own may hold an invite link.
+    tracing::info!("update: {}", installer.display());
     start_installer(&installer, &parameters).map(|()| true)
 }
 

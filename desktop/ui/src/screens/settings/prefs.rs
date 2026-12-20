@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use egui::{Context, Id};
+use gelabber_call::logic::{PreferredCodec, VideoChoice};
 use gelabber_call::{SoundGroup, SoundGroups};
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
@@ -137,6 +138,9 @@ pub struct Prefs {
     pub screen_mode: String,
     /// Bits per second; 0 = no limit.
     pub video_upload_limit: f64,
+    /// "Video nur in Software kodieren" and "Bevorzugter Codec" (GEL-190),
+    /// the web's `videoEncoder` (`auto` or `software`) and `preferredCodec`.
+    pub video: VideoChoice,
     pub call_sounds: bool,
     pub call_sound_volume: f64,
     /// Which of them, while `call_sounds` is on (GEL-175).
@@ -238,6 +242,7 @@ impl Default for Prefs {
             screen_profile: "balanced".into(),
             screen_mode: "smooth".into(),
             video_upload_limit: 0.0,
+            video: VideoChoice::default(),
             call_sounds: true,
             call_sound_volume: 0.35,
             call_sound_groups: SoundGroups::default(),
@@ -295,6 +300,39 @@ fn stored_sound_groups(v: &Value) -> SoundGroups {
 }
 
 impl Prefs {
+    /// "Auf Standard zurücksetzen": what the Audio and Video pages hold, at
+    /// its defaults. The chosen devices stay, and all of push-to-talk and the
+    /// camera background: a reset must not open a microphone that a key keeps
+    /// closed, nor show the room behind someone whose camera runs.
+    pub fn reset_audio_video(&mut self) {
+        let d = Self::default();
+        *self = Self {
+            echo_cancellation: d.echo_cancellation,
+            noise_suppression: d.noise_suppression,
+            auto_gain_control: d.auto_gain_control,
+            output_volume: d.output_volume,
+            input_gain: d.input_gain,
+            source_audio_share: d.source_audio_share,
+            source_audio_volume: d.source_audio_volume,
+            source_audio_muted: d.source_audio_muted,
+            processing_mode: d.processing_mode,
+            economy_mode: d.economy_mode,
+            camera_profile: d.camera_profile,
+            camera_preview: d.camera_preview,
+            screen_profile: d.screen_profile,
+            screen_mode: d.screen_mode,
+            video_upload_limit: d.video_upload_limit,
+            video: d.video,
+            call_sounds: d.call_sounds,
+            call_sound_volume: d.call_sound_volume,
+            call_sound_groups: d.call_sound_groups,
+            gate_auto: d.gate_auto,
+            gate_threshold_db: d.gate_threshold_db,
+            live_float: d.live_float,
+            ..self.clone()
+        };
+    }
+
     fn from_json(v: &Value) -> Self {
         let d = Self::default();
         let b = |k: &str, def: bool| v.get(k).and_then(Value::as_bool).unwrap_or(def);
@@ -346,6 +384,10 @@ impl Prefs {
                 "smooth".into()
             },
             video_upload_limit: n("videoUploadLimit", 0.0).max(0.0),
+            video: VideoChoice {
+                software: s("videoEncoder", "auto") == "software",
+                preferred: PreferredCodec::parse(&s("preferredCodec", "auto")),
+            },
             call_sounds: b("callSounds", d.call_sounds),
             call_sound_volume: n("callSoundVolume", d.call_sound_volume).clamp(0.0, 1.0),
             call_sound_groups: stored_sound_groups(v),
@@ -451,6 +493,13 @@ impl Prefs {
         put("screenProfile", json!(self.screen_profile));
         put("screenMode", json!(self.screen_mode));
         put("videoUploadLimit", json!(self.video_upload_limit));
+        let encoder = if self.video.software {
+            "software"
+        } else {
+            "auto"
+        };
+        put("videoEncoder", json!(encoder));
+        put("preferredCodec", json!(self.video.preferred.as_str()));
         put("callSounds", json!(self.call_sounds));
         put("callSoundVolume", json!(self.call_sound_volume));
         let groups: Map<String, Value> = SoundGroup::ALL
@@ -638,6 +687,70 @@ mod tests {
             UiScale::ALL.map(UiScale::key),
             ["compact", "standard", "large"]
         );
+    }
+
+    #[test]
+    fn a_reset_keeps_devices_push_to_talk_and_everything_else() {
+        let d = Prefs::default();
+        let kept = Prefs {
+            audio_input_id: "mic".into(),
+            audio_output_id: "speaker".into(),
+            video_input_id: "cam".into(),
+            camera_background: "sea".into(),
+            hide_own_picture: true,
+            only_with_picture: true,
+            voice_input: "ptt".into(),
+            join_muted: true,
+            join_deafened: true,
+            ui_scale: UiScale::Large,
+            ..d.clone()
+        };
+        let mut p = Prefs {
+            echo_cancellation: !d.echo_cancellation,
+            noise_suppression: !d.noise_suppression,
+            auto_gain_control: !d.auto_gain_control,
+            output_volume: 0.3,
+            input_gain: 1.5,
+            source_audio_share: "never".into(),
+            source_audio_volume: 0.4,
+            source_audio_muted: !d.source_audio_muted,
+            processing_mode: "original".into(),
+            economy_mode: !d.economy_mode,
+            camera_profile: "low".into(),
+            camera_preview: !d.camera_preview,
+            screen_profile: "low".into(),
+            screen_mode: "sharp".into(),
+            video_upload_limit: 2_000_000.0,
+            video: VideoChoice {
+                software: true,
+                preferred: PreferredCodec::Av1,
+            },
+            call_sounds: !d.call_sounds,
+            call_sound_volume: 0.9,
+            call_sound_groups: {
+                let mut groups = d.call_sound_groups;
+                groups.set(SoundGroup::Live, false);
+                groups
+            },
+            gate_auto: !d.gate_auto,
+            gate_threshold_db: d.gate_threshold_db + 5.0,
+            live_float: !d.live_float,
+            ..kept.clone()
+        };
+        p.reset_audio_video();
+        assert_eq!(p, kept);
+    }
+
+    #[test]
+    fn unknown_video_settings_are_automatic() {
+        let stored = json!({ "videoEncoder": "gpu", "preferredCodec": "h265" });
+        assert_eq!(Prefs::from_json(&stored).video, VideoChoice::default());
+        let stored = json!({ "videoEncoder": "software", "preferredCodec": "h264" });
+        let video = VideoChoice {
+            software: true,
+            preferred: PreferredCodec::H264,
+        };
+        assert_eq!(Prefs::from_json(&stored).video, video);
     }
 
     #[test]

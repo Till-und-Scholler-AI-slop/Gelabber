@@ -5,6 +5,7 @@
 //! native media core reports devices.
 
 use egui::{Color32, Id, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Widget, pos2, vec2};
+use gelabber_call::logic::{PreferredCodec, VideoChoice};
 use gelabber_call::{CameraPreview, MicTestUse, Sound, SoundGroup, SoundGroups};
 use gelabber_i18n::{Locale, Text, settings as texts, voice_settings as voice_texts};
 
@@ -21,6 +22,8 @@ use crate::widgets::{Button, Switch, eased};
 pub struct State {
     recording: bool,
     advanced_open: bool,
+    trouble_audio_open: bool,
+    trouble_video_open: bool,
     /// The custom limit as typed.
     limit_text: Option<String>,
     /// The custom limit's field was left (or Enter pressed) since it was
@@ -313,7 +316,13 @@ fn slider(
 }
 
 /// `SwitchLine`: the explanation left, the switch right.
-fn switch_line(ui: &mut Ui, id: &str, text_s: &str, on: &mut bool, disabled: bool) -> bool {
+fn switch_line(
+    ui: &mut Ui,
+    id: &str,
+    text_s: &str,
+    on: &mut bool,
+    disabled: bool,
+) -> egui::Response {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
@@ -329,14 +338,14 @@ fn switch_line(ui: &mut Ui, id: &str, text_s: &str, on: &mut bool, disabled: boo
         vec2(38.0, 22.0),
     );
     let mut value = *on;
-    let changed = controls::place(ui, UiBuilder::new().max_rect(rect).id_salt(id), |ui| {
-        ui.add(Switch::new(&mut value).disabled(disabled)).changed()
+    let response = controls::place(ui, UiBuilder::new().max_rect(rect).id_salt(id), |ui| {
+        ui.add(Switch::new(&mut value).disabled(disabled))
     });
-    if changed {
+    if response.changed() {
         *on = value;
     }
     ui.allocate_exact_size(vec2(width, h), Sense::hover());
-    changed
+    response
 }
 
 /// `Switch` with its label (`.ui-choice-row--between`, 44px in settings).
@@ -631,6 +640,7 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     let c = &theme.c;
     let mut p = prefs::get(&ctx);
     let before = p.clone();
+    reset_answered(&ctx, app, &mut p);
     refresh_lists(ui, app, "audio");
     let listed = app.call.with_state(|s| s.devices.clone());
     controls::column(ui, ui.available_width().min(720.0), |ui| {
@@ -911,7 +921,23 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             }
         });
         ui.add_space(20.0);
-        disclosure(ui, s, &mut p);
+        disclosure(
+            ui,
+            "filters",
+            texts::media_advanced_title(),
+            Some(texts::media_advanced_subtitle()),
+            &mut s.advanced_open,
+            |ui| filters(ui, &mut p),
+        );
+        ui.add_space(12.0);
+        disclosure(
+            ui,
+            "trouble-audio",
+            texts::media_trouble_title(),
+            None,
+            &mut s.trouble_audio_open,
+            |ui| troubleshooting(ui, app.call, None),
+        );
     });
     if p != before {
         prefs::update(&ctx, |x| *x = p);
@@ -989,18 +1015,29 @@ fn sound_label(sound: Sound) -> &'static str {
     }
 }
 
-/// `media-disclosure`: "Echo und WebRTC-Filter", closed in settings.
-fn disclosure(ui: &mut Ui, s: &mut State, p: &mut Prefs) {
+/// `media-disclosure`: a group that is closed in settings, with an optional
+/// subtitle at its right.
+fn disclosure(
+    ui: &mut Ui,
+    name: &str,
+    title: &str,
+    subtitle: Option<&str>,
+    open: &mut bool,
+    content: impl FnOnce(&mut Ui),
+) {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
     let top = ui.cursor().min;
     let summary = Rect::from_min_size(top + vec2(1.0, 1.0), vec2(width - 2.0, 44.0));
-    let id = controls::scoped(ui.ctx(), Id::unique("gelabber-media-disclosure"));
+    let id = controls::scoped(ui.ctx(), Id::unique(("gelabber-media-disclosure", name)));
     let response = ui.interact(summary, id, Sense::click());
     if response.clicked() {
-        s.advanced_open = !s.advanced_open;
+        *open = !*open;
     }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
+    ui.ctx()
+        .accesskit_node_builder(id, |node| node.set_expanded(*open));
     let hover = eased(
         ui.ctx(),
         id,
@@ -1013,11 +1050,9 @@ fn disclosure(ui: &mut Ui, s: &mut State, p: &mut Prefs) {
     let frame_idx = painter.add(egui::Shape::Noop);
     painter.rect_filled(summary, corner(theme.radius.md), hover);
     // The chevron: a 6px box with two borders, rotated.
-    let t = ui.ctx().animate_bool_with_time(
-        id.with("open"),
-        s.advanced_open,
-        crate::theme::motion::STANDARD,
-    );
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(id.with("open"), *open, crate::theme::motion::STANDARD);
     let center = pos2(summary.left() + 14.0 + 4.0, summary.center().y);
     let ang = (-45.0_f32 + 90.0 * t).to_radians();
     let rot = |x: f32, y: f32| {
@@ -1032,23 +1067,25 @@ fn disclosure(ui: &mut Ui, s: &mut State, p: &mut Prefs) {
             summary.left() + 14.0 + 6.0 + 12.0,
             summary.center().y - text::UI.line_px() / 2.0,
         ),
-        texts::media_advanced_title(),
+        title,
         text::UI.weight(600.0),
         c.text,
     );
-    let small = Block::single(ui, texts::media_advanced_subtitle(), HINT, c.subtle);
-    small.paint(
-        &painter,
-        pos2(
-            summary.right() - 14.0 - small.width(),
-            summary.center().y - small.height() / 2.0,
-        ),
-    );
+    if let Some(subtitle) = subtitle {
+        let small = Block::single(ui, subtitle, HINT, c.subtle);
+        small.paint(
+            &painter,
+            pos2(
+                summary.right() - 14.0 - small.width(),
+                summary.center().y - small.height() / 2.0,
+            ),
+        );
+    }
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     ui.allocate_exact_size(vec2(width, 46.0), Sense::hover());
-    if s.advanced_open {
+    if *open {
         let body = Rect::from_min_size(
             pos2(top.x + 15.0, body_top),
             vec2(width - 30.0, f32::INFINITY),
@@ -1059,44 +1096,7 @@ fn disclosure(ui: &mut Ui, s: &mut State, p: &mut Prefs) {
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
         child.spacing_mut().item_spacing = egui::Vec2::ZERO;
-        let browser = p.processing_mode == "browser";
-        let original = p.processing_mode == "original";
-        setting_row(
-            &mut child,
-            texts::media_advanced_echo(),
-            !browser && original,
-            |ui| {
-                switch_line(
-                    ui,
-                    "aec",
-                    texts::media_advanced_echo_hint(),
-                    &mut p.echo_cancellation,
-                    false,
-                );
-            },
-        );
-        if browser {
-            setting_row(&mut child, texts::media_advanced_noise(), false, |ui| {
-                switch_line(
-                    ui,
-                    "ns",
-                    texts::media_advanced_noise_hint(),
-                    &mut p.noise_suppression,
-                    false,
-                );
-            });
-        }
-        if !original {
-            setting_row(&mut child, texts::media_advanced_auto_gain(), true, |ui| {
-                switch_line(
-                    ui,
-                    "agc",
-                    texts::media_advanced_auto_gain_hint(),
-                    &mut p.auto_gain_control,
-                    false,
-                );
-            });
-        }
+        content(&mut child);
         let h = child.min_rect().height();
         ui.allocate_exact_size(vec2(width, h), Sense::hover());
     }
@@ -1111,6 +1111,129 @@ fn disclosure(ui: &mut Ui, s: &mut State, p: &mut Prefs) {
             StrokeKind::Inside,
         ),
     );
+}
+
+fn filters(ui: &mut Ui, p: &mut Prefs) {
+    let browser = p.processing_mode == "browser";
+    let original = p.processing_mode == "original";
+    setting_row(
+        ui,
+        texts::media_advanced_echo(),
+        !browser && original,
+        |ui| {
+            switch_line(
+                ui,
+                "aec",
+                texts::media_advanced_echo_hint(),
+                &mut p.echo_cancellation,
+                false,
+            );
+        },
+    );
+    if browser {
+        setting_row(ui, texts::media_advanced_noise(), false, |ui| {
+            switch_line(
+                ui,
+                "ns",
+                texts::media_advanced_noise_hint(),
+                &mut p.noise_suppression,
+                false,
+            );
+        });
+    }
+    if !original {
+        setting_row(ui, texts::media_advanced_auto_gain(), true, |ui| {
+            switch_line(
+                ui,
+                "agc",
+                texts::media_advanced_auto_gain_hint(),
+                &mut p.auto_gain_control,
+                false,
+            );
+        });
+    }
+}
+
+fn troubleshooting(ui: &mut Ui, call: &gelabber_call::Call, video: Option<&mut VideoChoice>) {
+    if let Some(choice) = video {
+        video_encoding(ui, call, choice);
+    }
+    setting_row(ui, texts::media_trouble_settings(), true, |ui| {
+        if button(ui, texts::media_trouble_reset(), false, false) {
+            let question = controls::Confirm::danger(
+                RESET,
+                texts::media_trouble_reset_title(),
+                Some(texts::media_trouble_reset_hint()),
+                texts::media_trouble_reset_confirm(),
+            );
+            controls::ask(ui.ctx(), question);
+        }
+        gap(ui);
+        hint(ui, texts::media_trouble_reset_hint());
+    });
+}
+
+const RESET: &str = "media-reset";
+
+fn reset_answered(ctx: &egui::Context, app: &mut AppCtx, p: &mut Prefs) {
+    if controls::answer(ctx, RESET) == Some(true) {
+        p.reset_audio_video();
+        app.toasts.notify(texts::media_trouble_reset_done());
+    }
+}
+
+fn video_encoding(ui: &mut Ui, call: &gelabber_call::Call, choice: &mut VideoChoice) {
+    let software = texts::media_trouble_software();
+    setting_row(ui, software, false, |ui| {
+        let hint = texts::media_trouble_software_hint();
+        let on = &mut choice.software;
+        let switch = switch_line(ui, "video-software", hint, on, false);
+        switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, *on, software));
+    });
+    setting_row(ui, texts::media_trouble_codec(), false, |ui| {
+        // VP8 and AV1 are the core's own; H.264 shows once the encoders are
+        // looked up.
+        let encoders = call
+            .with_state(|s| s.devices.encoders)
+            .unwrap_or_default()
+            .for_choice(*choice);
+        let options: Vec<(String, String)> = PreferredCodec::ALL
+            .into_iter()
+            .filter(|codec| encoders.sends(*codec))
+            .map(|codec| (codec.as_str().to_owned(), codec_name(codec).to_owned()))
+            .collect();
+        let mut chosen = choice.preferred.as_str().to_owned();
+        if controls::select(ui, "video-codec", &options, &mut chosen) {
+            choice.preferred = PreferredCodec::parse(&chosen);
+        }
+        gap(ui);
+        hint(ui, texts::media_trouble_codec_hint());
+        let in_call = call.with_state(|s| s.channel.is_some());
+        let room = call
+            .diagnostics()
+            .video
+            .filter(|_| in_call && encoders.sends(choice.preferred))
+            .and_then(|video| video.room_codecs);
+        if let (Some(mime), Some(room)) = (choice.preferred.mime(), room)
+            && !room.iter().any(|codec| codec == mime)
+        {
+            gap(ui);
+            hint(
+                ui,
+                &texts::media_trouble_codec_not_possible(codec_name(choice.preferred)),
+            );
+        }
+    });
+}
+
+/// A codec as the list of "Bevorzugter Codec" names it.
+pub fn codec_name(codec: PreferredCodec) -> &'static str {
+    match codec {
+        PreferredCodec::Auto => texts::media_trouble_codec_auto(),
+        PreferredCodec::Vp8 => "VP8",
+        PreferredCodec::H264 => "H.264",
+        PreferredCodec::Av1 => "AV1",
+    }
 }
 
 /// `HYPRLAND_BIND`, with the app id the portal registers (the Tauri app's
@@ -1460,6 +1583,7 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     let c = &theme.c;
     let mut p = prefs::get(&ctx);
     let before = p.clone();
+    reset_answered(&ctx, app, &mut p);
     refresh_lists(ui, app, "video");
     let listed = app.call.with_state(|s| s.devices.clone());
     controls::column(ui, ui.available_width().min(720.0), |ui| {
@@ -1528,7 +1652,7 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             } else {
                 texts::media_live_keep_sharp_off()
             };
-            if switch_line(ui, "screen-keep-sharp", hint, &mut sharp, false) {
+            if switch_line(ui, "screen-keep-sharp", hint, &mut sharp, false).changed() {
                 p.screen_mode = if sharp { "sharp" } else { "smooth" }.into();
             }
         });
@@ -1542,7 +1666,9 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 texts::media_live_share_sound_hint(),
                 &mut on,
                 false,
-            ) {
+            )
+            .changed()
+            {
                 p.source_audio_share = if on { "on" } else { "off" }.into();
             }
         });
@@ -1732,6 +1858,15 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         ui.add_space(20.0);
         let w = ui.available_width();
         controls::paragraph(ui, texts::media_apply_note(), HINT, c.subtle, w);
+        ui.add_space(20.0);
+        disclosure(
+            ui,
+            "trouble-video",
+            texts::media_trouble_title(),
+            None,
+            &mut s.trouble_video_open,
+            |ui| troubleshooting(ui, app.call, Some(&mut p.video)),
+        );
     });
     if p != before {
         prefs::update(&ctx, |x| *x = p);

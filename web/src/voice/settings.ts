@@ -22,6 +22,7 @@ import {
   pushToTalkKeyLabel,
   type VoiceInputMode,
 } from "./pushToTalk.ts";
+import { asPreferredCodec, type PreferredCodec } from "./videoCodec.ts";
 
 type VoiceSettingsKey = keyof typeof voiceSettings.de;
 
@@ -171,6 +172,12 @@ export function asCameraBackground(value: unknown): CameraBackground {
  * keeps the resolution and lowers the frame rate, so text stays readable;
  * "smooth" keeps the frame rate and lowers the resolution. */
 export type ScreenMode = "sharp" | "smooth";
+/** Whether video may be encoded in hardware (GEL-190). "software" drops the
+ * preference for hardware codecs; the browser has the last word. */
+export type VideoEncoderMode = "auto" | "software";
+export function asVideoEncoderMode(value: unknown): VideoEncoderMode {
+  return value === "software" ? "software" : "auto";
+}
 /** Whether a profile change reached the live track or waits for the next one. */
 export type StreamApply = "idle" | "live" | "next";
 
@@ -215,6 +222,9 @@ export type MediaSettings = {
   screenMode: ScreenMode;
   /** 0 = no custom limit; otherwise explicit shared video payload cap in bit/s. */
   videoUploadLimit: number;
+  videoEncoder: VideoEncoderMode;
+  /** The codec for the next camera or Live, where the call allows it. */
+  preferredCodec: PreferredCodec;
   callSounds: boolean;
   callSoundVolume: number;
   /** Which of them, while `callSounds` is on (GEL-175). */
@@ -293,6 +303,8 @@ export const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   screenProfile: "balanced",
   screenMode: "smooth",
   videoUploadLimit: 0,
+  videoEncoder: "auto",
+  preferredCodec: "auto",
   callSounds: true,
   callSoundVolume: 0.35,
   callSoundGroups: ALL_CALL_SOUND_GROUPS,
@@ -478,6 +490,8 @@ function snapshot(state: MediaSettingsState): MediaSettings {
     screenProfile: state.screenProfile,
     screenMode: state.screenMode,
     videoUploadLimit: state.videoUploadLimit,
+    videoEncoder: state.videoEncoder,
+    preferredCodec: state.preferredCodec,
     callSounds: state.callSounds,
     callSoundVolume: state.callSoundVolume,
     callSoundGroups: state.callSoundGroups,
@@ -581,6 +595,8 @@ export const useMediaSettings = create<MediaSettingsState>()(
             partial.videoUploadLimit !== undefined
               ? clampVideoUploadLimit(partial.videoUploadLimit)
               : prev.videoUploadLimit,
+          videoEncoder: partial.videoEncoder ?? prev.videoEncoder,
+          preferredCodec: partial.preferredCodec ?? prev.preferredCodec,
           callSounds: partial.callSounds ?? prev.callSounds,
           callSoundVolume:
             partial.callSoundVolume !== undefined
@@ -705,6 +721,8 @@ export const useMediaSettings = create<MediaSettingsState>()(
           ),
           screenMode: asScreenMode(stored.screenMode),
           videoUploadLimit: clampVideoUploadLimit(stored.videoUploadLimit),
+          videoEncoder: asVideoEncoderMode(stored.videoEncoder),
+          preferredCodec: asPreferredCodec(stored.preferredCodec),
           sourceAudioShare: asSourceAudioShare(stored.sourceAudioShare),
           sourceAudioApp:
             typeof stored.sourceAudioApp === "string"
@@ -779,6 +797,72 @@ export function sharesSourceAudio(
  * choice to remember. */
 export function sourceAudioChoice(on: boolean): SourceAudioShare {
   return on ? "on" : "auto";
+}
+
+/** What "Auf Standard zurücksetzen" resets (GEL-190): what the Audio and
+ * Video pages hold. Kept are the chosen devices, push-to-talk and the camera
+ * background, as a reset must not open a microphone that a key keeps closed
+ * nor show the room behind someone whose camera runs. */
+const RESET: Record<keyof MediaSettings, boolean> = {
+  audioInputId: false,
+  audioOutputId: false,
+  videoInputId: false,
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+  outputVolume: true,
+  inputGain: true,
+  sourceAudioShare: true,
+  sourceAudioApp: false,
+  sourceAudioVolume: true,
+  sourceAudioMuted: true,
+  liveFloat: true,
+  quality: true,
+  processingMode: true,
+  economyMode: true,
+  cameraProfile: true,
+  cameraPreview: true,
+  cameraBackground: false,
+  hideOwnPicture: false,
+  onlyWithPicture: false,
+  screenProfile: true,
+  screenMode: true,
+  videoUploadLimit: true,
+  videoEncoder: true,
+  preferredCodec: true,
+  callSounds: true,
+  callSoundVolume: true,
+  callSoundGroups: true,
+  messageToasts: false,
+  voiceChatPreview: false,
+  desktopNotify: false,
+  messageSound: false,
+  openConversationSound: false,
+  unreadDot: false,
+  pushEnabled: false,
+  pushKinds: false,
+  voiceInput: false,
+  pttKey: false,
+  pttKeyLabel: false,
+  pttReleaseDelay: false,
+  gateAuto: true,
+  gateThresholdDb: true,
+  joinMuted: false,
+  joinDeafened: false,
+};
+
+/** The audio and video settings of this device back to their defaults. The
+ * volumes of individual people are kept elsewhere and stay. */
+export function resetAudioVideoSettings(): void {
+  useMediaSettings
+    .getState()
+    .patch(
+      Object.fromEntries(
+        Object.entries(DEFAULT_MEDIA_SETTINGS).filter(
+          ([key]) => RESET[key as keyof MediaSettings],
+        ),
+      ),
+    );
 }
 
 export function resetMediaSettingsForTests(): void {

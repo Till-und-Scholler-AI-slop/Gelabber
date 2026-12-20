@@ -52,6 +52,10 @@ pub struct Status {
     pub enabled: bool,
     /// The caller's entries with an operator reply they have not seen.
     pub unread: i64,
+    /// `POST /api/feedback` takes `diagnostics` (GEL-190). A v0.24 server
+    /// lacks the field, and clients then do not offer it.
+    // remove in v0.26
+    pub diagnostics: bool,
 }
 
 /// `GET /api/feedback/status`: whether feedback is on, and the unread
@@ -64,6 +68,7 @@ async fn status(
         return Ok(Json(Status {
             enabled: false,
             unread: 0,
+            diagnostics: true,
         }));
     }
     let unread: i64 = sqlx::query_scalar(
@@ -75,6 +80,7 @@ async fn status(
     Ok(Json(Status {
         enabled: true,
         unread,
+        diagnostics: true,
     }))
 }
 
@@ -148,6 +154,8 @@ pub struct CreateBody {
     image: Option<String>,
     #[serde(default)]
     context: Option<ContextBody>,
+    #[serde(default)]
+    diagnostics: Option<Value>,
 }
 
 /// The staged image's type and size, read from the object store; `None`
@@ -186,6 +194,7 @@ async fn create(
     let kind = super::kind(body.kind.as_deref(), &mut errors);
     let text = super::text(body.text.as_deref(), &mut errors);
     let context = super::context(body.context, &mut errors);
+    let diagnostics = super::diagnostics(body.diagnostics.as_ref(), &mut errors);
     let file = match body.image.as_deref().map(Uuid::parse_str) {
         None => None,
         Some(Ok(file)) => Some(file),
@@ -235,8 +244,8 @@ async fn create(
         }
         let row: EntryRow = sqlx::query_as(concat!(
             "INSERT INTO feedback (kind, user_id, client, os, app_version, locale, page, body, \
-             image_key, image_type, image_bytes) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING ",
+             image_key, image_type, image_bytes, diagnostics) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::json) RETURNING ",
             entry_columns!()
         ))
         .bind(kind.as_str())
@@ -250,6 +259,7 @@ async fn create(
         .bind(image.as_ref().map(|(key, _, _)| key))
         .bind(image.as_ref().map(|(_, content_type, _)| *content_type))
         .bind(image.as_ref().map(|(_, _, size)| *size))
+        .bind(&diagnostics)
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;

@@ -1,11 +1,12 @@
 //! "App" in the desktop app: the updates (the automatic check, a check now,
-//! the install) and what closing the window does. The web's area offers
-//! installing Gelabber as an app, which the desktop app is already.
+//! the install), what closing the window does and the log. The web's area
+//! offers installing Gelabber as an app, which the desktop app is already.
 
 use egui::{Color32, Id, Rect, Role, Sense, Ui, vec2};
 use gelabber_i18n::settings as texts;
 
 use super::controls::{self, Scope};
+use crate::platform::log;
 use crate::platform::update::{self, Offer, SetupAsk, SetupView};
 use crate::text::{self, TextStyle};
 use crate::theme::{Theme, corner};
@@ -18,21 +19,22 @@ pub struct State {
 }
 
 /// Whether the area has anything to show: the updates (published by the
-/// running app's Updater) or a tray to close into.
+/// running app's Updater), a tray to close into or the log.
 pub fn has_content(ctx: &egui::Context) -> bool {
-    update::setup_view(ctx).is_some() || tray(ctx)
+    update::setup_view(ctx).is_some() || tray(ctx) || log::of(ctx).is_some()
 }
 
 fn tray(ctx: &egui::Context) -> bool {
     crate::platform::desktop_info(ctx).is_some_and(|d| d.tray)
 }
 
-/// The page's subtitle: what it holds here ("Fenster" with a tray only).
+/// The page's subtitle: what it holds here.
 pub fn description(ctx: &egui::Context) -> &'static str {
     match (update::setup_view(ctx).is_some(), tray(ctx)) {
         (true, true) => texts::area_app_description_desktop(),
         (false, true) => texts::area_app_description_window(),
-        _ => texts::area_app_description_updates(),
+        (true, false) => texts::area_app_description_updates(),
+        (false, false) => texts::area_app_description_log(),
     }
 }
 
@@ -42,7 +44,39 @@ pub fn area(ui: &mut Ui, s: &mut State) {
         updates(ui, &view);
         ui.add_space(32.0);
     }
-    window(ui, s);
+    if tray(&ctx) {
+        window(ui, s);
+        ui.add_space(32.0);
+    }
+    if let Some(log) = log::of(&ctx) {
+        log_group(ui, &log);
+    }
+}
+
+fn log_group(ui: &mut Ui, log: &log::Log) {
+    controls::group_legend(ui, texts::app_log_title(), Some(Scope::Device));
+    let mut on = log.verbose();
+    let hint = if log.from_env() {
+        texts::app_log_from_env()
+    } else {
+        texts::app_log_verbose_hint()
+    };
+    if controls::switch_row(
+        ui,
+        "verbose-log",
+        texts::app_log_verbose(),
+        Some(hint),
+        &mut on,
+        log.from_env(),
+    ) {
+        log.set_verbose(on);
+    }
+    ui.add_space(12.0);
+    controls::row(ui, 8.0, 36.0, |ui| {
+        if ui.add(Button::new(texts::app_log_open())).clicked() {
+            crate::platform::open_folder(ui.ctx(), log.dir());
+        }
+    });
 }
 
 /// "Updates": the switch, the status line and what can be done now.
@@ -189,7 +223,7 @@ fn window(ui: &mut Ui, s: &mut State) {
 
 #[cfg(test)]
 mod tests {
-    use super::description;
+    use super::{description, log};
     use crate::app::testkit::{FakeApi, launcher, wait_for_label, workspace};
     use crate::app::testkit::{click_node, click_role, id_of};
     use crate::platform::paths::testing::TempConfig;
@@ -238,7 +272,7 @@ mod tests {
         harness.run_steps(3);
         click_role(&mut harness, Role::Link, "App");
         wait_for_label(&mut harness, "Nach Updates suchen");
-        assert_eq!(description(&harness.ctx), "Updates dieser App.");
+        assert_eq!(description(&harness.ctx), "Updates und Log dieser App.");
         assert!(harness.query_by_label(TRAY).is_none());
         let status = harness.get_by_label("Installiert: 0.9.0. Das ist die neueste Version.");
         assert_eq!(status.accesskit_node().role(), Role::Status);
@@ -321,12 +355,47 @@ mod tests {
         assert_eq!(tray.accesskit_node().toggled(), Some(Toggled::False));
         assert_eq!(
             description(&harness.ctx),
-            "Updates und was beim Schließen des Fensters passiert."
+            "Updates, Fenster und Log dieser App."
         );
         show_setup(&harness.ctx, None);
+        assert_eq!(description(&harness.ctx), "Fenster und Log dieser App.");
+    }
+
+    #[test]
+    fn the_log_opens_its_folder_and_takes_more_details() {
+        let _config = TempConfig::new("settings-app-log");
+        let api = FakeApi::start(true, |method, path, _| workspace(method, path));
+        let mut harness = launcher(&api, "/settings/appearance");
+        wait_for_label(&mut harness, "Darstellung");
+        let dir = std::path::PathBuf::from("/home/lena/.config/gelabber");
+        let (log, _filter) = log::Log::new(dir.clone(), None);
+        log::show(&harness.ctx, log);
+        harness.run_steps(3);
+        click_role(&mut harness, Role::Link, "App");
+        wait_for_label(&mut harness, "Log-Ordner öffnen");
+        assert_eq!(description(&harness.ctx), "Log dieser App.");
+
+        let opened = crate::platform::open_testing::Recording::start();
+        click_role(&mut harness, Role::Button, "Log-Ordner öffnen");
+        harness.run_steps(2);
+        assert_eq!(opened.opened(), ["/home/lena/.config/gelabber"]);
+
+        let verbose = "Ausführliches Log";
+        click_node(&mut harness, verbose, |h| {
+            h.get_all_by_role_and_label(Role::Switch, verbose)
+                .next()
+                .map(id_of)
+        });
+        harness.run_steps(3);
+        assert!(log::of(&harness.ctx).expect("the log").verbose());
         assert_eq!(
-            description(&harness.ctx),
-            "Was beim Schließen des Fensters passiert."
+            switch(&harness, verbose).accesskit_node().toggled(),
+            Some(Toggled::True)
         );
+
+        let from_env = tracing_subscriber::EnvFilter::new("info");
+        log::show(&harness.ctx, log::Log::new(dir, Some(from_env)).0);
+        harness.run_steps(3);
+        assert!(switch(&harness, verbose).accesskit_node().is_disabled());
     }
 }

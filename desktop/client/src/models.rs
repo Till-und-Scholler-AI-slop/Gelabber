@@ -3646,12 +3646,17 @@ pub struct FeedbackStatus {
     /// The caller's entries with an operator reply they have not seen.
     #[serde(default)]
     pub unread: u32,
+    /// Whether an entry may carry a call's diagnostics (GEL-190). A v0.24
+    /// server does not say; remove the default in v0.26.
+    #[serde(default)]
+    pub diagnostics: bool,
 }
 
 impl FeedbackStatus {
     pub const OFF: Self = Self {
         enabled: false,
         unread: 0,
+        diagnostics: false,
     };
 }
 
@@ -3843,6 +3848,9 @@ pub struct NewFeedback {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<Uuid>,
     pub context: FeedbackContext,
+    /// The last call's measurements, as the person saw them (GEL-190).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostics: Option<serde_json::Value>,
 }
 
 /// `POST /api/feedback/images`: the staged upload's id.

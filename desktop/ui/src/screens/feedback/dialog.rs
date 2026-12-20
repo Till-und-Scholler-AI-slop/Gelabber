@@ -23,7 +23,8 @@ use crate::task::{Pending, poll};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, space};
 use crate::widgets::{
-    Button, FormError, IconButton, Link, Modal, focus_ring, keyboard_focus, modal::ModalWidth,
+    Button, Checkbox, FormError, IconButton, Link, Modal, focus_ring, keyboard_focus,
+    modal::ModalWidth,
 };
 
 /// From this many characters the dialog counts down (`COUNTER_FROM`).
@@ -33,6 +34,8 @@ const THUMB_MAX_H: f32 = 160.0;
 /// Six rows of 21px plus the field's padding and border
 /// (`min-block-size: calc(6lh + 18px)`).
 const TEXT_HEIGHT: f32 = 6.0 * 21.0 + 18.0;
+const JSON_ROW: f32 = 17.0;
+const JSON_MAX_H: f32 = 240.0;
 /// The chooser's filter (`accept="image/png,image/jpeg,image/webp"`).
 const FILTER: [&str; 5] = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.PNG"];
 
@@ -53,11 +56,40 @@ struct Draft {
     kind: Option<FeedbackKind>,
     text: String,
     image: Option<Attached>,
+    /// "Diagnose mitschicken" is ticked: what it took then.
+    diagnostics: Option<Snapshot>,
 }
 
 impl Draft {
     fn kind(&self) -> FeedbackKind {
         self.kind.unwrap_or(FeedbackKind::Idea)
+    }
+
+    fn snapshot(&self, offers: bool) -> Option<&Snapshot> {
+        self.diagnostics
+            .as_ref()
+            .filter(|_| offers && self.kind() == FeedbackKind::Problem)
+    }
+}
+
+struct Snapshot {
+    value: serde_json::Value,
+    size: String,
+    lines: Vec<String>,
+}
+
+impl Snapshot {
+    fn take(ctx: &egui::Context, app: &AppCtx) -> Self {
+        let p = crate::screens::settings::prefs::get(ctx);
+        let at = gelabber_call::diagnostics::now_iso();
+        let value = gelabber_call::diagnostics::for_feedback(
+            crate::screens::voice::diagnostics::export(app, &p, &at),
+        );
+        Self {
+            size: crate::rules::format_quota_bytes(value.to_string().len() as u64),
+            lines: format!("{value:#}").lines().map(str::to_owned).collect(),
+            value,
+        }
     }
 }
 
@@ -98,6 +130,7 @@ pub(super) struct Dialog {
     reading: Option<Pending<Result<Attached, Refused>>>,
     /// "Wird mitgeschickt" is open until the person closes it.
     details_closed: bool,
+    content_open: bool,
 }
 
 impl Default for Dialog {
@@ -112,6 +145,7 @@ impl Default for Dialog {
             picking: None,
             reading: None,
             details_closed: false,
+            content_open: false,
         }
     }
 }
@@ -226,12 +260,15 @@ fn send_errors(errors: &mut FormErrors, error: &ApiError) -> Option<&'static str
         if let Some(message) = image {
             fields.push(("image", message.to_owned()));
         }
+        if failure.fields.contains_key("diagnostics") {
+            fields.push(("diagnostics", texts::diagnostics_refused().to_owned()));
+        }
         if !fields.is_empty() {
             errors.set_fields(fields);
             return image;
         }
     }
-    errors.from_failure(&failure, &["text", "image"]);
+    errors.from_failure(&failure, &["text", "image", "diagnostics"]);
     None
 }
 
@@ -242,7 +279,7 @@ fn form_error(errors: &FormErrors) -> Option<&str> {
         errors
             .fields
             .iter()
-            .find(|(field, _)| !matches!(field.as_str(), "text" | "image"))
+            .find(|(field, _)| !matches!(field.as_str(), "text" | "image" | "diagnostics"))
             .map(|(_, message)| message.as_str())
     })
 }
@@ -311,6 +348,7 @@ fn take(ctx: &egui::Context, app: &mut AppCtx, s: &mut State) {
 /// The dialog, while open; call once per frame from the shell.
 pub fn show(ctx: &egui::Context, app: &mut AppCtx) {
     let unread = super::unread(ctx, app);
+    let takes_diagnostics = super::takes_diagnostics(ctx, app);
     let account = super::account(app);
     let state = super::shared(ctx);
     let mut s = state.lock();
@@ -332,13 +370,18 @@ pub fn show(ctx: &egui::Context, app: &mut AppCtx) {
             || Err(Refused::Unreadable),
         ));
     }
+    let offers = takes_diagnostics && (d.draft.diagnostics.is_some() || app.call.has_diagnostics());
     let mut action = Action::None;
     let output = Modal::new("feedback-dialog", texts::dialog_title())
         .width(ModalWidth::Wide)
-        .show(ctx, |ui| action = body(ui, d, unread), None);
+        .show(ctx, |ui| action = body(ui, d, unread, offers), None);
     let close = output.close_requested || matches!(action, Action::Cancel | Action::View);
     match action {
-        Action::Send if d.sending.is_none() => send(app, d),
+        Action::Send if d.sending.is_none() => send(app, d, offers),
+        Action::Diagnose => {
+            d.draft.diagnostics = Some(Snapshot::take(ctx, app));
+            ctx.request_repaint();
+        }
         Action::Pick if d.picking.is_none() => {
             d.picking = Some(controls::pick_file(ctx, texts::image_attach(), &FILTER));
         }
@@ -355,7 +398,7 @@ pub fn show(ctx: &egui::Context, app: &mut AppCtx) {
 
 /// "Senden": a text is required; the image goes up first, then the entry
 /// is created.
-fn send(app: &AppCtx, d: &mut Dialog) {
+fn send(app: &AppCtx, d: &mut Dialog, offers: bool) {
     if d.draft.text.trim().is_empty() {
         d.errors
             .set_fields(vec![("text", texts::text_required().to_owned())]);
@@ -368,6 +411,7 @@ fn send(app: &AppCtx, d: &mut Dialog) {
         text: d.draft.text.trim().to_owned(),
         image: None,
         context: FeedbackContext::desktop(&d.path),
+        diagnostics: d.draft.snapshot(offers).map(|s| s.value.clone()),
     };
     let image = d
         .draft
@@ -388,6 +432,7 @@ enum Action {
     Cancel,
     Send,
     Pick,
+    Diagnose,
     /// "Ansehen" in the unread line: Einstellungen → Feedback.
     View,
 }
@@ -414,7 +459,7 @@ pub fn dot(painter: &egui::Painter, center: Pos2, color: Color32) {
     painter.circle_filled(center, 4.0, color);
 }
 
-fn body(ui: &mut Ui, d: &mut Dialog, unread: u32) -> Action {
+fn body(ui: &mut Ui, d: &mut Dialog, unread: u32, offers: bool) -> Action {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let pending = d.sending.is_some();
@@ -567,7 +612,10 @@ fn body(ui: &mut Ui, d: &mut Dialog, unread: u32) -> Action {
         }
     });
 
-    sent_along(ui, d);
+    if offers && d.draft.kind() == FeedbackKind::Problem && diagnostics_choice(ui, d, pending) {
+        action = Action::Diagnose;
+    }
+    sent_along(ui, d, offers);
 
     if let Some(message) = form_error(&d.errors) {
         // The reference belongs to the form's own line only.
@@ -604,6 +652,45 @@ fn body(ui: &mut Ui, d: &mut Dialog, unread: u32) -> Action {
         },
     );
     action
+}
+
+fn diagnostics_choice(ui: &mut Ui, d: &mut Dialog, pending: bool) -> bool {
+    let c = Theme::of(ui.ctx()).c;
+    let mut on = d.draft.diagnostics.is_some();
+    let before = on;
+    let error = d.errors.field("diagnostics").map(str::to_owned);
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = space::S1;
+        let name = texts::diagnostics_label();
+        let width = ui.available_width();
+        let (row, _) = ui.allocate_exact_size(vec2(width, 21.0), Sense::hover());
+        let check = Rect::from_min_size(pos2(row.left(), row.center().y - 10.0), vec2(20.0, 20.0));
+        let response = ui.put(check, Checkbox::new(&mut on).label(name).disabled(pending));
+        let note = error.as_deref().unwrap_or(texts::diagnostics_hint());
+        ui.ctx()
+            .accesskit_node_builder(response.id, |node| node.set_description(note));
+        let block = Block::single(ui, name, text::UI, c.text);
+        let at = pos2(row.left() + 28.0, row.center().y - block.height() / 2.0);
+        block.paint(ui.painter(), at);
+        if !pending {
+            let id = egui::Id::unique("feedback-diagnostics-label");
+            let rect = Rect::from_min_size(at, block.size());
+            let hit = ui.interact(rect, id, Sense::click());
+            if hit.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            on ^= hit.clicked();
+        }
+        match &error {
+            Some(error) => meta(ui, error, c.danger, egui::Role::Alert),
+            None => meta(ui, note, c.muted, egui::Role::Label),
+        }
+    });
+    if on != before {
+        d.errors.clear_field("diagnostics");
+        d.draft.diagnostics = None;
+    }
+    on && !before
 }
 
 fn kind_label(kind: FeedbackKind) -> &'static str {
@@ -672,13 +759,14 @@ fn thumbnail(ui: &mut Ui, image: &mut Attached, pending: bool) -> bool {
 
 /// `.feedback-context`: "Wird mitgeschickt" with exactly the values that go
 /// along, open until closed.
-fn sent_along(ui: &mut Ui, d: &mut Dialog) {
+fn sent_along(ui: &mut Ui, d: &mut Dialog, offers: bool) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let context = FeedbackContext::desktop(&d.path);
     let system = crate::screens::settings::security::os_name(context.os)
         .unwrap_or(texts::context_unknown_system());
-    let rows: [(&str, &str); 5] = [
+    let snapshot = d.draft.snapshot(offers);
+    let mut rows: Vec<(&str, &str)> = vec![
         (texts::context_app(), texts::context_desktop_app()),
         (texts::context_system(), system),
         (texts::context_version(), &context.app_version),
@@ -688,6 +776,9 @@ fn sent_along(ui: &mut Ui, d: &mut Dialog) {
         ),
         (texts::context_page(), &context.page),
     ];
+    if let Some(snapshot) = snapshot {
+        rows.push((texts::context_diagnostics(), &snapshot.size));
+    }
     let width = ui.available_width();
     let inner_w = width - 2.0 - 24.0;
     let summary = Block::single(ui, texts::context_title(), text::UI, c.text);
@@ -717,6 +808,16 @@ fn sent_along(ui: &mut Ui, d: &mut Dialog) {
         c.muted,
         inner_w,
     );
+    let show = Block::single(ui, texts::diagnostics_show(), text::META, c.text);
+    let content_open = d.content_open;
+    let json_h = snapshot.map_or(0.0, |s| {
+        (s.lines.len() as f32 * JSON_ROW + 2.0 * space::S2).min(JSON_MAX_H)
+    });
+    let content_h = match snapshot {
+        None => 0.0,
+        Some(_) if content_open => space::S1 + show.height() + space::S1 + json_h,
+        Some(_) => space::S1 + show.height(),
+    };
     let rows_h: f32 = dts
         .iter()
         .zip(&dds)
@@ -724,7 +825,7 @@ fn sent_along(ui: &mut Ui, d: &mut Dialog) {
         .sum::<f32>()
         + space::S1 * (rows.len() - 1) as f32;
     let body_h = if open {
-        space::S2 + rows_h + space::S2 + nothing.height()
+        space::S2 + rows_h + content_h + space::S2 + nothing.height()
     } else {
         0.0
     };
@@ -740,33 +841,15 @@ fn sent_along(ui: &mut Ui, d: &mut Dialog) {
     let left = rect.left() + 1.0 + space::S3;
     let mut y = rect.top() + 1.0 + space::S2;
     // The summary: the disclosure triangle, then the title.
-    let marker_w = 14.0;
-    let summary_rect = Rect::from_min_size(
+    let id = "feedback-sent-along";
+    if disclosure(
+        ui,
+        id,
         pos2(left, y),
-        vec2(marker_w + summary.width(), summary.height()),
-    );
-    let toggle = ui.interact(
-        summary_rect,
-        egui::Id::unique("feedback-sent-along"),
-        Sense::click(),
-    );
-    toggle.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::Role::DisclosureTriangle,
-            true,
-            open,
-            texts::context_title(),
-        )
-    });
-    if toggle.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    if toggle.has_focus() && keyboard_focus(ui.ctx()) {
-        focus_ring(&painter, summary_rect, 2.0, &theme);
-    }
-    triangle(&painter, pos2(left, y), summary.height(), open, c.text);
-    summary.paint(&painter, pos2(left + marker_w, y));
-    if toggle.clicked() {
+        &summary,
+        texts::context_title(),
+        open,
+    ) {
         d.details_closed = open;
     }
     y += summary.height();
@@ -787,6 +870,22 @@ fn sent_along(ui: &mut Ui, d: &mut Dialog) {
             }
             y += dt.height().max(dd.height()) + space::S1;
         }
+        if let Some(snapshot) = snapshot {
+            let at = pos2(left + dt_w + space::S3, y);
+            let id = "feedback-diagnostics-content";
+            if disclosure(ui, id, at, &show, texts::diagnostics_show(), content_open) {
+                d.content_open = !content_open;
+            }
+            if content_open {
+                let min = pos2(at.x, y + show.height() + space::S1);
+                json(
+                    ui,
+                    Rect::from_min_size(min, vec2(dd_w, json_h)),
+                    &snapshot.lines,
+                );
+            }
+            y += content_h;
+        }
         y += space::S2 - space::S1;
         nothing.paint(&painter, pos2(left, y));
         let node = ui.interact(
@@ -796,6 +895,50 @@ fn sent_along(ui: &mut Ui, d: &mut Dialog) {
         );
         crate::widgets::announce(&node, egui::Role::Label, texts::context_nothing_else());
     }
+}
+
+fn disclosure(ui: &Ui, id: &str, min: Pos2, title: &Block, name: &str, open: bool) -> bool {
+    let theme = Theme::of(ui.ctx());
+    let marker_w = 14.0;
+    let rect = Rect::from_min_size(min, vec2(marker_w + title.width(), title.height()));
+    let toggle = ui.interact(rect, egui::Id::unique(id), Sense::click());
+    toggle.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::DisclosureTriangle, true, open, name)
+    });
+    if toggle.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let painter = ui.painter();
+    if toggle.has_focus() && keyboard_focus(ui.ctx()) {
+        focus_ring(painter, rect, 2.0, &theme);
+    }
+    triangle(painter, min, title.height(), open, theme.c.text);
+    title.paint(painter, pos2(min.x + marker_w, min.y));
+    toggle.clicked()
+}
+
+/// The diagnostics' JSON in its scrolling box. Only the lines in view are
+/// laid out: a long call has tens of thousands.
+fn json(ui: &mut Ui, rect: Rect, lines: &[String]) {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    ui.painter()
+        .rect_filled(rect, corner(theme.radius.sm), c.surface);
+    let inner = egui::UiBuilder::new().max_rect(rect.shrink(space::S2));
+    controls::place(ui, inner, |ui| {
+        egui::ScrollArea::both()
+            .id_salt("feedback-diagnostics-json")
+            .auto_shrink(false)
+            .show_rows(ui, JSON_ROW, lines.len(), |ui, shown| {
+                for line in &lines[shown] {
+                    let block = code(ui, line, c.text, f32::INFINITY);
+                    let size = vec2(block.width(), JSON_ROW);
+                    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+                    block.paint(ui.painter(), rect.min);
+                    crate::widgets::announce(&response, egui::Role::Label, line);
+                }
+            });
+    });
 }
 
 /// Chromium's `▼` / `▶` marker in front of a summary of `line` height.
