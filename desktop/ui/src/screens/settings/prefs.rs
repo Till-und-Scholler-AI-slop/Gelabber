@@ -97,6 +97,9 @@ impl Spoilers {
 pub struct Prefs {
     pub ui_scale: UiScale,
     pub compact_rooms: bool,
+    /// A full voice channel's people show with their names in the channel
+    /// list, not as one row of avatars (GEL-165).
+    pub participant_names: bool,
     pub reduced_motion: bool,
     /// ":)" and its like are sent as emoji (GEL-344).
     pub emoticons: bool,
@@ -196,6 +199,7 @@ impl Default for Prefs {
         Self {
             ui_scale: UiScale::Compact,
             compact_rooms: false,
+            participant_names: false,
             reduced_motion: false,
             emoticons: false,
             spoilers: Spoilers::Click,
@@ -285,6 +289,7 @@ impl Prefs {
         Self {
             ui_scale: UiScale::parse(&s("uiScale", "compact")),
             compact_rooms: b("compactRooms", d.compact_rooms),
+            participant_names: b("participantNames", d.participant_names),
             reduced_motion: b("reducedMotion", d.reduced_motion),
             emoticons: b("emoticons", d.emoticons),
             spoilers: Spoilers::ALL
@@ -397,6 +402,7 @@ impl Prefs {
         };
         put("uiScale", json!(self.ui_scale.key()));
         put("compactRooms", json!(self.compact_rooms));
+        put("participantNames", json!(self.participant_names));
         put("reducedMotion", json!(self.reduced_motion));
         put("emoticons", json!(self.emoticons));
         put("spoilers", json!(self.spoilers.key()));
@@ -607,6 +613,7 @@ mod tests {
     fn round_trip_keeps_values_and_fills_defaults() {
         let p = Prefs {
             ui_scale: UiScale::Large,
+            participant_names: true,
             input_gain: 1.5,
             voice_input: "ptt".into(),
             join_muted: true,
@@ -635,6 +642,7 @@ mod tests {
             Prefs::from_json(&json!({"noticeDismissed": "x"})).notice_dismissed,
             None
         );
+        assert_eq!(p.to_json()["participantNames"], true);
         assert_eq!(p.to_json()["locale"], "en");
         assert_eq!(p.to_json()["whatsNewSeen"], "0.17.0");
         assert_eq!(Prefs::from_json(&json!({})).whats_new_seen, None);
@@ -646,6 +654,7 @@ mod tests {
         assert_eq!(partial.input_gain, 2.0);
         assert_eq!(partial.voice_input, "activity");
         assert!(partial.message_toasts);
+        assert!(!partial.participant_names);
         // Off until someone asks for it (GEL-201).
         assert!(!partial.open_conversation_sound);
         // The floating view floats top right, small, until chosen otherwise.

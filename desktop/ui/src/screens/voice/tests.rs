@@ -71,6 +71,7 @@ fn state() -> State {
         deafened: false,
         moderator_muted: false,
         moderator_deafened: false,
+        camera: false,
     };
     s.voice
         .insert(SERVER, [(JONAS, seat(false)), (MIRA, seat(true))].into());
@@ -121,6 +122,18 @@ fn outside_the_room() {
     assert!(!room.staged());
     let empty = session::build(&state(), &CallState::default(), SERVER, KINO).expect("room");
     assert!(empty.occupants.is_empty());
+}
+
+/// GEL-165: the own camera in the channel list is the call's, ahead of the
+/// gateway's word.
+#[test]
+fn the_own_seat_has_the_calls_camera() {
+    for camera in [true, false] {
+        let call = CallState { camera, ..joined() };
+        let seats = session::occupants(&state(), &call, SERVER, SOFA, true);
+        let on: Vec<_> = seats.iter().map(|(u, o)| (*u, o.camera)).collect();
+        assert_eq!(on, [(JONAS, false), (LENA, camera), (MIRA, false)]);
+    }
 }
 
 #[test]

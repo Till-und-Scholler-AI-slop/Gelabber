@@ -257,6 +257,7 @@ fn seat(s: &mut State, user: u128, channel: u128) {
             deafened: false,
             moderator_muted: false,
             moderator_deafened: false,
+            camera: false,
         },
     );
 }
@@ -781,6 +782,7 @@ fn live(u: Uuid, c: Uuid) -> VoiceEntry {
         ls: None,
         sm: false,
         sd: false,
+        v: None,
     }
 }
 
@@ -1117,6 +1119,7 @@ fn someone_blocked_is_inside_their_own_channel_only() {
         deafened: false,
         moderator_muted: false,
         moderator_deafened: false,
+        camera: false,
     };
     let mut s = State::default();
     s.voice
@@ -1146,6 +1149,7 @@ fn a_seat_elsewhere_is_the_own_one_outside_this_call() {
         deafened: false,
         moderator_muted: false,
         moderator_deafened: false,
+        camera: false,
     };
     let mut s = State::default();
     s.voice.insert(home, [(me, seat(sofa))].into());
@@ -1205,6 +1209,7 @@ fn voice_roster_follows_sig() {
             ls: None,
             sm: false,
             sd: false,
+            v: None,
         }]),
         u: None,
         ..sig(SigKind::R, None)
@@ -1226,6 +1231,51 @@ fn voice_roster_follows_sig() {
     assert_eq!(s.voice_occupants(srv, b).len(), 1);
     s.apply_sig(&sig(SigKind::L, Some(b)));
     assert!(s.voice_occupants(srv, b).is_empty());
+}
+
+/// GEL-165: a camera comes from the snapshot and its own events, and stays
+/// behind when its owner moves.
+#[test]
+fn the_roster_knows_whose_camera_is_on() {
+    let mut s = State::default();
+    let (srv, sofa, kino, ada, bo) = (id(1), id(2), id(3), id(4), id(5));
+    let mut sig = |frame: serde_json::Value| {
+        let mut frame = frame;
+        frame["s"] = serde_json::json!(srv);
+        s.apply_sig(&serde_json::from_value(frame).unwrap());
+        [sofa, kino].map(|room| {
+            s.voice_occupants(srv, room)
+                .iter()
+                .filter(|(_, o)| o.camera)
+                .map(|(u, _)| *u)
+                .collect::<Vec<_>>()
+        })
+    };
+    let none: Vec<Uuid> = Vec::new();
+    let event = |t: &str, c: Uuid, u: Uuid| serde_json::json!({"t": t, "c": c, "u": u, "k": "v"});
+    let snap = |ada_v: Option<bool>, ada_in: Uuid| {
+        let mut seat = serde_json::json!({"u": ada, "c": ada_in});
+        if let Some(v) = ada_v {
+            seat["v"] = serde_json::json!(v);
+        }
+        serde_json::json!({"t": "r", "snap": [seat, {"u": bo, "c": sofa}]})
+    };
+
+    assert_eq!(sig(snap(Some(true), sofa)), [vec![ada], none.clone()]);
+    assert_eq!(sig(snap(Some(false), sofa)), [none.clone(), none.clone()]);
+    assert_eq!(sig(event("p", sofa, ada)), [vec![ada], none.clone()]);
+    // Another room's event is not about the seat shown.
+    assert_eq!(sig(event("u", kino, ada)), [vec![ada], none.clone()]);
+    assert_eq!(sig(event("u", sofa, ada)), [none.clone(), none.clone()]);
+    // A repeated join changes nothing, one elsewhere starts without.
+    sig(event("p", sofa, ada));
+    let join = |c: Uuid| serde_json::json!({"t": "j", "c": c, "u": ada});
+    assert_eq!(sig(join(sofa)), [vec![ada], none.clone()]);
+    assert_eq!(sig(join(kino)), [none.clone(), none.clone()]);
+    // A v0.24 server's snapshot does not say (remove in v0.26).
+    sig(event("p", kino, ada));
+    assert_eq!(sig(snap(None, kino)), [none.clone(), vec![ada]]);
+    assert_eq!(sig(snap(None, sofa)), [none.clone(), none]);
 }
 
 /// GEL-145: a moderator's mute and deafen from the snapshot, a join and
@@ -1263,6 +1313,7 @@ fn the_roster_keeps_a_moderators_mute_and_deafen_apart() {
             ls: None,
             sm: true,
             sd: false,
+            v: None,
         }]),
         c: None,
         u: None,
@@ -1298,6 +1349,7 @@ fn a_snapshot_keeps_the_order_lives_began_in() {
         ls,
         sm: false,
         sd: false,
+        v: None,
     };
     let snap = |entries| SigFrame {
         t: SigKind::R,
@@ -1403,6 +1455,7 @@ fn watches_follow_sig_and_split_the_room() {
         ls: None,
         sm: false,
         sd: false,
+        v: None,
     };
     s.apply_sig(&watch(cid, room, vec![owner]));
     s.apply_sig(&SigFrame {

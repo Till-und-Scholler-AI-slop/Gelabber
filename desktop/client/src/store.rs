@@ -190,6 +190,7 @@ pub struct VoiceOccupant {
     pub moderator_muted: bool,
     /// Deafened for everyone by a moderator (GEL-145).
     pub moderator_deafened: bool,
+    pub camera: bool,
 }
 
 /// Names in one line of a rail tooltip; the others are counted ("+2")

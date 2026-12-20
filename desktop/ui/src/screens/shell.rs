@@ -33,6 +33,7 @@ mod unread_edges;
 pub(crate) mod user_panel;
 pub mod username_prompt;
 pub mod version_notice;
+mod voice_crowd;
 
 use egui::{Key, Modifiers, Rect, Ui, UiBuilder, pos2};
 use gelabber_client::{ChannelKind, OpState, View};

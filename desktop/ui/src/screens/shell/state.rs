@@ -219,6 +219,8 @@ pub struct ShellState {
     pub invite_prompt: Option<(Uuid, String)>,
     /// The menu of a channel, category, server or conversation row.
     pub row_menu: Option<super::row_menu::Open>,
+    /// The full voice channels whose people the user unfolded to names.
+    pub open_crowds: HashSet<Uuid>,
     /// Servers being left or deleted: still listed until the request ends.
     pub left: HashSet<Uuid>,
 }
