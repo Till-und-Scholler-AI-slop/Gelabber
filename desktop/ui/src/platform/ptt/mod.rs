@@ -454,6 +454,28 @@ impl Watcher {
         }
     }
 
+    /// [`Self::note`], with the modifiers first read again from what
+    /// Windows holds (`held_now`, a virtual key's state) as a main key or a
+    /// side button goes down: the hook sees no key-ups behind the lock
+    /// screen, a UAC prompt or an elevated window, so after Win+L its own
+    /// count would keep Super, or Alt, held for good.
+    pub fn note_synced(
+        &mut self,
+        input: Input,
+        held_now: impl Fn(u32) -> bool,
+    ) -> Vec<(CallAction, bool)> {
+        let main_down = match input {
+            Input::Key { vk, down, .. } => down && !MODIFIER_KEYS.iter().any(|(key, _)| *key == vk),
+            Input::Mouse { down, .. } => down,
+        };
+        if main_down {
+            for (at, (vk, kind)) in MODIFIER_KEYS.iter().enumerate() {
+                self.held[*kind][at % 2] = held_now(*vk);
+            }
+        }
+        self.note(input)
+    }
+
     /// The actions whose key went down (`true`) or up with `input`. A held
     /// key's repeated key-down changes nothing.
     pub fn note(&mut self, input: Input) -> Vec<(CallAction, bool)> {
@@ -761,6 +783,51 @@ mod tests {
         assert!(w.note(key(CTRL, 0x1d, false, true)).is_empty());
         assert!(w.note(key(0xa4, 0x38, false, true)).is_empty());
         assert_eq!(w.note(f5(true)), [(CallAction::Mute, true)]);
+    }
+
+    /// GEL-256 review: the hook misses the key-ups behind the lock screen
+    /// (Win+L), a UAC prompt or an elevated window. Read again as the main
+    /// key goes down, a Super or Alt it saw go down and never up does not
+    /// stay held: F6 alone is F6's action, not Alt+F6's, and keys without
+    /// Super work again after Win+L.
+    #[test]
+    fn modifiers_whose_release_was_missed_do_not_stay_held() {
+        let mut w = Watcher::new(hook_triggers(&[
+            Wanted {
+                action: CallAction::Mute,
+                shortcut: shortcut("F6", ""),
+            },
+            Wanted {
+                action: CallAction::Leave,
+                shortcut: shortcut("Alt+F6", ""),
+            },
+        ]));
+        let f6 = |down| key(0x75, 0x40, false, down);
+        let nothing = |_: u32| false;
+        // Win+L: Super goes down, the lock screen takes its release.
+        assert!(
+            w.note_synced(key(0x5b, 0x5b, true, true), nothing)
+                .is_empty()
+        );
+        assert_eq!(w.note_synced(f6(true), nothing), [(CallAction::Mute, true)]);
+        assert_eq!(
+            w.note_synced(f6(false), nothing),
+            [(CallAction::Mute, false)]
+        );
+        // Alt's release went to an elevated window.
+        assert!(
+            w.note_synced(key(0xa4, 0x38, false, true), nothing)
+                .is_empty()
+        );
+        assert_eq!(w.note_synced(f6(true), nothing), [(CallAction::Mute, true)]);
+        assert_eq!(
+            w.note_synced(f6(false), nothing),
+            [(CallAction::Mute, false)]
+        );
+        // Alt really held: Alt+F6.
+        let alt = |vk: u32| vk == 0xa4;
+        assert_eq!(w.note_synced(f6(true), alt), [(CallAction::Leave, true)]);
+        assert_eq!(w.note_synced(f6(false), alt), [(CallAction::Leave, false)]);
     }
 
     #[test]

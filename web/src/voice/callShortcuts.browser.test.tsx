@@ -155,6 +155,30 @@ describe("assigned shortcuts (GEL-256)", () => {
     expect(useMediaSettings.getState().voiceInput).toBe("activity");
   });
 
+  // GEL-256 review: Chromium goes back or forward as a side button comes
+  // up, so a side button assigned to a call action keeps its release too.
+  it("keeps a side button's release from going back in history", async () => {
+    useMediaSettings.getState().patch({
+      shortcuts: { voiceInput: { key: "Mouse4", label: "" } },
+    });
+    await render(<Bar />);
+    const side = (type: "mousedown" | "mouseup", button = 3) => {
+      const event = new MouseEvent(type, {
+        button,
+        bubbles: true,
+        cancelable: true,
+      });
+      document.body.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(side("mousedown")).toBe(true);
+    expect(useMediaSettings.getState().voiceInput).toBe("ptt");
+    expect(side("mouseup")).toBe(true);
+    // Maustaste 5 is no shortcut here: the browser keeps it.
+    expect(side("mousedown", 4)).toBe(false);
+    expect(side("mouseup", 4)).toBe(false);
+  });
+
   it("does nothing on a held key's repeat", async () => {
     useMediaSettings.getState().patch({
       shortcuts: { voiceInput: { key: "F9", label: "" } },

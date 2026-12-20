@@ -14,6 +14,7 @@ use std::{cell::RefCell, ptr, sync::mpsc, thread};
 use windows_sys::Win32::{
     Foundation::{LPARAM, LRESULT, WPARAM},
     System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
+    UI::Input::KeyboardAndMouse::GetAsyncKeyState,
     UI::WindowsAndMessaging::{
         CallNextHookEx, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, MSG,
         MSLLHOOKSTRUCT, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
@@ -83,7 +84,10 @@ fn note(message: u32, data: Data) {
     };
     WATCH.with_borrow_mut(|watch| {
         let Some(watch) = watch else { return };
-        for change in watch.watcher.note(input) {
+        // SAFETY: plain Win32 call; in a low-level hook it gives the keys'
+        // state before this event, which is what the main key needs.
+        let held_now = |vk: u32| unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000 != 0;
+        for change in watch.watcher.note_synced(input, held_now) {
             let _ = watch.changes.send(change);
         }
     });

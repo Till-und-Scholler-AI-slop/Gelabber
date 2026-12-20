@@ -74,34 +74,50 @@ const ACTIONS: Record<
   voiceInput: switchVoiceInput,
 };
 
+/** The call action a press starts, done; whether it was one. */
 function run(
   event: Event,
   press: (Press & { repeat?: boolean; isComposing?: boolean }) | null,
-): void {
-  if (!press) return;
+): boolean {
+  if (!press) return false;
   const action = callShortcut(
     press,
     useMediaSettings.getState().shortcuts,
     usePushToTalk.getState().active,
   );
-  if (action && ACTIONS[action]() !== false) event.preventDefault();
+  if (!action) return false;
+  if (ACTIONS[action]() !== false) event.preventDefault();
+  return true;
 }
 
 export function useCallShortcuts(active: boolean): void {
   useEffect(() => {
     if (!active) return;
+    // A side button that started a call action: the browser would go back
+    // or forward as it comes up, so its release is the shortcut's too.
+    const taken = new Set<number>();
     const onKeyDown = (event: KeyboardEvent) =>
       run(event, {
         ...keyPress(event),
         repeat: event.repeat,
         isComposing: event.isComposing,
       });
-    const onMouseDown = (event: MouseEvent) => run(event, mousePress(event));
+    const onMouseDown = (event: MouseEvent) => {
+      if (run(event, mousePress(event))) {
+        event.preventDefault();
+        taken.add(event.button);
+      }
+    };
+    const onMouseUp = (event: MouseEvent) => {
+      if (taken.delete(event.button)) event.preventDefault();
+    };
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("mouseup", onMouseUp);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("mouseup", onMouseUp);
     };
   }, [active]);
 }
