@@ -120,8 +120,6 @@ pub(super) struct VoiceSeat {
 
 pub(super) struct Socket {
     pub(super) user_id: Uuid,
-    /// Its client says whether there was input or speech (GEL-198).
-    pub(super) reports_input: bool,
     /// The session's fingerprint, and the signal that it was revoked: why,
     /// once it was.
     pub(super) session: Option<(String, tokio::sync::watch::Sender<Option<Closing>>)>,
@@ -252,7 +250,6 @@ impl ConnTable {
             id,
             Socket {
                 user_id,
-                reports_input: false,
                 session: None,
                 access: HashMap::new(),
                 servers: HashSet::new(),
@@ -1252,33 +1249,6 @@ impl Gateway {
 
     pub async fn in_voice(&self, id: ConnId, server_id: Uuid, channel_id: Uuid) -> bool {
         self.voice.in_voice(id, server_id, channel_id).await
-    }
-
-    /// The socket's client says whether there was input or speech on its
-    /// device (GEL-198); `active` restarts the account's AFK time.
-    pub async fn report_input(
-        &self,
-        id: ConnId,
-        user_id: Uuid,
-        active: bool,
-    ) -> Result<(), ApiError> {
-        if let Some(socket) = self.connections.inner.sockets.write().await.get_mut(&id) {
-            socket.reports_input = true;
-        }
-        if active {
-            self.voice.note_activity(user_id).await?;
-        }
-        Ok(())
-    }
-
-    pub async fn reports_input(&self, id: ConnId) -> bool {
-        self.connections
-            .inner
-            .sockets
-            .read()
-            .await
-            .get(&id)
-            .is_some_and(|socket| socket.reports_input)
     }
 
     /// The account was active just now: its AFK time starts anew.
