@@ -944,10 +944,11 @@ mod tests {
     fn the_sound_of_a_video_plays_as_an_audio_file() {
         for fixture in FIXTURES.iter().filter(|f| f.has_audio) {
             let name = fixture.name;
-            let length = audio_file::millis(fixture.data.into()).unwrap();
+            let length = audio_file::millis(Cursor::new(fixture.data)).unwrap();
             assert!((1950..2100).contains(&length), "{name}: {length} ms long");
             let mut file =
-                audio_file::AudioFile::open(fixture.data.into(), 0, fakes::opus_decoder).unwrap();
+                audio_file::AudioFile::open(Cursor::new(fixture.data), 0, fakes::opus_decoder)
+                    .unwrap();
             let mut samples = Vec::new();
             while file.read(&mut samples) {}
             assert!(samples.iter().any(|s| *s != 0), "{name} is silent");

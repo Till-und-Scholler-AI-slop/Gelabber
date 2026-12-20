@@ -4,6 +4,7 @@
 //! the speakers take them.
 
 use std::collections::{HashMap, HashSet};
+use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -385,7 +386,7 @@ fn run(
         let state = shared_now.state.lock();
         state.begun.get(&id).and_then(|begun| begun.length)
     };
-    let Some(length) = length.or_else(|| audio_file::millis(data.clone())) else {
+    let Some(length) = length.or_else(|| audio_file::millis(Cursor::new(data.clone()))) else {
         return fail(shared, turn, id, true, no_audio());
     };
     let from = {
@@ -399,7 +400,7 @@ fn run(
         begun.millis
     };
     let (speakers, opus) = shared_now.devices.lock().clone();
-    let Some(mut file) = AudioFile::open(data, from, opus) else {
+    let Some(mut file) = AudioFile::open(Cursor::new(data), from, opus) else {
         if from > 0 {
             // Nothing left after this place.
             return finish(shared, turn, id);

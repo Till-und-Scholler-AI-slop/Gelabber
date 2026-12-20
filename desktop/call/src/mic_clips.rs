@@ -69,7 +69,7 @@ mod tests {
     use super::*;
 
     fn millis(file: &[u8]) -> Option<u64> {
-        crate::audio_file::millis(file.into())
+        crate::audio_file::millis(std::io::Cursor::new(file.to_vec()))
     }
 
     #[test]
