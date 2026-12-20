@@ -12,7 +12,7 @@ use super::channel::{self, AudioQuality, Category, Channel, ChannelKind};
 use super::permissions::Permissions;
 use super::roles::{self, Role};
 use super::safety::Safety;
-use super::{DefaultLevel, ServerRow};
+use super::{DefaultLevel, ServerRow, server_columns};
 use crate::error::ApiError;
 
 /// One `servers/{id}.json` of the archive.
@@ -31,6 +31,8 @@ pub struct OwnedServer {
 struct Settings {
     icon_url: Option<String>,
     default_notify_level: DefaultLevel,
+    afk_channel_id: Option<Uuid>,
+    afk_timeout_s: i32,
     /// What every member may do ("Alle Mitglieder").
     member_permissions: Permissions,
     mention_limit: Option<u8>,
@@ -102,11 +104,11 @@ pub async fn load(
     owner_id: Uuid,
     server_id: Uuid,
 ) -> Result<Option<OwnedServer>, ApiError> {
-    let server: Option<ServerRow> = sqlx::query_as(
-        "SELECT id, name, owner_id, member_permissions, icon_url, created_at, \
-                default_notify_level \
-         FROM servers WHERE id = $1 AND owner_id = $2",
-    )
+    let server: Option<ServerRow> = sqlx::query_as(concat!(
+        "SELECT ",
+        server_columns!(),
+        " FROM servers s WHERE s.id = $1 AND s.owner_id = $2"
+    ))
     .bind(server_id)
     .bind(owner_id)
     .fetch_optional(db)
@@ -130,6 +132,8 @@ pub async fn load(
         settings: Settings {
             icon_url: server.icon_url,
             default_notify_level: server.default_notify_level,
+            afk_channel_id: server.afk_channel_id,
+            afk_timeout_s: server.afk_timeout_s,
             member_permissions: server.member_permissions,
             mention_limit: safety.mention_limit,
             blocked_name_words: safety.blocked_name_words,

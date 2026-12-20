@@ -73,6 +73,7 @@ pub fn app(state: AppState) -> Router {
     push::last_call::start(state.clone());
     feedback::public::start(state.clone());
     servers::audit::start(state.clone());
+    servers::afk::start(state.clone());
     operator::report_mail::start(state.clone());
     operator::measure::start(state.clone());
     messages::scheduled::start(state.clone());

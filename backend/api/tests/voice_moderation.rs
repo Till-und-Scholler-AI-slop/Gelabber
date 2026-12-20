@@ -27,7 +27,7 @@ pub(crate) struct Team {
     pub text: Uuid,
 }
 
-async fn register(pool: &PgPool, name: &str) -> Client {
+pub async fn register(pool: &PgPool, name: &str) -> Client {
     let mut client = Client::new(pool.clone());
     client.bootstrap().await;
     let res = client
@@ -37,7 +37,7 @@ async fn register(pool: &PgPool, name: &str) -> Client {
     client
 }
 
-fn id(value: &Value) -> Uuid {
+pub fn id(value: &Value) -> Uuid {
     value.as_str().unwrap().parse().unwrap()
 }
 
@@ -105,7 +105,7 @@ pub(crate) async fn seated(addr: SocketAddr, client: &Client, sid: Uuid, room: U
     ws
 }
 
-async fn voice(client: &mut Client, sid: Uuid, action: &str, body: Value) -> common::Response {
+pub async fn voice(client: &mut Client, sid: Uuid, action: &str, body: Value) -> common::Response {
     client
         .send(
             Method::POST,
@@ -126,7 +126,7 @@ async fn destinations(client: &mut Client, sid: Uuid, user: &str) -> common::Res
 }
 
 /// The newest entries of the server's audit log: action, user, target.
-async fn audit(client: &mut Client, sid: Uuid) -> Vec<(String, Value, Value)> {
+pub async fn audit(client: &mut Client, sid: Uuid) -> Vec<(String, Value, Value)> {
     let res = client
         .send(Method::GET, &format!("/api/servers/{sid}/audit"), None)
         .await;
@@ -146,7 +146,7 @@ async fn audit(client: &mut Client, sid: Uuid) -> Vec<(String, Value, Value)> {
 }
 
 /// The claim of a media ticket `client` gets for `room` now.
-async fn ticket(client: &mut Client, room: Uuid) -> Value {
+pub async fn ticket(client: &mut Client, room: Uuid) -> Value {
     let res = client
         .send(
             Method::POST,
@@ -168,7 +168,7 @@ async fn ticket(client: &mut Client, room: Uuid) -> Value {
     serde_json::from_str(&raw).unwrap()
 }
 
-fn sig<'a>(t: &'a str, user: &'a str) -> impl Fn(&Value) -> bool + 'a {
+pub fn sig<'a>(t: &'a str, user: &'a str) -> impl Fn(&Value) -> bool + 'a {
     move |f| f["op"] == "sig" && f["t"] == t && f["u"] == user
 }
 

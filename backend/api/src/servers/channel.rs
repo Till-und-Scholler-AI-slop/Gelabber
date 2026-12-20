@@ -1239,6 +1239,10 @@ async fn delete_channel(
         .await;
     info!(server_id = %member.server.id, channel_id = %channel_id, "channel deleted");
     access::publish_channel_deleted(&state, server_id, channel_id).await;
+    if member.is_afk_channel(channel_id) {
+        // The delete cleared the setting (`ON DELETE SET NULL`).
+        access::publish_changed(&state, server_id).await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1273,6 +1277,22 @@ async fn names_changed(
 }
 
 /// A category's name for the audit log; `None` for no category.
+/// A channel's name for the audit log.
+pub(super) async fn channel_name(
+    db: &mut PgConnection,
+    channel_id: Option<Uuid>,
+) -> Result<Option<String>, ApiError> {
+    let Some(channel_id) = channel_id else {
+        return Ok(None);
+    };
+    Ok(
+        sqlx::query_scalar("SELECT name FROM channels WHERE id = $1")
+            .bind(channel_id)
+            .fetch_optional(db)
+            .await?,
+    )
+}
+
 async fn category_name(
     db: &mut PgConnection,
     category_id: Option<Uuid>,

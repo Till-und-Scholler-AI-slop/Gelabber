@@ -25,9 +25,9 @@ use super::safety::JoinsPause;
 /// while it is active (the database clock decides).
 macro_rules! membership_columns {
     () => {
-        "s.id, s.name, s.owner_id, s.member_permissions, s.icon_url, s.created_at, \
-         s.default_notify_level, \
-         m.user_id, m.joined_at, s.blocked_at IS NOT NULL AS blocked, \
+        concat!(
+            $crate::servers::server_columns!(),
+            ", m.user_id, m.joined_at, s.blocked_at IS NOT NULL AS blocked, \
          ARRAY(SELECT mr.role_id FROM server_member_roles mr \
                  JOIN server_roles r ON r.id = mr.role_id \
                 WHERE mr.server_id = m.server_id AND mr.user_id = m.user_id \
@@ -47,6 +47,7 @@ macro_rules! membership_columns {
              AS joins_pause_until, \
          (SELECT p.dms FROM server_joins_pauses p WHERE p.server_id = s.id) \
              AS joins_pause_dms"
+        )
     };
 }
 pub(crate) use membership_columns;
@@ -260,9 +261,16 @@ impl Membership {
     /// speak in it (voice), GEL-92: the owner and administrators always,
     /// everybody else in a channel that is not send-limited or one limited
     /// to a role they hold. `send_messages` and `speak` are checked apart.
-    /// The same rule as the SQL function `channel_talks_to`.
+    /// Nobody speaks in the server's AFK channel (GEL-198), the owner
+    /// included. The same rule as the SQL function `channel_talks_to`.
     pub fn talks_in(&self, channel: &Channel) -> bool {
-        self.admitted(channel.send_limited, &channel.send_role_ids)
+        !self.is_afk_channel(channel.id)
+            && self.admitted(channel.send_limited, &channel.send_role_ids)
+    }
+
+    /// Whether the server moves its idle members there (GEL-198).
+    pub fn is_afk_channel(&self, channel_id: Uuid) -> bool {
+        self.server.afk_channel_id == Some(channel_id)
     }
 
     /// The rule of every role list: the owner and administrators always,
@@ -287,11 +295,12 @@ impl Membership {
     }
 
     /// The user limit a join of `channel` is held to (GEL-158): none for the
-    /// owner, administrators and whoever holds `moderate_members`.
+    /// owner, administrators and whoever holds `moderate_members`, and none
+    /// for anybody in the AFK channel (GEL-198).
     pub fn user_limit(&self, channel: &Channel) -> Option<i16> {
         channel
             .user_limit
-            .filter(|_| !self.can(Permission::ModerateMembers))
+            .filter(|_| !self.can(Permission::ModerateMembers) && !self.is_afk_channel(channel.id))
     }
 
     /// `403 forbidden` unless the flag is held. A held flag of
@@ -544,6 +553,8 @@ mod tests {
                 icon_url: None,
                 created_at: Utc::now(),
                 default_notify_level: crate::servers::DefaultLevel::All,
+                afk_channel_id: None,
+                afk_timeout_s: 900,
             },
             user,
         )
@@ -914,5 +925,21 @@ mod tests {
         admin.role_permissions = Permissions::NONE.with(Permission::Administrator);
         assert!(admin.talks_in(&send_limited(vec![role])));
         assert!(admin.talks_in(&send_limited(vec![])));
+    }
+
+    /// GEL-198: nobody speaks in the AFK channel, and it is never full.
+    #[test]
+    fn the_afk_channel_is_silent_for_everybody_and_has_no_limit() {
+        let (owner, user) = (uid(1), uid(2));
+        let mut room = channel(false, vec![]);
+        room.user_limit = Some(1);
+        for member in [owner, user] {
+            let mut m = membership(owner, member, Permissions::DEFAULT_MEMBER);
+            assert!(m.talks_in(&room));
+            assert_eq!(m.user_limit(&room), (member == user).then_some(1));
+            m.server.afk_channel_id = Some(room.id);
+            assert!(!m.talks_in(&room));
+            assert_eq!(m.user_limit(&room), None);
+        }
     }
 }

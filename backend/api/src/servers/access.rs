@@ -147,7 +147,9 @@ pub async fn former_owner_lost_voice(
              OR EXISTS (SELECT 1 FROM channels c \
                          WHERE c.server_id = $1 AND c.kind = 'voice' \
                            AND NOT (channel_visible_to(c.id, $2) \
-                                    AND channel_talks_to(c.id, $2)))",
+                                    AND (channel_talks_to(c.id, $2) \
+                                         OR EXISTS (SELECT 1 FROM servers s \
+                                                     WHERE s.afk_channel_id = c.id))))",
     )
     .bind(server_id)
     .bind(user_id)

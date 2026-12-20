@@ -10,6 +10,7 @@
 //! two role lists, who sees it and who writes or speaks in it (GEL-92).
 
 pub mod access;
+pub mod afk;
 pub mod audit;
 pub mod channel;
 pub mod emoji;
@@ -77,6 +78,16 @@ pub fn router() -> Router<AppState> {
         .merge(voice_moderation::router())
 }
 
+/// The select list that builds a [`ServerRow`] from `servers s`. Every query
+/// that returns one uses it (`INSERT … AS s` / `UPDATE … AS s` included).
+macro_rules! server_columns {
+    () => {
+        "s.id, s.name, s.owner_id, s.member_permissions, s.icon_url, s.created_at, \
+         s.default_notify_level, s.afk_channel_id, s.afk_timeout_s"
+    };
+}
+pub(crate) use server_columns;
+
 /// The `servers` row as stored.
 #[derive(Debug, Clone, FromRow, PartialEq, Eq)]
 pub struct ServerRow {
@@ -89,6 +100,12 @@ pub struct ServerRow {
     pub icon_url: Option<String>,
     pub created_at: DateTime<Utc>,
     pub default_notify_level: DefaultLevel,
+    /// The voice channel idle members are moved to, where nobody speaks
+    /// (GEL-198, [`afk`]); `None`: nobody is moved.
+    pub afk_channel_id: Option<Uuid>,
+    /// After how many seconds without input or speech: one of
+    /// [`validate::AFK_TIMEOUTS`].
+    pub afk_timeout_s: i32,
 }
 
 /// The notification level of a member without a setting of their own for
@@ -113,6 +130,10 @@ pub struct ServerView {
     pub icon_url: Option<String>,
     pub created_at: DateTime<Utc>,
     pub default_notify_level: DefaultLevel,
+    /// The AFK channel (GEL-198), to members who cannot see it too, and the
+    /// seconds after which idle members are moved there.
+    pub afk_channel_id: Option<Uuid>,
+    pub afk_timeout_s: i32,
     pub role: Role,
     /// The caller's effective flags, as their roles grant them: a timeout
     /// leaves them as they are.
@@ -150,6 +171,8 @@ impl From<Membership> for ServerView {
             icon_url: m.server.icon_url,
             created_at: m.server.created_at,
             default_notify_level: m.server.default_notify_level,
+            afk_channel_id: m.server.afk_channel_id,
+            afk_timeout_s: m.server.afk_timeout_s,
             role,
             permissions,
             member_permissions: m.server.member_permissions,
@@ -224,6 +247,9 @@ pub struct UpdateServerBody {
     pub member_permissions: Option<Vec<String>>,
     /// `all` or `mentions`: see [`DefaultLevel`].
     pub default_notify_level: Option<String>,
+    /// A voice channel of the server, or empty for none.
+    pub afk_channel_id: Option<String>,
+    pub afk_timeout_s: Option<i32>,
 }
 
 /// A membership of the server list, with the block's reason and end.
@@ -286,11 +312,11 @@ async fn create_server(
     if !account_alive(&mut tx, user.id).await? {
         return Err(ApiError::Unauthenticated);
     }
-    let server = sqlx::query_as::<_, ServerRow>(
-        "INSERT INTO servers (name, owner_id, member_permissions) VALUES ($1, $2, $3) \
-         RETURNING id, name, owner_id, member_permissions, icon_url, created_at, \
-         default_notify_level",
-    )
+    let server = sqlx::query_as::<_, ServerRow>(concat!(
+        "INSERT INTO servers AS s (name, owner_id, member_permissions) VALUES ($1, $2, $3) \
+         RETURNING ",
+        server_columns!()
+    ))
     .bind(&name)
     .bind(user.id)
     .bind(Permissions::DEFAULT_MEMBER.bits())
@@ -520,12 +546,28 @@ async fn update_server(
         }
         level.ok()
     });
+    let afk_channel = validate::optional_id(
+        body.afk_channel_id.as_deref(),
+        "afk_channel_id",
+        &mut errors,
+    );
+    if let Some(Some(id)) = afk_channel
+        && !afk::takes_idle(&mut tx, &member, id).await?
+    {
+        errors.insert("afk_channel_id", "invalid");
+    }
+    let afk_timeout = validate::afk_timeout(body.afk_timeout_s, &mut errors);
     validate::finish(errors)?;
     if let Some(flags) = member_permissions {
         // Only a flag switched on is a grant (GEL-317).
         member.require_held(flags.minus(member.server.member_permissions))?;
     }
-    if name.is_none() && member_permissions.is_none() && default_notify_level.is_none() {
+    if name.is_none()
+        && member_permissions.is_none()
+        && default_notify_level.is_none()
+        && afk_channel.is_none()
+        && afk_timeout.is_none()
+    {
         return Ok(Json(member.into()));
     }
 
@@ -534,20 +576,25 @@ async fn update_server(
         Some(_) => Some(access::snapshot(&mut tx, server_id).await?),
         None => None,
     };
-    let server = sqlx::query_as::<_, ServerRow>(
-        "UPDATE servers \
-         SET name = COALESCE($2, name), \
-             member_permissions = COALESCE($3, member_permissions), \
-             default_notify_level = COALESCE($4, default_notify_level), \
+    let server = sqlx::query_as::<_, ServerRow>(concat!(
+        "UPDATE servers AS s \
+         SET name = COALESCE($2, s.name), \
+             member_permissions = COALESCE($3, s.member_permissions), \
+             default_notify_level = COALESCE($4, s.default_notify_level), \
+             afk_channel_id = CASE WHEN $5 THEN $6 ELSE s.afk_channel_id END, \
+             afk_timeout_s = COALESCE($7, s.afk_timeout_s), \
              updated_at = now() \
-         WHERE id = $1 \
-         RETURNING id, name, owner_id, member_permissions, icon_url, created_at, \
-         default_notify_level",
-    )
+         WHERE s.id = $1 \
+         RETURNING ",
+        server_columns!()
+    ))
     .bind(server_id)
     .bind(name.as_deref())
     .bind(member_permissions.map(Permissions::bits))
     .bind(default_notify_level)
+    .bind(afk_channel.is_some())
+    .bind(afk_channel.flatten())
+    .bind(afk_timeout)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::NotFound)?;
@@ -558,6 +605,12 @@ async fn update_server(
         membership::require_still_manages(&mut tx, server_id, user.id).await?;
         let after = access::snapshot(&mut tx, server_id).await?;
         access::after_change(&state, server_id, before, &after).await?;
+    }
+    let afk_moved = server.afk_channel_id != member.server.afk_channel_id;
+    if afk_moved && let Some(channel) = server.afk_channel_id {
+        // Nobody speaks there from now on, the owner included: every media
+        // connection in it ends, and the next ticket has no microphone.
+        crate::media::revoke_channel(&state.redis, channel).await?;
     }
     let changes = Changes::default()
         .field("name", &member.server.name, &server.name)
@@ -570,6 +623,16 @@ async fn update_server(
             "default_notify_level",
             member.server.default_notify_level,
             server.default_notify_level,
+        )
+        .field(
+            "afk_channel",
+            channel::channel_name(&mut tx, member.server.afk_channel_id).await?,
+            channel::channel_name(&mut tx, server.afk_channel_id).await?,
+        )
+        .field(
+            "afk_timeout_s",
+            member.server.afk_timeout_s,
+            server.afk_timeout_s,
         );
     audit::record(
         &mut tx,
@@ -579,7 +642,7 @@ async fn update_server(
     )
     .await?;
     tx.commit().await?;
-    if before.is_some() {
+    if before.is_some() || afk_moved {
         access::announce(&state, server_id).await;
     } else {
         access::publish_changed(&state, server_id).await;
@@ -805,11 +868,11 @@ pub(crate) async fn hand_over(
         .execute(&mut *tx)
         .await?;
     Ok(Some(
-        sqlx::query_as::<_, ServerRow>(
-            "UPDATE servers SET owner_id = $2, updated_at = now() WHERE id = $1 \
-             RETURNING id, name, owner_id, member_permissions, icon_url, created_at, \
-             default_notify_level",
-        )
+        sqlx::query_as::<_, ServerRow>(concat!(
+            "UPDATE servers AS s SET owner_id = $2, updated_at = now() WHERE s.id = $1 \
+             RETURNING ",
+            server_columns!()
+        ))
         .bind(server_id)
         .bind(target_id)
         .fetch_one(&mut *tx)
