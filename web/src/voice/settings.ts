@@ -800,8 +800,9 @@ export function sourceAudioChoice(on: boolean): SourceAudioShare {
 }
 
 /** What "Auf Standard zurücksetzen" resets (GEL-190): what the Audio and
- * Video pages hold. Kept are the chosen devices and push-to-talk, as a reset
- * must not open a microphone that a key keeps closed. */
+ * Video pages hold. Kept are the chosen devices, push-to-talk and the camera
+ * background, as a reset must not open a microphone that a key keeps closed
+ * nor show the room behind someone whose camera runs. */
 const RESET: Record<keyof MediaSettings, boolean> = {
   audioInputId: false,
   audioOutputId: false,
@@ -821,6 +822,7 @@ const RESET: Record<keyof MediaSettings, boolean> = {
   economyMode: true,
   cameraProfile: true,
   cameraPreview: true,
+  cameraBackground: false,
   screenProfile: true,
   screenMode: true,
   videoUploadLimit: true,

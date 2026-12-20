@@ -653,13 +653,14 @@ describe("every setting on its own", () => {
       }
   });
 
-  it("resets audio and video, and keeps devices, push-to-talk and notifications", () => {
+  it("resets audio and video, and keeps devices, the camera background, push-to-talk and notifications", () => {
     useMediaSettings.getState().patch(CHOSEN);
     resetAudioVideoSettings();
     const {
       audioInputId,
       audioOutputId,
       videoInputId,
+      cameraBackground,
       sourceAudioApp,
       voiceInput,
       pttKey,
@@ -681,6 +682,7 @@ describe("every setting on its own", () => {
       audioInputId,
       audioOutputId,
       videoInputId,
+      cameraBackground,
       sourceAudioApp,
       voiceInput,
       pttKey,

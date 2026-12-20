@@ -301,8 +301,9 @@ fn stored_sound_groups(v: &Value) -> SoundGroups {
 
 impl Prefs {
     /// "Auf Standard zurücksetzen": what the Audio and Video pages hold, at
-    /// its defaults. The chosen devices stay, and all of push-to-talk: a reset
-    /// must not open a microphone that a key keeps closed.
+    /// its defaults. The chosen devices stay, and all of push-to-talk and the
+    /// camera background: a reset must not open a microphone that a key keeps
+    /// closed, nor show the room behind someone whose camera runs.
     pub fn reset_audio_video(&mut self) {
         let d = Self::default();
         *self = Self {
@@ -695,6 +696,7 @@ mod tests {
             audio_input_id: "mic".into(),
             audio_output_id: "speaker".into(),
             video_input_id: "cam".into(),
+            camera_background: "sea".into(),
             voice_input: "ptt".into(),
             join_muted: true,
             join_deafened: true,

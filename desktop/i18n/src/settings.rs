@@ -297,8 +297,8 @@ crate::strings! {
         | "Applies from the next camera or Live. If not everyone in the call can receive the codec, Gelabber chooses automatically.";
     media_trouble_settings = "Einstellungen" | "Settings";
     media_trouble_reset = "Auf Standard zurücksetzen" | "Reset to defaults";
-    media_trouble_reset_hint = "Setzt die Audio- und Videoeinstellungen dieses Geräts zurück. Deine gewählten Geräte, Push-to-Talk und die Lautstärken einzelner Personen bleiben."
-        | "Resets the audio and video settings of this device. Your chosen devices, push-to-talk and the volumes of individual people stay.";
+    media_trouble_reset_hint = "Setzt die Audio- und Videoeinstellungen dieses Geräts zurück. Deine gewählten Geräte, der Hintergrund deiner Kamera, Push-to-Talk und die Lautstärken einzelner Personen bleiben."
+        | "Resets the audio and video settings of this device. Your chosen devices, camera background, push-to-talk and the volumes of individual people stay.";
     media_trouble_reset_title = "Audio und Video zurücksetzen?" | "Reset audio and video?";
     media_trouble_reset_confirm = "Zurücksetzen" | "Reset";
     media_trouble_reset_done = "Audio- und Videoeinstellungen zurückgesetzt."

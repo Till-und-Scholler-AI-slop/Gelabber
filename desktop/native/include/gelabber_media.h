@@ -41,7 +41,7 @@
 extern "C" {
 #endif
 
-#define GM_ABI_VERSION 13
+#define GM_ABI_VERSION 14
 
 typedef struct gm_engine gm_engine;
 typedef struct gm_device gm_device;

@@ -188,7 +188,7 @@ export const voiceSettings = defineCatalog(
     "trouble.settings": "Einstellungen",
     "trouble.reset": "Auf Standard zurücksetzen",
     "trouble.resetHint":
-      "Setzt die Audio- und Videoeinstellungen dieses Geräts zurück. Deine gewählten Geräte, Push-to-Talk und die Lautstärken einzelner Personen bleiben.",
+      "Setzt die Audio- und Videoeinstellungen dieses Geräts zurück. Deine gewählten Geräte, der Hintergrund deiner Kamera, Push-to-Talk und die Lautstärken einzelner Personen bleiben.",
     "trouble.resetTitle": "Audio und Video zurücksetzen?",
     "trouble.resetConfirm": "Zurücksetzen",
     "trouble.resetDone": "Audio- und Videoeinstellungen zurückgesetzt.",
@@ -479,7 +479,7 @@ export const voiceSettings = defineCatalog(
     "trouble.settings": "Settings",
     "trouble.reset": "Reset to defaults",
     "trouble.resetHint":
-      "Resets the audio and video settings of this device. Your chosen devices, push-to-talk and the volumes of individual people stay.",
+      "Resets the audio and video settings of this device. Your chosen devices, camera background, push-to-talk and the volumes of individual people stay.",
     "trouble.resetTitle": "Reset audio and video?",
     "trouble.resetConfirm": "Reset",
     "trouble.resetDone": "Audio and video settings reset.",
