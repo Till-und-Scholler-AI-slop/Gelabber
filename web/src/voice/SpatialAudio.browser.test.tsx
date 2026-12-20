@@ -3,7 +3,7 @@
 // left and the right of what the speakers get.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { userEvent } from "vitest/browser";
+import { cdp, userEvent } from "vitest/browser";
 
 import { boostOutput, resetPlaybackBoostForTests } from "./playbackBoost.ts";
 import { ReceivedAudio } from "./receivedAudio.ts";
@@ -21,6 +21,21 @@ let ctx: AudioContext;
 let cleanup: Array<() => void> = [];
 /** The elements the call plays its voices and Lives on. */
 let players: HTMLAudioElement[] = [];
+
+/** Whether this page may use the microphone. One that may not gets its own
+ * WebRTC addresses as `<uuid>.local`, names only the local network resolves.
+ * macOS keeps a launchd job (the merge queue) from asking it, and the
+ * connections of the test call would never start. */
+async function allowMicrophone(allowed: boolean): Promise<void> {
+  const { targetInfo } = await cdp().send("Target.getTargetInfo");
+  const { browserContextId } = targetInfo;
+  if (allowed)
+    await cdp().send("Browser.grantPermissions", {
+      permissions: ["audioCapture"],
+      browserContextId,
+    });
+  else await cdp().send("Browser.resetPermissions", { browserContextId });
+}
 
 /** A tone as `owner` sends it, received over a connection of its own. */
 async function receive(hertz: number): Promise<MediaStreamTrack> {
@@ -41,11 +56,17 @@ async function receive(hertz: number): Promise<MediaStreamTrack> {
   const track = new Promise<MediaStreamTrack>((resolve) => {
     to.ontrack = (e) => resolve(e.track);
   });
+  const connected = new Promise<void>((resolve) => {
+    to.onconnectionstatechange = () => {
+      if (to.connectionState === "connected") resolve();
+    };
+  });
   from.addTrack(sent.stream.getAudioTracks()[0]!, sent.stream);
   await from.setLocalDescription();
   await to.setRemoteDescription(from.localDescription!);
   await to.setLocalDescription();
   await from.setRemoteDescription(to.localDescription!);
+  await connected;
   return track;
 }
 
@@ -83,6 +104,7 @@ describe("spatial audio in a test call", () => {
   beforeEach(async () => {
     // A click lets the page play sound.
     await userEvent.click(document.body);
+    await allowMicrophone(true);
     ctx = new AudioContext();
     players = [];
     const Player = Audio;
@@ -107,6 +129,7 @@ describe("spatial audio in a test call", () => {
     keepVoicePlaces([]);
     useVoice.setState({ ...IDLE_VOICE });
     await ctx.close();
+    await allowMicrophone(false);
   });
 
   async function call() {
