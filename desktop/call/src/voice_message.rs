@@ -127,7 +127,10 @@ impl Call {
     pub fn play_audio(&self, id: Uuid, path: &str) {
         let device = self.inner.settings().output;
         let fetch = self.fetch(path);
-        self.inner.voice_messages.player.play(id, device, fetch);
+        self.inner
+            .voice_messages
+            .player
+            .play(id, device.into(), fetch);
     }
 
     pub fn pause_audio(&self, id: Uuid) {
@@ -140,7 +143,7 @@ impl Call {
         let device = self.inner.settings().output;
         let fetch = self.fetch(path);
         let player = &self.inner.voice_messages.player;
-        player.seek(id, millis, length, device, fetch);
+        player.seek(id, millis, length, device.into(), fetch);
     }
 
     /// Stops the sound and forgets where the files stand: the conversation

@@ -59,6 +59,10 @@ pub struct gm_consumer {
     _private: [u8; 0],
 }
 #[repr(C)]
+pub struct gm_sound {
+    _private: [u8; 0],
+}
+#[repr(C)]
 pub struct gm_opus_encoder {
     _private: [u8; 0],
 }
@@ -144,6 +148,15 @@ unsafe extern "C" {
         sink: gm_test_fn,
         user: *mut c_void,
     ) -> c_int;
+
+    pub fn gm_sound_play(
+        engine: *mut gm_engine,
+        samples: *const f32,
+        count: usize,
+        rate: c_int,
+    ) -> *mut gm_sound;
+    pub fn gm_sound_position(sound: *mut gm_sound) -> u64;
+    pub fn gm_sound_free(sound: *mut gm_sound);
 
     pub fn gm_opus_encoder_new(bitrate: c_int) -> *mut gm_opus_encoder;
     pub fn gm_opus_encoder_free(encoder: *mut gm_opus_encoder);
