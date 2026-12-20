@@ -542,6 +542,12 @@ fn full_screen_plays_on_and_escape_leaves_it() {
     });
     assert_eq!(bench.phase(), VideoPhase::Playing);
     assert!(bench.speakers.is_playing());
+    bench.app.run_steps(3);
+    assert_eq!(
+        focused_label(&bench.app).as_deref(),
+        Some(FULL),
+        "back on the button that opened it"
+    );
 }
 
 /// A spoiler shows nothing of its video, not even its first picture, until
