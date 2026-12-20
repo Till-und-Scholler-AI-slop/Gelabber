@@ -306,9 +306,17 @@ describe("recording with a finger", () => {
 
   it("answers a short tap with how it works", async () => {
     await open();
+    // The test's clock: on a busy machine the two touches come so far apart
+    // that the tap is a hold (GEL-676).
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
     await press();
+    vi.advanceTimersByTime(200);
+    await new Promise(requestAnimationFrame);
+    expect(bar.query()).toBeNull();
     await touch("touchEnd", []);
     await says("Zum Aufnehmen gedrückt halten").toBeInTheDocument();
+    vi.advanceTimersByTime(1_000);
     expect(getUserMedia).not.toHaveBeenCalled();
   });
 
