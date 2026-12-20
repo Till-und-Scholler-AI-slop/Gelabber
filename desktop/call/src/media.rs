@@ -5561,7 +5561,6 @@ mod tests {
     /// does not come, a notice says so once and the menu offers it again.
     #[test]
     fn a_seat_renewed_to_go_live_keeps_the_call_and_says_when_it_fails() {
-        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
         let call = offline();
         let session = session(&call);
         session.seats.store(1, Ordering::Release);
@@ -5572,7 +5571,8 @@ mod tests {
             s.muted = true;
             s.live_seat = LiveSeat::Outdated;
         });
-        // The wait before the new seat is about four seconds.
+        // The wait before the new seat is about four seconds, longer than
+        // this test.
         session.st.lock().attempts = 6;
         call.renew_live_seat();
         let seen = || call.inner.read(|s| (s.status.clone(), s.live_seat));
@@ -5581,14 +5581,11 @@ mod tests {
         session.on_media_error(1, "gone", logic::MediaStage::Seat);
         assert_eq!(seen().1, LiveSeat::Renewing);
 
-        // The server is out of reach.
-        session.on_ready();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while seen().1 == LiveSeat::Renewing {
-            assert!(Instant::now() < deadline, "the new seat still comes");
-            std::thread::sleep(Duration::from_millis(5));
+        // The media server does not answer, twice.
+        for _ in 0..2 {
+            session.on_media_error(1, "connect_timeout", logic::MediaStage::Join);
+            assert_eq!(seen(), (CallStatus::Reconnecting, LiveSeat::Outdated));
         }
-        assert_eq!(seen(), (CallStatus::Reconnecting, LiveSeat::Outdated));
         assert_eq!(call.take_notices(), [logic::live_rejoin_failed()]);
         assert!(call.inner.media.current().is_some(), "the same call");
         assert!(call.inner.read(|s| s.muted));
