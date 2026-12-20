@@ -29,6 +29,7 @@ import { FloatingLiveHost } from "../voice/FloatingLiveHost.tsx";
 import { useVoice } from "../voice/session.ts";
 import { hasActiveMedia } from "../voice/voiceStore.ts";
 import { useLiveNotices } from "../voice/useLiveNotices.ts";
+import { useRingNotices } from "../voice/useRingNotices.ts";
 import { useCallWakeLock } from "../voice/wakeLock.ts";
 import {
   useAuthenticatedSubscriptions,
@@ -114,6 +115,7 @@ export function AppShell() {
   usePushSubscription(user?.id ?? null);
   useMessageToastsBridge();
   useLiveNotices();
+  useRingNotices();
   useWhatsNewNotice(user?.id ?? null);
   useCallWakeLock(useVoice((state) => state.status === "joined"));
   // On a phone the offer sits at the bottom, with the toasts (GEL-514).

@@ -51,6 +51,7 @@ import {
   SpeakerIcon,
   TheaterExitIcon,
   TheaterIcon,
+  UsersIcon,
 } from "../components/Icons.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { ChipGroup } from "../components/ui/ChipGroup.tsx";
@@ -83,6 +84,7 @@ import { LiveWatchCount } from "./LiveWatchers.tsx";
 import { Participant } from "./Participant.tsx";
 import { MicrophoneTest } from "./MicrophoneTest.tsx";
 import { QuickCallSettingsButton } from "./QuickCallSettings.tsx";
+import { RingDialog } from "./RingDialog.tsx";
 import { roomSummary, stageFacts } from "./roomSummary.ts";
 import { StageViewMenu } from "./StageViewMenu.tsx";
 import {
@@ -195,6 +197,7 @@ export function VoiceRoom({
   } | null>(null);
   const [inviting, setInviting] = useState(false);
   const [settingStatus, setSettingStatus] = useState(false);
+  const [ringing, setRinging] = useState(false);
   const choices = useStageChoices((state) => choicesFor(state, roomKey));
   const pinned = choices.pinned;
   // A phone keeps its column of pictures; Fokus and its row are for wider
@@ -545,10 +548,13 @@ export function VoiceRoom({
           lives: occupants.filter(([id]) => isLive(id)).length,
         })
       : roomSummary(others, { here });
-  // Nobody else here: the space under the room asks for company, of those
-  // who may invite.
-  const askCompany =
-    !staged && others.length === 0 && can(server, "create_invites");
+  const mayInvite = can(server, "create_invites");
+  // "Leute holen" (GEL-202). A v0.24 server cannot ring; there the space
+  // under the room asks for company while nobody else is here, of those who
+  // may invite (remove in v0.26).
+  const rings = channel?.audio_quality !== undefined;
+  const mayRing = rings && here && !preview;
+  const askCompany = !rings && !staged && others.length === 0 && mayInvite;
   // No pictures, and company: the people fill the stage, in the grid the
   // pictures use. Alone, the card and the invite stay.
   const peopleStage = here && !staged && occupants.length >= 2;
@@ -921,6 +927,20 @@ export function VoiceRoom({
         open={inviting}
         onClose={() => setInviting(false)}
       />
+      <RingDialog
+        server={server}
+        channelId={channelId}
+        open={ringing && mayRing}
+        onClose={() => setRinging(false)}
+        onInvite={
+          mayInvite
+            ? () => {
+                setRinging(false);
+                setInviting(true);
+              }
+            : undefined
+        }
+      />
       {profile?.serverId === server.id ? (
         <MemberProfileDialog
           server={server}
@@ -951,6 +971,24 @@ export function VoiceRoom({
           </>
         ) : null}
         <span className="lr-channel-header-spacer" />
+        {mayRing ? (
+          compact ? (
+            <IconButton
+              label={t("ring.open")}
+              icon={<UsersIcon size={18} />}
+              onClick={() => setRinging(true)}
+            />
+          ) : (
+            <button
+              type="button"
+              className="voice-stage-kino"
+              onClick={() => setRinging(true)}
+            >
+              <UsersIcon size={15} />
+              <span className="voice-stage-label">{t("ring.open")}</span>
+            </button>
+          )
+        ) : null}
         {staged && !narrow && !shrunk ? (
           <ChipGroup
             label={t("room.viewLabel")}

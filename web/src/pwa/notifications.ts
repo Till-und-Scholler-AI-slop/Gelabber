@@ -91,7 +91,7 @@ const tagOf = (user: string, channelId = "") => `gelabber:${user}:${channelId}`;
 // What this page showed itself, with how many messages each stands for.
 const shownByPage = new Map<
   string,
-  { notification: PageNotification; count: number }
+  { notification: PageNotification; count: number; message: string }
 >();
 
 const APP_ICON = "/icons/icon-192.png";
@@ -389,7 +389,11 @@ export async function showMessageNotification(
         body: countedBody(message, count),
         ...(icon ? { icon } : {}),
       });
-      shownByPage.set(tag, { notification, count });
+      shownByPage.set(tag, {
+        notification,
+        count,
+        message: message.messageId,
+      });
       notification.onclick = () => {
         notification.close();
         onClick();
@@ -412,24 +416,32 @@ export async function showMessageNotification(
  * conversations once that is being read. Never more than that: what the worker
  * shows belongs to every window of the app, and a window that merely starts
  * (as after a tap, when the phone had discarded the app) must leave the
- * notifications of the other conversations alone.
+ * notifications of the other conversations alone. With `messageId` only the
+ * one about that: a newer message's, shown in its place, stays.
  */
 export function closeMessageNotifications(of: {
   user: string;
   channelId?: string;
+  messageId?: string;
 }): Promise<void> {
   const tag = tagOf(of.user, of.channelId);
   const meant = (shown: string) =>
     of.channelId === undefined ? shown.startsWith(tag) : shown === tag;
-  for (const [shown, { notification }] of shownByPage) {
-    if (!meant(shown)) continue;
+  const about = (message: unknown) =>
+    of.messageId === undefined || message === of.messageId;
+  for (const [shown, { notification, message }] of shownByPage) {
+    if (!meant(shown) || !about(message)) continue;
     notification.close();
     shownByPage.delete(shown);
   }
   return alone(of.user, async () => {
     const registration: Registration | undefined = await activeServiceWorker();
     for (const shown of (await registration?.getNotifications()) ?? [])
-      if (meant(shown.tag)) shown.close();
+      if (
+        meant(shown.tag) &&
+        about((shown.data as { message?: unknown } | null | undefined)?.message)
+      )
+        shown.close();
   }).catch(() => {
     // Nothing to clean up where the worker cannot list its notifications.
   });

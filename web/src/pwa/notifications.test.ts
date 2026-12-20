@@ -326,6 +326,21 @@ describe("message notifications", () => {
     expect(theirs.close).not.toHaveBeenCalled();
   });
 
+  it("withdraws one message's notification, not a newer one in its place", async () => {
+    const shown = (message: string) => ({
+      tag: "gelabber:user-1:chan",
+      data: { message },
+      close: vi.fn(),
+    });
+    const ring = shown("ring-1");
+    const newer = shown("msg-2");
+    worker([ring, newer]);
+    const of = { user: "user-1", channelId: "chan", messageId: "ring-1" };
+    await closeMessageNotifications(of);
+    expect(ring.close).toHaveBeenCalledOnce();
+    expect(newer.close).not.toHaveBeenCalled();
+  });
+
   it("withdraws page-level notifications the same way", async () => {
     const created = pageApi();
     await showMessageNotification(message, vi.fn());

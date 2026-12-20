@@ -214,6 +214,19 @@ describe("ws protocol", () => {
         excerpt: "Hallo",
         at: "2026-12-17T10:00:00Z",
       },
+      // Someone rings the account into a voice channel (GEL-202), and it
+      // answered on some device.
+      {
+        op: "rg",
+        s: "srv",
+        c: "voice",
+        n: {
+          id: "r1",
+          at: "2026-12-20T10:00:00Z",
+          u: { id: "u2", name: "Ada", avatar_url: null },
+        },
+      },
+      { op: "rg", s: "srv", c: "voice" },
       // A message of the conversation was pinned (GEL-116).
       { op: "pin", s: "srv", c: "ch", m: "m1", on: true },
       // The call moved to another device of the account (GEL-304).

@@ -14,9 +14,15 @@ const moderation = vi.hoisted(() => ({
   disconnectVoice: vi.fn(async () => null),
   voiceDestinations: vi.fn(async () => ({ channel_ids: ["sofa", "stage"] })),
 }));
+// GEL-202: whom the server lets the user ring, and the ring itself.
+const ringing = vi.hoisted(() => ({
+  ringCandidates: vi.fn<typeof import("../servers/api.ts").ringCandidates>(),
+  ringMember: vi.fn<typeof import("../servers/api.ts").ringMember>(),
+}));
 vi.mock("../servers/api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../servers/api.ts")>()),
   ...moderation,
+  ...ringing,
 }));
 vi.mock("./session.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./session.ts")>()),
@@ -418,5 +424,97 @@ describe("a moderator's entries in a participant's menu", () => {
       await screen.unmount();
     }
     expect(moderation.voiceDestinations).not.toHaveBeenCalled();
+  });
+});
+
+describe('"Leute holen" in the call (GEL-202)', () => {
+  const member = (user_id: string, name: string) => ({
+    user_id,
+    name,
+    username: name.toLowerCase(),
+    avatar_url: null,
+    joined_at: "",
+    deactivated: false,
+    role: "member",
+    role_ids: [],
+  });
+  const lounge = {
+    ...server(["join_voice", "create_invites"]),
+    members: ["Ada", "Bob", "Cara", "Dora"].map((name) =>
+      member(name.toLowerCase(), name),
+    ),
+    channels: [
+      { id: "sofa", name: "Sofa", kind: "voice", audio_quality: "standard" },
+    ],
+  } as unknown as ServerDetail;
+
+  beforeEach(() => {
+    applyVoiceJoin("s1", "ada", "sofa");
+    useVoice.setState({
+      ...IDLE_VOICE,
+      status: "joined",
+      serverId: "s1",
+      channelId: "sofa",
+      channelName: "Sofa",
+    });
+  });
+  afterEach(() => {
+    useVoice.setState({ ...IDLE_VOICE });
+    resetVoiceRoster();
+  });
+
+  it("lists whom the server names, and shows who was asked", async () => {
+    // The server's list: Dora may not join. Who is rung waits.
+    let rows: { user_id: string; retry_after?: number }[] = [
+      { user_id: "cara" },
+      { user_id: "bob" },
+    ];
+    ringing.ringCandidates.mockImplementation(async () => ({ members: rows }));
+    ringing.ringMember.mockImplementation(async (_, userId) => {
+      rows = rows.map((row) =>
+        row.user_id === userId ? { ...row, retry_after: 120 } : row,
+      );
+      return null;
+    });
+    const screen = await render(
+      <QueryClientProvider client={new QueryClient()}>
+        <VoiceRoom server={lounge} channelId="sofa" channelName="Sofa" />
+      </QueryClientProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Leute holen" }));
+    const dialog = screen.getByRole("dialog", { name: "Leute holen" });
+    const options = dialog.getByRole("option");
+    await expect.poll(() => options.elements()).toHaveLength(2);
+    expect(options.elements().map((row) => row.textContent)).toEqual([
+      "BBob",
+      "CCara",
+    ]);
+
+    await userEvent.click(dialog.getByRole("option", { name: "Bob" }));
+    await expect
+      .element(dialog.getByRole("option", { name: "Bob Angefragt" }))
+      .toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(
+      dialog.getByRole("option", { name: "Bob Angefragt" }),
+      {
+        force: true,
+      },
+    );
+    expect(ringing.ringMember.mock.calls).toEqual([["sofa", "bob"]]);
+
+    // He comes: the list is without him at once.
+    rows = [{ user_id: "cara" }];
+    applyVoiceJoin("s1", "bob", "sofa");
+    await expect.poll(() => options.elements()).toHaveLength(1);
+
+    await userEvent.fill(dialog.getByRole("combobox"), "x");
+    await expect
+      .element(dialog.getByText("Niemand gefunden für „x“."))
+      .toBeVisible();
+    // Whoever is not in the server yet comes by link.
+    await userEvent.click(
+      dialog.getByRole("button", { name: "Per Link einladen" }),
+    );
+    await expect.poll(() => dialog.elements()).toHaveLength(0);
   });
 });

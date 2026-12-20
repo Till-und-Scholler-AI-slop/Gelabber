@@ -283,6 +283,15 @@ export type AccountFrame =
       [field: string]: unknown;
     }
   | {
+      /** With `n` someone rings the account into voice channel `c` of
+       * server `s` (GEL-202); `n` is checked where it is applied
+       * (voice/ring.ts). Without it the account answered on some device. */
+      op: "rg";
+      s: string;
+      c: string;
+      n?: unknown;
+    }
+  | {
       /** The call moved to another device of the account (GEL-304), to
        * channel `c` of server `s`: this socket lost its seat. */
       op: "vm";
@@ -389,6 +398,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "oc" ||
     op === "om" ||
     op === "rx" ||
+    op === "rg" ||
     op === "vm" ||
     op === "vr"
   ) {
