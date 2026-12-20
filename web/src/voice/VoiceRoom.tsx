@@ -340,6 +340,7 @@ export function VoiceRoom({
           watching: voice.sourceSubscriptions[tile.userId]?.[kind] === true,
           toggle: () => toggleSourceWatch(tile.userId, kind),
           owner: tile.userId,
+          ownerName: plainName(tile.userId),
         },
       };
     return {};

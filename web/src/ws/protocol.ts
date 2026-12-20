@@ -15,7 +15,9 @@ export type Topic = {
  * moderator muted or deafened `u` for everyone (GEL-145); only the server
  * sends them. */
 export type SigType =
-  "j" | "l" | "p" | "u" | "m" | "d" | "r" | "w" | "sm" | "sd" | "seat";
+  "j" | "l" | "p" | "u" | "m" | "d" | "r" | "w" | "sm" | "sd" | "seat" | "q";
+/** What limits a Live at its owner (GEL-226): the upload or the device. */
+export type LiveLimit = "bw" | "cpu";
 export type TrackKind = "a" | "v" | "s" | "sa";
 
 export type VoiceEntry = {
@@ -67,6 +69,8 @@ export type SigClientFrame = {
   x?: true;
   /** `t: "seat"`: the seat to take in the room view (GEL-205). */
   seat?: number;
+  /** `t: "q"`: what limits the own Live (GEL-226); `null` is nothing. */
+  r?: LiveLimit | null;
 };
 
 /** Online, away, do not disturb (#590), offline. */
@@ -131,6 +135,9 @@ export type SigEvent = {
   w?: string[];
   /** `t: "j"` and `"seat"`: where `u` sits in the room view (GEL-205). */
   seat?: number;
+  /** `t: "q"`: what limits the Live of `u` (GEL-226). Absent: nothing, as
+   * after each `p` or `u` of the Live. */
+  r?: LiveLimit;
 };
 
 export type ErrFrame = {

@@ -11,7 +11,7 @@ import { voice as texts } from "../i18n/catalogs/voice.ts";
 import { randomUuid } from "../lib/uuid.ts";
 import type { ChannelAudioQuality } from "../servers/types.ts";
 import type { Gateway } from "../ws/client.ts";
-import type { TrackKind } from "../ws/protocol.ts";
+import type { LiveLimit, TrackKind } from "../ws/protocol.ts";
 import {
   newMediaPath,
   type IceServer,
@@ -81,6 +81,7 @@ export type VoiceSession = {
   unsubscribeUserVolumes: (() => void) | null;
   unsubscribeVoicePlaces: (() => void) | null;
   unsubscribeLiveVolumes: (() => void) | null;
+  unsubscribeLiveCauses: (() => void) | null;
   unsubscribePushToTalk: (() => void) | null;
   /** The chosen filter asked to try again (GEL-28, GEL-233): capture once
    * more. */
@@ -207,6 +208,8 @@ export type VoiceSession = {
   /** Who watches the own Live. Kept over a reconnect, so whoever still
    * watches then is no new viewer. */
   viewers: LiveViewers;
+  /** GEL-226: what the call last heard of the own Live's limit, and when. */
+  sentLimit: { limit: LiveLimit | null; at: number };
 };
 
 /** The epochs an answer is held to. They only ever move on, also across a
@@ -229,6 +232,7 @@ export function createVoiceSession(previous?: VoiceSession): VoiceSession {
     unsubscribeUserVolumes: null,
     unsubscribeVoicePlaces: null,
     unsubscribeLiveVolumes: null,
+    unsubscribeLiveCauses: null,
     unsubscribePushToTalk: null,
     unsubscribeFilterRetry: null,
     unsubscribeVoicePolicy: null,
@@ -295,6 +299,7 @@ export function createVoiceSession(previous?: VoiceSession): VoiceSession {
     receivedVideo: new Map(),
     watchedAway: new Set(),
     viewers: new LiveViewers(),
+    sentLimit: { limit: null, at: -Infinity },
   };
   if (previous) for (const key of VOICE_EPOCHS) session[key] = previous[key];
   return session;
@@ -503,10 +508,13 @@ export function sendPub(kind: TrackKind, on: boolean): void {
   if (!state.serverId || !state.channelId) return;
   if (on) voice.announced.add(kind);
   else voice.announced.delete(kind);
-  if (kind === "s")
+  if (kind === "s") {
     voice.awaitingScreen = on
       ? { serverId: state.serverId, channelId: state.channelId }
       : null;
+    // Each announcement starts over without a limit.
+    voice.sentLimit = { ...voice.sentLimit, limit: null };
+  }
   voice.deps?.gateway.send({
     op: "sig",
     t: on ? "p" : "u",

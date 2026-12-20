@@ -4,7 +4,7 @@
 
 import { create } from "zustand";
 
-import type { TrackKind } from "../ws/protocol.ts";
+import type { LiveLimit, TrackKind } from "../ws/protocol.ts";
 
 export type SourceAudioStatus =
   "off" | "sharing" | "unavailable" | "ended" | "unsupported";
@@ -81,6 +81,8 @@ export type VoiceState = {
   /** GEL-32: how this viewer wants someone's Live, by owner; absent follows
    * the owner's "Text scharf halten". */
   liveViewModes: Record<string, LiveViewMode>;
+  /** GEL-226: what slows someone's Live down on their side, by owner. */
+  liveLimits: Record<string, LiveLimit>;
   localCamera: MediaStream | null;
   localScreen: MediaStream | null;
   playbackBlocked: boolean;
@@ -112,6 +114,7 @@ export const IDLE_VOICE: VoiceState = {
   sourceAudio: { s: "off" },
   sourceSubscriptions: {},
   liveViewModes: {},
+  liveLimits: {},
   localCamera: null,
   localScreen: null,
   playbackBlocked: false,
