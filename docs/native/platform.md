@@ -106,6 +106,15 @@ without notifications; the settings page then shows the browser texts.
   "Gelabber öffnen" / "Beenden", a left click shows the window, a red dot
   for counted unread (mentions, DMs), a light dot for other unread, tooltip
   `Gelabber: 2 neue Nachrichten`.
+- In a call (GEL-245) the menu has, between "Gelabber öffnen" and
+  "Beenden", the channel as a heading, then mute, deafen and "Anruf
+  verlassen" with the call bar's words and sounds. A control a moderator,
+  the microphone test or the channel locks is greyed out and says why. The
+  icon gets a green disc in its lower left during a call and a red disc
+  crossed by a white bar while muted or deafened; the unread dot keeps the
+  lower right. The tooltip starts with `Plauderecke · Im Anruf` (or
+  `Stumm`, `Taub`). The actions go through `call_control.rs`, which needs
+  no window. Some hosts show a changed menu only when it is opened again.
 - Taskbar button on Windows (`taskbar.rs`): the same unread messages as an
   overlay, `1` to `9`, `9+`, or a light dot. After Explorer restarts it
   returns with the next change.
