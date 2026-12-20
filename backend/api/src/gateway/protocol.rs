@@ -285,6 +285,9 @@ pub enum SigKind {
     Sm,
     /// Server only: a moderator's deafen for everyone (GEL-145), likewise.
     Sd,
+    /// The user sits on `seat` of the room view (GEL-205), from the client:
+    /// wants to. Clients before v0.25 skip it.
+    Seat,
 }
 
 impl SigKind {
@@ -300,6 +303,7 @@ impl SigKind {
             Self::W => "w",
             Self::Sm => "sm",
             Self::Sd => "sd",
+            Self::Seat => "seat",
         }
     }
 }
@@ -370,6 +374,9 @@ pub struct VoiceEntry {
     /// Deafened by a moderator (GEL-145).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sd: bool,
+    /// See [`SigEvent::seat`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<u8>,
 }
 
 /// The call in an occupied voice channel (GEL-162). Without `since` nobody
@@ -457,6 +464,10 @@ pub struct SigEvent {
     /// user watches in this channel. `[]` means none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub w: Option<Vec<Uuid>>,
+    /// Join and `t: "seat"`: the occupant's seat in the room view, from 0
+    /// (GEL-205). A join without it: all seats are taken.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<u8>,
 }
 
 impl SigEvent {
@@ -474,6 +485,7 @@ impl SigEvent {
             sd: None,
             replay: false,
             w: None,
+            seat: None,
         }
     }
 
@@ -554,6 +566,13 @@ impl SigEvent {
         owners.dedup();
         let mut event = Self::base(SigKind::W, server_id, channel_id, user_id);
         event.w = Some(owners);
+        event
+    }
+
+    /// The user sits on this seat of the room view now (GEL-205).
+    pub fn seated(server_id: Uuid, channel_id: Uuid, user_id: Uuid, seat: u8) -> Self {
+        let mut event = Self::base(SigKind::Seat, server_id, channel_id, user_id);
+        event.seat = Some(seat);
         event
     }
 }
@@ -650,6 +669,9 @@ pub enum ClientFrame {
         /// other sockets lose their seats.
         #[serde(default)]
         x: bool,
+        /// The seat to take (`t: "seat"`, GEL-205).
+        #[serde(default)]
+        seat: Option<u8>,
     },
     /// The page is in front (focused and visible) or not (#243): while one
     /// is, no Web Push goes to the account. `c` is the conversation it
@@ -776,6 +798,9 @@ pub enum ServerFrame {
         /// See [`SigEvent::w`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         w: Option<Vec<Uuid>>,
+        /// See [`SigEvent::seat`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seat: Option<u8>,
     },
     #[serde(rename = "err")]
     Err {
@@ -783,7 +808,8 @@ pub enum ServerFrame {
         /// Why, where `e` alone does not say: `channel_full` (GEL-158) on a
         /// refused join. `e` stays a code every client knows. On a refused
         /// `vst` it is `voice_status` (GEL-162), so that nobody takes the
-        /// error for one about their seat.
+        /// error for one about their seat, and on a refused change of the
+        /// seat in the room view `voice_seat` (GEL-205).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         r: Option<&'static str>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1119,6 +1145,16 @@ impl ServerFrame {
         }
     }
 
+    /// A refused change of the seat in the room view (GEL-205).
+    pub fn voice_seat_refused(code: &'static str, server_id: Uuid, channel_id: Uuid) -> Self {
+        Self::Err {
+            e: code,
+            r: Some("voice_seat"),
+            s: Some(server_id),
+            c: Some(channel_id),
+        }
+    }
+
     pub fn sig(event: SigEvent) -> Self {
         Self::Sig {
             t: event.t,
@@ -1135,6 +1171,7 @@ impl ServerFrame {
             calls: None,
             replay: event.replay,
             w: event.w,
+            seat: event.seat,
         }
     }
 
@@ -1154,6 +1191,7 @@ impl ServerFrame {
             calls: Some(roster.calls),
             replay: false,
             w: None,
+            seat: None,
         }
     }
 
@@ -1972,6 +2010,7 @@ mod tests {
                     v: false,
                     sm: false,
                     sd: false,
+                    seat: None,
                 }],
                 calls: Vec::new(),
             },
@@ -2005,6 +2044,7 @@ mod tests {
             v: false,
             sm: false,
             sd: false,
+            seat: None,
         };
         let json = |frame: ServerFrame| serde_json::to_value(frame).unwrap();
         let call = CallEntry {
@@ -2434,6 +2474,7 @@ mod tests {
             v: false,
             sm,
             sd,
+            seat: None,
         };
         let seats = vec![row(true, true), row(false, false)];
         let snap = ServerFrame::voice_snap(

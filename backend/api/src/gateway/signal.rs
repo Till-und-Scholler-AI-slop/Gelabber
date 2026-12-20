@@ -7,7 +7,7 @@
 use uuid::Uuid;
 
 use super::hub::ConnId;
-use super::leases::StatusChange;
+use super::leases::{ROOM_SEATS, SeatChange, StatusChange};
 use super::protocol::{ClientFrame, ModeratorFlag, ServerFrame, SigEvent, SigKind, TrackKind};
 use crate::auth::user::User;
 use crate::error::ApiError;
@@ -35,6 +35,8 @@ struct Call<'a> {
     owner: Option<Uuid>,
     /// The join moves the call here (GEL-304).
     take_over: bool,
+    /// The seat of the room view to take (GEL-205).
+    seat: Option<u8>,
     out: &'a mut Out,
 }
 
@@ -54,6 +56,7 @@ pub async fn handle(
         on,
         o,
         x,
+        seat,
     } = frame
     else {
         return send_err(out, "bad_request", None, None).await;
@@ -74,6 +77,7 @@ pub async fn handle(
         on,
         owner: o,
         take_over: x,
+        seat,
         out,
     };
     if let Err(err) = membership::lock_server_conn(call.db, server_id, false).await {
@@ -86,6 +90,7 @@ pub async fn handle(
         SigKind::M | SigKind::D => mute_deafen(&mut call).await,
         SigKind::R | SigKind::Sm | SigKind::Sd => bad(&mut call).await,
         SigKind::W => watch(&mut call).await,
+        SigKind::Seat => take_seat(&mut call).await,
     }
 }
 
@@ -298,6 +303,31 @@ async fn watch(call: &mut Call<'_>) -> Result<(), ApiError> {
     if !ok {
         return bad(call).await;
     }
+    Ok(())
+}
+
+/// Moves to another seat of the room view (GEL-205). Being in the channel is
+/// enough; a seat someone else has stays theirs.
+async fn take_seat(call: &mut Call<'_>) -> Result<(), ApiError> {
+    if require_room(call).await?.is_none() {
+        return Ok(());
+    }
+    let Some(seat) = call.seat.filter(|seat| *seat < ROOM_SEATS) else {
+        return bad(call).await;
+    };
+    let (server, channel) = (call.server_id, call.channel_id);
+    let change = call
+        .state
+        .gateway
+        .take_room_seat(call.user.id, server, channel, seat)
+        .await?;
+    let refused = match change {
+        SeatChange::Done => return Ok(()),
+        SeatChange::Taken => "conflict",
+        SeatChange::Limited => "rate_limited",
+    };
+    call.out
+        .push(ServerFrame::voice_seat_refused(refused, server, channel));
     Ok(())
 }
 

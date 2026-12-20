@@ -83,6 +83,23 @@ pub enum StatusChange {
     Limited,
 }
 
+/// How many seats the room view has (GEL-205): two rows of twelve. Whoever
+/// comes later has none until one is free.
+pub const ROOM_SEATS: u8 = 24;
+/// How often a person changes their seat per [`SEAT_WINDOW_MS`].
+pub const SEAT_CHANGES: u32 = 10;
+const SEAT_WINDOW_MS: u64 = 60_000;
+
+/// What became of a move to another seat of the room view (GEL-205).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeatChange {
+    Done,
+    /// Someone else sits there, or may come back to it.
+    Taken,
+    /// More than [`SEAT_CHANGES`].
+    Limited,
+}
+
 pub(super) enum SeatExit {
     Leave,
     Disconnect,
@@ -108,17 +125,15 @@ end
     };
 }
 
-/// The Lua function `room_for` (GEL-158): whether `u` fits into a channel
-/// that takes `limit` people (0 for no limit). A person counts once, however
-/// many seats they hold, and so does a place held for someone (see
-/// [`HOLD_PLACE`]). Whoever is counted already fits.
-macro_rules! room_for {
+/// The Lua function `people_in`: who is in a channel, and how many. A person
+/// counts once, however many seats they hold, and so does a place held for
+/// someone (see [`HOLD_PLACE`]).
+macro_rules! people_in {
     () => {
         r#"
 local now = redis.call('TIME')
 local ms = tonumber(now[1])*1000 + math.floor(tonumber(now[2])/1000)
-local function room_for(u, limit, room, held)
-  if limit == 0 then return true end
+local function people_in(room, held)
   local people = {}
   local count = 0
   local function add(person)
@@ -131,12 +146,48 @@ local function room_for(u, limit, room, held)
   for _, person in ipairs(redis.call('ZRANGEBYSCORE', held, '('..ms, '+inf')) do
     add(person)
   end
+  return people, count
+end
+"#
+    };
+}
+
+/// The Lua function `room_for` (GEL-158): whether `u` fits into a channel
+/// that takes `limit` people (0 for no limit). Whoever is counted already
+/// fits.
+macro_rules! room_for {
+    () => {
+        r#"
+local function room_for(u, limit, room, held)
+  if limit == 0 then return true end
+  local people, count = people_in(room, held)
   return people[u] or count < limit
 end
 "#
     };
 }
+
+/// The Lua function `taken_places` (GEL-205): which seats of the room view
+/// people hold. `places` maps a person to their seat; whoever is gone loses
+/// it here.
+macro_rules! taken_places {
+    () => {
+        r#"
+local function taken_places(room, held, places)
+  local people = people_in(room, held)
+  local taken = {}
+  local rows = redis.call('HGETALL', places)
+  for i = 1, #rows, 2 do
+    if people[rows[i]] then taken[tonumber(rows[i+1])] = true
+    else redis.call('HDEL', places, rows[i]) end
+  end
+  return taken
+end
+"#
+    };
+}
 const HAS_ROOM: &str = concat!(
+    people_in!(),
     room_for!(),
     "return room_for(ARGV[1], tonumber(ARGV[2]), KEYS[1], KEYS[2]) and 1 or 0"
 );
@@ -144,8 +195,12 @@ const HAS_ROOM: &str = concat!(
 // never take the last place. A new seat (ARGV[5]) in an empty channel begins
 // a call (KEYS[5], GEL-162), unless it is taken by someone whose connection
 // dropped, whom the channel still holds a place for: their call goes on.
+// A new seat also gets the lowest free one of the ARGV[6] in the room view
+// (KEYS[6], GEL-205), and so does one without, once there is a free one.
 const WRITE_SEAT: &str = concat!(
+    people_in!(),
     room_for!(),
+    taken_places!(),
     occupied!(),
     r#"
 if not room_for(ARGV[3], tonumber(ARGV[4]), KEYS[2], KEYS[4]) then return 0 end
@@ -155,6 +210,15 @@ if ARGV[5] == '1' and not occupied(KEYS[2]) then
   redis.call('HSETNX', KEYS[5], 'since', string.format('%.0f', ms))
 end
 redis.call('PEXPIRE', KEYS[5], tonumber(ARGV[2])*2)
+if ARGV[5] == '1' or redis.call('HEXISTS', KEYS[6], ARGV[3]) == 0 then
+  local taken = taken_places(KEYS[2], KEYS[4], KEYS[6])
+  if redis.call('HEXISTS', KEYS[6], ARGV[3]) == 0 then
+    for place = 0, tonumber(ARGV[6]) - 1 do
+      if not taken[place] then redis.call('HSET', KEYS[6], ARGV[3], place); break end
+    end
+  end
+end
+redis.call('PEXPIRE', KEYS[6], tonumber(ARGV[2])*2)
 redis.call('ZREM', KEYS[4], ARGV[3])
 local expires = ms + tonumber(ARGV[2])
 redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
@@ -200,13 +264,14 @@ if ARGV[1] == '1' and not occupied(KEYS[2]) then redis.call('DEL', KEYS[4]) end
 return 1
 "#
 );
-// A server's seats with the calls of their channels (GEL-162), from one
-// Redis turn. KEYS[2] is the prefix of the calls' keys.
+// A server's seats with the calls of their channels (GEL-162) and who sits
+// where in their room views (GEL-205), from one Redis turn. KEYS[2] and
+// KEYS[3] are the prefixes of those keys.
 const READ_ROSTER: &str = r#"
 local now = redis.call('TIME')
 local ms = tonumber(now[1])*1000 + math.floor(tonumber(now[2])/1000)
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ms)
-local rows, calls, seen = {}, {}, {}
+local rows, calls, places, seen = {}, {}, {}, {}
 for _, key in ipairs(redis.call('ZRANGE', KEYS[1], 0, -1)) do
   local raw = redis.call('GET', key)
   if raw then
@@ -216,10 +281,11 @@ for _, key in ipairs(redis.call('ZRANGE', KEYS[1], 0, -1)) do
       seen[c] = true
       local call = redis.call('HMGET', KEYS[2]..c, 'since', 'status')
       if call[1] or call[2] then table.insert(calls, {c, call[1] or '', call[2] or ''}) end
+      table.insert(places, {c, redis.call('HGETALL', KEYS[3]..c)})
     end
   else redis.call('ZREM', KEYS[1], key) end
 end
-return {rows, calls}
+return {rows, calls, places}
 "#;
 // Sets the status (ARGV[2], empty for none) of the call in a channel
 // (GEL-162). Whoever sits there (ARGV[1]) may; ARGV[3] is 1 for someone who
@@ -249,6 +315,26 @@ end
 redis.call('PUBLISH', KEYS[4], ARGV[7])
 return 'ok'
 "#;
+// Moves a person (ARGV[1]) to the seat ARGV[2] of the room view (KEYS[3],
+// GEL-205) if it is free, at most ARGV[3] times in ARGV[4] ms. The frame
+// (ARGV[6]) goes out in the same turn, so everyone hears the moves in order.
+const TAKE_PLACE: &str = concat!(
+    people_in!(),
+    taken_places!(),
+    r#"
+local taken = taken_places(KEYS[1], KEYS[2], KEYS[3])
+if redis.call('HGET', KEYS[3], ARGV[1]) == ARGV[2] then return 'ok' end
+if taken[tonumber(ARGV[2])] then return 'taken' end
+local changes = tonumber(redis.call('GET', KEYS[4]) or '0')
+if changes >= tonumber(ARGV[3]) then return 'limited' end
+redis.call('INCR', KEYS[4])
+if changes == 0 then redis.call('PEXPIRE', KEYS[4], ARGV[4]) end
+redis.call('HSET', KEYS[3], ARGV[1], ARGV[2])
+redis.call('PEXPIRE', KEYS[3], tonumber(ARGV[5])*2)
+redis.call('PUBLISH', KEYS[5], ARGV[6])
+return 'ok'
+"#
+);
 // Read aggregate and publish in one Redis turn. A concurrent tab cannot make
 // a delta stale between the aggregate read and Pub/Sub publication.
 const AGGREGATE_SIGNAL: &str = r#"
@@ -305,8 +391,10 @@ local function unpublish(kind)
   send('u',',"k":"'..kind..'"')
 end
 if ARGV[4]=='j' and count>0 then
+  local place=redis.call('HGET',KEYS[4],ARGV[1])
   send('j',',"m":'..tostring(muted)..',"d":'..tostring(deafened)..
-    (modmuted and ',"sm":true' or '')..(moddeafened and ',"sd":true' or ''))
+    (modmuted and ',"sm":true' or '')..(moddeafened and ',"sd":true' or '')..
+    (place and ',"seat":'..place or ''))
 elseif ARGV[4]=='m' and count>0 then send('m',',"on":'..tostring(muted))
 elseif ARGV[4]=='sm' and count>0 then send('sm',',"on":'..tostring(modmuted))
 elseif ARGV[4]=='sd' and count>0 then send('sd',',"on":'..tostring(moddeafened))
@@ -394,8 +482,21 @@ fn call_key(c: Uuid) -> String {
 fn activity_key(u: Uuid) -> String {
     format!("gb:voice:active:{u}")
 }
+/// Who sits where in a channel's room view (GEL-205), a hash of the seat by
+/// person. A seat there is called a place in this file: a voice seat is one
+/// device's lease, and a person's devices share their place.
+const PLACES_PREFIX: &str = "gb:voice:places:";
+fn places_key(c: Uuid) -> String {
+    format!("{PLACES_PREFIX}{c}")
+}
 fn server_key(s: Uuid) -> String {
     format!("gb:voice:server:{s}")
+}
+fn by_person(places: HashMap<String, u8>) -> HashMap<Uuid, u8> {
+    places
+        .into_iter()
+        .filter_map(|(u, place)| Some((u.parse().ok()?, place)))
+        .collect()
 }
 fn decode_seats(rows: Vec<String>) -> Result<Vec<SeatRecord>, ApiError> {
     rows.into_iter()
@@ -490,11 +591,13 @@ impl VoiceRoster {
                         .key(server_key(seat.server_id))
                         .key(held_key(c))
                         .key(call_key(c))
+                        .key(places_key(c))
                         .arg(raw)
                         .arg(lease)
                         .arg(u.to_string())
                         .arg(limit.unwrap_or(0))
                         .arg(i32::from(fresh))
+                        .arg(ROOM_SEATS)
                         .invoke_async::<bool>(&mut conn)
                         .await
                 }
@@ -553,6 +656,18 @@ impl VoiceRoster {
             .map_err(redis_err)?;
         decode_seats(rows)
     }
+    async fn places(&self, c: Uuid) -> Result<HashMap<Uuid, u8>, ApiError> {
+        self.connections
+            .with_conn(|mut conn| async move {
+                redis::cmd("HGETALL")
+                    .arg(places_key(c))
+                    .query_async(&mut conn)
+                    .await
+            })
+            .await
+            .map(by_person)
+            .map_err(redis_err)
+    }
     /// Returns true only when a disconnected seat needs a check after
     /// the reconnect grace. Redis also sees publications on other gateways.
     async fn aggregate_signal(
@@ -581,6 +696,7 @@ impl VoiceRoster {
                         .key(room_key(c))
                         .key(super::hub::voice_redis_channel(c))
                         .key(format!("gb:voice:pending:{c}:{u}"))
+                        .key(places_key(c))
                         .arg(u.to_string())
                         .arg(s.to_string())
                         .arg(c.to_string())
@@ -659,6 +775,7 @@ impl VoiceRoster {
             // The rows include the seat just written; any other, this
             // user's other sockets too, was there before.
             let opened = fresh && rows.iter().all(|row| row.id == seat.id);
+            let places = self.places(c).await?;
             /// One occupant, all of their seats in the room together.
             struct Peer {
                 muted: bool,
@@ -703,6 +820,7 @@ impl VoiceRoster {
                 } = peer;
                 let mut joined =
                     SigEvent::join_state(s, c, uid, muted, deafened).moderated(moderated);
+                joined.seat = places.get(&uid).copied();
                 joined.replay = true;
                 events.push(joined);
                 for kind in pubs {
@@ -1221,17 +1339,63 @@ impl VoiceRoster {
             _ => StatusChange::Done,
         })
     }
+    /// Moves `u`, who is in channel `c`, to the seat `place` of its room view
+    /// (GEL-205).
+    pub async fn take_place(
+        &self,
+        u: Uuid,
+        s: Uuid,
+        c: Uuid,
+        place: u8,
+    ) -> Result<SeatChange, ApiError> {
+        let lease = self.lease_ms();
+        let frame = encode(&SigEvent::seated(s, c, u, place))?;
+        let change: String = self
+            .connections
+            .with_conn(|mut conn| {
+                let frame = frame.clone();
+                async move {
+                    redis::Script::new(TAKE_PLACE)
+                        .key(room_key(c))
+                        .key(held_key(c))
+                        .key(places_key(c))
+                        .key(format!("gb:voice:place_changes:{u}"))
+                        .key(super::hub::voice_redis_channel(c))
+                        .arg(u.to_string())
+                        .arg(place)
+                        .arg(SEAT_CHANGES)
+                        .arg(SEAT_WINDOW_MS)
+                        .arg(lease)
+                        .arg(frame)
+                        .invoke_async(&mut conn)
+                        .await
+                }
+            })
+            .await
+            .map_err(redis_err)?;
+        Ok(match change.as_str() {
+            "taken" => SeatChange::Taken,
+            "limited" => SeatChange::Limited,
+            _ => SeatChange::Done,
+        })
+    }
     pub async fn voice_snapshot(&self, s: Uuid) -> Result<Vec<VoiceEntry>, ApiError> {
         Ok(self.roster(s).await?.seats)
     }
     /// Who sits in the voice channels of server `s`, and their calls.
     pub async fn roster(&self, s: Uuid) -> Result<Roster, ApiError> {
-        let (rows, calls): (Vec<String>, Vec<(String, String, String)>) = self
+        type Rows = (
+            Vec<String>,
+            Vec<(String, String, String)>,
+            Vec<(String, HashMap<String, u8>)>,
+        );
+        let (rows, calls, places): Rows = self
             .connections
             .with_conn(|mut conn| async move {
                 redis::Script::new(READ_ROSTER)
                     .key(server_key(s))
                     .key(CALL_PREFIX)
+                    .key(PLACES_PREFIX)
                     .invoke_async(&mut conn)
                     .await
             })
@@ -1249,6 +1413,10 @@ impl VoiceRoster {
             })
             .collect();
         calls.sort_by_key(|call| call.c);
+        let places: HashMap<Uuid, HashMap<Uuid, u8>> = places
+            .into_iter()
+            .filter_map(|(c, places)| Some((c.parse().ok()?, by_person(places))))
+            .collect();
         // Each person's seats in one channel together.
         let mut groups: HashMap<(Uuid, Uuid), VoiceEntry> = HashMap::new();
         for row in rows {
@@ -1262,6 +1430,7 @@ impl VoiceRoster {
                 v: false,
                 sm: false,
                 sd: false,
+                seat: places.get(&row.c).and_then(|c| c.get(&row.u)).copied(),
             });
             entry.m &= row.m;
             entry.d &= row.d;
