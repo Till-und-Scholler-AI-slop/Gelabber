@@ -39,8 +39,10 @@ crate::strings! {
         | "This device is too slow for the camera background.";
     camera_background_failed = "Der Hintergrund der Kamera funktioniert hier gerade nicht."
         | "The camera background isn’t working here right now.";
-    rejoin_to_go_live = "Betritt den Sprachkanal neu, um live zu gehen."
-        | "Rejoin the voice channel to go live.";
+    live_rejoin_needed = "Dein Recht, live zu gehen, gilt erst nach einem neuen Beitritt."
+        | "Your permission to go live applies once you rejoin.";
+    live_rejoin_failed = "Der Sprachkanal ließ sich nicht neu betreten. Gelabber versucht es weiter."
+        | "Could not rejoin the voice channel. Gelabber keeps trying.";
     screen_failed = "Die Bildschirmaufnahme konnte nicht gestartet werden."
         | "Screen capture could not be started.";
 

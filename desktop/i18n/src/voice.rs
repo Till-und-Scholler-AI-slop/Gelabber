@@ -91,6 +91,18 @@ crate::strings! {
         | "Everyone in the voice channel sees it";
     live_not_allowed = "In diesem Server darfst du nicht live gehen."
         | "You can’t go live on this server.";
+    live_rejoin_needed = "Dein Recht, live zu gehen, gilt erst nach einem neuen Beitritt."
+        | "Your permission to go live applies once you rejoin.";
+    live_rejoin = "Neu beitreten"
+        | "Rejoin";
+    live_rejoin_hint = "Der Ton setzt dabei kurz aus."
+        | "The sound cuts out for a moment.";
+    live_rejoining = "Du trittst gerade neu bei …"
+        | "Rejoining…";
+    live_end_short = "Beenden"
+        | "End";
+    live_to_own = "Zum Live"
+        | "Go to your Live";
     live_share_sound = "Ton mitsenden"
         | "Share sound";
     live_sound_hint = "Wähle den Ton im Freigabedialog des Browsers aus."
@@ -396,8 +408,6 @@ crate::strings! {
         | "The camera isn’t available.";
     video_screen_failed = "Die Bildschirmaufnahme konnte nicht gestartet werden."
         | "Screen capture could not be started.";
-    video_rejoin_to_go_live = "Betritt den Sprachkanal neu, um live zu gehen."
-        | "Rejoin the voice channel to go live.";
     mic_processor_fallback = "Der Rauschfilter ist ausgefallen; die Filter des Browsers springen ein. Über den Pfeil am Mikrofon kannst du es erneut versuchen."
         | "The noise filter stopped working; your browser’s filters stand in. Try again from the arrow next to the microphone.";
     mic_processor_failed_before_switch = "Der Rauschfilter ist beim Mikrofonwechsel ausgefallen; die Filter des Browsers springen ein. Über den Pfeil am Mikrofon kannst du es erneut versuchen."
@@ -448,6 +458,7 @@ crate::strings! {
         | "Your stream sends the sound of every application except Gelabber.";
     controls_mute_shortcut = "Strg+Umschalt+M" | "Ctrl+Shift+M";
     controls_deafen_shortcut = "Strg+Umschalt+D" | "Ctrl+Shift+D";
+    controls_live_shortcut = "Strg+Umschalt+L" | "Ctrl+Shift+L";
     mic_blocked_system = "Kein Zugriff auf das Mikrofon. Erlaube ihn in den Systemeinstellungen."
         | "No access to the microphone. Allow it in your system settings.";
     live_sound_all_apps = "Ton aller Anwendungen außer Gelabber"

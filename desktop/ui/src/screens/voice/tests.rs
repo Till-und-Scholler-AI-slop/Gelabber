@@ -314,6 +314,10 @@ mod floating;
 #[path = "tests_live.rs"]
 mod live;
 
+// The ways to go live, end it and watch (GEL-234).
+#[path = "tests_go_live.rs"]
+mod go_live;
+
 // "Beitreten" without an audio device (GEL-505).
 #[cfg(all(feature = "media", target_os = "linux"))]
 #[path = "tests_no_audio.rs"]

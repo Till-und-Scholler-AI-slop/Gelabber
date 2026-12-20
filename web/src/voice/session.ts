@@ -98,6 +98,7 @@ import {
   channelTalk,
   callInAfkChannel,
   knownMembership,
+  mayGoLive,
   onServerCacheChange,
   voicePolicy,
   type VoicePolicy,
@@ -299,6 +300,7 @@ function ensureBound(): void {
   voice.unsubscribeVoicePolicy?.();
   voice.unsubscribeVoicePolicy = onServerCacheChange(() => {
     followVoicePolicy();
+    followLiveRight();
     followAudioQuality();
   });
   syncPushToTalk();
@@ -1308,6 +1310,23 @@ function followVoicePolicy(): void {
   rebuildSeat();
 }
 
+/** The server cuts a seat that loses `go_live`, and one given back needs a
+ * new ticket. */
+function followLiveRight(): void {
+  const state = useVoice.getState();
+  if (state.status === "joined" && state.liveSeat === "ready" && !mayGoLive())
+    useVoice.setState({ liveSeat: "outdated" });
+}
+
+/** "Neu beitreten" in the Live menu: the same call on a new seat, whose
+ * ticket lets the user go live. Mute, deafen and the watched Lives stay. */
+export function renewLiveSeat(): void {
+  const state = useVoice.getState();
+  if (state.status !== "joined" || state.liveSeat !== "outdated") return;
+  useVoice.setState({ liveSeat: "renewing" });
+  rebuildSeat();
+}
+
 /** Sends the microphone with the quality its channel has (GEL-158), also
  * when that changes during the call. */
 function followAudioQuality(): void {
@@ -1744,6 +1763,7 @@ export function joinVoice(input: {
     cameraPreview: false,
     camera: false,
     sharing: false,
+    liveSeat: mayGoLive(input.serverId) ? "ready" : "outdated",
     localCamera: null,
     localScreen: null,
     sourceSubscriptions: Object.fromEntries(
@@ -1994,6 +2014,8 @@ export function toggleShare(): void {
     stopLocalVideo("s");
     return;
   }
+  // No picker for a Live the media server would refuse (GEL-234).
+  if (state.liveSeat !== "ready") return;
   useVoice.setState({ sharing: true });
   void startLocalVideo("s");
 }
@@ -2308,6 +2330,7 @@ async function startPeer(
   let pc: MediaConnection;
   if (!voice.deps?.createMediaConnection) preloadMediaSdk();
   voice.mediaPath = { ...voice.mediaPath, signalling: null };
+  const mintsLive = mayGoLive();
   try {
     const ticket = await fetchTicket(channelId);
     if (voice.seat.generation !== mine) return;
@@ -2349,7 +2372,10 @@ async function startPeer(
     voice.seatStarting = 0;
     voice.startedConnections.add(pc);
     setConnection("connected");
-    useVoice.setState({ sourceWatchSupported: true });
+    useVoice.setState({
+      sourceWatchSupported: true,
+      liveSeat: mintsLive && mayGoLive() ? "ready" : "outdated",
+    });
     for (const [userId, subscriptions] of Object.entries(
       useVoice.getState().sourceSubscriptions,
     ))
@@ -2383,6 +2409,10 @@ async function startPeer(
       (recovering && retryableTicketError(error)) ||
       (error instanceof MediaError && error.code === "gone")
     ) {
+      if (useVoice.getState().liveSeat === "renewing") {
+        useVoice.setState({ liveSeat: "outdated" });
+        voice.deps?.onError?.(new Error(translate(texts, "live.rejoinFailed")));
+      }
       stopPeer(true);
       scheduleSeatRebuild();
       return;

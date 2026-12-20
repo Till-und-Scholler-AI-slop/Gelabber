@@ -7,7 +7,7 @@
 //! headset (GEL-169); everything else from the user panel's gear.
 
 use egui::{Color32, Id, Key, Modifiers, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use gelabber_call::{CallState, CallStatus, LiveSound, LiveSource, MicStatus};
+use gelabber_call::{CallState, CallStatus, LiveSeat, LiveSound, LiveSource, MicStatus};
 use gelabber_i18n::{common as shared, voice as texts};
 use uuid::Uuid;
 
@@ -30,6 +30,12 @@ const SHOWN: usize = 3;
 /// "Verlassen" in words.
 pub fn narrow(ctx: &egui::Context) -> bool {
     ctx.content_rect().width() < 1024.0
+}
+
+/// The button that ends the own Live has room for its word beside the
+/// avatars and every other control (room.css, `max-width: 1279px`).
+fn room_to_end_in_words(ctx: &egui::Context) -> bool {
+    ctx.content_rect().width() >= 1280.0
 }
 
 /// The bar's height for `width`: the dock's 56px, or taller with a notice
@@ -161,17 +167,49 @@ fn people(app: &AppCtx, call: &CallState, server: Uuid, channel: Uuid) -> Vec<In
     })
 }
 
-/// Strg+Umschalt+M and Strg+Umschalt+D while joined (`callShortcuts.ts`).
+/// Strg+Umschalt+M, +D and +L while joined (`callShortcuts.ts`), in text
+/// fields too. A held key counts once, and a push-to-talk key on the same
+/// letter keeps it.
 fn shortcuts(ui: &Ui, app: &AppCtx, state: &CallState) {
+    let ctx = ui.ctx();
+    let ptt = super::page::window_ptt(ctx);
     let combo = Modifiers::COMMAND | Modifiers::SHIFT;
-    let (mute, deafen) = ui
-        .ctx()
-        .input_mut(|i| (i.consume_key(combo, Key::M), i.consume_key(combo, Key::D)));
-    if mute {
-        app.call.set_muted(!(state.muted || state.deafened));
-    }
-    if deafen {
-        app.call.set_deafened(!state.deafened);
+    let mut pressed = Vec::new();
+    ctx.input_mut(|i| {
+        i.events.retain(|event| {
+            let egui::Event::Key {
+                key: key @ (Key::M | Key::D | Key::L),
+                physical_key,
+                pressed: true,
+                repeat,
+                modifiers,
+            } = event
+            else {
+                return true;
+            };
+            if !modifiers.matches_exact(combo)
+                || super::page::ptt_of(ptt, *key, *physical_key) == Some(*key)
+            {
+                return true;
+            }
+            if !repeat {
+                pressed.push(*key);
+            }
+            false
+        });
+    });
+    for key in pressed {
+        match key {
+            Key::M => app.call.set_muted(!(state.muted || state.deafened)),
+            Key::D => app.call.set_deafened(!state.deafened),
+            // The own Live ends at once; else the Live menu opens, not under
+            // a dialog.
+            _ if state.live => app.call.stop_live(),
+            _ if super::page::dialog_over(ctx) => {}
+            _ => {
+                ctx.data_mut(|d| d.insert_temp(live_menu_id(), true));
+            }
+        }
     }
 }
 
@@ -181,8 +219,10 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     let c = theme.c;
     let state = app.call.state();
     let Some((server, channel)) = session::joined(&state) else {
-        // A key held as the call ended is not the next call's.
+        // A key held as the call ended is not the next call's, nor is an
+        // open Live menu.
         release_window(ui.ctx(), app.call);
+        ui.ctx().data_mut(|d| d.insert_temp(live_menu_id(), false));
         if let Some(call) = state.lost_call {
             lost(ui, app, rect, call);
         }
@@ -282,9 +322,30 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
         quick::sound_button(ui, sound, rect);
     }
     if state.live {
+        ui.ctx().data_mut(|d| d.insert_temp(live_menu_id(), false));
         // While live: who watches, and a press lists them with "Live
-        // beenden" (`LiveControl`).
+        // beenden"; the button beside it ends the Live at once
+        // (`LiveControl`, GEL-234).
+        let end = control(
+            ui,
+            &mut x,
+            cy,
+            Icon::Stop,
+            room_to_end_in_words(ui.ctx()).then_some(texts::live_end_short()),
+            false,
+            Tone::Plain,
+            texts::live_end(),
+            texts::live_end(),
+            Some(texts::controls_live_shortcut()),
+        );
+        x += 2.0;
         own_live(ui, app, &mut x, cy, narrow, server, channel);
+        if end.clicked() {
+            // This button goes; the Live button beside it takes the focus
+            // (asked for once it is drawn: a click elsewhere takes it away).
+            ui.memory_mut(|m| m.request_focus(control_id(texts::live_go_live())));
+            app.call.stop_live();
+        }
     } else {
         ui.ctx().data_mut(|d| d.insert_temp(own_live_id(), false));
         let live = control(
@@ -297,7 +358,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             Tone::Plain,
             texts::live_go_live(),
             texts::live_go_live(),
-            None,
+            Some(texts::controls_live_shortcut()),
         );
         live_menu(ui, app, &live, &state, can_live);
     }
@@ -518,8 +579,28 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     }
     let controls_left = x + 4.0;
 
-    // Status head: flex 0 1 340px.
-    let head_w = 340.0_f32.min(controls_left - 6.0 - left).max(96.0);
+    let list = people(app, &state, server, channel);
+    let mut shown: Vec<&InCall> = list
+        .iter()
+        .filter(|p| p.speaking)
+        .chain(list.iter().filter(|p| !p.speaking))
+        .take(SHOWN)
+        .collect();
+    shown.sort_by_cached_key(|p| gelabber_client::store::collation_key(&p.name));
+    let more = list.len() - shown.len();
+    let more_block = (more > 0)
+        .then(|| Block::single(ui, &format!("+{more}"), text::META.weight(600.0), c.muted));
+    let people_w = if shown.is_empty() {
+        0.0
+    } else {
+        let avatars_w = shown.len() as f32 * 24.0 - (shown.len() as f32 - 1.0) * 5.0;
+        6.0 + avatars_w + more_block.as_ref().map_or(0.0, |b| 4.0 + b.width()) + 6.0
+    };
+
+    // Status head: flex 0 1 340px; it gives way to the people, who keep
+    // their width.
+    let head_room = controls_left - 6.0 - people_w - 6.0 - left;
+    let head_w = 340.0_f32.min(head_room).max(96.0);
     let head = Rect::from_min_size(pos2(left, cy - 18.0), vec2(head_w, 36.0));
     status(
         ui,
@@ -533,24 +614,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     );
 
     // People in the middle (auto margins between head and controls).
-    let list = people(app, &state, server, channel);
-    if !list.is_empty() {
-        let mut shown: Vec<&InCall> = list
-            .iter()
-            .filter(|p| p.speaking)
-            .chain(list.iter().filter(|p| !p.speaking))
-            .take(SHOWN)
-            .collect();
-        shown.sort_by_cached_key(|p| gelabber_client::store::collation_key(&p.name));
-        let more = list.len() - shown.len();
-        let more_block = (more > 0)
-            .then(|| Block::single(ui, &format!("+{more}"), text::META.weight(600.0), c.muted));
-        let avatars_w = shown.len() as f32 * 24.0 - (shown.len() as f32 - 1.0) * 5.0;
-        let w = 6.0 + avatars_w + more_block.as_ref().map_or(0.0, |b| 4.0 + b.width()) + 6.0;
+    if !shown.is_empty() {
         let start = head.right() + 6.0;
         let end = controls_left - 6.0;
-        let x0 = start + ((end - start) - w).max(0.0) / 2.0;
-        let button = Rect::from_min_size(pos2(x0, cy - 18.0), vec2(w, 36.0));
+        let x0 = start + ((end - start) - people_w).max(0.0) / 2.0;
+        let button = Rect::from_min_size(pos2(x0, cy - 18.0), vec2(people_w, 36.0));
         let names: Vec<String> = list.iter().map(|p| p.name.clone()).collect();
         let names = names.join(", ");
         let response = common::click(ui, button, Id::unique("gelabber-call-people"));
@@ -1177,7 +1245,7 @@ fn control(
     let w = w.max(36.0);
     let rect = Rect::from_min_size(pos2(*x - w, cy - 18.0), vec2(w, 36.0));
     *x -= w + 4.0;
-    let id = Id::unique(("gelabber-call-control", name));
+    let id = control_id(name);
     let enabled = tone != Tone::Locked;
     let response = if enabled {
         common::click(ui, rect, id)
@@ -1603,6 +1671,23 @@ pub fn mic_problem_text(denied: bool) -> &'static str {
     }
 }
 
+fn live_menu_id() -> Id {
+    Id::unique("gelabber-live-menu-open")
+}
+
+/// Why going live is not on offer now, if it is not (`liveUnavailable`):
+/// the right is missing, or it came after the seat was taken (GEL-234).
+fn live_unavailable(can_live: bool, seat: LiveSeat) -> Option<&'static str> {
+    if !can_live {
+        return Some(texts::live_not_allowed());
+    }
+    match seat {
+        LiveSeat::Ready => None,
+        LiveSeat::Outdated => Some(texts::live_rejoin_needed()),
+        LiveSeat::Renewing => Some(texts::live_rejoining()),
+    }
+}
+
 /// The "Live gehen" menu (`LiveMenuItems`), above the button's end.
 fn live_menu(
     ui: &mut Ui,
@@ -1612,7 +1697,7 @@ fn live_menu(
     can_live: bool,
 ) {
     let ctx = ui.ctx().clone();
-    let id = Id::unique("gelabber-live-menu-open");
+    let id = live_menu_id();
     let mut open = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
     if button.clicked() {
         open = !open;
@@ -1624,7 +1709,7 @@ fn live_menu(
     }
     let mut p = prefs::get(&ctx);
     let sound = sound_on(&p.source_audio_share);
-    let reason = (!can_live).then_some(texts::live_not_allowed());
+    let reason = live_unavailable(can_live, state.live_seat);
     let shown = Popover::new("live-menu", button.rect)
         .align_end()
         .min_width(320.0)
@@ -1633,22 +1718,32 @@ fn live_menu(
             ui.set_width(320.0 - 18.0);
             ui.spacing_mut().item_spacing.y = 0.0;
             let mut done = false;
-            if state.live {
-                if menu_entry(ui, Icon::Live, texts::live_end(), None, false, true) {
-                    app.call.stop_live();
-                    done = true;
-                }
-            } else if menu_entry(
+            let go_live = menu_row(
                 ui,
                 Icon::Live,
                 texts::live_go_live(),
                 Some(reason.unwrap_or(texts::live_hint())),
                 reason.is_some(),
                 false,
-            ) {
+            );
+            if go_live.clicked() && reason.is_none() {
                 app.call
                     .start_live(LiveSource::Screen { with_audio: sound });
                 done = true;
+            }
+            if can_live
+                && state.live_seat == LiveSeat::Outdated
+                && menu_entry(
+                    ui,
+                    Icon::Speaker,
+                    texts::live_rejoin(),
+                    Some(texts::live_rejoin_hint()),
+                    false,
+                    false,
+                )
+            {
+                go_live.request_focus();
+                app.call.renew_live_seat();
             }
             ui.add_space(4.0);
             let top = ui.cursor().min;
@@ -1762,6 +1857,11 @@ fn switch_entry(ui: &mut Ui, label: &str, hint: &str, on: bool, width: f32, inde
     response.clicked()
 }
 
+/// The id of the bar's control called `name`.
+fn control_id(name: &str) -> Id {
+    Id::unique(("gelabber-call-control", name))
+}
+
 /// Tests hand the bar the room, which the offline client cannot load.
 #[cfg(test)]
 pub(super) fn test_room_id() -> Id {
@@ -1811,11 +1911,7 @@ fn own_live(
     }
     let rect = Rect::from_min_size(pos2(*x - w, cy - 18.0), vec2(w, 36.0));
     *x -= w + 4.0;
-    let response = common::click(
-        ui,
-        rect,
-        Id::unique(("gelabber-call-control", texts::live_go_live())),
-    );
+    let response = common::click(ui, rect, control_id(texts::live_go_live()));
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, true, true, texts::live_go_live())
     });
@@ -1885,6 +1981,18 @@ fn menu_entry(
     disabled: bool,
     danger: bool,
 ) -> bool {
+    menu_row(ui, icon, title, hint, disabled, danger).clicked() && !disabled
+}
+
+/// [`menu_entry`]'s row.
+fn menu_row(
+    ui: &mut Ui,
+    icon: Icon,
+    title: &str,
+    hint: Option<&str>,
+    disabled: bool,
+    danger: bool,
+) -> egui::Response {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let width = ui.available_width().max(320.0 - 18.0);
@@ -1908,6 +2016,10 @@ fn menu_entry(
     let (rect, response) =
         ui.allocate_exact_size(vec2(width, (content + 16.0).max(36.0)), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, !disabled, title));
+    if let Some(hint) = hint {
+        ui.ctx()
+            .accesskit_node_builder(response.id, |node| node.set_description(hint));
+    }
     crate::widgets::popover::focus_first(&response);
     // `:focus-visible` gives an entry the hover fill.
     let keyed = response.has_focus() && crate::widgets::keyboard_focus(ui.ctx());
@@ -1936,7 +2048,7 @@ fn menu_entry(
             ),
         );
     }
-    response.clicked() && !disabled
+    response
 }
 
 /// "Im Anruf": everyone with their volume, above the avatars.

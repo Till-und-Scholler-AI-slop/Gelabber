@@ -1,6 +1,7 @@
 // What the call bar says beyond its controls: the one notice it shows about
 // the own Live's sound, and what a screen reader hears when the call
-// changes. And which of its two arrows has the call settings open.
+// changes. Which of its two arrows has the call settings open, and whether
+// the Live button has its menu or its list of watchers open.
 
 import { create } from "zustand";
 
@@ -25,6 +26,18 @@ export function openCallSettings(
   keyboard = false,
 ): void {
   useCallSettings.setState({ open: target, keyboard });
+}
+
+/** What the Live button has open: the menu to go live from, or, while live,
+ * the list of watchers. A value for the other state opens nothing. */
+export type LivePanel = "menu" | "watchers";
+
+export const useLivePanel = create<{ open: LivePanel | null }>(() => ({
+  open: null,
+}));
+
+export function openLivePanel(open: LivePanel | null): void {
+  useLivePanel.setState({ open });
 }
 
 /** Whether a click came from the keyboard (Enter or Space on a button),

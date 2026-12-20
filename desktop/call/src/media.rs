@@ -30,8 +30,8 @@ use crate::call_output::{CallOutput, OutputSound};
 use crate::logic::{self, Kind};
 use crate::socket::{MediaError, MediaSocket, SocketEvent};
 use crate::{
-    CallSettings, CallState, CallStatus, Device, Devices, Frame, Inner, LiveSound, LiveSource,
-    MicStatus, MicTestPhase, Participant, Sound, VideoKey, VideoRequest,
+    CallSettings, CallState, CallStatus, Device, Devices, Frame, Inner, LiveSeat, LiveSound,
+    LiveSource, MicStatus, MicTestPhase, Participant, Sound, VideoKey, VideoRequest,
 };
 
 pub(crate) use camera_preview::set as preview_camera;
@@ -256,6 +256,7 @@ pub(crate) fn join(
             server: Some(server),
             channel: Some(channel),
             rights,
+            live_seat: logic::seat_for_live(inner.may_go_live(server)),
             audio_quality: inner.audio_quality_of(server, channel).unwrap_or_default(),
             muted,
             deafened,
@@ -528,6 +529,13 @@ pub(crate) fn moderation_changed(inner: &Arc<Inner>, before: (bool, bool), after
     if (before.0 && !after.0) || (before.1 && !after.1) {
         let generation = session.seats.load(Ordering::Acquire);
         session.schedule_rebuild(generation);
+    }
+}
+
+/// A new seat, with a ticket for what the account may do now (GEL-234).
+pub(crate) fn renew_seat(inner: &Arc<Inner>) {
+    if let Some(session) = inner.media.current() {
+        session.schedule_rebuild(session.seats.load(Ordering::Acquire));
     }
 }
 
@@ -1281,12 +1289,14 @@ impl Session {
         let _connecting = Connecting::start(self, generation);
         self.st.lock().path.signalling = None;
         let client = inner.client().clone();
+        let mints_live = inner.may_go_live(self.server);
         let ticket = match client.http().media_ticket(self.channel).await {
             Ok(ticket) => ticket,
             Err(error) => {
                 let code = error.code();
                 let transient = matches!(code, "network" | "timeout" | "internal" | "rate_limited");
                 if transient {
+                    self.live_renewal_failed();
                     self.schedule_rebuild(generation);
                 } else {
                     self.give_up(Leave::Refused(error.text().into()));
@@ -1301,6 +1311,7 @@ impl Session {
             Err(e) => {
                 tracing::debug!("media socket: {e}");
                 self.st.lock().path.signalling = Some(logic::Signalling::Silent);
+                self.live_renewal_failed();
                 self.schedule_rebuild(generation);
                 return;
             }
@@ -1422,9 +1433,11 @@ impl Session {
         }
         // The seat holds: a later refusal may renew its ticket once more.
         self.st.lock().renewed = false;
+        let may_go_live = mints_live && inner.may_go_live(self.server);
         inner.write(|s| {
             s.status = CallStatus::Connected;
             s.watch_supported = true;
+            s.live_seat = logic::seat_for_live(may_go_live);
         });
         let watching: Vec<Uuid> = self.st.lock().watching.iter().copied().collect();
         for user in watching {
@@ -1609,8 +1622,10 @@ impl Session {
         let Some(inner) = self.inner() else { return };
         self.stop_video(kind).await;
         inner.notify(if kind == Kind::S && error.code() == "forbidden" {
-            // The seat's ticket predates a go-live grant: only a new one has it.
-            logic::live_needs_rejoin()
+            // The server knew better than the loaded rights: the Live menu
+            // offers a new seat from here on.
+            inner.write(|s| s.live_seat = LiveSeat::Outdated);
+            logic::live_refused(inner.may_go_live(self.server))
         } else {
             logic::media_error_message(error.code())
         });
@@ -2968,6 +2983,18 @@ impl Session {
         });
     }
 
+    /// A new seat asked for with "Neu beitreten" did not come (GEL-234):
+    /// says so once, while the next try runs.
+    fn live_renewal_failed(&self) {
+        let Some(inner) = self.inner().filter(|_| self.live()) else {
+            return;
+        };
+        if inner.read(|s| s.live_seat) == LiveSeat::Renewing {
+            inner.write(|s| s.live_seat = LiveSeat::Outdated);
+            inner.notify(logic::live_rejoin_failed());
+        }
+    }
+
     /// A new seat after a pause, keeping what is captured (`scheduleSeatRebuild`).
     fn schedule_rebuild(self: &Arc<Self>, generation: u64) {
         let Some(inner) = self.inner() else { return };
@@ -3042,7 +3069,13 @@ impl Session {
         }
         match logic::media_error_action(code, stage, rebuilding) {
             logic::MediaErrorAction::Ignore => {}
-            logic::MediaErrorAction::Rebuild => self.schedule_rebuild(generation),
+            logic::MediaErrorAction::Rebuild => {
+                // Not for the old seat, which closes as the new one is asked for.
+                if stage != logic::MediaStage::Seat {
+                    self.live_renewal_failed();
+                }
+                self.schedule_rebuild(generation);
+            }
             logic::MediaErrorAction::Renew => {
                 // A seat with a renewed ticket that is refused again ends it.
                 if std::mem::replace(&mut self.st.lock().renewed, true) {
@@ -5522,6 +5555,41 @@ mod tests {
         assert!(call.inner.media.current().is_none(), "the call ends");
         let lost = call.inner.read(|s| s.lost_call.map(|l| l.cause));
         assert_eq!(lost, Some(logic::LostCause::ConnectionLost));
+    }
+
+    /// GEL-234: "Neu beitreten" takes a new seat in the same call. When it
+    /// does not come, a notice says so once and the menu offers it again.
+    #[test]
+    fn a_seat_renewed_to_go_live_keeps_the_call_and_says_when_it_fails() {
+        let call = offline();
+        let session = session(&call);
+        session.seats.store(1, Ordering::Release);
+        call.inner.write(|s| {
+            s.status = CallStatus::Connected;
+            s.server = Some(session.server);
+            s.channel = Some(session.channel);
+            s.muted = true;
+            s.live_seat = LiveSeat::Outdated;
+        });
+        // The wait before the new seat is about four seconds, longer than
+        // this test.
+        session.st.lock().attempts = 6;
+        call.renew_live_seat();
+        let seen = || call.inner.read(|s| (s.status.clone(), s.live_seat));
+        assert_eq!(seen(), (CallStatus::Reconnecting, LiveSeat::Renewing));
+        // The old seat closing is no failure of the new one.
+        session.on_media_error(1, "gone", logic::MediaStage::Seat);
+        assert_eq!(seen().1, LiveSeat::Renewing);
+
+        // The media server does not answer, twice.
+        for _ in 0..2 {
+            session.on_media_error(1, "connect_timeout", logic::MediaStage::Join);
+            assert_eq!(seen(), (CallStatus::Reconnecting, LiveSeat::Outdated));
+        }
+        assert_eq!(call.take_notices(), [logic::live_rejoin_failed()]);
+        assert!(call.inner.media.current().is_some(), "the same call");
+        assert!(call.inner.read(|s| s.muted));
+        session.stop();
     }
 
     /// GEL-290: the gateway back while a rebuild waits: it goes ahead at

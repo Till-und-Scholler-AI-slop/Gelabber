@@ -54,6 +54,15 @@ export const voice = defineCatalog(
     "live.youAreLive": "Du bist live",
     "live.hint": "Sehen alle im Sprachkanal",
     "live.notAllowed": "In diesem Server darfst du nicht live gehen.",
+    "live.rejoinNeeded":
+      "Dein Recht, live zu gehen, gilt erst nach einem neuen Beitritt.",
+    "live.rejoin": "Neu beitreten",
+    "live.rejoinHint": "Der Ton setzt dabei kurz aus.",
+    "live.rejoining": "Du trittst gerade neu bei …",
+    "live.rejoinFailed":
+      "Der Sprachkanal ließ sich nicht neu betreten. Gelabber versucht es weiter.",
+    "live.endShort": "Beenden",
+    "live.toOwn": "Zum Live",
     "live.shareSound": "Ton mitsenden",
     "live.soundHint": "Wähle den Ton im Freigabedialog des Browsers aus.",
     "live.soundHintNextLive":
@@ -327,7 +336,6 @@ export const voice = defineCatalog(
       "Der Browser blockiert die Kamera. Erlaube den Zugriff in den Website-Einstellungen.",
     "video.screenFailed":
       "Die Bildschirmaufnahme konnte nicht gestartet werden.",
-    "video.rejoinToGoLive": "Betritt den Sprachkanal neu, um live zu gehen.",
     "mic.processorFallback":
       "Der Rauschfilter ist ausgefallen; die Filter des Browsers springen ein. Über den Pfeil am Mikrofon kannst du es erneut versuchen.",
     "mic.processorFailedBeforeSwitch":
@@ -422,6 +430,14 @@ export const voice = defineCatalog(
     "live.youAreLive": "You’re live",
     "live.hint": "Everyone in the voice channel sees it",
     "live.notAllowed": "You can’t go live on this server.",
+    "live.rejoinNeeded": "Your permission to go live applies once you rejoin.",
+    "live.rejoin": "Rejoin",
+    "live.rejoinHint": "The sound cuts out for a moment.",
+    "live.rejoining": "Rejoining…",
+    "live.rejoinFailed":
+      "Could not rejoin the voice channel. Gelabber keeps trying.",
+    "live.endShort": "End",
+    "live.toOwn": "Go to your Live",
     "live.shareSound": "Share sound",
     "live.soundHint": "Pick the sound in your browser’s sharing dialog.",
     "live.soundHintNextLive":
@@ -687,7 +703,6 @@ export const voice = defineCatalog(
     "video.cameraBlocked":
       "Your browser is blocking the camera. Allow access in the site settings.",
     "video.screenFailed": "Screen capture could not be started.",
-    "video.rejoinToGoLive": "Rejoin the voice channel to go live.",
     "mic.processorFallback":
       "The noise filter stopped working; your browser’s filters stand in. Try again from the arrow next to the microphone.",
     "mic.processorFailedBeforeSwitch":

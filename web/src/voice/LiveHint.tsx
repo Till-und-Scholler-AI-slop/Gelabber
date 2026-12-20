@@ -1,6 +1,7 @@
 // Hint in text channels when someone is live. Local state first; the
 // banner does not wait on the server. A Live is watched in its voice
-// channel, so the hint's action, "Zuschauen", goes there (watchLive.ts).
+// channel, so the hint's action, "Zuschauen", goes there (watchLive.ts), as
+// does "Zum Live" for the own one.
 
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 
@@ -59,14 +60,16 @@ export function LiveHint({
   const [first] = entries;
   if (!first) return null;
 
+  const openChannel = (channelId: string) =>
+    void navigate({
+      to: "/s/$serverId/c/$channelId",
+      params: { serverId: server.id, channelId },
+    });
   /** Into the voice channel: its stage shows every Live there. Outside a
    * call this joins it and watches; in another call, the room asks before
    * it switches, so the button only opens the channel. */
   const come = (entry: (typeof entries)[number]) => {
-    void navigate({
-      to: "/s/$serverId/c/$channelId",
-      params: { serverId: server.id, channelId: entry.channelId },
-    });
+    openChannel(entry.channelId);
     joinToWatch({
       serverId: server.id,
       channelId: entry.channelId,
@@ -74,21 +77,34 @@ export function LiveHint({
       people: entry.others,
     });
   };
-  const action = (entry: (typeof entries)[number]) =>
-    entry.here ? (
+  const action = (entry: (typeof entries)[number]) => {
+    const away = shown !== entry.channelId;
+    if (
+      entry.here &&
+      away &&
       floats &&
       hidden !== null &&
-      entry.others.includes(hidden) &&
-      shown !== entry.channelId ? (
+      entry.others.includes(hidden)
+    )
+      return (
         <button type="button" onClick={showFloatingLive}>
           {t("float.show")}
         </button>
-      ) : null
-    ) : allowed && entry.others.length > 0 ? (
-      <button type="button" onClick={() => come(entry)}>
-        {watchLabel(call, server.id, entry.channelId)}
-      </button>
-    ) : null;
+      );
+    if (!entry.here && allowed && entry.others.length > 0)
+      return (
+        <button type="button" onClick={() => come(entry)}>
+          {watchLabel(call, server.id, entry.channelId)}
+        </button>
+      );
+    if (entry.self && away)
+      return (
+        <button type="button" onClick={() => openChannel(entry.channelId)}>
+          {t("live.toOwn")}
+        </button>
+      );
+    return null;
+  };
 
   if (variant === "pill") {
     const more = entries.length - 1;

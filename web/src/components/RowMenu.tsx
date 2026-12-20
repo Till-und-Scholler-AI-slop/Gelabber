@@ -21,6 +21,7 @@ import {
   CheckCheckIcon,
   CheckIcon,
   ChevronIcon,
+  EyeIcon,
   GearIcon,
   LinkIcon,
   PencilIcon,
@@ -28,6 +29,7 @@ import {
   PlusIcon,
   SmileIcon,
   TrashIcon,
+  UsersIcon,
 } from "./Icons.tsx";
 import { confirmedActions } from "./confirmedActions.ts";
 import { useNotificationActions } from "./notificationActions.ts";
@@ -54,6 +56,8 @@ const ICONS = {
   trash: TrashIcon,
   link: LinkIcon,
   smile: SmileIcon,
+  eye: EyeIcon,
+  users: UsersIcon,
   "arrow-right": ArrowRightIcon,
 } satisfies Record<MenuIcon, unknown>;
 

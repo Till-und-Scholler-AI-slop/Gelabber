@@ -120,6 +120,7 @@ beforeEach(() => {
     deafened: false,
     camera: false,
     sharing: false,
+    liveSeat: "ready",
     live: false,
     sourceAudio: { s: "off" },
     sourceSubscriptions: {},

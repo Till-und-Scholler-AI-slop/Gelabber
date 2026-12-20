@@ -235,9 +235,7 @@ pub fn chat_key(
 pub fn keys(ui: &Ui, plan: Plan) {
     let ctx = ui.ctx();
     if !super::zoom::keyboard_free(ctx)
-        || crate::screens::shell::dialog_open(ctx)
-        || super::dialogs::open(ctx)
-        || ctx.memory(|m| m.top_modal_layer().is_some())
+        || super::page::dialog_over(ctx)
         || super::page::fullscreen_open(ctx)
     {
         return;

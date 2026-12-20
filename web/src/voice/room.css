@@ -1630,6 +1630,7 @@ a.voice-session-link:hover > span {
 }
 .voice-session-dock .voice-control-leave,
 .voice-session-dock .voice-control-leave:hover {
+  flex-shrink: 0;
   margin-left: 4px;
   padding: 0 12px;
   background: var(--lr-danger-bg);
@@ -1637,6 +1638,13 @@ a.voice-session-link:hover > span {
 }
 .voice-session-dock .voice-control-leave:hover {
   background: color-mix(in srgb, var(--lr-danger-bg), black 12%);
+}
+/* While live the bar has one button more: its word needs a wide window, or
+   "Verlassen" is squeezed. */
+@media (max-width: 1279px) {
+  .voice-session-dock .voice-control-end-text {
+    display: none;
+  }
 }
 /* Below a laptop's width the bar after the sidebar has no room for words:
    "Kein Mikrofon" and "Verlassen" keep their names and tooltips only. */

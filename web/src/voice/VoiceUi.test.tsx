@@ -225,6 +225,7 @@ beforeEach(() => {
     cameraPreview: false,
     camera: false,
     sharing: false,
+    liveSeat: "ready",
     sourceWatchSupported: true,
     sourceAudio: { s: "off" },
     sourceSubscriptions: {},
@@ -783,6 +784,51 @@ describe("active media UI", () => {
     fixture.server.permissions = ["go_live"];
     expect(entry(menu(), "Live gehen")).not.toContain("aria-disabled");
     expect(entry(menu(), "Live gehen")).toContain("Sehen alle im Sprachkanal");
+  });
+  it("ends the own Live with one click beside its list of watchers (GEL-234)", () => {
+    Object.assign(fixture.voice, {
+      status: "joined",
+      serverId: "a",
+      channelId: "stage",
+      channelName: "Voice A",
+    });
+    const bar = () => renderToStaticMarkup(<VoiceControls canLive />);
+    expect(control(bar(), "Live beenden")).toBeNull();
+    expect(control(bar(), "Live gehen")).toContain(
+      'aria-keyshortcuts="Control+Shift+L"',
+    );
+    fixture.voice.sharing = true;
+    expect(control(bar(), "Live gehen")).toContain('aria-haspopup="dialog"');
+    expect(control(bar(), "Live beenden")).toContain(
+      'aria-keyshortcuts="Control+Shift+L"',
+    );
+  });
+  it("offers Neu beitreten in the Live menu where the right came after the seat (GEL-234)", () => {
+    Object.assign(fixture.voice, {
+      status: "joined",
+      serverId: "a",
+      channelId: "stage",
+      liveSeat: "outdated",
+    });
+    const menu = (canLive = true) =>
+      renderToStaticMarkup(<LiveMenuItems canLive={canLive} />);
+    expect(entry(menu(), "Live gehen")).toContain('aria-disabled="true"');
+    expect(entry(menu(), "Live gehen")).toContain(
+      "Dein Recht, live zu gehen, gilt erst nach einem neuen Beitritt.",
+    );
+    expect(entry(menu(), "Neu beitreten")).toContain(
+      "Der Ton setzt dabei kurz aus.",
+    );
+    expect(entry(menu(false), "Neu beitreten")).toBeNull();
+    expect(entry(menu(false), "Live gehen")).toContain(
+      "In diesem Server darfst du nicht live gehen.",
+    );
+    fixture.voice.liveSeat = "renewing";
+    expect(entry(menu(), "Neu beitreten")).toBeNull();
+    expect(entry(menu(), "Live gehen")).toContain('aria-disabled="true"');
+    expect(entry(menu(), "Live gehen")).toContain(
+      "Du trittst gerade neu bei …",
+    );
   });
   it("keeps the running call's own rights during a role preview (GEL-110)", () => {
     Object.assign(fixture.voice, {

@@ -1181,21 +1181,46 @@ fn person_row(
     } else {
         shell::participant_profile()
     };
-    let response = common::click(
-        ui,
-        row,
-        Id::unique(("voice-person", occupant.channel_id, user)),
-    )
-    .on_hover_text(title);
-    // A click or a right click: the profile with its volume controls.
-    if response.clicked() || response.secondary_clicked() {
-        super::overlays::open_member(ui.ctx(), detail.server.id, user);
+    let person_id = Id::unique(("voice-person", occupant.channel_id, user));
+    let watch_id = Id::unique(("voice-person-watch", occupant.channel_id, user));
+    // Read before the row is drawn: on Tab the row lets the focus go, and
+    // its button has to be there to take it.
+    let focused = ui.memory(|m| m.focused());
+    let focus_within = focused == Some(person_id) || focused == Some(watch_id);
+    let response = common::click(ui, row, person_id).on_hover_text(title);
+    let server = detail.server.id;
+    let offer = crate::screens::voice::hint::watch_offer(app, server, occupant.channel_id, user);
+    let open_menu = |ui: &Ui, opener: Id| {
+        let owner = Owner::Live {
+            server,
+            channel: occupant.channel_id,
+            user,
+            name: name.to_owned(),
+        };
+        row_menu::open(ui.ctx(), owner, row, Some(opener));
+    };
+    // A click opens the profile with its volume controls. So does a right
+    // click, unless the person is live: that opens the menu with
+    // "Zuschauen" (GEL-234).
+    if offer.is_some() && (response.secondary_clicked() || row_menu::menu_key(ui, &response)) {
+        open_menu(ui, person_id);
+    } else if response.clicked() || response.secondary_clicked() {
+        super::overlays::open_member(ui.ctx(), server, user);
     }
     let painter = ui.painter().clone();
-    if response.hovered() {
+    let menu_open = offer.is_some() && row_menu::is_open_for(ui.ctx(), user);
+    let lit = ui.rect_contains_pointer(row) || menu_open;
+    if lit {
         common::fill(&painter, row, theme.radius.md, c.hover);
     }
-    let under = if response.hovered() { c.hover } else { c.panel };
+    let under = if lit { c.hover } else { c.panel };
+    let watch = offer.filter(|_| lit || focus_within).map(|label| {
+        let at = Rect::from_center_size(
+            pos2(row.right() - 3.0 - 13.0, row.center().y),
+            Vec2::splat(26.0),
+        );
+        (label, at)
+    });
     let avatar = Rect::from_min_size(
         pos2(row.left() + 36.0, row.center().y - 10.0),
         Vec2::splat(20.0),
@@ -1225,7 +1250,7 @@ fn person_row(
         1.0,
         under,
     );
-    let mut right = row.right() - 8.0;
+    let mut right = watch.map_or(row.right() - 8.0, |(_, at)| at.left() - 6.0);
     let mut marks: Vec<(Icon, f32, Color32)> = Vec::new();
     if live {
         marks.push((Icon::Live, 13.0, c.live_text));
@@ -1264,6 +1289,20 @@ fn person_row(
         right - left,
     );
     paint_mid(&painter, &block, left, row.center().y);
+    if let Some((label, at)) = watch {
+        let button = shell_icon_button_stop(ui, at, Icon::Eye, 14.0, label, watch_id, true);
+        if button.secondary_clicked() || row_menu::menu_key(ui, &button) {
+            open_menu(ui, watch_id);
+        } else if button.clicked() {
+            crate::screens::voice::hint::join_to_watch(
+                ui.ctx(),
+                app,
+                server,
+                occupant.channel_id,
+                &[user],
+            );
+        }
+    }
 }
 
 /// A voice member row's accessible name: the web row's hidden texts after

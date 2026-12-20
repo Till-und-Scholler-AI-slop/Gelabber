@@ -23,6 +23,7 @@ import {
   useState,
   type KeyboardEvent,
   type ReactNode,
+  type Ref,
 } from "react";
 
 import { translate, useT } from "../i18n/catalog.ts";
@@ -38,6 +39,8 @@ import {
   LiveIcon,
   MicIcon,
   MicOffIcon,
+  SpeakerIcon,
+  StopIcon,
 } from "./Icons.tsx";
 import { Button } from "./ui/Button.tsx";
 import { Popover } from "./ui/Popover.tsx";
@@ -45,11 +48,13 @@ import { useTooltip } from "./ui/Tooltip.tsx";
 import {
   retryMicrophone,
   pressCamera,
+  renewLiveSeat,
   toggleDeafen,
   toggleMute,
   toggleShare,
   useVoice,
 } from "../voice/session.ts";
+import type { LiveSeat } from "../voice/voiceStore.ts";
 import { useCapabilities } from "../voice/capabilities.ts";
 import { micLockHint, useVoicePolicy } from "../voice/voicePolicy.ts";
 import { LiveWatchersPopover } from "../voice/LiveWatchers.tsx";
@@ -61,7 +66,9 @@ import { useOpenMediaSettings } from "../voice/mediaSettingsLink.ts";
 import {
   fromKeyboard,
   openCallSettings,
+  openLivePanel,
   useCallSettings,
+  useLivePanel,
   type CallSettingsTarget,
 } from "../voice/callBar.ts";
 import { MicrophoneTest } from "../voice/MicrophoneTest.tsx";
@@ -77,6 +84,7 @@ import {
 } from "../voice/QuickCallSettings.tsx";
 import {
   callShortcutKeys,
+  callShortcutLabel,
   callTip,
   holdToTalk,
   usePushToTalk,
@@ -457,17 +465,24 @@ export function VoiceControls({
   );
 }
 
-/** Why going live is not on offer here, if it is not. */
-function liveUnavailable(canLive: boolean): string | null {
-  return canLive ? null : translate(voice, "live.notAllowed");
+/** Why going live is not on offer now, if it is not: the right is missing,
+ * or it came after the seat was taken (GEL-234). */
+function liveUnavailable(canLive: boolean, seat: LiveSeat): string | null {
+  if (!canLive) return translate(voice, "live.notAllowed");
+  if (seat === "ready") return null;
+  return translate(
+    voice,
+    seat === "renewing" ? "live.rejoining" : "live.rejoinNeeded",
+  );
 }
 
 /** "Live gehen": a screen or window, seen by everyone in the voice channel,
  * several people at once. Where a Live can carry sound it is a menu, so
  * that choice is in sight before the picker opens; otherwise one toggle.
  * While live a press lists who watches, with "Live beenden" and, where a
- * Live can carry sound, that switch. One button in every state, so focus
- * stays on it when a Live starts or ends. */
+ * Live can carry sound, that switch; the button beside it ends the Live at
+ * once. One Live button in every state, so focus stays on it when a Live
+ * starts or ends. */
 function LiveControl({
   canLive = false,
   server,
@@ -479,14 +494,14 @@ function LiveControl({
   const channelName = useVoice((s) => s.channelName) ?? t("call.voiceChannel");
   const me = useUserId();
   const capable = useCapabilities();
-  const [open, setOpen] = useState(false);
+  const seat = useVoice((s) => s.liveSeat);
+  const panel = live ? "watchers" : "menu";
+  const open = useLivePanel((s) => s.open === panel);
+  const close = () => openLivePanel(null);
   // A Live that starts or ends elsewhere (the browser's own stop) closes
-  // whichever list was open: the other state has a different one.
-  const [openFor, setOpenFor] = useState(live);
-  if (openFor !== live) {
-    setOpenFor(live);
-    setOpen(false);
-  }
+  // whichever list was open: the other state has a different one. So does
+  // the end of the call.
+  useEffect(() => () => openLivePanel(null), [live]);
   const anchor = useRef<HTMLButtonElement>(null);
   const list = useLiveWatchers({
     serverId,
@@ -505,14 +520,22 @@ function LiveControl({
           }),
           disabled: open,
         }
-      : { label: t("live.goLive"), disabled: open },
+      : {
+          label: t("live.goLive"),
+          detail: callShortcutLabel("live"),
+          disabled: open,
+        },
   );
+  const endTip = useTooltip({
+    label: t("live.end"),
+    detail: callShortcutLabel("live"),
+  });
   // A phone browser cannot capture a screen: nothing to offer, nothing to
   // explain.
   if (!live && !capable.screen) return null;
-  const reason = live ? null : liveUnavailable(canLive);
+  const reason = live ? null : liveUnavailable(canLive, seat);
   return (
-    <>
+    <span className="voice-control-split">
       <button
         {...tip.trigger}
         ref={anchor}
@@ -521,7 +544,8 @@ function LiveControl({
         aria-label={t("live.goLive")}
         aria-haspopup={live ? "dialog" : "menu"}
         aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
+        aria-keyshortcuts={live ? undefined : callShortcutKeys("live")}
+        onClick={() => openLivePanel(open ? null : panel)}
         className={`${BUTTON}${live ? " voice-control-live" : ""}${reason ? " opacity-50" : ""}`}
       >
         <LiveIcon size={17} />
@@ -536,9 +560,33 @@ function LiveControl({
       </button>
       {tip.tooltip}
       {live ? (
+        <>
+          <button
+            {...endTip.trigger}
+            type="button"
+            aria-label={t("live.end")}
+            aria-keyshortcuts={callShortcutKeys("live")}
+            onClick={() => {
+              anchor.current?.focus({ preventScroll: true });
+              toggleShare();
+            }}
+            className={BUTTON}
+          >
+            <StopIcon size={17} />
+            <span
+              className="voice-control-text voice-control-end-text"
+              aria-hidden="true"
+            >
+              {t("live.endShort")}
+            </span>
+          </button>
+          {endTip.tooltip}
+        </>
+      ) : null}
+      {live ? (
         <LiveWatchersPopover
           open={open}
-          onClose={() => setOpen(false)}
+          onClose={close}
           anchor={anchor}
           placement="top-end"
           own
@@ -555,17 +603,17 @@ function LiveControl({
       ) : (
         <Popover
           open={open}
-          onClose={() => setOpen(false)}
+          onClose={close}
           anchor={anchor}
           label={t("live.goLive")}
           role="menu"
           placement="top-end"
           className="voice-share-menu"
         >
-          <LiveMenuItems canLive={canLive} onDone={() => setOpen(false)} />
+          <LiveMenuItems canLive={canLive} onDone={close} />
         </Popover>
       )}
-    </>
+    </span>
   );
 }
 
@@ -591,6 +639,7 @@ function walkMenu(event: KeyboardEvent<HTMLElement>): void {
 }
 
 function MenuEntry({
+  ref,
   icon,
   label,
   hint,
@@ -598,6 +647,7 @@ function MenuEntry({
   danger = false,
   onSelect,
 }: {
+  ref?: Ref<HTMLButtonElement>;
   icon: ReactNode;
   label: string;
   hint?: string;
@@ -608,6 +658,7 @@ function MenuEntry({
   const hintId = useId();
   return (
     <button
+      ref={ref}
       type="button"
       role="menuitem"
       aria-label={label}
@@ -625,8 +676,8 @@ function MenuEntry({
   );
 }
 
-/** The entries of the Live menu: going live or ending it, then whether a
- * Live carries sound. */
+/** The entries of the Live menu: going live or ending it, "Neu beitreten"
+ * where the seat needs that first, then whether a Live carries sound. */
 export function LiveMenuItems({
   canLive = false,
   onDone = () => {},
@@ -634,7 +685,9 @@ export function LiveMenuItems({
   const t = useT(voice);
   const live = useVoice((s) => s.sharing);
   const capable = useCapabilities();
-  const reason = liveUnavailable(canLive);
+  const seat = useVoice((s) => s.liveSeat);
+  const reason = liveUnavailable(canLive, seat);
+  const goLive = useRef<HTMLButtonElement>(null);
   const done = (action: () => void) => () => {
     onDone();
     action();
@@ -651,6 +704,7 @@ export function LiveMenuItems({
         />
       ) : (
         <MenuEntry
+          ref={goLive}
           icon={<LiveIcon size={17} />}
           label={t("live.goLive")}
           hint={reason ?? t("live.hint")}
@@ -658,6 +712,17 @@ export function LiveMenuItems({
           onSelect={done(toggleShare)}
         />
       )}
+      {!live && canLive && seat === "outdated" ? (
+        <MenuEntry
+          icon={<SpeakerIcon size={17} />}
+          label={t("live.rejoin")}
+          hint={t("live.rejoinHint")}
+          onSelect={() => {
+            goLive.current?.focus();
+            renewLiveSeat();
+          }}
+        />
+      ) : null}
       <div role="separator" className="voice-menu-separator" />
       <KeepSharpSwitch role="menuitemcheckbox" />
       {capable.appAudio ? <ShareSoundSwitch role="menuitemcheckbox" /> : null}

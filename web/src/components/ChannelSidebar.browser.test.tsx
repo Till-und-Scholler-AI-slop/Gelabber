@@ -434,7 +434,7 @@ function renderParticipant(flags: Partial<typeof participant.flags> = {}) {
   return wrap(
     <ParticipantRowView
       row={{ ...participant, flags: { ...participant.flags, ...flags } }}
-      serverId="srv"
+      server={server}
       onOpenProfile={() => {}}
     />,
   );
