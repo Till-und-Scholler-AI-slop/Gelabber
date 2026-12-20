@@ -34,12 +34,12 @@ for (const engine of engines) {
           },
         },
   );
+  const errors = [];
   try {
     const page = await browser.newPage({
       viewport: { width: 390, height: 844 },
       locale: "de-DE",
     });
-    const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.route("**/audio-processing-smoke", (route) =>
       route.fulfill({
@@ -53,10 +53,12 @@ for (const engine of engines) {
       const dependency=(name)=>import(formSource.match(new RegExp('from "(/src/voice/'+name+'\\\\.ts[^"]*)"'))[1]);
       const {MediaSettingsForm}=await import('/src/voice/VoiceSettings.tsx');const settings=await dependency('settings');const processing=await dependency('audioProcessing');
       window.settings=settings;window.processing=processing;
-      // The form links to the notification settings (GEL-247), so it renders in a router, as in the app.
-      const router=await import(formSource.match(/from "(\\/node_modules\\/\\.vite\\/deps\\/@tanstack_react-router\\.js[^"]*)"/)[1]);
+      // The call sounds link to the notification settings (GEL-247), so the form renders in a router, as in the app.
+      const linkSource=await fetch('/src/voice/CallSoundSettings.tsx').then(response=>response.text());
+      const router=await import(linkSource.match(/from "(\\/node_modules\\/\\.vite\\/deps\\/@tanstack_react-router\\.js[^"]*)"/)[1]);
       const routes=router.createRootRoute({component:()=>React.createElement(MediaSettingsForm,{section:'all'})});
-      createRoot(document.querySelector('#settings')).render(React.createElement(router.RouterProvider,{router:router.createRouter({routeTree:routes,history:router.createMemoryHistory()})}));
+      window.settingsRoot=createRoot(document.querySelector('#settings'));
+      window.settingsRoot.render(React.createElement(router.RouterProvider,{router:router.createRouter({routeTree:routes,history:router.createMemoryHistory()})}));
       document.querySelector('#probe').onclick=async()=>{try{const result=await processing.captureMicrophone(c=>navigator.mediaDevices.getUserMedia(c), settings.useMediaSettings.getState());window.captured=result;window.audioProbe=result.processor.info;}catch(e){window.audioProbe={error:e.message};}};
       document.querySelector('#play').onclick=()=>document.querySelector('audio').play().then(()=>window.played=true);
       window.ready=true;
@@ -73,10 +75,10 @@ for (const engine of engines) {
       const capture = navigator.mediaDevices.getUserMedia.bind(
         navigator.mediaDevices,
       );
-      window.audioCaptures = [];
+      window.captures = [];
       navigator.mediaDevices.getUserMedia = async (constraints) => {
         const stream = await capture(constraints);
-        window.audioCaptures.push(stream);
+        window.captures.push(stream);
         return stream;
       };
       const revoke = URL.revokeObjectURL.bind(URL);
@@ -207,8 +209,10 @@ for (const engine of engines) {
       .click();
     assert.equal(
       await page.evaluate(() =>
-        window.audioCaptures.every((stream) =>
-          stream.getTracks().every((track) => track.readyState === "ended"),
+        window.captures.every((stream) =>
+          stream
+            .getAudioTracks()
+            .every((track) => track.readyState === "ended"),
         ),
       ),
       true,
@@ -222,6 +226,13 @@ for (const engine of engines) {
         () => document.documentElement.scrollWidth <= window.innerWidth,
       ),
       true,
+    );
+    // The form shows the camera as well (GEL-170), until it closes.
+    await page.evaluate(() => window.settingsRoot.unmount());
+    await page.waitForFunction(() =>
+      window.captures.every((stream) =>
+        stream.getTracks().every((track) => track.readyState === "ended"),
+      ),
     );
     assert.deepEqual(errors, []);
     const senderPriorities = await page.evaluate(async () => {
@@ -380,7 +391,11 @@ for (const engine of engines) {
     passed.push(engine.name());
   } catch (error) {
     // The other browser still runs; settle() below decides.
-    failed.push({ name: engine.name(), message: error.message });
+    // An error in the page is often why a wait timed out.
+    failed.push({
+      name: engine.name(),
+      message: [error.message, ...errors].join("; page error: "),
+    });
   } finally {
     await browser.close();
   }
