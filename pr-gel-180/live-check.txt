@@ -1,0 +1,19 @@
+(joined by button)
+buttons named Kamera: ["JJonasKamera an","MMiraKamera anstumm","Kamera"]
+both cameras shown                 inbound video streams: 3 | kbit/s: 109
+    {"1234":["probator",356144,0],"122139146":["3",68876,235],"188301279":["0",41546,250]}
+Jonas hidden                       inbound video streams: 2 | kbit/s: 40
+    {"1234":["probator",356424,0],"188301279":["0",67940,407]}
+(the client rejoined by itself)
+after reload and rejoin            inbound video streams: 2 | kbit/s: 41
+    {"1234":["probator",140740,0],"916390101":["0",31770,180]}
+j says hideCameras
+sent {"op":"w","id":2,"u":"80771bf7-5158-4f79-8626-a99930030894","k":"v","on":false}
+sent {"op":"capabilities","id":3,"rtp":{"codecs":[{"kind":"audio","mimeType":"audio/opus","preferredPayloadType":10
+Jonas shown again                  inbound video streams: 3 | kbit/s: 109
+    {"1234":["probator",140740,0],"208686631":["4",40772,135],"916390101":["0",57284,325]}
+call bar camera still on: 1
+left-out line: Kamera an
+2 Personen ohne Bild ausgeblendet
+full screen: voice-room
+left by the button: true
