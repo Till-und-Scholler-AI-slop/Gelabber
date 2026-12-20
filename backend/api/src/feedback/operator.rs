@@ -3,16 +3,20 @@
 //! through [`Operator`] and answers `404` while feedback is off; pending
 //! entries (public form, not confirmed) are invisible to all of them.
 //!
-//! Every route but the image writes one audit row, as `operator::reports`
-//! does: a read after it succeeded, a mutation inside its transaction. The
-//! image is left out, because the list or read that showed it wrote one.
+//! Every route but the image and the diagnostics writes one audit row, as
+//! `operator::reports` does: a read after it succeeded, a mutation inside its
+//! transaction. Those two are left out, because the list or read that showed
+//! them wrote one.
 
 use std::collections::{HashMap, HashSet};
 
 use axum::Router;
 use axum::extract::{Query, State};
+use axum::http::header::{
+    CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS,
+};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::{Json, Response};
+use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -38,6 +42,7 @@ pub fn router() -> Router<AppState> {
             get(read).delete(delete_entry),
         )
         .route("/api/operator/feedback/{id}/image", get(image))
+        .route("/api/operator/feedback/{id}/diagnostics", get(diagnostics))
         .route("/api/operator/feedback/{id}/messages", post(reply))
         .route("/api/operator/feedback/{id}/done", post(done))
         .route("/api/operator/feedback/{id}/reopen", post(reopen))
@@ -83,6 +88,13 @@ pub struct OperatorMessage {
     pub mail: Option<String>,
 }
 
+/// The call diagnostics of an entry, downloaded on their own.
+#[derive(Debug, Clone, Serialize)]
+pub struct Diagnostics {
+    pub url: String,
+    pub size: i32,
+}
+
 /// An entry as operators see it.
 #[derive(Debug, Clone, Serialize)]
 pub struct OperatorEntry {
@@ -96,6 +108,7 @@ pub struct OperatorEntry {
     pub sender: Sender,
     pub text: String,
     pub image: Option<Image>,
+    pub diagnostics: Option<Diagnostics>,
     pub context: Context,
     /// The server and channel of `context.page` as they are now; `null` for
     /// another page or a server that is gone.
@@ -191,7 +204,8 @@ macro_rules! entry_select {
              f.done_at, f.done_by, d.name AS done_by_name, f.user_id, \
              u.name AS user_name, u.email AS user_email, u.avatar_url AS user_avatar_url, \
              f.visitor_email, f.visitor_locale, f.client, f.os, f.app_version, f.locale, \
-             f.page, f.image_type, f.image_bytes \
+             f.page, f.image_type, f.image_bytes, \
+             octet_length(f.diagnostics::text) AS diagnostics_bytes \
          FROM feedback f \
          LEFT JOIN users u ON u.id = f.user_id \
          LEFT JOIN users d ON d.id = f.done_by "
@@ -222,6 +236,7 @@ struct Row {
     page: Option<String>,
     image_type: Option<String>,
     image_bytes: Option<i32>,
+    diagnostics_bytes: Option<i32>,
 }
 
 #[derive(Debug, Clone, FromRow)]
@@ -286,9 +301,14 @@ impl Row {
                 content_type,
                 size,
             });
+        let diagnostics = self.diagnostics_bytes.map(|size| Diagnostics {
+            url: format!("/api/operator/feedback/{}/diagnostics", self.id),
+            size,
+        });
         OperatorEntry {
             sender: self.sender(),
             image,
+            diagnostics,
             place,
             context: Context {
                 client: self.client,
@@ -536,6 +556,35 @@ async fn image(
     super::serve_image(&state, &key, &content_type, size, &headers).await
 }
 
+/// `GET /api/operator/feedback/{id}/diagnostics`: the entry's call
+/// diagnostics as a JSON file. No audit row (see the module comment).
+async fn diagnostics(
+    _: Enabled,
+    State(state): State<AppState>,
+    _op: Operator,
+    Id(id): Id,
+) -> Result<Response, ApiError> {
+    let json: String = sqlx::query_scalar(
+        "SELECT diagnostics::text FROM feedback \
+         WHERE id = $1 AND status <> 'pending' AND diagnostics IS NOT NULL",
+    )
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    let disposition = format!("attachment; filename=\"gelabber-feedback-{id}.json\"");
+    Ok((
+        [
+            (CONTENT_TYPE, "application/json".to_owned()),
+            (CONTENT_DISPOSITION, disposition),
+            (CACHE_CONTROL, "private, no-store".to_owned()),
+            (X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()),
+        ],
+        json,
+    )
+        .into_response())
+}
+
 #[derive(Debug, Deserialize)]
 pub struct ReplyBody {
     #[serde(default)]
@@ -703,7 +752,8 @@ async fn set_status(
 
 /// `DELETE /api/operator/feedback/{id}`: the entry goes with its thread.
 /// Messages cascade, and the `feedback_image_cleanup` trigger queues the
-/// image. The audit row keeps no text and no address.
+/// image; the diagnostics are a column. The audit row keeps no text and no
+/// address.
 async fn delete_entry(
     _: Enabled,
     State(state): State<AppState>,

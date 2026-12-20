@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::http::header::CONTENT_TYPE;
+use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
 use gelabber_api::AppState;
@@ -444,6 +444,78 @@ async fn an_entry_shows_its_sender_context_and_image(pool: PgPool) {
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(audit_rows(&pool).await.len(), 3);
+}
+
+/// The call diagnostics sent along (GEL-190): the sender's own answer does
+/// not carry them, an operator downloads exactly what was sent, and they
+/// go with the entry.
+#[sqlx::test]
+async fn diagnostics_reach_operators_only(pool: PgPool) {
+    let state = state_with(pool.clone(), true);
+    let mut lena = registered(&state, LENA, "Lena").await;
+    let mut tom = registered(&state, "tom@example.test", "Tom").await;
+    let sent = json!({ "note": "a\u{0}b", "samples": [{ "rttMs": 1e300 }] });
+    let res = tom
+        .send(
+            Method::POST,
+            "/api/feedback",
+            Some(json!({
+                "kind": "problem",
+                "text": "Der Ton bricht ab",
+                "diagnostics": sent,
+                "context": context(),
+            })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert!(res.body.get("diagnostics").is_none(), "{}", res.body);
+    let id = res.body["id"].as_str().unwrap().to_owned();
+    let path = format!("/api/operator/feedback/{id}/diagnostics");
+
+    let res = lena.send(Method::GET, "/api/operator/feedback", None).await;
+    assert_eq!(
+        res.body["entries"][0]["diagnostics"],
+        json!({ "url": path, "size": sent.to_string().len() })
+    );
+    let (status, headers, bytes) = lena.send_raw(Method::GET, &path, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[CONTENT_TYPE], "application/json");
+    assert_eq!(
+        headers[CONTENT_DISPOSITION],
+        format!("attachment; filename=\"gelabber-feedback-{id}.json\"")
+    );
+    assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), sent);
+    let (status, _, _) = tom.send_raw(Method::GET, &path, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let plain = account_entry(&pool, None, "problem", "open", 0).await;
+    let res = lena
+        .send(
+            Method::GET,
+            &format!("/api/operator/feedback/{plain}"),
+            None,
+        )
+        .await;
+    assert_eq!(res.body["diagnostics"], Value::Null);
+    let (status, _, _) = lena
+        .send_raw(
+            Method::GET,
+            &format!("/api/operator/feedback/{plain}/diagnostics"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let res = lena
+        .send(
+            Method::DELETE,
+            &format!("/api/operator/feedback/{id}"),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    let (status, _, _) = lena.send_raw(Method::GET, &path, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 async fn unread_since(pool: &PgPool, id: Uuid) -> Option<DateTime<Utc>> {

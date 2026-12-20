@@ -32,8 +32,9 @@
 //! ([`ExportOptions`], GEL-331). `README.txt` says which parts those are:
 //!
 //! - **account:** `account.json`, `profile/` images, their feedback with the
-//!   replies to it in `feedback.json`, and the official messages the
-//!   operators sent them in `operator_messages.json` (GEL-191);
+//!   diagnostics sent along and the replies to it in `feedback.json`, and
+//!   the official messages the operators sent them in
+//!   `operator_messages.json` (GEL-191);
 //! - **messages:** their own messages per channel under `messages/`, those
 //!   not sent yet in `scheduled_messages.json` (GEL-96),
 //!   `reactions.json`, `poll_votes.json`, which messages they saved in
@@ -1341,6 +1342,7 @@ struct FeedbackRow {
     locale: String,
     page: Option<String>,
     image_type: Option<String>,
+    has_diagnostics: bool,
 }
 
 #[derive(FromRow)]
@@ -1371,7 +1373,8 @@ impl Serialize for FeedbackPages<'_> {
                 .block_on(
                     sqlx::query_as(
                         "SELECT id, kind, status, created_at, body, client, os, app_version, \
-                                locale, page, image_type \
+                                locale, page, image_type, \
+                                diagnostics IS NOT NULL AS has_diagnostics \
                          FROM feedback \
                          WHERE user_id = $1 \
                            AND ($2::timestamptz IS NULL OR (created_at, id) > ($2, $3)) \
@@ -1424,6 +1427,18 @@ impl Serialize for FeedbackPages<'_> {
                     .as_deref()
                     .filter(|_| self.copied.contains(&entry.id))
                     .map(|content_type| feedback_image_path(entry.id, content_type));
+                let diagnostics: Option<Value> = if entry.has_diagnostics {
+                    self.handle
+                        .block_on(
+                            sqlx::query_scalar("SELECT diagnostics FROM feedback WHERE id = $1")
+                                .bind(entry.id)
+                                .fetch_optional(&self.db),
+                        )
+                        .map_err(S::Error::custom)?
+                        .flatten()
+                } else {
+                    None
+                };
                 seq.serialize_element(&json!({
                     "id": entry.id,
                     "kind": entry.kind,
@@ -1438,6 +1453,7 @@ impl Serialize for FeedbackPages<'_> {
                         "page": entry.page,
                     },
                     "image": image,
+                    "diagnostics": diagnostics,
                     "messages": thread,
                 }))?;
             }

@@ -1156,7 +1156,7 @@ async fn pending_join_requests_go_at_once_and_the_queue_hears_it(pool: PgPool) {
 }
 
 /// Feedback outlives its sender's account (#542): the entry stays for the
-/// operators, unlinked and without its image; an operator's deleted
+/// operators, unlinked and without its image and diagnostics; an operator's deleted
 /// account leaves its replies as operator replies without an author.
 #[sqlx::test]
 async fn feedback_stays_unlinked_and_its_image_is_queued(pool: PgPool) {
@@ -1174,9 +1174,9 @@ async fn feedback_stays_unlinked_and_its_image_is_queued(pool: PgPool) {
     let key = format!("feedback/{ada_id}/{}", Uuid::new_v4());
     let entry: Uuid = sqlx::query_scalar(
         "INSERT INTO feedback (kind, user_id, client, os, app_version, locale, page, body, \
-             image_key, image_type, image_bytes) \
+             image_key, image_type, image_bytes, diagnostics) \
          VALUES ('idea', $1, 'web', 'linux', '0.10.0', 'de', '/', 'Bitte mehr', $2, \
-             'image/png', 100) RETURNING id",
+             'image/png', 100, '{}') RETURNING id",
     )
     .bind(ada_id)
     .bind(&key)
@@ -1219,6 +1219,7 @@ async fn feedback_stays_unlinked_and_its_image_is_queued(pool: PgPool) {
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(res.body["sender"], json!({ "type": "deleted" }));
     assert_eq!(res.body["image"], Value::Null);
+    assert_eq!(res.body["diagnostics"], Value::Null);
     assert_eq!(res.body["text"], "Bitte mehr");
 
     let res = delete_me(&mut lena, json!({ "password": PASSWORD })).await;

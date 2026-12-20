@@ -612,11 +612,13 @@ pub async fn purge(state: &AppState, user_id: Uuid) -> Result<bool, ApiError> {
         .execute(&mut *tx)
         .await?;
     }
-    // Feedback images go with the account; the entries stay. Staged images
-    // under `feedback/{user}/` already have their pending cleanup rows.
+    // Feedback images and diagnostics go with the account; the entries stay.
+    // Staged images under `feedback/{user}/` already have their pending
+    // cleanup rows.
     sqlx::query(
-        "UPDATE feedback SET image_key = NULL, image_type = NULL, image_bytes = NULL \
-         WHERE user_id = $1 AND image_key IS NOT NULL",
+        "UPDATE feedback SET image_key = NULL, image_type = NULL, image_bytes = NULL, \
+             diagnostics = NULL \
+         WHERE user_id = $1 AND (image_key IS NOT NULL OR diagnostics IS NOT NULL)",
     )
     .bind(user_id)
     .execute(&mut *tx)
