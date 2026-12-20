@@ -1211,6 +1211,24 @@ fn frames_left_on_an_ended_socket_are_not_waited_for() {
     assert_eq!(gateway.queued.load(Ordering::SeqCst), 0);
 }
 
+/// A frame pushed before the app's socket is open arrives once it is
+/// (GEL-677).
+#[test]
+fn a_frame_pushed_before_the_socket_opens_arrives() {
+    let api = FakeApi::with_gateway(true, |_, _, _| None);
+    let frame = json!({"op": "sig", "t": "r", "s": HOME, "snap": []});
+    api.gateway.push(frame.clone());
+    let host = api.origin.trim_start_matches("http://");
+    let stream = TcpStream::connect(host).expect("connect");
+    let (mut socket, _) =
+        tungstenite::client(format!("ws://{host}/ws"), stream).expect("the upgrade");
+    let first = socket.read().expect("a frame");
+    assert_eq!(
+        serde_json::from_str::<Value>(first.to_text().expect("text")).expect("json"),
+        frame
+    );
+}
+
 /// Two tests that each make and drop devices, side by side in one process
 /// as under plain `cargo test`. When the last instance goes, the Vulkan
 /// loader lets go of the drivers and loads them again for the next. With
