@@ -119,8 +119,8 @@ impl Call {
     }
 
     /// Goes to `millis` of the video. One that plays goes on from there,
-    /// showing the picture there; another waits there with the picture it
-    /// had.
+    /// showing the picture there; a paused one waits there and shows the
+    /// picture of there, unless something else plays meanwhile.
     pub fn seek_video(&self, id: Uuid, name: &str, millis: u64) {
         let device = self.inner.settings().output;
         let fetch = Load::Video(self.fetch_video(id, name));
