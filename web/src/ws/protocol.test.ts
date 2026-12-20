@@ -235,6 +235,12 @@ describe("ws protocol", () => {
       expect(decode(JSON.stringify(frame)), frame.op).toEqual(frame);
   });
 
+  // What lets a newer server send a v0.24 client `rg` (GEL-202).
+  it("skips a frame of a newer server", () => {
+    const frame = { op: "newer", s: "srv", c: "voice", n: { id: "r1" } };
+    expect(decode(JSON.stringify(frame))).toBeNull();
+  });
+
   it("keeps away and offline apart from online", () => {
     for (const st of ["i", "x"])
       expect(decode(`{"op":"p","s":"srv","u":"ada","st":"${st}"}`)).toEqual({
