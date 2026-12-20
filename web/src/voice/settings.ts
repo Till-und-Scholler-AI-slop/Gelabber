@@ -823,6 +823,8 @@ const RESET: Record<keyof MediaSettings, boolean> = {
   cameraProfile: true,
   cameraPreview: true,
   cameraBackground: false,
+  hideOwnPicture: false,
+  onlyWithPicture: false,
   screenProfile: true,
   screenMode: true,
   videoUploadLimit: true,

@@ -697,6 +697,8 @@ mod tests {
             audio_output_id: "speaker".into(),
             video_input_id: "cam".into(),
             camera_background: "sea".into(),
+            hide_own_picture: true,
+            only_with_picture: true,
             voice_input: "ptt".into(),
             join_muted: true,
             join_deafened: true,
