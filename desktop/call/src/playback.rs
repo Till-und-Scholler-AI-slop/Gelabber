@@ -258,6 +258,8 @@ pub(crate) type FetchFile = Box<
 pub(crate) enum Load {
     Audio(Fetch),
     Video(FetchFile),
+    /// Only the picture at a paused video's place, from its file.
+    Still(PathBuf),
 }
 
 impl From<Fetch> for Load {
@@ -292,6 +294,8 @@ enum Stage {
     /// The file is here and opens.
     Starting,
     Sounding(Arc<Progress>),
+    /// A paused video shows the picture at its place.
+    Still,
 }
 
 struct Run {
@@ -362,6 +366,12 @@ impl State {
     fn run_of(&self, id: Uuid) -> Option<&Run> {
         let current = self.current.as_ref().is_some_and(|(c, _)| *c == id);
         self.run.as_ref().filter(|_| current)
+    }
+
+    /// Whether `id` plays or is about to.
+    fn plays(&self, id: Uuid) -> bool {
+        self.run_of(id)
+            .is_some_and(|run| !matches!(run.stage, Stage::Still))
     }
 
     /// Stops the sound and keeps its place.
@@ -458,8 +468,8 @@ impl Player {
         let at = state.position(id)?;
         let phase = match state.run_of(id).map(|run| &run.stage) {
             Some(Stage::Sounding(_)) => PlaybackPhase::Playing,
-            Some(_) => PlaybackPhase::Loading,
-            None => PlaybackPhase::Paused,
+            Some(Stage::Fetching(_) | Stage::Starting) => PlaybackPhase::Loading,
+            Some(Stage::Still) | None => PlaybackPhase::Paused,
         };
         Some(Playback {
             phase,
@@ -477,6 +487,7 @@ impl Player {
             (None, Some(Stage::Fetching(percent))) => VideoPhase::Downloading(*percent),
             (None, Some(Stage::Starting)) => VideoPhase::Starting,
             (None, Some(Stage::Sounding(_))) => VideoPhase::Playing,
+            (None, Some(Stage::Still)) => VideoPhase::Paused,
             (None, None) if video.ended => VideoPhase::Ended,
             (None, None) if state.begun.contains_key(&id) => VideoPhase::Paused,
             (None, None) => VideoPhase::Idle,
@@ -502,14 +513,15 @@ impl Player {
     /// Plays `id` from where it stands and pauses what plays.
     pub(crate) fn play(&self, id: Uuid, output: Output, load: impl Into<Load>) {
         let mut state = self.0.state.lock();
-        if state.run_of(id).is_some() {
+        if state.plays(id) {
             return;
         }
         self.start(&mut state, id, output, load.into(), Duration::ZERO);
     }
 
     /// Goes to `millis`. A file that plays goes on from there; another waits
-    /// there. `length` where it is known without the file.
+    /// there, a video with the picture of there while nothing else plays.
+    /// `length` where it is known without the file.
     pub(crate) fn seek(
         &self,
         id: Uuid,
@@ -519,17 +531,23 @@ impl Player {
         load: impl Into<Load>,
     ) {
         let mut state = self.0.state.lock();
-        let playing = state.run_of(id).is_some();
+        let playing = state.plays(id);
+        let idle = state.run.is_none() || state.run_of(id).is_some();
         let begun = state.begun.entry(id).or_default();
         begun.length = begun.length.or(length);
         begun.millis = begun.length.map_or(millis, |length| millis.min(length));
+        let mut file = None;
         if let Some(video) = &mut begun.video {
             video.ended = false;
+            file = video.path.clone().filter(|path| path.is_file());
         }
         if playing {
             // The place is the new one, not where the sound was.
             state.run = None;
             self.start(&mut state, id, output, load.into(), SETTLE);
+        } else if let Some(file) = file.filter(|_| idle) {
+            state.run = None;
+            self.start(&mut state, id, output, Load::Still(file), SETTLE);
         }
         drop(state);
         (self.0.repaint)();
@@ -571,6 +589,10 @@ impl Player {
             state.video(id).ended = false;
             state.broken.remove(&id);
         }
+        let stage = match load {
+            Load::Still(_) => Stage::Still,
+            _ => Stage::Fetching(None),
+        };
         let data = match state.current.take() {
             Some((current, data)) if current == id => data,
             _ => None,
@@ -582,7 +604,7 @@ impl Player {
         state.run = Some(Run {
             turn,
             _stop: stop,
-            stage: Stage::Fetching(None),
+            stage,
             device: output.device.clone(),
         });
         let shared = Arc::downgrade(&self.0);
@@ -590,10 +612,11 @@ impl Player {
             if !matches!(stopped.recv_timeout(settle), Err(RecvTimeoutError::Timeout)) {
                 return;
             }
-            let video = matches!(load, Load::Video(_));
+            let video = !matches!(load, Load::Audio(_));
             let play = || match load {
                 Load::Audio(fetch) => run(&shared, turn, id, data, fetch, output, stopped),
                 Load::Video(fetch) => run_video(&shared, turn, id, fetch, output, stopped),
+                Load::Still(file) => still(&shared, turn, id, file),
             };
             // Symphonia panics over some damaged files, and this one may be
             // anybody's.
@@ -760,6 +783,55 @@ impl Drop for Showing {
     }
 }
 
+/// On a thread of its own: shows the picture at the place of a paused
+/// video, from its file.
+fn still(shared: &Weak<Shared>, turn: u64, id: Uuid, file: PathBuf) {
+    let Some(decoders) = shared.upgrade().map(|s| s.devices.lock().video.clone()) else {
+        return;
+    };
+    let Some((track, from)) = File::open(&file)
+        .ok()
+        .and_then(|file| VideoTrack::open(Box::new(file)).ok())
+        .zip(shared.upgrade().and_then(|s| s.state.lock().position(id)))
+    else {
+        return;
+    };
+    let clock = Arc::new(Progress::default());
+    let show = shower(shared, turn, id);
+    if let Ok(thread) = pictures::start(track, decoders, from.millis, clock, true, show) {
+        let _ = thread.join();
+    }
+    let Some(shared) = shared.upgrade() else {
+        return;
+    };
+    let mut state = shared.state.lock();
+    if state.runs(turn) {
+        state.run = None;
+    }
+}
+
+/// Shows the pictures of the run `turn` of `id`, while it runs.
+fn shower(
+    shared: &Weak<Shared>,
+    turn: u64,
+    id: Uuid,
+) -> impl FnMut(Frame) -> bool + Send + 'static {
+    let shared = shared.clone();
+    move |frame| {
+        let Some(shared) = shared.upgrade() else {
+            return false;
+        };
+        let mut state = shared.state.lock();
+        if !state.runs(turn) {
+            return false;
+        }
+        state.show(id, frame);
+        drop(state);
+        (shared.repaint)();
+        true
+    }
+}
+
 /// On a thread of its own: fetches the video into the media cache if it is
 /// not there, and plays it, its pictures on another thread.
 fn run_video(
@@ -835,23 +907,8 @@ fn run_video(
     };
     let has_audio = track.has_audio();
     let clock = Arc::new(Progress::default());
-    let show = {
-        let shared = shared.clone();
-        move |frame| {
-            let Some(shared) = shared.upgrade() else {
-                return false;
-            };
-            let mut state = shared.state.lock();
-            if !state.runs(turn) {
-                return false;
-            }
-            state.show(id, frame);
-            drop(state);
-            (shared.repaint)();
-            true
-        }
-    };
-    let thread = match pictures::start(track, decoders, from, clock.clone(), show) {
+    let show = shower(shared, turn, id);
+    let thread = match pictures::start(track, decoders, from, clock.clone(), false, show) {
         Ok(thread) => thread,
         Err(why) => return unplayable(shared, turn, id, why),
     };

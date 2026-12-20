@@ -102,12 +102,7 @@ impl Bench {
     #[track_caller]
     fn wait_playing(&self, id: Uuid, streams: usize) {
         self.until(|| self.phase(id) == VideoPhase::Playing);
-        let started = Instant::now();
-        // The speakers get it right after.
-        while self.speakers.streams().len() < streams {
-            assert!(started.elapsed() < PATIENCE, "no stream");
-            std::thread::yield_now();
-        }
+        wait_streams(&self.speakers, streams);
     }
 
     /// The speakers have sounded for `millis`, and the picture at
@@ -117,6 +112,17 @@ impl Bench {
         self.speakers.heard(millis);
         let want = at(name, file_millis as i64);
         self.until(|| self.shown(id) == Some(want));
+    }
+}
+
+/// The speakers got the `count`-th stream: they get it right after the
+/// player says that it sounds.
+#[track_caller]
+fn wait_streams(speakers: &FakeSpeakers, count: usize) {
+    let started = Instant::now();
+    while speakers.streams().len() < count {
+        assert!(started.elapsed() < PATIENCE, "no stream");
+        std::thread::yield_now();
     }
 }
 
@@ -220,12 +226,25 @@ fn a_seek_goes_on_from_the_place_with_its_picture() {
     bench.wait_playing(id, 3);
     bench.until(|| bench.shown(id) == Some(at(name, 400)));
     bench.hear(id, name, 600, 1000);
-    // A paused video waits at the place.
+    // A paused video waits at the place, with the picture of there.
     bench.player.pause(id);
     seek(1800);
     let video = bench.video(id);
     assert_eq!((video.phase, video.millis), (VideoPhase::Paused, 1800));
-    assert_eq!(bench.speakers.streams().len(), 3);
+    bench.until(|| bench.shown(id) == Some(at(name, 1800)));
+    bench.decoders.wait_running(0);
+    assert_eq!(bench.phase(id), VideoPhase::Paused);
+    assert_eq!(bench.speakers.streams().len(), 3, "no sound");
+    // While an audio file plays, it keeps playing and the picture waits.
+    let song = Uuid::new_v4();
+    bench.play_song(song, 4);
+    seek(300);
+    assert_eq!(bench.video(id).millis, 300);
+    assert!(bench.speakers.is_playing());
+    assert_eq!(bench.shown(id), Some(at(name, 1800)));
+    // Played on, it starts at the place.
+    bench.play(id, name, 5);
+    bench.until(|| bench.shown(id) == Some(at(name, 300)));
 }
 
 /// Ten seconds of an audio file.
@@ -244,11 +263,7 @@ impl Bench {
                 .playback(id)
                 .is_some_and(|p| p.phase == PlaybackPhase::Playing)
         });
-        let started = Instant::now();
-        while self.speakers.streams().len() < streams {
-            assert!(started.elapsed() < PATIENCE, "no stream");
-            std::thread::yield_now();
-        }
+        wait_streams(&self.speakers, streams);
     }
 }
 
@@ -379,7 +394,8 @@ fn a_video_shows_how_far_its_download_is() {
 fn a_failed_download_says_so_and_the_video_stands_as_before() {
     let bench = bench();
     let id = Uuid::new_v4();
-    let offline = Load::Video(Box::new(|_, _| Err("Keine Verbindung.".into())));
+    let text = "Keine Verbindung."; // i18n-ok: a test's
+    let offline = Load::Video(Box::new(move |_, _| Err(text.into())));
     bench.player.play(id, String::new().into(), offline);
     bench.until(|| bench.phase(id) == VideoPhase::Idle);
     assert_eq!(bench.player.take_notices(), ["Keine Verbindung."]);
@@ -535,6 +551,8 @@ fn the_media_cores_decoder_shows_a_video_and_its_poster() {
     let size = |video: &VideoPlayback| video.picture.as_ref().map(|p| (p.width, p.height));
     until(&changed, || size(&player.video(id)) == Some((128, 96)));
     let first = player.video(id).picture.unwrap().serial;
+    // The first picture shows before the sound starts.
+    wait_streams(&speakers, 1);
     speakers.heard(1500);
     until(&changed, || {
         player.video(id).picture.is_some_and(|p| p.serial != first)

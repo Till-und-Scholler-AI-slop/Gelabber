@@ -162,14 +162,15 @@ struct Waiting {
 
 /// Shows a video's pictures from `from` milliseconds on, each once `clock`
 /// (which counts from `from`) reaches it, on a thread of its own, which
-/// ends once the clock ended ([`Progress::end`]) or `show` returns false.
-/// Fails before that thread decodes anything if there is no decoder for the
-/// track.
+/// ends once the clock ended ([`Progress::end`]) or `show` returns false;
+/// a `still` only shows the picture at `from`. Fails before that thread
+/// decodes anything if there is no decoder for the track.
 pub(crate) fn start(
     mut track: VideoTrack,
     decoders: Arc<dyn VideoDecoders>,
     from: u64,
     clock: Arc<Progress>,
+    still: bool,
     show: impl FnMut(Frame) -> bool + Send + 'static,
 ) -> Result<JoinHandle<()>, Unplayable> {
     if !decoders.available() {
@@ -196,6 +197,7 @@ pub(crate) fn start(
         let Some(mut decoder) = decoder else { return };
         track.seek(millis_to_micros(from));
         let mut show = show;
+        let mut show = |frame| show(frame) && !still;
         run(&mut track, &mut *decoder, &waiting, from, &clock, &mut show);
     });
     if maker.recv() == Ok(true) {
@@ -247,6 +249,10 @@ fn run(
         }
         let count = queue.pictures.len();
         drop(queue);
+        if first && ended && count == 0 {
+            // Nothing from here on.
+            return;
+        }
         if count < AHEAD && !ended {
             match track.next() {
                 Some(unit) => {
