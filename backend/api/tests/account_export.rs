@@ -321,7 +321,20 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
         )
         .await;
     assert_eq!(voted.status, StatusCode::OK, "{}", voted.body);
-    post(&mut bob, &dm, json!({ "content": "bobs antwort" })).await;
+    let answer = post(&mut bob, &dm, json!({ "content": "bobs antwort" })).await;
+    // Ada pins in the DM and opens the channel's pin list, Bob the reverse.
+    for (client, pinned_in, pinned, opened) in [
+        (&mut ada, &dm, &answer, &channel_id),
+        (&mut bob, &channel_id, &first, &dm),
+    ] {
+        for path in [
+            format!("/api/channels/{pinned_in}/pins/{}", id_of(pinned)),
+            format!("/api/channels/{opened}/pins/seen"),
+        ] {
+            let res = client.send(Method::PUT, &path, None).await;
+            assert_eq!(res.status, StatusCode::NO_CONTENT, "{path} {}", res.body);
+        }
+    }
     // Whom Ada blocks goes with the account (#565). Blocking ends a
     // friendship, so the block goes to someone else than Bob.
     let cleo = signed_up(&state, "cleo@example.com", "Cleo").await;
@@ -365,6 +378,7 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
         "reactions.json",
         "poll_votes.json",
         "bookmarks.json",
+        "pins.json",
         "feedback.json",
         "operator_messages.json",
     ];
@@ -480,6 +494,22 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     assert_eq!(saved[0]["message_id"], id_of(&bobs).as_str());
     assert_eq!(saved[0]["channel_id"], channel_id.as_str());
     assert!(saved[0]["remind_at"].is_null() && saved[0]["created_at"].is_string());
+
+    let (pinned_at, seen_at): (DateTime<Utc>, DateTime<Utc>) = sqlx::query_as(
+        "SELECT (SELECT pinned_at FROM message_pins WHERE pinned_by = $1), \
+                (SELECT seen_at FROM pin_views WHERE user_id = $1)",
+    )
+    .bind(ada_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        json_entry(&entries, "pins.json"),
+        json!({
+            "pins": [{ "message_id": id_of(&answer), "channel_id": dm, "pinned_at": pinned_at }],
+            "views": [{ "channel_id": channel_id, "seen_at": seen_at }],
+        })
+    );
 }
 
 #[sqlx::test]
@@ -733,6 +763,7 @@ async fn the_archive_holds_only_the_chosen_parts(pool: PgPool) {
             vec![
                 "bookmarks.json".to_owned(),
                 format!("messages/servers/{server_id}/{channel_id}.json"),
+                "pins.json".to_owned(),
                 "poll_votes.json".to_owned(),
                 "reactions.json".to_owned(),
             ],

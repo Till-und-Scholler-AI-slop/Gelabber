@@ -541,7 +541,7 @@ While an export is `pending` or `running`, clients poll `GET /api/me/export` (th
 **Archive layout.** `README.txt` is always there; the other entries follow `ExportOptions`:
 
 - `account`: `account.json`, `profile/`, `feedback.json`, `operator_messages.json`
-- `messages`: `messages/`, `scheduled_messages.json` (v0.23, only if there are any), `reactions.json`, `poll_votes.json` (v0.23), `bookmarks.json` (v0.24)
+- `messages`: `messages/`, `scheduled_messages.json` (v0.23, only if there are any), `reactions.json`, `poll_votes.json` (v0.23), `bookmarks.json` (v0.24), `pins.json` (v0.25)
 - `files`: `files/`, `feedback/`
 - `servers`: `servers/`
 
@@ -574,6 +574,10 @@ reactions.json                              [ {message_id, channel_id, emoji} ]
 poll_votes.json                             [ {message_id, channel_id, answer, created_at} ]                 v0.23
 bookmarks.json                              [ {message_id, channel_id | null, remind_at | null, created_at} ]
                                             v0.24, newest first; channel_id null: the message is deleted
+pins.json                                   v0.25: { pins: [ {message_id, channel_id, pinned_at} ],
+                                              views: [ {channel_id, seen_at} ] }, both newest first;
+                                              pins: what the person pinned and is still pinned;
+                                              views: when they last opened a channel's or DM's pin list
 files/<attachment-id>/<file name>           every file the person sent with a message or scheduled
 feedback.json                               the person's feedback with the replies to it (below)
 feedback/<feedback-id>.<ext>                the image of a feedback entry; ext png | jpg | webp from the stored type

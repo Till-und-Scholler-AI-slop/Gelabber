@@ -36,8 +36,9 @@
 //!   operators sent them in `operator_messages.json` (GEL-191);
 //! - **messages:** their own messages per channel under `messages/`, those
 //!   not sent yet in `scheduled_messages.json` (GEL-96),
-//!   `reactions.json`, `poll_votes.json` and which messages they saved in
-//!   `bookmarks.json` (GEL-120);
+//!   `reactions.json`, `poll_votes.json`, which messages they saved in
+//!   `bookmarks.json` (GEL-120), and which they pinned and when they last
+//!   opened a pin list in `pins.json` (GEL-673);
 //! - **files:** the files they sent or scheduled under `files/` and the images of their
 //!   feedback under `feedback/` (#542);
 //! - **servers:** the servers they own under `servers/`
@@ -758,6 +759,7 @@ impl Archive {
             self.reactions()?;
             self.poll_votes()?;
             self.bookmarks()?;
+            self.pins()?;
         }
         if self.options.servers {
             self.owned_servers()?;
@@ -1189,6 +1191,29 @@ impl Archive {
         self.json("bookmarks.json", &bookmarks)
     }
 
+    /// `pins.json`: the messages the person pinned, by id, and when they
+    /// last opened the pin list of each channel or DM, both newest first.
+    fn pins(&mut self) -> Result<(), ApiError> {
+        let db = self.db.clone();
+        let pins: Vec<PinRow> = self.wait(
+            sqlx::query_as(
+                "SELECT message_id, channel_id, pinned_at FROM message_pins \
+                 WHERE pinned_by = $1 ORDER BY pinned_at DESC, message_id",
+            )
+            .bind(self.user_id)
+            .fetch_all(&db),
+        )?;
+        let views: Vec<PinViewRow> = self.wait(
+            sqlx::query_as(
+                "SELECT channel_id, seen_at FROM pin_views \
+                 WHERE user_id = $1 ORDER BY seen_at DESC, channel_id",
+            )
+            .bind(self.user_id)
+            .fetch_all(&db),
+        )?;
+        self.json("pins.json", &json!({ "pins": pins, "views": views }))
+    }
+
     /// `feedback.json`: the person's feedback and the replies to it.
     fn feedback(&mut self, copied: &HashSet<Uuid>) -> Result<(), ApiError> {
         let entries = FeedbackPages {
@@ -1264,6 +1289,21 @@ struct BookmarkRow {
     channel_id: Option<Uuid>,
     remind_at: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
+}
+
+/// One entry of `pins` in `pins.json`.
+#[derive(Serialize, FromRow)]
+struct PinRow {
+    message_id: Uuid,
+    channel_id: Uuid,
+    pinned_at: DateTime<Utc>,
+}
+
+/// One entry of `views` in `pins.json`.
+#[derive(Serialize, FromRow)]
+struct PinViewRow {
+    channel_id: Uuid,
+    seen_at: DateTime<Utc>,
 }
 
 /// One entry of `operator_messages.json`.
