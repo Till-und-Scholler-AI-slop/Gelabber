@@ -11,6 +11,7 @@ import { useSession } from "../auth/session.ts";
 import { T, useT } from "../i18n/catalog.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
 import { showFloatingLive, useFloatingLive } from "./floatingLive.ts";
+import { LivePreviewThumb } from "./LivePreview.tsx";
 import { liveSentence, nameList, youName } from "./roomSummary.ts";
 import { EMPTY_LIVE, useVoiceRoster } from "./roster.ts";
 import { useVoice } from "./session.ts";
@@ -108,11 +109,20 @@ export function LiveHint({
 
   if (variant === "pill") {
     const more = entries.length - 1;
+    const [named] = first.others;
     const sentence = liveSentence(first.who, first.self);
     const who = nameList(first.who);
     return (
       <div className="lr-live-pill">
         <span className="lr-live-badge">{t("live.badge")}</span>
+        <LivePreviewThumb
+          server={server}
+          person={
+            named && !first.self
+              ? { userId: named, channelId: first.channelId }
+              : null
+          }
+        />
         <Link
           to="/s/$serverId/c/$channelId"
           params={{ serverId: server.id, channelId: first.channelId }}

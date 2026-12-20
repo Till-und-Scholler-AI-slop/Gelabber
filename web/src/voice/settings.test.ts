@@ -605,6 +605,8 @@ describe("every setting on its own", () => {
     liveDucking: true,
     liveDuckingStrength: "strong",
     liveDuckingOwn: true,
+    livePreview: true,
+    autoWatchLives: true,
     spatialAudio: true,
     liveFloat: false,
     cameraBackground: "sea",

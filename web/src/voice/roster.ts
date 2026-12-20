@@ -39,8 +39,9 @@ const sameFlags = (a: VoiceFlags, b: VoiceFlags) =>
   a.seat === b.seat;
 
 export type LiveKind = "s";
-/** What one person is live with. */
-export type LiveKinds = Partial<Record<LiveKind, true>>;
+/** What one person is live with, and since when (`ls`, ms): a start event
+ * does not say, the next snapshot does. */
+export type LiveKinds = Partial<Record<LiveKind, true>> & { since?: number };
 /** userId → what they are live with, in the order they went live. */
 export type LivePeople = Record<string, LiveKinds>;
 /** channelId → who is live there. */
@@ -413,7 +414,13 @@ export function applyVoiceSnap(
   }
   // `live` keeps the order people went live in, not the snapshot's.
   for (const entry of entries.filter((e) => e.s).sort(byLiveStart)) {
-    live[entry.c] = { ...live[entry.c], [entry.u]: { s: true } };
+    live[entry.c] = {
+      ...live[entry.c],
+      [entry.u]: {
+        s: true,
+        ...(entry.ls === undefined ? {} : { since: entry.ls }),
+      },
+    };
   }
   useVoiceRoster.setState((state) => {
     // The snapshot carries no watches: keep those of people still in a call.

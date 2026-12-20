@@ -52,6 +52,10 @@
 .voice-video-sound > svg {
   flex-shrink: 0;
 }
+.voice-video-preview > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 /* Sound that should go out and does not: noticed, not an alarm. */
 .voice-video-sound--off > svg {
   color: var(--lr-warning);

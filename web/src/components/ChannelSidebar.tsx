@@ -36,6 +36,8 @@ import { useVoice } from "../voice/session.ts";
 import { canJoinVoice, joinChannel } from "../voice/joinChannel.ts";
 import { askForVoiceChat } from "./voiceChatState.ts";
 import { useSpeaking } from "../voice/speaking.ts";
+import { useLivePreview } from "../voice/useLivePreview.ts";
+import { LivePreviewCard } from "../voice/LivePreview.tsx";
 import { useWatchLive } from "../voice/useWatchLive.ts";
 import {
   EMPTY_LIVE,
@@ -110,6 +112,7 @@ import {
 import { UserPanel } from "./UserPanel.tsx";
 import { Badge } from "./ui/Badge.tsx";
 import { Button } from "./ui/Button.tsx";
+import { useTip } from "./ui/Tooltip.tsx";
 import { MemberProfileDialog } from "./MemberProfileDialog.tsx";
 import { LocallyMutedIcon } from "./UserVolumeControl.tsx";
 import { InviteDialog } from "./InviteDialog.tsx";
@@ -1135,6 +1138,16 @@ export function ParticipantRowView({
   if (!offer && menu.open) menu.close();
   const roving = useRovingRow(true, stop, true);
   const openProfile = () => onOpenProfile(member.user_id);
+  const person = live
+    ? { userId: member.user_id, channelId: flags.channelId }
+    : null;
+  const { trigger: tip, at, hide } = useTip();
+  // The badge went with the Live, and no pointer leaves it.
+  if (at && !live) hide();
+  const hovered = at !== null && !menu.open;
+  // A finger gets the picture with the row's menu.
+  const held = coarse && menu.open;
+  const preview = useLivePreview(server, hovered || held ? person : null);
   const profile = (
     // A button, so a tap (iOS sends no contextmenu on long-press) and the
     // keyboard reach the profile with its volume controls too.
@@ -1145,6 +1158,8 @@ export function ParticipantRowView({
       tabIndex={roving.tabIndex(0)}
       aria-describedby={hintId}
       onClick={openProfile}
+      onFocus={tip.onFocus}
+      onBlur={tip.onBlur}
       {...(offer ? menu.hold : {})}
       {...ROW_ITEM}
     >
@@ -1171,7 +1186,12 @@ export function ParticipantRowView({
         </span>
       ) : null}
       {live ? (
-        <span className="sidebar-participant-live" title="Live" /* i18n-ok */>
+        <span
+          className="sidebar-participant-live"
+          title={preview ? "" : "Live" /* i18n-ok */}
+          onPointerEnter={tip.onPointerEnter}
+          onPointerLeave={tip.onPointerLeave}
+        >
           <LiveIcon size={13} />
           <span className="sr-only">Live{/* i18n-ok */}</span>
         </span>
@@ -1209,6 +1229,9 @@ export function ParticipantRowView({
             })}
       >
         {profile}
+        {hovered && preview ? (
+          <LivePreviewCard at={at} hide={hide} picture={preview} />
+        ) : null}
         {offer && !coarse ? (
           <span className={HOVER_ACTIONS}>
             <IconButton
@@ -1228,6 +1251,11 @@ export function ParticipantRowView({
           onClose={menu.close}
           anchor={menu.anchor}
           label={member.name}
+          intro={
+            held && preview ? (
+              <img className="live-preview-intro" src={preview} alt="" />
+            ) : null
+          }
           entries={[
             {
               kind: "item",

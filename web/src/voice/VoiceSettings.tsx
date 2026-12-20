@@ -495,6 +495,15 @@ export function MediaSettingsForm({
                 : t("live.keepSharpOff")}
             </SwitchLine>
           </SettingRow>
+          <SettingRow label={t("live.autoWatch")} htmlFor="auto-watch-lives">
+            <SwitchLine
+              id="auto-watch-lives"
+              checked={settings.autoWatchLives}
+              onChange={(autoWatchLives) => settings.patch({ autoWatchLives })}
+            >
+              {t("live.autoWatchHint")}
+            </SwitchLine>
+          </SettingRow>
           {/* Only where a Live can carry sound; the same switch sits in
               the Live menu of the call controls. */}
           {capable.appAudio && (

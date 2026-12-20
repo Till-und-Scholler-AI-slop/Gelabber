@@ -291,6 +291,7 @@
   border-radius: var(--lr-radius-md);
   background: #000;
 }
+.overview-stream__picture > img,
 .overview-stream__picture video {
   display: block;
   width: 100%;

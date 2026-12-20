@@ -30,35 +30,12 @@ import {
   voice,
 } from "./sessionState.ts";
 import { noteStreamProfileApply } from "./settings.ts";
+import { pictureOf } from "./streamPicture.ts";
 import { useVoice } from "./voiceStore.ts";
-
-/** A source that shows nothing for this long is given up: a minimised window
- * may never deliver a picture. */
-const FIRST_PICTURE_MS = 5_000;
 
 /** Resolves once `stream` has delivered a picture. */
 export function firstPicture(stream: MediaStream): Promise<void> {
-  const track = stream.getVideoTracks()[0];
-  if (!track) return Promise.reject(new Error("no picture"));
-  const video = document.createElement("video");
-  video.muted = true;
-  video.playsInline = true;
-  return new Promise<void>((resolve, reject) => {
-    const failed = () => settle(() => reject(new Error("no picture")));
-    const shown = () => settle(resolve);
-    const timer = setTimeout(failed, FIRST_PICTURE_MS);
-    const settle = (done: () => void) => {
-      clearTimeout(timer);
-      track.removeEventListener("ended", failed);
-      video.removeEventListener("loadeddata", shown);
-      video.srcObject = null;
-      done();
-    };
-    track.addEventListener("ended", failed);
-    video.addEventListener("loadeddata", shown);
-    video.srcObject = new MediaStream([track]);
-    void video.play().catch(() => {});
-  });
+  return pictureOf(stream, () => undefined);
 }
 
 function switchFailed(error: unknown): void {

@@ -48,6 +48,8 @@ vi.mock("../ws/client.ts", async (importOriginal) => ({
     onPresence: () => () => undefined,
     onTyping: () => () => undefined,
     onVoiceStatus: () => () => undefined,
+    onLivePreview: () => () => undefined,
+    onReady: () => () => undefined,
     onErr: () => () => undefined,
     setTopics: (topics: unknown[]) => {
       fixture.topics = topics;

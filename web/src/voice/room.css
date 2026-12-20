@@ -425,7 +425,8 @@ html[data-kino] .app-shell-workspace .voice-session-dock {
    sound. Nor for the technical details, which only a large one shows. */
 .voice-stage > .is-strip .voice-live-sound-action,
 .voice-stage > .is-strip .voice-picture-options,
-.voice-stage > .is-strip .voice-video-sound {
+.voice-stage > .is-strip .voice-video-sound:not(.voice-video-preview),
+.voice-stage > .is-strip .voice-video-preview > span {
   display: none;
 }
 .voice-stage > .is-strip .voice-video-actions {

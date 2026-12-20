@@ -53,6 +53,16 @@ export type VoiceStatusFrame = {
   text?: string;
 };
 
+/** A new preview image of the Live of `u` in voice channel `c` (GEL-222),
+ * `n` higher each time; without `n` it has none any more. */
+export type LivePreviewFrame = {
+  op: "lp";
+  s: string;
+  c: string;
+  u: string;
+  n?: number;
+};
+
 export type SigClientFrame = {
   op: "sig";
   t: Exclude<SigType, "r" | "sm" | "sd">;
@@ -346,6 +356,8 @@ export type ServerFrame =
       ep?: string;
       /** The server's version (v0.15, GEL-283). */
       v?: string;
+      /** The server takes preview images of Lives (v0.26, GEL-222). */
+      lp?: boolean;
     }
   | ChatEvent
   | SigEvent
@@ -357,6 +369,7 @@ export type ServerFrame =
   | TypingFrame
   | PinFrame
   | VoiceStatusFrame
+  | LivePreviewFrame
   | AccountFrame;
 
 export function topicKey(topic: Topic): string {
@@ -389,6 +402,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "y" ||
     op === "pin" ||
     op === "vst" ||
+    op === "lp" ||
     op === "resync" ||
     op === "dm" ||
     op === "ns" ||

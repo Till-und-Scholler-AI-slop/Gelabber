@@ -7,6 +7,7 @@ import {
   type ChatEvent,
   type ClientFrame,
   type ErrFrame,
+  type LivePreviewFrame,
   type PresenceFrame,
   type ServerFrame,
   type SigEvent,
@@ -21,6 +22,7 @@ import {
   topicKey,
 } from "./protocol.ts";
 import { reportServerVersion } from "../serverVersion.ts";
+import { reportLivePreviews } from "../voice/livePreviewSupport.ts";
 
 /**
  * `limited`: the server closed a socket because the account has too many
@@ -143,6 +145,7 @@ export class Gateway {
   private typingListeners = new Set<(frame: TypingFrame) => void>();
   private pinListeners = new Set<(frame: PinFrame) => void>();
   private voiceStatusListeners = new Set<(frame: VoiceStatusFrame) => void>();
+  private livePreviewListeners = new Set<(frame: LivePreviewFrame) => void>();
   private statusListeners = new Set<(status: GatewayStatus) => void>();
   private currentStatus: GatewayStatus = "idle";
 
@@ -355,6 +358,13 @@ export class Gateway {
     this.voiceStatusListeners.add(listener);
     return () => {
       this.voiceStatusListeners.delete(listener);
+    };
+  }
+
+  onLivePreview(listener: (frame: LivePreviewFrame) => void): () => void {
+    this.livePreviewListeners.add(listener);
+    return () => {
+      this.livePreviewListeners.delete(listener);
     };
   }
 
@@ -644,6 +654,7 @@ export class Gateway {
         return;
       case "ok": {
         reportServerVersion(frame.v);
+        reportLivePreviews(frame.lp);
         const key = topicKey(frame);
         const current = this.gaps.get(key) ?? this.cursors.get(key);
         if (frame.ep && current && frame.ep !== current.ep) {
@@ -795,6 +806,12 @@ export class Gateway {
         return;
       case "vst":
         for (const listener of this.voiceStatusListeners) {
+          if (!alive()) return;
+          listener(frame);
+        }
+        return;
+      case "lp":
+        for (const listener of this.livePreviewListeners) {
           if (!alive()) return;
           listener(frame);
         }
