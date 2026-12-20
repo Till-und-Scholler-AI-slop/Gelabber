@@ -1406,25 +1406,23 @@ fn a_click_on_a_search_hit_text_opens_it() {
     let _config = TempConfig::new("search-hit-text");
     let hit = "00000000-0000-4000-8000-0000000000e1";
     let api = FakeApi::start(true, move |method, path, _| match (method, path) {
-        ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages/search") => {
-            Some(Reply::json(json!({
-                "messages": [{
-                    "id": hit,
-                    "channel_id": ALLGEMEIN,
-                    "author": {
-                        "id": "00000000-0000-4000-8000-00000000007c",
-                        "name": "Jonas",
-                        "avatar_url": null
-                    },
-                    "content": "Film oder Spiel heute?",
-                    "created_at": "2026-11-05T16:21:00Z",
-                    "edited_at": null,
-                    "revision": 0,
-                    "created_order": 1,
-                }],
-                "has_more": false
-            })))
-        }
+        ("GET", p) if p == format!("/servers/{HOME}/messages/search") => Some(Reply::json(json!({
+            "messages": [{
+                "id": hit,
+                "channel_id": ALLGEMEIN,
+                "author": {
+                    "id": "00000000-0000-4000-8000-00000000007c",
+                    "name": "Jonas",
+                    "avatar_url": null
+                },
+                "content": "Film oder Spiel heute?",
+                "created_at": "2026-11-05T16:21:00Z",
+                "edited_at": null,
+                "revision": 0,
+                "created_order": 1,
+            }],
+            "has_more": false, "total": 1, "matched": ["film"]
+        }))),
         ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => {
             Some(Reply::json(json!({"messages": [], "has_more": false})))
         }
@@ -1444,7 +1442,7 @@ fn a_click_on_a_search_hit_text_opens_it() {
         .type_text("Film");
     wait_for_label(
         &mut harness,
-        "Zur Nachricht von Jonas: Film oder Spiel heute?",
+        "Zur Nachricht von Jonas in #allgemein: Film oder Spiel heute?",
     );
     harness.run_steps(2);
     click_role(&mut harness, Role::Label, "Film oder Spiel heute?");
@@ -2291,7 +2289,6 @@ fn the_start_of_a_limited_channel_says_whom_it_is_for() {
 fn a_dm_with_a_deleted_account_stays_readable() {
     use crate::app::testkit::LENA;
     use egui::accesskit::Role;
-    use egui_kittest::kittest::NodeT;
     let _config = TempConfig::new("dm-peer-deleted");
     const GONE: &str = "00000000-0000-4000-8000-00000000007c";
     let gone = json!({"id": GONE, "name": "", "avatar_url": null, "deleted": true});
@@ -2332,13 +2329,10 @@ fn a_dm_with_a_deleted_account_stays_readable() {
     wait_for(&mut harness, "the messages", |h| {
         crate::screens::auth::tests::painted(h, "Mach's gut")
     });
-    // The list's row and the header.
+    // The list's row and the header: its name opens the details, its avatar
+    // no profile.
     harness.get_by_role_and_label(Role::Link, "Gelöschtes Konto");
-    assert!(
-        harness
-            .query_all_by_label("Gelöschtes Konto")
-            .all(|n| n.accesskit_node().role() != Role::Button)
-    );
+    harness.get_by_role_and_label(Role::Button, "Gelöschtes Konto");
     assert!(harness.query_by_label_contains("Profil von").is_none());
     // No composer to write in.
     assert!(harness.query_by_label_contains("Nachricht an").is_none());

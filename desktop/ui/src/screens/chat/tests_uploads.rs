@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use super::composer::Replying;
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, Reply, click, click_role_now, launcher, lena, wait_for,
-    wait_for_label, wait_until_idle, workspace,
+    ALLGEMEIN, FakeApi, HOME, Reply, click, click_role_now, launcher, wait_for, wait_for_label,
+    wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 
@@ -59,12 +59,6 @@ fn api(sent: &Arc<Sent>) -> FakeApi {
         if method == "POST" && path == format!("/channels/{ALLGEMEIN}/messages") {
             sent.messages.lock().push(body());
             return Some(Reply::error(403, "forbidden"));
-        }
-        if path == "/auth/session" {
-            return Some(Reply::json(json!({
-                "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": "0.24.0", "attachment_spoilers": true,
-            })));
         }
         let mut reply = workspace(method, path)?;
         if let Some(list) = reply

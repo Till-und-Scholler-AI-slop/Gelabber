@@ -60,9 +60,6 @@ pub struct SearchState {
     /// server or all DMs, or the conversation alone. Else the choice this
     /// device remembers.
     asked_wide: Option<bool>,
-    /// The server is from before v0.24: it searches a channel for words,
-    /// newest first, and nothing else (remove in v0.25).
-    older_server: bool,
     /// Runs of blocked hits opened with "Anzeigen", by their first.
     unfolded: HashSet<Uuid>,
     request: Request,
@@ -96,7 +93,6 @@ impl SearchState {
                 text: std::mem::take(&mut self.text),
                 suggest: std::mem::take(&mut self.suggest),
                 asked_wide: self.asked_wide,
-                older_server: self.older_server,
                 ..Self::default()
             };
         }
@@ -114,16 +110,7 @@ impl SearchState {
 
     /// Reads the field's text, which can name these people.
     pub fn read(&mut self, people: &[Member]) {
-        self.wanted = if self.older_server {
-            Search::words(&self.text)
-        } else {
-            Search::read(&self.text, people)
-        };
-    }
-
-    /// Whether the field offers filters.
-    pub fn has_filters(&self) -> bool {
-        !self.older_server
+        self.wanted = Search::read(&self.text, people);
     }
 
     /// Whether the hits replace the list (typing paused with something to
@@ -159,15 +146,6 @@ impl SearchState {
             }
         }
         hits
-    }
-
-    /// The marks of a page: what the server says, or for an older one the
-    /// words themselves.
-    fn mark(&mut self, page: &SearchPage) {
-        match &page.matched {
-            Some(matched) => self.marks.extend_from_slice(matched),
-            None => self.marks = search_terms(&self.asked.q),
-        }
     }
 
     /// Writes the field from the row above the hits.
@@ -477,13 +455,13 @@ pub fn show(
     let c = theme.c;
     let t = ui.input(|i| i.time);
     let channel = place.channel;
-    let all = place.all.filter(|_| !state.older_server);
+    let all = place.all;
     let remembered = !prefs::get(ui.ctx()).search_conversation_only;
     let wide = all.is_some() && state.asked_wide.unwrap_or(remembered);
     let scope = all
         .filter(|_| wide)
         .unwrap_or(SearchScope::Channel(channel));
-    let oldest = state.oldest_first && !state.older_server;
+    let oldest = state.oldest_first;
     if t - state.changed_at < DEBOUNCE {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_secs_f64(DEBOUNCE));
@@ -502,29 +480,12 @@ pub fn show(
     if let Some(result) = poll(&mut state.request) {
         match result {
             Ok(page) => {
-                // Only words were looked for, whatever filters there are:
-                // the next frame searches for the text as it stands.
-                if page.matched.is_none() {
-                    state.older_server = true;
-                    ui.ctx().request_repaint();
-                }
-                state.marks.clear();
-                state.mark(&page);
+                state.marks.clone_from(&page.matched);
                 state.pages = vec![page];
                 state.pages_oldest = state.asked_oldest;
                 state.result = Some(Ok(()));
                 state.scroll = 0.0;
                 state.unfolded.clear();
-            }
-            // A server before v0.24 has only the channel's search, which
-            // needs words: the next frame asks for that (remove in v0.25).
-            Err(e)
-                if !state.older_server
-                    && (e.code() == "not_found" && wide
-                        || e.field("q") == Some("required") && state.asked.q.is_empty()) =>
-            {
-                state.older_server = true;
-                ui.ctx().request_repaint();
             }
             Err(e) => {
                 state.pages.clear();
@@ -538,7 +499,7 @@ pub fn show(
     if let Some(result) = poll(&mut state.more) {
         match result {
             Ok(page) => {
-                state.mark(&page);
+                state.marks.extend_from_slice(&page.matched);
                 state.pages.push(page);
                 state.more_failed = false;
             }
@@ -560,10 +521,6 @@ pub fn show(
             state.asked_wide = None;
             prefs::update(ui.ctx(), |p| p.search_conversation_only = !wide);
         }
-    } else if state.older_server {
-        let style = TextStyle::new(12.0, 400.0, 1.5);
-        let summary = Block::single(ui, texts::search_summary(), style, c.muted);
-        summary.paint(ui.painter(), pos2(left, rect.top() + 10.0 + 4.0));
     }
     let back = back_label(ui);
     let back_left = rect.right() - 20.0 - back.width() - 16.0;
@@ -576,23 +533,21 @@ pub fn show(
     if resp.clicked() {
         action = Some(SearchAction::Close);
     }
-    let mut head = switch_right.map_or(back_rect.bottom(), |_| {
+    let filters_top = switch_right.map_or(back_rect.bottom(), |_| {
         back_rect.bottom().max(rect.top() + 10.0 + SWITCH)
     });
-    if !state.older_server {
-        let at = pos2(left, head + 8.0);
-        let (bottom, then) = filter_row(ui, at, rect.right() - 20.0, &state.text, people, channel);
-        if let Some(text) = then {
-            state.write(ui, channel, text);
-        }
-        head = bottom + 10.0 + SWITCH;
-        count_and_order(
-            ui,
-            state,
-            channel,
-            (left, rect.right() - 20.0, head - SWITCH),
-        );
+    let at = pos2(left, filters_top + 8.0);
+    let (bottom, then) = filter_row(ui, at, rect.right() - 20.0, &state.text, people, channel);
+    if let Some(text) = then {
+        state.write(ui, channel, text);
     }
+    let head = bottom + 10.0 + SWITCH;
+    count_and_order(
+        ui,
+        state,
+        channel,
+        (left, rect.right() - 20.0, head - SWITCH),
+    );
     let body = Rect::from_min_max(
         pos2(rect.left() + 12.0, head + 10.0),
         pos2(rect.right() - 12.0, rect.bottom()),
@@ -880,25 +835,6 @@ fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
         })
 }
 
-/// The words of `q` a server before v0.24 finds, which does not name them:
-/// whole words, `"…"` for a phrase, `-word` to leave out, `or` between
-/// alternatives (remove in v0.25).
-fn search_terms(q: &str) -> Vec<String> {
-    let mut terms: Vec<String> = Vec::new();
-    for token in q.replace('"', " ").split_whitespace() {
-        if token.starts_with('-') || token.eq_ignore_ascii_case("or") {
-            continue;
-        }
-        for (_, word) in words(token) {
-            let word = word.to_lowercase();
-            if !terms.contains(&word) {
-                terms.push(word);
-            }
-        }
-    }
-    terms
-}
-
 /// `markMatches`: `text` in runs, `true` where one of `terms` stands as a
 /// whole word.
 pub fn mark_matches<'t>(text: &'t str, terms: &[String]) -> Vec<(&'t str, bool)> {
@@ -925,13 +861,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn search_terms_and_marks() {
-        assert_eq!(search_terms("Snacks"), ["snacks"]);
-        assert_eq!(
-            search_terms("\"Film oder\" -Spiel or Chips"),
-            ["film", "oder", "chips"]
-        );
-        assert!(search_terms("  ").is_empty());
+    fn marks_whole_words_in_any_case() {
         // The word forms the server names, whole and in any case.
         let terms = vec!["snack".to_owned(), "snacks".to_owned()];
         assert_eq!(
@@ -968,8 +898,10 @@ mod tests {
                 })
             })
             .collect();
-        serde_json::from_value(serde_json::json!({"messages": messages, "has_more": has_more}))
-            .unwrap()
+        serde_json::from_value(
+            serde_json::json!({"messages": messages, "has_more": has_more, "matched": []}),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -1007,7 +939,7 @@ mod tests {
     fn an_emptied_field_forgets_the_hits() {
         let mut s = SearchState {
             text: "Snacks".into(),
-            asked: Search::words("Snacks"),
+            asked: Search::read("Snacks", &[]),
             pages: vec![page(&[30], false)],
             result: Some(Ok(())),
             ..SearchState::default()
@@ -1028,8 +960,8 @@ mod tests {
         let client = Client::new("http://127.0.0.1:9").expect("client");
         let state = std::cell::RefCell::new(SearchState {
             text: "Snacks".into(),
-            wanted: Search::words("Snacks"),
-            asked: Search::words("Snacks"),
+            wanted: Search::read("Snacks", &[]),
+            asked: Search::read("Snacks", &[]),
             scope: Some(SearchScope::Channel(Uuid::nil())),
             pages: vec![page(&(1..=12).collect::<Vec<_>>(), false)],
             result: Some(Ok(())),
@@ -1097,7 +1029,7 @@ mod tests {
     fn a_running_page_shows_loading() {
         let client = Client::new("http://127.0.0.1:9").expect("client");
         let mut s = SearchState {
-            asked: Search::words("Snacks"),
+            asked: Search::read("Snacks", &[]),
             scope: Some(SearchScope::Channel(Uuid::nil())),
             pages: vec![page(&[30], true)],
             ..SearchState::default()

@@ -445,8 +445,6 @@ crate::strings! {
 
     // Search in a conversation, and a found message in its context.
     search_label = "Nachrichten suchen" | "Search messages";
-    /// Instead of the count, from a server before v0.24 (remove in v0.25).
-    search_summary = "Treffer in dieser Unterhaltung" | "Results in this conversation";
     /// The switch above the hits: a server's whole or the open channel.
     search_this_server = "Dieser Server" | "This server";
     search_this_channel = "Dieser Kanal" | "This channel";

@@ -13,8 +13,7 @@ use serde_json::{Value, json};
 
 use crate::app::testkit::{
     ALLGEMEIN, FakeApi, HOME, LENA, Reply, click, click_last, click_role, eventually,
-    focused_label, launcher, lena, wait_for, wait_for_label, wait_for_path, wait_until_idle,
-    workspace,
+    focused_label, launcher, wait_for, wait_for_label, wait_for_path, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::setup::Launcher;
@@ -52,11 +51,10 @@ fn forwarded(mut message: Value, origin: Value) -> Value {
 type Refuses = fn(&[(String, Value)]) -> Option<Reply>;
 
 /// Lena in #allgemein with `history`, two DMs and one with someone she
-/// blocks. `forwards`: the server says that it can forward.
+/// blocks.
 fn open(
     name: &str,
     history: Vec<Value>,
-    forwards: bool,
     refuses: Refuses,
 ) -> (TempConfig, FakeApi, Harness<'static, Launcher>, Posts) {
     let config = TempConfig::new(name);
@@ -74,10 +72,6 @@ fn open(
             .strip_prefix("/channels/")
             .and_then(|rest| rest.strip_suffix("/messages"));
         match (method, path, channel) {
-            ("GET", "/auth/session", _) => Some(Reply::json(json!({
-                "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": "0.24.0", "message_forwards": forwards,
-            }))),
             ("GET", "/dms", _) => Some(Reply::json(json!([
                 dm(DM_MIA, "Mia", false),
                 dm(DM_JONAS, "Jonas", false),
@@ -159,7 +153,7 @@ fn poll() -> Value {
 fn the_menu_offers_to_forward_what_can_be_forwarded() {
     let copy = forwarded(message(3, LENA, "Weitergesagt"), Value::Null);
     let history = vec![message(1, LENA, "Hallo"), poll(), copy];
-    let (_config, _api, mut h, _) = open("forward-menu", history, true, takes_all);
+    let (_config, _api, mut h, _) = open("forward-menu", history, takes_all);
     let items = menu(&mut h, "Hallo");
     let at = |item: &str| items.iter().position(|i| i == item);
     assert_eq!(at("Weiterleiten"), at("Antworten").map(|reply| reply + 1));
@@ -176,18 +170,10 @@ fn the_menu_offers_to_forward_what_can_be_forwarded() {
     assert!(!items.contains(&"Bearbeiten".to_owned()));
 }
 
-/// A v0.23 server knows no forwarding; remove in v0.25.
-#[test]
-fn an_older_server_offers_no_forwarding() {
-    let history = vec![message(1, LENA, "Hallo")];
-    let (_config, _api, mut h, _) = open("forward-menu-old", history, false, takes_all);
-    assert!(!menu(&mut h, "Hallo").contains(&"Weiterleiten".to_owned()));
-}
-
 #[test]
 fn a_message_goes_to_the_chosen_conversations_with_the_comment() {
     let history = vec![message(1, MIA, "Hallo")];
-    let (_config, _api, mut h, posts) = open("forward-send", history, true, takes_all);
+    let (_config, _api, mut h, posts) = open("forward-send", history, takes_all);
     forward(&mut h, "Hallo");
     assert!(h.query_by_label("Mia Hallo").is_some(), "what is forwarded");
     assert_eq!(focused_label(&h).as_deref(), Some(SEARCH));
@@ -223,7 +209,7 @@ fn a_message_goes_to_the_chosen_conversations_with_the_comment() {
 #[test]
 fn five_conversations_at_most_and_only_ones_to_write_in() {
     let history = vec![message(1, MIA, "Hallo")];
-    let (_config, _api, mut h, _) = open("forward-limit", history, true, takes_all);
+    let (_config, _api, mut h, _) = open("forward-limit", history, takes_all);
     forward(&mut h, "Hallo");
     assert!(option(&h, "Kurt").is_none(), "Lena blocks Kurt");
     // The one the message is in too.
@@ -253,7 +239,7 @@ fn five_conversations_at_most_and_only_ones_to_write_in() {
 fn what_failed_stays_chosen_with_its_reason() {
     let history = vec![message(1, MIA, "Hallo")];
     // #musik refuses the first copy.
-    let (_config, _api, mut h, posts) = open("forward-failed", history, true, |posts| {
+    let (_config, _api, mut h, posts) = open("forward-failed", history, |posts| {
         let first = posts.len() == 1;
         first.then(|| {
             Reply::status(
@@ -286,7 +272,7 @@ fn what_failed_stays_chosen_with_its_reason() {
 fn a_failure_after_closing_is_still_said() {
     static CLOSED: AtomicBool = AtomicBool::new(false);
     let history = vec![message(1, MIA, "Hallo")];
-    let (_config, _api, mut h, _) = open("forward-closed", history, true, |_| {
+    let (_config, _api, mut h, _) = open("forward-closed", history, |_| {
         eventually("the dialog closes", || CLOSED.load(Ordering::SeqCst));
         Some(Reply::error(403, "forbidden"))
     });
@@ -315,7 +301,7 @@ fn a_forwarded_message_says_where_it_is_from_to_whoever_sees_it_there() {
         ),
         forwarded(message(3, MIA, "Von irgendwo"), Value::Null),
     ];
-    let (_config, _api, mut h, _) = open("forward-label", history, true, takes_all);
+    let (_config, _api, mut h, _) = open("forward-label", history, takes_all);
     let labels: Vec<String> = h
         .query_all_by_role(Role::Label)
         .filter_map(|n| n.value())
@@ -342,7 +328,7 @@ fn a_forwarded_message_says_where_it_is_from_to_whoever_sees_it_there() {
 fn the_up_key_skips_a_forwarded_message() {
     let copy = forwarded(message(2, LENA, "Weitergesagt"), Value::Null);
     let history = vec![message(1, LENA, "Selbst geschrieben"), copy];
-    let (_config, _api, mut h, _) = open("forward-up", history, true, takes_all);
+    let (_config, _api, mut h, _) = open("forward-up", history, takes_all);
     click(&mut h, "Nachricht an #allgemein");
     h.run_steps(2);
     h.key_press(Key::ArrowUp);
