@@ -32,6 +32,12 @@ pub fn narrow(ctx: &egui::Context) -> bool {
     ctx.content_rect().width() < 1024.0
 }
 
+/// The button that ends the own Live has room for its word beside the
+/// avatars and every other control (room.css, `max-width: 1279px`).
+fn room_to_end_in_words(ctx: &egui::Context) -> bool {
+    ctx.content_rect().width() >= 1280.0
+}
+
 /// The bar's height for `width`: the dock's 56px, or taller with a notice
 /// in its own row under the controls (`.voice-session-dock` gap 6).
 pub fn height(ui: &Ui, app: &AppCtx, width: f32) -> f32 {
@@ -325,7 +331,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             &mut x,
             cy,
             Icon::Stop,
-            (!narrow).then_some(texts::live_end_short()),
+            room_to_end_in_words(ui.ctx()).then_some(texts::live_end_short()),
             false,
             Tone::Plain,
             texts::live_end(),
@@ -573,8 +579,28 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     }
     let controls_left = x + 4.0;
 
-    // Status head: flex 0 1 340px.
-    let head_w = 340.0_f32.min(controls_left - 6.0 - left).max(96.0);
+    let list = people(app, &state, server, channel);
+    let mut shown: Vec<&InCall> = list
+        .iter()
+        .filter(|p| p.speaking)
+        .chain(list.iter().filter(|p| !p.speaking))
+        .take(SHOWN)
+        .collect();
+    shown.sort_by_cached_key(|p| gelabber_client::store::collation_key(&p.name));
+    let more = list.len() - shown.len();
+    let more_block = (more > 0)
+        .then(|| Block::single(ui, &format!("+{more}"), text::META.weight(600.0), c.muted));
+    let people_w = if shown.is_empty() {
+        0.0
+    } else {
+        let avatars_w = shown.len() as f32 * 24.0 - (shown.len() as f32 - 1.0) * 5.0;
+        6.0 + avatars_w + more_block.as_ref().map_or(0.0, |b| 4.0 + b.width()) + 6.0
+    };
+
+    // Status head: flex 0 1 340px; it gives way to the people, who keep
+    // their width.
+    let head_room = controls_left - 6.0 - people_w - 6.0 - left;
+    let head_w = 340.0_f32.min(head_room).max(96.0);
     let head = Rect::from_min_size(pos2(left, cy - 18.0), vec2(head_w, 36.0));
     status(
         ui,
@@ -588,24 +614,11 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     );
 
     // People in the middle (auto margins between head and controls).
-    let list = people(app, &state, server, channel);
-    if !list.is_empty() {
-        let mut shown: Vec<&InCall> = list
-            .iter()
-            .filter(|p| p.speaking)
-            .chain(list.iter().filter(|p| !p.speaking))
-            .take(SHOWN)
-            .collect();
-        shown.sort_by_cached_key(|p| gelabber_client::store::collation_key(&p.name));
-        let more = list.len() - shown.len();
-        let more_block = (more > 0)
-            .then(|| Block::single(ui, &format!("+{more}"), text::META.weight(600.0), c.muted));
-        let avatars_w = shown.len() as f32 * 24.0 - (shown.len() as f32 - 1.0) * 5.0;
-        let w = 6.0 + avatars_w + more_block.as_ref().map_or(0.0, |b| 4.0 + b.width()) + 6.0;
+    if !shown.is_empty() {
         let start = head.right() + 6.0;
         let end = controls_left - 6.0;
-        let x0 = start + ((end - start) - w).max(0.0) / 2.0;
-        let button = Rect::from_min_size(pos2(x0, cy - 18.0), vec2(w, 36.0));
+        let x0 = start + ((end - start) - people_w).max(0.0) / 2.0;
+        let button = Rect::from_min_size(pos2(x0, cy - 18.0), vec2(people_w, 36.0));
         let names: Vec<String> = list.iter().map(|p| p.name.clone()).collect();
         let names = names.join(", ");
         let response = common::click(ui, button, Id::unique("gelabber-call-people"));

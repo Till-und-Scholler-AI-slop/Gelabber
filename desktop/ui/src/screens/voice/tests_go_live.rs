@@ -425,6 +425,27 @@ fn the_pill_of_the_own_live_opens_the_call() {
     assert_eq!(call.join_attempts(), 0);
 }
 
+/// The button that ends the Live takes no room from the others: in a narrow
+/// window the connection's words give way, not the microphone.
+#[test]
+fn the_bar_while_live_fits_a_narrow_window() {
+    let _config = TempConfig::new("go-live-narrow");
+    let api = home(true, Arc::new(AtomicBool::new(true)));
+    let (mut h, call) = open(&api, LENA, true);
+    call.set_state(in_lounge(true));
+    for width in [1280.0, 1024.0, 820.0] {
+        h.set_size(vec2(width, 700.0));
+        h.run_steps(4);
+        let people = h.get_by_label_contains("Im Anruf").rect();
+        let controls = ["Stummschalten", "Taubschalten", GO_LIVE, END, "Verlassen"]
+            .map(|label| h.get_by_label(label).rect());
+        assert!(people.right() <= controls[0].left(), "{width}: {people:?}");
+        for pair in controls.windows(2) {
+            assert!(pair[0].right() <= pair[1].left(), "{width}: {pair:?}");
+        }
+    }
+}
+
 fn in_lounge(live: bool) -> CallState {
     CallState {
         status: CallStatus::Connected,

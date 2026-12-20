@@ -83,6 +83,9 @@ struct Pill {
     width: f32,
 }
 
+/// The least width of the pill's link.
+const LINK_MIN: f32 = 20.0;
+
 /// What the hint offers for one channel with a Live.
 #[derive(Clone, Copy)]
 enum Action {
@@ -158,17 +161,14 @@ fn measure(ui: &Ui, app: &AppCtx, server: Uuid, max_width: f32) -> Option<Pill> 
     } else {
         who
     };
+    let bare = 1.0 + 6.0 + badge.width() + 12.0 + 8.0 + 4.0 + 1.0;
+    let action_w = |b: &Block| 8.0 + b.width() + 20.0;
+    // Without room for "Zum Live" the link alone opens the same page.
     let action = action_of(ui.ctx(), app, server, first, allowed, joined)
-        .map(|a| (a, Block::single(ui, a.label(), style.weight(650.0), c.text)));
-    let fixed = 1.0
-        + 6.0
-        + badge.width()
-        + 12.0
-        + 8.0
-        + action.as_ref().map_or(0.0, |(_, b)| 8.0 + b.width() + 20.0)
-        + 4.0
-        + 1.0;
-    let link_max = (max_width - fixed).max(20.0);
+        .map(|a| (a, Block::single(ui, a.label(), style.weight(650.0), c.text)))
+        .filter(|(a, b)| !matches!(a, Action::ToOwn) || bare + action_w(b) + LINK_MIN <= max_width);
+    let fixed = bare + action.as_ref().map_or(0.0, |(_, b)| action_w(b));
+    let link_max = (max_width - fixed).max(LINK_MIN);
     let link = common::line(ui, &link_text, style, c.text, link_max);
     let width = fixed + link.width();
     Some(Pill {

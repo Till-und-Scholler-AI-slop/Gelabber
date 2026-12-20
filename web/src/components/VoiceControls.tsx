@@ -573,7 +573,10 @@ function LiveControl({
             className={BUTTON}
           >
             <StopIcon size={17} />
-            <span className="voice-control-text" aria-hidden="true">
+            <span
+              className="voice-control-text voice-control-end-text"
+              aria-hidden="true"
+            >
               {t("live.endShort")}
             </span>
           </button>
