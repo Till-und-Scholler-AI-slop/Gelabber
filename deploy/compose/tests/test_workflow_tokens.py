@@ -44,6 +44,7 @@ class PullRequestTokens(unittest.TestCase):
     def test_the_walk_finds_ci_and_what_it_calls(self):
         self.assertEqual(set(pull_request_workflows()),
                          {'ci.yml', 'e2e-extended.yml', 'desktop-native.yml', 'desktop-arch-repo.yml',
+                          'desktop-flatpak.yml',
                           'minio-images.yml', 'mutation-web.yml'})
 
     def test_untrusted_jobs_get_read_only_tokens(self):

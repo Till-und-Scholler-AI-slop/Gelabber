@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -41,8 +42,10 @@ def bash_array(pkgbuild, name):
 
 class DesktopEntry(unittest.TestCase):
     def test_the_entry_is_named_after_the_windows_app_id(self):
+        # Outside a Flatpak, whose own id test_flatpak.py checks.
         platform = (DESKTOP / 'ui/src/platform/mod.rs').read_text()
-        app_id = re.search(r'pub const APP_ID: &str = "([^"]+)";', platform).group(1)
+        app_id = re.search(r'pub fn app_id\(\) -> &\'static str \{\n.*?\} else \{\n\s*"([^"]+)"', platform,
+                           re.S).group(1)
         entry = (NATIVE / f'{app_id}.desktop').read_text()
         self.assertIn(f'\nIcon={app_id}\n', entry)
         self.assertIn(f'\nStartupWMClass={app_id}\n', entry)
@@ -244,6 +247,170 @@ class ArchInstallScript(unittest.TestCase):
         subprocess.run(['sh', '-n', ARCH / 'install.sh'], check=True)
         self.assertTrue(self.script.startswith('#!/bin/sh\n'))
         self.assertNotIn('local ', self.script)
+
+
+def fake_command(folder, name, code):
+    path = Path(folder) / name
+    path.write_text(code)
+    path.chmod(0o755)
+
+
+# xdg-mime and update-desktop-database as their real ones write: the
+# scheme's default in $XDG_CONFIG_HOME/mimeapps.list, the cache of what each
+# entry opens next to the entries.
+XDG_MIME = r'''#!/bin/sh
+set -eu
+[ "$1" = default ]
+list="${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list"
+mkdir -p "$(dirname "$list")"
+touch "$list"
+grep -qx '\[Default Applications\]' "$list" || echo '[Default Applications]' >> "$list"
+awk -v line="$3=$2" -v key="$3=" '
+  /^\[/ { s = ($0 == "[Default Applications]") }
+  s && index($0, key) == 1 { next }
+  { print }
+  $0 == "[Default Applications]" { print line }' "$list" > "$list.new"
+mv "$list.new" "$list"
+'''
+UPDATE_DESKTOP_DATABASE = r'''#!/bin/sh
+set -eu
+cd "$1"
+{ echo '[MIME Cache]'
+  for entry in *.desktop; do
+    [ -f "$entry" ] || continue
+    sed -n 's/^MimeType=//p' "$entry" | tr ';' '\n' | sed -n "s|^\(..*\)$|\1=$entry;|p"
+  done; } > mimeinfo.cache
+'''
+
+
+def desktop_exec(value):
+    """The program of an Exec= value as the desktop entry specification
+    reads it: string escapes, then one quoted argument."""
+    value = re.sub(r'\\(.)', lambda m: {'s': ' ', 'n': '\n', 't': '\t', 'r': '\r'}.get(m.group(1), m.group(1)), value)
+    match = re.fullmatch(r'"((?:[^"\\]|\\.)*)" %U', value)
+    return re.sub(r'\\(.)', r'\1', match.group(1)).replace('%%', '%')
+
+
+class TarballInstallScript(unittest.TestCase):
+    """install.sh in the tarball (GEL-249): the launcher entry, its icon and
+    the gelabber:// scheme for the user who runs it, run in a temporary home
+    with xdg-mime and update-desktop-database on PATH."""
+    SETTINGS = '.config/io.github.till-und-scholler-ai-slop.gelabber/desktop.json'
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        # Resolved: install.sh writes the folder's physical path.
+        self.root = Path(tmp.name).resolve()
+        self.home = self.root / 'home'
+        (self.home / Path(self.SETTINGS).parent).mkdir(parents=True)
+        (self.home / self.SETTINGS).write_text('{"server": "https://example.org"}')
+        # An unpacked tarball where people put things: spaces and the
+        # characters Exec= has to escape.
+        self.unpacked = self.root / 'my apps/$x"q%\\b/gelabber-native-linux-x64'
+        self.unpacked.mkdir(parents=True)
+        shutil.copy(NATIVE / 'install.sh', self.unpacked)
+        shutil.copy(NATIVE / 'gelabber.desktop', self.unpacked)
+        shutil.copy(DESKTOP / 'packaging/icons/icon.png', self.unpacked / 'gelabber.png')
+        fake_command(self.unpacked, 'gelabber', '#!/bin/sh\n')
+        self.bin = self.root / 'bin'
+        self.bin.mkdir()
+        fake_command(self.bin, 'xdg-mime', XDG_MIME)
+        fake_command(self.bin, 'update-desktop-database', UPDATE_DESKTOP_DATABASE)
+        self.env = {'HOME': str(self.home), 'PATH': f'{self.bin}{os.pathsep}/usr/bin:/bin', 'LC_ALL': 'C'}
+
+    def install(self, *arguments, **env):
+        return subprocess.run(['sh', self.unpacked / 'install.sh', *arguments], capture_output=True, text=True,
+                              cwd=self.root, env={**self.env, **env})
+
+    def files(self, folder=None):
+        folder = folder or self.home
+        return {str(path.relative_to(folder)): path.read_bytes() for path in folder.rglob('*') if path.is_file()}
+
+    def test_it_adds_the_entry_the_icon_and_the_link_scheme(self):
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        entry = (self.home / '.local/share/applications/gelabber.desktop').read_text()
+        shipped = (NATIVE / 'gelabber.desktop').read_text()
+        value = re.search(r'^Exec=(.*)$', entry, re.M).group(1)
+        self.assertEqual(desktop_exec(value), str(self.unpacked / 'gelabber'))
+        self.assertTrue(desktop_exec(value).startswith('/'))
+        # The rest of the entry as shipped.
+        self.assertEqual(re.sub(r'^Exec=.*$', '', entry, flags=re.M), re.sub(r'^Exec=.*$', '', shipped, flags=re.M))
+        self.assertEqual((self.home / '.local/share/icons/hicolor/256x256/apps/gelabber.png').read_bytes(),
+                         (DESKTOP / 'packaging/icons/icon.png').read_bytes())
+        self.assertIn('x-scheme-handler/gelabber=gelabber.desktop\n', (self.home / '.config/mimeapps.list').read_text())
+        self.assertIn('x-scheme-handler/gelabber=gelabber.desktop;',
+                      (self.home / '.local/share/applications/mimeinfo.cache').read_text())
+
+    def test_a_second_run_changes_nothing(self):
+        self.assertEqual(self.install().returncode, 0)
+        first = self.files()
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.files(), first)
+
+    def test_remove_takes_back_everything_but_the_settings(self):
+        before = self.files()
+        self.assertEqual(self.install().returncode, 0)
+        result = self.install('--remove')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.files(), before)
+        # Folders: the settings' and the XDG data folder ~/.local/share.
+        folders = {str(path.relative_to(self.home)) for path in self.home.rglob('*') if path.is_dir()}
+        self.assertEqual(folders, {'.config', str(Path(self.SETTINGS).parent), '.local', '.local/share'})
+
+    def test_remove_keeps_other_apps_and_links(self):
+        mimeapps = self.home / '.config/mimeapps.list'
+        mimeapps.write_text('[Default Applications]\nx-scheme-handler/https=firefox.desktop\n'
+                            '[Added Associations]\nx-scheme-handler/gelabber=gelabber.desktop;other.desktop;\n')
+        self.assertEqual(self.install().returncode, 0)
+        self.assertEqual(self.install('--remove').returncode, 0)
+        self.assertEqual(mimeapps.read_text(), '[Default Applications]\nx-scheme-handler/https=firefox.desktop\n'
+                                               '[Added Associations]\nx-scheme-handler/gelabber=other.desktop;\n')
+
+    def test_it_follows_the_xdg_folders(self):
+        data, config = self.root / 'data', self.root / 'config'
+        result = self.install(XDG_DATA_HOME=str(data), XDG_CONFIG_HOME=str(config))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(self.files(data)), ['applications/gelabber.desktop', 'applications/mimeinfo.cache',
+                                                     'icons/hicolor/256x256/apps/gelabber.png'])
+        self.assertEqual(sorted(self.files(config)), ['mimeapps.list'])
+        self.assertEqual(sorted(self.files()), [self.SETTINGS])
+
+    def test_it_refuses_root(self):
+        fake_command(self.bin, 'id', '#!/bin/sh\necho 0\n')
+        result = self.install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('not as root', result.stderr)
+        self.assertEqual(sorted(self.files()), [self.SETTINGS])
+
+    def test_the_tarball_ships_it(self):
+        tar = shutil.which('tar')
+        version = subprocess.run([tar, '--version'], capture_output=True, text=True).stdout if tar else ''
+        if 'GNU tar' not in version or not shutil.which('sha256sum'):
+            prerequisites.missing('GNU tar and sha256sum')
+        # tarball.sh with stand-ins for the core's and the binary's checks.
+        native = self.root / 'repo/desktop/packaging/native'
+        native.mkdir(parents=True)
+        for name in ('tarball.sh', 'README.txt', 'gelabber.desktop', 'install.sh', 'THIRD-PARTY-NOTICES.txt'):
+            shutil.copy(NATIVE / name, native)
+        for name in ('check-core.sh', 'check-glibc.sh'):
+            fake_command(native, name, '#!/bin/sh\n')
+        (self.root / 'repo/desktop/packaging/icons').mkdir()
+        shutil.copy(DESKTOP / 'packaging/icons/icon.png', self.root / 'repo/desktop/packaging/icons')
+        fake_command(self.bin, 'strip', '#!/bin/sh\ncp "$4" "$3"\n')
+        fake_command(self.bin, 'readelf', "#!/bin/sh\necho ' 0x1d (RUNPATH) Library runpath: [$ORIGIN]'\n")
+        fake_command(self.root, 'gelabber', '#!/bin/sh\n')
+        (self.root / 'libgelabber_media.so').write_text('core')
+        result = subprocess.run(['bash', native / 'tarball.sh', '--binary', self.root / 'gelabber',
+                                 self.root / 'libgelabber_media.so', self.root / 'out'],
+                                capture_output=True, text=True, env={**os.environ, 'PATH': f'{self.bin}:{os.environ["PATH"]}'})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with tarfile.open(self.root / 'out/gelabber-native-linux-x64.tar.gz') as archive:
+            member = archive.getmember('gelabber-native-linux-x64/install.sh')
+            self.assertEqual(member.mode & 0o777, 0o755)
+            self.assertEqual(archive.extractfile(member).read(), (NATIVE / 'install.sh').read_bytes())
 
 
 class Scripts(unittest.TestCase):

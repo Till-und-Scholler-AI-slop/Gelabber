@@ -38,10 +38,11 @@ AREAS = {
                 # The packaging tests skip or fail through it (GEL-375), and
                 # read the workflows with its neighbours (GEL-431).
                 'deploy/compose/tests/prerequisites.py', 'deploy/compose/tests/workflow_data.py',
-                'deploy/compose/tests/requirements.txt',
+                'deploy/compose/tests/workflow_expressions.py', 'deploy/compose/tests/requirements.txt',
                 # The workflows that build, store and release the desktop app,
                 # and the scripts they install with.
                 CI, '.github/workflows/desktop-native.yml', '.github/workflows/desktop-arch-repo.yml',
+                '.github/workflows/desktop-flatpak.yml',
                 '.github/workflows/desktop-release.yml', '.github/workflows/desktop-caches.yml',
                 '.github/workflows/libwebrtc-store.yml', '.github/workflows/scripts/apt-install.sh',
                 '.github/workflows/scripts/rust-toolchain.sh', '.github/workflows/scripts/install-nextest.sh'),

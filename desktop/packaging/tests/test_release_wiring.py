@@ -5,9 +5,11 @@ Both uploads wait for the whole build of desktop-native.yml, the third-party
 notices included, so no release goes out with notices that are out of date.
 The pacman repository is built beside them (desktop-arch-repo.yml), so the
 Windows app does not wait for its Arch container, and it is published only
-after the tarball its PKGBUILD downloads is attached. The workflows are read
-as parsed data, with deploy/compose/tests/workflow_data.py and the PyYAML its
-requirements.txt pins."""
+after the tarball its PKGBUILD downloads is attached. The Flatpak
+(desktop-flatpak.yml) is built beside it too, and nothing else waits for it.
+The workflows are read as parsed data, with deploy/compose/tests/workflow_data.py
+and the PyYAML its requirements.txt pins; their `if:`s are evaluated with
+workflow_expressions.py."""
 import importlib.util
 import os
 from pathlib import Path
@@ -33,10 +35,13 @@ try:
     workflow_data = _module('workflow_data', ROOT / 'deploy/compose/tests/workflow_data.py')
 except ImportError:
     workflow_data = None
+expressions = _module('workflow_expressions', ROOT / 'deploy/compose/tests/workflow_expressions.py')
 
 RELEASE = 'desktop-release.yml'
 BUILD = 'desktop-native.yml'
 ARCH = 'desktop-arch-repo.yml'
+FLATPAK = 'desktop-flatpak.yml'
+PUBLISHED = 'https://till-und-scholler-ai-slop.github.io/Gelabber'
 
 
 def load(name):
@@ -232,28 +237,29 @@ class UntouchedRepository(unittest.TestCase):
     """The upgrade test adds a newer pkgrel to the repository it installs
     from; the repository that is uploaded is the one built and signed before
     it. The job's two steps run here with a repo.sh that changes a site."""
+    WORKFLOW, JOB, SCRIPT, SITE = ARCH, 'arch-repo', 'desktop/packaging/arch/repo.sh', 'site'
+    FILE, KEY = 'x86_64/gelabber.db', 'gelabber.asc'
     STEPS = ('Install, upgrade and remove like a user', 'The repository is as built')
 
     def run_steps(self, changes):
         """The exit code of the check, after a repo.sh test that writes to `changes`."""
-        arch = job(ARCH, 'arch-repo')
+        owner = job(self.WORKFLOW, self.JOB)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for name, text in {'site/x86_64/gelabber.db': 'pkgrel 1\n', 'site/gelabber.asc': 'key\n',
+            for name, text in {f'{self.SITE}/{self.FILE}': 'pkgrel 1\n', f'{self.SITE}/{self.KEY}': 'key\n',
                                'gelabber-native-linux-x64.tar.gz': '',
-                               'desktop/packaging/arch/repo.sh':
-                                   f'#!/bin/sh\nset -e\necho "pkgrel 2" >> "{changes}/x86_64/gelabber.db"\n'}.items():
+                               self.SCRIPT: f'#!/bin/sh\nset -e\necho "pkgrel 2" >> "{changes}/{self.FILE}"\n'}.items():
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text(text)
-            (root / 'desktop/packaging/arch/repo.sh').chmod(0o755)
+            (root / self.SCRIPT).chmod(0o755)
             code = None
             for name in self.STEPS:
-                result = subprocess.run(['bash', '-e', '-c', step(arch, name)['run']], cwd=root,
+                result = subprocess.run(['bash', '-e', '-c', step(owner, name)['run']], cwd=root,
                                         capture_output=True, text=True, env={**os.environ, 'LC_ALL': 'C'})
                 code = result.returncode
                 if code:
                     break
-            built = (root / 'site/x86_64/gelabber.db').read_text()
+            built = (root / self.SITE / self.FILE).read_text()
             return name, code, built
 
     def test_the_test_changes_a_copy_and_the_built_repository_goes_out(self):
@@ -262,9 +268,229 @@ class UntouchedRepository(unittest.TestCase):
         self.assertEqual((name, code, built), (self.STEPS[-1], 0, 'pkgrel 1\n'))
 
     def test_a_test_that_changes_the_built_repository_stops_the_upload(self):
-        name, code, built = self.run_steps('site')
+        name, code, built = self.run_steps(self.SITE)
         self.assertEqual((name, built), (self.STEPS[-1], 'pkgrel 1\npkgrel 2\n'))
         self.assertNotEqual(code, 0)
+
+
+class UntouchedFlatpakRepository(UntouchedRepository):
+    """The same for the Flatpak, whose update test commits a newer build."""
+    WORKFLOW, JOB, SCRIPT, SITE = FLATPAK, 'flatpak', 'desktop/packaging/flatpak/repo.sh', 'flatpak'
+    FILE, KEY = 'repo/summary', 'gelabber.flatpakref'
+    STEPS = ('Install, update and remove like a user', 'The repository is as built')
+
+
+def ancestors(name, job_id):
+    """Every job `job_id` waits for, directly or not."""
+    found, todo = set(), list(needs(name, job_id))
+    while todo:
+        current = todo.pop()
+        if current not in found:
+            found.add(current)
+            todo += needs(name, current)
+    return found
+
+
+def release_run(variables, failing=()):
+    """{job: result} of desktop-release.yml dispatched for a release with the
+    repository variables `variables`, where the jobs in `failing` fail and
+    all others that run succeed. A job runs when its `if:` holds, with
+    success() true when all it needs succeeded, as on GitHub."""
+    jobs = dict(load(RELEASE)['jobs'])
+    results, outputs = {}, {}
+    while jobs:
+        ready = [job_id for job_id, spec in jobs.items() if all(need in results for need in needs(RELEASE, job_id))]
+        if not ready:
+            raise AssertionError(f'circular needs among {sorted(jobs)}')
+        for job_id in ready:
+            spec = jobs.pop(job_id)
+            direct = needs(RELEASE, job_id)
+
+            def lookup(path, direct=direct, job_id=job_id):
+                parts = path.split('.')
+                if parts[0] == 'vars':
+                    return variables.get(parts[1], '')
+                # release.yml dispatches it on the tag.
+                if path in ('github.event_name', 'github.event.release.tag_name'):
+                    return {'github.event_name': 'workflow_dispatch', 'github.event.release.tag_name': ''}[path]
+                if parts[0] == 'needs' and parts[1] in direct and parts[2] == 'result':
+                    return results[parts[1]]
+                if parts[0] == 'needs' and parts[1] in direct and parts[2] == 'outputs':
+                    return outputs.get(parts[1], {}).get(parts[3], '')
+                raise ValueError(f'{job_id}: cannot tell {path}')
+
+            status_ok = all(results[need] == 'success' for need in direct)
+            if not expressions.condition(spec.get('if'), lookup, status_ok):
+                results[job_id] = 'skipped'
+                continue
+            results[job_id] = 'failure' if job_id in failing else 'success'
+            if job_id == 'flatpak-pages':
+                # What its step "Put the site together" says (FlatpakSite).
+                outputs[job_id] = {'flatpak': 'new' if results['flatpak'] == 'success' else 'carried'}
+    return results
+
+
+PUBLISHING = ('arch-repo-pages', 'arch-repo-publish', 'flatpak-pages', 'flatpak-publish', 'flatpak-release-asset')
+
+
+class FlatpakWiring(unittest.TestCase):
+    def test_the_flatpak_is_built_where_the_pacman_repository_is(self):
+        build, release = job(BUILD, 'flatpak'), job(RELEASE, 'flatpak')
+        self.assertEqual(build['uses'], f'./.github/workflows/{FLATPAK}')
+        # After merge only, as the pacman repository: never for pull requests.
+        self.assertEqual(build['if'], job(BUILD, 'arch-repo')['if'])
+        self.assertEqual(needs(BUILD, 'flatpak'), needs(BUILD, 'arch-repo'))
+        self.assertEqual(release['uses'], f'./.github/workflows/{FLATPAK}')
+        self.assertEqual(needs(RELEASE, 'flatpak'), {'build'})
+        self.assertEqual(release['with'], job(RELEASE, 'arch-repo')['with'])
+        # The pacman repository's key signs it.
+        self.assertEqual(release['secrets'], {'ARCH_REPO_GPG_KEY': '${{ secrets.ARCH_REPO_GPG_KEY }}'})
+
+    def test_the_flatpak_job_builds_once_and_installs_like_a_user(self):
+        flatpak = job(FLATPAK, 'flatpak')
+        self.assertEqual(artifacts(flatpak, 'download'), ['gelabber-native-linux-x64'])
+        runs = scripts(flatpak)
+        self.assertEqual(runs.count('repo.sh build '), 1)
+        self.assertIn('desktop/packaging/flatpak/repo.sh build "$version" gelabber-native-linux-x64.tar.gz flatpak\n',
+                      runs)
+        self.assertIn('desktop/packaging/flatpak/repo.sh test flatpak-test gelabber-native-linux-x64.tar.gz\n',
+                      step(flatpak, 'Install, update and remove like a user')['run'])
+        self.assertEqual(artifacts(flatpak, 'upload'), ['flatpak-repo'])
+        self.assertEqual(step(flatpak, 'Upload the repository')['with']['path'], 'flatpak')
+        # bwrap needs namespaces in the container.
+        self.assertEqual(flatpak['container']['options'], '--privileged')
+        self.assertEqual(flatpak['env']['ARCH_REPO_GPG_KEY'],
+                         "${{ inputs.release_tag != '' && secrets.ARCH_REPO_GPG_KEY || '' }}")
+
+    def test_nothing_of_the_release_waits_for_the_flatpak(self):
+        self.assertIn('flatpak', load(RELEASE)['jobs'])
+        for job_id in ('mark-latest', 'release-asset', 'release-asset-windows', 'arch-repo', 'arch-repo-pages',
+                       'arch-repo-publish', 'libwebrtc-store'):
+            with self.subTest(job=job_id):
+                self.assertNotIn('flatpak', ancestors(RELEASE, job_id))
+
+    def test_with_flatpak_publish_off_a_failed_flatpak_changes_nothing_else(self):
+        for variables in ({'ARCH_REPO_PUBLISH': 'true'}, {}):
+            with self.subTest(variables=variables):
+                built = release_run(variables)
+                failed = release_run(variables, failing={'flatpak'})
+                self.assertEqual(failed.pop('flatpak'), 'failure')
+                built.pop('flatpak')
+                self.assertEqual(failed, built)
+                ran = {job_id for job_id in PUBLISHING if built[job_id] != 'skipped'}
+                expected = {'arch-repo-pages', 'arch-repo-publish'} if variables else set()
+                self.assertEqual(ran, expected)
+                self.assertEqual(built['mark-latest'], 'success')
+
+    def test_with_flatpak_publish_on_the_site_carries_both(self):
+        on = {'ARCH_REPO_PUBLISH': 'true', 'FLATPAK_PUBLISH': 'true'}
+        for failing, expected in (
+                # A new Flatpak: published, and its .flatpakref goes to the release.
+                ((), {'flatpak-pages', 'flatpak-publish', 'flatpak-release-asset'}),
+                # The published one carried over: the pacman repository still goes out.
+                ({'flatpak'}, {'flatpak-pages', 'flatpak-publish'}),
+                # Without the pacman repository nothing is published.
+                ({'arch-repo'}, set()),
+                ({'release-asset'}, set()),
+                ({'flatpak-publish'}, {'flatpak-pages', 'flatpak-publish'})):
+            with self.subTest(failing=failing):
+                results = release_run(on, failing=set(failing))
+                self.assertEqual({job_id for job_id in PUBLISHING if results[job_id] != 'skipped'}, expected)
+        # The pacman repository's own publication needs ARCH_REPO_PUBLISH as before.
+        results = release_run({'FLATPAK_PUBLISH': 'true'})
+        self.assertEqual({job_id for job_id in PUBLISHING if results[job_id] != 'skipped'}, set())
+
+    def test_the_flatpak_pages_artifact_is_uploaded_a_job_before_the_deployment(self):
+        self.assertEqual(needs(RELEASE, 'flatpak-pages'), {'arch-repo', 'release-asset', 'flatpak'})
+        uses = lambda job_id: [s.get('uses', '') for s in job(RELEASE, job_id)['steps']]
+        self.assertTrue(any(u.startswith('actions/upload-pages-artifact@') for u in uses('flatpak-pages')))
+        self.assertFalse(any('upload-pages-artifact' in u for u in uses('flatpak-publish')))
+        self.assertEqual([s.get('with', {}).get('artifact_name') for s in job(RELEASE, 'flatpak-publish')['steps']],
+                         ['${{ needs.flatpak-pages.outputs.artifact }}'])
+        self.assertEqual(job(RELEASE, 'flatpak-publish')['environment']['name'], 'github-pages')
+
+    def test_only_the_published_flatpak_attaches_its_ref(self):
+        uploads = {job_id: scripts(spec).split('gh release upload', 1)[1] for job_id, spec in load(RELEASE)['jobs'].items()
+                   if 'gh release upload' in scripts(spec)}
+        self.assertEqual([job_id for job_id, upload in uploads.items() if '.flatpakref' in upload],
+                         ['flatpak-release-asset'])
+        asset = job(RELEASE, 'flatpak-release-asset')
+        self.assertEqual(artifacts(asset, 'download'), ['flatpak-repo'])
+        self.assertIn(f"grep -qx 'Url={PUBLISHED}/flatpak/repo/' flatpak/gelabber.flatpakref",
+                      scripts(asset))
+        self.assertIn('gh release upload "$TAG" flatpak/gelabber.flatpakref', scripts(asset))
+
+
+class FlatpakSite(unittest.TestCase):
+    """flatpak-pages' steps "Put the site together" and "The pacman repository
+    is as built", run on stand-in artifacts with a repo.sh that records its
+    carry-over."""
+    PACMAN = {'x86_64/gelabber.db': 'db', 'gelabber.asc': 'key', 'install.sh': '#!/bin/sh\n',
+              'native/PKGBUILD': 'pkgbuild'}
+
+    def run_steps(self, result, carried=True, change=None, pacman=None):
+        spec = job(RELEASE, 'flatpak-pages')
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        files = {**{f'arch/{name}': text for name, text in (pacman or self.PACMAN).items()},
+                 'flatpak-new/repo/summary': 'new', 'flatpak-new/gelabber.flatpakref': 'ref'}
+        for name, text in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text)
+        script = root / 'desktop/packaging/flatpak/repo.sh'
+        script.parent.mkdir(parents=True)
+        made = 'mkdir -p "$3/repo" && echo old > "$3/repo/summary"\n' if carried else ''
+        script.write_text(f'#!/bin/sh\necho "$*" > "{root}/carry-over"\n{made}{change or ""}')
+        script.chmod(0o755)
+        output = root / 'output'
+        output.write_text('')
+        env = {**os.environ, 'FLATPAK': result, 'GITHUB_OUTPUT': str(output), 'LC_ALL': 'C'}
+        codes = []
+        for name in ('Put the site together', 'The pacman repository is as built'):
+            run = subprocess.run(['bash', '-e', '-c', step(spec, name)['run']], cwd=root, env=env,
+                                 capture_output=True, text=True)
+            codes.append(run.returncode)
+            if run.returncode:
+                break
+        state = dict(line.split('=', 1) for line in output.read_text().splitlines())
+        site = {str(p.relative_to(root / 'site')): p.read_text() for p in (root / 'site').rglob('*') if p.is_file()} \
+            if (root / 'site').exists() else {}
+        carry = (root / 'carry-over').read_text() if (root / 'carry-over').exists() else None
+        return codes, state.get('flatpak'), site, carry
+
+    def test_a_new_flatpak_goes_under_flatpak(self):
+        codes, state, site, carry = self.run_steps('success')
+        self.assertEqual((codes, state, carry), ([0, 0], 'new', None))
+        self.assertEqual(site, {**self.PACMAN, 'flatpak/repo/summary': 'new', 'flatpak/gelabber.flatpakref': 'ref'})
+
+    def test_without_a_new_flatpak_the_published_one_is_carried_over(self):
+        for result in ('failure', 'skipped', 'cancelled'):
+            with self.subTest(result=result):
+                codes, state, site, carry = self.run_steps(result)
+                self.assertEqual((codes, state), ([0, 0], 'carried'))
+                self.assertEqual(carry, f'carry-over {PUBLISHED}/flatpak site/flatpak\n')
+                self.assertEqual(site, {**self.PACMAN, 'flatpak/repo/summary': 'old\n'})
+
+    def test_with_nothing_published_yet_the_site_has_no_flatpak(self):
+        codes, state, site, _ = self.run_steps('failure', carried=False)
+        self.assertEqual((codes, state, site), ([0, 0], 'none', self.PACMAN))
+
+    def test_a_changed_pacman_file_stops_the_publication(self):
+        for change in ('echo changed > site/install.sh\n', 'echo new > site/x86_64/other.pkg.tar.zst\n',
+                       'rm site/gelabber.asc\n'):
+            with self.subTest(change=change):
+                codes, _, _, _ = self.run_steps('failure', change=change)
+                self.assertEqual(codes[0], 0)
+                self.assertNotEqual(codes[-1], 0)
+
+    def test_a_pacman_repository_with_a_flatpak_folder_is_refused(self):
+        codes, _, _, _ = self.run_steps('success', pacman={**self.PACMAN, 'flatpak/x': 'x'})
+        self.assertNotEqual(codes, [0, 0])
+
+    def test_the_carried_address_is_the_one_repo_sh_publishes(self):
+        script = (ROOT / 'desktop/packaging/flatpak/repo.sh').read_text()
+        self.assertIn(f'\npublished={PUBLISHED}/flatpak\n', script)
 
 
 class LintPins(unittest.TestCase):

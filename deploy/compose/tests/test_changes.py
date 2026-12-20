@@ -63,6 +63,7 @@ class Areas(unittest.TestCase):
                 ('.github/workflows/desktop-release.yml', {'desktop', 'deploy'}),
                 ('.github/workflows/desktop-caches.yml', {'desktop', 'deploy'}),
                 ('.github/workflows/desktop-arch-repo.yml', {'desktop', 'deploy'}),
+                ('.github/workflows/desktop-flatpak.yml', {'desktop', 'deploy'}),
                 ('.github/workflows/libwebrtc-store.yml', {'desktop', 'deploy'}),
                 ('.github/workflows/scripts/apt-install.sh', {'desktop', 'desktop-core', 'deploy'}),
                 # The rust job picks and checks the upgrade test's release with them (GEL-444).
@@ -113,7 +114,7 @@ class Areas(unittest.TestCase):
         # test_e2e_faults_steps.py (web/Dockerfile), generate-emoji-data.py
         # --check, landingImage.test.mjs, the desktop app's members' notes
         # (whats_new.rs) and code colours (code_tokens.rs) and the packaging tests
-        # (prerequisites.py, workflow_data.py and its PyYAML). Also the
+        # (prerequisites.py, workflow_data.py and its PyYAML, workflow_expressions.py). Also the
         # deployment tests' own inputs outside deploy/: the Claude Code hooks,
         # both versions, the backend's build.
         for path, area in (('.claude/hooks/fast_checks.py', 'deploy'),
@@ -127,6 +128,7 @@ class Areas(unittest.TestCase):
                            ('docs/design/v0.10/landing-preview-en.png', 'web'),
                            ('deploy/compose/tests/prerequisites.py', 'desktop'),
                            ('deploy/compose/tests/workflow_data.py', 'desktop'),
+                           ('deploy/compose/tests/workflow_expressions.py', 'desktop'),
                            ('deploy/compose/tests/requirements.txt', 'desktop'),
                            ('web/src/whatsNew/notes.json', 'desktop'),
                            ('web/src/messages/codeLanguages.json', 'desktop')):
@@ -192,6 +194,7 @@ class CoreTests(unittest.TestCase):
                      'desktop/i18n/src/app.rs', 'desktop/gelabber/src/main.rs',
                      'desktop/packaging/native/smoke.sh', 'desktop/README.md',
                      '.github/workflows/desktop-release.yml', '.github/workflows/desktop-arch-repo.yml',
+                     '.github/workflows/desktop-flatpak.yml', 'desktop/packaging/flatpak/repo.sh',
                      '.github/workflows/libwebrtc-store.yml'):
             with self.subTest(path=path):
                 self.assertTrue((ROOT / path).is_file())

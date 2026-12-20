@@ -86,6 +86,7 @@ RELEASE_CHECKS = {
     ('desktop-native.yml', 'core-windows', 'Version and build settings'),
     ('desktop-native.yml', 'prebuilt', 'Sign the native update'),
     ('desktop-arch-repo.yml', 'arch-repo', 'Build package and repository'),
+    ('desktop-flatpak.yml', 'flatpak', 'Build the Flatpak and its repository'),
 }
 STUB = '#!/bin/sh\nmkdir -p site\n'
 
@@ -133,6 +134,7 @@ class ReleaseTagChecks(unittest.TestCase):
                      VERSION_SH: (ROOT / VERSION_SH).read_text(),
                      'desktop/native/windows-build.env': (ROOT / 'desktop/native/windows-build.env').read_text(),
                      'desktop/packaging/arch/repo.sh': STUB, 'desktop/packaging/arch/README.md': '',
+                     'desktop/packaging/flatpak/repo.sh': STUB,
                      'bin/npx': '#!/bin/sh\n', 'bin/sha256sum': '#!/bin/sh\n'}
             for name, text in files.items():
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
