@@ -1357,7 +1357,9 @@ mod tests {
         wait_for(&mut harness, "the logout", |_| api.saw("POST /auth/logout"));
         assert!(prefs::get(&harness.ctx).sign_out_unasked);
 
-        // The next time it signs out at once.
+        // The next time the app starts it signs out at once. Before it ends
+        // it finishes writing its settings (platform/mod.rs `exit`).
+        while !crate::platform::paths::flush(std::time::Duration::from_secs(1)) {}
         let api = FakeApi::start(true, |_, _, _| None);
         let mut harness = launcher(&api, "/");
         open_menu(&mut harness);

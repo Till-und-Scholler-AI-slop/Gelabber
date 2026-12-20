@@ -262,10 +262,12 @@ describe("search across conversations", () => {
     await expect.element(scopeOf("Alle Direktnachrichten")).toBeChecked();
     await userEvent.keyboard("{Control>}f{/Control}");
     await expect.element(scopeOf("Diese Unterhaltung")).toBeChecked();
-    expect(searches).toEqual([
-      "/api/dms/messages/search",
-      "/api/channels/c1/messages/search",
-    ]);
+    await expect
+      .poll(() => searches)
+      .toEqual([
+        "/api/dms/messages/search",
+        "/api/channels/c1/messages/search",
+      ]);
   });
 
   it("asks for a shortcut's scope once, not for good", async () => {
@@ -383,12 +385,11 @@ describe("search filters", () => {
     expect(page.getByRole("option").elements()).toHaveLength(2);
     await userEvent.keyboard("{ArrowDown}{Enter}snack");
     await expect.element(field).toHaveValue("from:ben.b snack");
+    // The hits of "vo" stay until the search for the finished text answers.
+    await expect
+      .poll(() => asked.at(-1))
+      .toEqual({ sort: "newest", q: "snack", author: "p-ben" });
     await expect.element(hitOf(there)).toBeVisible();
-    expect(asked.at(-1)).toEqual({
-      sort: "newest",
-      q: "snack",
-      author: "p-ben",
-    });
     await expect
       .element(filters.getByRole("button", { name: "Von: Ben Berg" }))
       .toBeVisible();
