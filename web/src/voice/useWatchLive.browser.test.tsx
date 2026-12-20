@@ -227,11 +227,28 @@ describe("someone live in their profile (GEL-234)", () => {
     expect(watch().query()).toBeNull();
   });
 
-  it("says In Sofa for someone who is there and not live", async () => {
+  it("says In Sofa with Beitreten for someone there and not live (GEL-241)", async () => {
     useVoiceRoster.setState({ live: {} });
-    await profile();
+    const onClose = await profile();
     await expect.element(page.getByText("In Sofa")).toBeVisible();
     expect(watch().query()).toBeNull();
+    await userEvent.click(page.getByRole("button", { name: "Beitreten" }));
+    expect(onClose).toHaveBeenCalledOnce();
+    openedSofa();
+    expect(joinVoice).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ serverId: "s1", channelId: "sofa" }),
+    );
+  });
+
+  it.each([
+    ["in the same call", () => callIn("sofa"), undefined],
+    ["without the right to join", () => {}, [] as Permission[]],
+  ])("offers no Beitreten %s", async (_case, before, permissions) => {
+    useVoiceRoster.setState({ live: {} });
+    before();
+    await profile(permissions);
+    await expect.element(page.getByText("In Sofa")).toBeVisible();
+    expect(page.getByRole("button", { name: "Beitreten" }).query()).toBeNull();
   });
 });
 
