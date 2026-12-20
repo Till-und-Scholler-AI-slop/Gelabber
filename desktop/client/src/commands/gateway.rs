@@ -3,7 +3,8 @@ use crate::Client;
 use crate::api::HistoryQuery;
 use crate::gateway::{FocusClaim, Gateway, GatewayEvent, GatewayStatus};
 use crate::models::{
-    ClientFrame, EventKind, ModeState, Notifiers, PresenceStatus, ServerFrame, Topic, TypingStyle,
+    ClientFrame, EventKind, ModeState, Notifiers, PresenceStatus, ServerFrame, SigKind, Topic,
+    TypingStyle, VOICE_STATUS,
 };
 use crate::store::{Notice, PAGE_SIZE, SessionEnd};
 use futures_util::future::join_all;
@@ -179,13 +180,14 @@ impl Client {
                 self.write(|s| s.session_end_said = Some(SessionEnd::parse(&reason)));
             }
             GatewayEvent::Frame(frame) => {
-                let voice = matches!(
-                    frame,
+                let voice = match &frame {
+                    // A refused channel status leaves the seat alone.
+                    ServerFrame::Err { r, .. } => r.as_deref() != Some(VOICE_STATUS),
                     ServerFrame::Sig(_)
-                        | ServerFrame::Err { .. }
-                        | ServerFrame::VoiceMoved { .. }
-                        | ServerFrame::VoiceRemoved { .. }
-                );
+                    | ServerFrame::VoiceMoved { .. }
+                    | ServerFrame::VoiceRemoved { .. } => true,
+                    _ => false,
+                };
                 let event = voice.then(|| GatewayEvent::Frame(frame.clone()));
                 self.on_frame(frame);
                 if let Some(event) = event {
@@ -204,8 +206,25 @@ impl Client {
                 let at = self.http().server_now();
                 self.write(|s| {
                     s.live_event(&sig, now_ms, at);
-                    s.apply_sig(&sig)
+                    s.apply_sig(&sig);
+                    if sig.t == SigKind::R {
+                        s.apply_calls(sig.s, sig.calls.as_deref(), at - chrono::Utc::now());
+                    }
                 })
+            }
+            ServerFrame::VoiceStatus { s, c, text } => {
+                self.write(|st| st.apply_voice_status(s, c, text));
+            }
+            ServerFrame::Err { e, r, .. } if r.as_deref() == Some(VOICE_STATUS) => {
+                use gelabber_i18n::voice;
+                self.notify(Notice::Info(
+                    if e == "rate_limited" {
+                        voice::call_status_limited()
+                    } else {
+                        voice::call_status_refused()
+                    }
+                    .into(),
+                ));
             }
             ServerFrame::Presence { s, u, st, snap } => {
                 self.write(|state| state.apply_presence(s, u, st, snap.as_deref()));

@@ -9,7 +9,8 @@
 //! adds edit and delete for those who manage channels, a category its own
 //! entries, a server "Leute einladen" and "Server verlassen". A voice
 //! channel's menu starts with "Beitreten" for who may join it, and "Kanal
-//! öffnen" for everyone.
+//! öffnen" for everyone; then "Kanalstatus festlegen" and "Kanalstatus
+//! entfernen" for who may (GEL-162).
 //! ↑/↓/Pos1/Ende walk a menu, → and ← open and close a submenu, Esc closes
 //! the submenu first, then the menu, and focus goes back to the row.
 
@@ -18,9 +19,10 @@ use gelabber_client::{
     Category, Channel, ChannelKind, Notice, NotificationLevel, NotificationSetting, SettingScope,
     Undo,
 };
-use gelabber_i18n::{notifications, shell};
+use gelabber_i18n::{notifications, shell, voice};
 use uuid::Uuid;
 
+use super::call_status;
 use super::common::{self, paint_mid};
 use super::overlays::{self, Target, notify};
 use super::state;
@@ -165,6 +167,9 @@ enum Act {
     /// A voice channel's "Beitreten" and "Kanal öffnen".
     Join,
     OpenChannel,
+    /// The status of a voice channel's call (GEL-162).
+    SetStatus,
+    ClearStatus,
     /// A channel's address (GEL-310).
     CopyLink,
     EditChannel,
@@ -652,6 +657,17 @@ fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
             Icon::ArrowRight,
             Act::OpenChannel,
         ));
+        let rights = app.client.with_state(|s| s.status_rights(*server, ch.id));
+        if rights.set {
+            lead.push(item(voice::call_status_set(), Icon::Smile, Act::SetStatus));
+        }
+        if rights.clear {
+            lead.push(item(
+                voice::call_status_clear(),
+                Icon::Trash,
+                Act::ClearStatus,
+            ));
+        }
         lead.push(Entry::Leaf(Leaf::Separator));
         out.splice(0..0, lead);
     }
@@ -1033,6 +1049,15 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
         }
         (Owner::Channel(server, ch), Act::OpenChannel) => {
             super::channel_sidebar::open_from_menu(ctx, app, *server, ch)
+        }
+        (Owner::Channel(server, ch), Act::SetStatus) => {
+            let status = app
+                .client
+                .with_state(|s| s.call(*server, ch.id)?.status.clone());
+            call_status::open(ctx, *server, ch.id, status.as_deref());
+        }
+        (Owner::Channel(server, ch), Act::ClearStatus) => {
+            app.client.set_voice_status(*server, ch.id, "")
         }
         (Owner::Channel(server, ch), Act::CopyLink) => {
             let path = crate::route::Route::Channel(*server, ch.id).path();

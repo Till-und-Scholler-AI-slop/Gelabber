@@ -241,6 +241,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                 apply,
             },
         ),
+        Dialog::CallStatus(edit) => super::call_status::dialog(ui, app, edit),
         Dialog::NewMessage {
             picker,
             waiting,

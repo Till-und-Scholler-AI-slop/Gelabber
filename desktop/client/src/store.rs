@@ -193,6 +193,25 @@ pub struct VoiceOccupant {
     pub camera: bool,
 }
 
+/// The call in an occupied voice channel (GEL-162).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VoiceCall {
+    /// When it began, on the server's clock (ms); `None` when the server
+    /// does not know.
+    pub since: Option<i64>,
+    /// The same moment on this device's clock, fixed when the call was first
+    /// heard of, so the duration runs evenly.
+    pub started_at: Option<Timestamp>,
+    pub status: Option<String>,
+}
+
+/// What the user may do with the status of a voice channel (GEL-162).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StatusRights {
+    pub set: bool,
+    pub clear: bool,
+}
+
 /// How full a voice channel with a user limit is (GEL-158).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Occupancy {
@@ -464,6 +483,9 @@ pub struct State {
     /// (`sig t:"w"`). Per channel, as the web keeps it: the gateway sends
     /// each room's set, and one person's seats can sit in two rooms.
     pub watches: HashMap<Uuid, HashMap<Uuid, HashMap<Uuid, Vec<Uuid>>>>,
+    /// server → occupied voice channel → its call. A v0.24 server sends none
+    /// and has no entry (remove in v0.26).
+    pub calls: HashMap<Uuid, HashMap<Uuid, VoiceCall>>,
     pub voice_self: VoiceSelf,
     /// The account took its call to another device (`vm`, GEL-304) since
     /// its data loaded: a call a start would join again stays left.
@@ -1152,6 +1174,7 @@ impl State {
         self.voice.remove(&server);
         self.live.remove(&server);
         self.watches.remove(&server);
+        self.calls.remove(&server);
         if self.view.server == Some(server) {
             self.view = View::default();
         }
