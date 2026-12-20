@@ -10,6 +10,7 @@ pub mod chat;
 pub mod chips;
 pub mod diagnostics;
 pub mod dialogs;
+pub(crate) mod entry;
 pub mod floating;
 pub mod hint;
 pub mod levels;

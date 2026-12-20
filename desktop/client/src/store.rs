@@ -2,6 +2,7 @@
 //! ([`crate::Client::state`]). Only the client runtime writes it; the
 //! reducers here are pure so they are tested without a server.
 
+mod active_calls;
 mod arrivals;
 mod badges;
 mod history;
@@ -15,6 +16,7 @@ mod rings;
 mod shared;
 mod voice;
 
+pub use active_calls::{ActiveCall, ActiveRow, CallPerson, PersonCall, fresh_rows, held_rows};
 pub use arrivals::Arrivals;
 pub use history::{ChannelMessages, excerpt};
 pub use live::{LIVE_NOTICE_COOLDOWN_MS, LIVE_ROSTER_GRACE_MS, LiveStart, LiveStarts};
@@ -29,7 +31,7 @@ pub use requests::{RequestArrival, RequestKind};
 pub use rings::{OpenRing, RING_FOR, Ring};
 pub use shared::{SharedList, SharedRead};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use gelabber_i18n::{chat, dms, friends, polls, servers, shell};
@@ -558,6 +560,9 @@ pub struct State {
     /// When a server's detail was last asked for only for its names
     /// (`Client::load_server_names`).
     pub(crate) server_names_asked: HashMap<Uuid, Instant>,
+    /// Channels with a call that their server's detail did not list, for
+    /// which it was read again (`Client::load_calls`).
+    pub(crate) call_channels_asked: HashSet<Uuid>,
     /// Each read of a server's detail is numbered when it is sent; per
     /// server, the number of the read whose answer was written last. An
     /// answer to an earlier read is older than that one and is dropped.

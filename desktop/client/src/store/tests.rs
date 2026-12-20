@@ -2485,3 +2485,162 @@ fn a_ring_stays_until_it_is_over_or_the_account_is_there() {
     s.ring_over(id(12));
     assert!(names(&s, now).is_empty(), "answered");
 }
+
+// ------------------------------------------------- "Gerade aktiv" (GEL-241)
+
+/// [`calls_state`] with Bo (2) signed in and a second server (2),
+/// "Spieleabend", with the voice channel Garten (20) and the same people.
+fn two_servers_state() -> State {
+    let mut s = calls_state();
+    let mut evening = s.server_details[&id(1)].clone();
+    evening.server.id = id(2);
+    evening.server.name = "Spieleabend".into();
+    evening.channels.truncate(1);
+    evening.channels[0].id = id(20);
+    evening.channels[0].name = "Garten".into();
+    s.servers.push(evening.server.clone());
+    s.server_details.insert(id(2), evening);
+    s.session = Session::Authenticated(Box::new(
+        serde_json::from_value(serde_json::json!({
+            "id": id(2), "email": "bo@example.test", "name": "Bo", "username": "bo", "username_chosen": true,
+            "email_verified": true, "created_at": "2026-10-01T00:00:00Z",
+            "locale": "de",
+        }))
+        .unwrap(),
+    ));
+    s
+}
+
+fn seat_evening(s: &mut State, user: u128) {
+    seat(s, user, 20);
+    let moved = s.voice.get_mut(&id(1)).unwrap().remove(&id(user)).unwrap();
+    s.voice.entry(id(2)).or_default().insert(id(user), moved);
+}
+
+fn go_live(s: &mut State, server: u128, channel: u128, user: u128) {
+    s.live
+        .entry(id(server))
+        .or_default()
+        .entry(id(channel))
+        .or_default()
+        .push(id(user));
+}
+
+fn befriend(s: &mut State, user: u128) {
+    s.friends = serde_json::from_value(serde_json::json!({
+        "friends": [{"user": {"id": id(user), "name": "x", "username": "x", "avatar_url": null},
+            "since": "2026-10-01T00:00:00Z"}],
+        "incoming": [], "outgoing": []
+    }))
+    .unwrap();
+}
+
+fn block(s: &mut State, user: u128) {
+    s.blocks = serde_json::from_value(serde_json::json!([{
+        "id": id(user), "name": "x", "username": "x", "avatar_url": null,
+        "created_at": "2026-10-01T00:00:00Z"
+    }]))
+    .unwrap();
+}
+
+fn channels_of(calls: &[ActiveCall]) -> Vec<&str> {
+    calls.iter().map(|c| c.channel_name.as_str()).collect()
+}
+
+#[test]
+fn active_calls_put_a_live_first_then_a_friend_then_the_fuller_one() {
+    let mut s = two_servers_state();
+    seat(&mut s, 1, 10);
+    for user in [3, 4] {
+        seat(&mut s, user, 11);
+    }
+    seat_evening(&mut s, 5);
+    befriend(&mut s, 5);
+    assert_eq!(
+        channels_of(&s.active_calls(None)),
+        ["Garten", "Kino", "Lounge"]
+    );
+    go_live(&mut s, 1, 10, 1);
+    assert_eq!(
+        channels_of(&s.active_calls(None)),
+        ["Lounge", "Garten", "Kino"]
+    );
+}
+
+#[test]
+fn active_calls_leave_out_blocked_servers_and_unlisted_channels() {
+    let mut s = two_servers_state();
+    seat(&mut s, 1, 10);
+    seat(&mut s, 3, 99);
+    seat_evening(&mut s, 5);
+    s.servers[1].blocked = true;
+    assert_eq!(channels_of(&s.active_calls(None)), ["Lounge"]);
+    // Without the detail the row waits.
+    s.server_details.remove(&id(1));
+    assert!(s.active_calls(None).is_empty());
+}
+
+#[test]
+fn an_active_call_only_counts_blocked_people_and_watches_neither_them_nor_oneself() {
+    let mut s = two_servers_state();
+    for user in [1, 2, 3, 4, 77] {
+        seat(&mut s, user, 10);
+    }
+    for user in [2, 3, 4] {
+        go_live(&mut s, 1, 10, user);
+    }
+    block(&mut s, 3);
+    let calls = s.active_calls(None);
+    let names: Vec<&str> = calls[0].people.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Bo", "Dee", "Ada"]);
+    assert_eq!(calls[0].count, 5);
+    assert_eq!(calls[0].watch, [id(4)]);
+}
+
+/// The own seat, where the call is, before the gateway's echo.
+#[test]
+fn an_active_call_counts_the_own_seat_at_once() {
+    let mut s = two_servers_state();
+    seat(&mut s, 2, 11);
+    let calls = s.active_calls(Some((id(1), id(10))));
+    assert_eq!(channels_of(&calls), ["Lounge"]);
+    assert_eq!(calls[0].count, 1);
+}
+
+#[test]
+fn a_person_is_where_they_are_live_otherwise_in_the_first_server() {
+    let mut s = two_servers_state();
+    assert_eq!(s.person_call(id(1)), None);
+    seat(&mut s, 1, 10);
+    let here = s.voice[&id(1)][&id(1)];
+    seat_evening(&mut s, 1);
+    s.voice.get_mut(&id(1)).unwrap().insert(id(1), here);
+    let place = |s: &State| s.person_call(id(1)).map(|c| (c.channel_name, c.live));
+    assert_eq!(place(&s), Some(("Lounge".into(), false)));
+    go_live(&mut s, 2, 20, 1);
+    assert_eq!(place(&s), Some(("Garten".into(), true)));
+    block(&mut s, 1);
+    assert_eq!(place(&s), None);
+}
+
+#[test]
+fn held_rows_keep_their_places_an_ended_one_too_and_a_new_one_comes_last() {
+    let mut s = two_servers_state();
+    for user in [1, 3] {
+        seat(&mut s, user, 10);
+    }
+    seat(&mut s, 4, 11);
+    let before = fresh_rows(s.active_calls(None));
+    s.voice.get_mut(&id(1)).unwrap().retain(|u, _| *u == id(4));
+    seat_evening(&mut s, 5);
+    go_live(&mut s, 2, 20, 5);
+    let rows = held_rows(before, s.active_calls(None));
+    let shown: Vec<(&str, bool)> = rows
+        .iter()
+        .map(|row| (row.call.channel_name.as_str(), row.ended))
+        .collect();
+    assert_eq!(
+        shown,
+        [("Lounge", true), ("Kino", false), ("Garten", false)]
+    );
+}
