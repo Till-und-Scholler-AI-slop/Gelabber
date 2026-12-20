@@ -10,7 +10,8 @@
 // gives that picture the window but for the call bar, and the stage in full
 // screen gives the Raster the whole screen. In a call of two or
 // more without pictures the people fill the stage as tiles of the same
-// grid; a phone whose tiles would be too small keeps the cards. A Live is
+// grid; a phone whose tiles would be too small keeps the cards. Instead
+// they may sit in a room (Raum, RoomView), for whoever picks it. A Live is
 // watched in the room: outside it, the room only says who is live.
 //
 // GEL-180: each person shapes the stage for themselves. A camera hidden for
@@ -23,7 +24,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type CSSProperties,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -41,8 +41,6 @@ import { InviteDialog } from "../components/InviteDialog.tsx";
 import { MemberProfileDialog } from "../components/MemberProfileDialog.tsx";
 import {
   CameraIcon,
-  FocusIcon,
-  GridIcon,
   HeadsetIcon,
   HeadsetOffIcon,
   LinkIcon,
@@ -86,6 +84,8 @@ import { Participant } from "./Participant.tsx";
 import { MicrophoneTest } from "./MicrophoneTest.tsx";
 import { QuickCallSettingsButton } from "./QuickCallSettings.tsx";
 import { RingDialog } from "./RingDialog.tsx";
+import { RoomView } from "./RoomView.tsx";
+import { takeSeat } from "./roomSeat.ts";
 import { roomSummary, stageFacts } from "./roomSummary.ts";
 import { StageViewMenu } from "./StageViewMenu.tsx";
 import {
@@ -98,18 +98,22 @@ import {
   kinoRects,
   peopleStageFits,
   personTile,
+  placeStyle,
   rasterOrder,
   rasterRects,
+  roomSeats,
   stagePeople,
-  type Rect,
   type StageKind,
 } from "./stage.ts";
 import {
+  STAGE_VIEWS,
   choicesFor,
+  chooseRoom,
   chooseView,
   pinPicture,
   stageViewFor,
   useStageChoices,
+  type PictureView,
   type StageView,
 } from "./stageView.ts";
 import { useMediaSettings } from "./settings.ts";
@@ -450,7 +454,7 @@ export function VoiceRoom({
     refocus.current = false;
     (kino ? kinoExit : kinoButton).current?.focus({ preventScroll: true });
   }, [kino]);
-  const view: StageView = narrow
+  const view: PictureView = narrow
     ? "raster"
     : stageViewFor(
         choices.view,
@@ -512,18 +516,8 @@ export function VoiceRoom({
               stageSize.height,
             ),
           };
-  /** A picture's or person's place on the stage, for the stylesheet. */
-  const at = (rect: Rect | null | undefined): CSSProperties | undefined =>
-    rect
-      ? ({
-          "--stage-x": `${rect.x}px`,
-          "--stage-y": `${rect.y}px`,
-          "--stage-w": `${rect.width}px`,
-          "--stage-h": `${rect.height}px`,
-        } as CSSProperties)
-      : undefined;
   const placed = (tile: StageTile) =>
-    at(
+    placeStyle(
       tile === focus
         ? layout?.focus
         : layout?.strip[(focus ? strip : ordered).indexOf(tile)],
@@ -561,9 +555,30 @@ export function VoiceRoom({
   const rings = channel?.audio_quality !== undefined;
   const mayRing = rings && here && !preview;
   const askCompany = !rings && !staged && others.length === 0 && mayInvite;
-  // No pictures, and company: the people fill the stage, in the grid the
-  // pictures use. Alone, the card and the invite stay.
-  const peopleStage = here && !staged && occupants.length >= 2;
+  // No pictures: the people may sit in the room (GEL-205), as long as it
+  // has a seat for everyone.
+  const seats =
+    here && !staged
+      ? roomSeats(occupants.map(([id, { seat }]) => ({ id, seat })))
+      : null;
+  const roomStage = choices.room ? seats : null;
+  // Or, with company, they fill the stage in the grid the pictures use.
+  // Alone, the card and the invite stay.
+  const peopleStage =
+    here && !staged && (roomStage !== null || occupants.length >= 2);
+  /** What the header offers, beside Kino. */
+  const views: { view: StageView; offered: readonly StageView[] } | null =
+    staged
+      ? narrow
+        ? null
+        : { view, offered: ["raster", "fokus"] }
+      : seats
+        ? { view: roomStage ? "raum" : "raster", offered: ["raster", "raum"] }
+        : null;
+  const onView = (next: StageView) => {
+    if (staged && next !== "raum") chooseView(roomKey, next);
+    else chooseRoom(roomKey, next === "raum");
+  };
   const [peopleRef, peopleSize] = useBoxSize<HTMLDivElement>(peopleStage);
   const peopleRects = peopleSize
     ? rasterRects(occupants.length, peopleSize.width, peopleSize.height)
@@ -824,7 +839,7 @@ export function VoiceRoom({
               camera={null}
               strip={{ live: isLive(id), watching: watchingFocus.has(id) }}
               className="voice-stage-item is-strip"
-              style={at(layout?.strip[strip.length + index])}
+              style={placeStyle(layout?.strip[strip.length + index])}
             />
           ))}
         </ul>
@@ -866,7 +881,24 @@ export function VoiceRoom({
         ) : null
       ) : peopleStage ? (
         <div ref={peopleRef} className="voice-people">
-          {peopleCards ? (
+          {roomStage ? (
+            <RoomView
+              seats={roomStage}
+              size={peopleSize}
+              me={me}
+              person={(id, seat) => (
+                <Participant
+                  key={id}
+                  {...person(id, flagsOf.get(id) ?? noFlags)}
+                  camera={null}
+                  fill={seat ? { avatar: seat.avatar, small: true } : undefined}
+                  className={seat ? "voice-stage-item" : undefined}
+                  style={placeStyle(seat?.rect)}
+                />
+              )}
+              onTake={(seat) => takeSeat(server.id, channelId, seat)}
+            />
+          ) : peopleCards ? (
             cards
           ) : (
             <ul
@@ -884,7 +916,7 @@ export function VoiceRoom({
                     camera={null}
                     fill={personTile(rect?.height ?? 0)}
                     className="voice-stage-item"
-                    style={at(rect)}
+                    style={placeStyle(rect)}
                   />
                 );
               })}
@@ -995,36 +1027,24 @@ export function VoiceRoom({
             </button>
           )
         ) : null}
-        {staged && !narrow && !shrunk ? (
+        {views && !compact ? (
           <ChipGroup
             label={t("room.viewLabel")}
             className="voice-stage-views"
-            value={view}
-            onChange={(next) => chooseView(roomKey, next)}
-            options={[
-              {
-                value: "raster",
+            value={views.view}
+            onChange={onView}
+            options={views.offered.map((value) => {
+              const { label, Icon } = STAGE_VIEWS[value];
+              return {
+                value,
                 label: (
                   <>
-                    <GridIcon size={15} />
-                    <span className="voice-stage-label">
-                      {t("room.viewGrid")}
-                    </span>
+                    <Icon size={15} />
+                    <span className="voice-stage-label">{t(label)}</span>
                   </>
                 ),
-              },
-              {
-                value: "fokus",
-                label: (
-                  <>
-                    <FocusIcon size={15} />
-                    <span className="voice-stage-label">
-                      {t("room.viewFocus")}
-                    </span>
-                  </>
-                ),
-              },
-            ]}
+              };
+            })}
           />
         ) : null}
         {canKino && !shrunk ? (
@@ -1040,20 +1060,20 @@ export function VoiceRoom({
             <span className="voice-stage-label">{t("room.cinema")}</span>
           </button>
         ) : null}
-        {staged || ownPictureHidden ? (
+        {staged || ownPictureHidden || (views && compact) ? (
           <StageViewMenu
             views={
-              staged && shrunk
+              views && compact
                 ? {
-                    view,
-                    onView: (next) => chooseView(roomKey, next),
+                    ...views,
+                    onView,
                     onKino: canKino ? () => enterKino(true) : null,
                   }
                 : null
             }
             onFullscreen={staged && mayFullscreen() ? enterFull : null}
             kino={kino}
-            button={shrunk ? kinoButton : optionsButton}
+            button={staged && shrunk ? kinoButton : optionsButton}
           />
         ) : null}
         {actions}

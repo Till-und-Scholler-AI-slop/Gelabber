@@ -448,3 +448,34 @@ describe("the calls of a server", () => {
     expect(useVoiceRoster.getState().calls.s1).toBeUndefined();
   });
 });
+
+// GEL-205
+describe("seats in the room view", () => {
+  const seat = (userId: string) =>
+    useVoiceRoster.getState().byServer.s1?.[userId]?.seat;
+  const sig = (t: "j" | "seat", u: string, c: string, at?: number) =>
+    applyVoiceSig({ op: "sig", t, s: "s1", c, u, seat: at });
+
+  it("come with a join and the snapshot, and change with a move", () => {
+    sig("j", "u1", "voice", 2);
+    expect(seat("u1")).toBe(2);
+    sig("seat", "u1", "voice", 5);
+    expect(seat("u1")).toBe(5);
+    applyVoiceSnap("s1", [{ u: "u1", c: "voice", seat: 7 }]);
+    expect(seat("u1")).toBe(7);
+  });
+
+  it("belong to their channel", () => {
+    sig("j", "u1", "voice", 2);
+    sig("seat", "u1", "elsewhere", 5);
+    expect(seat("u1")).toBe(2);
+    applyVoiceJoin("s1", "u1", "elsewhere");
+    expect(seat("u1")).toBeUndefined();
+  });
+
+  it("are unknown on a v0.24 server", () => {
+    sig("j", "u1", "voice", 2);
+    applyVoiceSnap("s1", [{ u: "u1", c: "voice" }]);
+    expect(seat("u1")).toBeUndefined();
+  });
+});

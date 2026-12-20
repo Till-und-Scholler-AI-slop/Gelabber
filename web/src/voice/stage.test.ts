@@ -14,6 +14,9 @@ import {
   personTile,
   rasterOrder,
   rasterRects,
+  ROOM_SEATS,
+  roomRects,
+  roomSeats,
   stagePeople,
   type StageKind,
 } from "./stage.ts";
@@ -91,6 +94,73 @@ describe("raster rects", () => {
 
   it("is empty before the stage has a size", () => {
     expect(rasterRects(2, 0, 0)).toEqual([]);
+  });
+});
+
+describe("room", () => {
+  const people = (...seats: (number | undefined)[]) =>
+    seats.map((seat, index) => ({ id: `p${index}`, seat }));
+  const range = (count: number) => Array.from({ length: count }, (_, i) => i);
+
+  it("has twelve seats, and a second row for the thirteenth person", () => {
+    expect(roomSeats(people(2, 0))).toEqual([
+      "p1",
+      null,
+      "p0",
+      ...Array<null>(9).fill(null),
+    ]);
+    expect(roomSeats(people(...range(12)))).toHaveLength(12);
+    expect(roomSeats(people(...range(13)))).toHaveLength(24);
+    // Who sits in the second row keeps it while others leave.
+    expect(roomSeats(people(17))?.[17]).toBe("p0");
+  });
+
+  it("is not there unless everyone has a seat of their own", () => {
+    expect(roomSeats([])).toBeNull();
+    expect(roomSeats(people(0, undefined))).toBeNull();
+    expect(roomSeats(people(...range(24), undefined))).toBeNull();
+    expect(roomSeats(people(3, 3))).toBeNull();
+    expect(roomSeats(people(ROOM_SEATS))).toBeNull();
+  });
+
+  it("places the seats clockwise from the top around the table", () => {
+    const { table, seats } = roomRects(12, 696, 648)!;
+    expect(table).toEqual({ x: 125, y: 274, width: 446, height: 100 });
+    expect(seats[0]).toEqual({ x: 302, y: 94, width: 92, height: 148 });
+    expect(seats[2]).toEqual({ x: 502, y: 118, width: 92, height: 148 });
+    expect(seats[3]).toEqual({ x: 602, y: 250, width: 92, height: 148 });
+    expect(seats[6]).toEqual({ x: 302, y: 406, width: 92, height: 148 });
+    expect(seats[9]).toEqual({ x: 2, y: 250, width: 92, height: 148 });
+  });
+
+  it("keeps the seats of both rows on the stage and apart", () => {
+    for (const [width, height] of [
+      [696, 648],
+      [1600, 500],
+      [640, 900],
+    ] as const) {
+      const { seats } = roomRects(ROOM_SEATS, width, height)!;
+      expect(seats).toHaveLength(ROOM_SEATS);
+      for (const [index, a] of seats.entries()) {
+        expect(a.x).toBeGreaterThanOrEqual(0);
+        expect(a.y).toBeGreaterThanOrEqual(0);
+        expect(a.x + a.width).toBeLessThanOrEqual(width);
+        expect(a.y + a.height).toBeLessThanOrEqual(height);
+        for (const b of seats.slice(index + 1))
+          expect(
+            a.x + a.width <= b.x ||
+              b.x + b.width <= a.x ||
+              a.y + a.height <= b.y ||
+              b.y + b.height <= a.y,
+          ).toBe(true);
+      }
+    }
+  });
+
+  it("does not fit on a phone or a low stage", () => {
+    expect(roomRects(12, 342, 600)).toBeNull();
+    expect(roomRects(12, 900, 260)).toBeNull();
+    expect(roomRects(24, 900, 400)).toBeNull();
   });
 });
 

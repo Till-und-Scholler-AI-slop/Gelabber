@@ -15,8 +15,6 @@ import {
   CheckIcon,
   ChevronIcon,
   ExpandIcon,
-  FocusIcon,
-  GridIcon,
   MoreIcon,
   TheaterIcon,
 } from "../components/Icons.tsx";
@@ -24,27 +22,19 @@ import { Popover } from "../components/ui/Popover.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
 import { useMediaSettings } from "./settings.ts";
-import type { StageView } from "./stageView.ts";
+import { STAGE_VIEWS, type StageView } from "./stageView.ts";
 import "./room.css";
-
-const VIEWS = [
-  { view: "raster", label: "room.viewGrid", Icon: GridIcon },
-  { view: "fokus", label: "room.viewFocus", Icon: FocusIcon },
-] as const satisfies readonly {
-  view: StageView;
-  label: string;
-  Icon: typeof GridIcon;
-}[];
 
 /** The views as entries of the menu, where the header has no room for them. */
 export type StageViews = {
   view: StageView;
+  offered: readonly StageView[];
   onView: (next: StageView) => void;
   onKino: (() => void) | null;
 };
 
 /** With `views` one button "Raster ▾" (the current view) and in its menu
- * Raster and Fokus to choose from, and Kino where `onKino` is given;
+ * the offered ones to choose from, and Kino where `onKino` is given;
  * without, "…". Either way the menu goes on with the stage in full screen,
  * where `onFullscreen` is given, and what the stage leaves out. `button` is
  * the button's ref, where the focus comes back after Kino or the full
@@ -67,7 +57,7 @@ export function StageViewMenu({
   const patch = useMediaSettings((s) => s.patch);
   // Kino hides the header the menu hangs from.
   if (kino && open) setOpen(false);
-  const current = VIEWS.find((each) => each.view === views?.view) ?? VIEWS[0];
+  const current = STAGE_VIEWS[views?.view ?? "raster"];
   const name = t(current.label);
   const label = views ? t("room.viewLabel") : t("room.stageOptions");
   return (
@@ -102,29 +92,30 @@ export function StageViewMenu({
         className="voice-stage-view-popover"
       >
         <div role="none" className="voice-menu" onKeyDown={walkItems}>
-          {views
-            ? VIEWS.map((each) => (
-                <button
-                  key={each.view}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={each.view === views.view}
-                  className="voice-menu-item"
-                  onClick={() => {
-                    setOpen(false);
-                    if (each.view !== views.view) views.onView(each.view);
-                  }}
-                >
-                  <each.Icon size={17} />
-                  <span>
-                    <strong>{t(each.label)}</strong>
-                  </span>
-                  {each.view === views.view ? (
-                    <CheckIcon size={17} className="voice-stage-view-check" />
-                  ) : null}
-                </button>
-              ))
-            : null}
+          {views?.offered.map((view) => {
+            const { label, Icon } = STAGE_VIEWS[view];
+            return (
+              <button
+                key={view}
+                type="button"
+                role="menuitemradio"
+                aria-checked={view === views.view}
+                className="voice-menu-item"
+                onClick={() => {
+                  setOpen(false);
+                  if (view !== views.view) views.onView(view);
+                }}
+              >
+                <Icon size={17} />
+                <span>
+                  <strong>{t(label)}</strong>
+                </span>
+                {view === views.view ? (
+                  <CheckIcon size={17} className="voice-stage-view-check" />
+                ) : null}
+              </button>
+            );
+          })}
           {views?.onKino ? (
             <MenuAction
               Icon={TheaterIcon}

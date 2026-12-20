@@ -15,7 +15,7 @@ export type Topic = {
  * moderator muted or deafened `u` for everyone (GEL-145); only the server
  * sends them. */
 export type SigType =
-  "j" | "l" | "p" | "u" | "m" | "d" | "r" | "w" | "sm" | "sd";
+  "j" | "l" | "p" | "u" | "m" | "d" | "r" | "w" | "sm" | "sd" | "seat";
 export type TrackKind = "a" | "v" | "s" | "sa";
 
 export type VoiceEntry = {
@@ -34,6 +34,9 @@ export type VoiceEntry = {
   /** Publishes a camera (GEL-165). Absent: a v0.24 server, which does not
    * say. */
   v?: boolean;
+  /** Their seat in the room view, from 0 (GEL-205). Absent: all are taken,
+   * or a v0.24 server, which has none. */
+  seat?: number;
 };
 
 /** The call in an occupied voice channel (GEL-162): when it began, on the
@@ -62,6 +65,8 @@ export type SigClientFrame = {
   /** `t: "j"`: take the call over (GEL-304): every other device of the
    * account loses its seat. Only on the join the user chose it for. */
   x?: true;
+  /** `t: "seat"`: the seat to take in the room view (GEL-205). */
+  seat?: number;
 };
 
 /** Online, away, do not disturb (#590), offline. */
@@ -124,13 +129,16 @@ export type SigEvent = {
   replay?: boolean;
   /** `t: "w"`: every owner whose Live `u` watches in `c`; `[]` is none. */
   w?: string[];
+  /** `t: "j"` and `"seat"`: where `u` sits in the room view (GEL-205). */
+  seat?: number;
 };
 
 export type ErrFrame = {
   op: "err";
   e: string;
   /** Why, where `e` alone does not say: "channel_full" (GEL-158). On a
-   * refused `vst` "voice_status" (GEL-162): the seat is not concerned. */
+   * refused `vst` "voice_status" (GEL-162), on a refused seat of the room view
+   * "voice_seat" (GEL-205): being in the call is not concerned. */
   r?: string;
   s?: string;
   c?: string;

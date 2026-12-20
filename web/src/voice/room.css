@@ -2415,3 +2415,114 @@ html[data-reduced-motion="true"] .voice-video-tile.is-speaking::before {
 .voice-room-participant.is-speaking .voice-room-participant-status.is-watching {
   color: var(--lr-muted);
 }
+/* Raum (GEL-205): the people of the call on seats around a table, RoomView
+   places them like the tiles of the people stage. A seat is its cushion:
+   the circle around the avatar, or without a person a button. */
+.voice-table {
+  position: absolute;
+  left: var(--stage-x);
+  top: var(--stage-y);
+  width: var(--stage-w);
+  height: var(--stage-h);
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius-full);
+  background: var(--lr-surface);
+}
+.voice-seats[data-view="people"] > .voice-room-participant {
+  padding: 6px;
+  overflow: visible;
+  border: 0;
+  background: none;
+}
+.voice-seats .voice-room-avatar {
+  box-shadow: 0 0 0 7px var(--lr-selected);
+}
+.voice-seats[data-view="people"] > .is-small .voice-room-participant-text {
+  max-width: 100%;
+  margin-top: 12px;
+}
+.voice-seats[data-view="people"]
+  > .is-small
+  .voice-room-participant-text
+  strong {
+  font-size: 13px;
+}
+.voice-seat > button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--lr-radius-lg);
+  color: var(--lr-muted);
+  font: var(--lr-type-ui);
+  cursor: pointer;
+}
+.voice-seats > .voice-seat > button {
+  justify-content: center;
+}
+.voice-seat-cushion {
+  flex: none;
+  width: calc(var(--person-avatar) * 0.75);
+  aspect-ratio: 1;
+  border: 1.5px dashed var(--lr-border-strong);
+  border-radius: 50%;
+}
+.voice-seat > button:hover {
+  color: var(--lr-text);
+}
+.voice-seat > button:hover > .voice-seat-cushion {
+  border-color: var(--lr-accent);
+  background: var(--lr-selected);
+}
+/* The seats as a list: one to a row, a person with their marks and menu at
+   its end. */
+.voice-people > .voice-room-participants.voice-seat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 480px;
+}
+.voice-seat-list > .voice-room-participant,
+.voice-seat-list > .voice-seat {
+  aspect-ratio: auto;
+  height: 48px;
+}
+.voice-seat-list > .voice-room-participant {
+  flex: none;
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 0 8px 0 4px;
+  border: 0;
+  border-radius: var(--lr-radius);
+  background: none;
+}
+.voice-seat-list .voice-room-avatar {
+  width: 36px;
+}
+.voice-seat-list .voice-room-avatar > .gel-avatar {
+  font-size: 14px;
+}
+.voice-seat-list .voice-room-connection {
+  display: none;
+}
+.voice-seat-list .voice-room-participant-text {
+  flex: 1;
+  align-items: flex-start;
+  margin: 0;
+  text-align: left;
+}
+.voice-seat-list
+  > .voice-room-participant:not(.has-video)
+  > .voice-room-participant-marks,
+.voice-seat-list > .voice-room-participant > .voice-room-participant-more {
+  position: static;
+  margin: 0;
+}
+.voice-seat-list > .voice-seat > button {
+  gap: 12px;
+  padding: 0 8px 0 4px;
+}
+.voice-seat-list .voice-seat-cushion {
+  width: 36px;
+}
