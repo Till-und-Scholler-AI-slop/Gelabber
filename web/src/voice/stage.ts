@@ -1,7 +1,10 @@
 // How a room's pictures are laid out. The channel's page gives every
 // picture a tile of its own, sized to fill the stage (Raster, fitGrid), or
 // one picture the stage over a row of the others and the people (Fokus,
-// focusRects).
+// focusRects). Without pictures the people may sit on seats around a table
+// (Raum, roomRects).
+
+import type { CSSProperties } from "react";
 
 export type StageKind = "live" | "camera";
 
@@ -69,6 +72,22 @@ export function fitGrid(
 /** A tile's place on the stage, in CSS pixels from its top left corner. */
 export type Rect = { x: number; y: number; width: number; height: number };
 
+/** A place on the stage, for the stylesheet. */
+export function placeStyle(
+  rect: Rect | null | undefined,
+): StagePlace | undefined {
+  return rect
+    ? {
+        "--stage-x": `${rect.x}px`,
+        "--stage-y": `${rect.y}px`,
+        "--stage-w": `${rect.width}px`,
+        "--stage-h": `${rect.height}px`,
+      }
+    : undefined;
+}
+type StagePlace = CSSProperties &
+  Record<`--stage-${"x" | "y" | "w" | "h"}`, string>;
+
 /** The space between tiles on the stage. */
 export const STAGE_GAP = 12;
 
@@ -135,6 +154,93 @@ export function peopleStageFits(rects: readonly Rect[]): boolean {
     (first.width >= PERSON_TILE.phoneFloor &&
       first.height >= PERSON_TILE.phoneFloor)
   );
+}
+
+/** Raum (GEL-205): twelve seats around the table, and behind them a second
+ * row of twelve. The server gives everyone their seat. */
+export const ROOM_ROW = 12;
+export const ROOM_SEATS = 2 * ROOM_ROW;
+
+/** Who sits where, by seat; null for a free one. The second row is there
+ * when the first is too small for everyone, or someone sits in it. Null
+ * where the room cannot show everyone: more people than seats, or someone
+ * without one, as everyone is on a v0.24 server (remove in v0.26). */
+export function roomSeats(
+  people: readonly { id: string; seat: number | undefined }[],
+): (string | null)[] | null {
+  if (people.length === 0) return null;
+  const last = Math.max(people.length - 1, ...people.map((p) => p.seat ?? 0));
+  if (last >= ROOM_SEATS) return null;
+  const seats = Array<string | null>(
+    last < ROOM_ROW ? ROOM_ROW : ROOM_SEATS,
+  ).fill(null);
+  for (const { id, seat } of people) {
+    if (seat === undefined || seats[seat] !== null) return null;
+    seats[seat] = id;
+  }
+  return seats;
+}
+
+/** A seat of the room is at most `max` pixels either way. Smaller than
+ * `min` the names do not fit any more, and the seats become a list. */
+export const ROOM_SEAT = { min: 84, max: 148, gap: 8 } as const;
+/** How much the ends of a row come forward around the table, of a seat. */
+const ROOM_BOW = 0.16;
+
+/** Where the `seats` (one row or two) and the table are, both rows
+ * numbered clockwise from the top centre. Null when the stage is too
+ * small for them. */
+export function roomRects(
+  seats: number,
+  width: number,
+  height: number,
+): { table: Rect; seats: Rect[] } | null {
+  const { min, max, gap } = ROOM_SEAT;
+  const rows = seats > ROOM_ROW ? 5 : 3;
+  const w = Math.min(max, Math.floor((width - 6 * gap) / 7));
+  const h = Math.min(max, Math.floor((height - (rows - 1) * gap) / rows));
+  if (w < min || h < min) return null;
+  const left = Math.round((width - 7 * w - 6 * gap) / 2);
+  const top = Math.round((height - rows * h - (rows - 1) * gap) / 2);
+  const middle = (rows - 1) / 2;
+  const bow = Math.round(h * ROOM_BOW);
+  /** `reach`: how far from the centre the row's ends are. */
+  const at = (column: number, row: number, reach: number): Rect => ({
+    x: left + Math.round(column * (w + gap)),
+    y:
+      top +
+      row * (h + gap) +
+      Math.round(Math.sign(middle - row) * bow * ((column - 3) / reach) ** 2),
+    width: w,
+    height: h,
+  });
+  const inner = [
+    ...[3, 4, 5].map((column) => at(column, middle - 1, 2)),
+    at(6, middle, 3),
+    ...[5, 4, 3, 2, 1].map((column) => at(column, middle + 1, 2)),
+    at(0, middle, 3),
+    ...[1, 2].map((column) => at(column, middle - 1, 2)),
+  ];
+  const outer = [
+    ...[3.5, 4.5, 5.5].map((column) => at(column, 0, 2.5)),
+    ...[5.5, 4.5, 3.5, 2.5, 1.5, 0.5].map((column) => at(column, 4, 2.5)),
+    ...[0.5, 1.5, 2.5].map((column) => at(column, 0, 2.5)),
+  ];
+  const ends = Math.round(w / 4);
+  return {
+    table: {
+      x: left + w + gap + ends,
+      y: top + middle * (h + gap) + bow,
+      width: 5 * w + 4 * gap - 2 * ends,
+      height: h - 2 * bow,
+    },
+    seats: rows > 3 ? [...inner, ...outer] : inner,
+  };
+}
+
+/** The avatar on a seat this high. */
+export function seatAvatar(height: number): number {
+  return Math.max(36, Math.min(64, Math.round(height * 0.42)));
 }
 
 /** The picture that fills the stage in Fokus: the pinned one, else the

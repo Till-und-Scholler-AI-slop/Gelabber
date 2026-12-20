@@ -235,6 +235,14 @@ crate::strings! {
         | "Grid";
     room_view_focus = "Fokus"
         | "Focus";
+    room_view_room = "Raum"
+        | "Room";
+    room_seats = "Plätze im Raum"
+        | "Seats in the room";
+    room_seat_limited = "Du hast gerade zu oft den Platz gewechselt. Warte einen Moment."
+        | "You changed seats too often just now. Wait a moment.";
+    room_seat_refused = "Der Platz wurde nicht gewechselt."
+        | "Your seat was not changed.";
     room_cinema = "Kino"
         | "Cinema";
     room_cinema_title = "Kino (K)"
@@ -523,6 +531,14 @@ pub fn moderator_moved_you(channel: &str) -> String {
     match get() {
         Locale::De => format!("Ein Moderator hat dich nach {channel} verschoben."),
         Locale::En => format!("A moderator moved you to {channel}."),
+    }
+}
+
+/// A free seat of the room view (GEL-205): "Platz 4 nehmen".
+pub fn room_take_seat(seat: usize) -> String {
+    match get() {
+        Locale::De => format!("Platz {seat} nehmen"),
+        Locale::En => format!("Take seat {seat}"),
     }
 }
 

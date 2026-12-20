@@ -1683,20 +1683,19 @@ describe("voice session", () => {
     ]);
   });
 
-  // GEL-162: the refusal is about the status, not the seat.
-  it("goes on joining when the gateway refuses a channel status", () => {
-    const { emitErr, errors } = install();
-    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
-    emitErr({
-      op: "err",
-      e: "forbidden",
-      r: "voice_status",
-      s: "srv",
-      c: "voice",
-    });
-    expect(useVoice.getState().status).toBe("joined");
-    expect(errors).toEqual([]);
-  });
+  // GEL-162, GEL-205: the refusal is about the status or a seat in the
+  // room view, not the call.
+  it.each(["voice_status", "voice_seat"])(
+    "goes on joining when the gateway refuses a %s",
+    (r) => {
+      const { emitErr, errors } = install();
+      joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+      emitErr({ op: "err", e: "rate_limited", r, s: "srv", c: "voice" });
+      emitErr({ op: "err", e: "forbidden", r, s: "srv", c: "voice" });
+      expect(useVoice.getState().status).toBe("joined");
+      expect(errors).toEqual([]);
+    },
+  );
 
   // GEL-158: the channel filled up while the join was on its way.
   it("ends a join the gateway refuses for a full channel, saying so", () => {

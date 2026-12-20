@@ -204,6 +204,7 @@ pub fn occupants(
     let mut out = s.voice_occupants(server, channel);
     if let Some(me) = me {
         if here {
+            let seat = out.iter().find(|(u, _)| *u == me).and_then(|(_, o)| o.seat);
             let own = VoiceOccupant {
                 channel_id: channel,
                 muted: call.muted || call.test_muted,
@@ -211,6 +212,7 @@ pub fn occupants(
                 moderator_muted: call.moderator_muted,
                 moderator_deafened: call.moderator_deafened,
                 camera: call.camera,
+                seat,
             };
             match out.iter_mut().find(|(u, _)| *u == me) {
                 Some(entry) => entry.1 = own,
@@ -257,6 +259,8 @@ pub struct Person {
     pub camera: bool,
     /// And it is hidden here ("Kamera ausblenden", GEL-180).
     pub camera_hidden: bool,
+    /// Their seat in the room view, from 0 (GEL-205).
+    pub seat: Option<u8>,
 }
 
 impl Person {
@@ -538,6 +542,7 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
             live,
             camera,
             camera_hidden,
+            seat: flags.seat,
         });
         if !own {
             let summary_name =
@@ -673,6 +678,7 @@ mod tests {
             live: false,
             camera: true,
             camera_hidden: false,
+            seat: None,
         };
         assert_eq!(p.status(), "Spricht · Kamera an");
         p.camera_hidden = true;

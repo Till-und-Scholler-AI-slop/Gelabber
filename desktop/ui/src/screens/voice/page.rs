@@ -4,7 +4,8 @@
 //! "Beitreten" with the microphone test and the quick settings. Inside: the
 //! cards, or the stage while pictures run (Raster, Fokus, Kino with K and
 //! Esc), the people without a camera under it, and the fullscreen view. In
-//! a call of two or more without pictures the people fill the stage. In the
+//! a call of two or more without pictures the people fill the stage, or sit
+//! in the room (Raum, [`super::room_view`]) once it is picked. In the
 //! call the header carries the room's facts, the view switch, Kino and the
 //! stage's menu: the stage in full screen, and what it leaves out on this
 //! device (GEL-180).
@@ -18,10 +19,10 @@ use uuid::Uuid;
 
 use super::look::VIDEO_BG;
 use super::session::{self, Person, Picture, Room};
-use super::stage::{self, Kind, KinoKey, PicId, StageRect, Thumb, View};
+use super::stage::{self, Kind, KinoKey, PicId, StageRect, StageView, Thumb, View};
 use super::tile::{self, Place};
 use super::video::{self, Fit};
-use super::{chips, hint, quick, summary, watchers};
+use super::{chips, hint, quick, room_view, summary, watchers};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::layout;
@@ -130,8 +131,10 @@ pub(super) fn draw(ui: &mut Ui, app: &mut AppCtx, room: &Room, page: Rect) {
         let body = Rect::from_min_max(pos2(page.left(), page.top() + HEADER), page.max);
         if staged {
             stage_room(ui, app, room, body, choices, Shown::Page);
+        } else if let Some(seats) = seats_of(room).filter(|_| choices.room) {
+            people_room(ui, app, room, body, Some(&seats));
         } else if people_stage(room) {
-            people_room(ui, app, room, body);
+            people_room(ui, app, room, body, None);
         } else {
             plain_room(ui, app, room, body);
         }
@@ -145,6 +148,44 @@ pub(super) fn draw(ui: &mut Ui, app: &mut AppCtx, room: &Room, page: Rect) {
 /// pictures use. Alone, the card and the invite stay.
 pub(super) fn people_stage(room: &Room) -> bool {
     room.here && !room.staged() && room.occupants.len() >= 2
+}
+
+/// Who sits where in the room view (GEL-205), by their index among the
+/// occupants; `None` where it is not offered.
+fn seats_of(room: &Room) -> Option<Vec<Option<usize>>> {
+    if !room.here || room.staged() {
+        return None;
+    }
+    let seats: Vec<Option<u8>> = room.occupants.iter().map(|p| p.seat).collect();
+    stage::room_seats(&seats)
+}
+
+/// The views the header offers, beside Kino. A phone keeps its column of
+/// pictures (`narrow`, 640px).
+fn views_of(ctx: &egui::Context, room: &Room, choices: stage::Choices) -> Option<chips::Views> {
+    let raster = StageView::Pictures(View::Raster);
+    if room.staged() {
+        return (!narrow(ctx)).then(|| chips::Views {
+            current: StageView::Pictures(view_of(ctx, room, choices.view)),
+            offered: [raster, StageView::Pictures(View::Fokus)],
+        });
+    }
+    seats_of(room).map(|_| chips::Views {
+        current: if choices.room {
+            StageView::Raum
+        } else {
+            raster
+        },
+        offered: [raster, StageView::Raum],
+    })
+}
+
+fn choose_view(ctx: &egui::Context, room: &Room, view: StageView) {
+    let call = (room.server, room.channel);
+    match view {
+        StageView::Pictures(view) if room.staged() => stage::choose_view(ctx, call, view),
+        view => stage::choose_room(ctx, call, view == StageView::Raum),
+    }
 }
 
 /// The header's facts in the call: with pictures how many are there and
@@ -165,8 +206,8 @@ pub(super) fn facts(room: &Room) -> Option<String> {
 }
 
 /// The header (`.lr-channel-header`): the speaker and the name, in the
-/// call the room's facts after it (else the Live pill), the view switch
-/// while pictures run, Kino and the stage's menu, the members toggle at the
+/// call the room's facts after it (else the Live pill), the view switch,
+/// Kino and the stage's menu while pictures run, the members toggle at the
 /// end; gap 10.
 pub(super) fn header(
     ui: &mut Ui,
@@ -211,7 +252,8 @@ pub(super) fn header(
     };
     // A header 640 wide or less, as beside the chat, shows the view and
     // Kino as one menu named after the view (`StageViewMenu`, GEL-512).
-    let compact = rect.width() <= COMPACT_HEADER && !narrow(&ctx);
+    let compact = rect.width() <= COMPACT_HEADER;
+    let views = views_of(&ctx, room, choices);
     // Back from Kino, the focus goes to the button that offers it again,
     // where Kino's way out had it or nothing has (the chat's composer, opened
     // from Kino, keeps it).
@@ -231,14 +273,15 @@ pub(super) fn header(
     }
     // While the own picture was the only one the menu stays, as the way to
     // show it again.
-    if room.staged() || room.own_picture_hidden {
-        let views = (compact && room.staged()).then(|| chips::MenuViews {
-            current: view_of(&ctx, room, choices.view),
-            kino: can_kino,
-        });
-        let button = chips::view_menu_button(ui, end - 10.0, mid, views.map(|v| v.current));
-        match chips::view_menu(ui, button, views, room.staged()) {
-            Some(chips::ViewChoice::View(v)) => stage::choose_view(&ctx, (server, channel), v),
+    let in_menu = views.filter(|_| compact).map(|views| chips::MenuViews {
+        views,
+        kino: can_kino,
+    });
+    if room.staged() || room.own_picture_hidden || in_menu.is_some() {
+        let current = in_menu.map(|v| v.views.current);
+        let button = chips::view_menu_button(ui, end - 10.0, mid, current);
+        match chips::view_menu(ui, button, in_menu, room.staged()) {
+            Some(chips::ViewChoice::View(v)) => choose_view(&ctx, room, v),
             Some(chips::ViewChoice::Kino) => stage::set_kino(&ctx, true),
             Some(chips::ViewChoice::Fullscreen) => open_stage_fullscreen(&ctx),
             None => {}
@@ -252,17 +295,14 @@ pub(super) fn header(
         }
         end = r.left();
     }
-    // A phone keeps its column of pictures (`narrow`, 640px).
-    if room.staged() && !narrow(&ctx) && !compact {
-        let view = view_of(&ctx, room, choices.view);
-        let (frame, chosen) = chips::view_switch(ui, end - 10.0, mid, view);
+    if let Some(views) = views.filter(|_| !compact) {
+        let (frame, chosen) = chips::view_switch(ui, end - 10.0, mid, views);
         if let Some(v) = chosen {
-            stage::choose_view(&ctx, (server, channel), v);
+            choose_view(&ctx, room, v);
         }
         end = frame.left();
     }
     if room.can_ring() {
-        let compact = rect.width() <= COMPACT_HEADER;
         let (r, pressed) = chips::ring_button(ui, end - 10.0, mid, compact);
         if pressed {
             super::ring::open(&ctx, app, server, channel);
@@ -360,8 +400,15 @@ fn plain_room(ui: &mut Ui, app: &mut AppCtx, room: &Room, body: Rect) {
 }
 
 /// The people stage (`.voice-room[data-stage="people"]`): inset 20 24 24,
-/// at least 360 high, every occupant in a tile of the pictures' grid.
-fn people_room(ui: &mut Ui, app: &mut AppCtx, room: &Room, body: Rect) {
+/// at least 360 high, every occupant in a tile of the pictures' grid, or on
+/// their seat of the room (`seats`).
+fn people_room(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    room: &Room,
+    body: Rect,
+    seats: Option<&[Option<usize>]>,
+) {
     let mut inner = Rect::from_min_max(
         pos2(body.left() + 24.0, body.top() + 20.0),
         pos2(
@@ -374,15 +421,19 @@ fn people_room(ui: &mut Ui, app: &mut AppCtx, room: &Room, body: Rect) {
         left_out.paint(ui, inner.left(), cy);
         inner.max.y -= left_out.height() + 12.0;
     }
+    let mut child = ui.new_child(UiBuilder::new().max_rect(body));
+    child.set_clip_rect(body.intersect(ui.clip_rect()));
+    if let Some(seats) = seats {
+        room_view::show(&mut child, app, room, seats, inner);
+        return;
+    }
     let rects = stage::raster_rects(
         room.occupants.len(),
         inner.width().floor() as i32,
         inner.height().floor() as i32,
     );
-    let mut child = ui.new_child(UiBuilder::new().max_rect(body));
-    child.set_clip_rect(body.intersect(ui.clip_rect()));
     for (p, rect) in room.occupants.iter().zip(rects) {
-        tile::person_tile(&mut child, app, rect.on(inner.min), room.server, p);
+        tile::person_tile(&mut child, app, rect.on(inner.min), room.server, p, false);
     }
 }
 

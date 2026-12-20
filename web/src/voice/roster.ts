@@ -23,6 +23,8 @@ export type VoiceFlags = {
   modDeafened?: boolean;
   /** Their camera is on (GEL-165). Absent: no. */
   camera?: boolean;
+  /** Their seat in the room view, from 0 (GEL-205). Absent: none. */
+  seat?: number;
 };
 
 type FlagPatch = Partial<Omit<VoiceFlags, "channelId">>;
@@ -33,7 +35,8 @@ const sameFlags = (a: VoiceFlags, b: VoiceFlags) =>
   a.deafened === b.deafened &&
   (a.modMuted ?? false) === (b.modMuted ?? false) &&
   (a.modDeafened ?? false) === (b.modDeafened ?? false) &&
-  (a.camera ?? false) === (b.camera ?? false);
+  (a.camera ?? false) === (b.camera ?? false) &&
+  a.seat === b.seat;
 
 export type LiveKind = "s";
 /** What one person is live with. */
@@ -139,6 +142,9 @@ export function applyVoiceJoin(
       modDeafened: flags?.modDeafened ?? prev?.modDeafened ?? false,
       // A camera belongs to the channel it was published in.
       camera: prev?.channelId === channelId && prev.camera === true,
+      // And so does a seat.
+      seat:
+        flags?.seat ?? (prev?.channelId === channelId ? prev.seat : undefined),
     };
     if (prev && sameFlags(prev, next)) {
       return state;
@@ -272,16 +278,16 @@ export function applyVoiceDeafen(
   });
 }
 
-/** A camera in `channelId` went on or off; one in a channel they are not
- * shown in changes nothing. */
-function applyCamera(
+/** What belongs to `channelId`, a camera or a seat, changed; in a channel
+ * they are not shown in it changes nothing. */
+function patchInChannel(
   serverId: string,
   channelId: string,
   userId: string,
-  camera: boolean,
+  patch: Pick<FlagPatch, "camera" | "seat">,
 ): void {
-  const seat = voiceOf(useVoiceRoster.getState().byServer, serverId, userId);
-  if (seat?.channelId === channelId) patchFlags(serverId, userId, { camera });
+  const flags = voiceOf(useVoiceRoster.getState().byServer, serverId, userId);
+  if (flags?.channelId === channelId) patchFlags(serverId, userId, patch);
 }
 
 export function applyLiveStart(
@@ -402,6 +408,7 @@ export function applyVoiceSnap(
       // A v0.24 server leaves `v` out: what its `p` and `u` frames said
       // stays (remove in v0.26).
       camera: entry.v ?? (seat?.channelId === entry.c && seat.camera === true),
+      seat: entry.seat,
     };
   }
   // `live` keeps the order people went live in, not the snapshot's.
@@ -469,6 +476,7 @@ export function applyVoiceSig(event: SigEvent): void {
         deafened: event.d,
         modMuted: event.sm === true,
         modDeafened: event.sd === true,
+        seat: event.seat,
       });
       return;
     case "l":
@@ -488,11 +496,16 @@ export function applyVoiceSig(event: SigEvent): void {
       return;
     case "p":
       if (event.k === "s") applyLiveStart(event.s, channelId, userId, event.k);
-      if (event.k === "v") applyCamera(event.s, channelId, userId, true);
+      if (event.k === "v")
+        patchInChannel(event.s, channelId, userId, { camera: true });
       return;
     case "u":
       if (event.k === "s") applyLiveEnd(event.s, channelId, userId, event.k);
-      if (event.k === "v") applyCamera(event.s, channelId, userId, false);
+      if (event.k === "v")
+        patchInChannel(event.s, channelId, userId, { camera: false });
+      return;
+    case "seat":
+      patchInChannel(event.s, channelId, userId, { seat: event.seat });
       return;
     case "w":
       applyVoiceWatches(event.s, channelId, userId, event.w ?? []);

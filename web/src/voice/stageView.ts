@@ -4,19 +4,41 @@
 
 import { create } from "zustand";
 
+import { FocusIcon, GridIcon, RoomIcon } from "../components/Icons.tsx";
 import { useVoice } from "./voiceStore.ts";
 
-export type StageView = "raster" | "fokus";
+/** How the stage shows its pictures. */
+export type PictureView = "raster" | "fokus";
+/** Without pictures the choice is between Raster and Raum (GEL-205). */
+export type StageView = PictureView | "raum";
+
+/** The views with their names and icons, as the header offers them. */
+export const STAGE_VIEWS = {
+  raster: { label: "room.viewGrid", Icon: GridIcon },
+  fokus: { label: "room.viewFocus", Icon: FocusIcon },
+  raum: { label: "room.viewRoom", Icon: RoomIcon },
+} as const satisfies Record<
+  StageView,
+  { label: string; Icon: typeof GridIcon }
+>;
 
 type StageChoices = {
   /** `serverId/channelId` of the call the choices belong to. */
   call: string | null;
   /** Picked by hand; null follows the Lives (stageViewFor). */
-  view: StageView | null;
+  view: PictureView | null;
+  /** Raum was picked for the time without pictures (GEL-205). It outlasts
+   * the pictures in between. */
+  room: boolean;
   pinned: string | null;
 };
 
-const NONE: StageChoices = { call: null, view: null, pinned: null };
+const NONE: StageChoices = {
+  call: null,
+  view: null,
+  room: false,
+  pinned: null,
+};
 
 export const useStageChoices = create<StageChoices>(() => NONE);
 
@@ -25,11 +47,20 @@ export function choicesFor(state: StageChoices, call: string): StageChoices {
   return state.call === call ? state : NONE;
 }
 
-export function chooseView(call: string, view: StageView): void {
+export function chooseView(call: string, view: PictureView): void {
   useStageChoices.setState((state) => ({
     ...choicesFor(state, call),
     call,
     view,
+  }));
+}
+
+/** Raum or Raster while nobody shows a picture. */
+export function chooseRoom(call: string, room: boolean): void {
+  useStageChoices.setState((state) => ({
+    ...choicesFor(state, call),
+    call,
+    room,
   }));
 }
 
@@ -38,6 +69,7 @@ export function pinPicture(call: string, id: string | null): void {
   useStageChoices.setState((state) => {
     const current = choicesFor(state, call);
     return {
+      ...current,
       call,
       pinned: id,
       view: id === null ? current.view : "fokus",
@@ -47,9 +79,9 @@ export function pinPicture(call: string, id: string | null): void {
 
 /** Fokus while someone else is live, unless a view was picked by hand. */
 export function stageViewFor(
-  picked: StageView | null,
+  picked: PictureView | null,
   othersLive: boolean,
-): StageView {
+): PictureView {
   return picked ?? (othersLive ? "fokus" : "raster");
 }
 

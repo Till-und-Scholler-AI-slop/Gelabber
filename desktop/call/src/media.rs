@@ -5523,6 +5523,7 @@ mod tests {
             sm: false,
             sd: false,
             w: None,
+            seat: None,
         });
         assert_eq!(watch_frames(&sent, 1), vec![(ada, true)]);
         // Only the first answer of a seat: an echo later sends nothing.
@@ -5542,6 +5543,7 @@ mod tests {
             sm: false,
             sd: false,
             w: None,
+            seat: None,
         });
         // A marker behind it in the queue: whatever came is in by then.
         let marker = Uuid::from_u128(9);
@@ -5577,6 +5579,7 @@ mod tests {
             sm: false,
             sd: false,
             w: None,
+            seat: None,
         }
     }
 

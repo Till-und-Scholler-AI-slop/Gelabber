@@ -16,6 +16,7 @@ pub mod look;
 pub mod page;
 pub mod quick;
 pub mod ring;
+pub mod room_view;
 pub mod session;
 pub mod stage;
 pub mod summary;

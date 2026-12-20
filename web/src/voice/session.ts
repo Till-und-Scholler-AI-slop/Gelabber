@@ -167,6 +167,7 @@ import {
 
 import { keepCallIntent, takeCallIntent } from "./callIntent.ts";
 import { STATUS_REFUSED } from "./callStatus.ts";
+import { SEAT_REFUSED } from "./roomSeat.ts";
 export { retryMicrophone } from "./callMicrophone.ts";
 export type { RtpSender, VoiceDeps, VoiceGateway } from "./sessionState.ts";
 export {
@@ -777,8 +778,9 @@ const JOIN_REFUSALS: readonly ApiErrorCode[] = [
 ];
 
 function onErr(err: ErrFrame): void {
-  // About the channel's status (callStatus.ts), not the seat.
-  if (err.r === STATUS_REFUSED) return;
+  // About the channel's status (callStatus.ts) or a seat of the room view
+  // (roomSeat.ts), not the call.
+  if (err.r === STATUS_REFUSED || err.r === SEAT_REFUSED) return;
   const pending = voice.awaitingJoin;
   const refusal = JOIN_REFUSALS.find((code) => code === err.e);
   if (

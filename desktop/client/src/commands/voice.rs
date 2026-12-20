@@ -41,6 +41,7 @@ impl Client {
                     on: None,
                     o: None,
                     x: false,
+                    seat: None,
                 });
             }
             let me = this.with_state(|s| s.me().map(|u| u.id));
@@ -70,6 +71,7 @@ impl Client {
                         sm: held.is_some_and(|o| o.moderator_muted),
                         sd: held.is_some_and(|o| o.moderator_deafened),
                         w: None,
+                        seat: None,
                     });
                 }
             });
@@ -174,6 +176,27 @@ impl Client {
         });
     }
 
+    /// Moves to a free seat of the room view (GEL-205). The server tells
+    /// everyone in the channel, or refuses it.
+    pub fn take_seat(&self, server: Uuid, channel: Uuid, seat: u8) {
+        if self.with_state(|s| s.gateway) != GatewayStatus::Open {
+            self.notify(Notice::Info(
+                gelabber_i18n::voice::room_seat_refused().into(),
+            ));
+            return;
+        }
+        self.send_frame(ClientFrame::Sig {
+            t: SigKind::Seat,
+            s: server,
+            c: channel,
+            k: None,
+            on: None,
+            o: None,
+            x: false,
+            seat: Some(seat),
+        });
+    }
+
     /// The join frame has no mute fields: `m`/`d` follow when set.
     pub(super) fn send_join_frames(&self, take_over: bool) {
         let me = self.with_state(|s| s.voice_self);
@@ -188,6 +211,7 @@ impl Client {
             on,
             o: None,
             x: take_over && t == SigKind::J,
+            seat: None,
         };
         self.send_frame(sig(SigKind::J, None));
         if self.announced_mute(&me) {
@@ -212,6 +236,7 @@ impl Client {
                 on: None,
                 o: None,
                 x: false,
+                seat: None,
             });
             let me = this.with_state(|st| st.me().map(|u| u.id));
             this.write(|st| {
@@ -236,6 +261,7 @@ impl Client {
                         sm: false,
                         sd: false,
                         w: None,
+                        seat: None,
                     });
                 }
             });
@@ -334,6 +360,7 @@ impl Client {
             on: Some(on),
             o: None,
             x: false,
+            seat: None,
         });
     }
 
@@ -352,6 +379,7 @@ impl Client {
                 on: None,
                 o: None,
                 x: false,
+                seat: None,
             });
         });
     }
@@ -377,6 +405,7 @@ impl Client {
                 on: Some(on),
                 o: Some(owner),
                 x: false,
+                seat: None,
             });
         });
     }

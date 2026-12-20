@@ -208,7 +208,7 @@ Web mirror: `web/src/ws/protocol.ts:25-44`. Unknown `op` or bad JSON →
 | `h` | `{"op":"h"}` | — | Liveness | `protocol.rs:374-375` |
 | `s` | `{"op":"s","s":"<uuid>"}`<br>`{"op":"s","s":"<uuid>","c":"<uuid>"}`<br>`{"op":"s","s":"<uuid>","c":"<uuid>","n":12,"ep":"<uuid>"}` | `s` server id (for a DM: the DM channel id); `c` channel id (optional, absent = server topic); `n` last applied seq (optional, u64); `ep` epoch of that seq (optional) | Activity | `protocol.rs:376-385`, `conn.rs:345-352,373-466` |
 | `u` | `{"op":"u","s":"<uuid>"}` / `{"op":"u","s":"<uuid>","c":"<uuid>"}` | same topic addressing; no reply | Activity | `protocol.rs:386-391` |
-| `sig` | `{"op":"sig","t":"j","s":"<srv>","c":"<voiceChan>"}`<br>`{"op":"sig","t":"l","s":…,"c":…}`<br>`{"op":"sig","t":"p","s":…,"c":…,"k":"a"}`<br>`{"op":"sig","t":"u","s":…,"c":…,"k":"s"}`<br>`{"op":"sig","t":"m","s":…,"c":…,"on":true}`<br>`{"op":"sig","t":"d","s":…,"c":…,"on":false}`<br>`{"op":"sig","t":"w","s":…,"c":…,"o":"<owner>","k":"s","on":true}` | `t` ∈ `j l p u m d w` (`r` is server-only → `bad_request`); `k` ∈ `a v s sa` required for `p`/`u`; `on` required for `m`/`d`/`w`; `o` (owner of the watched Live) required for `w`, where `k` is `s` or absent. `s`,`c`,`t` missing → `bad_request` | Activity | `protocol.rs:392-406`, `signal.rs:34-71` |
+| `sig` | `{"op":"sig","t":"j","s":"<srv>","c":"<voiceChan>"}`<br>`{"op":"sig","t":"l","s":…,"c":…}`<br>`{"op":"sig","t":"p","s":…,"c":…,"k":"a"}`<br>`{"op":"sig","t":"u","s":…,"c":…,"k":"s"}`<br>`{"op":"sig","t":"m","s":…,"c":…,"on":true}`<br>`{"op":"sig","t":"d","s":…,"c":…,"on":false}`<br>`{"op":"sig","t":"w","s":…,"c":…,"o":"<owner>","k":"s","on":true}`<br>`{"op":"sig","t":"seat","s":…,"c":…,"seat":4}` | `t` ∈ `j l p u m d w seat` (`r` is server-only → `bad_request`); `k` ∈ `a v s sa` required for `p`/`u`; `on` required for `m`/`d`/`w`; `o` (owner of the watched Live) required for `w`, where `k` is `s` or absent; `seat` required for `seat` (v0.25, §5.2.5). `s`,`c`,`t` missing → `bad_request` | Activity | `protocol.rs:392-406`, `signal.rs:34-71` |
 | `f` | `{"op":"f","on":true,"c":"<chan>","n":false}` | page/app in front (focused+visible+not idle) → Web Push held back for the account. From v0.15 (GEL-125) `c` names the conversation shown (absent: none) and `n:true` says this client shows system notifications itself (the native app with them on); both feed the account's `nf`, and clients before v0.15 send only `on`. `on:true` **also counts as activity** (resets the idle timer, slides the session); `on:false` does not, and does not flip the socket to `i` | Focus | `protocol.rs:407-410`, `conn.rs:134-143` |
 | `p` | `{"op":"p"}` / `{"op":"p","st":"o"[,"a":<bool>]}` / `{"op":"p","st":"i"[,"a":<bool>]}` | absent `st` or `"o"` = active; `"i"` = this socket goes idle. `a` (v0.25, GEL-198): whether there was input or speech on this device since the last `a` (§5.2.4); clients before v0.25 leave it out, older servers ignore it | Activity / Idle | `protocol.rs:411-416`, `conn.rs:362-365` |
 | `y` | `{"op":"y","s":"<srv-or-dm>","c":"<chan>","on":true}` | typing start/stop; for DMs `s == c == dmId` | Activity | `protocol.rs:417-418`, `conn.rs:366-369,468-510` |
@@ -331,7 +331,7 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | `gap` | `{"op":"gap","s":"<uuid>",["ep":"<uuid>",]["c":"<uuid>"]}` | resume impossible / epoch changed → refetch via REST | `protocol.rs:461-468` |
 | `resync` | `{"op":"resync"}` | resubscribe everything, rediscover lists | `protocol.rs:430-431` |
 | `dm` | `{"op":"dm","c":"<dmChannelId>"}` | a DM involving this account appeared (new DM / first message); verify via REST then subscribe. From v0.10 also sent when the peer's account was deleted and the DM channel with it: the REST check then answers `404` and the DM leaves the list | `protocol.rs:432-433`, `delivery.rs:193-204` |
-| `sig` | `{"op":"sig","t":"j","s":"<srv>",["c":"<chan>",]["u":"<user>",]["k":"a",]["on":true,]["m":false,]["d":false,]["snap":[…],]["replay":true,]["w":["<owner>",…]]}` | voice presence, see §5 | `protocol.rs:469-489` |
+| `sig` | `{"op":"sig","t":"j","s":"<srv>",["c":"<chan>",]["u":"<user>",]["k":"a",]["on":true,]["m":false,]["d":false,]["snap":[…],]["replay":true,]["w":["<owner>",…],]["seat":4]}` | voice presence, see §5 | `protocol.rs:469-489` |
 | `err` | `{"op":"err","e":"not_found",["r":"channel_full",]["s":"<uuid>",]["c":"<uuid>"]}` | see §3.1. `r` (v0.25, GEL-158) says why, where `e` alone does not | `protocol.rs:490-497` |
 | `p` | update `{"op":"p","s":"<srv>","u":"<user>","st":"o"}`; snapshot `{"op":"p","s":"<srv>","snap":[{"u":"<user>","st":"i"},…]}` | `st` ∈ `o` online, `i` idle, `d` do not disturb (#590; servers before v0.14.1 send it only to sockets opened with `caps=dnd`, see §1.1), `x` offline. A client should count a letter it does not know as `o` | `protocol.rs:96-129,498-508,829-844` |
 | `y` | `{"op":"y","s":"<srv>","c":"<chan>","u":"<user>","on":true[,"st":1]}` | typing; delivered only to sockets subscribed to channel topic `c`. `st` (v0.23, GEL-81): the typist's style, `1` pulse, `2` still; absent for the default dots, on a stop and from older servers; an unknown value is the default | `protocol.rs:509-511`, `hub/fanout.rs:206-221` |
@@ -366,6 +366,7 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | `forbidden` | s, c | sig join without `join_voice` permission; sig `p` with `k:"s"`/`"sa"` without `go_live`, `k:"a"` without `speak` or where the room's "who speaks" list (`send_role_ids`) leaves the member out or while a moderator muted them (§5.2.1), `k:"v"` without `camera` (v0.19, GEL-84, GEL-92) | join abort, or Live refused (§7.3) | `signal.rs:198-232` |
 | `forbidden` with `"r":"channel_full"` | s, c | v0.25 (GEL-158): sig join to a voice channel at its `user_limit` (§5.2). The code stays `forbidden` because v0.24 clients end a join only on codes they know | join abort with "Dieser Kanal ist voll." | `signal.rs` (`reject`) |
 | any code with `"r":"voice_status"` | s, c | v0.25 (GEL-162): a `vst` was refused, the seat is not concerned: `forbidden` (neither in the channel nor, to clear, `manage_channels` or `moderate_members`), `bad_request` (more than one line or 100 characters, no voice channel), `rate_limited` (§5.2.2), `not_found` | a notice; check `r` before the code, which would otherwise end a pending join | `signal.rs` (`refusal`) |
+| `conflict` or `rate_limited` with `"r":"voice_seat"` | s, c | v0.25 (GEL-205): a `sig` `seat` was refused, being in the call is not concerned: someone sits there, or the person changed seats ten times in a minute (§5.2.4) | `conflict`: nothing, the roster shows who was faster; else a notice. Check `r` before the code | `signal.rs` (`take_seat`) |
 | `kicked` | s | this account was kicked from server `s` | leave server (§6.3) | `hub.rs:475-515`, `moderation.rs:83` |
 | `banned` | s | banned from server `s` | leave server (§6.3) | `moderation.rs:120` |
 | `timed_out` | s, c | v0.20 (GEL-113): sig join, or sig `p`, while the caller has a timeout in `s` (REST answers `403 timed_out` with `until`). | join abort with "Du hast eine Auszeit bis {Zeit}.", or the source refused | `signal.rs` (`reject`) |
@@ -505,7 +506,7 @@ Client hardening (keep it): the web normalises lists defensively —
 
 | `t` | meaning | C→S fields | S→C fields |
 |---|---|---|---|
-| `j` | join voice channel | `s, c` | `s, c, u, m?, d?` |
+| `j` | join voice channel | `s, c` | `s, c, u, m?, d?, seat?` |
 | `l` | leave | `s, c` | `s, c, u` |
 | `p` | publish track | `s, c, k` | `s, c, u, k` |
 | `u` | unpublish track | `s, c, k` | `s, c, u, k` |
@@ -515,12 +516,13 @@ Client hardening (keep it): the web normalises lists defensively —
 | `w` | watch someone's Live (#521) | `s, c, o, on, k?` | `s, c, u, w` |
 | `sm` | muted for everyone by a moderator (v0.20, GEL-145) | — (→ `bad_request`) | `s, c, u, on` |
 | `sd` | deafened for everyone by a moderator (v0.20, GEL-145) | — (→ `bad_request`) | `s, c, u, on` |
+| `seat` | take a seat of the room view (v0.25, GEL-205) | `s, c, seat` | `s, c, u, seat` |
 
 Track kinds `k` (`protocol.rs:187-222`): `a` microphone, `v` camera, `s` screen
 (= "Live"; several per channel), `sa` screen audio (requires `s` published by
 the same seat; unpublishing `s` also removes `sa`).
 
-`VoiceEntry` (snapshot row, `protocol.rs`): `{"u":"<user>","c":"<chan>"[,"m":true][,"d":true][,"s":true][,"ls":<ms>],"v":<bool>}` — `m/d/s` omitted when false; `s` here means "is live (publishes a screen)", not the server. `ls` (v0.15, GEL-109), only with `s`: when that Live began, in ms since the Unix epoch by the API's clock (the earliest of the user's seats in that channel). Clients that do not know it ignore it. `v` (v0.25, GEL-165): the user publishes a camera there. It is sent as `false` too: a row without it comes from a v0.24 API, and the client then keeps what `p`/`u` with `k:"v"` told it. Rows list the Lives first, by `ls`, then everyone else, each by user id; the replay frames a join sends (§5.2) come in the same order. A client orders the Lives of a snapshot by `ls`, ties by user id.
+`VoiceEntry` (snapshot row, `protocol.rs`): `{"u":"<user>","c":"<chan>"[,"m":true][,"d":true][,"s":true][,"ls":<ms>],"v":<bool>[,"seat":<n>]}` — `m/d/s` omitted when false; `s` here means "is live (publishes a screen)", not the server. `ls` (v0.15, GEL-109), only with `s`: when that Live began, in ms since the Unix epoch by the API's clock (the earliest of the user's seats in that channel). Clients that do not know it ignore it. `v` (v0.25, GEL-165): the user publishes a camera there. It is sent as `false` too: a row without it comes from a v0.24 API, and the client then keeps what `p`/`u` with `k:"v"` told it. `seat` (v0.25, GEL-205): §5.2.4. Rows list the Lives first, by `ls`, then everyone else, each by user id; the replay frames a join sends (§5.2) come in the same order. A client orders the Lives of a snapshot by `ls`, ties by user id.
 
 `CallEntry` (`calls` of the snapshot, v0.25, GEL-162): `{"c":"<chan>"[,"since":<ms>][,"status":"<text>"]}`, one per occupied channel, `[]` without any. `since`: when the call began, in ms since the Unix epoch by Redis' clock; left out when Redis lost it, and the client then shows no duration. `status`: the channel's status line. A snapshot without `calls` comes from a v0.24 API: the client hides both (remove in v0.26). v0.24 clients ignore the field.
 
@@ -662,6 +664,26 @@ moves them there like a moderator's move, with `r: "afk"` on the `vr`.
 - Choosing another AFK channel ends the open media peers in it and in the one
   before. Deleting the channel clears the setting.
 
+### 5.2.5 Seats of the room view (v0.25, GEL-205)
+
+Everyone in a voice channel has a seat, numbered from 0 to 23: the first twelve
+around the table, the rest in a second row (ui-voice §3.5). Joining takes the
+lowest free one, with a v0.24 client too. All devices of a person share it. It
+is free again with their last device, and after a lost connection once the
+lease (5 s) is over. When all 24 are taken a person has none until one is
+free. Seats live in Redis only (`gb:voice:places:{c}`).
+
+`{"op":"sig","t":"seat","s","c","seat":4}` moves the sender to a free seat;
+only being in the channel is needed, and nobody moves someone else. The
+broadcast audience gets the same frame with `u`. Of two who ask at once the
+first wins and the other gets `conflict` (§3.1). A person changes seats at
+most ten times a minute; asking for the own seat does nothing and is not
+counted. Out of range, or not in `c`: `bad_request`.
+
+`seat` is on each snapshot row and each `j`, replayed or live, and is left out
+for someone without one. A v0.24 server sends none: the client then hides
+"Raum" (remove in v0.26). v0.24 clients ignore the field and the kind.
+
 ### 5.3 Client-side roster (server-wide occupancy)
 
 `web/src/voice/roster.ts:218-268`, wired in `web/src/ws/useLive.ts:20-46` (file line numbers):
@@ -675,6 +697,7 @@ moves them there like a moderator's move, with `r: "afk"` on the `vr`.
 | `t:"d"` | patch `deafened = on===true`; if `on` also `muted = true` |
 | `t:"p"`, `k:"s"` | `live[s][c][u].s = true` (insertion order = "went live" order) |
 | `t:"u"`, `k:"s"` | remove `live[s][c][u]` |
+| `t:"seat"` | `seat` of `u`, if shown in `c`; `r` and `j` set it too, and a `j` without it keeps the one in the same channel |
 | `t:"w"` | replace `watches[s][u]` with `w ?? []`; `l` deletes it, `r` drops watchers no longer listed |
 | other `k` on `p/u` | ignored by the roster (call participants handle them, §7) |
 

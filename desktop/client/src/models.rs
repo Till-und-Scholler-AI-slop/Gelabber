@@ -4207,6 +4207,9 @@ pub enum SigKind {
     Sm,
     /// Deafened by a moderator (GEL-145, server only): `on` for `u` in `s`.
     Sd,
+    /// Take `seat` in the room view (GEL-205); from the server, where `u`
+    /// sits now.
+    Seat,
     /// A kind this client does not know.
     #[serde(other)]
     Unknown,
@@ -4246,6 +4249,10 @@ pub struct VoiceEntry {
     /// The camera is on (GEL-165). A v0.24 server never says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub v: Option<bool>,
+    /// Their seat in the room view, from 0 (GEL-205). None when all are
+    /// taken, and from a v0.24 server, which has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<u8>,
 }
 
 /// The call in an occupied voice channel (GEL-162), in a `sig` `r` snapshot.
@@ -4267,6 +4274,10 @@ pub const VOICE_STATUS_MAX: usize = 100;
 /// The reason (`r`) of an `err` that refuses a [`ClientFrame::VoiceStatus`]:
 /// the seat is not concerned.
 pub const VOICE_STATUS: &str = "voice_status";
+
+/// The reason (`r`) of an `err` that refuses a [`SigKind::Seat`]: being in
+/// the call is not concerned.
+pub const VOICE_SEAT: &str = "voice_seat";
 
 /// Frames the client sends on `/ws` (`gateway/protocol.rs` `ClientFrame`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -4306,6 +4317,9 @@ pub enum ClientFrame {
         /// lose their seats. Only the one join the person asked for says it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         x: bool,
+        /// With [`SigKind::Seat`]: the seat to take in the room view.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seat: Option<u8>,
     },
     /// In front or not; `c` the conversation shown there, `n` that this app
     /// shows system notifications itself (GEL-125).
@@ -4376,7 +4390,7 @@ pub enum ServerFrame {
     Err {
         e: String,
         /// Why, where `e` alone does not say: [`CHANNEL_FULL`],
-        /// [`VOICE_STATUS`].
+        /// [`VOICE_STATUS`], [`VOICE_SEAT`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         r: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4739,6 +4753,10 @@ pub struct SigFrame {
         skip_serializing_if = "Option::is_none"
     )]
     pub w: Option<Vec<Uuid>>,
+    /// On a join and with [`SigKind::Seat`]: where `u` sits in the room
+    /// view (GEL-205).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<u8>,
 }
 
 /// A gateway topic: a server (`c: None`), a channel, or a DM (`s == c`).

@@ -409,6 +409,7 @@ fn person(id: uuid::Uuid, name: &str, me: bool) -> Person {
         live: me,
         camera: !me,
         camera_hidden: false,
+        seat: None,
     }
 }
 

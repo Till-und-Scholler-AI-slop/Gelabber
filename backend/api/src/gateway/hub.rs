@@ -1443,6 +1443,19 @@ impl Gateway {
             .await
     }
 
+    /// See [`VoiceRoster::take_place`].
+    pub async fn take_room_seat(
+        &self,
+        user_id: Uuid,
+        server_id: Uuid,
+        channel_id: Uuid,
+        seat: u8,
+    ) -> Result<super::leases::SeatChange, ApiError> {
+        self.voice
+            .take_place(user_id, server_id, channel_id, seat)
+            .await
+    }
+
     pub async fn set_voice_pub(
         &self,
         id: ConnId,
