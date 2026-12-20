@@ -1708,14 +1708,15 @@ mod tests {
         assert_eq!(pass(&mut platform, Some(&mut app)), Some(true));
         assert!(!platform.hidden);
 
-        // Nobody signed in: the sign-in page needs the window.
+        // Nobody signed in: the sign-in page needs the window, from the
+        // first pass on once the answer is there (no stored sign-in may
+        // answer before any request).
         let (_api, client, mut app, mut platform) = start(false);
-        assert_eq!(pass(&mut platform, Some(&mut app)), Some(false));
-        tray_shows(&mut platform);
         eventually("the answer", || {
             client.with_state(|s| s.session == Session::Anonymous)
         });
         assert_eq!(pass(&mut platform, Some(&mut app)), Some(true));
+        assert!(!platform.hidden && platform.background.is_none());
 
         // No tray in time.
         let (_api, _client, mut app, mut platform) = start(true);
