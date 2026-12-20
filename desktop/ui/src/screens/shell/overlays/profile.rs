@@ -416,6 +416,8 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
         name: String,
         me: bool,
         room: Option<(Uuid, String)>,
+        /// Live in `room`.
+        live: bool,
         moderate: bool,
         /// The member's timeout runs (GEL-113): "Auszeit aufheben".
         timed_out: bool,
@@ -443,6 +445,12 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 .iter()
                 .find(|c| c.id == ch)
                 .map(|c| (c.id, c.name.clone()))
+        });
+        let live = occupant.is_some_and(|ch| {
+            s.live
+                .get(&d.server)
+                .and_then(|channels| channels.get(&ch))
+                .is_some_and(|people| people.contains(&m.user_id))
         });
         // Your own account from the session, anyone else's from their
         // profile once it is in.
@@ -476,6 +484,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
             name: m.name.clone(),
             me: own,
             room,
+            live,
             // Only members ranked below oneself (GEL-317): never the
             // owner or oneself.
             moderate: detail.server.can(Permission::ModerateMembers)
@@ -523,6 +532,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
     };
     let mut done = false;
     let mut go: Option<String> = None;
+    let mut watch: Option<Uuid> = None;
     let mut ask: Option<Question> = None;
     let mut lift = false;
     let mut show_messages = false;
@@ -575,16 +585,39 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 }
             }
             if let Some((channel, name)) = &data.room {
-                let label = members::profile_in_room(name);
-                let block = Block::single(ui, &label, text::BODY, c.accent_text);
-                let (rect, response) = ui.allocate_exact_size(
+                let label = if data.live {
+                    members::profile_live_in(name)
+                } else {
+                    members::profile_in_room(name)
+                };
+                // `.member-profile__place`: "Zuschauen" after the link, with
+                // a gap of 16 (GEL-234).
+                let offer =
+                    crate::screens::voice::hint::watch_offer(app, d.server, *channel, d.member);
+                let button = offer.map(|label| {
+                    let button = Button::new(label).small();
+                    (button.natural_width(ui), button)
+                });
+                let room_for_link =
+                    ui.available_width() - 30.0 - button.as_ref().map_or(0.0, |(w, _)| w + 16.0);
+                let block = common::line(ui, &label, text::BODY, c.accent_text, room_for_link);
+                let height = if button.is_some() {
+                    32.0
+                } else {
+                    text::BODY.line_px()
+                };
+                let (place, _) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+                let rect = Rect::from_min_size(
+                    pos2(place.left(), place.center().y - text::BODY.line_px() / 2.0),
                     Vec2::new(20.0 + 10.0 + block.width(), text::BODY.line_px()),
-                    Sense::click(),
                 );
+                let response =
+                    ui.interact(rect, ui.scope_id().with("profile-room"), Sense::click());
                 response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, &label));
                 icons::paint(
                     ui.painter(),
-                    Icon::Speaker,
+                    if data.live { Icon::Live } else { Icon::Speaker },
                     pos2(rect.left(), rect.center().y - 10.0),
                     20.0,
                     c.accent_text,
@@ -602,6 +635,15 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 }
                 if response.clicked() {
                     go = Some(format!("/s/{}/c/{channel}", d.server));
+                }
+                if let Some((w, button)) = button {
+                    let at = Rect::from_min_size(
+                        pos2(rect.right() + 16.0, place.top()),
+                        Vec2::new(w, 32.0),
+                    );
+                    if ui.put(at, button).clicked() {
+                        watch = Some(*channel);
+                    }
                 }
             }
             actions(ui, PRIMARY_H, |ui| {
@@ -661,6 +703,10 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
     }
     if let Some(href) = go {
         app.nav.navigate(&href);
+        return false;
+    }
+    if let Some(channel) = watch {
+        crate::screens::voice::hint::join_to_watch(&ctx, app, d.server, channel, &[d.member]);
         return false;
     }
     !(output.close_requested || done)

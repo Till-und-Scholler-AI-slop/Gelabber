@@ -187,6 +187,7 @@ crate::strings! {
     shortcuts_voice = "Im Sprachkanal" | "In a voice channel";
     shortcuts_mute = "Stummschaltung ein oder aus" | "Mute on or off";
     shortcuts_deafen = "Taubschaltung ein oder aus" | "Deafen on or off";
+    shortcuts_live = "Live gehen oder Live beenden" | "Go live or end your Live";
     shortcuts_push_to_talk = "Zum Sprechen gedrückt halten" | "Hold to talk";
     shortcuts_cinema = "Kino ein oder aus" | "Cinema on or off";
     shortcuts_voice_chat = "Chat öffnen oder schließen" | "Open or close the chat";

@@ -1069,11 +1069,7 @@ pub(super) fn kino_keys(ui: &Ui, kino: bool) {
     let ctx = ui.ctx();
     // A dialog over the page owns the keys: also the quick switcher, the
     // shortcut sheet and the profile (`modalOpen` on the web).
-    if ctx.egui_wants_keyboard_input()
-        || crate::screens::shell::dialog_open(ctx)
-        || super::dialogs::open(ctx)
-        || ctx.memory(|m| m.top_modal_layer().is_some())
-    {
+    if ctx.egui_wants_keyboard_input() || dialog_over(ctx) {
         return;
     }
     let ptt = window_ptt(ctx);
@@ -1108,6 +1104,13 @@ pub(super) fn kino_keys(ui: &Ui, kino: bool) {
         Some(KinoKey::Toggle) => stage::set_kino(ctx, !kino),
         None => {}
     }
+}
+
+/// A dialog lies over the page and its call bar.
+pub(super) fn dialog_over(ctx: &egui::Context) -> bool {
+    crate::screens::shell::dialog_open(ctx)
+        || super::dialogs::open(ctx)
+        || ctx.memory(|m| m.top_modal_layer().is_some())
 }
 
 /// Set while Kino shows: the header that follows hands the focus back.

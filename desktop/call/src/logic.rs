@@ -13,7 +13,7 @@ use gelabber_i18n::call as texts;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::Sound;
+use crate::{LiveSeat, Sound};
 
 pub const H264: &str = "video/h264";
 pub const AV1: &str = "video/av1";
@@ -1666,9 +1666,26 @@ pub fn background_keeps_up(source: &serde_json::Value) -> bool {
     background["state"] == "active" && background["msPerPicture"].as_f64() > Some(0.0)
 }
 
-/// A Live the seat refused (`forbidden`): its ticket predates the grant.
-pub fn live_needs_rejoin() -> &'static str {
-    texts::rejoin_to_go_live()
+/// A seat whose ticket was minted with `go_live` or without it (GEL-234).
+pub fn seat_for_live(may_go_live: bool) -> LiveSeat {
+    if may_go_live {
+        LiveSeat::Ready
+    } else {
+        LiveSeat::Outdated
+    }
+}
+/// A Live the media server refused (`forbidden`): the seat's ticket
+/// predates the right, or the right is gone.
+pub fn live_refused(may_go_live: bool) -> &'static str {
+    if may_go_live {
+        texts::live_rejoin_needed()
+    } else {
+        texts::live_not_allowed()
+    }
+}
+/// The seat asked for with "Neu beitreten" did not come.
+pub fn live_rejoin_failed() -> &'static str {
+    texts::live_rejoin_failed()
 }
 /// `microphoneFailure` for a join that goes on listening.
 pub fn mic_not_found() -> &'static str {

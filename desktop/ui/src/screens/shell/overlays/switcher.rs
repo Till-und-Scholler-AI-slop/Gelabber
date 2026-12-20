@@ -285,6 +285,7 @@ pub fn shortcut_groups(push_to_talk: Option<&str>) -> Vec<(&'static str, Vec<Sho
     let mut voice = vec![
         (keys(&[ctrl, shift, "M"]), shell::shortcuts_mute()),
         (keys(&[ctrl, shift, "D"]), shell::shortcuts_deafen()),
+        (keys(&[ctrl, shift, "L"]), shell::shortcuts_live()),
     ];
     if let Some(key) = push_to_talk {
         voice.push((vec![key.to_owned()], shell::shortcuts_push_to_talk()));
@@ -541,6 +542,7 @@ mod tests {
             [
                 "Strg+Umschalt+M",
                 "Strg+Umschalt+D",
+                "Strg+Umschalt+L",
                 "K",
                 "C",
                 "M / Leertaste"

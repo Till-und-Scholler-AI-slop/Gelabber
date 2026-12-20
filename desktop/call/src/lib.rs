@@ -258,6 +258,18 @@ pub struct GateLevels {
     pub open: bool,
 }
 
+/// Whether the seat's ticket lets this account go live (GEL-234). The
+/// server mints `go_live` into a ticket and never adds it later.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LiveSeat {
+    #[default]
+    Ready,
+    /// Taken without the right: going live needs a new seat.
+    Outdated,
+    /// [`Call::renew_live_seat`] fetches the new one.
+    Renewing,
+}
+
 /// Everything the interface draws about the call.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CallState {
@@ -290,6 +302,7 @@ pub struct CallState {
     pub test_muted: bool,
     pub camera: bool,
     pub live: bool,
+    pub live_seat: LiveSeat,
     /// The own Live sends application sound.
     pub live_audio: bool,
     pub live_sound: LiveSound,
@@ -612,6 +625,10 @@ pub(crate) struct Inner {
     #[cfg(feature = "testing")]
     camera_presses: Mutex<Vec<bool>>,
     #[cfg(feature = "testing")]
+    live_starts: std::sync::atomic::AtomicU64,
+    #[cfg(feature = "testing")]
+    live_stops: std::sync::atomic::AtomicU64,
+    #[cfg(feature = "testing")]
     joins: std::sync::atomic::AtomicU64,
     #[cfg(feature = "testing")]
     last_join: Mutex<Option<(Uuid, Uuid, bool)>>,
@@ -678,6 +695,15 @@ impl Inner {
                 _ => Talk::Yes,
             };
             s.raw_server(server).map(|v| v.voice_rights(&talk))
+        })
+    }
+
+    /// Whether `server` lets this account go live (`go_live`); one not
+    /// loaded yet does, as in [`Self::rights_in`]'s callers.
+    pub(crate) fn may_go_live(&self, server: Uuid) -> bool {
+        self.client.with_state(|s| {
+            s.raw_server(server)
+                .is_none_or(|v| v.can(gelabber_client::Permission::GoLive))
         })
     }
 
@@ -1037,6 +1063,10 @@ impl Call {
                 #[cfg(feature = "testing")]
                 camera_presses: Mutex::new(Vec::new()),
                 #[cfg(feature = "testing")]
+                live_starts: std::sync::atomic::AtomicU64::new(0),
+                #[cfg(feature = "testing")]
+                live_stops: std::sync::atomic::AtomicU64::new(0),
+                #[cfg(feature = "testing")]
                 joins: std::sync::atomic::AtomicU64::new(0),
                 #[cfg(feature = "testing")]
                 last_join: Mutex::new(None),
@@ -1132,6 +1162,11 @@ impl Call {
         };
         if let Some(rights) = self.inner.rights_in(server, channel) {
             self.set_rights(rights);
+        }
+        // The server cuts a seat that loses `go_live`, and one given back
+        // needs a new ticket (GEL-234).
+        if self.with_state(|s| s.live_seat) == LiveSeat::Ready && !self.inner.may_go_live(server) {
+            self.inner.write(|s| s.live_seat = LiveSeat::Outdated);
         }
         if let Some(quality) = self.inner.audio_quality_of(server, channel)
             && quality != self.with_state(|s| s.audio_quality)
@@ -1648,14 +1683,47 @@ impl Call {
         self.inner.set_camera_preview(preview);
     }
 
+    /// Asks for the screen and goes live; on a seat without the right no
+    /// picker opens (GEL-234).
     pub fn start_live(&self, source: LiveSource) {
+        if self.with_state(|s| s.live_seat) != LiveSeat::Ready {
+            return;
+        }
+        #[cfg(feature = "testing")]
+        self.inner.live_starts.fetch_add(1, Ordering::AcqRel);
         #[cfg(feature = "media")]
         media::start_live(&self.inner, source);
         #[cfg(not(feature = "media"))]
         let _ = source;
     }
 
+    /// Tests: how often [`Self::start_live`] asked for the screen.
+    #[cfg(feature = "testing")]
+    pub fn live_starts(&self) -> u64 {
+        self.inner.live_starts.load(Ordering::Acquire)
+    }
+
+    /// "Neu beitreten" in the Live menu (GEL-234): the same call on a new
+    /// seat, whose ticket lets this account go live. Mute, deafen and the
+    /// watched Lives stay.
+    pub fn renew_live_seat(&self) {
+        if self.with_state(|s| s.channel.is_none() || s.live_seat != LiveSeat::Outdated) {
+            return;
+        }
+        self.inner.write(|s| s.live_seat = LiveSeat::Renewing);
+        #[cfg(feature = "media")]
+        media::renew_seat(&self.inner);
+    }
+
+    /// Tests: how often [`Self::stop_live`] was called.
+    #[cfg(feature = "testing")]
+    pub fn live_stops(&self) -> u64 {
+        self.inner.live_stops.load(Ordering::Acquire)
+    }
+
     pub fn stop_live(&self) {
+        #[cfg(feature = "testing")]
+        self.inner.live_stops.fetch_add(1, Ordering::AcqRel);
         #[cfg(feature = "media")]
         media::stop_live(&self.inner);
     }

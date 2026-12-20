@@ -183,7 +183,7 @@ fn key_event(logical: egui::Key, physical: Option<egui::Key>, pressed: bool) -> 
 }
 
 /// `code` and its label as the settings store them, the call following.
-fn push_to_talk_key(ctx: &egui::Context, call: &Call, code: &str, label: &str) {
+pub(super) fn push_to_talk_key(ctx: &egui::Context, call: &Call, code: &str, label: &str) {
     prefs::update(ctx, |p| {
         p.voice_input = "ptt".into();
         p.ptt_key = code.into();
@@ -2167,7 +2167,11 @@ fn the_own_live_button_lists_who_watches() {
     h.get_by_label("Im Kanal, schaut nicht zu");
     h.get_by_label("Mira");
     h.get_by_label("Ton mitsenden");
-    h.get_by_label("Live beenden").click();
+    // The bar's own button of that name lies below the list.
+    h.query_all_by_label("Live beenden")
+        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .expect("the list's entry")
+        .click();
     h.run_steps(4);
     assert!(h.query_by_label("Dein Live in Sofa").is_none());
 }

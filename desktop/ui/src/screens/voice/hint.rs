@@ -2,7 +2,8 @@
 //! who is live where on a server and the way to come along, as a pill in a
 //! channel header, or on a narrow window as a strip over the messages. A
 //! Live is watched in its voice channel, so the action, "Zuschauen", joins
-//! it and watches (or, in another call, opens it).
+//! it and watches (or, in another call, opens it); "Zum Live" opens the
+//! channel of the own one.
 
 use egui::{Id, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 use gelabber_i18n::voice as texts;
@@ -78,11 +79,63 @@ struct Pill {
     link: Block,
     link_text: String,
     title: String,
-    action: Option<(&'static str, Block)>,
-    /// The action is "Bild einblenden" (GEL-147), not the way to come
-    /// along.
-    show: bool,
+    action: Option<(Action, Block)>,
     width: f32,
+}
+
+/// What the hint offers for one channel with a Live.
+#[derive(Clone, Copy)]
+enum Action {
+    /// "Bild einblenden" (GEL-147): the viewer hid the floating Live.
+    Show,
+    /// [`watch_label`]'s word.
+    Watch(&'static str),
+    /// "Zum Live": the own one, from another page (GEL-234).
+    ToOwn,
+}
+
+impl Action {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Show => texts::float_show(),
+            Self::Watch(label) => label,
+            Self::ToOwn => texts::live_to_own(),
+        }
+    }
+}
+
+/// `action` of LiveHint.tsx: what `entry` offers, if anything.
+fn action_of(
+    ctx: &egui::Context,
+    app: &AppCtx,
+    server: Uuid,
+    entry: &Entry,
+    allowed: bool,
+    joined: Option<(Uuid, Uuid)>,
+) -> Option<Action> {
+    if shows_again(ctx, app, entry) {
+        Some(Action::Show)
+    } else if !entry.here && allowed && !entry.others.is_empty() {
+        Some(Action::Watch(watch_label(joined, server, entry.channel)))
+    } else {
+        (entry.own && !super::floating::on_call_page(app.nav.route(), entry.channel))
+            .then_some(Action::ToOwn)
+    }
+}
+
+fn act(
+    ctx: &egui::Context,
+    app: &mut AppCtx,
+    server: Uuid,
+    channel: Uuid,
+    others: &[Uuid],
+    action: Action,
+) {
+    match action {
+        Action::Show => super::floating::show_again(ctx),
+        Action::Watch(_) => join_to_watch(ctx, app, server, channel, others),
+        Action::ToOwn => app.nav.navigate(&format!("/s/{server}/c/{channel}")),
+    }
 }
 
 fn measure(ui: &Ui, app: &AppCtx, server: Uuid, max_width: f32) -> Option<Pill> {
@@ -105,17 +158,8 @@ fn measure(ui: &Ui, app: &AppCtx, server: Uuid, max_width: f32) -> Option<Pill> 
     } else {
         who
     };
-    let show = shows_again(ui.ctx(), app, first);
-    let action = if show {
-        Some(texts::float_show())
-    } else {
-        (!first.here && allowed && !first.others.is_empty()).then_some(watch_label(
-            joined,
-            server,
-            first.channel,
-        ))
-    };
-    let action = action.map(|a| (a, Block::single(ui, a, style.weight(650.0), c.text)));
+    let action = action_of(ui.ctx(), app, server, first, allowed, joined)
+        .map(|a| (a, Block::single(ui, a.label(), style.weight(650.0), c.text)));
     let fixed = 1.0
         + 6.0
         + badge.width()
@@ -135,7 +179,6 @@ fn measure(ui: &Ui, app: &AppCtx, server: Uuid, max_width: f32) -> Option<Pill> 
         link,
         link_text,
         action,
-        show,
         width,
     })
 }
@@ -183,26 +226,13 @@ fn paint_pill(ui: &mut Ui, app: &mut AppCtx, server: Uuid, pill: Pill, x: f32, m
         app.nav.navigate(&format!("/s/{server}/c/{channel}"));
     }
     cx += pill.link.width();
-    if let Some((label, block)) = pill.action {
+    if let Some((action, block)) = pill.action {
         cx += 8.0;
         let r = Rect::from_min_size(pos2(cx, mid - 12.0), vec2(block.width() + 20.0, 24.0));
-        if pill.show {
-            if pill_button(ui, Id::unique(("live-show", server)), label, &block, r, mid) {
-                super::floating::show_again(ui.ctx());
-            }
-            return rect.right();
+        let id = Id::unique(("live-pill-action", server));
+        if pill_button(ui, id, action.label(), &block, r, mid) {
+            act(ui.ctx(), app, server, channel, &pill.others, action);
         }
-        come_button(
-            ui,
-            app,
-            server,
-            channel,
-            &pill.others,
-            label,
-            &block,
-            r,
-            mid,
-        );
     }
     rect.right()
 }
@@ -252,34 +282,35 @@ pub fn join_to_watch(
     }
 }
 
-/// "Zuschauen" / "Zum Kanal" (`.lr-live-pill > button`): a neutral
-/// button, watching is no alarm.
-#[allow(clippy::too_many_arguments)]
-fn come_button(
-    ui: &mut Ui,
-    app: &mut AppCtx,
+/// "Zuschauen" beside one person who is live (useWatchLive.ts, GEL-234), in
+/// the channel list and their profile: its word, or nothing without a Live,
+/// for oneself, without the right to join, and where it plays already.
+pub(crate) fn watch_offer(
+    app: &AppCtx,
     server: Uuid,
     channel: Uuid,
-    people: &[Uuid],
-    label: &'static str,
-    block: &Block,
-    r: Rect,
-    mid: f32,
-) {
-    if pill_button(
-        ui,
-        Id::unique(("live-come", server, channel)),
-        label,
-        block,
-        r,
-        mid,
-    ) {
-        join_to_watch(ui.ctx(), app, server, channel, people);
+    user: Uuid,
+) -> Option<&'static str> {
+    let (joined, watching) = app.call.with_state(|s| {
+        let watching = s.participants.iter().any(|p| p.user == user && p.watching);
+        (session::joined(s), watching)
+    });
+    if watching && joined == Some((server, channel)) {
+        return None;
     }
+    app.client.with_state(|s| {
+        let live = s
+            .live
+            .get(&server)
+            .and_then(|channels| channels.get(&channel))
+            .is_some_and(|people| people.contains(&user));
+        let own = s.me().is_some_and(|me| me.id == user);
+        (live && !own && session::may_join(s, server)).then(|| watch_label(joined, server, channel))
+    })
 }
 
-/// The hint's neutral button: "Zuschauen", "Bild einblenden"; true when
-/// pressed.
+/// The hint's neutral button (`.lr-live-pill > button`): watching is no
+/// alarm. True when pressed.
 fn pill_button(ui: &mut Ui, id: Id, label: &str, block: &Block, r: Rect, mid: f32) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
@@ -404,33 +435,15 @@ pub fn strip(ui: &mut Ui, app: &mut AppCtx, server: Uuid, rect: Rect) {
             }
             x += link.width();
         }
-        if shows_again(ui.ctx(), app, &entry) {
-            let label = texts::float_show();
+        if let Some(action) = action_of(ui.ctx(), app, server, &entry, allowed, joined) {
             let style = TextStyle::new(12.0, 650.0, 1.5);
-            let block = Block::single(ui, label, style, c.text);
+            let block = Block::single(ui, action.label(), style, c.text);
             let w = block.width() + 20.0;
             let r = Rect::from_min_size(pos2(rect.right() - 20.0 - w, mid - 12.0), vec2(w, 24.0));
-            let id = Id::unique(("live-show-strip", entry.channel));
-            if pill_button(ui, id, label, &block, r, mid) {
-                super::floating::show_again(ui.ctx());
+            let id = Id::unique(("live-strip-action", entry.channel));
+            if pill_button(ui, id, action.label(), &block, r, mid) {
+                act(ui.ctx(), app, server, entry.channel, &entry.others, action);
             }
-        } else if !entry.here && allowed && !entry.others.is_empty() {
-            let label = watch_label(joined, server, entry.channel);
-            let style = TextStyle::new(12.0, 650.0, 1.5);
-            let block = Block::single(ui, label, style, c.text);
-            let w = block.width() + 20.0;
-            let r = Rect::from_min_size(pos2(rect.right() - 20.0 - w, mid - 12.0), vec2(w, 24.0));
-            come_button(
-                ui,
-                app,
-                server,
-                entry.channel,
-                &entry.others,
-                label,
-                &block,
-                r,
-                mid,
-            );
         }
         y += 28.0 + 2.0;
     }

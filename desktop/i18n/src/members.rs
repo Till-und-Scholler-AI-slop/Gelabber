@@ -125,6 +125,14 @@ pub fn profile_in_room(channel: &str) -> String {
     }
 }
 
+/// The voice channel the person is live in.
+pub fn profile_live_in(channel: &str) -> String {
+    match get() {
+        Locale::De => format!("Live in {channel}"),
+        Locale::En => format!("Live in {channel}"),
+    }
+}
+
 /// "{name} vom Server entfernen?"
 pub fn moderation_kick_title(name: &str) -> String {
     match get() {
