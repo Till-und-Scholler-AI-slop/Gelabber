@@ -1314,7 +1314,9 @@ function handleSettingsChange(prev: MediaSettings, next: MediaSettings): void {
   // Strong chosen again after it switched to Standard: another try.
   if (prev.processingMode !== next.processingMode) forgetStrongFallback();
   if (prev.audioInputId !== next.audioInputId) voice.micFellBack = false;
-  const camChanged = prev.videoInputId !== next.videoInputId;
+  const camChanged =
+    prev.videoInputId !== next.videoInputId ||
+    prev.cameraBackground !== next.cameraBackground;
   const qualityChanged =
     prev.quality !== next.quality ||
     prev.economyMode !== next.economyMode ||

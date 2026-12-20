@@ -5,6 +5,11 @@ import {
 } from "./audioProcessing.ts";
 import { NoiseFilterFallback } from "./NoiseFilterFallback.tsx";
 import { InputSensitivity } from "./InputSensitivity.tsx";
+import {
+  BackgroundError,
+  backgroundSupported,
+  useBackgroundProblem,
+} from "./background.ts";
 import { canChooseSpeaker, useCapabilities } from "./capabilities.ts";
 import { CameraPicture } from "./CameraPreview.tsx";
 import { useCameraPreview } from "./cameraPreview.ts";
@@ -42,6 +47,8 @@ import {
   AUDIO_QUALITY,
   audioBitrate,
   type AudioProcessingMode,
+  asCameraBackground,
+  CAMERA_BACKGROUNDS,
   type DeviceOption,
   type StreamApply,
   type StreamKind,
@@ -109,6 +116,13 @@ export function MediaSettingsForm({
     (cameraOn ||
       (capable.camera && loaded && !needsDeviceLabels(devices.videoinput)));
   const cameraPreview = useCameraPreview(showsPreview);
+  // A preview that failed says it already.
+  const backgroundProblem = useBackgroundProblem(({ effect, reason }) =>
+    effect === settings.cameraBackground &&
+    cameraPreview.preview.phase !== "failed"
+      ? new BackgroundError(reason).message
+      : null,
+  );
 
   return (
     <div className="media-settings-form text-left">
@@ -347,6 +361,32 @@ export function MediaSettingsForm({
               </div>
             )}
           </SettingRow>
+          {backgroundSupported() || settings.cameraBackground !== "off" ? (
+            <SettingRow
+              label={t("camera.background")}
+              htmlFor="camera-background"
+            >
+              <Select
+                id="camera-background"
+                value={settings.cameraBackground}
+                onChange={(id) =>
+                  settings.patch({ cameraBackground: asCameraBackground(id) })
+                }
+                options={CAMERA_BACKGROUNDS.map((id) => ({
+                  id,
+                  label: t(`camera.background.${id}`),
+                }))}
+              />
+              {settings.cameraBackground === "off" ? null : (
+                <p
+                  className="media-hint"
+                  role={backgroundProblem ? "status" : undefined}
+                >
+                  {backgroundProblem ?? t("camera.backgroundHint")}
+                </p>
+              )}
+            </SettingRow>
+          ) : null}
           {showsPreview ? (
             <SettingRow label={t("camera.preview")}>
               <CameraPicture preview={cameraPreview.preview} />

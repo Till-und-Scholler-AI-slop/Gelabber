@@ -34,4 +34,5 @@ export const WEB_LICENCES: readonly { name: string; href: string }[] = [
   { name: "Unicode (Emoji)", href: "/emoji-license.txt" },
   { name: "RNNoise", href: "/audio/RNNOISE-LICENSE.txt" },
   { name: "DeepFilterNet", href: "/audio/DEEPFILTERNET-LICENSE.txt" },
+  { name: "MediaPipe", href: "/video/SEGMENTATION-LICENSE.txt" },
 ];

@@ -9,6 +9,7 @@ import { Checkbox } from "../components/ui/Checkbox.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
+import { useBackgroundProblem } from "./background.ts";
 import { useCameraPreview, type CameraPreview } from "./cameraPreview.ts";
 import { closeCameraPreview, turnCameraOn, useVoice } from "./session.ts";
 import { useMediaSettings } from "./settings.ts";
@@ -59,6 +60,9 @@ function CameraPreviewDialog() {
   const tc = useT(common);
   const { preview, retry, take } = useCameraPreview(true);
   const [dontAsk, setDontAsk] = useState(false);
+  const patch = useMediaSettings((s) => s.patch);
+  const background = useMediaSettings((s) => s.cameraBackground);
+  const backgroundFailed = useBackgroundProblem((s) => s.effect === background);
   return (
     <Modal
       open
@@ -80,8 +84,7 @@ function CameraPreviewDialog() {
               onClick={() => {
                 const stream = take();
                 if (!stream) return;
-                if (dontAsk)
-                  useMediaSettings.getState().patch({ cameraPreview: false });
+                if (dontAsk) patch({ cameraPreview: false });
                 turnCameraOn(stream);
               }}
             >
@@ -92,6 +95,15 @@ function CameraPreviewDialog() {
       }
     >
       <CameraPicture preview={preview} />
+      {preview.phase === "failed" && backgroundFailed ? (
+        <Button
+          size="sm"
+          className="self-start"
+          onClick={() => patch({ cameraBackground: "off" })}
+        >
+          {t("cameraPreview.noBackground")}
+        </Button>
+      ) : null}
       <p className="media-hint">{t("cameraPreview.hint")}</p>
       <Checkbox
         label={t("cameraPreview.dontAsk")}

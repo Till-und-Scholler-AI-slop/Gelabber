@@ -3,6 +3,7 @@
 // announcements, the microphone's mute state and the send bitrates.
 
 import type { MicProcessor } from "./audioProcessing.ts";
+import { releaseBackground } from "./background.ts";
 import { prioritizeSender } from "./mediaPriority.ts";
 import { useSession } from "../auth/store.ts";
 import { translate } from "../i18n/catalog.ts";
@@ -366,6 +367,7 @@ export function setPub(userId: string, kind: TrackKind, on: boolean): void {
 
 export function stopTracks(stream: MediaStream | null): void {
   stream?.getTracks().forEach((track) => track.stop());
+  if (stream) releaseBackground(stream);
 }
 
 /** What the client captures itself: the camera, or a Live. */

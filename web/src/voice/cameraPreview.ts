@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { backgroundFailure } from "./background.ts";
 import {
   cameraErrorText,
   captureCamera,
@@ -21,9 +22,10 @@ export type CameraPreview =
 const OFF: CameraPreview = { phase: "off" };
 
 /**
- * The chosen camera's picture while `wanted`, captured again when the device
- * or the quality changes and released with the caller. A camera that is on
- * in the call is shown as it runs there: some refuse a second capture.
+ * The chosen camera's picture while `wanted`, captured again when the device,
+ * the quality or the background changes and released with the caller. A camera
+ * that is on in the call is shown as it runs there: some refuse a second
+ * capture.
  */
 export function useCameraPreview(wanted: boolean): {
   preview: CameraPreview;
@@ -33,6 +35,7 @@ export function useCameraPreview(wanted: boolean): {
 } {
   const device = useMediaSettings((s) => s.videoInputId);
   const profile = useMediaSettings((s) => s.cameraProfile);
+  const background = useMediaSettings((s) => s.cameraBackground);
   const onAir = useVoice((s) => s.localCamera);
   const [preview, setPreview] = useState<CameraPreview>(OFF);
   const [attempt, setAttempt] = useState(0);
@@ -60,7 +63,10 @@ export function useCameraPreview(wanted: boolean): {
         // Unplugged, or taken away by the system.
         stream.getVideoTracks()[0]?.addEventListener("ended", () => {
           if (owned.current === stream)
-            show({ phase: "failed", error: cameraErrorText(null) });
+            show({
+              phase: "failed",
+              error: cameraErrorText(backgroundFailure(stream)),
+            });
         });
         show({ phase: "live", stream, note });
       } catch (error) {
@@ -74,7 +80,7 @@ export function useCameraPreview(wanted: boolean): {
       owned.current = null;
       setPreview(OFF);
     };
-  }, [captures, device, profile, attempt]);
+  }, [captures, device, profile, background, attempt]);
 
   const retry = useCallback(() => setAttempt((count) => count + 1), []);
   const take = useCallback(() => {
