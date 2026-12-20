@@ -347,6 +347,7 @@ crate::strings! {
         | "Full screen (or double-click)";
     tile_exit_fullscreen = "Vollbild beenden"
         | "Exit full screen";
+    tile_zoom_reset = "Ganze Ansicht" | "Whole picture";
     tile_mute_live_sound = "Live-Ton stummschalten"
         | "Mute Live audio";
     tile_unmute_live_sound = "Live-Ton wieder einschalten"

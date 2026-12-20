@@ -661,7 +661,7 @@ pub(super) fn covered(ctx: &egui::Context) -> bool {
 }
 
 fn takes_typing(ctx: &egui::Context) -> bool {
-    if ctx.memory(|m| m.focused().is_some()) || covered(ctx) {
+    if !crate::screens::voice::zoom::keyboard_free(ctx) || covered(ctx) {
         return false;
     }
     let following = crate::screens::voice::call_bar::following(ctx);

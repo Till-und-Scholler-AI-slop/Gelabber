@@ -71,14 +71,18 @@ export function mayFocusOnOpen(target: Window & typeof globalThis): boolean {
 
 /**
  * Whether a letter typed now belongs to the composer: nothing else has the
- * keyboard, that is the page itself or a link of the sidebars that opened
- * the conversation. Buttons, rows and fields keep their keys.
+ * keyboard, that is the page itself, a link of the sidebars that opened
+ * the conversation, or the Live in front. Buttons, rows and fields keep
+ * their keys.
  */
 export function typesIntoComposer(doc: Document): boolean {
   if (dialogOpen(doc)) return false;
   const active = doc.activeElement;
   if (!active || active === doc.body || active === doc.documentElement)
     return true;
+  // A Live that was pressed (GEL-218): it uses its zoom keys itself.
+  if (active.matches(".voice-video-tile[data-zoomable]"))
+    return doc.fullscreenElement === null;
   return (
     active instanceof HTMLAnchorElement && active.closest("nav, aside") !== null
   );

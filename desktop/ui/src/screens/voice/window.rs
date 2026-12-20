@@ -6,10 +6,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use egui::{Color32, Id, Sense, ViewportBuilder, ViewportClass, ViewportId};
+use egui::{Color32, Id, Sense, Vec2, ViewportBuilder, ViewportClass, ViewportId};
 use gelabber_call::{Call, CallStatus, VideoKey};
 
 use super::video::{self, Fit};
+use super::zoom::{self, Zoom};
 
 /// What the tile says when its window did not open.
 pub fn failed_text() -> &'static str {
@@ -24,6 +25,8 @@ struct Windows {
     failed: Option<VideoKey>,
     /// The picture each window drew last (`Frame::serial`).
     drawn: HashMap<VideoKey, u64>,
+    /// How far a Live is zoomed in its window (GEL-218).
+    zoom: HashMap<VideoKey, Zoom>,
     /// The call the open windows show, for [`wake`]; only while one is open,
     /// as the windows' own draw callbacks hold it too.
     call: Option<Call>,
@@ -139,11 +142,20 @@ pub fn show(ctx: &egui::Context, call: &Call) {
             .flatten()
             .collect()
     });
+    // Someone else's Live can be zoomed, a camera cannot.
+    let lives: HashSet<VideoKey> = call.with_state(|s| {
+        s.participants
+            .iter()
+            .filter(|p| !p.me)
+            .filter_map(|p| p.live)
+            .collect()
+    });
     let open: Vec<(VideoKey, String)> = with(ctx, |w| {
         if let Some(shown) = &shown {
             w.open.retain(|k, _| shown.contains(k));
         }
         w.drawn.retain(|k, _| w.open.contains_key(k));
+        w.zoom.retain(|k, _| w.open.contains_key(k));
         w.call = (!w.open.is_empty()).then(|| call.clone());
         w.open.clone().into_iter().collect()
     });
@@ -161,6 +173,7 @@ pub fn show(ctx: &egui::Context, call: &Call) {
     for (key, title) in open {
         let call = call.clone();
         let received = !own.contains(&key);
+        let live = lives.contains(&key).then(|| title.clone());
         ctx.show_viewport_deferred(
             viewport_id(key),
             ViewportBuilder::default()
@@ -176,7 +189,7 @@ pub fn show(ctx: &egui::Context, call: &Call) {
                 }
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE.fill(Color32::BLACK))
-                    .show(ctx, |ui| picture(ui, &call, key, received));
+                    .show(ctx, |ui| picture(ui, &call, key, received, live.as_deref()));
             },
         );
     }
@@ -184,13 +197,27 @@ pub fn show(ctx: &egui::Context, call: &Call) {
 
 /// A window's content: the newest picture of `key`, contained. `received`:
 /// someone else's, which keeps the screen on while the window draws it.
-fn picture(ui: &mut egui::Ui, call: &Call, key: VideoKey, received: bool) {
+/// `live`: the title over someone else's Live, which can be zoomed.
+fn picture(ui: &mut egui::Ui, call: &Call, key: VideoKey, received: bool, live: Option<&str>) {
     let rect = ui.max_rect();
+    let mut zoomed = with(ui.ctx(), |w| w.zoom.get(&key).copied()).unwrap_or_default();
+    let body_id = Id::unique(("video-window-picture", key.0));
+    let takes_keyboard = zoom::takes_keyboard(ui.ctx(), body_id);
     ui.allocate_rect(rect, Sense::hover());
+    let sense = live.map_or(Sense::hover(), |_| zoom::sense(zoomed));
+    let body = ui.interact(rect, body_id, sense);
     let Some(frame) = call.frame(key) else { return };
     with(ui.ctx(), |w| w.drawn.insert(key, frame.serial));
+    if let Some(title) = live {
+        if takes_keyboard {
+            body.request_focus();
+        }
+        let whole = video::drawn_rect(rect, &frame, Fit::Contain);
+        zoomed = zoom::interact(ui, &body, whole, zoomed, title);
+    }
+    let fit = Fit::Zoomed(zoomed);
     // The core scales to the size asked for: the window's, not the tile's.
-    video::request_fit(ui, call, key, rect, Some(&frame), Fit::Contain, 30);
+    video::request_fit(ui, call, key, rect, Some(&frame), fit, 30);
     if received {
         video::received(ui, rect);
     }
@@ -199,10 +226,16 @@ fn picture(ui: &mut egui::Ui, call: &Call, key: VideoKey, received: bool) {
         Id::unique(("video-window", key.0)),
         rect,
         frame,
-        Fit::Contain,
+        fit,
         false,
         0.0,
     );
+    if live.is_some() {
+        zoom::focus_ring(ui, &body, 0.0);
+        zoom::cursor(ui, &body, zoomed);
+        zoom::label(ui, &body, rect.min + Vec2::splat(16.0), &mut zoomed);
+        with(ui.ctx(), |w| w.zoom.insert(key, zoomed));
+    }
 }
 
 #[cfg(test)]
@@ -329,6 +362,72 @@ mod tests {
                 kept,
                 "own: {me}, picture: {picture}"
             );
+        }
+    }
+
+    /// GEL-218: someone else's Live can be zoomed in its window, which has
+    /// the keyboard for it; a camera there cannot.
+    #[test]
+    fn a_live_can_be_zoomed_in_its_window() {
+        for (live, camera, zoomable) in [
+            (Some(VideoKey(42)), None, true),
+            (None, Some(VideoKey(42)), false),
+        ] {
+            let call = Call::new(Client::new("http://127.0.0.1:9").expect("client"));
+            let key = VideoKey(42);
+            call.set_state(CallState {
+                status: CallStatus::Connected,
+                participants: vec![Participant {
+                    user: uuid::Uuid::from_u128(0x12),
+                    live,
+                    camera,
+                    watching: true,
+                    ..Participant::default()
+                }],
+                ..CallState::default()
+            });
+            call.show_frame(key, video::tests::solid(64, 36, 128, 128, 128, 1));
+            let shown = call.clone();
+            let mut harness = Harness::new_ui(move |ui| {
+                ui.ctx().set_embed_viewports(false);
+                show(ui.ctx(), &shown);
+            });
+            crate::fonts::install(&harness.ctx);
+            toggle(&harness.ctx, key, "Jonas");
+            harness.step();
+            let draw = harness
+                .output()
+                .viewport_output
+                .get(&viewport_id(key))
+                .and_then(|o| o.viewport_ui_cb.clone())
+                .expect("the window's content");
+            let press = egui::Event::Key {
+                key: egui::Key::Plus,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            // The first pass gives the picture the keyboard.
+            for events in [vec![], vec![press]] {
+                let input = egui::RawInput {
+                    viewport_id: viewport_id(key),
+                    viewports: [(viewport_id(key), egui::ViewportInfo::default())]
+                        .into_iter()
+                        .collect(),
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(960.0, 540.0),
+                    )),
+                    focused: true,
+                    events,
+                    ..Default::default()
+                };
+                let mut out = harness.ctx.run_ui(input, |ui| draw(ui));
+                out.textures_delta.clear();
+            }
+            let zoom = with(&harness.ctx, |w| w.zoom.get(&key).copied()).unwrap_or_default();
+            assert_eq!(zoom.percent(), if zoomable { 125 } else { 100 });
         }
     }
 

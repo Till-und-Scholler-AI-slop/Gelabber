@@ -341,6 +341,14 @@ pub struct Picture {
     pub own: bool,
 }
 
+impl Picture {
+    /// Someone else's Live that plays here: in front it can be zoomed
+    /// (GEL-218).
+    pub fn can_zoom(&self) -> bool {
+        self.id.kind == Kind::Live && !self.own && self.watching
+    }
+}
+
 /// The room as the channel's page draws it; the overview reads its Lives.
 #[derive(Clone, Debug, Default)]
 pub struct Room {

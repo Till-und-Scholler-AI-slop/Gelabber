@@ -26,6 +26,7 @@ pub mod video;
 pub mod volume;
 pub mod watchers;
 pub mod window;
+pub mod zoom;
 
 pub use page::show;
 
