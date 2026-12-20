@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use gelabber_call::Call;
+use gelabber_client::media_cache::safe_file_name;
 use gelabber_client::store::UploadState;
 use gelabber_client::{Attachment, Author, Gif, LinkPreview, Message, PreviewKind, Timestamp};
 use gelabber_i18n::{chat as texts, common};
@@ -295,46 +296,6 @@ impl Lightbox {
             self.zoom = 1.0;
             self.pan = Vec2::ZERO;
         }
-    }
-}
-
-/// A file name from the server as the save dialog's suggestion: no path,
-/// nothing Windows refuses, never empty.
-pub fn safe_file_name(name: &str) -> String {
-    // 200 bytes, not characters: file systems count bytes (255 at most),
-    // and " (2)" may still follow.
-    let mut bytes = 0;
-    let cleaned: String = name
-        .chars()
-        .map(|c| {
-            if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
-                '_'
-            } else {
-                c
-            }
-        })
-        .take_while(|c| {
-            bytes += c.len_utf8();
-            bytes <= 200
-        })
-        .collect();
-    let cleaned = cleaned.trim().trim_end_matches('.').trim_start_matches('.');
-    let stem = cleaned
-        .split('.')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_uppercase();
-    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || ((stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.len() == 4
-            && stem.as_bytes()[3].is_ascii_digit());
-    if cleaned.is_empty() {
-        "Download".to_owned()
-    } else if reserved {
-        format!("_{cleaned}")
-    } else {
-        cleaned.to_owned()
     }
 }
 
@@ -3475,23 +3436,6 @@ mod tests {
         assert_eq!(short.height(), FILE_H);
         assert!(row.height() > FILE_H, "{row:?}");
         assert!(row.width() <= 600.0, "{row:?}");
-    }
-
-    #[test]
-    fn server_file_names_are_safe_suggestions() {
-        assert_eq!(safe_file_name("Bericht 2026.pdf"), "Bericht 2026.pdf");
-        assert_eq!(safe_file_name("../../etc/passwd"), "_.._etc_passwd");
-        assert_eq!(safe_file_name("a\\b:c*?.txt"), "a_b_c__.txt");
-        assert_eq!(safe_file_name("CON.txt"), "_CON.txt");
-        assert_eq!(safe_file_name("com1"), "_com1");
-        assert_eq!(safe_file_name("..."), "Download");
-        assert_eq!(safe_file_name("bild.png. "), "bild.png");
-        assert_eq!(safe_file_name("x\u{0}y"), "x_y");
-        assert_eq!(safe_file_name(&"a".repeat(300)).len(), 200);
-        // Four bytes each: the cap is in bytes, at a character's end.
-        let wide = safe_file_name(&"😀".repeat(100));
-        assert_eq!(wide.len(), 200);
-        assert_eq!(safe_file_name(&format!("a{}", "😀".repeat(100))).len(), 197);
     }
 
     #[test]
