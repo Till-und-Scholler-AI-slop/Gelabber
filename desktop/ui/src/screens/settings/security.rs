@@ -1957,8 +1957,11 @@ mod drawn {
                "file_max": 100 * 1024 * 1024, "message_max": 100 * 1024 * 1024})
     }
 
-    /// Scrolls the area to its end, where "Konto löschen" is.
+    /// Scrolls the area to its end, where "Konto löschen" is, once the page's
+    /// answers are in: one that comes later makes the page longer, and its
+    /// end lies below the window again (GEL-681).
     fn to_the_end(h: &mut Harness<'_, Launcher>) {
+        crate::app::testkit::wait_until_idle(h);
         h.event(egui::Event::PointerMoved(egui::pos2(800.0, 400.0)));
         for _ in 0..10 {
             h.event(egui::Event::MouseWheel {
@@ -2559,13 +2562,7 @@ mod drawn {
             _ => page(method, path),
         });
         let mut h = launcher(&api, "/settings/security");
-        wait_for(&mut h, "the page", |h| {
-            !button(h, "Konto löschen").is_empty()
-        });
-        wait_for(&mut h, "the servers", |_| api.saw("GET /servers"));
-        h.run_steps(3);
-        to_the_end(&mut h);
-        press(&mut h, "Konto löschen", 0);
+        open_deletion(&mut h, &api);
         wait_for_label(&mut h, "Konto endgültig löschen?");
         // Empty: nothing is sent.
         press_last(&mut h, "Konto löschen");
@@ -2582,10 +2579,13 @@ mod drawn {
         // there is nothing to choose.
         press(&mut h, "Konto löschen", 0);
         wait_for_label(&mut h, "Konto endgültig löschen?");
-        assert!(painted(
-            &h,
-            "Deine Nachrichten, Dateien, Direktnachrichten und Reaktionen werden gelöscht."
-        ));
+        // Said once that answer is in, after the dialog shows.
+        wait_for(&mut h, "what is deleted", |h| {
+            painted(
+                h,
+                "Deine Nachrichten, Dateien, Direktnachrichten und Reaktionen werden gelöscht.",
+            )
+        });
         assert!(h.query_by_label("Meine Nachrichten auch löschen").is_none());
         type_into(&mut h, "Passwort", "geheim");
         press_last(&mut h, "Konto löschen");

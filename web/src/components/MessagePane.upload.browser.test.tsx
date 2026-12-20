@@ -15,6 +15,7 @@ import {
   resetPendingMessages,
   usePendingMessages,
 } from "../messages/pending.ts";
+import type { ReadState } from "../messages/readState.ts";
 import { MessagePane } from "./MessagePane.tsx";
 import "./chat.css";
 
@@ -41,6 +42,21 @@ const question = {
   mention_everyone: false,
   revision: 1,
 };
+/** The answer to "mark as read", 600 ms after the pane opened. Any other one
+ * puts a notice over the chat, which moves the message away from the pointer
+ * and hides its buttons (GEL-681). */
+const read: ReadState = {
+  channel_id: "c1",
+  server_id: "s1",
+  read_message_id: "m1",
+  read_at: "2026-11-27T08:00:00Z",
+  read_order: 1,
+  membership_at: "2025-11-01T00:00:00Z",
+  latest_order: 1,
+  unread_count: 0,
+  mention_count: 0,
+  suppress_everyone: false,
+};
 let presigned: unknown[];
 let posts: number;
 
@@ -63,6 +79,7 @@ beforeEach(() => {
           before: "",
           after: "",
         };
+      if (pathname === "/api/channels/c1/read") body = read;
       if (pathname === "/api/channels/c1/attachments") {
         presigned.push(JSON.parse(String(init.body)));
         body = {
