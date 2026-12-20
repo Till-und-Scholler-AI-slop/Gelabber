@@ -1,7 +1,9 @@
-// Volume and local mute per participant, on top of the output volume.
+// Volume and local mute per participant, on top of the output volume, and
+// whether their camera is hidden here (GEL-180).
 // Persisted per browser and per own account, like a preference of that
-// account; only users away from the default (100 %, not muted) are stored.
-// Affects only what this client plays: nobody else hears a difference.
+// account; only users away from the default (100 %, not muted, camera shown)
+// are stored. Affects only what this client plays and shows: nobody else
+// hears, sees or is told a difference.
 
 import { create } from "zustand";
 import { clampPlaybackVolume, MAX_PLAYBACK_VOLUME } from "./settings.ts";
@@ -10,7 +12,12 @@ const STORAGE_PREFIX = "gelabber.user-volumes:";
 /** A slider drag writes once it rests, not on every step. */
 const SAVE_DELAY_MS = 400;
 
-export type UserVolume = { volume: number; muted: boolean };
+export type UserVolume = {
+  volume: number;
+  muted: boolean;
+  /** Their camera is neither shown nor received; absent while it is. */
+  cameraHidden?: true;
+};
 export const DEFAULT_USER_VOLUME: UserVolume = { volume: 1, muted: false };
 
 type UserVolumes = Record<string, UserVolume>;
@@ -19,20 +26,33 @@ type UserVolumeState = {
   users: UserVolumes;
   setVolume: (userId: string, volume: number) => void;
   setMuted: (userId: string, muted: boolean) => void;
+  setCameraHidden: (userId: string, hidden: boolean) => void;
   reset: (userId: string) => void;
 };
+
+/** `level` as it is kept, or null where nothing differs from the default. */
+function kept(level: UserVolume): UserVolume | null {
+  const volume = clampPlaybackVolume(level.volume);
+  if (volume === 1 && !level.muted && !level.cameraHidden) return null;
+  return {
+    volume,
+    muted: level.muted,
+    ...(level.cameraHidden ? { cameraHidden: true } : {}),
+  };
+}
 
 function sanitize(saved: unknown): UserVolumes {
   if (!saved || typeof saved !== "object") return {};
   const users: UserVolumes = {};
   for (const [id, value] of Object.entries(saved)) {
     if (!id || !value || typeof value !== "object") continue;
-    const entry = value as { volume?: unknown; muted?: unknown };
-    const volume = clampPlaybackVolume(
-      typeof entry.volume === "number" ? entry.volume : 1,
-    );
-    const muted = entry.muted === true;
-    if (volume !== 1 || muted) users[id] = { volume, muted };
+    const entry = value as Record<keyof UserVolume, unknown>;
+    const level = kept({
+      volume: typeof entry.volume === "number" ? entry.volume : 1,
+      muted: entry.muted === true,
+      cameraHidden: entry.cameraHidden === true || undefined,
+    });
+    if (level) users[id] = level;
   }
   return users;
 }
@@ -82,12 +102,10 @@ function update(
   userId: string,
   next: Partial<UserVolume>,
 ): UserVolumes {
-  const entry = { ...(users[userId] ?? DEFAULT_USER_VOLUME), ...next };
+  const level = kept({ ...(users[userId] ?? DEFAULT_USER_VOLUME), ...next });
   const rest = { ...users };
   delete rest[userId];
-  const volume = clampPlaybackVolume(entry.volume);
-  if (volume === 1 && !entry.muted) return rest;
-  return { ...rest, [userId]: { volume, muted: entry.muted } };
+  return level ? { ...rest, [userId]: level } : rest;
 }
 
 export const useUserVolumes = create<UserVolumeState>((set) => {
@@ -101,9 +119,18 @@ export const useUserVolumes = create<UserVolumeState>((set) => {
       write(update(useUserVolumes.getState().users, userId, { volume })),
     setMuted: (userId, muted) =>
       write(update(useUserVolumes.getState().users, userId, { muted })),
+    setCameraHidden: (userId, hidden) =>
+      write(
+        update(useUserVolumes.getState().users, userId, {
+          cameraHidden: hidden || undefined,
+        }),
+      ),
     reset: (userId) =>
       write(
-        update(useUserVolumes.getState().users, userId, DEFAULT_USER_VOLUME),
+        update(useUserVolumes.getState().users, userId, {
+          ...DEFAULT_USER_VOLUME,
+          cameraHidden: undefined,
+        }),
       ),
   };
 });
@@ -147,6 +174,13 @@ export function userVolumeOf(
   users: UserVolumes = useUserVolumes.getState().users,
 ): UserVolume {
   return (userId && users[userId]) || DEFAULT_USER_VOLUME;
+}
+
+/** Whose camera this client hides. */
+export function hiddenCameras(
+  users: UserVolumes = useUserVolumes.getState().users,
+): string[] {
+  return Object.keys(users).filter((id) => users[id]!.cameraHidden);
 }
 
 /**

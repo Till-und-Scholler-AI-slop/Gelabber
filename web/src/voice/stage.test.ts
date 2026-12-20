@@ -5,6 +5,7 @@ import {
   fitGrid,
   focusOf,
   focusRects,
+  fullscreenMutes,
   fullscreenRoute,
   kinoKey,
   kinoRects,
@@ -13,6 +14,7 @@ import {
   personTile,
   rasterOrder,
   rasterRects,
+  stagePeople,
   type StageKind,
 } from "./stage.ts";
 
@@ -234,6 +236,53 @@ describe("kino", () => {
       kinoKey(key("Escape", { defaultPrevented: true }), true, null),
     ).toBeNull();
     expect(kinoKey(key("j"), false, null)).toBeNull();
+  });
+});
+
+describe("the people without a camera tile", () => {
+  const people = ["mia", "ben", "kim"];
+  const live = (id: string) => id === "kim";
+
+  it("are all there, until only people with a picture are asked for", () => {
+    expect(stagePeople(people, live, false)).toEqual({
+      shown: people,
+      hidden: 0,
+    });
+    // Whoever is live has a picture.
+    expect(stagePeople(people, live, true)).toEqual({
+      shown: ["kim"],
+      hidden: 2,
+    });
+  });
+});
+
+describe("the mute keys in full screen", () => {
+  /** A key pressed in something that matches the selectors in `inside`. */
+  const press = (key: string, inside: string[] = [], more = {}) =>
+    fullscreenMutes({
+      key,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      defaultPrevented: false,
+      target: {
+        closest: (selector: string) =>
+          selector.split(", ").some((each) => inside.includes(each)) || null,
+      } as unknown as EventTarget,
+      ...more,
+    });
+
+  it("are M and Space, where neither types nor presses something", () => {
+    expect(press("m")).toBe(true);
+    expect(press("M")).toBe(true);
+    expect(press(" ")).toBe(true);
+    expect(press("k")).toBe(false);
+    expect(press(" ", ["button"])).toBe(false);
+    expect(press("m", ["button"])).toBe(true);
+    expect(press("m", ["textarea"])).toBe(false);
+    expect(press("m", [], { ctrlKey: true })).toBe(false);
+    // A picture in full screen within the stage took it already.
+    expect(press("m", [], { defaultPrevented: true })).toBe(false);
   });
 });
 

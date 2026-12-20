@@ -453,6 +453,8 @@ function install(opts?: {
    * code, as `gone` when it could not check the ticket. */
   joinError?: (socketIndex: number) => string | undefined;
   mediaVersion?: number;
+  /** The media server takes hidden cameras, as from v0.25 (GEL-180). */
+  hidesCameras?: boolean;
 }) {
   const sent: ClientFrame[] = [];
   const mediaSent: MediaClientFrame[] = [];
@@ -616,6 +618,7 @@ function install(opts?: {
                       v: opts?.mediaVersion ?? 4,
                       generation: randomUuid(),
                       routerRtpCapabilities: { codecs: [] },
+                      ...(opts?.hidesCameras ? { hideCameras: true } : {}),
                     }
                   : frame.op === "produce"
                     ? { producerId: "producer-" + frame.id }
@@ -1074,6 +1077,60 @@ describe("voice session", () => {
       { op: "sig", t: "w", s: "srv", c: "voice", o: "ada", k: "s", on: true },
       { op: "sig", t: "w", s: "srv", c: "voice", o: "bob", k: "s", on: true },
     ]);
+  });
+
+  it("GEL-180: hides cameras at the media server, again on every new seat, and tells nobody else", async () => {
+    useUserVolumes.getState().setCameraHidden("ada", true);
+    const f = install({ hidesCameras: true });
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    f.emitSig({ op: "sig", t: "j", s: "srv", c: "voice", u: "u-self" });
+    const cameras = () =>
+      f.mediaSent
+        .filter((frame) => frame.op === "w" && frame.k === "v")
+        .map((frame) => "on" in frame && [frame.u, frame.on]);
+    const connected = () =>
+      until(() => expect(useVoice.getState().connection).toBe("connected"));
+    await connected();
+    // Before anything else on the seat, so her camera never arrives.
+    expect(f.mediaSent.slice(0, 2).map((frame) => frame.op)).toEqual([
+      "j",
+      "w",
+    ]);
+    expect(cameras()).toEqual([["ada", false]]);
+
+    useUserVolumes.getState().setCameraHidden("bob", true);
+    useUserVolumes.getState().setVolume("bob", 0.5);
+    useUserVolumes.getState().reset("ada");
+    expect(cameras()).toEqual([
+      ["ada", false],
+      ["bob", false],
+      ["ada", true],
+    ]);
+
+    f.mediaSent.length = 0;
+    f.closeMedia();
+    // Without a seat nothing is sent; the new one hears what holds then.
+    useUserVolumes.getState().setCameraHidden("cleo", true);
+    expect(f.mediaSent).toEqual([]);
+    await until(() => expect(f.mediaSent.length).toBeGreaterThan(0));
+    await connected();
+    expect(cameras()).toEqual([
+      ["bob", false],
+      ["cleo", false],
+    ]);
+    expect(
+      f.sent.filter((frame) => frame.op === "sig" && frame.t === "w"),
+    ).toEqual([]);
+  });
+
+  // remove in v0.26.
+  it("GEL-180: sends no hidden camera to a v0.24 media server, which refuses it", async () => {
+    useUserVolumes.getState().setCameraHidden("ada", true);
+    const f = install();
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    await until(() => expect(useVoice.getState().connection).toBe("connected"));
+    useUserVolumes.getState().setCameraHidden("bob", true);
+    expect(f.mediaSent.filter((frame) => frame.op === "w")).toEqual([]);
   });
 
   it("toggleSourceWatch tells the gateway, also without media watches", () => {

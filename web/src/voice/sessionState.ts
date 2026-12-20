@@ -124,6 +124,9 @@ export type VoiceSession = {
    * the seat's already, for the server's events, but its device has not
    * loaded and it turns every publication down. */
   startedConnections: WeakSet<MediaConnection>;
+  /** The seat's media server stops a hidden camera (GEL-180); one before
+   * v0.25 keeps sending it, and only the page hides it. remove in v0.26. */
+  hidesCameras: boolean;
   /** The seat generation whose start has not reached its connection yet;
    * 0 when none is under way. A gateway reconnect leaves such a start be. */
   seatStarting: number;
@@ -233,6 +236,7 @@ export function createVoiceSession(previous?: VoiceSession): VoiceSession {
     seatRevocations: [],
     mediaPath: newMediaPath(),
     startedConnections: new WeakSet(),
+    hidesCameras: false,
     seatStarting: 0,
     videoBudget: new VideoLimits(() => session.seat, profileForVideoTrack),
     captureEpochs: new WeakMap(),

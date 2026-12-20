@@ -1,8 +1,9 @@
 // One person in a voice room: a card with their avatar, or their camera in
 // its place; on the channel's stage a camera tile or a chip in the row of
 // people without one, and in a call without pictures a tile of its own.
-// "…", a long press or a right click opens their volume and profile, and
-// for a moderator who outranks them what a moderator does (GEL-145).
+// "…", a long press or a right click opens their volume, whether their
+// camera shows here (GEL-180) and their profile, and for a moderator who
+// outranks them what a moderator does (GEL-145).
 
 import {
   useEffect,
@@ -63,6 +64,7 @@ export function Participant({
   moderation,
   speaking,
   media,
+  cameraHidden = false,
   camera,
   pinned,
   onTogglePin,
@@ -91,6 +93,8 @@ export function Participant({
   moderation?: VoiceModeration;
   speaking: boolean;
   media: string | null;
+  /** Their camera is on and hidden here: the avatar says so. */
+  cameraHidden?: boolean;
   camera: CameraTile | null;
   pinned: string | null;
   onTogglePin: (id: string) => void;
@@ -132,6 +136,11 @@ export function Participant({
             ? t("participant.speaking")
             : t("participant.present");
   const stripState = strip?.live ? "live" : strip?.watching ? "watching" : null;
+  const about = [
+    status,
+    media,
+    cameraHidden ? t("room.cameraHidden") : null,
+  ].filter(Boolean);
   const profile = () => {
     if (press.consumeClick()) return;
     if (member) onProfile(id);
@@ -156,6 +165,7 @@ export function Participant({
         "voice-room-participant",
         speaking ? "is-speaking" : "",
         camera ? "has-video" : "",
+        cameraHidden ? "has-hidden-camera" : "",
         fill ? "is-fill" : "",
         fill?.small ? "is-small" : "",
         className,
@@ -249,12 +259,13 @@ export function Participant({
                 : t("strip.isLive")
               : stripState === "watching"
                 ? t("strip.watching")
-                : status}
+                : cameraHidden
+                  ? t("room.cameraHidden")
+                  : status}
           </span>
         ) : (
           <span className="voice-room-participant-status">
-            {status}
-            {media ? ` · ${media}` : ""}
+            {about.join(" · ")}
           </span>
         )}
       </span>
@@ -313,6 +324,9 @@ function ParticipantMenu({
   modDeafened: boolean;
 }) {
   const t = useT(voice);
+  const cameraHidden = useUserVolumes(
+    (s) => userVolumeOf(userId, s.users).cameraHidden === true,
+  );
   // A bottom sheet shows the name as its title already.
   const sheet = useMediaQuery(POPOVER_SHEET_QUERY);
   return (
@@ -328,6 +342,17 @@ function ParticipantMenu({
         <strong className="voice-participant-name">{name}</strong>
       )}
       <UserVolumeControl userId={userId} name={name} />
+      <Button
+        size="sm"
+        variant="ghost"
+        className="voice-participant-profile"
+        onClick={() => {
+          useUserVolumes.getState().setCameraHidden(userId, !cameraHidden);
+          onClose();
+        }}
+      >
+        {t(cameraHidden ? "participant.showCamera" : "participant.hideCamera")}
+      </Button>
       <Button
         size="sm"
         variant="ghost"

@@ -604,6 +604,8 @@ describe("every setting on its own", () => {
     liveFloat: false,
     cameraBackground: "sea",
     cameraPreview: false,
+    hideOwnPicture: true,
+    onlyWithPicture: true,
     quality: "high",
     processingMode: "browser",
     economyMode: true,

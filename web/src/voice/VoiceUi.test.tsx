@@ -545,8 +545,8 @@ describe("active media UI", () => {
       '<p class="voice-room-summary">Jemand ist da. Jemand ist live.</p>',
     );
 
-    // In the call with a Live: facts after the name, then the view and
-    // Kino before the members; no pill and no bar over the stage.
+    // In the call with a Live: facts after the name, then the view, Kino and
+    // the stage's options before the members; no pill and no bar over the stage.
     Object.assign(fixture.voice, {
       status: "joined",
       serverId: "a",
@@ -556,7 +556,7 @@ describe("active media UI", () => {
     });
     const staged = page();
     expect(header(staged)).toMatch(
-      /^<h1>Stage<\/h1><p class="voice-header-facts">2 im Kanal · 1 Live<\/p><span class="lr-channel-header-spacer"><\/span><div role="radiogroup" aria-label="Ansicht" class="ui-chip-group voice-stage-views">.*<button type="button" class="voice-stage-kino"[^>]*>.*Kino<\/span><\/button><i data-members-toggle=""><\/i>$/,
+      /^<h1>Stage<\/h1><p class="voice-header-facts">2 im Kanal · 1 Live<\/p><span class="lr-channel-header-spacer"><\/span><div role="radiogroup" aria-label="Ansicht" class="ui-chip-group voice-stage-views">.*<button type="button" class="voice-stage-kino"[^>]*>.*Kino<\/span><\/button><button type="button" class="voice-stage-kino voice-stage-options"[^>]* aria-label="Bühne anpassen"[^>]*>.*<\/button><i data-members-toggle=""><\/i>$/,
     );
     expect(staged).not.toContain("data-live-pill");
     expect(staged).not.toContain("voice-stage-bar");
@@ -577,7 +577,7 @@ describe("active media UI", () => {
     expect(people).not.toContain("voice-room-summary");
   });
 
-  it("keeps only the name and the members in a phone's header", () => {
+  it("keeps only the name, the stage's options and the members in a phone's header", () => {
     fixture.width = 390;
     fixture.live = { a: { stage: { alice: { s: true } } } };
     fixture.roster = {
@@ -602,8 +602,8 @@ describe("active media UI", () => {
         />,
       );
     const staged = page();
-    expect(staged).toContain(
-      '<header class="lr-channel-header"><h1>Stage</h1><span class="lr-channel-header-spacer"></span><i data-members-toggle=""></i></header>',
+    expect(staged).toMatch(
+      /<header class="lr-channel-header"><h1>Stage<\/h1><span class="lr-channel-header-spacer"><\/span><button type="button" class="voice-stage-kino voice-stage-options"[^>]*><svg.*?<\/svg><\/button><i data-members-toggle=""><\/i><\/header>/,
     );
     // The facts open the room's body instead.
     expect(staged).toMatch(
