@@ -360,6 +360,10 @@ pub struct VoiceEntry {
     /// it. Absent for a seat an API before v0.15 wrote.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ls: Option<u64>,
+    /// Occupant publishes a camera (GEL-165). Sent as `false` too: a row
+    /// without it is from a v0.24 API, which does not say.
+    #[serde(default)]
+    pub v: bool,
     /// Muted by a moderator (GEL-145).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sm: bool,
@@ -1822,6 +1826,7 @@ mod tests {
                 d: false,
                 s: true,
                 ls: None,
+                v: false,
                 sm: false,
                 sd: false,
             }],
@@ -1832,6 +1837,8 @@ mod tests {
         assert!(json.contains(r#""m":true"#));
         assert!(json.contains(r#""s":true"#));
         assert!(!json.contains(r#""d""#));
+        // Said even when off: clients tell a v0.24 API by its absence.
+        assert!(json.contains(r#""v":false"#));
         assert!(!json.contains("\"n\""));
     }
 
@@ -2222,6 +2229,7 @@ mod tests {
             d: false,
             s: false,
             ls: None,
+            v: false,
             sm,
             sd,
         };
