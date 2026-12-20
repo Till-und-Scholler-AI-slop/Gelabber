@@ -509,8 +509,18 @@ fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     done
 }
 
-/// What a save said, for the app's toasts: the text and whether it failed.
-type Notices = Arc<Mutex<Vec<(String, bool)>>>;
+/// What the app's toasts hear from off the UI thread: where a save went or
+/// why not, a link or file the system could not open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Notice {
+    Info(String),
+    Failed(String),
+    /// A file saved here: the toast names it and offers to open it and its
+    /// folder (GEL-267).
+    Saved(PathBuf),
+}
+
+type Notices = Arc<Mutex<Vec<Notice>>>;
 
 fn notices_id() -> egui::Id {
     egui::Id::unique("gelabber-file-notices")
@@ -520,8 +530,8 @@ fn notices(ctx: &egui::Context) -> Notices {
     ctx.data_mut(|d| d.get_temp_mut_or_default::<Notices>(notices_id()).clone())
 }
 
-/// The saves' reports since the last call; the app shows them as toasts.
-pub fn take_notices(ctx: &egui::Context) -> Vec<(String, bool)> {
+/// The notices since the last call; the app shows them as toasts.
+pub fn take_notices(ctx: &egui::Context) -> Vec<Notice> {
     ctx.data(|d| d.get_temp::<Notices>(notices_id()))
         .map(|n| std::mem::take(&mut *n.lock()))
         .unwrap_or_default()
@@ -546,11 +556,11 @@ pub fn save_then(
         let notice = match write_whole(&path, &bytes) {
             Ok(()) => {
                 saved();
-                (texts::file_saved_to(&path.display().to_string()), false)
+                Notice::Saved(path)
             }
             Err(e) => {
                 tracing::warn!("save {}: {e}", path.display());
-                (texts::file_not_saved(&e.to_string()), true)
+                Notice::Failed(texts::file_not_saved(&e.to_string()))
             }
         };
         notices.lock().push(notice);
@@ -576,7 +586,7 @@ pub fn save_to(
         tracing::warn!("save: {name:?} is no file name");
         notices(&ctx)
             .lock()
-            .push((texts::file_save_no_name().into(), true));
+            .push(Notice::Failed(texts::file_save_no_name().into()));
         ctx.request_repaint();
         return;
     };
@@ -591,7 +601,9 @@ pub fn save_to(
                 Some(dir) => Some(free_path(&dir, &name)),
                 None => {
                     let e = texts::file_no_downloads();
-                    notices.lock().push((texts::file_not_saved(e), true));
+                    notices
+                        .lock()
+                        .push(Notice::Failed(texts::file_not_saved(e)));
                     None
                 }
             },
@@ -603,10 +615,10 @@ pub fn save_to(
     });
 }
 
-/// A toast about a file saved by other means than [`save`] (the data
-/// export's download): the text and whether it failed.
-pub fn notice(ctx: &egui::Context, text: String, failed: bool) {
-    notices(ctx).lock().push((text, failed));
+/// A toast from off the UI thread: a file saved by other means than
+/// [`save`] (the data export's download), a link that did not open.
+pub fn notice(ctx: &egui::Context, notice: Notice) {
+    notices(ctx).lock().push(notice);
     ctx.request_repaint();
 }
 
@@ -1218,7 +1230,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn saved(ctx: &egui::Context) -> Vec<(String, bool)> {
+    fn saved(ctx: &egui::Context) -> Vec<Notice> {
         loop {
             let notices = take_notices(ctx);
             if !notices.is_empty() {
@@ -1244,10 +1256,7 @@ mod tests {
         );
         save(&ctx, "Theme exportieren", "theme.json", b"new".to_vec());
         let target = dir.join("theme (2).json");
-        assert_eq!(
-            saved(&ctx),
-            vec![(format!("Gespeichert unter {}.", target.display()), false)]
-        );
+        assert_eq!(saved(&ctx), vec![Notice::Saved(target.clone())]);
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
         assert_eq!(std::fs::read(dir.join("theme.json")).unwrap(), b"old");
         // Written beside it and renamed: nothing else is left.
@@ -1261,9 +1270,8 @@ mod tests {
         );
         save(&ctx, "Theme exportieren", "theme.json", b"new".to_vec());
         let notices = saved(&ctx);
-        assert!(notices[0].1, "an error");
         assert!(
-            notices[0].0.starts_with("Datei nicht gespeichert."),
+            matches!(&notices[..], [Notice::Failed(text)] if text.starts_with("Datei nicht gespeichert.")),
             "{notices:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -1285,15 +1293,15 @@ mod tests {
         );
         save(&ctx, "Export", "../evil.json", b"x".to_vec());
         let target = inner.join("evil.json");
-        assert_eq!(
-            saved(&ctx),
-            vec![(format!("Gespeichert unter {}.", target.display()), false)]
-        );
+        assert_eq!(saved(&ctx), vec![Notice::Saved(target.clone())]);
         assert!(!dir.join("evil.json").exists());
         for bad in ["..", "", "/"] {
             save(&ctx, "Export", bad, b"x".to_vec());
             let notices = saved(&ctx);
-            assert!(notices[0].1, "{bad:?}: {notices:?}");
+            assert!(
+                matches!(&notices[..], [Notice::Failed(_)]),
+                "{bad:?}: {notices:?}"
+            );
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1314,10 +1322,7 @@ mod tests {
             },
         );
         save(&ctx, "Diagnose speichern", "diagnose.json", b"{}".to_vec());
-        assert_eq!(
-            saved(&ctx),
-            vec![(format!("Gespeichert unter {}.", target.display()), false)]
-        );
+        assert_eq!(saved(&ctx), vec![Notice::Saved(target.clone())]);
         assert_eq!(std::fs::read(&target).unwrap(), b"{}");
         let _ = std::fs::remove_dir_all(&dir);
     }

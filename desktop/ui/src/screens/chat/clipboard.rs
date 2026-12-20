@@ -9,6 +9,7 @@ use egui::Id;
 use gelabber_i18n::chat as texts;
 use image::RgbaImage;
 
+use crate::platform::files::Notice;
 use crate::toasts::Toasts;
 use crate::widgets::StatusTone;
 
@@ -144,12 +145,12 @@ pub fn copy_image(ctx: &egui::Context, client: &gelabber_client::Client, url: &s
                 false
             }
         };
-        let text = if copied {
-            texts::image_copied()
+        let notice = if copied {
+            Notice::Info(texts::image_copied().to_owned())
         } else {
-            texts::image_copy_failed()
+            Notice::Failed(texts::image_copy_failed().to_owned())
         };
-        crate::platform::files::notice(&ctx, text.to_owned(), !copied);
+        crate::platform::files::notice(&ctx, notice);
     });
 }
 

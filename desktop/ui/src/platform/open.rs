@@ -2,8 +2,15 @@
 //! app hands a URL to the OS. Only http, https and mailto pass, and the URL
 //! never goes through a shell (a chat link's `&` must not start a command).
 //! A click that the system could not hand over says so ([`open_link`]).
+//! A folder, a saved file and the file in its folder open the same way,
+//! the path as the opener's one argument; a file that would run something
+//! is never opened ([`opens`]).
+
+use std::path::{Path, PathBuf};
 
 use gelabber_i18n::app as texts;
+
+use super::files::Notice;
 
 /// The schemes the app opens outside itself.
 const SCHEMES: [&str; 3] = ["http", "https", "mailto"];
@@ -57,7 +64,7 @@ pub fn open_folder(ctx: &egui::Context, folder: &std::path::Path) {
         let (ctx, folder) = (ctx.clone(), folder.display().to_string());
         move |e: String| {
             tracing::warn!("open folder: {e}");
-            super::files::notice(&ctx, texts::open_folder_failed(&folder), true);
+            super::files::notice(&ctx, Notice::Failed(texts::open_folder_failed(&folder)));
         }
     };
     let opened = match folder.to_str() {
@@ -67,6 +74,269 @@ pub fn open_folder(ctx: &egui::Context, folder: &std::path::Path) {
     if let Err(e) = opened {
         say(e);
     }
+}
+
+/// Kinds of file that run something when the system opens them: programs,
+/// scripts, installers, shortcuts, launchers. A saved file of one of these
+/// gets no "Öffnen" (GEL-267); in doubt a kind belongs here.
+const RUNS: &[&str] = &[
+    // Windows
+    "exe",
+    "msi",
+    "msix",
+    "msixbundle",
+    "appx",
+    "appxbundle",
+    "appinstaller",
+    "application",
+    "bat",
+    "cmd",
+    "com",
+    "scr",
+    "pif",
+    "cpl",
+    "msc",
+    "msp",
+    "mst",
+    "ps1",
+    "psm1",
+    "psd1",
+    "ps1xml",
+    "psc1",
+    "vb",
+    "vbs",
+    "vbe",
+    "js",
+    "jse",
+    "ws",
+    "wsf",
+    "wsh",
+    "hta",
+    "lnk",
+    "url",
+    "reg",
+    "inf",
+    "scf",
+    "gadget",
+    "chm",
+    "settingcontent-ms",
+    "appref-ms",
+    "diagcab",
+    "xbap",
+    // Any system
+    "jar",
+    "jnlp",
+    "py",
+    "pyw",
+    "pyz",
+    "pl",
+    "rb",
+    "php",
+    "lua",
+    "tcl",
+    // Unix
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "csh",
+    "ksh",
+    "run",
+    "bin",
+    "out",
+    "elf",
+    "appimage",
+    "desktop",
+    "deb",
+    "rpm",
+    "flatpakref",
+    "flatpak",
+    "snap",
+    "apk",
+    // macOS
+    "app",
+    "command",
+    "tool",
+    "terminal",
+    "workflow",
+    "action",
+    "pkg",
+    "mpkg",
+    "dmg",
+    "prefpane",
+    "scpt",
+    "scptd",
+    "applescript",
+    "osax",
+];
+
+/// Whether opening `path` would only show the file, not run something:
+/// not a kind of [`RUNS`] and, on Unix, without an executable bit.
+pub fn opens(path: &Path) -> bool {
+    let Some(name) = path.file_name().map(|n| n.to_string_lossy()) else {
+        return false;
+    };
+    // Windows ignores dots and spaces at the end of a name.
+    let name = name.trim_end_matches(['.', ' ']);
+    let kind = name
+        .rsplit_once('.')
+        .map(|(_, kind)| kind.to_ascii_lowercase());
+    !kind.is_some_and(|kind| RUNS.contains(&kind.as_str())) && !executable(path)
+}
+
+/// A file with an executable bit (Unix).
+fn executable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+/// Opens the file at `path` with the program the system has for it, as
+/// [`open_folder`] opens a folder: the path is the opener's one argument.
+/// A relative path or one that [`opens`] refuses is only logged; where
+/// nothing opened the file a toast says so.
+pub fn open_file(ctx: &egui::Context, path: &Path) {
+    if !path.is_absolute() || !opens(path) {
+        tracing::warn!("open file: {} is not opened", path.display()); // i18n-ok
+        return;
+    }
+    let say = {
+        let (ctx, shown) = (ctx.clone(), path.display().to_string());
+        move |e: String| {
+            tracing::warn!("open file: {e}");
+            super::files::notice(&ctx, Notice::Failed(texts::open_file_failed(&shown)));
+        }
+    };
+    let opened = match path.to_str() {
+        Some(path) => hand_over(path, say.clone()),
+        None => Err(format!("{}: not UTF-8", path.display())), // i18n-ok
+    };
+    if let Err(e) = opened {
+        say(e);
+    }
+}
+
+/// Shows the file at `path` selected in the system's file manager where it
+/// can (Linux: `org.freedesktop.FileManager1`, Windows: Explorer, macOS:
+/// the Finder), else opens its folder.
+pub fn show_in_folder(ctx: &egui::Context, path: &Path) {
+    let Some(folder) = path.parent().filter(|_| path.is_absolute()) else {
+        tracing::warn!("show file: {} is not shown", path.display()); // i18n-ok
+        return;
+    };
+    let (ctx, path, folder) = (ctx.clone(), path.to_path_buf(), folder.to_path_buf());
+    #[cfg(test)]
+    if let Some(shown) = testing::record_shown(&path) {
+        if !shown {
+            open_folder(&ctx, &folder);
+        }
+        return;
+    }
+    select(ctx, path, folder);
+}
+
+/// `ShowItems` with the file's URI: the file manager opens its folder with
+/// the file selected. False where no file manager answered on the session
+/// bus, or on the bus at `bus` (tests).
+#[cfg(target_os = "linux")]
+fn show_items(bus: Option<&str>, path: &Path) -> bool {
+    let Ok(uri) = url::Url::from_file_path(path) else {
+        return false;
+    };
+    let builder = match bus {
+        Some(address) => zbus::blocking::connection::Builder::address(address),
+        None => zbus::blocking::connection::Builder::session(),
+    };
+    let Ok(conn) = builder.and_then(|b| b.build()) else {
+        return false;
+    };
+    conn.call_method(
+        Some("org.freedesktop.FileManager1"),
+        "/org/freedesktop/FileManager1",
+        Some("org.freedesktop.FileManager1"),
+        "ShowItems",
+        &(vec![uri.as_str()], ""),
+    )
+    .inspect_err(|e| tracing::debug!("show file: {e}"))
+    .is_ok()
+}
+
+#[cfg(target_os = "linux")]
+fn select(ctx: egui::Context, path: PathBuf, folder: PathBuf) {
+    std::thread::spawn(move || {
+        if !show_items(None, &path) {
+            open_folder(&ctx, &folder);
+        }
+    });
+}
+
+/// `SHOpenFolderAndSelectItems` on a thread with its own COM apartment.
+#[cfg(windows)]
+fn select(ctx: egui::Context, path: PathBuf, folder: PathBuf) {
+    std::thread::spawn(move || {
+        if !explorer_select(&path) {
+            open_folder(&ctx, &folder);
+        }
+    });
+}
+
+#[cfg(windows)]
+fn explorer_select(path: &Path) -> bool {
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+    use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
+    use windows::core::HSTRING;
+    // SAFETY: an apartment of this thread, ended below.
+    if unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_err() {
+        return false;
+    }
+    let wide = HSTRING::from(path.as_os_str());
+    // SAFETY: the list is the shell's allocation, freed once used; the
+    // string outlives the call.
+    let selected = unsafe {
+        let list = ILCreateFromPathW(&wide);
+        let selected = !list.is_null() && SHOpenFolderAndSelectItems(list, None, 0).is_ok();
+        if !list.is_null() {
+            ILFree(Some(list));
+        }
+        selected
+    };
+    // SAFETY: pairs the successful CoInitializeEx above.
+    unsafe { CoUninitialize() };
+    selected
+}
+
+/// `open -R`: the Finder with the file selected.
+#[cfg(target_os = "macos")]
+fn select(ctx: egui::Context, path: PathBuf, folder: PathBuf) {
+    let shown = path.display().to_string();
+    let child = std::process::Command::new("open")
+        .arg("-R")
+        .arg(&path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .spawn();
+    let fall_back = move |e: String| {
+        tracing::warn!("show file: {e}");
+        open_folder(&ctx, &folder);
+    };
+    match child {
+        Ok(child) => {
+            watch(child, shown, HAND_OVER, fall_back);
+        }
+        Err(e) => fall_back(format!("{shown}: {e}")),
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn select(ctx: egui::Context, _path: PathBuf, folder: PathBuf) {
+    open_folder(&ctx, &folder);
 }
 
 /// [`cannot_open`] from the thread that watches the opener.
@@ -89,7 +359,7 @@ fn cannot_open(ctx: &egui::Context, url: &str, e: &str) {
         text.push(' ');
         text += texts::open_address_copied();
     }
-    super::files::notice(ctx, text, true);
+    super::files::notice(ctx, Notice::Failed(text));
 }
 
 /// Tests: the URLs this thread opened instead of handing them to the OS.
@@ -139,6 +409,12 @@ pub(crate) mod testing {
         fn drop(&mut self) {
             OPENED.with(|o| *o.borrow_mut() = None);
         }
+    }
+
+    /// Whether the system showed a file kept for a test in its folder;
+    /// `None` outside one. Kept as "show <path>".
+    pub(super) fn record_shown(path: &std::path::Path) -> Option<bool> {
+        record(&format!("show {}", path.display())).map(|r| r.is_ok())
     }
 
     /// What the system said to a URL kept for a test; `None` outside one.
@@ -313,15 +589,13 @@ mod tests {
         assert_eq!(
             crate::platform::files::take_notices(&ctx),
             [
-                (
+                Notice::Failed(
                     "Der Browser ließ sich nicht öffnen. Die Adresse ist in der Zwischenablage."
-                        .to_owned(),
-                    true
+                        .to_owned()
                 ),
-                (
+                Notice::Failed(
                     "Das Mailprogramm ließ sich nicht öffnen. Die Adresse ist in der Zwischenablage."
-                        .to_owned(),
-                    true
+                        .to_owned()
                 ),
             ]
         );
@@ -330,7 +604,9 @@ mod tests {
         open_link(&ctx, "https://example.com/");
         assert_eq!(
             crate::platform::files::take_notices(&ctx),
-            [("Der Browser ließ sich nicht öffnen.".to_owned(), true)]
+            [Notice::Failed(
+                "Der Browser ließ sich nicht öffnen.".to_owned()
+            )]
         );
     }
 
@@ -342,9 +618,8 @@ mod tests {
         assert_eq!(opened.opened(), ["/home/lena/Gelabber & Co"]);
         assert_eq!(
             crate::platform::files::take_notices(&ctx),
-            [(
-                "Der Ordner ließ sich nicht öffnen: /home/lena/Gelabber & Co".to_owned(),
-                true
+            [Notice::Failed(
+                "Der Ordner ließ sich nicht öffnen: /home/lena/Gelabber & Co".to_owned()
             )]
         );
     }
@@ -365,6 +640,142 @@ mod tests {
         assert!(crate::platform::files::take_notices(&ctx).is_empty());
     }
 
+    /// GEL-267: "Öffnen" only for files that opening shows: no program,
+    /// script, installer or shortcut, however its name is written.
+    #[test]
+    fn only_files_that_do_not_run_open() {
+        for shown in [
+            "/x/bericht.pdf",
+            "/x/Foto.JPG",
+            "/x/liste.txt",
+            "/x/ohne",
+            "/x/a.tar.gz",
+        ] {
+            assert!(opens(Path::new(shown)), "{shown}");
+        }
+        for runs in [
+            "/x/setup.exe",
+            "/x/SETUP.EXE",
+            "/x/setup.exe.",
+            "/x/setup.exe . ",
+            "/x/start.bat",
+            "/x/run.sh",
+            "/x/spiel.desktop",
+            "/x/Spiel.AppImage",
+            "/x/link.lnk",
+            "/x/Programm.app",
+            "/x/a.pdf.ps1",
+            "/x/.desktop.sh",
+        ] {
+            assert!(!opens(Path::new(runs)), "{runs}");
+        }
+    }
+
+    /// On Unix a file with an executable bit runs whatever its name.
+    #[cfg(unix)]
+    #[test]
+    fn an_executable_file_does_not_open() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "gelabber-opens-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("bericht.pdf");
+        std::fs::write(&file, b"%PDF").unwrap();
+        assert!(opens(&file));
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!opens(&file));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file goes to the system as the opener's one argument; one that
+    /// runs, or a relative path, never does. Where nothing opened it a
+    /// toast names it.
+    #[test]
+    fn a_file_opens_as_one_argument_or_says_it_did_not() {
+        let ctx = copying();
+        let opened = testing::Recording::start();
+        open_file(&ctx, Path::new("/home/lena/Bericht & Co.pdf"));
+        open_file(&ctx, Path::new("/home/lena/setup.exe"));
+        open_file(&ctx, Path::new("bericht.pdf"));
+        assert_eq!(opened.opened(), ["/home/lena/Bericht & Co.pdf"]);
+        assert!(crate::platform::files::take_notices(&ctx).is_empty());
+        drop(opened);
+        let opened = testing::Recording::failing();
+        open_file(&ctx, Path::new("/home/lena/bericht.pdf"));
+        assert_eq!(opened.opened(), ["/home/lena/bericht.pdf"]);
+        assert_eq!(
+            crate::platform::files::take_notices(&ctx),
+            [Notice::Failed(
+                "Die Datei ließ sich nicht öffnen: /home/lena/bericht.pdf".to_owned()
+            )]
+        );
+    }
+
+    /// "Ordner öffnen" shows the file in its folder; where the system
+    /// cannot, the folder opens, and a toast names it if that fails too.
+    #[test]
+    fn a_file_is_shown_in_its_folder_or_the_folder_opens() {
+        let ctx = copying();
+        let opened = testing::Recording::start();
+        show_in_folder(&ctx, Path::new("/home/lena/bericht.pdf"));
+        assert_eq!(opened.opened(), ["show /home/lena/bericht.pdf"]);
+        drop(opened);
+        let opened = testing::Recording::failing();
+        show_in_folder(&ctx, Path::new("/home/lena/bericht.pdf"));
+        assert_eq!(
+            opened.opened(),
+            ["show /home/lena/bericht.pdf", "/home/lena"]
+        );
+        assert_eq!(
+            crate::platform::files::take_notices(&ctx),
+            [Notice::Failed(
+                "Der Ordner ließ sich nicht öffnen: /home/lena".to_owned()
+            )]
+        );
+    }
+
+    /// Linux: the file manager on the session bus gets the file's URI to
+    /// show; without one `show_items` says so and the folder opens instead.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_file_manager_is_asked_to_show_the_file() {
+        use std::sync::{Arc, Mutex};
+        /// The URIs and startup id of each call.
+        type Asked = Arc<Mutex<Vec<(Vec<String>, String)>>>;
+        struct Fake(Asked);
+        #[zbus::interface(name = "org.freedesktop.FileManager1")]
+        impl Fake {
+            fn show_items(&self, uris: Vec<String>, startup_id: String) {
+                self.0.lock().unwrap().push((uris, startup_id));
+            }
+        }
+        let Some((_daemon, address)) = crate::platform::testing::private_bus("show-items") else {
+            return gelabber_testing::missing("dbus-daemon");
+        };
+        let path = Path::new("/home/lena/Bericht & Co.pdf");
+        assert!(!show_items(Some(&address), path), "nobody answers");
+        let asked = Asked::default();
+        let _service = zbus::blocking::connection::Builder::address(address.as_str())
+            .unwrap()
+            .name("org.freedesktop.FileManager1")
+            .unwrap()
+            .serve_at("/org/freedesktop/FileManager1", Fake(asked.clone()))
+            .unwrap()
+            .build()
+            .unwrap();
+        assert!(show_items(Some(&address), path));
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [(
+                vec!["file:///home/lena/Bericht%20&%20Co.pdf".to_owned()],
+                String::new()
+            )]
+        );
+    }
+
     /// An opener that starts but fails, as `xdg-open` without a browser:
     /// the address is on the clipboard and the toast shows (GEL-270).
     #[cfg(unix)]
@@ -379,10 +790,9 @@ mod tests {
         assert_eq!(copied(&ctx), [url]);
         assert_eq!(
             crate::platform::files::take_notices(&ctx),
-            [(
+            [Notice::Failed(
                 "Der Browser ließ sich nicht öffnen. Die Adresse ist in der Zwischenablage."
-                    .to_owned(),
-                true
+                    .to_owned()
             )]
         );
     }

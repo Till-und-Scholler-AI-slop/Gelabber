@@ -148,6 +148,8 @@ crate::strings! {
     file_up = "Hoch" | "Up";
     file_folder_empty = "Dieser Ordner ist leer." | "This folder is empty.";
     file_folder_unreadable = "Dieser Ordner lässt sich nicht lesen." | "This folder can’t be read.";
+    /// A saved file's toast: its folder in the file manager (GEL-267).
+    file_show_folder = "Ordner öffnen" | "Open folder";
 
     // System notifications (web chat `notify.*`, `toast.*`).
     notify_open = "Öffnen" | "Open";
@@ -184,6 +186,14 @@ pub fn open_folder_failed(folder: &str) -> String {
     match get() {
         Locale::De => format!("Der Ordner ließ sich nicht öffnen: {folder}"),
         Locale::En => format!("The folder couldn’t be opened: {folder}"),
+    }
+}
+
+/// Nothing on this system opened the file at `path` (GEL-267).
+pub fn open_file_failed(path: &str) -> String {
+    match get() {
+        Locale::De => format!("Die Datei ließ sich nicht öffnen: {path}"),
+        Locale::En => format!("The file couldn’t be opened: {path}"),
     }
 }
 
