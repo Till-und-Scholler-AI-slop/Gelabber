@@ -410,6 +410,7 @@ impl Shortcuts {
 
     /// `pttKey` and `pttKeyLabel` for an older version: push-to-talk's key
     /// alone, else none (it then keeps the microphone closed).
+    /// (remove in v0.28)
     pub fn legacy_ptt(&self) -> (String, String) {
         match self.user_assigned(CallAction::PushToTalk) {
             Some(s) if !s.binding.mods.any() => (s.binding.code.clone(), s.label.clone()),

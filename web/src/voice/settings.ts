@@ -704,6 +704,7 @@ export const useMediaSettings = create<MediaSettingsState>()(
       storage: settingsStorage,
       partialize: (state): StoredMediaSettings => ({
         ...snapshot(state),
+        // For an app from before GEL-256 (remove in v0.28).
         ...legacyPushToTalk(state.shortcuts),
       }),
       merge: (persisted, current) => {

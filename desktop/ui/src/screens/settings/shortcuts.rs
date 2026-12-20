@@ -46,6 +46,13 @@ pub fn recording_key(ctx: &egui::Context) -> bool {
     drawn.is_some_and(|f| f + 1 >= ctx.cumulative_frame_nr())
 }
 
+/// Tests: the recorder runs in this frame, as the settings page marks it.
+#[cfg(test)]
+pub(crate) fn mark_recording(ctx: &egui::Context) {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| d.insert_temp(recording_id(), frame));
+}
+
 /// `usePushToTalkKeyName`: the keys push-to-talk holds, as the settings
 /// name them; `None` while push-to-talk is off or has no key.
 pub fn push_to_talk_key_name(ctx: &egui::Context) -> Option<String> {

@@ -1110,6 +1110,13 @@ impl ShortcutLink {
                     continue;
                 }
             };
+            // While the settings record a key, its press is the
+            // recorder's (as in the window, `call_bar::shortcuts`): moving
+            // a key mutes, leaves or switches nothing. A release still goes
+            // through, so a held key never stays held.
+            if down && crate::screens::settings::shortcuts::recording_key(ctx) {
+                continue;
+            }
             if action == CallAction::PushToTalk {
                 self.ptt_down = down;
             }
@@ -2001,6 +2008,66 @@ mod tests {
         assert!(!platform.hidden, "the window comes up for the Live menu");
         assert!(crate::screens::voice::call_bar::live_menu_open(&ctx));
         assert_eq!(call.live_stops(), 0);
+        drop(config);
+    }
+
+    /// GEL-256 review: while the settings record a key, a press the
+    /// global hook or portal reports is the recorder's. Pressing Alt+F14
+    /// to move it from the camera to mute neither switches the camera nor
+    /// holds push-to-talk; once recording ends the keys act again.
+    #[test]
+    fn global_presses_wait_while_a_key_is_recorded() {
+        use crate::shortcuts::{Binding, Shortcut};
+        let config = paths::testing::TempConfig::new("platform-global-recording");
+        let ctx = Context::default();
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        let mut platform = Platform::new(None);
+        let mut app = GelabberApp::with_context(&ctx, client, None);
+        let call = app.call().clone();
+        let f = |n: &str| Shortcut::new(Binding::key(n), n);
+        prefs::update(&ctx, |p| {
+            p.voice_input = "ptt".into();
+            p.shortcuts.assign(CallAction::PushToTalk, f("F13"));
+            p.shortcuts.assign(CallAction::Camera, f("F14"));
+        });
+        call.set_state(gelabber_call::CallState {
+            status: gelabber_call::CallStatus::Connected,
+            server: Some(uuid::Uuid::from_u128(0xa0)),
+            channel: Some(uuid::Uuid::from_u128(0xb1)),
+            ..gelabber_call::CallState::default()
+        });
+        let p = prefs::get(&ctx);
+        call.set_settings(crate::screens::voice::sync::settings(&p));
+        platform.shortcuts.wanted = wanted_globally(&call, &p);
+        let pass = |platform: &mut Platform,
+                    app: &mut GelabberApp,
+                    recording: bool,
+                    events: &[ptt::Event]| {
+            platform.shortcuts.events.lock().extend_from_slice(events);
+            if recording {
+                crate::screens::settings::shortcuts::mark_recording(&ctx);
+            }
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                platform.logic(ui.ctx(), Page::App(app));
+            });
+            out.textures_delta.clear();
+        };
+        let press = [
+            ptt::Event::Press(CallAction::Camera),
+            ptt::Event::Press(CallAction::PushToTalk),
+        ];
+        pass(&mut platform, &mut app, true, &press);
+        assert!(call.camera_presses().is_empty(), "the recorder's key");
+        assert!(!call.push_to_talk_held());
+        let release = [
+            ptt::Event::Release(CallAction::Camera),
+            ptt::Event::Release(CallAction::PushToTalk),
+        ];
+        pass(&mut platform, &mut app, true, &release);
+        pass(&mut platform, &mut app, false, &[]);
+        pass(&mut platform, &mut app, false, &press);
+        assert_eq!(call.camera_presses(), [true]);
+        assert!(call.push_to_talk_held());
         drop(config);
     }
 

@@ -635,7 +635,7 @@ impl Prefs {
         put("taskbarFlash", json!(self.taskbar_flash));
         put("voiceInput", json!(self.voice_input));
         put("shortcuts", self.shortcuts.to_json());
-        // For an older version, which reads only these.
+        // For an older version, which reads only these (remove in v0.28).
         let (ptt_key, ptt_label) = self.shortcuts.legacy_ptt();
         put("pttKey", json!(ptt_key));
         put("pttKeyLabel", json!(ptt_label));

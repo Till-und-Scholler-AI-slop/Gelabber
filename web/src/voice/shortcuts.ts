@@ -164,8 +164,8 @@ export function migratedShortcuts(stored: {
 
 /** The fields an app from before GEL-256 reads: push-to-talk's key while it
  * has no modifiers. A combination leaves it without a key there, so its
- * microphone stays closed rather than sending on a lone letter. Remove in
- * v0.28. */
+ * microphone stays closed rather than sending on a lone letter.
+ * (remove in v0.28) */
 export function legacyPushToTalk(shortcuts: CallShortcuts): {
   pttKey: string;
   pttKeyLabel: string;
