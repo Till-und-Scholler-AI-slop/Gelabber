@@ -1052,8 +1052,13 @@ async fn sound_in_a_call(server: &Server, speakers_id: &str) {
     drop(outside);
 
     // A volume above 1 is a gain on the whole mix, but not on the sound.
+    // What the microphone heard of the other player has to be through first.
     microphone.set_enabled(false).unwrap();
     consumer.set_volume(4.0).unwrap();
+    playout_when(&engine, "silence at a volume of 4", |p| {
+        p["gain"] == 4.0 && level(p, "peak") < 0.01
+    })
+    .await;
     let sound = play(&noise(0.2, 4.0)).expect("the output runs");
     let loud = playout_when(&engine, "a sound beside a volume of 4", |p| {
         p["gain"] == 4.0 && level(p, "peak") > 0.1
