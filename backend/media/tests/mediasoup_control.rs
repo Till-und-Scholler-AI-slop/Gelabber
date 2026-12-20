@@ -316,6 +316,95 @@ async fn audio_and_camera_automatic_consumers_remain_distinct_and_audio_parent_w
     viewer.close().await;
     publisher.close().await;
 }
+/// GEL-180: the kinds of the consumers announced to `viewer` so far.
+async fn announced(viewer: &mut Peer) -> Vec<String> {
+    // Answered after everything the service sent before it.
+    viewer.ok(json!({"op":"viewMode","u":Uuid::new_v4()})).await;
+    let (consumers, rest): (Vec<_>, Vec<_>) =
+        viewer.events.drain(..).partition(|e| e["op"] == "consumer");
+    viewer.events = rest.into();
+    let mut kinds: Vec<_> = consumers
+        .iter()
+        .map(|e| e["k"].as_str().unwrap().to_owned())
+        .collect();
+    kinds.sort();
+    kinds
+}
+#[tokio::test]
+async fn a_hidden_camera_is_not_consumed_and_comes_back_when_shown() {
+    let (addr, state) = serve().await;
+    let server = Uuid::new_v4();
+    let channel = Uuid::new_v4();
+    let (owner, watcher) = (Uuid::new_v4(), Uuid::new_v4());
+    let (a, _la) = streamer(&state, owner, server, channel).await;
+    let (b, _lb) = member(&state, watcher, server, channel).await;
+    let (c, _lc) = member(&state, Uuid::new_v4(), server, channel).await;
+    let mut viewer = Peer::join(addr, &b).await;
+    // Hidden before the owner is there, as a client does after its join.
+    let camera = |on: bool| json!({"op":"w","u":owner,"k":"v","on":on});
+    viewer.ok(camera(false)).await;
+    viewer.receive().await;
+    let mut other = Peer::join(addr, &c).await;
+    other.receive().await;
+    let mut publisher = Peer::join(addr, &a).await;
+    publisher.transport("send").await;
+    let first = publisher.ok(produce("v", Uuid::new_v4(), None)).await;
+    // Everyone else still receives it, and the viewer the owner's sound.
+    assert_eq!(other.event("consumer").await["k"], "v");
+    publisher.ok(produce("a", Uuid::new_v4(), None)).await;
+    assert_eq!(viewer.event("consumer").await["k"], "a");
+    assert!(announced(&mut viewer).await.is_empty());
+    // A Live is watched apart from the camera.
+    viewer
+        .ok(json!({"op":"w","u":owner,"k":"s","on":true}))
+        .await;
+    publisher.ok(produce("s", Uuid::new_v4(), None)).await;
+    assert_eq!(viewer.event("consumer").await["k"], "s");
+    assert!(announced(&mut viewer).await.is_empty());
+
+    viewer.ok(camera(true)).await;
+    let shown = viewer.event("consumer").await;
+    assert_eq!(shown["producerId"], first["producerId"]);
+    // Hiding a running camera stops its consumer, once.
+    for _ in 0..2 {
+        viewer.ok(camera(false)).await;
+    }
+    let closed = viewer.event("consumerClosed").await;
+    assert_eq!(closed["consumerId"], shown["consumerId"]);
+    denied(&viewer.rpc(json!({"op":"consumerReady","consumerId":shown["consumerId"],"generation":shown["generation"]})).await, "forbidden");
+    assert!(announced(&mut viewer).await.is_empty());
+    viewer.ok(camera(true)).await;
+    let again = viewer.event("consumer").await;
+    assert_eq!(again["producerId"], first["producerId"]);
+    assert_ne!(again["consumerId"], shown["consumerId"]);
+    denied(
+        &viewer
+            .rpc(json!({"op":"w","u":watcher,"k":"v","on":false}))
+            .await,
+        "forbidden",
+    );
+    for peer in [&mut viewer, &mut other, &mut publisher] {
+        peer.close().await;
+    }
+}
+/// GEL-180: hidden cameras have a limit of their own, a full room, and
+/// take nothing from the 64 Lives one can watch.
+#[tokio::test]
+async fn hidden_cameras_and_watched_lives_have_separate_limits() {
+    let (addr, state) = serve().await;
+    let (code, _lease) = member(&state, Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()).await;
+    let mut peer = Peer::join(addr, &code).await;
+    let w = |kind: &str, on: bool| json!({"op":"w","u":Uuid::new_v4(),"k":kind,"on":on});
+    for _ in 0..256 {
+        peer.ok(w("v", false)).await;
+    }
+    denied(&peer.rpc(w("v", false)).await, "bad_request");
+    for _ in 0..64 {
+        peer.ok(w("s", true)).await;
+    }
+    denied(&peer.rpc(w("s", true)).await, "bad_request");
+    peer.close().await;
+}
 #[tokio::test]
 async fn malformed_rtp_cannot_reserve_a_source_or_hide_later_success() {
     let (addr, state) = serve().await;

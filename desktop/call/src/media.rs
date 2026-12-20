@@ -404,6 +404,12 @@ pub(crate) fn apply_local_audio(inner: &Inner) {
     }
 }
 
+pub(crate) fn follow_hidden_cameras(inner: &Arc<Inner>) {
+    if let Some(session) = inner.media.current() {
+        session.follow_hidden_cameras();
+    }
+}
+
 pub(crate) fn apply_volumes(inner: &Arc<Inner>) {
     if let Some(session) = inner.media.current() {
         session.apply_volumes();
@@ -1324,6 +1330,7 @@ impl Session {
             pause_lock: tokio::sync::Mutex::new(()),
             watch_queue: Mutex::new(std::collections::VecDeque::new()),
             watch_lock: tokio::sync::Mutex::new(()),
+            hidden_cameras: Mutex::new(logic::HiddenCameras::of(&joined)),
             screen_mode_lock: tokio::sync::Mutex::new(()),
             producers: Mutex::new(HashMap::new()),
             consumers: Mutex::new(HashMap::new()),
@@ -1348,6 +1355,8 @@ impl Session {
             }
             st.connecting = None;
         }
+        // Ahead of the receive transport, so no hidden camera arrives.
+        self.follow_hidden_cameras();
         tokio::spawn(seat.clone().pump(events));
         let capabilities = logic::receivable_capabilities(&rtp, av1_decoding);
         match sock
@@ -2404,6 +2413,23 @@ impl Session {
         }
     }
 
+    /// The media server stops sending the cameras hidden here and sends the
+    /// ones shown again (GEL-180).
+    fn follow_hidden_cameras(&self) {
+        let Some(inner) = self.inner() else { return };
+        // The session's lock keeps two callers' changes in order.
+        let st = self.st.lock();
+        let Some(seat) = &st.seat else { return };
+        let hidden = inner
+            .volumes
+            .lock()
+            .iter()
+            .filter(|(user, v)| v.camera_hidden && **user != self.me)
+            .map(|(user, _)| *user)
+            .collect();
+        seat.hide_cameras(hidden);
+    }
+
     fn apply_volumes(&self) {
         let Some(inner) = self.inner() else { return };
         let Some(seat) = self.seat() else { return };
@@ -2783,6 +2809,7 @@ impl Session {
             view_mode: None,
             volume: 1.0,
             locally_muted: false,
+            camera_hidden: false,
         });
         for (user, muted, deafened) in others {
             let pubs = st.pubs.get(&user);
@@ -2802,6 +2829,7 @@ impl Session {
                 view_mode: st.view_modes.get(&user).copied(),
                 volume: volume.volume as f32,
                 locally_muted: volume.muted,
+                camera_hidden: volume.camera_hidden,
             });
         }
         drop(st);
@@ -3557,6 +3585,8 @@ pub(crate) struct Seat {
     /// of `watch_lock` sends the oldest.
     watch_queue: Mutex<std::collections::VecDeque<(&'static str, Value)>>,
     watch_lock: tokio::sync::Mutex<()>,
+    /// The cameras this seat asked the media server to leave out.
+    hidden_cameras: Mutex<logic::HiddenCameras>,
     /// Keeps `screenMode` requests one at a time (web: `serialize("s")`).
     screen_mode_lock: tokio::sync::Mutex<()>,
     producers: Mutex<HashMap<Kind, Held>>,
@@ -4170,6 +4200,15 @@ impl Seat {
     /// off already dropped the stream here, so the server must see it too.
     fn queue_watch(self: &Arc<Self>, user: Uuid, on: bool) {
         self.queue("w", json!({ "u": user, "k": "s", "on": on }));
+    }
+
+    /// Queues what changed for the media server to leave out the cameras of
+    /// `hidden`.
+    fn hide_cameras(self: &Arc<Self>, hidden: HashSet<Uuid>) {
+        let changes = self.hidden_cameras.lock().change(hidden);
+        for (user, on) in changes {
+            self.queue("w", json!({ "u": user, "k": "v", "on": on }));
+        }
     }
 
     /// Queues a request about watching behind the ones given before it.

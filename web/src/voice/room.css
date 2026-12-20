@@ -59,9 +59,12 @@
   color: var(--lr-muted);
 }
 .ui-popover.voice-stage-view-popover {
-  width: 200px;
+  width: 272px;
 }
-.voice-stage-view-popover .voice-menu-item > span {
+.voice-stage-options {
+  padding: 0 8px;
+}
+.voice-stage-view-popover .voice-menu-item > span:first-of-type {
   flex: 1;
 }
 .voice-stage-view-popover .voice-menu-item > .voice-stage-view-check {
@@ -451,6 +454,72 @@ html[data-kino] .app-shell-workspace .voice-session-dock {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+/* A hidden camera is said in words where the state otherwise is not shown
+   (GEL-180). */
+.voice-stage-people
+  > .has-hidden-camera:not(.has-video)
+  .voice-room-participant-status {
+  position: static;
+  width: auto;
+  height: auto;
+  clip-path: none;
+}
+/* What the stage leaves out on this device (GEL-180): one line under it. */
+.voice-stage-left-out {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
+}
+.voice-stage-camera-on {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: var(--lr-radius-full);
+  background: var(--lr-selected);
+  color: var(--lr-accent-text);
+  font-weight: 600;
+}
+.voice-room[data-kino] > .voice-stage-left-out {
+  position: absolute;
+  z-index: 3;
+  bottom: 24px;
+  left: 16px;
+  padding: 6px 10px;
+  border-radius: var(--lr-radius);
+  background: rgb(10 12 13 / 0.72);
+  color: #fff;
+  pointer-events: none;
+}
+.voice-room[data-kino] .voice-stage-camera-on {
+  padding: 0;
+  background: none;
+  color: inherit;
+}
+/* The stage in full screen (GEL-180): the Raster as it is, on the app's
+   ground, and the strip of a single picture in full screen over it. */
+.voice-room[data-full] {
+  width: 100%;
+  height: 100%;
+  padding: max(16px, var(--lr-safe-top)) max(24px, var(--lr-safe-right))
+    max(16px, var(--lr-safe-bottom)) max(24px, var(--lr-safe-left));
+  background: var(--lr-bg);
+  outline: none;
+}
+.voice-room[data-full]:not([data-awake]):not(
+    :has(.voice-watch-strip:hover, .voice-watch-strip:focus-within)
+  ) {
+  cursor: none;
+}
+.voice-room[data-full]:not([data-awake])
+  > .voice-watch-strip:not(:hover, :focus-within) {
+  opacity: 0;
+  pointer-events: none;
+}
 @media (min-width: 641px) {
   /* The frame before the first measure has no places yet. */
   .voice-stage:not([data-measured]) > .voice-stage-item {
@@ -483,6 +552,7 @@ html[data-kino] .app-shell-workspace .voice-session-dock {
     display: none;
   }
   .voice-stage-people .voice-room-participant-text {
+    align-items: flex-start;
     margin: 0;
   }
   .voice-stage-people .voice-room-participant-marks,
@@ -928,6 +998,20 @@ html[data-compact-rooms="true"] .voice-room-seat {
   }
   .voice-stage-people {
     margin-top: 16px;
+  }
+  /* A phone's column does not scroll in full screen: the pictures are placed
+     as on wider screens. */
+  .voice-room[data-full] .voice-stage {
+    display: block;
+    margin: 0;
+  }
+  .voice-room[data-full] .voice-stage > .voice-stage-item {
+    position: absolute;
+    left: var(--stage-x);
+    top: var(--stage-y);
+    width: var(--stage-w);
+    height: var(--stage-h);
+    aspect-ratio: auto;
   }
   .voice-room-join {
     flex: 1 1 auto;

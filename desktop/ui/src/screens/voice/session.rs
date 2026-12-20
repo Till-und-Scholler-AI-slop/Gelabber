@@ -253,24 +253,29 @@ pub struct Person {
     pub moderate: bool,
     pub speaking: bool,
     pub live: bool,
+    /// Their camera runs, whether or not the stage has its picture.
     pub camera: bool,
+    /// And it is hidden here ("Kamera ausblenden", GEL-180).
+    pub camera_hidden: bool,
 }
 
 impl Person {
-    /// `Taub` / `Stumm` / `Spricht` / `Im Raum` + ` · Live` / ` · Kamera an`.
+    /// `Taub` / `Stumm` / `Spricht` / `Im Raum` + ` · Live` / ` · Kamera an`
+    /// + ` · Kamera ausgeblendet`.
     pub fn status(&self) -> String {
-        let state = self.state();
         let media = if self.live {
             Some(texts::live_badge())
-        } else if self.camera {
+        } else if self.camera && !self.camera_hidden {
             Some(texts::room_camera_on())
         } else {
             None
         };
-        match media {
-            Some(media) => format!("{state} · {media}"),
-            None => state.to_owned(),
-        }
+        let hidden = self.camera_hidden.then(texts::room_camera_hidden);
+        [Some(self.state()), media, hidden]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ")
     }
 }
 
@@ -360,6 +365,8 @@ pub struct Room {
     pub others: Vec<String>,
     pub others_live: Vec<String>,
     pub own_live: bool,
+    /// The own camera sends and the stage leaves its picture out (GEL-180).
+    pub own_picture_hidden: bool,
     /// A watched Live of someone else plays (the stream sound control).
     pub watching_any: bool,
     /// Per live occupant: who else here watches the Live, and who does
@@ -370,6 +377,35 @@ pub struct Room {
 impl Room {
     pub fn staged(&self) -> bool {
         !self.shares.is_empty() || !self.cameras.is_empty()
+    }
+
+    /// The room without the own camera's picture ("Eigenes Bild
+    /// ausblenden"); the own Live stays.
+    pub fn without_own_picture(&self) -> Self {
+        let mut room = self.clone();
+        room.cameras.retain(|picture| !picture.own);
+        room.own_picture_hidden = room.cameras.len() < self.cameras.len();
+        room
+    }
+
+    /// How many cameras run, the hidden ones too.
+    pub fn running_cameras(&self) -> usize {
+        self.occupants.iter().filter(|p| p.camera).count()
+    }
+
+    /// The people the stage shows without a camera's picture, and how many
+    /// it leaves out (GEL-180, web `stagePeople`): everyone, or with
+    /// `only_with_picture` those whose Live is on the stage. The own hidden
+    /// picture leaves nobody here: the line under the stage says that the
+    /// camera sends.
+    pub fn people_without_camera(&self, only_with_picture: bool) -> (Vec<Person>, usize) {
+        let has = |pictures: &[Picture], id| pictures.iter().any(|t| t.id.user == id);
+        let (shown, hidden): (Vec<&Person>, Vec<&Person>) = self
+            .occupants
+            .iter()
+            .filter(|p| !has(&self.cameras, p.id) && !(p.me && self.own_picture_hidden))
+            .partition(|p| !only_with_picture || has(&self.shares, p.id));
+        (shown.into_iter().cloned().collect(), hidden.len())
     }
 
     pub fn person(&self, id: Uuid) -> Option<&Person> {
@@ -466,6 +502,7 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
             } else {
                 p.is_some_and(|p| p.camera.is_some())
             };
+        let camera_hidden = camera && !own && p.is_some_and(|p| p.camera_hidden);
         let sharing = here
             && if own {
                 call.live
@@ -493,6 +530,7 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
             speaking: speaks,
             live,
             camera,
+            camera_hidden,
         });
         if !own {
             let summary_name =
@@ -518,7 +556,7 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
                 own,
             });
         }
-        if camera {
+        if camera && !camera_hidden {
             room.cameras.push(Picture {
                 id: PicId {
                     user: id,
@@ -627,10 +665,13 @@ mod tests {
             speaking: true,
             live: false,
             camera: true,
+            camera_hidden: false,
         };
         assert_eq!(p.status(), "Spricht · Kamera an");
+        p.camera_hidden = true;
+        assert_eq!(p.status(), "Spricht · Kamera ausgeblendet");
         p.muted = true;
         p.live = true;
-        assert_eq!(p.status(), "Stumm · Live");
+        assert_eq!(p.status(), "Stumm · Live · Kamera ausgeblendet");
     }
 }

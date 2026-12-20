@@ -54,7 +54,7 @@ import {
 } from "./media.ts";
 import { MediaPeer } from "./mediaPeer.ts";
 import { resetPlaybackBoostForTests } from "./playbackBoost.ts";
-import { useUserVolumes } from "./userVolume.ts";
+import { hiddenCameras, useUserVolumes } from "./userVolume.ts";
 import {
   createMediaConnection,
   preloadMediaSdk,
@@ -260,9 +260,10 @@ function ensureBound(): void {
     if (useVoice.getState().status === "joined") void refreshMic();
   });
   voice.unsubscribeUserVolumes?.();
-  voice.unsubscribeUserVolumes = useUserVolumes.subscribe(() =>
-    voice.receivedAudio.applyUserVolumes(),
-  );
+  voice.unsubscribeUserVolumes = useUserVolumes.subscribe((next, prev) => {
+    voice.receivedAudio.applyUserVolumes();
+    followHiddenCameras(hiddenCameras(next.users), hiddenCameras(prev.users));
+  });
   onPushToTalkGate(applyLocalAudio);
   onPushToTalkKey(soundPushToTalk);
   voice.unsubscribePushToTalk?.();
@@ -2096,6 +2097,27 @@ export function setLiveViewMode(
   if (state.sourceWatchSupported) sendViewMode(userId, mode);
 }
 
+/** GEL-180: the media server stops sending a camera hidden here and sends
+ * one shown again. The room's page hides it by the same store, so a refusal
+ * costs only the bandwidth. Without a seat the next one's join says it. */
+function followHiddenCameras(next: string[], prev: string[]): void {
+  if (!voice.hidesCameras || !voice.seat.isOpen() || !voice.seat.accepted)
+    return;
+  for (const userId of next)
+    if (!prev.includes(userId)) sendCameraShown(userId, false);
+  for (const userId of prev)
+    if (!next.includes(userId)) sendCameraShown(userId, true);
+}
+
+function sendCameraShown(userId: string, on: boolean): void {
+  if (userId === currentUserId()) return;
+  void voice.seat
+    .request("w", { u: userId, k: "v", on })
+    .catch((error: unknown) =>
+      logVoice("warn", "camera-hide", { peer: userId, detail: String(error) }),
+    );
+}
+
 /** Best effort: without an answer the Live plays as its owner set it. */
 function sendViewMode(userId: string, mode: LiveViewMode | null): void {
   void voice.seat
@@ -2266,6 +2288,9 @@ async function startPeer(
     });
     if (voice.seat.generation !== mine) return;
     voice.mediaPath = { ...voice.mediaPath, signalling: "answered" };
+    // Ahead of the receive transport, so no hidden camera arrives at all.
+    voice.hidesCameras = joined.hideCameras === true;
+    followHiddenCameras(hiddenCameras(), []);
     pc = makeMediaConnection(
       voice.seat,
       joined.generation,

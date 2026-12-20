@@ -104,6 +104,9 @@ pub struct Participant {
     pub volume: f32,
     /// Muted for this client only ("Lokal stummschalten").
     pub locally_muted: bool,
+    /// The person's camera is hidden on this client ("Kamera ausblenden",
+    /// GEL-180): `camera` still says whether it runs.
+    pub camera_hidden: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -536,6 +539,9 @@ impl CallSettings {
 pub struct UserVolume {
     pub volume: f64,
     pub muted: bool,
+    /// Their camera is neither shown nor, where the media server can leave
+    /// it out, received (GEL-180).
+    pub camera_hidden: bool,
 }
 
 impl Default for UserVolume {
@@ -543,6 +549,7 @@ impl Default for UserVolume {
         Self {
             volume: 1.0,
             muted: false,
+            camera_hidden: false,
         }
     }
 }
@@ -1596,6 +1603,18 @@ impl Call {
         self.volumes_changed();
     }
 
+    /// Hides a person's camera on this client, or shows it again (GEL-180);
+    /// nobody hears of it.
+    pub fn set_camera_hidden(&self, user: Uuid, hidden: bool) {
+        self.inner
+            .volumes
+            .lock()
+            .entry(user)
+            .or_default()
+            .camera_hidden = hidden;
+        self.volumes_changed();
+    }
+
     /// The volume the media core plays `user`'s voice at (1.0 = 100 %, 0
     /// when muted for me or deafened), once their voice is received here:
     /// where [`Self::set_volume`] and [`Self::set_user_muted`] arrive.
@@ -1622,13 +1641,17 @@ impl Call {
 
     fn volumes_changed(&self) {
         #[cfg(feature = "media")]
-        media::apply_volumes(&self.inner);
+        {
+            media::apply_volumes(&self.inner);
+            media::follow_hidden_cameras(&self.inner);
+        }
         let volumes = self.inner.volumes.lock().clone();
         self.inner.write(|s| {
             for p in &mut s.participants {
                 let v = volumes.get(&p.user).copied().unwrap_or_default();
                 p.volume = v.volume as f32;
                 p.locally_muted = v.muted;
+                p.camera_hidden = v.camera_hidden;
             }
         });
     }

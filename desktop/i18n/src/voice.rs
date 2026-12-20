@@ -245,6 +245,18 @@ crate::strings! {
         | "Stage";
     room_without_camera = "Ohne Kamera"
         | "Without camera";
+    room_camera_hidden = "Kamera ausgeblendet"
+        | "Camera hidden";
+    room_stage_options = "Bühne anpassen"
+        | "Adjust the stage";
+    room_stage_fullscreen = "Bühne im Vollbild"
+        | "Stage in full screen";
+    room_hide_own_picture = "Eigenes Bild ausblenden"
+        | "Hide own picture";
+    room_only_with_picture = "Nur Personen mit Bild"
+        | "Only people with a picture";
+    room_own_camera_on_hint = "Deine Kamera sendet. Nur du siehst dein Bild hier nicht."
+        | "Your camera is sending. Only you don’t see your picture here.";
     room_participants = "Teilnehmer im Sprachkanal"
         | "People in the voice channel";
     room_switch_note_unnamed = "Du verlässt dabei deinen Sprachkanal."
@@ -277,6 +289,10 @@ crate::strings! {
         | "(you)";
     participant_view_profile = "Profil ansehen"
         | "View profile";
+    participant_hide_camera = "Kamera ausblenden"
+        | "Hide camera";
+    participant_show_camera = "Kamera einblenden"
+        | "Show camera";
     participant_local_volume = "Lokale Lautstärke"
         | "Volume for you";
     tile_playback_blocked = "Die Videowiedergabe ist blockiert."
@@ -714,6 +730,22 @@ pub fn facts_people(count: &str) -> String {
     match get() {
         Locale::De => format!("{count} im Kanal"),
         Locale::En => format!("{count} in the channel"),
+    }
+}
+
+/// Under the stage (GEL-180): "{count} Personen ohne Bild ausgeblendet".
+pub fn room_people_hidden(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("{count} Person ohne Bild ausgeblendet"),
+            format!("{count} Personen ohne Bild ausgeblendet"),
+        ),
+        Locale::En => plural(
+            count,
+            format!("{count} person without a picture hidden"),
+            format!("{count} people without a picture hidden"),
+        ),
     }
 }
 

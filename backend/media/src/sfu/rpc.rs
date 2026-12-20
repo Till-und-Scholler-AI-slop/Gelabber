@@ -299,7 +299,10 @@ impl Sfu {
                 Ok(json!({}))
             }
             ClientFrame::Watch { u, k, on, .. } => {
-                self.set_watch(channel, &room, &peer, u, k, on).await?;
+                match k {
+                    WatchKind::Screen => self.set_watch(channel, &room, &peer, u, on).await?,
+                    WatchKind::Camera => self.show_camera(channel, &room, &peer, u, on).await?,
+                }
                 Ok(json!({}))
             }
             ClientFrame::ScreenMode {

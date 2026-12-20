@@ -197,12 +197,15 @@ describe("the stage's header in a call", () => {
     (item("Raster").element() as HTMLElement).focus();
     await userEvent.keyboard("{ArrowDown}");
     expect(focused()).toBe("Fokus");
-    await userEvent.keyboard("{End}");
+    await userEvent.keyboard("{ArrowDown}");
     expect(focused()).toBe("KinoK");
+    // Then the stage in full screen and what it leaves out (GEL-180).
+    await userEvent.keyboard("{End}");
+    expect(focused()).toBe("Nur Personen mit Bild");
     await userEvent.keyboard("{ArrowDown}");
     expect(focused()).toBe("Raster");
     await userEvent.keyboard("{ArrowUp}");
-    expect(focused()).toBe("KinoK");
+    expect(focused()).toBe("Nur Personen mit Bild");
     await userEvent.keyboard("{Home}");
     expect(focused()).toBe("Raster");
     await userEvent.keyboard("{Escape}");

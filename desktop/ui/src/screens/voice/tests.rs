@@ -183,7 +183,7 @@ fn pictures_of_the_call() {
     assert_eq!(
         super::summary::stage_facts(
             room.occupants.len(),
-            room.cameras.len(),
+            room.running_cameras(),
             room.occupants.iter().filter(|p| p.live).count(),
         ),
         "3 im Kanal · 1 Live"
@@ -278,6 +278,11 @@ mod drawn;
 // What the server allows in a call: speak, camera, voice activity (GEL-84).
 #[path = "tests_rights.rs"]
 mod rights;
+
+// What each person leaves out of the stage for themselves, and the stage in
+// full screen (GEL-180).
+#[path = "tests_stage_options.rs"]
+mod stage_options;
 
 // "Hierher holen" before a join (GEL-304).
 #[path = "tests_move.rs"]

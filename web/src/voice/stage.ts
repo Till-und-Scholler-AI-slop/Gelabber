@@ -307,6 +307,39 @@ export function kinoKey(
   return event.key.toLowerCase() === "k" ? "toggle" : null;
 }
 
+/** The people the stage shows without a camera tile, and how many it leaves
+ * out (GEL-180): everyone, or with `onlyWithPicture` those whose Live is on
+ * the stage. */
+export function stagePeople<T>(
+  withoutCamera: readonly T[],
+  hasPicture: (person: T) => boolean,
+  onlyWithPicture: boolean,
+): { shown: T[]; hidden: number } {
+  const shown = onlyWithPicture
+    ? withoutCamera.filter(hasPicture)
+    : [...withoutCamera];
+  return { shown, hidden: withoutCamera.length - shown.length };
+}
+
+/** M and Space mute while a picture or the stage has the whole screen. Space
+ * still presses a focused button; M only gives way to typing. */
+export function fullscreenMutes(
+  event: Pick<
+    KeyboardEvent,
+    "key" | "ctrlKey" | "metaKey" | "altKey" | "target" | "defaultPrevented"
+  >,
+): boolean {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey)
+    return false;
+  const key = event.key.toLowerCase();
+  if (key !== "m" && key !== " ") return false;
+  return !(event.target as Element).closest(
+    key === " "
+      ? "input, select, textarea, button, a"
+      : "select, textarea, input:not([type='range'])",
+  );
+}
+
 /** How a tile gets the whole screen: the element itself where the page may
  * go fullscreen, the video's own player on an iPhone, the large view
  * otherwise. */

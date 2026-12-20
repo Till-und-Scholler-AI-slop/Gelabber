@@ -5,8 +5,11 @@
 //! cards, or the stage while pictures run (Raster, Fokus, Kino with K and
 //! Esc), the people without a camera under it, and the fullscreen view. In
 //! a call of two or more without pictures the people fill the stage. In the
-//! call the header carries the room's facts, the view switch and Kino.
+//! call the header carries the room's facts, the view switch, Kino and the
+//! stage's menu: the stage in full screen, and what it leaves out on this
+//! device (GEL-180).
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use egui::{Color32, Id, Rect, Sense, Stroke, Ui, UiBuilder, Vec2, pos2, vec2};
@@ -39,15 +42,25 @@ pub(super) fn seat_id(channel: Uuid, seat: usize) -> Id {
 }
 
 /// Whether the room shows pictures, for the shell's member panel default.
-pub fn staged(app: &AppCtx, server: Uuid, channel: Uuid) -> bool {
-    session::room(app, server, channel).is_some_and(|r| r.staged())
+pub fn staged(ctx: &egui::Context, app: &AppCtx, server: Uuid, channel: Uuid) -> bool {
+    session::room(app, server, channel).is_some_and(|r| shaped(ctx, &r).staged())
+}
+
+/// `room` as this device's stage shows it: without the own picture while
+/// "Eigenes Bild ausblenden" is on.
+fn shaped<'a>(ctx: &egui::Context, room: &'a Room) -> Cow<'a, Room> {
+    if crate::screens::settings::prefs::get(ctx).hide_own_picture {
+        Cow::Owned(room.without_own_picture())
+    } else {
+        Cow::Borrowed(room)
+    }
 }
 
 /// Whether the page takes the window for Kino (the shell hides its parts).
 pub fn kino(ctx: &egui::Context, app: &AppCtx, server: Uuid, channel: Uuid) -> bool {
     stage::kino(ctx)
         && ctx.content_rect().width() > 800.0
-        && session::room(app, server, channel).is_some_and(|r| r.staged() && r.here)
+        && session::room(app, server, channel).is_some_and(|r| shaped(ctx, &r).staged() && r.here)
 }
 
 /// `COMPACT_HEADER`: a stage header this wide or narrower shows the view
@@ -84,6 +97,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, server: Uuid, channel: Uuid) {
 
 /// The page of `room` in `page` (tests build the room by hand).
 pub(super) fn draw(ui: &mut Ui, app: &mut AppCtx, room: &Room, page: Rect) {
+    let room = &*shaped(ui.ctx(), room);
     let (server, channel) = (room.server, room.channel);
     let joined = app.call.with_state(session::joined);
     let call = (server, channel);
@@ -99,16 +113,22 @@ pub(super) fn draw(ui: &mut Ui, app: &mut AppCtx, room: &Room, page: Rect) {
     if can_kino && !fullscreen_open(ui.ctx()) {
         kino_keys(ui, kino);
     }
-    if kino {
+    // Its last picture ended, or the call did: nothing is left to fill it.
+    if stage_fullscreen(ui.ctx()) && !staged {
+        close_fullscreen(ui.ctx());
+    }
+    if stage_fullscreen(ui.ctx()) {
+        full_stage(ui, app, room, choices);
+    } else if kino {
         // Once it ends, the focus goes back to the header's button.
         ui.ctx().data_mut(|d| d.insert_temp(kino_return_id(), true));
         let body = page;
-        stage_room(ui, app, room, body, choices, true);
+        stage_room(ui, app, room, body, choices, Shown::Kino);
     } else {
         header(ui, app, page, room, choices, can_kino);
         let body = Rect::from_min_max(pos2(page.left(), page.top() + HEADER), page.max);
         if staged {
-            stage_room(ui, app, room, body, choices, false);
+            stage_room(ui, app, room, body, choices, Shown::Page);
         } else if people_stage(room) {
             people_room(ui, app, room, body);
         } else {
@@ -135,7 +155,7 @@ pub(super) fn facts(room: &Room) -> Option<String> {
     Some(if room.staged() {
         summary::stage_facts(
             room.occupants.len(),
-            room.cameras.len(),
+            room.running_cameras(),
             room.occupants.iter().filter(|p| p.live).count(),
         )
     } else {
@@ -145,7 +165,8 @@ pub(super) fn facts(room: &Room) -> Option<String> {
 
 /// The header (`.lr-channel-header`): the speaker and the name, in the
 /// call the room's facts after it (else the Live pill), the view switch
-/// while pictures run and Kino, the members toggle at the end; gap 10.
+/// while pictures run, Kino and the stage's menu, the members toggle at the
+/// end; gap 10.
 pub(super) fn header(
     ui: &mut Ui,
     app: &mut AppCtx,
@@ -175,7 +196,8 @@ pub(super) fn header(
         pos2(rect.right() - 12.0 - 32.0, mid - 16.0),
         Vec2::splat(32.0),
     );
-    // Kino, then the view switch, right to left before the members.
+    // The stage's menu, Kino, then the view switch, right to left before the
+    // members.
     let ctx = ui.ctx().clone();
     // The chat's button before the members' (GEL-211), where the server
     // has a chat for the room.
@@ -202,12 +224,22 @@ pub(super) fn header(
     if back_from_kino {
         ctx.memory_mut(|m| m.request_focus(opener));
     }
-    if compact && room.staged() {
-        let view = view_of(&ctx, room, choices.view);
-        let button = chips::view_menu_button(ui, end - 10.0, mid, view);
-        match chips::view_menu(ui, button, view, can_kino) {
+    // Back from the stage in full screen, it goes to the menu that has it.
+    if ctx.data_mut(|d| d.remove_temp::<bool>(stage_return_id())) == Some(true) {
+        ctx.memory_mut(|m| m.request_focus(chips::view_menu_button_id()));
+    }
+    // While the own picture was the only one the menu stays, as the way to
+    // show it again.
+    if room.staged() || room.own_picture_hidden {
+        let views = (compact && room.staged()).then(|| chips::MenuViews {
+            current: view_of(&ctx, room, choices.view),
+            kino: can_kino,
+        });
+        let button = chips::view_menu_button(ui, end - 10.0, mid, views.map(|v| v.current));
+        match chips::view_menu(ui, button, views, room.staged()) {
             Some(chips::ViewChoice::View(v)) => stage::choose_view(&ctx, (server, channel), v),
             Some(chips::ViewChoice::Kino) => stage::set_kino(&ctx, true),
+            Some(chips::ViewChoice::Fullscreen) => open_stage_fullscreen(&ctx),
             None => {}
         }
         end = button.left();
@@ -311,13 +343,18 @@ fn plain_room(ui: &mut Ui, app: &mut AppCtx, room: &Room, body: Rect) {
 /// The people stage (`.voice-room[data-stage="people"]`): inset 20 24 24,
 /// at least 360 high, every occupant in a tile of the pictures' grid.
 fn people_room(ui: &mut Ui, app: &mut AppCtx, room: &Room, body: Rect) {
-    let inner = Rect::from_min_max(
+    let mut inner = Rect::from_min_max(
         pos2(body.left() + 24.0, body.top() + 20.0),
         pos2(
             body.right() - 24.0,
             (body.bottom() - 24.0).max(body.top() + 360.0 - 24.0),
         ),
     );
+    if let Some(left_out) = chips::LeftOut::new(ui, room.own_picture_hidden, 0, false) {
+        let cy = inner.bottom() - left_out.height() / 2.0;
+        left_out.paint(ui, inner.left(), cy);
+        inner.max.y -= left_out.height() + 12.0;
+    }
     let rects = stage::raster_rects(
         room.occupants.len(),
         inner.width().floor() as i32,
@@ -418,6 +455,11 @@ pub(super) fn room_content(
         }
         let rows = count.div_ceil(cols);
         y += rows as f32 * tile_h + (rows as f32 - 1.0) * 12.0;
+    }
+    if let Some(left_out) = chips::LeftOut::new(ui, room.own_picture_hidden, 0, false) {
+        y += 12.0;
+        left_out.paint(ui, left, y + left_out.height() / 2.0);
+        y += left_out.height();
     }
     if room.others.is_empty() && room.may_invite {
         y += 24.0;
@@ -622,23 +664,34 @@ fn toggled_start(muted: bool, deafened: bool, mute: bool) -> (bool, bool) {
     }
 }
 
+/// Where the stage with pictures is drawn.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    Page,
+    Kino,
+    /// "Bühne im Vollbild": the Raster with everyone, whatever the view.
+    Full,
+}
+
 /// The room with pictures: the stage, the people without a camera under
-/// it; in Kino the stage alone on the video background.
+/// it and what it leaves out; in Kino the stage alone on the video
+/// background. Returns whether the controls over it are awake.
 fn stage_room(
     ui: &mut Ui,
     app: &mut AppCtx,
     room: &Room,
     body: Rect,
     choices: stage::Choices,
-    kino: bool,
-) {
+    shown: Shown,
+) -> bool {
     let ctx = ui.ctx().clone();
+    let (kino, full) = (shown == Shown::Kino, shown == Shown::Full);
     let call = (room.server, room.channel);
     let now = ui.input(|i| i.time);
     let pinned = choices.pinned;
     let id_of = |p: &Picture| p.id;
     let view = view_of(&ctx, room, choices.view);
-    let focus = (view == View::Fokus || kino)
+    let focus = (!full && (view == View::Fokus || kino))
         .then(|| stage::focus_of(&room.shares, &room.cameras, pinned, room.me, id_of))
         .flatten();
     let ordered = stage::raster_order(&room.shares, &room.cameras, pinned, id_of);
@@ -647,12 +700,9 @@ fn stage_room(
         .filter(|t| Some(t.id) != focus.as_ref().map(|f| f.id))
         .cloned()
         .collect();
-    let without_camera: Vec<Person> = room
-        .occupants
-        .iter()
-        .filter(|p| !p.camera)
-        .cloned()
-        .collect();
+    let only_with_picture = crate::screens::settings::prefs::get(&ctx).only_with_picture;
+    let (without_camera, left_out) = room.people_without_camera(only_with_picture);
+    let left_out = chips::LeftOut::new(ui, room.own_picture_hidden, left_out, kino);
     let strip_people: Vec<Person> = if focus.is_some() {
         without_camera.clone()
     } else {
@@ -680,12 +730,16 @@ fn stage_room(
         );
         let stage_top = inner.top();
         let mut stage_bottom = inner.bottom();
+        if let Some(left_out) = &left_out {
+            left_out.paint(ui, inner.left(), stage_bottom - left_out.height() / 2.0);
+            stage_bottom -= left_out.height() + 12.0;
+        }
         let mut people_top = None;
         if focus.is_none() && !without_camera.is_empty() {
             let rows = people_rows(ui, &without_camera, inner.width());
             let h = rows.len() as f32 * 44.0 + (rows.len() as f32 - 1.0) * 8.0;
+            people_top = Some((stage_bottom - h, rows));
             stage_bottom -= h + 12.0;
-            people_top = Some((inner.bottom() - h, rows));
         }
         let rect = Rect::from_min_max(
             pos2(inner.left(), stage_top),
@@ -711,8 +765,9 @@ fn stage_room(
         Some((None, stage::raster_rects(ordered.len(), w, h)))
     };
 
-    // Kino: awake for a while after the pointer moves or a key.
-    let awake = if kino {
+    // Kino and full screen: awake for a while after the pointer moves or a
+    // key.
+    let awake = if kino || full {
         let moved = ui.input(|i| {
             i.pointer.delta() != Vec2::ZERO
                 || i.pointer.any_pressed()
@@ -720,7 +775,7 @@ fn stage_room(
                     .iter()
                     .any(|e| matches!(e, egui::Event::Key { .. }))
         });
-        if moved && ui.rect_contains_pointer(stage_rect) {
+        if moved && (full || ui.rect_contains_pointer(stage_rect)) {
             stage::wake(&ctx);
         }
         let until = stage::choices(&ctx, call, Some(call))
@@ -729,7 +784,7 @@ fn stage_room(
         let awake = now < until;
         if awake {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64((until - now).max(0.05)));
-        } else if ui.rect_contains_pointer(stage_rect) {
+        } else if ui.rect_contains_pointer(body) {
             ctx.set_cursor_icon(egui::CursorIcon::None);
         }
         awake
@@ -756,6 +811,7 @@ fn stage_room(
                 (true, false, _) => Place::KinoStrip,
                 (false, true, _) => Place::Focus,
                 (false, false, true) => Place::Strip,
+                (false, false, false) if full => Place::FullGrid,
                 (false, false, false) => Place::Grid,
             };
             let opacity = if place == Place::KinoStrip && !awake && !ui.rect_contains_pointer(rect)
@@ -844,6 +900,39 @@ fn stage_room(
         if chips::kino_bar(ui, body, label) {
             stage::set_kino(&ctx, false);
         }
+        if let Some(left_out) = &left_out {
+            left_out.paint_over(ui, body.left_bottom() + vec2(16.0, -24.0));
+        }
+    }
+    awake
+}
+
+/// The stage in full screen (GEL-180): the Raster on the app's ground over
+/// the whole window, with the large view's strip over it while the pointer
+/// or a key moved. Esc leaves it, unless it closes a menu; M and Leertaste
+/// as in the large view.
+fn full_stage(ui: &mut Ui, app: &mut AppCtx, room: &Room, choices: stage::Choices) {
+    let ctx = ui.ctx().clone();
+    let screen = ctx.content_rect();
+    let state = app.call.state();
+    let mut leave =
+        ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !crate::widgets::popover::any_open(&ctx);
+    mute_keys(&ctx, app, room, &state);
+    egui::Area::new(Id::unique("gelabber-stage-fullscreen-area"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(screen.min)
+        .show(&ctx, |ui| {
+            ui.allocate_rect(screen, Sense::hover());
+            ui.painter().rect_filled(screen, 0.0, Theme::of(&ctx).c.bg);
+            let awake = stage_room(ui, app, room, screen, choices, Shown::Full);
+            // A pointer resting on the strip keeps it.
+            let band = screen.with_min_y(screen.bottom() - STRIP_BOTTOM - STRIP_HEIGHT);
+            if awake || ui.rect_contains_pointer(band) {
+                leave |= watch_strip(ui, app, room, None, screen, &state);
+            }
+        });
+    if leave {
+        close_fullscreen(&ctx);
     }
 }
 
@@ -946,26 +1035,92 @@ fn fullscreen_id() -> Id {
     Id::unique("gelabber-voice-fullscreen")
 }
 
+/// What has the whole screen.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fullscreen {
+    /// The large view of one picture; opened from the stage in full screen,
+    /// it goes back there.
+    Picture {
+        id: PicId,
+        from_stage: bool,
+    },
+    Stage,
+}
+
+fn fullscreen_now(ctx: &egui::Context) -> Option<Fullscreen> {
+    ctx.data(|d| d.get_temp(fullscreen_id()))
+}
+
 pub(super) fn fullscreen_open(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp::<Option<PicId>>(fullscreen_id()))
-        .flatten()
-        .is_some()
+    fullscreen_now(ctx).is_some()
 }
 
 /// The picture the large view shows, while it is open.
 pub(super) fn large_view(ctx: &egui::Context) -> Option<PicId> {
-    ctx.data(|d| d.get_temp::<Option<PicId>>(fullscreen_id()))
-        .flatten()
+    match fullscreen_now(ctx)? {
+        Fullscreen::Picture { id, .. } => Some(id),
+        Fullscreen::Stage => None,
+    }
+}
+
+pub(super) fn stage_fullscreen(ctx: &egui::Context) -> bool {
+    fullscreen_now(ctx) == Some(Fullscreen::Stage)
 }
 
 pub(super) fn open_fullscreen(ctx: &egui::Context, id: PicId) {
-    ctx.data_mut(|d| d.insert_temp(fullscreen_id(), Some(id)));
-    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+    let from_stage = stage_fullscreen(ctx);
+    set_fullscreen(ctx, Some(Fullscreen::Picture { id, from_stage }));
+}
+
+fn open_stage_fullscreen(ctx: &egui::Context) {
+    stage::wake(ctx);
+    set_fullscreen(ctx, Some(Fullscreen::Stage));
 }
 
 fn close_fullscreen(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.insert_temp(fullscreen_id(), None::<PicId>));
-    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+    let next = match fullscreen_now(ctx) {
+        Some(Fullscreen::Picture {
+            from_stage: true, ..
+        }) => Some(Fullscreen::Stage),
+        Some(Fullscreen::Stage) => {
+            ctx.data_mut(|d| d.insert_temp(stage_return_id(), true));
+            None
+        }
+        _ => None,
+    };
+    set_fullscreen(ctx, next);
+}
+
+fn set_fullscreen(ctx: &egui::Context, now: Option<Fullscreen>) {
+    ctx.data_mut(|d| {
+        if let Some(now) = now {
+            d.insert_temp(fullscreen_id(), now);
+        } else {
+            d.remove::<Fullscreen>(fullscreen_id());
+        }
+    });
+    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(now.is_some()));
+}
+
+/// Set as the stage leaves the full screen: the header that follows hands
+/// the focus back.
+fn stage_return_id() -> Id {
+    Id::unique("gelabber-stage-return")
+}
+
+/// M and Leertaste mute while a picture or the stage has the whole screen
+/// (`fullscreenMutes`): not with Strg/Alt/⌘ (Strg+Umschalt+M is the call
+/// bar's), and Space stays a focused button's.
+fn mute_keys(ctx: &egui::Context, app: &AppCtx, room: &Room, state: &gelabber_call::CallState) {
+    let space_free = ctx.memory(|m| m.focused().is_none());
+    let toggle = ctx.input(|i| {
+        let m = i.modifiers;
+        !(m.ctrl || m.command || m.mac_cmd || m.alt)
+            && (i.key_pressed(egui::Key::M) || (space_free && i.key_pressed(egui::Key::Space)))
+    });
+    if room.here && toggle {
+        app.call.set_muted(!(state.muted || state.deafened));
+    }
 }
 
 /// The large view: the picture contained on black over the whole window,
@@ -973,10 +1128,7 @@ fn close_fullscreen(ctx: &egui::Context) {
 /// "Vollbild beenden"); Esc, M and Leertaste as in the web.
 fn fullscreen(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
     let ctx = ui.ctx().clone();
-    let Some(id) = ctx
-        .data(|d| d.get_temp::<Option<PicId>>(fullscreen_id()))
-        .flatten()
-    else {
+    let Some(id) = large_view(&ctx) else {
         return;
     };
     let Some(pic) = room
@@ -992,17 +1144,7 @@ fn fullscreen(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
     let screen = ctx.content_rect();
     let state = app.call.state();
     let mut leave = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-    // As `VoiceTile` onKeyDown: not with Strg/Alt/⌘ (Strg+Umschalt+M is the
-    // call bar's), and Space stays a focused button's.
-    let space_free = ctx.memory(|m| m.focused().is_none());
-    let toggle = ctx.input(|i| {
-        let m = i.modifiers;
-        !(m.ctrl || m.command || m.mac_cmd || m.alt)
-            && (i.key_pressed(egui::Key::M) || (space_free && i.key_pressed(egui::Key::Space)))
-    });
-    if room.here && toggle {
-        app.call.set_muted(!(state.muted || state.deafened));
-    }
+    mute_keys(&ctx, app, room, &state);
     egui::Area::new(Id::unique("gelabber-voice-fullscreen-area"))
         .order(egui::Order::Foreground)
         .fixed_pos(screen.min)
@@ -1030,36 +1172,46 @@ fn fullscreen(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
             }
             // No Live tag: on the stage a Live's caption carries the badge,
             // and the large view hides the caption (`immersive`).
-            leave |= watch_strip(ui, app, room, &pic, screen, &state);
+            leave |= watch_strip(ui, app, room, Some(&pic), screen, &state);
         });
     if leave {
         close_fullscreen(&ctx);
     }
 }
 
-/// `WatchStrip`; returns true for "Vollbild beenden".
+/// The strip's height and its distance from the screen's bottom.
+const STRIP_HEIGHT: f32 = 36.0 + 12.0 + 2.0;
+const STRIP_BOTTOM: f32 = 16.0;
+
+/// `WatchStrip` over `pic`'s large view, or over the whole stage; returns
+/// true for "Vollbild beenden".
 fn watch_strip(
     ui: &mut Ui,
     app: &mut AppCtx,
     room: &Room,
-    pic: &Picture,
+    pic: Option<&Picture>,
     screen: Rect,
     state: &gelabber_call::CallState,
 ) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let white = Color32::WHITE;
-    let label = Block::single(ui, &pic.label, text::UI.weight(600.0), white);
+    let name = pic.map_or(&room.channel_name, |pic| &pic.label);
+    let label = Block::single(ui, name, text::UI.weight(600.0), white);
+    // The one Live in front that this client watches.
+    let watched = pic.filter(|pic| pic.id.kind == Kind::Live && pic.watching);
     let button_label = |ui: &Ui, s: &str| Block::single(ui, s, text::UI, white);
     let end = button_label(ui, texts::tile_exit_fullscreen());
-    let stop = (pic.id.kind == Kind::Live && pic.watching)
-        .then(|| button_label(ui, texts::tile_stop_watching()));
+    let stop = watched.map(|_| button_label(ui, texts::tile_stop_watching()));
     // `LiveViewMenu`: the picture quality of someone else's watched Live.
-    let view = (pic.id.kind == Kind::Live && pic.watching && !pic.own)
-        .then(|| button_label(ui, texts::view_label()));
+    let view = watched
+        .filter(|pic| !pic.own)
+        .map(|pic| (pic, button_label(ui, texts::view_label())));
     let toggles = room.here;
     // `StreamVolume`: someone else's Live has the stream sound beside it.
-    let stream_sound = pic.id.kind == Kind::Live && !pic.own;
+    let stream_sound = pic.map_or(room.watching_any, |pic| {
+        pic.id.kind == Kind::Live && !pic.own
+    });
     // `.voice-control-compact`: 9px padding and a 1px border around the
     // 17px icon make 37, past its 36px minimum.
     const COMPACT: f32 = 1.0 + 9.0 + 17.0 + 9.0 + 1.0;
@@ -1071,14 +1223,16 @@ fn watch_strip(
     if stream_sound {
         w += 1.0 + 8.0 + COMPACT + 4.0 + 112.0 + 8.0;
     }
-    for s in [&view, &stop].into_iter().flatten() {
+    for s in view.iter().map(|(_, s)| s).chain(&stop) {
         w += 12.0 + 16.0 + 6.0 + s.width() + 12.0 + 8.0;
     }
     w += 12.0 + 16.0 + 6.0 + end.width() + 12.0 + 8.0;
-    let h = 36.0 + 12.0 + 2.0;
     let strip = Rect::from_min_size(
-        pos2(screen.center().x - w / 2.0, screen.bottom() - 16.0 - h),
-        vec2(w, h),
+        pos2(
+            screen.center().x - w / 2.0,
+            screen.bottom() - STRIP_BOTTOM - STRIP_HEIGHT,
+        ),
+        vec2(w, STRIP_HEIGHT),
     );
     let painter = ui.painter().clone();
     painter.add(
@@ -1254,7 +1408,7 @@ fn watch_strip(
             common::paint_mid(&painter, block, r.left() + 12.0 + 16.0 + 6.0, cy);
             (resp.clicked(), r)
         };
-    if let Some(s) = &view {
+    if let Some((pic, s)) = &view {
         let (clicked, r) = pill_button(ui, &mut x, Icon::Gear, s, texts::view_label());
         if clicked {
             super::tile::toggle_view(ui.ctx(), pic.id, true);
@@ -1263,7 +1417,7 @@ fn watch_strip(
             app.call.set_view_mode(pic.id.user, mode);
         }
     }
-    if let Some(s) = &stop
+    if let (Some(pic), Some(s)) = (watched, &stop)
         && pill_button(ui, &mut x, Icon::EyeOff, s, texts::tile_stop_watching()).0
     {
         app.call.watch(pic.id.user, false);

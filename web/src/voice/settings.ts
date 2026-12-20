@@ -198,6 +198,10 @@ export type MediaSettings = {
   /** The camera button shows the picture to the user first (GEL-170). */
   cameraPreview: boolean;
   cameraBackground: CameraBackground;
+  /** The stage leaves out the own camera's picture (GEL-180). */
+  hideOwnPicture: boolean;
+  /** The stage leaves out the people without any picture (GEL-180). */
+  onlyWithPicture: boolean;
   quality: AudioQuality;
   processingMode: AudioProcessingMode;
   /** Explicit bandwidth-saving option; false means no application audio/video cap. */
@@ -280,6 +284,8 @@ export const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   liveFloat: true,
   cameraPreview: true,
   cameraBackground: "off",
+  hideOwnPicture: false,
+  onlyWithPicture: false,
   quality: "normal",
   processingMode: "enhanced",
   economyMode: false,
@@ -463,6 +469,8 @@ function snapshot(state: MediaSettingsState): MediaSettings {
     liveFloat: state.liveFloat,
     cameraPreview: state.cameraPreview,
     cameraBackground: state.cameraBackground,
+    hideOwnPicture: state.hideOwnPicture,
+    onlyWithPicture: state.onlyWithPicture,
     quality: state.quality,
     processingMode: state.processingMode,
     economyMode: state.economyMode,
@@ -546,6 +554,8 @@ export const useMediaSettings = create<MediaSettingsState>()(
           liveFloat: partial.liveFloat ?? prev.liveFloat,
           cameraPreview: partial.cameraPreview ?? prev.cameraPreview,
           cameraBackground: partial.cameraBackground ?? prev.cameraBackground,
+          hideOwnPicture: partial.hideOwnPicture ?? prev.hideOwnPicture,
+          onlyWithPicture: partial.onlyWithPicture ?? prev.onlyWithPicture,
           quality:
             partial.quality !== undefined
               ? asQuality(partial.quality)
@@ -706,6 +716,8 @@ export const useMediaSettings = create<MediaSettingsState>()(
           liveFloat: flag(stored.liveFloat, current.liveFloat),
           cameraPreview: flag(stored.cameraPreview, current.cameraPreview),
           cameraBackground: asCameraBackground(stored.cameraBackground),
+          hideOwnPicture: stored.hideOwnPicture === true,
+          onlyWithPicture: stored.onlyWithPicture === true,
           voiceInput: asVoiceInputMode(stored.voiceInput),
           pttKey: typeof stored.pttKey === "string" ? stored.pttKey : "",
           pttKeyLabel: keptKeyLabel(stored.pttKeyLabel),

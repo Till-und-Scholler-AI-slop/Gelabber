@@ -4,6 +4,7 @@ import {
   bindUserVolumeAccount,
   DEFAULT_USER_VOLUME,
   flushUserVolumes,
+  hiddenCameras,
   effectiveVoiceVolume,
   resetUserVolumesForTests,
   syncUserVolumesFromStorage,
@@ -134,6 +135,32 @@ describe("useUserVolumes", () => {
       "u-cara": { volume: 1, muted: true },
       "u-emil": { volume: 4, muted: false },
     });
+  });
+
+  it("remembers a hidden camera beside the level, per own account (GEL-180)", () => {
+    const storage = memoryStorage();
+    vi.stubGlobal("localStorage", storage);
+    bindUserVolumeAccount("u-me");
+    useUserVolumes.getState().setCameraHidden("u-bob", true);
+    useUserVolumes.getState().setVolume("u-cara", 0.5);
+    useUserVolumes.getState().setCameraHidden("u-cara", true);
+    useUserVolumes.getState().setMuted("u-dora", true);
+    flushUserVolumes();
+    resetUserVolumesForTests();
+    expect(hiddenCameras()).toEqual([]);
+    bindUserVolumeAccount("u-me");
+    expect(hiddenCameras()).toEqual(["u-bob", "u-cara"]);
+    expect(userVolumeOf("u-cara").volume).toBe(0.5);
+    bindUserVolumeAccount("u-other");
+    expect(hiddenCameras()).toEqual([]);
+    bindUserVolumeAccount("u-me");
+
+    // Shown again, a level of its own stays; a reset shows the camera too.
+    useUserVolumes.getState().setCameraHidden("u-cara", false);
+    expect(userVolumeOf("u-cara")).toEqual({ volume: 0.5, muted: false });
+    useUserVolumes.getState().reset("u-bob");
+    expect(hiddenCameras()).toEqual([]);
+    expect(userVolumeOf("u-bob")).toBe(DEFAULT_USER_VOLUME);
   });
 
   it("writes a slider drag once after it rests", async () => {

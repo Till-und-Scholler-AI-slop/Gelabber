@@ -2012,6 +2012,51 @@
       ]
     },
     {
+      "name": "voice-camera-hidden",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "call": "Sofa jonas:camera,mira:camera:muted",
+      "media": true,
+      "actions": [
+        {
+          "click": "Beitreten"
+        },
+        {
+          "wait": 3000
+        },
+        {
+          "click": "Optionen für Jonas"
+        },
+        {
+          "clicktext": "Kamera ausblenden"
+        },
+        {
+          "wait": 500
+        }
+      ]
+    },
+    {
+      "name": "voice-stage-options",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "call": "Sofa jonas:camera,mira:camera:muted",
+      "media": true,
+      "actions": [
+        {
+          "click": "Beitreten"
+        },
+        {
+          "wait": 3000
+        },
+        {
+          "click": "Bühne anpassen"
+        },
+        {
+          "wait": 500
+        }
+      ]
+    },
+    {
       "name": "voice-kino",
       "path": "/s/{home}/c/{Sofa}",
       "user": "lena",

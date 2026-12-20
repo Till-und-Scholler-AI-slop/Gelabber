@@ -42,6 +42,7 @@ import {
 import {
   FRAME_LOADING_MS,
   FRAME_STALLED_MS,
+  fullscreenMutes,
   fullscreenRoute,
 } from "./stage.ts";
 import { LiveViewMenu } from "./LiveViewMenu.tsx";
@@ -347,21 +348,7 @@ function VideoSurface({
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (!immersive) return;
     wake();
-    const target = event.target as HTMLElement;
-    const key = event.key.toLowerCase();
-    // Space presses a focused button; M only gives way to typing.
-    const taken =
-      key === " "
-        ? target.closest("input, select, textarea, button, a")
-        : target.closest("select, textarea, input:not([type='range'])");
-    if (
-      joined &&
-      (key === "m" || key === " ") &&
-      !event.ctrlKey &&
-      !event.metaKey &&
-      !event.altKey &&
-      !taken
-    ) {
+    if (joined && fullscreenMutes(event.nativeEvent)) {
       event.preventDefault();
       toggleMute();
     }
@@ -582,8 +569,9 @@ function VideoSurface({
 }
 
 /** Mute, deafen, the stream's sound, its picture quality, stop watching and
- * the way out, while the call bar is out of sight. */
-function WatchStrip({
+ * the way out, while the call bar is out of sight: over one picture or the
+ * stage in full screen. */
+export function WatchStrip({
   label,
   joined,
   streamSound,

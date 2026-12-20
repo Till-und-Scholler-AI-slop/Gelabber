@@ -121,7 +121,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     // The columns: the member list counts where one is beside the page
     // (next to pictures it starts closed, so the voice page says first).
     if let Route::Channel(s, c) = route {
-        let staged = is_voice(app, c) && voice::page::staged(app, s, c);
+        let staged = is_voice(app, c) && voice::page::staged(ui.ctx(), app, s, c);
         layout::set_members_video(ui.ctx(), staged);
     } else if let Route::Server(_) = route {
         layout::set_members_video(ui.ctx(), false);
