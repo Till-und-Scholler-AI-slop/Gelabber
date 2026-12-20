@@ -764,7 +764,8 @@ impl Source {
     }
 
     /// `{"state": "pending|live|cancelled|ended|failed", ...}`; microphone and
-    /// test pattern are always `live`.
+    /// test pattern are always `live`. A window shared on Windows adds
+    /// `"app": {"id", "name"}` where it is clear whose it is.
     pub fn state(&self) -> Result<Value> {
         // SAFETY: live source.
         owned_json(unsafe { ffi::gm_source_state(self.raw()) })
