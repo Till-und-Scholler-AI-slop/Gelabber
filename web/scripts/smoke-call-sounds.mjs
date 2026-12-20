@@ -40,9 +40,9 @@ for (const engine of [chromium, firefox]) {
         const { default: { createRoot } } = await import('/node_modules/.vite/deps/react-dom_client.js');
         const { MediaSettingsForm } = await import('/src/voice/VoiceSettings.tsx');
         // The form links to the notification settings (GEL-247), so it renders in a router, as in the app,
-        // with the router module the form imports.
-        const formSource = await fetch('/src/voice/VoiceSettings.tsx').then((response) => response.text());
-        const router = await import(formSource.match(/from "(\\/node_modules\\/\\.vite\\/deps\\/@tanstack_react-router\\.js[^"]*)"/)[1]);
+        // with the router module the link imports.
+        const linkSource = await fetch('/src/voice/CallSoundSettings.tsx').then((response) => response.text());
+        const router = await import(linkSource.match(/from "(\\/node_modules\\/\\.vite\\/deps\\/@tanstack_react-router\\.js[^"]*)"/)[1]);
         const routes = router.createRootRoute({ component: () => React.createElement(MediaSettingsForm, { section: 'audio' }) });
         createRoot(document.querySelector('#settings')).render(React.createElement(router.RouterProvider, { router: router.createRouter({ routeTree: routes, history: router.createMemoryHistory() }) }));
         document.body.style.padding = '16px';
