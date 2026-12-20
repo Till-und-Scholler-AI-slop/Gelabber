@@ -7,6 +7,8 @@
 #include <api/scoped_refptr.h>
 #include <media/base/adapted_video_track_source.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -29,8 +31,20 @@ namespace gelabber
 		// wants a frame later (SimulcastAlignedEncoder in video_codec_factory.cc).
 		static constexpr int kResolutionAlignment = 4;
 
-		LocalVideoSource() : webrtc::AdaptedVideoTrackSource(kResolutionAlignment)
+		// `fps`: the rate the source's own loop runs at; 0 where the device
+		// paces the source (a camera).
+		explicit LocalVideoSource(int fps = 0) : webrtc::AdaptedVideoTrackSource(kResolutionAlignment), fps(fps)
 		{
+		}
+
+		// The running source's rate from its next frame on, without opening
+		// the picker again. False where the device paces it.
+		bool SetFps(int next)
+		{
+			if (fps == 0)
+				return false;
+			fps = next;
+			return true;
 		}
 
 		// Stops producing frames; idempotent, safe before destruction.
@@ -55,6 +69,12 @@ namespace gelabber
 		}
 
 	protected:
+		// Until the next frame of a source that runs at `fps`.
+		std::chrono::microseconds FrameInterval() const
+		{
+			return std::chrono::microseconds(1'000'000 / fps);
+		}
+
 		// The track source's own, which this hides, and false as well where
 		// the alignment leaves nothing of the frame: a window a few pixels
 		// high comes out with no rows at all.
@@ -73,6 +93,9 @@ namespace gelabber
 			         width, height, timeUs, outWidth, outHeight, cropWidth, cropHeight, cropX, cropY) &&
 			       *outWidth > 0 && *outHeight > 0;
 		}
+
+	private:
+		std::atomic<int> fps;
 	};
 
 	struct ScreenOptions

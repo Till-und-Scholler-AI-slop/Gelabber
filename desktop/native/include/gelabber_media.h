@@ -41,7 +41,7 @@
 extern "C" {
 #endif
 
-#define GM_ABI_VERSION 15
+#define GM_ABI_VERSION 16
 
 typedef struct gm_engine gm_engine;
 typedef struct gm_device gm_device;
@@ -346,6 +346,10 @@ GM_API void gm_source_free(gm_source* source);
  * frames (video), like MediaStreamTrack.enabled. This is the same flag that
  * gm_producer_pause sets: whichever call came last decides. */
 GM_API int gm_source_set_enabled(gm_source* source, int enabled);
+/* The frame rate (1..120) of a running screen or test pattern, from its next
+ * frame on; the picker stays closed. Fails for sources the device paces (a
+ * camera) and for audio. */
+GM_API int gm_source_set_fps(gm_source* source, int fps);
 
 /* Produce a source. options_json:
  * {"codec"?: "video/H264"|"video/VP8"|..., "encodings"?: [{"scaleResolutionDownBy":4},{...}],
@@ -380,7 +384,8 @@ GM_API int gm_producer_replace_source(gm_producer* producer, gm_source* source);
  *  "priority"?,"networkPriority"?: "very-low|low|medium|high"}]} */
 GM_API char* gm_producer_get_parameters(gm_producer* producer);
 /* Update encodings by index with the same keys; null clears maxBitrate or
- * maxFramerate. Keys left out stay unchanged. priority and networkPriority
+ * maxFramerate. scaleResolutionDownBy (1 or more) changes the sent size from
+ * the next frame on. Keys left out stay unchanged. priority and networkPriority
  * are per sender: set on any encoding, they apply to all. */
 GM_API int gm_producer_set_parameters(gm_producer* producer, const char* parameters_json);
 

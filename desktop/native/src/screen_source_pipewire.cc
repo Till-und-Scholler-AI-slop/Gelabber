@@ -24,7 +24,6 @@
 #include <glib.h>
 #include <libyuv/convert.h>
 
-#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <memory>
@@ -54,7 +53,8 @@ namespace gelabber
 		                                   public webrtc::DelegatedSourceListController::Observer
 		{
 		public:
-			explicit PipeWireScreenSource(const ScreenOptions& options) : options(options)
+			explicit PipeWireScreenSource(const ScreenOptions& options)
+			  : LocalVideoSource(options.fps), options(options)
 			{
 			}
 
@@ -108,11 +108,10 @@ namespace gelabber
 					capturer->GetDelegatedSourceListController()->Observe(this);
 					capturer->Start(this);
 					// Like Chromium: before the stream exists. The capture loop
-					// below paces delivery to `fps` either way.
+					// below paces delivery either way, also after SetFps.
 					capturer->SetMaxFrameRate(static_cast<uint32_t>(options.fps));
 
-					const auto interval = std::chrono::microseconds(1'000'000 / std::max(1, options.fps));
-					auto next           = std::chrono::steady_clock::now();
+					auto next = std::chrono::steady_clock::now();
 					while (running)
 					{
 						while (g_main_context_iteration(context, FALSE))
@@ -120,7 +119,7 @@ namespace gelabber
 						}
 						if (State() == "live")
 							capturer->CaptureFrame();
-						next += interval;
+						next += FrameInterval();
 						const auto now = std::chrono::steady_clock::now();
 						if (next < now)
 							next = now;
