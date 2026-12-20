@@ -333,6 +333,10 @@ mod live;
 #[path = "tests_go_live.rs"]
 mod go_live;
 
+// The volume in the profile of someone in the own call (GEL-275).
+#[path = "tests_profile_volume.rs"]
+mod profile_volume;
+
 // The picture of a Live before joining it (GEL-222).
 #[path = "tests_live_preview.rs"]
 mod live_preview;
