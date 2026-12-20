@@ -6,16 +6,20 @@
 //! settings open from the small arrow beside the microphone and the
 //! headset (GEL-169); everything else from the user panel's gear.
 
-use egui::{Color32, Id, Key, Modifiers, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use gelabber_call::{CallState, CallStatus, LiveSeat, LiveSound, LiveSource, MicStatus};
-use gelabber_i18n::{common as shared, voice as texts};
+use egui::{
+    Color32, Id, Key, Modifiers, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2,
+};
+use gelabber_call::{
+    Call, CallState, CallStatus, LiveSeat, LiveSound, LiveSource, MicStatus, VideoKey,
+};
+use gelabber_i18n::{common as shared, settings as settings_texts, voice as texts};
 use uuid::Uuid;
 
 use super::look;
-use super::{quick, session, sound_app, volume};
+use super::{picture_stats, quick, session, sound_app, volume};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
-use crate::screens::settings::prefs;
+use crate::screens::settings::{controls, prefs};
 use crate::screens::shell::common::{self, line, paint_mid};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
@@ -1713,6 +1717,7 @@ fn live_menu(
     let reason = live_unavailable(can_live, state.live_seat);
     let shown = Popover::new("live-menu", button.rect)
         .align_end()
+        .scrolls()
         .min_width(320.0)
         .show(&ctx, |ui| {
             let theme = Theme::of(ui.ctx());
@@ -1754,6 +1759,7 @@ fn live_menu(
             sharp_switch(ui, &mut p, 320.0 - 18.0, 27.0);
             sound_switch(ui, &mut p, 320.0 - 18.0, 27.0);
             sound_app::entry(ui, app.call, &mut p, false, 320.0 - 18.0, 27.0);
+            quality(ui, app.call, &mut p, 320.0 - 18.0, None);
             done
         });
     if prefs::get(&ctx) != p {
@@ -1765,6 +1771,30 @@ fn live_menu(
             ctx.data_mut(|d| d.insert_temp(id, false));
         }
     }
+}
+
+fn quality(
+    ui: &mut Ui,
+    call: &Call,
+    p: &mut prefs::Prefs,
+    width: f32,
+    sends: Option<(VideoKey, usize)>,
+) {
+    super::tile::menu_title(ui, settings_texts::media_quality_label(), width);
+    let rect = Rect::from_min_size(
+        ui.cursor().min + vec2(6.0, 0.0),
+        vec2(width - 12.0, f32::INFINITY),
+    );
+    let used = controls::place(ui, UiBuilder::new().max_rect(rect), |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        if let Some((key, watchers)) = sends {
+            picture_stats::sending(ui, call, key, watchers, width - 12.0);
+            ui.add_space(8.0);
+        }
+        crate::screens::settings::media::live_quality(ui, call, p);
+        ui.min_rect()
+    });
+    ui.allocate_exact_size(vec2(width, used.height() + 6.0), Sense::hover());
 }
 
 /// "Text scharf halten" (`KeepSharpSwitch`, GEL-26): a Live lowers its
@@ -1800,7 +1830,7 @@ fn sound_switch(ui: &mut Ui, p: &mut prefs::Prefs, width: f32, indent: f32) {
 
 /// A menu entry with a title, maybe a hint, and a switch track at the end;
 /// true when it was clicked.
-fn switch_entry(
+pub(super) fn switch_entry(
     ui: &mut Ui,
     label: &str,
     hint: Option<&str>,
@@ -1966,6 +1996,7 @@ fn own_live(
         sharp_switch(ui, &mut p, width, 0.0);
         sound_switch(ui, &mut p, width, 0.0);
         sound_app::entry(ui, &call, &mut p, source_runs, width, 0.0);
+        quality(ui, &call, &mut p, width, Some((VideoKey::live(me), count)));
         switch
     };
     let shown = super::watchers::list(ui, app, &room, me, rect, true, Some(&mut extra));

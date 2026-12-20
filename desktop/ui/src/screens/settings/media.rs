@@ -414,21 +414,6 @@ fn button_width(ui: &Ui, label: &str) -> f32 {
     Block::single(ui, label, text::UI, Color32::WHITE).width() + 2.0 * 12.0 + 2.0
 }
 
-/// A field with its small label above (`.media-field`).
-fn labelled_select(
-    ui: &mut Ui,
-    id: &str,
-    label: &str,
-    options: &[(String, String)],
-    value: &mut String,
-) -> bool {
-    let theme = Theme::of(ui.ctx());
-    let c = &theme.c;
-    controls::paint(ui, ui.cursor().min, label, HINT, c.subtle);
-    ui.add_space(16.8 + 4.0);
-    controls::select(ui, id.to_owned(), options, value)
-}
-
 /// Where `db` sits on the input sensitivity's meter and slider, 0..1.
 fn gate_position(db: f64) -> f32 {
     use gelabber_call::logic::{GATE_THRESHOLD_MAX, GATE_THRESHOLD_MIN};
@@ -1513,11 +1498,49 @@ fn summary(id: &str) -> String {
     format!("{res} · {f} FPS")
 }
 
-/// `StreamProfileFields`: resolution and frame rate side by side.
-fn profile_fields(ui: &mut Ui, name: &str, value: &mut String, screen: bool) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fields {
+    Columns,
+    Rows,
+}
+
+/// "Qualität" in the Live menu: the fields of
+/// Settings → Video → Live, and under them when a running Live takes the
+/// choice later.
+pub(crate) fn live_quality(ui: &mut Ui, call: &gelabber_call::Call, p: &mut Prefs) {
+    profile_fields(
+        ui,
+        "live-menu-profile",
+        &mut p.screen_profile,
+        true,
+        Fields::Rows,
+    );
+    live_quality_waits(ui, call, "gelabber-live-menu-waits");
+}
+
+fn live_quality_waits(ui: &mut Ui, call: &gelabber_call::Call, id: &'static str) {
+    if call.with_state(|s| s.live && s.live_quality_waits) {
+        let words = texts::media_live_quality_waits();
+        let muted = Theme::of(ui.ctx()).c.muted;
+        let width = ui.available_width();
+        gap(ui);
+        controls::read_paragraph(ui, id, egui::Role::Status, words, HINT, muted, width);
+    }
+}
+
+fn profile_fields(
+    ui: &mut Ui,
+    name: &str,
+    value: &mut String,
+    screen: bool,
+    fields: Fields,
+) -> bool {
     let (auto, h, f) = profile(value);
     let height = if auto && screen { 1080 } else { h };
     let width = ui.available_width();
+    const SELECT_HEIGHT: f32 = 37.0;
+    const LABELLED_HEIGHT: f32 = SELECT_HEIGHT + 16.8 + 4.0;
+    const ROW_FIELD: f32 = 172.0;
     let half = (width - 12.0) / 2.0;
     let top = ui.cursor().min;
     let mut res = if auto {
@@ -1567,10 +1590,20 @@ fn profile_fields(ui: &mut Ui, name: &str, value: &mut String, screen: bool) -> 
     .into_iter()
     .enumerate()
     {
-        let rect = Rect::from_min_size(
-            pos2(top.x + i as f32 * (half + 12.0), top.y),
-            vec2(half, 57.8),
-        );
+        let nth = i as f32;
+        let rect = match fields {
+            Fields::Columns => Rect::from_min_size(
+                pos2(top.x + nth * (half + 12.0), top.y),
+                vec2(half, LABELLED_HEIGHT),
+            ),
+            Fields::Rows => Rect::from_min_size(
+                pos2(
+                    top.x + width - ROW_FIELD,
+                    top.y + nth * (SELECT_HEIGHT + 6.0),
+                ),
+                vec2(ROW_FIELD, SELECT_HEIGHT),
+            ),
+        };
         let mut child = ui.new_child(
             UiBuilder::new()
                 .max_rect(rect)
@@ -1578,11 +1611,27 @@ fn profile_fields(ui: &mut Ui, name: &str, value: &mut String, screen: bool) -> 
         );
         child.spacing_mut().item_spacing = egui::Vec2::ZERO;
         let slot = if i == 0 { &mut res } else { &mut fps };
-        if labelled_select(&mut child, &format!("{name}-{i}"), label, opts, slot) {
-            changed = true;
+        match fields {
+            Fields::Columns => {
+                let subtle = Theme::of(ui.ctx()).c.subtle;
+                controls::paint(&child, child.cursor().min, label, HINT, subtle);
+                child.add_space(LABELLED_HEIGHT - SELECT_HEIGHT);
+            }
+            Fields::Rows => {
+                let muted = Theme::of(ui.ctx()).c.muted;
+                let block = Block::single(ui, label, HINT, muted);
+                let at = pos2(top.x, rect.center().y - block.height() / 2.0);
+                block.paint(ui.painter(), at);
+            }
         }
+        let id = format!("{name}-{i}");
+        changed |= controls::select_named(&mut child, id, Some(label), opts, slot);
     }
-    ui.allocate_exact_size(vec2(width, 57.8), Sense::hover());
+    let used = match fields {
+        Fields::Columns => LABELLED_HEIGHT,
+        Fields::Rows => 2.0 * SELECT_HEIGHT + 6.0,
+    };
+    ui.allocate_exact_size(vec2(width, used), Sense::hover());
     if changed {
         let next = if res == "auto" {
             "balanced".to_owned()
@@ -1677,7 +1726,8 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             switch_line(ui, "camera-preview", why, &mut p.camera_preview, false);
         });
         setting_row(ui, texts::media_quality_label(), true, |ui| {
-            profile_fields(ui, "camera-stream-profile", &mut p.camera_profile, false);
+            let value = &mut p.camera_profile;
+            profile_fields(ui, "camera-stream-profile", value, false, Fields::Columns);
         });
         ui.add_space(20.0);
 
@@ -1687,16 +1737,11 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             Some(&summary(&p.screen_profile)),
         );
         setting_row(ui, texts::media_quality_label(), false, |ui| {
-            profile_fields(ui, "screen-stream-profile", &mut p.screen_profile, true);
+            let value = &mut p.screen_profile;
+            profile_fields(ui, "screen-stream-profile", value, true, Fields::Columns);
             gap(ui);
             hint(ui, texts::media_live_quality_hint());
-            if app.call.with_state(|s| s.live && s.live_quality_waits) {
-                let words = texts::media_live_quality_waits();
-                let id = "gelabber-live-quality-waits";
-                let width = ui.available_width();
-                gap(ui);
-                controls::read_paragraph(ui, id, egui::Role::Status, words, HINT, c.muted, width);
-            }
+            live_quality_waits(ui, app.call, "gelabber-live-quality-waits");
         });
         // "Text scharf halten" (GEL-26); the same switch sits in the Live menu.
         setting_row(ui, texts::media_live_keep_sharp(), false, |ui| {

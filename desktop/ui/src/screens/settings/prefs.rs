@@ -196,6 +196,8 @@ pub struct Prefs {
     /// picture, and the people without any.
     pub hide_own_picture: bool,
     pub only_with_picture: bool,
+    /// "Technische Angaben" on every large picture.
+    pub picture_stats: bool,
     /// The account's last theme, painted at start before /me/themes answers.
     pub theme: Option<gelabber_client::Theme>,
     /// The language the app showed last, for the next start and while
@@ -280,6 +282,7 @@ impl Default for Prefs {
             live_float: true,
             hide_own_picture: false,
             only_with_picture: false,
+            picture_stats: false,
             theme: None,
             locale: None,
             whats_new_seen: None,
@@ -453,6 +456,7 @@ impl Prefs {
                 .into(),
             hide_own_picture: b("hideOwnPicture", d.hide_own_picture),
             only_with_picture: b("onlyWithPicture", d.only_with_picture),
+            picture_stats: b("pictureStats", d.picture_stats),
             theme: v
                 .get("theme")
                 .and_then(|t| serde_json::from_value(t.clone()).ok()),
@@ -559,6 +563,7 @@ impl Prefs {
         put("cameraBackground", json!(self.camera_background));
         put("hideOwnPicture", json!(self.hide_own_picture));
         put("onlyWithPicture", json!(self.only_with_picture));
+        put("pictureStats", json!(self.picture_stats));
         put("trustedDomains", json!(self.trusted_domains));
         put("signOutUnasked", json!(self.sign_out_unasked));
         put(
@@ -725,6 +730,7 @@ mod tests {
             camera_background: "sea".into(),
             hide_own_picture: true,
             only_with_picture: true,
+            picture_stats: true,
             voice_input: "ptt".into(),
             join_muted: true,
             join_deafened: true,
@@ -804,6 +810,7 @@ mod tests {
             camera_background: "sea".into(),
             hide_own_picture: true,
             only_with_picture: true,
+            picture_stats: true,
             voice_chat_preview: false,
             locale: Some(gelabber_i18n::Locale::En),
             whats_new_seen: Some("0.17.0".into()),
@@ -848,6 +855,7 @@ mod tests {
         assert_eq!(unknown.camera_background, "off");
         // The stage shows everyone until asked otherwise (GEL-180).
         assert!(!partial.hide_own_picture && !partial.only_with_picture);
+        assert!(!partial.picture_stats);
         assert_eq!(partial.live_float_corner, "top-right");
         assert_eq!(partial.live_float_size, "small");
         assert!(partial.voice_chat_preview);
