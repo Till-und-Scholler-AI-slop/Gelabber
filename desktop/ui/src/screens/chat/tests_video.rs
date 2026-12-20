@@ -550,6 +550,21 @@ fn full_screen_plays_on_and_escape_leaves_it() {
     );
 }
 
+/// Another page leaves a video's full screen and pauses it there.
+#[test]
+fn another_channel_leaves_full_screen() {
+    let mut bench = Bench::open("video-full-away", history(0, false));
+    bench.play();
+    bench.click(FULL);
+    wait_for_label(&mut bench.app, LEAVE_FULL);
+    bench.hear(1_000, "0:01");
+    bench.go(SPIELE);
+    wait_for(&mut bench.app, "the page without full screen", |h| {
+        h.query_by_label(LEAVE_FULL).is_none()
+    });
+    assert_eq!(bench.call.video(CLIP).phase, VideoPhase::Paused);
+}
+
 /// A spoiler shows nothing of its video, not even its first picture, until
 /// its click.
 #[test]

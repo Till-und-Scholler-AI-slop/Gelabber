@@ -273,11 +273,13 @@ enum VoicePage {
 }
 
 impl ChatState {
-    /// Leaving a page drops a recording and stops what plays.
-    fn voice_at(&mut self, call: &gelabber_call::Call, page: VoicePage) {
+    /// Leaving a page drops a recording, stops what plays and leaves a
+    /// video's full screen.
+    fn voice_at(&mut self, ctx: &egui::Context, call: &gelabber_call::Call, page: VoicePage) {
         if self.voice_page.as_ref() != Some(&page) {
             call.discard_recording();
             call.stop_audio();
+            video_player::leave_full_screen(ctx);
             self.voice_page = Some(page);
         }
     }
@@ -290,7 +292,7 @@ pub fn voice_left(ctx: &egui::Context, call: &gelabber_call::Call, route: &crate
     let mut chat = state.lock();
     let frame = ctx.cumulative_frame_nr();
     if chat.shown.is_none_or(|(_, at)| at != frame) {
-        chat.voice_at(call, VoicePage::Other(route.clone()));
+        chat.voice_at(ctx, call, VoicePage::Other(route.clone()));
     }
     drop(chat);
     video_player::after_pages(ctx, call);
@@ -591,7 +593,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         chat.gif = Default::default();
     }
     chat.shown = Some((channel, frame));
-    chat.voice_at(app.call, VoicePage::Conversation(channel));
+    chat.voice_at(ui.ctx(), app.call, VoicePage::Conversation(channel));
     // A request no page took up in time is dropped, as on the web: a
     // later visit opens as usual. A link within the open conversation
     // leaves a way back.

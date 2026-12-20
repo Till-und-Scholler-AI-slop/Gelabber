@@ -160,6 +160,11 @@ pub(super) fn full_screen_open(ctx: &egui::Context) -> bool {
     shown(ctx).lock().full.is_some()
 }
 
+/// Closes the full screen view: its page was left.
+pub(super) fn leave_full_screen(ctx: &egui::Context) {
+    shown(ctx).lock().full = None;
+}
+
 /// After the pages of a pass: the full screen view, then a video that
 /// plays but was not drawn in this pass pauses, which stops its decoding;
 /// its place and picture stay.
