@@ -4,6 +4,8 @@
 //! frames (which one is a keyframe, H.264 in the form a decoder takes) is
 //! read from the frames themselves.
 
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -18,6 +20,10 @@ use symphonia::core::formats::{FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::packet::Packet;
 use symphonia::core::units::{TimeBase, Timestamp};
+
+/// A unit whose frame has not come back from the decoder this long after a
+/// later one did is lost (see [`Timeline`]).
+const LOST_AFTER_MICROS: i64 = 1_000_000;
 
 /// A video codec the media core decodes; mirrors its `VideoCodec`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,7 +53,8 @@ pub(crate) struct Unit {
     pub(crate) data: Vec<u8>,
     /// The container's time of the frame: the decode time in MP4, which
     /// Symphonia reads without the offsets to the presentation time, the
-    /// presentation time in Matroska.
+    /// presentation time in Matroska. [`Timeline`] makes either the time
+    /// the frame is shown.
     pub(crate) micros: i64,
     /// Decodable on its own.
     pub(crate) keyframe: bool,
@@ -534,6 +541,54 @@ impl<'a> Bits<'a> {
     }
 }
 
+/// When to show the frames a decoder puts out. Decoders put them out in
+/// presentation order, but some (Media Foundation) with the time of the
+/// unit they came in with, which in MP4 is a decode time; others (GStreamer,
+/// libvpx) with the times already sorted. Either way the n-th frame out is
+/// shown at the n-th smallest time sent in: each frame at the smallest time
+/// not yet used.
+///
+/// A frame the decoder loses would make every later one come a frame early.
+/// A time that has not come back a second after a later one did belongs to
+/// such a frame, and one time not yet used goes with it.
+#[derive(Default)]
+pub(crate) struct Timeline {
+    /// The times of the units sent and not yet used to show a frame.
+    unused: BinaryHeap<Reverse<i64>>,
+    /// The times of the units sent and not yet back from the decoder, and
+    /// how often each was sent.
+    out: BTreeMap<i64, usize>,
+}
+
+impl Timeline {
+    /// A unit with this time went to the decoder.
+    pub(crate) fn sent(&mut self, micros: i64) {
+        self.unused.push(Reverse(micros));
+        *self.out.entry(micros).or_default() += 1;
+    }
+
+    /// When to show the frame the decoder put out with `micros`.
+    pub(crate) fn shown_at(&mut self, micros: i64) -> i64 {
+        if let Some(count) = self.out.get_mut(&micros) {
+            *count -= 1;
+            if *count == 0 {
+                self.out.remove(&micros);
+            }
+        }
+        let lost_before = micros.saturating_sub(LOST_AFTER_MICROS);
+        while let Some(mut lost) = self.out.first_entry()
+            && *lost.key() < lost_before
+        {
+            *lost.get_mut() -= 1;
+            if *lost.get() == 0 {
+                lost.remove();
+            }
+            self.unused.pop();
+        }
+        self.unused.pop().map_or(micros, |Reverse(at)| at)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
@@ -896,6 +951,61 @@ mod tests {
             let mut samples = Vec::new();
             while file.read(&mut samples) {}
             assert!(samples.iter().any(|s| *s != 0), "{name} is silent");
+        }
+    }
+
+    /// Feeds units with these times to a decoder that gives the frames back
+    /// with `returned` times, `delay` units after they went in; the times
+    /// the frames are shown at.
+    fn shown(sent: &[i64], returned: &[i64], delay: usize) -> Vec<i64> {
+        let mut timeline = Timeline::default();
+        let mut out = returned.iter();
+        let mut shown = Vec::new();
+        for (n, micros) in sent.iter().enumerate() {
+            timeline.sent(*micros);
+            if n >= delay {
+                shown.extend(out.next().map(|at| timeline.shown_at(*at)));
+            }
+        }
+        shown.extend(out.map(|at| timeline.shown_at(*at)));
+        shown
+    }
+
+    #[test]
+    fn frames_in_order_are_shown_at_their_own_time() {
+        let times: Vec<i64> = (0..10).map(|n| n * 66_667).collect();
+        assert_eq!(shown(&times, &times, 0), times);
+    }
+
+    #[test]
+    fn b_frames_are_shown_in_order_whatever_times_the_decoder_returns() {
+        let slots: Vec<i64> = (0..7).map(|n| n * 100).collect();
+        // Decode order I0 P3 B1 B2 P6 B4 B5; in MP4 every unit has the next
+        // decode time, in Matroska its presentation time.
+        let mp4 = [0, 100, 200, 300, 400, 500, 600];
+        let matroska = [0, 300, 100, 200, 600, 400, 500];
+        // Media Foundation gives each frame back with the time of its unit;
+        // the frames in presentation order I0 B1 B2 P3 B4 B5 P6.
+        let foundation_mp4 = [0, 200, 300, 100, 500, 600, 400];
+        assert_eq!(shown(&mp4, &foundation_mp4, 2), slots);
+        assert_eq!(shown(&matroska, &slots, 2), slots);
+        // GStreamer gives the times back sorted.
+        assert_eq!(shown(&mp4, &slots, 2), slots);
+        assert_eq!(shown(&matroska, &slots, 2), slots);
+    }
+
+    #[test]
+    fn a_frame_the_decoder_lost_shifts_the_others_for_a_second_at_most() {
+        let times: Vec<i64> = (0..90).map(|n| n * 33_333).collect();
+        let lost = times[10];
+        let returned: Vec<i64> = times.iter().copied().filter(|at| *at != lost).collect();
+        let shown = shown(&times, &returned, 0);
+        for (at, shown) in returned.iter().zip(&shown) {
+            if *at > lost + LOST_AFTER_MICROS {
+                assert_eq!(shown, at);
+            } else {
+                assert!(at - shown <= 33_333, "{at} shown at {shown}");
+            }
         }
     }
 }
