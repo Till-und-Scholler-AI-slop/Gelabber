@@ -985,6 +985,66 @@ async fn history_pages_by_id_cursor_and_time(pool: PgPool) {
     assert_eq!(both.body["fields"]["before"], "invalid");
 }
 
+/// The clock of the database's host steps back, as a time service does it
+/// (GEL-676): what is written next is still the newest.
+#[sqlx::test]
+async fn a_clock_that_steps_back_keeps_the_order(pool: PgPool) {
+    let (mut owner, _) = two_users(pool.clone()).await;
+    let server = create_server(&mut owner, "Team").await;
+    let channel_id = text_channel_id(&server);
+    let poll = json!({ "poll": {
+        "question": "When?", "answers": ["Now", "Later"], "multiple": false, "duration_hours": 1,
+    }});
+    let poll = owner
+        .send(
+            Method::POST,
+            &format!("/api/channels/{channel_id}/messages"),
+            Some(poll),
+        )
+        .await;
+    assert_eq!(poll.status, StatusCode::CREATED, "{}", poll.body);
+    let poll = poll.body["id"].as_str().unwrap().to_owned();
+    // As written a minute ahead of the clock.
+    sqlx::query("UPDATE messages SET created_at = created_at + interval '1 minute'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let next = post_message(&mut owner, &channel_id, "next").await;
+    let ended = owner
+        .send(
+            Method::POST,
+            &format!("/api/messages/{poll}/poll/end"),
+            None,
+        )
+        .await;
+    assert_eq!(ended.status, StatusCode::OK, "{}", ended.body);
+    let last = post_message(&mut owner, &channel_id, "last").await;
+
+    let history = owner
+        .send(
+            Method::GET,
+            &format!("/api/channels/{channel_id}/messages"),
+            None,
+        )
+        .await;
+    let history = history.body["messages"].as_array().unwrap().clone();
+    let order: Vec<&Value> = history.iter().map(|message| &message["id"]).collect();
+    assert_eq!(order.len(), 4, "{history:?}");
+    assert_eq!([order[0], order[1]], [&json!(poll), &next["id"]]);
+    assert_eq!(history[2]["system"]["kind"], "poll_ended");
+    assert_eq!(order[3], &last["id"]);
+    // Who had read the poll catches up on all that followed.
+    let missed = owner
+        .send(
+            Method::GET,
+            &format!("/api/channels/{channel_id}/messages?after={poll}"),
+            None,
+        )
+        .await;
+    assert_eq!(missed.body["messages"].as_array().unwrap().len(), 3);
+}
+
 #[sqlx::test]
 async fn dead_id_cursor_still_pages_with_time_bound(pool: PgPool) {
     let (mut owner, _) = two_users(pool).await;
