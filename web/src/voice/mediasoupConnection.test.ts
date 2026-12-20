@@ -24,6 +24,7 @@ import {
   type MediaRequest,
   type MediaRequests,
 } from "./media.ts";
+import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
 
 const GENERATION = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const EPOCH = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -2064,6 +2065,27 @@ describe("video codec negotiation", () => {
     await sw.start();
     await sw.connection.publish(publication("v", new Capture("cam", "video")));
     expect(sent(sw)[0].codec?.mimeType).toBe("video/VP8");
+  });
+
+  it("leaves hardware encoders out in software mode and takes the preferred codec", async () => {
+    const codecSent = async () => {
+      const f = negotiating(true, ["video/vp8", "video/h264", "video/av1"]);
+      await f.start();
+      await f.connection.publish(publication("v", new Capture("cam", "video")));
+      return [
+        sent(f)[0].codec?.mimeType,
+        f.connection.videoChoice().encoders?.h264,
+      ];
+    };
+    try {
+      expect(await codecSent()).toEqual(["video/H264", true]);
+      useMediaSettings.getState().patch({ videoEncoder: "software" });
+      expect(await codecSent()).toEqual(["video/VP8", false]);
+      useMediaSettings.getState().patch({ preferredCodec: "av1" });
+      expect(await codecSent()).toEqual(["video/AV1", false]);
+    } finally {
+      resetMediaSettingsForTests();
+    }
   });
 
   const vp9 = {

@@ -25,7 +25,11 @@ import { TEXT_MAX, sendFieldErrors } from "../../feedback/rules.ts";
 import { translate, useT } from "../../i18n/catalog.ts";
 import { feedback } from "../../i18n/catalogs/feedback.ts";
 import { operator } from "../../i18n/catalogs/operator.ts";
-import { formatDate, formatFromNow } from "../../i18n/format.ts";
+import {
+  formatDate,
+  formatFromNow,
+  formatWholeBytes,
+} from "../../i18n/format.ts";
 import { OperatorPageFrame } from "../OperatorPageFrame.tsx";
 import * as remote from "../api.ts";
 import {
@@ -280,6 +284,19 @@ export function FeedbackCard({
           <p className="operator-feedback-text">{entry.text}</p>
           {entry.image ? <EntryImage url={entry.image.url} /> : null}
           <TechnicalDetails entry={entry} />
+          {entry.diagnostics ? (
+            <p>
+              <a
+                href={entry.diagnostics.url}
+                download
+                className="settings-link"
+              >
+                {t("feedback.diagnostics", {
+                  size: formatWholeBytes(entry.diagnostics.size),
+                })}
+              </a>
+            </p>
+          ) : null}
           {entry.messages.length > 0 ? (
             <ol className="operator-feedback-thread">
               {entry.messages.map((message) => (

@@ -651,6 +651,18 @@ function FlowLine({ flow, watch }: { flow: FlowStats; watch: boolean }) {
           ])}
         </span>
       ) : null}
+      {flow.encoder !== null ? (
+        <span>
+          {dot([
+            t("line.encoder", { encoder: flow.encoder }),
+            flow.encoderHardware === null
+              ? null
+              : flow.encoderHardware
+                ? t("line.hardware")
+                : t("line.software"),
+          ])}
+        </span>
+      ) : null}
     </>
   );
 }

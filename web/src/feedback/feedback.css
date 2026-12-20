@@ -87,8 +87,17 @@
   color: var(--lr-text);
   overflow-wrap: anywhere;
 }
-.feedback-context code {
+.feedback-context code,
+.feedback-context pre {
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}
+.feedback-context dd summary {
+  cursor: pointer;
+}
+.feedback-context pre {
+  max-height: 240px;
+  overflow: auto;
+  overflow-wrap: normal;
 }
 
 /* Einstellungen → Feedback: the entries as small threads. */

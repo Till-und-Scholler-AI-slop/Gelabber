@@ -3,6 +3,7 @@
 
 import type { DeviceOs } from "../auth/devices.ts";
 import type { Locale } from "../i18n/locale.ts";
+import type { DiagnosticExport } from "../voice/diagnostics.ts";
 
 export type FeedbackKind = "idea" | "problem" | "praise";
 
@@ -17,6 +18,9 @@ export type FeedbackStatus = {
   enabled: boolean;
   /** The caller's entries with an operator reply they have not seen. */
   unread: number;
+  /** `POST /api/feedback` takes `diagnostics`. A v0.24 server does not say
+   * so and would drop them: remove in v0.26. */
+  diagnostics?: boolean;
 };
 
 /** What a client sends along with an entry, and nothing else. */
@@ -79,5 +83,7 @@ export type NewFeedback = {
   kind: FeedbackKind;
   text: string;
   image?: string;
+  /** Of the last call, at most 256 KiB (GEL-190). */
+  diagnostics?: DiagnosticExport;
   context: FeedbackContext;
 };

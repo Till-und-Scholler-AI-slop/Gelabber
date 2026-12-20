@@ -65,6 +65,8 @@ export function sendFieldErrors(error: unknown): Record<string, string> | null {
   else if (text === "too_many")
     fields.text = translate(feedback, "thread.full");
   else if (text) fields.text = fieldMessage("text", text);
+  if (error.fields.diagnostics)
+    fields.diagnostics = translate(feedback, "diagnostics.refused");
   if (error.fields.image) fields.image = translate(feedback, "image.invalid");
   return Object.keys(fields).length > 0 ? fields : null;
 }

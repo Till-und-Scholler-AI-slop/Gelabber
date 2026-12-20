@@ -11,6 +11,7 @@ import {
   publishableVp9,
   receivableCapabilities,
   resetHardwareVideoForTests,
+  sendableCodecs,
 } from "./videoCodec.ts";
 
 const codec = (
@@ -117,6 +118,39 @@ describe("video codec choice", () => {
     expect(publishableVp9(vp8)).toBe(false);
     const allowed = ["video/vp8", "video/vp9"];
     expect(chooseVideoCodec([profile2, vp8], allowed, vp9Only)).toBe(vp8);
+  });
+
+  it("sends the preferred codec where the room allows it and the device has it", () => {
+    const allowed = ["video/vp8", "video/h264", "video/av1"];
+    expect(chooseVideoCodec(device, allowed, both, "vp8")).toBe(vp8);
+    expect(chooseVideoCodec(device, allowed, none, "h264")).toBe(constrained);
+    expect(chooseVideoCodec(device, allowed, none, "av1")).toBe(av1);
+    expect(chooseVideoCodec(device, ["video/vp8"], both, "av1")).toBe(vp8);
+    expect(chooseVideoCodec([baseline, vp8], allowed, none, "h264")).toBe(vp8);
+  });
+
+  it("offers only codecs the browser can send", () => {
+    const h264 = (profile: string) => ({
+      mimeType: "video/H264",
+      clockRate: 90000,
+      sdpFmtpLine: `level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=${profile}`,
+    });
+    const browser = (...codecs: object[]) =>
+      vi.stubGlobal("RTCRtpSender", {
+        getCapabilities: () => ({ codecs }),
+      });
+    const plain = (mimeType: string) => ({ mimeType, clockRate: 90000 });
+    browser(
+      plain("video/AV1"),
+      h264("42e01f"),
+      plain("video/VP8"),
+      plain("video/VP9"),
+    );
+    expect(sendableCodecs()).toEqual(["vp8", "h264", "av1"]);
+    browser(plain("video/VP8"), h264("640032"));
+    expect(sendableCodecs()).toEqual(["vp8"]);
+    vi.stubGlobal("RTCRtpSender", undefined);
+    expect(sendableCodecs()).toEqual([]);
   });
 
   it("takes VP8, H.264, VP9, AV1 in that order when no codec is allowed", () => {

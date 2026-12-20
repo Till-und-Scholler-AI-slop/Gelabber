@@ -391,6 +391,8 @@ export type OperatorFeedback = {
   sender: FeedbackSender;
   text: string;
   image: { url: string; content_type: string; size: number } | null;
+  /** The sender's call diagnostics, a JSON file (GEL-190). */
+  diagnostics: { url: string; size: number } | null;
   context: EntryContext;
   /** The server and channel `context.page` names, while they exist. */
   place: Place | null;

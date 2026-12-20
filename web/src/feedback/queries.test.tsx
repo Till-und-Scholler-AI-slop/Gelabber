@@ -111,6 +111,7 @@ describe("sending", () => {
       kind: "problem",
       text: "  Schwarz  ",
       image,
+      diagnostics: null,
       context,
     });
     expect(remote.sendFeedback).toHaveBeenCalledWith(
@@ -127,7 +128,13 @@ describe("sending", () => {
     remote.sendFeedback.mockResolvedValue({ id: "entry" });
     // A static render keeps no observer: as a dialog closed mid-send.
     const send = hookOf(queryClient, () => useSendFeedback(onSent));
-    await send.mutateAsync({ kind: "idea", text: "Ja", image: null, context });
+    await send.mutateAsync({
+      kind: "idea",
+      text: "Ja",
+      image: null,
+      diagnostics: null,
+      context,
+    });
     expect(onSent).toHaveBeenCalledOnce();
   });
 });

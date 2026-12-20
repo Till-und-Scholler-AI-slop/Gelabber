@@ -40,6 +40,7 @@ import {
   GATE_THRESHOLD_MIN,
   noteStreamProfileApply,
   playbackSliderFill,
+  resetAudioVideoSettings,
   type MediaSettings,
 } from "./settings.ts";
 afterEach(resetMediaSettingsForTests);
@@ -613,6 +614,8 @@ describe("every setting on its own", () => {
     screenProfile: "detail",
     screenMode: "sharp",
     videoUploadLimit: 5_000_000,
+    videoEncoder: "software",
+    preferredCodec: "h264",
     callSounds: false,
     callSoundVolume: 0.8,
     callSoundGroups: { ...ALL_CALL_SOUND_GROUPS, presence: false, ptt: false },
@@ -648,6 +651,52 @@ describe("every setting on its own", () => {
           [key]: to[key],
         });
       }
+  });
+
+  it("resets audio and video, and keeps devices, push-to-talk and notifications", () => {
+    useMediaSettings.getState().patch(CHOSEN);
+    resetAudioVideoSettings();
+    const {
+      audioInputId,
+      audioOutputId,
+      videoInputId,
+      sourceAudioApp,
+      voiceInput,
+      pttKey,
+      pttKeyLabel,
+      pttReleaseDelay,
+      joinMuted,
+      joinDeafened,
+      messageToasts,
+      voiceChatPreview,
+      desktopNotify,
+      messageSound,
+      openConversationSound,
+      unreadDot,
+      pushEnabled,
+      pushKinds,
+    } = CHOSEN;
+    expect(settingsOf(useMediaSettings.getState())).toEqual({
+      ...DEFAULT_MEDIA_SETTINGS,
+      audioInputId,
+      audioOutputId,
+      videoInputId,
+      sourceAudioApp,
+      voiceInput,
+      pttKey,
+      pttKeyLabel,
+      pttReleaseDelay,
+      joinMuted,
+      joinDeafened,
+      messageToasts,
+      voiceChatPreview,
+      desktopNotify,
+      messageSound,
+      openConversationSound,
+      unreadDot,
+      pushEnabled,
+      pushKinds,
+    });
   });
 
   it("remembers every choice, and every default, across a reload", async () => {

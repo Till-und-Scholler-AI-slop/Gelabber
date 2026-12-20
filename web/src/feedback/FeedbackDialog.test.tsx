@@ -15,6 +15,7 @@ const fixture = vi.hoisted(() => ({
       text: "",
       image: null as File | null,
       preview: null as string | null,
+      diagnostics: null as DiagnosticExport | null,
     },
   },
 }));
@@ -57,6 +58,7 @@ import { ApiError } from "../api/client.ts";
 import { restoreFocus } from "../components/modalClose.ts";
 import { uploadTimeoutMs } from "../messages/api.ts";
 import { sendFeedback } from "./api.ts";
+import type { DiagnosticExport } from "../voice/diagnostics.ts";
 import { EMPTY_DRAFT } from "./dialogStore.ts";
 import { FeedbackDialog } from "./FeedbackDialog.tsx";
 import {
@@ -198,6 +200,11 @@ describe("the dialog's rules", () => {
     expect(sendFieldErrors(refused({ image: "invalid" }))).toEqual({
       image: "Das Bild ließ sich nicht verwenden. Versuch ein anderes.",
     });
+    for (const code of ["invalid", "too_large"])
+      expect(sendFieldErrors(refused({ diagnostics: code }))).toEqual({
+        diagnostics:
+          "Die Diagnose ließ sich nicht mitschicken. Schick dein Feedback ohne sie.",
+      });
     expect(
       sendFieldErrors(new ApiError("internal", 413, "length limit exceeded")),
     ).toEqual({ image: "Das Bild ist größer als 5 MB." });
