@@ -12,6 +12,7 @@ use super::{Entry, Event, Events, Picture, Shown, menu};
 pub struct Win {
     tray: TrayIcon,
     picture: Picture,
+    entries: Vec<Entry>,
     // The menu items stay alive with the tray.
     items: Vec<Box<dyn IsMenuItem>>,
 }
@@ -46,7 +47,8 @@ impl Win {
     pub fn start(events: Events, wake: Arc<dyn Fn() + Send + Sync>) -> Option<Self> {
         let picture = Picture::app(32)?;
         let icon = Icon::from_rgba(picture.rgba.clone(), picture.width, picture.height).ok()?;
-        let (menu, items) = build(&menu(None))?;
+        let entries = menu(None);
+        let (menu, items) = build(&entries)?;
         let tray = TrayIconBuilder::new()
             .with_icon(icon)
             .with_tooltip("Gelabber")
@@ -81,6 +83,7 @@ impl Win {
         Some(Self {
             tray,
             picture,
+            entries,
             items,
         })
     }
@@ -98,8 +101,14 @@ impl Win {
             let _ = self.tray.set_icon(Some(icon));
         }
         let _ = self.tray.set_tooltip(Some(shown.tooltip().join("\n")));
-        if let Some((menu, items)) = build(&menu(shown.call.as_ref())) {
+        // Only a new menu replaces the old one, which may be open: muda
+        // destroys a dropped menu.
+        let entries = menu(shown.call.as_ref());
+        if entries != self.entries
+            && let Some((menu, items)) = build(&entries)
+        {
             self.tray.set_menu(Some(Box::new(menu)));
+            self.entries = entries;
             self.items = items;
         }
     }
