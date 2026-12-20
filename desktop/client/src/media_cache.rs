@@ -54,7 +54,7 @@ pub enum FetchError {
     Download(#[from] DownloadError),
     /// [`MediaCache::clear`] ran while it loaded (a sign-out): nothing was
     /// kept, and there is nothing to tell.
-    #[error("the media cache was cleared")]
+    #[error("the media cache was cleared")] // i18n-ok: never shown
     Cleared,
 }
 
