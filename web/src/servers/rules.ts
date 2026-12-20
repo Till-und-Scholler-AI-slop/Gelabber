@@ -172,3 +172,12 @@ export function safetyInput(
         },
       };
 }
+
+/** The user limit a voice channel's field holds: a number from 1 to 99,
+ * `null` for a blank one, `undefined` for anything else. */
+export function parseUserLimit(value: string): number | null | undefined {
+  const text = value.trim();
+  if (!text) return null;
+  const limit = Number(text);
+  return /^\d+$/.test(text) && limit >= 1 && limit <= 99 ? limit : undefined;
+}

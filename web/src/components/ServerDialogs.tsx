@@ -25,6 +25,7 @@ import {
   useUpdateChannel,
 } from "../servers/queries.ts";
 import {
+  parseUserLimit,
   slugifyChannelName,
   validateChannelName,
   validateName,
@@ -43,6 +44,7 @@ import {
 import type {
   Category,
   Channel,
+  ChannelAudioQuality,
   ChannelKind,
   ServerDetail,
 } from "../servers/types.ts";
@@ -584,10 +586,25 @@ function ChannelForm({
   const baseline = initial ?? fromCategory;
   const setAccess = (next: AccessSelection) => setOwn({ access: next, send });
   const setSend = (next: AccessSelection) => setOwn({ access, send: next });
+  // What a voice channel allows (GEL-158); a v0.24 server knows neither
+  // setting (remove in v0.26).
+  const [voice] = useState(() =>
+    editing?.kind === "voice" && editing.audio_quality
+      ? {
+          limit: editing.user_limit ? String(editing.user_limit) : "",
+          quality: editing.audio_quality,
+        }
+      : null,
+  );
+  const [limit, setLimit] = useState(voice?.limit ?? "");
+  const [quality, setQuality] = useState<ChannelAudioQuality>(
+    voice?.quality ?? "standard",
+  );
   const dirty =
     name !== initialName ||
     !sameAccess(access, baseline.access) ||
-    !sameAccess(send, baseline.send);
+    !sameAccess(send, baseline.send) ||
+    (voice !== null && (limit !== voice.limit || quality !== voice.quality));
   useReportDirty(onDirty, dirty);
   // The roles are made in Server settings > Rollen (GEL-99): one click
   // there for whoever sees that section, asking first about unsaved input.
@@ -610,8 +627,14 @@ function ChannelForm({
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const code = validateChannelName(name, kind);
-    if (code) {
-      setFields({ name: fieldMessage("name", code) });
+    const userLimit = parseUserLimit(limit);
+    if (code || userLimit === undefined) {
+      setFields({
+        ...(code && { name: fieldMessage("name", code) }),
+        ...(userLimit === undefined && {
+          user_limit: t("channel.userLimitInvalid"),
+        }),
+      });
       return;
     }
     const request = channelRequest(editing, {
@@ -624,6 +647,10 @@ function ChannelForm({
       send,
       roles: server.roles,
       members: server.members,
+      voice: voice && {
+        ...(limit !== voice.limit && { user_limit: userLimit }),
+        ...(quality !== voice.quality && { audio_quality: quality }),
+      },
     });
     if (request.mode === "edit") {
       update.mutate({ id: request.id, patch: request.patch });
@@ -699,6 +726,44 @@ function ChannelForm({
           ))}
         </Select>
       </FormField>
+      {voice ? (
+        <>
+          <Field
+            id="channel-user-limit"
+            label={t("channel.userLimitLabel")}
+            hint={t("channel.userLimitHint")}
+            type="text"
+            inputMode="numeric"
+            placeholder={t("channel.userLimitNone")}
+            value={limit}
+            onChange={(event) => {
+              setLimit(event.target.value);
+              clearField("user_limit");
+            }}
+            error={errors.fields.user_limit}
+          />
+          <FormField
+            id="channel-quality"
+            label={t("channel.qualityLabel")}
+            hint={t(`channel.qualityHint.${quality}`)}
+          >
+            <Select
+              id="channel-quality"
+              aria-describedby="channel-quality-hint"
+              value={quality}
+              onChange={(event) =>
+                setQuality(event.target.value as ChannelAudioQuality)
+              }
+            >
+              {(["standard", "high", "music"] as const).map((value) => (
+                <option key={value} value={value}>
+                  {t(`channel.quality.${value}`)}
+                </option>
+              ))}
+            </Select>
+          </FormField>
+        </>
+      ) : null}
       <ChannelAccessField
         server={server}
         list="see"

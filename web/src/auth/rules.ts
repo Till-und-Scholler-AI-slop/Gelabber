@@ -838,14 +838,18 @@ export function shownReference(
     : null;
 }
 
+/** Why a `forbidden` keeps someone out of a voice channel: `reason` in an
+ * API error's body, `r` in the gateway's `err` frame. */
+export const CHANNEL_FULL = "channel_full";
+
 /**
  * The copy of an API error, with what its body adds: a declined request to
  * join names the day from which the person may ask again, a declined
  * friend request when (GEL-265), a username changed too often when it may
  * change again (GEL-269), a message over the server's mention limit
  * that limit (GEL-154), a timeout its end (GEL-113), a new member's
- * waiting period how long it still runs (GEL-157); a server fault names
- * its reference.
+ * waiting period how long it still runs (GEL-157), a full voice channel
+ * that it is (GEL-158); a server fault names its reference.
  */
 export function apiErrorMessage(
   error: ErrorCopy,
@@ -872,6 +876,9 @@ export function apiErrorMessage(
   }
   if (error.code === "waiting_period" && typeof until === "string") {
     return holdSentence({ kind: "waiting", until });
+  }
+  if (error.code === "forbidden" && error.body?.reason === CHANNEL_FULL) {
+    return translate(auth, "error.channelFull");
   }
   const reference = shownReference(error);
   if (reference) return translate(auth, "error.server", { reference });

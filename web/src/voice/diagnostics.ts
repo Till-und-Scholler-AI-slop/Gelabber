@@ -12,8 +12,8 @@ import { translate } from "../i18n/catalog.ts";
 import { diagnostics } from "../i18n/catalogs/diagnostics.ts";
 import { formatNumber, formatTime } from "../i18n/format.ts";
 import { APP_VERSION } from "../version.ts";
+import { callAudioBitrate } from "./voicePolicy.ts";
 import {
-  audioBitrate,
   sharesSourceAudio,
   sourceAudioBitrate,
   videoSendBudget,
@@ -1082,7 +1082,7 @@ setTimeout(() => {
 export function defaultCaps(): Caps {
   const settings = useMediaSettings.getState();
   return {
-    audioMaxBitrate: audioBitrate(settings),
+    audioMaxBitrate: callAudioBitrate(),
     videoSendBudget: videoSendBudget(settings),
     videoMaxFps: Math.max(
       streamProfileFps(settings.cameraProfile),
@@ -1099,7 +1099,7 @@ export function relevantSettings(
     economyMode: settings.economyMode,
     processingMode: settings.processingMode,
     effectiveProcessing: useAudioProcessing.getState(),
-    audioMaxBitrate: audioBitrate(settings),
+    audioMaxBitrate: callAudioBitrate(),
     cameraProfile: settings.cameraProfile,
     screenProfile: settings.screenProfile,
     screenMode: settings.screenMode,

@@ -15,9 +15,13 @@ import { voice } from "../i18n/catalogs/voice.ts";
 import { can } from "../servers/permissions.ts";
 import { readServer, serverKeys } from "../servers/queries.ts";
 import { TALKS, onlyRolesNote, talksIn, type Talk } from "../servers/roles.ts";
-import type { Server, ServerDetail } from "../servers/types.ts";
+import type {
+  ChannelAudioQuality,
+  Server,
+  ServerDetail,
+} from "../servers/types.ts";
 import type { VoiceInputMode } from "./pushToTalk.ts";
-import { useMediaSettings } from "./settings.ts";
+import { audioBitrate, useMediaSettings } from "./settings.ts";
 import { useVoice } from "./voiceStore.ts";
 
 type Membership = Pick<Server, "role" | "permissions">;
@@ -94,6 +98,21 @@ export function callVoicePolicy(): VoicePolicy {
     useMediaSettings.getState().voiceInput,
     channelTalk(server, channelId),
   );
+}
+
+/** The audio quality of the channel the call is in (GEL-158), as far as the
+ * cache knows; a v0.24 server names none (remove in v0.26). */
+export function callAudioQuality(): ChannelAudioQuality {
+  const { serverId, channelId } = useVoice.getState();
+  const server = knownMembership(serverId);
+  if (!server || !("channels" in server)) return "standard";
+  const channel = server.channels.find((c) => c.id === channelId);
+  return channel?.audio_quality ?? "standard";
+}
+
+/** What the call's microphone may send at most; `null` without a cap. */
+export function callAudioBitrate(): number | null {
+  return audioBitrate(useMediaSettings.getState(), callAudioQuality());
 }
 
 /** Whether the call may capture and send the microphone: its server and

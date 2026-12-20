@@ -8,6 +8,7 @@ import { useSession } from "../auth/store.ts";
 import { translate } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
 import { randomUuid } from "../lib/uuid.ts";
+import type { ChannelAudioQuality } from "../servers/types.ts";
 import type { Gateway } from "../ws/client.ts";
 import type { TrackKind } from "../ws/protocol.ts";
 import {
@@ -28,12 +29,11 @@ import type {
 import {
   type ScreenMode,
   type StreamProfileId,
-  audioBitrate,
   sourceAudioBitrate,
   useMediaSettings,
 } from "./settings.ts";
 import { pushToTalkOpen } from "./pushToTalk.ts";
-import type { VoicePolicy } from "./voicePolicy.ts";
+import { callAudioBitrate, type VoicePolicy } from "./voicePolicy.ts";
 import { showsMuted, useVoice, type VoiceMic } from "./voiceStore.ts";
 import { LiveViewers } from "./watchers.ts";
 
@@ -84,6 +84,8 @@ export type VoiceSession = {
   /** What the call's server allowed when the call last followed it
    * (GEL-84); null outside a call. */
   policy: VoicePolicy | null;
+  /** The quality of the call's channel its microphone sends with (GEL-158). */
+  audioQuality: ChannelAudioQuality | null;
   /** Remember a deliberate mute while temporarily deafened, also across
    * room switches. */
   preDeafenMuted: boolean;
@@ -212,6 +214,7 @@ export function createVoiceSession(previous?: VoiceSession): VoiceSession {
     unsubscribeFilterRetry: null,
     unsubscribeVoicePolicy: null,
     policy: null,
+    audioQuality: null,
     preDeafenMuted: false,
     microphoneTests: 0,
     resumeChecked: false,
@@ -432,7 +435,7 @@ export function applyLocalAudio(): void {
 export async function applySendBitrate(): Promise<void> {
   const pc = voice.seat.connection,
     generation = voice.seat.generation;
-  const bitrate = audioBitrate();
+  const bitrate = callAudioBitrate();
   for (const sender of voice.seat.connection?.senders() ?? []) {
     if (sender.track?.kind !== "audio") continue;
     const params = sender.getParameters?.();

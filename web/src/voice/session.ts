@@ -90,6 +90,8 @@ import {
   onPushToTalkKey,
 } from "./pushToTalk.ts";
 import {
+  callAudioBitrate,
+  callAudioQuality,
   callMayCapture,
   callVoicePolicy,
   channelTalk,
@@ -286,7 +288,10 @@ function ensureBound(): void {
       syncCallIntent(next);
   });
   voice.unsubscribeVoicePolicy?.();
-  voice.unsubscribeVoicePolicy = onServerCacheChange(followVoicePolicy);
+  voice.unsubscribeVoicePolicy = onServerCacheChange(() => {
+    followVoicePolicy();
+    followAudioQuality();
+  });
   syncPushToTalk();
   // Re-adding the same listener after a rebind is a no-op.
   if (typeof document !== "undefined")
@@ -777,7 +782,11 @@ function onErr(err: ErrFrame): void {
         ...IDLE_VOICE,
         playbackBlocked: state.playbackBlocked,
       });
-      voice.deps?.onError?.(new ApiError(refusal, 0, errorMessage(refusal)));
+      voice.deps?.onError?.(
+        new ApiError(refusal, 0, errorMessage(refusal), {}, null, {
+          reason: err.r,
+        }),
+      );
     }
     return;
   }
@@ -983,7 +992,7 @@ function codecOptionsFor(kind: TrackKind): ProducerCodecOptions {
   if (kind === "v" || kind === "s") return {};
   const source = kind === "sa";
   const original = useMediaSettings.getState().processingMode === "original";
-  const bitrate = source ? sourceAudioBitrate() : audioBitrate();
+  const bitrate = source ? sourceAudioBitrate() : callAudioBitrate();
   return {
     opusFec: true,
     opusDtx: !source && !original,
@@ -1268,6 +1277,23 @@ function followVoicePolicy(): void {
   rebuildSeat();
 }
 
+/** Sends the microphone with the quality its channel has (GEL-158), also
+ * when that changes during the call. */
+function followAudioQuality(): void {
+  const before = voice.audioQuality;
+  const joined = useVoice.getState().status === "joined";
+  voice.audioQuality = joined ? callAudioQuality() : null;
+  if (!before || !voice.audioQuality) return;
+  const settings = useMediaSettings.getState();
+  if (
+    audioBitrate(settings, before) ===
+    audioBitrate(settings, voice.audioQuality)
+  )
+    return;
+  void applySendBitrate();
+  void refreshAudioCodecs();
+}
+
 /** Puts away the note of a call whose connection was lost. */
 export function dismissLostCall(): void {
   if (useVoice.getState().status === "joined") return;
@@ -1358,8 +1384,11 @@ async function refreshAudioCodecs(): Promise<void> {
     if (voice.seat.connection !== connection || voice.seat.generation !== mine)
       return;
     if (voice.screenStream) await publishLocal("s", voice.screenStream);
-    if (voice.seat.connection === connection && voice.seat.generation === mine)
-      applyLocalAudio();
+    if (voice.seat.connection !== connection || voice.seat.generation !== mine)
+      return;
+    applyLocalAudio();
+    // A new sender starts without the cap.
+    await applySendBitrate();
   } catch (error) {
     if (voice.seat.generation === mine) voice.deps?.onError?.(error);
   }
@@ -1711,6 +1740,8 @@ export function joinVoice(input: {
   voice.receivedAudio.applyPlayback();
   voice.policy = null;
   followVoicePolicy();
+  voice.audioQuality = null;
+  followAudioQuality();
   void startPeer(input.serverId, input.channelId);
 }
 

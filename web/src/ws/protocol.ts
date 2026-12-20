@@ -106,7 +106,14 @@ export type SigEvent = {
   w?: string[];
 };
 
-export type ErrFrame = { op: "err"; e: string; s?: string; c?: string };
+export type ErrFrame = {
+  op: "err";
+  e: string;
+  /** Why, where `e` alone does not say: "channel_full" (GEL-158). */
+  r?: string;
+  s?: string;
+  c?: string;
+};
 
 export type PresenceEntry = { u: string; st: PresenceStatus };
 

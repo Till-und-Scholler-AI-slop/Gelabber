@@ -322,6 +322,95 @@ describe("a new channel in a category", () => {
   });
 });
 
+describe("editing a voice channel (GEL-158)", () => {
+  const lounge = (over: Partial<Channel> = {}): Channel => ({
+    ...channel("lounge", null, null),
+    kind: "voice",
+    user_limit: null,
+    audio_quality: "standard",
+    ...over,
+  });
+  const edit = async (ch: Channel) => {
+    fixture.updateChannel.mockResolvedValue(ch);
+    const onClose = vi.fn();
+    const { screen } = await open(
+      <ChannelDialog
+        server={server([ch])}
+        state={{ mode: "edit", channel: ch }}
+        onClose={onClose}
+      />,
+    );
+    return { screen, onClose };
+  };
+  const limit = (screen: Screen) => screen.getByLabelText("Benutzerlimit");
+  const quality = (screen: Screen) => screen.getByLabelText("Audioqualität");
+
+  it("sends a user limit and an audio quality, with what the quality costs", async () => {
+    const { screen } = await edit(lounge());
+    await expect.element(limit(screen)).toHaveValue("");
+    await userEvent.fill(limit(screen), "5");
+    await userEvent.selectOptions(quality(screen), "Musik");
+    await expect
+      .element(quality(screen))
+      .toHaveAccessibleDescription(/256 kbit\/s.*„Original \/ Musik“/);
+    await save(screen);
+    await vi.waitFor(() =>
+      expect(fixture.updateChannel).toHaveBeenCalledExactlyOnceWith("lounge", {
+        name: "lounge",
+        category_id: null,
+        user_limit: 5,
+        audio_quality: "music",
+      }),
+    );
+  });
+
+  it("lifts the limit with an empty field and leaves the rest out", async () => {
+    const { screen } = await edit(
+      lounge({ user_limit: 5, audio_quality: "high" }),
+    );
+    await expect.element(limit(screen)).toHaveValue("5");
+    await expect.element(quality(screen)).toHaveValue("high");
+    await userEvent.clear(limit(screen));
+    await save(screen);
+    await vi.waitFor(() =>
+      expect(fixture.updateChannel).toHaveBeenCalledExactlyOnceWith("lounge", {
+        name: "lounge",
+        category_id: null,
+        user_limit: null,
+      }),
+    );
+  });
+
+  it("takes no limit outside 1 to 99", async () => {
+    const { screen, onClose } = await edit(lounge());
+    for (const value of ["0", "100", "-3", "1.5", "drei"]) {
+      await userEvent.fill(limit(screen), value);
+      await save(screen);
+      await expect
+        .element(
+          screen.getByText(
+            "Gib eine Zahl von 1 bis 99 ein oder lass das Feld leer.",
+          ),
+        )
+        .toBeVisible();
+    }
+    expect(onClose).not.toHaveBeenCalled();
+    expect(fixture.updateChannel).not.toHaveBeenCalled();
+  });
+
+  // remove in v0.26
+  it("offers neither on a v0.24 server, nor on a text channel", async () => {
+    const old: Channel = { ...channel("lounge", null, null), kind: "voice" };
+    for (const ch of [old, channel("chat", null, null)]) {
+      const { screen } = await edit(ch);
+      await expect.element(screen.getByLabelText("Kategorie")).toBeVisible();
+      expect(limit(screen).query()).toBeNull();
+      expect(quality(screen).query()).toBeNull();
+      await screen.unmount();
+    }
+  });
+});
+
 describe("editing a channel", () => {
   it("moved into a category, keeps its access and sends no role lists", async () => {
     fixture.updateChannel.mockResolvedValue(channel("frei", "cat", null));

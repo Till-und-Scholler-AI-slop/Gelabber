@@ -155,6 +155,12 @@ export const updateChannel = (id: string, patch: UpdateChannelInput) =>
       ...(patch.category_id !== undefined
         ? { category_id: patch.category_id ?? "" }
         : {}),
+      ...(patch.user_limit !== undefined
+        ? { user_limit: patch.user_limit ?? 0 }
+        : {}),
+      ...(patch.audio_quality !== undefined
+        ? { audio_quality: patch.audio_quality }
+        : {}),
       ...accessFields(patch),
     },
   }).then(wholeChannel);

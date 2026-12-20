@@ -7,6 +7,7 @@ import { render } from "vitest-browser-react";
 import type { Badge, NotifyLevel } from "../messages/notifyLevel.ts";
 import { sidebarRows } from "../servers/rows.ts";
 import type { Channel, ServerDetail } from "../servers/types.ts";
+import type { Occupancy } from "../voice/userLimit.ts";
 
 const fixture = vi.hoisted(() => ({
   badges: {} as Record<string, Badge>,
@@ -258,7 +259,11 @@ describe("empty channel list", () => {
 
 function renderRow(
   overrides: Partial<Channel> = {},
-  { live = [] as string[], manage = true } = {},
+  {
+    live = [] as string[],
+    occupancy = null as Occupancy | null,
+    manage = true,
+  } = {},
 ) {
   const noop = () => {};
   return wrap(
@@ -267,6 +272,7 @@ function renderRow(
       active={false}
       inVoice={false}
       live={live}
+      occupancy={occupancy}
       manage={manage}
       coarse={false}
       stop
@@ -319,6 +325,33 @@ describe("channel row, as read out", () => {
     await expect
       .element(plain.getByRole("img", { name: "Nur für bestimmte Rollen" }))
       .not.toBeInTheDocument();
+  });
+
+  // GEL-158: a voice channel with a user limit.
+  it("counts the people in a limited voice channel, with a lock and Voll once it is full", async () => {
+    const open = await renderRow(
+      { kind: "voice", user_limit: 5 },
+      { occupancy: { people: 3, limit: 5, full: false } },
+    );
+    const link = open.getByRole("link");
+    await expect.element(link.getByText("3/5")).toBeVisible();
+    await expect
+      .element(link)
+      .toHaveAccessibleName(/^termine.*3 von 5 Plätzen belegt$/);
+    expect(link.element().querySelector("svg.channel-row-icon")).not.toBeNull();
+    expect(link.element().querySelectorAll("svg")).toHaveLength(1);
+    expect(link.element().hasAttribute("title")).toBe(false);
+    await open.unmount();
+
+    const full = await renderRow(
+      { kind: "voice", user_limit: 5 },
+      { occupancy: { people: 5, limit: 5, full: true } },
+    );
+    const row = full.getByRole("link");
+    await expect.element(row.getByText("5/5")).toBeVisible();
+    await expect.element(row).toHaveAccessibleName(/Voll, 5 von 5/);
+    await expect.element(row).toHaveAttribute("title", "Voll");
+    expect(row.element().querySelectorAll("svg")).toHaveLength(2);
   });
 
   // Design review F25 (GEL-512): at most two marks after the name, so a

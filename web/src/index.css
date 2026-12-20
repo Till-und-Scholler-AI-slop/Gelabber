@@ -1387,6 +1387,16 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   flex-shrink: 0;
   color: var(--lr-muted);
 }
+/* How full a voice channel with a user limit is (GEL-158). */
+.channel-row-seats {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  color: var(--lr-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
 .unread-count {
   flex-shrink: 0;
   margin-left: auto;

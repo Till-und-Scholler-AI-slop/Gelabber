@@ -128,6 +128,7 @@ export const auth = defineCatalog(
     "error.timedOut": "Du hast auf diesem Server eine Auszeit.",
     // Only if the refusal came without its `until` (GEL-157).
     "error.waitingPeriod": "Du kannst auf diesem Server bald schreiben.",
+    "error.channelFull": "Dieser Kanal ist voll.",
     "error.joinsPaused":
       "Dieser Server nimmt gerade keine neuen Mitglieder auf.",
     "error.dmsPaused":
@@ -643,6 +644,7 @@ export const auth = defineCatalog(
     "error.nameBlocked": "Your name is not allowed on this server.",
     "error.timedOut": "You have a timeout on this server.",
     "error.waitingPeriod": "You can write in this server soon.",
+    "error.channelFull": "This channel is full.",
     "error.joinsPaused": "This server is not accepting new members right now.",
     "error.dmsPaused":
       "New direct messages are paused right now in a server you share.",

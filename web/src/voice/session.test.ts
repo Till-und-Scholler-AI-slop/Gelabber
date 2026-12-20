@@ -48,7 +48,12 @@ import { resetSessionForTests, useSession } from "../auth/session.ts";
 import { scopeGeneration } from "../auth/scope.ts";
 import { queryClient, setQueryScope } from "../queryClient.ts";
 import { serverKeys } from "../servers/queries.ts";
-import type { Permission, ServerDetail } from "../servers/types.ts";
+import { apiErrorMessage } from "../auth/rules.ts";
+import type {
+  ChannelAudioQuality,
+  Permission,
+  ServerDetail,
+} from "../servers/types.ts";
 import { usePushToTalk } from "./pushToTalk.ts";
 import { ApiError } from "../api/client.ts";
 import { randomUuid } from "../lib/uuid.ts";
@@ -1617,6 +1622,23 @@ describe("voice session", () => {
         code: "waiting_period",
         message: "Du kannst auf diesem Server bald schreiben.",
       }),
+    ]);
+  });
+
+  // GEL-158: the channel filled up while the join was on its way.
+  it("ends a join the gateway refuses for a full channel, saying so", () => {
+    const { emitErr, errors } = install();
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    emitErr({
+      op: "err",
+      e: "forbidden",
+      r: "channel_full",
+      s: "srv",
+      c: "voice",
+    });
+    expect(useVoice.getState().status).toBe("idle");
+    expect(errors.map((error) => apiErrorMessage(error as ApiError))).toEqual([
+      "Dieser Kanal ist voll.",
     ]);
   });
 
@@ -6294,6 +6316,40 @@ describe("what the call's server allows (GEL-84)", () => {
     );
     expect(f.peers.at(-1)?.sender("v")).toBeTruthy();
     expect(useVoice.getState().camera).toBe(true);
+  });
+
+  // GEL-158: the channel's audio quality, also when it changes in the call.
+  it("sends the microphone at the channel's audio quality", async () => {
+    const quality = (audio_quality: ChannelAudioQuality) =>
+      queryClient.setQueryData(
+        serverKeys.detail("u-self", scopeGeneration(), "srv"),
+        {
+          id: "srv",
+          role: "member",
+          permissions: ALL,
+          channels: [{ id: "voice", audio_quality }],
+        } as unknown as ServerDetail,
+      );
+    held = ALL;
+    quality("high");
+    const f = install();
+    const codec = () =>
+      f.mediaSent.filter((frame) => frame.op === "produce").length;
+    const cap = () =>
+      f.peers[0]?.sender("a")?.getParameters?.().encodings[0]?.maxBitrate;
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    await until(() => expect(cap()).toBe(192_000));
+
+    quality("music");
+    await until(() => expect(cap()).toBe(256_000));
+    await until(() => expect(codec()).toBe(2));
+
+    // Economy mode caps lower, whatever the channel allows.
+    useMediaSettings.getState().patch({ economyMode: true });
+    await until(() => expect(cap()).toBe(64_000));
+    quality("high");
+    await vi.advanceTimersByTimeAsync(QUIET_MS);
+    expect(cap()).toBe(64_000);
   });
 
   // GEL-92: the voice channel lets only some roles speak; the ticket allows

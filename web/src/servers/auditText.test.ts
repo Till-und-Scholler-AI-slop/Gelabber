@@ -38,6 +38,29 @@ describe("an audit entry's text", () => {
     expect(auditText(renamed).sentence).toBe("Ada renamed #allgemein to #chat");
   });
 
+  it("says a voice channel's user limit and audio quality in words (GEL-158)", () => {
+    const changed = entry({
+      target: { id: "c1", name: "Sofa" },
+      changes: {
+        user_limit: { old: null, new: 5 },
+        audio_quality: { old: "standard", new: "music" },
+      },
+    });
+    expect(auditText(changed).changes).toMatchInlineSnapshot(`
+      [
+        "Benutzerlimit: keine → 5",
+        "Audioqualität: Standard → Musik",
+      ]
+    `);
+    setLocale("en", { persist: false });
+    expect(auditText(changed).changes).toMatchInlineSnapshot(`
+      [
+        "User limit: none → 5",
+        "Audio quality: Standard → Music",
+      ]
+    `);
+  });
+
   it("names the emoji added, renamed and deleted (GEL-349)", () => {
     const of = (
       action: string,

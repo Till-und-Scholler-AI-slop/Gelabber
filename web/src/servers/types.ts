@@ -28,6 +28,9 @@ export type Role = "owner" | "member";
 
 export type ChannelKind = "text" | "voice";
 
+/** The microphone bitrate people in a voice channel send with (GEL-158). */
+export type ChannelAudioQuality = "standard" | "high" | "music";
+
 /** A server as the signed-in user sees it: the sidebar list item. */
 export type Server = {
   id: string;
@@ -114,6 +117,11 @@ export type Channel = {
   send_limited?: boolean;
   /** The roles of a `send_limited` channel; empty when it is not. */
   send_role_ids?: string[];
+  /** How many people may be in a voice channel at once (GEL-158); `null`
+   * for no limit. Absent from a v0.24 server, as is `audio_quality`
+   * (remove in v0.26). */
+  user_limit?: number | null;
+  audio_quality?: ChannelAudioQuality;
 };
 
 export type Member = Pick<
@@ -269,6 +277,9 @@ export type UpdateChannelInput = {
    * `send_role_ids` is "Nur Administratoren". */
   send_limited?: boolean;
   send_role_ids?: string[];
+  /** Voice channels only (GEL-158); `null` lifts the limit. */
+  user_limit?: number | null;
+  audio_quality?: ChannelAudioQuality;
 };
 
 export type UpdateServerInput = {

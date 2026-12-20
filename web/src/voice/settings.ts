@@ -4,6 +4,7 @@
 // Capture devices are the browser's own list.
 
 import { create } from "zustand";
+import type { ChannelAudioQuality } from "../servers/types.ts";
 import type { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
 import { formatNumber } from "../i18n/format.ts";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -710,13 +711,27 @@ export const useMediaSettings = create<MediaSettingsState>()(
   ),
 );
 
+/** What a voice channel's audio quality lets the microphone send (GEL-158);
+ * `null`: as without one. */
+const CHANNEL_BITRATE: Record<ChannelAudioQuality, number | null> = {
+  standard: null,
+  high: 192_000,
+  music: 256_000,
+};
+
+/** The microphone's cap in a channel of `channelQuality`: economy mode caps
+ * lower, and "Original / Musik" sends its own rate everywhere. */
 export function audioBitrate(
   settings: Pick<
     MediaSettings,
-    "economyMode" | "quality"
+    "economyMode" | "quality" | "processingMode"
   > = useMediaSettings.getState(),
+  channelQuality: ChannelAudioQuality = "standard",
 ): number | null {
-  return settings.economyMode ? AUDIO_QUALITY[settings.quality].bitrate : null;
+  if (settings.economyMode) return AUDIO_QUALITY[settings.quality].bitrate;
+  return settings.processingMode === "original"
+    ? null
+    : CHANNEL_BITRATE[channelQuality];
 }
 export function sourceAudioBitrate(
   settings: Pick<MediaSettings, "economyMode"> = useMediaSettings.getState(),
