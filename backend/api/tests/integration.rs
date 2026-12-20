@@ -39,6 +39,7 @@ mod gifs;
 mod http;
 mod inbox;
 mod limits;
+mod live_preview;
 mod locale;
 mod media_ticket;
 mod member_joins;

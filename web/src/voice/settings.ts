@@ -212,6 +212,11 @@ export type MediaSettings = {
   liveDucking: boolean;
   liveDuckingStrength: DuckingStrength;
   liveDuckingOwn: boolean;
+  /** The own Live shows a still picture to those who may join its channel
+   * (GEL-222). */
+  livePreview: boolean;
+  /** Lives that start in the call are watched without a press (GEL-222). */
+  autoWatchLives: boolean;
   /** Each voice plays from its place on the stage (GEL-194). */
   spatialAudio: boolean;
   /** A watched Live stays in a small view off the call's page (GEL-147). */
@@ -310,6 +315,8 @@ export const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   liveDucking: false,
   liveDuckingStrength: "medium",
   liveDuckingOwn: false,
+  livePreview: false,
+  autoWatchLives: false,
   spatialAudio: false,
   liveFloat: true,
   cameraPreview: true,
@@ -502,6 +509,8 @@ function snapshot(state: MediaSettingsState): MediaSettings {
     liveDucking: state.liveDucking,
     liveDuckingStrength: state.liveDuckingStrength,
     liveDuckingOwn: state.liveDuckingOwn,
+    livePreview: state.livePreview,
+    autoWatchLives: state.autoWatchLives,
     spatialAudio: state.spatialAudio,
     liveFloat: state.liveFloat,
     cameraPreview: state.cameraPreview,
@@ -595,6 +604,8 @@ export const useMediaSettings = create<MediaSettingsState>()(
           liveDuckingStrength:
             partial.liveDuckingStrength ?? prev.liveDuckingStrength,
           liveDuckingOwn: partial.liveDuckingOwn ?? prev.liveDuckingOwn,
+          livePreview: partial.livePreview ?? prev.livePreview,
+          autoWatchLives: partial.autoWatchLives ?? prev.autoWatchLives,
           spatialAudio: partial.spatialAudio ?? prev.spatialAudio,
           liveFloat: partial.liveFloat ?? prev.liveFloat,
           cameraPreview: partial.cameraPreview ?? prev.cameraPreview,
@@ -766,6 +777,8 @@ export const useMediaSettings = create<MediaSettingsState>()(
           liveDucking: stored.liveDucking === true,
           liveDuckingStrength: asDuckingStrength(stored.liveDuckingStrength),
           liveDuckingOwn: stored.liveDuckingOwn === true,
+          livePreview: stored.livePreview === true,
+          autoWatchLives: stored.autoWatchLives === true,
           spatialAudio: stored.spatialAudio === true,
           liveFloat: flag(stored.liveFloat, current.liveFloat),
           cameraPreview: flag(stored.cameraPreview, current.cameraPreview),
@@ -857,6 +870,8 @@ const RESET: Record<keyof MediaSettings, boolean> = {
   liveDucking: true,
   liveDuckingStrength: true,
   liveDuckingOwn: true,
+  livePreview: true,
+  autoWatchLives: true,
   spatialAudio: true,
   quality: true,
   processingMode: true,

@@ -839,7 +839,9 @@ impl Gateway {
                 socket.topics.contains(&Topic::of(*s, *c))
             }
             ServerFrame::Sig { s, c, .. } => socket.hears_voice(*s, *c),
-            ServerFrame::VoiceStatus { s, c, .. } => socket.hears_voice(*s, Some(*c)),
+            ServerFrame::VoiceStatus { s, c, .. } | ServerFrame::LivePreview { s, c, .. } => {
+                socket.hears_voice(*s, Some(*c))
+            }
             ServerFrame::Presence { s, .. } => socket.servers.contains(s),
             ServerFrame::Typing { c, .. } | ServerFrame::Pin { c, .. } => {
                 socket.topics.contains(&Topic::Channel(*c))
@@ -1598,6 +1600,13 @@ pub(super) const VOICE_STATUS_PREFIX: &str = "gb:vst:";
 
 pub(super) fn voice_status_channel(channel_id: Uuid) -> String {
     format!("{VOICE_STATUS_PREFIX}{channel_id}")
+}
+
+/// The `lp` frames of a voice channel (GEL-222).
+pub(super) const LIVE_PREVIEW_PREFIX: &str = "gb:lp:";
+
+pub(super) fn live_preview_channel(channel_id: Uuid) -> String {
+    format!("{LIVE_PREVIEW_PREFIX}{channel_id}")
 }
 
 #[cfg(test)]

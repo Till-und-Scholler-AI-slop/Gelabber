@@ -17,6 +17,7 @@ use super::zoom::Zoom;
 use super::{levels, live_sound, picture_stats, volume, window, zoom};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::screens::settings::prefs;
 use crate::screens::shell::common::{self, line};
 use crate::task::{Pending, poll};
 use crate::text::{self, Block, TextStyle};
@@ -1461,40 +1462,49 @@ pub fn picture(
         } else {
             badge.max.x = badge.min.x - 4.0;
         }
+        // A tag beside the badge: an icon, its word where there is room, and
+        // the full sentence for screen readers and on hover.
+        let mut left = badge.right() + 4.0;
+        let mut tag = |ui: &mut Ui, icon: Icon, color: Color32, word: &str, notice: &str| {
+            let room = rect.right() - inset - left - 28.0;
+            let word = (!strip).then(|| line(ui, word, style, c.text, room.max(1.0)));
+            let word_w = word.as_ref().map_or(0.0, |w| 4.0 + w.width());
+            let chip = Rect::from_min_size(
+                pos2(left, badge.top()),
+                vec2(6.0 + 12.0 + word_w + 6.0, badge.height()),
+            );
+            painter.rect_filled(chip, corner(theme.radius.xs), c.bg.gamma_multiply(0.82));
+            let at = pos2(chip.left() + 6.0, chip.center().y - 6.0);
+            icons::paint(&painter, icon, at, 12.0, color);
+            if let Some(word) = word {
+                word.paint(&painter, pos2(chip.left() + 22.0, badge.top() + 2.0));
+            }
+            ui.interact(chip, id.with(("live-tag", icon as usize)), Sense::hover())
+                .on_hover_text(notice)
+                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, notice));
+            left = chip.right() + 4.0;
+            corner_y = chip.bottom() + 6.0;
+        };
         let sound = (pic.own && !strip).then(|| app.call.with_state(|s| s.live_sound.clone()));
         if let Some(sound) = sound
             && let Some(notice) = live_sound_notice(&sound)
         {
-            let on = matches!(sound, gelabber_call::LiveSound::Sharing);
-            let word = Block::single(
-                ui,
-                if on {
-                    texts::tile_with_sound()
-                } else {
-                    texts::tile_without_sound()
-                },
-                style,
-                c.text,
-            );
-            let chip = Rect::from_min_size(
-                pos2(badge.right() + 4.0, badge.top()),
-                vec2(6.0 + 12.0 + 4.0 + word.width() + 6.0, badge.height()),
-            );
-            corner_y = chip.bottom() + 6.0;
-            painter.rect_filled(chip, corner(theme.radius.xs), c.bg.gamma_multiply(0.82));
-            icons::paint(
-                &painter,
-                if on { Icon::Speaker } else { Icon::SpeakerOff },
-                pos2(chip.left() + 6.0, chip.center().y - 6.0),
-                12.0,
+            if matches!(sound, gelabber_call::LiveSound::Sharing) {
+                tag(ui, Icon::Speaker, c.text, texts::tile_with_sound(), &notice);
+            } else {
                 // Sound that should go out and does not: noticed, no alarm.
-                if on { c.text } else { c.warning },
-            );
-            word.paint(&painter, pos2(chip.left() + 22.0, badge.top() + 2.0));
-            // The full sentence for screen readers and on hover.
-            ui.interact(chip, id.with("live-sound"), Sense::hover())
-                .on_hover_text(&notice)
-                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &notice));
+                let word = texts::tile_without_sound();
+                tag(ui, Icon::SpeakerOff, c.warning, word, &notice);
+            }
+        }
+        // Who has not joined sees a picture of it (GEL-222).
+        if pic.own
+            && !float
+            && prefs::get(ui.ctx()).live_preview
+            && app.client.with_state(|s| s.live_previews_offered())
+        {
+            let words = texts::live_preview_visible();
+            tag(ui, Icon::Eye, c.text, words, words);
         }
     }
     // The name pill, bottom left; a Live's caption on the channel's stage.

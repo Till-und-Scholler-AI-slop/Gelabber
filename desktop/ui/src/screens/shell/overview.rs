@@ -1108,8 +1108,9 @@ fn streams_block(
             ),
             StrokeKind::Inside,
         );
-        // The picture only where the call already has it: the own screen,
-        // or a Live watched in the call this client is in.
+        // The video only where the call already has it: the own screen, or a
+        // Live watched in the call this client is in. Else the Live's
+        // preview picture (GEL-222) or the avatar.
         let frame = st
             .key
             .filter(|_| st.here)
@@ -1127,17 +1128,25 @@ fn streams_block(
             None => {
                 // `.overview-stream__stand-in`: the avatar on the panel.
                 painter.rect_filled(pic, corner(radius), c.panel);
-                let avatar = Rect::from_center_size(pic.center(), Vec2::splat(48.0));
-                common::avatar(
-                    ui,
-                    app.images,
-                    avatar,
-                    &st.name,
-                    st.avatar.as_deref(),
-                    16.0,
-                    1.0,
-                    c.panel,
-                );
+                let live = (server, st.channel, st.owner);
+                let preview = (!st.own && ui.is_rect_visible(pic))
+                    .then(|| voice::live_preview::texture(ui.ctx(), app.client, live))
+                    .flatten();
+                if let Some(preview) = preview {
+                    voice::live_preview::cover(&painter, pic, radius, &preview);
+                } else {
+                    let avatar = Rect::from_center_size(pic.center(), Vec2::splat(48.0));
+                    common::avatar(
+                        ui,
+                        app.images,
+                        avatar,
+                        &st.name,
+                        st.avatar.as_deref(),
+                        16.0,
+                        1.0,
+                        c.panel,
+                    );
+                }
             }
         }
         // LIVE: the live fill, 700 10px, 18 high, radius 4.

@@ -629,7 +629,7 @@ fn windows_1252(b: u8) -> char {
     }
 }
 
-type Job = Box<dyn FnOnce() + Send>;
+pub(crate) type Job = Box<dyn FnOnce() + Send>;
 
 /// Worker threads shared by all decodes: a member list or a chat full of
 /// avatars must not start one OS thread per image.
@@ -637,7 +637,7 @@ const DECODERS: usize = 2;
 
 /// Runs `job` on an image worker, or here when there is none: true when it
 /// ran here.
-fn decode_off_thread(job: Job) -> bool {
+pub(crate) fn decode_off_thread(job: Job) -> bool {
     static QUEUE: OnceLock<Option<mpsc::Sender<Job>>> = OnceLock::new();
     let queue = QUEUE.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<Job>();

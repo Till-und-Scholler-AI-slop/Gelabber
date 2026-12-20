@@ -2,6 +2,7 @@
 //! index expiry use Redis `TIME`, never an API process's clock, and a seat's
 //! owner never comes from fields the client signals.
 use super::hub::{ConnId, Gateway, VoiceRoster, VoiceSeat, redis_err};
+use super::live_preview::preview_key;
 use super::protocol::{
     CallEntry, Moderated, ModeratorFlag, RemovalReason, Roster, ServerFrame, SigEvent, TrackKind,
     VoiceEntry, VoiceStatus,
@@ -336,7 +337,8 @@ return 'ok'
 "#
 );
 // Read aggregate and publish in one Redis turn. A concurrent tab cannot make
-// a delta stale between the aggregate read and Pub/Sub publication.
+// a delta stale between the aggregate read and Pub/Sub publication. A Live's
+// preview image (KEYS[5], GEL-222) goes in the same turn as the Live.
 const AGGREGATE_SIGNAL: &str = r#"
 local now=redis.call('TIME')
 local ms=tonumber(now[1])*1000+math.floor(tonumber(now[2])/1000)
@@ -378,6 +380,7 @@ end
 -- the seat id so an older timer cannot end a later reconnect.
 local pending=0
 local function unpublish(kind)
+  if kind=='s' then redis.call('DEL',KEYS[5]) end
   if pubs[kind] then return end
   if kind=='s' or kind=='sa' then
     if ARGV[4]=='detach' then
@@ -401,7 +404,7 @@ elseif ARGV[4]=='sd' and count>0 then send('sd',',"on":'..tostring(moddeafened))
 elseif (ARGV[4]=='d' or ARGV[4]=='d+') and count>0 then
   send('d',',"on":'..tostring(deafened)); if ARGV[4]=='d+' then send('m',',"on":'..tostring(muted)) end
 elseif ARGV[4]=='leave' or ARGV[4]=='detach' then
-  if count==0 then redis.call('DEL',KEYS[3]); send('l') else
+  if count==0 then redis.call('DEL',KEYS[3],KEYS[5]); send('l') else
     flags()
     for _,kind in ipairs(cjson.decode(ARGV[6])) do unpublish(kind) end
     watches()
@@ -414,6 +417,8 @@ elseif ARGV[4]=='u' then
   for _,kind in ipairs(cjson.decode(ARGV[6])) do unpublish(kind) end
 elseif ARGV[4]=='p' and pubs[ARGV[5]] then
   if ARGV[5]=='s' or ARGV[5]=='sa' then redis.call('HDEL',KEYS[3],ARGV[5]) end
+  -- What a Live of a crashed API left behind is not the new one's.
+  if ARGV[5]=='s' then redis.call('DEL',KEYS[5]) end
   send('p',',"k":"'..ARGV[5]..'"')
 elseif ARGV[4]=='w' and count>0 then watches()
 end
@@ -466,7 +471,7 @@ fn earliest(a: Option<u64>, b: Option<u64>) -> Option<u64> {
 fn seat_key(id: Uuid) -> String {
     format!("gb:voice:seat:{id}")
 }
-fn room_key(c: Uuid) -> String {
+pub(super) fn room_key(c: Uuid) -> String {
     format!("gb:voice:channel:{c}")
 }
 fn held_key(c: Uuid) -> String {
@@ -697,6 +702,7 @@ impl VoiceRoster {
                         .key(super::hub::voice_redis_channel(c))
                         .key(format!("gb:voice:pending:{c}:{u}"))
                         .key(places_key(c))
+                        .key(preview_key(c, u))
                         .arg(u.to_string())
                         .arg(s.to_string())
                         .arg(c.to_string())

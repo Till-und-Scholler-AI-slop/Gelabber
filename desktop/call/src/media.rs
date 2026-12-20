@@ -26,8 +26,10 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+use crate::auto_watch::AutoWatch;
 use crate::call_output::{CallOutput, OutputSound};
 use crate::diagnostics::{Picture, PictureMeter};
+use crate::left_call::{LeftCall, Place};
 use crate::logic::{self, Kind};
 use crate::socket::{MediaError, MediaSocket, SocketEvent};
 use crate::{
@@ -72,6 +74,8 @@ pub(crate) struct Media {
     /// `engine` itself is only held for a look.
     making: Mutex<()>,
     session: Mutex<Option<Arc<Session>>>,
+    /// The call left last, whose Lives a rejoin watches again (GEL-222).
+    left: Mutex<Option<LeftCall>>,
     /// AV1 decodes smoothly here; asked once (it scans GStreamer).
     av1_decoding: OnceLock<bool>,
     hardware: OnceLock<logic::HardwareVideo>,
@@ -249,6 +253,17 @@ pub(crate) fn join(
     if let Some(previous) = previous {
         previous.stop();
     }
+    let (sign_in, watching) = client.with_state(|s| {
+        let place = Place {
+            sign_in: s.epoch(),
+            server,
+            channel,
+        };
+        let since = |owner| s.live_since(server, channel, owner);
+        let left = inner.media.left.lock();
+        let watching = left.as_ref().map(|left| left.watched(place, since));
+        (place.sign_in, watching.unwrap_or_default())
+    });
     inner.drop_frames();
     inner.set_sounds_deafened(deafened);
     if !same {
@@ -284,6 +299,7 @@ pub(crate) fn join(
         server,
         channel,
         me,
+        sign_in,
         fake: crate::fake_media(),
         fake_silent: crate::fake_silent_mic(),
         fake_screen: crate::fake_screen(),
@@ -291,6 +307,7 @@ pub(crate) fn join(
             awaiting_join: true,
             sound_on_join: !same,
             mic_epoch: Uuid::new_v4(),
+            watching,
             ..St::default()
         }),
         stopped: AtomicBool::new(false),
@@ -608,6 +625,9 @@ impl Session {
             if !changed {
                 return;
             }
+            if !on {
+                st.auto_watch.released(user);
+            }
             // Queued under the lock, so the requests keep the order of the
             // changes; without a seat the next one sends what is watched.
             if let Some(seat) = &st.seat {
@@ -622,6 +642,18 @@ impl Session {
             inner.drop_frame(VideoKey::live(user));
         }
         self.publish_participants();
+    }
+
+    /// A Live starts in the call: watched without a click where the user
+    /// chose so (GEL-222).
+    fn watch_new_live(&self, inner: &Arc<Inner>, owner: Uuid) {
+        let takes = {
+            let mut st = self.st.lock();
+            !st.watching.contains(&owner) && st.auto_watch.takes(owner, Instant::now())
+        };
+        if takes {
+            self.set_watch(inner, owner, true);
+        }
     }
 
     /// GEL-454: a Live is watched only after "Zuschauen" for that Live.
@@ -950,7 +982,7 @@ pub(crate) fn apply_request(inner: &Arc<Inner>, key: VideoKey, request: VideoReq
         return camera_preview::apply_request(inner, request);
     }
     if let Some(session) = inner.media.current() {
-        session.apply_request(key, request);
+        session.apply_request(inner, key, request);
     }
 }
 
@@ -1156,6 +1188,7 @@ struct St {
     /// room while its picture still arrived. A seat that comes back keeps
     /// the watch; a picture that ends first ends the Live and the watch.
     watched_away: HashSet<Uuid>,
+    auto_watch: AutoWatch,
     /// Who watches the own Live. Kept over a reconnect of the gateway, so
     /// whoever still watches then is no new viewer.
     viewers: logic::LiveViewers,
@@ -1207,6 +1240,8 @@ pub(crate) struct Session {
     server: Uuid,
     channel: Uuid,
     me: Uuid,
+    /// The client's `State::epoch` as it joined.
+    sign_in: u64,
     fake: bool,
     /// Fake media's microphone delivers no signal (`fake_silent_mic`).
     fake_silent: bool,
@@ -1303,6 +1338,10 @@ impl Session {
             locals.extend(st.replaced_mics.drain(..).map(|(_, l)| l));
             (st.seat.take(), locals)
         };
+        if let Some(inner) = self.inner() {
+            inner.live_preview.ended();
+            self.remember_watched(&inner);
+        }
         if let Some(seat) = seat {
             seat.close(true);
         }
@@ -1313,6 +1352,20 @@ impl Session {
             }
             drop(locals);
         });
+    }
+
+    fn remember_watched(&self, inner: &Inner) {
+        let place = Place {
+            sign_in: self.sign_in,
+            server: self.server,
+            channel: self.channel,
+        };
+        let watching = self.st.lock().watching.clone();
+        let left = inner.client().with_state(|s| {
+            let since = |owner| s.live_since(self.server, self.channel, owner);
+            LeftCall::new(place, &watching, since)
+        });
+        *inner.media.left.lock() = Some(left);
     }
 
     async fn start(self: Arc<Self>) {
@@ -2531,6 +2584,9 @@ impl Session {
     /// Camera or Live off: `u` first, then the producers, then the capture.
     async fn stop_video(self: &Arc<Self>, kind: Kind) {
         let Some(inner) = self.inner() else { return };
+        if kind == Kind::S {
+            inner.live_preview.ended();
+        }
         let (locals, had) = {
             let mut st = self.st.lock();
             if kind == Kind::S {
@@ -2610,27 +2666,41 @@ impl Session {
             VideoKey::camera(self.me)
         };
         let Some(inner) = self.inner() else { return };
-        let request = sink_request(&inner, key);
-        let _ = source.set_video_sink_limits(limits(request));
+        let still = (kind == Kind::S).then(|| inner.live_preview.new_source());
+        let _ = source.set_video_sink_limits(self.own_limits(&inner, key));
         let flag = inner.open_sink(key);
-        let _ = source.set_video_sink(Some(frame_sink(&self.call, key, flag)));
+        let _ = source.set_video_sink(Some(frame_sink(&self.call, key, flag, still)));
     }
 
-    fn apply_request(&self, key: VideoKey, request: VideoRequest) {
+    /// What the sink of the own camera or Live gets.
+    fn own_limits(&self, inner: &Inner, key: VideoKey) -> core::VideoSinkLimits {
+        let request = sink_request(inner, key);
+        limits(if key == VideoKey::live(self.me) {
+            inner.live_preview.with_still(request)
+        } else {
+            request
+        })
+    }
+
+    fn apply_request(&self, inner: &Inner, key: VideoKey, request: VideoRequest) {
         let me = self.me;
-        let local = {
+        {
+            // Under the lock, so that of two callers the later one's limits
+            // stay.
             let st = self.st.lock();
-            if key == VideoKey::camera(me) {
-                st.camera.as_ref().map(|l| l.source.clone())
+            let local = if key == VideoKey::camera(me) {
+                st.camera.as_ref()
             } else if key == VideoKey::live(me) {
-                st.screen.as_ref().map(|l| l.source.clone())
+                st.screen.as_ref()
             } else {
                 None
+            };
+            if let Some(local) = local {
+                let _ = local
+                    .source
+                    .set_video_sink_limits(self.own_limits(inner, key));
+                return;
             }
-        };
-        if let Some(source) = local {
-            let _ = source.set_video_sink_limits(limits(request));
-            return;
         }
         if let Some(seat) = self.seat() {
             for received in seat.consumers.lock().values() {
@@ -2810,6 +2880,9 @@ impl Session {
     fn on_ready(self: &Arc<Self>) {
         let Some(inner) = self.inner() else { return };
         inner.stop_sounds();
+        // The server lost the Live and its picture until it is announced
+        // again.
+        inner.live_preview.ended();
         // A media connection still being made goes on: a rebuild would
         // only take a second seat after it.
         let connecting = self.st.lock().connecting.is_some();
@@ -2903,8 +2976,12 @@ impl Session {
                 let (was, watched, replayed) = {
                     let mut st = self.st.lock();
                     st.peers.remove(&user);
+                    let pubs = st.pubs.remove(&user);
+                    if pubs.as_ref().is_some_and(|p| p.contains(&Kind::S)) {
+                        st.auto_watch.owner_left(user, Instant::now());
+                    }
                     (
-                        st.pubs.remove(&user).is_some(),
+                        pubs.is_some(),
                         st.watching.contains(&user),
                         st.awaiting_join,
                     )
@@ -2961,11 +3038,16 @@ impl Session {
                     return;
                 };
                 let on = sig.t == SigKind::P;
+                let mut begun = false;
                 let sound = {
                     let mut st = self.st.lock();
                     if on && kind == Kind::S && mine {
                         st.awaiting_screen = false;
+                        if st.screen.is_some() {
+                            inner.live_preview.announced(&inner, self.channel);
+                        }
                     }
+                    let replayed = sig.replay || st.awaiting_join;
                     let settled = st
                         .peers
                         .get(&user)
@@ -2977,6 +3059,10 @@ impl Session {
                         pubs.push(kind);
                     }
                     if kind == Kind::S && !mine {
+                        begun = on && !had && !replayed;
+                        if !on {
+                            st.auto_watch.live_ended(user);
+                        }
                         if on && !had && settled {
                             Some(Sound::LiveStart)
                         } else if !on && had {
@@ -2990,6 +3076,9 @@ impl Session {
                 };
                 if let Some(sound) = sound {
                     inner.play(sound, Some(true));
+                }
+                if begun && inner.settings().auto_watch_lives {
+                    self.watch_new_live(&inner, user);
                 }
                 if !on && !mine {
                     match kind {
@@ -3837,9 +3926,23 @@ fn capture_camera(
     open(device).or_else(|e| if device.is_empty() { Err(e) } else { open("") })
 }
 
+/// The own Live's sink hands out frames for its preview picture too.
+pub(crate) fn follow_still(inner: &Arc<Inner>) {
+    if let Some(session) = inner.media.current() {
+        let key = VideoKey::live(session.me);
+        session.apply_request(inner, key, sink_request(inner, key));
+    }
+}
+
 /// Copies each picture into the call's newest frame of `key`, while
-/// `flag` holds.
-fn frame_sink(call: &Weak<Inner>, key: VideoKey, flag: Arc<AtomicBool>) -> core::VideoSink {
+/// `flag` holds. `still`: the number of the own Live's source, for the
+/// preview picture.
+fn frame_sink(
+    call: &Weak<Inner>,
+    key: VideoKey,
+    flag: Arc<AtomicBool>,
+    still: Option<u64>,
+) -> core::VideoSink {
     let call = call.clone();
     let mut serial = 0u64;
     Box::new(move |frame: &core::VideoFrame<'_>| {
@@ -3847,28 +3950,30 @@ fn frame_sink(call: &Weak<Inner>, key: VideoKey, flag: Arc<AtomicBool>) -> core:
             return;
         }
         let Some(inner) = call.upgrade() else { return };
+        let copy = |serial| Frame {
+            width: frame.width,
+            height: frame.height,
+            y: frame.y.to_vec(),
+            u: frame.u.to_vec(),
+            v: frame.v.to_vec(),
+            stride_y: frame.stride_y as u32,
+            stride_u: frame.stride_u as u32,
+            stride_v: frame.stride_v as u32,
+            rotation: frame.rotation,
+            serial,
+        };
+        let size = (frame.width, frame.height);
+        let full = (frame.source_width, frame.source_height);
+        if let Some(source) = still.filter(|s| inner.live_preview.wants(*s, size, full)) {
+            inner.live_preview.give(source, copy(0));
+        }
         // Not copied while no tile shows it.
         if inner.released(key) {
             crate::release_elsewhere(inner);
             return;
         }
         serial += 1;
-        inner.put_frame(
-            key,
-            &flag,
-            Frame {
-                width: frame.width,
-                height: frame.height,
-                y: frame.y.to_vec(),
-                u: frame.u.to_vec(),
-                v: frame.v.to_vec(),
-                stride_y: frame.stride_y as u32,
-                stride_u: frame.stride_u as u32,
-                stride_v: frame.stride_v as u32,
-                rotation: frame.rotation,
-                serial,
-            },
-        );
+        inner.put_frame(key, &flag, copy(serial));
         // The app may have let go of the call meanwhile: its teardown frees
         // the engine, which waits for this delivery to return.
         crate::release_elsewhere(inner);
@@ -4979,7 +5084,7 @@ impl Seat {
             let _ = consumer.set_video_sink_limits(limits(request));
             let flag = inner.open_sink(video);
             sink = Some(flag.clone());
-            let _ = consumer.set_video_sink(Some(frame_sink(&session.call, video, flag)));
+            let _ = consumer.set_video_sink(Some(frame_sink(&session.call, video, flag, None)));
         }
         if paused {
             let _ = consumer.set_paused(true);
@@ -5198,6 +5303,8 @@ async fn first_picture(source: &core::Source) -> Option<u32> {
 
 #[cfg(test)]
 mod tests_live;
+#[cfg(test)]
+mod tests_rejoin;
 
 #[cfg(test)]
 mod tests {
@@ -5252,6 +5359,7 @@ mod tests {
             server: Uuid::new_v4(),
             channel: Uuid::new_v4(),
             me: Uuid::new_v4(),
+            sign_in: 0,
             fake: true,
             fake_silent: false,
             fake_screen: true,
@@ -5988,7 +6096,7 @@ mod tests {
         }));
         let key = VideoKey::camera(Uuid::new_v4());
         let flag = call.inner.open_sink(key);
-        let mut sink = frame_sink(&Arc::downgrade(&call.inner), key, flag);
+        let mut sink = frame_sink(&Arc::downgrade(&call.inner), key, flag, None);
         let (y, uv) = ([16u8; 4], [128u8; 1]);
         let picture = core::VideoFrame {
             width: 2,
@@ -6274,7 +6382,7 @@ mod tests {
     }
 
     /// A gateway event about `user` in the session's room.
-    fn sig(
+    pub(super) fn sig(
         session: &Session,
         t: SigKind,
         user: Uuid,
@@ -6525,6 +6633,103 @@ mod tests {
         session.on_sig(&sig(&session, SigKind::J, ada, None));
         session.on_sig(&sig(&session, SigKind::P, ada, live));
         assert_eq!(shown(&call, ada), Some((true, false)), "asks again");
+        session.stop();
+    }
+
+    /// GEL-222: a call in a room where Ada's Live ran before the join, with
+    /// "Neue Lives automatisch ansehen" on.
+    fn watching_new_lives() -> (Call, Arc<Session>) {
+        let call = offline();
+        let session = session(&call);
+        session.st.lock().awaiting_join = true;
+        begins(&session, ADA, false);
+        let me = session.me;
+        session.on_sig(&sig(&session, SigKind::J, me, None));
+        call.set_settings(CallSettings {
+            auto_watch_lives: true,
+            ..CallSettings::default()
+        });
+        (call, session)
+    }
+
+    const ADA: Uuid = Uuid::from_u128(1);
+    const BEN: Uuid = Uuid::from_u128(2);
+    const LIVE: Option<gelabber_client::TrackKind> = Some(gelabber_client::TrackKind::S);
+
+    fn begins(session: &Arc<Session>, owner: Uuid, replay: bool) {
+        session.on_sig(&SigFrame {
+            replay,
+            ..sig(session, SigKind::P, owner, LIVE)
+        });
+    }
+
+    fn watched(session: &Session, owner: Uuid) -> bool {
+        session.st.lock().watching.contains(&owner)
+    }
+
+    #[test]
+    fn only_a_live_that_begins_during_the_call_is_watched_without_a_click() {
+        let (call, session) = watching_new_lives();
+        assert!(!watched(&session, ADA), "it ran before the join");
+        begins(&session, ADA, false);
+        begins(&session, Uuid::from_u128(3), true);
+        begins(&session, session.me, false);
+        assert!(session.st.lock().watching.is_empty());
+        begins(&session, BEN, false);
+        assert!(watched(&session, BEN));
+        assert_eq!(shown(&call, BEN), Some((true, true)));
+
+        // The gateway back: the room is said again, with a Live that began
+        // meanwhile.
+        session.on_ready();
+        begins(&session, ADA, false);
+        begins(&session, BEN, false);
+        begins(&session, Uuid::from_u128(4), false);
+        let me = session.me;
+        session.on_sig(&sig(&session, SigKind::J, me, None));
+        assert_eq!(session.st.lock().watching, [BEN].into());
+
+        call.set_settings(CallSettings::default());
+        session.on_sig(&sig(&session, SigKind::U, ADA, LIVE));
+        begins(&session, ADA, false);
+        assert!(!watched(&session, ADA), "switched off");
+        session.stop();
+    }
+
+    /// A stopped Live stays stopped, also over its owner's short drop; their
+    /// next one is watched.
+    #[test]
+    fn a_live_stopped_by_hand_is_not_watched_again() {
+        let (call, session) = watching_new_lives();
+        begins(&session, BEN, false);
+        call.watch(BEN, false);
+        begins(&session, BEN, false);
+        assert!(!watched(&session, BEN));
+        session.on_sig(&sig(&session, SigKind::L, BEN, None));
+        session.on_sig(&sig(&session, SigKind::J, BEN, None));
+        begins(&session, BEN, false);
+        assert!(!watched(&session, BEN));
+
+        session.on_sig(&sig(&session, SigKind::U, BEN, LIVE));
+        begins(&session, BEN, false);
+        assert!(watched(&session, BEN));
+        session.stop();
+    }
+
+    /// Four at once; those watched by hand do not count.
+    #[test]
+    fn at_most_four_new_lives_are_watched_at_once() {
+        let (call, session) = watching_new_lives();
+        call.watch(ADA, true);
+        let owners: Vec<Uuid> = (11..=16).map(Uuid::from_u128).collect();
+        for owner in &owners[..5] {
+            begins(&session, *owner, false);
+        }
+        let all = |owners: &[Uuid]| owners.iter().all(|o| watched(&session, *o));
+        assert!(all(&owners[..4]) && !watched(&session, owners[4]));
+        session.on_sig(&sig(&session, SigKind::U, owners[0], LIVE));
+        begins(&session, owners[5], false);
+        assert!(watched(&session, owners[5]));
         session.stop();
     }
 }

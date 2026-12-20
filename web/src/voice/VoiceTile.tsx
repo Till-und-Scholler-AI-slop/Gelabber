@@ -31,6 +31,7 @@ import { voice } from "../i18n/catalogs/voice.ts";
 import {
   CollapseIcon,
   ExpandIcon,
+  EyeIcon,
   EyeOffIcon,
   PinIcon,
   SpeakerIcon,
@@ -55,6 +56,7 @@ import { PictureMenu } from "./PictureMenu.tsx";
 import { PictureStatsLine } from "./PictureStats.tsx";
 import { popIn, usePoppedOut, type CallPicture } from "./popout.ts";
 import { useMediaSettings } from "./settings.ts";
+import { useLivePreviewSupport } from "./livePreviewSupport.ts";
 import { useLiveZoom } from "./useLiveZoom.ts";
 import { useWake } from "./useWake.ts";
 import { useWideTile } from "./useWideTile.ts";
@@ -273,6 +275,9 @@ function VideoSurface({
   const picture = stream !== null && framed === stream;
   const playing = usePictureWakeLock(stream, !own);
   const joined = useVoice((s) => s.status === "joined");
+  const previewOn = useMediaSettings((s) => s.livePreview);
+  const previewSupported = useLivePreviewSupport((s) => s.supported);
+  const previewShown = own && isScreen && previewOn && previewSupported;
   const figureRef = useRef<HTMLElement>(null);
   const [awake, wake] = useWake(viewer);
   const immersive = viewer || filling;
@@ -607,23 +612,34 @@ function VideoSurface({
           <figcaption className="voice-video-caption">{label}</figcaption>
         )
       ) : null}
-      {sourceAudioNotice ? (
+      {sourceAudioNotice || previewShown ? (
         <div className="voice-video-tags">
-          <span
-            role="status"
-            className={`voice-video-sound${sourceAudioOn ? "" : " voice-video-sound--off"}`}
-            title={sourceAudioNotice}
-          >
-            {sourceAudioOn ? (
-              <SpeakerIcon size={12} />
-            ) : (
-              <SpeakerOffIcon size={12} />
-            )}
-            <span aria-hidden="true">
-              {sourceAudioOn ? t("tile.withSound") : t("tile.withoutSound")}
+          {sourceAudioNotice ? (
+            <span
+              role="status"
+              className={`voice-video-sound${sourceAudioOn ? "" : " voice-video-sound--off"}`}
+              title={sourceAudioNotice}
+            >
+              {sourceAudioOn ? (
+                <SpeakerIcon size={12} />
+              ) : (
+                <SpeakerOffIcon size={12} />
+              )}
+              <span aria-hidden="true">
+                {sourceAudioOn ? t("tile.withSound") : t("tile.withoutSound")}
+              </span>
+              <span className="sr-only">{sourceAudioNotice}</span>
             </span>
-            <span className="sr-only">{sourceAudioNotice}</span>
-          </span>
+          ) : null}
+          {previewShown ? (
+            <span
+              className="voice-video-sound voice-video-preview"
+              title={t("live.previewVisible")}
+            >
+              <EyeIcon size={12} />
+              <span>{t("live.previewVisible")}</span>
+            </span>
+          ) : null}
         </div>
       ) : null}
       {zooming.zoomed ? (

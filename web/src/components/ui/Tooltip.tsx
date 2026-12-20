@@ -34,39 +34,23 @@ export type TooltipTrigger = {
 let showing = 0;
 let warmUntil = 0;
 
-type Shown = {
+/** Where a tooltip shows: at `anchor`, drawn in `host`. */
+export type TipPlace = {
   anchor: HTMLElement;
   host: Element;
   /** Keyboard focus asked for it. */
   keyboard: boolean;
 };
 
-/**
- * The tooltip of a control, in the look of the server rail's: the action
- * in bold, its shortcut or a detail muted beneath, above the control. A
- * pointer resting on it shows it after a moment, keyboard focus at once;
- * Esc puts it away (tooltipEscape), as does leaving. It is drawn where
- * the control is seen: in its modal dialog or fullscreen (tooltipHost).
- * Screen readers get the same from the control's name and
- * `aria-keyshortcuts`, so the tooltip itself is hidden from them.
- *
- * The control spreads `trigger`; `tooltip` goes next to it.
- */
-export function useTooltip({
-  label,
-  detail,
-  disabled = false,
-}: {
-  label: string;
-  detail?: string | null;
-  /** While the control's own popover or menu is open. */
-  disabled?: boolean;
-}): { trigger: TooltipTrigger; tooltip: ReactNode } {
-  const [shown, setShown] = useState<Shown | null>(null);
+/** Where a tooltip shows now, and what its control spreads onto itself. The
+ * caller draws `Tip` at `at` while it has something to say. */
+export function useTip(): {
+  trigger: TooltipTrigger;
+  at: TipPlace | null;
+  hide: () => void;
+} {
+  const [shown, setShown] = useState<TipPlace | null>(null);
   const timer = useRef<number | undefined>(undefined);
-  const tip = useRef<HTMLDivElement>(null);
-  const visible = shown !== null && !disabled;
-  const byKeyboard = shown?.keyboard ?? false;
 
   const hideNow = useCallback(() => {
     window.clearTimeout(timer.current);
@@ -80,42 +64,6 @@ export function useTooltip({
     },
     [hideNow],
   );
-
-  useEffect(() => {
-    if (!visible) return;
-    showing += 1;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (tooltipEscape(event, byKeyboard, inModalDialog(event.target)))
-        hideNow();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      showing -= 1;
-      warmUntil = Date.now() + TIP_WARM_MS;
-      releaseTooltip(hideNow);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [visible, byKeyboard, hideNow]);
-
-  // Above the control, centred, kept inside the window; below it where
-  // there is no room above.
-  useLayoutEffect(() => {
-    const element = tip.current;
-    if (!visible || !element || !shown) return;
-    const zoom = pageZoom(shown.anchor);
-    const box = shown.anchor.getBoundingClientRect();
-    const width = element.offsetWidth;
-    const height = element.offsetHeight;
-    const viewport = window.innerWidth / zoom;
-    const middle = (box.left + box.right) / 2 / zoom;
-    const left = Math.min(
-      Math.max(8, middle - width / 2),
-      Math.max(8, viewport - 8 - width),
-    );
-    const above = box.top / zoom - 6 - height;
-    element.style.left = `${left}px`;
-    element.style.top = `${above >= 8 ? above : box.bottom / zoom + 6}px`;
-  });
 
   const show = (anchor: HTMLElement, keyboard: boolean) => {
     window.clearTimeout(timer.current);
@@ -155,14 +103,102 @@ export function useTooltip({
       },
       onBlur: () => hide("once"),
     },
-    tooltip: visible
-      ? createPortal(
-          <div ref={tip} className="ui-tooltip" aria-hidden="true">
-            <strong>{label}</strong>
-            {detail ? <span>{detail}</span> : null}
-          </div>,
-          shown.host,
-        )
-      : null,
+    at: shown,
+    hide: hideNow,
+  };
+}
+
+/** A tooltip on the page, at the control `useTip` says. */
+export function Tip({
+  at,
+  hide,
+  className = "",
+  children,
+}: {
+  at: TipPlace;
+  hide: () => void;
+  className?: string;
+  children: ReactNode;
+}) {
+  const tip = useRef<HTMLDivElement>(null);
+  const { anchor, host, keyboard } = at;
+
+  useEffect(() => {
+    showing += 1;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (tooltipEscape(event, keyboard, inModalDialog(event.target))) hide();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      showing -= 1;
+      warmUntil = Date.now() + TIP_WARM_MS;
+      releaseTooltip(hide);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [keyboard, hide]);
+
+  // Above the control, centred, kept inside the window; below it where
+  // there is no room above.
+  useLayoutEffect(() => {
+    const element = tip.current;
+    if (!element) return;
+    const zoom = pageZoom(anchor);
+    const box = anchor.getBoundingClientRect();
+    const width = element.offsetWidth;
+    const height = element.offsetHeight;
+    const viewport = window.innerWidth / zoom;
+    const middle = (box.left + box.right) / 2 / zoom;
+    const left = Math.min(
+      Math.max(8, middle - width / 2),
+      Math.max(8, viewport - 8 - width),
+    );
+    const above = box.top / zoom - 6 - height;
+    element.style.left = `${left}px`;
+    element.style.top = `${above >= 8 ? above : box.bottom / zoom + 6}px`;
+  });
+
+  return createPortal(
+    <div
+      ref={tip}
+      className={`ui-tooltip${className ? ` ${className}` : ""}`}
+      aria-hidden="true"
+    >
+      {children}
+    </div>,
+    host,
+  );
+}
+
+/**
+ * The tooltip of a control, in the look of the server rail's: the action
+ * in bold, its shortcut or a detail muted beneath, above the control. A
+ * pointer resting on it shows it after a moment, keyboard focus at once;
+ * Esc puts it away (tooltipEscape), as does leaving. It is drawn where
+ * the control is seen: in its modal dialog or fullscreen (tooltipHost).
+ * Screen readers get the same from the control's name and
+ * `aria-keyshortcuts`, so the tooltip itself is hidden from them.
+ *
+ * The control spreads `trigger`; `tooltip` goes next to it.
+ */
+export function useTooltip({
+  label,
+  detail,
+  disabled = false,
+}: {
+  label: string;
+  detail?: string | null;
+  /** While the control's own popover or menu is open. */
+  disabled?: boolean;
+}): { trigger: TooltipTrigger; tooltip: ReactNode } {
+  const { trigger, at, hide } = useTip();
+  return {
+    trigger,
+    tooltip:
+      at && !disabled ? (
+        <Tip at={at} hide={hide}>
+          <strong>{label}</strong>
+          {detail ? <span>{detail}</span> : null}
+        </Tip>
+      ) : null,
   };
 }

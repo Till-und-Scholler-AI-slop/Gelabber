@@ -134,6 +134,9 @@ export const voiceSettings = defineCatalog(
       "Bei schwacher Verbindung sinkt zuerst die Bildrate, die Auflösung bleibt. Gut für Office und Terminal. Gilt sofort, auch im laufenden Live.",
     "live.keepSharpOff":
       "Bei schwacher Verbindung sinkt zuerst die Auflösung, das Bild bleibt flüssig. Gut für Spiele und Videos. Gilt sofort, auch im laufenden Live.",
+    "live.autoWatch": "Neue Lives automatisch ansehen",
+    "live.autoWatchHint":
+      "Startet im Anruf jemand ein Live, siehst du es sofort, höchstens vier zugleich. Laufende Lives und der Ton bleiben, wie sie sind.",
     "live.soundLabel": "Ton im Live",
     "live.shareSound": "Ton mitsenden",
     "live.shareSoundHint":
@@ -438,6 +441,9 @@ export const voiceSettings = defineCatalog(
       "On a weak connection the frame rate drops first and the resolution stays. Good for office work and terminals. Applies at once, also during a Live.",
     "live.keepSharpOff":
       "On a weak connection the resolution drops first and motion stays smooth. Good for games and videos. Applies at once, also during a Live.",
+    "live.autoWatch": "Watch new Lives automatically",
+    "live.autoWatchHint":
+      "When someone in the call starts a Live, you see it at once, four at most. Lives already running and the sound stay as they are.",
     "live.soundLabel": "Sound in a Live",
     "live.shareSound": "Share sound",
     "live.shareSoundHint":

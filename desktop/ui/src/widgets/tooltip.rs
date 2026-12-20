@@ -52,6 +52,29 @@ pub enum Side {
     Below,
 }
 
+/// Whether the keyboard brought the focus to `response`: its tooltip shows
+/// at once.
+pub fn focused(response: &Response) -> bool {
+    response.has_focus() && super::keyboard_focus(&response.ctx)
+}
+
+/// Whether the pointer rests on `response` long enough for its tooltip.
+pub fn hovered(response: &Response) -> bool {
+    let ctx = &response.ctx;
+    let id = response.id.with("gelabber-tip");
+    let now = ctx.input(|i| i.time);
+    if !response.hovered() {
+        ctx.data_mut(|d| d.remove::<f64>(id));
+        return false;
+    }
+    let since = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(id, || now));
+    let left = DELAY - (now - since);
+    if left > 0.0 {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+    }
+    left <= 0.0
+}
+
 impl<'a> Tooltip<'a> {
     pub fn new(title: &'a str) -> Self {
         Self {
@@ -88,10 +111,8 @@ impl<'a> Tooltip<'a> {
     /// Like [`Self::on_hover`], and at once while it has keyboard focus
     /// (the rail's `onFocus` with `:focus-visible`).
     pub fn on_hover_or_focus(self, response: &Response, side: Side) {
-        if response.has_focus() && super::keyboard_focus(&response.ctx) {
+        if focused(response) || hovered(response) {
             self.show(&response.ctx, response.rect, side);
-        } else {
-            self.on_hover(response, side);
         }
     }
 
@@ -104,19 +125,9 @@ impl<'a> Tooltip<'a> {
 
     /// Shows the tooltip for `response` once it has been hovered for 200ms.
     pub fn on_hover(self, response: &Response, side: Side) {
-        let ctx = &response.ctx;
-        let id = response.id.with("gelabber-tip");
-        let now = ctx.input(|i| i.time);
-        if !response.hovered() {
-            ctx.data_mut(|d| d.remove::<f64>(id));
-            return;
+        if hovered(response) {
+            self.show(&response.ctx, response.rect, side);
         }
-        let since = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(id, || now));
-        if now - since < DELAY {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(DELAY - (now - since)));
-            return;
-        }
-        self.show(ctx, response.rect, side);
     }
 
     /// Paints the tooltip next to `anchor` on the tooltip layer.

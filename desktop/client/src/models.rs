@@ -4366,6 +4366,10 @@ pub enum ServerFrame {
         /// The server's version, from v0.15 (GEL-283).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         v: Option<String>,
+        /// It takes preview pictures of Lives (GEL-222). A v0.25 server
+        /// leaves it out (remove in v0.27).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        lp: bool,
     },
     #[serde(rename = "e")]
     Event(EventFrame),
@@ -4402,6 +4406,16 @@ pub enum ServerFrame {
         c: Uuid,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
+    },
+    /// The Live of `u` in voice channel `c` has the preview picture `n`
+    /// (GEL-222), higher each time; without `n` none any more.
+    #[serde(rename = "lp")]
+    LivePreview {
+        s: Uuid,
+        c: Uuid,
+        u: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        n: Option<u64>,
     },
     #[serde(rename = "p")]
     Presence {

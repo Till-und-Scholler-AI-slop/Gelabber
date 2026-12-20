@@ -19,10 +19,10 @@ use super::unread_edges::{self, UnreadRow};
 use super::voice_crowd::{self, Crowd};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
-use crate::screens::voice::session;
+use crate::screens::voice::{live_preview, session};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, mix};
-use crate::widgets::{Button, Popover, hairline_h, mention_badge};
+use crate::widgets::{Button, Popover, hairline_h, mention_badge, tooltip};
 
 /// What the list shows, in the web's order (servers/rows.ts).
 enum Row {
@@ -1187,7 +1187,7 @@ fn person_row(
     // its button has to be there to take it.
     let focused = ui.memory(|m| m.focused());
     let focus_within = focused == Some(person_id) || focused == Some(watch_id);
-    let response = common::click(ui, row, person_id).on_hover_text(title);
+    let response = common::click(ui, row, person_id);
     let server = detail.server.id;
     let offer = crate::screens::voice::hint::watch_offer(app, server, occupant.channel_id, user);
     let open_menu = |ui: &Ui, opener: Id| {
@@ -1251,6 +1251,7 @@ fn person_row(
         under,
     );
     let mut right = watch.map_or(row.right() - 8.0, |(_, at)| at.left() - 6.0);
+    let mut live_mark = None;
     let mut marks: Vec<(Icon, f32, Color32)> = Vec::new();
     if live {
         marks.push((Icon::Live, 13.0, c.live_text));
@@ -1266,13 +1267,11 @@ fn person_row(
     }
     for (icon, size, color) in marks.iter().rev() {
         right -= size;
-        icons::paint(
-            &painter,
-            *icon,
-            pos2(right, row.center().y - size / 2.0),
-            *size,
-            *color,
-        );
+        let at = pos2(right, row.center().y - size / 2.0);
+        icons::paint(&painter, *icon, at, *size, *color);
+        if *icon == Icon::Live {
+            live_mark = Some(Rect::from_min_size(at, Vec2::splat(*size)));
+        }
         right -= 8.0;
     }
     if speaking {
@@ -1289,6 +1288,22 @@ fn person_row(
         right - left,
     );
     paint_mid(&painter, &block, left, row.center().y);
+    // The Live's preview picture at its mark (GEL-222), in the row's
+    // tooltip's place.
+    let preview = live_mark.filter(|_| !menu_open).and_then(|mark| {
+        let id = person_id.with("live-mark");
+        let hover = ui.interact(mark.expand(3.0), id, egui::Sense::hover());
+        let due = tooltip::hovered(&hover) || tooltip::focused(&response);
+        let person = (server, occupant.channel_id, user);
+        let picture = due.then(|| live_preview::texture(ui.ctx(), app.client, person));
+        Some((mark, picture??))
+    });
+    match preview {
+        Some((mark, picture)) => live_preview::card(ui.ctx(), mark, &picture),
+        None => {
+            response.on_hover_text(title);
+        }
+    }
     if let Some((label, at)) = watch {
         let button = shell_icon_button_stop(ui, at, Icon::Eye, 14.0, label, watch_id, true);
         if button.secondary_clicked() || row_menu::menu_key(ui, &button) {

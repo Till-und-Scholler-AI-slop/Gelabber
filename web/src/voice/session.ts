@@ -113,6 +113,7 @@ import {
   type VoiceParticipant,
   type VoiceState,
 } from "./voiceStore.ts";
+import { leftCall, watchedBefore } from "./leftCall.ts";
 import { useLiveVolumes } from "./liveVolume.ts";
 import { applySourceAudioChoice } from "./localSourceAudio.ts";
 import {
@@ -700,6 +701,8 @@ function onSig(event: SigEvent): void {
         // First: the leave's own cue replaces it, where that one plays.
         noteViewer(userId, false);
         if (state.participants[userId]) playCallSound("leaveOther");
+        if (state.participants[userId]?.pubs.includes("s"))
+          voice.autoWatch.ownerLeft(userId);
         voice.peers.delete(userId);
         const next = { ...state.participants };
         delete next[userId];
@@ -776,9 +779,19 @@ function onSig(event: SigEvent): void {
           // means that the camera or a Live actually ended.
           forgetReceived(userId, event.k);
           if (event.k !== "v") voice.receivedAudio.dropSource(userId, event.k);
-          if (event.k === "s" && userId !== currentUserId()) endWatch(userId);
+          if (event.k === "s" && userId !== currentUserId()) {
+            endWatch(userId);
+            voice.autoWatch.liveEnded(userId);
+          }
         } else if (userId !== currentUserId()) {
           reattachReceived(userId, event.k);
+          if (
+            event.k === "s" &&
+            !event.replay &&
+            !voice.awaitingJoin &&
+            !current.pubs.includes("s")
+          )
+            watchNewLive(userId);
         }
       }
       return;
@@ -1207,6 +1220,15 @@ function stopPeer(preserveCapture = false): void {
   });
 }
 
+/** The call `state` shows ends, or another one takes its place. */
+function closeCall(state: VoiceState): void {
+  voice.peers.clear();
+  voice.watchedAway.clear();
+  voice.viewers.clear();
+  voice.autoWatch.clear();
+  voice.leftCall = leftCall(state) ?? voice.leftCall;
+}
+
 /** Leaves the seat after a failure. `lost` keeps the call to offer joining
  * it again, for a connection that failed rather than a refusal, and why. */
 function rollbackSeat(error?: unknown, lost: LostCause | null = null): void {
@@ -1215,9 +1237,7 @@ function rollbackSeat(error?: unknown, lost: LostCause | null = null): void {
   const channelId = state.channelId;
   voice.awaitingJoin = null;
   voice.republishOnJoin = false;
-  voice.peers.clear();
-  voice.watchedAway.clear();
-  voice.viewers.clear();
+  closeCall(state);
   stopPeer();
   vacateSelf(serverId, channelId);
   useVoice.setState({
@@ -1535,6 +1555,7 @@ function reannounceActive(): void {
   if (state.camera && voice.cameraStream) sendPub("v", true);
   if (state.sharing && voice.screenStream) {
     sendPub("s", true);
+    voice.livePreview.announced();
     if (hasLiveTrack(voice.screenStream, "audio")) sendPub("sa", true);
   }
   announceWatches();
@@ -1745,9 +1766,7 @@ export function joinVoice(input: {
   }
   stopPeer();
   const self = userId;
-  voice.peers.clear();
-  voice.watchedAway.clear();
-  voice.viewers.clear();
+  closeCall(prev);
   // What a moderator set holds from the start, as far as the server's
   // roster says; the gateway confirms it with the join (GEL-145).
   const moderated = voiceOf(
@@ -1774,7 +1793,10 @@ export function joinVoice(input: {
     localCamera: null,
     localScreen: null,
     sourceSubscriptions: Object.fromEntries(
-      (input.watch ?? [])
+      [
+        ...(input.watch ?? []),
+        ...watchedBefore(voice.leftCall, input.serverId, input.channelId),
+      ]
         .filter((id) => id !== self)
         .map((id) => [id, { s: true }]),
     ),
@@ -1811,6 +1833,11 @@ export function leaveVoice(): void {
   endCall(true);
 }
 
+/** Signed out: the next account watches nothing of this one's call. */
+export function forgetLeftCall(): void {
+  voice.leftCall = null;
+}
+
 /** Ends the call here. `announce`: the gateway and the roster hear of it
  * from this device; a call taken over by another device lost its seat
  * already, and the gateway tells the roster. */
@@ -1825,9 +1852,7 @@ function endCall(announce: boolean): void {
   const channelId = state.channelId;
   voice.awaitingJoin = null;
   voice.republishOnJoin = false;
-  voice.peers.clear();
-  voice.watchedAway.clear();
-  voice.viewers.clear();
+  closeCall(state);
   stopPeer();
   if (announce) vacateSelf(serverId, channelId);
   useVoice.setState({
@@ -2093,6 +2118,17 @@ function endWatch(owner: string): void {
   );
 }
 
+/** A Live starts in the call: watched without a click where the user chose
+ * so (GEL-222). Nobody asked for it, so a refusal is logged, not shown. */
+function watchNewLive(owner: string): void {
+  if (!useMediaSettings.getState().autoWatchLives) return;
+  if (useVoice.getState().sourceSubscriptions[owner]?.s) return;
+  if (!voice.autoWatch.takes(owner)) return;
+  setSourceWatch(owner, "s", true, (error) =>
+    logVoice("warn", "watch-auto", { peer: owner, detail: String(error) }),
+  );
+}
+
 /** A watched Live whose owner is no longer announced in the room: it ended,
  * unless its picture still arrives (then it ends with the picture). */
 function ownerAway(owner: string): void {
@@ -2151,6 +2187,7 @@ function setSourceWatch(
   // every watch (and a refusal then would read as a refused join).
   if (!voice.awaitingJoin) sendWatch(userId, on);
   if (!on) {
+    voice.autoWatch.released(userId);
     dropRemote(userId, kind);
     voice.receivedAudio.clearSourcePlayback(userId, kind);
   } else {

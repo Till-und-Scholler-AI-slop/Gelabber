@@ -59,6 +59,7 @@ import type { LiveSeat } from "../voice/voiceStore.ts";
 import { useCapabilities } from "../voice/capabilities.ts";
 import { LiveQuality } from "../voice/LiveQuality.tsx";
 import { LiveSending } from "../voice/PictureStats.tsx";
+import { useLivePreviewSupport } from "../voice/livePreviewSupport.ts";
 import { switchLiveSource } from "../voice/liveSource.ts";
 import { micLockHint, useVoicePolicy } from "../voice/voicePolicy.ts";
 import { LiveWatchersPopover } from "../voice/LiveWatchers.tsx";
@@ -604,6 +605,7 @@ function LiveControl({
                 <SwitchSourceButton onPress={close} />
               ) : null}
               <KeepSharpSwitch role="switch" />
+              <PreviewSwitch role="switch" />
               {capable.appAudio ? <ShareSoundSwitch role="switch" /> : null}
               <LiveQuality>
                 <LiveSending watchers={count} />
@@ -741,6 +743,7 @@ export function LiveMenuItems({
       ) : null}
       <div role="separator" className="voice-menu-separator" />
       <KeepSharpSwitch role="menuitemcheckbox" />
+      <PreviewSwitch role="menuitemcheckbox" />
       {capable.appAudio ? <ShareSoundSwitch role="menuitemcheckbox" /> : null}
     </div>
   );
@@ -795,6 +798,34 @@ export function KeepSharpSwitch({
         <small id={hintId}>
           {sharp ? t("live.keepSharpOn") : t("live.keepSharpOff")}
         </small>
+      </span>
+      <span className="voice-menu-switch-track" aria-hidden="true" />
+    </button>
+  );
+}
+
+/** "Vorschaubild zeigen" (GEL-222): whether members see a picture of the own
+ * Live before they join. */
+function PreviewSwitch({ role }: { role: "menuitemcheckbox" | "switch" }) {
+  const t = useT(voice);
+  const supported = useLivePreviewSupport((s) => s.supported);
+  const on = useMediaSettings((s) => s.livePreview);
+  const patch = useMediaSettings((s) => s.patch);
+  const hintId = useId();
+  if (!supported) return null;
+  return (
+    <button
+      type="button"
+      role={role}
+      aria-label={t("live.preview")}
+      aria-checked={on}
+      aria-describedby={hintId}
+      onClick={() => patch({ livePreview: !on })}
+      className="voice-menu-item voice-menu-switch"
+    >
+      <span>
+        <strong>{t("live.preview")}</strong>
+        <small id={hintId}>{t("live.previewHint")}</small>
       </span>
       <span className="voice-menu-switch-track" aria-hidden="true" />
     </button>

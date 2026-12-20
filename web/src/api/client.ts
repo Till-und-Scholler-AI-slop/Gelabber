@@ -640,6 +640,20 @@ export async function api<T>(
   return performApi<T>(path, options, stamp);
 }
 
+/** Reads a file, such as a picture that must stay in memory. */
+export async function apiBlob(
+  path: string,
+  options: Pick<RequestOptions, "signal"> = {},
+): Promise<Blob> {
+  const stamp = sessionScope();
+  requireSharedScope(stamp, options.signal);
+  const response = await send(path, options);
+  if (!response.ok) throwResponseError(response, await readJson(response));
+  const blob = await response.blob();
+  requireSharedScope(stamp, options.signal);
+  return blob;
+}
+
 function requireAuthRequest(
   options: RequestOptions,
   stamp: SessionStamp,

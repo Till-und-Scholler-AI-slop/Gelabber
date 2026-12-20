@@ -53,6 +53,11 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   input anywhere on the computer counts. The apps send this whether or not a
   server has an AFK channel. The server keeps the time of the last activity
   in Redis for up to two hours, not in the database.
+- **Preview images of Lives:** a person who shares their screen can let the
+  members of the server who may join the voice channel see a small still
+  picture of it, new every minute. This is off until they switch it on. The
+  server keeps only the newest picture, in Redis and not on disk, and deletes
+  it when the sharing ends, at the latest after two minutes.
 - **Call diagnostics in feedback:** a person who reports a problem can send
   the diagnostics of their last call along: measurements, times, their audio
   and video settings, app version, browser, system and language, but no IP

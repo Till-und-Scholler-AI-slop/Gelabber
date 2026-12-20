@@ -4,9 +4,10 @@
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message;
 
-use super::tests::{offline, session};
+use super::tests::{offline, session, sig};
 use super::*;
 use crate::Call;
+use crate::live_preview::LivePreview;
 use crate::synth::Cue;
 
 /// The requests the media server got, without the transport's own.
@@ -351,5 +352,68 @@ fn the_settings_choose_for_a_running_live() {
         live.session.start_screen(false).await;
         assert_eq!(live.call.state().live_app, LiveApp::Saved);
         assert_eq!(live.call.inner.live_app(), "firefox.exe");
+    });
+}
+
+/// A Live of the fake screen while the media seat is still being made.
+async fn unsent_live() -> (Call, Arc<Session>) {
+    let call = offline();
+    call.inner
+        .media
+        .engine_made_by(|| core::Engine::new(core::Audio::Dummy))
+        .expect("an engine");
+    let session = session(&call);
+    call.inner.write(|s| s.live = true);
+    session.start_screen(false).await;
+    assert!(session.st.lock().screen.is_some());
+    (call, session)
+}
+
+/// GEL-222: the preview picture is of the source the Live shows now, large
+/// also while no tile shows the Live.
+#[test]
+fn the_preview_picture_is_of_the_source_that_runs() {
+    run(async {
+        let (call, session) = unsent_live().await;
+        call.release_video(VideoKey::live(session.me));
+        let size = async |source| {
+            let jpeg = LivePreview::picture_of(&call.inner, source).await?;
+            let picture = image::load_from_memory(&jpeg).expect("a JPEG");
+            Some((picture.width(), picture.height()))
+        };
+        assert_eq!(size(1).await, Some((640, 360)));
+
+        session.switch_screen().await;
+        let old = tokio::time::timeout(Duration::from_millis(500), size(1)).await;
+        assert!(old.is_err(), "the source before gives no picture");
+        assert_eq!(size(2).await, Some((640, 360)));
+        session.stop();
+    });
+}
+
+/// GEL-222: the server takes a picture only of a Live it knows.
+#[test]
+fn the_preview_waits_until_the_live_is_announced() {
+    run(async {
+        let (call, session) = unsent_live().await;
+        let announced = || call.inner.live_preview.is_announced();
+        let heard = || {
+            let live = Some(gelabber_client::TrackKind::S);
+            session.on_sig(&sig(&session, SigKind::P, session.me, live));
+        };
+        assert!(!announced());
+        heard();
+        assert!(announced());
+        // A new socket: the server lost the Live until it is told again.
+        session.on_ready();
+        assert!(!announced());
+        heard();
+        assert!(announced());
+
+        session.stop_video(Kind::S).await;
+        assert!(!announced());
+        heard();
+        assert!(!announced(), "an echo that came late");
+        session.stop();
     });
 }

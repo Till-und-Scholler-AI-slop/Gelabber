@@ -78,6 +78,10 @@ export const voice = defineCatalog(
     "live.nobodyReceives": "Niemand empfängt das Live",
     "live.sendingNothing": "Sendet gerade kein Bild",
     "live.sendingMeasuring": "Das gesendete Bild wird gemessen …",
+    "live.preview": "Vorschaubild zeigen",
+    "live.previewHint":
+      "Mitglieder des Servers, die dem Kanal beitreten dürfen, sehen ein Bild deines Bildschirms, jede Minute ein neues.",
+    "live.previewVisible": "Vorschau sichtbar für Mitglieder",
     "liveSound.title": "Ton",
     "liveSound.volume": "Lautstärke",
     "liveSound.volumeOne": "Lautstärke dieses Lives",
@@ -482,6 +486,10 @@ export const voice = defineCatalog(
     "live.nobodyReceives": "Nobody receives the Live",
     "live.sendingNothing": "Sending no picture right now",
     "live.sendingMeasuring": "Measuring the picture being sent…",
+    "live.preview": "Show a preview image",
+    "live.previewHint":
+      "Members of the server who may join the channel see a picture of your screen, a new one every minute.",
+    "live.previewVisible": "Preview visible to members",
     "liveSound.title": "Sound",
     "liveSound.volume": "Volume",
     "liveSound.volumeOne": "Volume of this Live",

@@ -7,7 +7,7 @@ use serde::Serialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::http::{ApiError, Http, encode_component, query};
+use crate::http::{ApiError, Download, Http, encode_component, query};
 use crate::models::*;
 
 /// The positions one `PUT /messages/read-restore` takes.
@@ -939,6 +939,25 @@ impl Http {
     pub async fn answer_ring(&self, channel: Uuid) -> Result<()> {
         self.send_empty(Method::DELETE, &format!("/channels/{channel}/ring"))
             .await
+    }
+
+    /// The picture of the account's own running Live in `channel` (GEL-222):
+    /// a JPEG of at most 640x640 pixels and 100 KiB.
+    pub async fn put_live_preview(&self, channel: Uuid, jpeg: Vec<u8>) -> Result<()> {
+        let path = format!("/channels/{channel}/live-preview");
+        self.send_bytes(Method::PUT, &path, "image/jpeg", jpeg)
+            .await
+    }
+
+    pub async fn delete_live_preview(&self, channel: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/channels/{channel}/live-preview"))
+            .await
+    }
+
+    /// The picture of `user`'s Live in `channel`; `404` without one.
+    pub async fn live_preview(&self, channel: Uuid, user: Uuid) -> Result<Vec<u8>> {
+        let path = format!("/api/channels/{channel}/live-preview/{user}");
+        self.bytes(&path, Download::Image).await
     }
 
     /// Pauses every way into `server` (GEL-157), replacing a running

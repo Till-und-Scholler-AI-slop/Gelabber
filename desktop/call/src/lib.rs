@@ -13,10 +13,13 @@
 #![cfg_attr(not(feature = "media"), allow(dead_code))]
 
 mod audio_file;
+mod auto_watch;
 mod call_output;
 pub mod diagnostics;
 #[cfg(any(test, feature = "testing"))]
 pub mod fakes;
+mod left_call;
+mod live_preview;
 pub mod logic;
 #[cfg(feature = "media")]
 mod media;
@@ -528,6 +531,11 @@ pub struct CallSettings {
     /// "Text scharf halten" (GEL-26, off by default): a Live lowers its
     /// frame rate before its resolution on a tight connection.
     pub keep_text_sharp: bool,
+    /// "Vorschaubild zeigen" (GEL-222): members who may join the channel see
+    /// a still picture of the own Live.
+    pub live_preview: bool,
+    /// "Neue Lives automatisch ansehen" (GEL-222).
+    pub auto_watch_lives: bool,
     pub economy_mode: bool,
     /// All videos together, bit/s; 0 = no limit.
     pub video_upload_limit: f64,
@@ -576,6 +584,8 @@ impl Default for CallSettings {
             camera_profile: "balanced".into(),
             screen_profile: "balanced".into(),
             keep_text_sharp: false,
+            live_preview: false,
+            auto_watch_lives: false,
             economy_mode: false,
             video_upload_limit: 0.0,
             video: logic::VideoChoice::default(),
@@ -696,6 +706,7 @@ pub(crate) struct Inner {
     player: sounds::Player,
     voice_messages: voice_message::VoiceMessages,
     gate: Mutex<ptt::Gate>,
+    live_preview: live_preview::LivePreview,
     #[cfg(feature = "testing")]
     retries: std::sync::atomic::AtomicU64,
     #[cfg(feature = "testing")]
@@ -1145,6 +1156,7 @@ impl Call {
                 player: sounds::Player::default(),
                 voice_messages: voice_message::VoiceMessages::new(&client),
                 gate: Mutex::new(ptt::Gate::default()),
+                live_preview: live_preview::LivePreview::default(),
                 #[cfg(feature = "testing")]
                 retries: std::sync::atomic::AtomicU64::new(0),
                 #[cfg(feature = "testing")]
@@ -1237,6 +1249,7 @@ impl Call {
             self.inner.stop_sounds();
         }
         self.sync_push_to_talk();
+        self.follow_live_preview();
         #[cfg(feature = "media")]
         media::settings_changed(&self.inner, &followed, &self.inner.settings());
     }
@@ -2157,10 +2170,17 @@ impl Call {
                 return self.removed(*s, *c, *to);
             }
             GatewayEvent::Frame(ServerFrame::Sig(sig)) => self.follow_moderation(sig),
+            GatewayEvent::LivePreviews(_) => return self.follow_live_preview(),
             _ => {}
         }
         #[cfg(feature = "media")]
         media::on_gateway(&self.inner, event);
+    }
+
+    fn follow_live_preview(&self) {
+        let on = self.inner.settings.read().live_preview;
+        let offered = self.inner.client.with_state(|s| s.live_previews_offered());
+        self.inner.live_preview.follow(on, offered);
     }
 
     /// A moderator took the call's seat (`vr`, GEL-145), or the server moved
