@@ -117,6 +117,12 @@ crate::strings! {
         | "On a weak connection the frame rate drops first. Good for office work and terminals.";
     live_keep_sharp_off = "Bei schwacher Verbindung sinkt zuerst die Auflösung. Gut für Spiele und Videos."
         | "On a weak connection the resolution drops first. Good for games and videos.";
+    live_nobody_receives = "Niemand empfängt das Live"
+        | "Nobody receives the Live";
+    live_sending_nothing = "Sendet gerade kein Bild"
+        | "Sending no picture right now";
+    live_sending_measuring = "Das gesendete Bild wird gemessen …"
+        | "Measuring the picture being sent…";
     live_sound_volume = "Lautstärke"
         | "Volume";
     live_sound_volume_one = "Lautstärke dieses Lives"
@@ -131,6 +137,8 @@ crate::strings! {
         | "Unmute Live audio for all Lives";
     view_label = "Ton und Bild"
         | "Sound and picture";
+    view_options = "Bildoptionen"
+        | "Picture options";
     view_quality = "Bildqualität"
         | "Picture quality";
     view_auto = "Wie gesendet"
@@ -145,6 +153,12 @@ crate::strings! {
         | "Smooth";
     view_smooth_hint = "Bei schwacher Verbindung sinkt zuerst die Auflösung."
         | "On a weak connection the resolution drops first.";
+    stats_label = "Technische Angaben"
+        | "Technical details";
+    stats_hint = "Auflösung, Bildrate, Codec und Bitrate auf allen großen Bildern."
+        | "Resolution, frame rate, codec and bitrate on every large picture.";
+    stats_measuring = "Wird gemessen …"
+        | "Measuring…";
     hold_to_talk_hold = "Zum Sprechen gedrückt halten"
         | "Hold to talk";
     hold_to_talk_talking = "Du sprichst"
@@ -579,6 +593,32 @@ pub fn room_view_menu(view: &str) -> String {
         Locale::De => format!("Ansicht: {view}"),
         Locale::En => format!("View: {view}"),
     }
+}
+
+/// What the own Live sends: "Sendet 1280×720 · 30 fps".
+pub fn live_sending(picture: &str) -> String {
+    match get() {
+        Locale::De => format!("Sendet {picture}"),
+        Locale::En => format!("Sending {picture}"),
+    }
+}
+
+/// [`live_sending`] while nobody watches.
+pub fn live_sending_to_nobody(picture: &str) -> String {
+    match get() {
+        Locale::De => format!("Sendet {picture} · niemand empfängt es"),
+        Locale::En => format!("Sending {picture} · nobody receives it"),
+    }
+}
+
+/// A frame rate on a picture: "30 fps" in both languages.
+pub fn stats_fps(fps: u32) -> String {
+    format!("{fps} fps")
+}
+
+/// The line on a picture for a screen reader: "Technische Angaben: …".
+pub fn stats_line(figures: &str) -> String {
+    format!("{}: {figures}", stats_label())
 }
 
 /// "{percent} %".

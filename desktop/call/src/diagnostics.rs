@@ -4,7 +4,7 @@
 //! grouped as people think of them, and the export's shape.
 
 use std::collections::{HashMap, VecDeque};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gelabber_i18n::{diagnostics as texts, intl};
 use serde_json::{Value, json};
@@ -41,6 +41,58 @@ pub struct Flow {
     /// The encoder at work on a sent video, and whether it is hardware.
     pub encoder: Option<String>,
     pub encoder_hardware: Option<bool>,
+}
+
+/// One picture's figures: what is measured over all its layers as one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Picture {
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub fps: Option<f64>,
+    pub codec: Option<String>,
+    /// 0 while no picture is sent or received.
+    pub bitrate_bps: Option<f64>,
+}
+
+impl Picture {
+    /// The largest layer of `flows` that is really sent, with the bitrate of
+    /// them all. A stopped layer keeps its last size in the report.
+    pub fn of(flows: &[Flow]) -> Option<Self> {
+        let area = |f: &&Flow| u64::from(f.width.unwrap_or(0)) * u64::from(f.height.unwrap_or(0));
+        let largest = flows
+            .iter()
+            .filter(|f| f.bitrate_bps != Some(0.0))
+            .max_by_key(area)
+            .or_else(|| flows.iter().max_by_key(area))?;
+        let rates: Vec<f64> = flows.iter().filter_map(|f| f.bitrate_bps).collect();
+        Some(Self {
+            width: largest.width,
+            height: largest.height,
+            fps: largest.fps,
+            codec: largest.codec.clone(),
+            bitrate_bps: (!rates.is_empty()).then(|| rates.iter().sum()),
+        })
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct PictureMeter {
+    asked: Option<Instant>,
+    pub counters: Counters,
+}
+
+impl PictureMeter {
+    pub const EVERY: Duration = Duration::from_secs(1);
+    const ASK_HOLDS: Duration = Duration::from_secs(3);
+
+    pub fn ask(&mut self, now: Instant) {
+        self.asked = Some(now);
+    }
+
+    pub fn asked(&self, now: Instant) -> bool {
+        self.asked
+            .is_some_and(|at| now.saturating_duration_since(at) < Self::ASK_HOLDS)
+    }
 }
 
 /// The transport of a sample (`TransportSnapshot`).
@@ -177,9 +229,12 @@ pub struct Diagnostics {
     pub events: VecDeque<Event>,
     /// `(at, phase)` whenever the phase changed.
     pub phases: VecDeque<(String, &'static str)>,
-    /// Bytes and the time they were counted, per stats entry, for rates.
-    counters: HashMap<String, (u64, f64)>,
+    pub counters: Counters,
 }
+
+/// Bytes and the time they were counted, per stats entry, for rates.
+#[derive(Clone, Debug, Default)]
+pub struct Counters(HashMap<String, (u64, f64)>);
 
 impl Diagnostics {
     pub fn latest(&self) -> Option<&Sample> {
@@ -229,7 +284,9 @@ impl Diagnostics {
         out.extend(recent.into_iter().rev());
         out
     }
+}
 
+impl Counters {
     /// Flows of one producer's or consumer's stats answer.
     pub fn flows(&mut self, stats: &Value, send: bool, kind: Kind, at_ms: f64) -> Vec<Flow> {
         let entries = logic::stats_entries(stats);
@@ -257,13 +314,10 @@ impl Diagnostics {
             let bytes = e[bytes_key].as_u64().unwrap_or(0);
             // libwebrtc stamps stats in microseconds.
             let at = e["timestamp"].as_f64().unwrap_or(at_ms * 1000.0);
-            let bitrate = self
-                .counters
-                .insert(id.clone(), (bytes, at))
-                .and_then(|(b0, t0)| {
-                    let seconds = (at - t0) / 1_000_000.0;
-                    (seconds > 0.0).then(|| bytes.saturating_sub(b0) as f64 * 8.0 / seconds)
-                });
+            let bitrate = self.0.insert(id.clone(), (bytes, at)).and_then(|(b0, t0)| {
+                let seconds = (at - t0) / 1_000_000.0;
+                (seconds > 0.0).then(|| bytes.saturating_sub(b0) as f64 * 8.0 / seconds)
+            });
             // Loss of a sent stream is what the far end reports back.
             let remote = e["remoteId"].as_str().and_then(|rid| {
                 entries
@@ -752,7 +806,7 @@ mod tests {
              "timestamp": 1, "trackIdentifier": "Kamera-Kennung", "rid": "r0",
              "encoderImplementation": "GStreamer x264enc", "powerEfficientEncoder": false},
         ]);
-        let flows = d.flows(&sent, true, Kind::V, 0.0);
+        let flows = d.counters.flows(&sent, true, Kind::V, 0.0);
         d.push(Sample {
             at: iso(0),
             phase: "voice-only",
@@ -804,15 +858,18 @@ mod tests {
                 "powerEfficientEncoder": true}])
         };
         let gpu = stats("outbound-rtp", "Media Foundation Intel® H.264 <MFT>");
-        let camera = &d.flows(&gpu, true, Kind::V, 0.0)[0];
+        let camera = &d.counters.flows(&gpu, true, Kind::V, 0.0)[0];
         assert_eq!(
             camera.encoder.as_deref(),
             Some("Media Foundation Intel H.264 MFT")
         );
         assert_eq!(camera.encoder_hardware, Some(true));
-        assert_eq!(d.flows(&gpu, true, Kind::A, 0.0)[0].encoder, None);
+        assert_eq!(d.counters.flows(&gpu, true, Kind::A, 0.0)[0].encoder, None);
         let watched = stats("inbound-rtp", "x");
-        assert_eq!(d.flows(&watched, false, Kind::S, 0.0)[0].encoder, None);
+        assert_eq!(
+            d.counters.flows(&watched, false, Kind::S, 0.0)[0].encoder,
+            None
+        );
     }
 
     #[test]
@@ -861,10 +918,12 @@ mod tests {
                  "jitter": 0.002}
             ])
         };
-        let first = d.flows(&stats(0, 0.0), false, Kind::A, 0.0);
+        let first = d.counters.flows(&stats(0, 0.0), false, Kind::A, 0.0);
         assert_eq!(first[0].bitrate_bps, None);
         assert_eq!(first[0].codec.as_deref(), Some("opus"));
-        let second = d.flows(&stats(10_000, 2_000_000.0), false, Kind::A, 2000.0);
+        let second = d
+            .counters
+            .flows(&stats(10_000, 2_000_000.0), false, Kind::A, 2000.0);
         assert_eq!(second[0].bitrate_bps, Some(40_000.0));
         assert_eq!(second[0].loss, Some(0.01));
         assert_eq!(second[0].jitter_ms, Some(2.0));
@@ -886,15 +945,55 @@ mod tests {
             ])
         };
         let at_ms = 1_793_217_600_000.0;
-        let first = d.flows(&sample(10_000, 1_793_217_600_000_000), true, Kind::A, at_ms);
+        let first = d
+            .counters
+            .flows(&sample(10_000, 1_793_217_600_000_000), true, Kind::A, at_ms);
         assert_eq!(first[0].bitrate_bps, None);
         // 10 kB more two seconds later: 40 kbit/s.
-        let second = d.flows(
+        let second = d.counters.flows(
             &sample(20_000, 1_793_217_602_000_000),
             true,
             Kind::A,
             at_ms + 2000.0,
         );
         assert_eq!(second[0].bitrate_bps, Some(40_000.0));
+    }
+
+    #[test]
+    fn a_picture_is_the_largest_layer_really_sent() {
+        let layer = |height: u32, bitrate: Option<f64>| Flow {
+            send: true,
+            source: "screen",
+            codec: Some("VP9".into()),
+            bitrate_bps: bitrate,
+            width: Some(height * 16 / 9),
+            height: Some(height),
+            fps: Some(30.0),
+            ..Flow::default()
+        };
+        let layers = [
+            layer(1080, Some(0.0)),
+            layer(720, Some(1_000_000.0)),
+            layer(360, Some(200_000.0)),
+        ];
+        let picture = Picture::of(&layers).expect("a picture");
+        assert_eq!((picture.width, picture.height), (Some(1280), Some(720)));
+        assert_eq!(picture.bitrate_bps, Some(1_200_000.0));
+        assert_eq!(picture.codec.as_deref(), Some("VP9"));
+        let first = Picture::of(&[layer(720, None)]).expect("a picture");
+        assert_eq!((first.height, first.bitrate_bps), (Some(720), None));
+        let idle = Picture::of(&[layer(720, Some(0.0))]).expect("a picture");
+        assert_eq!(idle.bitrate_bps, Some(0.0));
+        assert_eq!(Picture::of(&[]), None);
+    }
+
+    #[test]
+    fn pictures_are_read_only_while_something_asks() {
+        let mut meter = PictureMeter::default();
+        let now = Instant::now();
+        assert!(!meter.asked(now));
+        meter.ask(now);
+        assert!(meter.asked(now + PictureMeter::EVERY));
+        assert!(!meter.asked(now + Duration::from_secs(10)));
     }
 }

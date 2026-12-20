@@ -20,7 +20,7 @@ const STEP: f32 = 0.25;
 const PAN_STEP: f32 = 0.1;
 /// On a tile narrower than this the label goes under the buttons.
 const NARROW: f32 = 480.0;
-const LABEL_HEIGHT: f32 = 32.0;
+pub const LABEL_HEIGHT: f32 = 32.0;
 
 const MIDDLE: Vec2 = Vec2::splat(0.5);
 

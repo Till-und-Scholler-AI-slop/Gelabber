@@ -223,6 +223,8 @@ export type MediaSettings = {
   hideOwnPicture: boolean;
   /** The stage leaves out the people without any picture (GEL-180). */
   onlyWithPicture: boolean;
+  /** "Technische Angaben" on every large picture. */
+  pictureStats: boolean;
   quality: AudioQuality;
   processingMode: AudioProcessingMode;
   /** Explicit bandwidth-saving option; false means no application audio/video cap. */
@@ -314,6 +316,7 @@ export const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   cameraBackground: "off",
   hideOwnPicture: false,
   onlyWithPicture: false,
+  pictureStats: false,
   quality: "normal",
   processingMode: "enhanced",
   economyMode: false,
@@ -505,6 +508,7 @@ function snapshot(state: MediaSettingsState): MediaSettings {
     cameraBackground: state.cameraBackground,
     hideOwnPicture: state.hideOwnPicture,
     onlyWithPicture: state.onlyWithPicture,
+    pictureStats: state.pictureStats,
     quality: state.quality,
     processingMode: state.processingMode,
     economyMode: state.economyMode,
@@ -597,6 +601,7 @@ export const useMediaSettings = create<MediaSettingsState>()(
           cameraBackground: partial.cameraBackground ?? prev.cameraBackground,
           hideOwnPicture: partial.hideOwnPicture ?? prev.hideOwnPicture,
           onlyWithPicture: partial.onlyWithPicture ?? prev.onlyWithPicture,
+          pictureStats: partial.pictureStats ?? prev.pictureStats,
           quality:
             partial.quality !== undefined
               ? asQuality(partial.quality)
@@ -767,6 +772,7 @@ export const useMediaSettings = create<MediaSettingsState>()(
           cameraBackground: asCameraBackground(stored.cameraBackground),
           hideOwnPicture: stored.hideOwnPicture === true,
           onlyWithPicture: stored.onlyWithPicture === true,
+          pictureStats: stored.pictureStats === true,
           voiceInput: asVoiceInputMode(stored.voiceInput),
           pttKey: typeof stored.pttKey === "string" ? stored.pttKey : "",
           pttKeyLabel: keptKeyLabel(stored.pttKeyLabel),
@@ -860,6 +866,7 @@ const RESET: Record<keyof MediaSettings, boolean> = {
   cameraBackground: false,
   hideOwnPicture: false,
   onlyWithPicture: false,
+  pictureStats: false,
   screenProfile: true,
   screenMode: true,
   videoUploadLimit: true,

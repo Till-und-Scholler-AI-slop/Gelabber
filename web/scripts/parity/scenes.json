@@ -2758,6 +2758,24 @@
       "mask": [[312, 72, 944, 530]]
     },
     {
+      "name": "voice-live-menu",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "call": "Sofa jonas,mira:muted",
+      "media": true,
+      "actions": [
+        {
+          "click": "Beitreten"
+        },
+        {
+          "wait": 3000
+        },
+        {
+          "click": "Live gehen"
+        }
+      ]
+    },
+    {
       "name": "voice-live-own-watchers",
       "path": "/s/{home}/c/{Sofa}",
       "user": "lena",

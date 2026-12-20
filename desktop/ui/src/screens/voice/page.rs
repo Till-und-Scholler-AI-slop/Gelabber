@@ -24,7 +24,7 @@ use super::stage::{self, Kind, KinoKey, PicId, StageRect, StageView, Thumb, View
 use super::tile::{self, Place};
 use super::video::{self, Fit};
 use super::zoom::{self, Zoom};
-use super::{chips, hint, live_sound, quick, room_view, summary, watchers};
+use super::{chips, hint, live_sound, picture_stats, quick, room_view, summary, watchers};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::layout;
@@ -1303,14 +1303,22 @@ fn fullscreen(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
                     0.0,
                 );
             }
+            let mut at = screen.min + Vec2::splat(16.0);
             if zoomable {
                 if frame.is_some() {
                     zoom::focus_ring(ui, &body, 0.0);
                     zoom::cursor(ui, &body, zoomed);
-                    let at = screen.min + Vec2::splat(16.0);
                     zoom::label(ui, &body, at, &mut zoomed);
+                    if zoomed.zoomed() {
+                        at.y += zoom::LABEL_HEIGHT + 6.0;
+                    }
                 }
                 zoom::hold(&ctx, pic.id, zoomed);
+            }
+            if let Some(key) = pic.key.filter(|_| frame.is_some())
+                && let Some(line) = picture_stats::Line::of(ui, app.call, key)
+            {
+                line.paint(ui, key, at, 1.0);
             }
             // No Live tag: on the stage a Live's caption carries the badge,
             // and the large view hides the caption (`immersive`).
@@ -1345,10 +1353,7 @@ fn watch_strip(
     let button_label = |ui: &Ui, s: &str| Block::single(ui, s, text::UI, white);
     let end = button_label(ui, texts::tile_exit_fullscreen());
     let stop = watched.map(|_| button_label(ui, texts::tile_stop_watching()));
-    // `LiveViewMenu`: the sound and picture of someone else's watched Live.
-    let view = watched
-        .filter(|pic| !pic.own)
-        .map(|pic| (pic, button_label(ui, texts::view_label())));
+    let view = pic.map(|pic| (pic, button_label(ui, super::tile::view_name(pic))));
     let toggles = room.here;
     // `StripVolume`: someone else's Live has its sound beside it, the whole
     // stage that of all Lives.
@@ -1470,7 +1475,7 @@ fn watch_strip(
             cy - 18.0..=cy + 18.0,
         );
         x += 9.0;
-        let owner = view.as_ref().map(|(pic, _)| pic.id.user);
+        let owner = pic.filter(|pic| pic.watched_live()).map(|pic| pic.id.user);
         live_sound::strip(ui, app.call, owner, (x, cy), COMPACT);
         x += COMPACT + 4.0 + live_sound::STRIP_SLIDER + 8.0;
     }
@@ -1492,7 +1497,7 @@ fn watch_strip(
             (resp.clicked(), r)
         };
     if let Some((pic, s)) = &view {
-        let (clicked, r) = pill_button(ui, &mut x, Icon::Gear, s, texts::view_label());
+        let (clicked, r) = pill_button(ui, &mut x, Icon::Gear, s, super::tile::view_name(pic));
         if clicked {
             super::tile::toggle_view(ui.ctx(), pic.id, true);
         }

@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use egui::{Color32, Id, Sense, Vec2, ViewportBuilder, ViewportClass, ViewportId};
 use gelabber_call::{Call, CallStatus, VideoKey};
 
+use super::picture_stats;
 use super::video::{self, Fit};
 use super::zoom::{self, Zoom};
 
@@ -230,11 +231,20 @@ fn picture(ui: &mut egui::Ui, call: &Call, key: VideoKey, received: bool, live: 
         false,
         0.0,
     );
+    let mut at = rect.min + Vec2::splat(16.0);
     if live.is_some() {
         zoom::focus_ring(ui, &body, 0.0);
         zoom::cursor(ui, &body, zoomed);
-        zoom::label(ui, &body, rect.min + Vec2::splat(16.0), &mut zoomed);
+        zoom::label(ui, &body, at, &mut zoomed);
+        if zoomed.zoomed() {
+            at.y += zoom::LABEL_HEIGHT + 6.0;
+        }
         with(ui.ctx(), |w| w.zoom.insert(key, zoomed));
+    }
+    if rect.width() >= picture_stats::LARGE
+        && let Some(line) = picture_stats::Line::of(ui, call, key)
+    {
+        line.paint(ui, key, at, 1.0);
     }
 }
 

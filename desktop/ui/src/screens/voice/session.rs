@@ -342,9 +342,14 @@ pub struct Picture {
 }
 
 impl Picture {
-    /// Someone else's Live that plays here: in front it can be zoomed
-    /// (GEL-218).
+    /// In front it can be zoomed (GEL-218).
     pub fn can_zoom(&self) -> bool {
+        self.watched_live()
+    }
+
+    /// Someone else's Live that plays here, whose sound and quality this
+    /// viewer chooses.
+    pub fn watched_live(&self) -> bool {
         self.id.kind == Kind::Live && !self.own && self.watching
     }
 }

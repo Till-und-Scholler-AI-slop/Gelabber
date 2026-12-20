@@ -1,6 +1,6 @@
 // The sound of one watched Live (GEL-215): the speaker on its picture, the
 // volume in the fullscreen strip, and "Ton" in the picture's menu
-// (LiveViewMenu.tsx). "Live-Ton" in the settings stays the level and the
+// (PictureMenu.tsx). "Live-Ton" in the settings stays the level and the
 // mute of all Lives (liveVolume.ts).
 
 import { useId, type CSSProperties } from "react";

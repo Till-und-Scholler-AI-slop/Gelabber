@@ -148,6 +148,7 @@ describe("tile actions", () => {
       /aria-label="Ton und Bild"[^>]*aria-haspopup="dialog" aria-expanded="false"/,
     );
     expect(tile(false, "mia")).not.toContain("Ton und Bild");
+    expect(tile(false, "mia")).not.toContain("Bildoptionen");
     expect(tile(true)).not.toContain("Ton und Bild");
   });
 

@@ -48,9 +48,12 @@ import {
   LiveSoundAction,
   LiveStripVolume,
 } from "./LiveSound.tsx";
-import { LiveViewMenu } from "./LiveViewMenu.tsx";
+import { PictureMenu } from "./PictureMenu.tsx";
+import { PictureStatsLine } from "./PictureStats.tsx";
+import { useMediaSettings } from "./settings.ts";
 import { useLiveZoom } from "./useLiveZoom.ts";
 import { useWake } from "./useWake.ts";
+import { useWideTile } from "./useWideTile.ts";
 import { usePictureWakeLock } from "./wakeLock.ts";
 import { WHOLE, zoomPercent, type Zoom } from "./zoom.ts";
 import "./viewer.css";
@@ -397,6 +400,12 @@ function VideoSurface({
   const stopWatching = sourceWatch?.watching
     ? sourceWatch.toggle
     : onStopWatching;
+  const liveOwner = sourceWatch?.watching ? sourceWatch.owner : undefined;
+  const hasMenu =
+    offersFullscreen && stream !== null && sourceWatch?.watching !== false;
+  const statsOn = useMediaSettings((s) => s.pictureStats) && hasMenu;
+  const wide = useWideTile(figureRef, statsOn);
+  const statsShow = statsOn && (wide || spotlight || immersive);
   // Stream sound plays for someone else's screen or Live.
   const streamSound = Boolean(isScreen && (sourceWatch || onStopWatching));
   const fit = isScreen || spotlight || immersive;
@@ -591,13 +600,26 @@ function VideoSurface({
           </button>
         </div>
       ) : null}
+      {statsShow ? (
+        <PictureStatsLine
+          picture={
+            own
+              ? isScreen
+                ? "screen"
+                : "camera"
+              : stream?.getVideoTracks()[0]?.id
+          }
+          wide={wide ?? true}
+        />
+      ) : null}
       {immersive ? (
         <>
           <WatchStrip
             label={label}
             joined={joined}
             streamSound={streamSound}
-            viewOwner={sourceWatch?.watching ? sourceWatch.owner : undefined}
+            viewOwner={liveOwner}
+            hasMenu={hasMenu}
             autoFocus={viewer}
             onStopWatching={
               stopWatching
@@ -614,8 +636,8 @@ function VideoSurface({
         <>
           <div className="voice-video-scrim" aria-hidden="true" />
           <div className="voice-video-actions">
-            {sourceWatch?.watching && sourceWatch.owner ? (
-              <LiveViewMenu userId={sourceWatch.owner} name={label} />
+            {hasMenu || liveOwner ? (
+              <PictureMenu liveOwner={liveOwner} name={label} />
             ) : null}
             {sourceWatch?.watching ? (
               <IconButton
@@ -626,9 +648,7 @@ function VideoSurface({
                 className="voice-video-action"
               />
             ) : null}
-            {sourceWatch?.watching && sourceWatch.owner ? (
-              <LiveSoundAction owner={sourceWatch.owner} />
-            ) : null}
+            {liveOwner ? <LiveSoundAction owner={liveOwner} /> : null}
             {onTogglePin ? (
               <IconButton
                 size="sm"
@@ -665,6 +685,7 @@ export function WatchStrip({
   joined,
   streamSound,
   viewOwner,
+  hasMenu,
   autoFocus,
   onStopWatching,
   onExit,
@@ -675,6 +696,7 @@ export function WatchStrip({
   /** Whose one Live plays: its sound and picture quality can be chosen;
    * without one, the sound is that of all Lives. */
   viewOwner: string | undefined;
+  hasMenu: boolean;
   autoFocus: boolean;
   onStopWatching: (() => void) | undefined;
   onExit: () => void;
@@ -697,8 +719,8 @@ export function WatchStrip({
       ) : (
         <AllLivesStripVolume />
       )}
-      {viewOwner ? (
-        <LiveViewMenu userId={viewOwner} name={label} strip />
+      {viewOwner || hasMenu ? (
+        <PictureMenu liveOwner={viewOwner} name={label} strip />
       ) : null}
       {onStopWatching ? (
         <button

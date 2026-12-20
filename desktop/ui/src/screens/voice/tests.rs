@@ -317,6 +317,9 @@ mod live_sound;
 #[path = "tests_sound_app.rs"]
 mod sound_app;
 
+#[path = "tests_picture_stats.rs"]
+mod picture_stats;
+
 // The drawn app in a real call against the seeded stack (GEL-437).
 #[cfg(feature = "media")]
 #[path = "tests_live.rs"]
