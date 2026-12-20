@@ -16,8 +16,10 @@
 use crate::common;
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
 
 use axum::http::{Method, StatusCode};
 use base64::Engine;
@@ -32,12 +34,12 @@ use gelabber_api::auth::two_factor::{key::TotpKey, totp};
 
 const PASSWORD: &str = "correct horse";
 
-// Ada owns the server, signs in with an authenticator app or a passkey and
-// is moving to another address; Bob is a member with a role; Cara signed up
-// through a provider, has no password, came in through the directory and is
-// timed out; Dora asked to join through the directory and is disabled; Eve
-// is banned and blocked; Finn's account is being deleted; Gus asked to
-// delete his and has two weeks to change his mind.
+// Ada owns the server, is an operator, signs in with an authenticator app or
+// a passkey and is moving to another address; Bob is a member with a role;
+// Cara signed up through a provider, has no password, came in through the
+// directory and is timed out; Dora asked to join through the directory and
+// is disabled; Eve is banned and blocked; Finn's account is being deleted;
+// Gus asked to delete his and has two weeks to change his mind.
 const ADA: &str = "00000000-0000-4000-8000-00000000000a";
 const BOB: &str = "00000000-0000-4000-8000-00000000000b";
 const CARA: &str = "00000000-0000-4000-8000-00000000000c";
@@ -50,6 +52,7 @@ const LIMITED: &str = "00000000-0000-4000-8000-000000000105";
 const ROLE: &str = "00000000-0000-4000-8000-000000000106";
 const DM: &str = "00000000-0000-4000-8000-000000000107";
 const REQUEST_DM: &str = "00000000-0000-4000-8000-000000000108";
+const AFK: &str = "00000000-0000-4000-8000-000000000109";
 const GREETING: &str = "00000000-0000-4000-8000-000000000201";
 const PLAN: &str = "00000000-0000-4000-8000-000000000202";
 const GIF: &str = "00000000-0000-4000-8000-000000000203";
@@ -69,6 +72,8 @@ const SCHEDULED_FILE: &str = "00000000-0000-4000-8000-000000000303";
 const FORWARDED_FILE: &str = "00000000-0000-4000-8000-000000000304";
 // The client's id for the send attempt that wrote Bob's plan.
 const PLAN_NONCE: &str = "00000000-0000-4000-8000-000000000601";
+const IDEA: &str = "00000000-0000-4000-8000-000000000501";
+const PROBLEM: &str = "00000000-0000-4000-8000-000000000502";
 const NOTICE: &str = "00000000-0000-4000-8000-000000000701";
 const REPORT_NOTICE: &str = "00000000-0000-4000-8000-000000000702";
 const FLAG: &str = "00000000-0000-4000-8000-000000000801";
@@ -92,10 +97,10 @@ const TOTP_SECRET: &[u8] = b"12345678901234567890";
 /// The rows of these tables are only written, not read back: a migration
 /// that cannot run on them fails the test (a `NOT NULL` column without a
 /// default, say), one that rewrites them lossily does not. A sign-in through
-/// `user_identities`, the operator's view of `reports`, `operator_audit`,
-/// `operator_preferences` and `feedback`, joining a call under a moderator's
-/// mute, a passkey ceremony or device sign-in in its few minutes, and the
-/// workers behind the rest are more than this test runs.
+/// `user_identities`, the operator's view of `reports`, `operator_audit` and
+/// `operator_preferences`, joining a call under a moderator's mute, a passkey
+/// ceremony or device sign-in in its few minutes, and the workers behind the
+/// rest are more than this test runs.
 /// They are listed in [`ONLY_WRITTEN`].
 const ROWS: &str = r#"
 INSERT INTO users (id, email, name, password_hash, email_verified_at, locale, bio, pronouns,
@@ -217,8 +222,13 @@ INSERT INTO channels (id, server_id, category_id, name, kind, limited) VALUES
   ('00000000-0000-4000-8000-000000000104', '00000000-0000-4000-8000-000000000101',
    '00000000-0000-4000-8000-000000000102', 'Wohnzimmer', 'voice', false),
   ('00000000-0000-4000-8000-000000000105', '00000000-0000-4000-8000-000000000101',
-   NULL, 'Stammtisch', 'text', true);
-UPDATE channels SET send_limited = true WHERE id = '00000000-0000-4000-8000-000000000104';
+   NULL, 'Stammtisch', 'text', true),
+  ('00000000-0000-4000-8000-000000000109', '00000000-0000-4000-8000-000000000101',
+   NULL, 'Pause', 'voice', false);
+UPDATE channels SET send_limited = true, user_limit = 8, audio_quality = 'music'
+WHERE id = '00000000-0000-4000-8000-000000000104';
+UPDATE servers SET afk_channel_id = '00000000-0000-4000-8000-000000000109', afk_timeout_s = 1800
+WHERE id = '00000000-0000-4000-8000-000000000101';
 INSERT INTO server_roles (id, server_id, name, color, permissions, position, hoist, mentionable)
 VALUES ('00000000-0000-4000-8000-000000000106', '00000000-0000-4000-8000-000000000101',
         'Stammgäste', 'teal', 145413, 1, true, true);
@@ -474,6 +484,10 @@ VALUES ('lena@example.test', 'servers.block', '00000000-0000-4000-8000-000000000
 INSERT INTO feedback (id, kind, user_id, client, os, app_version, locale, page, body, status)
 VALUES ('00000000-0000-4000-8000-000000000501', 'idea', '00000000-0000-4000-8000-00000000000a',
         'web', 'linux', '0.13.1', 'de', '/', 'Dunkler Modus für Holz', 'open');
+INSERT INTO feedback (id, kind, user_id, client, os, app_version, locale, page, body, diagnostics)
+VALUES ('00000000-0000-4000-8000-000000000502', 'problem', '00000000-0000-4000-8000-00000000000b',
+        'desktop', 'macos', '0.25.0', 'de', '/', 'Der Ton bricht ab',
+        '{"note":"a\u0000b","samples":[{"rttMs":1e300}]}');
 INSERT INTO feedback_messages (feedback_id, author_kind, body, mail_state)
 VALUES ('00000000-0000-4000-8000-000000000501', 'operator', 'Danke!', 'sent');
 INSERT INTO beta_invitations (code, email)
@@ -493,8 +507,6 @@ const ONLY_WRITTEN: &[&str] = &[
     "account_exports",
     "beta_invitations",
     "device_sign_ins",
-    "feedback",
-    "feedback_messages",
     "gateway_outbox",
     "oidc_flows",
     "oidc_results",
@@ -624,9 +636,10 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
 
     // Ada's session from before the upgrade still holds. GIFs are on only
     // with a key; listing the favourites asks Klipy nothing.
-    let mut with_directory = common::state_with(pool.clone(), &[("KLIPY_API_KEY", "unused")]);
-    with_directory.directory = true;
-    let mut ada = Client::from_state(with_directory);
+    let mut adas_server = common::state_with(pool.clone(), &[("KLIPY_API_KEY", "unused")]);
+    adas_server.directory = true;
+    adas_server.operators = Arc::new(HashSet::from(["ada@example.test".to_owned()]));
+    let mut ada = Client::from_state(adas_server);
     ada.jar.insert(SESSION.to_owned(), token);
     let me = get(&mut ada, "/api/me").await;
     assert_eq!(me["id"], ADA, "{me}");
@@ -756,6 +769,7 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
         (TEXT, "allgemein", "text", Value::from(CATEGORY)),
         (VOICE, "Wohnzimmer", "voice", Value::from(CATEGORY)),
         (LIMITED, "Stammtisch", "text", Value::Null),
+        (AFK, "Pause", "voice", Value::Null),
     ] {
         let channel = find(channels, "id", id);
         assert_eq!(channel["name"], name, "{channel}");
@@ -793,6 +807,15 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     let voice = find(channels, "id", VOICE);
     assert_eq!(voice["send_limited"], true, "{voice}");
     assert_eq!(voice["send_role_ids"], json!([ROLE]), "{voice}");
+    // It takes eight people and sends music; the channel for idle members
+    // has what a voice channel starts with.
+    assert_eq!(voice["user_limit"], 8, "{voice}");
+    assert_eq!(voice["audio_quality"], "music", "{voice}");
+    let afk = find(channels, "id", AFK);
+    assert!(afk["user_limit"].is_null(), "{afk}");
+    assert_eq!(afk["audio_quality"], "standard", "{afk}");
+    assert_eq!(server["afk_channel_id"], AFK, "{server}");
+    assert_eq!(server["afk_timeout_s"], 1800, "{server}");
     // The category is the role's, and new channels in it take that over.
     let category = find(&server["categories"], "id", CATEGORY);
     assert_eq!(category["limited"], true, "{category}");
@@ -1188,6 +1211,22 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     let official = find(&inbox["messages"], "id", OPERATOR_MESSAGE);
     assert_eq!(official["content"], "Willkommen bei Gelabber", "{official}");
     assert_eq!(official["read"], false, "{official}");
+    // As an operator she reads her own idea with the answer to it, and Bob's
+    // problem with the diagnostics of his call, as his client sent them.
+    let feedback = get(&mut ada, "/api/operator/feedback").await;
+    let idea = find(&feedback["entries"], "id", IDEA);
+    assert_eq!(idea["text"], "Dunkler Modus für Holz", "{idea}");
+    assert_eq!(idea["messages"][0]["text"], "Danke!", "{idea}");
+    assert!(idea["diagnostics"].is_null(), "{idea}");
+    let problem = find(&feedback["entries"], "id", PROBLEM);
+    assert_eq!(problem["sender"]["id"], BOB, "{problem}");
+    let path = problem["diagnostics"]["url"].as_str().unwrap();
+    let (status, _, sent) = ada.send_raw(Method::GET, path, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        String::from_utf8_lossy(&sent),
+        r#"{"note":"a\u0000b","samples":[{"rttMs":1e300}]}"#
+    );
     let theme = get(&mut ada, "/api/me/themes").await;
     assert_eq!(
         (theme["active"].clone(), theme["revision"].clone()),
