@@ -1137,6 +1137,76 @@ fn someone_blocked_is_inside_their_own_channel_only() {
     assert!(!s.blocked_inside(club, sofa), "another server");
 }
 
+/// GEL-158: a user limit counts the people in the channel and keeps others
+/// out once it is reached, but not who is in it or may moderate members.
+#[test]
+fn a_full_channel_keeps_others_out() {
+    let (home, sofa, kino, me, max, ada) = (id(1), id(3), id(4), id(5), id(7), id(8));
+    let seat = |channel_id| VoiceOccupant {
+        channel_id,
+        muted: false,
+        deafened: false,
+        moderator_muted: false,
+        moderator_deafened: false,
+        camera: false,
+    };
+    let state = |permissions: &[&str], user_limit: Option<u8>| {
+        let mut s = State {
+            session: Session::Authenticated(Box::new(
+                serde_json::from_value(serde_json::json!({
+                    "id": me, "email": "lena@example.test", "name": "Lena", "username": "lena",
+                    "username_chosen": true, "email_verified": true,
+                    "created_at": "2026-10-01T00:00:00Z", "locale": "de",
+                }))
+                .unwrap(),
+            )),
+            ..State::default()
+        };
+        let server = serde_json::json!({
+            "id": home, "name": "Wohnzimmer", "owner_id": ada, "icon_url": null,
+            "created_at": "2026-10-01T00:00:00Z", "role": "member",
+            "default_notify_level": "all", "permissions": permissions,
+            "blocked": false, "member_permissions": [],
+        });
+        s.servers = vec![serde_json::from_value(server.clone()).unwrap()];
+        let mut detail = server;
+        detail["roles"] = serde_json::json!([]);
+        detail["categories"] = serde_json::json!([]);
+        detail["members"] = serde_json::json!([]);
+        detail["emoji"] = serde_json::json!([]);
+        detail["channels"] = serde_json::json!([{
+            "id": sofa, "server_id": home, "category_id": null, "name": "Sofa",
+            "kind": "voice", "created_at": "2026-10-01T00:00:00Z",
+            "limited": false, "role_ids": [], "user_limit": user_limit,
+            "audio_quality": "high",
+        }]);
+        s.server_details
+            .insert(home, serde_json::from_value(detail).unwrap());
+        s.voice
+            .insert(home, [(max, seat(sofa)), (ada, seat(kino))].into());
+        s
+    };
+    let mut s = state(&["join_voice"], Some(2));
+    assert_eq!(
+        s.occupancy(home, sofa),
+        Some(Occupancy {
+            people: 1,
+            limit: 2
+        })
+    );
+    assert!(!s.kept_out(home, sofa));
+    s.voice.get_mut(&home).unwrap().insert(ada, seat(sofa));
+    assert!(s.kept_out(home, sofa));
+    // Lowered below the people inside: still full, nobody is removed.
+    s.voice.get_mut(&home).unwrap().insert(me, seat(sofa));
+    assert!(s.occupancy(home, sofa).unwrap().is_full());
+    assert!(!s.kept_out(home, sofa), "in it on another device");
+
+    assert!(!state(&["join_voice", "moderate_members"], Some(1)).kept_out(home, sofa));
+    assert!(!state(&["join_voice"], None).kept_out(home, sofa));
+    assert_eq!(state(&["join_voice"], None).occupancy(home, sofa), None);
+}
+
 /// GEL-304: the account's own seat in a roster is a call on another
 /// device, unless it is the channel this device's call is in; others'
 /// seats are not, and signed out there is none.

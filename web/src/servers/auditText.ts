@@ -5,6 +5,7 @@
 import { translate, type Catalog, type ParamValue } from "../i18n/catalog.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
+import { servers } from "../i18n/catalogs/servers.ts";
 import { formatUntil } from "../i18n/format.ts";
 import { PERMISSIONS } from "./permissions.ts";
 import type { AuditEntry, AuditKind, AuditValue } from "./types.ts";
@@ -93,6 +94,12 @@ const notifyLevelName = (level: string) =>
     ? translate(notifications, `level.${level}`)
     : level;
 
+/** "Hoch" for a voice channel's audio quality (GEL-158), else the value. */
+const audioQualityName = (quality: string) =>
+  quality === "standard" || quality === "high" || quality === "music"
+    ? translate(servers, `channel.quality.${quality}`)
+    : quality;
+
 /** "5 Minuten" for a choice the Safety section offers, else the number. */
 const choiceName = (prefix: "safety.wait" | "safety.age") => (n: number) => {
   const key = `${prefix}${n}`;
@@ -112,6 +119,8 @@ const FIELDS: Record<string, Field> = {
   send_roles: { label: "audit.field.sendRoles", show: "set" },
   members: { label: "audit.field.members", show: "set" },
   category: { label: "audit.field.category" },
+  user_limit: { label: "audit.field.userLimit" },
+  audio_quality: { label: "audit.field.audioQuality", name: audioQualityName },
   order: { label: "audit.field.order", show: "order" },
   listed: { label: "audit.field.listed" },
   description: { label: "audit.field.description" },

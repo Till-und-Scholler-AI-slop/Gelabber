@@ -497,3 +497,93 @@ async fn a_moderator_moves_a_member_to_a_channel_they_may_join(pool: PgPool) {
         [("member.voice_move".to_owned(), json!(bob_id), json!(stage))]
     );
 }
+
+/// Sends a join to `room` and returns the answer: the own join event or the
+/// refusal.
+async fn try_join(ws: &mut Ws, client: &Client, sid: Uuid, room: Uuid) -> Value {
+    send(ws, json!({"op": "sig", "t": "j", "s": sid, "c": room})).await;
+    until(ws, |f| {
+        f["op"] == "err"
+            || (f["op"] == "sig"
+                && f["t"] == "j"
+                && f["u"] == client.user_id()
+                && f["c"] == json!(room))
+    })
+    .await
+}
+
+/// GEL-158: the user limit holds for members, not for whoever moderates nor
+/// for whom they move in.
+#[sqlx::test]
+async fn a_full_channel_takes_moderators_and_whom_they_move(pool: PgPool) {
+    let Team {
+        mut ada,
+        mut bob,
+        mut cara,
+        sid,
+        lounge,
+        ..
+    } = team(&pool).await;
+    let stage = voice_channel(&mut ada, sid, json!({"name": "Bühne", "kind": "voice"})).await;
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/channels/{stage}"),
+            Some(json!({"user_limit": 1})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let (addr, _state) = common::serve_ws(pool).await;
+    let _bob_ws = seated(addr, &bob, sid, stage).await;
+    let mut cara_ws = seated(addr, &cara, sid, lounge).await;
+
+    let refused = try_join(&mut cara_ws, &cara, sid, stage).await;
+    assert_eq!(
+        refused,
+        json!({"op": "err", "e": "forbidden", "r": "channel_full", "s": sid, "c": stage})
+    );
+    // Nor straight to the media service; Bob, who is in, gets his ticket.
+    let path = format!("/api/channels/{stage}/media-ticket");
+    let res = cara.send(Method::POST, &path, None).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    assert_eq!(res.body["error"], "forbidden");
+    assert_eq!(res.body["reason"], "channel_full");
+    ticket(&mut bob, stage).await;
+
+    // The owner may join, and move Cara in.
+    ticket(&mut ada, stage).await;
+    let _ada_ws = seated(addr, &ada, sid, stage).await;
+    let res = voice(
+        &mut ada,
+        sid,
+        "move",
+        json!({"user_id": cara.user_id(), "channel_id": stage}),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    until(&mut cara_ws, |f| f["op"] == "vr").await;
+    ticket(&mut cara, stage).await;
+    let joined = try_join(&mut cara_ws, &cara, sid, stage).await;
+    assert_eq!(joined["t"], "j", "{joined}");
+
+    // With `moderate_members` a member passes it by themselves.
+    send(
+        &mut cara_ws,
+        json!({"op": "sig", "t": "l", "s": sid, "c": stage}),
+    )
+    .await;
+    let refused = try_join(&mut cara_ws, &cara, sid, stage).await;
+    assert_eq!(refused["r"], "channel_full", "{refused}");
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{sid}"),
+            Some(
+                json!({"member_permissions": ["view_channels", "join_voice", "moderate_members"]}),
+            ),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let joined = try_join(&mut cara_ws, &cara, sid, stage).await;
+    assert_eq!(joined["t"], "j", "{joined}");
+}

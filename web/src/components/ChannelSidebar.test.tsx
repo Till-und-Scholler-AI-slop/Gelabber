@@ -177,6 +177,7 @@ function row({
       active={false}
       inVoice={inVoice}
       live={live}
+      occupancy={null}
       manage={manage}
       coarse={coarse}
       stop

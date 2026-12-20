@@ -6,7 +6,7 @@ use uuid::Uuid;
 pub use crate::auth::validate::finish;
 use crate::error::FieldErrors;
 
-use super::channel::ChannelKind;
+use super::channel::{AudioQuality, ChannelKind};
 use super::permissions::Permissions;
 
 pub const NAME_MAX: usize = 100;
@@ -20,6 +20,8 @@ pub const ROLES_MAX: usize = 50;
 pub const MEMBERS_MAX: usize = 50;
 /// Single members a limited channel is opened to (GEL-99).
 pub const ACCESS_MEMBERS_MAX: usize = 200;
+/// The highest user limit of a voice channel (GEL-158).
+pub const USER_LIMIT_MAX: i64 = 99;
 /// Names of the two fixed roles, in German and English. A custom role may
 /// not take one (compared ignoring case).
 pub const RESERVED_ROLE_NAMES: [&str; 4] = ["Alle Mitglieder", "All members", "Inhaber", "Owner"];
@@ -114,6 +116,37 @@ pub fn category_id(raw: Option<&str>, errors: &mut FieldErrors) -> Option<Option
             }
         },
     }
+}
+
+/// How many people a voice channel takes (GEL-158). Outer `None` = absent;
+/// `0` = `Some(None)` = no limit.
+pub fn user_limit(
+    raw: Option<i64>,
+    kind: ChannelKind,
+    errors: &mut FieldErrors,
+) -> Option<Option<i16>> {
+    let limit = match (kind, raw?) {
+        (ChannelKind::Voice, 0) => Some(None),
+        (ChannelKind::Voice, limit @ 1..=USER_LIMIT_MAX) => i16::try_from(limit).ok().map(Some),
+        _ => None,
+    };
+    if limit.is_none() {
+        errors.insert("user_limit", "invalid");
+    }
+    limit
+}
+
+/// A voice channel's audio quality by name (GEL-158); `None` = absent.
+pub fn audio_quality(
+    raw: Option<&str>,
+    kind: ChannelKind,
+    errors: &mut FieldErrors,
+) -> Option<AudioQuality> {
+    let quality = AudioQuality::from_name(raw?).filter(|_| kind == ChannelKind::Voice);
+    if quality.is_none() {
+        errors.insert("audio_quality", "invalid");
+    }
+    quality
 }
 
 /// A flag set by name; an unknown name is `invalid` under `field`, the body
@@ -341,6 +374,32 @@ mod tests {
             run(|e| category_id(Some("nope"), e)).1.get("category_id"),
             Some(&"invalid")
         );
+    }
+
+    #[test]
+    fn user_limit_is_one_to_99_or_lifted_and_for_voice_only() {
+        let voice = |raw| run(|e| user_limit(raw, ChannelKind::Voice, e));
+        assert_eq!(voice(None).0, None);
+        assert_eq!(voice(Some(0)).0, Some(None));
+        assert_eq!(voice(Some(1)).0, Some(Some(1)));
+        assert_eq!(voice(Some(99)).0, Some(Some(99)));
+        for bad in [-1, 100, i64::MAX] {
+            let (limit, errors) = voice(Some(bad));
+            assert_eq!(limit, None);
+            assert_eq!(errors.get("user_limit"), Some(&"invalid"), "{bad}");
+        }
+        let (_, errors) = run(|e| user_limit(Some(5), ChannelKind::Text, e));
+        assert_eq!(errors.get("user_limit"), Some(&"invalid"));
+    }
+
+    #[test]
+    fn audio_quality_is_a_known_name_on_a_voice_channel() {
+        let voice = |raw| run(|e| audio_quality(raw, ChannelKind::Voice, e));
+        assert_eq!(voice(None).0, None);
+        assert_eq!(voice(Some("music")).0, Some(AudioQuality::Music));
+        assert_eq!(voice(Some("best")).1.get("audio_quality"), Some(&"invalid"));
+        let (_, errors) = run(|e| audio_quality(Some("high"), ChannelKind::Text, e));
+        assert_eq!(errors.get("audio_quality"), Some(&"invalid"));
     }
 
     #[test]

@@ -286,6 +286,14 @@ impl Membership {
         self.require(permission).is_ok()
     }
 
+    /// The user limit a join of `channel` is held to (GEL-158): none for the
+    /// owner, administrators and whoever holds `moderate_members`.
+    pub fn user_limit(&self, channel: &Channel) -> Option<i16> {
+        channel
+            .user_limit
+            .filter(|_| !self.can(Permission::ModerateMembers))
+    }
+
     /// `403 forbidden` unless the flag is held. A held flag of
     /// [`Permissions::TIMEOUT`] answers `403 timed_out` while a timeout
     /// runs, else `403 waiting_period` while the caller waits as a new
@@ -554,6 +562,8 @@ mod tests {
             member_ids: Vec::new(),
             send_limited: false,
             send_role_ids: Vec::new(),
+            user_limit: None,
+            audio_quality: Default::default(),
         }
     }
 

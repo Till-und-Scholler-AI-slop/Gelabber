@@ -193,6 +193,19 @@ pub struct VoiceOccupant {
     pub camera: bool,
 }
 
+/// How full a voice channel with a user limit is (GEL-158).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Occupancy {
+    pub people: usize,
+    pub limit: u8,
+}
+
+impl Occupancy {
+    pub fn is_full(self) -> bool {
+        self.people >= usize::from(self.limit)
+    }
+}
+
 /// Names in one line of a rail tooltip; the others are counted ("+2")
 /// (`RAIL_CALL_NAMES_MAX`, web/src/voice/railCalls.ts).
 pub const RAIL_CALL_NAMES_MAX: usize = 3;

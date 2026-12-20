@@ -1301,6 +1301,9 @@ function patchChannel(ch: Channel, patch: UpdateChannelInput): Channel {
     next.name =
       ch.kind === "text" ? slugifyChannelName(patch.name) : patch.name.trim();
   if (patch.category_id !== undefined) next.category_id = patch.category_id;
+  if (patch.user_limit !== undefined) next.user_limit = patch.user_limit;
+  if (patch.audio_quality !== undefined)
+    next.audio_quality = patch.audio_quality;
   return { ...next, ...patchAccess(ch, ch, patch) };
 }
 
@@ -1348,6 +1351,13 @@ function unpatchChannel(
   if (patch.name !== undefined && ch.name === ours.name) next.name = was.name;
   if (patch.category_id !== undefined && ch.category_id === ours.category_id)
     next.category_id = was.category_id;
+  if (patch.user_limit !== undefined && ch.user_limit === ours.user_limit)
+    next.user_limit = was.user_limit;
+  if (
+    patch.audio_quality !== undefined &&
+    ch.audio_quality === ours.audio_quality
+  )
+    next.audio_quality = was.audio_quality;
   if (
     (patch.limited !== undefined ||
       patch.role_ids !== undefined ||

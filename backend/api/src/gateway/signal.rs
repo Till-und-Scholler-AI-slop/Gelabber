@@ -88,10 +88,11 @@ pub async fn handle(
 }
 
 async fn join(call: &mut Call<'_>) -> Result<(), ApiError> {
-    match authorize_join(&mut *call.db, call.user.id, call.server_id, call.channel_id).await {
-        Ok(()) => {}
-        Err(err) => return reject(call, err).await,
-    }
+    let limit =
+        match authorize_join(&mut *call.db, call.user.id, call.server_id, call.channel_id).await {
+            Ok(limit) => limit,
+            Err(err) => return reject(call, err).await,
+        };
 
     call.state
         .gateway
@@ -100,11 +101,24 @@ async fn join(call: &mut Call<'_>) -> Result<(), ApiError> {
     let (conn, user, server, channel) = (call.conn, call.user.id, call.server_id, call.channel_id);
     // Read under the server lock a moderator's change takes too (GEL-145).
     let moderated = voice_moderation::load(&mut *call.db, server, user).await?;
-    let joined = call
+    let seated = call
         .state
         .gateway
-        .seat_voice(conn, user, server, channel, call.take_over, moderated)
-        .await?;
+        .seat_voice(
+            conn,
+            user,
+            server,
+            channel,
+            call.take_over,
+            moderated,
+            limit,
+        )
+        .await;
+    let joined = match seated {
+        Ok(joined) => joined,
+        Err(err @ ApiError::ChannelFull) => return reject(call, err).await,
+        Err(err) => return Err(err),
+    };
     membership::touch(&mut *call.db, server, user).await?;
     // Nobody there, not even this user on another device or a socket from
     // before a reconnect: a call begins, and those who asked hear of it by
@@ -293,6 +307,11 @@ async fn bad(call: &mut Call<'_>) -> Result<(), ApiError> {
 
 async fn reject(call: &mut Call<'_>, err: ApiError) -> Result<(), ApiError> {
     let code = match err {
+        ApiError::ChannelFull => {
+            let frame = ServerFrame::channel_full(call.server_id, call.channel_id);
+            call.out.push(frame);
+            return Ok(());
+        }
         ApiError::NotFound => "not_found",
         ApiError::Forbidden(_) => "forbidden",
         ApiError::BadRequest(_) => "bad_request",
@@ -304,12 +323,13 @@ async fn reject(call: &mut Call<'_>, err: ApiError) -> Result<(), ApiError> {
     send_err(call.out, code, Some(call.server_id), Some(call.channel_id)).await
 }
 
+/// The user limit the join is held to ([`membership::Membership::user_limit`]).
 async fn authorize_join(
     db: &mut sqlx::PgConnection,
     user_id: Uuid,
     server_id: Uuid,
     channel_id: Uuid,
-) -> Result<(), ApiError> {
+) -> Result<Option<i16>, ApiError> {
     let member = membership::load(&mut *db, server_id, user_id).await?;
     member.require(Permission::JoinVoice)?;
     let channel = load_channel(db, server_id, channel_id).await?;
@@ -322,7 +342,7 @@ async fn authorize_join(
             "Voice signaling is for voice channels.".into(),
         ));
     }
-    Ok(())
+    Ok(member.user_limit(&channel))
 }
 
 async fn load_channel(

@@ -11,13 +11,14 @@ import { useToasts } from "../components/toasts.ts";
 import { queryClient, setQueryScope } from "../queryClient.ts";
 import { endPreview, startPreview } from "../servers/preview.ts";
 import { serverKeys } from "../servers/queries.ts";
+import type { Permission } from "../servers/types.ts";
 import {
   canJoinVoice,
   joinCall,
   joinChannel,
   retryCall,
 } from "./joinChannel.ts";
-import { applyVoiceJoin, resetVoiceRoster } from "./roster.ts";
+import { applyVoiceJoin, applyVoiceLeave, resetVoiceRoster } from "./roster.ts";
 
 beforeEach(() => session.joinVoice.mockClear());
 afterEach(() => endPreview());
@@ -98,6 +99,7 @@ describe("joining during a timeout", () => {
       serverKeys.detail("lena", scopeGeneration(), "s1"),
       {
         ...membership,
+        channels: [],
         timeout_until: new Date(2026, 11, 16, 18, 30).toISOString(),
       },
     );
@@ -128,6 +130,7 @@ describe("joining during a timeout", () => {
       serverKeys.detail("lena", scopeGeneration(), "s1"),
       {
         ...membership,
+        channels: [],
         waiting_until: new Date(2026, 11, 16, 18, 10).toISOString(),
       },
     );
@@ -141,6 +144,65 @@ describe("joining during a timeout", () => {
     vi.setSystemTime(new Date(2026, 11, 16, 18, 10));
     joinChannel(membership, sofa);
     expect(session.joinVoice).toHaveBeenCalledTimes(1);
+  });
+});
+
+// GEL-158: a full channel says so, and a running call stays where it is.
+describe("joining a full channel", () => {
+  const membership = server("member", ["join_voice"]);
+  const opened = (
+    permissions: Permission[] = ["join_voice"],
+    user_limit: number | null = 2,
+  ) =>
+    queryClient.setQueryData(
+      serverKeys.detail("lena", scopeGeneration(), "s1"),
+      { ...membership, permissions, channels: [{ ...sofa, user_limit }] },
+    );
+  const toasts = () => useToasts.getState().toasts.map((t) => t.message);
+
+  beforeEach(() => {
+    useSession.setState({
+      status: "authenticated",
+      user: { id: "lena", name: "Lena" } as never,
+    });
+    applyVoiceJoin("s1", "max", "sofa");
+    applyVoiceJoin("s1", "mia", "sofa");
+  });
+  afterEach(() => {
+    resetVoiceRoster();
+    queryClient.clear();
+    useToasts.setState({ toasts: [] });
+    useSession.setState({ status: "unknown", user: null });
+  });
+
+  it("says that it is full instead of joining, until a place is free", () => {
+    opened();
+    joinChannel(membership, sofa);
+    expect(session.joinVoice).not.toHaveBeenCalled();
+    expect(toasts()).toEqual(["Dieser Kanal ist voll."]);
+
+    applyVoiceLeave("s1", "mia");
+    joinChannel(membership, sofa);
+    expect(session.joinVoice).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets moderators in, and everyone without a limit", () => {
+    opened(["join_voice", "moderate_members"]);
+    joinChannel(membership, sofa);
+    opened(["join_voice"], null);
+    joinChannel(membership, sofa);
+    expect(session.joinVoice).toHaveBeenCalledTimes(2);
+    expect(toasts()).toEqual([]);
+  });
+
+  it("keeps nobody out who is in it on another device", () => {
+    opened();
+    applyVoiceLeave("s1", "mia");
+    applyVoiceJoin("s1", "lena", "sofa");
+    joinChannel(membership, sofa);
+    expect(toasts()).toEqual([]);
+    expect(useConfirm.getState().pending?.title).toContain("Sofa");
+    useConfirm.getState().answer(useConfirm.getState().pending!.id, false);
   });
 });
 

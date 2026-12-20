@@ -93,6 +93,43 @@ impl From<String> for ChannelKind {
     }
 }
 
+/// The microphone bitrate people in a voice channel send with (GEL-158). The
+/// clients know the numbers; a personal economy mode still caps lower.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioQuality {
+    #[default]
+    Standard,
+    High,
+    Music,
+}
+
+impl AudioQuality {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::High => "high",
+            Self::Music => "music",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "standard" => Some(Self::Standard),
+            "high" => Some(Self::High),
+            "music" => Some(Self::Music),
+            _ => None,
+        }
+    }
+}
+
+impl From<String> for AudioQuality {
+    /// Column → enum. The CHECK constraint guarantees one of the names.
+    fn from(value: String) -> Self {
+        Self::from_name(&value).unwrap_or_default()
+    }
+}
+
 /// The select list that builds a [`Category`] from `categories ca`, as
 /// [`channel_columns`] does for a channel.
 macro_rules! category_columns {
@@ -140,7 +177,7 @@ macro_rules! channel_columns {
          ARRAY(SELECT am.user_id FROM channel_access_members am WHERE am.channel_id = c.id \
                ORDER BY am.user_id) AS member_ids, c.send_limited, \
          ARRAY(SELECT cr.role_id FROM channel_send_roles cr WHERE cr.channel_id = c.id \
-               ORDER BY cr.role_id) AS send_role_ids"
+               ORDER BY cr.role_id) AS send_role_ids, c.user_limit, c.audio_quality"
     };
 }
 pub(crate) use channel_columns;
@@ -171,6 +208,12 @@ pub struct Channel {
     pub send_limited: bool,
     /// The roles of a send-limited channel; empty when it is not.
     pub send_role_ids: Vec<Uuid>,
+    /// How many people may be in this voice channel at once (GEL-158); `None`
+    /// for no limit and for every other kind.
+    pub user_limit: Option<i16>,
+    /// `standard` for every other kind.
+    #[sqlx(try_from = "String")]
+    pub audio_quality: AudioQuality,
 }
 
 impl Channel {
@@ -713,6 +756,10 @@ pub struct UpdateChannelBody {
     pub lists: ListsBody,
     /// Single members of the sight list (GEL-99).
     pub member_ids: Option<Vec<String>>,
+    /// Voice channels only (GEL-158): 1 to 99 people, `0` lifts the limit.
+    pub user_limit: Option<i64>,
+    /// Voice channels only: an [`AudioQuality`] name.
+    pub audio_quality: Option<String>,
 }
 
 async fn create_category(
@@ -1017,10 +1064,18 @@ async fn update_channel(
         .name
         .and_then(|raw| validate::channel_name(&raw, current.kind, &mut errors));
     let category = validate::category_id(body.category_id.as_deref(), &mut errors);
+    let user_limit = validate::user_limit(body.user_limit, current.kind, &mut errors);
+    let audio_quality =
+        validate::audio_quality(body.audio_quality.as_deref(), current.kind, &mut errors);
     let touched = Touched::parse(body.lists, body.member_ids, &mut errors);
     validate::finish(errors)?;
     let any = touched.any();
-    if name.is_none() && category.is_none() && !any {
+    if name.is_none()
+        && category.is_none()
+        && user_limit.is_none()
+        && audio_quality.is_none()
+        && !any
+    {
         return Ok(Json(current));
     }
     let server_id = current.server_id.ok_or(ApiError::NotFound)?;
@@ -1029,7 +1084,7 @@ async fn update_channel(
     }
 
     // A change of a role list runs the access-change flow inside the
-    // exclusive server lock; name and category alone need no lock.
+    // exclusive server lock; the other fields alone need no lock.
     let mut tx = if any {
         membership::lock_server(&state.db, server_id, true).await?
     } else {
@@ -1067,6 +1122,8 @@ async fn update_channel(
         "UPDATE channels AS c \
          SET name = COALESCE($2, c.name), \
              category_id = CASE WHEN $3 THEN $4 ELSE c.category_id END, \
+             user_limit = CASE WHEN $5 THEN $6 ELSE c.user_limit END, \
+             audio_quality = COALESCE($7, c.audio_quality), \
              updated_at = now() \
          WHERE c.id = $1 \
          RETURNING ",
@@ -1076,6 +1133,9 @@ async fn update_channel(
     .bind(name.as_deref())
     .bind(category.is_some())
     .bind(category.flatten())
+    .bind(user_limit.is_some())
+    .bind(user_limit.flatten())
+    .bind(audio_quality.map(AudioQuality::name))
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::NotFound)?;
@@ -1086,7 +1146,9 @@ async fn update_channel(
     let mut changes = Changes::default()
         .field("name", &old.name, &updated.name)
         .field("limited", old.limited, updated.limited)
-        .field("send_limited", old.send_limited, updated.send_limited);
+        .field("send_limited", old.send_limited, updated.send_limited)
+        .field("user_limit", old.user_limit, updated.user_limit)
+        .field("audio_quality", old.audio_quality, updated.audio_quality);
     if old.category_id != updated.category_id {
         changes = changes.field(
             "category",
@@ -1134,7 +1196,7 @@ async fn update_channel(
     if before.is_some() {
         info!(server_id = %server_id, channel_id = %channel_id, limited = updated.limited, roles = updated.role_ids.len(), members = updated.member_ids.len(), send_limited = updated.send_limited, send_roles = updated.send_role_ids.len(), "channel access changed");
         access::announce(&state, server_id).await;
-    } else if updated.name != current.name || updated.category_id != current.category_id {
+    } else if updated != old {
         access::publish_changed(&state, server_id).await;
     }
     Ok(Json(updated))

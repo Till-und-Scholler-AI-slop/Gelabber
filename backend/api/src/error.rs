@@ -222,12 +222,20 @@ pub enum ApiError {
     /// 403: the caller is a new member who waits before writing, reacting
     /// and voice (GEL-157); the body carries `until`.
     WaitingPeriod { until: DateTime<Utc> },
+    /// 403 `forbidden` with `reason: "channel_full"`: as many people are in
+    /// the voice channel as its user limit allows (GEL-158). v0.24 clients
+    /// retry on a code they do not know (a code of its own from v0.26).
+    ChannelFull,
     /// 403: a moderator paused joins to the server (GEL-157).
     JoinsPaused,
     /// 403: a pause of a server the two share keeps a new DM or a message
     /// request from starting (GEL-157).
     DmsPaused,
 }
+
+/// Why a `forbidden` keeps someone out of a voice channel (GEL-158), in the
+/// body of an answer (`reason`) and the gateway's `err` frame (`r`).
+pub const CHANNEL_FULL: &str = "channel_full";
 
 /// A server that keeps an account from being deleted (`owns_servers`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
@@ -258,7 +266,7 @@ pub struct ErrorBody {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<u8>,
     /// The ban's reason on `banned`, the operator's on `account_disabled`,
-    /// when it has one.
+    /// when it has one; [`CHANNEL_FULL`] on a `forbidden` for that.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// When the caller's timeout ends, on `timed_out`, or their waiting
@@ -283,7 +291,7 @@ impl ApiError {
             Self::InvalidCredentials => "invalid_credentials",
             Self::Csrf => "csrf_invalid",
             Self::InsecureTransport => "insecure_transport",
-            Self::Forbidden(_) => "forbidden",
+            Self::Forbidden(_) | Self::ChannelFull => "forbidden",
             Self::NotFound => "not_found",
             Self::EmailTaken => "email_taken",
             Self::EmailUnverified => "email_unverified",
@@ -412,6 +420,7 @@ impl ApiError {
             Self::NameBlocked
             | Self::TimedOut { .. }
             | Self::WaitingPeriod { .. }
+            | Self::ChannelFull
             | Self::JoinsPaused
             | Self::DmsPaused => StatusCode::FORBIDDEN,
         }
@@ -524,6 +533,7 @@ impl ApiError {
             Self::NameBlocked => "Your name is not allowed on this server.",
             Self::TimedOut { .. } => "You have a timeout in this server.",
             Self::WaitingPeriod { .. } => "You can write in this server soon.",
+            Self::ChannelFull => "This channel is full.",
             Self::JoinsPaused => "This server is not accepting new members right now.",
             Self::DmsPaused => "New direct messages are paused right now.",
         };
@@ -572,6 +582,7 @@ impl ApiError {
             ),
             Self::TimedOut { until } | Self::WaitingPeriod { until } => (None, Some(*until), None),
             Self::AccountDeactivated { deletion } => (None, *deletion, None),
+            Self::ChannelFull => (Some(CHANNEL_FULL.to_owned()), None, None),
             _ => (None, None, None),
         };
         ErrorBody {

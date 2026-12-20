@@ -1244,6 +1244,7 @@ impl Gateway {
                 channel_id,
                 false,
                 Moderated::default(),
+                None,
             )
             .await
     }
@@ -1251,7 +1252,9 @@ impl Gateway {
     /// [`Self::join_voice`] for a member a moderator may have muted or
     /// deafened (GEL-145), and with `take_over` moving the call here
     /// (GEL-304): every other socket of the account, on any API process,
-    /// loses its seat.
+    /// loses its seat. `limit` people at most (GEL-158): one more gets
+    /// [`ApiError::ChannelFull`] and stays where they sit.
+    #[allow(clippy::too_many_arguments)]
     pub async fn seat_voice(
         &self,
         id: ConnId,
@@ -1260,10 +1263,30 @@ impl Gateway {
         channel_id: Uuid,
         take_over: bool,
         moderated: Moderated,
+        limit: Option<i16>,
     ) -> Result<super::leases::VoiceJoin, ApiError> {
         self.voice
-            .join_voice(id, user_id, server_id, channel_id, take_over, moderated)
+            .join_voice(
+                id, user_id, server_id, channel_id, take_over, moderated, limit,
+            )
             .await
+    }
+
+    /// Whether `user_id` is in `channel_id` or fits in under its user
+    /// `limit` (GEL-158), so a media ticket is no way around it.
+    pub async fn voice_has_room(
+        &self,
+        user_id: Uuid,
+        channel_id: Uuid,
+        limit: i16,
+    ) -> Result<bool, ApiError> {
+        self.voice.has_room(user_id, channel_id, limit).await
+    }
+
+    /// Keeps a place in `channel_id` for `user_id` as long as a seat lease
+    /// lasts (GEL-158): a moderator moves them there, full or not.
+    pub async fn hold_voice_place(&self, user_id: Uuid, channel_id: Uuid) -> Result<(), ApiError> {
+        self.voice.hold_place(user_id, channel_id).await
     }
 
     /// The channels of `server_id` where `user_id` holds a voice seat, on

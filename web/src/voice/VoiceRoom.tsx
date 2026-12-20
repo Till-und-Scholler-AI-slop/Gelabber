@@ -25,6 +25,7 @@ import {
 
 import { useT } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
+import { auth as authCatalog } from "../i18n/catalogs/auth.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { can } from "../servers/permissions.ts";
 import { mayModerate } from "../servers/roles.ts";
@@ -100,6 +101,7 @@ import {
   type StageView,
 } from "./stageView.ts";
 import { useMediaSettings } from "./settings.ts";
+import { keptOut } from "./userLimit.ts";
 import { showsMuted } from "./voiceStore.ts";
 import { channelTalk, micLockHint, voicePolicy } from "./voicePolicy.ts";
 import { useWake } from "./useWake.ts";
@@ -145,10 +147,10 @@ export function VoiceRoom({
 }) {
   const t = useT(texts);
   const tr = useT(rolesCatalog);
+  const ta = useT(authCatalog);
   // A timeout (GEL-113) or a waiting period (GEL-157) says until when in
   // place of "Beitreten".
   const hold = useActiveHold(server);
-  const allowed = canJoinVoice(server) && !hold;
   const preview = usePreview(server.id) !== null;
   /** In a role preview: whether the role itself may join. */
   const roleJoins = preview && can(server, "join_voice");
@@ -168,6 +170,10 @@ export function VoiceRoom({
     voice.status === "joined" &&
     voice.serverId === server.id &&
     voice.channelId === channelId;
+  // Nor does a full channel offer it (GEL-158).
+  const channel = server.channels.find((c) => c.id === channelId);
+  const full = Boolean(channel && me && keptOut(server, channel, roster, me));
+  const allowed = canJoinVoice(server) && !hold && !full;
   const speakingUsers = useSpeakingUsers(server.id, channelId);
   const roomKey = `${server.id}/${channelId}`;
   const [testingMicrophone, setTestingMicrophone] = useState<string | null>(
@@ -584,7 +590,11 @@ export function VoiceRoom({
             </p>
           ) : (
             <p className="voice-room-muted voice-room-denied">
-              {hold ? holdSentence(hold) : t("room.noPermission")}
+              {hold
+                ? holdSentence(hold)
+                : full && canJoinVoice(server)
+                  ? ta("error.channelFull")
+                  : t("room.noPermission")}
             </p>
           )}
           {allowed || roleJoins ? (

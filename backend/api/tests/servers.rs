@@ -690,6 +690,89 @@ async fn invites_name_their_creator_even_after_they_left(pool: PgPool) {
     assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
 }
 
+/// GEL-158: the user limit and audio quality of a voice channel.
+#[sqlx::test]
+async fn a_voice_channel_takes_a_user_limit_and_an_audio_quality(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool).await;
+    let server = server_with_member(&mut owner, &mut member).await;
+    let id = id_of(&server);
+    let text = server["channels"][0]["id"].as_str().unwrap().to_owned();
+    let res = owner
+        .send(
+            Method::POST,
+            &format!("/api/servers/{id}/channels"),
+            Some(json!({ "name": "Lounge", "kind": "voice" })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(res.body["user_limit"], Value::Null);
+    assert_eq!(res.body["audio_quality"], "standard");
+    let path = format!("/api/channels/{}", res.body["id"].as_str().unwrap());
+
+    let change = json!({ "user_limit": 5, "audio_quality": "music" });
+    let res = member
+        .send(Method::PATCH, &path, Some(change.clone()))
+        .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    let res = owner.send(Method::PATCH, &path, Some(change)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["user_limit"], 5);
+    assert_eq!(res.body["audio_quality"], "music");
+    // A field left out stays, and 0 lifts the limit.
+    let res = owner
+        .send(Method::PATCH, &path, Some(json!({ "name": "Studio" })))
+        .await;
+    assert_eq!(res.body["user_limit"], 5, "{}", res.body);
+    let res = owner
+        .send(Method::PATCH, &path, Some(json!({ "user_limit": 0 })))
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["user_limit"], Value::Null);
+    assert_eq!(res.body["audio_quality"], "music");
+
+    for (path, body, field) in [
+        (&path, json!({ "user_limit": 100 }), "user_limit"),
+        (&path, json!({ "user_limit": -1 }), "user_limit"),
+        (&path, json!({ "audio_quality": "best" }), "audio_quality"),
+        (
+            &format!("/api/channels/{text}"),
+            json!({ "user_limit": 5 }),
+            "user_limit",
+        ),
+        (
+            &format!("/api/channels/{text}"),
+            json!({ "audio_quality": "high" }),
+            "audio_quality",
+        ),
+    ] {
+        let res = owner.send(Method::PATCH, path, Some(body)).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", res.body);
+        assert_eq!(res.body["fields"][field], "invalid");
+    }
+
+    let res = owner
+        .send(Method::GET, &format!("/api/servers/{id}/audit"), None)
+        .await;
+    let changes: Vec<&Value> = res.body["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["action"] == "channel.update")
+        .map(|entry| &entry["changes"])
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            &json!({ "user_limit": { "old": 5, "new": null } }),
+            &json!({ "name": { "old": "Lounge", "new": "Studio" } }),
+            &json!({
+                "user_limit": { "old": null, "new": 5 },
+                "audio_quality": { "old": "standard", "new": "music" },
+            }),
+        ]
+    );
+}
+
 #[sqlx::test]
 async fn categories_and_channels_crud_with_manage_channels(pool: PgPool) {
     let (mut owner, mut member) = two_users(pool).await;

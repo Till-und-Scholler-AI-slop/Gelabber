@@ -187,6 +187,7 @@ const server = {
     "create_invites",
   ],
   members: [],
+  channels: [],
 } as unknown as ServerDetail;
 /** The opening tag of the control with this name, or null. */
 function control(html: string, label: string): string | null {

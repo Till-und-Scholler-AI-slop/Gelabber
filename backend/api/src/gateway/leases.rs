@@ -71,16 +71,55 @@ pub(super) enum SeatExit {
 
 // All indexes are leases too. Reads atomically prune expired/missing seats;
 // no unbounded counter can survive an API crash or a partial join.
-const WRITE_SEAT: &str = r#"
+
+/// The Lua function `room_for` (GEL-158): whether `u` fits into a channel
+/// that takes `limit` people (0 for no limit). A person counts once, however
+/// many seats they hold, and so does a place held for someone (see
+/// [`HOLD_PLACE`]). Whoever is counted already fits.
+macro_rules! room_for {
+    () => {
+        r#"
 local now = redis.call('TIME')
-local expires = tonumber(now[1])*1000 + math.floor(tonumber(now[2])/1000) + tonumber(ARGV[2])
+local ms = tonumber(now[1])*1000 + math.floor(tonumber(now[2])/1000)
+local function room_for(u, limit, room, held)
+  if limit == 0 then return true end
+  local people = {}
+  local count = 0
+  local function add(person)
+    if not people[person] then people[person] = true; count = count + 1 end
+  end
+  for _, key in ipairs(redis.call('ZRANGEBYSCORE', room, '('..ms, '+inf')) do
+    local raw = redis.call('GET', key)
+    if raw then add(cjson.decode(raw).u) end
+  end
+  for _, person in ipairs(redis.call('ZRANGEBYSCORE', held, '('..ms, '+inf')) do
+    add(person)
+  end
+  return people[u] or count < limit
+end
+"#
+    };
+}
+const HAS_ROOM: &str = concat!(
+    room_for!(),
+    "return room_for(ARGV[1], tonumber(ARGV[2]), KEYS[1], KEYS[2]) and 1 or 0"
+);
+// Checks the user limit and takes the seat in one Redis turn: two people
+// never take the last place.
+const WRITE_SEAT: &str = concat!(
+    room_for!(),
+    r#"
+if not room_for(ARGV[3], tonumber(ARGV[4]), KEYS[2], KEYS[4]) then return 0 end
+redis.call('ZREM', KEYS[4], ARGV[3])
+local expires = ms + tonumber(ARGV[2])
 redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
 for i=2,3 do
   redis.call('ZADD', KEYS[i], expires, KEYS[1])
   redis.call('PEXPIRE', KEYS[i], tonumber(ARGV[2])*2)
 end
 return 1
-"#;
+"#
+);
 const READ_SEATS: &str = r#"
 local now = redis.call('TIME')
 local ms = tonumber(now[1])*1000 + math.floor(tonumber(now[2])/1000)
@@ -91,6 +130,17 @@ for _, key in ipairs(redis.call('ZRANGE', KEYS[1], 0, -1)) do
   if raw then table.insert(rows, raw) else redis.call('ZREM', KEYS[1], key) end
 end
 return rows
+"#;
+// A place in a voice channel (KEYS[1]) that counts as taken by ARGV[1] for
+// ARGV[2] ms without a seat (GEL-158): someone whose connection dropped, or
+// whom a moderator moves there.
+const HOLD_PLACE: &str = r#"
+local now = redis.call('TIME')
+local ms = tonumber(now[1])*1000 + math.floor(tonumber(now[2])/1000)
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ms)
+redis.call('ZADD', KEYS[1], ms + tonumber(ARGV[2]), ARGV[1])
+redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[2])*2)
+return 1
 "#;
 const DROP_SEAT: &str = r#"
 redis.call('DEL', KEYS[1])
@@ -206,6 +256,9 @@ fn seat_key(id: Uuid) -> String {
 fn room_key(c: Uuid) -> String {
     format!("gb:voice:channel:{c}")
 }
+fn held_key(c: Uuid) -> String {
+    format!("gb:voice:held:{c}")
+}
 fn server_key(s: Uuid) -> String {
     format!("gb:voice:server:{s}")
 }
@@ -247,6 +300,17 @@ impl VoiceRoster {
         c: Uuid,
         seat: &VoiceSeat,
     ) -> Result<(), ApiError> {
+        self.take_seat(u, c, seat, None).await
+    }
+    /// [`ApiError::ChannelFull`], and no seat, when `limit` other people are
+    /// in the channel (GEL-158).
+    async fn take_seat(
+        &self,
+        u: Uuid,
+        c: Uuid,
+        seat: &VoiceSeat,
+        limit: Option<i16>,
+    ) -> Result<(), ApiError> {
         let raw = encode(&SeatRecord {
             id: seat.id,
             u,
@@ -261,7 +325,8 @@ impl VoiceRoster {
             sd: seat.moderated.deafened,
         })?;
         let lease = self.lease_ms();
-        self.connections
+        let taken = self
+            .connections
             .with_conn(|mut conn| {
                 let raw = raw.clone();
                 async move {
@@ -269,11 +334,48 @@ impl VoiceRoster {
                         .key(seat_key(seat.id))
                         .key(room_key(c))
                         .key(server_key(seat.server_id))
+                        .key(held_key(c))
                         .arg(raw)
                         .arg(lease)
-                        .invoke_async::<i32>(&mut conn)
+                        .arg(u.to_string())
+                        .arg(limit.unwrap_or(0))
+                        .invoke_async::<bool>(&mut conn)
                         .await
                 }
+            })
+            .await
+            .map_err(redis_err)?;
+        if taken {
+            Ok(())
+        } else {
+            Err(ApiError::ChannelFull)
+        }
+    }
+    /// Whether `u` is in channel `c`, or fits in under its user limit.
+    pub(super) async fn has_room(&self, u: Uuid, c: Uuid, limit: i16) -> Result<bool, ApiError> {
+        self.connections
+            .with_conn(|mut conn| async move {
+                redis::Script::new(HAS_ROOM)
+                    .key(room_key(c))
+                    .key(held_key(c))
+                    .arg(u.to_string())
+                    .arg(limit)
+                    .invoke_async::<bool>(&mut conn)
+                    .await
+            })
+            .await
+            .map_err(redis_err)
+    }
+    pub(super) async fn hold_place(&self, u: Uuid, c: Uuid) -> Result<(), ApiError> {
+        let lease = self.lease_ms();
+        self.connections
+            .with_conn(|mut conn| async move {
+                redis::Script::new(HOLD_PLACE)
+                    .key(held_key(c))
+                    .arg(u.to_string())
+                    .arg(lease)
+                    .invoke_async::<i32>(&mut conn)
+                    .await
             })
             .await
             .map_err(redis_err)?;
@@ -343,6 +445,7 @@ impl VoiceRoster {
             .await
             .map_err(redis_err)
     }
+    #[allow(clippy::too_many_arguments)]
     pub async fn join_voice(
         &self,
         id: ConnId,
@@ -351,25 +454,9 @@ impl VoiceRoster {
         c: Uuid,
         take_over: bool,
         moderated: Moderated,
+        limit: Option<i16>,
     ) -> Result<VoiceJoin, ApiError> {
         let _guard = self.connections.inner.voice_ops.lock().await;
-        let old = {
-            let mut sockets = self.connections.inner.sockets.write().await;
-            let socket = sockets.get_mut(&id).ok_or(ApiError::Unauthenticated)?;
-            let rooms: Vec<_> = socket
-                .rooms
-                .keys()
-                .filter(|cid| **cid != c)
-                .copied()
-                .collect();
-            rooms
-                .into_iter()
-                .filter_map(|cid| socket.rooms.remove(&cid).map(|seat| (cid, seat)))
-                .collect::<Vec<_>>()
-        };
-        for (cid, seat) in old {
-            self.drop_seat(u, cid, seat, SeatExit::Leave).await?;
-        }
         let (seat, fresh) = {
             let mut sockets = self.connections.inner.sockets.write().await;
             let socket = sockets.get_mut(&id).ok_or(ApiError::Unauthenticated)?;
@@ -394,13 +481,28 @@ impl VoiceRoster {
         if seat.server_id != s {
             return Err(ApiError::NotFound);
         }
-        if let Err(err) = self.write_seat(id, u, c, &seat).await {
+        // Before the old seat goes: a full channel leaves the call as it is.
+        // The limit is for a new seat, not for one this socket keeps.
+        let limit = limit.filter(|_| fresh);
+        if let Err(err) = self.take_seat(u, c, &seat, limit).await {
             if let Some(socket) = self.connections.inner.sockets.write().await.get_mut(&id) {
                 socket.rooms.remove(&c);
             }
             return Err(err);
         }
         let result = async {
+            let old: Vec<_> = self
+                .connections
+                .inner
+                .sockets
+                .write()
+                .await
+                .get_mut(&id)
+                .map(|socket| socket.rooms.extract_if(|cid, _| *cid != c).collect())
+                .unwrap_or_default();
+            for (cid, seat) in old {
+                self.drop_seat(u, cid, seat, SeatExit::Leave).await?;
+            }
             let rows = self.records(room_key(c)).await?;
             // The rows include the seat just written; any other, this
             // user's other sockets too, was there before.
@@ -537,6 +639,10 @@ impl VoiceRoster {
         seat: VoiceSeat,
         exit: SeatExit,
     ) -> Result<(), ApiError> {
+        // Whoever dropped out finds their place again within a lease.
+        if matches!(exit, SeatExit::Disconnect) {
+            self.hold_place(u, c).await?;
+        }
         self.connections
             .with_conn(|mut conn| async move {
                 redis::Script::new(DROP_SEAT)

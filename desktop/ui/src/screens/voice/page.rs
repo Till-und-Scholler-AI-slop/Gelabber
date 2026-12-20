@@ -494,6 +494,8 @@ pub fn actions(ui: &mut Ui, app: &mut AppCtx, room: &Room, left: f32, top: f32) 
     } else {
         let why = if room.preview {
             texts::room_preview()
+        } else if room.full {
+            gelabber_i18n::auth::error_channel_full()
         } else {
             texts::room_no_permission()
         };

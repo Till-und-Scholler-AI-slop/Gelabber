@@ -50,6 +50,22 @@ export const servers = defineCatalog(
     "channel.savedAs": "Wird gespeichert als #{name}",
     "channel.categoryLabel": "Kategorie",
     "channel.noCategory": "Ohne Kategorie",
+    // GEL-158: what a voice channel allows.
+    "channel.userLimitLabel": "Benutzerlimit",
+    "channel.userLimitNone": "Kein Limit",
+    "channel.userLimitHint":
+      "1 bis 99 Personen, leer für kein Limit. Wer Mitglieder moderieren darf, kommt immer hinein.",
+    "channel.userLimitInvalid":
+      "Gib eine Zahl von 1 bis 99 ein oder lass das Feld leer.",
+    "channel.qualityLabel": "Audioqualität",
+    "channel.quality.standard": "Standard",
+    "channel.quality.high": "Hoch",
+    "channel.quality.music": "Musik",
+    "channel.qualityHint.standard": "Sprache mit bis zu 128 kbit/s.",
+    "channel.qualityHint.high":
+      "Sprache mit bis zu 192 kbit/s. Braucht mehr Bandbreite.",
+    "channel.qualityHint.music":
+      "Sprache mit bis zu 256 kbit/s. Braucht am meisten Bandbreite. Stereo sendet, wer in den eigenen Spracheinstellungen „Original / Musik“ wählt.",
     "channel.accessLabel": "Zugriff",
     "channel.accessHint":
       "Nur diese Rollen sehen den Kanal. Mit „Alle Mitglieder“ sieht ihn jeder auf dem Server.",
@@ -255,6 +271,21 @@ export const servers = defineCatalog(
     "channel.savedAs": "Will be saved as #{name}",
     "channel.categoryLabel": "Category",
     "channel.noCategory": "No category",
+    "channel.userLimitLabel": "User limit",
+    "channel.userLimitNone": "No limit",
+    "channel.userLimitHint":
+      "1 to 99 people, empty for no limit. Whoever may moderate members always gets in.",
+    "channel.userLimitInvalid":
+      "Enter a number from 1 to 99 or leave the field empty.",
+    "channel.qualityLabel": "Audio quality",
+    "channel.quality.standard": "Standard",
+    "channel.quality.high": "High",
+    "channel.quality.music": "Music",
+    "channel.qualityHint.standard": "Voice at up to 128 kbit/s.",
+    "channel.qualityHint.high":
+      "Voice at up to 192 kbit/s. Needs more bandwidth.",
+    "channel.qualityHint.music":
+      "Voice at up to 256 kbit/s. Needs the most bandwidth. Stereo is sent by those who choose “Original / Music” in their own voice settings.",
     "channel.accessLabel": "Access",
     "channel.accessHint":
       "Only these roles see the channel. With “All members” everyone on the server sees it.",

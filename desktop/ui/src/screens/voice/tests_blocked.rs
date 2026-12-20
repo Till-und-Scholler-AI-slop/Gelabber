@@ -1,5 +1,6 @@
-//! The question before joining a channel someone blocked is in (GEL-155),
-//! in the running app against the stand-in API.
+//! What a join says first: that someone blocked is in the channel (GEL-155)
+//! or that it is full (GEL-158), in the running app against the stand-in
+//! API.
 
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
@@ -82,4 +83,55 @@ fn a_join_to_someone_blocked_asks_first() {
     join(&mut h);
     wait_until(&mut h, "the join", |_| call.join_attempts() == 2);
     assert!(h.query_by_label(QUESTION).is_none());
+}
+
+/// GEL-158: a full channel offers no "Beitreten" and says why; with a place
+/// free again it joins.
+#[test]
+fn a_full_channel_is_not_joined() {
+    const FULL: &str = "Dieser Kanal ist voll.";
+    let _config = TempConfig::new("voice-full");
+    let api = FakeApi::with_gateway(true, |method, path, _| {
+        let mut reply = workspace(method, path)?;
+        if path == "/servers" || path == format!("/servers/{HOME}") {
+            let servers = match reply.body.as_array_mut() {
+                Some(list) => list.iter_mut().collect(),
+                None => vec![&mut reply.body],
+            };
+            for server in servers {
+                server["role"] = json!("member");
+                server["permissions"] = json!(["view_channels", "join_voice", "speak"]);
+                for ch in server
+                    .get_mut("channels")
+                    .and_then(serde_json::Value::as_array_mut)
+                    .into_iter()
+                    .flatten()
+                {
+                    if ch["id"] == LOUNGE {
+                        ch["user_limit"] = json!(1);
+                        ch["audio_quality"] = json!("standard");
+                    }
+                }
+            }
+        }
+        Some(reply)
+    });
+    let mut h = launcher(&api, &format!("/s/{HOME}/c/{LOUNGE}"));
+    wait_for_label(&mut h, "Beitreten");
+    let call = h.state_mut().app().expect("the app").call().clone();
+    call.count_joins_only();
+    let seats = |snap: serde_json::Value| {
+        api.gateway
+            .push(json!({"op": "sig", "t": "r", "s": HOME, "snap": snap}));
+    };
+    seats(json!([{"u": MAX, "c": LOUNGE}]));
+    wait_for_label(&mut h, FULL);
+    assert!(
+        h.query_by_role_and_label(Role::Button, "Beitreten")
+            .is_none()
+    );
+    seats(json!([]));
+    wait_for_label(&mut h, "Beitreten");
+    click_role(&mut h, Role::Button, "Beitreten");
+    wait_until(&mut h, "the join", |_| call.join_attempts() == 1);
 }

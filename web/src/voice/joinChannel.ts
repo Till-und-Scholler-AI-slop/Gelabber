@@ -8,6 +8,7 @@ import { blocksAuthor } from "../blocks/queries.ts";
 import { chooseAction, confirmAction } from "../components/confirm.ts";
 import { notify } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
+import { auth as authTexts } from "../i18n/catalogs/auth.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
 import { queryClient } from "../queryClient.ts";
 import { can } from "../servers/permissions.ts";
@@ -18,6 +19,7 @@ import type { Server } from "../servers/types.ts";
 import { useVoiceRoster } from "./roster.ts";
 import { seatElsewhere, type Seat } from "./seatElsewhere.ts";
 import { joinVoice } from "./session.ts";
+import { keptOut } from "./userLimit.ts";
 import { useVoice } from "./voiceStore.ts";
 
 type Membership = Pick<Server, "id" | "role" | "permissions">;
@@ -48,10 +50,11 @@ export function joinChannel(
 }
 
 /**
- * A join the user asked for. It asks first when someone the user blocks is
- * in the channel (GEL-155), then when the account sits in a voice channel
- * on another device (GEL-304): move the call here, join as well, or not at
- * all. `joined` runs once it joined. A rejoin nobody asked for (after a
+ * A join the user asked for. A full channel (GEL-158) only says so, and a
+ * running call stays where it is. Otherwise it asks first when someone the
+ * user blocks is in the channel (GEL-155), then when the account sits in a
+ * voice channel on another device (GEL-304): move the call here, join as
+ * well, or not at all. `joined` runs once it joined. A rejoin nobody asked for (after a
  * reload, a lost connection) calls `joinVoice` and never asks.
  */
 export function joinCall(input: CallInput, joined?: () => void): void {
@@ -86,13 +89,29 @@ function blockedInside(self: string, { serverId, channelId }: Seat): boolean {
 
 function offerJoin(input: CallInput, joined?: () => void): void {
   const self = useSession.getState().user?.id;
+  const server = self
+    ? readServer(queryClient, self, input.serverId)
+    : undefined;
   // A timeout (GEL-113) or a waiting period (GEL-157) in the server keeps
   // the user out of its calls: it says until when instead of joining.
-  const hold = self
-    ? activeHold(readServer(queryClient, self, input.serverId))
-    : null;
+  const hold = server ? activeHold(server) : null;
   if (hold) {
     notify(holdSentence(hold));
+    return;
+  }
+  const channel = server?.channels.find((c) => c.id === input.channelId);
+  if (
+    self &&
+    server &&
+    channel &&
+    keptOut(
+      server,
+      channel,
+      useVoiceRoster.getState().byServer[input.serverId] ?? {},
+      self,
+    )
+  ) {
+    notify(translate(authTexts, "error.channelFull"));
     return;
   }
   const asked = `${self}/${input.channelId}`;

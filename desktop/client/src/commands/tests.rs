@@ -387,6 +387,7 @@ fn a_blocked_server_is_marked_with_one_notice() {
     let blocked = || {
         client.on_gateway(GatewayEvent::Frame(ServerFrame::Err {
             e: "server_blocked".into(),
+            r: None,
             s: Some(server),
             c: None,
         }))
@@ -429,6 +430,7 @@ fn a_removal_notice_names_the_server() {
     let removed = |e: &str, server: u128| {
         client.on_gateway(GatewayEvent::Frame(ServerFrame::Err {
             e: e.into(),
+            r: None,
             s: Some(Uuid::from_u128(server)),
             c: None,
         }))

@@ -71,6 +71,18 @@ describe("capture and explicit bandwidth preferences", () => {
     useMediaSettings.getState().patch({ economyMode: false });
     expect(audioBitrate()).toBeNull();
   });
+  it("sends at the channel's audio quality, below it in economy mode, and original sound as ever (GEL-158)", () => {
+    const { patch } = useMediaSettings.getState();
+    const caps = () =>
+      (["standard", "high", "music"] as const).map((quality) =>
+        audioBitrate(useMediaSettings.getState(), quality),
+      );
+    expect(caps()).toEqual([null, 192_000, 256_000]);
+    patch({ processingMode: "original" });
+    expect(caps()).toEqual([null, null, null]);
+    patch({ economyMode: true });
+    expect(caps()).toEqual([64_000, 64_000, 64_000]);
+  });
   it("reads the custom upload limit field only once it holds a limit", () => {
     // Half-typed: kept as text, the stored limit and its mode stay.
     for (const text of ["", "0", "0.", "-", "abc"])

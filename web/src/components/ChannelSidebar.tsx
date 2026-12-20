@@ -39,10 +39,12 @@ import { useSpeaking } from "../voice/speaking.ts";
 import {
   EMPTY_LIVE,
   EMPTY_LIVE_PEOPLE,
+  EMPTY_OCCUPANCY,
   useVoiceRoster,
   type LiveMap,
 } from "../voice/roster.ts";
 import { liveSentence } from "../voice/roomSummary.ts";
+import { occupancyOf, type Occupancy } from "../voice/userLimit.ts";
 import { can, mayPauseJoins, seesChannels } from "../servers/permissions.ts";
 import { useHoldMenu } from "./useHoldMenu.ts";
 import { rowMenuKeys } from "./rowMenuTrigger.ts";
@@ -493,6 +495,7 @@ export function ChannelList({
   onChannelNotifications: (channel: Channel) => void;
 }) {
   const t = useT(shell);
+  const seats = useVoiceRoster((s) => s.byServer[server.id] ?? EMPTY_OCCUPANCY);
   const scrollRef = useRef<HTMLDivElement>(null);
   // The visible span of the list, for the bars at its edges.
   const [view, setView] = useState({ top: 0, bottom: 0 });
@@ -757,6 +760,7 @@ export function ChannelList({
                         server.members.find((member) => member.user_id === id)
                           ?.name ?? t("someone"),
                     )}
+                    occupancy={occupancyOf(row.channel, seats)}
                     manage={manageChannels}
                     coarse={touch}
                     stop={row.key === stop}
@@ -1204,6 +1208,7 @@ export function ChannelRow({
   active,
   inVoice,
   live,
+  occupancy,
   manage,
   coarse,
   stop,
@@ -1218,6 +1223,8 @@ export function ChannelRow({
   inVoice: boolean;
   /** Who is live in this voice channel. */
   live: readonly string[];
+  /** How full this voice channel is; `null` without a user limit. */
+  occupancy: Occupancy | null;
   manage: boolean;
   /** A touch screen: a long press instead of the hover actions. */
   coarse: boolean;
@@ -1252,8 +1259,10 @@ export function ChannelRow({
   const marks = trailingMarks({
     mention: badge.count > 0,
     live: live.length > 0,
+    seats: occupancy !== null,
     draft,
-    lock: Boolean(channel.limited),
+    // One lock a row: that of a full channel goes before.
+    lock: Boolean(channel.limited) && !occupancy?.full,
   });
   const body = (
     <>
@@ -1280,6 +1289,20 @@ export function ChannelRow({
         </span>
       ) : null}
       {bell.icon}
+      {occupancy ? (
+        <span className="channel-row-seats">
+          {occupancy.full ? <LockIcon size={12} /> : null}
+          <span aria-hidden="true">
+            {occupancy.people}/{occupancy.limit}
+          </span>
+          <span className="sr-only">
+            {t(occupancy.full ? "channel.seatsFull" : "channel.seats", {
+              people: occupancy.people,
+              limit: occupancy.limit,
+            })}
+          </span>
+        </span>
+      ) : null}
       <UnreadBadge channelId={channel.id} showDot={false} mention />
       {live.length > 0 ? (
         <span className="channel-row-live" title={liveSentence(live, false)}>
@@ -1359,7 +1382,12 @@ export function ChannelRow({
             [hintId, bell.describedBy].filter(Boolean).join(" ") || undefined
           }
           title={
-            inVoice ? t("channel.connected", { name: channel.name }) : undefined
+            [
+              inVoice && t("channel.connected", { name: channel.name }),
+              occupancy?.full && t("channel.full"),
+            ]
+              .filter(Boolean)
+              .join(" · ") || undefined
           }
           tabIndex={roving.tabIndex(0)}
           className="channel-row-link"

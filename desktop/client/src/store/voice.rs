@@ -1,8 +1,8 @@
 use super::{
-    RAIL_CALL_NAMES_MAX, RAIL_CALLS_MAX, RailCall, RailCallLine, State, VoiceOccupant,
+    Occupancy, RAIL_CALL_NAMES_MAX, RAIL_CALLS_MAX, RailCall, RailCallLine, State, VoiceOccupant,
     collation_key,
 };
-use crate::models::{SigFrame, SigKind, TrackKind, VoiceEntry};
+use crate::models::{Permission, SigFrame, SigKind, TrackKind, VoiceEntry};
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -217,6 +217,40 @@ impl State {
                 .iter()
                 .any(|(user, seat)| seat.channel_id == channel && self.blocks_user(*user))
         })
+    }
+
+    /// How many people are in the voice channel and how many it takes
+    /// (GEL-158, the web's `occupancyOf`); `None` without a user limit. A
+    /// lowered limit removes nobody: there may be more people in it.
+    pub fn occupancy(&self, server: Uuid, channel: Uuid) -> Option<Occupancy> {
+        let limit = self.channel(channel)?.user_limit?;
+        let people = self.voice.get(&server).map_or(0, |seats| {
+            seats
+                .values()
+                .filter(|seat| seat.channel_id == channel)
+                .count()
+        });
+        Some(Occupancy { people, limit })
+    }
+
+    /// Whether the limit keeps the user out of the voice channel (the web's
+    /// `keptOut`): not who is in it already, on another device too, nor who
+    /// may moderate members.
+    pub fn kept_out(&self, server: Uuid, channel: Uuid) -> bool {
+        let inside = self.me().is_some_and(|me| {
+            self.voice
+                .get(&server)
+                .and_then(|seats| seats.get(&me.id))
+                .is_some_and(|seat| seat.channel_id == channel)
+        });
+        let moderates = self
+            .raw_server(server)
+            .is_some_and(|v| v.can(Permission::ModerateMembers));
+        !inside
+            && !moderates
+            && self
+                .occupancy(server, channel)
+                .is_some_and(Occupancy::is_full)
     }
 
     /// Where the account sits in a voice channel on another device
