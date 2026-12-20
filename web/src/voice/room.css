@@ -416,6 +416,8 @@ html[data-kino] .app-shell-workspace .voice-session-dock {
   top: 6px;
   left: 6px;
 }
+/* A small picture has no room for the Live's speaker; its menu has the sound. */
+.voice-stage > .is-strip .voice-live-sound-action,
 .voice-stage > .is-strip .voice-video-sound {
   display: none;
 }
@@ -1721,6 +1723,18 @@ a.voice-session-link:hover > span {
 /* Anchored, the menu keeps one width; as a sheet it spans the screen. */
 .ui-popover.voice-share-menu {
   width: 320px;
+}
+/* A watched Live's menu: its sound, then the picture quality below a rule. */
+.voice-live-sound {
+  gap: 6px;
+}
+.voice-live-menu-title {
+  margin: 8px 0 4px;
+  padding: 10px 6px 0;
+  border-top: 1px solid var(--lr-border);
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
+  font-weight: 600;
 }
 /* The gear's quick settings: fields stacked, each volume as label, value
    and slider, the full dialog linked below a rule. */

@@ -113,6 +113,7 @@ import {
   type VoiceParticipant,
   type VoiceState,
 } from "./voiceStore.ts";
+import { useLiveVolumes } from "./liveVolume.ts";
 import { applySourceAudioChoice } from "./localSourceAudio.ts";
 import {
   applyScreenMode,
@@ -272,6 +273,10 @@ function ensureBound(): void {
   voice.unsubscribeVoicePlaces?.();
   voice.unsubscribeVoicePlaces = useVoicePlaces.subscribe(() =>
     voice.receivedAudio.applyUserVolumes(),
+  );
+  voice.unsubscribeLiveVolumes?.();
+  voice.unsubscribeLiveVolumes = useLiveVolumes.subscribe(() =>
+    voice.receivedAudio.applyLiveVolumes(),
   );
   onPushToTalkGate(applyLocalAudio);
   onPushToTalkKey(soundPushToTalk);
@@ -2032,6 +2037,7 @@ export function resetVoiceForTests(): void {
   onMediaSettingsChange(null);
   previous.unsubscribeUserVolumes?.();
   previous.unsubscribeVoicePlaces?.();
+  previous.unsubscribeLiveVolumes?.();
   previous.unsubscribePushToTalk?.();
   previous.unsubscribeFilterRetry?.();
   previous.unsubscribeVoicePolicy?.();

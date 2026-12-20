@@ -237,9 +237,9 @@
   min-height: 0;
   border-radius: var(--lr-radius);
 }
-/* The picture's own actions ("Bildqualität", "Nicht mehr zuschauen") as on
-   a small picture in the stage's row (room.css `.is-strip`), in its bottom
-   right corner, away from the bar's "Ausblenden". */
+/* The picture's own actions ("Ton und Bild", "Nicht mehr zuschauen", "Ton
+   aus") as on a small picture in the stage's row (room.css `.is-strip`),
+   in its bottom right corner, away from the bar's "Ausblenden". */
 .live-float .voice-video-actions {
   top: auto;
   right: 4px;

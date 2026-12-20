@@ -1,7 +1,8 @@
-// GEL-32: "Bildqualität" on someone else's Live. A viewer on a weak
-// download chooses for itself whether the Live keeps sharp text (the frame
-// rate drops first) or stays smooth (the resolution drops first); "Wie
-// gesendet" follows the owner's "Text scharf halten". Holds for this call.
+// "Ton und Bild" on someone else's Live: its volume and mute (GEL-215), then
+// "Bildqualität" (GEL-32). There a viewer on a weak download chooses for
+// itself whether the Live keeps sharp text (the frame rate drops first) or
+// stays smooth (the resolution drops first); "Wie gesendet" follows the
+// owner's "Text scharf halten". The quality holds for this call.
 
 import { useRef, useState, type KeyboardEvent } from "react";
 
@@ -10,6 +11,7 @@ import { IconButton } from "../components/ui/IconButton.tsx";
 import { Popover } from "../components/ui/Popover.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
+import { LiveSoundSettings } from "./LiveSound.tsx";
 import { setLiveViewMode, useVoice, type LiveViewMode } from "./session.ts";
 import "./room.css";
 
@@ -23,7 +25,7 @@ const CHOICES = [
   hint: string;
 }[];
 
-/** The quality button on a watched Live: an icon on the tile, a labelled
+/** The menu's button on a watched Live: an icon on the tile, a labelled
  * button in the fullscreen strip. */
 export function LiveViewMenu({
   userId,
@@ -45,7 +47,7 @@ export function LiveViewMenu({
         <button
           ref={anchor}
           type="button"
-          aria-haspopup="menu"
+          aria-haspopup="dialog"
           aria-expanded={open}
           className="voice-watch-button"
           onClick={toggle}
@@ -58,7 +60,7 @@ export function LiveViewMenu({
           ref={anchor}
           size="sm"
           label={t("view.label")}
-          aria-haspopup="menu"
+          aria-haspopup="dialog"
           aria-expanded={open}
           icon={<GearIcon size={16} />}
           onClick={toggle}
@@ -70,11 +72,23 @@ export function LiveViewMenu({
         onClose={() => setOpen(false)}
         anchor={anchor}
         label={t("view.menuLabel", { name })}
-        role="menu"
         placement={strip ? "top-end" : "bottom-end"}
         className="voice-share-menu"
       >
-        <div role="none" className="voice-menu" onKeyDown={walkRadios}>
+        <div
+          role="group"
+          aria-label={t("liveSound.title")}
+          className="voice-quick voice-live-sound"
+        >
+          <LiveSoundSettings owner={userId} />
+        </div>
+        <h3 className="voice-live-menu-title">{t("view.quality")}</h3>
+        <div
+          role="menu"
+          aria-label={t("view.quality")}
+          className="voice-menu"
+          onKeyDown={walkRadios}
+        >
           {CHOICES.map((choice) => (
             <button
               key={choice.label}

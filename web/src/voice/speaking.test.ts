@@ -21,13 +21,14 @@ vi.mock("./session.ts", async () => {
       deafened: false,
       mic: "live",
       participants: {} as Record<string, unknown>,
+      sourceSubscriptions: {} as Record<string, { s?: boolean }>,
     })),
     voiceMicrophones: () => fixture.microphones,
   };
 });
 
 import { useVoice } from "./session.ts";
-import { useMediaSettings } from "./settings.ts";
+import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
 import {
   SILENT_MIC_BACK_MS,
   SILENT_MIC_LEVEL,
@@ -160,6 +161,7 @@ describe("watchSpeaking", () => {
       deafened: false,
       mic: "live",
       participants: { self: {} },
+      sourceSubscriptions: {},
     } as never);
   });
   afterEach(() => {
@@ -186,6 +188,26 @@ describe("watchSpeaking", () => {
     expect(useSpeakingStore.getState().users).toEqual({ u1: true });
     await vi.advanceTimersByTimeAsync(SPEAKING_HOLD_MS + 100);
     expect(useSpeakingStore.getState().users).toEqual({});
+  });
+
+  it("listens on a hidden page only while a watched Live goes down for it (GEL-215)", async () => {
+    vi.stubGlobal("document", { visibilityState: "hidden" });
+    try {
+      fixture.microphones.received = [remote("u1", () => 0.3)];
+      stop = watchSpeaking();
+      join();
+      await poll();
+      expect(useSpeakingStore.getState().users).toEqual({});
+      useMediaSettings.getState().patch({ liveDucking: true });
+      await poll();
+      expect(useSpeakingStore.getState().users).toEqual({});
+      join({ sourceSubscriptions: { u1: { s: true } } });
+      await poll();
+      expect(useSpeakingStore.getState().users).toEqual({ u1: true });
+    } finally {
+      vi.unstubAllGlobals();
+      resetMediaSettingsForTests();
+    }
   });
 
   it("ignores paused consumers and quiet rooms", async () => {

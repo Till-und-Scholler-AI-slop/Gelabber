@@ -65,6 +65,7 @@ import {
   useVoiceDiagnostics,
 } from "./diagnostics.ts";
 import { videoBitrateCeiling } from "./videoLimits.ts";
+import { resetLiveVolumesForTests, useLiveVolumes } from "./liveVolume.ts";
 import { resetUserVolumesForTests, useUserVolumes } from "./userVolume.ts";
 import { QUIET_MS } from "./testTiming.ts";
 import { LOST_SEAT_BUDGET_MS, MEDIA_REQUEST_DEADLINE_MS } from "./mediaPeer.ts";
@@ -4518,6 +4519,7 @@ describe("authoritative mediasoup session lifecycle", () => {
     resetVoiceRoster();
     resetMediaSettingsForTests();
     resetUserVolumesForTests();
+    resetLiveVolumesForTests();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     vi.useRealTimers();
@@ -5000,6 +5002,40 @@ describe("authoritative mediasoup session lifecycle", () => {
     expect(
       elements.filter((candidate) => candidate.srcObject === audio.stream),
     ).toHaveLength(1);
+  });
+  it("sets one Live's sound alone and lowers all Lives without touching voices (GEL-215)", async () => {
+    const elements = playback();
+    const env = await joined();
+    const seat = env.peers[0]!;
+    const of = (source: { stream: MediaStream }) =>
+      elements.find((el) => el.srcObject === source.stream)!;
+    const voice = of(seat.receive("u-bob", "a", fakeStream("voice")));
+    const watched = (owner: string) => {
+      const audio = seat.receive(owner, "sa", fakeStream(`${owner}-live`));
+      seat.receive(owner, "s", fakeVideoStream(`${owner}-picture`));
+      toggleSourceWatch(owner, "s");
+      return of(audio);
+    };
+    const bob = watched("u-bob");
+    const cara = watched("u-cara");
+    useMediaSettings
+      .getState()
+      .patch({ sourceAudioVolume: 0.5, outputVolume: 0.8 });
+
+    useLiveVolumes.getState().setVolume("u-bob", 1.6);
+    expect(bob.volume).toBeCloseTo(0.8);
+    expect(cara.volume).toBeCloseTo(0.5);
+
+    useLiveVolumes.getState().setMuted("u-bob", true);
+    expect([bob.muted, cara.muted, voice.muted]).toEqual([true, false, false]);
+    useLiveVolumes.getState().setMuted("u-bob", false);
+
+    useLiveVolumes.setState({ ducking: 0.25 });
+    expect(bob.volume).toBeCloseTo(0.2);
+    expect(cara.volume).toBeCloseTo(0.125);
+    expect(voice.volume).toBeCloseTo(0.8);
+    useLiveVolumes.setState({ ducking: 1 });
+    expect(bob.volume).toBeCloseTo(0.8);
   });
   it("plays each participant at their own volume, mutes locally and lets Deafen win", async () => {
     const elements = playback();

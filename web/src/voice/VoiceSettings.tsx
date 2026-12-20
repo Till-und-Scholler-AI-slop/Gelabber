@@ -33,6 +33,7 @@ import { common } from "../i18n/catalogs/common.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
 import { formatNumber } from "../i18n/format.ts";
 import { Button } from "../components/ui/Button.tsx";
+import { ChipGroup } from "../components/ui/ChipGroup.tsx";
 import { Input } from "../components/ui/Input.tsx";
 import { RadioCard } from "../components/ui/RadioCard.tsx";
 import { Select as UiSelect } from "../components/ui/Select.tsx";
@@ -55,6 +56,8 @@ import {
   asCameraBackground,
   CAMERA_BACKGROUNDS,
   type DeviceOption,
+  DUCKING_STRENGTHS,
+  type DuckingStrength,
   type StreamApply,
   type StreamKind,
   type StreamProfileId,
@@ -279,6 +282,34 @@ export function MediaSettingsForm({
               onChange={(sourceAudioMuted) =>
                 settings.patch({ sourceAudioMuted })
               }
+            />
+          </SettingRow>
+          <SettingRow label={t("output.ducking")} htmlFor="live-ducking">
+            <SwitchLine
+              id="live-ducking"
+              checked={settings.liveDucking}
+              onChange={(liveDucking) => settings.patch({ liveDucking })}
+            >
+              {t("output.duckingHint")}
+            </SwitchLine>
+            <ChipGroup<DuckingStrength>
+              label={t("output.duckingStrength")}
+              options={DUCKING_STRENGTHS.map((value) => ({
+                value,
+                label: t(`output.ducking.${value}`),
+                disabled: !settings.liveDucking,
+              }))}
+              value={settings.liveDuckingStrength}
+              onChange={(liveDuckingStrength) =>
+                settings.patch({ liveDuckingStrength })
+              }
+            />
+            <Toggle
+              id="live-ducking-own"
+              label={t("output.duckingOwn")}
+              checked={settings.liveDuckingOwn}
+              disabled={!settings.liveDucking}
+              onChange={(liveDuckingOwn) => settings.patch({ liveDuckingOwn })}
             />
           </SettingRow>
           <SettingRow label={t("output.spatial")} htmlFor="spatial-audio">
