@@ -2,7 +2,7 @@
 //! event has its own small gesture from a few voices, rendered in code with
 //! seeded noise so each render is the same sound.
 
-use crate::Sound;
+use crate::{Sound, SoundGroup};
 
 /// One cue of the web's set (`CueName`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -24,6 +24,8 @@ pub(crate) enum Cue {
     ViewerLeave,
     CameraOn,
     CameraOff,
+    PttOn,
+    PttOff,
 }
 
 impl Cue {
@@ -46,6 +48,8 @@ impl Cue {
             Sound::Message => Self::Message,
             Sound::ViewerJoin => Self::ViewerJoin,
             Sound::ViewerLeave => Self::ViewerLeave,
+            Sound::PttOn => Self::PttOn,
+            Sound::PttOff => Self::PttOff,
         }
     }
 
@@ -66,7 +70,29 @@ impl Cue {
             Self::ViewerLeave => 0.15,
             Self::CameraOn => 0.24,
             Self::CameraOff => 0.22,
+            Self::PttOn | Self::PttOff => 0.12,
         }
+    }
+
+    /// The switch it hangs on beneath the call sounds' main one
+    /// (`CALL_SOUND_GROUP`); a message is no call sound.
+    pub(crate) fn group(self) -> Option<SoundGroup> {
+        Some(match self {
+            Self::JoinSelf | Self::JoinOther | Self::LeaveSelf | Self::LeaveOther => {
+                SoundGroup::Presence
+            }
+            Self::MuteSelf
+            | Self::UnmuteSelf
+            | Self::Deafen
+            | Self::Undeafen
+            | Self::CameraOn
+            | Self::CameraOff => SoundGroup::Controls,
+            Self::MuteOther | Self::UnmuteOther => SoundGroup::OtherMute,
+            Self::LiveStart | Self::LiveEnd => SoundGroup::Live,
+            Self::ViewerJoin | Self::ViewerLeave => SoundGroup::Viewers,
+            Self::PttOn | Self::PttOff => SoundGroup::Ptt,
+            Self::Message => return None,
+        })
     }
 
     /// The tones sit below 3.5 kHz and come out of 24 kHz unchanged; the
@@ -593,6 +619,8 @@ fn recipe(cue: Cue, out: &mut [f32], v: &Voices) {
             v.whoosh(out, 0.0, 0.12, 1800.0, 500.0, 0.22);
             v.tick(out, 0.1, 1600.0, 0.6, 23);
         }
+        Cue::PttOn => v.bubble(out, 0.0, 300.0, 420.0, 0.02, 1.0),
+        Cue::PttOff => v.bubble(out, 0.0, 380.0, 270.0, 0.018, 1.0),
     }
 }
 
@@ -669,7 +697,7 @@ pub(crate) fn wave(samples: &[f32], rate: u32, volume: f64) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    const ALL: [Cue; 17] = [
+    const ALL: [Cue; 19] = [
         Cue::JoinSelf,
         Cue::JoinOther,
         Cue::LeaveOther,
@@ -687,6 +715,8 @@ mod tests {
         Cue::ViewerLeave,
         Cue::CameraOn,
         Cue::CameraOff,
+        Cue::PttOn,
+        Cue::PttOff,
     ];
 
     #[test]
@@ -725,6 +755,8 @@ mod tests {
             (Cue::CameraOn, 48_000, 10_459, -8.140002, 0.00000521),
             (Cue::LiveEnd, 24_000, 38_400, -12.112664, 0.05399635),
             (Cue::Deafen, 24_000, 13_766, 131.360782, 0.17615585),
+            (Cue::PttOn, 24_000, 2_690, 47.423480, 0.01510373),
+            (Cue::PttOff, 24_000, 2_745, 121.388378, 0.01210668),
         ];
         for (cue, rate, len, sum, at_1000) in cases {
             let samples = render(cue, rate);
@@ -742,6 +774,15 @@ mod tests {
                 (f64::from(samples[1000]) - at_1000).abs() < 1e-7,
                 "{cue:?} sample"
             );
+        }
+    }
+
+    /// Push-to-talk sounds with every sentence.
+    #[test]
+    fn push_to_talk_is_shorter_than_120_ms() {
+        for cue in [Cue::PttOn, Cue::PttOff] {
+            let seconds = render(cue, cue.rate()).len() as f64 / f64::from(cue.rate());
+            assert!(seconds < 0.12, "{cue:?} takes {seconds} s");
         }
     }
 

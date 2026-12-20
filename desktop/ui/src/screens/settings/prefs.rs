@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use egui::{Context, Id};
+use gelabber_call::{SoundGroup, SoundGroups};
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
@@ -125,7 +126,8 @@ pub struct Prefs {
     pub video_upload_limit: f64,
     pub call_sounds: bool,
     pub call_sound_volume: f64,
-    pub other_mute_sounds: bool,
+    /// Which of them, while `call_sounds` is on (GEL-175).
+    pub call_sound_groups: SoundGroups,
     pub message_toasts: bool,
     /// A new message of a voice channel's closed chat shows over the stage
     /// for a moment (GEL-211).
@@ -217,7 +219,7 @@ impl Default for Prefs {
             video_upload_limit: 0.0,
             call_sounds: true,
             call_sound_volume: 0.35,
-            other_mute_sounds: true,
+            call_sound_groups: SoundGroups::default(),
             message_toasts: true,
             voice_chat_preview: true,
             // The desktop app announces messages from the start, as chat
@@ -248,6 +250,25 @@ impl Default for Prefs {
             search_conversation_only: false,
         }
     }
+}
+
+/// `storedCallSoundGroups`: a group that is not stored is on. Up to v0.24
+/// the only one was `otherMuteSounds`, which names its group until the first
+/// save.
+fn stored_sound_groups(v: &Value) -> SoundGroups {
+    let on = |value: Option<&Value>| value.and_then(Value::as_bool);
+    let mut groups = SoundGroups::default();
+    groups.set(
+        SoundGroup::OtherMute,
+        on(v.get("otherMuteSounds")).unwrap_or(true),
+    );
+    let kept = v.get("callSoundGroups");
+    for group in SoundGroup::ALL {
+        if let Some(on) = on(kept.and_then(|kept| kept.get(group.key()))) {
+            groups.set(group, on);
+        }
+    }
+    groups
 }
 
 impl Prefs {
@@ -303,7 +324,7 @@ impl Prefs {
             video_upload_limit: n("videoUploadLimit", 0.0).max(0.0),
             call_sounds: b("callSounds", d.call_sounds),
             call_sound_volume: n("callSoundVolume", d.call_sound_volume).clamp(0.0, 1.0),
-            other_mute_sounds: b("otherMuteSounds", d.other_mute_sounds),
+            call_sound_groups: stored_sound_groups(v),
             message_toasts: b("messageToasts", d.message_toasts),
             voice_chat_preview: b("voiceChatPreview", d.voice_chat_preview),
             desktop_notify: b("desktopNotify", d.desktop_notify),
@@ -399,7 +420,14 @@ impl Prefs {
         put("videoUploadLimit", json!(self.video_upload_limit));
         put("callSounds", json!(self.call_sounds));
         put("callSoundVolume", json!(self.call_sound_volume));
-        put("otherMuteSounds", json!(self.other_mute_sounds));
+        let groups: Map<String, Value> = SoundGroup::ALL
+            .into_iter()
+            .map(|group| {
+                let on = self.call_sound_groups.hears(group);
+                (group.key().to_owned(), json!(on))
+            })
+            .collect();
+        put("callSoundGroups", Value::Object(groups));
         put("messageToasts", json!(self.message_toasts));
         put("voiceChatPreview", json!(self.voice_chat_preview));
         put("desktopNotify", json!(self.desktop_notify));
@@ -630,6 +658,28 @@ mod tests {
         assert!(!partial.search_conversation_only);
         assert!(!partial.emoticons);
         assert_eq!(partial.spoilers, Spoilers::Click);
+    }
+
+    /// GEL-175: the switch of the others' mute that v0.24 stored names its
+    /// group until the groups are stored, each on its own.
+    #[test]
+    fn the_call_sound_groups_keep_the_old_switch() {
+        let read = |v: Value| Prefs::from_json(&v);
+        let only_off = |off: SoundGroup| {
+            let mut groups = SoundGroups::default();
+            groups.set(off, false);
+            groups
+        };
+        assert_eq!(read(json!({})).call_sound_groups, SoundGroups::default());
+        let old = read(json!({"callSounds": false, "otherMuteSounds": false}));
+        assert!(!old.call_sounds);
+        assert_eq!(old.call_sound_groups, only_off(SoundGroup::OtherMute));
+        assert_eq!(read(old.to_json()), old);
+        let since = json!({
+            "otherMuteSounds": false,
+            "callSoundGroups": {"otherMute": true, "ptt": false, "live": "no"},
+        });
+        assert_eq!(read(since).call_sound_groups, only_off(SoundGroup::Ptt));
     }
 
     /// GEL-161: a stored list reads sorted and without repeats; what is not

@@ -9,7 +9,70 @@ use std::collections::HashMap;
 
 use parking_lot::Mutex;
 
+use crate::Sound;
 use crate::synth::{self, Cue};
+
+/// The groups of call sounds, each with a switch of its own beneath the
+/// main one (web/src/voice/callSoundGroups.ts), in the settings' order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SoundGroup {
+    Presence,
+    Controls,
+    OtherMute,
+    Live,
+    Viewers,
+    Ptt,
+}
+
+impl SoundGroup {
+    pub const ALL: [Self; 6] = [
+        Self::Presence,
+        Self::Controls,
+        Self::OtherMute,
+        Self::Live,
+        Self::Viewers,
+        Self::Ptt,
+    ];
+
+    /// Its name in the stored settings (`CallSoundGroup`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Presence => "presence",
+            Self::Controls => "controls",
+            Self::OtherMute => "otherMute",
+            Self::Live => "live",
+            Self::Viewers => "viewers",
+            Self::Ptt => "ptt",
+        }
+    }
+
+    /// Its sounds, in the settings' order (`soundsOf`).
+    pub fn sounds(self) -> impl Iterator<Item = Sound> {
+        Sound::ALL
+            .into_iter()
+            .filter(move |sound| Cue::of(*sound).group() == Some(self))
+    }
+}
+
+/// Which groups are heard; all until switched off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SoundGroups([bool; SoundGroup::ALL.len()]);
+
+impl Default for SoundGroups {
+    fn default() -> Self {
+        Self([true; SoundGroup::ALL.len()])
+    }
+}
+
+impl SoundGroups {
+    pub fn hears(self, group: SoundGroup) -> bool {
+        self.0[group as usize]
+    }
+
+    pub fn set(&mut self, group: SoundGroup, on: bool) {
+        self.0[group as usize] = on;
+    }
+}
 
 /// What decides whether and how loud a cue plays (`MediaSettings`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -17,7 +80,7 @@ pub(crate) struct SoundSettings {
     pub enabled: bool,
     pub volume: f64,
     pub output_volume: f64,
-    pub other_mute: bool,
+    pub groups: SoundGroups,
 }
 
 /// `wanted` in callSounds.ts.
@@ -25,7 +88,7 @@ pub(crate) fn wanted(settings: SoundSettings, cue: Cue) -> bool {
     settings.enabled
         && settings.volume > 0.0
         && settings.output_volume > 0.0
-        && (settings.other_mute || !matches!(cue, Cue::MuteOther | Cue::UnmuteOther))
+        && cue.group().is_none_or(|group| settings.groups.hears(group))
 }
 
 /// The element volume of the web: the cue volume times the output volume,
@@ -682,24 +745,52 @@ mod tests {
             enabled: true,
             volume: 0.5,
             output_volume: 1.0,
-            other_mute: false,
+            groups: SoundGroups::default(),
+        }
+    }
+
+    /// The web's table is the same (callSounds.test.ts).
+    #[test]
+    fn each_call_sound_is_in_one_group() {
+        use Sound::*;
+        let table = SoundGroup::ALL.map(|g| (g.key(), g.sounds().collect::<Vec<_>>()));
+        assert_eq!(
+            table,
+            [
+                ("presence", vec![JoinSelf, JoinOther, LeaveSelf, LeaveOther]),
+                (
+                    "controls",
+                    vec![Mute, Unmute, Deafen, Undeafen, CameraOn, CameraOff]
+                ),
+                ("otherMute", vec![OtherMute, OtherUnmute]),
+                ("live", vec![LiveStart, LiveEnd]),
+                ("viewers", vec![ViewerJoin, ViewerLeave]),
+                ("ptt", vec![PttOn, PttOff]),
+            ]
+        );
+    }
+
+    #[test]
+    fn each_group_has_a_switch_of_its_own() {
+        for off in SoundGroup::ALL {
+            let mut settings = on();
+            settings.groups.set(off, false);
+            for group in SoundGroup::ALL {
+                for sound in group.sounds() {
+                    assert_eq!(
+                        wanted(settings, Cue::of(sound)),
+                        group != off,
+                        "{sound:?} without {off:?}"
+                    );
+                }
+            }
+            assert!(wanted(settings, Cue::Message));
         }
     }
 
     #[test]
     fn sounds_follow_the_switches() {
         assert!(wanted(on(), Cue::JoinSelf));
-        assert!(
-            !wanted(on(), Cue::MuteOther),
-            "others' mute needs its switch"
-        );
-        assert!(wanted(
-            SoundSettings {
-                other_mute: true,
-                ..on()
-            },
-            Cue::UnmuteOther
-        ));
         assert!(!wanted(
             SoundSettings {
                 output_volume: 0.0,

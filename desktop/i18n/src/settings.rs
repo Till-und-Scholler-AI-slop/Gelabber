@@ -214,13 +214,11 @@ crate::strings! {
     media_output_live_float_hint = "Ein Live, dem du zuschaust, bleibt in einer Ecke sichtbar, während du woanders liest und schreibst."
         | "A Live you watch stays in view in a corner while you read and write elsewhere.";
     media_output_call_sounds = "Signaltöne" | "Call sounds";
-    media_output_call_sounds_hint = "Töne für Beitreten, Verlassen, Stumm, Taub, Kamera und Live."
-        | "Sounds for join, leave, mute, deafen, camera and Live.";
-    media_output_other_mute_sounds = "Töne, wenn andere sich stumm schalten" | "Sounds when others mute";
+    media_output_call_sounds_hint = "Unten wählst du, welche Töne du im Anruf hörst."
+        | "Choose below which sounds you hear in a call.";
     media_output_call_sound_volume = "Lautstärke der Signaltöne" | "Call sound volume";
     media_output_call_sound_volume_hint = "Nutzt die Wiedergabelautstärke. Signaltöne spielen auf dem gewählten Ausgabegerät."
         | "Uses the playback volume. Call sounds play on the chosen output device.";
-    media_output_test_sound = "Testton abspielen" | "Play test sound";
     /// The link to Settings › Notifications under the call sounds (GEL-247).
     media_output_message_sound_link = "Der Ton für Nachrichten steht unter Benachrichtigungen"
         | "Message sound is under Notifications";

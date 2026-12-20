@@ -4,12 +4,14 @@
 //! [`super::prefs`]; the device lists show the system default until the
 //! native media core reports devices.
 
-use egui::{Color32, Id, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
-use gelabber_i18n::{Locale, Text, settings as texts};
+use egui::{Color32, Id, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Widget, pos2, vec2};
+use gelabber_call::{Sound, SoundGroup, SoundGroups};
+use gelabber_i18n::{Locale, Text, settings as texts, voice_settings as voice_texts};
 
 use super::controls;
 use super::prefs::{self, Prefs};
 use crate::app::AppCtx;
+use crate::icons::Icon;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::{Button, Switch, eased};
@@ -364,7 +366,11 @@ fn toggle(ui: &mut Ui, id: &str, label: &str, on: &mut bool, disabled: bool) -> 
     );
     let mut value = *on;
     let mut changed = controls::place(ui, UiBuilder::new().max_rect(sw).id_salt(id), |ui| {
-        ui.add(Switch::new(&mut value).disabled(disabled)).changed()
+        let switch = ui.add(Switch::new(&mut value).disabled(disabled));
+        switch.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::Switch, !disabled, value, label)
+        });
+        switch.changed()
     });
     if response.clicked() && !disabled && !changed {
         value = !value;
@@ -866,14 +872,6 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             );
             gap(ui);
             let off = !p.call_sounds;
-            toggle(
-                ui,
-                "other-mute-sounds",
-                texts::media_output_other_mute_sounds(),
-                &mut p.other_mute_sounds,
-                off,
-            );
-            gap(ui);
             controls::paint(
                 ui,
                 ui.cursor().min,
@@ -896,14 +894,11 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 off,
             );
             gap(ui);
-            let silent = off || p.call_sound_volume == 0.0 || p.output_volume == 0.0;
-            // `VoiceSettings.tsx`: the test tone is the own join's cue.
-            if controls::row(ui, 0.0, 36.0, |ui| {
-                button(ui, texts::media_output_test_sound(), false, silent)
-            }) {
-                app.call.play_sound(gelabber_call::Sound::JoinSelf);
+            let silent = p.call_sound_volume == 0.0 || p.output_volume == 0.0;
+            for group in SoundGroup::ALL {
+                call_sound_group(ui, app, &mut p.call_sound_groups, group, off, silent);
+                gap(ui);
             }
-            gap(ui);
             // The message cue is chosen with the notifications (GEL-247).
             if controls::link_line(
                 ui,
@@ -918,6 +913,77 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     });
     if p != before {
         prefs::update(&ctx, |x| *x = p);
+    }
+}
+
+/// A group of call sounds: its switch, and a button for each sound that
+/// plays it whatever the switches say (voice/CallSoundSettings.tsx).
+fn call_sound_group(
+    ui: &mut Ui,
+    app: &AppCtx,
+    groups: &mut SoundGroups,
+    group: SoundGroup,
+    off: bool,
+    silent: bool,
+) {
+    let mut on = groups.hears(group);
+    let id = format!("call-sounds-{}", group.key());
+    if toggle(ui, &id, sound_group_label(group), &mut on, off) {
+        groups.set(group, on);
+    }
+    let accent = Theme::of(ui.ctx()).c.accent_text;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        for sound in group.sounds() {
+            let label = sound_label(sound);
+            let play = Button::new(label)
+                .name(&voice_texts::call_sounds_play(label))
+                .icon(Icon::Play)
+                .small()
+                .height(36.0)
+                .text_color(accent)
+                .disabled(silent)
+                .ui(ui);
+            if play.clicked() {
+                app.call.preview_sound(sound);
+            }
+        }
+    });
+}
+
+fn sound_group_label(group: SoundGroup) -> &'static str {
+    match group {
+        SoundGroup::Presence => voice_texts::call_sounds_presence(),
+        SoundGroup::Controls => voice_texts::call_sounds_controls(),
+        SoundGroup::OtherMute => voice_texts::call_sounds_other_mute(),
+        SoundGroup::Live => voice_texts::call_sounds_live(),
+        SoundGroup::Viewers => voice_texts::call_sounds_viewers(),
+        SoundGroup::Ptt => voice_texts::call_sounds_ptt(),
+    }
+}
+
+fn sound_label(sound: Sound) -> &'static str {
+    match sound {
+        Sound::JoinSelf => voice_texts::call_sounds_join_self(),
+        Sound::JoinOther => voice_texts::call_sounds_join_other(),
+        Sound::LeaveSelf => voice_texts::call_sounds_leave_self(),
+        Sound::LeaveOther => voice_texts::call_sounds_leave_other(),
+        Sound::Mute => voice_texts::call_sounds_mute_self(),
+        Sound::Unmute => voice_texts::call_sounds_unmute_self(),
+        Sound::Deafen => voice_texts::call_sounds_deafen(),
+        Sound::Undeafen => voice_texts::call_sounds_undeafen(),
+        Sound::CameraOn => voice_texts::call_sounds_camera_on(),
+        Sound::CameraOff => voice_texts::call_sounds_camera_off(),
+        Sound::OtherMute => voice_texts::call_sounds_mute_other(),
+        Sound::OtherUnmute => voice_texts::call_sounds_unmute_other(),
+        Sound::LiveStart => voice_texts::call_sounds_live_start(),
+        Sound::LiveEnd => voice_texts::call_sounds_live_end(),
+        Sound::ViewerJoin => voice_texts::call_sounds_viewer_join(),
+        Sound::ViewerLeave => voice_texts::call_sounds_viewer_leave(),
+        Sound::PttOn => voice_texts::call_sounds_ptt_on(),
+        Sound::PttOff => voice_texts::call_sounds_ptt_off(),
+        // In no group: the notifications' settings have it.
+        Sound::Message => texts::media_output_message_sound_link(),
     }
 }
 

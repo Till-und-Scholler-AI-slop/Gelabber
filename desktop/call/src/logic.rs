@@ -5,12 +5,14 @@
 //! (diagnostics.ts), volumes (userVolume.ts) and the seat retry
 //! (mediaPeer.ts).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use gelabber_i18n::call as texts;
 use serde_json::{Value, json};
 use uuid::Uuid;
+
+use crate::Sound;
 
 pub const H264: &str = "video/h264";
 pub const AV1: &str = "video/av1";
@@ -1180,6 +1182,47 @@ pub const MEDIA_PROTOCOL_VERSION: u8 = 4;
 /// A peer's mute change sounds once they were in the room this long.
 pub const PEER_SETTLE: Duration = Duration::from_millis(2000);
 
+/// `VIEWER_SOUND_GAP_MS`.
+pub const VIEWER_SOUND_GAP: Duration = Duration::from_millis(2000);
+
+/// Who watches the own Live, and the sound for someone who starts or stops:
+/// at most one every [`VIEWER_SOUND_GAP`], the first of several (web
+/// voice/watchers.ts `LiveViewers`).
+#[derive(Debug, Default)]
+pub struct LiveViewers {
+    watching: HashSet<Uuid>,
+    sounded_at: Option<Instant>,
+}
+
+impl LiveViewers {
+    /// `user` watches the own Live now, or does not. `quiet`: no news, as
+    /// in a replay.
+    pub fn note(&mut self, user: Uuid, watches: bool, quiet: bool, now: Instant) -> Option<Sound> {
+        let changed = if watches {
+            self.watching.insert(user)
+        } else {
+            self.watching.remove(&user)
+        };
+        let soon = self
+            .sounded_at
+            .is_some_and(|at| now.saturating_duration_since(at) < VIEWER_SOUND_GAP);
+        if !changed || quiet || soon {
+            return None;
+        }
+        self.sounded_at = Some(now);
+        Some(if watches {
+            Sound::ViewerJoin
+        } else {
+            Sound::ViewerLeave
+        })
+    }
+
+    /// The Live ended.
+    pub fn clear(&mut self) {
+        self.watching.clear();
+    }
+}
+
 /// The text for a media error code of the server (session.ts), in the
 /// current language.
 pub fn media_error_message(code: &str) -> &'static str {
@@ -1634,6 +1677,55 @@ pub fn video_key(user: Uuid, kind: Kind) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The web's tests are the same (watchers.test.ts).
+    #[test]
+    fn a_viewer_sounds_once_as_they_start_and_stop() {
+        let (mira, start) = (Uuid::from_u128(1), Instant::now());
+        let mut viewers = LiveViewers::default();
+        assert_eq!(viewers.note(mira, false, false, start), None);
+        assert_eq!(
+            viewers.note(mira, true, false, start),
+            Some(Sound::ViewerJoin)
+        );
+        let later = start + VIEWER_SOUND_GAP;
+        assert_eq!(viewers.note(mira, true, false, later), None);
+        assert_eq!(
+            viewers.note(mira, false, false, later),
+            Some(Sound::ViewerLeave)
+        );
+    }
+
+    #[test]
+    fn several_viewers_within_two_seconds_make_one_sound() {
+        let (mira, tom, start) = (Uuid::from_u128(1), Uuid::from_u128(2), Instant::now());
+        let mut viewers = LiveViewers::default();
+        assert_eq!(
+            viewers.note(mira, true, false, start),
+            Some(Sound::ViewerJoin)
+        );
+        assert_eq!(viewers.note(tom, true, false, start), None);
+        let just_before = start + VIEWER_SOUND_GAP - Duration::from_millis(1);
+        assert_eq!(viewers.note(mira, false, false, just_before), None);
+        assert_eq!(
+            viewers.note(tom, false, false, start + VIEWER_SOUND_GAP),
+            Some(Sound::ViewerLeave)
+        );
+    }
+
+    #[test]
+    fn a_replay_of_viewers_is_silent_and_the_next_live_starts_over() {
+        let (mira, now) = (Uuid::from_u128(1), Instant::now());
+        let mut viewers = LiveViewers::default();
+        assert_eq!(viewers.note(mira, true, true, now), None);
+        assert_eq!(viewers.note(mira, true, false, now), None, "known already");
+        viewers.clear();
+        assert_eq!(viewers.note(mira, false, false, now), None);
+        assert_eq!(
+            viewers.note(mira, true, false, now),
+            Some(Sound::ViewerJoin)
+        );
+    }
 
     #[test]
     fn a_chosen_application_counts_as_silent_after_three_quiet_polls() {
