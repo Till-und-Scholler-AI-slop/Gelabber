@@ -253,6 +253,8 @@ async fn a_measure_mails_whom_it_affects_and_replies_reach_the_operators(pool: P
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     assert_eq!(res.body["delisted_reason"], "Werbung");
     assert!(res.body["delisted_until"].is_null(), "{}", res.body);
+    // Mails leave in any order: with this one out, the third is Ben's.
+    mails(&mailer, 2).await;
     let res = act(
         &mut lena,
         ben.user_id(),
