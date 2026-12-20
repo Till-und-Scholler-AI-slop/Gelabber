@@ -23,6 +23,7 @@ pub fn settings(p: &Prefs) -> CallSettings {
         output_volume: p.output_volume,
         stream_volume: p.source_audio_volume,
         stream_muted: p.source_audio_muted,
+        spatial_audio: p.spatial_audio,
         camera_profile: p.camera_profile.clone(),
         screen_profile: p.screen_profile.clone(),
         keep_text_sharp: p.screen_mode == "sharp",

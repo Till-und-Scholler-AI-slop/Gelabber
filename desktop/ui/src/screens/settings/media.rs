@@ -865,6 +865,13 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 false,
             );
         });
+        setting_row(ui, texts::media_output_spatial(), false, |ui| {
+            let hint = texts::media_output_spatial_hint();
+            let on = &mut p.spatial_audio;
+            let name = texts::media_output_spatial();
+            let switch = switch_line(ui, "spatial-audio", hint, on, false);
+            switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, *on, name));
+        });
         setting_row(ui, texts::media_output_live_float(), false, |ui| {
             switch_line(
                 ui,

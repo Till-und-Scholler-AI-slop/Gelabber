@@ -8,7 +8,7 @@ use egui::accesskit::Role;
 use egui::{Rect, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{By, NodeT, Queryable};
-use gelabber_call::{CallState, CallStatus, Participant, VideoKey};
+use gelabber_call::{Call, CallState, CallStatus, Participant, VideoKey};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
@@ -234,11 +234,11 @@ fn the_room_makes_way_for_a_camera_and_comes_back() {
 
 /// The page of Lena, Jonas and Mira on `seats`, `width` wide; the seats are
 /// the test's to change.
-fn drawn(width: f32, seats: Arc<Mutex<[u8; 3]>>) -> super::drawn::H {
+fn drawn(width: f32, seats: Arc<Mutex<[u8; 3]>>) -> (super::drawn::H, Call) {
     use super::{JONAS, LENA, MIRA, SERVER, SOFA};
     let (client, call) = super::drawn::offline();
     call.set_state(super::joined());
-    let mut h = super::drawn::harness(client, call, move |ui, app| {
+    let mut h = super::drawn::harness(client, call.clone(), move |ui, app| {
         let mut s = super::state();
         for (user, seat) in [LENA, JONAS, MIRA].into_iter().zip(*seats.lock()) {
             s.apply_sig(
@@ -254,12 +254,12 @@ fn drawn(width: f32, seats: Arc<Mutex<[u8; 3]>>) -> super::drawn::H {
     });
     stage::choose_room(&h.ctx, (SERVER, SOFA), true);
     h.run_steps(3);
-    h
+    (h, call)
 }
 
 #[test]
 fn a_narrow_room_is_a_list_in_seat_order() {
-    let h = drawn(520.0, Arc::new(Mutex::new([3, 1, 0])));
+    let (h, _call) = drawn(520.0, Arc::new(Mutex::new([3, 1, 0])));
     let rects: Vec<Rect> = [
         "Profil von Mira",
         "Profil von Jonas",
@@ -278,7 +278,7 @@ fn a_narrow_room_is_a_list_in_seat_order() {
 fn people_move_as_motion_is_wanted() {
     for reduced in [false, true] {
         let seats = Arc::new(Mutex::new([0, 1, 2]));
-        let mut h = drawn(744.0, seats.clone());
+        let (mut h, _call) = drawn(744.0, seats.clone());
         prefs::update(&h.ctx, |p| p.reduced_motion = reduced);
         let x = |h: &super::drawn::H| h.get_by_label("Profil von Jonas").rect().center().x;
         let from = x(&h);
@@ -290,4 +290,22 @@ fn people_move_as_motion_is_wanted() {
         h.run_steps(60);
         assert!(x(&h) > from);
     }
+}
+
+/// GEL-194: a voice comes from its person's seat, and from the centre where
+/// the seats are a list.
+#[test]
+fn voices_play_from_the_seats() {
+    use super::{JONAS, MIRA};
+    let seats = Arc::new(Mutex::new([0, 1, 2]));
+    let (mut h, call) = drawn(744.0, seats.clone());
+    let places = || [JONAS, MIRA].map(|user| call.voice_places().get(&user).copied());
+    assert_eq!(places(), [Some(0.17), Some(0.34)]);
+    // The seat at the left end of the table.
+    seats.lock()[1] = 9;
+    h.run_steps(2);
+    assert_eq!(places(), [Some(-0.52), Some(0.34)]);
+
+    let (_h, call) = drawn(520.0, seats);
+    assert!(call.voice_places().is_empty());
 }
