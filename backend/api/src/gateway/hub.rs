@@ -17,8 +17,8 @@ use uuid::Uuid;
 
 use super::leases::SeatExit;
 use super::protocol::{
-    CatchUp, Event, EventDraft, LiveTopic, Moderated, REDIS_PREFIX, Roster, ServerFrame, SigEvent,
-    Topic, TrackKind, VoiceEntry, plan_catch_up,
+    CatchUp, Event, EventDraft, LiveLimit, LiveTopic, Moderated, REDIS_PREFIX, Roster, ServerFrame,
+    SigEvent, SigKind, Topic, TrackKind, VoiceEntry, plan_catch_up,
 };
 use crate::auth::session::EndReason;
 use crate::error::ApiError;
@@ -105,6 +105,8 @@ pub(super) struct VoiceSeat {
     /// When this seat began publishing its screen (ms since the epoch):
     /// Lives stand in this order (GEL-109).
     pub(super) live_since: Option<u64>,
+    /// What limits this seat's Live (GEL-226); nothing without one.
+    pub(super) limit: Option<LiveLimit>,
     /// The stamp of the take-over that seated this socket (GEL-304): a
     /// notice stamped no later leaves this seat alone. Only on this process.
     pub(super) taken: Option<u64>,
@@ -838,6 +840,12 @@ impl Gateway {
             ServerFrame::Event { s, c, .. } | ServerFrame::Gap { s, c, .. } => {
                 socket.topics.contains(&Topic::of(*s, *c))
             }
+            // A Live's limit concerns only the people in the call (GEL-226).
+            ServerFrame::Sig {
+                t: SigKind::Q,
+                c: Some(c),
+                ..
+            } => socket.rooms.contains_key(c),
             ServerFrame::Sig { s, c, .. } => socket.hears_voice(*s, *c),
             ServerFrame::VoiceStatus { s, c, .. } => socket.hears_voice(*s, Some(*c)),
             ServerFrame::Presence { s, .. } => socket.servers.contains(s),
@@ -1486,6 +1494,20 @@ impl Gateway {
     ) -> Result<bool, ApiError> {
         self.voice
             .set_voice_watch(id, user_id, server_id, channel_id, owner, on)
+            .await
+    }
+
+    /// See [`VoiceRoster::set_live_limit`].
+    pub(super) async fn set_live_limit(
+        &self,
+        id: ConnId,
+        user_id: Uuid,
+        server_id: Uuid,
+        channel_id: Uuid,
+        limit: Option<LiveLimit>,
+    ) -> Result<bool, ApiError> {
+        self.voice
+            .set_live_limit(id, user_id, server_id, channel_id, limit)
             .await
     }
 
