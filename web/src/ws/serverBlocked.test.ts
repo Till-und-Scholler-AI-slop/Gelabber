@@ -35,6 +35,8 @@ const server = (id: string, extra: Partial<Server> = {}): Server => ({
   waiting_until: null,
   joins_pause: null,
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
   ...extra,
 });
 

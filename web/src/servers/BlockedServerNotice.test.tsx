@@ -22,6 +22,8 @@ const server = (
   block: Measure | null = null,
 ): Server => ({
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
   id: "s1",
   name: "Abendrunde",
   owner_id: role === "owner" ? "me" : "owner",

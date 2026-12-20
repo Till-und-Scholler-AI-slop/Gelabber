@@ -55,9 +55,6 @@ export type MediaResults = {
     v: typeof MEDIA_VERSION;
     generation: string;
     routerRtpCapabilities: RtpCapabilities;
-    /** `w` takes `k: "v"`. A v0.24 media server does not say it and
-     * refuses the frame. remove in v0.26. */
-    hideCameras?: true;
   };
   capabilities: { codecs: VideoCodecs };
   transport: TransportOptions;

@@ -767,11 +767,8 @@ pub struct Server {
     /// (GEL-198), also for who cannot see it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub afk_channel_id: Option<Uuid>,
-    /// After how many seconds without input or speech ([`AFK_TIMES`]);
-    /// `None` from a v0.24 server, which has no AFK channel (remove in
-    /// v0.26).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub afk_timeout_s: Option<u32>,
+    /// After how many seconds without input or speech ([`AFK_TIMES`]).
+    pub afk_timeout_s: u32,
     /// An operator blocked the server: it stays in the list, everything
     /// else answers `403 server_blocked`.
     pub blocked: bool,
@@ -1276,10 +1273,9 @@ pub struct Channel {
     /// for no limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_limit: Option<u8>,
-    /// `None` from a v0.24 server, which has neither this nor `user_limit`
-    /// (remove in v0.26).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub audio_quality: Option<AudioQuality>,
+    /// Standard in a text channel.
+    #[serde(default)]
+    pub audio_quality: AudioQuality,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -3643,17 +3639,12 @@ pub struct FeedbackStatus {
     /// The caller's entries with an operator reply they have not seen.
     #[serde(default)]
     pub unread: u32,
-    /// Whether an entry may carry a call's diagnostics (GEL-190). A v0.24
-    /// server does not say; remove the default in v0.26.
-    #[serde(default)]
-    pub diagnostics: bool,
 }
 
 impl FeedbackStatus {
     pub const OFF: Self = Self {
         enabled: false,
         unread: 0,
-        diagnostics: false,
     };
 }
 
@@ -4256,11 +4247,11 @@ pub struct VoiceEntry {
     /// Deafened by a moderator (GEL-145).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sd: bool,
-    /// The camera is on (GEL-165). A v0.24 server never says.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub v: Option<bool>,
+    /// The camera is on (GEL-165).
+    #[serde(default)]
+    pub v: bool,
     /// Their seat in the room view, from 0 (GEL-205). None when all are
-    /// taken, and from a v0.24 server, which has none.
+    /// taken.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seat: Option<u8>,
 }
@@ -4348,8 +4339,7 @@ pub enum ClientFrame {
     Presence {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         st: Option<PresenceStatus>,
-        /// Input or speech on this device in the last seconds (GEL-198); a
-        /// v0.24 server ignores it.
+        /// Input or speech on this device in the last seconds (GEL-198).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         a: Option<bool>,
     },
@@ -4756,8 +4746,7 @@ pub struct SigFrame {
         skip_serializing_if = "Option::is_none"
     )]
     pub snap: Option<Vec<VoiceEntry>>,
-    /// With `snap`: the channels' calls (GEL-162). Absent from a v0.24
-    /// server, which knows none (remove in v0.26).
+    /// With `snap`: the channels' calls (GEL-162).
     #[serde(
         default,
         deserialize_with = "lenient_opt_list",
@@ -5013,7 +5002,7 @@ mod tests {
         let mut detail = serde_json::json!({
             "id": Uuid::nil(), "name": "W", "owner_id": Uuid::nil(), "icon_url": null,
             "created_at": "2026-01-01T00:00:00Z", "role": "member", "permissions": [],
-            "default_notify_level": "all", "blocked": false, "member_permissions": [], "categories": [],
+            "default_notify_level": "all", "afk_timeout_s": 900, "blocked": false, "member_permissions": [], "categories": [],
             "channels": [], "members": [], "roles": [], "emoji": []
         });
         let read = |detail: &serde_json::Value| -> ServerDetail {

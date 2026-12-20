@@ -616,7 +616,7 @@ fn offers_diagnostics(harness: &App) -> bool {
 fn a_problem_sends_the_diagnostics_it_shows() {
     let _config = TempConfig::new("feedback-diagnostics");
     let posts: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
-    let status = json!({"enabled": true, "unread": 0, "diagnostics": true});
+    let status = json!({"enabled": true, "unread": 0});
     let (_api, mut harness) = open_on(status, None, posts.clone());
     click_role(&mut harness, Role::RadioButton, "Problem");
     harness.run_steps(2);
@@ -663,7 +663,7 @@ fn a_problem_sends_the_diagnostics_it_shows() {
 fn an_idea_leaves_the_diagnostics_out() {
     let _config = TempConfig::new("feedback-diagnostics-idea");
     let posts: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
-    let status = json!({"enabled": true, "unread": 0, "diagnostics": true});
+    let status = json!({"enabled": true, "unread": 0});
     let (_api, mut harness) = open_on(status, None, posts.clone());
     measured(&mut harness, "2026-12-20T10:00:00.000Z");
     click_role(&mut harness, Role::RadioButton, "Problem");
@@ -677,22 +677,10 @@ fn an_idea_leaves_the_diagnostics_out() {
     assert!(body.get("diagnostics").is_none(), "{body}");
 }
 
-/// A v0.24 server says nothing of diagnostics: remove in v0.26.
-#[test]
-fn an_older_server_is_offered_no_diagnostics() {
-    let _config = TempConfig::new("feedback-diagnostics-old");
-    let status = json!({"enabled": true, "unread": 0});
-    let (_api, mut harness) = open_on(status, None, Arc::default());
-    measured(&mut harness, "2026-12-20T10:00:00.000Z");
-    click_role(&mut harness, Role::RadioButton, "Problem");
-    harness.run_steps(3);
-    assert!(!offers_diagnostics(&harness));
-}
-
 #[test]
 fn refused_diagnostics_say_to_send_without_them() {
     let _config = TempConfig::new("feedback-diagnostics-refused");
-    let status = json!({"enabled": true, "unread": 0, "diagnostics": true});
+    let status = json!({"enabled": true, "unread": 0});
     let refused = Some(json!({"diagnostics": "too_large"}));
     let (_api, mut harness) = open_on(status, refused, Arc::default());
     measured(&mut harness, "2026-12-20T10:00:00.000Z");

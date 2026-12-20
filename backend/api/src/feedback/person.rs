@@ -52,9 +52,8 @@ pub struct Status {
     pub enabled: bool,
     /// The caller's entries with an operator reply they have not seen.
     pub unread: i64,
-    /// `POST /api/feedback` takes `diagnostics` (GEL-190). A v0.24 server
-    /// lacks the field, and clients then do not offer it.
-    // remove in v0.26
+    /// Always `true`: v0.25 clients offer a call's diagnostics (GEL-190)
+    /// only where they read it. remove in v0.27.
     pub diagnostics: bool,
 }
 

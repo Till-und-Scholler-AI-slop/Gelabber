@@ -181,7 +181,7 @@ export const ROOM_SEATS = 2 * ROOM_ROW;
 /** Who sits where, by seat; null for a free one. The second row is there
  * when the first is too small for everyone, or someone sits in it. Null
  * where the room cannot show everyone: more people than seats, or someone
- * without one, as everyone is on a v0.24 server (remove in v0.26). */
+ * without one. */
 export function roomSeats(
   people: readonly { id: string; seat: number | undefined }[],
 ): (string | null)[] | null {

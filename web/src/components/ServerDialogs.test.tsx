@@ -57,9 +57,13 @@ const channel = (limited: boolean, role_ids: string[] = []): Channel => ({
   created_at,
   limited,
   role_ids,
+  user_limit: null,
+  audio_quality: "standard",
 });
 const server = (roles: ServerRole[]): ServerDetail => ({
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",

@@ -92,6 +92,8 @@ describe("what the server hands over", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const detail = {
       default_notify_level: "all",
+      afk_channel_id: null,
+      afk_timeout_s: 900,
       id: "s1",
       name: "Wohnzimmer",
       owner_id: "u1",
@@ -265,6 +267,8 @@ describe("everything a server sends, filled in", () => {
   it("takes a server detail with roles, a limited channel and full members", () => {
     const full = {
       default_notify_level: "all",
+      afk_channel_id: null,
+      afk_timeout_s: 900,
       id: "s1",
       name: "Wohnzimmer",
       owner_id: "u1",
@@ -295,6 +299,8 @@ describe("everything a server sends, filled in", () => {
           created_at: "2026-01-01T00:00:00Z",
           limited: true,
           role_ids: ["r1"],
+          user_limit: null,
+          audio_quality: "standard",
         },
       ],
       members: [

@@ -1256,6 +1256,8 @@ export function createChannelOptions(client: QueryClient, serverId: string) {
         created_at: now(),
         limited: false,
         role_ids: [],
+        user_limit: null,
+        audio_quality: "standard",
         member_ids: [],
         send_limited: false,
         send_role_ids: [],

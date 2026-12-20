@@ -1515,7 +1515,7 @@ impl Session {
             pause_lock: tokio::sync::Mutex::new(()),
             watch_queue: Mutex::new(std::collections::VecDeque::new()),
             watch_lock: tokio::sync::Mutex::new(()),
-            hidden_cameras: Mutex::new(logic::HiddenCameras::of(&joined)),
+            hidden_cameras: Mutex::default(),
             screen_mode_lock: tokio::sync::Mutex::new(()),
             producers: Mutex::new(HashMap::new()),
             consumers: Mutex::new(HashMap::new()),

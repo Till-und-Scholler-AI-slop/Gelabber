@@ -160,10 +160,6 @@ pub fn unread(ctx: &egui::Context, app: &AppCtx) -> u32 {
         .map_or(0, |s| s.unread)
 }
 
-fn takes_diagnostics(ctx: &egui::Context, app: &AppCtx) -> bool {
-    status(ctx, app).is_some_and(|s| s.enabled && s.diagnostics)
-}
-
 /// After the person's own change (an entry sent, replies read): the status
 /// is read again on the next frame.
 pub fn refresh(ctx: &egui::Context) {

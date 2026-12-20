@@ -235,7 +235,7 @@ fn calls_state() -> State {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
-        "default_notify_level": "all",
+        "default_notify_level": "all", "afk_timeout_s": 900,
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [], "categories": [],
         "channels": [voice(10, "Lounge"), voice(11, "Kino"), voice(12, "Werkstatt")],
@@ -449,7 +449,7 @@ fn every_channel_of_the_server_is_subscribed() {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
-        "default_notify_level": "all",
+        "default_notify_level": "all", "afk_timeout_s": 900,
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [], "categories": [], "members": [],
         "channels": [channel(100, "text"), channel(200, "voice")], "emoji": [],
@@ -474,7 +474,7 @@ fn a_blocked_server_stays_listed_and_marked() {
         serde_json::from_value(serde_json::json!({
             "id": id(n), "name": name, "owner_id": id(9), "icon_url": null,
             "created_at": "2026-10-01T00:00:00Z", "role": "member",
-            "default_notify_level": "all",
+            "default_notify_level": "all", "afk_timeout_s": 900,
             "permissions": [], "blocked": false, "member_permissions": [],
         }))
         .unwrap()
@@ -783,7 +783,7 @@ fn live(u: Uuid, c: Uuid) -> VoiceEntry {
         ls: None,
         sm: false,
         sd: false,
-        v: None,
+        v: false,
         seat: None,
     }
 }
@@ -1177,7 +1177,7 @@ fn voice_server(permissions: &[&str], user_limit: Option<u8>) -> State {
     let server = serde_json::json!({
         "id": home, "name": "Wohnzimmer", "owner_id": ada, "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
-        "default_notify_level": "all", "permissions": permissions,
+        "default_notify_level": "all", "afk_timeout_s": 900, "permissions": permissions,
         "blocked": false, "member_permissions": [],
     });
     s.servers = vec![serde_json::from_value(server.clone()).unwrap()];
@@ -1308,7 +1308,7 @@ fn voice_roster_follows_sig() {
             ls: None,
             sm: false,
             sd: false,
-            v: None,
+            v: false,
             seat: None,
         }]),
         u: None,
@@ -1353,16 +1353,14 @@ fn the_roster_knows_whose_camera_is_on() {
     };
     let none: Vec<Uuid> = Vec::new();
     let event = |t: &str, c: Uuid, u: Uuid| serde_json::json!({"t": t, "c": c, "u": u, "k": "v"});
-    let snap = |ada_v: Option<bool>, ada_in: Uuid| {
-        let mut seat = serde_json::json!({"u": ada, "c": ada_in});
-        if let Some(v) = ada_v {
-            seat["v"] = serde_json::json!(v);
-        }
-        serde_json::json!({"t": "r", "snap": [seat, {"u": bo, "c": sofa}]})
+    let snap = |ada_on: bool| {
+        serde_json::json!({"t": "r", "snap": [
+            {"u": ada, "c": sofa, "v": ada_on}, {"u": bo, "c": sofa, "v": false}
+        ]})
     };
 
-    assert_eq!(sig(snap(Some(true), sofa)), [vec![ada], none.clone()]);
-    assert_eq!(sig(snap(Some(false), sofa)), [none.clone(), none.clone()]);
+    assert_eq!(sig(snap(true)), [vec![ada], none.clone()]);
+    assert_eq!(sig(snap(false)), [none.clone(), none.clone()]);
     assert_eq!(sig(event("p", sofa, ada)), [vec![ada], none.clone()]);
     // Another room's event is not about the seat shown.
     assert_eq!(sig(event("u", kino, ada)), [vec![ada], none.clone()]);
@@ -1371,11 +1369,7 @@ fn the_roster_knows_whose_camera_is_on() {
     sig(event("p", sofa, ada));
     let join = |c: Uuid| serde_json::json!({"t": "j", "c": c, "u": ada});
     assert_eq!(sig(join(sofa)), [vec![ada], none.clone()]);
-    assert_eq!(sig(join(kino)), [none.clone(), none.clone()]);
-    // A v0.24 server's snapshot does not say (remove in v0.26).
-    sig(event("p", kino, ada));
-    assert_eq!(sig(snap(None, kino)), [none.clone(), vec![ada]]);
-    assert_eq!(sig(snap(None, sofa)), [none.clone(), none]);
+    assert_eq!(sig(join(kino)), [none.clone(), none]);
 }
 
 /// GEL-145: a moderator's mute and deafen from the snapshot, a join and
@@ -1416,7 +1410,7 @@ fn the_roster_keeps_a_moderators_mute_and_deafen_apart() {
             ls: None,
             sm: true,
             sd: false,
-            v: None,
+            v: false,
             seat: None,
         }]),
         c: None,
@@ -1466,7 +1460,7 @@ fn the_roster_knows_the_seats_of_the_room_view() {
         (snap(Some(8)), Some(8)),
         (sig("j", kino, None), None),
         (sig("seat", kino, Some(1)), Some(1)),
-        // A v0.24 server knows none.
+        // All seats are taken.
         (snap(None), None),
     ] {
         s.apply_sig(&frame);
@@ -1489,7 +1483,7 @@ fn a_snapshot_keeps_the_order_lives_began_in() {
         ls,
         sm: false,
         sd: false,
-        v: None,
+        v: false,
         seat: None,
     };
     let snap = |entries| SigFrame {
@@ -1603,7 +1597,7 @@ fn watches_follow_sig_and_split_the_room() {
         ls: None,
         sm: false,
         sd: false,
-        v: None,
+        v: false,
         seat: None,
     };
     s.apply_sig(&watch(cid, room, vec![owner]));
@@ -1915,7 +1909,7 @@ fn workspace() -> State {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
-        "default_notify_level": "all",
+        "default_notify_level": "all", "afk_timeout_s": 900,
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [], "categories": [],
         "channels": [{"id": id(100), "server_id": id(1), "limited": false, "role_ids": [], "category_id": null,
@@ -2255,7 +2249,7 @@ fn member_groups_list_online_members_under_their_role_shown_apart() {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
-        "default_notify_level": "all",
+        "default_notify_level": "all", "afk_timeout_s": 900,
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [
             role(50, "Stammgäste", 2, true),
@@ -2373,11 +2367,7 @@ fn a_call_lasts_until_its_channel_is_empty() {
             since,
             status: None,
         };
-        s.apply_calls(
-            srv,
-            Some(&[entry]),
-            chrono::Duration::milliseconds(ahead_ms),
-        );
+        s.apply_calls(srv, &[entry], chrono::Duration::milliseconds(ahead_ms));
     };
     let started = |s: &State| {
         let at = s.call(srv, sofa)?.started_at?;
@@ -2409,8 +2399,7 @@ fn a_call_lasts_until_its_channel_is_empty() {
 }
 
 /// GEL-162: who sits in the channel sets and clears its status; managers and
-/// moderators clear it from outside. A v0.24 server has none (remove in
-/// v0.26).
+/// moderators clear it from outside.
 #[test]
 fn a_status_is_for_those_inside_and_managers() {
     let (home, sofa, me) = (id(1), id(3), id(5));
@@ -2419,7 +2408,6 @@ fn a_status_is_for_those_inside_and_managers() {
         if inside {
             s.voice.get_mut(&home).unwrap().insert(me, seat_in(sofa));
         }
-        assert_eq!(s.status_rights(home, sofa), StatusRights::default());
         s.apply_voice_status(home, sofa, status.map(str::to_owned));
         let StatusRights { set, clear } = s.status_rights(home, sofa);
         (set, clear)

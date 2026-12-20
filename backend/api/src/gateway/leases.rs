@@ -1247,14 +1247,13 @@ impl VoiceRoster {
             .map_err(redis_err)
     }
     /// The users of this process's seats outside an AFK channel, by server,
-    /// without those whose client does not report input (v0.24) and those
-    /// who are live or show their camera.
+    /// without those who are live or show their camera.
     pub(super) async fn movable_seats(&self) -> HashMap<Uuid, HashSet<Uuid>> {
         let mut movable: HashMap<Uuid, HashSet<Uuid>> = HashMap::new();
         let mut kept = HashSet::new();
         for socket in self.connections.inner.sockets.read().await.values() {
             for seat in socket.rooms.values() {
-                if !socket.reports_input || shows_picture(&seat.pubs) {
+                if shows_picture(&seat.pubs) {
                     kept.insert((seat.server_id, socket.user_id));
                 } else if !seat.afk {
                     movable

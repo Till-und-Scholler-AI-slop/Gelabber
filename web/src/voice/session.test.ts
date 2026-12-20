@@ -487,8 +487,6 @@ function install(opts?: {
    * code, as `gone` when it could not check the ticket. */
   joinError?: (socketIndex: number) => string | undefined;
   mediaVersion?: number;
-  /** The media server takes hidden cameras, as from v0.25 (GEL-180). */
-  hidesCameras?: boolean;
 }) {
   const sent: ClientFrame[] = [];
   const mediaSent: MediaClientFrame[] = [];
@@ -653,7 +651,6 @@ function install(opts?: {
                       v: opts?.mediaVersion ?? 4,
                       generation: randomUuid(),
                       routerRtpCapabilities: { codecs: [] },
-                      ...(opts?.hidesCameras ? { hideCameras: true } : {}),
                     }
                   : frame.op === "produce"
                     ? { producerId: "producer-" + frame.id }
@@ -762,6 +759,7 @@ describe("voice session", () => {
     resetVoiceForTests();
     resetVoiceRoster();
     resetMediaSettingsForTests();
+    resetUserVolumesForTests();
     trackSeq = 0;
     vi.restoreAllMocks();
     vi.useRealTimers();
@@ -1116,7 +1114,7 @@ describe("voice session", () => {
 
   it("GEL-180: hides cameras at the media server, again on every new seat, and tells nobody else", async () => {
     useUserVolumes.getState().setCameraHidden("ada", true);
-    const f = install({ hidesCameras: true });
+    const f = install();
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
     f.emitSig({ op: "sig", t: "j", s: "srv", c: "voice", u: "u-self" });
     const cameras = () =>
@@ -1156,16 +1154,6 @@ describe("voice session", () => {
     expect(
       f.sent.filter((frame) => frame.op === "sig" && frame.t === "w"),
     ).toEqual([]);
-  });
-
-  // remove in v0.26.
-  it("GEL-180: sends no hidden camera to a v0.24 media server, which refuses it", async () => {
-    useUserVolumes.getState().setCameraHidden("ada", true);
-    const f = install();
-    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
-    await until(() => expect(useVoice.getState().connection).toBe("connected"));
-    useUserVolumes.getState().setCameraHidden("bob", true);
-    expect(f.mediaSent.filter((frame) => frame.op === "w")).toEqual([]);
   });
 
   it("toggleSourceWatch tells the gateway, also without media watches", () => {

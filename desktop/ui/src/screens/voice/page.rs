@@ -33,7 +33,7 @@ use crate::screens::shell::common;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
-use crate::widgets::{Button, IconButton, eased};
+use crate::widgets::{IconButton, eased};
 
 const HEADER: f32 = 52.0;
 const TITLE: TextStyle = TextStyle::new(15.0, 650.0, 1.5).tracking(-0.1 / 15.0);
@@ -161,7 +161,7 @@ fn place_voices(app: &AppCtx, room: &Room, places: &HashMap<Uuid, f64>) {
 }
 
 /// No pictures, and company: the people fill the stage, in the grid the
-/// pictures use. Alone, the card and the invite stay.
+/// pictures use. Alone, the card stays.
 pub(super) fn people_stage(room: &Room) -> bool {
     room.here && !room.staged() && room.occupants.len() >= 2
 }
@@ -562,46 +562,7 @@ pub(super) fn room_content(
         left_out.paint(ui, left, y + left_out.height() / 2.0);
         y += left_out.height();
     }
-    // A v0.24 server has no "Leute holen" (remove in v0.26).
-    if room.others.is_empty() && room.may_invite && !room.rings {
-        y += 24.0;
-        y = invite_prompt(ui, app, room, left, y, w);
-    }
     y + if compact { 16.0 } else { 28.0 }
-}
-
-/// `.voice-room-invite`: nobody else in the room, so the space under it
-/// asks those who may invite for company and opens the invite dialog. The button wraps under
-/// the question when the row is too narrow (flex-wrap, row gap 8).
-/// Returns the row's bottom.
-fn invite_prompt(ui: &mut Ui, app: &AppCtx, room: &Room, left: f32, top: f32, width: f32) -> f32 {
-    let theme = Theme::of(ui.ctx());
-    let row_h = 32.0;
-    let ask = Block::single(ui, texts::room_ask_company(), text::BODY, theme.c.muted);
-    // The small button: its label, the 16px icon and gap 8, padding 12.
-    let label = Block::single(ui, texts::room_invite(), text::UI, theme.c.text);
-    let button_w = label.width() + 24.0 + 24.0;
-    let wraps = ask.width() + 16.0 + button_w > width;
-    common::paint_mid(ui.painter(), &ask, left, top + row_h / 2.0);
-    let (bx, by) = if wraps {
-        (left, top + row_h + 8.0)
-    } else {
-        (left + ask.width() + 16.0, top)
-    };
-    let mut child = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(
-        pos2(bx, by),
-        vec2(button_w.max(200.0), row_h),
-    )));
-    let button = Button::new(texts::room_invite()).small().icon(Icon::Link);
-    if child.add(button).clicked() {
-        let name = app.client.with_state(|s| {
-            s.server(room.server)
-                .map(|v| v.name.clone())
-                .unwrap_or_default()
-        });
-        crate::screens::shell::dialogs::open_invite(ui.ctx(), room.server, &name);
-    }
-    by + row_h
 }
 
 /// A card's height without its 16:10 (`aspect-ratio: auto`): the 64px

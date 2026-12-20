@@ -9,6 +9,8 @@ const member = (user_id: string, name: string) =>
   ({ user_id, name, avatar_url: null }) as Member;
 const server = (id: string, name: string, members: Member[]): ServerDetail => ({
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
   id,
   name,
   owner_id: "me",

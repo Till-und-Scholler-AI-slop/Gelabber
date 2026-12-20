@@ -135,7 +135,7 @@ export function mayGoLive(
 }
 
 /** The audio quality of the channel the call is in (GEL-158), as far as the
- * cache knows; a v0.24 server names none (remove in v0.26). */
+ * cache knows. */
 export function callAudioQuality(): ChannelAudioQuality {
   const { serverId, channelId } = useVoice.getState();
   const server = knownMembership(serverId);

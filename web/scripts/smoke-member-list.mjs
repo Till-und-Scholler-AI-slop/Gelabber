@@ -49,6 +49,8 @@ const server = {
   waiting_until: null,
   joins_pause: null,
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
 };
 /** Member `n`, named so that the list's order is theirs. */
 const member = (n) => ({
@@ -80,6 +82,8 @@ function detail(count) {
         created_at: AT,
         limited: false,
         role_ids: [],
+        user_limit: null,
+        audio_quality: "standard",
       },
     ],
     members: [

@@ -2095,10 +2095,8 @@ fn feedback_entries_status_and_bodies() {
         status,
         FeedbackStatus {
             enabled: true,
-            unread: 1,
-            diagnostics: false
-        },
-        "a v0.24 server"
+            unread: 1
+        }
     );
     assert_eq!(FeedbackStatus::OFF, FeedbackStatus::default());
 

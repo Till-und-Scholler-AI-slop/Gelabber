@@ -348,20 +348,6 @@ pub struct SessionResponse {
     pub operator: bool,
     /// [`crate::SERVER_VERSION`]: each client compares it with its own.
     pub server_version: &'static str,
-    /// Always `true`, as the five after it: the v0.24 desktop app offers
-    /// what each names only where it reads `true`. Here to remove an
-    /// attachment from a message (GEL-108). remove in v0.26.
-    pub attachment_removal: bool,
-    /// To mark an attachment as a spoiler (GEL-112). remove in v0.26.
-    pub attachment_spoilers: bool,
-    /// Pinned messages (GEL-116). remove in v0.26.
-    pub pins: bool,
-    /// To forward a message (GEL-151). remove in v0.26.
-    pub message_forwards: bool,
-    /// Saved messages (GEL-120). remove in v0.26.
-    pub bookmarks: bool,
-    /// "Details", what a conversation shares (GEL-148). remove in v0.26.
-    pub shared_lists: bool,
 }
 
 /// The answer to a right password or provider while the account has
@@ -872,12 +858,6 @@ async fn signed_in_parts(
         csrf_token,
         operator,
         server_version: crate::SERVER_VERSION,
-        attachment_removal: true,
-        attachment_spoilers: true,
-        pins: true,
-        message_forwards: true,
-        bookmarks: true,
-        shared_lists: true,
     };
     info!(user_id = %id, "user signed in");
     Ok((cookies, body))
@@ -1264,12 +1244,6 @@ async fn current_session(
         csrf_token,
         operator,
         server_version: crate::SERVER_VERSION,
-        attachment_removal: true,
-        attachment_spoilers: true,
-        pins: true,
-        message_forwards: true,
-        bookmarks: true,
-        shared_lists: true,
     });
     Ok(match set_cookie {
         Some(cookie) => (AppendHeaders([cookie.header()]), body).into_response(),

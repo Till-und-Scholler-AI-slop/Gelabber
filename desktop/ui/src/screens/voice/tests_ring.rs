@@ -24,9 +24,8 @@ const MIRA: &str = "00000000-0000-4000-8000-0000000000b8";
 const OPEN: &str = "Leute holen";
 const NOTICE: &str = "Jonas holt dich in Wohnzimmer";
 
-/// Wohnzimmer with Jonas and Mira. A v0.25 server's channels have an audio
-/// quality, and it rings: whoever was rung waits 87 seconds.
-fn home(rings: bool) -> FakeApi {
+/// Wohnzimmer with Jonas and Mira: whoever was rung waits 87 seconds.
+fn home() -> FakeApi {
     let rung: Arc<Mutex<Vec<String>>> = Arc::default();
     let ring = format!("/channels/{LOUNGE}/ring");
     FakeApi::with_gateway(true, move |method, path, body| {
@@ -55,9 +54,6 @@ fn home(rings: bool) -> FakeApi {
         }
         let mut reply = workspace(method, path)?;
         if path == format!("/servers/{HOME}") {
-            if rings {
-                reply.body["channels"][1]["audio_quality"] = json!("standard");
-            }
             let members = reply.body["members"].as_array_mut()?;
             for (id, name) in [(JONAS, "Jonas"), (MIRA, "Mira")] {
                 let mut member = members[0].clone();
@@ -106,7 +102,7 @@ fn rows(h: &Harness<'_, Launcher>) -> Vec<(String, bool)> {
 #[test]
 fn someone_is_rung_from_the_call() {
     let _config = TempConfig::new("voice-ring-picker");
-    let api = home(true);
+    let api = home();
     let (mut h, call) = start(&api, &format!("/s/{HOME}/c/{LOUNGE}"));
     wait_for_label(&mut h, "Beitreten");
     assert!(h.query_by_label(OPEN).is_none(), "only from the call");
@@ -134,25 +130,13 @@ fn someone_is_rung_from_the_call() {
     wait_for_label(&mut h, "Per Link einladen");
 }
 
-/// A v0.24 server cannot ring: no button, and the empty room asks for
-/// company as before (remove in v0.26).
-#[test]
-fn a_server_without_rings_keeps_the_invitation() {
-    let _config = TempConfig::new("voice-ring-v024");
-    let api = home(false);
-    let (mut h, call) = start(&api, &format!("/s/{HOME}/c/{LOUNGE}"));
-    sit_down(&call);
-    wait_for_label(&mut h, "Einladen");
-    assert!(h.query_by_label(OPEN).is_none());
-}
-
 /// The ring's card also shows with the popups switched off and on "Nicht
 /// stören". "Später" closes it and joins nothing, the answer from another
 /// device closes it as well, and "Beitreten" joins the call.
 #[test]
 fn a_ring_is_answered_from_its_card() {
     let _config = TempConfig::new("voice-ring-card");
-    let api = home(true);
+    let api = home();
     let (mut h, call) = start(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
     crate::screens::settings::prefs::update(&h.ctx, |p| p.message_toasts = false);
     api.gateway.push(json!({"op": "pm", "m": "dnd"}));
