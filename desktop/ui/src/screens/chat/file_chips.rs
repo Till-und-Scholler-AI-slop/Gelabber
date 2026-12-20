@@ -69,9 +69,8 @@ pub struct FileChips {
 /// What the chips are for.
 #[derive(Clone, Copy)]
 pub enum Purpose<'a> {
-    /// The editor: each has a button, and with `can_mark` the spoiler
-    /// checkbox.
-    Edit { edit: &'a FileEdit, can_mark: bool },
+    /// The editor: each has a button and the spoiler checkbox.
+    Edit(&'a FileEdit),
     /// Only shown; a spoiler says no more than that, unless `spoilers_shown`.
     Show { spoilers_shown: bool },
 }
@@ -85,11 +84,11 @@ impl FileChips {
         width: f32,
     ) -> Self {
         let c = Theme::of(ui.ctx()).c;
-        let (edit, can_mark, hides_spoilers) = match purpose {
-            Purpose::Edit { edit, can_mark } => (Some(edit), can_mark, false),
-            Purpose::Show { spoilers_shown } => (None, false, !spoilers_shown),
+        let (edit, hides_spoilers) = match purpose {
+            Purpose::Edit(edit) => (Some(edit), false),
+            Purpose::Show { spoilers_shown } => (None, !spoilers_shown),
         };
-        let height = HEIGHT + if can_mark { MARK } else { 0.0 };
+        let height = HEIGHT + edit.map_or(0.0, |_| MARK);
         let mut at = pos2(0.0, 0.0);
         let end = edit.map_or(PAD, |_| BUTTON);
         let chips = files
@@ -125,7 +124,7 @@ impl FileChips {
                         url
                     }
                 });
-                let mark = edit.filter(|_| can_mark && !removed).map(|edit| {
+                let mark = edit.filter(|_| !removed).map(|edit| {
                     let label = texts::attachment_mark_spoiler();
                     let spoiler = edit.spoilers.get(&file.id).copied();
                     (

@@ -161,8 +161,7 @@ pub(super) fn overlays(
         let can_react = conv.can_react;
         let can_edit = mine && conv.can_send && message.text_editable();
         let blocked = matches!(conv.closed, Some(super::Closed::Blocked(_)));
-        let can_forward =
-            client.http().message_forwards() && !message.is_plain() && !conv.preview && !blocked;
+        let can_forward = !message.is_plain() && !conv.preview && !blocked;
         let can_delete = (mine || conv.can_moderate) && !conv.preview;
         // Whether it is pinned, where this account may change that; a line
         // the server wrote is not offered.

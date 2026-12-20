@@ -982,7 +982,7 @@ mod tests {
         let _config = TempConfig::new("fold-channel-list");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-        wait_for_label(&mut harness, "allgemein");
+        wait_for_label(&mut harness, "musik");
         let ctx = harness.ctx.clone();
         assert!(!layout::collapsed(&ctx));
         harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::S);

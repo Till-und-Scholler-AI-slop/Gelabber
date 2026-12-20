@@ -596,19 +596,14 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         let from = (!fresh).then(|| here(chat, channel, ui.input(|i| i.time)));
         jump_to(chat, client, channel, id, from);
     }
-    // A server before v0.24 has no pins: no button, no menu entry (remove in
-    // v0.25).
-    let pins = client.http().can_pin().then(|| {
-        let (asked, unseen) = client.with_state(|s| {
-            let pins = s.pins.get(&channel);
-            let asked = pins.is_some() || s.op(&format!("pins:{channel}")).is_some();
-            (asked, pins.is_some_and(|pins| pins.unseen))
-        });
-        if fresh || !asked {
-            client.load_pins(channel);
-        }
-        unseen
+    let (pins_asked, pins_unseen) = client.with_state(|s| {
+        let pins = s.pins.get(&channel);
+        let asked = pins.is_some() || s.op(&format!("pins:{channel}")).is_some();
+        (asked, pins.is_some_and(|pins| pins.unseen))
     });
+    if fresh || !pins_asked {
+        client.load_pins(channel);
+    }
     let me = client
         .with_state(|s| s.me().map(|u| u.id))
         .unwrap_or_default();
@@ -663,10 +658,9 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     }
     search_state.focus_opened(ui.ctx(), channel);
     let people = search_people(client, &conv);
-    let mut written = search_state.has_filters()
-        && search_state
-            .suggest
-            .keys(ui, field, &mut search_state.text, &people);
+    let mut written = search_state
+        .suggest
+        .keys(ui, field, &mut search_state.text, &people);
     let panel = chat
         .panes
         .get(&channel)
@@ -702,12 +696,11 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         // Beside a voice channel's chat the stage's header has the toggle.
         conv.server.is_some() && conv.voice_chat.is_none(),
         conv.muted,
-        pins.map(|unseen| header::PinsButton {
+        header::PinsButton {
             on: pins_open,
-            unseen,
-        }),
-        // A server before v0.24 lists nothing shared (remove in v0.25).
-        client.http().shared_lists().then_some(details_open),
+            unseen: pins_unseen,
+        },
+        details_open,
         &mut search_state.text,
         app.images,
     );
@@ -715,16 +708,14 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         search_state.suggest.typed();
         written = true;
     }
-    if search_state.has_filters() {
-        written |= search_state.suggest.show(
-            ui,
-            app.images,
-            field,
-            head.search_rect,
-            &mut search_state.text,
-            &people,
-        );
-    }
+    written |= search_state.suggest.show(
+        ui,
+        app.images,
+        field,
+        head.search_rect,
+        &mut search_state.text,
+        &people,
+    );
     if written {
         search_state.changed(ui.input(|i| i.time));
     }
@@ -826,7 +817,6 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         preview: conv.preview_writes,
         can_send_files: conv.can_send_files,
         polls: conv.request.is_none(),
-        mark_spoilers: client.http().attachment_spoilers(),
         gifs,
         images: app.images,
         members: &conv.members,
@@ -957,8 +947,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         let action = match &mut pane.panel {
             Some(Panel::Pins(state)) => pins::show(&mut child, list_rect, state, &input),
             Some(Panel::Details(state)) => {
-                let has_pins = pins.is_some();
-                match details::show(&mut child, list_rect, state, &input, app.call, has_pins) {
+                match details::show(&mut child, list_rect, state, &input, app.call) {
                     Some(DetailsAction::Pins(action)) => Some(action),
                     Some(DetailsAction::Row(row)) => {
                         list_actions.push(ListAction::Row(row));

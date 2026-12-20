@@ -282,15 +282,6 @@ impl Search {
         search
     }
 
-    /// `text` as a server before v0.24 takes it, which has no filters
-    /// (remove in v0.25).
-    pub fn words(text: &str) -> Self {
-        Self {
-            q: text.trim().to_owned(),
-            ..Self::default()
-        }
-    }
-
     /// Whether there is anything to ask the server for.
     pub fn looks_for(&self) -> bool {
         *self != Self::default()

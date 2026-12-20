@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::app::testkit::{
     ALLGEMEIN, EPOCH, FakeApi, HOME, LENA, Reply, SPIELE, click, click_role, focused_label,
-    launcher, lena, wait_for, wait_for_label, wait_until_idle, workspace,
+    launcher, wait_for, wait_for_label, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::setup::Launcher;
@@ -98,10 +98,6 @@ impl Room {
             return Some(Reply::json(message.clone()));
         }
         match (method, path) {
-            ("GET", "/auth/session") => Some(Reply::json(json!({
-                "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": "0.23.0",
-            }))),
             ("GET", "/users/me/blocks") if self.blocks => Some(Reply::json(json!([
                 {"id": JONAS, "name": "Jonas", "created_at": "2026-01-01T00:00:00Z"}
             ]))),

@@ -35,13 +35,9 @@ fn row(saved: Value) -> Value {
     row
 }
 
-/// Signed in at a server that keeps bookmarks.
 fn client(url: &str) -> Client {
     let client = Client::new(url).unwrap();
     signed_in(&client, CHANNEL);
-    client
-        .http()
-        .note_server(&json!({"server_version": "0.24.0", "bookmarks": true}));
     client
 }
 
@@ -77,20 +73,6 @@ fn a_frame_reads_the_bookmarks_again_and_may_bring_a_reminder() {
         seen.lock().as_slice(),
         ["GET /api/me/bookmarks/marks HTTP/1.1"; 2]
     );
-}
-
-/// A server before v0.24 is not asked, so nothing of them shows.
-#[test]
-fn a_server_without_bookmarks_is_not_asked() {
-    let (url, seen) = routes(|_| ("404 Not Found", r#"{"error":"not_found"}"#.into()));
-    let client = client(&url);
-    client
-        .http()
-        .note_server(&json!({"server_version": "0.23.0"}));
-    client.load_bookmarks();
-    settled(&client);
-    assert!(seen.lock().is_empty());
-    assert_eq!(client.with_state(|s| s.bookmarks.clone()), None);
 }
 
 /// The messages themselves are read while the list is open, and dropped

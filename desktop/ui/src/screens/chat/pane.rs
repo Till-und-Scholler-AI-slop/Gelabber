@@ -604,11 +604,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
             };
             names.of(text)
         }),
-        // A server before v0.24 takes none off; remove the check in v0.25.
-        edit_files: edited
-            .filter(|_| input.http.attachment_removal())
-            .map(|_| &snap.edit_files),
-        can_mark: input.http.attachment_spoilers(),
+        edit_files: edited.map(|_| &snap.edit_files),
         edit_error: snap.edit_error.as_deref().filter(|_| edited.is_some()),
         edit_suggestions: edited.map_or(&super::suggest::NONE, |_| &snap.edit_suggestions),
         highlight: snap

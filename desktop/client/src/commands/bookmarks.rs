@@ -42,9 +42,6 @@ impl Client {
     /// Reads which messages are saved, and the list as well while it is
     /// open. Op key `bookmarks`.
     pub fn load_bookmarks(&self) {
-        if !self.http().can_bookmark() {
-            return;
-        }
         let (read, open) = self.write(|s| {
             s.bookmark_reads_sent += 1;
             (s.bookmark_reads_sent, s.saved != SavedView::Closed)

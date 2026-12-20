@@ -10,7 +10,7 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, Reply, click, click_last, focused_label, launcher, lena, wait_for,
+    ALLGEMEIN, FakeApi, HOME, Reply, click, click_last, focused_label, launcher, wait_for,
     wait_for_label, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
@@ -65,8 +65,6 @@ struct Server {
     pinned: Mutex<Vec<u8>>,
     unseen: Mutex<bool>,
     permission: &'static str,
-    /// The session answer says that messages can be pinned.
-    has_pins: bool,
 }
 
 impl Server {
@@ -75,17 +73,10 @@ impl Server {
             pinned: Mutex::new(pinned.to_vec()),
             unseen: Mutex::default(),
             permission,
-            has_pins: true,
         }
     }
 
     fn answer(&self, method: &str, path: &str) -> Option<Reply> {
-        if path == "/auth/session" {
-            return Some(Reply::json(json!({
-                "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": "0.24.0", "pins": self.has_pins,
-            })));
-        }
         if path == "/users/me/blocks" {
             return Some(Reply::json(json!([{
                 "id": TROLL, "name": "Troll", "avatar_url": null,
@@ -261,8 +252,7 @@ fn a_pinned_spoiler_file_stays_covered() {
     wait_for(&mut harness, "the picture", |_| api.saw(&picture));
 }
 
-/// Without the permission the list only shows; a server before v0.24 has
-/// none (remove that part in v0.25).
+/// Without the permission the list only shows.
 #[test]
 fn who_may_not_pin_only_reads_the_list() {
     let _config = TempConfig::new("pins-member");
@@ -276,14 +266,4 @@ fn who_may_not_pin_only_reads_the_list() {
     click(&mut harness, TITLE);
     wait_for_label(&mut harness, "Springen");
     assert!(harness.query_by_label("Abpinnen").is_none());
-
-    let old = Server {
-        has_pins: false,
-        ..Server::new(&[], "pin_messages")
-    };
-    let (_server, api, mut harness) = old.open();
-    assert!(harness.query_by_label(TITLE).is_none());
-    open_menu(&mut harness);
-    assert!(harness.query_by_label("Nachricht anpinnen").is_none());
-    assert!(!api.saw(&format!("GET /channels/{ALLGEMEIN}/pins")));
 }
