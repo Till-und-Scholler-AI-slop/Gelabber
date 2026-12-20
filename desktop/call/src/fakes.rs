@@ -294,6 +294,8 @@ impl Speakers for FakeSpeakers {
 #[derive(Default)]
 struct FakeVideo {
     no_h264: bool,
+    /// As a build without the media core: no video plays.
+    no_core: bool,
     /// Decoders made and not dropped.
     running: usize,
     /// Units decoded, by every decoder.
@@ -315,6 +317,12 @@ impl FakeVideoDecoders {
     /// From now on this system has no H.264 decoder.
     pub fn without_h264(&self) {
         self.0.video.lock().no_h264 = true;
+    }
+
+    /// From now on there is no decoder at all, as in a build without the
+    /// media core.
+    pub fn without_media_core(&self) {
+        self.0.video.lock().no_core = true;
     }
 
     /// The decoders made and not dropped: a video that is not playing has
@@ -347,7 +355,7 @@ pub fn picture_micros(frame: &Frame) -> i64 {
 
 impl VideoDecoders for FakeVideoDecoders {
     fn available(&self) -> bool {
-        true
+        !self.0.video.lock().no_core
     }
 
     fn make(
