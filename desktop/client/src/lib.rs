@@ -257,6 +257,15 @@ impl Client {
         version::gap(version::APP_VERSION, &server)
     }
 
+    /// Whether the server takes what limits a Live (`SigKind::Q`, GEL-226);
+    /// one of v0.25 refuses it (remove in v0.27).
+    pub fn takes_live_limits(&self) -> bool {
+        self.inner
+            .http
+            .server_version()
+            .is_some_and(|server| version::at_least(&server, 0, 26))
+    }
+
     pub fn set_event_tap(&self, tap: Option<EventTap>) {
         *self.inner.event_tap.write() = tap;
     }

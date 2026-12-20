@@ -18,6 +18,7 @@ pub mod live_preview;
 pub mod live_sound;
 pub mod look;
 pub mod page;
+pub mod picture_hint;
 pub mod picture_stats;
 pub mod quick;
 pub mod ring;

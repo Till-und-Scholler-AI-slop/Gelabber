@@ -52,6 +52,8 @@ import {
   LiveSoundAction,
   LiveStripVolume,
 } from "./LiveSound.tsx";
+import { OWN_LIVE } from "./liveCauses.ts";
+import { PictureHint } from "./PictureHint.tsx";
 import { PictureMenu } from "./PictureMenu.tsx";
 import { PictureStatsLine } from "./PictureStats.tsx";
 import { popIn, usePoppedOut, type CallPicture } from "./popout.ts";
@@ -93,7 +95,12 @@ type VoiceTileProps = {
   /** Someone else's Live in the call: whether it plays here, and its
    * owner, whose sound (GEL-215) and picture quality (GEL-32) this viewer
    * can choose. */
-  sourceWatch?: { watching: boolean; toggle: () => void; owner?: string };
+  sourceWatch?: {
+    watching: boolean;
+    toggle: () => void;
+    owner?: string;
+    ownerName?: string;
+  };
   /** The own Live's sound, in words: a tag beside the Live tag, the full
    * sentence for screen readers and on hover. */
   sourceAudioNotice?: string;
@@ -431,6 +438,7 @@ function VideoSurface({
     : onStopWatching;
   const liveOwner = sourceWatch?.watching ? sourceWatch.owner : undefined;
   const offersFullscreen = fullscreen && !poppedOut;
+  const hintLive = isScreen && own ? OWN_LIVE : liveOwner;
   const hasMenu =
     fullscreen &&
     (stream !== null || poppedOut) &&
@@ -672,6 +680,13 @@ function VideoSurface({
               : stream?.getVideoTracks()[0]?.id
           }
           wide={wide ?? true}
+        />
+      ) : null}
+      {hintLive ? (
+        <PictureHint
+          key={hintLive}
+          live={hintLive}
+          ownerName={sourceWatch?.ownerName ?? label}
         />
       ) : null}
       {immersive ? (

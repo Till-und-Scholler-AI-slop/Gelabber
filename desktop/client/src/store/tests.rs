@@ -892,6 +892,7 @@ fn frames_queue_only_new_lives_of_others() {
         sd: false,
         w: None,
         seat: None,
+        r: None,
     };
     let at = chrono::Utc::now();
     let roster = SigFrame {
@@ -952,6 +953,7 @@ fn a_live_is_queued_only_on_the_open_or_last_server_and_the_calls() {
         sd: false,
         w: None,
         seat: None,
+        r: None,
     };
     let stop = |s: Uuid| SigFrame {
         t: SigKind::U,
@@ -1294,6 +1296,7 @@ fn voice_roster_follows_sig() {
         sd: false,
         w: None,
         seat: None,
+        r: None,
     };
     s.apply_sig(&SigFrame {
         snap: Some(vec![VoiceEntry {
@@ -1397,6 +1400,7 @@ fn the_roster_keeps_a_moderators_mute_and_deafen_apart() {
         sd: false,
         w: None,
         seat: None,
+        r: None,
     };
     let flags = |s: &State| {
         let o = s.voice_occupants(srv, room)[0].1;
@@ -1504,6 +1508,7 @@ fn a_snapshot_keeps_the_order_lives_began_in() {
         sd: false,
         w: None,
         seat: None,
+        r: None,
     };
     // id(9) went live first, id(5) after.
     s.apply_sig(&snap(vec![
@@ -1556,6 +1561,7 @@ fn watches_follow_sig_and_split_the_room() {
         sd: false,
         w: None,
         seat: None,
+        r: None,
     };
     let watch = |u: Uuid, c: Uuid, owners: Vec<Uuid>| SigFrame {
         w: Some(owners),

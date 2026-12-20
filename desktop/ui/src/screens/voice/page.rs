@@ -1320,6 +1320,14 @@ fn fullscreen(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
             {
                 line.paint(ui, key, at, 1.0);
             }
+            let area = Rect::from_min_max(
+                screen.min + vec2(16.0, 0.0),
+                screen.max - vec2(16.0, STRIP_BOTTOM + STRIP_HEIGHT + 10.0),
+            );
+            let owner = room
+                .person(pic.id.user)
+                .map_or(texts::people_someone(), |p| &p.name);
+            super::picture_hint::show(ui, app.call, &pic, owner, area);
             // No Live tag: on the stage a Live's caption carries the badge,
             // and the large view hides the caption (`immersive`).
             leave |= watch_strip(ui, app, room, Some(&pic), screen, &state);

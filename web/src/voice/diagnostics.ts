@@ -54,7 +54,10 @@ export type CounterName =
   | "concealedSamples"
   | "totalSamplesReceived"
   | "framesDecoded"
-  | "framesSent";
+  | "framesSent"
+  | "framesDropped"
+  | "freezeCount"
+  | "totalFreezesDuration";
 
 const COUNTERS: readonly CounterName[] = [
   "bytesSent",
@@ -66,6 +69,9 @@ const COUNTERS: readonly CounterName[] = [
   "totalSamplesReceived",
   "framesDecoded",
   "framesSent",
+  "framesDropped",
+  "freezeCount",
+  "totalFreezesDuration",
 ];
 
 export type StatsEntry = {
@@ -91,6 +97,12 @@ export type StatsEntry = {
   framesPerSecond?: number;
   framesDecoded?: number;
   framesSent?: number;
+  framesDropped?: number;
+  freezeCount?: number;
+  totalFreezesDuration?: number;
+  /** A `media-source`: the captured picture's size. */
+  width?: number;
+  height?: number;
   qualityLimitationReason?: string;
   encoderImplementation?: string;
   powerEfficientEncoder?: boolean;
@@ -147,6 +159,24 @@ export type PictureStats = {
   codec: string | null;
   /** 0 while no picture is sent or received. */
   bitrateBps: number | null;
+};
+
+/** What may hold one picture back (GEL-226), over all its layers; null where
+ * the browser does not say. */
+export type PictureStrain = {
+  /** Sent: the encoder's own reason to send less. */
+  limitation: "cpu" | "bandwidth" | null;
+  /** Sent: the captured picture's pixels. */
+  sourcePixels: number | null;
+  /** Sent: the frame rate it may have, at most that of the capture: a window
+   * where nothing moves has few frames to send. */
+  maxFps: number | null;
+  /** Sent: whether the largest layer's encoder runs in hardware. */
+  hardware: boolean | null;
+  /** Received: the picture froze or lost frames since the last report. */
+  froze: boolean;
+  /** Received: the share of its packets lost since the last report. */
+  loss: number | null;
 };
 
 export type TransportSnapshot = {
@@ -262,6 +292,8 @@ type DiagnosticsState = {
   /** By the id of a received track, or "camera" and "screen" for what is
    * sent. Never part of the export: the ids name people. */
   pictures: Readonly<Record<string, PictureStats>>;
+  /** By the same keys. */
+  strains: Readonly<Record<string, PictureStrain>>;
   polling: { voice: boolean; watch: boolean };
 };
 
@@ -282,6 +314,7 @@ const emptyState = (): DiagnosticsState => ({
   phases: [],
   latest: null,
   pictures: {},
+  strains: {},
   polling: { voice: false, watch: false },
 });
 
@@ -316,6 +349,11 @@ const NUMERIC_FIELDS = [
   "framesPerSecond",
   "framesDecoded",
   "framesSent",
+  "framesDropped",
+  "freezeCount",
+  "totalFreezesDuration",
+  "width",
+  "height",
   "availableOutgoingBitrate",
   "availableIncomingBitrate",
   "fractionLost",
@@ -584,6 +622,7 @@ export function reduceConnection(input: {
 }): {
   snapshot: ConnectionSnapshot;
   pictures: Record<string, PictureStats>;
+  strains: Record<string, PictureStrain>;
   next: Map<string, Baseline>;
 } {
   const byId = new Map(input.entries.map((entry) => [entry.id, entry]));
@@ -609,7 +648,7 @@ export function reduceConnection(input: {
       : null;
 
   const flows: FlowStats[] = [];
-  const layers: Record<string, FlowStats[]> = {};
+  const layers: Record<string, Layer[]> = {};
   for (const entry of rtp) {
     const kind = mediaKind(entry, codecs);
     if (!kind) continue;
@@ -774,7 +813,26 @@ export function reduceConnection(input: {
     };
     flows.push(flow);
     const picture = direction === "send" ? source : track;
-    if (kind === "video" && picture) (layers[picture] ??= []).push(flow);
+    if (kind === "video" && picture) {
+      const captured = entry.mediaSourceId
+        ? byId.get(entry.mediaSourceId)
+        : undefined;
+      (layers[picture] ??= []).push({
+        flow,
+        sourcePixels:
+          captured?.width && captured.height
+            ? captured.width * captured.height
+            : null,
+        sourceFps: captured?.framesPerSecond ?? null,
+        froze:
+          direction === "recv" &&
+          ((deltas.freezeCount.delta ?? 0) > 0 ||
+            (deltas.totalFreezesDuration.delta ?? 0) > 0 ||
+            (deltas.framesDropped.delta ?? 0) > 0 ||
+            (deltas.framesDecoded.delta === 0 &&
+              (deltas.packetsReceived.delta ?? 0) > 0)),
+      });
+    }
   }
 
   return {
@@ -784,19 +842,65 @@ export function reduceConnection(input: {
       flows,
     },
     pictures: Object.fromEntries(
-      Object.entries(layers).map(([key, group]) => [key, pictureOf(group)]),
+      Object.entries(layers).map(([key, group]) => [
+        key,
+        pictureOf(group.map((layer) => layer.flow)),
+      ]),
+    ),
+    strains: Object.fromEntries(
+      Object.entries(layers).map(([key, group]) => [key, strainOf(group)]),
     ),
     next,
   };
 }
 
+type Layer = {
+  flow: FlowStats;
+  sourcePixels: number | null;
+  sourceFps: number | null;
+  froze: boolean;
+};
+
 /** A layer the browser has stopped keeps its last size in the report. */
-function pictureOf(layers: readonly FlowStats[]): PictureStats {
+function largestRunning(layers: readonly FlowStats[]): FlowStats {
   const area = (flow: FlowStats) => (flow.width ?? 0) * (flow.height ?? 0);
   const running = layers.filter((flow) => flow.measuredBitrateBps !== 0);
-  const { width, height, fps, codec } = (
-    running.length > 0 ? running : layers
-  ).reduce((best, flow) => (area(flow) > area(best) ? flow : best));
+  return (running.length > 0 ? running : layers).reduce((best, flow) =>
+    area(flow) > area(best) ? flow : best,
+  );
+}
+
+function smallest(values: readonly (number | null)[]): number | null {
+  const known = values.filter((value) => value !== null);
+  return known.length > 0 ? Math.min(...known) : null;
+}
+
+function strainOf(layers: readonly Layer[]): PictureStrain {
+  const reasons = layers.map(({ flow }) => flow.qualityLimitationReason);
+  const largest = largestRunning(layers.map(({ flow }) => flow));
+  return {
+    limitation:
+      (["cpu", "bandwidth"] as const).find((reason) =>
+        reasons.includes(reason),
+      ) ?? null,
+    sourcePixels:
+      layers.find((layer) => layer.sourcePixels !== null)?.sourcePixels ?? null,
+    maxFps: smallest([
+      largest.configuredMaxFps,
+      ...layers.map((layer) => layer.sourceFps),
+    ]),
+    hardware: largest.encoderHardware,
+    froze: layers.some((layer) => layer.froze),
+    loss: worst(
+      layers.map(({ flow }) =>
+        flow.direction === "recv" ? flow.packetLoss : null,
+      ),
+    ),
+  };
+}
+
+function pictureOf(layers: readonly FlowStats[]): PictureStats {
+  const { width, height, fps, codec } = largestRunning(layers);
   const rates = layers.flatMap((flow) => flow.measuredBitrateBps ?? []);
   return {
     width,
@@ -1037,7 +1141,7 @@ function applyPictures(
   caps: Caps,
   videoSources: Readonly<Record<string, VideoSource>>,
 ): void {
-  const { pictures, next } = reduceConnection({
+  const { pictures, strains, next } = reduceConnection({
     role,
     entries,
     previous: pictureBaselines,
@@ -1045,7 +1149,7 @@ function applyPictures(
     videoSources,
   });
   pictureBaselines = next;
-  useVoiceDiagnostics.setState({ pictures });
+  useVoiceDiagnostics.setState({ pictures, strains });
 }
 
 async function tick(
@@ -1157,7 +1261,7 @@ export function detachDiagnostics(role: ConnectionRole): void {
   if (role === "voice") {
     liveVoice = null;
     pictureBaselines = new Map();
-    useVoiceDiagnostics.setState({ pictures: {} });
+    useVoiceDiagnostics.setState({ pictures: {}, strains: {} });
   } else liveWatch = null;
   syncPolling();
 }

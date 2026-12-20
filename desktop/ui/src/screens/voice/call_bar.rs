@@ -743,7 +743,7 @@ pub fn current_notice(ctx: &egui::Context, state: &CallState) -> Option<Notice> 
 
 /// A notice's action button: a small `Button`, its words and 12px padding
 /// in a 1px border.
-fn action_width(ui: &Ui, label: &str) -> f32 {
+pub(super) fn action_width(ui: &Ui, label: &str) -> f32 {
     let c = Theme::of(ui.ctx()).c;
     Block::single(ui, label, text::UI.weight(600.0), c.text).width() + 26.0
 }

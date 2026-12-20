@@ -288,6 +288,9 @@ pub enum SigKind {
     /// The user sits on `seat` of the room view (GEL-205), from the client:
     /// wants to. Clients before v0.25 skip it.
     Seat,
+    /// What limits the user's Live changed (GEL-226); without `r` nothing
+    /// does. Only for those in the channel. Clients before v0.26 skip it.
+    Q,
 }
 
 impl SigKind {
@@ -304,8 +307,20 @@ impl SigKind {
             Self::Sm => "sm",
             Self::Sd => "sd",
             Self::Seat => "seat",
+            Self::Q => "q",
         }
     }
+}
+
+/// What limits the picture of a Live at its owner (GEL-226). Voice seats in
+/// Redis store it, so a new value needs the same care as a [`TrackKind`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LiveLimit {
+    /// The upload.
+    Bw,
+    /// The device.
+    Cpu,
 }
 
 /// Microphone / camera / screen and the screen's source audio on pub/unpub.
@@ -485,6 +500,10 @@ pub struct SigEvent {
     /// (GEL-205). A join without it: all seats are taken.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seat: Option<u8>,
+    /// `t: "q"`: what limits the user's Live. A `p` or `u` of the Live
+    /// starts over with nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r: Option<LiveLimit>,
 }
 
 impl SigEvent {
@@ -503,6 +522,7 @@ impl SigEvent {
             replay: false,
             w: None,
             seat: None,
+            r: None,
         }
     }
 
@@ -590,6 +610,18 @@ impl SigEvent {
     pub fn seated(server_id: Uuid, channel_id: Uuid, user_id: Uuid, seat: u8) -> Self {
         let mut event = Self::base(SigKind::Seat, server_id, channel_id, user_id);
         event.seat = Some(seat);
+        event
+    }
+
+    /// What limits the user's Live now (GEL-226).
+    pub fn limited(
+        server_id: Uuid,
+        channel_id: Uuid,
+        user_id: Uuid,
+        limit: Option<LiveLimit>,
+    ) -> Self {
+        let mut event = Self::base(SigKind::Q, server_id, channel_id, user_id);
+        event.r = limit;
         event
     }
 }
@@ -689,6 +721,9 @@ pub enum ClientFrame {
         /// The seat to take (`t: "seat"`, GEL-205).
         #[serde(default)]
         seat: Option<u8>,
+        /// What limits the own Live (`t: "q"`, GEL-226), or nothing.
+        #[serde(default)]
+        r: Option<LiveLimit>,
     },
     /// The page is in front (focused and visible) or not (#243): while one
     /// is, no Web Push goes to the account. `c` is the conversation it
@@ -823,6 +858,9 @@ pub enum ServerFrame {
         /// See [`SigEvent::seat`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seat: Option<u8>,
+        /// See [`SigEvent::r`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        r: Option<LiveLimit>,
     },
     #[serde(rename = "err")]
     Err {
@@ -1207,6 +1245,7 @@ impl ServerFrame {
             replay: event.replay,
             w: event.w,
             seat: event.seat,
+            r: event.r,
         }
     }
 
@@ -1227,6 +1266,7 @@ impl ServerFrame {
             replay: false,
             w: None,
             seat: None,
+            r: None,
         }
     }
 

@@ -4207,9 +4207,22 @@ pub enum SigKind {
     /// Take `seat` in the room view (GEL-205); from the server, where `u`
     /// sits now.
     Seat,
+    /// What limits the own Live (GEL-226); from the server, what limits
+    /// `u`'s in the own call. Without `r` nothing does.
+    Q,
     /// A kind this client does not know.
     #[serde(other)]
     Unknown,
+}
+
+/// What limits the picture of a Live at its owner (GEL-226).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LiveLimit {
+    /// The upload.
+    Bw,
+    /// The device.
+    Cpu,
 }
 
 /// Microphone, camera, screen (a Live) and the screen's audio.
@@ -4317,6 +4330,9 @@ pub enum ClientFrame {
         /// With [`SigKind::Seat`]: the seat to take in the room view.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seat: Option<u8>,
+        /// With [`SigKind::Q`]: what limits the own Live, or nothing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        r: Option<LiveLimit>,
     },
     /// In front or not; `c` the conversation shown there, `n` that this app
     /// shows system notifications itself (GEL-125).
@@ -4768,6 +4784,14 @@ pub struct SigFrame {
     /// view (GEL-205).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seat: Option<u8>,
+    /// With [`SigKind::Q`]: what limits `u`'s Live. One this client does not
+    /// know reads as none.
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub r: Option<LiveLimit>,
 }
 
 /// A gateway topic: a server (`c: None`), a channel, or a DM (`s == c`).

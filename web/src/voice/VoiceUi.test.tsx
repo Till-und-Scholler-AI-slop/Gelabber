@@ -230,6 +230,7 @@ beforeEach(() => {
     sourceAudio: { s: "off" },
     sourceSubscriptions: {},
     liveViewModes: {},
+    liveLimits: {},
     localCamera: null,
     localScreen: null,
     remote: {},

@@ -1009,6 +1009,119 @@ async fn watch_needs_a_seat_another_owner_and_join_voice(pool: PgPool) {
     assert_eq!(refused(&mut bob_ws).await, "forbidden");
 }
 
+fn live(server_id: Uuid, channel_id: Uuid, on: bool) -> Value {
+    json!({ "op": "sig", "t": if on { "p" } else { "u" }, "s": server_id, "c": channel_id, "k": "s" })
+}
+
+fn limit(server_id: Uuid, channel_id: Uuid, reason: Value) -> Value {
+    json!({ "op": "sig", "t": "q", "s": server_id, "c": channel_id, "r": reason })
+}
+
+/// The next word on `owner`'s Live: that it began, ended, or what limits it.
+async fn live_word(ws: &mut Ws, owner: &str) -> Value {
+    until(ws, |f| {
+        f["op"] == "err" || (f["u"] == owner && (f["t"] == "q" || (f["t"] != "w" && f["k"] == "s")))
+    })
+    .await
+}
+
+/// What limits a Live (GEL-226) reaches the people in the call, also on
+/// another API process and whoever comes later, and ends with the Live.
+#[sqlx::test]
+async fn a_lives_limit_reaches_the_call_and_ends_with_the_live(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = create_server(&mut owner, "Kino").await;
+    let (server_id, text_id) = ids(&server);
+    join_member(&mut owner, &mut member, &server_id.to_string()).await;
+    let cara = another_user(pool.clone(), &mut owner, server_id, "Cara").await;
+    let voice_id = create_voice(&mut owner, server_id).await;
+    let ada = owner.user_id().to_owned();
+    let (addr, _) = common::serve_ws(pool.clone()).await;
+    let (other, _) = common::serve_ws(pool).await;
+    let mut ada_ws = seat(addr, &owner, server_id, voice_id).await;
+    let mut bob_ws = seat(other, &member, server_id, voice_id).await;
+    let mut cara_ws = connect(addr, &session_cookie(&cara)).await;
+    send(
+        &mut cara_ws,
+        json!({ "op": "s", "s": server_id, "c": text_id }),
+    )
+    .await;
+    until(&mut cara_ws, |f| f["op"] == "sig" && f["t"] == "r").await;
+
+    send(&mut ada_ws, live(server_id, voice_id, true)).await;
+    assert_eq!(live_word(&mut bob_ws, &ada).await["t"], "p");
+    assert_eq!(live_word(&mut cara_ws, &ada).await["t"], "p");
+    for reason in [json!("bw"), json!("cpu")] {
+        // The same again is no change, so nobody hears it twice.
+        for _ in 0..2 {
+            send(&mut ada_ws, limit(server_id, voice_id, reason.clone())).await;
+        }
+        let heard = live_word(&mut bob_ws, &ada).await;
+        assert_eq!((&heard["t"], &heard["r"]), (&json!("q"), &reason));
+        assert!(heard.get("replay").is_none(), "{heard}");
+    }
+
+    // Cara follows the server from outside: to her it was never said. In
+    // the call, she hears it with the Live.
+    send(&mut cara_ws, join(server_id, voice_id)).await;
+    let began = live_word(&mut cara_ws, &ada).await;
+    assert_eq!((&began["t"], &began["replay"]), (&json!("p"), &json!(true)));
+    let replayed = live_word(&mut cara_ws, &ada).await;
+    assert_eq!(
+        (&replayed["t"], &replayed["r"], &replayed["replay"]),
+        (&json!("q"), &json!("cpu"), &json!(true))
+    );
+
+    send(&mut ada_ws, limit(server_id, voice_id, Value::Null)).await;
+    for ws in [&mut bob_ws, &mut cara_ws] {
+        let over = live_word(ws, &ada).await;
+        assert_eq!((&over["t"], over.get("r")), (&json!("q"), None));
+    }
+
+    // The next Live starts without the last one's limit.
+    send(&mut ada_ws, limit(server_id, voice_id, json!("bw"))).await;
+    assert_eq!(live_word(&mut bob_ws, &ada).await["r"], "bw");
+    for on in [false, true] {
+        send(&mut ada_ws, live(server_id, voice_id, on)).await;
+    }
+    assert_eq!(live_word(&mut bob_ws, &ada).await["t"], "u");
+    assert_eq!(live_word(&mut bob_ws, &ada).await["t"], "p");
+    drop(cara_ws);
+    let mut cara_ws = connect(addr, &session_cookie(&cara)).await;
+    send(&mut cara_ws, join(server_id, voice_id)).await;
+    assert_eq!(live_word(&mut cara_ws, &ada).await["t"], "p");
+    let next = until(&mut cara_ws, |f| f["u"] == ada && f["t"] != "p").await;
+    assert_eq!(next["t"], "w", "{next}");
+}
+
+#[sqlx::test]
+async fn only_who_is_live_says_what_limits_the_live(pool: PgPool) {
+    let (mut owner, mut member) = two_users(pool.clone()).await;
+    let server = create_server(&mut owner, "Regeln").await;
+    let (server_id, _) = ids(&server);
+    join_member(&mut owner, &mut member, &server_id.to_string()).await;
+    let voice_id = create_voice(&mut owner, server_id).await;
+    let ada = owner.user_id().to_owned();
+    let (addr, _) = common::serve_ws(pool).await;
+
+    let mut ada_ws = connect(addr, &session_cookie(&owner)).await;
+    send(&mut ada_ws, limit(server_id, voice_id, json!("bw"))).await;
+    assert_eq!(refused(&mut ada_ws).await, "bad_request");
+    drop(ada_ws);
+    let mut ada_ws = seat(addr, &owner, server_id, voice_id).await;
+    send(&mut ada_ws, limit(server_id, voice_id, json!("bw"))).await;
+    assert_eq!(refused(&mut ada_ws).await, "bad_request");
+    // Someone else's Live in the channel does not count.
+    let mut bob_ws = seat(addr, &member, server_id, voice_id).await;
+    send(&mut ada_ws, live(server_id, voice_id, true)).await;
+    assert_eq!(live_word(&mut bob_ws, &ada).await["t"], "p");
+    send(&mut bob_ws, limit(server_id, voice_id, json!("bw"))).await;
+    assert_eq!(refused(&mut bob_ws).await, "bad_request");
+    assert_eq!(live_word(&mut ada_ws, &ada).await["t"], "p");
+    send(&mut ada_ws, limit(server_id, voice_id, json!("weather"))).await;
+    assert_eq!(refused(&mut ada_ws).await, "bad_request");
+}
+
 fn join(server_id: Uuid, voice_id: Uuid) -> Value {
     json!({ "op": "sig", "t": "j", "s": server_id, "c": voice_id })
 }

@@ -328,6 +328,8 @@ function watchingJonas(): MediaStream {
 
 const view = () =>
   page.getByRole("region", { name: /in der schwebenden Ansicht$/ });
+/** Where the view went; the picture's hint is a status of its own. */
+const said = () => view().getByRole("status").last();
 /** The view's way back, named after the call's channel. */
 const BACK = "Zurück zu Sofa";
 
@@ -814,7 +816,7 @@ describe("the floating view's place", () => {
     expect(navigate).not.toHaveBeenCalled();
     // A screen reader hears where the drop took it.
     await expect
-      .element(view().getByRole("status"))
+      .element(said())
       .toHaveTextContent("Verschoben: Unten rechts");
     // The next time the view shows, it is there again.
     expect(localStorage.getItem("gelabber.liveFloat.corner")).toBe(
@@ -920,7 +922,7 @@ describe("the floating view's bar, motion and reports", () => {
   it("says where it went after a move or a new size", async () => {
     watchingJonas();
     await render(<Shell shownChannel="plaudern" />);
-    const status = view().getByRole("status");
+    const status = said();
     await expect.element(status).toHaveTextContent("");
     const place = view().getByRole("button", { name: "Position und Größe" });
     await userEvent.click(place);

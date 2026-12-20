@@ -38,6 +38,12 @@ import {
   voiceSessionForTests,
   type RtpSender,
 } from "./session.ts";
+import { useServerVersion } from "../serverVersion.ts";
+import {
+  closeLiveHint,
+  followLiveCauses,
+  useLiveCauses,
+} from "./liveCauses.ts";
 import type {
   MediaConnection,
   MediaConnectionOptions,
@@ -1218,6 +1224,95 @@ describe("voice session", () => {
     });
     return { ...f, base, picture, watchFrames };
   }
+
+  it("GEL-226: what limits a Live is kept by its owner, and ends with the Live", async () => {
+    const f = await watchingAda();
+    const limits = () => useVoice.getState().liveLimits;
+    f.emitSig({ ...f.base, t: "q", u: "ada", r: "bw" });
+    expect(limits()).toEqual({ ada: "bw" });
+    // Her camera does not touch it, the end of the Live does.
+    f.emitSig({ ...f.base, t: "p", u: "ada", k: "v" });
+    f.emitSig({ ...f.base, t: "q", u: "ada", r: "cpu" });
+    expect(limits()).toEqual({ ada: "cpu" });
+    f.emitSig({ ...f.base, t: "u", u: "ada", k: "s" });
+    expect(limits()).toEqual({});
+    f.emitSig({ ...f.base, t: "p", u: "ada", k: "s" });
+    f.emitSig({ ...f.base, t: "q", u: "ada", r: "cpu" });
+    f.emitSig({ ...f.base, t: "q", u: "ada" });
+    expect(limits()).toEqual({});
+  });
+
+  it("GEL-226: a closed hint stays closed through the owner's reconnect, not into the next Live", async () => {
+    const f = await watchingAda();
+    closeLiveHint("ada", "download");
+    const closed = () =>
+      useLiveCauses.getState().lives.ada?.closed.has("download") ?? false;
+    f.emitSig({ ...f.base, t: "l", u: "ada" });
+    f.emitSig({ ...f.base, t: "j", u: "ada" });
+    f.emitSig({ ...f.base, t: "p", u: "ada", k: "s" });
+    expect(closed()).toBe(true);
+    f.emitSig({ ...f.base, t: "u", u: "ada", k: "s" });
+    expect(closed()).toBe(false);
+  });
+
+  it("GEL-226: tells the call what limits the own Live, at most every five seconds", async () => {
+    const f = install();
+    useServerVersion.setState({ server: "0.26.0" });
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    const base = { op: "sig" as const, s: "srv", c: "voice" };
+    f.emitSig({ ...base, t: "j", u: "u-self" });
+    await until(() => expect(f.peers[0]?.audio).toBeTruthy());
+    toggleShare();
+    const published = () =>
+      f.sent.filter((frame) => frame.op === "sig" && frame.t === "p").at(-1);
+    await until(() => expect(published()).toMatchObject({ k: "s" }));
+    const screen = {
+      stats: { width: 640, height: 360, fps: 30, codec: "H264", bitrateBps: 1 },
+      strain: {
+        limitation: null as "cpu" | "bandwidth" | null,
+        sourcePixels: 1280 * 720,
+        maxFps: 30,
+        hardware: null,
+        froze: false,
+        loss: null,
+      },
+    };
+    let now = 0;
+    /** Two-second reports with this reason, for so long. */
+    const last = (limitation: "cpu" | "bandwidth" | null, seconds: number) => {
+      useVoiceDiagnostics.setState({
+        pictures: { screen: screen.stats },
+        strains: { screen: { ...screen.strain, limitation } },
+      });
+      for (const end = now + seconds * 1_000; now < end; now += 2_000)
+        followLiveCauses(now);
+    };
+    const told = () =>
+      f.sent.flatMap((frame) =>
+        frame.op === "sig" && frame.t === "q" ? [frame.r] : [],
+      );
+    last("bandwidth", 8);
+    expect(told()).toEqual([]);
+    last("bandwidth", 6);
+    expect(told()).toEqual(["bw"]);
+    // Both change at once: the call hears where it ended up.
+    last("cpu", 12);
+    expect(told()).toEqual(["bw", "cpu"]);
+    // A new seat knows nothing of it.
+    f.emitReady();
+    last("cpu", 6);
+    expect(told()).toEqual(["bw", "cpu"]);
+    f.emitSig({ ...base, t: "j", u: "u-self" });
+    last("cpu", 2);
+    expect(told()).toEqual(["bw", "cpu", "cpu"]);
+    last(null, 14);
+    expect(told()).toEqual(["bw", "cpu", "cpu", null]);
+    // remove in v0.27: a v0.25 server refuses the kind.
+    useServerVersion.setState({ server: "0.25.0" });
+    last("cpu", 14);
+    expect(told()).toHaveLength(4);
+    useServerVersion.setState({ server: null });
+  });
 
   it("GEL-454: a Live that ends takes the watch along; the next one asks again", async () => {
     const f = await watchingAda();
