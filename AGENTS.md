@@ -29,8 +29,8 @@ to fix a failure.
   `npm run test:checks`, `npm run build`.
 - Backend (`backend/`): `cargo fmt --all -- --check`,
   `cargo clippy --locked --workspace --all-targets -- -D warnings`; tests
-  need Postgres, Redis and MinIO, and one Postgres server per concurrent run,
-  which `.claude/skills/test-services/own-postgres.sh` starts:
+  need Postgres, Redis and MinIO, and a Postgres and a Redis server per
+  concurrent run, which `.claude/skills/test-services/own-postgres.sh` starts:
   `.claude/skills/test-services/own-postgres.sh sh -c 'cd backend && cargo nextest run --locked --workspace'`.
 - Deploy and CI scripts: `python3 -m unittest discover -s deploy/compose/tests`
   with the PyYAML that `deploy/compose/tests/requirements.txt` pins;
