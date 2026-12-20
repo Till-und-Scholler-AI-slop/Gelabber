@@ -1,14 +1,17 @@
 //! The voice dialogs, drawn once per frame by the shell: "Mikrofon testen"
 //! (voice/MicrophoneTest.tsx, the desktop branch of
 //! voice/native/microphoneTest.ts: meters, no recordings), opened from the
-//! room and the settings, and the question before a join while the account
-//! sits in a call on another device (GEL-304, voice/joinChannel.ts). The
-//! call's settings are a page: Settings → Audio and Video (#570,
-//! [`crate::screens::settings::open_media`]).
+//! room and the settings, and the questions before a join
+//! (voice/joinChannel.ts): while someone blocked is in the channel
+//! (GEL-155), and while the account sits in a call on another device
+//! (GEL-304). The call's settings are a page: Settings → Audio and Video
+//! (#570, [`crate::screens::settings::open_media`]).
 
 use egui::{Color32, Id, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use gelabber_call::{MicTest, MicTestPhase};
 use gelabber_i18n::{common, voice, voice_settings as texts};
+use std::collections::HashSet;
+use uuid::Uuid;
 
 use super::session::{self, Join};
 use crate::app::AppCtx;
@@ -19,6 +22,15 @@ use crate::text::{self, Block};
 use crate::theme::{Theme, corner};
 use crate::widgets::{Button, Modal};
 
+/// What a join waits for an answer to.
+#[derive(Clone)]
+enum Question {
+    /// Someone this account blocks is in the channel.
+    Blocked(Uuid),
+    /// The account's call runs on another device, in the sentence's channel.
+    Elsewhere(String),
+}
+
 #[derive(Clone, Default)]
 struct Open {
     mic_test: bool,
@@ -27,8 +39,11 @@ struct Open {
     /// The frame Settings → Audio last drew a running level check in: the
     /// input sensitivity's meter uses the microphone test's capture.
     level_check: Option<u64>,
-    /// A join waiting for its answer to "Hierher holen", with the question.
-    move_call: Option<(Join, String)>,
+    /// A join waiting for its answer.
+    join: Option<(Join, Question)>,
+    /// The channels, each with its account, joined in spite of someone
+    /// blocked: the app asks once for each until it closes.
+    joined_anyway: HashSet<(Uuid, Uuid)>,
 }
 
 fn id() -> Id {
@@ -50,7 +65,20 @@ pub fn open_mic_test(ctx: &egui::Context) {
 /// Asks before `join` whether to move the account's call from another
 /// device here ([`session::ask`]); a new question replaces an open one.
 pub(super) fn ask_move(ctx: &egui::Context, join: Join, question: String) {
-    with(ctx, |o| o.move_call = Some((join, question)));
+    with(ctx, |o| {
+        o.join = Some((join, Question::Elsewhere(question)))
+    });
+}
+
+/// Asks before `join` whether to join a channel someone `account` blocks is
+/// in ([`session::ask`]).
+pub(super) fn ask_blocked(ctx: &egui::Context, account: Uuid, join: Join) {
+    with(ctx, |o| o.join = Some((join, Question::Blocked(account))));
+}
+
+/// Whether `account` already answered "Trotzdem beitreten" for `channel`.
+pub(super) fn joined_anyway(ctx: &egui::Context, account: Uuid, channel: Uuid) -> bool {
+    with(ctx, |o| o.joined_anyway.contains(&(account, channel)))
 }
 
 /// Settings → Audio shows a level check this frame: the test keeps running
@@ -71,7 +99,7 @@ fn level_check(ctx: &egui::Context) -> bool {
 
 /// A voice dialog is open (the room's keys keep off then).
 pub fn open(ctx: &egui::Context) -> bool {
-    with(ctx, |o| o.mic_test || o.move_call.is_some())
+    with(ctx, |o| o.mic_test || o.join.is_some())
 }
 
 /// The open dialog, and a way to the call's settings asked for this frame.
@@ -79,7 +107,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     let ctx = ui.ctx().clone();
     super::window::show(&ctx, app.call);
     crate::screens::settings::follow_media_link(&ctx, app);
-    move_call(&ctx, app);
+    join_question(&ctx, app);
     if with(&ctx, |o| o.mic_test) {
         mic_test_dialog(ui, app);
     } else if app.call.mic_test().phase != MicTestPhase::Idle && !level_check(&ctx) {
@@ -88,25 +116,56 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     }
 }
 
-/// "Du bist auf einem anderen Gerät im Sprachkanal …": "Hierher holen"
-/// joins and the other devices leave, "Zusätzlich beitreten" joins beside
-/// them, "Abbrechen" joins nowhere.
-fn move_call(ctx: &egui::Context, app: &mut AppCtx) {
-    let Some((join, question)) = with(ctx, |o| o.move_call.clone()) else {
+/// The question a join waits for; "Abbrechen" joins nowhere.
+fn join_question(ctx: &egui::Context, app: &mut AppCtx) {
+    let Some((join, question)) = with(ctx, |o| o.join.clone()) else {
         return;
     };
+    match question {
+        Question::Blocked(account) => blocked_inside(ctx, app, account, join),
+        Question::Elsewhere(sentence) => move_call(ctx, app, &join, &sentence),
+    }
+}
+
+/// "Eine Person, die du blockiert hast, ist in diesem Kanal.": after
+/// "Trotzdem beitreten" the join goes on, to its next question if any.
+fn blocked_inside(ctx: &egui::Context, app: &mut AppCtx, account: Uuid, join: Join) {
+    let answer = confirm::dialog(
+        ctx,
+        voice::call_blocked_inside(),
+        Some(voice::call_blocked_inside_hint()),
+        voice::call_join_anyway(),
+        true,
+        false,
+    );
+    let Some(confirmed) = answer else { return };
+    with(ctx, |o| {
+        o.join = None;
+        if confirmed {
+            o.joined_anyway.insert((account, join.channel));
+        }
+    });
+    if confirmed {
+        session::offer(ctx, app, join);
+    }
+}
+
+/// "Du bist auf einem anderen Gerät im Sprachkanal …": "Hierher holen"
+/// joins and the other devices leave, "Zusätzlich beitreten" joins beside
+/// them.
+fn move_call(ctx: &egui::Context, app: &mut AppCtx, join: &Join, sentence: &str) {
     let answer = confirm::choose(
         ctx,
-        &question,
+        sentence,
         voice::call_move_here(),
         voice::call_join_as_well(),
         false,
     );
     let Some(answer) = answer else { return };
-    with(ctx, |o| o.move_call = None);
+    with(ctx, |o| o.join = None);
     match answer {
-        Answer::Confirm => session::start(app, &join, true),
-        Answer::Alternate => session::start(app, &join, false),
+        Answer::Confirm => session::start(app, join, true),
+        Answer::Alternate => session::start(app, join, false),
         Answer::Cancel => {}
     }
 }

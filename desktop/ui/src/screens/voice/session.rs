@@ -102,19 +102,20 @@ impl Join {
     }
 }
 
-/// Every join the person asks for goes through here (`joinCall`,
-/// GEL-304): while the account sits in a call on another device, a
-/// question offers to move that call here, to join as well or not at all;
-/// otherwise the join starts. A rejoin nobody asked for (a start's, a new
-/// socket's) never asks. Whether the join goes on.
+/// Every join the person asks for goes through here (`joinCall`). It asks
+/// first when someone the person blocks is in the channel (GEL-155), then
+/// while the account sits in a call on another device (GEL-304): to move
+/// that call here, to join as well or not at all; otherwise the join
+/// starts. A rejoin nobody asked for (a start's, a new socket's) never
+/// asks. Whether the join goes on.
 pub fn ask(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
     !app.client.with_state(|s| s.previewing(join.server)) && offer(ctx, app, join)
 }
 
 /// [`ask`] without the preview's refusal. During one's own timeout
 /// (GEL-113) or waiting period (GEL-157) in the server it says until when
-/// instead of joining.
-fn offer(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
+/// instead of joining. A "Trotzdem beitreten" comes back here.
+pub(super) fn offer(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
     let now = app.client.http().server_now();
     let hold = app.client.with_state(|s| {
         s.raw_server(join.server)
@@ -123,6 +124,19 @@ fn offer(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
     if let Some(hold) = hold {
         app.toasts.error(crate::timeout::sentence(hold, now));
         return false;
+    }
+    let (account, blocked) = app.client.with_state(|s| {
+        (
+            s.me().map(|me| me.id),
+            s.blocked_inside(join.server, join.channel),
+        )
+    });
+    if let Some(account) = account
+        && blocked
+        && !super::dialogs::joined_anyway(ctx, account, join.channel)
+    {
+        super::dialogs::ask_blocked(ctx, account, join);
+        return true;
     }
     let here = app.call.with_state(joined);
     match app.client.with_state(|s| s.seat_elsewhere(here)) {

@@ -2,8 +2,10 @@
 // free seats on its page, its row in the channel list (double click, the
 // row's button, its menu), the call bar, the community overview and
 // "Zuschauen". Each of them goes through `joinCall`.
+import { scopeGeneration } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
-import { chooseAction } from "../components/confirm.ts";
+import { blocksAuthor } from "../blocks/queries.ts";
+import { chooseAction, confirmAction } from "../components/confirm.ts";
 import { notify } from "../components/toasts.ts";
 import { translate } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
@@ -46,10 +48,11 @@ export function joinChannel(
 }
 
 /**
- * A join the user asked for. When the account sits in a voice channel on
- * another device (GEL-304), it asks first: move the call here, join as
- * well, or not at all. `joined` runs once it joined. A rejoin nobody asked
- * for (after a reload, a lost connection) calls `joinVoice` and never asks.
+ * A join the user asked for. It asks first when someone the user blocks is
+ * in the channel (GEL-155), then when the account sits in a voice channel
+ * on another device (GEL-304): move the call here, join as well, or not at
+ * all. `joined` runs once it joined. A rejoin nobody asked for (after a
+ * reload, a lost connection) calls `joinVoice` and never asks.
  */
 export function joinCall(input: CallInput, joined?: () => void): void {
   // A role preview sends nothing, a call included (GEL-110).
@@ -66,6 +69,21 @@ export function retryCall(input: CallInput): void {
   offerJoin(input);
 }
 
+/** The channels, each as `account/channel`, this page joined in spite of
+ * someone blocked: it asks once for each. */
+const joinedAnyway = new Set<string>();
+
+/** Whether someone `self` blocks is in the channel; no while the block
+ * list loads. */
+function blockedInside(self: string, { serverId, channelId }: Seat): boolean {
+  const seats = useVoiceRoster.getState().byServer[serverId] ?? {};
+  return Object.entries(seats).some(
+    ([userId, seat]) =>
+      seat.channelId === channelId &&
+      blocksAuthor(queryClient, self, scopeGeneration(), userId),
+  );
+}
+
 function offerJoin(input: CallInput, joined?: () => void): void {
   const self = useSession.getState().user?.id;
   // A timeout (GEL-113) or a waiting period (GEL-157) in the server keeps
@@ -75,6 +93,20 @@ function offerJoin(input: CallInput, joined?: () => void): void {
     : null;
   if (hold) {
     notify(holdSentence(hold));
+    return;
+  }
+  const asked = `${self}/${input.channelId}`;
+  if (self && !joinedAnyway.has(asked) && blockedInside(self, input)) {
+    void confirmAction({
+      title: translate(texts, "call.blockedInside"),
+      message: translate(texts, "call.blockedInsideHint"),
+      confirmLabel: translate(texts, "call.joinAnyway"),
+      tone: "neutral",
+    }).then((confirmed) => {
+      if (!confirmed) return;
+      joinedAnyway.add(asked);
+      offerJoin(input, joined);
+    });
     return;
   }
   const state = useVoice.getState();

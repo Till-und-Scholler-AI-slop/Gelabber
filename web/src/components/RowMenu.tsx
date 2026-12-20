@@ -382,7 +382,7 @@ function Submenu({
 /**
  * The notification entries of a server, channel or conversation: mark it
  * read, mute it, its level, and the dialog with all of it. `lead` comes
- * before them (joining a voice channel) and `extra` after them (a channel's
+ * before them (joining and opening a voice channel) and `extra` after them (a channel's
  * edit and delete), each set apart by a separator.
  */
 export function NotificationRowMenu({

@@ -270,6 +270,10 @@ mod rights;
 #[path = "tests_move.rs"]
 mod moving;
 
+// The question before joining a channel someone blocked is in (GEL-155).
+#[path = "tests_blocked.rs"]
+mod blocked;
+
 // Disconnect, mute, deafen and move by a moderator (GEL-145).
 #[path = "tests_moderation.rs"]
 mod moderation;

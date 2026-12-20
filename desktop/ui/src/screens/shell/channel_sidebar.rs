@@ -676,6 +676,23 @@ pub(super) fn offers_join(app: &AppCtx, server: Uuid, ch: &Channel) -> bool {
     )
 }
 
+/// Opens `channel`'s page as a click on its row: an unread voice row opens
+/// its chat with the page, as a toast of that chat does (design review
+/// F5); read, it opens the stage.
+fn open_page(ctx: &egui::Context, app: &mut AppCtx, server: Uuid, ch: &Channel, unread: bool) {
+    if ch.kind == ChannelKind::Voice && unread {
+        crate::screens::voice::chat::ask(ctx, ch.id);
+    }
+    app.nav.navigate(&format!("/s/{server}/c/{}", ch.id));
+}
+
+/// "Kanal öffnen" in the menu of `ch`'s row.
+pub(super) fn open_from_menu(ctx: &egui::Context, app: &mut AppCtx, server: Uuid, ch: &Channel) {
+    let now = app.client.http().server_now();
+    let badge = app.client.with_state(|s| s.channel_badge(ch.id, now));
+    open_page(ctx, app, server, ch, badge.count > 0 || badge.dot);
+}
+
 /// The link of `channel`'s row.
 fn row_link_id(channel: Uuid) -> Id {
     Id::unique(("channel-row", channel))
@@ -748,8 +765,8 @@ fn channel_row(
     let stop = keys.stop == Some(0) || ui.memory(|m| m.has_focus(link_id));
     let response = common::click_stop(ui, row, link_id, stop);
     let voice = ch.kind == ChannelKind::Voice;
-    // Its menu: joining a voice channel for those who may, the
-    // notifications of its conversation for everyone, editing and deleting
+    // Its menu: joining a voice channel for those who may, opening it and
+    // the notifications of its conversation for everyone, editing and deleting
     // for those who manage channels. A voice channel's row shows what is
     // unread in its chat (GEL-211).
     if response.secondary_clicked() || row_menu::menu_key(ui, &response) {
@@ -1029,12 +1046,8 @@ fn channel_row(
     // opened the page, and its second one goes to the page already open,
     // which is no navigation (`Nav::navigate`).
     if response.clicked() {
-        // An unread voice row opens its chat with the page, as a toast of
-        // that chat does (design review F5); read, it opens the stage.
-        if voice && unread && !response.double_clicked() {
-            crate::screens::voice::chat::ask(ui.ctx(), ch.id);
-        }
-        app.nav.navigate(&format!("/s/{server}/c/{}", ch.id));
+        let unread = unread && !response.double_clicked();
+        open_page(ui.ctx(), app, server, ch, unread);
     }
     if join && response.double_clicked() {
         session::join(ui.ctx(), app, server, ch.id);
@@ -2380,7 +2393,8 @@ mod tests {
                     .is_some()
             });
             let top = |label: &str| h.get_by_role_and_label(Role::MenuItem, label).rect().top();
-            assert!(top("Beitreten") < top("Kanal bearbeiten"));
+            assert!(top("Beitreten") < top("Kanal öffnen"));
+            assert!(top("Kanal öffnen") < top("Kanal bearbeiten"));
             assert!(top("Kanal bearbeiten") < top("Kanal löschen"));
 
             click_role(&mut h, Role::MenuItem, "Beitreten");
@@ -2404,10 +2418,11 @@ mod tests {
             let mut h = open(&api);
             hover_row(&mut h);
             assert!(h.query_by_label(JOIN).is_none());
-            // The menu is there for the notifications of the channel's chat
-            // (GEL-211), without the join.
+            // The menu is there to open the channel and for the
+            // notifications of its chat (GEL-211), without the join.
             click(&mut h, MORE);
             wait_for_label(&mut h, "Chat-Benachrichtigungen");
+            h.get_by_role_and_label(Role::MenuItem, "Kanal öffnen");
             assert!(h.query_by_label("Beitreten").is_none());
             h.key_press(egui::Key::Escape);
             h.run_steps(3);
@@ -2441,6 +2456,28 @@ mod tests {
             session::join_and_open(&ctx, &mut app, id(HOME), id(VOICE));
             assert_eq!(call.join_attempts(), 0);
             assert_eq!(app.nav.location().path, "/");
+        }
+
+        /// GEL-155: every member has the menu, from the keyboard too, and
+        /// "Kanal öffnen" there opens the page without joining.
+        #[test]
+        fn the_menu_key_opens_the_menu_that_opens_the_channel() {
+            let _config = TempConfig::new("sidebar-open-menu");
+            let api = FakeApi::start(true, as_member(&[]));
+            let mut h = open(&api);
+            h.ctx
+                .memory_mut(|m| m.request_focus(row_link_id(id(VOICE))));
+            h.run_steps(3);
+            h.key_press(egui::Key::Menu);
+            h.run_steps(3);
+            assert_eq!(focused_label(&h).as_deref(), Some("Kanal öffnen"));
+            let top = |label: &str| h.get_by_role_and_label(Role::MenuItem, label).rect().top();
+            assert!(top("Kanal öffnen") < top("Als gelesen markieren"));
+            assert!(top("Als gelesen markieren") < top("Link kopieren"));
+            h.key_press(egui::Key::Enter);
+            wait_for_path(&mut h, &page(VOICE));
+            wait_until_idle(&mut h);
+            assert_eq!(call(&mut h).join_attempts(), 0);
         }
 
         /// GEL-113: during her timeout Lena, who may join, is told until

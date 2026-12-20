@@ -8,7 +8,8 @@
 //! button's adds "Alles als gelesen markieren" (GEL-225). A channel
 //! adds edit and delete for those who manage channels, a category its own
 //! entries, a server "Leute einladen" and "Server verlassen". A voice
-//! channel's menu starts with "Beitreten" for who may join it.
+//! channel's menu starts with "Beitreten" for who may join it, and "Kanal
+//! öffnen" for everyone.
 //! ↑/↓/Pos1/Ende walk a menu, → and ← open and close a submenu, Esc closes
 //! the submenu first, then the menu, and focus goes back to the row.
 
@@ -161,8 +162,9 @@ enum Act {
     /// `None`: as the server.
     Level(Option<NotificationLevel>),
     Settings,
-    /// A voice channel's "Beitreten".
+    /// A voice channel's "Beitreten" and "Kanal öffnen".
     Join,
+    OpenChannel,
     /// A channel's address (GEL-310).
     CopyLink,
     EditChannel,
@@ -636,14 +638,22 @@ fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
         }
         _ => {}
     }
-    // "Beitreten" leads a voice channel's menu, apart from what follows.
+    // "Beitreten" and "Kanal öffnen" lead a voice channel's menu, apart from
+    // what follows.
     if let Owner::Channel(server, ch) = owner
-        && super::channel_sidebar::offers_join(app, *server, ch)
+        && ch.kind == ChannelKind::Voice
     {
-        if !out.is_empty() {
-            out.insert(0, Entry::Leaf(Leaf::Separator));
+        let mut lead = Vec::new();
+        if super::channel_sidebar::offers_join(app, *server, ch) {
+            lead.push(item(shell::row_menu_join(), Icon::Phone, Act::Join));
         }
-        out.insert(0, item(shell::row_menu_join(), Icon::Phone, Act::Join));
+        lead.push(item(
+            shell::row_menu_open_channel(),
+            Icon::ArrowRight,
+            Act::OpenChannel,
+        ));
+        lead.push(Entry::Leaf(Leaf::Separator));
+        out.splice(0..0, lead);
     }
     out
 }
@@ -1020,6 +1030,9 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
             // The menu gave the focus back to what opened it.
             super::channel_sidebar::focus_link_from_actions(ctx, ch.id);
             crate::screens::voice::session::join_and_open(ctx, app, *server, ch.id);
+        }
+        (Owner::Channel(server, ch), Act::OpenChannel) => {
+            super::channel_sidebar::open_from_menu(ctx, app, *server, ch)
         }
         (Owner::Channel(server, ch), Act::CopyLink) => {
             let path = crate::route::Route::Channel(*server, ch.id).path();

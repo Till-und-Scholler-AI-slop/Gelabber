@@ -661,15 +661,16 @@ export function ChannelList({
     channel.kind === "voice" &&
     channel.id !== voiceChannelId &&
     !isPendingId(channel.id);
+  const openPage = (channel: Channel) =>
+    void navigate({
+      to: "/s/$serverId/c/$channelId",
+      params: { serverId: server.id, channelId: channel.id },
+    });
   /** Joins `channel` (or moves the call there); `open` its page with it,
    * as "Beitreten" on the page leaves the user there. */
   const join = (channel: Channel, open: boolean) => {
     if (!joinChannel(server, channel)) return;
-    if (open && channel.id !== activeChannelId)
-      void navigate({
-        to: "/s/$serverId/c/$channelId",
-        params: { serverId: server.id, channelId: channel.id },
-      });
+    if (open && channel.id !== activeChannelId) openPage(channel);
   };
   const hasJoin = rows.some(
     (row) => row.kind === "channel" && joinable(row.channel),
@@ -869,6 +870,12 @@ export function ChannelList({
             onEditChannel={onEditChannel}
             onDeleteChannel={(channel) => void removeChannel(channel)}
             onNotifications={onChannelNotifications}
+            onOpen={(channel) => {
+              // As a click on the row: unread, its chat with it (GEL-211).
+              const badge = badges.get(channel.id);
+              if (badge && unreadKind(badge)) askForVoiceChat(channel.id);
+              openPage(channel);
+            }}
             onJoin={
               menu.kind === "channel" && joinable(menu.channel)
                 ? (channel) => {
@@ -929,9 +936,9 @@ function EdgeBar({
 
 /**
  * A row's menu: from its "…" button, a right click, a long press or
- * Umschalt+F10. A voice channel's "Beitreten" first, the channel's
- * notifications (a voice channel's are those of its chat), "Link kopieren",
- * then what managers may do; deleting comes last.
+ * Umschalt+F10. A voice channel's "Beitreten" and "Kanal öffnen" first, the
+ * channel's notifications (a voice channel's are those of its chat), "Link
+ * kopieren", then what managers may do; deleting comes last.
  */
 function SidebarRowMenu({
   menu,
@@ -944,6 +951,7 @@ function SidebarRowMenu({
   onEditChannel,
   onDeleteChannel,
   onNotifications,
+  onOpen,
   onJoin,
 }: {
   menu: RowMenu;
@@ -956,6 +964,8 @@ function SidebarRowMenu({
   onEditChannel: (channel: Channel) => void;
   onDeleteChannel: (channel: Channel) => void;
   onNotifications: (channel: Channel) => void;
+  /** Opens the page of the menu's voice channel. */
+  onOpen: (channel: Channel) => void;
   /** Joins the menu's voice channel; absent where that is not offered. */
   onJoin: ((channel: Channel) => void) | undefined;
 }) {
@@ -1022,6 +1032,17 @@ function SidebarRowMenu({
         },
       ]
     : [];
+  const opening: MenuEntry[] =
+    channel.kind === "voice"
+      ? [
+          {
+            kind: "item",
+            label: t("rowMenu.openChannel"),
+            icon: "arrow-right",
+            onSelect: () => onOpen(channel),
+          },
+        ]
+      : [];
   const sharing: MenuEntry = {
     kind: "item",
     label: t("rowMenu.copyLink"),
@@ -1046,7 +1067,7 @@ function SidebarRowMenu({
       }}
       anchor={anchor}
       onClose={onClose}
-      lead={joining}
+      lead={[...joining, ...opening]}
       extra={[sharing, ...managing]}
       onSettings={() => onNotifications(channel)}
     />
@@ -1321,9 +1342,9 @@ export function ChannelRow({
   ]
     .filter(Boolean)
     .join(" ");
-  // Its menu: joining a voice channel for those who may, the channel's
-  // notifications for everyone, editing and deleting for those who manage
-  // channels.
+  // Its menu: joining a voice channel for those who may, opening it and the
+  // channel's notifications for everyone, editing and deleting for those
+  // who manage channels.
   const actions = !pending;
   const roving = useRovingRow(actions, stop, true);
   const label = text ? `#${channel.name}` : channel.name;
