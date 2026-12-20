@@ -1,0 +1,3 @@
+# Encoded video, read byte for byte: no line-ending conversion.
+*.ivf -text
+*.264 -text
