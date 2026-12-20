@@ -39,7 +39,7 @@ fn state() -> State {
         "id": SERVER, "name": "Wohnzimmer", "owner_id": LENA, "icon_url": null,
         "created_at": "2026-01-01T00:00:00Z", "role": "member",
         "permissions": ["join_voice", "go_live", "create_invites"], "blocked": false,
-        "default_notify_level": "all",
+        "default_notify_level": "all", "afk_timeout_s": 900,
         "member_permissions": []
     });
     let mut detail = server.clone();
@@ -296,6 +296,10 @@ mod blocked;
 // Disconnect, mute, deafen and move by a moderator (GEL-145).
 #[path = "tests_moderation.rs"]
 mod moderation;
+
+// Why a Live stutters, on its picture (GEL-226).
+#[path = "tests_picture_hint.rs"]
+mod picture_hint;
 
 // "Leute holen" and a ring's card (GEL-202).
 #[path = "tests_ring.rs"]

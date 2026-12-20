@@ -17,8 +17,8 @@ use uuid::Uuid;
 
 use super::leases::SeatExit;
 use super::protocol::{
-    CatchUp, Event, EventDraft, LiveTopic, Moderated, REDIS_PREFIX, Roster, ServerFrame, SigEvent,
-    Topic, TrackKind, VoiceEntry, plan_catch_up,
+    CatchUp, Event, EventDraft, LiveLimit, LiveTopic, Moderated, REDIS_PREFIX, Roster, ServerFrame,
+    SigEvent, SigKind, Topic, TrackKind, VoiceEntry, plan_catch_up,
 };
 use crate::auth::session::EndReason;
 use crate::error::ApiError;
@@ -105,6 +105,8 @@ pub(super) struct VoiceSeat {
     /// When this seat began publishing its screen (ms since the epoch):
     /// Lives stand in this order (GEL-109).
     pub(super) live_since: Option<u64>,
+    /// What limits this seat's Live (GEL-226); nothing without one.
+    pub(super) limit: Option<LiveLimit>,
     /// The stamp of the take-over that seated this socket (GEL-304): a
     /// notice stamped no later leaves this seat alone. Only on this process.
     pub(super) taken: Option<u64>,
@@ -118,8 +120,6 @@ pub(super) struct VoiceSeat {
 
 pub(super) struct Socket {
     pub(super) user_id: Uuid,
-    /// Its client says whether there was input or speech (GEL-198).
-    pub(super) reports_input: bool,
     /// The session's fingerprint, and the signal that it was revoked: why,
     /// once it was.
     pub(super) session: Option<(String, tokio::sync::watch::Sender<Option<Closing>>)>,
@@ -250,7 +250,6 @@ impl ConnTable {
             id,
             Socket {
                 user_id,
-                reports_input: false,
                 session: None,
                 access: HashMap::new(),
                 servers: HashSet::new(),
@@ -838,6 +837,12 @@ impl Gateway {
             ServerFrame::Event { s, c, .. } | ServerFrame::Gap { s, c, .. } => {
                 socket.topics.contains(&Topic::of(*s, *c))
             }
+            // A Live's limit concerns only the people in the call (GEL-226).
+            ServerFrame::Sig {
+                t: SigKind::Q,
+                c: Some(c),
+                ..
+            } => socket.rooms.contains_key(c),
             ServerFrame::Sig { s, c, .. } => socket.hears_voice(*s, *c),
             ServerFrame::VoiceStatus { s, c, .. } | ServerFrame::LivePreview { s, c, .. } => {
                 socket.hears_voice(*s, Some(*c))
@@ -1246,33 +1251,6 @@ impl Gateway {
         self.voice.in_voice(id, server_id, channel_id).await
     }
 
-    /// The socket's client says whether there was input or speech on its
-    /// device (GEL-198); `active` restarts the account's AFK time.
-    pub async fn report_input(
-        &self,
-        id: ConnId,
-        user_id: Uuid,
-        active: bool,
-    ) -> Result<(), ApiError> {
-        if let Some(socket) = self.connections.inner.sockets.write().await.get_mut(&id) {
-            socket.reports_input = true;
-        }
-        if active {
-            self.voice.note_activity(user_id).await?;
-        }
-        Ok(())
-    }
-
-    pub async fn reports_input(&self, id: ConnId) -> bool {
-        self.connections
-            .inner
-            .sockets
-            .read()
-            .await
-            .get(&id)
-            .is_some_and(|socket| socket.reports_input)
-    }
-
     /// The account was active just now: its AFK time starts anew.
     pub async fn note_voice_activity(&self, user_id: Uuid) -> Result<(), ApiError> {
         self.voice.note_activity(user_id).await
@@ -1488,6 +1466,20 @@ impl Gateway {
     ) -> Result<bool, ApiError> {
         self.voice
             .set_voice_watch(id, user_id, server_id, channel_id, owner, on)
+            .await
+    }
+
+    /// See [`VoiceRoster::set_live_limit`].
+    pub(super) async fn set_live_limit(
+        &self,
+        id: ConnId,
+        user_id: Uuid,
+        server_id: Uuid,
+        channel_id: Uuid,
+        limit: Option<LiveLimit>,
+    ) -> Result<bool, ApiError> {
+        self.voice
+            .set_live_limit(id, user_id, server_id, channel_id, limit)
             .await
     }
 

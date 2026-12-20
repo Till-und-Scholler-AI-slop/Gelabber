@@ -374,7 +374,7 @@ fn a_blocked_server_is_marked_with_one_notice() {
             serde_json::from_value(serde_json::json!({
                 "id": server, "name": "Wohnzimmer", "owner_id": Uuid::from_u128(9),
                 "icon_url": null, "created_at": "2026-10-01T00:00:00Z", "role": "member",
-                "default_notify_level": "all",
+                "default_notify_level": "all", "afk_timeout_s": 900,
                 "permissions": [], "blocked": false, "member_permissions": [],
             }))
             .unwrap(),
@@ -421,7 +421,7 @@ fn a_removal_notice_names_the_server() {
         serde_json::from_value(serde_json::json!({
             "id": Uuid::from_u128(id), "name": name, "owner_id": Uuid::from_u128(9),
             "icon_url": null, "created_at": "2026-10-01T00:00:00Z", "role": "member",
-            "default_notify_level": "all",
+            "default_notify_level": "all", "afk_timeout_s": 900,
             "permissions": [], "blocked": false, "member_permissions": [],
         }))
         .unwrap()
@@ -581,7 +581,7 @@ fn listed(id: Uuid, name: &str) -> serde_json::Value {
     serde_json::json!({
         "id": id, "name": name, "owner_id": Uuid::from_u128(9),
         "icon_url": null, "created_at": "2026-10-01T00:00:00Z", "role": "member",
-        "default_notify_level": "all",
+        "default_notify_level": "all", "afk_timeout_s": 900,
         "permissions": [], "blocked": false, "member_permissions": [],
     })
 }
@@ -988,7 +988,7 @@ fn a_role_order_is_in_the_detail_when_its_op_is_done() {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(1), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "owner",
-        "default_notify_level": "all",
+        "default_notify_level": "all", "afk_timeout_s": 900,
         "permissions": [], "member_permissions": [], "blocked": false,
         "categories": [], "channels": [], "members": [],
         "roles": ([2u128, 3].map(|n| serde_json::json!({
@@ -1044,7 +1044,7 @@ fn a_duplicate_is_in_the_detail_below_its_source() {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(1), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "owner",
-        "default_notify_level": "all",
+        "default_notify_level": "all", "afk_timeout_s": 900,
         "permissions": [], "member_permissions": [], "blocked": false,
         "categories": [], "channels": [], "members": [],
         "roles": ([2u128, 3].map(|n| serde_json::json!({
@@ -1102,7 +1102,7 @@ fn a_role_members_write_puts_the_holders_into_the_detail() {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(1), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "owner",
-        "default_notify_level": "all",
+        "default_notify_level": "all", "afk_timeout_s": 900,
         "permissions": [], "member_permissions": [], "blocked": false,
         "categories": [], "channels": [],
         "members": [member(11, &[]), member(12, &[3]), member(13, &[2, 3])],
@@ -1811,7 +1811,7 @@ fn a_moderator_taking_the_seat_sends_no_leave_and_says_so() {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
-        "default_notify_level": "all",
+        "default_notify_level": "all", "afk_timeout_s": 900,
         "permissions": [], "member_permissions": [], "blocked": false,
         "categories": [], "members": [], "roles": [],
         "channels": [voice(sofa, "Sofa"), voice(kino, "Kino")], "emoji": [],

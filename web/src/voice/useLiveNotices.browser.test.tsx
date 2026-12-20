@@ -106,6 +106,8 @@ import { useLiveNotices } from "./useLiveNotices.ts";
 const created_at = "2026-11-23T00:00:00Z";
 const server = (id: string, name: string): Server => ({
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
   id,
   name,
   owner_id: "ada",
@@ -134,6 +136,8 @@ const detail = (
       created_at,
       limited: false,
       role_ids: [],
+      user_limit: null,
+      audio_quality: "standard",
     },
   ],
   members: ["Ada", "Bo"].map((name) => ({

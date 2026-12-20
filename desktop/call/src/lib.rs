@@ -19,6 +19,7 @@ pub mod diagnostics;
 #[cfg(any(test, feature = "testing"))]
 pub mod fakes;
 mod left_call;
+pub mod live_causes;
 mod live_preview;
 pub mod logic;
 #[cfg(feature = "media")]
@@ -369,6 +370,8 @@ pub struct CallState {
     /// ([`Call::watch_pictures`]): the own ones as sent, the others' as
     /// received.
     pub pictures: HashMap<VideoKey, diagnostics::Picture>,
+    /// Why the Lives here stutter (GEL-226).
+    pub live_causes: live_causes::LiveCauses,
     pub devices: Devices,
     /// Lives can be watched (the media connection is up).
     pub watch_supported: bool,
@@ -815,12 +818,12 @@ impl Inner {
     }
 
     /// The audio quality of `channel` (GEL-158), once the server's channels
-    /// are loaded; a v0.24 server names none (remove in v0.26).
+    /// are loaded.
     pub(crate) fn audio_quality_of(&self, server: Uuid, channel: Uuid) -> Option<AudioQuality> {
         self.client.with_state(|s| {
             let detail = s.raw_detail(server)?;
             let channel = detail.channels.iter().find(|c| c.id == channel)?;
-            Some(channel.audio_quality.unwrap_or_default())
+            Some(channel.audio_quality)
         })
     }
 
@@ -1883,6 +1886,11 @@ impl Call {
         media::watch(&self.inner, user, on);
         #[cfg(not(feature = "media"))]
         let _ = (user, on);
+    }
+
+    /// Puts the hint on `owner`'s Live away until that Live ends (GEL-226).
+    pub fn close_live_hint(&self, owner: Uuid, hint: live_causes::LiveHint) {
+        self.inner.write(|s| s.live_causes.close(owner, hint));
     }
 
     /// How this client wants someone's Live (`viewMode`, GEL-32): sharp,

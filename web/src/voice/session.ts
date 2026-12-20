@@ -28,6 +28,7 @@ import { getGateway } from "../ws/client.ts";
 import type {
   AccountFrame,
   ErrFrame,
+  LiveLimit,
   SigEvent,
   TrackKind,
 } from "../ws/protocol.ts";
@@ -72,10 +73,12 @@ import {
   noteDiagnosticEvent,
   resetDiagnostics,
   statsEntriesFromReport,
+  useVoiceDiagnostics,
   type Caps,
   type VideoSource,
   type AudioSource,
 } from "./diagnostics.ts";
+import { followLiveCauses, forgetLiveCauses } from "./liveCauses.ts";
 import {
   type MediaSettings,
   audioBitrate,
@@ -280,10 +283,16 @@ function ensureBound(): void {
   voice.unsubscribeLiveVolumes = useLiveVolumes.subscribe(() =>
     voice.receivedAudio.applyLiveVolumes(),
   );
+  voice.unsubscribeLiveCauses?.();
+  voice.unsubscribeLiveCauses = useVoiceDiagnostics.subscribe((next, prev) => {
+    if (next.pictures !== prev.pictures) followLiveCauses();
+  });
   onPushToTalkGate(applyLocalAudio);
   onPushToTalkKey(soundPushToTalk);
   voice.unsubscribePushToTalk?.();
   voice.unsubscribePushToTalk = useVoice.subscribe((next, prev) => {
+    if (next.status !== prev.status || next.channelId !== prev.channelId)
+      forgetLiveCauses();
     if (next.status !== prev.status) {
       syncPushToTalk();
       bindMediaSession(next.status === "joined");
@@ -714,7 +723,9 @@ function onSig(event: SigEvent): void {
         // stays until the receiver track or this peer connection ends.
         // A watched Live without its picture ended with the leave; one
         // whose picture still arrives ends with it (liveMediaEnded).
+        setLiveLimit(userId, null);
         if (state.sourceSubscriptions[userId]?.s) ownerAway(userId);
+        else forgetLiveCauses(userId);
       }
       return;
     case "m": {
@@ -734,6 +745,9 @@ function onSig(event: SigEvent): void {
         noteViewer(userId, event.w?.includes(me) === true, event.replay);
       return;
     }
+    case "q":
+      setLiveLimit(userId, event.r ?? null);
+      return;
     case "sm":
     case "sd": {
       if (userId !== currentUserId()) return;
@@ -771,6 +785,7 @@ function onSig(event: SigEvent): void {
           [userId]: { pubs },
         },
       });
+      if (event.k === "s") setLiveLimit(userId, null);
       if (event.t === "u" && event.k === "sa")
         voice.receivedAudio.dropSource(userId, "s");
       if (event.k === "v" || event.k === "s") {
@@ -799,6 +814,15 @@ function onSig(event: SigEvent): void {
     default:
       return;
   }
+}
+
+/** What limits `owner`'s Live on their side, as the gateway says. */
+function setLiveLimit(owner: string, limit: LiveLimit | null): void {
+  const { [owner]: before, ...others } = useVoice.getState().liveLimits;
+  if (before === (limit ?? undefined)) return;
+  useVoice.setState({
+    liveLimits: limit ? { ...others, [owner]: limit } : others,
+  });
 }
 
 /** Why the gateway refused a join, as the error the user is shown. The end
@@ -870,6 +894,7 @@ function onReady(): void {
     participants: self
       ? { [self]: state.participants[self] ?? { pubs: [] } }
       : {},
+    liveLimits: {},
     // A live Consumer does not emit another source callback. Keep the
     // streams VoiceRoom is already showing.
     remote: keepMedia ? state.remote : {},
@@ -1802,6 +1827,7 @@ export function joinVoice(input: {
     ),
     sourceWatchSupported: false,
     liveViewModes: {},
+    liveLimits: {},
     remote: {},
     participants: { [self]: { pubs: [] } },
   });
@@ -2065,6 +2091,8 @@ export function resetVoiceForTests(): void {
   previous.unsubscribeUserVolumes?.();
   previous.unsubscribeVoicePlaces?.();
   previous.unsubscribeLiveVolumes?.();
+  previous.unsubscribeLiveCauses?.();
+  forgetLiveCauses();
   previous.unsubscribePushToTalk?.();
   previous.unsubscribeFilterRetry?.();
   previous.unsubscribeVoicePolicy?.();
@@ -2103,6 +2131,7 @@ export function toggleSourceWatch(userId: string, kind: "s"): void {
  */
 function endWatch(owner: string): void {
   voice.watchedAway.delete(owner);
+  forgetLiveCauses(owner);
   const state = useVoice.getState();
   if (state.status !== "joined" || !state.sourceSubscriptions[owner]?.s) return;
   // Nobody asked for this: a refusal is logged, not shown. A media
@@ -2215,8 +2244,7 @@ export function setLiveViewMode(
  * one shown again. The room's page hides it by the same store, so a refusal
  * costs only the bandwidth. Without a seat the next one's join says it. */
 function followHiddenCameras(next: string[], prev: string[]): void {
-  if (!voice.hidesCameras || !voice.seat.isOpen() || !voice.seat.accepted)
-    return;
+  if (!voice.seat.isOpen() || !voice.seat.accepted) return;
   for (const userId of next)
     if (!prev.includes(userId)) sendCameraShown(userId, false);
   for (const userId of prev)
@@ -2404,7 +2432,6 @@ async function startPeer(
     if (voice.seat.generation !== mine) return;
     voice.mediaPath = { ...voice.mediaPath, signalling: "answered" };
     // Ahead of the receive transport, so no hidden camera arrives at all.
-    voice.hidesCameras = joined.hideCameras === true;
     followHiddenCameras(hiddenCameras(), []);
     pc = makeMediaConnection(
       voice.seat,

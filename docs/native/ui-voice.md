@@ -300,7 +300,7 @@ Results (computed with the real `stage.ts`):
 
 ### 3.4 Room header / stage bar
 
-Room order, not here: the summary, then the way in (the note about the other channel's call, "Beitreten" and the audio buttons), then the seats and cards, then "Fehlt noch jemand?". In a full channel (GEL-158) "Dieser Kanal ist voll." stands in place of "Beitreten" and no free seat shows, unless the person is in it on another device or may moderate members; joining from elsewhere says the same as a toast and leaves a running call alone. The way in comes before the cards so it stays in place however they wrap, beside the chat too (design review F21, GEL-512; native `room_content`). Inside the call, the only place with a stage of pictures, there is no way in to show.
+Room order, not here: the summary, then the way in (the note about the other channel's call, "Beitreten" and the audio buttons), then the seats and cards. In a full channel (GEL-158) "Dieser Kanal ist voll." stands in place of "Beitreten" and no free seat shows, unless the person is in it on another device or may moderate members; joining from elsewhere says the same as a toast and leaves a running call alone. The way in comes before the cards so it stays in place however they wrap, beside the chat too (design review F21, GEL-512; native `room_content`). Inside the call, the only place with a stage of pictures, there is no way in to show.
 
 Channel page, not staged (`VoiceRoom.tsx:489-493`): one line `.voice-room-summary` (`room.css:21-26`): margin-top 2, body type 400 14/1.5, muted, wraps anywhere. Text from `roomSummary(others, {here, live})` (`voice/roomSummary.ts:26-38`):
 
@@ -318,12 +318,12 @@ Staged, not Kino: `.voice-stage-bar` (`VoiceRoom.tsx:438-488`, `room.css:70-86, 
 | Element | Spec |
 |---|---|
 | Facts `<p>` | flex 1, 400 13px/1.35, muted, single line, ellipsis. Text `stageFacts` (`roomSummary.ts:44-60`): `"{n} im Kanal"`; + ` · {liveSentence}` if anyone live (self as "Du" first: "Du bist live", "Du und Mia seid live", "Mia ist live", "Mia und Lena sind live"); else + ` · 1 Kamera` / ` · {n} Kameras` if cameras, those hidden here (GEL-180) included |
-| Call (v0.25, GEL-162) | after the facts: the duration since the channel filled, `0:07`, `12:34`, `1:02:10`, 500 13px muted, tabular digits, read out as "Anrufdauer 12:34"; then `PencilIcon 15`, "Kanalstatus festlegen", which opens the dialog of §7's channel status. Shown without pictures too. Both make room before the facts and the name do. Nothing on a v0.24 server |
+| Call (v0.25, GEL-162) | after the facts: the duration since the channel filled, `0:07`, `12:34`, `1:02:10`, 500 13px muted, tabular digits, read out as "Anrufdauer 12:34"; then `PencilIcon 15`, "Kanalstatus festlegen", which opens the dialog of §7's channel status. Shown without pictures too. Both make room before the facts and the name do |
 | View switch (ChipGroup radiogroup "Ansicht", hidden ≤640 window; in a header 640 wide or less, as beside the chat, the view menu below takes the place of the switch and the Kino button) | container: inline flex, nowrap, gap 2, padding 3, border 1 `--lr-border`, radius 7, bg panel → outer 36 high. Chip: height 28, padding 0 10, no border, radius 5, gap 6, 500 13px, muted; icon 15px. Options: `GridIcon` "Raster", `FocusIcon` "Fokus"; without pictures `GridIcon` "Raster", `RoomIcon` "Raum" (§3.5, GEL-205). Hover (unchecked): text colour + bg `--lr-hover` (from `ui.css:487`). Checked: bg surface, inset 1px `--lr-border` shadow, text colour, weight 500. Focus: 2px focus outline offset 2. Arrow keys move+select. Click → `chooseView` |
 | Kino button (only `canKino` = staged && width >800) | inline flex, gap 6, height 34, padding 0 12, border 1 `--lr-border`, radius 7, transparent, text colour, 500 13px, `TheaterIcon` 15 + "Kino"; hover bg `--lr-hover` (120ms); tooltip `Kino (K)`. In a header 640 wide or less it gives way to the view menu below; web: the facts move under the header into `.voice-room-summary` as on a phone (`VoiceRoom.tsx` `COMPACT_HEADER`, measured, not the window; design review F16) |
 | View menu (a header 640 wide or less in a window wider than 640, as beside the chat, and without pictures on a phone too; GEL-512; web `StageViewMenu.tsx`, native `chips::view_menu_button` and `view_menu`) | one button with the Kino button's look (34 high, padding 0 12, border 1 `--lr-border`, radius 7, gap 6): the current view's icon 15 and name ("Raster" / "Fokus", 500 13px text colour), then `ChevronIcon` 12 muted; accessible name "Ansicht: {view}" / "View: {view}", tooltip "Ansicht", `aria-haspopup="menu"` and `aria-expanded` (native: AccessKit `has_popup` Menu and `expanded`). It opens a menu (popover bottom-end, 272 wide, entries as `.voice-menu-item`): `GridIcon` 17 "Raster" and `FocusIcon` 17 "Fokus" as radio entries, the chosen one with `CheckIcon` 17 at the end; where Kino is offered (`canKino`), `TheaterIcon` 17 "Kino" with the key `K` at the end; then the entries of the stage options below. A choice or Esc closes the menu and gives the focus back to its button; "Kino" enters Kino as its button does, and leaving Kino gives the focus back to the menu's button. Keys ↑ ↓ Home End (from outside the entries ↓ the first, ↑ the last). K starts Kino and closes the menu on the web; natively the open menu has the focus and keeps K, as any focused control does. A menu the header stops drawing (Kino, the chat closed, a wider window) is closed and does not open again by itself |
 | Stage options (GEL-180; the same component; with pictures, and while the own picture is hidden) | beside the view switch and Kino a button with `MoreIcon` 16 (34 high, padding 0 8), "Bühne anpassen" / "Adjust the stage", right of Kino; in a narrow header the view menu holds its entries, on a phone the button stands alone before the members. Entries: `ExpandIcon` 17 "Bühne im Vollbild" (§4.5; with pictures, and where the browser gives an element the full screen, so not on an iPhone); under a rule (1px `--lr-border`, 4 above and below) the switches (`menuitemcheckbox`, label in line with the others', track 32x18 at the end) "Eigenes Bild ausblenden" and "Nur Personen mit Bild". A switch keeps the menu open. Both are off by default and kept on the device with the media settings (`hideOwnPicture`, `onlyWithPicture`; native `prefs.rs`, same names) |
-| "Leute holen" (v0.25, GEL-202; web `RingDialog.tsx`, native `voice/ring.rs`; in the call, not in a preview) | left of the view switch, with the Kino button's look and `UsersIcon` 15; in a header 640 wide or less an icon button 32 with the icon 18. Opens the dialog "Leute holen": the shell's picker over whoever may still join, by name; whoever was rung is disabled with "Angefragt" at the row's end for two minutes. Footer, with `create_invites`: ghost button `LinkIcon` "Per Link einladen", which opens the invite dialog. On a v0.24 server it is hidden, and an empty room keeps "Fehlt noch jemand?" with "Einladen" (remove in v0.26) |
+| "Leute holen" (v0.25, GEL-202; web `RingDialog.tsx`, native `voice/ring.rs`; in the call, not in a preview) | left of the view switch, with the Kino button's look and `UsersIcon` 15; in a header 640 wide or less an icon button 32 with the icon 18. Opens the dialog "Leute holen": the shell's picker over whoever may still join, by name; whoever was rung is disabled with "Angefragt" at the row's end for two minutes. Footer, with `create_invites`: ghost button `LinkIcon` "Per Link einladen", which opens the invite dialog. |
 
 What the stage leaves out (GEL-180; web `VoiceRoom.tsx`, `stage.ts` `stagePeople`; native `session::Room`, `chips::LeftOut`):
 
@@ -359,7 +359,7 @@ Marks inside the pill (`room.css:145-173`): only shown if one of: local-volume c
 Live badge on a Live tile: see §4.2; strip variant top 6 left 6.
 
 #### Raum (v0.25, GEL-205; web `RoomView.tsx`, `stage.ts` `roomRects`; native `voice/room_view.rs`, `stage::room_rects`)
-In the call, without pictures, the people may sit on seats around a table in place of the people's tiles. "Raum" is never picked by itself, holds for the call and comes back when the last picture ends. It is offered while everyone in the channel has a seat (protocol-gateway §5.2.4): not with more than 24 people and not on a v0.24 server (remove in v0.26).
+In the call, without pictures, the people may sit on seats around a table in place of the people's tiles. "Raum" is never picked by itself, holds for the call and comes back when the last picture ends. It is offered while everyone in the channel has a seat (protocol-gateway §5.2.4): not with more than 24 people.
 
 | Part | Spec |
 |---|---|
@@ -472,11 +472,31 @@ Native path (desktop app): frames come from `media_view_*` (§12); a tile draws 
 | Own-Live preview tag (GEL-222) | own Live, `Vorschaubild zeigen` on and offered by the server | beside the sound tag, in its look: `EyeIcon 12` + `Vorschau sichtbar für Mitglieder`, ellipsis where there is no room; also its tooltip. In the strip only the icon. Not in the desktop's floating view |
 | Placeholder | no picture yet | column centred, gap 8, padding 12, 500 13px, `rgba(255,255,255,.72)`. idle (stream null): the label; after 300 ms: spinner (16px ring, 2px `rgba(255,255,255,.25)`, top `#fff`, 0.9s linear) + `Video wird geladen …`; after 8 s: `Kein Bild empfangen` + sm button `Neu laden` (re-watch or reattach). Native window: `Läuft im eigenen Fenster.` (12px) + sm `Fenster schließen`; the web's own window (GEL-238): `In eigenem Fenster` + sm `Zurückholen` |
 | Caption (non-stage) | `caption && !immersive` | bottom strip, padding 4 8, bg `rgba(0,0,0,.5)`, 400 12px/1.4, ellipsis. On the stage it becomes the pill of §3.5 |
+| Stutter hint | a Live with a known cause | bottom centre, above the name pill, the buttons and Kino's strip; see below |
 | Live badge | `live` | in `.voice-video-tags` (top 8 left 8), padding 2 6, radius 3, bg `--lr-live`, ink `--lr-on-live`, 600 11px/1.3, text `Live` |
 | Low quality | – | not in the native app: it draws every picture through its wgpu pipeline, which it builds before the first frame (GEL-451) |
 | Speaking ring | §1.5 | |
 | Scrim (non-stage) | hover | top 56px gradient `rgba(0,0,0,.55)`→transparent; hidden on the stage (`room.css:196-198`) |
 | Actions | hover / focus-within / awake | §4.3 |
+
+Stutter hint (GEL-226; `PictureHint.tsx`, `liveCauses.ts`; native `picture_hint.rs`, `live_causes.rs`): says on a Live why it stutters, with the step that helps. Never on cameras. One at a time, the first that applies:
+
+| Cause | Text | Buttons |
+|---|---|---|
+| own Live: the hardware encoder failed | `Die Videokodierung deiner Hardware ist ausgefallen` | `Video nur in Software kodieren` (the setting of §6.5) |
+| own Live: the encoder reports `cpu` | `Dein Gerät kommt nicht mit` | `Qualität senken`, `Flüssig statt scharf` |
+| own Live: the encoder reports `bandwidth`, and the picture is under 80 % of the captured pixels or 75 % of the frame rate it could have | `Deine Leitung bremst das Live` | the same |
+| watched Live: the picture froze and at least 2 % of its packets were lost here | `Deine Verbindung bremst das Bild` | `Bildqualität: Flüssig` |
+| watched Live: its owner sent `q` with `cpu` | `Das Gerät von {name} kommt nicht mit` | – |
+| watched Live: its owner sent `q` with `bw` | `Die Leitung von {name} bremst das Live` | – |
+
+- Hold: a cause shows after 10 s without a break and goes 10 s after it ended. A freeze or a loss counts for 4 s, as they come in bursts. The owner's `q` has both behind it already.
+- `Qualität senken` opens the choice of §4.3 and changes nothing itself. A button whose setting is on already is missing. Nothing changes without a click.
+- `Schließen` hides that cause until the Live ends. The encoder's hint comes once per Live.
+- Limits the user set are no news: with an upload limit or the economy mode there is no upload hint and no `q`.
+- The encoder: web compares with the hardware encoder this Live had before; native also sees one that never started although the device has it. In the web the call bar's warning that the Live carries the call goes before every hint on the own Live.
+- Size, by the picture's width: from 280 px words and buttons, from 200 px words, below that the sign alone with the words for screen readers. Screen readers hear a hint once, as it appears.
+- Places: the stage, the rows of small pictures, full screen and the floating view. While a Live runs in its own window, the hint stays on its tile.
 
 ### 4.3 Hover actions (`VoiceTile.tsx:614-658`)
 Container: absolute top 6 right 6, gap 2 (stage: top 10 right 10, gap 6; strip: top 4 right 4, gap 2), opacity 0 → 1 on tile hover/focus-within/awake, 120ms `--lr-ease`. Buttons: IconButton sm 32x32, radius 5 (stage), icon 16, white; non-stage hover/pressed bg `rgba(255,255,255,.18)`; stage bg `rgba(10,12,13,.62)`, hover/pressed `.82`; pressed icon colour accent.
@@ -505,7 +525,7 @@ Technical details (GEL-209; `PictureStats.tsx`, native `picture_stats.rs`): last
 - Large: at least 480 px wide, the picture in front in Fokus and Kino, fullscreen and the app's own windows from that width on. Never in the rows of small pictures and the floating view.
 - Place: under what hangs in the corner already (the Live's tags, the zoom label) and clear of the buttons top right.
 - Screen readers read it as `Technische Angaben: …` when they reach it; it is no live region.
-- Pace: while a line or the own Live's list is open, one read per second for the whole connection; otherwise nothing is read for it.
+- Pace: while a line or the own Live's list is open, one read per second for the whole connection; otherwise nothing is read for it. Lives are read at that pace as long as one is sent or watched, for the stutter hint (§4.2).
 
 ### 4.4 Fullscreen / large view + WatchStrip (`VoiceTile.tsx:105-139, 594-611, 702-814`; `viewer.css:125-321`)
 Route: element fullscreen where allowed, else a modal "large view" dialog: fixed inset 12 px, border 1 border, radius 12, bg `#0b0d0e`, backdrop `#000000bb`. For egui: open the tile in a fullscreen viewport (bg `#000`, video contain), with the WatchStrip; no caption, no hover actions. Keys while immersive: `M` or `Space` (not on a button/field) → `toggleMute()` when joined; Esc leaves.
@@ -775,7 +795,7 @@ Groups (`voice/callSoundGroups.ts`, native `SoundGroup`): `presence` `Kommen und
 Desktop: cues play on the output device chosen for calls, in a call through its own output.
 
 ## 11. Voice signalling used by this UI (gateway WebSocket, `op:"sig"`)
-Sent: `{op:"sig",t:"j",s,c}` join; `t:"l"` leave; `t:"m"|"d", on` mute/deafen; `t:"p"|"u", k:"v"|"s"|"sa"` publish/unpublish (`sessionState.ts:415-431`); `t:"w", o, k:"s", on` watch a Live (#521). Received in room: `j`, `l`, `m`(on), `p`/`u`(k), `w`(the watcher's full set of owners). Media seat requests: `"j" {tk, v}` → router caps; `"w" {u,k,on}` (`k:"s"` watches a Live; `k:"v"` with `on:false` hides a camera, only where the `j` answer has `hideCameras`, GEL-180); mediasoup requests `capabilities`, `closeProducer`, `closeTransport`, `restartIce`, `consumerReady`, `consumerFailed` (`mediasoupConnection.ts`). Full protocol belongs to the protocol spec.
+Sent: `{op:"sig",t:"j",s,c}` join; `t:"l"` leave; `t:"m"|"d", on` mute/deafen; `t:"p"|"u", k:"v"|"s"|"sa"` publish/unpublish (`sessionState.ts:415-431`); `t:"w", o, k:"s", on` watch a Live (#521); `t:"q", r` what limits the own Live (GEL-226). Received in room: `j`, `l`, `m`(on), `p`/`u`(k), `w`(the watcher's full set of owners), `q`(r). Media seat requests: `"j" {tk, v}` → router caps; `"w" {u,k,on}` (`k:"s"` watches a Live; `k:"v"` with `on:false` hides a camera, only where the `j` answer has `hideCameras`, GEL-180); mediasoup requests `capabilities`, `closeProducer`, `closeTransport`, `restartIce`, `consumerReady`, `consumerFailed` (`mediasoupConnection.ts`). Full protocol belongs to the protocol spec.
 
 ---
 

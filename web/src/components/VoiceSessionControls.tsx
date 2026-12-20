@@ -60,6 +60,7 @@ import {
   openCallSettings,
   type CallMoment,
 } from "../voice/callBar.ts";
+import { closeLiveHint, OWN_LIVE } from "../voice/liveCauses.ts";
 import { dismissSilentMic, useSilentMic } from "../voice/silentMic.ts";
 import "../voice/room.css";
 
@@ -229,9 +230,12 @@ export function VoiceSessionControls() {
               label={t("dock.dismissNotice")}
               size="xs"
               icon={<CloseIcon size={14} />}
-              onClick={() =>
-                setDismissed((previous) => new Set(previous).add(notice.key))
-              }
+              onClick={() => {
+                setDismissed((previous) => new Set(previous).add(notice.key));
+                // The picture may show its next hint now (GEL-226).
+                if (notice.id === CARRIES_CALL)
+                  closeLiveHint(OWN_LIVE, "sound");
+              }}
             />
           </div>
         ) : null}

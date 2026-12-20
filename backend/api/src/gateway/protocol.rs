@@ -286,8 +286,11 @@ pub enum SigKind {
     /// Server only: a moderator's deafen for everyone (GEL-145), likewise.
     Sd,
     /// The user sits on `seat` of the room view (GEL-205), from the client:
-    /// wants to. Clients before v0.25 skip it.
+    /// wants to.
     Seat,
+    /// What limits the user's Live changed (GEL-226); without `r` nothing
+    /// does. Only for those in the channel. Clients before v0.26 skip it.
+    Q,
 }
 
 impl SigKind {
@@ -304,8 +307,20 @@ impl SigKind {
             Self::Sm => "sm",
             Self::Sd => "sd",
             Self::Seat => "seat",
+            Self::Q => "q",
         }
     }
+}
+
+/// What limits the picture of a Live at its owner (GEL-226). Voice seats in
+/// Redis store it, so a new value needs the same care as a [`TrackKind`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LiveLimit {
+    /// The upload.
+    Bw,
+    /// The device.
+    Cpu,
 }
 
 /// Microphone / camera / screen and the screen's source audio on pub/unpub.
@@ -364,8 +379,8 @@ pub struct VoiceEntry {
     /// it. Absent for a seat an API before v0.15 wrote.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ls: Option<u64>,
-    /// Occupant publishes a camera (GEL-165). Sent as `false` too: a row
-    /// without it is from a v0.24 API, which does not say.
+    /// Occupant publishes a camera (GEL-165). Sent as `false` too: a v0.25
+    /// client keeps what it knew when a row does not say.
     #[serde(default)]
     pub v: bool,
     /// Muted by a moderator (GEL-145).
@@ -380,7 +395,7 @@ pub struct VoiceEntry {
 }
 
 /// The call in an occupied voice channel (GEL-162). Without `since` nobody
-/// knows when it began: Redis lost it, or a v0.24 API began it.
+/// knows when it began: Redis lost it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CallEntry {
     pub c: Uuid,
@@ -485,6 +500,10 @@ pub struct SigEvent {
     /// (GEL-205). A join without it: all seats are taken.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seat: Option<u8>,
+    /// `t: "q"`: what limits the user's Live. A `p` or `u` of the Live
+    /// starts over with nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r: Option<LiveLimit>,
 }
 
 impl SigEvent {
@@ -503,6 +522,7 @@ impl SigEvent {
             replay: false,
             w: None,
             seat: None,
+            r: None,
         }
     }
 
@@ -590,6 +610,18 @@ impl SigEvent {
     pub fn seated(server_id: Uuid, channel_id: Uuid, user_id: Uuid, seat: u8) -> Self {
         let mut event = Self::base(SigKind::Seat, server_id, channel_id, user_id);
         event.seat = Some(seat);
+        event
+    }
+
+    /// What limits the user's Live now (GEL-226).
+    pub fn limited(
+        server_id: Uuid,
+        channel_id: Uuid,
+        user_id: Uuid,
+        limit: Option<LiveLimit>,
+    ) -> Self {
+        let mut event = Self::base(SigKind::Q, server_id, channel_id, user_id);
+        event.r = limit;
         event
     }
 }
@@ -689,6 +721,9 @@ pub enum ClientFrame {
         /// The seat to take (`t: "seat"`, GEL-205).
         #[serde(default)]
         seat: Option<u8>,
+        /// What limits the own Live (`t: "q"`, GEL-226), or nothing.
+        #[serde(default)]
+        r: Option<LiveLimit>,
     },
     /// The page is in front (focused and visible) or not (#243): while one
     /// is, no Web Push goes to the account. `c` is the conversation it
@@ -709,8 +744,7 @@ pub enum ClientFrame {
         #[serde(default)]
         st: Option<PresenceStatus>,
         /// Whether there was input or the user spoke on this device in the
-        /// last seconds (GEL-198). A client that reports it can be moved to
-        /// the AFK channel; one of v0.24 sends none and never is.
+        /// last seconds, for the AFK channel (GEL-198).
         #[serde(default)]
         a: Option<bool>,
     },
@@ -810,8 +844,7 @@ pub enum ServerFrame {
         sd: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         snap: Option<Vec<VoiceEntry>>,
-        /// With `snap`: the calls of the occupied channels (GEL-162). A
-        /// v0.24 API leaves it out.
+        /// With `snap`: the calls of the occupied channels (GEL-162).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         calls: Option<Vec<CallEntry>>,
         /// See [`SigEvent::replay`]: clients stay quiet about these.
@@ -823,6 +856,9 @@ pub enum ServerFrame {
         /// See [`SigEvent::seat`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seat: Option<u8>,
+        /// See [`SigEvent::r`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        r: Option<LiveLimit>,
     },
     #[serde(rename = "err")]
     Err {
@@ -1159,8 +1195,8 @@ impl ServerFrame {
     }
 
     /// The channel's user limit refused a join (GEL-158). `forbidden` with
-    /// the reason beside it: a v0.24 client waits forever on a code it does
-    /// not know (a code of its own from v0.26).
+    /// the reason beside it: a client waits forever on a code it does not
+    /// know.
     pub fn channel_full(server_id: Uuid, channel_id: Uuid) -> Self {
         Self::Err {
             e: "forbidden",
@@ -1207,6 +1243,7 @@ impl ServerFrame {
             replay: event.replay,
             w: event.w,
             seat: event.seat,
+            r: event.r,
         }
     }
 
@@ -1227,6 +1264,7 @@ impl ServerFrame {
             replay: false,
             w: None,
             seat: None,
+            r: None,
         }
     }
 
@@ -2056,18 +2094,18 @@ mod tests {
         assert!(json.contains(r#""m":true"#));
         assert!(json.contains(r#""s":true"#));
         assert!(!json.contains(r#""d""#));
-        // Said even when off: clients tell a v0.24 API by its absence.
+        // Said even when off: a v0.25 client keeps what it knew without it.
         assert!(json.contains(r#""v":false"#));
-        // Likewise the calls, with nobody in one.
+        // Likewise the calls, with nobody in one: without them a v0.25
+        // client offers no status.
         assert!(json.contains(r#""calls":[]"#));
         assert!(!json.contains("\"n\""));
     }
 
-    /// GEL-162: a v0.24 client reads the snapshot as before, the calls
-    /// beside the rows it knows, and gets the status under an `op` of its
-    /// own, which it skips.
+    /// GEL-162: the calls stand beside the snapshot's rows, and a status
+    /// comes under an `op` of its own.
     #[test]
-    fn a_call_stands_beside_what_older_clients_read() {
+    fn a_call_stands_beside_the_rows() {
         let (s, c, u) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
         let row = VoiceEntry {
             u,

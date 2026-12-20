@@ -275,6 +275,7 @@ function FloatingBox({
             watching: true,
             toggle: () => toggleSourceWatch(live.owner, "s"),
             owner: live.owner,
+            ownerName: name,
           }}
         />
         <span role="status" className="sr-only">

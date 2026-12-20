@@ -29,6 +29,7 @@ import {
 } from "./settings.ts";
 import { callVoicePolicy, mayGoLive } from "./voicePolicy.ts";
 import { useVoice } from "./voiceStore.ts";
+import { forgetLiveCauses, OWN_LIVE } from "./liveCauses.ts";
 import { setSourceAudio, takeSourceAudio } from "./localSourceAudio.ts";
 import {
   applySendBitrate,
@@ -626,6 +627,7 @@ export function stopLocalVideo(kind: LocalVideo): void {
   } else {
     voice.screenStream = null;
     voice.viewers.clear();
+    forgetLiveCauses(OWN_LIVE);
     useVoice.setState({ sharing: false, localScreen: null });
   }
   const self = currentUserId();

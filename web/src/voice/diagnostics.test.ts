@@ -906,6 +906,73 @@ describe("voice diagnostics", () => {
       release();
     });
 
+    it("reads what holds a picture back (GEL-226)", () => {
+      const at = (seconds: number, captured = {}) =>
+        statsEntriesFromReport([
+          {
+            id: "src",
+            type: "media-source",
+            trackIdentifier: OWN,
+            width: 1920,
+            height: 1080,
+            ...captured,
+          },
+          ...[
+            { id: "large", width: 1920, rate: 0, hardware: true },
+            { id: "small", width: 960, rate: 1_000, hardware: false },
+          ].map(({ id, width, rate, hardware }) => ({
+            id,
+            type: "outbound-rtp",
+            kind: "video",
+            mediaSourceId: "src",
+            timestamp: seconds * 1_000,
+            bytesSent: 9 + seconds * rate,
+            frameWidth: width,
+            frameHeight: (width * 9) / 16,
+            qualityLimitationReason: "bandwidth",
+            powerEfficientEncoder: hardware,
+          })),
+          // Mia's freezes end and cost packets; Ben's does neither.
+          ...[
+            { id: "mia", track: MIA, bad: seconds },
+            { id: "ben", track: "ben-live", bad: 0 },
+          ].map(({ id, track, bad }) => ({
+            id,
+            type: "inbound-rtp",
+            kind: "video",
+            trackIdentifier: track,
+            timestamp: seconds * 1_000,
+            bytesReceived: seconds * 1_000,
+            packetsReceived: seconds * 90,
+            packetsLost: bad * 10,
+            framesDecoded: seconds * 30,
+            freezeCount: bad,
+          })),
+        ]);
+      const read = (seconds: number, previous = new Map(), captured = {}) =>
+        reduceConnection({
+          role: "voice",
+          entries: at(seconds, captured),
+          previous,
+          caps,
+          videoSources: { [OWN]: "screen" },
+        });
+      const { strains } = read(12, read(10).next);
+      expect(strains.screen).toEqual({
+        limitation: "bandwidth",
+        sourcePixels: 1920 * 1080,
+        maxFps: 30,
+        hardware: false,
+        froze: false,
+        loss: null,
+      });
+      expect(strains[MIA]).toMatchObject({ froze: true, loss: 0.1 });
+      expect(strains["ben-live"]).toMatchObject({ froze: false, loss: 0 });
+      // A window where little moves has fewer frames to send.
+      const still = { framesPerSecond: 4 };
+      expect(read(12, read(10).next, still).strains.screen?.maxFps).toBe(4);
+    });
+
     it("reads once a second while watched, and the samples keep their pace", async () => {
       const reads = call();
       await vi.advanceTimersByTimeAsync(4_000);

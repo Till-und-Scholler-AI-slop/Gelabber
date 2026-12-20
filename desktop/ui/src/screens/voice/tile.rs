@@ -14,7 +14,7 @@ use super::session::{Person, Picture, Room};
 use super::stage::{self, Kind};
 use super::video::{self, Fit};
 use super::zoom::Zoom;
-use super::{levels, live_sound, picture_stats, volume, window, zoom};
+use super::{levels, live_sound, picture_hint, picture_stats, volume, window, zoom};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::settings::prefs;
@@ -1666,6 +1666,17 @@ pub fn picture(
             corner_y = buttons_bottom + 8.0;
         }
         line.paint(ui, key, pos2(left, corner_y), opacity);
+    }
+    if !in_large_view {
+        // Above the name, and in Kino above the small pictures.
+        let (side, bottom) = match place {
+            Place::KinoFocus => (16.0, stage::KINO_ABOVE_STRIP),
+            Place::Strip | Place::KinoStrip => (6.0, 28.0),
+            _ => (8.0, 44.0),
+        };
+        let area = Rect::from_min_max(rect.min + vec2(side, 0.0), rect.max - vec2(side, bottom));
+        let owner = person.map_or(texts::people_someone(), |p| &p.name);
+        picture_hint::show(ui, app.call, pic, owner, area);
     }
     // A press on the floating picture goes back to the call; no double
     // click to the large view there, as the first press leaves the view.

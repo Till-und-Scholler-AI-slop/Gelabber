@@ -827,7 +827,7 @@ mod tests {
             serde_json::from_value(serde_json::json!({
                 "id": Uuid::nil(), "name": "Wohnzimmer", "owner_id": Uuid::from_u128(100),
                 "icon_url": null, "created_at": "2026-01-01T00:00:00Z", "role": "member",
-                "default_notify_level": "all",
+                "default_notify_level": "all", "afk_timeout_s": 900,
                 "blocked": false, "member_permissions": [], "permissions": permissions,
                 "categories": [], "channels": [], "members": [],
                 "roles": [

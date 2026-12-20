@@ -331,10 +331,6 @@ crate::strings! {
         | "Preview: voice channels can’t be joined.";
     room_test_microphone = "Mikrofon testen"
         | "Test microphone";
-    room_ask_company = "Fehlt noch jemand?"
-        | "Anyone missing?";
-    room_invite = "Einladen"
-        | "Invite";
     ring_open = "Leute holen"
         | "Call people in";
     ring_search = "Mitglied"
@@ -400,6 +396,21 @@ crate::strings! {
         | "Mute Live audio";
     tile_unmute_live_sound = "Live-Ton wieder einschalten"
         | "Unmute Live audio";
+    /// Why a Live stutters, on its picture (GEL-226), and what helps.
+    slow_encoder = "Die Videokodierung deiner Hardware ist ausgefallen"
+        | "Your hardware’s video encoding has failed";
+    slow_cpu = "Dein Gerät kommt nicht mit"
+        | "Your device can’t keep up";
+    slow_upload = "Deine Leitung bremst das Live"
+        | "Your connection is slowing the Live down";
+    slow_download = "Deine Verbindung bremst das Bild"
+        | "Your connection is slowing the picture down";
+    slow_lower_quality = "Qualität senken"
+        | "Lower the quality";
+    slow_smooth = "Flüssig statt scharf"
+        | "Smooth instead of sharp";
+    slow_smooth_view = "Bildqualität: Flüssig"
+        | "Picture quality: Smooth";
     tile_live_sound_volume = "Live-Ton-Lautstärke"
         | "Live audio volume";
     error_failed = "Die Sprachverbindung ist fehlgeschlagen."
@@ -1144,6 +1155,22 @@ pub fn live_sound_from(app: &str) -> String {
     match get() {
         Locale::De => format!("Ton von: {app}"),
         Locale::En => format!("Sound from: {app}"),
+    }
+}
+
+/// "Das Gerät von {name} kommt nicht mit": on their Live (GEL-226).
+pub fn slow_owner_cpu(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Das Gerät von {name} kommt nicht mit"),
+        Locale::En => format!("{name}’s device can’t keep up"),
+    }
+}
+
+/// "Die Leitung von {name} bremst das Live": on their Live (GEL-226).
+pub fn slow_owner_upload(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Die Leitung von {name} bremst das Live"),
+        Locale::En => format!("{name}’s connection is slowing the Live down"),
     }
 }
 

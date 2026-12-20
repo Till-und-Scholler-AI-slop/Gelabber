@@ -348,7 +348,7 @@ fn take(ctx: &egui::Context, app: &mut AppCtx, s: &mut State) {
 /// The dialog, while open; call once per frame from the shell.
 pub fn show(ctx: &egui::Context, app: &mut AppCtx) {
     let unread = super::unread(ctx, app);
-    let takes_diagnostics = super::takes_diagnostics(ctx, app);
+    let enabled = super::enabled(ctx, app) == Some(true);
     let account = super::account(app);
     let state = super::shared(ctx);
     let mut s = state.lock();
@@ -370,7 +370,7 @@ pub fn show(ctx: &egui::Context, app: &mut AppCtx) {
             || Err(Refused::Unreadable),
         ));
     }
-    let offers = takes_diagnostics && (d.draft.diagnostics.is_some() || app.call.has_diagnostics());
+    let offers = enabled && (d.draft.diagnostics.is_some() || app.call.has_diagnostics());
     let mut action = Action::None;
     let output = Modal::new("feedback-dialog", texts::dialog_title())
         .width(ModalWidth::Wide)

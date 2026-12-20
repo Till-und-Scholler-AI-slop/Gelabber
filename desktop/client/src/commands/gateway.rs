@@ -216,7 +216,8 @@ impl Client {
                     s.live_event(&sig, now_ms, at);
                     s.apply_sig(&sig);
                     if sig.t == SigKind::R {
-                        s.apply_calls(sig.s, sig.calls.as_deref(), at - chrono::Utc::now());
+                        let calls = sig.calls.as_deref().unwrap_or_default();
+                        s.apply_calls(sig.s, calls, at - chrono::Utc::now());
                     }
                     s.settle_rings()
                 });

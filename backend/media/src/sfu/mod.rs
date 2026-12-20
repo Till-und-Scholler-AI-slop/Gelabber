@@ -768,9 +768,8 @@ impl Sfu {
         Self::watch_authority(Arc::downgrade(self), channel, Arc::downgrade(&peer));
         Ok(id)
     }
-    /// `hideCameras` is always `true`: clients send `w` with `k:"v"` only
-    /// where they read it, since a v0.24 media service refuses the frame.
-    /// remove in v0.26.
+    /// `hideCameras` is always `true`: v0.25 clients send `w` with `k:"v"`
+    /// only where they read it. remove in v0.27.
     pub async fn join_data(&self, id: PeerId, channel: Uuid) -> Result<Value, SfuError> {
         let room = self.room(channel).await?;
         let data = room.data.lock().await;

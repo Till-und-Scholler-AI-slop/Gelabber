@@ -2697,6 +2697,7 @@ mod tests {
             "id": LOUNGE, "server_id": HOME, "category_id": null, "name": "Lounge",
             "kind": "voice", "created_at": "2026-01-01T00:00:00Z",
             "limited": false, "role_ids": [],
+            "user_limit": null, "audio_quality": "standard",
         });
         let open = |h: &mut egui_kittest::Harness<'_, crate::Launcher>,
                     channel: &serde_json::Value| {
@@ -2705,14 +2706,6 @@ mod tests {
             wait_for_label(h, "Sprechen");
             h.run_steps(4);
         };
-        // A v0.24 server has neither setting (remove in v0.26).
-        open(&mut h, &lounge);
-        assert!(h.query_by_label("Audioqualität").is_none());
-        click_role(&mut h, Role::Button, "Abbrechen");
-        h.run_steps(4);
-
-        lounge["audio_quality"] = "standard".into();
-        lounge["user_limit"] = serde_json::Value::Null;
         open(&mut h, &lounge);
         let type_limit = |h: &mut egui_kittest::Harness<'_, crate::Launcher>, text: &str| {
             h.get_by_role_and_label(Role::TextInput, "Benutzerlimit")

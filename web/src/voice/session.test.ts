@@ -38,6 +38,12 @@ import {
   voiceSessionForTests,
   type RtpSender,
 } from "./session.ts";
+import { useServerVersion } from "../serverVersion.ts";
+import {
+  closeLiveHint,
+  followLiveCauses,
+  useLiveCauses,
+} from "./liveCauses.ts";
 import type {
   MediaConnection,
   MediaConnectionOptions,
@@ -481,8 +487,6 @@ function install(opts?: {
    * code, as `gone` when it could not check the ticket. */
   joinError?: (socketIndex: number) => string | undefined;
   mediaVersion?: number;
-  /** The media server takes hidden cameras, as from v0.25 (GEL-180). */
-  hidesCameras?: boolean;
 }) {
   const sent: ClientFrame[] = [];
   const mediaSent: MediaClientFrame[] = [];
@@ -647,7 +651,6 @@ function install(opts?: {
                       v: opts?.mediaVersion ?? 4,
                       generation: randomUuid(),
                       routerRtpCapabilities: { codecs: [] },
-                      ...(opts?.hidesCameras ? { hideCameras: true } : {}),
                     }
                   : frame.op === "produce"
                     ? { producerId: "producer-" + frame.id }
@@ -756,6 +759,7 @@ describe("voice session", () => {
     resetVoiceForTests();
     resetVoiceRoster();
     resetMediaSettingsForTests();
+    resetUserVolumesForTests();
     trackSeq = 0;
     vi.restoreAllMocks();
     vi.useRealTimers();
@@ -1110,7 +1114,7 @@ describe("voice session", () => {
 
   it("GEL-180: hides cameras at the media server, again on every new seat, and tells nobody else", async () => {
     useUserVolumes.getState().setCameraHidden("ada", true);
-    const f = install({ hidesCameras: true });
+    const f = install();
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
     f.emitSig({ op: "sig", t: "j", s: "srv", c: "voice", u: "u-self" });
     const cameras = () =>
@@ -1150,16 +1154,6 @@ describe("voice session", () => {
     expect(
       f.sent.filter((frame) => frame.op === "sig" && frame.t === "w"),
     ).toEqual([]);
-  });
-
-  // remove in v0.26.
-  it("GEL-180: sends no hidden camera to a v0.24 media server, which refuses it", async () => {
-    useUserVolumes.getState().setCameraHidden("ada", true);
-    const f = install();
-    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
-    await until(() => expect(useVoice.getState().connection).toBe("connected"));
-    useUserVolumes.getState().setCameraHidden("bob", true);
-    expect(f.mediaSent.filter((frame) => frame.op === "w")).toEqual([]);
   });
 
   it("toggleSourceWatch tells the gateway, also without media watches", () => {
@@ -1218,6 +1212,95 @@ describe("voice session", () => {
     });
     return { ...f, base, picture, watchFrames };
   }
+
+  it("GEL-226: what limits a Live is kept by its owner, and ends with the Live", async () => {
+    const f = await watchingAda();
+    const limits = () => useVoice.getState().liveLimits;
+    f.emitSig({ ...f.base, t: "q", u: "ada", r: "bw" });
+    expect(limits()).toEqual({ ada: "bw" });
+    // Her camera does not touch it, the end of the Live does.
+    f.emitSig({ ...f.base, t: "p", u: "ada", k: "v" });
+    f.emitSig({ ...f.base, t: "q", u: "ada", r: "cpu" });
+    expect(limits()).toEqual({ ada: "cpu" });
+    f.emitSig({ ...f.base, t: "u", u: "ada", k: "s" });
+    expect(limits()).toEqual({});
+    f.emitSig({ ...f.base, t: "p", u: "ada", k: "s" });
+    f.emitSig({ ...f.base, t: "q", u: "ada", r: "cpu" });
+    f.emitSig({ ...f.base, t: "q", u: "ada" });
+    expect(limits()).toEqual({});
+  });
+
+  it("GEL-226: a closed hint stays closed through the owner's reconnect, not into the next Live", async () => {
+    const f = await watchingAda();
+    closeLiveHint("ada", "download");
+    const closed = () =>
+      useLiveCauses.getState().lives.ada?.closed.has("download") ?? false;
+    f.emitSig({ ...f.base, t: "l", u: "ada" });
+    f.emitSig({ ...f.base, t: "j", u: "ada" });
+    f.emitSig({ ...f.base, t: "p", u: "ada", k: "s" });
+    expect(closed()).toBe(true);
+    f.emitSig({ ...f.base, t: "u", u: "ada", k: "s" });
+    expect(closed()).toBe(false);
+  });
+
+  it("GEL-226: tells the call what limits the own Live, at most every five seconds", async () => {
+    const f = install();
+    useServerVersion.setState({ server: "0.26.0" });
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    const base = { op: "sig" as const, s: "srv", c: "voice" };
+    f.emitSig({ ...base, t: "j", u: "u-self" });
+    await until(() => expect(f.peers[0]?.audio).toBeTruthy());
+    toggleShare();
+    const published = () =>
+      f.sent.filter((frame) => frame.op === "sig" && frame.t === "p").at(-1);
+    await until(() => expect(published()).toMatchObject({ k: "s" }));
+    const screen = {
+      stats: { width: 640, height: 360, fps: 30, codec: "H264", bitrateBps: 1 },
+      strain: {
+        limitation: null as "cpu" | "bandwidth" | null,
+        sourcePixels: 1280 * 720,
+        maxFps: 30,
+        hardware: null,
+        froze: false,
+        loss: null,
+      },
+    };
+    let now = 0;
+    /** Two-second reports with this reason, for so long. */
+    const last = (limitation: "cpu" | "bandwidth" | null, seconds: number) => {
+      useVoiceDiagnostics.setState({
+        pictures: { screen: screen.stats },
+        strains: { screen: { ...screen.strain, limitation } },
+      });
+      for (const end = now + seconds * 1_000; now < end; now += 2_000)
+        followLiveCauses(now);
+    };
+    const told = () =>
+      f.sent.flatMap((frame) =>
+        frame.op === "sig" && frame.t === "q" ? [frame.r] : [],
+      );
+    last("bandwidth", 8);
+    expect(told()).toEqual([]);
+    last("bandwidth", 6);
+    expect(told()).toEqual(["bw"]);
+    // Both change at once: the call hears where it ended up.
+    last("cpu", 12);
+    expect(told()).toEqual(["bw", "cpu"]);
+    // A new seat knows nothing of it.
+    f.emitReady();
+    last("cpu", 6);
+    expect(told()).toEqual(["bw", "cpu"]);
+    f.emitSig({ ...base, t: "j", u: "u-self" });
+    last("cpu", 2);
+    expect(told()).toEqual(["bw", "cpu", "cpu"]);
+    last(null, 14);
+    expect(told()).toEqual(["bw", "cpu", "cpu", null]);
+    // remove in v0.27: a v0.25 server refuses the kind.
+    useServerVersion.setState({ server: "0.25.0" });
+    last("cpu", 14);
+    expect(told()).toHaveLength(4);
+    useServerVersion.setState({ server: null });
+  });
 
   it("GEL-454: a Live that ends takes the watch along; the next one asks again", async () => {
     const f = await watchingAda();

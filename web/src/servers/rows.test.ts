@@ -7,6 +7,8 @@ import type { Category, Channel, ServerDetail } from "./types.ts";
 
 const server: ServerDetail = {
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
   id: "s1",
   name: "Team",
   owner_id: "u1",
@@ -62,6 +64,8 @@ function channel(
     created_at: "2026-09-13T00:00:00Z",
     limited: false,
     role_ids: [],
+    user_limit: null,
+    audio_quality: "standard",
   };
 }
 

@@ -667,7 +667,7 @@ pub fn workspace(method: &str, path: &str) -> Option<Reply> {
         "id": HOME, "name": "Wohnzimmer", "owner_id": LENA, "icon_url": null,
         "created_at": "2026-01-01T00:00:00Z", "role": "owner",
         "permissions": ["manage_server", "create_invites", "manage_channels", "join_voice"],
-        "default_notify_level": "all",
+        "default_notify_level": "all", "afk_timeout_s": 900,
         "blocked": false, "member_permissions": ["view_channels", "create_invites"]
     });
     let category = |n: u8, name: &str| {

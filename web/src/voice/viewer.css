@@ -471,3 +471,83 @@ html[data-reduced-motion="true"] .voice-video-spinner {
   font-weight: 600;
   cursor: pointer;
 }
+
+/* Why a Live stutters (GEL-226): above the name in the tile's corner, and
+   above the strip in the large view. */
+.voice-video-hint {
+  position: absolute;
+  z-index: 2;
+  right: 8px;
+  bottom: var(--hint-bottom, 44px);
+  left: 8px;
+  container-type: inline-size;
+  color: #fff;
+  font: var(--lr-type-ui);
+  pointer-events: none;
+}
+.voice-video-hint > div {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: max-content;
+  max-width: 100%;
+  border-radius: var(--lr-radius-sm);
+  cursor: default;
+}
+.voice-video-hint[data-shown] > div {
+  padding: 4px 4px 4px 10px;
+  background: rgb(10 12 13 / 0.86);
+  pointer-events: auto;
+}
+.voice-video-hint > div > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.voice-video-hint p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  margin: 0;
+}
+.voice-video-hint p > svg {
+  flex-shrink: 0;
+  color: var(--lr-warning);
+}
+.voice-video-hint .ui-icon-button {
+  color: #fff;
+}
+.voice-video-hint .ui-icon-button:hover {
+  background: rgb(255 255 255 / 0.18);
+}
+/* A small tile has room for the words alone. */
+@container (max-width: 279px) {
+  .voice-video-hint > div {
+    font: var(--lr-type-meta);
+  }
+  .voice-video-hint .ui-button {
+    display: none;
+  }
+}
+/* And a thumbnail for the sign alone; a screen reader still gets the words. */
+@container (max-width: 199px) {
+  .voice-video-hint p > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+.voice-video-tile:is(.voice-video-viewer, :fullscreen) > .voice-video-hint {
+  --hint-bottom: calc(60px + max(16px, var(--lr-safe-bottom)));
+  right: max(16px, var(--lr-safe-right));
+  left: max(16px, var(--lr-safe-left));
+}
+.voice-stage > .is-strip .voice-video-hint {
+  --hint-bottom: 28px;
+  right: 6px;
+  left: 6px;
+}

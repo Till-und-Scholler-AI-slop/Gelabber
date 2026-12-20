@@ -3,11 +3,10 @@
 //! speaks ([`Membership::talks_in`]).
 //!
 //! Idle is a member without input or speech on any of their devices for the
-//! server's time. The clients say so (`op: "p"`, `a`); one that does not
-//! (v0.24) is never moved, so a false report can only keep someone where
-//! they are. Who is live or shows their camera stays, and so does who may
-//! not join the AFK channel. Watching a Live does not count. Nobody is moved
-//! back, and the moves are not in the audit log.
+//! server's time. The clients say so (`op: "p"`, `a`), so a false report can
+//! only keep someone where they are. Who is live or shows their camera stays,
+//! and so does who may not join the AFK channel. Watching a Live does not
+//! count. Nobody is moved back, and the moves are not in the audit log.
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;

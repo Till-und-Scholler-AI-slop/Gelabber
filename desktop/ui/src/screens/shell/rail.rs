@@ -1780,7 +1780,7 @@ mod tests {
         json!({
             "id": id, "name": name, "owner_id": JONAS, "icon_url": null,
             "created_at": "2026-01-01T00:00:00Z", "role": "member",
-            "default_notify_level": "all",
+            "default_notify_level": "all", "afk_timeout_s": 900,
             "permissions": ["join_voice"], "blocked": false, "member_permissions": []
         })
     }

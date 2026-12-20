@@ -18,9 +18,6 @@ export type FeedbackStatus = {
   enabled: boolean;
   /** The caller's entries with an operator reply they have not seen. */
   unread: number;
-  /** `POST /api/feedback` takes `diagnostics`. A v0.24 server does not say
-   * so and would drop them: remove in v0.26. */
-  diagnostics?: boolean;
 };
 
 /** What a client sends along with an entry, and nothing else. */

@@ -21,9 +21,13 @@ const channel = (id: string, kind: Channel["kind"] = "text"): Channel => ({
   created_at,
   limited: false,
   role_ids: [],
+  user_limit: null,
+  audio_quality: "standard",
 });
 const server: ServerDetail = {
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",

@@ -2384,7 +2384,7 @@ mod tests {
         serde_json::json!({
             "id": id, "name": "Filmclub", "owner_id": Uuid::from_u128(9), "icon_url": null,
             "created_at": "2026-10-01T00:00:00Z", "role": "member",
-            "default_notify_level": "all",
+            "default_notify_level": "all", "afk_timeout_s": 900,
             "permissions": [], "member_permissions": [], "blocked": false,
         })
         .to_string()
@@ -3426,8 +3426,7 @@ mod tests {
                 http.feedback_status().await.unwrap(),
                 FeedbackStatus {
                     enabled: true,
-                    unread: 2,
-                    diagnostics: false
+                    unread: 2
                 }
             );
             assert_eq!(http.feedback_list(0).await.unwrap().total, 21);

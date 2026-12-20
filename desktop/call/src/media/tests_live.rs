@@ -128,7 +128,7 @@ impl Live {
             pause_lock: tokio::sync::Mutex::new(()),
             watch_queue: Mutex::default(),
             watch_lock: tokio::sync::Mutex::new(()),
-            hidden_cameras: Mutex::new(logic::HiddenCameras::of(&Value::Null)),
+            hidden_cameras: Mutex::default(),
             screen_mode_lock: tokio::sync::Mutex::new(()),
             producers: Mutex::default(),
             consumers: Mutex::default(),

@@ -29,6 +29,8 @@ import { recordSettingsOrigin } from "./settingsClose.ts";
 
 const SERVER: ServerDetail = {
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",
@@ -745,12 +747,4 @@ it("sets the AFK channel and the time at once (GEL-198)", async () => {
   await expect
     .poll(() => sent)
     .toEqual([{ afk_channel_id: "c3" }, { afk_timeout_s: 300 }]);
-});
-
-it("offers no AFK channel on a v0.24 server (GEL-198)", async () => {
-  await open({ ...SERVER, role: "owner" });
-  await expect.element(page.getByLabelText("Servername")).toBeVisible();
-  await expect
-    .element(page.getByLabelText("AFK-Kanal"))
-    .not.toBeInTheDocument();
 });

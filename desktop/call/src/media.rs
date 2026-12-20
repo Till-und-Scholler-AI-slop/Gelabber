@@ -18,7 +18,8 @@ use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use gelabber_client::{
-    AudioQuality, CHANNEL_FULL, Client, GatewayEvent, ServerFrame, SigFrame, SigKind, VoiceRights,
+    AudioQuality, CHANNEL_FULL, Client, GatewayEvent, LiveLimit, ServerFrame, SigFrame, SigKind,
+    VoiceRights,
 };
 use gelabber_media_core as core;
 use parking_lot::Mutex;
@@ -28,8 +29,9 @@ use uuid::Uuid;
 
 use crate::auto_watch::AutoWatch;
 use crate::call_output::{CallOutput, OutputSound};
-use crate::diagnostics::{Picture, PictureMeter};
+use crate::diagnostics::{Flow, Picture, PictureMeter};
 use crate::left_call::{LeftCall, Place};
+use crate::live_causes::LIMIT_SEND;
 use crate::logic::{self, Kind};
 use crate::socket::{MediaError, MediaSocket, SocketEvent};
 use crate::{
@@ -669,6 +671,9 @@ impl Session {
         if let Some(inner) = self.inner().filter(|_| watched && self.live()) {
             self.set_watch(&inner, owner, false);
         }
+        if let Some(inner) = self.inner().filter(|_| self.live()) {
+            inner.write(|s| s.live_causes.live_ended(owner));
+        }
     }
 
     /// The Live's picture stopped arriving. After its owner left the room,
@@ -1197,6 +1202,8 @@ struct St {
     view_modes: HashMap<Uuid, bool>,
     /// Kinds announced on the gateway by this connection.
     announced: HashSet<Kind>,
+    /// What the call last heard of the own Live's limit, and when (GEL-226).
+    sent_limit: (Option<LiveLimit>, Option<Instant>),
     /// Per direction, the recovery under way (its token).
     recovery: HashMap<&'static str, u64>,
     recovery_token: u64,
@@ -1508,7 +1515,7 @@ impl Session {
             pause_lock: tokio::sync::Mutex::new(()),
             watch_queue: Mutex::new(std::collections::VecDeque::new()),
             watch_lock: tokio::sync::Mutex::new(()),
-            hidden_cameras: Mutex::new(logic::HiddenCameras::of(&joined)),
+            hidden_cameras: Mutex::default(),
             screen_mode_lock: tokio::sync::Mutex::new(()),
             producers: Mutex::new(HashMap::new()),
             consumers: Mutex::new(HashMap::new()),
@@ -2612,6 +2619,7 @@ impl Session {
                 s.live_audio = false;
                 s.live_sound = LiveSound::Off;
                 s.live_app = LiveApp::Saved;
+                s.live_causes.live_ended(self.me);
             });
             if had {
                 inner.diagnostics().note("stream-stop", "Live");
@@ -2727,8 +2735,13 @@ impl Session {
             if on {
                 pubs.push(kind);
             }
+            if kind == Kind::S {
+                // Each announcement starts over without a limit.
+                st.sent_limit.0 = None;
+            }
+            // Queued under the lock: a limit of the Live comes after it.
+            inner.client().voice_publish(kind.track(), on);
         }
-        inner.client().voice_publish(kind.track(), on);
         self.publish_participants();
     }
 
@@ -2899,6 +2912,8 @@ impl Session {
             st.awaiting_join = true;
             st.republish_on_join = keep_media;
         }
+        // The new seat's replay says them again.
+        inner.write(|s| s.live_causes.forget_owner_limits());
         self.publish_participants();
         if !keep_media {
             // A rebuild that waits goes ahead now: the way back is open.
@@ -3001,7 +3016,10 @@ impl Session {
                 // (`live_media_ended`). The gateway's leave alone is no end:
                 // a seat that comes back announces the Live again.
                 if watched {
+                    inner.write(|s| s.live_causes.set_owner_limit(user, None));
                     self.owner_away(user);
+                } else {
+                    inner.write(|s| s.live_causes.live_ended(user));
                 }
             }
             SigKind::M => {
@@ -3077,6 +3095,9 @@ impl Session {
                 if let Some(sound) = sound {
                     inner.play(sound, Some(true));
                 }
+                if kind == Kind::S {
+                    inner.write(|s| s.live_causes.set_owner_limit(user, None));
+                }
                 if begun && inner.settings().auto_watch_lives {
                     self.watch_new_live(&inner, user);
                 }
@@ -3100,6 +3121,12 @@ impl Session {
                 if !mine {
                     let watches = sig.w.iter().flatten().any(|owner| *owner == self.me);
                     self.note_viewer(&inner, user, watches, sig.replay);
+                }
+                return;
+            }
+            SigKind::Q => {
+                if !mine {
+                    inner.write(|s| s.live_causes.set_owner_limit(user, sig.r));
                 }
                 return;
             }
@@ -3737,55 +3764,93 @@ impl Session {
         }
     }
 
+    /// The figures of every picture while something shows them, and of the
+    /// Lives always, for the hint why one stutters (GEL-226).
     fn measure_pictures(&self, seat: &Seat) {
         let Some(inner) = self.inner() else { return };
-        let mut counters = {
+        let (mut counters, shown) = {
             let mut meter = inner.picture_meter.lock();
-            let counters = std::mem::take(&mut meter.counters);
-            if !meter.asked(Instant::now()) {
-                drop(meter);
-                if inner.read(|s| !s.pictures.is_empty()) {
-                    inner.write(|s| s.pictures.clear());
-                }
-                return;
-            }
-            counters
+            let shown = meter.asked(Instant::now());
+            (std::mem::take(&mut meter.counters), shown)
         };
+        let (sharing, watching) = {
+            let st = self.st.lock();
+            (st.screen.is_some(), st.watching.clone())
+        };
+        let read = |k: Kind| shown || k == Kind::S;
         let sent: Vec<(Kind, Arc<Mutex<core::Producer>>)> = seat
             .producers
             .lock()
             .iter()
-            .filter(|(_, h)| !h.paused)
+            .filter(|(k, h)| !h.paused && read(**k))
             .map(|(k, h)| (*k, h.producer.clone()))
             .collect();
         let received: Vec<(Kind, Uuid, Arc<Mutex<core::Consumer>>)> = seat
             .consumers
             .lock()
             .values()
-            .filter(|r| !r.paused)
+            .filter(|r| !r.paused && read(r.k))
             .map(|r| (r.k, r.owner, r.consumer.clone()))
             .collect();
         let sent = sent.into_iter().filter_map(|(k, producer)| {
             let key = picture_key(k, self.me)?;
-            Some((key, k, true, producer.lock().stats().ok()))
+            Some((key, k, self.me, producer.lock().stats().ok()))
         });
         let received = received.into_iter().filter_map(|(k, owner, consumer)| {
             let key = picture_key(k, owner)?;
-            Some((key, k, false, consumer.lock().stats().ok()))
+            Some((key, k, owner, consumer.lock().stats().ok()))
         });
         let at_ms = now_ms();
         let mut pictures = HashMap::new();
-        for (key, k, send, stats) in sent.chain(received) {
-            let last_known = || inner.read(|s| s.pictures.get(&key).cloned());
-            let picture = stats.map_or_else(last_known, |stats| {
-                Picture::of(&counters.flows(&stats, send, k, at_ms))
-            });
-            pictures.extend(picture.map(|p| (key, p)));
+        let mut lives: HashMap<Uuid, Vec<Flow>> = HashMap::new();
+        for (key, k, owner, stats) in sent.chain(received) {
+            let flows = stats.map(|stats| counters.flows(&stats, owner == self.me, k, at_ms));
+            if shown {
+                let last_known = || inner.read(|s| s.pictures.get(&key).cloned());
+                let picture = flows.as_deref().map_or_else(last_known, Picture::of);
+                pictures.extend(picture.map(|p| (key, p)));
+            }
+            if k == Kind::S {
+                lives.insert(owner, flows.unwrap_or_default());
+            }
         }
         inner.picture_meter.lock().counters = counters;
-        if self.live() {
-            inner.write(|s| s.pictures = pictures);
+        if !self.live() {
+            return;
         }
+        let own = sharing.then(|| lives.remove(&self.me).unwrap_or_default());
+        let watched = watching
+            .into_iter()
+            .map(|owner| (owner, lives.remove(&owner).unwrap_or_default()))
+            .collect();
+        let settings = inner.settings();
+        let now = Instant::now();
+        inner.write(|s| {
+            s.pictures = pictures;
+            let own = own
+                .as_deref()
+                .map(|flows| (self.me, flows, &settings, seat.hardware));
+            s.live_causes.follow(own, &watched, now);
+        });
+        self.send_live_limit(&inner, now);
+    }
+
+    /// Tells the call what limits the own Live, when that changed.
+    fn send_live_limit(&self, inner: &Inner, now: Instant) {
+        // remove in v0.27
+        if !inner.client().takes_live_limits() {
+            return;
+        }
+        let limit = inner.read(|s| s.live_causes.limit_of(self.me));
+        let mut st = self.st.lock();
+        let (sent, at) = st.sent_limit;
+        let soon = at.is_some_and(|at| now.saturating_duration_since(at) < LIMIT_SEND);
+        // Only the seat that announced its Live has a limit to tell.
+        if limit == sent || soon || st.awaiting_join || !st.announced.contains(&Kind::S) {
+            return;
+        }
+        st.sent_limit = (limit, Some(now));
+        inner.client().voice_live_limit(limit);
     }
 
     /// One diagnostics sample (`sampleConnection`): the transports' pair,
@@ -6348,6 +6413,7 @@ mod tests {
             sd: false,
             w: None,
             seat: None,
+            r: None,
         });
         assert_eq!(watch_frames(&sent, 1), vec![(ada, true)]);
         // Only the first answer of a seat: an echo later sends nothing.
@@ -6368,6 +6434,7 @@ mod tests {
             sd: false,
             w: None,
             seat: None,
+            r: None,
         });
         // A marker behind it in the queue: whatever came is in by then.
         let marker = Uuid::from_u128(9);
@@ -6378,6 +6445,107 @@ mod tests {
         // The media still runs: the publications and the watches.
         session.reannounce();
         assert_eq!(watch_frames(&sent, 1), vec![(ada, true)]);
+        session.stop();
+    }
+
+    /// GEL-226: what limits a Live at its owner, as the gateway says it.
+    #[test]
+    fn an_owners_limit_shows_until_they_lift_it_or_the_live_ends() {
+        use crate::live_causes::LiveHint;
+        let call = offline();
+        let session = session(&call);
+        let ada = Uuid::from_u128(1);
+        let live = Some(gelabber_client::TrackKind::S);
+        let hint = || call.with_state(|s| s.live_causes.hint(ada));
+        let limited = |limit| {
+            let mut frame = sig(&session, SigKind::Q, ada, None);
+            frame.r = limit;
+            session.on_sig(&frame);
+        };
+        session.on_sig(&sig(&session, SigKind::P, ada, live));
+        limited(Some(LiveLimit::Bw));
+        assert_eq!(hint(), Some(LiveHint::OwnerUpload));
+        limited(Some(LiveLimit::Cpu));
+        assert_eq!(hint(), Some(LiveHint::OwnerCpu));
+        limited(None);
+        assert_eq!(hint(), None);
+        for end in [SigKind::U, SigKind::P, SigKind::L] {
+            session.on_sig(&sig(&session, SigKind::P, ada, live));
+            limited(Some(LiveLimit::Bw));
+            call.close_live_hint(ada, LiveHint::OwnerUpload);
+            assert_eq!(hint(), None, "closed for this Live");
+            session.on_sig(&sig(&session, end, ada, live));
+            assert_eq!(hint(), None);
+            session.on_sig(&sig(&session, SigKind::U, ada, live));
+        }
+        // The next Live says it again; a reconnect waits for the replay.
+        session.on_sig(&sig(&session, SigKind::P, ada, live));
+        limited(Some(LiveLimit::Bw));
+        assert_eq!(hint(), Some(LiveHint::OwnerUpload));
+        session.on_ready();
+        assert_eq!(hint(), None);
+        session.stop();
+    }
+
+    /// GEL-226: the call hears once what limits the own Live, at most every
+    /// five seconds, again after a new announcement, and never from a v0.25
+    /// server's client.
+    #[test]
+    fn the_own_lives_limit_is_told_when_it_changes() {
+        use crate::live_causes::LiveHint;
+        let call = offline();
+        let session = session(&call);
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let tap = sent.clone();
+        call.client().set_frame_tap(Some(Arc::new(
+            move |frame: &gelabber_client::ClientFrame| match frame {
+                gelabber_client::ClientFrame::Sig {
+                    t: SigKind::Q, r, ..
+                } => tap.lock().push(Some(*r)),
+                gelabber_client::ClientFrame::Sig { t: SigKind::W, .. } => tap.lock().push(None),
+                _ => {}
+            },
+        )));
+        call.client().voice_join(session.server, session.channel);
+        let start = Instant::now();
+        let at = |seconds: u64| {
+            session.send_live_limit(&call.inner, start + Duration::from_secs(seconds));
+            // A marker behind it in the queue: whatever came is in by then.
+            call.client().voice_watch(Uuid::from_u128(9), false);
+            let began = Instant::now();
+            loop {
+                let mut sent = sent.lock();
+                if sent.last() == Some(&None) {
+                    sent.pop();
+                    return std::mem::take(&mut *sent);
+                }
+                drop(sent);
+                assert!(began.elapsed() < Duration::from_secs(5), "no marker");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        let cpu = Some(Some(LiveLimit::Cpu));
+        call.inner
+            .write(|s| s.live_causes.show(session.me, LiveHint::Cpu));
+        assert_eq!(at(0), [], "not live, and no server named");
+        session.announce(Kind::S, true);
+        assert_eq!(at(0), []);
+        call.client().http().note_server_version("0.25.3");
+        assert_eq!(at(0), [], "a v0.25 server refuses it");
+        call.client().http().note_server_version("0.26.0");
+        assert_eq!(at(0), [cpu]);
+        assert_eq!(at(60), [], "no change");
+        call.inner.write(|s| s.live_causes.live_ended(session.me));
+        assert_eq!(at(3), [], "too soon");
+        assert_eq!(at(5), [Some(None)]);
+        call.inner
+            .write(|s| s.live_causes.show(session.me, LiveHint::Cpu));
+        assert_eq!(at(10), [cpu]);
+        session.announce(Kind::S, true);
+        session.st.lock().awaiting_join = true;
+        assert_eq!(at(20), [], "the seat is being taken");
+        session.st.lock().awaiting_join = false;
+        assert_eq!(at(21), [cpu], "each announcement starts over");
         session.stop();
     }
 
@@ -6404,6 +6572,7 @@ mod tests {
             sd: false,
             w: None,
             seat: None,
+            r: None,
         }
     }
 

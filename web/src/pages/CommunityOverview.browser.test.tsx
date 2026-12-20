@@ -136,6 +136,8 @@ async function mountMissedCard(messages?: Message[]) {
     created_at: "2026-01-01T00:00:00Z",
     limited: false,
     role_ids: [],
+    user_limit: null,
+    audio_quality: "standard",
   };
   const card: MissedCard = {
     channel,
