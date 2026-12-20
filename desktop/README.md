@@ -73,7 +73,9 @@ Server and settings: in the Tauri app's config directory
 `--server <url>`, `GELABBER_SERVER`, `server` in `desktop.json`, else the
 setup screen. `GELABBER_SMOKE=<seconds>` makes the app end
 after that long, with 0 once it painted its setup or login screen; CI's
-smoke tests use it.
+smoke tests use it. `--software-render` draws this start without the
+graphics card; `--autostart` is the start the system makes at sign-in
+(docs/native/platform.md).
 
 Language: German or English. Before any window the app
 takes the language this device showed last (`locale` in `settings.json`),

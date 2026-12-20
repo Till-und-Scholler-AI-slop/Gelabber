@@ -147,8 +147,9 @@ fn notifications_and_audio_point_to_each_other_and_to_the_tray() {
         assert_eq!(path(&world), "/settings/notifications");
         let info = crate::platform::DesktopInfo {
             tray: true,
-            close_to_tray: false,
+            window_hides: true,
             system_notifications: true,
+            ..Default::default()
         };
         crate::platform::show_desktop_info(&h.ctx, Some(info));
         h.run_steps(4);

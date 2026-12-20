@@ -47,7 +47,8 @@ settings.
   ([`io.github.till_und_scholler_ai_slop.Gelabber.yml`](io.github.till_und_scholler_ai_slop.Gelabber.yml))
   gives the reason for each one. No home or host folder: files go through
   the FileChooser portal. The portals (ScreenCast, GlobalShortcuts,
-  FileChooser, OpenURI, Inhibit, Settings) need no permission.
+  FileChooser, OpenURI, Inhibit, Settings, and Background for "Mit dem
+  System starten") need no permission.
 
 ## How it works
 
@@ -96,6 +97,7 @@ and in KDE Discover on Ubuntu 24.04, on Fedora 41 and on the Steam Deck
 - push-to-talk (GlobalShortcuts portal)
 - application sound in a share
 - tray icon and close to tray
+- "Mit dem System starten" (Background portal) and a start in the background
 - notifications
 - file dialog for attachments (FileChooser portal)
 - an update from the software centre to a newer build
