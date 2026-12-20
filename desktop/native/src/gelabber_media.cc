@@ -12,6 +12,7 @@
 #include "output_sound.h"
 #include "playout_limiter.h"
 #include "transport_bridge.h"
+#include "voice_mixer.h"
 #include "video_codec_factory.h"
 
 #include "mediasoupclient.hpp"
@@ -40,7 +41,6 @@
 #include <api/video/video_sink_interface.h>
 #include <audio/utility/audio_frame_operations.h>
 #include <media/base/adapted_video_track_source.h>
-#include <modules/audio_mixer/audio_mixer_impl.h>
 #include <modules/audio_processing/audio_buffer.h>
 #include <modules/audio_processing/include/audio_frame_proxies.h>
 #include <modules/audio_device/include/fake_audio_device.h>
@@ -472,7 +472,7 @@ struct gm_engine
 	std::shared_ptr<MicrophoneHub> microphones{ std::make_shared<MicrophoneHub>() };
 	std::unique_ptr<CaptureTransport> capture;
 	// What the voice engine plays: the received streams and gm_sounds.
-	webrtc::scoped_refptr<webrtc::AudioMixer> mixer;
+	webrtc::scoped_refptr<gelabber::VoiceMixer> mixer;
 	webrtc::scoped_refptr<webrtc::AudioProcessing> apm;
 	std::shared_ptr<gelabber::CaptureDsp> dsp;
 	webrtc::scoped_refptr<webrtc::PeerConnectionFactoryInterface> factory;
@@ -581,6 +581,8 @@ struct gm_consumer
 	// plays at (libwebrtc starts it at 1). Under the engine's playbackMutex.
 	double volume{ 1.0 };
 	double streamVolume{ 1.0 };
+	// Audio: names its stream to the engine's mixer.
+	uint32_t ssrc{ 0 };
 };
 
 namespace
@@ -611,6 +613,20 @@ namespace
 			consumer->streamVolume = stream;
 		}
 		engine.capture->Playout().SetGain(master);
+	}
+
+	// Voices between left and right (gm_consumer_set_pan) reach the
+	// microphone by two ways, so the echo canceller compares both sides. Off,
+	// it takes the mono of the output, as without pans.
+	void ApplySpatial(gm_engine& engine, bool on)
+	{
+		engine.worker->BlockingCall([&] {
+			auto config = engine.apm->GetConfig();
+			if (config.pipeline.multi_channel_render == on)
+				return;
+			config.pipeline.multi_channel_render = on;
+			engine.apm->ApplyConfig(config);
+		});
 	}
 
 	std::string CaptureMode(const json& options)
@@ -781,7 +797,7 @@ gm_engine* gm_engine_new(const char* optionsJson)
 			adm             = engine->monitor;
 		}
 
-		engine->mixer   = webrtc::AudioMixerImpl::Create();
+		engine->mixer   = webrtc::make_ref_counted<gelabber::VoiceMixer>();
 		engine->factory = webrtc::CreatePeerConnectionFactory(
 		  engine->network.get(),
 		  engine->worker.get(),
@@ -856,6 +872,8 @@ int gm_audio_configure(gm_engine* engine, const char* optionsJson)
 		// The caller sends "off" for original sound and push-to-talk.
 		if (options.contains("gate"))
 			ApplyGate(*engine, options, false);
+		if (options.contains("spatial"))
+			ApplySpatial(*engine, options["spatial"].get<bool>());
 		const bool input  = options.contains("input");
 		const bool output = options.contains("output");
 		if (!input && !output)
@@ -1821,6 +1839,7 @@ gm_consumer* gm_transport_consume(gm_transport* transport, const char* consumerJ
 		}
 		else
 		{
+			out->ssrc   = consumer->GetRtpParameters().value(json::json_pointer("/encodings/0/ssrc"), uint32_t{ 0 });
 			out->audio  = std::make_unique<AudioLevelSink>();
 			auto* track = static_cast<webrtc::AudioTrackInterface*>(consumer->GetTrack());
 			track->AddSink(out->audio.get());
@@ -1857,6 +1876,7 @@ void gm_consumer_free(gm_consumer* consumer)
 		std::unique_ptr<mediasoupclient::Consumer> inner(consumer->consumer);
 		if (!inner->IsClosed())
 			inner->Close();
+		consumer->engine->mixer->SetPan(consumer->ssrc, 0.0);
 		return 0;
 	});
 }
@@ -1961,6 +1981,18 @@ int gm_consumer_set_volume(gm_consumer* consumer, double volume)
 		std::lock_guard lock(consumer->engine->playbackMutex);
 		consumer->volume = std::clamp(volume, 0.0, gelabber::PlayoutLimiter::kMaxGain);
 		ApplyPlaybackVolumes(*consumer->engine);
+		return 0;
+	});
+}
+
+int gm_consumer_set_pan(gm_consumer* consumer, double pan)
+{
+	return guarded<int>(-1, [&] {
+		if (!consumer->audio)
+			throw std::invalid_argument("a pan needs an audio consumer");
+		if (!std::isfinite(pan))
+			throw std::invalid_argument("pan must be a number");
+		consumer->engine->mixer->SetPan(consumer->ssrc, std::clamp(pan, -1.0, 1.0));
 		return 0;
 	});
 }

@@ -3,7 +3,7 @@
 
 use std::os::raw::{c_char, c_int, c_void};
 
-pub const GM_ABI_VERSION: u32 = 14;
+pub const GM_ABI_VERSION: u32 = 15;
 
 /// `GM_ERROR_NO_AUDIO_DEVICE`: gm_last_error() after gm_engine_new when the
 /// platform's audio device module cannot start.
@@ -262,6 +262,7 @@ unsafe extern "C" {
     pub fn gm_consumer_id(consumer: *mut gm_consumer) -> *const c_char;
     pub fn gm_consumer_pause(consumer: *mut gm_consumer, paused: c_int) -> c_int;
     pub fn gm_consumer_set_volume(consumer: *mut gm_consumer, volume: f64) -> c_int;
+    pub fn gm_consumer_set_pan(consumer: *mut gm_consumer, pan: f64) -> c_int;
     pub fn gm_consumer_stats(consumer: *mut gm_consumer) -> *mut c_char;
     pub fn gm_consumer_set_video_sink(
         consumer: *mut gm_consumer,
