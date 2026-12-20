@@ -769,9 +769,7 @@ pub(crate) fn start_mic_test(inner: &Arc<Inner>, turn: u64) {
         let Some(inner) = call.upgrade() else { return };
         let settings = inner.settings();
         let fail = |inner: &Inner, text: &str| {
-            if inner.mic_test_turn() == turn {
-                inner.set_mic_test(|t| t.phase = MicTestPhase::Error(text.into()));
-            }
+            inner.set_mic_test_of(turn, |t| t.phase = MicTestPhase::Error(text.into()));
         };
         let options = json!({
             "processingMode": settings.processing_mode.as_str(),
@@ -813,7 +811,7 @@ pub(crate) fn start_mic_test(inner: &Arc<Inner>, turn: u64) {
             end_mic_test(inner, engine).await;
             return;
         }
-        inner.set_mic_test(|t| {
+        inner.set_mic_test_of(turn, |t| {
             t.phase = MicTestPhase::Active;
             t.device = Some(device);
         });
@@ -842,7 +840,7 @@ pub(crate) fn start_mic_test(inner: &Arc<Inner>, turn: u64) {
                 blocks = count;
                 moved = now;
                 let quiet = silent.note(logic::input_db(&levels, true), now);
-                inner.set_mic_test(|t| {
+                inner.set_mic_test_of(turn, |t| {
                     t.silent = quiet;
                     t.input = levels["input"].as_f64().unwrap_or(0.0);
                     t.processed = levels["processed"].as_f64().unwrap_or(0.0);

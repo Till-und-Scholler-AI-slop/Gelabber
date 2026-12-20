@@ -858,6 +858,16 @@ impl Inner {
         }
     }
 
+    /// [`Self::set_mic_test`] by the test started as `turn`: changes nothing
+    /// once that test was stopped or replaced.
+    pub(crate) fn set_mic_test_of(&self, turn: u64, change: impl FnOnce(&mut MicTest)) {
+        self.set_mic_test(|test| {
+            if self.mic_test_turn() == turn {
+                change(test);
+            }
+        });
+    }
+
     /// Ends the recording, if one runs, and offers its two clips.
     pub(crate) fn finish_mic_recording(&self) {
         self.set_mic_test(|test| {
@@ -1319,9 +1329,11 @@ impl Call {
     }
 
     /// Replaces the microphone test's state, as a running test would
-    /// (interface tests).
-    #[cfg(feature = "testing")]
+    /// (interface tests). It takes over from a test started before: what that
+    /// one's engine still reports no longer counts.
+    #[cfg(any(test, feature = "testing"))]
     pub fn set_mic_test(&self, test: MicTest) {
+        self.inner.mic_test_turn.fetch_add(1, Ordering::AcqRel);
         self.inner.set_mic_test(|t| *t = test);
     }
 
@@ -2211,6 +2223,32 @@ mod tests {
         assert!(call.state().test_muted, "for a call joined meanwhile");
         call.stop_mic_test();
         assert!(!call.state().mic_closed());
+    }
+
+    /// GEL-675: the engine answers a start late. By then the test may have
+    /// been replaced or stopped, and the answer changes neither.
+    #[test]
+    fn a_late_answer_to_a_microphone_tests_start_changes_nothing() {
+        let call = in_a_call(CallSettings::default());
+        call.inner.mic_test_mutes.store(true, Ordering::Release);
+        let answer = |turn, phase| call.inner.set_mic_test_of(turn, |t| t.phase = phase);
+
+        let replaced = call.inner.mic_test_turn();
+        answer(replaced, MicTestPhase::Pending);
+        assert!(call.state().test_muted, "in time, it counts");
+        call.set_mic_test(MicTest {
+            phase: MicTestPhase::Active,
+            ..MicTest::default()
+        });
+        answer(replaced, MicTestPhase::Error("weg".into()));
+        assert_eq!(call.mic_test().phase, MicTestPhase::Active);
+        assert!(call.state().test_muted);
+
+        let stopped = call.inner.mic_test_turn();
+        call.stop_mic_test();
+        answer(stopped, MicTestPhase::Active);
+        assert_eq!(call.mic_test().phase, MicTestPhase::Idle);
+        assert!(!call.state().test_muted, "nobody stays muted");
     }
 
     /// GEL-170: the recording is there to play while the test runs, and
