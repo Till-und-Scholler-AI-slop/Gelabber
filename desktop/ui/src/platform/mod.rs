@@ -1718,9 +1718,10 @@ mod tests {
         assert_eq!(pass(&mut platform, Some(&mut app)), Some(true));
         assert!(!platform.hidden && platform.background.is_none());
 
-        // No tray in time.
+        // No tray in time (Windows has a real one in tests: gone here).
         let (_api, _client, mut app, mut platform) = start(true);
         pass(&mut platform, Some(&mut app));
+        platform.tray = None;
         platform.background = Some(BackgroundStart {
             tray_by: Some(Instant::now()),
         });
