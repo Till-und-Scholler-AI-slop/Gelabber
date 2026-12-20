@@ -79,6 +79,10 @@ pub const GM_EVENT_CONNECTION_STATE: gm_event_kind = 3;
 pub type gm_capture_fn =
     Option<unsafe extern "C" fn(user: *mut c_void, samples: *const f32, count: usize)>;
 
+pub type gm_test_fn = Option<
+    unsafe extern "C" fn(user: *mut c_void, raw: *const f32, processed: *const f32, count: usize),
+>;
+
 pub type gm_event_fn =
     unsafe extern "C" fn(user: *mut c_void, kind: gm_event_kind, request: u64, json: *const c_char);
 
@@ -109,6 +113,11 @@ unsafe extern "C" {
     pub fn gm_audio_set_capture_sink(
         engine: *mut gm_engine,
         sink: gm_capture_fn,
+        user: *mut c_void,
+    ) -> c_int;
+    pub fn gm_audio_set_test_sink(
+        engine: *mut gm_engine,
+        sink: gm_test_fn,
         user: *mut c_void,
     ) -> c_int;
 

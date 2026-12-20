@@ -49,6 +49,10 @@ impl VoiceMessages {
     pub(crate) fn release_microphone(&self) {
         self.recorder.release_microphone();
     }
+
+    pub(crate) fn player(&self) -> &Player {
+        &self.player
+    }
 }
 
 /// A call has, or is about to have, the microphone.

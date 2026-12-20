@@ -382,22 +382,9 @@ impl FilePlayer {
     /// The button in `button`, the place in the last [`SEEK_HEIGHT`] of
     /// `row`.
     pub fn paint(&self, ui: &Ui, row: Rect, button: Rect, id: egui::Id) -> Option<MediaAction> {
-        let theme = Theme::of(ui.ctx());
-        let c = theme.c;
         let mut action = None;
         let standing = Standing::of(ui, self.playback);
-        let response = ui.interact(button, id.with("play"), Sense::click());
-        let (icon, label) = standing.icon();
-        named_button(&response, true, label);
-        if response.hovered() {
-            ui.painter()
-                .rect_filled(button, corner(5.0), mix(c.hover, c.text, 0.06));
-        }
-        icons::paint_centered(ui.painter(), icon, button, 17.0, c.accent_text);
-        if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
-            crate::widgets::focus_ring(ui.painter(), button, 5.0, &theme);
-        }
-        if response.clicked() {
+        if plain_button(ui, button, id.with("play"), &standing, standing.icon().1) {
             action = Some(standing.pressed());
         }
         if let Some(playback) = self.playback {
@@ -411,6 +398,45 @@ impl FilePlayer {
         }
         action.map(|action| MediaAction::Audio(self.id, action))
     }
+}
+
+/// Play or pause without a disc around it.
+fn plain_button(ui: &Ui, rect: Rect, id: egui::Id, standing: &Standing, label: &str) -> bool {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let response = ui.interact(rect, id, Sense::click());
+    named_button(&response, true, label);
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, corner(5.0), mix(c.hover, c.text, 0.06));
+    }
+    icons::paint_centered(ui.painter(), standing.icon().0, rect, 17.0, c.accent_text);
+    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+        crate::widgets::focus_ring(ui.painter(), rect, 5.0, &theme);
+    }
+    response.clicked()
+}
+
+/// One of the microphone test's recordings (GEL-170), called `name`: the
+/// button, then its place and `length`, in one line over `rect`.
+pub fn mic_clip(ui: &Ui, call: &Call, rect: Rect, id: Uuid, name: &str, length: u64) {
+    let key = egui::Id::unique(("gelabber-mic-clip", name));
+    let standing = Standing::of(ui, call.playback(id));
+    let button = Rect::from_min_size(rect.min, Vec2::splat(rect.height()));
+    let label = format!("{}: {name}", standing.icon().1);
+    if plain_button(ui, button, key.with("play"), &standing, &label) {
+        if standing.playing {
+            call.pause_audio(id);
+        } else {
+            call.play_mic_clip(id);
+        }
+    }
+    let line = rect.with_min_x(button.right() + 8.0);
+    if let Some(to) = paint_place(ui, line, key, standing.millis, Some(length)) {
+        call.seek_mic_clip(id, to);
+    }
+    ui.ctx()
+        .accesskit_node_builder(key.with("position"), |node| node.set_description(name));
 }
 
 /// "0:12", the bar and "3:40". Until the length is known there is no bar.

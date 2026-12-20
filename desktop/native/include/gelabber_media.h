@@ -177,6 +177,13 @@ typedef void (*gm_capture_fn)(void* user, const float* samples, size_t count);
  * engine; fn NULL removes the sink. Once this returns, the previous sink is
  * not running and is not called again. gm_engine_free ends it too. */
 GM_API int gm_audio_set_capture_sink(gm_engine* engine, gm_capture_fn fn, void* user);
+/* The same 10 ms of the microphone twice, count samples each, mono, 48 kHz,
+ * -1..1: raw as the device delivered it, before any processing, and
+ * processed as gm_capture_fn gets it. */
+typedef void (*gm_test_fn)(void* user, const float* raw, const float* processed, size_t count);
+/* Hands both to fn for the microphone test's recording, beside the capture
+ * sink and under its rules. */
+GM_API int gm_audio_set_test_sink(gm_engine* engine, gm_test_fn fn, void* user);
 
 /* Opus, with the libopus inside libwebrtc: 48 kHz, float samples. One thread
  * at a time per handle. Both need no engine.

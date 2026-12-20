@@ -149,68 +149,69 @@ export async function applyStreamProfile(kind: StreamKind): Promise<void> {
   noteStreamProfileApply(kind, allApplied ? "live" : "next");
 }
 
-const streamProfileFallback = () => translate(texts, "video.profileFallback");
+export const streamProfileFallback = () =>
+  translate(texts, "video.profileFallback");
 
-async function captureVideo(kind: LocalVideo): Promise<MediaStream> {
-  const streamKind: StreamKind = kind === "v" ? "camera" : "screen";
-  const settings = useMediaSettings.getState();
-  const profile =
-    streamKind === "camera" ? settings.cameraProfile : settings.screenProfile;
+function reportProfileFallback(): void {
+  voice.deps?.onError?.(new Error(streamProfileFallback()));
+}
+
+async function captureScreen(): Promise<MediaStream> {
   const ladder = videoConstraintLadder(
-    streamKind,
-    profile,
-    streamKind === "camera" ? settings.videoInputId : "",
+    "screen",
+    useMediaSettings.getState().screenProfile,
   );
-  const getMedia =
-    kind === "v"
-      ? (voice.deps?.getUserMedia ?? defaultGetUserMedia)
-      : (voice.deps?.getDisplayMedia ?? defaultGetDisplayMedia);
-  if (kind !== "v") {
-    // One browser picker supplies both tracks; profile fallback never reopens it.
-    const asked = sharesSourceAudio();
-    const stream = await getMedia({
-      audio: asked ? { ...SOURCE_AUDIO_CONSTRAINTS } : false,
-      video: ladder[0] ?? true,
-    });
-    voice.pendingDisplayStreams.add(stream);
-    if (!asked) stream.getAudioTracks().forEach((track) => track.stop());
-    voice.displaySound.set(stream, { asked });
-    const track = stream.getVideoTracks()[0];
-    if (track?.applyConstraints) {
-      for (let index = 0; index < ladder.length; index += 1) {
-        try {
-          await track.applyConstraints(ladder[index]);
-          if (index > 0)
-            voice.deps?.onError?.(new Error(streamProfileFallback()));
+  const getMedia = voice.deps?.getDisplayMedia ?? defaultGetDisplayMedia;
+  // One browser picker supplies both tracks; profile fallback never reopens it.
+  const asked = sharesSourceAudio();
+  const stream = await getMedia({
+    audio: asked ? { ...SOURCE_AUDIO_CONSTRAINTS } : false,
+    video: ladder[0] ?? true,
+  });
+  voice.pendingDisplayStreams.add(stream);
+  if (!asked) stream.getAudioTracks().forEach((track) => track.stop());
+  voice.displaySound.set(stream, { asked });
+  const track = stream.getVideoTracks()[0];
+  if (track?.applyConstraints) {
+    for (let index = 0; index < ladder.length; index += 1) {
+      try {
+        await track.applyConstraints(ladder[index]);
+        if (index > 0) reportProfileFallback();
+        break;
+      } catch (error) {
+        if (track.readyState === "ended") break;
+        if (!isOverconstrainedError(error) || index + 1 === ladder.length) {
+          // Capture already succeeded. Keep the browser's usable source.
+          reportProfileFallback();
           break;
-        } catch (error) {
-          if (track.readyState === "ended") break;
-          if (!isOverconstrainedError(error) || index + 1 === ladder.length) {
-            // Capture already succeeded. Keep the browser's usable source.
-            voice.deps?.onError?.(new Error(streamProfileFallback()));
-            break;
-          }
         }
       }
     }
-    return stream;
   }
-  let lastError: unknown;
-  for (let index = 0; index < ladder.length; index += 1) {
+  return stream;
+}
+
+/** The chosen camera with its stream profile, for a call or a preview.
+ * `fellBack` hears that it refused the profile and runs with a lower one. */
+export async function captureCamera(
+  fellBack: () => void,
+): Promise<MediaStream> {
+  const { cameraProfile, videoInputId } = useMediaSettings.getState();
+  const ladder = videoConstraintLadder("camera", cameraProfile, videoInputId);
+  const getMedia = voice.deps?.getUserMedia ?? defaultGetUserMedia;
+  for (let index = 0; ; index += 1) {
     try {
       const stream = await getMedia({
         audio: false,
         video: ladder[index] ?? true,
       });
-      if (index > 0) voice.deps?.onError?.(new Error(streamProfileFallback()));
+      if (index > 0) fellBack();
       return stream;
     } catch (error) {
-      lastError = error;
       const more = index + 1 < ladder.length;
       if (!more || !isOverconstrainedError(error)) throw error;
     }
   }
-  throw lastError instanceof Error ? lastError : new Error("capture failed");
 }
 
 function enqueueCameraCommit(job: () => Promise<void>): Promise<void> {
@@ -243,7 +244,7 @@ export async function refreshCamera(): Promise<void> {
   const epoch = ++voice.cameraEpoch;
   let stream: MediaStream;
   try {
-    stream = await captureVideo("v");
+    stream = await captureCamera(reportProfileFallback);
   } catch (error) {
     if (isOverconstrainedError(error) && cameraCurrent(pc, session, epoch)) {
       voice.deps?.onError?.(
@@ -375,7 +376,21 @@ function displayCancelled(error: unknown): boolean {
   return (error as { name?: unknown } | null)?.name === "NotAllowedError";
 }
 
-export async function startLocalVideo(kind: LocalVideo): Promise<void> {
+/** Why a preview shows no picture, in the words of a call; a refused access
+ * is said as well, as the preview stays open without one. */
+export function cameraErrorText(error: unknown): string {
+  if (isOverconstrainedError(error))
+    return translate(texts, "video.cameraProfileUnsupported");
+  if ((error as { name?: unknown } | null)?.name === "NotAllowedError")
+    return translate(texts, "video.cameraBlocked");
+  return translate(texts, "video.cameraUnavailable");
+}
+
+/** `opened` is a capture that runs already: the camera's preview. */
+export async function startLocalVideo(
+  kind: LocalVideo,
+  opened?: MediaStream,
+): Promise<void> {
   const epoch = bumpVideoEpoch(kind);
   voice.openCaptures.set(kind, epoch);
   // Stopping this kind, leaving the seat and a newer start all move the
@@ -385,7 +400,11 @@ export async function startLocalVideo(kind: LocalVideo): Promise<void> {
   // A display capture owns its video and optional browser-selected audio.
   let stream: MediaStream;
   try {
-    stream = await captureVideo(kind);
+    stream =
+      opened ??
+      (await (kind === "v"
+        ? captureCamera(reportProfileFallback)
+        : captureScreen()));
   } catch (error) {
     if (isOverconstrainedError(error) && newest()) {
       voice.deps?.onError?.(

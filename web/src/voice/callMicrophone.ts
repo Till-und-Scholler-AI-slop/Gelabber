@@ -15,7 +15,7 @@ import type { MediaConnection } from "./mediasoupConnection.ts";
 import { noteDiagnosticEvent } from "./diagnostics.ts";
 import { useMediaSettings } from "./settings.ts";
 import { callMayCapture } from "./voicePolicy.ts";
-import { useVoice } from "./voiceStore.ts";
+import { showsMuted, useVoice } from "./voiceStore.ts";
 import {
   applyLocalAudio,
   applySendBitrate,
@@ -103,7 +103,7 @@ export async function commitMicSend(
     track,
     streamId: send.id,
     epoch: captureEpoch(capture),
-    paused: state.muted || state.deafened || state.modMuted,
+    paused: showsMuted(state) || state.deafened || state.modMuted,
   });
   return existed ? "replaced" : "added";
 }

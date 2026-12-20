@@ -100,7 +100,8 @@ import {
   type StageView,
 } from "./stageView.ts";
 import { useMediaSettings } from "./settings.ts";
-import { channelTalk, speakLockHint, voicePolicy } from "./voicePolicy.ts";
+import { showsMuted } from "./voiceStore.ts";
+import { channelTalk, micLockHint, voicePolicy } from "./voicePolicy.ts";
 import { useWake } from "./useWake.ts";
 import { watchersOf } from "./watchers.ts";
 import "./room.css";
@@ -195,7 +196,7 @@ export function VoiceRoom({
       me,
       {
         channelId,
-        muted: voice.muted,
+        muted: showsMuted(voice),
         deafened: voice.deafened,
         modMuted: voice.modMuted,
         modDeafened: voice.modDeafened,
@@ -226,7 +227,7 @@ export function VoiceRoom({
   const speaks = (id: string, flags: PersonFlags) =>
     speakingUsers[id] === true &&
     !(id === me && here
-      ? voice.muted || voice.deafened || voice.modMuted
+      ? showsMuted(voice) || voice.deafened || voice.modMuted
       : flags.muted || flags.deafened || flags.modMuted);
   // Pictures only inside: a Live is watched in the room.
   for (const [id, flags] of here ? occupants : []) {
@@ -501,7 +502,7 @@ export function VoiceRoom({
       self: id === me,
       fallbackName: user?.name ?? t("names.you"),
       fallbackAvatar: id === me ? (user?.avatar_url ?? null) : null,
-      muted: id === me && here ? voice.muted : flags.muted,
+      muted: id === me && here ? showsMuted(voice) : flags.muted,
       deafened: id === me && here ? voice.deafened : flags.deafened,
       modMuted: (id === me && here ? voice.modMuted : flags.modMuted) ?? false,
       modDeafened:
@@ -898,8 +899,9 @@ function JoinAudioToggles({
   const joined = useVoice((s) => s.status === "joined");
   const modMuted = useVoice((s) => s.modMuted) && joined;
   const modDeafened = useVoice((s) => s.modDeafened) && joined;
-  const mayspeak = policy.speak && !modMuted;
-  const lockHint = modMuted ? t("moderation.muted") : speakLockHint(policy);
+  const testMuted = useVoice((s) => s.testMuted) && joined;
+  const mayspeak = policy.speak && !modMuted && !testMuted;
+  const lockHint = micLockHint(policy, modMuted);
   const callMuted = useVoice((s) => s.muted || s.deafened);
   const callDeafened = useVoice((s) => s.deafened);
   const keptMuted = useMediaSettings((s) => s.joinMuted || s.joinDeafened);

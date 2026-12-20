@@ -109,6 +109,16 @@ export function speakLockHint(policy: VoicePolicy): string {
     : translate(voice, "controls.speakNotAllowed");
 }
 
+/** Why a locked microphone button opens nothing: a moderator's mute
+ * (GEL-145) or a missing right outlast the microphone test (GEL-170), which
+ * is the reason only where neither holds. */
+export function micLockHint(policy: VoicePolicy, modMuted: boolean): string {
+  if (modMuted) return translate(voice, "moderation.muted");
+  return policy.speak
+    ? translate(voice, "controls.testMuted")
+    : speakLockHint(policy);
+}
+
 /** Calls `listener` whenever a server's cached detail or the list changes;
  * returns the unsubscribe. */
 export function onServerCacheChange(listener: () => void): () => void {

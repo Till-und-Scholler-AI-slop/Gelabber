@@ -160,7 +160,9 @@
       "name": "settings-video",
       "path": "/settings/video",
       "user": "lena",
-      "desktop": true
+      "desktop": true,
+      "media": true,
+      "mask": [[480, 261, 568, 320]]
     },
     {
       "name": "settings-benachrichtigungen",

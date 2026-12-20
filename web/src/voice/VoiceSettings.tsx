@@ -6,6 +6,8 @@ import {
 import { NoiseFilterFallback } from "./NoiseFilterFallback.tsx";
 import { InputSensitivity } from "./InputSensitivity.tsx";
 import { canChooseSpeaker, useCapabilities } from "./capabilities.ts";
+import { CameraPicture } from "./CameraPreview.tsx";
+import { useCameraPreview } from "./cameraPreview.ts";
 import { MicrophoneTest } from "./MicrophoneTest.tsx";
 import { PushToTalkSettings } from "./PushToTalkSettings.tsx";
 import {
@@ -17,6 +19,7 @@ import {
 
 import { useState, type ReactNode } from "react";
 import { useT, type TFunction } from "../i18n/catalog.ts";
+import { common } from "../i18n/catalogs/common.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
 import { formatNumber } from "../i18n/format.ts";
 import { Button } from "../components/ui/Button.tsx";
@@ -26,6 +29,7 @@ import { Select as UiSelect } from "../components/ui/Select.tsx";
 import { Switch } from "../components/ui/Switch.tsx";
 import "./quality.css";
 import { CallSoundSettings } from "./CallSoundSettings.tsx";
+import { useVoice } from "./voiceStore.ts";
 import {
   SettingRow,
   SettingsGroup,
@@ -81,6 +85,7 @@ export function MediaSettingsForm({
   section?: SettingsSection;
 }) {
   const t = useT(voiceSettings);
+  const tc = useT(common);
   const percent = (value: number) => t("percent", { percent: value });
   const showAudio = section === "all" || section === "audio";
   const showVideo = section === "all" || section === "video";
@@ -96,6 +101,14 @@ export function MediaSettingsForm({
   const capable = useCapabilities();
   const processingModes = AUDIO_PROCESSING;
   const mismatch = filterMismatch(settings.processingMode, processing);
+  // Opening the page asks for nothing: the picture comes by itself once the
+  // browser names the cameras, so after "Kameranamen anzeigen" at the latest.
+  const cameraOn = useVoice((s) => s.localCamera !== null);
+  const showsPreview =
+    showVideo &&
+    (cameraOn ||
+      (capable.camera && loaded && !needsDeviceLabels(devices.videoinput)));
+  const cameraPreview = useCameraPreview(showsPreview);
 
   return (
     <div className="media-settings-form text-left">
@@ -333,6 +346,31 @@ export function MediaSettingsForm({
                 </Button>
               </div>
             )}
+          </SettingRow>
+          {showsPreview ? (
+            <SettingRow label={t("camera.preview")}>
+              <CameraPicture preview={cameraPreview.preview} />
+              {cameraPreview.preview.phase === "failed" ? (
+                <Button
+                  size="sm"
+                  className="self-start"
+                  onClick={cameraPreview.retry}
+                >
+                  {tc("tryAgain")}
+                </Button>
+              ) : (
+                <p className="media-hint">{t("camera.previewHint")}</p>
+              )}
+            </SettingRow>
+          ) : null}
+          <SettingRow label={t("camera.askFirst")} htmlFor="camera-preview">
+            <SwitchLine
+              id="camera-preview"
+              checked={settings.cameraPreview}
+              onChange={(cameraPreview) => settings.patch({ cameraPreview })}
+            >
+              {t("camera.askFirstHint")}
+            </SwitchLine>
           </SettingRow>
           <SettingRow label={t("quality.label")}>
             <StreamProfileFields

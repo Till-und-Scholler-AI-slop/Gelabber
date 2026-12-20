@@ -20,6 +20,8 @@ import {
   dismissLostCall,
   joinVoice,
   leaveVoice,
+  muteForMicrophoneTest,
+  pressCamera,
   resetVoiceForTests,
   resumeCall,
   toggleCamera,
@@ -27,6 +29,7 @@ import {
   toggleMute,
   toggleShare,
   toggleSourceWatch,
+  turnCameraOn,
   retryPlayback,
   setLiveViewMode,
   useVoice,
@@ -59,6 +62,7 @@ import { resetUserVolumesForTests, useUserVolumes } from "./userVolume.ts";
 import { QUIET_MS } from "./testTiming.ts";
 import { LOST_SEAT_BUDGET_MS, MEDIA_REQUEST_DEADLINE_MS } from "./mediaPeer.ts";
 import { REJOIN_WINDOW_MS } from "./callIntent.ts";
+import { applyLocalAudio } from "./sessionState.ts";
 import { IDLE_VOICE } from "./voiceStore.ts";
 import { useToasts } from "../components/toasts.ts";
 import { resetVoiceRoster, useVoiceRoster, voiceOf } from "./roster.ts";
@@ -2196,6 +2200,14 @@ describe("voice session", () => {
         { op: "sig", t: "m", s: "srv", c: "voice", on: true },
         { op: "sig", t: "m", s: "srv", c: "voice", on: false },
       ]);
+      // A running microphone test keeps the key closed and silent.
+      const heard = cues.length;
+      const endTest = muteForMicrophoneTest();
+      key("keydown");
+      expect(peers[0]?.audio?.enabled).toBe(false);
+      key("keyup");
+      endTest();
+      expect(cues).toHaveLength(heard);
       // Back to voice activity: the microphone sends again.
       useMediaSettings.getState().patch({ voiceInput: "activity" });
       expect(peers[0]?.audio?.enabled).toBe(true);
@@ -6326,5 +6338,158 @@ describe("what the call's server allows (GEL-84)", () => {
     speakIn([]);
     expect(useVoice.getState().muted).toBe(true);
     expect(f.peers[1]?.sender("a")).toBeUndefined();
+  });
+});
+
+describe("GEL-170: checking the microphone and the camera before others do", () => {
+  const VOICE = { serverId: "srv", channelId: "voice", channelName: "Lounge" };
+  const self = (sig: Partial<SigEvent>): SigEvent => ({
+    op: "sig",
+    t: "j",
+    s: "srv",
+    c: "voice",
+    u: "u-self",
+    ...sig,
+  });
+  /** The mute flags the gateway was told, in order. */
+  const mutes = (sent: ClientFrame[]) =>
+    sent.flatMap((frame) =>
+      frame.op === "sig" && frame.t === "m" && "on" in frame ? [frame.on] : [],
+    );
+  const published = (sent: ClientFrame[]) =>
+    sent.flatMap((frame) =>
+      frame.op === "sig" && frame.t === "p" && "k" in frame ? [frame.k] : [],
+    );
+  const heard = () =>
+    voiceOf(useVoiceRoster.getState().byServer, "srv", "u-self")?.muted;
+
+  afterEach(() => {
+    resetVoiceForTests();
+    resetVoiceRoster();
+    resetMediaSettingsForTests();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  async function call(opts?: Parameters<typeof install>[0]) {
+    const f = install(opts);
+    joinVoice(VOICE);
+    f.emitSig(self({}));
+    await until(() => expect(f.peers[0]?.audio).toBeTruthy());
+    return f;
+  }
+
+  it("a microphone test mutes the user for the others, and its end opens the microphone again", async () => {
+    const f = await call();
+    const end = muteForMicrophoneTest();
+    expect(mutes(f.sent)).toEqual([true]);
+    expect(heard()).toBe(true);
+    expect(f.peers[0]?.audio?.enabled).toBe(false);
+    // The mute button and shortcut do not open it; the choice is untouched.
+    toggleMute();
+    expect(useVoice.getState()).toMatchObject({
+      muted: false,
+      testMuted: true,
+    });
+    expect(useMediaSettings.getState().joinMuted).toBe(false);
+
+    end();
+    end();
+    expect(mutes(f.sent)).toEqual([true, false]);
+    expect(heard()).toBe(false);
+    expect(f.peers[0]?.audio?.enabled).toBe(true);
+  });
+
+  it("a test over a closed microphone tells the others nothing and leaves it closed", async () => {
+    const f = await call();
+    toggleMute();
+    muteForMicrophoneTest()();
+    expect(mutes(f.sent)).toEqual([true]);
+    expect(useVoice.getState()).toMatchObject({
+      muted: true,
+      testMuted: false,
+    });
+    expect(f.peers[0]?.audio?.enabled).toBe(false);
+  });
+
+  it("a moderator's mute that comes during the test outlasts it", async () => {
+    const f = await call();
+    const end = muteForMicrophoneTest();
+    f.emitSig(self({ t: "sm", on: true }));
+    end();
+    expect(useVoice.getState()).toMatchObject({
+      modMuted: true,
+      testMuted: false,
+    });
+    expect(f.peers.at(-1)?.sender("a")).toBeUndefined();
+  });
+
+  it("push-to-talk sends nothing while the test runs", async () => {
+    useMediaSettings.getState().patch({ voiceInput: "ptt", pttKey: "F13" });
+    const f = await call();
+    const end = muteForMicrophoneTest();
+    usePushToTalk.setState({ open: true });
+    applyLocalAudio();
+    expect(f.peers[0]?.audio?.enabled).toBe(false);
+    end();
+    expect(f.peers[0]?.audio?.enabled).toBe(true);
+  });
+
+  it("a call joined during a test starts closed and opens with its end", async () => {
+    const end = muteForMicrophoneTest();
+    const f = await call();
+    expect(mutes(f.sent)).toEqual([true]);
+    expect(f.peers[0]?.audio?.enabled).toBe(false);
+    end();
+    expect(mutes(f.sent)).toEqual([true, false]);
+    expect(f.peers[0]?.audio?.enabled).toBe(true);
+  });
+
+  it("the camera button asks first; the confirmed picture goes on air without a second capture", async () => {
+    const f = await call();
+    pressCamera();
+    expect(useVoice.getState()).toMatchObject({
+      cameraPreview: true,
+      camera: false,
+    });
+    expect(published(f.sent)).not.toContain("v");
+    expect(f.getUserMediaCalls()).toBe(1);
+
+    const previewed = fakeVideoStream("previewed");
+    turnCameraOn(previewed);
+    expect(useVoice.getState()).toMatchObject({
+      cameraPreview: false,
+      camera: true,
+    });
+    await until(() => expect(published(f.sent)).toContain("v"));
+    expect(f.peers[0]?.sender("v")?.track).toBe(previewed.getVideoTracks()[0]);
+    expect(f.getUserMediaCalls()).toBe(1);
+
+    // Off needs no question.
+    pressCamera();
+    expect(useVoice.getState()).toMatchObject({
+      cameraPreview: false,
+      camera: false,
+    });
+    expect(streamStopped(previewed)).toBe(true);
+  });
+
+  it("with the preview switched off the camera button turns the camera on", async () => {
+    useMediaSettings.getState().patch({ cameraPreview: false });
+    const f = await call();
+    pressCamera();
+    expect(useVoice.getState().cameraPreview).toBe(false);
+    await until(() => expect(published(f.sent)).toContain("v"));
+  });
+
+  it("a call that ends closes the question, and a late answer releases the camera", async () => {
+    await call();
+    pressCamera();
+    leaveVoice();
+    expect(useVoice.getState().cameraPreview).toBe(false);
+    const late = fakeVideoStream("late");
+    turnCameraOn(late);
+    expect(streamStopped(late)).toBe(true);
+    expect(useVoice.getState().camera).toBe(false);
   });
 });

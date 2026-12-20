@@ -219,6 +219,8 @@ beforeEach(() => {
     deafened: false,
     modMuted: false,
     modDeafened: false,
+    testMuted: false,
+    cameraPreview: false,
     camera: false,
     sharing: false,
     sourceWatchSupported: true,
@@ -901,6 +903,26 @@ describe("active media UI", () => {
       'aria-description="Von einem Moderator taub geschaltet"',
     );
     expect(headset).not.toContain("aria-keyshortcuts");
+  });
+  it("locks the microphone while its test runs, and says so; a moderator's mute is the stronger reason (GEL-170)", () => {
+    Object.assign(fixture.voice, {
+      status: "joined",
+      serverId: "a",
+      channelId: "stage",
+      testMuted: true,
+    });
+    const bar = () => renderToStaticMarkup(<VoiceControls />);
+    const mic = () => control(bar(), "Stummschalten");
+    expect(mic()).toContain('aria-pressed="true"');
+    expect(mic()).toContain('aria-disabled="true"');
+    expect(mic()).toContain(
+      'aria-description="Stumm, solange der Mikrofontest läuft"',
+    );
+    expect(bar()).toContain(">Stumm</span>");
+    fixture.voice.modMuted = true;
+    expect(mic()).toContain(
+      'aria-description="Von einem Moderator stummgeschaltet"',
+    );
   });
   // GEL-169: the call settings without leaving the stage.
   it("puts an arrow to the call settings beside the microphone and the headset", () => {

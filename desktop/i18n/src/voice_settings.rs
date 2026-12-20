@@ -315,8 +315,11 @@ crate::strings! {
     devices_system_default = "Systemstandard" | "System default";
     quick_filter_hint_browser = "Der Rauschfilter von WebRTC im nativen Kern."
         | "WebRTC's own noise filter in the native core.";
-    mic_test_local_only = "Der Test läuft lokal, ohne Aufnahme oder Übertragung."
-        | "The test runs locally, without recording or sending.";
+    mic_test_muted_in_call = "Solange der Test läuft, bist du im Anruf stummgeschaltet."
+        | "While the test runs, you are muted in the call.";
+    /// The recording before the processing; the web's names the browser.
+    mic_test_raw_clip = "Eingang, unbearbeitet"
+        | "Input, unprocessed";
     mic_test_starting = "Mikrofon wird gestartet." | "Starting the microphone.";
     mic_test_silent = "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes."
         | "Your microphone isn’t picking up any sound. Check the device or choose another one.";

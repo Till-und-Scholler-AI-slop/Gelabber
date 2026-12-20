@@ -336,6 +336,10 @@ try {
     .getByRole("button", { name: "Kamera", exact: true })
     .first()
     .click();
+  await a.page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Kamera einschalten", exact: true })
+    .click();
   await remoteVideo(b.page, "Smoke A");
   await relaySelected(a.page);
   await relaySelected(b.page);

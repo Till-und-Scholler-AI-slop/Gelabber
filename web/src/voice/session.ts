@@ -100,6 +100,7 @@ import {
 } from "./voicePolicy.ts";
 import {
   IDLE_VOICE,
+  showsMuted,
   useVoice,
   type LiveViewMode,
   type LostCause,
@@ -272,7 +273,8 @@ function ensureBound(): void {
       next.status !== prev.status ||
       next.muted !== prev.muted ||
       next.deafened !== prev.deafened ||
-      next.modMuted !== prev.modMuted
+      next.modMuted !== prev.modMuted ||
+      next.testMuted !== prev.testMuted
     )
       syncMicrophoneActive(next);
     if (
@@ -464,7 +466,7 @@ function syncMicrophoneActive(state: VoiceState): void {
   try {
     void Promise.resolve(
       session.setMicrophoneActive(
-        !(state.muted || state.deafened || state.modMuted),
+        !(showsMuted(state) || state.deafened || state.modMuted),
       ),
     ).catch(() => undefined);
   } catch {
@@ -582,8 +584,8 @@ function settled(userId: string): boolean {
 
 /** The key's own cue, only where it opens or closes a microphone. */
 function soundPushToTalk(down: boolean): void {
-  const { muted, deafened, modMuted } = useVoice.getState();
-  if (muted || deafened || modMuted) return;
+  const { muted, deafened, modMuted, testMuted } = useVoice.getState();
+  if (muted || deafened || modMuted || testMuted) return;
   if (hasLiveTrack(voice.localStream, "audio"))
     playCallSound(down ? "pttOn" : "pttOff");
 }
@@ -820,7 +822,7 @@ function onReady(): void {
     s: state.serverId,
     c: state.channelId,
   });
-  if (state.muted) sendFlag("m", state.serverId, state.channelId, true);
+  if (showsMuted(state)) sendFlag("m", state.serverId, state.channelId, true);
   if (state.deafened) sendFlag("d", state.serverId, state.channelId, true);
   // Rebuild only when the media transport has actually closed or failed; a
   // start still under way has no socket yet and is not one of those.
@@ -1249,11 +1251,14 @@ function followVoicePolicy(): void {
     if (!state.muted) {
       useVoice.setState({ muted: true });
       occupySelf({ ...state, muted: true });
-      sendFlag("m", state.serverId, state.channelId, true);
+      announceMute(state);
     }
     applyLocalAudio();
   }
-  if (!policy.camera) stopLocalVideo("v");
+  if (!policy.camera) {
+    closeCameraPreview();
+    stopLocalVideo("v");
+  }
   const regained =
     before &&
     ((policy.speak && !before.speak) || (policy.camera && !before.camera));
@@ -1364,12 +1369,13 @@ function occupySelf(state: {
   serverId: string | null;
   channelId: string | null;
   muted: boolean;
+  testMuted: boolean;
   deafened: boolean;
 }): void {
   const self = currentUserId();
   if (!self || !state.serverId || !state.channelId) return;
   applyVoiceJoin(state.serverId, self, state.channelId, {
-    muted: state.muted,
+    muted: showsMuted(state),
     deafened: state.deafened,
   });
 }
@@ -1393,6 +1399,15 @@ function sendFlag(
     c: channelId,
     on,
   });
+}
+
+/** Tells the others of the user's mute when what they see has changed since
+ * `prev`: a test over a closed microphone changes nothing. */
+function announceMute(prev: VoiceState): void {
+  const state = useVoice.getState();
+  const on = showsMuted(state);
+  if (on === showsMuted(prev) || !state.serverId || !state.channelId) return;
+  sendFlag("m", state.serverId, state.channelId, on);
 }
 
 /**
@@ -1620,6 +1635,7 @@ export function joinVoice(input: {
     (prev.status === "joined"
       ? prev.muted || prev.deafened
       : voice.preDeafenMuted || deafened) || !mayspeak;
+  const testMuted = voice.microphoneTests > 0;
   setCallSoundsDeafened(deafened);
   resetDiagnostics();
   voice.streamReported = false;
@@ -1660,6 +1676,8 @@ export function joinVoice(input: {
     deafened,
     modMuted: moderated?.modMuted ?? false,
     modDeafened: moderated?.modDeafened ?? false,
+    testMuted,
+    cameraPreview: false,
     camera: false,
     sharing: false,
     localCamera: null,
@@ -1676,7 +1694,7 @@ export function joinVoice(input: {
   });
   syncMicState();
   applyVoiceJoin(input.serverId, self, input.channelId, {
-    muted,
+    muted: muted || testMuted,
     deafened,
   });
   voice.awaitingJoin = { serverId: input.serverId, channelId: input.channelId };
@@ -1688,7 +1706,7 @@ export function joinVoice(input: {
     ...(input.takeOver ? { x: true as const } : {}),
   });
   // The join frame has no mute fields. Sync flags in socket order before media work.
-  if (muted) sendFlag("m", input.serverId, input.channelId, true);
+  if (muted || testMuted) sendFlag("m", input.serverId, input.channelId, true);
   if (deafened) sendFlag("d", input.serverId, input.channelId, true);
   voice.receivedAudio.applyPlayback();
   voice.policy = null;
@@ -1760,10 +1778,9 @@ export function toggleMute(): void {
     toggleJoinMute();
     return;
   }
-  // Locked: the server does not let the user speak (GEL-84), or a
-  // moderator muted them (GEL-145).
-  if (!callMayCapture()) return;
-  const prevMuted = state.muted;
+  // Locked: the server does not let the user speak (GEL-84), a moderator
+  // muted them (GEL-145), or the microphone test runs (GEL-170).
+  if (!callMayCapture() || state.testMuted) return;
   const prevDeafened = state.deafened;
   const muted = !(state.muted || state.deafened);
   const deafened = muted ? state.deafened : false;
@@ -1774,9 +1791,7 @@ export function toggleMute(): void {
   playCallSound(muted ? "muteSelf" : "unmuteSelf");
   applyLocalAudio();
   occupySelf({ ...state, muted, deafened });
-  if (muted !== prevMuted) {
-    sendFlag("m", state.serverId, state.channelId, muted);
-  }
+  announceMute(state);
   if (deafened !== prevDeafened) {
     sendFlag("d", state.serverId, state.channelId, deafened);
   }
@@ -1795,7 +1810,6 @@ export function toggleDeafen(): void {
   }
   // Locked: a moderator deafened the user (GEL-145).
   if (state.modDeafened) return;
-  const prevMuted = state.muted;
   const prevDeafened = state.deafened;
   const deafened = !state.deafened;
   // Without `speak` the microphone stays shut, and the user's own choice
@@ -1809,30 +1823,81 @@ export function toggleDeafen(): void {
   playCallSound(deafened ? "deafen" : "undeafen");
   applyLocalAudio();
   occupySelf({ ...state, muted, deafened });
-  if (muted !== prevMuted) {
-    sendFlag("m", state.serverId, state.channelId, muted);
-  }
+  announceMute(state);
   if (deafened !== prevDeafened) {
     sendFlag("d", state.serverId, state.channelId, deafened);
   }
 }
 
 /**
- * Camera preview is local and immediate; publish rides the media path.
+ * GEL-170: a microphone test mutes the user for the others while it runs, in
+ * a call that is on or joined meanwhile. Their own choice stays what it was
+ * and applies again with the returned release, under a moderator's mute too.
+ */
+export function muteForMicrophoneTest(): () => void {
+  const session = voice;
+  session.microphoneTests += 1;
+  followMicrophoneTests();
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    session.microphoneTests -= 1;
+    followMicrophoneTests();
+  };
+}
+
+function followMicrophoneTests(): void {
+  const state = useVoice.getState();
+  const testMuted = voice.microphoneTests > 0;
+  if (state.status !== "joined" || state.testMuted === testMuted) return;
+  useVoice.setState({ testMuted });
+  applyLocalAudio();
+  occupySelf({ ...state, testMuted });
+  announceMute(state);
+}
+
+/**
+ * The camera button: off at once, on through the preview (GEL-170) unless
+ * this device turned that off. The preview ends in `turnCameraOn`, or in
+ * `closeCameraPreview` with nothing sent.
+ */
+export function pressCamera(): void {
+  const state = useVoice.getState();
+  if (state.camera || !useMediaSettings.getState().cameraPreview) {
+    toggleCamera();
+    return;
+  }
+  if (state.status !== "joined" || !callVoicePolicy().camera) return;
+  useVoice.setState({ cameraPreview: true });
+}
+
+export function closeCameraPreview(): void {
+  if (useVoice.getState().cameraPreview)
+    useVoice.setState({ cameraPreview: false });
+}
+
+/**
+ * The local picture is immediate; publish rides the media path.
  */
 export function toggleCamera(): void {
+  if (useVoice.getState().camera) {
+    ensureBound();
+    stopLocalVideo("v");
+  } else turnCameraOn();
+}
+
+/** `previewed` is the preview's open capture: it goes on air as it is, with
+ * no second prompt, and belongs to the call from here on. */
+export function turnCameraOn(previewed?: MediaStream): void {
   ensureBound();
   const state = useVoice.getState();
-  if (state.status !== "joined" || !state.serverId || !state.channelId) {
+  if (state.status !== "joined" || state.camera || !callVoicePolicy().camera) {
+    stopTracks(previewed ?? null);
     return;
   }
-  if (state.camera) {
-    stopLocalVideo("v");
-    return;
-  }
-  if (!callVoicePolicy().camera) return;
-  useVoice.setState({ camera: true });
-  void startLocalVideo("v");
+  useVoice.setState({ camera: true, cameraPreview: false });
+  void startLocalVideo("v", previewed);
 }
 
 /**

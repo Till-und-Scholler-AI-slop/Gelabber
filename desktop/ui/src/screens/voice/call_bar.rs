@@ -324,7 +324,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             None,
         );
         if camera.clicked() {
-            app.call.set_camera(!state.camera);
+            super::camera_preview::press(ui.ctx(), app.call);
         }
     }
     // Closed, the headset says "Taub" and the microphone "Stumm" beside
@@ -423,6 +423,21 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             Tone::Locked,
             texts::controls_mute(),
             &why,
+            None,
+        );
+        release_window(ui.ctx(), app.call);
+    } else if state.test_muted {
+        // The microphone test mutes the call while it runs (GEL-170).
+        control(
+            ui,
+            &mut x,
+            cy,
+            Icon::MicOff,
+            (!narrow).then_some(texts::controls_muted()),
+            false,
+            Tone::Locked,
+            texts::controls_mute(),
+            texts::controls_test_muted(),
             None,
         );
         release_window(ui.ctx(), app.call);

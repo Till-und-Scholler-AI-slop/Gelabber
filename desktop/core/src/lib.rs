@@ -140,6 +140,7 @@ struct EngineInner {
     raw: NonNull<ffi::gm_engine>,
     /// What the native side calls; dropped after the engine is freed.
     capture_sink: Mutex<Option<Box<CaptureSink>>>,
+    test_sink: Mutex<Option<Box<TestSink>>>,
 }
 // SAFETY: the engine owns libwebrtc threads and a thread-safe factory; all
 // entry points marshal onto those threads.
@@ -178,6 +179,7 @@ impl Engine {
                 Self(Arc::new(EngineInner {
                     raw,
                     capture_sink: Mutex::new(None),
+                    test_sink: Mutex::new(None),
                 }))
             })
             .ok_or_else(last_error)
@@ -253,6 +255,26 @@ impl Engine {
         // through this call, which waits for a running call; the mutex keeps
         // these calls apart.
         check(unsafe { ffi::gm_audio_set_capture_sink(self.raw(), callback, user) })?;
+        *held = sink;
+        Ok(())
+    }
+
+    /// Hands the microphone as the device delivers it, with what
+    /// [`Self::set_capture_sink`] hands out of the same block, to `sink`
+    /// (the microphone test's recording). It runs beside the capture sink,
+    /// under its rules.
+    pub fn set_test_sink(&self, sink: Option<TestSink>) -> Result<()> {
+        let mut sink = sink.map(Box::new);
+        let (callback, user): (ffi::gm_test_fn, _) = match sink.as_mut() {
+            Some(sink) => (
+                Some(test_sink_trampoline),
+                &mut **sink as *mut TestSink as *mut c_void,
+            ),
+            None => (None, std::ptr::null_mut()),
+        };
+        let mut held = self.0.test_sink.lock().unwrap();
+        // SAFETY: as in `set_capture_sink`.
+        check(unsafe { ffi::gm_audio_set_test_sink(self.raw(), callback, user) })?;
         *held = sink;
         Ok(())
     }
@@ -875,6 +897,28 @@ unsafe extern "C" fn capture_sink_trampoline(user: *mut c_void, samples: *const 
     };
     // A panic must not unwind into C++.
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sink(samples)));
+}
+
+/// Receives the microphone on the audio thread, the same block of 480
+/// samples raw and processed ([`Engine::set_test_sink`]).
+pub type TestSink = Box<dyn FnMut(&[f32], &[f32]) + Send>;
+
+unsafe extern "C" fn test_sink_trampoline(
+    user: *mut c_void,
+    raw: *const f32,
+    processed: *const f32,
+    count: usize,
+) {
+    // SAFETY: as in `capture_sink_trampoline`, for both blocks.
+    let (sink, raw, processed) = unsafe {
+        (
+            &mut *(user as *mut TestSink),
+            std::slice::from_raw_parts(raw, count),
+            std::slice::from_raw_parts(processed, count),
+        )
+    };
+    // A panic must not unwind into C++.
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sink(raw, processed)));
 }
 
 /// Receives a video consumer's decoded frames on a decoder thread, or a

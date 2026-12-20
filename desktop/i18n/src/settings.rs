@@ -237,6 +237,15 @@ crate::strings! {
         | "WebRTC’s auto gain. Brings quiet and loud microphones to an audible level.";
     media_camera_title = "Kamera" | "Camera";
     media_camera_device = "Gerät" | "Device";
+    media_camera_preview = "Vorschau" | "Preview";
+    media_camera_preview_hint = "Nur du siehst dieses Bild."
+        | "Only you can see this picture.";
+    /// The device setting that has the camera button show the own picture
+    /// first.
+    media_camera_ask_first = "Vorschau vor dem Einschalten"
+        | "Preview before turning on";
+    media_camera_ask_first_hint = "Die Kamerataste zeigt dir zuerst dein Bild. Die anderen sehen es erst, wenn du bestätigst."
+        | "The camera button shows you your picture first. The others see it only once you confirm.";
     media_quality_label = "Qualität" | "Quality";
     media_quality_resolution = "Auflösung" | "Resolution";
     media_quality_resolution_auto = "Auto (bis 1080p)" | "Auto (up to 1080p)";

@@ -3,7 +3,7 @@
 //! (GEL-84), the call's messages as error toasts (`onError:
 //! notifyError`), and no call after signing out.
 
-use gelabber_call::{Call, CallSettings, ProcessingMode};
+use gelabber_call::{Call, CallSettings, MicTestPhase, ProcessingMode};
 
 use crate::screens::settings::prefs::{self, Prefs};
 use crate::toasts::Toasts;
@@ -53,8 +53,15 @@ pub fn sync(ctx: &egui::Context, call: &Call, toasts: &mut Toasts, signed_in: bo
     for text in call.take_notices() {
         toasts.error(text);
     }
-    if !signed_in && call.with_state(|s| s.channel.is_some()) {
-        call.leave();
+    if !signed_in {
+        if call.with_state(|s| s.channel.is_some()) {
+            call.leave();
+        }
+        // The dialogs that end these are drawn only while signed in.
+        if call.mic_test().phase != MicTestPhase::Idle {
+            call.stop_mic_test();
+        }
+        call.preview_camera(false);
     }
 }
 

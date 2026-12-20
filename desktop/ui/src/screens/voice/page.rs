@@ -519,7 +519,7 @@ pub fn actions(ui: &mut Ui, app: &mut AppCtx, room: &Room, left: f32, top: f32) 
         )
         .clicked()
     {
-        super::dialogs::open_mic_test(ui.ctx());
+        super::dialogs::open_mic_test(ui.ctx(), app.call);
     }
     let gear = mic.translate(Vec2::new(36.0 + 8.0, 0.0));
     let response = ui.put(

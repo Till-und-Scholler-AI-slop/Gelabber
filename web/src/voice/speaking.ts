@@ -6,6 +6,7 @@ import { create } from "zustand";
 
 import type { MediaSender, ReceivedSource } from "./mediasoupConnection.ts";
 import { useVoice, voiceMicrophones } from "./session.ts";
+import { showsMuted } from "./voiceStore.ts";
 import { useMediaSettings } from "./settings.ts";
 import { noteSilentMic, resetSilentMic, signalLevel } from "./silentMic.ts";
 
@@ -309,7 +310,7 @@ export function watchSpeaking(): () => void {
         levels.set(user, Math.max(levels.get(user) ?? 0, level));
     };
     await Promise.all([
-      self && !state.muted && !state.deafened
+      self && !showsMuted(state) && !state.deafened
         ? selfLevel(sender, mine).then(
             (level) => note(self, level),
             () => undefined,
@@ -344,7 +345,7 @@ export function watchSpeaking(): () => void {
     const now = performance.now();
     for (const [user, level] of levels)
       if (level >= SPEAKING_LEVEL) lastLoud.set(user, now);
-    if (self && (after.muted || after.deafened)) lastLoud.delete(self);
+    if (self && (showsMuted(after) || after.deafened)) lastLoud.delete(self);
     const users: Record<string, true> = {};
     for (const [user, at] of lastLoud) {
       if (now - at < SPEAKING_HOLD_MS) users[user] = true;
@@ -355,7 +356,7 @@ export function watchSpeaking(): () => void {
     // push-to-talk it counts while the key holds it open ("live"), and
     // waits while the key is up ("ptt-idle").
     const open =
-      !after.muted &&
+      !showsMuted(after) &&
       !after.deafened &&
       (after.mic === "live" || after.mic === "ptt-idle");
     const live = capture?.readyState === "live" ? capture : null;

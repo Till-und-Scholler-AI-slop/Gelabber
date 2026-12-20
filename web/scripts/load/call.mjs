@@ -51,6 +51,10 @@ async function join(page) {
     await page
       .getByRole("button", { name: "Kamera", exact: true })
       .click({ timeout: 15_000 });
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Kamera einschalten", exact: true })
+      .click({ timeout: 15_000 });
   }
 }
 
