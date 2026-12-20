@@ -336,6 +336,16 @@ crate::strings! {
     attachment_expand = "Ausklappen" | "Expand";
     attachment_collapse = "Einklappen" | "Collapse";
     attachment_open = "Öffnen" | "Open";
+    /// How fast videos play (GEL-128), the button's tooltip and its menu.
+    attachment_speed = "Wiedergabegeschwindigkeit" | "Playback speed";
+    /// Under a video row whose video does not play in the app (GEL-271).
+    video_unplayable = "Dieses Video kann hier nicht abgespielt werden."
+        | "This video can’t be played here.";
+    video_mute = "Stummschalten" | "Mute";
+    video_unmute = "Stummschaltung aufheben" | "Unmute";
+    video_volume = "Lautstärke" | "Volume";
+    video_full_screen = "Vollbild" | "Full screen";
+    video_exit_full_screen = "Vollbild beenden" | "Exit full screen";
     attachment_wrap_lines = "Zeilenumbruch" | "Wrap lines";
     attachment_rendered = "Formatiert" | "Rendered";
     attachment_source = "Quelltext" | "Source";
@@ -976,6 +986,22 @@ pub fn attachment_loading(percent: Option<u8>) -> String {
         (Locale::En, Some(percent)) => format!("Loading … {percent} %"),
         (Locale::En, None) => "Loading …".to_owned(),
     }
+}
+
+/// A video's speed as the web writes it (`formatNumber` and "×"): "1,25×" /
+/// "1.25×".
+pub fn attachment_speed_value(speed: f32) -> String {
+    format!("{}×", crate::intl::format_number(f64::from(speed), 0, 2))
+}
+
+/// The speed button's name: "Wiedergabegeschwindigkeit: 1,5×".
+pub fn attachment_speed_label(speed: f32) -> String {
+    format!("{}: {}", attachment_speed(), attachment_speed_value(speed))
+}
+
+/// A video's place and length under its picture: "0:12 / 1:30".
+pub fn video_time(place: &str, length: &str) -> String {
+    format!("{place} / {length}")
 }
 
 /// "{name} vergrößern", a picture's accessible name.
