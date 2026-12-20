@@ -149,8 +149,10 @@ without notifications; the settings page then shows the browser texts.
   and a server hides the window on its first pass (eframe shows it after the
   first frame, so it may flash once) and leaves only the tray icon. It shows
   the window for the sign-in page, the setup screen, a notification that
-  opens a conversation, or when no tray turned up within 5 seconds. A start
-  with `--autostart` while the app runs asks nothing of it.
+  opens a conversation, or when no tray turned up within 5 seconds. The page
+  that tries an unreachable server again stays in the tray (the network may
+  come up after the sign-in to the system). A start with `--autostart` while
+  the app runs asks nothing of it.
 - Drawing without the graphics card: `software_render` ("Ohne Grafikkarte
   zeichnen", from the next start) or `--software-render` (this start only,
   before the setting) pick wgpu's software adapter (device type CPU: WARP

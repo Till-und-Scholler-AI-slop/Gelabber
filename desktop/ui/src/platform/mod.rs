@@ -34,6 +34,15 @@ pub mod update;
 pub(crate) use open::testing as open_testing;
 pub use open::{open_file, open_folder, open_link, open_url, opens, show_in_folder};
 
+/// What the launcher shows, for [`Platform::logic`].
+pub enum Page<'a> {
+    /// The setup screen: no server chosen yet.
+    Setup,
+    /// The page that tries the chosen server again.
+    Retry,
+    App(&'a mut GelabberApp),
+}
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -460,19 +469,24 @@ impl Platform {
 
     /// A start in the background shows the window for the setup screen,
     /// the sign-in, or when no tray turns up in time; it has settled once
-    /// a tray showed and an account is signed in.
-    fn settle_background(&mut self, ctx: &Context, app: Option<&GelabberApp>) {
+    /// a tray showed and an account is signed in. The page that tries the
+    /// server again waits in the tray: the network may come up later.
+    fn settle_background(&mut self, ctx: &Context, page: &Page<'_>) {
         let Some(mut start) = self.background else {
             return;
         };
         if self.tray.as_ref().is_some_and(tray::Tray::visible) {
             start.tray_by = None;
         }
-        let session = app.map(|app| app.client().with_state(|s| s.session.clone()));
         let late = start.tray_by.is_some_and(|by| Instant::now() >= by);
+        let session = match page {
+            Page::App(app) => Some(app.client().with_state(|s| s.session.clone())),
+            Page::Setup | Page::Retry => None,
+        };
         match session {
-            None | Some(Session::Anonymous) => self.show_window(ctx),
             _ if late => self.show_window(ctx),
+            None if matches!(page, Page::Setup) => self.show_window(ctx),
+            Some(Session::Anonymous) => self.show_window(ctx),
             Some(Session::Authenticated(_)) if start.tray_by.is_none() => self.background = None,
             _ => {
                 self.background = Some(start);
@@ -494,7 +508,7 @@ impl Platform {
     }
 
     /// Every pass, also while the window is hidden in the tray.
-    pub fn logic(&mut self, ctx: &Context, app: Option<&mut GelabberApp>) {
+    pub fn logic(&mut self, ctx: &Context, page: Page<'_>) {
         if !self.started {
             self.start(ctx);
         }
@@ -535,7 +549,7 @@ impl Platform {
                 tray_by: Some(Instant::now() + TRAY_WAIT),
             });
         }
-        self.settle_background(ctx, app.as_deref());
+        self.settle_background(ctx, &page);
         // The window's passes go on in the tray: its pictures show nobody
         // anything there, and must not keep the screen on (GEL-152).
         inhibit::in_tray(ctx, self.hidden);
@@ -570,6 +584,10 @@ impl Platform {
             ctx.send_viewport_cmd(ViewportCommand::SetTheme(title_bar));
         }
         self.updates.setup(ctx);
+        let app = match page {
+            Page::App(app) => Some(app),
+            Page::Setup | Page::Retry => None,
+        };
         self.in_setup = app.is_none();
         let Some(app) = app else {
             // Leaving for another instance left the call.
@@ -1044,7 +1062,7 @@ mod tests {
         ));
         for _ in 0..2 {
             let mut out = ctx.run_ui(input.clone(), |ui| {
-                platform.logic(ui.ctx(), Some(&mut app));
+                platform.logic(ui.ctx(), Page::App(&mut app));
                 platform.paint(ui.ctx());
             });
             out.textures_delta.clear();
@@ -1088,7 +1106,7 @@ mod tests {
         let mut pass = || {
             platform.next_tick = None;
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), Some(&mut app));
+                platform.logic(ui.ctx(), Page::App(&mut app));
             });
             out.textures_delta.clear();
         };
@@ -1138,7 +1156,7 @@ mod tests {
         let pass = |platform: &mut Platform, app: &mut GelabberApp| {
             platform.next_tick = None;
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), Some(app));
+                platform.logic(ui.ctx(), Page::App(app));
             });
             out.textures_delta.clear();
         };
@@ -1237,7 +1255,7 @@ mod tests {
         let pass = |platform: &mut Platform, app: &mut GelabberApp| {
             platform.next_tick = None;
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), Some(app));
+                platform.logic(ui.ctx(), Page::App(app));
             });
             out.textures_delta.clear();
         };
@@ -1368,7 +1386,7 @@ mod tests {
         let mut platform = Platform::new(None);
         let mut app = GelabberApp::with_context(&ctx, client, Some("/login".into()));
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            platform.logic(ui.ctx(), Some(&mut app));
+            platform.logic(ui.ctx(), Page::App(&mut app));
         });
         out.textures_delta.clear();
         assert_eq!(platform.title, "Anmelden – 127.0.0.1:9 – Gelabber");
@@ -1411,7 +1429,7 @@ mod tests {
             // The tick is due on this pass.
             platform.next_tick = None;
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), Some(&mut app));
+                platform.logic(ui.ctx(), Page::App(&mut app));
             });
             out.textures_delta.clear();
             platform.title.clone()
@@ -1451,7 +1469,7 @@ mod tests {
                 },
             );
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), Some(&mut app));
+                platform.logic(ui.ctx(), Page::App(&mut app));
             });
             out.textures_delta.clear();
             client.closed_voice_chat()
@@ -1500,7 +1518,7 @@ mod tests {
                 .entry(egui::ViewportId::ROOT)
                 .or_default()
                 .minimized = Some(true);
-            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Some(&mut app)));
+            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Page::App(&mut app)));
             out.textures_delta.clear();
             out.viewport_output[&egui::ViewportId::ROOT]
                 .commands
@@ -1534,7 +1552,7 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Some(&mut app)));
+            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Page::App(&mut app)));
             out.textures_delta.clear();
         };
         pass(Vec::new());
@@ -1563,7 +1581,7 @@ mod tests {
                 .entry(egui::ViewportId::ROOT)
                 .or_default()
                 .inner_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size));
-            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Some(app)));
+            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Page::App(app)));
             out.textures_delta.clear();
         };
         pass(&mut platform, &mut app, egui::vec2(900.0, 700.0));
@@ -1601,7 +1619,7 @@ mod tests {
                 .entry(egui::ViewportId::ROOT)
                 .or_default()
                 .minimized = Some(minimized);
-            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Some(app)));
+            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Page::App(app)));
             out.textures_delta.clear();
         };
         prefs::update(&ctx, |p| {
@@ -1639,7 +1657,7 @@ mod tests {
         let pass = |platform: &mut Platform, app: &mut GelabberApp| {
             let before = inhibit::watching(&ctx).last();
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), Some(app));
+                platform.logic(ui.ctx(), Page::App(app));
                 crate::screens::voice::video::received(ui, ui.max_rect());
             });
             out.textures_delta.clear();
@@ -1667,9 +1685,10 @@ mod tests {
         let _config = paths::testing::TempConfig::new("platform-background");
         let ctx = Context::default();
         // A pass; whether it asked the window to show or hide.
-        let pass = |platform: &mut Platform, mut app: Option<&mut GelabberApp>| {
+        let pass_on = |platform: &mut Platform, page: Page<'_>| {
+            let mut page = Some(page);
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), app.as_deref_mut());
+                platform.logic(ui.ctx(), page.take().expect("one run"));
             });
             out.textures_delta.clear();
             let commands = out
@@ -1682,6 +1701,8 @@ mod tests {
                 _ => None,
             })
         };
+        let pass =
+            |platform: &mut Platform, app: &mut GelabberApp| pass_on(platform, Page::App(app));
         let start = |signed_in: bool| {
             let api = FakeApi::start(signed_in, |method, path, _| workspace(method, path));
             let client = Client::new(&api.origin).unwrap();
@@ -1696,16 +1717,16 @@ mod tests {
         };
 
         let (_api, client, mut app, mut platform) = start(true);
-        assert_eq!(pass(&mut platform, Some(&mut app)), Some(false));
+        assert_eq!(pass(&mut platform, &mut app), Some(false));
         assert!(platform.hidden);
         tray_shows(&mut platform);
         eventually("the sign-in", || {
             client.with_state(|s| matches!(s.session, Session::Authenticated(_)))
         });
-        assert_eq!(pass(&mut platform, Some(&mut app)), None);
+        assert_eq!(pass(&mut platform, &mut app), None);
         assert!(platform.hidden && platform.background.is_none(), "settled");
         platform.tray_events.lock().push(tray::Event::Show);
-        assert_eq!(pass(&mut platform, Some(&mut app)), Some(true));
+        assert_eq!(pass(&mut platform, &mut app), Some(true));
         assert!(!platform.hidden);
 
         // Nobody signed in: the sign-in page needs the window, from the
@@ -1715,24 +1736,40 @@ mod tests {
         eventually("the answer", || {
             client.with_state(|s| s.session == Session::Anonymous)
         });
-        assert_eq!(pass(&mut platform, Some(&mut app)), Some(true));
+        assert_eq!(pass(&mut platform, &mut app), Some(true));
         assert!(!platform.hidden && platform.background.is_none());
 
         // No tray in time (Windows has a real one in tests: gone here).
         let (_api, _client, mut app, mut platform) = start(true);
-        pass(&mut platform, Some(&mut app));
+        pass(&mut platform, &mut app);
         platform.tray = None;
         platform.background = Some(BackgroundStart {
             tray_by: Some(Instant::now()),
         });
-        assert_eq!(pass(&mut platform, Some(&mut app)), Some(true));
+        assert_eq!(pass(&mut platform, &mut app), Some(true));
 
         // The setup screen: no server to sign in to.
         let mut platform = Platform::new(None);
         platform.start_in_background();
-        let first = pass(&mut platform, None);
+        let first = pass_on(&mut platform, Page::Setup);
         assert!(!platform.hidden, "{first:?}");
         assert_eq!(first, Some(true));
+
+        // The server does not answer yet (the network comes up after the
+        // sign-in to the system): its page tries again in the tray, and
+        // the app it opens then settles the start as above.
+        let mut platform = Platform::new(None);
+        platform.start_in_background();
+        assert_eq!(pass_on(&mut platform, Page::Retry), Some(false));
+        tray_shows(&mut platform);
+        assert_eq!(pass_on(&mut platform, Page::Retry), None);
+        assert!(platform.hidden && platform.background.is_some());
+        let (_api, client, mut app, _) = start(false);
+        eventually("the answer", || {
+            client.with_state(|s| s.session == Session::Anonymous)
+        });
+        assert_eq!(pass(&mut platform, &mut app), Some(true));
+        assert!(!platform.hidden && platform.background.is_none());
     }
 
     /// GEL-245: the tray's "Stummschalten" mutes the call, also while the
@@ -1760,7 +1797,7 @@ mod tests {
                 .lock()
                 .push(tray::Event::Call(CallAction::Mute));
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), Some(app));
+                platform.logic(ui.ctx(), Page::App(app));
             });
             out.textures_delta.clear();
         };
@@ -1786,7 +1823,7 @@ mod tests {
         platform.ptt.status = Some(PttStatus::Bound { trigger: None });
         ctx.data_mut(|d| d.insert_temp(ptt_id(), platform.ptt.status.clone()));
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            platform.logic(ui.ctx(), None);
+            platform.logic(ui.ctx(), Page::Setup);
         });
         out.textures_delta.clear();
         assert_eq!(platform.ptt.key, None);

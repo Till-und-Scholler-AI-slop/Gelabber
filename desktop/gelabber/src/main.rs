@@ -138,7 +138,7 @@ impl Desktop {
 
 impl eframe::App for Desktop {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.platform.logic(ctx, self.launcher.app());
+        self.platform.logic(ctx, self.launcher.page());
         for link in self.platform.take_links() {
             self.launcher.open_link(ctx, &link);
         }
