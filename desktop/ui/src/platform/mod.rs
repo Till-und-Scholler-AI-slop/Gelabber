@@ -7,6 +7,7 @@
 pub mod account_file;
 pub mod accounts;
 pub mod aumid;
+pub mod call_control;
 pub mod files;
 pub mod idle;
 pub mod inhibit;

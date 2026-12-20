@@ -717,6 +717,12 @@ pub(crate) struct Inner {
     #[cfg(feature = "testing")]
     camera_presses: Mutex<Vec<bool>>,
     #[cfg(feature = "testing")]
+    mute_presses: Mutex<Vec<bool>>,
+    #[cfg(feature = "testing")]
+    deafen_presses: Mutex<Vec<bool>>,
+    #[cfg(feature = "testing")]
+    leaves: std::sync::atomic::AtomicU64,
+    #[cfg(feature = "testing")]
     live_starts: std::sync::atomic::AtomicU64,
     #[cfg(feature = "testing")]
     live_stops: std::sync::atomic::AtomicU64,
@@ -1166,6 +1172,12 @@ impl Call {
                 filter_retries: std::sync::atomic::AtomicU64::new(0),
                 #[cfg(feature = "testing")]
                 camera_presses: Mutex::new(Vec::new()),
+                #[cfg(feature = "testing")]
+                mute_presses: Mutex::new(Vec::new()),
+                #[cfg(feature = "testing")]
+                deafen_presses: Mutex::new(Vec::new()),
+                #[cfg(feature = "testing")]
+                leaves: std::sync::atomic::AtomicU64::new(0),
                 #[cfg(feature = "testing")]
                 live_starts: std::sync::atomic::AtomicU64::new(0),
                 #[cfg(feature = "testing")]
@@ -1660,6 +1672,8 @@ impl Call {
     }
 
     pub fn leave(&self) {
+        #[cfg(feature = "testing")]
+        self.inner.leaves.fetch_add(1, Ordering::AcqRel);
         #[cfg(feature = "media")]
         media::leave(&self.inner);
         self.sync_push_to_talk();
@@ -1672,6 +1686,8 @@ impl Call {
         if self.with_state(|s| s.moderator_muted || s.test_muted) {
             return;
         }
+        #[cfg(feature = "testing")]
+        self.inner.mute_presses.lock().push(muted);
         #[cfg(feature = "media")]
         media::set_muted(&self.inner, muted);
         #[cfg(not(feature = "media"))]
@@ -1684,6 +1700,8 @@ impl Call {
         if self.with_state(|s| s.moderator_deafened) {
             return;
         }
+        #[cfg(feature = "testing")]
+        self.inner.deafen_presses.lock().push(deafened);
         #[cfg(feature = "media")]
         media::set_deafened(&self.inner, deafened);
         #[cfg(not(feature = "media"))]
@@ -1743,6 +1761,24 @@ impl Call {
     #[cfg(feature = "testing")]
     pub fn camera_presses(&self) -> Vec<bool> {
         self.inner.camera_presses.lock().clone()
+    }
+
+    /// Tests: what [`Self::set_muted`] was asked for past its locks.
+    #[cfg(feature = "testing")]
+    pub fn mute_presses(&self) -> Vec<bool> {
+        self.inner.mute_presses.lock().clone()
+    }
+
+    /// Tests: what [`Self::set_deafened`] was asked for past its lock.
+    #[cfg(feature = "testing")]
+    pub fn deafen_presses(&self) -> Vec<bool> {
+        self.inner.deafen_presses.lock().clone()
+    }
+
+    /// Tests: how often [`Self::leave`] was called.
+    #[cfg(feature = "testing")]
+    pub fn leaves(&self) -> u64 {
+        self.inner.leaves.load(Ordering::Acquire)
     }
 
     /// Why the chosen background effect last ended here (GEL-184), until it
