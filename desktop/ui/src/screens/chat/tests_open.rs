@@ -1,10 +1,13 @@
 //! "Öffnen" on video rows (GEL-271): the file comes into the media cache,
-//! its progress on the row, and opens in the system's program for it.
+//! its progress on the row, and opens in the system's program for it. The
+//! call has no video decoder here, as in a build without the media core,
+//! so the video's row is a download whatever the machine builds.
 
 use std::sync::Arc;
 
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable as _;
+use gelabber_call::fakes::{FakeSpeakers, FakeVideoDecoders};
 use parking_lot::{Condvar, Mutex};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -65,7 +68,14 @@ fn open(name: &str, hold: Arc<Hold>) -> (App, FakeApi, TempConfig) {
         }
         workspace(method, path)
     });
-    let mut app = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+    let mut app = launcher(&api, "/settings");
+    wait_until_idle(&mut app);
+    let decoders = Arc::<FakeVideoDecoders>::default();
+    decoders.without_media_core();
+    let call = app.state_mut().app().expect("app").call().clone();
+    call.set_video_devices(Arc::<FakeSpeakers>::default(), decoders);
+    let route = format!("/s/{HOME}/c/{ALLGEMEIN}");
+    app.state_mut().app().expect("app").navigate(&route);
     wait_for_label(&mut app, "Urlaub.mp4 2,3 MB");
     wait_until_idle(&mut app);
     (app, api, config)
