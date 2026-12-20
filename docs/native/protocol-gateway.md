@@ -716,7 +716,7 @@ such route (remove in v0.27).
 
 | Frame | Store update |
 |---|---|
-| `t:"r"` | replace `byServer[s]` with `{u → {channelId:c, muted:m===true, deafened:d===true}}`; replace `live[s]` with `{c → {u → {s:true}}}` for entries with `s:true`, inserted in `ls` order (without `ls` last, ties by user id) so Lives keep the order they began in |
+| `t:"r"` | replace `byServer[s]` with `{u → {channelId:c, muted:m===true, deafened:d===true}}`; replace `live[s]` with `{c → {u → {s:true, since:ls}}}` for entries with `s:true`, inserted in `ls` order (without `ls` last, ties by user id) so Lives keep the order they began in. `since` tells a Live from the same person's next one (GEL-222); a `p` does not say it, the `r` that follows within a second does |
 | `t:"j"` | `byServer[s][u] = {channelId:c, muted: m ?? prev ?? false, deafened: d ?? prev ?? false}` |
 | `t:"l"` | if user is shown in another channel than `c`: only drop their live entry in `c`; else delete `byServer[s][u]` and their live entries in `c` and their old channel |
 | `t:"m"` | patch `muted = on===true` (only if user present) |

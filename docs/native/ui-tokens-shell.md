@@ -609,6 +609,7 @@ radius 7) › `a.channel-row-link` (flex 1, padding 0 10px, gap 10px, full heigh
 | Name | flex 1, ellipsis; speaking → `--lr-text` |
 | Speaking avatar | ring `0 0 0 2px --lr-speaking` + glow (`0 0 0 4px speaking@30%`, `0 0 8px 4px speaking@45%`) pulsing opacity .45↔1 over 1.2s ease-in-out (`index.css:1258-1288`). Only when not muted/deafened |
 | Live | `LiveIcon` 13px, `--lr-live-text`, title "Live" |
+| Live preview card (GEL-222, ui-voice.md §9) | where that Live has a preview picture: a pointer resting on the `LiveIcon`, or keyboard focus on the row, shows it in a tooltip's place (above, below where there is no room) and instead of it: 320×180, the whole picture on black, radius sm, padding 4, bg elevated, border 1. Touch: it stands above the entries of the row's menu (long press). Without a picture the title shows as before |
 | Locally muted (not self) | `SpeakerOffIcon` 16px, `--lr-muted`, title "Lokal stummgeschaltet" (`UserVolumeControl.tsx:98-105`, `index.css:2213-2217`) |
 | Muted / deafened | `MicOffIcon` 13px or `HeadsetOffIcon` 13px (deafened wins), `--lr-danger`, title "stumm" / "taub" |
 | Unknown member name | "Jemand" |
