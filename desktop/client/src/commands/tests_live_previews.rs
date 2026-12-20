@@ -31,7 +31,7 @@ fn may_join(client: &Client, permissions: &[&str]) {
     let server = serde_json::json!({
         "id": SERVER, "name": "Filmclub", "owner_id": BEN, "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
-        "default_notify_level": "all", "permissions": permissions,
+        "default_notify_level": "all", "afk_timeout_s": 900, "permissions": permissions,
         "member_permissions": [], "blocked": false, "categories": [],
         "channels": [{
             "id": LOUNGE, "server_id": SERVER, "category_id": null,

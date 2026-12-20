@@ -496,8 +496,7 @@ pub struct State {
     /// (`sig t:"w"`). Per channel, as the web keeps it: the gateway sends
     /// each room's set, and one person's seats can sit in two rooms.
     pub watches: HashMap<Uuid, HashMap<Uuid, HashMap<Uuid, Vec<Uuid>>>>,
-    /// server → occupied voice channel → its call. A v0.24 server sends none
-    /// and has no entry (remove in v0.26).
+    /// server → occupied voice channel → its call.
     pub calls: HashMap<Uuid, HashMap<Uuid, VoiceCall>>,
     pub voice_self: VoiceSelf,
     /// The account took its call to another device (`vm`, GEL-304) since

@@ -818,12 +818,12 @@ impl Inner {
     }
 
     /// The audio quality of `channel` (GEL-158), once the server's channels
-    /// are loaded; a v0.24 server names none (remove in v0.26).
+    /// are loaded.
     pub(crate) fn audio_quality_of(&self, server: Uuid, channel: Uuid) -> Option<AudioQuality> {
         self.client.with_state(|s| {
             let detail = s.raw_detail(server)?;
             let channel = detail.channels.iter().find(|c| c.id == channel)?;
-            Some(channel.audio_quality.unwrap_or_default())
+            Some(channel.audio_quality)
         })
     }
 

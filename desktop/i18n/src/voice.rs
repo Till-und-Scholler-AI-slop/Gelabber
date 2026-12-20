@@ -331,10 +331,6 @@ crate::strings! {
         | "Preview: voice channels can’t be joined.";
     room_test_microphone = "Mikrofon testen"
         | "Test microphone";
-    room_ask_company = "Fehlt noch jemand?"
-        | "Anyone missing?";
-    room_invite = "Einladen"
-        | "Invite";
     ring_open = "Leute holen"
         | "Call people in";
     ring_search = "Mitglied"

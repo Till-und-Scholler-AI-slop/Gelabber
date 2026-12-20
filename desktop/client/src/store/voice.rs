@@ -20,15 +20,6 @@ impl State {
         let server = sig.s;
         if sig.t == SigKind::R {
             let snap = sig.snap.as_deref().unwrap_or_default();
-            // A v0.24 server leaves `v` out and resends the snapshot on
-            // every change: what the live events told holds (remove in
-            // v0.26).
-            let before = self.voice.remove(&server).unwrap_or_default();
-            let told = |e: &VoiceEntry| {
-                before
-                    .get(&e.u)
-                    .is_some_and(|o| o.channel_id == e.c && o.camera)
-            };
             let roster = snap
                 .iter()
                 .map(|e| {
@@ -40,7 +31,7 @@ impl State {
                             deafened: e.d,
                             moderator_muted: e.sm,
                             moderator_deafened: e.sd,
-                            camera: e.v.unwrap_or_else(|| told(e)),
+                            camera: e.v,
                             seat: e.seat,
                         },
                     )
@@ -195,16 +186,9 @@ impl State {
     }
 
     /// The calls of a `sig` `r` snapshot (GEL-162), `ahead` being how far the
-    /// server's clock is ahead of this one; `None` from a v0.24 server
-    /// (remove in v0.26).
-    pub fn apply_calls(
-        &mut self,
-        server: Uuid,
-        calls: Option<&[CallEntry]>,
-        ahead: chrono::Duration,
-    ) {
+    /// server's clock is ahead of this one.
+    pub fn apply_calls(&mut self, server: Uuid, calls: &[CallEntry], ahead: chrono::Duration) {
         let before = self.calls.remove(&server).unwrap_or_default();
-        let Some(calls) = calls else { return };
         let calls = calls
             .iter()
             .map(|entry| {
@@ -241,8 +225,7 @@ impl State {
             .status = text;
     }
 
-    /// The call in a voice channel; `None` while it is empty, and on a v0.24
-    /// server.
+    /// The call in a voice channel; `None` while it is empty.
     pub fn call(&self, server: Uuid, channel: Uuid) -> Option<&VoiceCall> {
         self.calls.get(&server)?.get(&channel)
     }
@@ -250,10 +233,9 @@ impl State {
     /// What the user may do with the channel's status (GEL-162, the web's
     /// `statusRights`): who sits there, on any device, sets and clears it;
     /// who manages channels or moderates members clears it from outside.
-    /// Nothing on a v0.24 server (remove in v0.26) nor in a role preview
-    /// (GEL-110).
+    /// Nothing in a role preview (GEL-110).
     pub fn status_rights(&self, server: Uuid, channel: Uuid) -> StatusRights {
-        if !self.calls.contains_key(&server) || self.previewing(server) {
+        if self.previewing(server) {
             return StatusRights::default();
         }
         let inside = self.me().is_some_and(|me| {

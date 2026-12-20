@@ -223,8 +223,7 @@ fn the_room_makes_way_for_a_camera_and_comes_back() {
     assert!(h.query_by_label("Plätze im Raum").is_none());
     set_call(&mut h, call(false));
     wait_for_label(&mut h, "Plätze im Raum");
-    // Without a seat for everyone it is not offered, as on a v0.24 server
-    // (remove in v0.26).
+    // Without a seat for everyone it is not offered.
     seated(&api, &[(LENA, None), (JONAS, None), (MIRA, None)]);
     wait_until(&mut h, "the room gone", |h| {
         h.query_by_label("Raum").is_none()
