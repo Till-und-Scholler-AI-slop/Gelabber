@@ -187,11 +187,8 @@ pub struct RowCx<'a> {
     pub poll: Option<Poll>,
     /// The draft while this row is being edited.
     pub edit: Option<Draft<'a>>,
-    /// What that draft does to the message's files (GEL-108); `None` where
-    /// the server can take none off.
+    /// What that draft does to the message's files (GEL-108).
     pub edit_files: Option<&'a FileEdit>,
-    /// The server knows spoiler files.
-    pub can_mark: bool,
     /// Why that draft cannot be saved.
     pub edit_error: Option<&'a str>,
     /// The editor's `@…` suggestions; empty unless this row is edited.
@@ -560,11 +557,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
         let files = cx
             .edit_files
             .filter(|_| !msg.attachments.is_empty())
-            .map(|edit| {
-                let can_mark = cx.can_mark;
-                let purpose = Purpose::Edit { edit, can_mark };
-                FileChips::layout(ui, &msg.attachments, purpose, column)
-            });
+            .map(|edit| FileChips::layout(ui, &msg.attachments, Purpose::Edit(edit), column));
         let chips = files.as_ref().map_or(0.0, |files| 6.0 + files.height());
         // Form: margin-top 4, gap 6, then the actions line: its buttons
         // (padding 4, 12px/1.5) make it 26 tall; an error line above it.
@@ -1888,7 +1881,6 @@ mod tests {
             reactions: Vec::new(),
             edit: None,
             edit_files: None,
-            can_mark: false,
             edit_error: None,
             edit_suggestions: &suggest::NONE,
             highlight: 0.0,
@@ -1978,7 +1970,6 @@ mod tests {
                 reactions: Vec::new(),
                 edit: None,
                 edit_files: None,
-                can_mark: false,
                 edit_error: None,
                 edit_suggestions: &suggest::NONE,
                 highlight: 0.0,
@@ -2249,7 +2240,6 @@ mod tests {
                     reactions: Vec::new(),
                     edit: Some(plain_names.of(draft)),
                     edit_files: None,
-                    can_mark: false,
                     edit_error: error,
                     edit_suggestions: &suggest::NONE,
                     highlight: 0.0,
@@ -2369,7 +2359,6 @@ mod tests {
                             .of(&state.draft),
                         ),
                         edit_files: None,
-                        can_mark: false,
                         edit_error: None,
                         edit_suggestions: &suggestions,
                         quick: &[],
@@ -2717,7 +2706,6 @@ mod tests {
                     reactions: Vec::new(),
                     edit: None,
                     edit_files: None,
-                    can_mark: false,
                     edit_error: None,
                     edit_suggestions: &suggest::NONE,
                     quick: &[],
@@ -3046,7 +3034,6 @@ mod tests {
                         reactions: Vec::new(),
                         edit: None,
                         edit_files: None,
-                        can_mark: false,
                         edit_error: None,
                         edit_suggestions: &suggest::NONE,
                         highlight: 0.0,

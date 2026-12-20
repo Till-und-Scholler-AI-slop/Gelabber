@@ -280,7 +280,7 @@ Browser-only machinery that a native client does **not** need: the `localStorage
 
 ### 2.2 Auth endpoints
 
-`SessionResponse` (`auth/mod.rs:178-182`): `{ "user": User | null, "csrf_token": string, "operator": bool, "server_version": string, "polls": true, "attachment_removal": true, "attachment_spoilers": true, "pins": true, "message_forwards": true, "bookmarks": true, "shared_lists": true }`. `polls` (v0.23, GEL-90) is for v0.23 clients, which offer polls (§6.5) only with it; newer ones do not read it (remove in v0.25). `attachment_removal` (v0.24, GEL-108) says that an edit takes `remove_attachment_ids` (§6.3); a v0.23 server omits it and ignores the ids, and the desktop app then offers no removal (remove in v0.25). `attachment_spoilers` (v0.24, GEL-112) says the same of the field of that name; without it the desktop app offers no spoiler mark (remove in v0.25). `pins` (v0.24, GEL-116) says that the server has pinned messages (§6.3b); a v0.23 server omits it, and the desktop app then shows no pin list, menu entry or role switch (remove in v0.25). `message_forwards` (v0.24, GEL-151) says that a message can be sent with `forward_of` (§6.3); without it the desktop app offers no "Weiterleiten" (remove in v0.25). `bookmarks` (v0.24, GEL-120) says that messages can be saved for later (§6.3c); without it the desktop app shows nothing of them (remove in v0.25). `shared_lists` (v0.24, GEL-148) says that the server has the two lists of §6.3d; a v0.23 server omits it, and the desktop app then shows no details (remove in v0.25). `server_version` (v0.15, GEL-283) is the server's version (`0.15.0`), signed out too; servers older than v0.15 omit it, and the clients then show nothing. The web client offers a reload when it differs from its own version and puts a card in place of the page when it is older than the server's previous minor version; the desktop app says which side has to update when they are more than one minor version apart. `operator` (v0.10) is `true` when the signed-in account is an instance operator (`API_OPERATOR_EMAILS`; with account mail on, only once its address is confirmed); the clients then offer "Betrieb" (§4.6). Servers older than v0.10 omit it: read a missing key as `false`. The `202` register answer has no `operator`.
+`SessionResponse` (`auth/mod.rs:178-182`): `{ "user": User | null, "csrf_token": string, "operator": bool, "server_version": string, "attachment_removal": true, "attachment_spoilers": true, "pins": true, "message_forwards": true, "bookmarks": true, "shared_lists": true }`. The six `true` keys (v0.24) are for v0.24 desktop apps, which offer each feature only with its key; newer ones do not read them (remove in v0.26): `attachment_removal` (GEL-108, `remove_attachment_ids` of an edit, §6.3), `attachment_spoilers` (GEL-112, the field of that name), `pins` (GEL-116, §6.3b), `message_forwards` (GEL-151, `forward_of`, §6.3), `bookmarks` (GEL-120, §6.3c) and `shared_lists` (GEL-148, §6.3d). `server_version` (v0.15, GEL-283) is the server's version (`0.15.0`), signed out too; servers older than v0.15 omit it, and the clients then show nothing. The web client offers a reload when it differs from its own version and puts a card in place of the page when it is older than the server's previous minor version; the desktop app says which side has to update when they are more than one minor version apart. `operator` (v0.10) is `true` when the signed-in account is an instance operator (`API_OPERATOR_EMAILS`; with account mail on, only once its address is confirmed); the clients then offer "Betrieb" (§4.6). Servers older than v0.10 omit it: read a missing key as `false`. The `202` register answer has no `operator`.
 `User` (`auth/user.rs:11-38`, flattened card): see §3.1.
 
 | Method & path | Web caller | Request | Success | Errors |
@@ -1134,7 +1134,7 @@ Every change, one by the worker included, sends `{"op":"sc"}` to the account's s
 
 ### 6.3c Messages saved for later (v0.24, GEL-120, `messages/bookmarks.rs`)
 
-Only the account itself reads its bookmarks. A server before v0.24 does not say `bookmarks` in the session answer (§2.2) and has no such route.
+Only the account itself reads its bookmarks.
 
 `Mark`: `{"message_id": uuid, "remind_at": ts | null, "due": bool}`. `due`: the reminder went out and is not done yet.
 
@@ -1163,18 +1163,18 @@ Every change, one by the worker included, sends `{"op":"bm"}` to the account's s
 
 Both list the newest message first, in a server channel as in a DM; `created_at` is the message's. `media` is the pictures (JPEG, PNG, WebP, GIF) and videos, `files` every other attachment. A message's link counts as the search's `has=link` counts it (§6.4), also in code and in `<…>`; a message lists an address once, with the title its preview has and `spoiler: true` when it stands only inside `||…||`.
 
-`before` asks for the next page, as the previous answer gave it; without one in the answer, the list ends there. A page holds about 30 entries: it never splits a message, so it can hold more, and a page of links can hold fewer or none and still name a `before`. Attachments of messages only their sender sees (GEL-21), and of messages from before a member without `read_history` joined, are left out as in the history. Messages of blocked people are in the lists; the clients fold them. A v0.23 server has neither route and no `shared_lists` in the session answer.
+`before` asks for the next page, as the previous answer gave it; without one in the answer, the list ends there. A page holds about 30 entries: it never splits a message, so it can hold more, and a page of links can hold fewer or none and still name a `before`. Attachments of messages only their sender sees (GEL-21), and of messages from before a member without `read_history` joined, are left out as in the history. Messages of blocked people are in the lists; the clients fold them.
 
 ### 6.4 Search and context (`messages/search.rs`, `messages/workflows.rs`; web `messages/search.ts`)
 
 | Method & path | Request | Success | Errors |
 |---|---|---|---|
 | `GET /api/channels/{id}/messages/search?q=&author=&mentions=&has=&since=&until=&sort=&limit=&before=&after=` | All optional, but `q` or one filter is needed; see below. Web sends `limit=25`. The next page is `before={oldest.created_at}\|{oldest.id}` while `has_more`, with `sort=oldest` `after={newest.created_at}\|{newest.id}` | `200 SearchPage` | `422 q: required\|too_long\|invalid`, `author`, `mentions`, `has`, `since`, `until`, `sort`, `limit`, `before`, `after`: `invalid`, all in the JSON envelope (1.5). `q: required` means neither words nor a filter; `q: invalid` is a control character |
-| `GET /api/servers/{id}/messages/search?…` | as above; v0.24 (GEL-137) | `200 SearchPage` of hits in every channel of the server the caller sees, the chats of voice channels included. Each message's `channel_id` says where it is; the cursor goes across channels | as above; `404` not a member, or a server before v0.24 (remove in v0.25) |
+| `GET /api/servers/{id}/messages/search?…` | as above; v0.24 (GEL-137) | `200 SearchPage` of hits in every channel of the server the caller sees, the chats of voice channels included. Each message's `channel_id` says where it is; the cursor goes across channels | as above; `404` not a member |
 | `GET /api/dms/messages/search?…` | as above; v0.24 (GEL-137) | `200 SearchPage` of hits in the DMs of `GET /api/dms`: a request someone sent the caller is not among them until it is accepted | as above |
 | `GET /api/channels/{id}/messages/{message_id}/context` | — | `200 {target_id: uuid, messages: Message[] (≤ 30 older + target + ≤ 30 newer, oldest → newest), before: "ts\|uuid", after: "ts\|uuid"}` — use `before`/`after` as cursors for further history | `404` message not in channel |
 
-Search parameters and answer (v0.24, GEL-141; a server before it knows only `q`, `limit` and `before`, remove in v0.25):
+Search parameters and answer (v0.24, GEL-141):
 
 - `q`: trimmed, ≤ 200 characters, in PostgreSQL's web search syntax (`"…"`, `or`, `-word`). A word finds its German and English forms ("spiel" finds "Spiele"). The last word also finds words it begins, unless it is quoted or excluded. Words in quotes are found only as written, any case.
 - `author`, `mentions`: an account's id. `mentions` is a mention of the person, not of a role or of everyone.
@@ -1334,7 +1334,7 @@ Errors, in check order (`media.rs:45-67`): `404` unknown/DM/non-member channel; 
 
 | Method & path | Web fn | Request | Success | Errors |
 |---|---|---|---|---|
-| `GET /api/gifs` | `gifStatus` (15) | — | `200 {"enabled": bool, "provider": "klipy" \| null, "favourites": bool}`; `favourites` (v0.23, GEL-351): as `enabled`, for v0.23 clients, which offer favourites and a GIF together with text only with it (remove in v0.25) | 401 |
+| `GET /api/gifs` | `gifStatus` (15) | — | `200 {"enabled": bool, "provider": "klipy" \| null}` | 401 |
 | `GET /api/gifs/trending?page=` | `gifPage` with empty query (18-32) | `page` 1..=50 (web omits for page 1) | `200 GifPage` | `404` GIFs disabled; `422 page: invalid`; `429` gif bucket; `502 upstream_unavailable`; `503 upstream_quota` + `retry_after` |
 | `GET /api/gifs/search?q=&page=` | `gifPage` with query | `q` trimmed 1..=100 chars, no control chars | `200 GifPage` | as trending + `422 q: required\|too_long\|invalid` |
 | `GET /api/gifs/media?url=<klipy url>` | `gifMediaUrl` (34-36), used for every GIF `<img>` (picker and messages) | `url` must be on the configured Klipy media hosts | image stream (`image/webp|gif|jpeg`, ≤ 16 MiB), `Cache-Control: private, max-age=3600`, honours `If-None-Match`/`If-Modified-Since` | `404` disallowed URL or disabled; `429` gif_media bucket; `502` |

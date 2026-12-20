@@ -10,7 +10,11 @@ import {
   backgroundSupported,
   useBackgroundProblem,
 } from "./background.ts";
-import { canChooseSpeaker, useCapabilities } from "./capabilities.ts";
+import {
+  canChooseSpeaker,
+  canPlaceVoices,
+  useCapabilities,
+} from "./capabilities.ts";
 import { CameraPicture } from "./CameraPreview.tsx";
 import { useCameraPreview } from "./cameraPreview.ts";
 import { MicrophoneTest } from "./MicrophoneTest.tsx";
@@ -106,6 +110,7 @@ export function MediaSettingsForm({
   const [revealFailed, setRevealFailed] = useState(false);
   const [cameraRevealFailed, setCameraRevealFailed] = useState(false);
   const chooseSpeaker = canChooseSpeaker();
+  const placeVoices = canPlaceVoices(settings.audioOutputId);
   const capable = useCapabilities();
   const processingModes = AUDIO_PROCESSING;
   const mismatch = filterMismatch(settings.processingMode, processing);
@@ -275,6 +280,18 @@ export function MediaSettingsForm({
                 settings.patch({ sourceAudioMuted })
               }
             />
+          </SettingRow>
+          <SettingRow label={t("output.spatial")} htmlFor="spatial-audio">
+            <SwitchLine
+              id="spatial-audio"
+              checked={settings.spatialAudio}
+              disabled={!placeVoices}
+              onChange={(spatialAudio) => settings.patch({ spatialAudio })}
+            >
+              {placeVoices
+                ? t("output.spatialHint")
+                : t("output.spatialUnsupported")}
+            </SwitchLine>
           </SettingRow>
           <SettingRow label={t("output.liveFloat")} htmlFor="live-float">
             <SwitchLine

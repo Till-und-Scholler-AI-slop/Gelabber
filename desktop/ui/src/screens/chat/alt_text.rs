@@ -43,8 +43,7 @@ pub struct AltDialog {
 }
 
 impl AltDialog {
-    /// `can_mark`: the server knows spoiler files.
-    pub fn composer(index: usize, file: &OutgoingFile, can_mark: bool) -> Self {
+    pub fn composer(index: usize, file: &OutgoingFile) -> Self {
         let text = super::attachments::is_image(&file.content_type)
             .then(|| file.description.clone().unwrap_or_default());
         Self {
@@ -53,7 +52,7 @@ impl AltDialog {
             typed: Some(file.filename.clone()),
             initial: text.clone(),
             text,
-            spoiler: can_mark.then_some((file.spoiler, file.spoiler)),
+            spoiler: Some((file.spoiler, file.spoiler)),
             saving: false,
         }
     }

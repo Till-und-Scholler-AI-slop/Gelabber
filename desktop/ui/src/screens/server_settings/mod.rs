@@ -2715,7 +2715,7 @@ mod tests {
             ]})
         );
         wait_for(&mut harness, "the included notes", |h| {
-            h.query_all_by_label("in „Administrator“ enthalten").count() == 17
+            h.query_all_by_label("in „Administrator“ enthalten").count() == 18
         });
         assert_eq!(
             switch(&harness, "Administrator"),
@@ -2962,7 +2962,7 @@ mod tests {
     /// Moderation too, Mia no role (GEL-317).
     #[test]
     fn a_moderator_reaches_only_what_ranks_below() {
-        use crate::app::testkit::{FakeApi, HOME, MODERATION, launcher, wait_for_label};
+        use crate::app::testkit::{FakeApi, HOME, MODERATION, launcher, wait_for, wait_for_label};
         use egui::accesskit::Role as A11y;
         use egui_kittest::kittest::{NodeT, Queryable};
         use serde_json::json;
@@ -3023,11 +3023,28 @@ mod tests {
             }
             Some(reply)
         });
-        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        let members = format!("/s/{HOME}/settings#server-settings-mitglieder");
+        let mut harness = launcher(&api, &members);
         wait_for_label(&mut harness, "Aktionen für Mia");
-        for name in ["Jonas", "Kai", "Lena"] {
-            let label = format!("Aktionen für {name}");
-            assert!(harness.query_by_label(&label).is_none(), "{label}");
+        for (name, below) in [
+            ("Jonas", false),
+            ("Kai", false),
+            ("Lena", false),
+            ("Mia", true),
+        ] {
+            click(&mut harness, &format!("Aktionen für {name}"));
+            wait_for_label(&mut harness, &format!("Nachrichten von {name}"));
+            for action in ["Auszeit …", "Vom Server entfernen", "Sperren"] {
+                let offered = harness
+                    .query_by_role_and_label(A11y::Button, action)
+                    .is_some();
+                assert_eq!(offered, below, "{action}: {name}");
+            }
+            harness.key_press(egui::Key::Escape);
+            wait_for(&mut harness, "the menu to close", |h| {
+                h.query_by_label(&format!("Nachrichten von {name}"))
+                    .is_none()
+            });
         }
         click_role(&mut harness, A11y::Link, "Rollen");
         harness.run_steps(4);

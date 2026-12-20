@@ -450,6 +450,9 @@ pub struct CallSettings {
     /// "Stream-Ton".
     pub stream_volume: f64,
     pub stream_muted: bool,
+    /// "Räumlicher Klang" (GEL-194, off by default): each voice plays from
+    /// its place on the stage ([`Call::place_voices`]).
+    pub spatial_audio: bool,
     /// `balanced`, `economy`, `detail` or `<height>p<fps>`.
     pub camera_profile: String,
     pub screen_profile: String,
@@ -498,6 +501,7 @@ impl Default for CallSettings {
             output_volume: 1.0,
             stream_volume: 1.0,
             stream_muted: false,
+            spatial_audio: false,
             camera_profile: "balanced".into(),
             screen_profile: "balanced".into(),
             keep_text_sharp: false,
@@ -572,6 +576,8 @@ pub(crate) struct Inner {
     state: RwLock<CallState>,
     settings: RwLock<CallSettings>,
     volumes: Mutex<HashMap<Uuid, UserVolume>>,
+    /// Where each voice of this call plays ([`Call::place_voices`]).
+    places: Mutex<HashMap<Uuid, f64>>,
     frames: Mutex<HashMap<VideoKey, Arc<Frame>>>,
     /// Per key, whether its current sink may still put frames.
     sinks: Mutex<HashMap<VideoKey, Arc<AtomicBool>>>,
@@ -743,6 +749,26 @@ impl Inner {
 
     pub(crate) fn volume_of(&self, user: Uuid) -> UserVolume {
         self.volumes.lock().get(&user).copied().unwrap_or_default()
+    }
+
+    pub(crate) fn place_voices(&self, others: &[Uuid], places: &HashMap<Uuid, f64>) {
+        let next = logic::voice_places(others, places);
+        {
+            let mut current = self.places.lock();
+            if *current == next {
+                return;
+            }
+            *current = next;
+        }
+        #[cfg(feature = "media")]
+        media::apply_places(self);
+    }
+
+    /// Someone left: `others` are still in the call.
+    #[cfg(feature = "media")]
+    pub(crate) fn keep_places(&self, others: &[Uuid]) {
+        let places = self.places.lock().clone();
+        self.place_voices(others, &places);
     }
 
     pub(crate) fn request_of(&self, key: VideoKey) -> Option<VideoRequest> {
@@ -985,6 +1011,7 @@ impl Call {
                 }),
                 settings: RwLock::new(CallSettings::default()),
                 volumes: Mutex::new(HashMap::new()),
+                places: Mutex::new(HashMap::new()),
                 frames: Mutex::new(HashMap::new()),
                 sinks: Mutex::new(HashMap::new()),
                 levels: Mutex::new(HashMap::new()),
@@ -1702,6 +1729,25 @@ impl Call {
     pub fn set_volumes(&self, volumes: HashMap<Uuid, UserVolume>) {
         *self.inner.volumes.lock() = volumes;
         self.volumes_changed();
+    }
+
+    /// Where the open stage shows the call's `others`, from -0.6 (left) to
+    /// 0.6 (right); who is not in `places` plays from the centre, and so
+    /// does a single other person. The stage says it in every frame. While
+    /// it is closed everyone keeps the last place (web voicePlaces.ts).
+    pub fn place_voices(&self, others: &[Uuid], places: &HashMap<Uuid, f64>) {
+        #[cfg(feature = "media")]
+        if media::awaiting_join(&self.inner) {
+            // The room is said again: who is in it shows only after that.
+            return;
+        }
+        self.inner.place_voices(others, places);
+    }
+
+    /// The voices that do not play from the centre while
+    /// [`CallSettings::spatial_audio`] is on.
+    pub fn voice_places(&self) -> HashMap<Uuid, f64> {
+        self.inner.places.lock().clone()
     }
 
     fn volumes_changed(&self) {

@@ -223,3 +223,41 @@ fn the_stage_fills_the_screen_until_esc_or_the_last_picture() {
     assert!(says(&h, "Optionen für Mira"));
     assert_eq!(call.state().participants[2].user, MIRA);
 }
+
+/// GEL-194: the call hears where the stage shows its people; the row under
+/// the pictures is no place.
+#[test]
+fn voices_play_from_where_the_stage_shows_their_people() {
+    let _config = TempConfig::new("stage-places");
+    let (mut h, call) = sofa();
+    let places = |h: &mut H| {
+        h.run_steps(4);
+        let places = call.voice_places();
+        [JONAS, MIRA].map(|user| places.get(&user).copied())
+    };
+    assert_eq!(places(&mut h), [Some(0.3), None]);
+
+    let mut now = call.state();
+    now.participants[1].camera = None;
+    now.participants[2].camera = Some(VideoKey(3));
+    call.set_state(now);
+    assert_eq!(places(&mut h), [None, Some(0.3)]);
+
+    // In Fokus the picture in front is in the middle.
+    stage::choose_view(&h.ctx, (SERVER, SOFA), stage::View::Fokus);
+    let mira = stage::PicId {
+        user: MIRA,
+        kind: stage::Kind::Camera,
+    };
+    stage::pin(&h.ctx, (SERVER, SOFA), Some(mira));
+    let [jonas, mira] = places(&mut h);
+    assert!(jonas.is_some() && mira.is_none(), "{jonas:?}, {mira:?}");
+
+    // Without pictures everyone has a tile: two over one.
+    let mut now = call.state();
+    now.camera = false;
+    now.participants[0].camera = None;
+    now.participants[2].camera = None;
+    call.set_state(now);
+    assert_eq!(places(&mut h), [Some(0.3), None]);
+}

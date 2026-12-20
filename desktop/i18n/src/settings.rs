@@ -213,6 +213,9 @@ crate::strings! {
     media_output_live_sound_hint = "Der Ton von Lives hat eine eigene Lautstärke. Taub schaltet auch diesen Ton aus."
         | "Live audio has its own volume. Deafen turns it off too.";
     media_output_mute_live_sound = "Live-Ton stummschalten" | "Mute Live audio";
+    media_output_spatial = "Räumlicher Klang" | "Spatial audio";
+    media_output_spatial_hint = "Jede Stimme kommt etwas von links oder rechts, passend zu ihrem Platz auf der Bühne. Mit einem Mono-Gerät hörst du keinen Unterschied."
+        | "Each voice comes slightly from the left or right, matching its place on the stage. On a mono device you hear no difference.";
     media_output_live_float = "Live auf anderen Seiten" | "Live on other pages";
     media_output_live_float_hint = "Ein Live, dem du zuschaust, bleibt in einer Ecke sichtbar, während du woanders liest und schreibst."
         | "A Live you watch stays in view in a corner while you read and write elsewhere.";

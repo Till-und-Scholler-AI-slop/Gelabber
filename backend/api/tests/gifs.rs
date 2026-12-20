@@ -261,10 +261,7 @@ async fn without_a_key_gifs_are_off_and_nothing_is_relayed(pool: PgPool) {
     let mut ada = user(&state, "ada@example.com", "Ada").await;
     let res = ada.send(Method::GET, "/api/gifs", None).await;
     assert_eq!(res.status, StatusCode::OK);
-    assert_eq!(
-        res.body,
-        json!({ "enabled": false, "provider": null, "favourites": false })
-    );
+    assert_eq!(res.body, json!({ "enabled": false, "provider": null }));
     for path in [
         "/api/gifs/trending",
         "/api/gifs/search?q=hi",
@@ -319,10 +316,7 @@ async fn trending_and_search_are_relayed_without_exposing_the_key(pool: PgPool) 
     let mut ada = user(&state, "ada@example.com", "Ada").await;
 
     let res = ada.send(Method::GET, "/api/gifs", None).await;
-    assert_eq!(
-        res.body,
-        json!({ "enabled": true, "provider": "klipy", "favourites": true })
-    );
+    assert_eq!(res.body, json!({ "enabled": true, "provider": "klipy" }));
 
     let res = ada
         .send_with(Method::GET, "/api/gifs/trending", None, |builder| {

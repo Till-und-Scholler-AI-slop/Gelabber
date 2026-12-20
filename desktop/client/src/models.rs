@@ -2425,11 +2425,8 @@ pub struct SearchPage {
     /// is not counted on.
     #[serde(default)]
     pub total: Option<u32>,
-    /// The words of these messages that matched, lower-cased. A server
-    /// before v0.24 has none, nor the filters (remove the `Option` in
-    /// v0.25).
-    #[serde(default)]
-    pub matched: Option<Vec<String>>,
+    /// The words of these messages that matched, lower-cased.
+    pub matched: Vec<String>,
 }
 
 /// A pinned message (GEL-116).
@@ -4929,9 +4926,9 @@ mod tests {
         assert_eq!(peer.shown_name(), "Deleted user");
     }
 
-    /// GEL-151: a server before v0.24 sends no `forward`, and one who cannot
-    /// see the original's conversation gets no `origin`; what this client
-    /// cannot read hides no message.
+    /// GEL-151: a message that was not forwarded has no `forward`, and one who
+    /// cannot see the original's conversation gets no `origin`; what this
+    /// client cannot read hides no message.
     #[test]
     fn a_forwarded_message_says_what_it_was_copied_from() {
         let id = Uuid::from_u128(7);

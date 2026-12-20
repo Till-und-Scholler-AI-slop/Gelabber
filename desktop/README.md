@@ -616,6 +616,17 @@ and the installed uninstaller (`authenticode.ps1 verify`).
   system's player has the sound or the rest of it (`paplay`, `pw-play` or
   `aplay`; `waveOut` on Windows; `call/src/sounds.rs`). Voice messages and
   audio files always take that way: they are too long to hand over at once.
+- "Räumlicher Klang" (GEL-194): each voice plays from its person's place on
+  the stage, between 0.6 to the left and to the right
+  (`gm_consumer_set_pan`). `native/src/voice_mixer.h` wraps libwebrtc's
+  mixer and gives each received stream a gain per side before the mix, so
+  the echo canceller's reference has the voices as the speakers play them;
+  while the switch is on it compares both channels. The nearer side keeps
+  the voice's level, the other goes down by up to 9.8 dB, over 200 ms
+  (`native/src/voice_pan.h`, the web's `panGains`). A Live's sound and the
+  app's own sounds have no place. With the switch off, or an output with
+  one channel, the mixer passes every voice on unchanged.
+  `core/tests/voice.rs` measures both sides of the speakers.
 - Voice messages and audio files (GEL-309, `call/src/voice_message.rs`): a
   recording is the microphone test with a sink
   (`gm_audio_monitor`), so it has the devices and the voice processing of

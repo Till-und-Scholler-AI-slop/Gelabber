@@ -551,6 +551,20 @@ pub fn kino(ctx: &Context) -> bool {
     load(ctx).kino
 }
 
+/// `PAN_MAX`: how far from the centre a voice plays at the stage's edge
+/// (GEL-194); mild, so that it stays in both ears.
+const PAN_MAX: f64 = 0.6;
+
+/// `panFor`: where the voice of a tile's person plays, from -0.6 (left) to
+/// 0.6 (right): the middle of the tile on the stage's width.
+pub fn pan_for(rect: StageRect, stage_width: i32) -> f64 {
+    if stage_width <= 0 {
+        return 0.0;
+    }
+    let middle = (f64::from(rect.x) + f64::from(rect.w) / 2.0) / f64::from(stage_width) * 2.0 - 1.0;
+    f64::from(js_round(middle.clamp(-1.0, 1.0) * PAN_MAX * 100.0)) / 100.0
+}
+
 /// `PERSON_TILE`: a call without pictures puts its people on the stage,
 /// each in a tile of [`raster_rects`]' size: the avatar a third of the
 /// tile's height, between 36 and 96 pixels; below 180 pixels high a
@@ -772,6 +786,23 @@ mod tests {
         assert_eq!(room_rects(12, 342, 600), None);
         assert_eq!(room_rects(12, 900, 260), None);
         assert_eq!(room_rects(24, 900, 400), None);
+    }
+
+    /// GEL-194: the numbers of web/src/voice/stage.test.ts.
+    #[test]
+    fn places_match_the_web() {
+        let at = |x, w| pan_for(r(x, 0, w, 100), 1000);
+        assert_eq!(at(450, 100), 0.0);
+        assert_eq!((at(0, 100), at(900, 100)), (-0.54, 0.54));
+        assert_eq!((at(200, 100), at(700, 100)), (-0.3, 0.3));
+        assert_eq!((at(0, 0), at(1000, 0)), (-0.6, 0.6));
+        assert_eq!((at(-5000, 100), at(5000, 100)), (-0.6, 0.6));
+        assert_eq!(pan_for(r(10, 0, 10, 10), 0), 0.0);
+        let grid: Vec<f64> = raster_rects(5, 1200, 600)
+            .into_iter()
+            .map(|rect| pan_for(rect, 1200))
+            .collect();
+        assert_eq!(grid, [-0.4, 0.0, 0.4, -0.2, 0.2]);
     }
 
     /// The people stage of the references: 696×648 at 1280×800 with the

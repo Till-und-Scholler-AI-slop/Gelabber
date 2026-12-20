@@ -516,11 +516,9 @@ impl Client {
                 .map_or_else(|e| e.is_gone() || e.code() == "server_blocked", |_| true)
         });
         let visible = self.with_state(|s| s.view.channel);
-        // A pin's frame has no number to miss: read them again.
-        if let Some(channel) = visible.filter(|_| self.http().can_pin()) {
-            self.load_pins(channel);
-        }
         if let Some(channel) = visible {
+            // A pin's frame has no number to miss: read them again.
+            self.load_pins(channel);
             self.refresh_shared(channel);
         }
         self.write(|s| {

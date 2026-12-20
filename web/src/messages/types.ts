@@ -78,8 +78,7 @@ export type Message = {
    *  that does not know its `kind`. */
   system?: SystemMessage;
   /** Sent on from another conversation (GEL-151): `content` and the files are
-   *  copies of the original's, and nobody edits them. A server before v0.24
-   *  sends none. */
+   *  copies of the original's, and nobody edits them. */
   forward?: Forward;
   /** Link previews (#254), added by an edit event after sending. */
   previews?: LinkPreview[];

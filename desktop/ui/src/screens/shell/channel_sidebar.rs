@@ -2159,7 +2159,8 @@ mod tests {
                     .is_some_and(|n| n.accesskit_node().description().as_deref() == Some(bell))
             });
         }
-        let allgemein = harness.get_by_label("allgemein").accesskit_node();
+        let allgemein = harness.get_by_role_and_label(egui::accesskit::Role::Link, "allgemein");
+        let allgemein = allgemein.accesskit_node();
         assert_eq!(allgemein.description(), None);
         // The muted voice channel Wohnzimmer: its mute is its chat's, so
         // only musik says it.

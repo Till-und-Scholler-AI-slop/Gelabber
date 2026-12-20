@@ -73,8 +73,7 @@ pub enum SearchScope {
     Dms,
 }
 
-/// What [`Http::search_messages`] looks for; a server before v0.24 reads
-/// only `q`.
+/// What [`Http::search_messages`] looks for.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SearchQuery {
     pub q: String,

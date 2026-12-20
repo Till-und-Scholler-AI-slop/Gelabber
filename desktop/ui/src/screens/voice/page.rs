@@ -11,6 +11,7 @@
 //! device (GEL-180).
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::{Color32, Id, Rect, Sense, Stroke, Ui, UiBuilder, Vec2, pos2, vec2};
@@ -136,12 +137,26 @@ pub(super) fn draw(ui: &mut Ui, app: &mut AppCtx, room: &Room, page: Rect) {
         } else if people_stage(room) {
             people_room(ui, app, room, body, None);
         } else {
+            if room.here {
+                place_voices(app, room, &HashMap::new());
+            }
             plain_room(ui, app, room, body);
         }
     }
     tile::participant_menu(ui, app, room);
     watchers::show(ui, app, room);
     fullscreen(ui, app, room);
+}
+
+/// Where the stage shows each person, for "Räumlicher Klang" (GEL-194).
+fn place_voices(app: &AppCtx, room: &Room, places: &HashMap<Uuid, f64>) {
+    let others: Vec<Uuid> = room
+        .occupants
+        .iter()
+        .map(|p| p.id)
+        .filter(|id| Some(*id) != room.me)
+        .collect();
+    app.call.place_voices(&others, places);
 }
 
 /// No pictures, and company: the people fill the stage, in the grid the
@@ -421,17 +436,32 @@ fn people_room(
         left_out.paint(ui, inner.left(), cy);
         inner.max.y -= left_out.height() + 12.0;
     }
+    let (width, height) = (inner.width().floor() as i32, inner.height().floor() as i32);
     let mut child = ui.new_child(UiBuilder::new().max_rect(body));
     child.set_clip_rect(body.intersect(ui.clip_rect()));
     if let Some(seats) = seats {
+        // As a list the seats have no places.
+        let rects = stage::room_rects(seats.len(), width, height);
+        let places = seats
+            .iter()
+            .zip(rects.iter().flat_map(|room| &room.seats))
+            .filter_map(|(person, rect)| {
+                let person = &room.occupants[(*person)?];
+                Some((person.id, stage::pan_for(*rect, width)))
+            })
+            .collect();
+        place_voices(app, room, &places);
         room_view::show(&mut child, app, room, seats, inner);
         return;
     }
-    let rects = stage::raster_rects(
-        room.occupants.len(),
-        inner.width().floor() as i32,
-        inner.height().floor() as i32,
-    );
+    let rects = stage::raster_rects(room.occupants.len(), width, height);
+    let places = room
+        .occupants
+        .iter()
+        .zip(&rects)
+        .map(|(p, rect)| (p.id, stage::pan_for(*rect, width)))
+        .collect();
+    place_voices(app, room, &places);
     for (p, rect) in room.occupants.iter().zip(rects) {
         tile::person_tile(&mut child, app, rect.on(inner.min), room.server, p, false);
     }
@@ -865,6 +895,9 @@ fn stage_room(
     };
 
     if let Some((focus_rect, strip_rects)) = layout {
+        // Their camera or their own tile, else their Live: a later picture
+        // of the same person wins, and the Lives come first.
+        let mut places = HashMap::new();
         // One tile per picture in a fixed order; a place is only a rect.
         for pic in room.shares.iter().chain(room.cameras.iter()) {
             let is_focus = focus.as_ref().is_some_and(|f| f.id == pic.id);
@@ -877,6 +910,7 @@ fn stage_room(
                     .and_then(|i| strip_rects.get(i).copied())
             };
             let Some(rect) = rect else { continue };
+            places.insert(pic.id.user, stage::pan_for(rect, w));
             let rect = rect.on(origin);
             let place = match (kino, is_focus, focus.is_some()) {
                 (true, true, _) => Place::KinoFocus,
@@ -932,6 +966,7 @@ fn stage_room(
             let Some(rect) = strip_rects.get(strip.len() + i) else {
                 continue;
             };
+            places.insert(p.id, stage::pan_for(*rect, w));
             let rect = rect.on(origin);
             let opacity = if kino && !awake && !ui.rect_contains_pointer(rect) {
                 0.0
@@ -948,6 +983,9 @@ fn stage_room(
                 opacity,
                 watching_focus.contains(&p.id),
             );
+        }
+        if room.here {
+            place_voices(app, room, &places);
         }
     }
     if let Some((top, rows)) = people_top {

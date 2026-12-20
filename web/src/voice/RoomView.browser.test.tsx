@@ -33,6 +33,7 @@ vi.mock("@tanstack/react-router", async (original) => ({
 
 import { applyVoiceSig, resetVoiceRoster } from "./roster.ts";
 import { useSpeakingStore } from "./speaking.ts";
+import { useVoicePlaces } from "./voicePlaces.ts";
 import { useVoice } from "./voiceStore.ts";
 import { VoiceRoom } from "./VoiceRoom.tsx";
 
@@ -62,17 +63,18 @@ const server = {
   categories: [],
 } as unknown as ServerDetail;
 
-const show = (width: number, height = 700) =>
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <div
-        className="lr-channel-content"
-        style={{ display: "flex", flexDirection: "column", width, height }}
-      >
-        <VoiceRoom server={server} channelId="sofa" channelName="Sofa" />
-      </div>
-    </QueryClientProvider>,
-  );
+const queries = new QueryClient();
+const sofa = (width: number, height = 700) => (
+  <QueryClientProvider client={queries}>
+    <div
+      className="lr-channel-content"
+      style={{ display: "flex", flexDirection: "column", width, height }}
+    >
+      <VoiceRoom server={server} channelId="sofa" channelName="Sofa" />
+    </div>
+  </QueryClientProvider>
+);
+const show = (width: number, height?: number) => render(sofa(width, height));
 
 /** The gateway: `people` sit in the channel, each on their seat. */
 const snapshot = (people: Record<string, number | undefined>) =>
@@ -132,6 +134,20 @@ describe("the room view", () => {
     expect(at(0).left).toBeLessThan(at(1).left);
     expect(at(6).top).toBeGreaterThan(at(0).bottom);
     expect(at(9).right).toBeLessThan(at(11).left);
+  });
+
+  it("plays each voice from its seat, and from the centre in the list (GEL-194)", async () => {
+    const pans = () => useVoicePlaces.getState().pans;
+    const { rerender } = await show(1000);
+    await page.getByRole("radio", { name: "Raum" }).click();
+    await expect.poll(() => pans().mia).toBeGreaterThan(0);
+    expect(pans().ben).toBeGreaterThan(pans().mia!);
+    // The seat at the left end of the table.
+    moves("mia", 9);
+    await expect.poll(() => pans().mia).toBeLessThan(-0.4);
+    expect(pans().ben).toBeGreaterThan(0);
+    await rerender(sofa(560));
+    await expect.poll(pans).toEqual({});
   });
 
   it("shows who speaks and who is muted, and opens a person's menu", async () => {

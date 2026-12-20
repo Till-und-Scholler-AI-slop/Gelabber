@@ -105,11 +105,10 @@ pub fn show(
     state: &mut DetailsState,
     input: &PinsInput,
     call: &Call,
-    has_pins: bool,
 ) -> Option<DetailsAction> {
     let c = Theme::of(ui.ctx()).c;
     ui.painter().rect_filled(rect, 0.0, c.bg);
-    let (bottom, closed) = bar(ui, rect, state, input.channel, has_pins);
+    let (bottom, closed) = bar(ui, rect, state, input.channel);
     let body = Rect::from_min_max(
         pos2(rect.left() + 12.0, bottom + 6.0),
         pos2(rect.right() - 12.0, rect.bottom()),
@@ -129,17 +128,10 @@ pub fn show(
 
 /// The tabs, and "Zurück zum Chat" at their right, or under them where it
 /// has no room. Returns its bottom.
-fn bar(
-    ui: &Ui,
-    rect: Rect,
-    state: &mut DetailsState,
-    channel: Uuid,
-    has_pins: bool,
-) -> (f32, Option<PinsAction>) {
+fn bar(ui: &Ui, rect: Rect, state: &mut DetailsState, channel: Uuid) -> (f32, Option<PinsAction>) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let mut tabs = vec![Tab::Media, Tab::Files, Tab::Links];
-    tabs.extend(has_pins.then_some(Tab::Pins));
+    let tabs = [Tab::Media, Tab::Files, Tab::Links, Tab::Pins];
     arrows(ui, &tabs, &mut state.tab, channel);
 
     let back = search::back_label(ui);

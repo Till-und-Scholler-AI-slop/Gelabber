@@ -269,8 +269,6 @@ pub struct ComposerInput<'a> {
     pub can_send_files: bool,
     /// Polls can be created here (GEL-90).
     pub polls: bool,
-    /// The server knows spoiler files (GEL-112).
-    pub mark_spoilers: bool,
     pub gifs: Gifs,
     pub images: &'a Images,
     pub members: &'a [Member],
@@ -1105,11 +1103,7 @@ pub fn show(
         }
         if let Some(i) = describe {
             let file = &state.files[i];
-            state.alt = Some(super::alt_text::AltDialog::composer(
-                i,
-                file,
-                input.mark_spoilers,
-            ));
+            state.alt = Some(super::alt_text::AltDialog::composer(i, file));
         }
         if rows != state.chip_rows {
             // `height()` laid out the last frame's rows.
@@ -1934,7 +1928,6 @@ mod tests {
                     preview: false,
                     can_send_files,
                     polls: false,
-                    mark_spoilers: false,
                     gifs: Gifs::Unknown,
                     images: crate::images::tests::none(),
                     members,
@@ -2352,7 +2345,6 @@ mod tests {
                     preview: false,
                     can_send_files: true,
                     polls: false,
-                    mark_spoilers: false,
                     gifs: Gifs::Unknown,
                     images: crate::images::tests::none(),
                     members: &members,
@@ -2877,7 +2869,6 @@ mod tests {
             preview: false,
             can_send_files: true,
             polls: false,
-            mark_spoilers: false,
             gifs: Gifs::Unknown,
             images: crate::images::tests::none(),
             members,

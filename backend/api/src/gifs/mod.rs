@@ -604,9 +604,6 @@ fn locale(headers: &HeaderMap) -> Option<String> {
 struct Status {
     enabled: bool,
     provider: Option<&'static str>,
-    /// As `enabled`: v0.23 clients offer favourites and a GIF together with
-    /// text (GEL-351) only where they read it. remove in v0.25.
-    favourites: bool,
 }
 
 async fn status(State(state): State<AppState>, CurrentUser(_user): CurrentUser) -> Json<Status> {
@@ -614,7 +611,6 @@ async fn status(State(state): State<AppState>, CurrentUser(_user): CurrentUser) 
     Json(Status {
         enabled,
         provider: enabled.then_some(PROVIDER),
-        favourites: enabled,
     })
 }
 

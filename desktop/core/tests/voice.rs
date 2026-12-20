@@ -1081,6 +1081,168 @@ async fn sound_in_a_call(server: &Server, speakers_id: &str) {
     assert!(play(&samples).is_err(), "the output has stopped");
 }
 
+/// GEL-194: a test call whose voices have places. A second client talks, so
+/// that the listener's microphone, which hears the speakers and nothing else,
+/// has only their echo to send.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn voices_play_from_their_side_and_are_no_echo() {
+    let _session = SESSION.lock().await;
+    if std::env::var_os("GELABBER_TEST_AUDIO").is_none() {
+        eprintln!("skipped: set GELABBER_TEST_AUDIO=1 inside fake-desktop-session.sh");
+        return;
+    }
+    let mic_id = std::env::var("GELABBER_TEST_MIC").expect("GELABBER_TEST_MIC");
+    let speakers_id = std::env::var("GELABBER_TEST_SPEAKERS").expect("GELABBER_TEST_SPEAKERS");
+    let echo = pactl(&[
+        "load-module",
+        "module-remap-source",
+        "master=gelabber-speakers.monitor",
+        "source_name=gelabber-echo",
+        "source_properties=device.description=Gelabber-Echo",
+    ])
+    .await;
+    let server = Server::start().await;
+    voices_with_places(&server, &mic_id, &speakers_id).await;
+    server.close().await;
+    pactl(&["unload-module", echo.trim()]).await;
+}
+
+/// The RMS of both sides of what the speakers play, over half a second.
+async fn sides() -> (f64, f64) {
+    let pcm = blocking(|| {
+        use std::io::Read;
+        let mut recorder = Player(
+            std::process::Command::new("parec")
+                .args(["--raw", "--format=s16le", "--rate=48000", "--channels=2"])
+                .arg("--device=gelabber-speakers.monitor")
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .expect("parec"),
+        );
+        // The first half second may still be from before this call.
+        let mut pcm = vec![0; 2 * 48_000 * 2];
+        let mut out = recorder.0.stdout.take().unwrap();
+        out.read_exact(&mut pcm).unwrap();
+        pcm.split_off(48_000 * 2)
+    })
+    .await;
+    let frames = pcm.as_chunks::<4>().0;
+    let rms = |side: usize| {
+        let level = |frame: &[u8; 4]| {
+            f64::from(i16::from_le_bytes([frame[2 * side], frame[2 * side + 1]])) / 32768.0
+        };
+        let energy: f64 = frames.iter().map(|frame| level(frame).powi(2)).sum();
+        (energy / frames.len() as f64).sqrt()
+    };
+    (rms(0), rms(1))
+}
+
+/// Measures [`sides`] until something plays with the right side `balance`
+/// times as loud as the left one.
+async fn balance_when(what: &str, balance: f64) -> (f64, f64) {
+    let start = Instant::now();
+    loop {
+        let (left, right) = sides().await;
+        eprintln!("{what}: left {left:.4}, right {right:.4}");
+        if left > 0.01 && (right / left / balance - 1.0).abs() < 0.05 {
+            return (left, right);
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(15),
+            "{what}: left {left}, right {right} instead of a balance of {balance}"
+        );
+    }
+}
+
+/// The call of the test above, dropped on return.
+async fn voices_with_places(server: &Server, mic_id: &str, speakers_id: &str) {
+    let talker = Engine::new(Audio::Default).unwrap();
+    talker
+        .configure_audio(&json!({"input": mic_id, "output": speakers_id}))
+        .unwrap();
+    let device = Device::new(&talker).unwrap();
+    device
+        .load(&serde_json::to_value(server.router.rtp_capabilities()).unwrap())
+        .unwrap();
+    let producers = Arc::new(Mutex::new(Vec::new()));
+    let (server_send, params) = server.transport().await;
+    let (send, events) = Transport::new(&device, Direction::Send, &params).unwrap();
+    server.serve(send.clone(), server_send.clone(), events, producers.clone());
+    let talking = Source::microphone(
+        &talker,
+        &json!({"processingMode": "original", "echoCancellation": false}),
+    )
+    .unwrap();
+    let _producer = produce(&send, &talking, json!({"codecOptions": {"opusDtx": false}})).await;
+    let server_producer = producers.lock().unwrap().last().cloned().unwrap();
+
+    let engine = Engine::new(Audio::Default).unwrap();
+    engine
+        .configure_audio(&json!({"input": "Gelabber-Echo", "output": speakers_id}))
+        .unwrap();
+    let device = Device::new(&engine).unwrap();
+    device
+        .load(&serde_json::to_value(server.router.rtp_capabilities()).unwrap())
+        .unwrap();
+    let (server_recv, params) = server.transport().await;
+    let (recv, events) = Transport::new(&device, Direction::Recv, &params).unwrap();
+    server.serve(recv.clone(), server_recv.clone(), events, Arc::default());
+    let (_server_one, one) = consume(&device, &server_recv, &recv, &server_producer).await;
+    let (_server_two, two) = consume(&device, &server_recv, &recv, &server_producer).await;
+
+    // Without places, both sides are the same.
+    two.set_volume(0.0).unwrap();
+    let (centre, _) = balance_when("a voice in the centre", 1.0).await;
+
+    engine.configure_audio(&json!({"spatial": true})).unwrap();
+    one.set_pan(-0.6).unwrap();
+    two.set_pan(0.6).unwrap();
+    let (left, _) = balance_when("a voice on the left", 0.325).await;
+    assert!(
+        (left / centre - 1.0).abs() < 0.1,
+        "its side keeps the voice's level: {centre}, {left}"
+    );
+    one.set_volume(0.0).unwrap();
+    two.set_volume(1.0).unwrap();
+    balance_when("another one on the right", 1.0 / 0.325).await;
+    two.set_pan(0.3).unwrap();
+    balance_when("which moves towards the centre", 1.0 / 0.6128).await;
+
+    // The app's own sounds have no place.
+    two.set_volume(0.0).unwrap();
+    let sound = OutputSound::play(&engine, &noise(0.2, 8.0), 24_000).expect("the output runs");
+    balance_when("a sound of the app's own", 1.0).await;
+    drop(sound);
+
+    // The microphone hears both voices from their sides, and sends neither.
+    one.set_volume(1.0).unwrap();
+    two.set_volume(0.5).unwrap();
+    let microphone = Source::microphone(
+        &engine,
+        &json!({"processingMode": "original", "echoCancellation": true}),
+    )
+    .unwrap();
+    let (server_send, params) = server.transport().await;
+    let (send, events) = Transport::new(&device, Direction::Send, &params).unwrap();
+    server.serve(send.clone(), server_send.clone(), events, Arc::default());
+    let _sending = produce(
+        &send,
+        &microphone,
+        json!({"codecOptions": {"opusDtx": false}}),
+    )
+    .await;
+    let (heard, sent) = heard_and_sent(&engine).await;
+    eprintln!("voices from their sides: heard {heard:.4}, sent {sent:.4}");
+    assert!(heard > 0.02, "the microphone hears them: {heard}");
+    assert!(sent * 10.0 < heard, "and sends no echo: {heard}, {sent}");
+
+    // Switched off again, everyone is back in the centre.
+    engine.configure_audio(&json!({"spatial": false})).unwrap();
+    one.set_pan(0.0).unwrap();
+    two.set_pan(0.0).unwrap();
+    balance_when("back in the centre", 1.0).await;
+}
+
 /// Source audio against sound cards whose clocks are off the system clock,
 /// which a real card's always is and the session's null sinks never are.
 /// desktop/native/tests/app_audio_mix_test.cc runs the mix's buffering and
@@ -1121,6 +1283,14 @@ fn application_sound_is_read_inside_pipewires_buffer() {
 #[test]
 fn the_playout_limiter_keeps_a_boost_below_full_scale() {
     run_host_test("playout_limiter_test", "the playout limiter");
+}
+
+/// A voice between left and right (GEL-194) on generated blocks:
+/// desktop/native/tests/voice_pan_test.cc runs the gains, the glide to a new
+/// place and the untouched centre without a sound card, on every platform.
+#[test]
+fn a_voice_glides_to_its_place_without_a_jump() {
+    run_host_test("voice_pan_test", "a voice's place");
 }
 
 /// Input sensitivity (GEL-27) on generated blocks: desktop/native/tests/

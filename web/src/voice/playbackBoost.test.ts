@@ -3,6 +3,7 @@ import {
   boost,
   boostOutput,
   isBoosted,
+  panGains,
   releaseBoost,
   resetPlaybackBoostForTests,
   startBoostOutput,
@@ -10,8 +11,11 @@ import {
 
 class FakeParam {
   value = 1;
-  setTargetAtTime(value: number) {
+  /** The time constants of the glides to a value. */
+  glides: number[] = [];
+  setTargetAtTime(value: number, _start: number, timeConstant: number) {
     this.value = value;
+    this.glides.push(timeConstant);
   }
 }
 class FakeNode {
@@ -28,6 +32,8 @@ class FakeNode {
 }
 class FakeGainNode extends FakeNode {
   gain = new FakeParam();
+  channelCount = 2;
+  channelCountMode = "max";
 }
 class FakeSourceNode extends FakeNode {
   constructor(readonly stream: FakeMediaStream) {
@@ -75,6 +81,12 @@ class FakeContext {
     else this.gains.push(gain);
     return gain;
   }
+  createChannelSplitter() {
+    return new FakeNode();
+  }
+  createChannelMerger() {
+    return new FakeNode();
+  }
   createMediaStreamSource(stream: FakeMediaStream) {
     const source = new FakeSourceNode(stream);
     this.sources.push(source);
@@ -118,6 +130,23 @@ function install() {
   vi.stubGlobal("MediaStream", FakeMediaStream);
   vi.stubGlobal("Audio", FakeAudio);
 }
+
+describe("panGains", () => {
+  it("leaves the centre as it is and mirrors the sides", () => {
+    expect(panGains(0).left).toBeCloseTo(1, 10);
+    expect(panGains(0).right).toBeCloseTo(1, 10);
+    for (const pan of [0.1, 0.3, 0.6]) {
+      expect(panGains(pan).right).toBe(1);
+      expect(panGains(-pan).left).toBe(1);
+      expect(panGains(-pan).right).toBeCloseTo(panGains(pan).left, 10);
+    }
+  });
+
+  it("keeps a third of a voice on the far side at the stage's edge", () => {
+    expect(panGains(0.6).left).toBeCloseTo(0.325, 3);
+    expect(panGains(-0.6).right).toBeCloseTo(0.325, 3);
+  });
+});
 
 describe("playback boost", () => {
   afterEach(() => {
@@ -219,5 +248,45 @@ describe("playback boost", () => {
     });
     await startBoostOutput();
     expect((boostOutput() as unknown as FakeAudio).play).toHaveBeenCalled();
+  });
+
+  it("starts a voice at its place and glides it to the next within 200 ms", () => {
+    install();
+    const el = element([track("a")]);
+    expect(boost(el, 0.8, -0.6)).toBe(true);
+    const ctx = FakeContext.instances[0]!;
+    const [volume, left, right] = ctx.gains as [
+      FakeGainNode,
+      FakeGainNode,
+      FakeGainNode,
+    ];
+    expect(volume.gain.value).toBe(0.8);
+    // Both sides also for a mono voice.
+    expect(volume.channelCount).toBe(2);
+    expect(volume.channelCountMode).toBe("explicit");
+    expect(left.gain.value).toBe(1);
+    expect(right.gain.value).toBeCloseTo(0.325, 3);
+    expect([...left.gain.glides, ...right.gain.glides]).toEqual([]);
+
+    boost(el, 0.8, 0.6);
+    expect(ctx.gains).toHaveLength(3);
+    expect(left.gain.value).toBeCloseTo(0.325, 3);
+    expect(right.gain.value).toBe(1);
+    // Three time constants are 95 % of the way.
+    for (const side of [left, right])
+      expect(side.gain.glides.map((constant) => constant * 3)).toEqual([
+        expect.closeTo(0.2, 6),
+      ]);
+  });
+
+  it("plays a boosted voice without its place once placing ends", () => {
+    install();
+    const el = element([track("a")]);
+    boost(el, 1.5, 0.3);
+    const ctx = FakeContext.instances[0]!;
+    expect(ctx.gains[0]!.connected).not.toEqual([ctx.limiter]);
+    boost(el, 1.5);
+    expect(ctx.gains[0]!.connected).toEqual([ctx.limiter]);
+    expect(ctx.gains[0]!.gain.value).toBe(1.5);
   });
 });

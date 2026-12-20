@@ -856,6 +856,26 @@ fn the_call_sounds_have_a_switch_per_group_and_a_button_per_sound() {
     });
 }
 
+/// GEL-194: "Räumlicher Klang" is off until someone asks for it; the call
+/// follows it.
+#[test]
+fn spatial_audio_is_switched_on_under_the_output() {
+    with_config("spatial-audio", || {
+        let (mut h, _world, _client, _call) = harness("/settings/audio", settings_page("audio"));
+        h.set_size(vec2(1280.0, 3200.0));
+        h.run_steps(4);
+        let follows = |h: &H| {
+            let prefs = super::prefs::get(&h.ctx);
+            crate::screens::voice::sync::settings(&prefs).spatial_audio
+        };
+        assert!(!follows(&h));
+        h.get_by_role_and_label(egui::accesskit::Role::Switch, "Räumlicher Klang")
+            .click();
+        h.run_steps(4);
+        assert!(follows(&h));
+    });
+}
+
 /// GEL-109: the custom video limit says which values it takes once the
 /// field is left, and keeps the stored limit until it holds one of them.
 #[test]

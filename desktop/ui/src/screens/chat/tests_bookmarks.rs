@@ -10,7 +10,7 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, Reply, click, click_last, launcher, lena, wait_for, wait_for_label,
+    ALLGEMEIN, FakeApi, HOME, Reply, click, click_last, launcher, wait_for, wait_for_label,
     wait_for_text, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
@@ -92,8 +92,6 @@ impl Kept {
 struct Server {
     kept: Mutex<Vec<Kept>>,
     full: bool,
-    /// The session answer says that messages can be saved.
-    has_bookmarks: bool,
 }
 
 impl Server {
@@ -101,17 +99,10 @@ impl Server {
         Self {
             kept: Mutex::new(kept),
             full: false,
-            has_bookmarks: true,
         }
     }
 
     fn answer(&self, method: &str, path: &str, body: &Value) -> Option<Reply> {
-        if path == "/auth/session" {
-            return Some(Reply::json(json!({
-                "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": "0.24.0", "bookmarks": self.has_bookmarks,
-            })));
-        }
         if path == format!("/channels/{ALLGEMEIN}/messages") {
             return Some(Reply::json(
                 json!({"messages": [message(1), message(2), message(3)], "has_more": false}),
@@ -338,15 +329,4 @@ fn nothing_of_it_shows_where_it_does_not_go() {
     line.last().expect("the line").click_secondary();
     wait_for_label(&mut harness, "Link kopieren");
     assert!(harness.query_by_label("Für später speichern").is_none());
-
-    // A server before v0.24.
-    let old = Server {
-        has_bookmarks: false,
-        ..Server::new(Vec::new())
-    };
-    let (_server, _api, mut harness) = old.open();
-    assert!(harness.query_by_label(TITLE).is_none());
-    open_menu(&mut harness);
-    assert!(harness.query_by_label("Für später speichern").is_none());
-    assert!(harness.query_by_label("Erinnern…").is_none());
 }
