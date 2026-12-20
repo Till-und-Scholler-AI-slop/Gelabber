@@ -3514,6 +3514,7 @@ mod tests {
                 zenity: String::new(),
                 kdialog: String::new(),
                 downloads: Some(dir.clone()),
+                start: None,
             },
         );
         let att = attachment(5, "../Rechnung?.pdf", "application/pdf");

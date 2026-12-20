@@ -1,11 +1,15 @@
 //! Copying text (servers/clipboard.ts `copyText`) and pictures
 //! (messages/clipboard.ts `copyImage`), which can fail like the browser's:
-//! without a display there is no clipboard to write to.
+//! without a display there is no clipboard to write to. And the files a
+//! file manager copied, which a paste in the composer attaches (GEL-267).
+
+use std::path::PathBuf;
 
 use egui::Id;
 use gelabber_i18n::chat as texts;
 use image::RgbaImage;
 
+use crate::platform::files::Notice;
 use crate::toasts::Toasts;
 use crate::widgets::StatusTone;
 
@@ -75,6 +79,48 @@ pub fn set_image_copier(ctx: &egui::Context, copier: ImageCopier) {
     ctx.data_mut(|d| d.insert_temp(image_copier_id(), copier));
 }
 
+/// The files on the clipboard, as a file manager copies them; none when it
+/// holds something else.
+pub type FileReader = fn(&egui::Context) -> Vec<PathBuf>;
+
+fn file_reader_id() -> Id {
+    Id::unique("gelabber-file-reader")
+}
+
+/// arboard reads `text/uri-list` (X11, wlr data-control), `CF_HDROP`
+/// (Windows) and the pasteboard's file URLs (macOS). Only read: a cut file
+/// stays where it is.
+#[cfg(not(test))]
+fn system_files(_: &egui::Context) -> Vec<PathBuf> {
+    match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get().file_list()) {
+        Ok(paths) => paths,
+        Err(arboard::Error::ContentNotAvailable) => Vec::new(),
+        Err(e) => {
+            tracing::debug!("read files from the clipboard: {e}");
+            Vec::new()
+        }
+    }
+}
+
+/// Tests never read the machine's clipboard.
+#[cfg(test)]
+fn system_files(_: &egui::Context) -> Vec<PathBuf> {
+    Vec::new()
+}
+
+/// The files on the clipboard (GEL-267).
+pub fn copied_files(ctx: &egui::Context) -> Vec<PathBuf> {
+    let reader = ctx
+        .data(|d| d.get_temp::<FileReader>(file_reader_id()))
+        .unwrap_or(system_files);
+    reader(ctx)
+}
+
+/// Replaces the system clipboard for files (tests).
+pub fn set_file_reader(ctx: &egui::Context, reader: FileReader) {
+    ctx.data_mut(|d| d.insert_temp(file_reader_id(), reader));
+}
+
 /// "Bild kopieren" (GEL-132): the original at `url`, fetched with the app's
 /// session; a toast either way.
 pub fn copy_image(ctx: &egui::Context, client: &gelabber_client::Client, url: &str) {
@@ -99,12 +145,12 @@ pub fn copy_image(ctx: &egui::Context, client: &gelabber_client::Client, url: &s
                 false
             }
         };
-        let text = if copied {
-            texts::image_copied()
+        let notice = if copied {
+            Notice::Info(texts::image_copied().to_owned())
         } else {
-            texts::image_copy_failed()
+            Notice::Failed(texts::image_copy_failed().to_owned())
         };
-        crate::platform::files::notice(&ctx, text.to_owned(), !copied);
+        crate::platform::files::notice(&ctx, notice);
     });
 }
 

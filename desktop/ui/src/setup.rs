@@ -379,7 +379,10 @@ impl Launcher {
     /// notice.
     pub fn open_link(&mut self, ctx: &egui::Context, href: &str) {
         let Some(link) = SchemeLink::parse(href) else {
-            crate::platform::files::notice(ctx, texts::link_refused().to_owned(), false);
+            crate::platform::files::notice(
+                ctx,
+                crate::platform::files::Notice::Info(texts::link_refused().to_owned()),
+            );
             return;
         };
         match self.current() {

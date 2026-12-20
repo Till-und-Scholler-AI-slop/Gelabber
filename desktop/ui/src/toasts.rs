@@ -1,6 +1,9 @@
 //! Toasts (components/Toasts.tsx, toasts.ts, ui.css `.gel-toast`): a stack
-//! at the bottom right, info for 4s and errors for 10s, newest at the
-//! bottom. The pointer on a toast or the focus in it holds its countdown.
+//! at the bottom right, info for 4s, errors and a saved file's notice with
+//! its buttons for 10s, newest at the bottom. The pointer on a toast or
+//! the focus in it holds its countdown.
+
+use std::path::PathBuf;
 
 use egui::{Id, Order, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::{ApiError, Undo};
@@ -15,6 +18,8 @@ const INFO: f64 = 4.0;
 const ERROR: f64 = 10.0;
 /// Long enough to read why the camera went off and press the button.
 const CAMERA_OFF: f64 = 20.0;
+/// The least a toast's text is wide beside its buttons.
+const TEXT_MIN: f32 = 200.0;
 /// Back from a hold, there is always a moment left to finish reading.
 const RELEASE_MIN: f64 = 1.5;
 
@@ -29,8 +34,9 @@ struct Toast {
     counted: Option<f64>,
     hover: bool,
     focus: bool,
-    /// A button such as "Ansehen": its label and what it does.
-    action: Option<(String, Action)>,
+    /// Buttons such as "Ansehen": each label and what it does, in reading
+    /// order.
+    actions: Vec<(String, Action)>,
 }
 
 /// What a toast's button does.
@@ -46,6 +52,10 @@ enum Action {
     CameraWithoutBackground,
     /// Puts back what a change replaced (GEL-195, GEL-225).
     Undo(Undo),
+    /// Opens a saved file with its program (GEL-267).
+    OpenFile(PathBuf),
+    /// Shows a saved file in its folder.
+    ShowFile(PathBuf),
 }
 
 /// A toast's button pressed this frame, for the app to carry out.
@@ -173,7 +183,7 @@ pub struct Toasts {
 impl Toasts {
     /// `notify(text)`: an info toast.
     pub fn notify(&mut self, text: impl Into<String>) {
-        self.push(text.into(), false, None);
+        self.push(text.into(), false, Vec::new());
     }
 
     /// `notify(text, {action})`: an info toast with a button that opens
@@ -187,7 +197,7 @@ impl Toasts {
         self.push(
             text.into(),
             false,
-            Some((label.into(), Action::Open(href.into()))),
+            vec![(label.into(), Action::Open(href.into()))],
         );
     }
 
@@ -197,10 +207,10 @@ impl Toasts {
         self.push(
             gelabber_i18n::voice::call_resumed(channel),
             false,
-            Some((
+            vec![(
                 gelabber_i18n::voice::call_leave().to_owned(),
                 Action::LeaveCall,
-            )),
+            )],
         );
     }
 
@@ -211,10 +221,10 @@ impl Toasts {
         self.push(
             camera_off_for_background(problem.text()),
             false,
-            Some((
+            vec![(
                 camera_without_background().to_owned(),
                 Action::CameraWithoutBackground,
-            )),
+            )],
         );
         if let Some(toast) = self.items.last_mut() {
             toast.left = CAMERA_OFF;
@@ -227,10 +237,10 @@ impl Toasts {
         self.push(
             text.into(),
             false,
-            Some((
+            vec![(
                 gelabber_i18n::notifications::undo().to_owned(),
                 Action::Undo(undo),
-            )),
+            )],
         );
     }
 
@@ -238,18 +248,39 @@ impl Toasts {
     /// ([`crate::platform::files::notice`]): where a save went or why not,
     /// a link the system could not open.
     pub fn take_queued(&mut self, ctx: &egui::Context) {
-        for (text, failed) in crate::platform::files::take_notices(ctx) {
-            if failed {
-                self.error(text);
-            } else {
-                self.notify(text);
+        use crate::platform::files::Notice;
+        for notice in crate::platform::files::take_notices(ctx) {
+            match notice {
+                Notice::Info(text) => self.notify(text),
+                Notice::Failed(text) => self.error(text),
+                Notice::Saved(path) => self.saved(path),
             }
+        }
+    }
+
+    /// Where a file was saved, with "Öffnen" where opening it only shows
+    /// it ([`crate::platform::opens`]) and "Ordner öffnen" (GEL-267); as
+    /// long as an error, for the time to press one.
+    pub fn saved(&mut self, path: PathBuf) {
+        use gelabber_i18n::app as texts;
+        let text = texts::file_saved_to(&path.display().to_string());
+        let mut actions = Vec::new();
+        if crate::platform::opens(&path) {
+            actions.push((
+                texts::file_open().to_owned(),
+                Action::OpenFile(path.clone()),
+            ));
+        }
+        actions.push((texts::file_show_folder().to_owned(), Action::ShowFile(path)));
+        self.push(text, false, actions);
+        if let Some(toast) = self.items.last_mut() {
+            toast.left = ERROR;
         }
     }
 
     /// `notifyError`: an error toast with the warning icon.
     pub fn error(&mut self, text: impl Into<String>) {
-        self.push(text.into(), true, None);
+        self.push(text.into(), true, Vec::new());
     }
 
     /// `notifyError(error, failed)`: `failed` names the change that did not
@@ -282,23 +313,26 @@ impl Toasts {
             tracing::warn!("{text} ({error})");
         }
         let failure = crate::rules::Failure::from_api(error);
-        let action = crate::rules::shown_reference(&failure).map(|reference| {
-            (
-                gelabber_i18n::auth::error_copy_reference().to_owned(),
-                Action::Copy(reference.to_owned()),
-            )
-        });
-        self.push(text, true, action);
+        let actions = crate::rules::shown_reference(&failure)
+            .map(|reference| {
+                (
+                    gelabber_i18n::auth::error_copy_reference().to_owned(),
+                    Action::Copy(reference.to_owned()),
+                )
+            })
+            .into_iter()
+            .collect();
+        self.push(text, true, actions);
     }
 
-    fn push(&mut self, text: String, error: bool, action: Option<(String, Action)>) {
+    fn push(&mut self, text: String, error: bool, actions: Vec<(String, Action)>) {
         // A burst of the same notice shows once; a fourth error is dropped.
-        // One with an action is its own.
-        if action.is_none()
+        // One with actions is its own.
+        if actions.is_empty()
             && self
                 .items
                 .iter()
-                .any(|t| t.text == text && t.error == error && t.action.is_none())
+                .any(|t| t.text == text && t.error == error && t.actions.is_empty())
         {
             return;
         }
@@ -314,7 +348,7 @@ impl Toasts {
             counted: None,
             hover: false,
             focus: false,
-            action,
+            actions,
         });
     }
 
@@ -401,18 +435,36 @@ impl Toasts {
                     } else {
                         13.0
                     };
-                    // `.ui-toast__action`: a small ghost button in the accent's
-                    // text colour, 12px before the close button.
-                    let action = toast.action.as_ref().map(|(label, action)| {
-                        let button = Button::new(label).ghost().small().text_color(c.accent_text);
-                        (button.natural_width(ui), label, action)
-                    });
-                    let action_w = action.as_ref().map_or(0.0, |(w, _, _)| w + 12.0);
-                    let text_w = width - left_pad - 12.0 - 32.0 - 9.0 - action_w;
+                    // `.ui-toast__action`: small ghost buttons in the accent's
+                    // text colour, 12px before the close button, 4px apart.
+                    let actions: Vec<(f32, &String, &Action)> = toast
+                        .actions
+                        .iter()
+                        .map(|(label, action)| {
+                            let button =
+                                Button::new(label).ghost().small().text_color(c.accent_text);
+                            (button.natural_width(ui), label, action)
+                        })
+                        .collect();
+                    let action_w = actions.iter().map(|(w, _, _)| w + 4.0).sum::<f32>()
+                        + if actions.is_empty() { 0.0 } else { 12.0 - 4.0 };
+                    let full_w = width - left_pad - 12.0 - 32.0 - 9.0;
+                    // Buttons that would leave the text too narrow (a saved
+                    // file's two, GEL-267) go in a row below it.
+                    let below = full_w - action_w < TEXT_MIN;
+                    let text_w = if below { full_w } else { full_w - action_w };
                     let block = Block::wrapped(ui, &toast.text, text::BODY, c.text, text_w);
                     // The 32px close button overhangs by 6px top and bottom.
-                    let height = block.height().max(32.0 - 12.0) + 24.0 + 2.0;
+                    let text_h = block.height().max(32.0 - 12.0);
+                    let height = text_h + 24.0 + 2.0 + if below { 32.0 } else { 0.0 };
                     let rect = Rect::from_min_max(pos2(right - width, y - height), pos2(right, y));
+                    // The text's and the close button's middle; the buttons'
+                    // row is under it.
+                    let middle = if below {
+                        rect.top() + 1.0 + 12.0 + text_h / 2.0
+                    } else {
+                        rect.center().y
+                    };
                     let painter = ui.painter();
                     painter.add(theme.shadow_2.as_shape(rect, corner(theme.radius.lg)));
                     painter.rect(
@@ -454,17 +506,14 @@ impl Toasts {
                         icons::paint(
                             painter,
                             Icon::Warning,
-                            Pos2::new(rect.left() + 15.0, rect.center().y - 8.0),
+                            Pos2::new(rect.left() + 15.0, middle - 8.0),
                             16.0,
                             c.danger,
                         );
                     }
                     block.paint(
                         painter,
-                        Pos2::new(
-                            rect.left() + left_pad,
-                            rect.center().y - block.height() / 2.0,
-                        ),
+                        Pos2::new(rect.left() + left_pad, middle - block.height() / 2.0),
                     );
                     // role="status": the message is read out (and found by tests).
                     let card = ui.interact(
@@ -485,7 +534,7 @@ impl Toasts {
                     ui.ctx()
                         .accesskit_node_builder(card.id, |node| node.set_live(live));
                     let close = Rect::from_min_size(
-                        pos2(rect.right() - 9.0 - 32.0, rect.center().y - 16.0),
+                        pos2(rect.right() - 9.0 - 32.0, middle - 16.0),
                         Vec2::splat(32.0),
                     );
                     let button = ui.add(
@@ -498,11 +547,14 @@ impl Toasts {
                     }
                     let mut hover = button.hovered();
                     let mut focus = button.has_focus();
-                    if let Some((w, label, action)) = action {
-                        let at = Rect::from_min_size(
-                            pos2(close.left() - 12.0 - w, rect.center().y - 16.0),
-                            Vec2::new(w, 32.0),
-                        );
+                    let (mut x, row) = if below {
+                        (close.right(), rect.bottom() - 1.0 - 8.0 - 32.0)
+                    } else {
+                        (close.left() - 12.0, middle - 16.0)
+                    };
+                    for (w, label, action) in actions.into_iter().rev() {
+                        let at = Rect::from_min_size(pos2(x - w, row), Vec2::new(w, 32.0));
+                        x -= w + 4.0;
                         let mut slot = ui.new_child(egui::UiBuilder::new().max_rect(at));
                         let pressed = slot.add(
                             Button::new(label)
@@ -521,6 +573,12 @@ impl Toasts {
                                 Action::Undo(undo) => acted = Some(Acted::Undo(undo.clone())),
                                 Action::Copy(reference) => {
                                     copy = Some((reference.clone(), toast.text.clone()));
+                                }
+                                Action::OpenFile(path) => {
+                                    crate::platform::open_file(&ctx, path);
+                                }
+                                Action::ShowFile(path) => {
+                                    crate::platform::show_in_folder(&ctx, path);
                                 }
                             }
                             closed = Some(toast.id);
@@ -687,6 +745,68 @@ mod tests {
         harness.run_steps(2);
         assert_eq!(opened.borrow().as_deref(), Some("/settings/feedback"));
         assert_eq!(toasts.borrow().texts(), ["Danke!"]);
+    }
+
+    /// The toasts of `ctx`'s queued notices, drawn.
+    fn queued(toasts: &std::cell::RefCell<Toasts>) -> egui_kittest::Harness<'_> {
+        egui_kittest::Harness::builder()
+            .with_size(egui::vec2(800.0, 400.0))
+            .with_step_dt(0.1)
+            .build_ui(|ui| {
+                crate::fonts::install(ui.ctx());
+                crate::theme::set(ui.ctx(), Theme::dark());
+                let mut toasts = toasts.borrow_mut();
+                toasts.take_queued(ui.ctx());
+                toasts.show(ui, true);
+            })
+    }
+
+    /// GEL-267: a saved document's toast opens it and shows it in its
+    /// folder; each button closes the toast.
+    #[test]
+    fn a_saved_file_opens_or_shows_its_folder() {
+        use crate::platform::files::{Notice, notice};
+        use egui_kittest::kittest::Queryable as _;
+        let opened = crate::platform::open_testing::Recording::start();
+        let toasts = std::cell::RefCell::new(Toasts::default());
+        let mut harness = queued(&toasts);
+        let path = crate::platform::open_testing::lena("Downloads/bericht.pdf");
+        let shown = path.display().to_string();
+        notice(&harness.ctx, Notice::Saved(path.clone()));
+        harness.run_steps(2);
+        harness.get_by_label(&format!("Gespeichert unter {shown}."));
+        harness.get_by_label("Öffnen").click();
+        harness.run_steps(2);
+        assert_eq!(opened.opened(), std::slice::from_ref(&shown));
+        assert!(toasts.borrow().texts().is_empty());
+        notice(&harness.ctx, Notice::Saved(path));
+        harness.run_steps(2);
+        harness.get_by_label("Ordner öffnen").click();
+        harness.run_steps(2);
+        assert_eq!(opened.opened(), [shown.clone(), format!("show {shown}")]);
+        assert!(toasts.borrow().texts().is_empty());
+    }
+
+    /// A saved program, script or launcher is not opened from its toast:
+    /// only its folder is offered. The toast stays as long as an error.
+    #[test]
+    fn a_saved_program_only_shows_its_folder() {
+        use crate::platform::files::{Notice, notice};
+        use egui_kittest::kittest::Queryable as _;
+        let toasts = std::cell::RefCell::new(Toasts::default());
+        let mut harness = queued(&toasts);
+        for name in ["setup.exe", "install.sh", "spiel.desktop"] {
+            let path = crate::platform::open_testing::lena("Downloads").join(name);
+            notice(&harness.ctx, Notice::Saved(path));
+        }
+        harness.run_steps(2);
+        assert_eq!(toasts.borrow().texts().len(), 3);
+        assert_eq!(harness.query_all_by_label("Ordner öffnen").count(), 3);
+        assert!(harness.query_by_label("Öffnen").is_none());
+        harness.run_steps(60);
+        assert_eq!(toasts.borrow().texts().len(), 3, "still there after 6 s");
+        harness.run_steps(50);
+        assert!(toasts.borrow().texts().is_empty());
     }
 
     /// GEL-195: a menu change's "Rückgängig" closes its toast and hands
@@ -1032,7 +1152,7 @@ mod tests {
             ["Auf dem Server ist etwas schiefgelaufen. Referenz: 9f2c41d07ab3e815"]
         );
         assert!(
-            matches!(&t.items[0].action, Some((_, Action::Copy(id))) if id == "9f2c41d07ab3e815")
+            matches!(&t.items[0].actions[..], [(_, Action::Copy(id))] if id == "9f2c41d07ab3e815")
         );
         t.api_error(&fault(401, "unauthenticated"));
         assert_eq!(t.texts().len(), 1);

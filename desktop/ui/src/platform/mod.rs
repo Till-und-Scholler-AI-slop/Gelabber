@@ -30,7 +30,7 @@ pub mod update;
 
 #[cfg(test)]
 pub(crate) use open::testing as open_testing;
-pub use open::{open_folder, open_link, open_url};
+pub use open::{open_file, open_folder, open_link, open_url, opens, show_in_folder};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

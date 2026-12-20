@@ -752,23 +752,19 @@ pub fn export_request_error(error: &ApiError) -> String {
 /// The outcome of "Herunterladen" as a toast, wherever the person is by
 /// then: saved, the server's or the connection's failure, or the file on
 /// this device that could not be written (as `files::save` words it).
-fn export_saved(ctx: &egui::Context, path: &str, result: Result<(), DownloadError>) {
+fn export_saved(ctx: &egui::Context, path: std::path::PathBuf, result: Result<(), DownloadError>) {
+    use crate::platform::files::{Notice, notice};
     match result {
-        Ok(()) => {
-            crate::platform::files::notice(ctx, gelabber_i18n::app::file_saved_to(path), false)
-        }
+        Ok(()) => notice(ctx, Notice::Saved(path)),
         Err(DownloadError::File(e)) => {
             tracing::warn!("export download: {e}");
-            crate::platform::files::notice(ctx, gelabber_i18n::app::file_not_saved(&e), true);
+            notice(ctx, Notice::Failed(gelabber_i18n::app::file_not_saved(&e)));
         }
         Err(DownloadError::Api(e)) => {
             tracing::warn!("export download: {e}");
             if let Some(text) = crate::toasts::error_text(&e) {
-                crate::platform::files::notice(
-                    ctx,
-                    gelabber_i18n::chat::attachment_download_failed(&text),
-                    true,
-                );
+                let text = gelabber_i18n::chat::attachment_download_failed(&text);
+                notice(ctx, Notice::Failed(text));
             }
         }
     }
@@ -885,9 +881,9 @@ fn download(ctx: &egui::Context, app: &AppCtx, export: &ExportStatus) {
         gelabber_i18n::chat::attachment_save_title(),
         &name,
         move |path| {
-            let shown = path.display().to_string();
+            let saved = path.clone();
             client.download_export(path, move |result| {
-                export_saved(&toast, &shown, result);
+                export_saved(&toast, saved, result);
             });
         },
     );
@@ -2374,6 +2370,7 @@ mod drawn {
                 zenity: String::new(),
                 kdialog: String::new(),
                 downloads: Some(dir.clone()),
+                start: None,
             },
         );
         wait_for_label(&mut h, "Bereit bis 18. November 2036, 46,0 MB.");
@@ -2412,6 +2409,7 @@ mod drawn {
                 zenity: String::new(),
                 kdialog: String::new(),
                 downloads: Some(dir.clone()),
+                start: None,
             },
         );
         wait_for_label(&mut h, "Bereit bis 18. November 2036, 46,0 MB.");

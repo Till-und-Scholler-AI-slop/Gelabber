@@ -96,6 +96,9 @@ pub struct ComposerState {
     /// keyboard going to the emoji picker, so picks with Shift land there.
     kept_caret: Option<usize>,
     recorder: RecorderBar,
+    /// A paste came with Strg (⌘) or Shift held and its V or Insert is not
+    /// let go yet: that key's release pastes nothing more.
+    chord_pasted: bool,
 }
 
 impl ComposerState {
@@ -879,6 +882,21 @@ pub fn show(
     let focused = ui.memory(|m| m.has_focus(edit_id));
     // Esc drops egui's focus before the frame runs; it was ours.
     let had_focus = focused || ui.memory(|m| m.had_focus_last_frame(edit_id));
+    // Files copied in a file manager, before the field types their paths
+    // (GEL-267); without any the paste goes on as before.
+    let mut pasted = Vec::new();
+    if had_focus && input.can_send_files {
+        let paste = ui.input(|i| pastes(&i.events, i.modifiers, &mut state.chord_pasted));
+        if paste {
+            pasted = super::clipboard::copied_files(ui.ctx());
+        }
+        if !pasted.is_empty() {
+            ui.input_mut(|i| {
+                i.events
+                    .retain(|e| !matches!(e, egui::Event::Paste(_) | egui::Event::PasteImage(_)));
+            });
+        }
+    }
     // `.ui-field-shell` (#561): the field tokens, its radius plus the row's
     // 4px padding so the buttons inside sit concentric, the flush ring.
     let f = theme.field;
@@ -1060,7 +1078,13 @@ pub fn show(
                 note = format!("{note} · {}", texts::attachment_spoiler());
             }
             let size = Block::single(ui, &note, TextStyle::new(11.0, 400.0, 1.5), c.muted);
-            let w = (8.0 + name.width().max(size.width()) + 10.0 + 2.0 * (4.0 + 26.0) + 12.0)
+            let w = (8.0
+                + THUMB
+                + 10.0
+                + name.width().max(size.width())
+                + 10.0
+                + 2.0 * (4.0 + 26.0)
+                + 12.0)
                 .min(260.0)
                 .min(field.width() - 22.0);
             if x > field.left() + 11.0 && x + w > field.right() - 11.0 {
@@ -1075,9 +1099,12 @@ pub fn show(
                 Vec2::splat(26.0),
             );
             let edit = close.translate(vec2(-26.0 - 4.0, 0.0));
+            let tile = Rect::from_min_size(r.min + Vec2::splat(8.0), Vec2::splat(THUMB));
+            paint_thumb(ui, file, tile);
             let clip = ui.painter().with_clip_rect(r.with_max_x(edit.left() - 4.0));
-            name.paint(&clip, pos2(r.left() + 8.0, r.top() + 8.0));
-            size.paint(&clip, pos2(r.left() + 8.0, r.top() + 8.0 + 19.5));
+            let text = tile.right() + 10.0;
+            name.paint(&clip, pos2(text, r.top() + 8.0));
+            size.paint(&clip, pos2(text, r.top() + 8.0 + 19.5));
             let label = texts::composer_edit_file_label(&file.filename);
             let id = edit_id.with(("edit", i));
             if chip_button(
@@ -1676,6 +1703,7 @@ pub fn show(
             state.focus = true;
         }
     }
+    sources.extend(pasted.into_iter().map(files::Source::Path));
     if input.can_send_files {
         // A picture pasted into the draft (`pastedFiles`).
         if had_focus {
@@ -1716,6 +1744,40 @@ pub fn show(
         ui.ctx().request_repaint();
     }
     actions
+}
+
+/// Whether `events` paste: a paste event, or Strg+V (⌘V, on Windows also
+/// Shift+Insert) let go without one. egui-winit swallows the chord's press
+/// and sends nothing for it when the clipboard holds neither text nor a
+/// picture, as when Windows Explorer copied files. `chord_pasted` keeps a
+/// paste made with the chord until its key is let go, so it is not read
+/// twice; one from the field's menu does not count.
+fn pastes(events: &[egui::Event], modifiers: egui::Modifiers, chord_pasted: &mut bool) -> bool {
+    use egui::{Event, Key};
+    let mut pastes = false;
+    for event in events {
+        match event {
+            Event::Paste(_) | Event::PasteImage(_) => {
+                pastes = true;
+                *chord_pasted |= modifiers.command || modifiers.shift;
+            }
+            Event::Key {
+                key: key @ (Key::V | Key::Insert),
+                pressed: false,
+                modifiers,
+                ..
+            } => {
+                let chord = match key {
+                    Key::V => modifiers.command_only(),
+                    _ => cfg!(windows) && modifiers.shift_only(),
+                };
+                pastes |= chord && !*chord_pasted;
+                *chord_pasted = false;
+            }
+            _ => {}
+        }
+    }
+    pastes
 }
 
 /// The GIF that goes with the text, as a chip at `min` at most `width`
@@ -1768,6 +1830,31 @@ fn gif_chip(
     );
     Tooltip::new(texts::composer_remove_gif()).on_hover(&resp, Side::Above);
     resp.clicked()
+}
+
+/// The side of a chip's thumbnail or type icon.
+const THUMB: f32 = 40.0;
+
+/// A file to attach's thumbnail in `tile`, or the icon of its type on a
+/// quiet tile (GEL-267).
+fn paint_thumb(ui: &Ui, file: &OutgoingFile, tile: Rect) {
+    let c = Theme::of(ui.ctx()).c;
+    match super::thumbs::thumb(ui.ctx(), file) {
+        super::thumbs::Thumb::Picture(texture) => {
+            let uv = crate::images::cover_uv(texture.resolution_vec2(), tile.size());
+            ui.painter().add(
+                egui::epaint::RectShape::filled(tile, corner(5.0), Color32::WHITE)
+                    .with_texture(texture.id(), uv),
+            );
+        }
+        super::thumbs::Thumb::Pending => {
+            ui.painter().rect_filled(tile, corner(5.0), c.hover);
+        }
+        super::thumbs::Thumb::Icon(icon) => {
+            ui.painter().rect_filled(tile, corner(5.0), c.hover);
+            icons::paint_centered(ui.painter(), icon, tile, 18.0, c.muted);
+        }
+    }
 }
 
 /// A round button of an attached file's chip; whether it was clicked.
@@ -2502,6 +2589,35 @@ mod tests {
         assert!(state.borrow().chip_rows > 1);
     }
 
+    /// GEL-267: a dropped picture's chip shows its thumbnail.
+    #[test]
+    fn a_dropped_pictures_chip_shows_its_thumbnail() {
+        let members: Vec<Member> = Vec::new();
+        let state = std::cell::RefCell::new(ComposerState::default());
+        let mut harness = composer(&state, &members);
+        harness.run_steps(2);
+        let dir = temp_dir("thumb");
+        std::fs::write(dir.join("hund.png"), crate::images::tests::png(120, 90)).expect("write");
+        harness
+            .input_mut()
+            .dropped_files
+            .push(std::sync::Arc::new(Dropped(dir.join("hund.png"))));
+        harness.step();
+        loaded(&mut harness, &state);
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = state.borrow().files[0].clone();
+        let super::super::thumbs::Thumb::Picture(texture) =
+            super::super::thumbs::tests::settled(&harness.ctx, &file)
+        else {
+            panic!("no thumbnail");
+        };
+        harness.run_steps(2);
+        let painted = harness.output().shapes.iter().any(
+            |s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill_texture_id() == texture.id()),
+        );
+        assert!(painted, "the chip does not show the thumbnail");
+    }
+
     const NOTE_TEXT: &str = "setup.exe ist leer.";
 
     fn with_note(state: &std::cell::RefCell<ComposerState>) {
@@ -2765,6 +2881,93 @@ mod tests {
         loaded(&mut harness, &state);
         assert_eq!(state.borrow().files.len(), 1);
         assert_eq!(state.borrow().draft, "Hallo Welt");
+    }
+
+    /// The files `copied` names, as a file manager put them on the
+    /// clipboard: a text file and a folder.
+    fn copied(harness: &egui_kittest::Harness<'_>) -> std::path::PathBuf {
+        let dir = temp_dir("copied");
+        std::fs::write(dir.join("bericht.txt"), b"Sonne").expect("write");
+        std::fs::create_dir_all(dir.join("Fotos")).expect("folder");
+        super::super::clipboard::set_file_reader(&harness.ctx, |_| {
+            let dir = temp_dir("copied");
+            vec![dir.join("bericht.txt"), dir.join("Fotos")]
+        });
+        dir
+    }
+
+    /// GEL-267: Strg+V with files copied in a file manager attaches them,
+    /// not their paths, and names the folder it leaves out; letting go of
+    /// the keys reads the clipboard no second time.
+    #[test]
+    fn a_paste_attaches_files_copied_in_a_file_manager() {
+        let members: Vec<Member> = Vec::new();
+        let state = focused();
+        let mut harness = composer(&state, &members);
+        harness.run_steps(2);
+        let dir = copied(&harness);
+        harness.event(egui::Event::ModifiersChanged(egui::Modifiers::COMMAND));
+        harness.event(egui::Event::Paste(format!(
+            "file://{}\nfile://{}",
+            dir.join("bericht.txt").display(),
+            dir.join("Fotos").display()
+        )));
+        harness.step();
+        harness.event(egui::Event::Key {
+            key: egui::Key::V,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        });
+        harness.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+        harness.run_steps(2);
+        loaded(&mut harness, &state);
+        let _ = std::fs::remove_dir_all(&dir);
+        harness.get_by_label("Ordner können nicht angehängt werden. Häng die Dateien darin an.");
+        let state = state.borrow();
+        let names: Vec<&str> = state.files.iter().map(|f| f.filename.as_str()).collect();
+        assert_eq!(names, ["bericht.txt"]);
+        assert_eq!(state.draft, "");
+    }
+
+    /// Without files on the clipboard a paste types its text, as before.
+    #[test]
+    fn without_copied_files_a_paste_types_its_text() {
+        let members: Vec<Member> = Vec::new();
+        let state = focused();
+        let mut harness = composer(&state, &members);
+        harness.run_steps(2);
+        super::super::clipboard::set_file_reader(&harness.ctx, |_| Vec::new());
+        harness.event(egui::Event::Paste("Guten Tag".into()));
+        harness.run_steps(2);
+        assert_eq!(state.borrow().draft, "Guten Tag");
+        assert!(state.borrow().loading.is_empty());
+        assert!(state.borrow().files.is_empty());
+    }
+
+    /// Windows Explorer copies files without text or a picture: egui sends
+    /// no paste for Strg+V, and letting go of V reads the files.
+    #[test]
+    fn strg_v_without_a_paste_event_attaches_the_copied_files() {
+        let members: Vec<Member> = Vec::new();
+        let state = focused();
+        let mut harness = composer(&state, &members);
+        harness.run_steps(2);
+        let dir = copied(&harness);
+        harness.event(egui::Event::Key {
+            key: egui::Key::V,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        });
+        harness.run_steps(2);
+        loaded(&mut harness, &state);
+        let _ = std::fs::remove_dir_all(&dir);
+        let state = state.borrow();
+        let names: Vec<&str> = state.files.iter().map(|f| f.filename.as_str()).collect();
+        assert_eq!(names, ["bericht.txt"]);
     }
 
     /// Esc closes the menu alone; the reply stays until the next one, and
