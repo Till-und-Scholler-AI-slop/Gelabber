@@ -952,7 +952,7 @@ deadline `MEDIA_REQUEST_DEADLINE_MS = 10 000` → local `request_timeout`
 
 | op | Exact request | `data` of result | Server notes | Ref |
 |---|---|---|---|---|
-| `j` | `{"op":"j","id":1,"tk":"<ticket>","v":4}` | `{"c":"<chan>","u":"<user>","v":4,"generation":"<uuid>","routerRtpCapabilities":{…}}` | `v ≠ 4` → `update_required` (terminal) before the ticket is consumed; bad/used/expired ticket → `unauthorized` (terminal); second `j` → `bad_request`; room at 256 peers → `unavailable` with `detail` `room_full`; user at 8 peers across all rooms → `unavailable` with `detail` `too_many_devices` | `ws.rs:296-364`, `sfu/mod.rs:691-697` |
+| `j` | `{"op":"j","id":1,"tk":"<ticket>","v":4}` | `{"c":"<chan>","u":"<user>","v":4,"generation":"<uuid>","hideCameras":true,"routerRtpCapabilities":{…}}` (`hideCameras`: takes `w` with `k:"v"`, GEL-180; absent before v0.25) | `v ≠ 4` → `update_required` (terminal) before the ticket is consumed; bad/used/expired ticket → `unauthorized` (terminal); second `j` → `bad_request`; room at 256 peers → `unavailable` with `detail` `room_full`; user at 8 peers across all rooms → `unavailable` with `detail` `too_many_devices` | `ws.rs:296-364`, `sfu/mod.rs:691-697` |
 | `capabilities` | `{"op":"capabilities","id":2,"rtp":<RtpCapabilities>}` | `{"codecs":{"video":["video/vp8",…],"revision":3}}` | once per peer (second → `bad_request`); ≤64 codecs, ≤32 header exts; triggers consumer attach | `rpc.rs:34-53` |
 | `transport` | `{"op":"transport","id":3,"direction":"recv"}` (or `"send"`) | `{"id":"<transportId>","iceParameters":{…},"iceCandidates":[…],"dtlsParameters":{…}}` | one per direction (second → `bad_request`); recv creation triggers attach | `rpc.rs:54-100` |
 | `connect` | `{"op":"connect","id":4,"transportId":"…","dtls":<DtlsParameters>}` | `{}` | | `rpc.rs:101-117` |
@@ -967,9 +967,10 @@ deadline `MEDIA_REQUEST_DEADLINE_MS = 10 000` → local `request_timeout`
 | `consumerReady` | `{"op":"consumerReady","id":11,"consumerId":"…","generation":"<uuid>"}` | `{}` | resumes the consumer; server then emits `consumerState` | `rpc.rs:197-236` |
 | `consumerFailed` | `{"op":"consumerFailed","id":12,"consumerId":"…","generation":"<uuid>"}` | `{}` | server removes it and retries attach within a failure budget per producer | `rpc.rs:237-267` |
 | `w` | `{"op":"w","id":13,"u":"<ownerUserId>","k":"s","on":true}` | `{}` | watch someone's Live: screen + screen audio consumers are only created for watched owners; ≤64 watches; own id → `forbidden` | `rpc.rs:268-271`, `sfu/attach.rs:336-398`, `sfu/mod.rs:50` |
+| `w` with `k:"v"` | `{"op":"w","id":14,"u":"<ownerUserId>","k":"v","on":false}` | `{}` | GEL-180: `on:false` hides that owner's camera from this seat, `on:true` shows it again (the default). Hiding closes a running consumer (`consumerClosed`) and holds for cameras that start later and for owners not in the room yet; showing attaches a new consumer. Nobody else is told, and the gateway's `sig` `w` does not take it. ≤256 hidden owners, apart from the 64 watches, the 257th → `bad_request`; own id → `forbidden`. A new seat hides nobody: clients send it right after every `j`, before `capabilities`, so no hidden camera arrives. Only where the `j` result says `hideCameras`: a v0.24 media service refuses the frame | `sfu/attach.rs` `show_camera` |
 | `l` | `{"op":"l","id":15}` | `{}` | leave room; socket stays, new 10 s join deadline | `rpc.rs:275-278`, `ws.rs:318-321` |
 
-Mic (`a`) and camera (`v`) are consumed automatically by every other peer; no watch needed.
+Mic (`a`) and camera (`v`) are consumed automatically by every other peer; no watch needed. A camera this seat hid (`w` with `k:"v"`) is not.
 
 ### 8.5 Server → client events
 

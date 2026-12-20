@@ -46,6 +46,7 @@ impl Peer {
         let response = peer.rpc(json!({"op":"j","v":4,"tk":code})).await;
         assert_eq!(response["op"], "result", "join: {response}");
         assert_eq!(response["data"]["v"], 4);
+        assert_eq!(response["data"]["hideCameras"], true);
         peer.capabilities = response["data"]["routerRtpCapabilities"].clone();
         assert!(
             peer.capabilities["codecs"]

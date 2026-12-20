@@ -300,7 +300,9 @@ impl Sfu {
         {
             let mut data = room.data.lock().await;
             let p = data.peers.get_mut(&id).ok_or(SfuError::Revoked)?;
+            // Hidden while the consumer was being created.
             if !sub.valid()
+                || hides(p, &sub.publication)
                 || !p
                     .transports
                     .get(&false)
@@ -342,7 +344,6 @@ impl Sfu {
         room: &Arc<Room>,
         peer: &Arc<Peer>,
         user: Uuid,
-        kind: WatchKind,
         on: bool,
     ) -> Result<(), SfuError> {
         if user.is_nil() || user == peer.authority.claim.u {
@@ -351,15 +352,14 @@ impl Sfu {
         let stopped = {
             let mut data = room.data.lock().await;
             let p = data.peers.get_mut(&peer.id).ok_or(SfuError::Revoked)?;
-            let key = (user, kind);
             if on {
-                if p.watches.len() >= WATCH_LIMIT && !p.watches.contains_key(&key) {
+                if p.watches.len() >= WATCH_LIMIT && !p.watches.contains_key(&user) {
                     return Err(SfuError::BadAnnounce);
                 }
-                p.watches.entry(key).or_insert_with(Grant::new);
+                p.watches.entry(user).or_insert_with(Grant::new);
                 Vec::new()
             } else {
-                if let Some(g) = p.watches.remove(&key) {
+                if let Some(g) = p.watches.remove(&user) {
                     g.stop()
                 }
                 p.consumers
@@ -378,6 +378,54 @@ impl Sfu {
         }
         Ok(())
     }
+    /// GEL-180: whether this viewer receives `user`'s camera. Nobody else
+    /// hears of it. It holds for the seat, also for a camera that starts
+    /// later and for an owner who is not in the room yet.
+    pub(super) async fn show_camera(
+        self: &Arc<Self>,
+        channel: Uuid,
+        room: &Arc<Room>,
+        peer: &Arc<Peer>,
+        user: Uuid,
+        on: bool,
+    ) -> Result<(), SfuError> {
+        if user.is_nil() || user == peer.authority.claim.u {
+            return Err(SfuError::Forbidden);
+        }
+        let stopped: Vec<_> = {
+            let mut data = room.data.lock().await;
+            let p = data.peers.get_mut(&peer.id).ok_or(SfuError::Revoked)?;
+            if on {
+                p.hidden_cameras.remove(&user);
+                Vec::new()
+            } else {
+                if p.hidden_cameras.len() >= HIDDEN_CAMERA_LIMIT
+                    && !p.hidden_cameras.contains(&user)
+                {
+                    return Err(SfuError::BadAnnounce);
+                }
+                p.hidden_cameras.insert(user);
+                p.consumers
+                    .values()
+                    .filter(|s| hides(p, &s.publication))
+                    .cloned()
+                    .collect()
+            }
+        };
+        self.confirmed_stop_resources(&[], &stopped).await;
+        for sub in stopped {
+            self.forget_consumer(room, &sub).await;
+        }
+        if on {
+            self.schedule_attach(channel, peer.id).await
+        }
+        Ok(())
+    }
+}
+
+/// `pubn` is a camera this viewer hid (GEL-180).
+fn hides(peer: &PeerData, pubn: &Publication) -> bool {
+    pubn.kind == SourceKind::Camera && peer.hidden_cameras.contains(&pubn.peer.authority.claim.u)
 }
 
 pub(super) fn receives(
@@ -395,10 +443,11 @@ pub(super) fn receives(
         return Err(SfuError::Forbidden);
     }
     match pubn.kind {
+        SourceKind::Camera if hides(peer, pubn) => Err(SfuError::Forbidden),
         SourceKind::Mic | SourceKind::Camera => Ok(None),
         SourceKind::Screen | SourceKind::ScreenAudio => peer
             .watches
-            .get(&(owner, WatchKind::Screen))
+            .get(&owner)
             .filter(|g| g.valid())
             .cloned()
             .map(Some)

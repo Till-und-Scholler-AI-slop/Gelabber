@@ -43,15 +43,12 @@ impl SourceKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum WatchKind {
+    /// A Live: received only while watched.
     #[serde(rename = "s")]
     Screen,
-}
-impl WatchKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Screen => "s",
-        }
-    }
+    /// A camera: received unless hidden (GEL-180).
+    #[serde(rename = "v")]
+    Camera,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
