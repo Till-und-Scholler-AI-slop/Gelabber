@@ -28,7 +28,7 @@ import {
 } from "./settings.ts";
 import { callVoicePolicy, mayGoLive } from "./voicePolicy.ts";
 import { useVoice } from "./voiceStore.ts";
-import { bindSourceAudio, setSourceAudio } from "./localSourceAudio.ts";
+import { setSourceAudio, takeSourceAudio } from "./localSourceAudio.ts";
 import {
   applySendBitrate,
   captureEpoch,
@@ -171,7 +171,9 @@ function reportProfileFallback(): void {
   voice.deps?.onError?.(new Error(streamProfileFallback()));
 }
 
-async function captureScreen(): Promise<MediaStream> {
+/** The screen, window or tab the person picks. The stream is stopped with
+ * the Live while it is in `pendingDisplayStreams`; the caller takes it out. */
+export async function captureScreen(): Promise<MediaStream> {
   const ladder = videoConstraintLadder(
     "screen",
     useMediaSettings.getState().screenProfile,
@@ -412,11 +414,13 @@ function endedListener(stream: MediaStream, kind: LocalVideo): () => void {
       if (failure) cameraOffForBackground(failure);
       else stopLocalVideo("v");
     }
-    if (kind === "s" && state.sharing) stopLocalVideo("s");
+    // The end of a source the Live no longer shows does not end the Live.
+    if (kind === "s" && state.sharing && voice.screenStream === stream)
+      stopLocalVideo("s");
   };
 }
 
-function bindEnded(stream: MediaStream, kind: LocalVideo): void {
+export function bindEnded(stream: MediaStream, kind: LocalVideo): void {
   const onEnded = endedListener(stream, kind);
   for (const track of stream.getVideoTracks()) {
     track.addEventListener("ended", onEnded);
@@ -447,7 +451,7 @@ function cameraUnavailable(error: unknown): boolean {
 
 /** A display capture the user called off: a browser's picker answers that
  * with `NotAllowedError`. Everything else is a capture that could not start. */
-function displayCancelled(error: unknown): boolean {
+export function displayCancelled(error: unknown): boolean {
   return (error as { name?: unknown } | null)?.name === "NotAllowedError";
 }
 
@@ -542,17 +546,7 @@ export async function startLocalVideo(
     return;
   }
   const self = currentUserId();
-  if (kind === "s") {
-    const sound = voice.displaySound.get(stream);
-    if (!sharesSourceAudio()) {
-      // Switched off while the picker or the capture was still busy.
-      stream.getAudioTracks().forEach((track) => track.stop());
-      setSourceAudio("off");
-    } else if (hasLiveTrack(stream, "audio")) setSourceAudio("sharing");
-    else if (sound?.asked) setSourceAudio("unavailable");
-    else setSourceAudio("off");
-    for (const track of stream.getAudioTracks()) bindSourceAudio(stream, track);
-  }
+  if (kind === "s") setSourceAudio(takeSourceAudio(stream));
   bindEnded(stream, kind);
   // On air from here: the picker or prompt has answered with a live capture.
   const before = useVoice.getState();
@@ -626,6 +620,42 @@ export function stopLocalVideo(kind: LocalVideo): void {
   noteStream(kind, false);
 }
 
+/** Sends the sound of the Live's source `stream` under the picture that is
+ * sent, unless another source took its place meanwhile. `current`: the Live
+ * still runs on `connection`. */
+export async function publishSound(
+  connection: MediaConnection,
+  stream: MediaStream,
+  current: () => boolean,
+): Promise<void> {
+  const audio = stream
+    .getAudioTracks()
+    .find((track) => track.readyState !== "ended");
+  const picture = connection.sender("s");
+  if (!audio || !picture || voice.screenStream !== stream) return;
+  const sender = await connection.publish({
+    kind: "sa",
+    track: audio,
+    streamId: stream.id,
+    epoch: captureEpoch(stream),
+    parent: picture.producerId,
+  });
+  const close = async () => {
+    // This producer only, never a newer sound.
+    if (connection.sender("sa") === sender)
+      await connection.closeSource("sa", sender.producerId).catch(() => {});
+  };
+  if (!current()) return close();
+  // The switch to another source decides about the sound.
+  if (voice.screenStream !== stream) return;
+  // Switched off, or gone, while the publish was under way: the room has
+  // been told so.
+  if (audio.readyState === "ended") return close();
+  const self = currentUserId();
+  if (self) setPub(self, "sa", true);
+  sendPub("sa", true);
+}
+
 export async function publishLocal(
   kind: LocalVideo,
   stream: MediaStream,
@@ -662,38 +692,7 @@ export async function publishLocal(
     const self = currentUserId();
     if (self) setPub(self, kind, true);
     sendPub(kind, true);
-    if (kind === "s") {
-      const audio = stream
-        .getAudioTracks()
-        .find((track) => track.readyState !== "ended");
-      if (audio) {
-        const audioSender = await connection.publish({
-          kind: "sa",
-          track: audio,
-          streamId: stream.id,
-          epoch: uuid,
-          parent: sender.producerId,
-        });
-        if (!current()) {
-          if (connection.sender("sa") === audioSender)
-            await connection
-              .closeSource("sa", audioSender.producerId)
-              .catch(() => {});
-          return;
-        }
-        if (audio.readyState === "ended") {
-          // Switched off, or gone, while the publish was under way: the room
-          // has been told so. Close this producer only, never a newer sound.
-          if (connection.sender("sa") === audioSender)
-            await connection
-              .closeSource("sa", audioSender.producerId)
-              .catch(() => {});
-        } else {
-          if (self) setPub(self, "sa", true);
-          sendPub("sa", true);
-        }
-      }
-    }
+    if (kind === "s") await publishSound(connection, stream, current);
     if (current()) {
       await voice.videoBudget.enqueue(connection);
       await applySendBitrate();

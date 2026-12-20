@@ -105,6 +105,10 @@ export type MediaConnectionOptions = {
 export interface MediaConnection {
   start(capabilities: RtpCapabilities): Promise<void>;
   publish(publication: MediaPublication): Promise<MediaSender>;
+  /** Sends `track` in place of the running one of `kind`, under the same
+   * producer and in the same codec: receivers notice only the new picture or
+   * sound. `false` when nothing of `kind` is sent. */
+  replaceTrack(kind: TrackKind, track: MediaStreamTrack): Promise<boolean>;
   closeSource(kind: TrackKind, expectedProducerId?: string): Promise<void>;
   setSourcePaused(kind: TrackKind, paused: boolean): Promise<void>;
   /** Whether the Live keeps text sharp (GEL-32): the server then holds its
@@ -520,6 +524,33 @@ export class MediasoupConnection implements MediaConnection {
     )
       throw new MediaError("live_recovery_timeout");
   }
+  private async replaceNow(
+    held: Publication,
+    input: MediaPublication,
+  ): Promise<void> {
+    if (held.producer.track !== input.track)
+      await this.sdk(
+        () => held.producer.replaceTrack({ track: input.track }),
+        "send",
+        true,
+        undefined,
+        input.deadlineEpochMs ?? this.sendDeadlineEpochMs,
+      );
+    this.checkPublication(input);
+    held.input = {
+      ...input,
+      deadlineEpochMs: undefined,
+      isCurrent: undefined,
+    };
+    emitMediaHook("gelabber:media-producer", {
+      producerId: held.producer.id,
+      k: input.kind,
+      epoch: input.epoch,
+      track: held.producer.track,
+      sender: held.producer.rtpSender,
+      encodings: held.producer.rtpParameters.encodings,
+    });
+  }
   private async publishNow(input: MediaPublication): Promise<MediaSender> {
     this.checkPublication(input);
     const device = this.device;
@@ -553,28 +584,7 @@ export class MediasoupConnection implements MediaConnection {
       previous.input.epoch === input.epoch &&
       previous.input.parent === input.parent
     ) {
-      if (previous.producer.track !== input.track)
-        await this.sdk(
-          () => previous!.producer.replaceTrack({ track: input.track }),
-          "send",
-          true,
-          undefined,
-          input.deadlineEpochMs ?? this.sendDeadlineEpochMs,
-        );
-      this.checkPublication(input);
-      previous.input = {
-        ...input,
-        deadlineEpochMs: undefined,
-        isCurrent: undefined,
-      };
-      emitMediaHook("gelabber:media-producer", {
-        producerId: previous.producer.id,
-        k: input.kind,
-        epoch: input.epoch,
-        track: previous.producer.track,
-        sender: previous.producer.rtpSender,
-        encodings: previous.producer.rtpParameters.encodings,
-      });
+      await this.replaceNow(previous, input);
       await this.pauseNow(input.kind, input.paused ?? false);
       return previous.sender;
     }
@@ -944,6 +954,14 @@ export class MediasoupConnection implements MediaConnection {
       return;
     }
     if (this.publications.get("s") === held) held.sharp = sharp;
+  }
+  replaceTrack(kind: TrackKind, track: MediaStreamTrack): Promise<boolean> {
+    return this.serialize(kind, async () => {
+      const held = this.publications.get(kind);
+      if (!held) return false;
+      await this.replaceNow(held, { ...held.input, track });
+      return true;
+    });
   }
   closeSource(kind: TrackKind, expectedProducerId?: string): Promise<void> {
     return this.serialize(kind, async () => {

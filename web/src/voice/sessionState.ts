@@ -53,6 +53,9 @@ export type VoiceDeps = {
   getDisplayMedia: (
     constraints: MediaStreamConstraints,
   ) => Promise<MediaStream>;
+  /** Resolves once the capture has delivered a picture, rejects when none
+   * came. */
+  firstPicture?: (stream: MediaStream) => Promise<void>;
   fetchTicket?: (channelId: string) => Promise<{
     ticket: string;
     media_path: string;
@@ -134,7 +137,7 @@ export type VoiceSession = {
   seatStarting: number;
   videoBudget: VideoLimits;
   /** Each browser capture lifetime has one UUID, shared with its source
-   * audio. */
+   * audio. A Live keeps its UUID when it changes its source. */
   captureEpochs: WeakMap<MediaStream, string>;
 
   localStream: MediaStream | null;
@@ -178,8 +181,13 @@ export type VoiceSession = {
   screenEpoch: number;
   cameraProfileEpoch: number;
   screenProfileEpoch: number;
+  /** Bumped by every switch of the Live's source: the newest one counts. */
+  sourceSwitchEpoch: number;
+  sourceSwitches: Promise<void>;
   cameraCommitChain: Promise<void>;
   pendingCameraStreams: Set<MediaStream>;
+  /** Screen captures beside the Live's current one, which stop with it: one
+   * just picked, and one a switch replaces. */
   pendingDisplayStreams: Set<MediaStream>;
   /** Epoch of the start whose picker or camera prompt has not answered yet. */
   openCaptures: Map<LocalVideo, number>;
@@ -208,6 +216,7 @@ export const VOICE_EPOCHS = [
   "screenEpoch",
   "cameraProfileEpoch",
   "screenProfileEpoch",
+  "sourceSwitchEpoch",
 ] as const;
 
 export function createVoiceSession(previous?: VoiceSession): VoiceSession {
@@ -267,6 +276,8 @@ export function createVoiceSession(previous?: VoiceSession): VoiceSession {
     screenEpoch: 0,
     cameraProfileEpoch: 0,
     screenProfileEpoch: 0,
+    sourceSwitchEpoch: 0,
+    sourceSwitches: Promise.resolve(),
     cameraCommitChain: Promise.resolve(),
     pendingCameraStreams: new Set(),
     pendingDisplayStreams: new Set(),

@@ -39,6 +39,7 @@ import {
   LiveIcon,
   MicIcon,
   MicOffIcon,
+  ScreenIcon,
   SpeakerIcon,
   StopIcon,
 } from "./Icons.tsx";
@@ -56,6 +57,7 @@ import {
 } from "../voice/session.ts";
 import type { LiveSeat } from "../voice/voiceStore.ts";
 import { useCapabilities } from "../voice/capabilities.ts";
+import { switchLiveSource } from "../voice/liveSource.ts";
 import { micLockHint, useVoicePolicy } from "../voice/voicePolicy.ts";
 import { LiveWatchersPopover } from "../voice/LiveWatchers.tsx";
 import { useLiveWatchers, watchersTitle } from "../voice/useLiveWatchers.ts";
@@ -489,6 +491,7 @@ function LiveControl({
 }: LiveProps & { server?: ServerDetail }) {
   const t = useT(voice);
   const live = useVoice((s) => s.sharing);
+  const sourceRuns = useVoice((s) => Boolean(s.localScreen));
   const serverId = useVoice((s) => s.serverId) ?? "";
   const channelId = useVoice((s) => s.channelId) ?? "";
   const channelName = useVoice((s) => s.channelName) ?? t("call.voiceChannel");
@@ -595,6 +598,9 @@ function LiveControl({
           list={list}
           extra={
             <>
+              {capable.screen && sourceRuns ? (
+                <SwitchSourceButton onPress={close} />
+              ) : null}
               <KeepSharpSwitch role="switch" />
               {capable.appAudio ? <ShareSoundSwitch role="switch" /> : null}
             </>
@@ -727,6 +733,27 @@ export function LiveMenuItems({
       <KeepSharpSwitch role="menuitemcheckbox" />
       {capable.appAudio ? <ShareSoundSwitch role="menuitemcheckbox" /> : null}
     </div>
+  );
+}
+
+/** "Quelle wechseln" (GEL-212): the picker again, for another screen or
+ * window in the running Live. */
+function SwitchSourceButton({ onPress }: { onPress: () => void }) {
+  const t = useT(voice);
+  return (
+    <button
+      type="button"
+      className="voice-menu-item voice-watchers-source"
+      onClick={() => {
+        onPress();
+        void switchLiveSource();
+      }}
+    >
+      <ScreenIcon size={16} />
+      <span>
+        <strong>{t("live.switchSource")}</strong>
+      </span>
+    </button>
   );
 }
 
