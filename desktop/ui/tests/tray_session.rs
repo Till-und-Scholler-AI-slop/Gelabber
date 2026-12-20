@@ -1,7 +1,7 @@
 //! The tray in a desktop session: a private session bus with a
 //! StatusNotifierWatcher as KDE, waybar or the GNOME extension run one. The
 //! item registers, shows its title, tooltip and icon, follows the unread
-//! state, and its click and menu reach the app. Without a watcher there is
+//! state and the call, and its click and menu reach the app. Without a watcher there is
 //! no tray (and so no close-to-tray). Its own binary: it points the session
 //! bus of the whole process at the private one. Without dbus-daemon it is
 //! skipped, and fails in CI (`gelabber_testing::missing`).
@@ -13,6 +13,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
+use gelabber_ui::platform::call_control::{CallAction, Control, InCall, Lock};
 use gelabber_ui::platform::tray::{Event, Events, Tray, Unread};
 use zbus::blocking::{Connection, Proxy, connection};
 use zbus::zvariant::OwnedValue;
@@ -95,6 +96,38 @@ impl Watcher {
 
 type Pixmaps = Vec<(i32, i32, Vec<u8>)>;
 type ToolTip = (String, Pixmaps, String, String);
+type Props = HashMap<String, OwnedValue>;
+/// A dbusmenu entry: id, properties, children.
+type Layout = (i32, Props, Vec<OwnedValue>);
+
+/// The menu as a host shows it: id, label ("-" for a separator), enabled.
+fn entries(menu: &Proxy) -> Vec<(i32, String, bool)> {
+    let (_revision, (_, _, children)): (u32, Layout) = menu
+        .call("GetLayout", &(0i32, -1i32, Vec::<&str>::new()))
+        .unwrap();
+    children
+        .into_iter()
+        .map(|child| {
+            let (id, props, _) = Layout::try_from(child).unwrap();
+            let text = |key: &str| props.get(key).map(|v| String::try_from(v.clone()).unwrap());
+            let enabled = props
+                .get("enabled")
+                .is_none_or(|v| bool::try_from(v.clone()).unwrap());
+            let label = match text("type").as_deref() {
+                Some("separator") => "-".to_owned(),
+                _ => text("label").unwrap_or_default(),
+            };
+            (id, label, enabled)
+        })
+        .collect()
+}
+
+fn labels(entries: &[(i32, String, bool)]) -> Vec<(&str, bool)> {
+    entries
+        .iter()
+        .map(|(_, label, enabled)| (label.as_str(), *enabled))
+        .collect()
+}
 
 /// Polls until `done`; a wait that never ends is nextest's to stop, and
 /// `what` says in its output what the test waited for (GEL-495).
@@ -181,29 +214,88 @@ fn the_tray_registers_follows_the_unread_state_and_answers_clicks() {
     assert_eq!(std::mem::take(&mut *events.lock()), vec![Event::Show]);
 
     let menu = Proxy::new(&bus, service.as_str(), "/MenuBar", "com.canonical.dbusmenu").unwrap();
-    let entries: Vec<(i32, HashMap<String, OwnedValue>)> = menu
-        .call("GetGroupProperties", &(vec![1i32, 2], vec!["label"]))
-        .unwrap();
-    let labels: Vec<(i32, String)> = entries
-        .into_iter()
-        .map(|(id, props)| (id, String::try_from(props["label"].clone()).unwrap()))
-        .collect();
+    // Outside a call: open and quit only.
     assert_eq!(
-        labels,
-        vec![(1, "Gelabber öffnen".to_owned()), (2, "Beenden".to_owned())]
+        labels(&entries(&menu)),
+        [("Gelabber öffnen", true), ("Beenden", true)]
     );
-    let click = |id: i32| {
+    let click = |label: &str| {
+        let (id, ..) = entries(&menu)
+            .into_iter()
+            .find(|(_, l, _)| l == label)
+            .unwrap_or_else(|| panic!("no entry {label}"));
         menu.call_method(
             "Event",
             &(id, "clicked", zbus::zvariant::Value::I32(0), 0u32),
         )
         .unwrap();
     };
-    click(2);
+    click("Beenden");
     wait_until("Beenden", || !events.lock().is_empty());
     assert_eq!(std::mem::take(&mut *events.lock()), vec![Event::Quit]);
-    click(1);
+    click("Gelabber öffnen");
     wait_until("Gelabber öffnen", || !events.lock().is_empty());
     assert_eq!(std::mem::take(&mut *events.lock()), vec![Event::Show]);
     assert!(*woken.lock().unwrap() >= 3, "each click wakes the window");
+
+    // In a call (GEL-245): the tooltip names the channel first, the icon
+    // takes the call's mark, the menu its controls. "_" stays a character.
+    let description = || item.get_property::<ToolTip>("ToolTip").unwrap().3;
+    let unread = icon();
+    let call = |mic| InCall {
+        channel: "Plauder_ecke".into(),
+        mic,
+        headset: Control::On,
+    };
+    tray.set_call(Some(call(Control::On)));
+    wait_until("the call's tooltip", || tip() == "Plauder_ecke · Im Anruf");
+    assert_eq!(description(), "Gelabber: 3 neue Nachrichten");
+    let in_call = icon();
+    assert_ne!(in_call, unread, "the call's mark");
+    assert_eq!(
+        labels(&entries(&menu)),
+        [
+            ("Gelabber öffnen", true),
+            ("-", true),
+            ("Plauder__ecke", false),
+            ("Stummschalten", true),
+            ("Taubschalten", true),
+            ("Anruf verlassen", true),
+            ("-", true),
+            ("Beenden", true),
+        ]
+    );
+    click("Stummschalten");
+    wait_until("Stummschalten", || !events.lock().is_empty());
+    assert_eq!(
+        std::mem::take(&mut *events.lock()),
+        vec![Event::Call(CallAction::Mute)]
+    );
+    click("Anruf verlassen");
+    wait_until("Anruf verlassen", || !events.lock().is_empty());
+    assert_eq!(
+        std::mem::take(&mut *events.lock()),
+        vec![Event::Call(CallAction::Leave)]
+    );
+
+    // A moderator muted the account: the entry says so and does nothing.
+    tray.set_call(Some(call(Control::Locked(Lock::Moderator))));
+    wait_until("the muted tooltip", || tip() == "Plauder_ecke · Stumm");
+    assert_ne!(icon(), in_call, "the crossed mark");
+    assert_eq!(
+        labels(&entries(&menu))[3],
+        ("Von einem Moderator stummgeschaltet", false)
+    );
+
+    // The call ended: the menu is as before it.
+    tray.set_call(None);
+    wait_until("the tooltip without the call", || {
+        tip() == "Gelabber: 3 neue Nachrichten"
+    });
+    assert_eq!(description(), "");
+    assert_eq!(icon(), unread);
+    assert_eq!(
+        labels(&entries(&menu)),
+        [("Gelabber öffnen", true), ("Beenden", true)]
+    );
 }

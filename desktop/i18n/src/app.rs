@@ -127,6 +127,10 @@ crate::strings! {
     tray_unread = "Gelabber: ungelesene Nachrichten" | "Gelabber: unread messages";
     tray_open = "Gelabber öffnen" | "Open Gelabber";
     tray_quit = "Beenden" | "Quit";
+    /// The call in the tray (GEL-245): the tooltip's state, the menu's entries.
+    tray_in_call = "Im Anruf" | "In a call";
+    tray_leave = "Anruf verlassen" | "Leave call";
+    tray_cannot_speak = "Du kannst hier nicht sprechen" | "You can’t speak here";
 
     // Files (native only).
     file_save_no_name = "Datei nicht gespeichert. Der Dateiname fehlt."
