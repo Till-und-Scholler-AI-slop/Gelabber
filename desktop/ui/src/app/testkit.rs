@@ -132,7 +132,8 @@ pub struct FakeApi {
 /// The stand-in gateway: answers each subscription with an `ok` at the
 /// topic's last pushed sequence number of [`EPOCH`], keeps every frame the
 /// app sends, and sends the app the frames a test pushes, on every open
-/// socket. Its frames are written by hand after the API's protocol
+/// socket; frames pushed before the first socket opens go out on it. Its
+/// frames are written by hand after the API's protocol
 /// (`backend/api/src/gateway/protocol.rs`); only the live tests against a
 /// real API notice when that changes. An `op` the API does not take fails
 /// the test when the stand-in goes.
@@ -142,6 +143,10 @@ pub struct Gateway {
     received: Mutex<Vec<Value>>,
     unknown: Mutex<Vec<Value>>,
     sockets: Mutex<Vec<std::sync::mpsc::Sender<Value>>>,
+    /// The first socket's queue, in `sockets` from the start: a page can
+    /// show before the app's socket is open, and a frame pushed then would
+    /// be lost (GEL-677).
+    first: Mutex<Option<std::sync::mpsc::Receiver<Value>>>,
     /// Frames pushed and not yet written to a socket.
     queued: AtomicUsize,
     /// The last `n` pushed per topic (`s`, `c`).
@@ -161,7 +166,8 @@ pub const EPOCH: &str = "00000000-0000-4000-8000-0000000000e0";
 const CLIENT_OPS: [&str; 8] = ["h", "s", "u", "sig", "f", "p", "y", "vst"];
 
 impl Gateway {
-    /// Sends `frame` to the app on every open socket.
+    /// Sends `frame` to the app on every open socket, or on the first one
+    /// once it opens.
     pub fn push(&self, frame: Value) {
         if let (Some(s), Some(n)) = (frame["s"].as_str(), frame["n"].as_u64()) {
             let topic = (s.to_owned(), frame["c"].as_str().map(str::to_owned));
@@ -204,8 +210,11 @@ impl Gateway {
         // Reads give up after a moment, so frames pushed meanwhile go out.
         let _ = stream.set_read_timeout(Some(Duration::from_millis(10)));
         let mut socket = tungstenite::WebSocket::from_raw_socket(stream, Role::Server, None);
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.sockets.lock().push(tx);
+        let rx = self.first.lock().take().unwrap_or_else(|| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.sockets.lock().push(tx);
+            rx
+        });
         let outbox = Outbox {
             gateway: self,
             rx: Some(rx),
@@ -403,8 +412,11 @@ impl FakeApi {
         let state = Arc::new(Mutex::new(signed_in));
         let route: Arc<Route> = Arc::new(route);
         let answering: Arc<AtomicUsize> = Arc::default();
+        let (tx, rx) = std::sync::mpsc::channel();
         let gateway = Arc::new(Gateway {
             serving,
+            sockets: Mutex::new(vec![tx]),
+            first: Mutex::new(Some(rx)),
             ..Gateway::default()
         });
         let (log, targets, flag, count, ws) = (
