@@ -403,7 +403,7 @@ fn work(
 /// which a service shows in place of the app's icon or beside it.
 fn hints(picture: Option<&Picture>) -> HashMap<&'static str, Value<'static>> {
     let mut hints = HashMap::from([
-        ("desktop-entry", Value::from(crate::platform::APP_ID)),
+        ("desktop-entry", Value::from(crate::platform::app_id())),
         ("category", Value::from("im.received")),
         ("urgency", Value::U8(1)),
         ("suppress-sound", Value::Bool(true)),
@@ -432,7 +432,7 @@ fn hints(picture: Option<&Picture>) -> HashMap<&'static str, Value<'static>> {
 /// The icon by name where a package installed it into the icon theme,
 /// else the `icon.png` next to the binary.
 fn icon() -> String {
-    let id = crate::platform::APP_ID;
+    let id = crate::platform::app_id();
     let home = std::env::var_os("XDG_DATA_HOME")
         .map(std::path::PathBuf::from)
         .or_else(|| {
@@ -643,7 +643,7 @@ mod tests {
                 summary: "Anna · #allgemein".into(),
                 body: "&lt;3 &amp; mehr".into(),
                 actions: vec!["default".into(), "Öffnen".into()],
-                desktop_entry: Some(crate::platform::APP_ID.into()),
+                desktop_entry: Some(crate::platform::app_id().into()),
                 picture: None,
             }
         );

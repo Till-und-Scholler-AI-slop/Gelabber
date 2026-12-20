@@ -143,7 +143,10 @@ pub mod secret {
     }
 
     fn attributes(origin: &str) -> HashMap<&str, &str> {
-        HashMap::from([("application", crate::platform::APP_ID), ("origin", origin)])
+        HashMap::from([
+            ("application", crate::platform::app_id()),
+            ("origin", origin),
+        ])
     }
 
     fn err(e: impl std::fmt::Display) -> String {

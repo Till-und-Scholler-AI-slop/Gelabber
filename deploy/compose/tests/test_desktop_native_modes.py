@@ -72,6 +72,8 @@ JOBS = {
     # desktop-release.yml repeats, nor for a release, whose own job builds it
     # beside the uploads of the apps (GEL-582).
     'arch-repo': PACKAGED - CANDIDATES - {'release build', 'release from prebuilt'},
+    # The Flatpak (desktop-flatpak.yml) where the pacman repository is built.
+    'flatpak': PACKAGED - CANDIDATES - {'release build', 'release from prebuilt'},
 }
 # (job, step) -> modes it runs in, for every step that does not run in all
 # of its job's modes.

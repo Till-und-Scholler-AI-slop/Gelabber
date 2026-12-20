@@ -1,0 +1,110 @@
+# The Flatpak (desktop/packaging/flatpak): the app tarball repackaged, its
+# signed OSTree repository, a user's install, update and removal, as the
+# artifact flatpak-repo. Publishing is desktop-release.yml's.
+# desktop-native.yml calls it after merge; desktop-release.yml calls it for
+# a release beside the pacman repository. Nothing else waits for it while
+# FLATPAK_PUBLISH is off.
+name: Flatpak and repository
+
+on:
+  workflow_call:
+    inputs:
+      release_tag:
+        description: Release to build the Flatpak for (repository key); empty for checks
+        type: string
+        required: false
+        default: ""
+    secrets:
+      ARCH_REPO_GPG_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ inputs.release_tag }}
+
+jobs:
+  flatpak:
+    name: Flatpak and repository
+    runs-on: ubuntu-26.04
+    # AWS's copy of the official image: Docker Hub limits the runners (GEL-621).
+    # bwrap, the sandbox of flatpak-builder and of the app, needs the
+    # namespaces a privileged container may create.
+    container:
+      image: public.ecr.aws/docker/library/ubuntu:26.04
+      options: --privileged
+    timeout-minutes: 30
+    env:
+      # Releases sign with the pacman repository's key; everything else with
+      # a throwaway key that only this job trusts.
+      ARCH_REPO_GPG_KEY: ${{ inputs.release_tag != '' && secrets.ARCH_REPO_GPG_KEY || '' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the native app
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gelabber-native-linux-x64
+
+      # Xvfb for the app's start after its install; lavapipe comes with the
+      # runtime's GL.default extension. The test's session bus needs the
+      # machine id the image leaves empty.
+      - name: Flatpak tools
+        run: |
+          set -euo pipefail
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl gnupg flatpak flatpak-builder ostree appstream desktop-file-utils \
+            python3 xvfb xauth dbus-daemon
+          [ -s /etc/machine-id ] || tr -d - < /proc/sys/kernel/random/uuid > /etc/machine-id
+
+      - name: Build the Flatpak and its repository
+        env:
+          TAG: ${{ env.RELEASE_TAG }}
+          PUBLISH: ${{ vars.FLATPAK_PUBLISH }}
+        run: |
+          set -euo pipefail
+          if [ -n "$TAG" ]; then
+            # The Flatpak must be built from the released source.
+            if [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
+              echo "release $TAG must be built from its tag, not $GITHUB_REF"; exit 1
+            fi
+            if [ "$PUBLISH" = true ] && [ -z "$ARCH_REPO_GPG_KEY" ]; then
+              echo "FLATPAK_PUBLISH is on but the ARCH_REPO_GPG_KEY secret is missing"; exit 1
+            fi
+            # The Flatpak gets its version from the tag, the app in it from
+            # the desktop workspace: the same, or the release is not built.
+            desktop/packaging/native/version.sh --tag "$TAG" >/dev/null
+            version="${TAG#v}"
+          else
+            # Test builds: the workspace version plus the run number.
+            version="$(desktop/packaging/native/version.sh).r${GITHUB_RUN_NUMBER}"
+          fi
+          desktop/packaging/flatpak/repo.sh build "$version" gelabber-native-linux-x64.tar.gz flatpak
+
+      # On a copy: the update test adds a newer build to the repository it
+      # installs from. The manifest is the repository as built and signed.
+      - name: Install, update and remove like a user
+        run: |
+          set -euo pipefail
+          find flatpak ! -type d -exec sha256sum {} + | sort -k2 > flatpak.sha256
+          rm -rf flatpak-test
+          cp -a flatpak flatpak-test
+          desktop/packaging/flatpak/repo.sh test flatpak-test gelabber-native-linux-x64.tar.gz
+
+      # What goes out is what was built and signed once, not what the test changed.
+      - name: The repository is as built
+        run: |
+          set -euo pipefail
+          find flatpak ! -type d -exec sha256sum {} + | sort -k2 | diff -u flatpak.sha256 -
+
+      - name: Upload the repository
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flatpak-repo
+          path: flatpak
+          retention-days: 14

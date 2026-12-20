@@ -2264,7 +2264,7 @@ mod tests {
     fn a_waiting_update_has_its_entry_and_dot() {
         use crate::app::testkit::HOME;
         use crate::platform::update::{
-            Notice, Offer, Phase, SetupAsk, SetupView, release_page, show_setup, take_ask,
+            Manager, Notice, Offer, Phase, SetupAsk, SetupView, release_page, show_setup, take_ask,
         };
 
         let _config = TempConfig::new("menu-update");
@@ -2320,7 +2320,7 @@ mod tests {
             total: Some(2),
         };
         for view in [
-            waiting(Offer::PackageManager, Phase::Offer),
+            waiting(Offer::PackageManager(Manager::Pacman), Phase::Offer),
             waiting(Offer::Restart, downloading),
         ] {
             show_setup(&harness.ctx, Some(view));

@@ -384,17 +384,20 @@ mod linux {
 
     fn portal(conn: &Connection, reason: &str) -> zbus::Result<Held> {
         // So the desktop can say who keeps the screen on. Must be the
-        // connection's first portal call; older portals do not know it.
-        let _ = conn.call_method(
-            Some(PORTAL),
-            PORTAL_PATH,
-            Some(REGISTRY),
-            "Register",
-            &(
-                crate::platform::APP_ID,
-                HashMap::<String, OwnedValue>::new(),
-            ),
-        );
+        // connection's first portal call; older portals do not know it. A
+        // sandbox names the app itself, and the portal refuses it there.
+        if !crate::platform::flatpak() {
+            let _ = conn.call_method(
+                Some(PORTAL),
+                PORTAL_PATH,
+                Some(REGISTRY),
+                "Register",
+                &(
+                    crate::platform::app_id(),
+                    HashMap::<String, OwnedValue>::new(),
+                ),
+            );
+        }
         let options = HashMap::from([("reason", Value::from(reason))]);
         // No parent window: the portal shows no dialog for this.
         let request: OwnedObjectPath = conn

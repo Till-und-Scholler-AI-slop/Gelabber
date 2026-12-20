@@ -1,5 +1,6 @@
 # Builds the desktop app for a published release and attaches it;
-# once enabled, also publishes the pacman repository (desktop/packaging/arch).
+# once enabled, also publishes the pacman repository (desktop/packaging/arch)
+# and, from FLATPAK_PUBLISH on, the Flatpak's (desktop/packaging/flatpak).
 # release.yml dispatches this with release_tag: a release made with the
 # workflow token raises no release event.
 name: Desktop release
@@ -67,6 +68,17 @@ jobs:
     name: Arch package and repository
     needs: build
     uses: ./.github/workflows/desktop-arch-repo.yml
+    with:
+      release_tag: ${{ github.event.release.tag_name || inputs.release_tag }}
+    secrets:
+      ARCH_REPO_GPG_KEY: ${{ secrets.ARCH_REPO_GPG_KEY }}
+
+  # The Flatpak beside the pacman repository. Nothing but the Flatpak's own
+  # publication waits for it, so a failed build holds no release up.
+  flatpak:
+    name: Flatpak and repository
+    needs: build
+    uses: ./.github/workflows/desktop-flatpak.yml
     with:
       release_tag: ${{ github.event.release.tag_name || inputs.release_tag }}
     secrets:
@@ -189,9 +201,10 @@ jobs:
 
   # The site for GitHub Pages, uploaded a job ahead of the deployment: right
   # after an upload in the same job, deploy-pages often finds no artifact.
+  # Without the Flatpak: flatpak-pages takes over once FLATPAK_PUBLISH is on.
   arch-repo-pages:
     name: Prepare the pacman repository
-    if: vars.ARCH_REPO_PUBLISH == 'true'
+    if: vars.ARCH_REPO_PUBLISH == 'true' && vars.FLATPAK_PUBLISH != 'true'
     needs: [arch-repo, release-asset]
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -215,7 +228,7 @@ jobs:
   # variable ARCH_REPO_PUBLISH is "true" (desktop/packaging/arch/README.md).
   arch-repo-publish:
     name: Publish the pacman repository
-    if: vars.ARCH_REPO_PUBLISH == 'true'
+    if: vars.ARCH_REPO_PUBLISH == 'true' && vars.FLATPAK_PUBLISH != 'true'
     needs: [arch-repo-pages, release-asset]
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -232,3 +245,120 @@ jobs:
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         with:
           artifact_name: ${{ needs.arch-repo-pages.outputs.artifact }}
+
+  # With FLATPAK_PUBLISH on (desktop/packaging/flatpak/README.md), the site
+  # carries both repositories: the pacman one at the root, file for file as
+  # arch-repo-pages has it, the Flatpak's under flatpak/. Without a new
+  # Flatpak the published one is carried over from the live site, so a
+  # failed Flatpak build neither takes it down nor holds the pacman
+  # repository back. Separate from arch-repo-pages, whose publication would
+  # otherwise wait for the Flatpak.
+  flatpak-pages:
+    name: Prepare the pacman and Flatpak repositories
+    if: >-
+      !cancelled() && vars.ARCH_REPO_PUBLISH == 'true' && vars.FLATPAK_PUBLISH == 'true' &&
+      needs.arch-repo.result == 'success' && needs.release-asset.result == 'success'
+    needs: [arch-repo, release-asset, flatpak]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    outputs:
+      artifact: ${{ steps.name.outputs.artifact }}
+      flatpak: ${{ steps.site.outputs.flatpak }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the pacman repository
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: arch-repo
+          path: arch
+      - name: Download the Flatpak repository
+        if: needs.flatpak.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: flatpak-repo
+          path: flatpak-new
+      - name: Put the site together
+        id: site
+        env:
+          FLATPAK: ${{ needs.flatpak.result }}
+        run: |
+          set -euo pipefail
+          if [ -e arch/flatpak ]; then
+            echo "the pacman repository has a flatpak/ of its own"; exit 1
+          fi
+          cp -a arch site
+          if [ "$FLATPAK" = success ]; then
+            cp -a flatpak-new site/flatpak
+            echo "flatpak=new" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::No new Flatpak ($FLATPAK): the published one stays"
+            desktop/packaging/flatpak/repo.sh carry-over \
+              https://till-und-scholler-ai-slop.github.io/Gelabber/flatpak site/flatpak
+            if [ -d site/flatpak ]; then state=carried; else state=none; fi
+            echo "flatpak=$state" >> "$GITHUB_OUTPUT"
+          fi
+      # The pacman files, their addresses and install.sh go out unchanged.
+      - name: The pacman repository is as built
+        run: |
+          set -euo pipefail
+          (cd arch && find . ! -type d -exec sha256sum {} + | sort -k2) > arch.sha256
+          (cd site && find . -path ./flatpak -prune -o ! -type d -exec sha256sum {} + | sort -k2) |
+            diff -u arch.sha256 -
+      # One name per attempt: a second artifact of one name stops deploy-pages.
+      - id: name
+        run: echo "artifact=github-pages-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          name: ${{ steps.name.outputs.artifact }}
+          path: site
+
+  # Public: both repositories on GitHub Pages, once FLATPAK_PUBLISH is "true".
+  flatpak-publish:
+    name: Publish the pacman and Flatpak repositories
+    if: >-
+      !cancelled() && vars.ARCH_REPO_PUBLISH == 'true' && vars.FLATPAK_PUBLISH == 'true' &&
+      needs.flatpak-pages.result == 'success'
+    needs: flatpak-pages
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: ${{ needs.flatpak-pages.outputs.artifact }}
+
+  # The .flatpakref, which software centres open, once the new Flatpak is
+  # published; a release whose Flatpak was not built gets none.
+  flatpak-release-asset:
+    name: Attach the Flatpak to the release
+    if: >-
+      !cancelled() && needs.flatpak-publish.result == 'success' &&
+      needs.flatpak-pages.outputs.flatpak == 'new'
+    needs: [flatpak-pages, flatpak-publish]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download the Flatpak repository
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: flatpak-repo
+          path: flatpak
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ env.RELEASE_TAG }}
+        run: |
+          set -euo pipefail
+          grep -qx 'Url=https://till-und-scholler-ai-slop.github.io/Gelabber/flatpak/repo/' flatpak/gelabber.flatpakref
+          gh release upload "$TAG" flatpak/gelabber.flatpakref --clobber --repo "$GITHUB_REPOSITORY"

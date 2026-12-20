@@ -49,9 +49,30 @@ use crate::screens::settings::prefs;
 use crate::screens::voice::call_bar::{PttSource, push_to_talk_from};
 use crate::screens::{chat, shell};
 
+/// The file Flatpak puts at the root of every sandbox.
+pub const FLATPAK_INFO: &str = "/.flatpak-info";
+
+/// The Flatpak's id (desktop/packaging/flatpak), which its desktop entry,
+/// icon and portal permissions carry; fixed once people have installed it.
+pub const FLATPAK_APP_ID: &str = "io.github.till_und_scholler_ai_slop.Gelabber";
+
+/// Whether this process runs in a Flatpak sandbox (GEL-249).
+pub fn flatpak() -> bool {
+    static FLATPAK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FLATPAK
+        .get_or_init(|| cfg!(target_os = "linux") && std::path::Path::new(FLATPAK_INFO).is_file())
+}
+
 /// The desktop entry's and the window's id (Wayland app id, notification
-/// `desktop-entry`, portal registration, tray id).
-pub const APP_ID: &str = "gelabber";
+/// `desktop-entry`, portal registration, tray id): `gelabber`, or the
+/// Flatpak's id in its sandbox, where the portals know the app by that.
+pub fn app_id() -> &'static str {
+    if flatpak() {
+        FLATPAK_APP_ID
+    } else {
+        "gelabber"
+    }
+}
 
 /// What the settings page shows only in the desktop app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

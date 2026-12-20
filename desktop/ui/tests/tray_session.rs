@@ -186,7 +186,7 @@ fn the_tray_registers_follows_the_unread_state_and_answers_clicks() {
         .build()
         .unwrap();
     let text = |name: &str| item.get_property::<String>(name).unwrap();
-    assert_eq!(text("Id"), gelabber_ui::platform::APP_ID);
+    assert_eq!(text("Id"), gelabber_ui::platform::app_id());
     assert_eq!(text("Title"), "Gelabber");
     assert_eq!(text("Category"), "Communications");
     // (icon name, icon pixmap, title, description)

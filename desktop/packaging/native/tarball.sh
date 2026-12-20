@@ -50,6 +50,7 @@ strip --strip-unneeded -o "$pkg/gelabber" "$binary"
 strip --strip-unneeded -o "$pkg/libgelabber_media.so" "$lib"
 install -m644 "$here/README.txt" "$notices" "$here/gelabber.desktop" "$pkg/"
 install -m644 "$repo/desktop/packaging/icons/icon.png" "$pkg/gelabber.png"
+install -m755 "$here/install.sh" "$pkg/"
 
 fail() {
   echo "tarball: $*" >&2
