@@ -61,6 +61,7 @@ pub mod text_file;
 mod thumbs;
 pub mod time;
 mod time_dialog;
+mod video_player;
 
 mod actions;
 mod overlays;
@@ -283,6 +284,7 @@ impl ChatState {
 }
 
 /// After the pages of a pass: the one at `route` showed no conversation.
+/// Then a video full screen, and pausing the videos no longer drawn.
 pub fn voice_left(ctx: &egui::Context, call: &gelabber_call::Call, route: &crate::route::Route) {
     let state = chat_state(ctx);
     let mut chat = state.lock();
@@ -290,6 +292,8 @@ pub fn voice_left(ctx: &egui::Context, call: &gelabber_call::Call, route: &crate
     if chat.shown.is_none_or(|(_, at)| at != frame) {
         chat.voice_at(call, VoicePage::Other(route.clone()));
     }
+    drop(chat);
+    video_player::after_pages(ctx, call);
 }
 
 /// Another account signed in: the chat's drafts, files, hits and lists of
@@ -1467,7 +1471,8 @@ fn close_panel(ui: &Ui, pane: &mut PaneState, channel: Uuid) {
 fn overlay_open(ctx: &egui::Context, chat: &ChatState, channel: Uuid) -> bool {
     let pane = chat.panes.get(&channel);
     let composer = chat.composers.get(&channel);
-    pane.is_some_and(|p| {
+    video_player::full_screen_open(ctx)
+        || pane.is_some_and(|p| {
         p.menu.is_some()
             || p.lightbox.is_some()
             || p.text_view.is_some()
@@ -1629,6 +1634,8 @@ mod tests_search;
 mod tests_text_files;
 #[cfg(test)]
 mod tests_uploads;
+#[cfg(test)]
+mod tests_video;
 #[cfg(test)]
 mod tests_voice;
 

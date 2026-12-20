@@ -695,6 +695,7 @@ fn row_key(ctx: &egui::Context, cx: &RowCx, item: &Item, width: f32) -> u64 {
         (
             super::player::plays(cx.call, att),
             cx.call.playback(att.id).is_some(),
+            super::video_player::plays(ctx, cx.call, att),
         )
             .hash(&mut h);
         super::text_file::look(ctx, cx.images, att).hash(&mut h);

@@ -4,10 +4,11 @@
 //! pictures (or the box saying one did not load), text files as a card with
 //! their first lines (`text_file`), audio with a player (`player`), every
 //! other file as a download, GIFs and link previews, each sized before its
-//! image arrives. Video has no player here: it is a download with "Öffnen",
-//! which fetches it into the media cache and opens it in the system's
-//! program (GEL-271), as audio the player cannot play; a direct video or
-//! audio link (GEL-159) opens in the system browser.
+//! image arrives. A video plays in its row (`video_player`, GEL-271); where
+//! it cannot, it is a download with "Öffnen", which fetches it into the
+//! media cache and opens it in the system's program, as audio the player
+//! cannot play; a direct video or audio link (GEL-159) opens in the system
+//! browser.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -33,6 +34,7 @@ use crate::widgets::tooltip::{Side, Tooltip};
 use super::pictures::{self, PICTURE_BOX, UNKNOWN_BOX_HEIGHT};
 use super::player::{self, AudioAction, FilePlayer, VoiceRow};
 use super::text_file::{self, TextCard};
+use super::video_player::{self, VideoRow};
 
 /// `DOWNLOAD_STARTED_MS`.
 const DOWNLOAD_STARTED: f64 = 4.0;
@@ -386,7 +388,7 @@ fn named_as(att: &Attachment, kinds: &[&str]) -> bool {
 }
 
 /// A video by its content type and its name both.
-fn is_video(att: &Attachment) -> bool {
+pub(super) fn is_video(att: &Attachment) -> bool {
     att.content_type.starts_with("video/") && named_as(att, VIDEO_KINDS)
 }
 
@@ -579,6 +581,7 @@ enum Piece {
     CoveredFile(CoveredFile),
     File(Box<FilePiece>),
     Voice(Box<VoiceRow>),
+    Video(Box<VideoRow>),
     Text(Box<TextCard>),
 }
 
@@ -614,6 +617,9 @@ struct FilePiece {
     player: Option<FilePlayer>,
     /// "Öffnen" beside the download ([`opens_outside`]).
     opens: bool,
+    /// Under the name of a video that does not play here: that it does
+    /// not.
+    note: Option<Block>,
 }
 
 /// Laid-out attachments: pieces at y offsets inside a column.
@@ -856,6 +862,11 @@ pub fn layout(
             );
             continue;
         }
+        if !small && video_player::plays(ui.ctx(), call, a) {
+            let row = VideoRow::layout(ui, call, a, width);
+            push(&mut pieces, row.height(), Piece::Video(Box::new(row)));
+            continue;
+        }
         if !small && text_file::previews(a) {
             let card = TextCard::layout(ui, images, a, width);
             push(&mut pieces, card.size().y, Piece::Text(Box::new(card)));
@@ -906,10 +917,28 @@ pub fn layout(
         } else {
             0.0
         };
-        let w = (around + name.width()).max(least).min(width);
+        // A media core that is missing on this build is no news per video.
+        let unplayable = video_player::unplayable(ui.ctx(), call, a.id)
+            .filter(|why| is_video(a) && *why != gelabber_call::Unplayable::NoMediaCore);
+        let note = unplayable.map(|_| {
+            Block::wrapped(
+                ui,
+                texts::video_unplayable(),
+                SIZE_STYLE,
+                c.muted,
+                (width - 10.0 - 15.0 - 8.0 - 12.0).max(SIZE_STYLE.size),
+            )
+        });
+        let note_w = note
+            .as_ref()
+            .map_or(0.0, |n| 10.0 + 15.0 + 8.0 + n.width() + 12.0);
+        let w = (around + name.width()).max(least).max(note_w).min(width);
         push(
             &mut pieces,
-            FILE_PAD + name.height() + player.as_ref().map_or(0.0, FilePlayer::extra_height),
+            FILE_PAD
+                + name.height()
+                + player.as_ref().map_or(0.0, FilePlayer::extra_height)
+                + note.as_ref().map_or(0.0, Block::height),
             Piece::File(Box::new(FilePiece {
                 att: a.clone(),
                 name,
@@ -928,6 +957,7 @@ pub fn layout(
                 ),
                 player,
                 opens,
+                note,
             })),
         );
     }
@@ -1314,7 +1344,13 @@ fn dashed(painter: &egui::Painter, rect: Rect, color: Color32) {
 
 /// An underlined 12px text button in the accent text colour
 /// (`.lr-attachment-image-actions > button, > a`).
-fn text_action(ui: &Ui, at: Pos2, label: &str, role: egui::Role, id: egui::Id) -> egui::Response {
+pub(super) fn text_action(
+    ui: &Ui,
+    at: Pos2,
+    label: &str,
+    role: egui::Role,
+    id: egui::Id,
+) -> egui::Response {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let block = Block::single(ui, label, STATE_STYLE, c.accent_text);
@@ -1662,6 +1698,11 @@ impl Media {
                         action = Some(a);
                     }
                 }
+                Piece::Video(row) => {
+                    if let Some(a) = row.paint(ui, pos2(origin.x, top), id.with(("video", n))) {
+                        action = Some(a);
+                    }
+                }
                 Piece::Text(card) => {
                     let at = pos2(origin.x, top);
                     if let Some(a) = card.paint(ui, images, at, id.with(("text", n)), text) {
@@ -1689,10 +1730,12 @@ fn paint_file(ui: &Ui, file: &FilePiece, at: Pos2, id: egui::Id) -> Option<Media
         label,
         player,
         opens,
+        note,
     } = file;
     let line = Rect::from_min_size(at, vec2(*width, FILE_PAD + name.height()));
     let mut row = line;
     row.max.y += player.as_ref().map_or(0.0, FilePlayer::extra_height);
+    row.max.y += note.as_ref().map_or(0.0, Block::height);
     let response = ui.interact(line, id, Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, label.clone()));
     let fill = if response.hovered() { c.hover } else { c.panel };
@@ -1736,6 +1779,19 @@ fn paint_file(ui: &Ui, file: &FilePiece, at: Pos2, id: egui::Id) -> Option<Media
     }
     if response.clicked() && !att.id.is_nil() && start_download(ui.ctx(), att.id) {
         action = Some(MediaAction::download(att));
+    }
+    if let Some(note) = note {
+        // Under the name, past the paperclip, the row's padding under it.
+        let at = pos2(
+            line.left() + 11.0 + 15.0 + 8.0,
+            line.bottom() - FILE_PAD / 2.0,
+        );
+        note.paint(ui.painter(), at);
+        status(
+            ui,
+            Rect::from_min_size(at, note.size()),
+            texts::video_unplayable(),
+        );
     }
     if *opens {
         let label = texts::attachment_open();
