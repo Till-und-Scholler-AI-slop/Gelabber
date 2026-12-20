@@ -29,6 +29,13 @@ export const serverSettings = defineCatalog(
     "general.notifyLabel": "Standard-Benachrichtigungen",
     "general.notifyHint":
       "Für Mitglieder ohne eigene Einstellung für diesen Server: Push, Zähler und Hinweise folgen dieser Stufe.",
+    "afk.channelLabel": "AFK-Kanal",
+    "afk.channelHint":
+      "Wer in einem anderen Sprachkanal so lange nichts eingibt und nicht spricht, wird hierher verschoben. In diesem Kanal kann niemand sprechen.",
+    "afk.none": "Keiner",
+    "afk.hidden": "Ein Kanal, den du nicht siehst",
+    "afk.timeLabel": "Zeit bis AFK",
+    "afk.minutes": "{minutes} Minuten",
     "icon.upload": "Bild hochladen",
     "icon.uploading": "Lädt hoch…",
     "icon.removing": "Entfernt…",
@@ -568,6 +575,13 @@ export const serverSettings = defineCatalog(
     "general.notifyLabel": "Default notifications",
     "general.notifyHint":
       "For members without their own setting for this server: push, badges and pop-ups follow this level.",
+    "afk.channelLabel": "AFK channel",
+    "afk.channelHint":
+      "Anyone in another voice channel who doesn’t type, click or speak for this long is moved here. Nobody can speak in this channel.",
+    "afk.none": "None",
+    "afk.hidden": "A channel you can’t see",
+    "afk.timeLabel": "Time until AFK",
+    "afk.minutes": "{minutes} minutes",
     "icon.upload": "Upload picture",
     "icon.uploading": "Uploading…",
     "icon.removing": "Removing…",

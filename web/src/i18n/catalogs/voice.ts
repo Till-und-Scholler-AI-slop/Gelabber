@@ -34,6 +34,7 @@ export const voice = defineCatalog(
     "controls.cameraOn": "Kamera einschalten",
     "controls.cameraOff": "Kamera ausschalten",
     "controls.speakNotAllowed": "Du darfst in diesem Server nicht sprechen.",
+    "controls.afkChannel": "Im AFK-Kanal kann niemand sprechen.",
     "controls.testMuted": "Stumm, solange der Mikrofontest läuft",
     "cameraPreview.title": "Kamera einschalten",
     "cameraPreview.hint":
@@ -229,6 +230,7 @@ export const voice = defineCatalog(
     "moderation.deafened": "Von einem Moderator taub geschaltet",
     "moderation.disconnected": "Ein Moderator hat dich von {channel} getrennt.",
     "moderation.moved": "Ein Moderator hat dich nach {channel} verschoben.",
+    "call.movedIdle": "Du wurdest wegen Inaktivität in {channel} verschoben.",
     "tile.fullscreenLabel": "Vollbild: {name}",
     "tile.playbackBlocked": "Die Videowiedergabe ist blockiert.",
     "tile.startPlayback": "Wiedergabe starten",
@@ -393,6 +395,7 @@ export const voice = defineCatalog(
     "controls.cameraOn": "Turn camera on",
     "controls.cameraOff": "Turn camera off",
     "controls.speakNotAllowed": "You can’t speak on this server.",
+    "controls.afkChannel": "Nobody can speak in the AFK channel.",
     "controls.testMuted": "Muted while the microphone test runs",
     "cameraPreview.title": "Turn camera on",
     "cameraPreview.hint":
@@ -587,6 +590,7 @@ export const voice = defineCatalog(
     "moderation.deafened": "Deafened by a moderator",
     "moderation.disconnected": "A moderator disconnected you from {channel}.",
     "moderation.moved": "A moderator moved you to {channel}.",
+    "call.movedIdle": "You were moved to {channel} for inactivity.",
     "tile.fullscreenLabel": "Full screen: {name}",
     "tile.playbackBlocked": "Video playback is blocked.",
     "tile.startPlayback": "Start playback",

@@ -407,6 +407,8 @@ function toListItem(detail: ServerDetail): Server {
     waiting_until,
     joins_pause,
     default_notify_level,
+    afk_channel_id,
+    afk_timeout_s,
   } = detail;
   return {
     id,
@@ -422,6 +424,8 @@ function toListItem(detail: ServerDetail): Server {
     waiting_until,
     joins_pause,
     default_notify_level,
+    afk_channel_id,
+    afk_timeout_s,
   };
 }
 
@@ -748,6 +752,10 @@ export function useUpdateServer(serverId: string) {
         if (patch.name !== undefined) next.name = patch.name.trim();
         if (patch.default_notify_level !== undefined)
           next.default_notify_level = patch.default_notify_level;
+        if (patch.afk_channel_id !== undefined)
+          next.afk_channel_id = patch.afk_channel_id || null;
+        if (patch.afk_timeout_s !== undefined)
+          next.afk_timeout_s = patch.afk_timeout_s;
         if (patch.member_permissions !== undefined) {
           next.member_permissions = patch.member_permissions;
           if (server.role === "member")

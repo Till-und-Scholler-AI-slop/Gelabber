@@ -424,6 +424,9 @@ export const putSafety = (serverId: string, input: ServerSafetyInput) =>
     body: input,
   });
 
+/** The choices of "Zeit bis AFK" (GEL-198), in seconds. */
+export const AFK_TIMES = [300, 900, 1800, 3600] as const;
+
 /** The choices of Sicherheit's waiting period and account age (GEL-157). */
 export const WAIT_MINUTES = [
   5, 10, 60, 1440,

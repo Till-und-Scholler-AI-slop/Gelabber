@@ -5,6 +5,7 @@
 import { can } from "../servers/permissions.ts";
 import type { Channel, Server } from "../servers/types.ts";
 import type { VoiceFlags } from "./roster.ts";
+import { isAfkChannel } from "./voicePolicy.ts";
 
 type Seats = Readonly<Record<string, Pick<VoiceFlags, "channelId">>>;
 
@@ -25,9 +26,10 @@ export function occupancyOf(
 }
 
 /** Whether the limit keeps `self` out of `channel`: not who is in it
- * already, on another device too, nor who may moderate members. */
+ * already, on another device too, nor who may moderate members. The AFK
+ * channel takes everybody (GEL-198). */
 export function keptOut(
-  server: Pick<Server, "role" | "permissions">,
+  server: Pick<Server, "role" | "permissions" | "afk_channel_id">,
   channel: Pick<Channel, "id" | "user_limit">,
   seats: Seats,
   self: string,
@@ -35,6 +37,7 @@ export function keptOut(
   return (
     occupancyOf(channel, seats)?.full === true &&
     seats[self]?.channelId !== channel.id &&
+    !isAfkChannel(server, channel.id) &&
     !can(server, "moderate_members")
   );
 }

@@ -6230,6 +6230,36 @@ describe("GEL-145: a moderator in the call", () => {
     });
   });
 
+  it("idle: joins the AFK channel muted and says why; leaving it ends the mute (GEL-198)", async () => {
+    queryClient.setQueryData(
+      serverKeys.detail("u-self", scopeGeneration(), "srv"),
+      {
+        id: "srv",
+        role: "owner",
+        permissions: [],
+        afk_channel_id: "pause",
+        channels: [{ id: "pause", name: "Pause" }],
+      } as unknown as ServerDetail,
+    );
+    const f = install();
+    joinVoice(LOUNGE);
+    f.emitSig(self({}));
+    await until(() => expect(f.peers[0]?.sender("a")).toBeTruthy());
+
+    f.emitAccount({ op: "vr", s: "srv", c: "voice", to: "pause", r: "afk" });
+
+    expect(toasts()).toEqual([
+      "Du wurdest wegen Inaktivität in Pause verschoben.",
+    ]);
+    const { muted, channelId } = useVoice.getState();
+    expect({ muted, channelId }).toEqual({ muted: true, channelId: "pause" });
+    toggleMute();
+    expect(useVoice.getState().muted).toBe(true);
+
+    joinVoice(LOUNGE);
+    expect(useVoice.getState().muted).toBe(false);
+  });
+
   it("leaves a call elsewhere alone", () => {
     const f = install();
     joinVoice(LOUNGE);

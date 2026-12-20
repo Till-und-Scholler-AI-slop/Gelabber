@@ -6,6 +6,10 @@
 // - without it: after BROWSER_IDLE_MS without input in any Gelabber tab of
 //   the account. A tab cannot see input in other programs, so it waits
 //   longer before it calls someone away.
+// Each report also says whether there was input or speech on this device just
+// now (GEL-198): a server moves who had neither for its time from a voice
+// channel to its AFK channel. While the system's detection reports input
+// somewhere on the computer, that counts as input here.
 // Free of the gateway and the DOM so the rules are tested on their own, and
 // so a manual status (#590) can sit on top of the automatic one.
 
@@ -45,28 +49,46 @@ export type IdlePresence = {
   /** Input in another Gelabber tab of the same account. Keeps this tab
    * online, but sends only when this tab comes back from away. */
   otherTabInput(): void;
-  /** In a voice channel and not deafened. Ending it (leaving or deafening)
-   * starts the quiet period then. */
+  /** In a voice channel, not its server's AFK channel, and not deafened.
+   * Ending it (leaving or deafening) starts the quiet period then. */
   setInCall(on: boolean): void;
+  /** The user speaks in the call, or stopped. */
+  setSpeaking(on: boolean): void;
+  /** The server found the user idle and moved them to the AFK channel:
+   * away at once. */
+  movedIdle(): void;
   /** The system's idle state while its detection runs; null without it. */
   setSystem(state: SystemIdleState | null): void;
   stop(): void;
 };
 
 export function createIdlePresence(
-  send: (st: "o" | "i") => void,
+  send: (st: "o" | "i", active: boolean) => void,
   clock: IdleClock = windowClock,
 ): IdlePresence {
   let idle = false;
   let inCall = false;
   let system: SystemIdleState | null = null;
+  let speaking = false;
   let lastPulse = -Infinity;
+  let lastActive = -Infinity;
+  let lastActiveReport = -Infinity;
   let idleTimer: unknown = null;
   let pulse: unknown = null;
 
   const pulseOnline = () => {
     lastPulse = clock.now();
-    send("o");
+    const active =
+      speaking ||
+      system === "active" ||
+      lastPulse - lastActive < PRESENCE_PULSE_MS;
+    if (active) lastActiveReport = lastPulse;
+    send("o", active);
+  };
+  /** Input or speech now: reported at most once per PRESENCE_PULSE_MS. */
+  const active = () => {
+    lastActive = clock.now();
+    if (idle || lastActive - lastActiveReport >= PRESENCE_PULSE_MS) online();
   };
   const online = () => {
     idle = false;
@@ -75,12 +97,15 @@ export function createIdlePresence(
       if (!idle && clock.now() - lastPulse >= ONLINE_PULSE_MS) pulseOnline();
     }, ONLINE_PULSE_MS);
   };
-  const away = () => {
-    if (idle || inCall || system === "active") return;
+  const goAway = () => {
+    if (idle) return;
     idle = true;
     if (pulse !== null) clock.clearInterval(pulse);
     pulse = null;
-    send("i");
+    send("i", false);
+  };
+  const away = () => {
+    if (!inCall && system !== "active") goAway();
   };
   /** Away after `ms`, unless input, a call or the system says otherwise. */
   const armIdle = (ms: number | null) => {
@@ -99,7 +124,7 @@ export function createIdlePresence(
 
   return {
     input() {
-      if (idle || clock.now() - lastPulse >= PRESENCE_PULSE_MS) online();
+      active();
       armIdle(quietPeriod());
     },
     otherTabInput() {
@@ -112,6 +137,12 @@ export function createIdlePresence(
       if (on && idle) online();
       armIdle(system === "idle" ? CLIENT_IDLE_MS : quietPeriod());
     },
+    setSpeaking(on) {
+      if (on === speaking) return;
+      speaking = on;
+      active();
+    },
+    movedIdle: goAway,
     setSystem(state) {
       if (state === system) return;
       system = state;
