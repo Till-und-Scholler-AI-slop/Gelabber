@@ -182,3 +182,73 @@ fn the_call_follows_who_speaks_in_the_channel() {
     });
     assert!(call.with_state(|s| s.muted));
 }
+
+/// GEL-198: in the AFK channel the owner's microphone is locked and its
+/// control says why. Beside "Hierher wechseln" for another channel stands
+/// the microphone the switch brings back, and a press changes only that.
+#[test]
+fn the_afk_channel_locks_the_microphone_until_the_call_moves_on() {
+    const SOFA: &str = "00000000-0000-4000-8000-0000000000e1";
+    let _config = TempConfig::new("voice-afk");
+    let api = FakeApi::start(true, move |method, path, _| {
+        let mut reply = workspace(method, path)?;
+        let servers = match reply.body.as_array_mut() {
+            Some(list) => list.iter_mut().collect(),
+            None => vec![&mut reply.body],
+        };
+        for server in servers {
+            server["afk_channel_id"] = json!(WOHNZIMMER);
+            server["afk_timeout_s"] = json!(900);
+            if let Some(channels) = server.get_mut("channels").and_then(|c| c.as_array_mut()) {
+                let mut sofa = channels
+                    .iter()
+                    .find(|c| c["id"] == WOHNZIMMER)
+                    .unwrap()
+                    .clone();
+                sofa["id"] = json!(SOFA);
+                sofa["name"] = json!("Sofa");
+                channels.push(sofa);
+            }
+        }
+        Some(reply)
+    });
+    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{SOFA}"));
+    wait_for(&mut harness, "the room", |h| {
+        h.query_by_label("Beitreten").is_some()
+    });
+    let call = harness.state_mut().app().unwrap().call().clone();
+    call.set_state(CallState {
+        status: CallStatus::Connected,
+        server: Some(HOME.parse().unwrap()),
+        channel: Some(WOHNZIMMER.parse::<Uuid>().unwrap()),
+        ..CallState::default()
+    });
+    type H<'a> = egui_kittest::Harness<'a, crate::setup::Launcher>;
+    let locked = |h: &H, locked: bool| {
+        let mut all = h.query_all_by_label(MUTE);
+        all.find(|m| m.accesskit_node().is_disabled() == locked)
+            .map(|m| {
+                let node = m.accesskit_node();
+                (node.toggled(), node.description())
+            })
+    };
+    wait_for(&mut harness, "both microphones", |h| {
+        locked(h, true).is_some() && locked(h, false).is_some()
+    });
+    let why = locked(&harness, true).unwrap().1;
+    assert_eq!(why.as_deref(), Some("Im AFK-Kanal kann niemand sprechen."));
+    for toggled in [
+        egui::accesskit::Toggled::False,
+        egui::accesskit::Toggled::True,
+    ] {
+        assert_eq!(locked(&harness, false).unwrap().0, Some(toggled));
+        assert!(call.with_state(|s| s.muted), "muted in the AFK channel");
+        harness
+            .query_all_by_label(MUTE)
+            .find(|m| !m.accesskit_node().is_disabled())
+            .unwrap()
+            .click();
+        harness.run_steps(4);
+    }
+    assert!(!call.start_muted());
+}

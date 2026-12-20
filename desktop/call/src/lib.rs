@@ -670,6 +670,15 @@ impl Inner {
         })
     }
 
+    /// The call is in its server's AFK channel (GEL-198).
+    pub(crate) fn in_afk_channel(&self) -> bool {
+        self.read(|s| s.server.zip(s.channel))
+            .is_some_and(|(server, channel)| {
+                self.client
+                    .with_state(|s| s.is_afk_channel(server, channel))
+            })
+    }
+
     /// The audio quality of `channel` (GEL-158), once the server's channels
     /// are loaded; a v0.24 server names none (remove in v0.26).
     pub(crate) fn audio_quality_of(&self, server: Uuid, channel: Uuid) -> Option<AudioQuality> {
@@ -1474,6 +1483,32 @@ impl Call {
     pub fn toggle_mute(&self) {
         let (muted, deafened) = self.with_state(|s| (s.muted, s.deafened));
         self.set_muted(!(muted || deafened));
+    }
+
+    /// The microphone a switch of channels starts with is closed (GEL-114):
+    /// the call's own, but in the AFK channel, where it is locked, the
+    /// choice that comes back on leaving (GEL-198).
+    pub fn start_muted(&self) -> bool {
+        let in_afk = self.inner.in_afk_channel();
+        self.with_state(|s| {
+            if in_afk {
+                s.pre_deafen_muted || s.deafened
+            } else {
+                s.mic_closed()
+            }
+        })
+    }
+
+    /// Turns [`Self::start_muted`] around.
+    pub fn toggle_start_mute(&self) {
+        if !self.inner.in_afk_channel() {
+            return self.toggle_mute();
+        }
+        let muted = !self.start_muted();
+        if self.with_state(|s| s.deafened) {
+            self.set_deafened(false);
+        }
+        self.inner.write(|s| s.pre_deafen_muted = muted);
     }
 
     pub fn toggle_deafen(&self) {

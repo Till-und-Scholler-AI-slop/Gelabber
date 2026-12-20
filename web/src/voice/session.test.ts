@@ -27,6 +27,7 @@ import {
   toggleCamera,
   toggleDeafen,
   toggleMute,
+  toggleStartMute,
   toggleShare,
   toggleSourceWatch,
   turnCameraOn,
@@ -6255,6 +6256,14 @@ describe("GEL-145: a moderator in the call", () => {
     expect({ muted, channelId }).toEqual({ muted: true, channelId: "pause" });
     toggleMute();
     expect(useVoice.getState().muted).toBe(true);
+
+    // Beside "Hierher wechseln" the choice for the next channel changes.
+    const start = () => useMediaSettings.getState().joinMuted;
+    expect(start()).toBe(false);
+    toggleStartMute();
+    expect(start()).toBe(true);
+    toggleStartMute();
+    expect([start(), useVoice.getState().muted]).toEqual([false, true]);
 
     joinVoice(LOUNGE);
     expect(useVoice.getState().muted).toBe(false);

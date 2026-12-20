@@ -106,6 +106,14 @@ export function channelTalk(
   return channel ? talksIn(server, queryScopeUser(), channel) : TALKS;
 }
 
+/** Whether the call is in its server's AFK channel (GEL-198). */
+export function callInAfkChannel(): boolean {
+  const { status, serverId, channelId } = useVoice.getState();
+  return (
+    status === "joined" && isAfkChannel(knownMembership(serverId), channelId)
+  );
+}
+
 /** The policy of the server and the channel the call is in. */
 export function callVoicePolicy(): VoicePolicy {
   const { serverId, channelId } = useVoice.getState();

@@ -95,7 +95,7 @@ import {
   callMayCapture,
   callVoicePolicy,
   channelTalk,
-  isAfkChannel,
+  callInAfkChannel,
   knownMembership,
   onServerCacheChange,
   voicePolicy,
@@ -1678,9 +1678,7 @@ export function joinVoice(input: {
     channelTalk(known, input.channelId),
   ).speak;
   // The AFK channel's mute ends with it (GEL-198): the own choice is back.
-  const keepsMute =
-    prev.status === "joined" &&
-    !isAfkChannel(knownMembership(prev.serverId), prev.channelId);
+  const keepsMute = prev.status === "joined" && !callInAfkChannel();
   const muted =
     (keepsMute
       ? prev.muted || prev.deafened
@@ -1847,6 +1845,20 @@ export function toggleMute(): void {
   if (deafened !== prevDeafened) {
     sendFlag("d", state.serverId, state.channelId, deafened);
   }
+}
+
+/**
+ * The microphone of the next join, beside "Beitreten" (GEL-114): in a call
+ * that call's, which a switch keeps. In the AFK channel it is locked, and the
+ * choice that comes back on leaving (GEL-198) changes instead.
+ */
+export function toggleStartMute(): void {
+  if (!callInAfkChannel()) return toggleMute();
+  const { joinMuted, joinDeafened } = useMediaSettings.getState();
+  const muted = !(joinMuted || joinDeafened);
+  if (useVoice.getState().deafened) toggleDeafen();
+  voice.preDeafenMuted = muted;
+  rememberJoinFlags(muted, false);
 }
 
 /**

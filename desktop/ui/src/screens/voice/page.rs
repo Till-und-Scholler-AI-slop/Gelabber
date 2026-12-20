@@ -601,15 +601,16 @@ pub fn actions(ui: &mut Ui, app: &mut AppCtx, room: &Room, left: f32, top: f32) 
 
 /// The microphone and headset a join starts with, beside "Beitreten"
 /// (GEL-114, `JoinAudioToggles`): as this device keeps them; in a call
-/// elsewhere that call's, which a switch keeps. The call bar's names, icons
-/// and rule; closed reads as there. Returns where the row goes on.
+/// elsewhere that call's, which a switch keeps, except the AFK channel's
+/// mute (GEL-198). The call bar's names, icons and rule; closed reads as
+/// there. Returns where the row goes on.
 fn join_toggles(ui: &mut Ui, app: &mut AppCtx, mut x: f32, cy: f32) -> f32 {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let in_call = app.call.with_state(session::joined).is_some();
     let (mic_off, deafened) = if in_call {
-        app.call
-            .with_state(|s| (s.mic_closed(), s.headset_closed()))
+        let headset_closed = app.call.with_state(|s| s.headset_closed());
+        (app.call.start_muted(), headset_closed)
     } else {
         let p = crate::screens::settings::prefs::get(ui.ctx());
         (p.join_muted || p.join_deafened, p.join_deafened)
@@ -660,7 +661,7 @@ fn join_toggles(ui: &mut Ui, app: &mut AppCtx, mut x: f32, cy: f32) -> f32 {
         }
         if response.clicked() {
             match (in_call, mute) {
-                (true, true) => app.call.toggle_mute(),
+                (true, true) => app.call.toggle_start_mute(),
                 (true, false) => app.call.toggle_deafen(),
                 (false, _) => crate::screens::settings::prefs::update(ui.ctx(), |p| {
                     (p.join_muted, p.join_deafened) =

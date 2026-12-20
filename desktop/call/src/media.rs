@@ -212,9 +212,7 @@ pub(crate) fn join(
     let previous = inner.media.session.lock().take();
     inner.client().set_voice_speaking(false);
     // The AFK channel's mute ends with it (GEL-198): the own choice is back.
-    let from_afk = inner
-        .read(|s| s.server.zip(s.channel))
-        .is_some_and(|(server, channel)| client.with_state(|s| s.is_afk_channel(server, channel)));
+    let from_afk = inner.in_afk_channel();
     let (current, same, moderated) = inner.read(|s| {
         let muted = if from_afk {
             s.pre_deafen_muted
@@ -376,7 +374,7 @@ pub(crate) fn set_deafened(inner: &Arc<Inner>, deafened: bool) {
         return;
     }
     inner.write(|s| {
-        if deafened {
+        if deafened && s.rights.speak {
             s.pre_deafen_muted = s.muted;
         }
         s.muted = deafened || s.pre_deafen_muted || !s.rights.speak;
