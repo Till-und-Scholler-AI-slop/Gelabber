@@ -763,17 +763,36 @@ async fn handle_text(
         }
         ClientFrame::Sig { .. } => {
             super::signal::handle(state, db, user, conn, frame, &mut reply.frames).await?;
-            Ok(FrameEffect::Activity)
+            // A client that reports its input (GEL-198) also signals on its
+            // own: it joins the AFK channel after the move, still idle.
+            Ok(if state.gateway.reports_input(conn).await {
+                FrameEffect::Liveness
+            } else {
+                FrameEffect::Activity // remove in v0.26
+            })
         }
         ClientFrame::Focus { on, c, n } => Ok(FrameEffect::Focus {
             on,
             channel: c,
             native: n,
         }),
-        ClientFrame::Presence { st } => Ok(match st {
-            Some(PresenceStatus::Idle) => FrameEffect::Idle,
-            _ => FrameEffect::Activity,
-        }),
+        ClientFrame::Presence { st, a } => {
+            let idle = st == Some(PresenceStatus::Idle);
+            let noted = match a {
+                Some(active) => state.gateway.report_input(conn, user.id, active).await,
+                // v0.24 says `o` on input (remove in v0.26).
+                None if !idle => state.gateway.note_voice_activity(user.id).await,
+                None => Ok(()),
+            };
+            if let Err(err) = noted {
+                debug!(error = err.code(), "voice activity not noted");
+            }
+            Ok(if idle {
+                FrameEffect::Idle
+            } else {
+                FrameEffect::Activity
+            })
+        }
         ClientFrame::Typing { s, c, on } => {
             typing(state, db, user, conn, (s, c), on, &mut reply.frames).await?;
             Ok(FrameEffect::Activity)

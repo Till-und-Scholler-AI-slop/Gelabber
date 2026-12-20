@@ -1131,6 +1131,12 @@ fn who_talks_in_a_channel() {
     );
     // Another channel, not limited, holds nobody back.
     assert_eq!(decoded.talks_in(uuid::Uuid::from_u128(0xc4), me), Talk::Yes);
+    // Nobody speaks in the AFK channel, the owner included (GEL-198).
+    let mut afk = decoded.clone();
+    afk.server.role = gelabber_client::Role::Owner;
+    afk.server.afk_channel_id = Some(channel);
+    assert_eq!(afk.talks_in(channel, me), Talk::Nobody);
+    assert!(!afk.server.voice_rights(&Talk::Nobody).speak);
 
     // In a call: speak and the channel's list together; the mic's hint
     // names the list only when the server's flag is held.

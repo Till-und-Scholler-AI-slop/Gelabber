@@ -165,6 +165,68 @@ describe("idle presence", () => {
     presence.stop();
   });
 
+  describe("reports input and speech for the AFK channel (GEL-198)", () => {
+    function reporting() {
+      const reports: [string, boolean][] = [];
+      const presence = createIdlePresence(
+        (st, active) => reports.push([st, active]),
+        fakeClock,
+      );
+      presence.input();
+      presence.setInCall(true);
+      return { presence, reports, last: () => reports.at(-1) };
+    }
+
+    it("says when there was neither for a while, and input at once", () => {
+      const { presence, last } = reporting();
+      expect(last()).toEqual(["o", true]);
+      vi.advanceTimersByTime(ONLINE_PULSE_MS);
+      expect(last()).toEqual(["o", false]);
+      // Just after a pulse that said no.
+      vi.advanceTimersByTime(1);
+      presence.input();
+      expect(last()).toEqual(["o", true]);
+      presence.stop();
+    });
+
+    it("counts speech for as long as it lasts", () => {
+      const { presence, last } = reporting();
+      vi.advanceTimersByTime(ONLINE_PULSE_MS);
+      presence.setSpeaking(true);
+      expect(last()).toEqual(["o", true]);
+      vi.advanceTimersByTime(5 * ONLINE_PULSE_MS);
+      expect(last()).toEqual(["o", true]);
+      presence.setSpeaking(false);
+      vi.advanceTimersByTime(2 * ONLINE_PULSE_MS);
+      expect(last()).toEqual(["o", false]);
+      presence.stop();
+    });
+
+    it("counts what the system's detection sees elsewhere", () => {
+      const { presence, last } = reporting();
+      presence.setSystem("active");
+      vi.advanceTimersByTime(5 * ONLINE_PULSE_MS);
+      expect(last()).toEqual(["o", true]);
+      presence.setSystem("idle");
+      vi.advanceTimersByTime(ONLINE_PULSE_MS);
+      expect(last()).toEqual(["o", false]);
+      presence.stop();
+    });
+
+    it("is away at once when moved, until the next input", () => {
+      const { presence, reports, last } = reporting();
+      presence.movedIdle();
+      presence.setInCall(false);
+      expect(last()).toEqual(["i", false]);
+      const sent = reports.length;
+      vi.advanceTimersByTime(BROWSER_IDLE_MS * 2);
+      expect(reports).toHaveLength(sent);
+      presence.input();
+      expect(last()).toEqual(["o", true]);
+      presence.stop();
+    });
+  });
+
   it("stays within the server's presence frame rate", () => {
     // backend/api/src/limits.rs `WS_PRESENCE`: 30 a minute, bursts of 10.
     const sentAt: number[] = [];

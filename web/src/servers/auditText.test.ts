@@ -257,6 +257,20 @@ describe("an audit entry's text", () => {
     ]);
   });
 
+  it("names the AFK channel and the time in minutes (GEL-198)", () => {
+    const changed = entry({
+      action: "server.update",
+      changes: {
+        afk_channel: { old: null, new: "Pause" },
+        afk_timeout_s: { old: 900, new: 1800 },
+      },
+    });
+    expect(auditText(changed).changes).toEqual([
+      "AFK-Kanal: keine → Pause",
+      "Zeit bis AFK: 15 Minuten → 30 Minuten",
+    ]);
+  });
+
   it("says what a moderator did in voice, and where (GEL-145)", () => {
     const lounge = { id: "v1", name: "Lounge" };
     const said = (action: string) =>

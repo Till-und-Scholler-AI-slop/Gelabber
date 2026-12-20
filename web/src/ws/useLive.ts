@@ -26,7 +26,13 @@ import {
   applyVoiceStatus,
   resetVoiceRoster,
 } from "../voice/roster.ts";
-import { useVoice, type VoiceState } from "../voice/voiceStore.ts";
+import { useSpeakingStore } from "../voice/speaking.ts";
+import {
+  isAfkChannel,
+  knownMembership,
+  onServerCacheChange,
+} from "../voice/voicePolicy.ts";
+import { useVoice } from "../voice/voiceStore.ts";
 
 export function useLiveBridge(): void {
   useEffect(() => {
@@ -67,6 +73,17 @@ export function useLiveBridge(): void {
   }, []);
 }
 
+/** In a call that keeps its user online without input (#566): not deafened,
+ * and not in the server's AFK channel (GEL-198). */
+function keepsOnline(): boolean {
+  const { status, deafened, serverId, channelId } = useVoice.getState();
+  return (
+    status === "joined" &&
+    !deafened &&
+    !isAfkChannel(knownMembership(serverId), channelId)
+  );
+}
+
 export function useIdlePresence(userId: string | null): void {
   useEffect(() => {
     if (!userId) {
@@ -75,14 +92,20 @@ export function useIdlePresence(userId: string | null): void {
       return undefined;
     }
     const gateway = getGateway();
-    const presence = createIdlePresence((st) => gateway.sendPresence(st));
-    const inCall = (voice: VoiceState) =>
-      voice.status === "joined" && !voice.deafened;
-    presence.input();
-    presence.setInCall(inCall(useVoice.getState()));
-    const offVoice = useVoice.subscribe((voice) =>
-      presence.setInCall(inCall(voice)),
+    const presence = createIdlePresence((st, active) =>
+      gateway.sendPresence(st, active),
     );
+    presence.input();
+    const followCall = () => presence.setInCall(keepsOnline());
+    followCall();
+    const offVoice = useVoice.subscribe(followCall);
+    const offServers = onServerCacheChange(followCall);
+    const offSpeaking = useSpeakingStore.subscribe(({ users }) =>
+      presence.setSpeaking(users[userId] === true),
+    );
+    const offAccount = gateway.onAccount((frame) => {
+      if (frame.op === "vr" && frame.r === "afk") presence.movedIdle();
+    });
     const share = shareInput(userId, () => presence.otherTabInput());
     const onActivity = () => {
       presence.input();
@@ -118,6 +141,9 @@ export function useIdlePresence(userId: string | null): void {
       share.close();
       presence.stop();
       offVoice();
+      offServers();
+      offSpeaking();
+      offAccount();
       for (const type of PRESENCE_ACTIVITY_EVENTS) {
         window.removeEventListener(type, onActivity);
       }

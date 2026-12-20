@@ -27,6 +27,7 @@ import {
   toggleCamera,
   toggleDeafen,
   toggleMute,
+  toggleStartMute,
   toggleShare,
   toggleSourceWatch,
   turnCameraOn,
@@ -6228,6 +6229,44 @@ describe("GEL-145: a moderator in the call", () => {
       muted: false,
       deafened: false,
     });
+  });
+
+  it("idle: joins the AFK channel muted and says why; leaving it ends the mute (GEL-198)", async () => {
+    queryClient.setQueryData(
+      serverKeys.detail("u-self", scopeGeneration(), "srv"),
+      {
+        id: "srv",
+        role: "owner",
+        permissions: [],
+        afk_channel_id: "pause",
+        channels: [{ id: "pause", name: "Pause" }],
+      } as unknown as ServerDetail,
+    );
+    const f = install();
+    joinVoice(LOUNGE);
+    f.emitSig(self({}));
+    await until(() => expect(f.peers[0]?.sender("a")).toBeTruthy());
+
+    f.emitAccount({ op: "vr", s: "srv", c: "voice", to: "pause", r: "afk" });
+
+    expect(toasts()).toEqual([
+      "Du wurdest wegen Inaktivität in Pause verschoben.",
+    ]);
+    const { muted, channelId } = useVoice.getState();
+    expect({ muted, channelId }).toEqual({ muted: true, channelId: "pause" });
+    toggleMute();
+    expect(useVoice.getState().muted).toBe(true);
+
+    // Beside "Hierher wechseln" the choice for the next channel changes.
+    const start = () => useMediaSettings.getState().joinMuted;
+    expect(start()).toBe(false);
+    toggleStartMute();
+    expect(start()).toBe(true);
+    toggleStartMute();
+    expect([start(), useVoice.getState().muted]).toEqual([false, true]);
+
+    joinVoice(LOUNGE);
+    expect(useVoice.getState().muted).toBe(false);
   });
 
   it("leaves a call elsewhere alone", () => {

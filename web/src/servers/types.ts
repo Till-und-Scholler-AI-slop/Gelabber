@@ -68,6 +68,12 @@ export type Server = {
   /** What members without their own setting for this server get (GEL-203):
    * push, badges and pop-ups follow it. */
   default_notify_level: ServerNotifyLevel;
+  /** The voice channel idle members are moved to, where nobody speaks
+   * (GEL-198), also for who cannot see it; null for none. A v0.24 server
+   * sends neither this nor the time (required from v0.26 on). */
+  afk_channel_id?: string | null;
+  /** After how many seconds without input or speech (`AFK_TIMES`). */
+  afk_timeout_s?: number;
 };
 
 /** The levels a server's default can take (GEL-203). */
@@ -286,6 +292,9 @@ export type UpdateServerInput = {
   name?: string;
   member_permissions?: Permission[];
   default_notify_level?: ServerNotifyLevel;
+  /** Empty for none. */
+  afk_channel_id?: string;
+  afk_timeout_s?: number;
 };
 
 export type CreateInviteInput = {

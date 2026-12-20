@@ -3,12 +3,13 @@
 //! owner never comes from fields the client signals.
 use super::hub::{ConnId, Gateway, VoiceRoster, VoiceSeat, redis_err};
 use super::protocol::{
-    CallEntry, Moderated, ModeratorFlag, Roster, ServerFrame, SigEvent, TrackKind, VoiceEntry,
-    VoiceStatus,
+    CallEntry, Moderated, ModeratorFlag, RemovalReason, Roster, ServerFrame, SigEvent, TrackKind,
+    VoiceEntry, VoiceStatus,
 };
 use crate::error::ApiError;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 use uuid::Uuid;
 
 /// How long a voice seat lives without a refresh.
@@ -342,6 +343,30 @@ redis.call('PUBLISH',KEYS[1],'{"op":"vm","s":"'..ARGV[1]..'","c":"'..ARGV[2]..'"
 return n
 "#;
 
+// Whether the user was idle for ARGV[1] ms, by Redis `TIME`; yes to one
+// caller only, for `AFK_CLAIM_MS`. Nothing known of them starts the time.
+const CLAIM_AFK_MOVE: &str = r#"
+local now=redis.call('TIME')
+now=now[1]*1000+math.floor(now[2]/1000)
+local active=redis.call('GET',KEYS[1])
+if not active then
+  redis.call('SET',KEYS[1],string.format('%.0f',now),'PX',ARGV[2])
+  return false
+end
+if now-tonumber(active)<tonumber(ARGV[1]) then return false end
+return redis.call('SET',KEYS[2],'1','NX','PX',ARGV[3])
+"#;
+const NOTE_ACTIVITY: &str = r#"
+local now=redis.call('TIME')
+redis.call('SET',KEYS[1],string.format('%.0f',now[1]*1000+math.floor(now[2]/1000)),'PX',ARGV[1])
+"#;
+/// Longer than the longest AFK time, or a user idle that long reads as one
+/// nothing is known of.
+const ACTIVITY_KEPT_MS: u64 = 2 * 60 * 60 * 1000;
+/// Another process's sweep runs into the claim; the next one finds the user
+/// in the AFK channel.
+const AFK_CLAIM_MS: u64 = 10_000;
+
 /// The earlier of two start times that may be missing.
 fn earliest(a: Option<u64>, b: Option<u64>) -> Option<u64> {
     match (a, b) {
@@ -365,6 +390,10 @@ const CALL_PREFIX: &str = "gb:voice:call:";
 fn call_key(c: Uuid) -> String {
     format!("{CALL_PREFIX}{c}")
 }
+/// When the account last had input or spoke, on any device (GEL-198).
+fn activity_key(u: Uuid) -> String {
+    format!("gb:voice:active:{u}")
+}
 fn server_key(s: Uuid) -> String {
     format!("gb:voice:server:{s}")
 }
@@ -380,6 +409,10 @@ fn encode<T: Serialize>(value: &T) -> Result<String, ApiError> {
     serde_json::to_string(value).map_err(|err| ApiError::Internal(format!("voice state: {err}")))
 }
 
+fn shows_picture(pubs: &HashSet<TrackKind>) -> bool {
+    pubs.contains(&TrackKind::S) || pubs.contains(&TrackKind::V)
+}
+
 impl VoiceRoster {
     pub async fn in_voice(&self, id: ConnId, s: Uuid, c: Uuid) -> bool {
         self.connections
@@ -391,7 +424,7 @@ impl VoiceRoster {
             .is_some_and(|socket| socket.rooms.get(&c).is_some_and(|seat| seat.server_id == s))
     }
     /// This socket holds a voice seat it can hear in (not deafened): its
-    /// user stays online without input (#566).
+    /// user stays online without input (#566). Not in the AFK channel.
     pub async fn listening(&self, id: ConnId) -> bool {
         self.connections
             .inner
@@ -399,7 +432,12 @@ impl VoiceRoster {
             .read()
             .await
             .get(&id)
-            .is_some_and(|socket| socket.rooms.values().any(|seat| !seat.deafened))
+            .is_some_and(|socket| {
+                socket
+                    .rooms
+                    .values()
+                    .any(|seat| !seat.deafened && !seat.afk)
+            })
     }
     fn lease_ms(&self) -> u64 {
         self.connections
@@ -584,6 +622,7 @@ impl VoiceRoster {
                 live_since: None,
                 taken: None,
                 moderated,
+                afk: false,
             });
             // The join read the stored state: no older than a kept seat's.
             if seat.server_id == s {
@@ -973,6 +1012,70 @@ impl VoiceRoster {
             .await?;
         Ok(true)
     }
+    pub(super) async fn note_activity(&self, u: Uuid) -> Result<(), ApiError> {
+        self.connections
+            .with_conn(|mut conn| async move {
+                redis::Script::new(NOTE_ACTIVITY)
+                    .key(activity_key(u))
+                    .arg(ACTIVITY_KEPT_MS)
+                    .invoke_async::<()>(&mut conn)
+                    .await
+            })
+            .await
+            .map_err(redis_err)
+    }
+    pub(super) async fn claim_afk_move(
+        &self,
+        s: Uuid,
+        u: Uuid,
+        timeout: Duration,
+    ) -> Result<bool, ApiError> {
+        let timeout = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
+        self.connections
+            .with_conn(|mut conn| async move {
+                redis::Script::new(CLAIM_AFK_MOVE)
+                    .key(activity_key(u))
+                    .key(format!("gb:voice:afk:{s}:{u}"))
+                    .arg(timeout)
+                    .arg(ACTIVITY_KEPT_MS)
+                    .arg(AFK_CLAIM_MS)
+                    .invoke_async::<bool>(&mut conn)
+                    .await
+            })
+            .await
+            .map_err(redis_err)
+    }
+    /// The users of this process's seats outside an AFK channel, by server,
+    /// without those whose client does not report input (v0.24) and those
+    /// who are live or show their camera.
+    pub(super) async fn movable_seats(&self) -> HashMap<Uuid, HashSet<Uuid>> {
+        let mut movable: HashMap<Uuid, HashSet<Uuid>> = HashMap::new();
+        let mut kept = HashSet::new();
+        for socket in self.connections.inner.sockets.read().await.values() {
+            for seat in socket.rooms.values() {
+                if !socket.reports_input || shows_picture(&seat.pubs) {
+                    kept.insert((seat.server_id, socket.user_id));
+                } else if !seat.afk {
+                    movable
+                        .entry(seat.server_id)
+                        .or_default()
+                        .insert(socket.user_id);
+                }
+            }
+        }
+        for (s, u) in kept {
+            if let Some(users) = movable.get_mut(&s) {
+                users.remove(&u);
+            }
+        }
+        movable
+    }
+    /// Whether `u` is live or shows their camera in server `s`, on any
+    /// process.
+    pub(super) async fn shows_picture(&self, s: Uuid, u: Uuid) -> Result<bool, ApiError> {
+        let rows = self.records(server_key(s)).await?;
+        Ok(rows.iter().any(|row| row.u == u && shows_picture(&row.p)))
+    }
     /// The channels of server `s` where `u` holds a seat, on any process.
     pub async fn voice_channels_of(&self, s: Uuid, u: Uuid) -> Result<Vec<Uuid>, ApiError> {
         let mut channels: Vec<Uuid> = self
@@ -1039,10 +1142,17 @@ impl VoiceRoster {
             }
         }
     }
-    /// A moderator took `u` out of channel `c` of server `s` (GEL-145),
-    /// with `to` into that channel: this process's seats of `u` there go,
-    /// and their sockets hear why.
-    pub(super) async fn remove_seats(&self, u: Uuid, s: Uuid, c: Uuid, to: Option<Uuid>) {
+    /// A moderator (GEL-145) or the AFK sweep (GEL-198) took `u` out of
+    /// channel `c` of server `s`, with `to` into that channel: this
+    /// process's seats of `u` there go, and their sockets hear why.
+    pub(super) async fn remove_seats(
+        &self,
+        u: Uuid,
+        s: Uuid,
+        c: Uuid,
+        to: Option<Uuid>,
+        r: Option<RemovalReason>,
+    ) {
         let _guard = self.connections.inner.voice_ops.lock().await;
         let mut seats = Vec::new();
         for (id, socket) in self.connections.inner.sockets.write().await.iter_mut() {
@@ -1053,14 +1163,14 @@ impl VoiceRoster {
         let mut removed = Vec::new();
         for (id, seat) in seats {
             if let Err(err) = self.drop_seat(u, c, seat, SeatExit::Leave).await {
-                tracing::warn!(error = err.code(), "voice seat not dropped for a moderator");
+                tracing::warn!(error = err.code(), "voice seat not dropped");
             }
             removed.push(id);
         }
         let sockets = self.connections.inner.sockets.read().await;
         for id in removed {
             if let Some(socket) = sockets.get(&id) {
-                socket.send(ServerFrame::VoiceRemoved { s, c, to });
+                socket.send(ServerFrame::VoiceRemoved { s, c, to, r });
             }
         }
     }

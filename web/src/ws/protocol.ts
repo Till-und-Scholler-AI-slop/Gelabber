@@ -81,7 +81,9 @@ export type ClientFrame =
   | { op: "h" }
   | { op: "s"; s: string; c?: string; n?: number; ep?: string }
   | { op: "u"; s: string; c?: string }
-  | { op: "p"; st?: "o" | "i" }
+  /** `a`: input or speech on this device in the last seconds, for the AFK
+   * channel (GEL-198); a v0.24 server ignores it. */
+  | { op: "p"; st?: "o" | "i"; a?: boolean }
   /** The page is in front (#243): no Web Push for the account meanwhile.
    * `c`: the conversation it shows there, for the account's `nf` (GEL-125). */
   | { op: "f"; on: boolean; c?: string }
@@ -301,11 +303,13 @@ export type AccountFrame =
   | {
       /** A moderator took this socket's seat in channel `c` of server `s`
        * (GEL-145): disconnected it, or with `to` moved it to that channel
-       * of the same server. */
+       * of the same server. `r: "afk"`: nobody did, the server moved an
+       * idle member to its AFK channel (GEL-198). */
       op: "vr";
       s: string;
       c: string;
       to?: string;
+      r?: string;
     };
 
 /** A conversation's new read position, as `PUT …/read` answers it. */

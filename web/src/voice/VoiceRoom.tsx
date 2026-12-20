@@ -66,6 +66,7 @@ import { useSession } from "../auth/session.ts";
 import {
   toggleDeafen,
   toggleMute,
+  toggleStartMute,
   useVoice,
   toggleSourceWatch,
 } from "./session.ts";
@@ -114,7 +115,12 @@ import {
 import { useMediaSettings } from "./settings.ts";
 import { keptOut } from "./userLimit.ts";
 import { showsMuted } from "./voiceStore.ts";
-import { channelTalk, micLockHint, voicePolicy } from "./voicePolicy.ts";
+import {
+  callInAfkChannel,
+  channelTalk,
+  micLockHint,
+  voicePolicy,
+} from "./voicePolicy.ts";
 import { hiddenCameras, useUserVolumes } from "./userVolume.ts";
 import { useWake } from "./useWake.ts";
 import { watchersOf } from "./watchers.ts";
@@ -1088,7 +1094,7 @@ const COMPACT_HEADER = 640;
  * changes; null before the first measure. */
 /** Beside "Beitreten" (GEL-114): the microphone and headset the call starts
  * with, as this device keeps them; in a call elsewhere, that call's, which a
- * switch keeps. The call bar's names, icons and rule. Where the server
+ * switch keeps, except the AFK channel's mute (GEL-198). The call bar's names, icons and rule. Where the server
  * (GEL-84) or the channel (GEL-92) lets the user only listen, the
  * microphone shows muted and locked, as both do while a moderator muted or
  * deafened the user in the call (GEL-145). */
@@ -1112,7 +1118,8 @@ function JoinAudioToggles({
   const callDeafened = useVoice((s) => s.deafened);
   const keptMuted = useMediaSettings((s) => s.joinMuted || s.joinDeafened);
   const keptDeafened = useMediaSettings((s) => s.joinDeafened);
-  const micOff = joined ? callMuted : keptMuted;
+  const inAfk = useVoice(callInAfkChannel);
+  const micOff = joined && !inAfk ? callMuted : keptMuted;
   const deafened = joined ? callDeafened : keptDeafened;
   return (
     <>
@@ -1123,7 +1130,7 @@ function JoinAudioToggles({
           pressed={micOff}
           title={t(micOff ? "controls.unmute" : "controls.mute")}
           icon={micOff ? <MicOffIcon size={18} /> : <MicIcon size={18} />}
-          onClick={() => toggleMute()}
+          onClick={() => toggleStartMute()}
           className="voice-room-join-toggle"
         />
       ) : (

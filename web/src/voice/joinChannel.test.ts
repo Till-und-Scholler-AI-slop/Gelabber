@@ -195,6 +195,20 @@ describe("joining a full channel", () => {
     expect(toasts()).toEqual([]);
   });
 
+  it("lets everyone into the AFK channel, full or not (GEL-198)", () => {
+    queryClient.setQueryData(
+      serverKeys.detail("lena", scopeGeneration(), "s1"),
+      {
+        ...membership,
+        permissions: ["join_voice"],
+        afk_channel_id: sofa.id,
+        channels: [{ ...sofa, user_limit: 2 }],
+      },
+    );
+    joinChannel(membership, sofa);
+    expect(session.joinVoice).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps nobody out who is in it on another device", () => {
     opened();
     applyVoiceLeave("s1", "mia");

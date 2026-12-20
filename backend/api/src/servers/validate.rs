@@ -107,16 +107,40 @@ pub fn kind(raw: Option<&str>, errors: &mut FieldErrors) -> Option<ChannelKind> 
 /// "no category"; `Some(Some(id))` = move into that category. Whether the id
 /// belongs to the same server is checked against the database later.
 pub fn category_id(raw: Option<&str>, errors: &mut FieldErrors) -> Option<Option<Uuid>> {
+    optional_id(raw, "category_id", errors)
+}
+
+/// The id of `field`, which an empty string clears: `None` when the field
+/// is absent, `Some(None)` to clear it.
+pub fn optional_id(
+    raw: Option<&str>,
+    field: &'static str,
+    errors: &mut FieldErrors,
+) -> Option<Option<Uuid>> {
     match raw.map(str::trim) {
         None => None,
         Some("") => Some(None),
         Some(value) => match value.parse::<Uuid>() {
             Ok(id) => Some(Some(id)),
             Err(_) => {
-                errors.insert("category_id", "invalid");
+                errors.insert(field, "invalid");
                 None
             }
         },
+    }
+}
+
+/// The times after which a server may move idle members, in seconds: 5, 15,
+/// 30 and 60 minutes (GEL-198).
+pub const AFK_TIMEOUTS: [i32; 4] = [300, 900, 1800, 3600];
+
+pub fn afk_timeout(raw: Option<i32>, errors: &mut FieldErrors) -> Option<i32> {
+    let timeout = raw?;
+    if AFK_TIMEOUTS.contains(&timeout) {
+        Some(timeout)
+    } else {
+        errors.insert("afk_timeout_s", "invalid");
+        None
     }
 }
 
@@ -388,6 +412,19 @@ mod tests {
             run(|e| category_id(Some("nope"), e)).1.get("category_id"),
             Some(&"invalid")
         );
+    }
+
+    #[test]
+    fn afk_timeout_is_one_of_the_offered_times() {
+        assert_eq!(run(|e| afk_timeout(None, e)).0, None);
+        for time in AFK_TIMEOUTS {
+            assert_eq!(run(|e| afk_timeout(Some(time), e)).0, Some(time));
+        }
+        for bad in [0, -300, 600, i32::MAX] {
+            let (time, errors) = run(|e| afk_timeout(Some(bad), e));
+            assert_eq!(time, None);
+            assert_eq!(errors.get("afk_timeout_s"), Some(&"invalid"), "{bad}");
+        }
     }
 
     #[test]

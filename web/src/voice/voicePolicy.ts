@@ -26,6 +26,9 @@ import { useVoice } from "./voiceStore.ts";
 
 type Membership = Pick<Server, "role" | "permissions">;
 
+/** The answer for the AFK channel: no role lets anybody speak there. */
+const AFK: Talk = { talks: false, roles: [] };
+
 export type VoicePolicy = {
   /** The microphone may be captured and sent: `speak`, and the call's
    * channel lets the user speak. */
@@ -33,6 +36,9 @@ export type VoicePolicy = {
   /** The server lets the user speak, the channel only these roles (GEL-92),
    * for the lock's hint; null where the channel is not why. */
   speakers: string[] | null;
+  /** The call's channel is the server's AFK channel, where nobody speaks
+   * (GEL-198), for the lock's hint. */
+  afk: boolean;
   /** The camera may be turned on (`camera`). */
   camera: boolean;
   /** The server lets the microphone open by voice activity
@@ -56,7 +62,8 @@ export function voicePolicy(
   const flag = !server || can(server, "speak");
   return {
     speak: flag && talk.talks,
-    speakers: flag && !talk.talks ? talk.roles : null,
+    speakers: flag && !talk.talks && talk !== AFK ? talk.roles : null,
+    afk: talk === AFK,
     camera: !server || can(server, "camera"),
     voiceActivity,
     input: voiceActivity ? chosen : "ptt",
@@ -78,15 +85,33 @@ export function knownMembership(
   );
 }
 
+/** Whether `channelId` is where `server` moves idle members (GEL-198). */
+export function isAfkChannel(
+  server: Pick<Server, "afk_channel_id"> | undefined,
+  channelId: string | null,
+): boolean {
+  return Boolean(channelId) && server?.afk_channel_id === channelId;
+}
+
 /** Whether the signed-in user speaks in `channelId` of `server`, as far as
- * the cache knows: only a server's detail holds its channels and members. */
+ * the cache knows: only a server's detail holds its channels and members.
+ * In the AFK channel nobody does, the owner included. */
 export function channelTalk(
   server: Server | ServerDetail | undefined,
   channelId: string | null,
 ): Talk {
+  if (isAfkChannel(server, channelId)) return AFK;
   if (!server || !("channels" in server)) return TALKS;
   const channel = server.channels.find((c) => c.id === channelId);
   return channel ? talksIn(server, queryScopeUser(), channel) : TALKS;
+}
+
+/** Whether the call is in its server's AFK channel (GEL-198). */
+export function callInAfkChannel(): boolean {
+  const { status, serverId, channelId } = useVoice.getState();
+  return (
+    status === "joined" && isAfkChannel(knownMembership(serverId), channelId)
+  );
 }
 
 /** The policy of the server and the channel the call is in. */
@@ -121,8 +146,10 @@ export function callMayCapture(): boolean {
   return callVoicePolicy().speak && !useVoice.getState().modMuted;
 }
 
-/** Why the microphone is locked: the channel's roles, or the server. */
+/** Why the microphone is locked: the AFK channel, the channel's roles, or
+ * the server. */
 export function speakLockHint(policy: VoicePolicy): string {
+  if (policy.afk) return translate(voice, "controls.afkChannel");
   return policy.speakers
     ? onlyRolesNote("speak", policy.speakers)
     : translate(voice, "controls.speakNotAllowed");

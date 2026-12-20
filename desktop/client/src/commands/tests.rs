@@ -1820,7 +1820,14 @@ fn a_moderator_taking_the_seat_sends_no_leave_and_says_so() {
     client.write(|s| {
         s.server_details.insert(server, detail);
     });
-    let removed = |c, to| GatewayEvent::Frame(ServerFrame::VoiceRemoved { s: server, c, to });
+    let removed = |c, to| {
+        GatewayEvent::Frame(ServerFrame::VoiceRemoved {
+            s: server,
+            c,
+            to,
+            r: None,
+        })
+    };
 
     client.voice_join(server, sofa);
     wait_for(1);
@@ -1850,6 +1857,78 @@ fn a_moderator_taking_the_seat_sends_no_leave_and_says_so() {
             Notice::Info(gelabber_i18n::voice::moderator_disconnected_you("Sofa")),
             Notice::Info(gelabber_i18n::voice::moderator_moved_you("Kino")),
         ]
+    );
+}
+
+/// GEL-198: moved as idle the user is away before the call joins the AFK
+/// channel, and that channel does not keep them online.
+#[test]
+fn an_idle_move_goes_away_and_says_why() {
+    let client = Client::new("http://127.0.0.1:1").unwrap();
+    let sent = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let tap = sent.clone();
+    client.set_frame_tap(Some(Arc::new(move |frame: &ClientFrame| match frame {
+        // The pulses of the call come on their own clock.
+        ClientFrame::Presence {
+            st: Some(crate::models::PresenceStatus::Idle),
+            ..
+        } => tap.lock().push(frame.clone()),
+        ClientFrame::Sig {
+            t: SigKind::J, c, ..
+        } => tap.lock().push(ClientFrame::Unsubscribe { s: *c, c: None }),
+        _ => {}
+    })));
+    let (server, sofa, pause) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+    let listed: crate::models::Server = serde_json::from_value(serde_json::json!({
+        "id": server, "name": "Filmclub", "owner_id": Uuid::from_u128(9), "icon_url": null,
+        "created_at": "2026-10-01T00:00:00Z", "role": "member",
+        "default_notify_level": "all", "afk_channel_id": pause, "afk_timeout_s": 300,
+        "permissions": [], "member_permissions": [], "blocked": false,
+    }))
+    .unwrap();
+    client.write(|s| s.servers = vec![listed]);
+    let wait_for = |channel: Option<Uuid>| {
+        let start = std::time::Instant::now();
+        while client.with_state(|s| s.voice_self.channel) != channel {
+            assert!(start.elapsed() < Duration::from_secs(5), "{channel:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    client.voice_join(server, sofa);
+    wait_for(Some(sofa));
+    assert!(client.with_state(State::call_keeps_online));
+    client.on_gateway(GatewayEvent::Frame(ServerFrame::VoiceRemoved {
+        s: server,
+        c: sofa,
+        to: Some(pause),
+        r: Some(crate::models::RemovalReason::Afk),
+    }));
+    client.voice_join(server, pause);
+    wait_for(Some(pause));
+    assert!(!client.with_state(State::call_keeps_online));
+    let start = std::time::Instant::now();
+    while sent.lock().len() < 3 {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // The joins stand here as frames that name their channel.
+    let join = |s| ClientFrame::Unsubscribe { s, c: None };
+    assert_eq!(
+        *sent.lock(),
+        [
+            join(sofa),
+            ClientFrame::Presence {
+                st: Some(crate::models::PresenceStatus::Idle),
+                a: Some(false),
+            },
+            join(pause),
+        ]
+    );
+    assert_eq!(
+        client.take_notices(),
+        [Notice::Info(gelabber_i18n::voice::call_moved_idle(
+            gelabber_i18n::voice::call_voice_channel()
+        ))]
     );
 }
 

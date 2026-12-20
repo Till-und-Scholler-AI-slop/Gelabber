@@ -90,9 +90,9 @@ pub async fn handle(
 }
 
 async fn join(call: &mut Call<'_>) -> Result<(), ApiError> {
-    let limit =
+    let room =
         match authorize_join(&mut *call.db, call.user.id, call.server_id, call.channel_id).await {
-            Ok(limit) => limit,
+            Ok(room) => room,
             Err(err) => return reject(call, err).await,
         };
 
@@ -113,7 +113,7 @@ async fn join(call: &mut Call<'_>) -> Result<(), ApiError> {
             channel,
             call.take_over,
             moderated,
-            limit,
+            room.limit,
         )
         .await;
     let joined = match seated {
@@ -124,8 +124,8 @@ async fn join(call: &mut Call<'_>) -> Result<(), ApiError> {
     membership::touch(&mut *call.db, server, user).await?;
     // Nobody there, not even this user on another device or a socket from
     // before a reconnect: a call begins, and those who asked hear of it by
-    // push (#616).
-    if joined.opened {
+    // push (#616). Idle members in the AFK channel are no call.
+    if joined.opened && !room.afk {
         crate::push::voice::started(call.state, call.user, call.server_id, call.channel_id);
     }
     call.out
@@ -145,7 +145,7 @@ async fn join(call: &mut Call<'_>) -> Result<(), ApiError> {
 }
 
 async fn leave(call: &mut Call<'_>) -> Result<(), ApiError> {
-    if !require_room(call).await? {
+    if require_room(call).await?.is_none() {
         return Ok(());
     }
     let _ = call
@@ -156,20 +156,22 @@ async fn leave(call: &mut Call<'_>) -> Result<(), ApiError> {
     Ok(())
 }
 
-async fn require_room(call: &mut Call<'_>) -> Result<bool, ApiError> {
-    if let Err(err) =
-        authorize_join(&mut *call.db, call.user.id, call.server_id, call.channel_id).await
-    {
-        reject(call, err).await?;
-        return Ok(false);
-    }
+async fn require_room(call: &mut Call<'_>) -> Result<Option<Room>, ApiError> {
+    let room =
+        match authorize_join(&mut *call.db, call.user.id, call.server_id, call.channel_id).await {
+            Ok(room) => room,
+            Err(err) => {
+                reject(call, err).await?;
+                return Ok(None);
+            }
+        };
     if call
         .state
         .gateway
         .in_voice(call.conn, call.server_id, call.channel_id)
         .await
     {
-        return Ok(true);
+        return Ok(Some(room));
     }
     send_err(
         call.out,
@@ -178,11 +180,11 @@ async fn require_room(call: &mut Call<'_>) -> Result<bool, ApiError> {
         Some(call.channel_id),
     )
     .await?;
-    Ok(false)
+    Ok(None)
 }
 
 async fn publish(call: &mut Call<'_>) -> Result<(), ApiError> {
-    if !require_room(call).await? {
+    if require_room(call).await?.is_none() {
         return Ok(());
     }
     let Some(track) = call.track else {
@@ -243,13 +245,15 @@ async fn publish(call: &mut Call<'_>) -> Result<(), ApiError> {
 }
 
 async fn mute_deafen(call: &mut Call<'_>) -> Result<(), ApiError> {
-    if !require_room(call).await? {
+    let Some(room) = require_room(call).await? else {
         return Ok(());
-    }
+    };
     let Some(on) = call.on else {
         return bad(call).await;
     };
     let ok = if call.kind == SigKind::M {
+        // Nobody is unmuted in the AFK channel, whatever their client shows.
+        let on = on || room.afk;
         call.state
             .gateway
             .set_voice_mute(call.conn, call.user.id, call.server_id, call.channel_id, on)
@@ -270,7 +274,7 @@ async fn mute_deafen(call: &mut Call<'_>) -> Result<(), ApiError> {
 /// owner need not be live or present. The intent outlives a restarted Live,
 /// as the media service's grant does; that service still enforces it.
 async fn watch(call: &mut Call<'_>) -> Result<(), ApiError> {
-    if !require_room(call).await? {
+    if require_room(call).await?.is_none() {
         return Ok(());
     }
     let (Some(owner), Some(on)) = (call.owner, call.on) else {
@@ -388,17 +392,28 @@ fn refusal(err: ApiError) -> Result<&'static str, ApiError> {
     })
 }
 
-/// The user limit the join is held to ([`membership::Membership::user_limit`]).
+/// A voice channel the caller may be in.
+struct Room {
+    /// The user limit the join is held to
+    /// ([`membership::Membership::user_limit`]).
+    limit: Option<i16>,
+    /// The server's AFK channel (GEL-198).
+    afk: bool,
+}
+
 async fn authorize_join(
     db: &mut sqlx::PgConnection,
     user_id: Uuid,
     server_id: Uuid,
     channel_id: Uuid,
-) -> Result<Option<i16>, ApiError> {
+) -> Result<Room, ApiError> {
     let member = membership::load(&mut *db, server_id, user_id).await?;
     member.require(Permission::JoinVoice)?;
     let channel = voice_channel(db, &member, server_id, channel_id).await?;
-    Ok(member.user_limit(&channel))
+    Ok(Room {
+        limit: member.user_limit(&channel),
+        afk: member.is_afk_channel(channel.id),
+    })
 }
 
 /// The voice channel, as far as `member` sees it.

@@ -669,6 +669,11 @@ pub enum ClientFrame {
     Presence {
         #[serde(default)]
         st: Option<PresenceStatus>,
+        /// Whether there was input or the user spoke on this device in the
+        /// last seconds (GEL-198). A client that reports it can be moved to
+        /// the AFK channel; one of v0.24 sends none and never is.
+        #[serde(default)]
+        a: Option<bool>,
     },
     #[serde(rename = "y")]
     Typing { s: Uuid, c: Uuid, on: bool },
@@ -927,6 +932,9 @@ pub enum ServerFrame {
         c: Uuid,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<Uuid>,
+        /// Who or what did it; none is a moderator.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        r: Option<RemovalReason>,
     },
     /// Someone reacted to one of the account's messages (GEL-231), and the
     /// account wants to hear of it there. Only to the author's sockets.
@@ -966,6 +974,14 @@ pub struct RingNotice {
     /// sound and without a system notification.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub q: bool,
+}
+
+/// Why a seat was taken from its user, when no moderator did it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemovalReason {
+    /// Idle for the server's AFK time (GEL-198).
+    Afk,
 }
 
 /// What the author of a message hears of a reaction to it (GEL-231): the
@@ -1477,6 +1493,9 @@ pub enum UserFrame {
         c: Uuid,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<Uuid>,
+        /// Who or what did it; none is a moderator.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        r: Option<RemovalReason>,
     },
     #[serde(rename = "rx")]
     Reaction(ReactionNotice),
@@ -1513,7 +1532,7 @@ impl UserFrame {
             UserFrame::Notifiers { front, native } => ServerFrame::Notifiers { front, native },
             UserFrame::Profile { p } => ServerFrame::Profile { p },
             UserFrame::VoiceMoved { s, c, .. } => ServerFrame::VoiceMoved { s, c },
-            UserFrame::VoiceRemoved { s, c, to } => ServerFrame::VoiceRemoved { s, c, to },
+            UserFrame::VoiceRemoved { s, c, to, r } => ServerFrame::VoiceRemoved { s, c, to, r },
             UserFrame::Reaction(notice) => ServerFrame::Reaction(notice),
             UserFrame::Ring { s, c, n } => ServerFrame::Ring { s, c, n },
             UserFrame::VoiceModerated { .. } => return None,
@@ -2432,12 +2451,33 @@ mod tests {
         let to = Uuid::from_u128(4);
         for (frame, wire) in [
             (
-                UserFrame::VoiceRemoved { s, c, to: None },
+                UserFrame::VoiceRemoved {
+                    s,
+                    c,
+                    to: None,
+                    r: None,
+                },
                 format!(r#"{{"op":"vr",{ids}}}"#),
             ),
             (
-                UserFrame::VoiceRemoved { s, c, to: Some(to) },
+                UserFrame::VoiceRemoved {
+                    s,
+                    c,
+                    to: Some(to),
+                    r: None,
+                },
                 format!(r#"{{"op":"vr",{ids},"to":"00000000-0000-0000-0000-000000000004"}}"#),
+            ),
+            (
+                UserFrame::VoiceRemoved {
+                    s,
+                    c,
+                    to: Some(to),
+                    r: Some(RemovalReason::Afk),
+                },
+                format!(
+                    r#"{{"op":"vr",{ids},"to":"00000000-0000-0000-0000-000000000004","r":"afk"}}"#
+                ),
             ),
         ] {
             let raw = serde_json::to_string(&frame).unwrap();

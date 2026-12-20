@@ -879,6 +879,8 @@ async fn the_archive_holds_the_structure_of_owned_servers(pool: PgPool) {
     let server = json_entry(&entries, &name);
     assert_eq!(server["name"], "Team");
     assert_eq!(server["settings"]["default_notify_level"], "all");
+    assert!(server["settings"]["afk_channel_id"].is_null());
+    assert_eq!(server["settings"]["afk_timeout_s"], 900);
     assert_eq!(server["settings"]["mention_limit"], 10);
     assert_eq!(server["settings"]["blocked_name_words"], json!(["spam"]));
     assert!(

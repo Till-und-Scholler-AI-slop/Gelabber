@@ -18,6 +18,7 @@ import { directoryKeys } from "../discover/queries.ts";
 import { useLastChannel } from "../servers/lastChannel.ts";
 import { serverKeys } from "../servers/queries.ts";
 import type {
+  Channel,
   Member,
   Permission,
   ServerDetail,
@@ -704,4 +705,52 @@ it("offers no invite revocation while nobody is banned (GEL-121)", async () => {
     .element(bansRegion().getByText("Niemand ist gesperrt."))
     .toBeVisible();
   await expect.element(revokeAll()).not.toBeInTheDocument();
+});
+
+it("sets the AFK channel and the time at once (GEL-198)", async () => {
+  const voice = (id: string, name: string, kind = "voice") =>
+    ({ id, name, kind }) as Channel;
+  const server: ServerDetail = {
+    ...SERVER,
+    role: "owner",
+    channels: [
+      voice("c1", "allgemein", "text"),
+      voice("c2", "Sofa"),
+      voice("c3", "Pause"),
+    ],
+    afk_channel_id: null,
+    afk_timeout_s: 900,
+  };
+  const sent: unknown[] = [];
+  vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+    if (init?.method !== "PATCH") return new Response("{}", { status: 404 });
+    const body = JSON.parse(String(init.body)) as Partial<ServerDetail>;
+    sent.push(body);
+    Object.assign(server, body);
+    return Response.json(server);
+  });
+  await open(server);
+  const channel = page.getByLabelText("AFK-Kanal");
+  const time = page.getByLabelText("Zeit bis AFK");
+  const names = [...channel.element().querySelectorAll("option")].map(
+    (option) => option.textContent,
+  );
+  expect(names).toEqual(["Keiner", "Sofa", "Pause"]);
+  await expect.element(time).toBeDisabled();
+  await expect.element(time).toHaveValue("900");
+
+  await channel.selectOptions("Pause");
+  await expect.element(time).toBeEnabled();
+  await time.selectOptions("5 Minuten");
+  await expect
+    .poll(() => sent)
+    .toEqual([{ afk_channel_id: "c3" }, { afk_timeout_s: 300 }]);
+});
+
+it("offers no AFK channel on a v0.24 server (GEL-198)", async () => {
+  await open({ ...SERVER, role: "owner" });
+  await expect.element(page.getByLabelText("Servername")).toBeVisible();
+  await expect
+    .element(page.getByLabelText("AFK-Kanal"))
+    .not.toBeInTheDocument();
 });

@@ -49,6 +49,7 @@ import { CallStatusDialog } from "../voice/CallStatus.tsx";
 import { sendCallStatus, statusRights } from "../voice/callStatus.ts";
 import { liveSentence } from "../voice/roomSummary.ts";
 import { occupancyOf, type Occupancy } from "../voice/userLimit.ts";
+import { isAfkChannel } from "../voice/voicePolicy.ts";
 import { can, mayPauseJoins, seesChannels } from "../servers/permissions.ts";
 import { useHoldMenu } from "./useHoldMenu.ts";
 import { rowMenuKeys } from "./rowMenuTrigger.ts";
@@ -778,7 +779,11 @@ export function ChannelList({
                         server.members.find((member) => member.user_id === id)
                           ?.name ?? t("someone"),
                     )}
-                    occupancy={occupancyOf(row.channel, seats)}
+                    occupancy={
+                      isAfkChannel(server, row.channel.id)
+                        ? null
+                        : occupancyOf(row.channel, seats)
+                    }
                     call={calls?.[row.channel.id] ?? null}
                     manage={manageChannels}
                     coarse={touch}

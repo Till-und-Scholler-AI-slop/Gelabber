@@ -34,6 +34,8 @@ crate::strings! {
         | "Muted";
     controls_speak_not_allowed = "Du darfst in diesem Server nicht sprechen."
         | "You may not speak in this server.";
+    controls_afk_channel = "Im AFK-Kanal kann niemand sprechen."
+        | "Nobody can speak in the AFK channel.";
     controls_deafened = "Taub"
         | "Deafened";
     controls_ptt_badge = "PTT"
@@ -504,6 +506,14 @@ pub fn moderator_disconnected_you(channel: &str) -> String {
     match get() {
         Locale::De => format!("Ein Moderator hat dich von {channel} getrennt."),
         Locale::En => format!("A moderator disconnected you from {channel}."),
+    }
+}
+
+/// The server moved the idle user to its AFK channel (GEL-198).
+pub fn call_moved_idle(channel: &str) -> String {
+    match get() {
+        Locale::De => format!("Du wurdest wegen Inaktivität in {channel} verschoben."),
+        Locale::En => format!("You were moved to {channel} for inactivity."),
     }
 }
 

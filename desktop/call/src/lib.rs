@@ -663,10 +663,20 @@ impl Inner {
         self.client.with_state(|s| {
             let talk = match (s.raw_detail(server), s.me()) {
                 (Some(detail), Some(me)) => detail.talks_in(channel, me.id),
+                _ if s.is_afk_channel(server, channel) => Talk::Nobody,
                 _ => Talk::Yes,
             };
             s.raw_server(server).map(|v| v.voice_rights(&talk))
         })
+    }
+
+    /// The call is in its server's AFK channel (GEL-198).
+    pub(crate) fn in_afk_channel(&self) -> bool {
+        self.read(|s| s.server.zip(s.channel))
+            .is_some_and(|(server, channel)| {
+                self.client
+                    .with_state(|s| s.is_afk_channel(server, channel))
+            })
     }
 
     /// The audio quality of `channel` (GEL-158), once the server's channels
@@ -1475,6 +1485,32 @@ impl Call {
         self.set_muted(!(muted || deafened));
     }
 
+    /// The microphone a switch of channels starts with is closed (GEL-114):
+    /// the call's own, but in the AFK channel, where it is locked, the
+    /// choice that comes back on leaving (GEL-198).
+    pub fn start_muted(&self) -> bool {
+        let in_afk = self.inner.in_afk_channel();
+        self.with_state(|s| {
+            if in_afk {
+                s.pre_deafen_muted || s.deafened
+            } else {
+                s.mic_closed()
+            }
+        })
+    }
+
+    /// Turns [`Self::start_muted`] around.
+    pub fn toggle_start_mute(&self) {
+        if !self.inner.in_afk_channel() {
+            return self.toggle_mute();
+        }
+        let muted = !self.start_muted();
+        if self.with_state(|s| s.deafened) {
+            self.set_deafened(false);
+        }
+        self.inner.write(|s| s.pre_deafen_muted = muted);
+    }
+
     pub fn toggle_deafen(&self) {
         let deafened = self.with_state(|s| s.deafened);
         self.set_deafened(!deafened);
@@ -1840,7 +1876,7 @@ impl Call {
     fn on_gateway(&self, event: &GatewayEvent) {
         match event {
             GatewayEvent::Frame(ServerFrame::VoiceMoved { .. }) => return self.moved_away(),
-            GatewayEvent::Frame(ServerFrame::VoiceRemoved { s, c, to }) => {
+            GatewayEvent::Frame(ServerFrame::VoiceRemoved { s, c, to, .. }) => {
                 return self.removed(*s, *c, *to);
             }
             GatewayEvent::Frame(ServerFrame::Sig(sig)) => self.follow_moderation(sig),
@@ -1850,7 +1886,8 @@ impl Call {
         media::on_gateway(&self.inner, event);
     }
 
-    /// A moderator took the call's seat (`vr`, GEL-145): the call ends
+    /// A moderator took the call's seat (`vr`, GEL-145), or the server moved
+    /// an idle member to its AFK channel (GEL-198): the call ends
     /// here without a leave, as a move to another device ends it; with
     /// `to` it joins there at once, as a switch of channels keeps the
     /// microphone and headset. The client lets the seat go and says why.
@@ -2126,6 +2163,7 @@ mod tests {
                 s: server,
                 c,
                 to: None,
+                r: None,
             })
         };
         call.on_gateway(&removed(Uuid::from_u128(9)));

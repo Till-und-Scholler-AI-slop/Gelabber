@@ -214,7 +214,7 @@ describe("gateway client", () => {
     gateway.setTopics([{ s: "srv", c: "ch" }]);
     gateway.start();
     sockets[0]?.emit("open");
-    gateway.sendPresence("i");
+    gateway.sendPresence("i", false);
     sockets[0]?.emit("close");
     await vi.waitFor(() => {
       expect(sockets.length).toBe(2);
@@ -223,15 +223,45 @@ describe("gateway client", () => {
     // The server counts a subscribe as activity, so idle has to follow it.
     expect(sockets[1]?.sent).toEqual([
       '{"op":"s","s":"srv","c":"ch"}',
-      '{"op":"p","st":"i"}',
+      '{"op":"p","st":"i","a":false}',
     ]);
     sockets[1]!.sent.length = 0;
     sockets[1]?.emit("message", '{"op":"resync"}');
     expect(sockets[1]?.sent.at(-1)).toBe('{"op":"p","st":"i"}');
-    gateway.sendPresence("o");
+    gateway.sendPresence("o", false);
     sockets[1]!.sent.length = 0;
     sockets[1]?.emit("message", '{"op":"resync"}');
     expect(sockets[1]?.sent).toEqual(['{"op":"s","s":"srv","c":"ch"}']);
+    gateway.stop();
+  });
+
+  // GEL-198: the server moves nobody whose input it never heard of.
+  it("tells a new socket of input that came while there was none", async () => {
+    const sockets: FakeSocket[] = [];
+    const gateway = new Gateway({
+      url: "ws://test/ws",
+      retryMs: 10,
+      maxRetryMs: 10,
+      heartbeatMs: 10_000,
+      deadMs: 20_000,
+      open: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      },
+    });
+    gateway.start();
+    sockets[0]?.emit("open");
+    expect(sockets[0]?.sent).toEqual(['{"op":"p","st":"o","a":false}']);
+    sockets[0]?.emit("close");
+    gateway.sendPresence("o", true);
+    for (const a of [true, false]) {
+      const next = sockets.length;
+      await vi.waitFor(() => expect(sockets.length).toBe(next + 1));
+      sockets[next]?.emit("open");
+      expect(sockets[next]?.sent).toEqual([`{"op":"p","st":"o","a":${a}}`]);
+      sockets[next]?.emit("close");
+    }
     gateway.stop();
   });
 
@@ -920,9 +950,9 @@ describe("gateway client", () => {
     expect(events).toHaveLength(0);
     expect(gateway.cursorsSnapshot.get("c:ch")).toBe(2);
 
-    gateway.sendPresence("i");
+    gateway.sendPresence("i", false);
     gateway.sendTyping("srv", "ch", false);
-    expect(sockets[0]?.sent).toContain('{"op":"p","st":"i"}');
+    expect(sockets[0]?.sent).toContain('{"op":"p","st":"i","a":false}');
     expect(sockets[0]?.sent).toContain(
       '{"op":"y","s":"srv","c":"ch","on":false}',
     );

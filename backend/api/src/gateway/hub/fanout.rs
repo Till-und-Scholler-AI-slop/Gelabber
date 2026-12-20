@@ -168,11 +168,11 @@ impl ConnTable {
                     };
                     tokio::spawn(async move { voice.apply_moderation(user, s, f).await });
                 }
-                (Ok(user), Ok(UserFrame::VoiceRemoved { s, c, to })) => {
+                (Ok(user), Ok(UserFrame::VoiceRemoved { s, c, to, r })) => {
                     let voice = VoiceRoster {
                         connections: self.clone(),
                     };
-                    tokio::spawn(async move { voice.remove_seats(user, s, c, to).await });
+                    tokio::spawn(async move { voice.remove_seats(user, s, c, to, r).await });
                 }
                 (Ok(user), Ok(frame)) => {
                     let Some(frame) = frame.for_sockets() else {

@@ -69,7 +69,12 @@ import {
 } from "../discover/queries.ts";
 import { FlaggedMessages } from "../reports/FlaggedMessages.tsx";
 import { useFlagCount } from "../reports/queries.ts";
-import { ACCOUNT_AGE_DAYS, inviteUrl, WAIT_MINUTES } from "../servers/api.ts";
+import {
+  ACCOUNT_AGE_DAYS,
+  AFK_TIMES,
+  inviteUrl,
+  WAIT_MINUTES,
+} from "../servers/api.ts";
 import { copyText } from "../servers/clipboard.ts";
 import { inviteLine } from "../servers/inviteText.ts";
 import { lastChannelsFor, useLastChannel } from "../servers/lastChannel.ts";
@@ -507,6 +512,7 @@ function NameSection({ server }: { server: ServerDetail }) {
         </div>
       </form>
       <NotifyDefault server={server} />
+      <AfkSettings server={server} />
     </Section>
   );
 }
@@ -543,6 +549,59 @@ function NotifyDefault({ server }: { server: ServerDetail }) {
         {t("general.notifyHint")}
       </p>
     </fieldset>
+  );
+}
+
+/** Where idle members of voice channels go, and after how long (GEL-198);
+ * both apply at once. A v0.24 server has neither (remove in v0.26). */
+function AfkSettings({ server }: { server: ServerDetail }) {
+  const t = useT(serverSettings);
+  const update = useUpdateServer(server.id);
+  const channelId = useId();
+  const timeId = useId();
+  const current = server.afk_channel_id;
+  if (current === undefined) return null;
+  const channels = server.channels.filter((c) => c.kind === "voice");
+  const hint = t("afk.channelHint");
+  return (
+    <div className="settings-form">
+      <FormField id={channelId} label={t("afk.channelLabel")} hint={hint}>
+        <Select
+          id={channelId}
+          value={current ?? ""}
+          aria-describedby={fieldDescription(channelId, { hint })}
+          onChange={(event) =>
+            update.mutate({ afk_channel_id: event.target.value })
+          }
+        >
+          <option value="">{t("afk.none")}</option>
+          {current && !channels.some((c) => c.id === current) ? (
+            <option value={current}>{t("afk.hidden")}</option>
+          ) : null}
+          {channels.map((channel) => (
+            <option key={channel.id} value={channel.id}>
+              {channel.name}
+            </option>
+          ))}
+        </Select>
+      </FormField>
+      <FormField id={timeId} label={t("afk.timeLabel")}>
+        <Select
+          id={timeId}
+          value={String(server.afk_timeout_s)}
+          disabled={current === null}
+          onChange={(event) =>
+            update.mutate({ afk_timeout_s: Number(event.target.value) })
+          }
+        >
+          {AFK_TIMES.map((seconds) => (
+            <option key={seconds} value={seconds}>
+              {t("afk.minutes", { minutes: seconds / 60 })}
+            </option>
+          ))}
+        </Select>
+      </FormField>
+    </div>
   );
 }
 
