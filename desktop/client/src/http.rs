@@ -453,6 +453,14 @@ impl Progress {
     }
 }
 
+/// The start of a resource ([`Http::first_bytes`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Start {
+    pub bytes: Vec<u8>,
+    /// How long the whole resource is.
+    pub length: u64,
+}
+
 #[derive(Clone)]
 pub struct Http {
     base: url::Url,
@@ -1159,6 +1167,56 @@ impl Http {
             return Err(self.refused(envelope(status, &bytes, None)));
         }
         Ok(bytes)
+    }
+
+    /// The first `max` bytes of a resource of the own origin, such as the
+    /// start of a video for its first picture, asked for with a range
+    /// request, which a redirect to the object store keeps. A server that
+    /// answers with the whole resource is read no further than `max`.
+    pub async fn first_bytes(&self, path: &str, max: u64) -> Result<Start, ApiError> {
+        let url = self.url(path);
+        let cookies = self.cookies_for(&url, None);
+        let last = max.saturating_sub(1);
+        let mut req = self
+            .client
+            .get(url)
+            .header(header::RANGE, format!("bytes=0-{last}"))
+            .timeout(DOWNLOAD_TOTAL);
+        if let Some(cookies) = &cookies {
+            req = req.header(header::COOKIE, cookies.as_str());
+        }
+        let mut res = tokio::time::timeout(DOWNLOAD_IDLE, req.send())
+            .await
+            .map_err(ApiError::timeout)?
+            .map_err(ApiError::from_reqwest)?;
+        let status = res.status();
+        // "bytes 0-1023/4096" of a part, else the length of the whole.
+        let whole = match status {
+            StatusCode::PARTIAL_CONTENT => res
+                .headers()
+                .get(header::CONTENT_RANGE)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.rsplit_once('/'))
+                .and_then(|(_, total)| total.trim().parse().ok()),
+            _ => res.content_length(),
+        };
+        let mut bytes = Vec::new();
+        while let Some(chunk) = next_chunk(&mut res).await? {
+            let room = usize::try_from(max).unwrap_or(usize::MAX) - bytes.len();
+            bytes.extend_from_slice(&chunk[..chunk.len().min(room)]);
+            if bytes.len() as u64 >= max {
+                break;
+            }
+        }
+        if !status.is_success() {
+            let error = self.refused(envelope(status, &bytes, None));
+            if error.is_unauthenticated() {
+                self.report_unauthenticated(session_in(cookies.as_deref()));
+            }
+            return Err(error);
+        }
+        let length = whole.unwrap_or(bytes.len() as u64).max(bytes.len() as u64);
+        Ok(Start { bytes, length })
     }
 
     /// Streams a resource of the own origin (the data export, an
@@ -2267,6 +2325,36 @@ mod tests {
             .collect();
         assert_eq!(left, vec![std::ffi::OsString::from("clip.mp4")]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A video's first picture needs only its start: a range is asked for,
+    /// and the whole length comes from the part's `Content-Range`, or from
+    /// a server that sends the whole, which is read only as far as asked.
+    #[test]
+    fn the_start_of_an_attachment_comes_with_the_whole_length() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (base, seen) = serve(|head| {
+            if head.starts_with("GET /api/attachments/part ") {
+                let mut out = b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-99/5000\r\nContent-Length: 100\r\nConnection: close\r\n\r\n".to_vec();
+                out.extend_from_slice(&[7; 100]);
+                out
+            } else {
+                ok_body(300_000)
+            }
+        });
+        let http = Http::new(&base).unwrap();
+        http.restore_session_cookie("tok");
+        let part = runtime
+            .block_on(http.first_bytes("/api/attachments/part", 100))
+            .unwrap();
+        assert_eq!((part.bytes, part.length), (vec![7; 100], 5000));
+        let head = seen.lock()[0].to_ascii_lowercase();
+        assert!(head.contains("range: bytes=0-99\r\n"), "{head}");
+        assert!(head.contains("gelabber_session=tok"), "{head}");
+        let whole = runtime
+            .block_on(http.first_bytes("/api/attachments/whole", 1000))
+            .unwrap();
+        assert_eq!((whole.bytes.len(), whole.length), (1000, 300_000));
     }
 
     #[test]
