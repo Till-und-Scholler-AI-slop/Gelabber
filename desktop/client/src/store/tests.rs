@@ -1151,15 +1151,17 @@ fn a_full_channel_keeps_others_out() {
         camera: false,
     };
     let state = |permissions: &[&str], user_limit: Option<u8>| {
-        let mut s = State::default();
-        s.session = Session::Authenticated(Box::new(
-            serde_json::from_value(serde_json::json!({
-                "id": me, "email": "lena@example.test", "name": "Lena", "username": "lena",
-                "username_chosen": true, "email_verified": true,
-                "created_at": "2026-10-01T00:00:00Z", "locale": "de",
-            }))
-            .unwrap(),
-        ));
+        let mut s = State {
+            session: Session::Authenticated(Box::new(
+                serde_json::from_value(serde_json::json!({
+                    "id": me, "email": "lena@example.test", "name": "Lena", "username": "lena",
+                    "username_chosen": true, "email_verified": true,
+                    "created_at": "2026-10-01T00:00:00Z", "locale": "de",
+                }))
+                .unwrap(),
+            )),
+            ..State::default()
+        };
         let server = serde_json::json!({
             "id": home, "name": "Wohnzimmer", "owner_id": ada, "icon_url": null,
             "created_at": "2026-10-01T00:00:00Z", "role": "member",

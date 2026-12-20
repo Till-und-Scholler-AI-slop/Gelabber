@@ -51,10 +51,10 @@ export function joinChannel(
 
 /**
  * A join the user asked for. A full channel (GEL-158) only says so, and a
- * running call stays where it is. Otherwise it asks first when someone the user blocks is
- * in the channel (GEL-155), then when the account sits in a voice channel
- * on another device (GEL-304): move the call here, join as well, or not at
- * all. `joined` runs once it joined. A rejoin nobody asked for (after a
+ * running call stays where it is. Otherwise it asks first when someone the
+ * user blocks is in the channel (GEL-155), then when the account sits in a
+ * voice channel on another device (GEL-304): move the call here, join as
+ * well, or not at all. `joined` runs once it joined. A rejoin nobody asked for (after a
  * reload, a lost connection) calls `joinVoice` and never asks.
  */
 export function joinCall(input: CallInput, joined?: () => void): void {
