@@ -248,16 +248,19 @@ fn run(
         requests: 0,
         held: Vec::new(),
     };
-    // Must be the connection's first portal call; older portals do not know it.
-    let _ = portal.call(
-        PATH,
-        REGISTRY,
-        "Register",
-        &(
-            crate::platform::APP_ID,
-            HashMap::<String, OwnedValue>::new(),
-        ),
-    );
+    // Must be the connection's first portal call; older portals do not know
+    // it. A sandbox names the app itself, and the portal refuses it there.
+    if !crate::platform::flatpak() {
+        let _ = portal.call(
+            PATH,
+            REGISTRY,
+            "Register",
+            &(
+                crate::platform::app_id(),
+                HashMap::<String, OwnedValue>::new(),
+            ),
+        );
+    }
     let version = portal.call(
         PATH,
         "org.freedesktop.DBus.Properties",

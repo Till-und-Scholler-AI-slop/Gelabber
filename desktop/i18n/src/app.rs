@@ -352,6 +352,18 @@ pub fn update_offer_package_manager(version: &str, package: &str) -> String {
     }
 }
 
+/// The notice where the software centre updates the app (the Flatpak).
+pub fn update_offer_software_centre(version: &str) -> String {
+    match get() {
+        Locale::De => {
+            format!("Gelabber {version} ist da. Updates kommen über die Softwareverwaltung.")
+        }
+        Locale::En => {
+            format!("Gelabber {version} is here. Updates come through your software centre.")
+        }
+    }
+}
+
 /// The notice while the update downloads; `percent` is " 42 %" or empty.
 pub fn update_downloading(percent: &str) -> String {
     match get() {

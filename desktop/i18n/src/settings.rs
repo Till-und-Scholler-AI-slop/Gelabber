@@ -405,6 +405,7 @@ crate::strings! {
     about_app_channel = "Updates" | "Updates";
     about_app_channel_setup = "In der App (Windows-Installer)" | "In the app (Windows installer)";
     about_app_channel_pacman = "pacman (Paket gelabber-desktop)" | "pacman (package gelabber-desktop)";
+    about_app_channel_flatpak = "Softwareverwaltung (Flatpak)" | "Software centre (Flatpak)";
     about_app_channel_manual = "Manuell (Release-Seite)" | "Manual (release page)";
     about_app_copy = "Version kopieren" | "Copy version";
     about_app_copy_failed = "Kopieren nicht möglich." | "Could not copy.";

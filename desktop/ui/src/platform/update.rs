@@ -11,7 +11,8 @@
 //! version ([`verify`], `requireSignedVersion`) and runs it passively with
 //! `/UPDATE` once the app has ended ([`run_pending`]), as the updater plugin
 //! does with `installMode: passive`. The tarball links the release page; the
-//! pacman package says that pacman updates it.
+//! pacman package says that pacman updates it, the Flatpak that the software
+//! centre does.
 //!
 //! The manifest is this app's own, `latest-native.json`, which
 //! desktop-release.yml attaches to each release. Releases since 0.14 carry no
@@ -416,6 +417,8 @@ pub enum Install {
     Setup { dir: PathBuf },
     /// The Arch package in [`PACMAN_DIR`].
     Pacman,
+    /// The Flatpak (desktop/packaging/flatpak): the software centre updates it.
+    Flatpak,
     /// Anything else (the tarball, a copied binary): the release page.
     Manual,
 }
@@ -429,11 +432,13 @@ impl Install {
         }
     }
 
-    /// For the binary `exe` on `os`; `exists` looks for the uninstaller.
+    /// For the binary `exe` on `os`; `exists` looks for the uninstaller and
+    /// for the sandbox's [`super::FLATPAK_INFO`].
     pub fn of(os: &str, exe: &Path, exists: impl Fn(&Path) -> bool) -> Self {
         let dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
         match os {
             "windows" if exists(&dir.join("uninstall.exe")) => Self::Setup { dir },
+            "linux" if exists(Path::new(super::FLATPAK_INFO)) => Self::Flatpak,
             "linux" if exe.starts_with(PACMAN_DIR) => Self::Pacman,
             _ => Self::Manual,
         }
@@ -682,25 +687,35 @@ pub enum Offer {
     Restart,
     /// "Update herunterladen": the release page.
     Download,
-    /// Only "Später": pacman updates the package.
-    PackageManager,
+    /// Only "Später": the package manager updates the app.
+    PackageManager(Manager),
+}
+
+/// What updates the app where the app does not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Manager {
+    /// pacman, the Arch package [`PACMAN_PACKAGE`].
+    Pacman,
+    /// The software centre (GNOME Software, KDE Discover), the Flatpak's.
+    Flatpak,
 }
 
 impl Offer {
     /// What the click does, by one name wherever it is offered (GEL-270);
-    /// pacman's update has none.
+    /// a package manager's update has none.
     pub fn action(self) -> Option<&'static str> {
         match self {
             Self::Restart => Some(texts::update_install()),
             Self::Download => Some(texts::update_download()),
-            Self::PackageManager => None,
+            Self::PackageManager(_) => None,
         }
     }
 
     pub fn for_install(install: &Install, found: &Found) -> Self {
         match install {
             Install::Setup { .. } if found.package.is_some() => Self::Restart,
-            Install::Pacman => Self::PackageManager,
+            Install::Pacman => Self::PackageManager(Manager::Pacman),
+            Install::Flatpak => Self::PackageManager(Manager::Flatpak),
             _ => Self::Download,
         }
     }
@@ -775,8 +790,11 @@ impl Notice {
             Phase::Offer => match self.offer {
                 Offer::Restart => texts::update_offer_restart(&self.version),
                 Offer::Download => texts::update_offer_download(&self.version),
-                Offer::PackageManager => {
+                Offer::PackageManager(Manager::Pacman) => {
                     texts::update_offer_package_manager(&self.version, PACMAN_PACKAGE)
+                }
+                Offer::PackageManager(Manager::Flatpak) => {
+                    texts::update_offer_software_centre(&self.version)
                 }
             },
             Phase::Downloading { downloaded, total } => {
@@ -799,7 +817,7 @@ impl Notice {
         let click = match self.offer {
             Offer::Restart => Click::Restart,
             Offer::Download => Click::Download,
-            Offer::PackageManager => Click::Later,
+            Offer::PackageManager(_) => Click::Later,
         };
         let primary = self.offer.action().map(|action| (action, click));
         primary
@@ -1960,7 +1978,8 @@ mod tests {
     #[test]
     fn the_way_it_was_installed_decides_the_offer() {
         let none = |_: &Path| false;
-        let all = |_: &Path| true;
+        let uninstaller = |p: &Path| p.ends_with("uninstall.exe");
+        let sandbox = |p: &Path| p == Path::new(crate::platform::FLATPAK_INFO);
         let setup = Install::of("windows", Path::new(r"C:\Gelabber\gelabber.exe"), |p| {
             p.ends_with("uninstall.exe")
         });
@@ -1974,15 +1993,28 @@ mod tests {
             Install::Pacman
         );
         assert_eq!(
-            Install::of("linux", Path::new("/opt/gelabber-desktop/gelabber"), all),
+            Install::of(
+                "linux",
+                Path::new("/opt/gelabber-desktop/gelabber"),
+                uninstaller
+            ),
             Install::Manual
         );
         assert_eq!(
             Install::of(
                 "linux",
                 Path::new("/home/a/gelabber-native-linux-x64/gelabber"),
-                all
+                uninstaller
             ),
+            Install::Manual
+        );
+        // In the Flatpak's sandbox, wherever its binary is.
+        assert_eq!(
+            Install::of("linux", Path::new("/app/bin/gelabber"), sandbox),
+            Install::Flatpak
+        );
+        assert_eq!(
+            Install::of("windows", Path::new(r"C:\Downloads\gelabber.exe"), sandbox),
             Install::Manual
         );
         // The PKGBUILD's folder.
@@ -2008,7 +2040,11 @@ mod tests {
         assert_eq!(Offer::for_install(&setup, &unsigned), Offer::Download);
         assert_eq!(
             Offer::for_install(&Install::Pacman, &found),
-            Offer::PackageManager
+            Offer::PackageManager(Manager::Pacman)
+        );
+        assert_eq!(
+            Offer::for_install(&Install::Flatpak, &found),
+            Offer::PackageManager(Manager::Flatpak)
         );
         assert_eq!(
             Offer::for_install(&Install::Manual, &found),
@@ -2074,9 +2110,16 @@ mod tests {
         let link = Notice::new("0.9.1", Offer::Download);
         assert_eq!(link.text(), "Gelabber 0.9.1 ist da.");
         assert_eq!(link.buttons()[0].0, "Update herunterladen");
-        let pacman = Notice::new("0.9.1", Offer::PackageManager);
+        let pacman = Notice::new("0.9.1", Offer::PackageManager(Manager::Pacman));
         assert!(pacman.text().contains("pacman (Paket gelabber-desktop)"));
         assert_eq!(pacman.buttons(), [("Später", Click::Later)]);
+        // The Flatpak's update is the software centre's: no download.
+        let flatpak = Notice::new("0.9.1", Offer::PackageManager(Manager::Flatpak));
+        assert_eq!(
+            flatpak.text(),
+            "Gelabber 0.9.1 ist da. Updates kommen über die Softwareverwaltung."
+        );
+        assert_eq!(flatpak.buttons(), [("Später", Click::Later)]);
     }
 
     /// The update controls (Settings › App, the setup screen): the line as

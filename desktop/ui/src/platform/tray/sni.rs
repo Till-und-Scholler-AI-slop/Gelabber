@@ -57,7 +57,7 @@ impl Item {
 
 impl ksni::Tray for Item {
     fn id(&self) -> String {
-        crate::platform::APP_ID.into()
+        crate::platform::app_id().into()
     }
 
     fn title(&self) -> String {
@@ -145,7 +145,9 @@ impl Sni {
             online: online.clone(),
             look: Look::of(picture.as_ref(), &Shown::default()),
         };
-        match item.spawn() {
+        // A sandbox may own no well-known name: the item goes by its
+        // connection's unique name there (the Flatpak, GEL-249).
+        match item.disable_dbus_name(crate::platform::flatpak()).spawn() {
             Ok(handle) => Some(Self {
                 handle,
                 online,

@@ -1274,7 +1274,7 @@ fn hyprland_bind() -> String {
     format!(
         "bind = , <{}>, global, {}:push-to-talk", // i18n-ok
         texts::media_ptt_hyprland_key(),
-        crate::platform::APP_ID
+        crate::platform::app_id()
     )
 }
 

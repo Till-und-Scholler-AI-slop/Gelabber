@@ -135,14 +135,12 @@ fn updates(ui: &mut Ui, view: &SetupView) {
         let bar = Rect::from_min_size(track.min, vec2(track.width() * done, 3.0));
         ui.painter().rect_filled(bar, corner(2.0), c.accent);
     }
-    // What the update found offers here; pacman's says so in the line.
+    // What the update found offers here; a package manager's says so in the line.
     let offer = notice.map(|n| n.offer);
-    if offer == Some(Offer::PackageManager)
-        && let Some(n) = notice
-    {
+    if let Some(n) = notice.filter(|n| matches!(n.offer, Offer::PackageManager(_))) {
         ui.add_space(6.0);
         let hint = (controls::HINT, c.muted);
-        say(ui, "pacman", &n.text(), hint, width_text, Role::Label);
+        say(ui, "manager", &n.text(), hint, width_text, Role::Label);
     }
     if offer == Some(Offer::Restart) && view.can_install() {
         // What the install does, with the status it explains.
@@ -228,7 +226,7 @@ mod tests {
     use crate::app::testkit::{click_node, click_role, id_of};
     use crate::platform::paths::testing::TempConfig;
     use crate::platform::update::{
-        Notice, Offer, Phase, SetupAsk, SetupView, show_setup, take_ask,
+        Manager, Notice, Offer, Phase, SetupAsk, SetupView, show_setup, take_ask,
     };
     use crate::platform::{DesktopInfo, show_desktop_info};
     use crate::setup::Launcher;
@@ -335,10 +333,22 @@ mod tests {
         assert!(harness.query_by_label("Update installieren").is_none());
         show_setup(
             &harness.ctx,
-            Some(offer(Offer::PackageManager, Phase::Offer)),
+            Some(offer(Offer::PackageManager(Manager::Pacman), Phase::Offer)),
         );
         harness.run_steps(3);
         assert!(harness.query_by_label_contains("über pacman").is_some());
+        assert!(harness.query_by_label("Update herunterladen").is_none());
+        // The Flatpak's: the software centre, nothing to download.
+        show_setup(
+            &harness.ctx,
+            Some(offer(Offer::PackageManager(Manager::Flatpak), Phase::Offer)),
+        );
+        harness.run_steps(3);
+        assert!(
+            harness
+                .query_by_label_contains("über die Softwareverwaltung")
+                .is_some()
+        );
         assert!(harness.query_by_label("Update herunterladen").is_none());
 
         // With a tray: "Fenster" and its switch, moved from Benachrichtigungen.
