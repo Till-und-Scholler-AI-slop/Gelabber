@@ -180,6 +180,11 @@ pub struct Prefs {
     /// Whether a watched Live floats off the call's page at all (the web's
     /// media setting `liveFloat`).
     pub live_float: bool,
+    /// What the stage leaves out on this device (GEL-180, the web's media
+    /// settings `hideOwnPicture` and `onlyWithPicture`): the own camera's
+    /// picture, and the people without any.
+    pub hide_own_picture: bool,
+    pub only_with_picture: bool,
     /// The account's last theme, painted at start before /me/themes answers.
     pub theme: Option<gelabber_client::Theme>,
     /// The language the app showed last, for the next start and while
@@ -257,6 +262,8 @@ impl Default for Prefs {
             live_float_corner: "top-right".into(),
             live_float_size: "small".into(),
             live_float: true,
+            hide_own_picture: false,
+            only_with_picture: false,
             theme: None,
             locale: None,
             whats_new_seen: None,
@@ -383,6 +390,8 @@ impl Prefs {
                 .find(|id| *id == s("cameraBackground", ""))
                 .unwrap_or("off")
                 .into(),
+            hide_own_picture: b("hideOwnPicture", d.hide_own_picture),
+            only_with_picture: b("onlyWithPicture", d.only_with_picture),
             theme: v
                 .get("theme")
                 .and_then(|t| serde_json::from_value(t.clone()).ok()),
@@ -473,6 +482,8 @@ impl Prefs {
         put("liveFloat", json!(self.live_float));
         put("cameraPreview", json!(self.camera_preview));
         put("cameraBackground", json!(self.camera_background));
+        put("hideOwnPicture", json!(self.hide_own_picture));
+        put("onlyWithPicture", json!(self.only_with_picture));
         put("trustedDomains", json!(self.trusted_domains));
         put("signOutUnasked", json!(self.sign_out_unasked));
         put(
@@ -644,6 +655,8 @@ mod tests {
             live_float: false,
             camera_preview: false,
             camera_background: "sea".into(),
+            hide_own_picture: true,
+            only_with_picture: true,
             voice_chat_preview: false,
             locale: Some(gelabber_i18n::Locale::En),
             whats_new_seen: Some("0.17.0".into()),
@@ -686,6 +699,8 @@ mod tests {
         assert_eq!(partial.camera_background, "off");
         let unknown = Prefs::from_json(&json!({"cameraBackground": "beach"}));
         assert_eq!(unknown.camera_background, "off");
+        // The stage shows everyone until asked otherwise (GEL-180).
+        assert!(!partial.hide_own_picture && !partial.only_with_picture);
         assert_eq!(partial.live_float_corner, "top-right");
         assert_eq!(partial.live_float_size, "small");
         assert!(partial.voice_chat_preview);

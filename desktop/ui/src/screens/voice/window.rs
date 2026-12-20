@@ -118,13 +118,13 @@ pub fn wake(ctx: &egui::Context) {
 /// not opened, as the web's `openNativeViewer` rejecting.
 pub fn show(ctx: &egui::Context, call: &Call) {
     // A video that ended (the call, the camera, the Live) takes its window
-    // along; a reconnect keeps it.
+    // along, as a camera hidden here does; a reconnect keeps it.
     let shown: Option<HashSet<VideoKey>> = call.with_state(|s| match s.status {
         CallStatus::Connecting | CallStatus::Reconnecting => None,
         CallStatus::Connected => Some(
             s.participants
                 .iter()
-                .flat_map(|p| [p.camera, p.live])
+                .flat_map(|p| [p.camera.filter(|_| !p.camera_hidden), p.live])
                 .flatten()
                 .collect(),
         ),

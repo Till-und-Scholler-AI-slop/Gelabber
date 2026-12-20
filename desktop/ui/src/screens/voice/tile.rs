@@ -81,13 +81,26 @@ pub fn participant_menu(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
             child.add_space(8.0);
             // A row of the menu: out to its edges, the label in line.
             let left = child.cursor().min.x - 12.0;
+            let hidden = volume::level(child.ctx(), user).camera_hidden;
+            let camera = super::chips::ghost_row(
+                &mut child,
+                if hidden {
+                    texts::participant_show_camera()
+                } else {
+                    texts::participant_hide_camera()
+                },
+                left,
+                inner + 24.0,
+            );
             let profile = super::chips::ghost_row(
                 &mut child,
                 texts::participant_view_profile(),
                 left,
                 inner + 24.0,
             );
-            let chosen = if profile.clicked() {
+            let chosen = if camera.clicked() {
+                Some(MenuChoice::HideCamera(!hidden))
+            } else if profile.clicked() {
                 Some(MenuChoice::Profile)
             } else if person.moderate {
                 moderation_rows(&mut child, &person, destinations.as_deref(), left, inner)
@@ -104,6 +117,15 @@ pub fn participant_menu(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
         Some(None) => false,
         Some(Some(MenuChoice::Profile)) => {
             open_profile(ui.ctx(), server, &person);
+            true
+        }
+        Some(Some(MenuChoice::HideCamera(hidden))) => {
+            let ctx = ui.ctx();
+            let level = volume::Level {
+                camera_hidden: hidden,
+                ..volume::level(ctx, user)
+            };
+            volume::set(ctx, &call, user, level);
             true
         }
         Some(Some(MenuChoice::Mute(on))) => {
@@ -142,6 +164,8 @@ fn close_menu(ctx: &egui::Context) {
 /// What a press in the participant menu asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MenuChoice {
+    /// Hides their camera here or shows it again (GEL-180).
+    HideCamera(bool),
     Profile,
     Mute(bool),
     Deafen(bool),
@@ -568,16 +592,28 @@ pub fn seat(ui: &Ui, rect: Rect, id: Id) -> bool {
     response.clicked()
 }
 
-/// The width of a chip in the row of people without a camera.
-pub fn chip_width(ui: &Ui, p: &Person, open: bool) -> f32 {
+/// A chip's name, and under it that the person's camera is hidden here:
+/// the only state a chip says in words (GEL-180).
+fn chip_text(ui: &Ui, p: &Person) -> (Block, Option<Block>) {
+    let c = Theme::of(ui.ctx()).c;
     let name = if p.me {
         texts::people_you(&p.name)
     } else {
         p.name.clone()
     };
-    let block = Block::single(ui, &name, text::UI.weight(600.0), Color32::WHITE);
+    (
+        Block::single(ui, &name, text::UI.weight(600.0), c.text),
+        p.camera_hidden
+            .then(|| Block::single(ui, &p.status(), text::META, c.muted)),
+    )
+}
+
+/// The width of a chip in the row of people without a camera.
+pub fn chip_width(ui: &Ui, p: &Person, open: bool) -> f32 {
+    let (name, status) = chip_text(ui, p);
+    let text_w = name.width().max(status.map_or(0.0, |s| s.width()));
     let marks_w = marks_width(ui, p);
-    let base = 1.0 + 5.0 + 32.0 + 10.0 + block.width() + 10.0 + marks_w + 14.0 + 1.0;
+    let base = 1.0 + 5.0 + 32.0 + 10.0 + text_w + 10.0 + marks_w + 14.0 + 1.0;
     if p.member && !p.me {
         // "…" pulls back 8px past the end; shut, its 1px border still
         // keeps 2px of it, after a gap the -10px margin takes back.
@@ -641,16 +677,22 @@ pub fn chip(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &Person)
         c.surface,
         p.speaking,
     );
-    let name = if p.me {
-        texts::people_you(&p.name)
-    } else {
-        p.name.clone()
-    };
     avatar_button(ui, avatar, id.with("avatar"), server, p);
-    let block = Block::single(ui, &name, text::UI.weight(600.0), c.text);
+    let (name, status) = chip_text(ui, p);
     let x = avatar.right() + 10.0;
-    common::paint_mid(&painter, &block, x, cy);
-    let mx = x + block.width() + 10.0;
+    let mut text_w = name.width();
+    if let Some(status) = status {
+        let top = cy - (name.height() + status.height()) / 2.0;
+        name.paint(&painter, pos2(x, top));
+        status.paint(&painter, pos2(x, top + name.height()));
+        text_w = text_w.max(status.width());
+        let at = Rect::from_min_size(pos2(x, top + name.height()), status.size());
+        ui.interact(at, id.with("status"), Sense::hover())
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, p.status()));
+    } else {
+        common::paint_mid(&painter, &name, x, cy);
+    }
+    let mx = x + text_w + 10.0;
     if has_marks(ui.ctx(), p) {
         marks(ui, &painter, mx, cy, p, c.muted, c.muted, false);
     }
@@ -674,7 +716,8 @@ pub fn chip(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &Person)
 /// A person in Fokus's or Kino's row: a 40px avatar and the name on a
 /// surface card (Kino: the panel at 92 % with a shadow). In Fokus the
 /// avatar sits at the start, the name and one status line beside it: live,
-/// else watching the Live in front (`watching`), else the state.
+/// else watching the Live in front (`watching`), else the camera hidden
+/// here, else the state.
 #[allow(clippy::too_many_arguments)]
 pub fn strip_person(
     ui: &mut Ui,
@@ -783,8 +826,8 @@ pub fn strip_person(
 
 /// Fokus's row beside the avatar: the name (meta 600, "(du)" at 400 and
 /// 75 %), under it one status line (meta) with its 12px icon: "Du bist
-/// live" / "Ist live" in the Live text colour, else "Schaut zu" muted, else
-/// the state, green while speaking.
+/// live" / "Ist live" in the Live text colour, else "Schaut zu" or "Kamera
+/// ausgeblendet" muted, else the state, green while speaking.
 fn strip_text(
     ui: &Ui,
     painter: &Painter,
@@ -823,6 +866,8 @@ fn strip_text(
         )
     } else if watching {
         (Some(Icon::Eye), texts::strip_watching(), c.muted)
+    } else if p.camera_hidden {
+        (None, texts::room_camera_hidden(), c.muted)
     } else if p.speaking {
         (None, p.state(), c.online_text)
     } else {
@@ -1035,6 +1080,8 @@ fn tile_note(ui: &Ui, painter: &Painter, rect: Rect, text_s: &str, pad: Vec2, fi
 pub enum Place {
     /// Raster.
     Grid,
+    /// Raster while the stage has the whole screen: nothing to pin there.
+    FullGrid,
     /// Fokus's (or Kino's) picture in front.
     Focus,
     /// Fokus's row.
@@ -1369,7 +1416,7 @@ pub fn picture(
         ));
     }
     // The pin and the large view are the stage's.
-    if !kino_focus && !float {
+    if !matches!(place, Place::KinoFocus | Place::Float | Place::FullGrid) {
         buttons.push((Icon::Pin, texts::tile_pin(), pinned, 1));
     }
     if !float {

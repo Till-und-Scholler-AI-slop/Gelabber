@@ -1159,6 +1159,39 @@ pub fn voice_volume(output: f64, user: f64, locally_muted: bool, deafened: bool)
     (clamp_playback_volume(output) * clamp_playback_volume(user)).min(MAX_PLAYBACK_VOLUME)
 }
 
+/// The cameras one seat asked the media server to leave out (GEL-180). A
+/// server that cannot says nothing of it in its `j` answer and is never
+/// asked: the stage alone hides them there (v0.24; remove in v0.26).
+#[derive(Debug, Default)]
+pub struct HiddenCameras {
+    supported: bool,
+    told: HashSet<Uuid>,
+}
+
+impl HiddenCameras {
+    /// For the seat whose `j` was answered with `joined`.
+    pub fn of(joined: &Value) -> Self {
+        Self {
+            supported: joined["hideCameras"] == true,
+            told: HashSet::new(),
+        }
+    }
+
+    /// What to tell the server so that it leaves out the cameras of
+    /// `hidden`: each person whose camera goes (`false`) or comes back.
+    pub fn change(&mut self, hidden: HashSet<Uuid>) -> Vec<(Uuid, bool)> {
+        if !self.supported {
+            return Vec::new();
+        }
+        let told = std::mem::replace(&mut self.told, hidden);
+        let now = &self.told;
+        now.difference(&told)
+            .map(|user| (*user, false))
+            .chain(told.difference(now).map(|user| (*user, true)))
+            .collect()
+    }
+}
+
 /// A Live's sound: its own volume, silent when muted or deafened.
 pub fn stream_volume(volume: f64, muted: bool, deafened: bool) -> f64 {
     if deafened || muted {
@@ -2530,6 +2563,22 @@ mod tests {
         assert_eq!(voice_volume(1.0, 1.0, false, true), 0.0);
         assert_eq!(stream_volume(0.5, false, false), 0.5);
         assert_eq!(stream_volume(0.5, true, false), 0.0);
+    }
+
+    #[test]
+    fn the_media_server_hears_of_each_hidden_camera_once() {
+        let (ada, bea) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let mut seat = HiddenCameras::of(&json!({ "hideCameras": true }));
+        assert_eq!(seat.change([ada].into()), [(ada, false)]);
+        assert_eq!(seat.change([ada].into()), []);
+        assert_eq!(seat.change([ada, bea].into()), [(bea, false)]);
+        assert_eq!(seat.change([bea].into()), [(ada, true)]);
+        // A new seat hears of all of them again.
+        let mut next = HiddenCameras::of(&json!({ "hideCameras": true }));
+        assert_eq!(next.change([bea].into()), [(bea, false)]);
+        // v0.24 does not know them (remove in v0.26).
+        let mut old = HiddenCameras::of(&json!({ "v": 4 }));
+        assert_eq!(old.change([ada].into()), []);
     }
 
     #[test]

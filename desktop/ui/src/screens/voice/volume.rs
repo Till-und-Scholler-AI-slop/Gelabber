@@ -1,5 +1,5 @@
-//! One participant's playback volume and local mute, for this client
-//! only (components/UserVolumeControl.tsx, voice/userVolume.ts), and the
+//! One participant's playback volume, local mute and hidden camera
+//! (GEL-180), for this client only (components/UserVolumeControl.tsx, voice/userVolume.ts), and the
 //! playback slider's mapping (voice/settings.ts): 100 % in the middle.
 
 use std::collections::HashMap;
@@ -49,6 +49,7 @@ pub fn volume(position: f64) -> f64 {
 pub struct Level {
     pub volume: f64,
     pub muted: bool,
+    pub camera_hidden: bool,
 }
 
 impl Default for Level {
@@ -56,12 +57,13 @@ impl Default for Level {
         Self {
             volume: 1.0,
             muted: false,
+            camera_hidden: false,
         }
     }
 }
 
 /// The levels of the signed-in account (`gelabber.user-volumes:<account>`):
-/// only people away from 100 % and not muted are kept.
+/// only people at 100 %, unmuted and with their camera shown are left out.
 #[derive(Clone, Default)]
 struct Store {
     account: Option<Uuid>,
@@ -98,6 +100,7 @@ pub fn set(ctx: &egui::Context, call: &gelabber_call::Call, user: Uuid, level: L
     ctx.request_repaint_after(SAVE_DELAY);
     call.set_volume(user, level.volume as f32);
     call.set_user_muted(user, level.muted);
+    call.set_camera_hidden(user, level.camera_hidden);
 }
 
 /// Once per frame: the account's kept levels reach the call when someone
@@ -129,6 +132,7 @@ pub fn sync(ctx: &egui::Context, call: &gelabber_call::Call, account: Option<Uui
                     let v = gelabber_call::UserVolume {
                         volume: l.volume,
                         muted: l.muted,
+                        camera_hidden: l.camera_hidden,
                     };
                     (user, v)
                 })
@@ -171,10 +175,20 @@ fn parse(saved: &Value) -> HashMap<Uuid, Level> {
                     .unwrap_or(1.0)
                     .clamp(0.0, MAX_PLAYBACK),
                 muted: v.get("muted").and_then(Value::as_bool) == Some(true),
+                camera_hidden: v.get("cameraHidden").and_then(Value::as_bool) == Some(true),
             };
             (level != Level::default()).then_some((user, level))
         })
         .collect()
+}
+
+/// A level as the file keeps it; `cameraHidden` only while it is, as the web.
+fn entry(level: &Level) -> Value {
+    let mut entry = json!({ "volume": level.volume, "muted": level.muted });
+    if level.camera_hidden {
+        entry["cameraHidden"] = json!(true);
+    }
+    entry
 }
 
 /// The whole file as this process last queued it, so that a queued write of
@@ -193,12 +207,7 @@ fn save(account: Uuid, levels: HashMap<Uuid, Level>) {
     };
     let entries: Map<String, Value> = levels
         .iter()
-        .map(|(u, l)| {
-            (
-                u.to_string(),
-                json!({ "volume": l.volume, "muted": l.muted }),
-            )
-        })
+        .map(|(u, l)| (u.to_string(), entry(l)))
         .collect();
     if entries.is_empty() {
         all.remove(&account.to_string());
@@ -266,7 +275,7 @@ pub fn control(ui: &mut Ui, call: &gelabber_call::Call, user: Uuid) {
     if mute_hit.clicked() {
         lv.muted = !lv.muted;
     }
-    let changed_level = lv.volume != 1.0 || lv.muted;
+    let changed_level = lv != Level::default();
     let reset_color = if changed_level {
         c.accent_text
     } else {
@@ -365,28 +374,37 @@ mod tests {
 
     #[test]
     fn saved_levels_are_sanitized() {
-        let (jonas, mira, tom) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        let [jonas, mira, tom, ada] = [1, 2, 3, 4].map(Uuid::from_u128);
         let saved = json!({
             jonas.to_string(): { "volume": 9.0 },
             mira.to_string(): { "volume": 1.0, "muted": true },
-            tom.to_string(): { "volume": 1.0, "muted": false },
+            tom.to_string(): { "volume": 1.0, "muted": false, "cameraHidden": "yes" },
+            ada.to_string(): { "volume": 1.0, "muted": false, "cameraHidden": true },
             "nobody": { "volume": 0.5 },
         });
         let levels = parse(&saved);
-        assert_eq!(levels.len(), 2);
+        assert_eq!(levels.len(), 3);
         assert_eq!(
             levels[&jonas],
             Level {
                 volume: 4.0,
-                muted: false
+                ..Level::default()
             }
         );
         assert_eq!(
             levels[&mira],
             Level {
-                volume: 1.0,
-                muted: true
+                muted: true,
+                ..Level::default()
             }
         );
+        // A hidden camera is kept like a volume, and written as it was read.
+        let hidden = Level {
+            camera_hidden: true,
+            ..Level::default()
+        };
+        assert_eq!(levels[&ada], hidden);
+        assert_eq!(entry(&hidden), saved[&ada.to_string()]);
+        assert!(entry(&levels[&mira]).get("cameraHidden").is_none());
     }
 }
