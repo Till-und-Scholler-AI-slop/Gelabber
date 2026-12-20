@@ -21,6 +21,7 @@ pub mod joins;
 pub mod membership;
 pub mod moderation;
 pub mod permissions;
+pub mod ring;
 pub mod roles;
 pub mod safety;
 pub mod validate;
@@ -70,6 +71,7 @@ pub fn router() -> Router<AppState> {
         .merge(invite::router())
         .merge(joins::router())
         .merge(moderation::router())
+        .merge(ring::router())
         .merge(roles::router())
         .merge(safety::router())
         .merge(voice_moderation::router())

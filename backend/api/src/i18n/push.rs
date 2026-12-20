@@ -317,6 +317,23 @@ pub fn in_a_voice_channel(locale: Locale, who: &str) -> String {
     }
 }
 
+/// Someone rings the recipient into a voice channel (GEL-202), as the pages
+/// say it (`ring.notice` in web/src/i18n/catalogs/voice.ts).
+pub fn rings_you(locale: Locale, who: &str, voice: &str) -> String {
+    match locale {
+        Locale::De => format!("{who} holt dich in {voice}"),
+        Locale::En => format!("{who} is calling you into {voice}"),
+    }
+}
+
+/// The same with the content of notifications hidden (#268): who, not where.
+pub fn rings_you_somewhere(locale: Locale, who: &str) -> String {
+    match locale {
+        Locale::De => format!("{who} holt dich in einen Sprachkanal"),
+        Locale::En => format!("{who} is calling you into a voice channel"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
