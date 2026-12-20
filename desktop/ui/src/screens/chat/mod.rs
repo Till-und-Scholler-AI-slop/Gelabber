@@ -58,6 +58,7 @@ mod suggest;
 mod system;
 mod text_commands;
 pub mod text_file;
+mod thumbs;
 pub mod time;
 mod time_dialog;
 

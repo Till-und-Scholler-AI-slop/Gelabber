@@ -760,6 +760,31 @@ fn decode_still(bytes: &[u8], limit: &Limit) -> Option<ColorImage> {
     Some(to_color(&image.to_rgba8()))
 }
 
+/// The middle square of the picture of `bytes`, `side` pixels at most and
+/// never larger than it is: a chip's thumbnail (GEL-267). The dimensions
+/// are read first; none for 0 or more than [`MAX_PIXELS`], or for what
+/// cannot be decoded. An animation gives its first frame.
+pub(crate) fn thumbnail(bytes: &[u8], side: u32) -> Option<ColorImage> {
+    let (width, height) = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()?;
+    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_PIXELS {
+        return None;
+    }
+    let image = decode_original(bytes)?;
+    let short = image.width().min(image.height());
+    let square = image.crop_imm(
+        (image.width() - short) / 2,
+        (image.height() - short) / 2,
+        short,
+        short,
+    );
+    let side = short.min(side);
+    Some(to_color(&square.thumbnail_exact(side, side).to_rgba8()))
+}
+
 /// Browsers show a frame of 0 or 10ms or less for 100ms.
 fn frame_delay(delay: image::Delay) -> f64 {
     let (numer, denom) = delay.numer_denom_ms();
@@ -1201,7 +1226,7 @@ pub(crate) mod tests {
         assert!(decode_fitted(b"kein Bild", &ANY).is_empty());
     }
 
-    fn png(width: u32, height: u32) -> Vec<u8> {
+    pub(crate) fn png(width: u32, height: u32) -> Vec<u8> {
         let mut png = Vec::new();
         image::RgbaImage::from_pixel(width, height, image::Rgba([9, 8, 7, 255]))
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)

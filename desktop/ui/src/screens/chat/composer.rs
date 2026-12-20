@@ -1078,7 +1078,13 @@ pub fn show(
                 note = format!("{note} · {}", texts::attachment_spoiler());
             }
             let size = Block::single(ui, &note, TextStyle::new(11.0, 400.0, 1.5), c.muted);
-            let w = (8.0 + name.width().max(size.width()) + 10.0 + 2.0 * (4.0 + 26.0) + 12.0)
+            let w = (8.0
+                + THUMB
+                + 10.0
+                + name.width().max(size.width())
+                + 10.0
+                + 2.0 * (4.0 + 26.0)
+                + 12.0)
                 .min(260.0)
                 .min(field.width() - 22.0);
             if x > field.left() + 11.0 && x + w > field.right() - 11.0 {
@@ -1093,9 +1099,12 @@ pub fn show(
                 Vec2::splat(26.0),
             );
             let edit = close.translate(vec2(-26.0 - 4.0, 0.0));
+            let tile = Rect::from_min_size(r.min + Vec2::splat(8.0), Vec2::splat(THUMB));
+            paint_thumb(ui, file, tile);
             let clip = ui.painter().with_clip_rect(r.with_max_x(edit.left() - 4.0));
-            name.paint(&clip, pos2(r.left() + 8.0, r.top() + 8.0));
-            size.paint(&clip, pos2(r.left() + 8.0, r.top() + 8.0 + 19.5));
+            let text = tile.right() + 10.0;
+            name.paint(&clip, pos2(text, r.top() + 8.0));
+            size.paint(&clip, pos2(text, r.top() + 8.0 + 19.5));
             let label = texts::composer_edit_file_label(&file.filename);
             let id = edit_id.with(("edit", i));
             if chip_button(
@@ -1821,6 +1830,31 @@ fn gif_chip(
     );
     Tooltip::new(texts::composer_remove_gif()).on_hover(&resp, Side::Above);
     resp.clicked()
+}
+
+/// The side of a chip's thumbnail or type icon.
+const THUMB: f32 = 40.0;
+
+/// A file to attach's thumbnail in `tile`, or the icon of its type on a
+/// quiet tile (GEL-267).
+fn paint_thumb(ui: &Ui, file: &OutgoingFile, tile: Rect) {
+    let c = Theme::of(ui.ctx()).c;
+    match super::thumbs::thumb(ui.ctx(), file) {
+        super::thumbs::Thumb::Picture(texture) => {
+            let uv = crate::images::cover_uv(texture.resolution_vec2(), tile.size());
+            ui.painter().add(
+                egui::epaint::RectShape::filled(tile, corner(5.0), Color32::WHITE)
+                    .with_texture(texture.id(), uv),
+            );
+        }
+        super::thumbs::Thumb::Pending => {
+            ui.painter().rect_filled(tile, corner(5.0), c.hover);
+        }
+        super::thumbs::Thumb::Icon(icon) => {
+            ui.painter().rect_filled(tile, corner(5.0), c.hover);
+            icons::paint_centered(ui.painter(), icon, tile, 18.0, c.muted);
+        }
+    }
 }
 
 /// A round button of an attached file's chip; whether it was clicked.
@@ -2553,6 +2587,35 @@ mod tests {
             "{buttons:?}"
         );
         assert!(state.borrow().chip_rows > 1);
+    }
+
+    /// GEL-267: a dropped picture's chip shows its thumbnail.
+    #[test]
+    fn a_dropped_pictures_chip_shows_its_thumbnail() {
+        let members: Vec<Member> = Vec::new();
+        let state = std::cell::RefCell::new(ComposerState::default());
+        let mut harness = composer(&state, &members);
+        harness.run_steps(2);
+        let dir = temp_dir("thumb");
+        std::fs::write(dir.join("hund.png"), crate::images::tests::png(120, 90)).expect("write");
+        harness
+            .input_mut()
+            .dropped_files
+            .push(std::sync::Arc::new(Dropped(dir.join("hund.png"))));
+        harness.step();
+        loaded(&mut harness, &state);
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = state.borrow().files[0].clone();
+        let super::super::thumbs::Thumb::Picture(texture) =
+            super::super::thumbs::tests::settled(&harness.ctx, &file)
+        else {
+            panic!("no thumbnail");
+        };
+        harness.run_steps(2);
+        let painted = harness.output().shapes.iter().any(
+            |s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill_texture_id() == texture.id()),
+        );
+        assert!(painted, "the chip does not show the thumbnail");
     }
 
     const NOTE_TEXT: &str = "setup.exe ist leer.";
