@@ -4,26 +4,49 @@
 
 use std::sync::Arc;
 
-use tray_icon::menu::{Menu, MenuEvent, MenuItem};
+use tray_icon::menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
-use super::{Event, Events, Picture, Unread, menu_labels};
+use super::{Entry, Event, Events, Picture, Shown, menu};
 
 pub struct Win {
     tray: TrayIcon,
     picture: Picture,
     // The menu items stay alive with the tray.
-    items: [MenuItem; 2],
+    items: Vec<Box<dyn IsMenuItem>>,
+}
+
+/// The menu of `entries`; their ids are [`Event::id`], as the menu is
+/// built anew.
+fn build(entries: &[Entry]) -> Option<(Menu, Vec<Box<dyn IsMenuItem>>)> {
+    // A menu takes "&" for the access key; "&&" is one ampersand.
+    let text = |label: &str| label.replace('&', "&&");
+    let items: Vec<Box<dyn IsMenuItem>> = entries
+        .iter()
+        .map(|entry| -> Box<dyn IsMenuItem> {
+            match entry {
+                Entry::Action {
+                    label,
+                    event,
+                    enabled,
+                } => Box::new(MenuItem::with_id(event.id(), text(label), *enabled, None)),
+                Entry::Heading(label) => Box::new(MenuItem::new(text(label), false, None)),
+                Entry::Separator => Box::new(PredefinedMenuItem::separator()),
+            }
+        })
+        .collect();
+    let menu = Menu::new();
+    for item in &items {
+        menu.append(item.as_ref()).ok()?;
+    }
+    Some((menu, items))
 }
 
 impl Win {
     pub fn start(events: Events, wake: Arc<dyn Fn() + Send + Sync>) -> Option<Self> {
         let picture = Picture::app(32)?;
         let icon = Icon::from_rgba(picture.rgba.clone(), picture.width, picture.height).ok()?;
-        let [open_label, quit_label] = menu_labels();
-        let open = MenuItem::new(open_label, true, None);
-        let quit = MenuItem::new(quit_label, true, None);
-        let menu = Menu::with_items(&[&open, &quit]).ok()?;
+        let (menu, items) = build(&menu(None))?;
         let tray = TrayIconBuilder::new()
             .with_icon(icon)
             .with_tooltip("Gelabber")
@@ -49,16 +72,8 @@ impl Win {
                 click_wake();
             }
         }));
-        let (open_id, quit_id) = (open.id().clone(), quit.id().clone());
         MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
-            let picked = if event.id == open_id {
-                Some(Event::Show)
-            } else if event.id == quit_id {
-                Some(Event::Quit)
-            } else {
-                None
-            };
-            if let Some(picked) = picked {
+            if let Some(picked) = Event::from_id(&event.id.0) {
                 events.lock().push(picked);
                 wake();
             }
@@ -66,7 +81,7 @@ impl Win {
         Some(Self {
             tray,
             picture,
-            items: [open, quit],
+            items,
         })
     }
 
@@ -74,22 +89,18 @@ impl Win {
         true
     }
 
-    pub fn set_unread(&self, unread: Unread) {
+    pub fn show(&mut self, shown: &Shown) {
         if let Ok(icon) = Icon::from_rgba(
-            self.picture.dotted(unread.dot()),
+            self.picture.composed(shown),
             self.picture.width,
             self.picture.height,
         ) {
             let _ = self.tray.set_icon(Some(icon));
         }
-        let _ = self.tray.set_tooltip(Some(unread.tooltip()));
-    }
-
-    /// The menu entries and the tooltip in the interface's language.
-    pub fn relabel(&self, unread: Unread) {
-        for (item, label) in self.items.iter().zip(menu_labels()) {
-            item.set_text(label);
+        let _ = self.tray.set_tooltip(Some(shown.tooltip().join("\n")));
+        if let Some((menu, items)) = build(&menu(shown.call.as_ref())) {
+            self.tray.set_menu(Some(Box::new(menu)));
+            self.items = items;
         }
-        let _ = self.tray.set_tooltip(Some(unread.tooltip()));
     }
 }

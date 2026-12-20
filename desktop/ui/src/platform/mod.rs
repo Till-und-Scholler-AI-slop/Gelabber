@@ -317,6 +317,8 @@ impl Platform {
             self.show_window(ctx);
         }
         let events = std::mem::take(&mut *self.tray_events.lock());
+        // The call's entries need the app; without one there is no call.
+        let mut call_actions = Vec::new();
         for event in events {
             match event {
                 tray::Event::Show => self.show_window(ctx),
@@ -325,6 +327,7 @@ impl Platform {
                     ctx.send_viewport_cmd(ViewportCommand::Visible(true));
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
+                tray::Event::Call(action) => call_actions.push(action),
             }
         }
         // Close-to-tray needs a tray and a window that can hide and return.
@@ -378,6 +381,9 @@ impl Platform {
             self.follow_call(None);
             self.save();
             self.show_unread(ctx, tray::Unread::default(), "Gelabber".into());
+            if let Some(tray) = &mut self.tray {
+                tray.set_call(None);
+            }
             // The call ended with the app: the global key goes with it.
             self.ptt.stop(ctx);
             // "Update installieren" on the setup screen: no call to wait for.
@@ -389,6 +395,10 @@ impl Platform {
             return;
         };
         let client = app.client().clone();
+        for action in call_actions {
+            call_control::run(app.call(), action);
+        }
+        self.show_call(app);
         let me = client.with_state(|s| s.me().map(|u| u.id));
         self.restore(ctx, &client, me);
         // A voice channel whose chat is closed is no conversation in front
@@ -511,6 +521,20 @@ impl Platform {
         let window = title::window_title(route, host.as_deref(), place.as_deref(), unread);
         self.show_unread(ctx, unread, window);
         self.remember(ctx, client, me);
+    }
+
+    /// The call in the tray, each pass: it changes only with the call.
+    fn show_call(&mut self, app: &GelabberApp) {
+        let Some(tray) = &mut self.tray else {
+            return;
+        };
+        let call = app.call();
+        let channel = call.with_state(crate::screens::voice::session::joined);
+        let name = channel.and_then(|(_, channel)| {
+            app.client()
+                .with_state(|s| s.channel(channel).map(|c| c.name.clone()))
+        });
+        tray.set_call(call.with_state(|s| call_control::InCall::of(s, name)));
     }
 
     /// The tray's dot, the window title, the taskbar's overlay and the
@@ -1434,6 +1458,46 @@ mod tests {
         // The tray's "Öffnen".
         platform.show_window(&ctx);
         assert!(pass(&mut platform, &mut app), "shown again");
+        drop(config);
+    }
+
+    /// GEL-245: the tray's "Stummschalten" mutes the call, also while the
+    /// window is hidden; one a moderator muted stays as it is.
+    #[test]
+    fn the_tray_mutes_the_call_unless_a_moderator_did() {
+        use call_control::CallAction;
+        let config = paths::testing::TempConfig::new("platform-tray-mute");
+        let ctx = Context::default();
+        let client = Client::new("http://127.0.0.1:9").unwrap();
+        let mut platform = Platform::new(None);
+        let mut app = GelabberApp::with_context(&ctx, client, None);
+        let call = app.call().clone();
+        let joined = gelabber_call::CallState {
+            status: gelabber_call::CallStatus::Connected,
+            server: Some(uuid::Uuid::from_u128(0xa0)),
+            channel: Some(uuid::Uuid::from_u128(0xb1)),
+            ..gelabber_call::CallState::default()
+        };
+        call.set_state(joined.clone());
+        platform.hidden = true;
+        let click = |platform: &mut Platform, app: &mut GelabberApp| {
+            platform
+                .tray_events
+                .lock()
+                .push(tray::Event::Call(CallAction::Mute));
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                platform.logic(ui.ctx(), Some(app));
+            });
+            out.textures_delta.clear();
+        };
+        click(&mut platform, &mut app);
+        assert_eq!(call.mute_presses(), [true]);
+        call.set_state(gelabber_call::CallState {
+            moderator_muted: true,
+            ..joined
+        });
+        click(&mut platform, &mut app);
+        assert_eq!(call.mute_presses(), [true], "locked");
         drop(config);
     }
 
