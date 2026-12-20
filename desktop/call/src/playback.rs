@@ -1,25 +1,41 @@
-//! Plays the chat's audio attachments (GEL-309): one at a time, on the
-//! output device chosen for calls, each from where it was paused. The file
-//! stays in memory while it is the current one; its samples are decoded as
-//! the speakers take them.
+//! Plays the chat's audio attachments (GEL-309) and videos (GEL-271): one
+//! at a time, on the output device chosen for calls, each from where it was
+//! paused. An audio file stays in memory while it is the current one; its
+//! samples are decoded as the speakers take them. A video plays from its
+//! file in the media cache, its pictures following its sound
+//! ([`crate::pictures`]).
 
 use std::collections::{HashMap, HashSet};
+use std::fs::File;
 use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, OnceLock, Weak};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use uuid::Uuid;
 
+use crate::Frame;
 use crate::audio_file::{self, AudioFile, MakeOpus};
 use crate::call_output::{self, CallOutput, InCall};
+use crate::pictures::{self, VideoDecoders};
+use crate::video::{Unplayable, VideoPhase, VideoPlayback};
+use crate::video_file::{OpenError, VideoTrack};
 
 /// A jump waits this long for another one, so a held arrow key does not
 /// start the sound at every step.
 const SETTLE: Duration = Duration::from_millis(80);
+/// The clock of a video without sound: silence, mono.
+const SILENT_RATE: u32 = 8_000;
+/// Silence comes in blocks of 20 ms.
+const SILENT_BLOCK: u64 = 20;
+/// The videos that keep the picture they stand at; others show their
+/// poster again.
+const PICTURES_KEPT: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlaybackPhase {
@@ -38,9 +54,11 @@ pub struct Playback {
     pub length: Option<u64>,
 }
 
-/// How far a stream has sounded.
-#[derive(Default)]
+/// How far a stream has sounded, in the time of its file. Whoever waits
+/// for it to move ([`Self::wait`]) is woken by the speakers.
 pub struct Progress {
+    /// Samples per second and channel of the file; the stream may play
+    /// them faster or slower ([`Self::set_speed`]).
     rate: AtomicU64,
     frames: AtomicU64,
     /// Those that sounded elsewhere before ([`Self::go_on_from`]).
@@ -48,11 +66,36 @@ pub struct Progress {
     /// With a clock, `frames` are those handed over, which sound in real
     /// time from then on; without, those that sounded.
     clock: OnceLock<Instant>,
+    /// File time per real time, in thousandths.
+    speed: AtomicU64,
+    wakes: Mutex<Wakes>,
+    woken: Condvar,
+}
+
+#[derive(Default)]
+struct Wakes {
+    count: u64,
+    ended: bool,
+}
+
+impl Default for Progress {
+    fn default() -> Self {
+        Self {
+            rate: AtomicU64::new(0),
+            frames: AtomicU64::new(0),
+            before: AtomicU64::new(0),
+            clock: OnceLock::new(),
+            speed: AtomicU64::new(1000),
+            wakes: Mutex::default(),
+            woken: Condvar::new(),
+        }
+    }
 }
 
 impl Progress {
     pub(crate) fn set(&self, frames: u64) {
         self.frames.store(frames, Ordering::Release);
+        self.wake();
     }
 
     /// The stream goes on at `frames` in other speakers, which count from 0.
@@ -64,20 +107,72 @@ impl Progress {
     /// The first samples sound from `at` on.
     pub(crate) fn start_clock(&self, at: Instant) {
         let _ = self.clock.set(at);
+        self.wake();
     }
 
-    fn millis(&self) -> u64 {
+    pub(crate) fn set_rate(&self, rate: u32) {
+        self.rate.store(u64::from(rate), Ordering::Release);
+    }
+
+    pub(crate) fn set_speed(&self, speed: f32) {
+        let thousandths = (speed * 1000.0).round().max(1.0) as u64;
+        self.speed.store(thousandths, Ordering::Release);
+    }
+
+    pub(crate) fn millis(&self) -> u64 {
         let rate = self.rate.load(Ordering::Acquire).max(1);
         let millis = |frames: &AtomicU64| frames.load(Ordering::Acquire) * 1000 / rate;
         let here = millis(&self.frames);
         let here = match self.clock.get() {
             Some(clock) => {
                 let passed = Instant::now().saturating_duration_since(*clock);
-                here.min(passed.as_millis() as u64)
+                let speed = self.speed.load(Ordering::Acquire);
+                here.min(passed.as_millis() as u64 * speed / 1000)
             }
             None => here,
         };
         millis(&self.before) + here
+    }
+
+    /// The real time `file` of the file takes to sound; `None` while no
+    /// clock runs, when only the speakers know.
+    pub(crate) fn wall(&self, file: Duration) -> Option<Duration> {
+        self.clock.get()?;
+        let speed = self.speed.load(Ordering::Acquire);
+        Some(file * 1000 / u32::try_from(speed).unwrap_or(u32::MAX))
+    }
+
+    /// Something changed for whoever waits: the stream moved, or a picture
+    /// came.
+    pub(crate) fn wake(&self) {
+        self.wakes.lock().count += 1;
+        self.woken.notify_all();
+    }
+
+    /// The stream ended: nobody waits for it any more.
+    pub(crate) fn end(&self) {
+        self.wakes.lock().ended = true;
+        self.woken.notify_all();
+    }
+
+    /// Counts the wakes, for [`Self::wait`].
+    pub(crate) fn mark(&self) -> u64 {
+        self.wakes.lock().count
+    }
+
+    /// Waits for a wake after `mark`, at most `timeout`; false once the
+    /// stream ended.
+    pub(crate) fn wait(&self, mark: u64, timeout: Option<Duration>) -> bool {
+        let mut wakes = self.wakes.lock();
+        if wakes.count == mark && !wakes.ended {
+            match timeout {
+                Some(timeout) => {
+                    self.woken.wait_for(&mut wakes, timeout);
+                }
+                None => self.woken.wait(&mut wakes),
+            }
+        }
+        !wakes.ended
     }
 }
 
@@ -152,46 +247,121 @@ fn play_in_call(output: &dyn CallOutput, mut stream: Stream) -> Result<Ended, St
 /// whether it is still wanted.
 pub(crate) type Fetch = Box<dyn FnOnce(&dyn Fn() -> bool) -> Result<Vec<u8>, String> + Send>;
 
-#[derive(Clone, Copy, Default)]
+/// Gets a video into the media cache and tells how far it is, in percent
+/// where known; the error is text for the person, empty when there is
+/// nothing to tell. Asked now and then whether it is still wanted.
+pub(crate) type FetchFile = Box<
+    dyn FnOnce(&dyn Fn() -> bool, &mut dyn FnMut(Option<u8>)) -> Result<PathBuf, String> + Send,
+>;
+
+/// What is played.
+pub(crate) enum Load {
+    Audio(Fetch),
+    Video(FetchFile),
+}
+
+impl From<Fetch> for Load {
+    fn from(fetch: Fetch) -> Self {
+        Self::Audio(fetch)
+    }
+}
+
+#[derive(Clone, Default)]
 struct Begun {
     millis: u64,
     length: Option<u64>,
+    /// What only a video has.
+    video: Option<VideoPlace>,
+}
+
+#[derive(Clone, Default)]
+struct VideoPlace {
+    size: Option<(u32, u32)>,
+    /// The picture at `millis`, while it is one of the last few shown.
+    picture: Option<Arc<Frame>>,
+    /// Played to its end, and back at its start.
+    ended: bool,
+    /// The file in the media cache, once it is there.
+    path: Option<PathBuf>,
+}
+
+/// How far a start is.
+enum Stage {
+    /// The file is being fetched; how far, in percent where known.
+    Fetching(Option<u8>),
+    /// The file is here and opens.
+    Starting,
+    Sounding(Arc<Progress>),
 }
 
 struct Run {
     turn: u64,
     /// Dropped to stop the sound.
     _stop: mpsc::Sender<()>,
-    /// Set once it sounds.
-    progress: Option<Arc<Progress>>,
+    stage: Stage,
+    /// The output device it plays on.
+    device: String,
 }
 
-#[derive(Default)]
 struct State {
-    /// Each file that was begun and not heard to its end.
+    /// Each file that was begun and not heard to its end, and each video
+    /// that was begun.
     begun: HashMap<Uuid, Begun>,
-    /// The last one played, with its bytes once they are here.
+    /// The last one played, with its bytes once they are here (audio).
     current: Option<(Uuid, Option<Arc<[u8]>>)>,
     run: Option<Run>,
     turns: u64,
     unplayable: HashSet<Uuid>,
+    /// The videos that do not play here, and why.
+    broken: HashMap<Uuid, Unplayable>,
     notices: Vec<String>,
+    /// Of every video.
+    speed: f32,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            begun: HashMap::new(),
+            current: None,
+            run: None,
+            turns: 0,
+            unplayable: HashSet::new(),
+            broken: HashMap::new(),
+            notices: Vec::new(),
+            speed: 1.0,
+        }
+    }
 }
 
 impl State {
     /// Where `id` stands now.
     fn position(&self, id: Uuid) -> Option<Begun> {
-        let mut begun = *self.begun.get(&id)?;
-        if let (Some((current, _)), Some(run)) = (&self.current, &self.run)
-            && *current == id
-            && let Some(progress) = &run.progress
-        {
+        let mut begun = self.begun.get(&id)?.clone();
+        if let Some(progress) = self.sounding(id) {
             begun.millis += progress.millis();
             if let Some(length) = begun.length {
                 begun.millis = begun.millis.min(length);
             }
         }
         Some(begun)
+    }
+
+    /// The stream of `id`, if it is the one that sounds.
+    fn sounding(&self, id: Uuid) -> Option<&Arc<Progress>> {
+        match (&self.current, &self.run) {
+            (Some((current, _)), Some(run)) if *current == id => match &run.stage {
+                Stage::Sounding(progress) => Some(progress),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The run of `id`, if it is the current one.
+    fn run_of(&self, id: Uuid) -> Option<&Run> {
+        let current = self.current.as_ref().is_some_and(|(c, _)| *c == id);
+        self.run.as_ref().filter(|_| current)
     }
 
     /// Stops the sound and keeps its place.
@@ -207,11 +377,41 @@ impl State {
     fn runs(&self, turn: u64) -> bool {
         self.run.as_ref().is_some_and(|run| run.turn == turn)
     }
+
+    fn video(&mut self, id: Uuid) -> &mut VideoPlace {
+        let begun = self.begun.entry(id).or_default();
+        begun.video.get_or_insert_default()
+    }
+
+    /// `frame` is the picture of `id` now; the oldest picture beyond the
+    /// few kept goes.
+    fn show(&mut self, id: Uuid, mut frame: Frame) {
+        frame.serial = pictures::next_serial();
+        self.video(id).picture = Some(Arc::new(frame));
+        let shown = self.begun.values_mut().filter_map(|begun| {
+            let video = begun.video.as_mut()?;
+            let serial = video.picture.as_ref()?.serial;
+            Some((serial, video))
+        });
+        let mut shown: Vec<_> = shown.collect();
+        if shown.len() > PICTURES_KEPT {
+            shown.sort_by_key(|(serial, _)| *serial);
+            shown[0].1.picture = None;
+        }
+    }
+}
+
+struct Devices {
+    speakers: Arc<dyn Speakers>,
+    opus: MakeOpus,
+    video: Arc<dyn VideoDecoders>,
 }
 
 struct Shared {
     state: Mutex<State>,
-    devices: Mutex<(Arc<dyn Speakers>, MakeOpus)>,
+    devices: Mutex<Devices>,
+    /// The loudness of videos, 0 to 1, as an `f32`'s bits.
+    gain: Arc<AtomicU32>,
     repaint: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -222,26 +422,42 @@ impl Player {
     pub(crate) fn new(
         speakers: Arc<dyn Speakers>,
         opus: MakeOpus,
+        video: Arc<dyn VideoDecoders>,
         repaint: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         Self(Arc::new(Shared {
             state: Mutex::new(State::default()),
-            devices: Mutex::new((speakers, opus)),
+            devices: Mutex::new(Devices {
+                speakers,
+                opus,
+                video,
+            }),
+            gain: Arc::new(AtomicU32::new(1.0f32.to_bits())),
             repaint: Box::new(repaint),
         }))
     }
 
     #[cfg(feature = "testing")]
     pub(crate) fn set_devices(&self, speakers: Arc<dyn Speakers>, opus: MakeOpus) {
-        *self.0.devices.lock() = (speakers, opus);
+        let mut devices = self.0.devices.lock();
+        (devices.speakers, devices.opus) = (speakers, opus);
+    }
+
+    #[cfg(feature = "testing")]
+    pub(crate) fn set_video_decoders(&self, video: Arc<dyn VideoDecoders>) {
+        self.0.devices.lock().video = video;
+    }
+
+    /// Whether this build plays any video.
+    pub(crate) fn has_videos(&self) -> bool {
+        self.0.devices.lock().video.available()
     }
 
     pub(crate) fn playback(&self, id: Uuid) -> Option<Playback> {
         let state = self.0.state.lock();
         let at = state.position(id)?;
-        let current = state.current.as_ref().is_some_and(|(c, _)| *c == id);
-        let phase = match state.run.as_ref().filter(|_| current) {
-            Some(run) if run.progress.is_some() => PlaybackPhase::Playing,
+        let phase = match state.run_of(id).map(|run| &run.stage) {
+            Some(Stage::Sounding(_)) => PlaybackPhase::Playing,
             Some(_) => PlaybackPhase::Loading,
             None => PlaybackPhase::Paused,
         };
@@ -250,6 +466,28 @@ impl Player {
             millis: at.millis,
             length: at.length,
         })
+    }
+
+    pub(crate) fn video(&self, id: Uuid) -> VideoPlayback {
+        let state = self.0.state.lock();
+        let begun = state.position(id).unwrap_or_default();
+        let video = begun.video.unwrap_or_default();
+        let phase = match (state.broken.get(&id), state.run_of(id).map(|r| &r.stage)) {
+            (Some(why), _) => VideoPhase::Unplayable(*why),
+            (None, Some(Stage::Fetching(percent))) => VideoPhase::Downloading(*percent),
+            (None, Some(Stage::Starting)) => VideoPhase::Starting,
+            (None, Some(Stage::Sounding(_))) => VideoPhase::Playing,
+            (None, None) if video.ended => VideoPhase::Ended,
+            (None, None) if state.begun.contains_key(&id) => VideoPhase::Paused,
+            (None, None) => VideoPhase::Idle,
+        };
+        VideoPlayback {
+            phase,
+            millis: begun.millis,
+            length: begun.length,
+            size: video.size,
+            picture: video.picture,
+        }
     }
 
     /// Nothing here plays the file: it was tried.
@@ -262,12 +500,12 @@ impl Player {
     }
 
     /// Plays `id` from where it stands and pauses what plays.
-    pub(crate) fn play(&self, id: Uuid, output: Output, fetch: Fetch) {
+    pub(crate) fn play(&self, id: Uuid, output: Output, load: impl Into<Load>) {
         let mut state = self.0.state.lock();
-        if state.run.is_some() && state.current.as_ref().is_some_and(|(c, _)| *c == id) {
+        if state.run_of(id).is_some() {
             return;
         }
-        self.start(&mut state, id, output, fetch, Duration::ZERO);
+        self.start(&mut state, id, output, load.into(), Duration::ZERO);
     }
 
     /// Goes to `millis`. A file that plays goes on from there; another waits
@@ -278,25 +516,61 @@ impl Player {
         millis: u64,
         length: Option<u64>,
         output: Output,
-        fetch: Fetch,
+        load: impl Into<Load>,
     ) {
         let mut state = self.0.state.lock();
-        let playing = state.run.is_some() && state.current.as_ref().is_some_and(|(c, _)| *c == id);
+        let playing = state.run_of(id).is_some();
         let begun = state.begun.entry(id).or_default();
         begun.length = begun.length.or(length);
         begun.millis = begun.length.map_or(millis, |length| millis.min(length));
+        if let Some(video) = &mut begun.video {
+            video.ended = false;
+        }
         if playing {
             // The place is the new one, not where the sound was.
             state.run = None;
-            self.start(&mut state, id, output, fetch, SETTLE);
+            self.start(&mut state, id, output, load.into(), SETTLE);
         }
         drop(state);
         (self.0.repaint)();
     }
 
-    fn start(&self, state: &mut State, id: Uuid, output: Output, fetch: Fetch, settle: Duration) {
+    /// The speed of every video, from its next start on; one that sounds
+    /// goes on from where it is at once.
+    pub(crate) fn set_speed(&self, speed: f32) {
+        let mut state = self.0.state.lock();
+        if state.speed == speed {
+            return;
+        }
+        state.speed = speed;
+        let Some((id, _)) = state.current else { return };
+        let (Some(run), Some(begun)) = (&state.run, state.begun.get(&id)) else {
+            return;
+        };
+        let path = begun.video.as_ref().and_then(|v| v.path.clone());
+        let (Stage::Sounding(_), Some(path)) = (&run.stage, path) else {
+            return;
+        };
+        let device = run.device.clone();
+        state.pause();
+        let again: FetchFile = Box::new(move |_, _| Ok(path));
+        self.start(&mut state, id, device.into(), Load::Video(again), SETTLE);
+    }
+
+    /// The loudness of every video, 0 to 1, at once also of the one that
+    /// sounds.
+    pub(crate) fn set_gain(&self, gain: f32) {
+        let gain = gain.clamp(0.0, 1.0);
+        self.0.gain.store(gain.to_bits(), Ordering::Release);
+    }
+
+    fn start(&self, state: &mut State, id: Uuid, output: Output, load: Load, settle: Duration) {
         state.pause();
         state.begun.entry(id).or_default();
+        if matches!(load, Load::Video(_)) {
+            state.video(id).ended = false;
+            state.broken.remove(&id);
+        }
         let data = match state.current.take() {
             Some((current, data)) if current == id => data,
             _ => None,
@@ -308,16 +582,25 @@ impl Player {
         state.run = Some(Run {
             turn,
             _stop: stop,
-            progress: None,
+            stage: Stage::Fetching(None),
+            device: output.device.clone(),
         });
         let shared = Arc::downgrade(&self.0);
         std::thread::spawn(move || {
-            if matches!(stopped.recv_timeout(settle), Err(RecvTimeoutError::Timeout)) {
-                let run = || run(&shared, turn, id, data, fetch, output, stopped);
-                // Symphonia panics over some damaged files, and this one may
-                // be anybody's.
-                if catch_unwind(AssertUnwindSafe(run)).is_err() {
-                    fail(&shared, turn, id, true, no_audio());
+            if !matches!(stopped.recv_timeout(settle), Err(RecvTimeoutError::Timeout)) {
+                return;
+            }
+            let video = matches!(load, Load::Video(_));
+            let play = || match load {
+                Load::Audio(fetch) => run(&shared, turn, id, data, fetch, output, stopped),
+                Load::Video(fetch) => run_video(&shared, turn, id, fetch, output, stopped),
+            };
+            // Symphonia panics over some damaged files, and this one may be
+            // anybody's.
+            if catch_unwind(AssertUnwindSafe(play)).is_err() {
+                match video {
+                    true => unplayable(&shared, turn, id, Unplayable::Damaged),
+                    false => fail(&shared, turn, id, true, no_audio()),
                 }
             }
         });
@@ -325,7 +608,7 @@ impl Player {
 
     pub(crate) fn pause(&self, id: Uuid) {
         let mut state = self.0.state.lock();
-        if state.current.as_ref().is_some_and(|(c, _)| *c == id) {
+        if state.run_of(id).is_some() {
             state.pause();
         }
     }
@@ -344,12 +627,13 @@ impl Player {
         state.begun.remove(&id);
     }
 
-    /// Stops the sound and forgets where everything stood.
+    /// Stops the sound and forgets where the audio files stand; videos keep
+    /// their place until the app closes.
     pub(crate) fn stop(&self) {
         let mut state = self.0.state.lock();
-        state.run = None;
+        state.pause();
         state.current = None;
-        state.begun.clear();
+        state.begun.retain(|_, begun| begun.video.is_some());
     }
 }
 
@@ -399,7 +683,10 @@ fn run(
         begun.length = Some(length);
         begun.millis
     };
-    let (speakers, opus) = shared_now.devices.lock().clone();
+    let (speakers, opus) = {
+        let devices = shared_now.devices.lock();
+        (devices.speakers.clone(), devices.opus)
+    };
     let Some(mut file) = AudioFile::open(Cursor::new(data), from, opus) else {
         if from > 0 {
             // Nothing left after this place.
@@ -408,15 +695,10 @@ fn run(
         return fail(shared, turn, id, true, no_audio());
     };
     let progress = Arc::new(Progress::default());
-    progress.rate.store(u64::from(file.rate), Ordering::Release);
-    {
-        let mut state = shared_now.state.lock();
-        match &mut state.run {
-            Some(run) if run.turn == turn => run.progress = Some(progress.clone()),
-            _ => return,
-        }
+    progress.set_rate(file.rate);
+    if !sounds(&shared_now, turn, &progress) {
+        return;
     }
-    (shared_now.repaint)();
     let damaged = Arc::new(AtomicBool::new(false));
     let found = damaged.clone();
     let stream = Stream {
@@ -449,7 +731,221 @@ fn run(
     }
 }
 
-/// The file was heard to its end and stands at its start again.
+/// The run sounds from now on, with `progress`; false if it is no longer
+/// wanted.
+fn sounds(shared: &Shared, turn: u64, progress: &Arc<Progress>) -> bool {
+    {
+        let mut state = shared.state.lock();
+        match &mut state.run {
+            Some(run) if run.turn == turn => run.stage = Stage::Sounding(progress.clone()),
+            _ => return false,
+        }
+    }
+    (shared.repaint)();
+    true
+}
+
+/// The pictures of a run until it ends, however it ends.
+struct Showing {
+    clock: Arc<Progress>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for Showing {
+    fn drop(&mut self) {
+        self.clock.end();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// On a thread of its own: fetches the video into the media cache if it is
+/// not there, and plays it, its pictures on another thread.
+fn run_video(
+    shared: &Weak<Shared>,
+    turn: u64,
+    id: Uuid,
+    fetch: FetchFile,
+    output: Output,
+    stopped: mpsc::Receiver<()>,
+) {
+    let wanted = || {
+        shared
+            .upgrade()
+            .is_some_and(|shared| shared.state.lock().runs(turn))
+    };
+    let mut percent = |now: Option<u8>| {
+        let Some(shared) = shared.upgrade() else {
+            return;
+        };
+        let mut state = shared.state.lock();
+        match &mut state.run {
+            Some(run) if run.turn == turn => match &mut run.stage {
+                Stage::Fetching(was) if *was != now => *was = now,
+                _ => return,
+            },
+            _ => return,
+        }
+        drop(state);
+        (shared.repaint)();
+    };
+    let path = match fetch(&wanted, &mut percent) {
+        Ok(path) => path,
+        Err(text) => return fail(shared, turn, id, false, text),
+    };
+    let Some(shared_now) = shared.upgrade() else {
+        return;
+    };
+    let opened = File::open(&path).map_err(|_| OpenError::Damaged);
+    let track = match opened.and_then(|file| VideoTrack::open(Box::new(file))) {
+        Ok(track) => track,
+        Err(OpenError::NoVideo) => return unplayable(shared, turn, id, Unplayable::NoVideo),
+        Err(OpenError::Codec) => return unplayable(shared, turn, id, Unplayable::Codec),
+        Err(OpenError::Damaged) => return unplayable(shared, turn, id, Unplayable::Damaged),
+    };
+    let length = track.millis();
+    let (from, speed) = {
+        let mut state = shared_now.state.lock();
+        if !state.runs(turn) {
+            return;
+        }
+        if let Some(run) = &mut state.run {
+            run.stage = Stage::Starting;
+        }
+        let speed = state.speed;
+        let begun = state.begun.entry(id).or_default();
+        begun.length = Some(length);
+        let video = begun.video.get_or_insert_default();
+        video.size = Some(track.size());
+        video.path = Some(path.clone());
+        (begun.millis.min(length), speed)
+    };
+    (shared_now.repaint)();
+    if from >= length {
+        return finish(shared, turn, id);
+    }
+    let (speakers, opus, decoders) = {
+        let devices = shared_now.devices.lock();
+        (
+            devices.speakers.clone(),
+            devices.opus,
+            devices.video.clone(),
+        )
+    };
+    let has_audio = track.has_audio();
+    let clock = Arc::new(Progress::default());
+    let show = {
+        let shared = shared.clone();
+        move |frame| {
+            let Some(shared) = shared.upgrade() else {
+                return false;
+            };
+            let mut state = shared.state.lock();
+            if !state.runs(turn) {
+                return false;
+            }
+            state.show(id, frame);
+            drop(state);
+            (shared.repaint)();
+            true
+        }
+    };
+    let thread = match pictures::start(track, decoders, from, clock.clone(), show) {
+        Ok(thread) => thread,
+        Err(why) => return unplayable(shared, turn, id, why),
+    };
+    let _showing = Showing {
+        clock: clock.clone(),
+        thread: Some(thread),
+    };
+    // Its own sound where it opens; a video without plays silence.
+    let audio = has_audio
+        .then(|| File::open(&path).ok())
+        .flatten()
+        .and_then(|file| AudioFile::open(file, from, opus));
+    let (rate, channels) = audio
+        .as_ref()
+        .map_or((SILENT_RATE, 1), |file| (file.rate, file.channels));
+    clock.set_rate(rate);
+    clock.set_speed(speed);
+    let damaged = Arc::new(AtomicBool::new(false));
+    let source = video_sound(
+        audio,
+        rate,
+        channels,
+        length - from,
+        &shared_now.gain,
+        &damaged,
+    );
+    if !sounds(&shared_now, turn, &clock) {
+        return;
+    }
+    let stream = Stream {
+        device: output.device,
+        rate: (rate as f32 * speed).round() as u32,
+        channels,
+        source,
+        progress: clock,
+        stopped,
+    };
+    drop(shared_now);
+    match speakers.play(stream) {
+        _ if damaged.load(Ordering::Acquire) => unplayable(shared, turn, id, Unplayable::Damaged),
+        Ended::Finished => finish(shared, turn, id),
+        Ended::Stopped => {}
+        Ended::Failed => fail(shared, turn, id, false, no_audio()),
+    }
+}
+
+/// The sound of a video, its own or silence, for at least the `millis`
+/// its pictures last, at the loudness `gain` says while it plays. A file
+/// whose sound turns out damaged sets `damaged` and ends.
+fn video_sound(
+    mut audio: Option<AudioFile>,
+    rate: u32,
+    channels: u16,
+    millis: u64,
+    gain: &Arc<AtomicU32>,
+    damaged: &Arc<AtomicBool>,
+) -> Source {
+    let (gain, damaged) = (gain.clone(), damaged.clone());
+    let mut left = millis * u64::from(rate) / 1000;
+    let block = SILENT_BLOCK * u64::from(rate) / 1000;
+    Box::new(move |samples| {
+        samples.clear();
+        if let Some(file) = &mut audio {
+            // The speakers may read on a thread of their own, where nobody
+            // would learn of a panic.
+            match catch_unwind(AssertUnwindSafe(|| file.read(samples))) {
+                Ok(true) => {}
+                Ok(false) => audio = None,
+                Err(_) => {
+                    damaged.store(true, Ordering::Release);
+                    return false;
+                }
+            }
+        }
+        if audio.is_none() {
+            if left == 0 {
+                return false;
+            }
+            let frames = left.min(block) as usize;
+            samples.resize(frames * usize::from(channels), 0);
+        }
+        left = left.saturating_sub((samples.len() / usize::from(channels)) as u64);
+        let gain = f32::from_bits(gain.load(Ordering::Acquire));
+        if gain < 1.0 {
+            for sample in samples.iter_mut() {
+                *sample = (f32::from(*sample) * gain) as i16;
+            }
+        }
+        true
+    })
+}
+
+/// The file was heard to its end and stands at its start again; a video
+/// says that it ended.
 fn finish(shared: &Weak<Shared>, turn: u64, id: Uuid) {
     let Some(shared) = shared.upgrade() else {
         return;
@@ -457,7 +953,20 @@ fn finish(shared: &Weak<Shared>, turn: u64, id: Uuid) {
     let mut state = shared.state.lock();
     if state.runs(turn) {
         state.run = None;
-        state.begun.remove(&id);
+        match state
+            .begun
+            .get_mut(&id)
+            .and_then(|b| b.video.is_some().then_some(b))
+        {
+            Some(video) => {
+                video.millis = 0;
+                let place = video.video.get_or_insert_default();
+                (place.ended, place.picture) = (true, None);
+            }
+            None => {
+                state.begun.remove(&id);
+            }
+        }
         drop(state);
         (shared.repaint)();
     }
@@ -476,7 +985,24 @@ fn fail(shared: &Weak<Shared>, turn: u64, id: Uuid, unplayable: bool, text: Stri
         } else if state.begun.get(&id).is_some_and(|b| b.millis == 0) {
             state.begun.remove(&id);
         }
-        state.notices.push(text);
+        if !text.is_empty() {
+            state.notices.push(text);
+        }
+        drop(state);
+        (shared.repaint)();
+    }
+}
+
+/// The video does not play here, and its row says why.
+fn unplayable(shared: &Weak<Shared>, turn: u64, id: Uuid, why: Unplayable) {
+    let Some(shared) = shared.upgrade() else {
+        return;
+    };
+    let mut state = shared.state.lock();
+    if state.runs(turn) {
+        state.pause();
+        state.begun.remove(&id);
+        state.broken.insert(id, why);
         drop(state);
         (shared.repaint)();
     }
@@ -498,7 +1024,8 @@ mod tests {
     fn bench() -> Bench {
         let speakers = Arc::new(FakeSpeakers::default());
         let (change, changed) = mpsc::channel();
-        let player = Player::new(speakers.clone(), fakes::opus_decoder, move || {
+        let video = Arc::new(pictures::NoVideoDecoders);
+        let player = Player::new(speakers.clone(), fakes::opus_decoder, video, move || {
             let _ = change.send(());
         });
         Bench {

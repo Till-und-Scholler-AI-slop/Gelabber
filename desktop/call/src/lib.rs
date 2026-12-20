@@ -26,16 +26,19 @@ pub mod logic;
 mod media;
 mod mic_clips;
 mod ogg_opus;
+mod pictures;
 mod playback;
+mod posters;
 pub mod ptt;
 mod recorder;
 mod socket;
 mod sounds;
 mod speakers;
 mod synth;
-// The video player (GEL-271) is the one to call it.
-#[cfg_attr(not(test), allow(dead_code))]
+mod video;
 mod video_file;
+#[cfg(test)]
+mod video_tests;
 mod voice_message;
 mod waveform;
 
@@ -55,6 +58,7 @@ pub use mic_clips::{MAX_LENGTH as MAX_MIC_CLIP, MicClips};
 pub use playback::{Playback, PlaybackPhase};
 pub use recorder::{MAX_MILLIS as MAX_VOICE_MILLIS, RecorderState, RecordingEnd, VoiceRecording};
 pub use sounds::{SoundGroup, SoundGroups};
+pub use video::{Poster, Unplayable, VIDEO_SPEEDS, VideoPhase, VideoPlayback};
 pub use voice_message::in_call;
 
 /// Where a call stands, as the call bar shows it.
@@ -1628,7 +1632,8 @@ impl Call {
             return;
         };
         let player = self.inner.voice_messages.player();
-        player.play(id, self.clip_output(), Box::new(move |_| Ok(file)));
+        let load = playback::Load::Audio(Box::new(move |_| Ok(file)));
+        player.play(id, self.clip_output(), load);
     }
 
     /// Goes to `millis` of one of [`MicTest::clips`], as
@@ -1639,7 +1644,8 @@ impl Call {
         };
         let output = self.clip_output();
         let player = self.inner.voice_messages.player();
-        player.seek(id, millis, None, output, Box::new(move |_| Ok(file)));
+        let load = playback::Load::Audio(Box::new(move |_| Ok(file)));
+        player.seek(id, millis, None, output, load);
     }
 
     fn clip_output(&self) -> playback::Output {

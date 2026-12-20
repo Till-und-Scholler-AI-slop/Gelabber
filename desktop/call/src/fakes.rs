@@ -1,5 +1,6 @@
-//! Stand-ins for the devices of voice messages: a microphone that says what
-//! a test has it say, and loudspeakers that play as far as a test lets them.
+//! Stand-ins for the devices of voice messages and videos: a microphone that
+//! says what a test has it say, loudspeakers that play as far as a test lets
+//! them, and video decoders whose pictures name their time.
 
 use std::sync::Arc;
 use std::sync::mpsc::RecvTimeoutError;
@@ -7,10 +8,13 @@ use std::time::Duration;
 
 use parking_lot::{Condvar, Mutex};
 
+use crate::Frame;
 use crate::audio_file::OpusDecoder;
 use crate::ogg_opus::FRAME;
-use crate::playback::{Ended, Speakers, Stream};
+use crate::pictures::{Decoded, PictureSink, VideoDecode, VideoDecoders};
+use crate::playback::{Ended, Source, Speakers, Stream};
 use crate::recorder::{CaptureSink, Encoder, Microphone};
+use crate::video_file::{Unit, VideoCodec};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -186,6 +190,10 @@ struct Heard {
     progress: Option<Arc<crate::playback::Progress>>,
     finish: bool,
     broken: bool,
+    /// Streams are read as far as [`FakeSpeakers::read`] reads, not whole.
+    held: bool,
+    /// Of the stream that plays now, while held.
+    source: Option<Source>,
 }
 
 #[derive(Default)]
@@ -220,19 +228,45 @@ impl FakeSpeakers {
     pub fn break_down(&self) {
         self.heard.lock().broken = true;
     }
+
+    /// The streams from now on are read only as far as [`Self::read`]
+    /// reads, as they play; their `frames` stay 0.
+    pub fn hold(&self) {
+        self.heard.lock().held = true;
+    }
+
+    /// At least `count` samples more of the held stream that plays, fewer
+    /// at its end.
+    pub fn read(&self, count: usize) -> Vec<i16> {
+        let mut heard = self.heard.lock();
+        let (mut samples, mut next) = (Vec::new(), Vec::new());
+        if let Some(source) = &mut heard.source {
+            while samples.len() < count && source(&mut next) {
+                samples.append(&mut next);
+            }
+        }
+        samples
+    }
 }
 
 impl Speakers for FakeSpeakers {
-    fn play(&self, mut stream: Stream) -> Ended {
+    fn play(&self, stream: Stream) -> Ended {
         if self.heard.lock().broken {
             return Ended::Failed;
         }
         let (mut samples, mut count) = (Vec::new(), 0);
-        while (stream.source)(&mut samples) {
-            count += samples.len() as u64;
+        let mut source = Some(stream.source);
+        if !self.heard.lock().held {
+            let source = source.as_mut().expect("the stream's");
+            while source(&mut samples) {
+                count += samples.len() as u64;
+            }
         }
         {
             let mut heard = self.heard.lock();
+            if heard.held {
+                heard.source = source.take();
+            }
             heard.streams.push(Played {
                 device: stream.device,
                 rate: stream.rate,
@@ -251,7 +285,124 @@ impl Speakers for FakeSpeakers {
                 _ => break Ended::Stopped,
             }
         };
-        self.heard.lock().progress = None;
+        let mut heard = self.heard.lock();
+        (heard.progress, heard.source) = (None, None);
         ended
+    }
+}
+
+#[derive(Default)]
+struct FakeVideo {
+    no_h264: bool,
+    /// Decoders made and not dropped.
+    running: usize,
+    /// Units decoded, by every decoder.
+    units: usize,
+}
+
+#[derive(Default)]
+struct FakeVideoShared {
+    video: Mutex<FakeVideo>,
+    changed: Condvar,
+}
+
+/// Video decoders that put out a picture for every unit at once, a tiny one
+/// whose first bytes name the unit's time ([`picture_micros`]).
+#[derive(Default)]
+pub struct FakeVideoDecoders(Arc<FakeVideoShared>);
+
+impl FakeVideoDecoders {
+    /// From now on this system has no H.264 decoder.
+    pub fn without_h264(&self) {
+        self.0.video.lock().no_h264 = true;
+    }
+
+    /// The decoders made and not dropped: a video that is not playing has
+    /// none.
+    pub fn running(&self) -> usize {
+        self.0.video.lock().running
+    }
+
+    #[track_caller]
+    pub fn wait_running(&self, count: usize) {
+        let mut video = self.0.video.lock();
+        while video.running != count {
+            let late = self.0.changed.wait_for(&mut video, PATIENCE).timed_out();
+            assert!(!late, "{} decoders run, not {count}", video.running);
+        }
+    }
+
+    /// The units decoded so far.
+    pub fn units(&self) -> usize {
+        self.0.video.lock().units
+    }
+}
+
+/// The time of the unit a picture of [`FakeVideoDecoders`] came from, in
+/// microseconds.
+pub fn picture_micros(frame: &Frame) -> i64 {
+    let bytes = frame.y[..8].try_into().expect("a fake picture");
+    i64::from_le_bytes(bytes)
+}
+
+impl VideoDecoders for FakeVideoDecoders {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn make(
+        &self,
+        codec: VideoCodec,
+        _max: (u32, u32),
+        sink: PictureSink,
+    ) -> Option<Box<dyn VideoDecode>> {
+        let mut video = self.0.video.lock();
+        if video.no_h264 && codec == VideoCodec::H264 {
+            return None;
+        }
+        video.running += 1;
+        self.0.changed.notify_all();
+        Some(Box::new(FakeVideoDecoder {
+            shared: self.0.clone(),
+            sink,
+        }))
+    }
+}
+
+struct FakeVideoDecoder {
+    shared: Arc<FakeVideoShared>,
+    sink: PictureSink,
+}
+
+impl VideoDecode for FakeVideoDecoder {
+    fn decode(&mut self, unit: &Unit) -> bool {
+        self.shared.video.lock().units += 1;
+        // 16 x 12 in I420.
+        let mut y = vec![128; 16 * 12];
+        y[..8].copy_from_slice(&unit.micros.to_le_bytes());
+        let frame = Frame {
+            width: 16,
+            height: 12,
+            y,
+            u: vec![128; 8 * 6],
+            v: vec![128; 8 * 6],
+            stride_y: 16,
+            stride_u: 8,
+            stride_v: 8,
+            rotation: 0,
+            serial: 0,
+        };
+        (self.sink)(Decoded {
+            frame,
+            micros: unit.micros,
+        });
+        true
+    }
+}
+
+impl Drop for FakeVideoDecoder {
+    fn drop(&mut self) {
+        self.shared.video.lock().running -= 1;
+        self.shared.changed.notify_all();
     }
 }
