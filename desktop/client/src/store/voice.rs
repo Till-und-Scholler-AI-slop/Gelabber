@@ -309,10 +309,31 @@ impl State {
         })
     }
 
+    /// Whether `server` moves its idle members to `channel` (GEL-198).
+    pub fn is_afk_channel(&self, server: Uuid, channel: Uuid) -> bool {
+        self.raw_server(server)
+            .is_some_and(|v| v.is_afk_channel(channel))
+    }
+
+    /// In a voice channel and able to hear it: never away (#566), except in
+    /// the server's AFK channel.
+    pub(crate) fn call_keeps_online(&self) -> bool {
+        let seat = &self.voice_self;
+        seat.server
+            .zip(seat.channel)
+            .is_some_and(|(server, channel)| {
+                !seat.deafened && !self.is_afk_channel(server, channel)
+            })
+    }
+
     /// How many people are in the voice channel and how many it takes
     /// (GEL-158, the web's `occupancyOf`); `None` without a user limit. A
-    /// lowered limit removes nobody: there may be more people in it.
+    /// lowered limit removes nobody: there may be more people in it. The
+    /// AFK channel takes everybody (GEL-198).
     pub fn occupancy(&self, server: Uuid, channel: Uuid) -> Option<Occupancy> {
+        if self.is_afk_channel(server, channel) {
+            return None;
+        }
         let limit = self.channel(channel)?.user_limit?;
         let people = self.voice.get(&server).map_or(0, |seats| {
             seats

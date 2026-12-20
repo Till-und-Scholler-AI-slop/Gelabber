@@ -210,11 +210,21 @@ pub(crate) fn join(
     let client = inner.client().clone();
     let Some(me) = me(&client) else { return };
     let previous = inner.media.session.lock().take();
+    inner.client().set_voice_speaking(false);
+    // The AFK channel's mute ends with it (GEL-198): the own choice is back.
+    let from_afk = inner
+        .read(|s| s.server.zip(s.channel))
+        .is_some_and(|(server, channel)| client.with_state(|s| s.is_afk_channel(server, channel)));
     let (current, same, moderated) = inner.read(|s| {
+        let muted = if from_afk {
+            s.pre_deafen_muted
+        } else {
+            s.muted
+        };
         (
             s.channel
                 .is_some()
-                .then_some((s.muted, s.deafened, s.pre_deafen_muted)),
+                .then_some((muted, s.deafened, s.pre_deafen_muted)),
             s.server == Some(server) && s.channel == Some(channel),
             // A moderator's mute and deafen hold in the whole server
             // (GEL-145); the join's echo says them again.
@@ -3220,6 +3230,7 @@ impl Session {
             },
             now,
         );
+        let speaks = speaking.contains(&self.me);
         let changed = {
             let mut st = self.st.lock();
             let changed = st.speaking_now != speaking;
@@ -3227,6 +3238,7 @@ impl Session {
             changed
         };
         if changed {
+            inner.client().set_voice_speaking(speaks);
             self.publish_participants();
         }
         if quality {

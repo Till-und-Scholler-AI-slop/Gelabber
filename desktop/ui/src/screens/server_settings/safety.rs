@@ -337,10 +337,6 @@ fn choice(
     choices: &[(u16, &str)],
     value: &mut Option<u16>,
 ) -> bool {
-    let c = Theme::of(ui.ctx()).c;
-    let width = ui.available_width();
-    controls::paint(ui, ui.cursor().min, label, text::UI, c.text);
-    ui.add_space(layout_unit(text::UI.line_px()) + space::S1_5);
     let options: Vec<(String, String)> =
         std::iter::once((String::new(), texts::safety_off().to_owned()))
             .chain(
@@ -350,18 +346,44 @@ fn choice(
             )
             .collect();
     let mut picked = value.map(|n| n.to_string()).unwrap_or_default();
+    let changed = labelled_select(
+        ui,
+        ("safety", field),
+        (label, Some(hint)),
+        &options,
+        &mut picked,
+    );
+    if changed {
+        *value = picked.parse().ok();
+    }
+    changed
+}
+
+/// A select under its label, with its hint below.
+pub(super) fn labelled_select(
+    ui: &mut Ui,
+    id: (&'static str, &'static str),
+    (label, hint): (&str, Option<&str>),
+    options: &[(String, String)],
+    picked: &mut String,
+) -> bool {
+    let c = Theme::of(ui.ctx()).c;
+    let width = ui.available_width();
+    controls::paint(ui, ui.cursor().min, label, text::UI, c.text);
+    ui.add_space(layout_unit(text::UI.line_px()) + space::S1_5);
     // The select's own response is not handed out; its id is the next
     // automatic one.
     let select_id = ui.next_auto_id();
-    let changed = controls::select(ui, ("safety", field), &options, &mut picked);
+    let changed = controls::select(ui, id, options, picked);
     ui.ctx().accesskit_node_builder(select_id, |node| {
         node.set_label(label);
-        node.set_description(hint);
+        if let Some(hint) = hint {
+            node.set_description(hint);
+        }
     });
-    ui.add_space(space::S1_5);
-    controls::paragraph(ui, hint, text::META, c.muted, width);
-    if changed {
-        *value = picked.parse().ok();
+    if let Some(hint) = hint {
+        ui.add_space(space::S1_5);
+        controls::paragraph(ui, hint, text::META, c.muted, width);
     }
     changed
 }

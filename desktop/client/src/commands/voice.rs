@@ -1,6 +1,6 @@
 use crate::Client;
 use crate::gateway::GatewayStatus;
-use crate::models::{ClientFrame, SigFrame, SigKind, TrackKind};
+use crate::models::{ClientFrame, RemovalReason, SigFrame, SigKind, TrackKind};
 use crate::store::{Notice, VoiceSelf};
 use uuid::Uuid;
 
@@ -117,7 +117,14 @@ impl Client {
     /// the gateway dropped it already, so it goes here without a leave,
     /// and a notice says so; with `to` the call joins there next. A frame
     /// for a seat this device no longer holds changes nothing.
-    pub(super) fn voice_removed(&self, server: Uuid, channel: Uuid, to: Option<Uuid>) {
+    /// Moved as idle to the AFK channel (GEL-198), the user is away at once.
+    pub(super) fn voice_removed(
+        &self,
+        server: Uuid,
+        channel: Uuid,
+        to: Option<Uuid>,
+        reason: Option<RemovalReason>,
+    ) {
         self.voice_queue(move |this| {
             let named = this.write(|s| {
                 if (s.voice_self.server, s.voice_self.channel) != (Some(server), Some(channel)) {
@@ -136,8 +143,14 @@ impl Client {
             });
             let Some(name) = named else { return };
             this.sync_topics();
+            let idle = reason == Some(RemovalReason::Afk);
+            if idle {
+                let away = this.inner.local.lock().presence.moved_idle();
+                this.send_frame(away);
+            }
             use gelabber_i18n::voice;
             this.notify(Notice::Info(match to {
+                Some(_) if idle => voice::call_moved_idle(&name),
                 Some(_) => voice::moderator_moved_you(&name),
                 None => voice::moderator_disconnected_you(&name),
             }));
@@ -246,6 +259,11 @@ impl Client {
             });
             this.send_flags(&current);
         });
+    }
+
+    /// The user speaks in the call, or stopped (GEL-198).
+    pub fn set_voice_speaking(&self, on: bool) {
+        self.inner.local.lock().presence.set_speaking(on);
     }
 
     /// Deafen implies mute; undeafen restores the mute from before.

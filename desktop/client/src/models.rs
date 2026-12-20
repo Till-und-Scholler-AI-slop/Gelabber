@@ -703,9 +703,10 @@ pub struct VoiceRights {
     /// The microphone may be captured and sent: `speak`, and the call's
     /// channel lets this account talk ([`ServerDetail::talks_in`], GEL-92).
     pub speak: bool,
-    /// `speak` is held, but the call's channel lets only some roles speak
-    /// and this account holds none of them (GEL-92): the microphone's hint
-    /// names those roles instead of the server's flag.
+    /// `speak` is held, but not in the call's channel: it lets only some
+    /// roles speak and this account holds none of them (GEL-92), or is the
+    /// AFK channel (GEL-198). The microphone's hint says so instead of
+    /// naming the server's flag.
     pub speak_limited: bool,
     /// The camera may be sent (`camera`).
     pub camera: bool,
@@ -762,6 +763,15 @@ pub struct Server {
     /// The level for members without their own setting for this server
     /// (GEL-203).
     pub default_notify_level: NotificationLevel,
+    /// The voice channel idle members are moved to, where nobody speaks
+    /// (GEL-198), also for who cannot see it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub afk_channel_id: Option<Uuid>,
+    /// After how many seconds without input or speech ([`AFK_TIMES`]);
+    /// `None` from a v0.24 server, which has no AFK channel (remove in
+    /// v0.26).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub afk_timeout_s: Option<u32>,
     /// An operator blocked the server: it stays in the list, everything
     /// else answers `403 server_blocked`.
     pub blocked: bool,
@@ -782,6 +792,10 @@ pub struct Server {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joins_pause: Option<JoinsPause>,
 }
+
+/// The times after which a server may move idle members, in seconds
+/// (GEL-198).
+pub const AFK_TIMES: [u32; 4] = [300, 900, 1800, 3600];
 
 /// The end of a timeout (GEL-113) while it lasts at `now`: until then the
 /// member does not write, react or join voice in that server. `None`
@@ -904,6 +918,11 @@ impl Server {
             || self.can(Permission::ViewChannels)
     }
 
+    /// Whether the server moves its idle members there (GEL-198).
+    pub fn is_afk_channel(&self, channel: Uuid) -> bool {
+        self.afk_channel_id == Some(channel)
+    }
+
     /// What the caller may do in the call's voice channel (GEL-84), where
     /// `channel` says whether they talk there ([`ServerDetail::talks_in`],
     /// GEL-92).
@@ -929,6 +948,9 @@ pub enum Talk {
     /// order (`ServerDetail::roles`); none left: only the owner and
     /// administrators.
     Only(Vec<String>),
+    /// Nobody does, the owner included: the server's AFK channel
+    /// (GEL-198).
+    Nobody,
 }
 
 impl Talk {
@@ -1015,9 +1037,12 @@ impl ServerDetail {
     /// Whether `me`, the signed-in user, talks in `channel` (GEL-92, the
     /// server's rule): the owner and holders of `administrator` always,
     /// everyone in a channel not `send_limited`, else holders of one of
-    /// its `send_role_ids`. A channel this detail does not list holds
-    /// nobody back.
+    /// its `send_role_ids`; nobody in the AFK channel (GEL-198). A channel
+    /// this detail does not list holds nobody back.
     pub fn talks_in(&self, channel: Uuid, me: Uuid) -> Talk {
+        if self.server.is_afk_channel(channel) {
+            return Talk::Nobody;
+        }
         let Some(channel) = self
             .channels
             .iter()
@@ -1648,6 +1673,11 @@ pub struct ServerPatch {
     /// Needs `manage_server` (GEL-203).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_notify_level: Option<NotificationLevel>,
+    /// `Some("")` for none (GEL-198).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub afk_channel_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub afk_timeout_s: Option<u32>,
 }
 
 /// `PATCH /api/channels/{id}`: `category_id: Some("")` detaches.
@@ -4283,6 +4313,10 @@ pub enum ClientFrame {
     Presence {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         st: Option<PresenceStatus>,
+        /// Input or speech on this device in the last seconds (GEL-198); a
+        /// v0.24 server ignores it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        a: Option<bool>,
     },
     #[serde(rename = "y")]
     Typing { s: Uuid, c: Uuid, on: bool },
@@ -4504,9 +4538,22 @@ pub enum ServerFrame {
         c: Uuid,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<Uuid>,
+        /// Why, when no moderator did it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        r: Option<RemovalReason>,
     },
     #[serde(other)]
     Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RemovalReason {
+    /// Idle for the server's time: moved to its AFK channel (GEL-198).
+    Afk,
+    /// One a newer server names.
+    #[serde(other)]
+    Other,
 }
 
 /// A sequenced chat event (`op: "e"`).

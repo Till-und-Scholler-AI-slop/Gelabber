@@ -1218,6 +1218,10 @@ fn a_full_channel_keeps_others_out() {
         voice_server(&["join_voice"], None).occupancy(home, sofa),
         None
     );
+    // The AFK channel takes everybody (GEL-198).
+    let mut s = voice_server(&["join_voice"], Some(1));
+    s.servers[0].afk_channel_id = Some(sofa);
+    assert!(!s.kept_out(home, sofa));
 }
 
 /// GEL-304: the account's own seat in a roster is a call on another

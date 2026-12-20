@@ -3,8 +3,7 @@ use crate::Client;
 use crate::api::HistoryQuery;
 use crate::gateway::{FocusClaim, Gateway, GatewayEvent, GatewayStatus};
 use crate::models::{
-    ClientFrame, EventKind, ModeState, Notifiers, PresenceStatus, ServerFrame, SigKind, Topic,
-    TypingStyle, VOICE_STATUS,
+    EventKind, ModeState, Notifiers, ServerFrame, SigKind, Topic, TypingStyle, VOICE_STATUS,
 };
 use crate::store::{Notice, PAGE_SIZE, SessionEnd};
 use futures_util::future::join_all;
@@ -80,6 +79,7 @@ impl Client {
             GatewayEvent::Status(status) => {
                 if status != GatewayStatus::Open {
                     *self.inner.voice_unseated.lock() = true;
+                    self.inner.local.lock().presence.set_connected(false);
                 }
                 self.write(|s| s.gateway = status);
             }
@@ -91,12 +91,9 @@ impl Client {
                 });
                 let this = self.clone();
                 self.spawn(async move { this.reload_presence_mode().await });
-                // The server marks a new socket online; say so if we idle.
-                if self.inner.local.lock().presence.idle() {
-                    self.send_frame(ClientFrame::Presence {
-                        st: Some(PresenceStatus::Idle),
-                    });
-                }
+                // Before the call is joined again (GEL-198).
+                let presence = self.inner.local.lock().presence.set_connected(true);
+                self.send_frame(presence);
                 if self.with_state(|s| s.voice_self.channel.is_some()) {
                     self.voice_hook(&GatewayEvent::Ready);
                     let mut unseated = self.inner.voice_unseated.lock();
@@ -304,7 +301,7 @@ impl Client {
             }
             ServerFrame::Ring { c, n: None, .. } => self.write(|s| s.ring_over(c)),
             ServerFrame::VoiceMoved { .. } => self.voice_moved(),
-            ServerFrame::VoiceRemoved { s, c, to } => self.voice_removed(s, c, to),
+            ServerFrame::VoiceRemoved { s, c, to, r } => self.voice_removed(s, c, to, r),
             _ => {}
         }
     }

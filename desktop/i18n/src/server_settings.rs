@@ -30,6 +30,12 @@ crate::strings! {
     general_notify_label = "Standard-Benachrichtigungen" | "Default notifications";
     general_notify_hint = "Für Mitglieder ohne eigene Einstellung für diesen Server: Push, Zähler und Hinweise folgen dieser Stufe."
         | "For members without their own setting for this server: push, badges and pop-ups follow this level.";
+    afk_channel_label = "AFK-Kanal" | "AFK channel";
+    afk_channel_hint = "Wer in einem anderen Sprachkanal so lange nichts eingibt und nicht spricht, wird hierher verschoben. In diesem Kanal kann niemand sprechen."
+        | "Anyone in another voice channel who doesn’t type, click or speak for this long is moved here. Nobody can speak in this channel.";
+    afk_none = "Keiner" | "None";
+    afk_hidden = "Ein Kanal, den du nicht siehst" | "A channel you can’t see";
+    afk_time_label = "Zeit bis AFK" | "Time until AFK";
     icon_upload = "Bild hochladen" | "Upload picture";
     icon_uploading = "Lädt hoch…" | "Uploading…";
     icon_removing = "Entfernt…" | "Removing…";
@@ -1048,5 +1054,13 @@ pub fn join_requests_count(count: u64) -> String {
             plural(count, "offene Anfrage", "offene Anfragen")
         ),
         Locale::En => format!("{count} {}", plural(count, "open request", "open requests")),
+    }
+}
+
+/// A choice of "Zeit bis AFK" (GEL-198), always of several minutes.
+pub fn afk_minutes(minutes: u32) -> String {
+    match get() {
+        Locale::De => format!("{minutes} Minuten"),
+        Locale::En => format!("{minutes} minutes"),
     }
 }

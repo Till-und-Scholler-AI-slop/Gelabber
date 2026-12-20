@@ -1302,7 +1302,7 @@ mod tests {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let tap = sent.clone();
         client.set_frame_tap(Some(Arc::new(move |frame: &ClientFrame| {
-            if let ClientFrame::Presence { st } = frame {
+            if let ClientFrame::Presence { st, .. } = frame {
                 tap.lock().push(*st);
             }
         })));
