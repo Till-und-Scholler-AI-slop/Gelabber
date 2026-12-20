@@ -463,6 +463,11 @@ pub struct CallSettings {
     /// "Stream-Ton".
     pub stream_volume: f64,
     pub stream_muted: bool,
+    /// How far the Lives go down while someone speaks (GEL-215); `None`,
+    /// the default, leaves them as they are.
+    pub live_ducking: Option<logic::DuckingStrength>,
+    /// Whether the own voice lowers them too.
+    pub live_ducking_own: bool,
     /// "Räumlicher Klang" (GEL-194, off by default): each voice plays from
     /// its place on the stage ([`Call::place_voices`]).
     pub spatial_audio: bool,
@@ -514,6 +519,8 @@ impl Default for CallSettings {
             output_volume: 1.0,
             stream_volume: 1.0,
             stream_muted: false,
+            live_ducking: None,
+            live_ducking_own: false,
             spatial_audio: false,
             camera_profile: "balanced".into(),
             screen_profile: "balanced".into(),
@@ -576,6 +583,23 @@ impl Default for UserVolume {
     }
 }
 
+/// How one streamer's Live plays here (web voice/liveVolume.ts), apart from
+/// the person's voice.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LiveLevel {
+    pub volume: f64,
+    pub muted: bool,
+}
+
+impl Default for LiveLevel {
+    fn default() -> Self {
+        Self {
+            volume: 1.0,
+            muted: false,
+        }
+    }
+}
+
 /// What a tile asked for a video ([`Call::request_video`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct VideoRequest {
@@ -589,6 +613,8 @@ pub(crate) struct Inner {
     state: RwLock<CallState>,
     settings: RwLock<CallSettings>,
     volumes: Mutex<HashMap<Uuid, UserVolume>>,
+    /// Who is not in it plays their Live at "Live-Ton".
+    live_levels: Mutex<HashMap<Uuid, LiveLevel>>,
     /// Where each voice of this call plays ([`Call::place_voices`]).
     places: Mutex<HashMap<Uuid, f64>>,
     frames: Mutex<HashMap<VideoKey, Arc<Frame>>>,
@@ -1037,6 +1063,7 @@ impl Call {
                 }),
                 settings: RwLock::new(CallSettings::default()),
                 volumes: Mutex::new(HashMap::new()),
+                live_levels: Mutex::new(HashMap::new()),
                 places: Mutex::new(HashMap::new()),
                 frames: Mutex::new(HashMap::new()),
                 sinks: Mutex::new(HashMap::new()),
@@ -1797,6 +1824,18 @@ impl Call {
     pub fn set_volumes(&self, volumes: HashMap<Uuid, UserVolume>) {
         *self.inner.volumes.lock() = volumes;
         self.volumes_changed();
+    }
+
+    /// The level of each streamer's Live on this client (GEL-215), on top
+    /// of [`CallSettings::stream_volume`], also for Lives not watched yet.
+    pub fn set_live_levels(&self, levels: HashMap<Uuid, LiveLevel>) {
+        *self.inner.live_levels.lock() = levels;
+        #[cfg(feature = "media")]
+        media::apply_volumes(&self.inner);
+    }
+
+    pub fn live_levels(&self) -> HashMap<Uuid, LiveLevel> {
+        self.inner.live_levels.lock().clone()
     }
 
     /// Where the open stage shows the call's `others`, from -0.6 (left) to
