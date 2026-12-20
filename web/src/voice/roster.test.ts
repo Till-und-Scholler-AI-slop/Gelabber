@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
+import type { CallEntry } from "../ws/protocol.ts";
 import {
   EMPTY_LIVE,
   EMPTY_OCCUPANCY,
@@ -12,6 +13,7 @@ import {
   applyVoiceDeafen,
   applyVoiceSig,
   applyVoiceSnap,
+  applyVoiceStatus,
   isLiveIn,
   liveIn,
   resetVoiceRoster,
@@ -401,5 +403,48 @@ describe("voice roster", () => {
     applyVoiceSig({ op: "sig", t: "l", s: "s1", c: "one", u: "x" });
     expect(useVoiceRoster.getState().watches.s1).toEqual({});
     expect(useVoiceRoster.getState().byServer.s1?.x?.channelId).toBe("two");
+  });
+});
+
+// GEL-162: what the server says about the call in an occupied channel.
+describe("the calls of a server", () => {
+  const snap = (calls?: CallEntry[], ...people: string[]) =>
+    applyVoiceSig({
+      op: "sig",
+      t: "r",
+      s: "s1",
+      snap: people.map((u) => ({ u, c: "voice" })),
+      calls,
+    });
+  const call = () => useVoiceRoster.getState().calls.s1?.voice;
+
+  it("keep their start and status while people change, and end with the last", () => {
+    snap([{ c: "voice", since: 5_000, status: "Raid 🎮" }], "u1");
+    const first = call();
+    expect(first).toMatchObject({ since: 5_000, status: "Raid 🎮" });
+    applyVoiceJoin("s1", "u2", "voice");
+    applyVoiceLeave("s1", "u1");
+    snap([{ c: "voice", since: 5_000, status: "Raid 🎮" }], "u2");
+    expect(call()).toEqual(first);
+    applyVoiceJoin("s1", "u2", "elsewhere");
+    expect(call()).toBeUndefined();
+  });
+
+  it("take a new status at once, and lose it again", () => {
+    snap([{ c: "voice", since: 5_000 }], "u1");
+    applyVoiceStatus({ op: "vst", s: "s1", c: "voice", text: "Pause" });
+    expect(call()).toMatchObject({ since: 5_000, status: "Pause" });
+    applyVoiceStatus({ op: "vst", s: "s1", c: "voice" });
+    expect(call()).toMatchObject({ since: 5_000, status: null });
+  });
+
+  it("have no start when the server lost it", () => {
+    snap([{ c: "voice", status: "Pause" }], "u1");
+    expect(call()).toEqual({ since: null, startedAt: null, status: "Pause" });
+  });
+
+  it("are unknown on a v0.24 server", () => {
+    snap(undefined, "u1");
+    expect(useVoiceRoster.getState().calls.s1).toBeUndefined();
   });
 });

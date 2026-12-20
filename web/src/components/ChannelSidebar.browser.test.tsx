@@ -147,6 +147,7 @@ async function renderList() {
         onCreateChannel={noop}
         onEditCategory={noop}
         onOpenProfile={noop}
+        onSetStatus={noop}
         onChannelNotifications={noop}
       />
     </>,
@@ -232,6 +233,7 @@ describe("empty channel list", () => {
         onCreateChannel={onCreateChannel}
         onEditCategory={noop}
         onOpenProfile={noop}
+        onSetStatus={noop}
         onChannelNotifications={noop}
       />,
     );

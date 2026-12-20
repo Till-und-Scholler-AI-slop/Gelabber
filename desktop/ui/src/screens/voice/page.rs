@@ -25,6 +25,7 @@ use super::{chips, hint, quick, summary, watchers};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::layout;
+use crate::screens::shell::call_status;
 use crate::screens::shell::common;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
@@ -263,7 +264,13 @@ pub(super) fn header(
     // A room limited to roles: the lock after its name (14, gap 10).
     let limited = crate::screens::shell::access::is_limited(app, server, channel);
     let lock_room = if limited { 14.0 + 10.0 } else { 0.0 };
-    let max = end - 10.0 - x - 28.0 - lock_room;
+    // The call's duration and status (GEL-162) go before the facts and a
+    // long name.
+    let line = room
+        .here
+        .then(|| call_status::HeaderLine::new(ui, app, server, channel));
+    let line_room = line.as_ref().map_or(0.0, call_status::HeaderLine::width);
+    let max = end - 10.0 - x - 28.0 - lock_room - line_room;
     let mut job = text::job(name, TITLE, c.text, Some(max.max(40.0)));
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
@@ -277,10 +284,14 @@ pub(super) fn header(
     }
     if let Some(facts) = facts(room) {
         // `.voice-header-facts`: 13/500 muted, one line with an ellipsis.
-        let room_for = end - 10.0 - after;
+        let room_for = end - 10.0 - after - line_room;
         if room_for > 0.0 {
             let block = common::line(ui, &facts, text::UI, c.muted, room_for);
             common::paint_mid(ui.painter(), &block, after, mid);
+            after += block.width() + 10.0;
+        }
+        if let Some(line) = line {
+            line.show(ui, server, channel, after, mid);
         }
     } else {
         // Who is live on the server, right after the name (`LiveHint pill`).

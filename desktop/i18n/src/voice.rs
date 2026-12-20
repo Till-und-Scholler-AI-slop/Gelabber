@@ -725,6 +725,60 @@ pub fn summary_there_and_live(there: &str, live: &str) -> String {
     }
 }
 
+pub fn call_status_label() -> &'static str {
+    match get() {
+        Locale::De => "Kanalstatus",
+        Locale::En => "Channel status",
+    }
+}
+
+pub fn call_status_set() -> &'static str {
+    match get() {
+        Locale::De => "Kanalstatus festlegen",
+        Locale::En => "Set channel status",
+    }
+}
+
+pub fn call_status_clear() -> &'static str {
+    match get() {
+        Locale::De => "Kanalstatus entfernen",
+        Locale::En => "Clear channel status",
+    }
+}
+
+pub fn call_status_hint() -> &'static str {
+    match get() {
+        Locale::De => {
+            "Alle, die den Kanal sehen, lesen ihn unter dem Kanalnamen. Wenn niemand mehr im Kanal ist, verschwindet er."
+        }
+        Locale::En => {
+            "Everyone who sees the channel reads it under the channel’s name. It goes when nobody is in the channel any more."
+        }
+    }
+}
+
+pub fn call_status_limited() -> &'static str {
+    match get() {
+        Locale::De => "Der Kanalstatus wurde gerade zu oft geändert. Warte einen Moment.",
+        Locale::En => "The channel status was changed too often just now. Wait a moment.",
+    }
+}
+
+pub fn call_status_refused() -> &'static str {
+    match get() {
+        Locale::De => "Der Kanalstatus wurde nicht geändert.",
+        Locale::En => "The channel status was not changed.",
+    }
+}
+
+/// How long the call runs: "Anrufdauer {time}".
+pub fn call_duration_label(time: &str) -> String {
+    match get() {
+        Locale::De => format!("Anrufdauer {time}"),
+        Locale::En => format!("Call duration {time}"),
+    }
+}
+
 /// "{count} im Kanal".
 pub fn facts_people(count: &str) -> String {
     match get() {

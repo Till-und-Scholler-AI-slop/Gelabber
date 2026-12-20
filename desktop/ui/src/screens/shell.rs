@@ -7,6 +7,7 @@
 pub(crate) mod access;
 mod blocked;
 pub mod blocks;
+pub(crate) mod call_status;
 pub(crate) mod channel_sidebar;
 pub(crate) mod common;
 pub mod connection;

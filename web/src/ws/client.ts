@@ -13,6 +13,7 @@ import {
   type Topic,
   type PinFrame,
   type TypingFrame,
+  type VoiceStatusFrame,
   decode,
   encode,
   nextCursor,
@@ -139,6 +140,7 @@ export class Gateway {
   private accountListeners = new Set<(frame: AccountFrame) => void>();
   private typingListeners = new Set<(frame: TypingFrame) => void>();
   private pinListeners = new Set<(frame: PinFrame) => void>();
+  private voiceStatusListeners = new Set<(frame: VoiceStatusFrame) => void>();
   private statusListeners = new Set<(status: GatewayStatus) => void>();
   private currentStatus: GatewayStatus = "idle";
 
@@ -344,6 +346,13 @@ export class Gateway {
     this.typingListeners.add(listener);
     return () => {
       this.typingListeners.delete(listener);
+    };
+  }
+
+  onVoiceStatus(listener: (frame: VoiceStatusFrame) => void): () => void {
+    this.voiceStatusListeners.add(listener);
+    return () => {
+      this.voiceStatusListeners.delete(listener);
     };
   }
 
@@ -761,6 +770,12 @@ export class Gateway {
         return;
       case "pin":
         for (const listener of this.pinListeners) {
+          if (!alive()) return;
+          listener(frame);
+        }
+        return;
+      case "vst":
+        for (const listener of this.voiceStatusListeners) {
           if (!alive()) return;
           listener(frame);
         }

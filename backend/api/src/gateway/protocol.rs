@@ -372,6 +372,43 @@ pub struct VoiceEntry {
     pub sd: bool,
 }
 
+/// The call in an occupied voice channel (GEL-162). Without `since` nobody
+/// knows when it began: Redis lost it, or a v0.24 API began it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CallEntry {
+    pub c: Uuid,
+    /// When the first person sat down (ms since the epoch).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
+    /// The line the people in the channel set for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+}
+
+/// The voice snapshot of one server (`t: "r"`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Roster {
+    pub seats: Vec<VoiceEntry>,
+    /// By channel id.
+    pub calls: Vec<CallEntry>,
+}
+
+/// A voice channel's status changed (GEL-162): the `vst` frame between API
+/// processes. Without `text` it is gone.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VoiceStatus {
+    pub s: Uuid,
+    pub c: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+impl From<VoiceStatus> for ServerFrame {
+    fn from(VoiceStatus { s, c, text }: VoiceStatus) -> Self {
+        Self::VoiceStatus { s, c, text }
+    }
+}
+
 /// What a moderator imposed on one member's voice in one server (GEL-145):
 /// muted or deafened for everyone. Stored in `server_voice_mutes`, carried
 /// on the member's voice seats.
@@ -635,6 +672,15 @@ pub enum ClientFrame {
     },
     #[serde(rename = "y")]
     Typing { s: Uuid, c: Uuid, on: bool },
+    /// Sets the status of voice channel `c` (GEL-162), or without `text`
+    /// clears it.
+    #[serde(rename = "vst")]
+    VoiceStatus {
+        s: Uuid,
+        c: Uuid,
+        #[serde(default)]
+        text: Option<String>,
+    },
 }
 
 impl ClientFrame {
@@ -715,6 +761,10 @@ pub enum ServerFrame {
         sd: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         snap: Option<Vec<VoiceEntry>>,
+        /// With `snap`: the calls of the occupied channels (GEL-162). A
+        /// v0.24 API leaves it out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        calls: Option<Vec<CallEntry>>,
         /// See [`SigEvent::replay`]: clients stay quiet about these.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         replay: bool,
@@ -726,7 +776,9 @@ pub enum ServerFrame {
     Err {
         e: &'static str,
         /// Why, where `e` alone does not say: `channel_full` (GEL-158) on a
-        /// refused join. `e` stays a code every client knows.
+        /// refused join. `e` stays a code every client knows. On a refused
+        /// `vst` it is `voice_status` (GEL-162), so that nobody takes the
+        /// error for one about their seat.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         r: Option<&'static str>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -880,6 +932,15 @@ pub enum ServerFrame {
     /// account wants to hear of it there. Only to the author's sockets.
     #[serde(rename = "rx")]
     Reaction(ReactionNotice),
+    /// The status of voice channel `c` changed (GEL-162); without `text` it
+    /// is gone. To whoever sees who sits there.
+    #[serde(rename = "vst")]
+    VoiceStatus {
+        s: Uuid,
+        c: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
 }
 
 /// What the author of a message hears of a reaction to it (GEL-231): the
@@ -1007,6 +1068,16 @@ impl ServerFrame {
         }
     }
 
+    /// A refused `vst` (GEL-162).
+    pub fn voice_status_refused(code: &'static str, server_id: Uuid, channel_id: Uuid) -> Self {
+        Self::Err {
+            e: code,
+            r: Some("voice_status"),
+            s: Some(server_id),
+            c: Some(channel_id),
+        }
+    }
+
     pub fn sig(event: SigEvent) -> Self {
         Self::Sig {
             t: event.t,
@@ -1020,12 +1091,13 @@ impl ServerFrame {
             sm: event.sm,
             sd: event.sd,
             snap: None,
+            calls: None,
             replay: event.replay,
             w: event.w,
         }
     }
 
-    pub fn voice_snap(server_id: Uuid, snap: Vec<VoiceEntry>) -> Self {
+    pub fn voice_snap(server_id: Uuid, roster: Roster) -> Self {
         Self::Sig {
             t: SigKind::R,
             s: server_id,
@@ -1037,7 +1109,8 @@ impl ServerFrame {
             d: None,
             sm: None,
             sd: None,
-            snap: Some(snap),
+            snap: Some(roster.seats),
+            calls: Some(roster.calls),
             replay: false,
             w: None,
         }
@@ -1836,17 +1909,20 @@ mod tests {
 
         let json = ServerFrame::voice_snap(
             Uuid::from_u128(1),
-            vec![VoiceEntry {
-                u: Uuid::from_u128(3),
-                c: Uuid::from_u128(2),
-                m: true,
-                d: false,
-                s: true,
-                ls: None,
-                v: false,
-                sm: false,
-                sd: false,
-            }],
+            Roster {
+                seats: vec![VoiceEntry {
+                    u: Uuid::from_u128(3),
+                    c: Uuid::from_u128(2),
+                    m: true,
+                    d: false,
+                    s: true,
+                    ls: None,
+                    v: false,
+                    sm: false,
+                    sd: false,
+                }],
+                calls: Vec::new(),
+            },
         )
         .to_json()
         .unwrap();
@@ -1856,7 +1932,64 @@ mod tests {
         assert!(!json.contains(r#""d""#));
         // Said even when off: clients tell a v0.24 API by its absence.
         assert!(json.contains(r#""v":false"#));
+        // Likewise the calls, with nobody in one.
+        assert!(json.contains(r#""calls":[]"#));
         assert!(!json.contains("\"n\""));
+    }
+
+    /// GEL-162: a v0.24 client reads the snapshot as before, the calls
+    /// beside the rows it knows, and gets the status under an `op` of its
+    /// own, which it skips.
+    #[test]
+    fn a_call_stands_beside_what_older_clients_read() {
+        let (s, c, u) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        let row = VoiceEntry {
+            u,
+            c,
+            m: false,
+            d: false,
+            s: false,
+            ls: None,
+            v: false,
+            sm: false,
+            sd: false,
+        };
+        let json = |frame: ServerFrame| serde_json::to_value(frame).unwrap();
+        let call = CallEntry {
+            c,
+            since: Some(1_766_000_000_000),
+            status: Some("Spieleabend 🎲".into()),
+        };
+        let mut snap = json(ServerFrame::voice_snap(
+            s,
+            Roster {
+                seats: vec![row],
+                calls: vec![call],
+            },
+        ));
+        assert_eq!(
+            snap.as_object_mut().unwrap().remove("calls").unwrap(),
+            serde_json::json!([{"c": c, "since": 1_766_000_000_000u64, "status": "Spieleabend 🎲"}])
+        );
+        assert_eq!(
+            snap,
+            serde_json::json!({"op": "sig", "t": "r", "s": s, "snap": [{"u": u, "c": c, "v": false}]})
+        );
+        let status = |text: Option<&str>| {
+            json(ServerFrame::from(VoiceStatus {
+                s,
+                c,
+                text: text.map(str::to_owned),
+            }))
+        };
+        assert_eq!(
+            status(Some("Film")),
+            serde_json::json!({"op": "vst", "s": s, "c": c, "text": "Film"})
+        );
+        assert_eq!(
+            status(None),
+            serde_json::json!({"op": "vst", "s": s, "c": c})
+        );
     }
 
     #[test]
@@ -2250,9 +2383,16 @@ mod tests {
             sm,
             sd,
         };
-        let snap = ServerFrame::voice_snap(s, vec![row(true, true), row(false, false)])
-            .to_json()
-            .unwrap();
+        let seats = vec![row(true, true), row(false, false)];
+        let snap = ServerFrame::voice_snap(
+            s,
+            Roster {
+                seats,
+                calls: Vec::new(),
+            },
+        )
+        .to_json()
+        .unwrap();
         assert!(snap.contains(r#""sm":true,"sd":true}"#), "{snap}");
         assert_eq!(snap.matches(r#""sm""#).count(), 1, "{snap}");
 

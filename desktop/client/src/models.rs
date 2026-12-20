@@ -4185,6 +4185,26 @@ pub struct VoiceEntry {
     pub v: Option<bool>,
 }
 
+/// The call in an occupied voice channel (GEL-162), in a `sig` `r` snapshot.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CallEntry {
+    pub c: Uuid,
+    /// When it began, on the server's clock (ms since the epoch); none when
+    /// the server lost it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
+    /// The status line the people there set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+}
+
+/// The longest status of a voice channel (GEL-162), in characters.
+pub const VOICE_STATUS_MAX: usize = 100;
+
+/// The reason (`r`) of an `err` that refuses a [`ClientFrame::VoiceStatus`]:
+/// the seat is not concerned.
+pub const VOICE_STATUS: &str = "voice_status";
+
 /// Frames the client sends on `/ws` (`gateway/protocol.rs` `ClientFrame`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op")]
@@ -4241,6 +4261,14 @@ pub enum ClientFrame {
     },
     #[serde(rename = "y")]
     Typing { s: Uuid, c: Uuid, on: bool },
+    /// The status of a voice channel (GEL-162); without text it is cleared.
+    #[serde(rename = "vst")]
+    VoiceStatus {
+        s: Uuid,
+        c: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
 }
 
 /// Frames the server sends on `/ws`. Unknown ops decode as `Unknown`.
@@ -4280,13 +4308,22 @@ pub enum ServerFrame {
     #[serde(rename = "err")]
     Err {
         e: String,
-        /// Why, where `e` alone does not say: [`CHANNEL_FULL`].
+        /// Why, where `e` alone does not say: [`CHANNEL_FULL`],
+        /// [`VOICE_STATUS`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         r: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         s: Option<Uuid>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         c: Option<Uuid>,
+    },
+    /// The status of voice channel `c` changed (GEL-162); none without text.
+    #[serde(rename = "vst")]
+    VoiceStatus {
+        s: Uuid,
+        c: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
     },
     #[serde(rename = "p")]
     Presence {
@@ -4589,6 +4626,14 @@ pub struct SigFrame {
         skip_serializing_if = "Option::is_none"
     )]
     pub snap: Option<Vec<VoiceEntry>>,
+    /// With `snap`: the channels' calls (GEL-162). Absent from a v0.24
+    /// server, which knows none (remove in v0.26).
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt_list",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub calls: Option<Vec<CallEntry>>,
     /// Someone who is there already, replayed to a new occupant: no news.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replay: bool,

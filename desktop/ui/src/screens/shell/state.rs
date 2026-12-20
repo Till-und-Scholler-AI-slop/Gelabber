@@ -152,6 +152,8 @@ pub enum Dialog {
         /// "Auch auf {n} Kanäle übertragen" is checked.
         apply: bool,
     },
+    /// The status of a voice channel's call (GEL-162).
+    CallStatus(super::call_status::Edit),
     NewMessage {
         picker: super::overlays::picker::PickerState,
         /// The person picked; the dialog waits for their DM.

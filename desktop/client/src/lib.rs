@@ -41,8 +41,8 @@ pub use network::NetworkFault;
 pub use preview::{Preview, preview_detail};
 pub use store::{
     AccountClosed, ChannelMessages, Notice, Occupancy, OpState, OutgoingFile, PendingMessage,
-    SendError, SendStatus, Session, SessionEnd, State, StoredSend, Undo, View, VoiceOccupant,
-    VoiceSelf,
+    SendError, SendStatus, Session, SessionEnd, State, StatusRights, StoredSend, Undo, View,
+    VoiceCall, VoiceOccupant, VoiceSelf,
 };
 pub use voice::Voice;
 

@@ -111,6 +111,7 @@ function Sidebar() {
         onCreateChannel={noop}
         onEditCategory={noop}
         onOpenProfile={noop}
+        onSetStatus={noop}
         onChannelNotifications={noop}
       />
     </div>

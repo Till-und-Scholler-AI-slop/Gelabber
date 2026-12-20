@@ -1,4 +1,5 @@
 use crate::Client;
+use crate::gateway::GatewayStatus;
 use crate::models::{ClientFrame, SigFrame, SigKind, TrackKind};
 use crate::store::{Notice, VoiceSelf};
 use uuid::Uuid;
@@ -64,6 +65,7 @@ impl Client {
                         m: Some(announced),
                         d: Some(current.deafened),
                         snap: None,
+                        calls: None,
                         replay: false,
                         sm: held.is_some_and(|o| o.moderator_muted),
                         sd: held.is_some_and(|o| o.moderator_deafened),
@@ -130,6 +132,23 @@ impl Client {
         });
     }
 
+    /// Sets the status of a voice channel (GEL-162), or clears it with a
+    /// blank one. The server tells everyone, or refuses it (a notice).
+    pub fn set_voice_status(&self, server: Uuid, channel: Uuid, text: &str) {
+        if self.with_state(|s| s.gateway) != GatewayStatus::Open {
+            self.notify(Notice::Info(
+                gelabber_i18n::voice::call_status_refused().into(),
+            ));
+            return;
+        }
+        let text = text.trim();
+        self.send_frame(ClientFrame::VoiceStatus {
+            s: server,
+            c: channel,
+            text: (!text.is_empty()).then(|| text.to_owned()),
+        });
+    }
+
     /// The join frame has no mute fields: `m`/`d` follow when set.
     pub(super) fn send_join_frames(&self, take_over: bool) {
         let me = self.with_state(|s| s.voice_self);
@@ -187,6 +206,7 @@ impl Client {
                         m: None,
                         d: None,
                         snap: None,
+                        calls: None,
                         replay: false,
                         sm: false,
                         sd: false,

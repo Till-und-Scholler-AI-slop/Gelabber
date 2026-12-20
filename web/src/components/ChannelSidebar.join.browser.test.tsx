@@ -105,6 +105,7 @@ async function mount({
           onCreateChannel={noop}
           onEditCategory={noop}
           onOpenProfile={noop}
+          onSetStatus={noop}
           onChannelNotifications={noop}
         />
         <Outlet />

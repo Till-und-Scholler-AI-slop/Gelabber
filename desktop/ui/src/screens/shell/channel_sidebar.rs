@@ -10,6 +10,7 @@ use gelabber_client::{
 use gelabber_i18n::{servers, shell};
 use uuid::Uuid;
 
+use super::call_status;
 use super::common::{self, line, paint_mid};
 use super::overlays::notify;
 use super::row_menu::{self, Owner};
@@ -29,6 +30,8 @@ enum Row {
     Category(Category),
     Empty,
     Channel(Channel),
+    /// The status of a voice channel's call (GEL-162).
+    Status(Uuid, String),
     Crowd(Crowd),
     Person(Seat),
 }
@@ -56,6 +59,7 @@ impl Row {
             Row::Section | Row::Category(_) => 34.0,
             Row::Empty | Row::Crowd(_) | Row::Person(_) => 28.0,
             Row::Channel(_) => 36.0,
+            Row::Status(..) => 22.0,
         }
     }
 }
@@ -465,6 +469,9 @@ pub fn show(
                             keys,
                         );
                     }
+                    Row::Status(channel, status) => {
+                        call_status::sidebar_row(ui, slot, *channel, status);
+                    }
                     Row::Crowd(crowd) => {
                         voice_crowd::row(ui, app, &theme, slot, &detail, crowd, keys);
                     }
@@ -517,16 +524,25 @@ fn build_rows(
                 })
                 .collect()
         });
+        let status = app
+            .client
+            .with_state(|s| s.call(server, channel)?.status.clone())
+            .filter(|_| !seats.is_empty());
+        let mut rows: Vec<Row> = status
+            .map(|text| Row::Status(channel, text))
+            .into_iter()
+            .collect();
         let people = seats.iter().copied().map(Row::Person);
         if always_names || seats.len() <= voice_crowd::NAMED_MAX {
-            return people.collect();
+            rows.extend(people);
+            return rows;
         }
         let open = voice_crowd::is_open(ctx, channel);
-        let mut rows = vec![Row::Crowd(Crowd {
+        rows.push(Row::Crowd(Crowd {
             channel,
             seats: seats.clone(),
             open,
-        })];
+        }));
         if open {
             rows.extend(people);
         }
@@ -1025,6 +1041,11 @@ fn channel_row(
     let title: Vec<String> = [
         in_voice.then(|| shell::channel_connected(&ch.name)),
         full.then(|| shell::channel_full().to_owned()),
+        // Counts while it is read (GEL-162).
+        (voice && hovered)
+            .then(|| call_status::duration(ui.ctx(), app, server, ch.id))
+            .flatten()
+            .map(|time| gelabber_i18n::voice::call_duration_label(&time)),
     ]
     .into_iter()
     .flatten()

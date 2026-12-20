@@ -108,6 +108,7 @@ async function renderLong() {
           onCreateChannel={noop}
           onEditCategory={noop}
           onOpenProfile={noop}
+          onSetStatus={noop}
           onChannelNotifications={noop}
         />
       </aside>

@@ -16,6 +16,7 @@ import {
   EMPTY_OCCUPANCY,
   useVoiceRoster,
   type LiveMap,
+  type ServerCalls,
   type VoiceFlags,
 } from "../voice/roster.ts";
 
@@ -41,7 +42,11 @@ export type CrowdRow = {
   open: boolean;
 };
 
-export type SidebarRow = Row | SectionRow | ParticipantRow | CrowdRow;
+/** The status of a voice channel's call, under its name (GEL-162). */
+export type StatusRow = { kind: "status"; key: string; text: string };
+
+export type SidebarRow =
+  Row | SectionRow | StatusRow | ParticipantRow | CrowdRow;
 
 /** The busy channels the user opened, until the page is closed. */
 export const useOpenCrowds = create<Readonly<Record<string, true>>>(() => ({}));
@@ -65,6 +70,7 @@ function withParticipants(
   server: ServerDetail,
   occupancy: Record<string, VoiceFlags>,
   live: LiveMap,
+  calls: ServerCalls | undefined,
   compact: boolean,
   open: Readonly<Record<string, true>>,
 ): SidebarRow[] {
@@ -93,7 +99,11 @@ function withParticipants(
     const inside = byChannel.get(channelId);
     if (!inside) return [row];
     inside.sort((a, b) => compareNames(a.member.name, b.member.name));
-    if (!compact || inside.length <= CROWD_AVATARS) return [row, ...inside];
+    const text = calls?.[channelId]?.status;
+    const head: SidebarRow[] = text
+      ? [row, { kind: "status", key: `status:${channelId}`, text }]
+      : [row];
+    if (!compact || inside.length <= CROWD_AVATARS) return [...head, ...inside];
     const crowd: CrowdRow = {
       kind: "crowd",
       key: `crowd:${channelId}`,
@@ -102,7 +112,7 @@ function withParticipants(
       people: [...inside].sort((a, b) => Number(b.live) - Number(a.live)),
       open: open[channelId] === true,
     };
-    return crowd.open ? [row, crowd, ...inside] : [row, crowd];
+    return crowd.open ? [...head, crowd, ...inside] : [...head, crowd];
   });
 }
 
@@ -112,6 +122,7 @@ export function useSidebarRows(server: ServerDetail): SidebarRow[] {
   const occupancy = useVoiceRoster(
     (s) => s.byServer[server.id] ?? EMPTY_OCCUPANCY,
   );
+  const calls = useVoiceRoster((s) => s.calls[server.id]);
   const compact = !useInterfacePreferences((s) => s.participantNames);
   const open = useOpenCrowds();
   // The voice heading in the rows is in the current language.
@@ -123,10 +134,11 @@ export function useSidebarRows(server: ServerDetail): SidebarRow[] {
         server,
         occupancy,
         live,
+        calls,
         compact,
         open,
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- see locale
-    [server, occupancy, live, compact, open, locale],
+    [server, occupancy, live, calls, compact, open, locale],
   );
 }

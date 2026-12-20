@@ -158,7 +158,7 @@ pub const EPOCH: &str = "00000000-0000-4000-8000-0000000000e0";
 
 /// The `op`s the API's gateway takes from a client (`ClientFrame` in
 /// backend/api/src/gateway/protocol.rs).
-const CLIENT_OPS: [&str; 7] = ["h", "s", "u", "sig", "f", "p", "y"];
+const CLIENT_OPS: [&str; 8] = ["h", "s", "u", "sig", "f", "p", "y", "vst"];
 
 impl Gateway {
     /// Sends `frame` to the app on every open socket.

@@ -884,6 +884,7 @@ fn frames_queue_only_new_lives_of_others() {
         m: None,
         d: None,
         snap: None,
+        calls: None,
         replay,
         sm: false,
         sd: false,
@@ -942,6 +943,7 @@ fn a_live_is_queued_only_on_the_open_or_last_server_and_the_calls() {
         m: None,
         d: None,
         snap: None,
+        calls: None,
         replay: false,
         sm: false,
         sd: false,
@@ -1137,56 +1139,64 @@ fn someone_blocked_is_inside_their_own_channel_only() {
     assert!(!s.blocked_inside(club, sofa), "another server");
 }
 
-/// GEL-158: a user limit counts the people in the channel and keeps others
-/// out once it is reached, but not who is in it or may moderate members.
-#[test]
-fn a_full_channel_keeps_others_out() {
-    let (home, sofa, kino, me, max, ada) = (id(1), id(3), id(4), id(5), id(7), id(8));
-    let seat = |channel_id| VoiceOccupant {
+/// A seat in `channel_id` without any marks.
+fn seat_in(channel_id: Uuid) -> VoiceOccupant {
+    VoiceOccupant {
         channel_id,
         muted: false,
         deafened: false,
         moderator_muted: false,
         moderator_deafened: false,
         camera: false,
+    }
+}
+
+/// Lena (5), a member with `permissions` in server 1 and its voice channel
+/// "Sofa" (3), where Max (7) sits; Ada (8), the owner, sits in channel 4.
+fn voice_server(permissions: &[&str], user_limit: Option<u8>) -> State {
+    let (home, sofa, kino, me, max, ada) = (id(1), id(3), id(4), id(5), id(7), id(8));
+    let mut s = State {
+        session: Session::Authenticated(Box::new(
+            serde_json::from_value(serde_json::json!({
+                "id": me, "email": "lena@example.test", "name": "Lena", "username": "lena",
+                "username_chosen": true, "email_verified": true,
+                "created_at": "2026-10-01T00:00:00Z", "locale": "de",
+            }))
+            .unwrap(),
+        )),
+        ..State::default()
     };
-    let state = |permissions: &[&str], user_limit: Option<u8>| {
-        let mut s = State {
-            session: Session::Authenticated(Box::new(
-                serde_json::from_value(serde_json::json!({
-                    "id": me, "email": "lena@example.test", "name": "Lena", "username": "lena",
-                    "username_chosen": true, "email_verified": true,
-                    "created_at": "2026-10-01T00:00:00Z", "locale": "de",
-                }))
-                .unwrap(),
-            )),
-            ..State::default()
-        };
-        let server = serde_json::json!({
-            "id": home, "name": "Wohnzimmer", "owner_id": ada, "icon_url": null,
-            "created_at": "2026-10-01T00:00:00Z", "role": "member",
-            "default_notify_level": "all", "permissions": permissions,
-            "blocked": false, "member_permissions": [],
-        });
-        s.servers = vec![serde_json::from_value(server.clone()).unwrap()];
-        let mut detail = server;
-        detail["roles"] = serde_json::json!([]);
-        detail["categories"] = serde_json::json!([]);
-        detail["members"] = serde_json::json!([]);
-        detail["emoji"] = serde_json::json!([]);
-        detail["channels"] = serde_json::json!([{
-            "id": sofa, "server_id": home, "category_id": null, "name": "Sofa",
-            "kind": "voice", "created_at": "2026-10-01T00:00:00Z",
-            "limited": false, "role_ids": [], "user_limit": user_limit,
-            "audio_quality": "high",
-        }]);
-        s.server_details
-            .insert(home, serde_json::from_value(detail).unwrap());
-        s.voice
-            .insert(home, [(max, seat(sofa)), (ada, seat(kino))].into());
-        s
-    };
-    let mut s = state(&["join_voice"], Some(2));
+    let server = serde_json::json!({
+        "id": home, "name": "Wohnzimmer", "owner_id": ada, "icon_url": null,
+        "created_at": "2026-10-01T00:00:00Z", "role": "member",
+        "default_notify_level": "all", "permissions": permissions,
+        "blocked": false, "member_permissions": [],
+    });
+    s.servers = vec![serde_json::from_value(server.clone()).unwrap()];
+    let mut detail = server;
+    detail["roles"] = serde_json::json!([]);
+    detail["categories"] = serde_json::json!([]);
+    detail["members"] = serde_json::json!([]);
+    detail["emoji"] = serde_json::json!([]);
+    detail["channels"] = serde_json::json!([{
+        "id": sofa, "server_id": home, "category_id": null, "name": "Sofa",
+        "kind": "voice", "created_at": "2026-10-01T00:00:00Z",
+        "limited": false, "role_ids": [], "user_limit": user_limit,
+        "audio_quality": "high",
+    }]);
+    s.server_details
+        .insert(home, serde_json::from_value(detail).unwrap());
+    s.voice
+        .insert(home, [(max, seat_in(sofa)), (ada, seat_in(kino))].into());
+    s
+}
+
+/// GEL-158: a user limit counts the people in the channel and keeps others
+/// out once it is reached, but not who is in it or may moderate members.
+#[test]
+fn a_full_channel_keeps_others_out() {
+    let (home, sofa, me, ada) = (id(1), id(3), id(5), id(8));
+    let mut s = voice_server(&["join_voice"], Some(2));
     assert_eq!(
         s.occupancy(home, sofa),
         Some(Occupancy {
@@ -1195,16 +1205,19 @@ fn a_full_channel_keeps_others_out() {
         })
     );
     assert!(!s.kept_out(home, sofa));
-    s.voice.get_mut(&home).unwrap().insert(ada, seat(sofa));
+    s.voice.get_mut(&home).unwrap().insert(ada, seat_in(sofa));
     assert!(s.kept_out(home, sofa));
     // Lowered below the people inside: still full, nobody is removed.
-    s.voice.get_mut(&home).unwrap().insert(me, seat(sofa));
+    s.voice.get_mut(&home).unwrap().insert(me, seat_in(sofa));
     assert!(s.occupancy(home, sofa).unwrap().is_full());
     assert!(!s.kept_out(home, sofa), "in it on another device");
 
-    assert!(!state(&["join_voice", "moderate_members"], Some(1)).kept_out(home, sofa));
-    assert!(!state(&["join_voice"], None).kept_out(home, sofa));
-    assert_eq!(state(&["join_voice"], None).occupancy(home, sofa), None);
+    assert!(!voice_server(&["join_voice", "moderate_members"], Some(1)).kept_out(home, sofa));
+    assert!(!voice_server(&["join_voice"], None).kept_out(home, sofa));
+    assert_eq!(
+        voice_server(&["join_voice"], None).occupancy(home, sofa),
+        None
+    );
 }
 
 /// GEL-304: the account's own seat in a roster is a call on another
@@ -1264,6 +1277,7 @@ fn voice_roster_follows_sig() {
         m: None,
         d: None,
         snap: None,
+        calls: None,
         replay: false,
         sm: false,
         sd: false,
@@ -1364,6 +1378,7 @@ fn the_roster_keeps_a_moderators_mute_and_deafen_apart() {
         m: None,
         d: None,
         snap: None,
+        calls: None,
         replay: false,
         sm: false,
         sd: false,
@@ -1431,6 +1446,7 @@ fn a_snapshot_keeps_the_order_lives_began_in() {
         m: None,
         d: None,
         snap: Some(entries),
+        calls: None,
         replay: false,
         sm: false,
         sd: false,
@@ -1454,6 +1470,7 @@ fn a_snapshot_keeps_the_order_lives_began_in() {
         u: Some(id(4)),
         k: Some(TrackKind::S),
         snap: None,
+        calls: None,
         ..snap(vec![])
     });
     assert_eq!(s.live[&srv][&room], vec![id(9), id(5), id(4)]);
@@ -1480,6 +1497,7 @@ fn watches_follow_sig_and_split_the_room() {
         m: None,
         d: None,
         snap: None,
+        calls: None,
         replay: false,
         sm: false,
         sd: false,
@@ -2275,4 +2293,81 @@ fn pending_requests_count_outside_the_window() {
             dot: false
         }
     );
+}
+
+/// GEL-162: a call keeps its start while people change and ends with the
+/// last of them; its status comes with the snapshot and on its own.
+#[test]
+fn a_call_lasts_until_its_channel_is_empty() {
+    let mut s = State::default();
+    let (srv, sofa, kino, ada, bo) = (id(1), id(2), id(3), id(4), id(5));
+    let sig = |s: &mut State, frame: serde_json::Value| {
+        let mut frame = frame;
+        frame["s"] = serde_json::json!(srv);
+        s.apply_sig(&serde_json::from_value(frame).unwrap());
+    };
+    let calls = |s: &mut State, since: Option<i64>, ahead_ms: i64| {
+        let entry = CallEntry {
+            c: sofa,
+            since,
+            status: None,
+        };
+        s.apply_calls(
+            srv,
+            Some(&[entry]),
+            chrono::Duration::milliseconds(ahead_ms),
+        );
+    };
+    let started = |s: &State| {
+        let at = s.call(srv, sofa)?.started_at?;
+        Some(at.timestamp_millis())
+    };
+    sig(
+        &mut s,
+        serde_json::json!({"t": "r", "snap": [{"u": ada, "c": sofa}]}),
+    );
+    calls(&mut s, Some(60_000), 2_000);
+    assert_eq!(started(&s), Some(58_000));
+    // The clocks read a little differently later: the duration does not jump.
+    calls(&mut s, Some(60_000), 2_900);
+    assert_eq!(started(&s), Some(58_000));
+    s.apply_voice_status(srv, sofa, Some("Raid".into()));
+    sig(&mut s, serde_json::json!({"t": "j", "c": sofa, "u": bo}));
+    sig(&mut s, serde_json::json!({"t": "l", "c": sofa, "u": ada}));
+    let call = s.call(srv, sofa).expect("Bo is there");
+    assert_eq!(call.status.as_deref(), Some("Raid"));
+    assert_eq!(started(&s), Some(58_000));
+    // The last person is moved out.
+    sig(&mut s, serde_json::json!({"t": "j", "c": kino, "u": bo}));
+    assert_eq!(s.call(srv, sofa), None);
+    // The server lost the start: there is a call without a duration.
+    sig(&mut s, serde_json::json!({"t": "j", "c": sofa, "u": ada}));
+    calls(&mut s, None, 0);
+    assert!(s.call(srv, sofa).is_some());
+    assert_eq!(started(&s), None);
+}
+
+/// GEL-162: who sits in the channel sets and clears its status; managers and
+/// moderators clear it from outside. A v0.24 server has none (remove in
+/// v0.26).
+#[test]
+fn a_status_is_for_those_inside_and_managers() {
+    let (home, sofa, me) = (id(1), id(3), id(5));
+    let rights = |permissions: &[&str], inside: bool, status: Option<&str>| {
+        let mut s = voice_server(permissions, None);
+        if inside {
+            s.voice.get_mut(&home).unwrap().insert(me, seat_in(sofa));
+        }
+        assert_eq!(s.status_rights(home, sofa), StatusRights::default());
+        s.apply_voice_status(home, sofa, status.map(str::to_owned));
+        let StatusRights { set, clear } = s.status_rights(home, sofa);
+        (set, clear)
+    };
+    assert_eq!(rights(&[], true, Some("Raid")), (true, true));
+    assert_eq!(rights(&[], true, None), (true, false));
+    assert_eq!(rights(&[], false, Some("Raid")), (false, false));
+    for right in ["manage_channels", "moderate_members"] {
+        assert_eq!(rights(&[right], false, Some("Raid")), (false, true));
+        assert_eq!(rights(&[right], false, None), (false, false));
+    }
 }

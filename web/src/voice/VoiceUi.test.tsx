@@ -89,6 +89,7 @@ vi.mock("./roster.ts", () => ({
       byServer: fixture.roster,
       live: fixture.live,
       watches: fixture.watches,
+      calls: {},
     }),
 }));
 vi.mock("./speaking.ts", () => ({

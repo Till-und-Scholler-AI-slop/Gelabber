@@ -140,6 +140,16 @@ export const voice = defineCatalog(
     "summary.thereMany": "{names} sind da.",
     "summary.thereAndLive": "{there} {live}.",
     "facts.people": "{count} im Kanal",
+    "callStatus.label": "Kanalstatus",
+    "callStatus.set": "Kanalstatus festlegen",
+    "callStatus.clear": "Kanalstatus entfernen",
+    "callStatus.hint":
+      "Alle, die den Kanal sehen, lesen ihn unter dem Kanalnamen. Wenn niemand mehr im Kanal ist, verschwindet er.",
+    "callStatus.tooLong": "Höchstens {max} Zeichen.",
+    "callStatus.limited":
+      "Der Kanalstatus wurde gerade zu oft geändert. Warte einen Moment.",
+    "callStatus.refused": "Der Kanalstatus wurde nicht geändert.",
+    "callDuration.label": "Anrufdauer {time}",
     "facts.cameras": { one: "{count} Kamera", other: "{count} Kameras" },
     "facts.live": "{count} Live",
     "names.moreDative": "{a}, {b} und {more} weiteren",
@@ -476,6 +486,16 @@ export const voice = defineCatalog(
     "summary.thereMany": "{names} are here.",
     "summary.thereAndLive": "{there} {live}.",
     "facts.people": "{count} in the channel",
+    "callStatus.label": "Channel status",
+    "callStatus.set": "Set channel status",
+    "callStatus.clear": "Clear channel status",
+    "callStatus.hint":
+      "Everyone who sees the channel reads it under the channel’s name. It goes when nobody is in the channel any more.",
+    "callStatus.tooLong": "At most {max} characters.",
+    "callStatus.limited":
+      "The channel status was changed too often just now. Wait a moment.",
+    "callStatus.refused": "The channel status was not changed.",
+    "callDuration.label": "Call duration {time}",
     "facts.cameras": { one: "{count} camera", other: "{count} cameras" },
     "facts.live": "{count} live",
     "names.moreDative": "{a}, {b} and {more} more",

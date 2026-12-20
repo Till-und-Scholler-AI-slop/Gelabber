@@ -36,6 +36,20 @@ export type VoiceEntry = {
   v?: boolean;
 };
 
+/** The call in an occupied voice channel (GEL-162): when it began, on the
+ * server's clock (ms since the epoch; absent when the server lost it), and
+ * the status line the people there set. */
+export type CallEntry = { c: string; since?: number; status?: string };
+
+/** The status of voice channel `c` (GEL-162); none without `text`. A client
+ * sends it to set the status, the server when it changed. */
+export type VoiceStatusFrame = {
+  op: "vst";
+  s: string;
+  c: string;
+  text?: string;
+};
+
 export type SigClientFrame = {
   op: "sig";
   t: Exclude<SigType, "r" | "sm" | "sd">;
@@ -72,6 +86,7 @@ export type ClientFrame =
    * `c`: the conversation it shows there, for the account's `nf` (GEL-125). */
   | { op: "f"; on: boolean; c?: string }
   | { op: "y"; s: string; c: string; on: boolean }
+  | VoiceStatusFrame
   | SigClientFrame;
 
 export type ChatEvent = {
@@ -100,6 +115,9 @@ export type SigEvent = {
   sm?: boolean;
   sd?: boolean;
   snap?: VoiceEntry[];
+  /** With `snap`: the channels' calls (GEL-162). Absent: a v0.24 server,
+   * which knows none. */
+  calls?: CallEntry[];
   /** Existing occupant replay, not a new arrival. */
   replay?: boolean;
   /** `t: "w"`: every owner whose Live `u` watches in `c`; `[]` is none. */
@@ -109,7 +127,8 @@ export type SigEvent = {
 export type ErrFrame = {
   op: "err";
   e: string;
-  /** Why, where `e` alone does not say: "channel_full" (GEL-158). */
+  /** Why, where `e` alone does not say: "channel_full" (GEL-158). On a
+   * refused `vst` "voice_status" (GEL-162): the seat is not concerned. */
   r?: string;
   s?: string;
   c?: string;
@@ -316,6 +335,7 @@ export type ServerFrame =
   | PresenceFrame
   | TypingFrame
   | PinFrame
+  | VoiceStatusFrame
   | AccountFrame;
 
 export function topicKey(topic: Topic): string {
@@ -347,6 +367,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "p" ||
     op === "y" ||
     op === "pin" ||
+    op === "vst" ||
     op === "resync" ||
     op === "dm" ||
     op === "ns" ||
