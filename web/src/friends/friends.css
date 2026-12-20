@@ -128,7 +128,7 @@ div.friends-empty {
   color: var(--lr-muted);
 }
 /* A phone: what a row says wraps, and who is there goes under it. */
-@media (max-width: 560px) {
+@container app (max-width: 560px) {
   .friend-row__detail {
     white-space: normal;
   }

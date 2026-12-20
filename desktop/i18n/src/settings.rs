@@ -82,9 +82,14 @@ crate::strings! {
     appearance_view = "Ansicht" | "View";
     appearance_text_size = "Textgröße" | "Text size";
     appearance_text_size_hint = "Gilt für die ganze Oberfläche." | "Applies to the whole interface.";
+    appearance_scale_75 = "75 %" | "75%";
+    appearance_scale_90 = "90 %" | "90%";
     appearance_scale_compact = "Normal (100 %)" | "Normal (100%)";
-    appearance_scale_standard = "Größer (112,5 %)" | "Larger (112.5%)";
-    appearance_scale_large = "Groß (125 %)" | "Large (125%)";
+    appearance_scale_standard = "112,5 %" | "112.5%";
+    appearance_scale_large = "125 %" | "125%";
+    appearance_scale_150 = "150 %" | "150%";
+    appearance_scale_175 = "175 %" | "175%";
+    appearance_scale_200 = "200 %" | "200%";
     appearance_compact_rooms = "Kompakte Sprachkanäle" | "Compact voice channels";
     appearance_compact_rooms_hint = "Kleinere Avatare und weniger Abstand."
         | "Smaller avatars and less spacing.";
@@ -564,6 +569,27 @@ pub fn about_whats_new_version(version: &str) -> String {
     match get() {
         Locale::De => format!("Version {version}"),
         Locale::En => format!("Version {version}"),
+    }
+}
+
+/// Under "Textgröße" while the window is too narrow for the chosen size
+/// (GEL-259): both are step labels.
+pub fn appearance_text_size_narrow(chosen: &str, drawn: &str) -> String {
+    match get() {
+        Locale::De => {
+            format!("Dieses Fenster ist zu schmal für {chosen}. Bis es breiter ist, gilt {drawn}.")
+        }
+        Locale::En => {
+            format!("This window is too narrow for {chosen}. Until it is wider, {drawn} is used.")
+        }
+    }
+}
+
+/// What screen readers hear after Strg+Plus, Strg+Minus or Strg+0 (GEL-259).
+pub fn appearance_text_size_now(size: &str) -> String {
+    match get() {
+        Locale::De => format!("Textgröße: {size}"),
+        Locale::En => format!("Text size: {size}"),
     }
 }
 

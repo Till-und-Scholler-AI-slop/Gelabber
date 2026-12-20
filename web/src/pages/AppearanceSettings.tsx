@@ -3,9 +3,9 @@ import { useEffect } from "react";
 
 import { SettingsGroup } from "../components/SettingsGroup.tsx";
 import { Button } from "../components/ui/Button.tsx";
-import { ChipGroup } from "../components/ui/ChipGroup.tsx";
 import { InlineStatus } from "../components/ui/InlineStatus.tsx";
 import { RadioCard } from "../components/ui/RadioCard.tsx";
+import { Select } from "../components/ui/Select.tsx";
 import { Switch } from "../components/ui/Switch.tsx";
 import { useInlineStatus } from "../components/ui/useInlineStatus.ts";
 import { changeAccountLocale } from "../i18n/account.ts";
@@ -14,7 +14,10 @@ import { common } from "../i18n/catalogs/common.ts";
 import { language } from "../i18n/catalogs/language.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
 import { LOCALES, useCurrentLocale } from "../i18n/locale.ts";
+import { useDrawnScale } from "../interface/drawnScale.ts";
 import {
+  isUiScale,
+  UI_SCALES,
   useInterfacePreferences,
   type UiScale,
 } from "../interface/preferences.ts";
@@ -26,10 +29,20 @@ import {
 } from "../theme/account.ts";
 import { BUILTIN_THEMES, builtinTheme, themeName } from "../theme/presets.ts";
 
+/** Each text size's name in the catalog; the stored keys start with digits. */
+const SCALE_LABELS = {
+  "75": "appearance.scale.size75",
+  "90": "appearance.scale.size90",
+  compact: "appearance.scale.compact",
+  standard: "appearance.scale.standard",
+  large: "appearance.scale.large",
+  "150": "appearance.scale.size150",
+  "175": "appearance.scale.size175",
+  "200": "appearance.scale.size200",
+} as const satisfies Record<UiScale, string>;
+
 // Under Hell and Dunkel, the theme's name, which stays as it is.
 const MODES = ["light", "dark", "system"] as const;
-
-const SCALES: readonly UiScale[] = ["compact", "standard", "large"];
 
 /** A small picture of the theme on its card: page, panel, text and accent. */
 function ModeSwatch({ id }: { id: "light" | "dark" | "system" }) {
@@ -98,6 +111,7 @@ export function AppearanceSettings() {
   const t = useT(settings);
   const tc = useT(common);
   const preferences = useInterfacePreferences();
+  const drawnScale = useDrawnScale();
   const themes = useAccountThemes();
   const status = useInlineStatus();
   const active = themes.doc.active;
@@ -180,19 +194,37 @@ export function AppearanceSettings() {
 
       <SettingsGroup title={t("appearance.view")} scope="device">
         <div className="settings-row settings-row--stacked">
-          <span className="ui-choice-text">
+          <label htmlFor="text-size" className="ui-choice-text">
             {t("appearance.textSize")}
             <small>{t("appearance.textSizeHint")}</small>
-          </span>
-          <ChipGroup
-            label={t("appearance.textSize")}
-            options={SCALES.map((value) => ({
-              value,
-              label: t(`appearance.scale.${value}`),
-            }))}
+          </label>
+          <Select
+            id="text-size"
             value={preferences.uiScale}
-            onChange={(uiScale) => preferences.patch({ uiScale })}
-          />
+            aria-describedby={
+              drawnScale === preferences.uiScale
+                ? undefined
+                : "text-size-narrow"
+            }
+            onChange={(event) => {
+              const uiScale = event.target.value;
+              if (isUiScale(uiScale)) preferences.patch({ uiScale });
+            }}
+          >
+            {UI_SCALES.map(({ key }) => (
+              <option key={key} value={key}>
+                {t(SCALE_LABELS[key])}
+              </option>
+            ))}
+          </Select>
+          {drawnScale === preferences.uiScale ? null : (
+            <p id="text-size-narrow" className="settings-hint">
+              {t("appearance.scaleNarrow", {
+                chosen: t(SCALE_LABELS[preferences.uiScale]),
+                drawn: t(SCALE_LABELS[drawnScale]),
+              })}
+            </p>
+          )}
         </div>
         <Switch
           className="settings-row"

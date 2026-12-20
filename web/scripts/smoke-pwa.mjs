@@ -951,7 +951,7 @@ async function messageNotifications() {
   // Not the start page: signed in, it opens the last conversation, and a
   // conversation on screen takes its notification away (checked below).
   await second.goto(url("/settings/appearance"));
-  await second.getByText("Normal (100 %)", { exact: true }).first().waitFor();
+  await second.getByRole("combobox", { name: /^Textgröße/ }).waitFor();
   await second.waitForTimeout(500);
   assert.deepEqual(
     await tags(),

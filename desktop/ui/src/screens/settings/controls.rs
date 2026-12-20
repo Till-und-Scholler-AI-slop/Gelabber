@@ -95,20 +95,26 @@ pub fn header(ui: &Ui, page: Rect, title: &str, context: Option<&str>) {
     painter.rect_filled(bar, 0.0, c.bg);
     crate::widgets::rule_h(painter, c.border, page.x_range(), page.top() + 51.0);
     let top = page.top() + 14.25;
-    let block = paint(
-        ui,
-        pos2(
-            page.left() + crate::screens::layout::HEADER_LEAD + 20.0,
-            top,
-        ),
-        title,
-        HEADER,
-        c.text,
-    );
-    if let Some(context) = context {
+    let left = page.left() + crate::screens::layout::HEADER_LEAD + 20.0;
+    // Both end before the close button, cut short with "…" (a narrow
+    // window at a large text size, GEL-259).
+    let room = page.right() - 12.0 - 36.0 - 8.0 - left;
+    let line = |text: &str, style: TextStyle, color: Color32, room: f32| {
+        let mut job = text::job(text, style, color, Some(room));
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        Block::new(ui, job, style)
+    };
+    if room <= 0.0 {
+        return;
+    }
+    let block = line(title, HEADER, c.text, room);
+    block.paint(painter, pos2(left, top));
+    let room = room - block.width();
+    if let Some(context) = context.filter(|_| room > 0.0) {
         let style = HEADER.weight(500.0).tracking(0.0);
-        let x = page.left() + crate::screens::layout::HEADER_LEAD + 20.0 + block.width();
-        paint(ui, pos2(x, top), &format!(" · {context}"), style, c.muted);
+        line(&format!(" · {context}"), style, c.muted, room)
+            .paint(painter, pos2(left + block.width(), top));
     }
 }
 
@@ -122,7 +128,7 @@ pub fn scroll<R>(
     content: impl FnOnce(&mut Ui) -> R,
 ) -> (R, f32) {
     let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
-    child.set_clip_rect(rect);
+    child.set_clip_rect(rect.intersect(ui.clip_rect()));
     child.spacing_mut().scroll.floating_allocated_width = 0.0;
     let mut area = egui::ScrollArea::vertical()
         .id_salt(Id::unique(("gelabber-settings-scroll", id)))
@@ -145,8 +151,10 @@ pub fn place<R>(ui: &mut Ui, builder: UiBuilder, content: impl FnOnce(&mut Ui) -
     content(&mut child)
 }
 
-/// A child column `width` wide at the cursor; the cursor moves past it.
+/// A child column `width` wide at the cursor, at most as wide as what is
+/// left (a narrow window, a large text size); the cursor moves past it.
 pub fn column<R>(ui: &mut Ui, width: f32, content: impl FnOnce(&mut Ui) -> R) -> R {
+    let width = width.min(ui.available_width());
     let rect = Rect::from_min_size(ui.cursor().min, vec2(width, f32::INFINITY));
     let mut child = ui.new_child(
         UiBuilder::new()
@@ -243,8 +251,9 @@ pub fn area_heading(ui: &mut Ui, title: &str, scope: Option<Scope>, description:
         });
     }
     ui.allocate_exact_size(vec2(ui.available_width(), 25.0 + 6.0), Sense::hover());
-    // `max-width: 60ch`.
-    paragraph(ui, description, text::BODY, theme.c.muted, 529.9);
+    // `max-width: 60ch`, and no wider than the column.
+    let width = ui.available_width().min(529.9);
+    paragraph(ui, description, text::BODY, theme.c.muted, width);
     ui.add_space(24.0);
 }
 
@@ -1627,6 +1636,22 @@ pub fn action_row_buttons(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A form's column (Servereinstellungen' 560) stays inside a page that
+    /// a large text size made narrower, so its fields wrap and fit.
+    #[test]
+    fn a_column_is_no_wider_than_its_page() {
+        let ctx = egui::Context::default();
+        let mut width = 0.0;
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let page = Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 400.0));
+            let mut page = ui.new_child(UiBuilder::new().max_rect(page));
+            width = column(&mut page, 560.0, |ui| ui.available_width());
+        })
+        .textures_delta
+        .clear();
+        assert_eq!(width, 300.0);
+    }
 
     /// A plain success line goes after 4 s; one with an action keeps it
     /// for the time it asked for, then goes too. An error stays.

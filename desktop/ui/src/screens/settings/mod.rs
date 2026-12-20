@@ -23,6 +23,7 @@ pub mod security;
 pub mod sign_in;
 #[cfg(test)]
 mod tests_drawn;
+pub mod text_size;
 pub mod themes;
 mod two_factor;
 

@@ -812,7 +812,7 @@
   margin-top: var(--lr-space-4);
 }
 
-@media (max-width: 640px) {
+@container app (max-width: 640px) {
   .settings-area {
     padding: 20px 16px 32px;
   }

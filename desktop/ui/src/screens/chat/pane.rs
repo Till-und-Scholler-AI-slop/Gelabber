@@ -73,6 +73,28 @@ fn audience_block(ui: &Ui, audience: &Audience, width: f32) -> Block {
 /// Above the start's buttons: the column's gap and their row's margin.
 const START_ACTIONS_GAP: f32 = 4.0 + 8.0;
 
+/// The start's buttons in a row `width` wide, from its top left: 8 apart,
+/// on more rows where they do not fit beside each other (`flex-wrap`; a
+/// narrow window at a large text size, GEL-259).
+fn action_spots(ui: &Ui, actions: &[StartAction], width: f32) -> Vec<Rect> {
+    let mut at = Vec2::ZERO;
+    actions
+        .iter()
+        .map(|action| {
+            let size = vec2(
+                Button::new(action.label()).small().natural_width(ui),
+                crate::theme::control::SM,
+            );
+            if at.x > 0.0 && at.x + size.x > width {
+                at = vec2(0.0, at.y + size.y + 8.0);
+            }
+            let spot = Rect::from_min_size(at.to_pos2(), size);
+            at.x += size.x + 8.0;
+            spot
+        })
+        .collect()
+}
+
 impl Start {
     /// Its height in a list whose rows are `width` wide inside their
     /// padding.
@@ -84,11 +106,9 @@ impl Start {
                     .audience
                     .as_ref()
                     .map_or(0.0, |a| 4.0 + audience_block(ui, a, width).height());
-                let actions = if note.actions.is_empty() {
-                    0.0
-                } else {
-                    START_ACTIONS_GAP + crate::theme::control::SM
-                };
+                let actions = action_spots(ui, &note.actions, width)
+                    .last()
+                    .map_or(0.0, |last| START_ACTIONS_GAP + last.bottom());
                 24.0 + lines + audience + actions + 8.0
             }
             Start::Dm { .. } => 24.0 + 64.0 + 8.0 + 4.0 + lines + 8.0,
@@ -1388,7 +1408,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     // With older history still to come, the list is not empty.
     if items.is_empty()
         && !has_more
-        && let Some(action) = paint_empty(ui, rect, start_h, input)
+        && let Some(action) = paint_empty(&mut child, rect, start_h, input)
     {
         actions.push(ListAction::Start(action));
     }
@@ -1656,17 +1676,12 @@ fn paint_start(ui: &mut Ui, at: egui::Pos2, width: f32, input: &ListInput) -> Op
     }
     y += START_ACTIONS_GAP;
     let mut pressed = None;
-    let mut left = x;
-    for action in &note.actions {
+    let spots = action_spots(ui, &note.actions, width - 2.0 * input.pad_x);
+    for (action, spot) in note.actions.iter().zip(spots) {
         let button = Button::new(action.label()).small();
-        let size = vec2(button.natural_width(ui), crate::theme::control::SM);
-        if ui
-            .put(Rect::from_min_size(pos2(left, y), size), button)
-            .clicked()
-        {
+        if ui.put(spot.translate(vec2(x, y)), button).clicked() {
             pressed = Some(*action);
         }
-        left += size.x + 8.0;
     }
     pressed
 }

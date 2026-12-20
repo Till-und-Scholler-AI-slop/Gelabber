@@ -131,7 +131,13 @@
 }
 /* With a finger the microphone stands where "Senden" does, which has nothing
    to send. */
-@media (pointer: coarse), (max-width: 480px) {
+@media (pointer: coarse) {
+  .lr-voice-button ~ .lr-composer-send-group:has(> .lr-composer-send:disabled) {
+    display: none;
+  }
+}
+/* Or in a narrow window. */
+@container app (max-width: 480px) {
   .lr-voice-button ~ .lr-composer-send-group:has(> .lr-composer-send:disabled) {
     display: none;
   }

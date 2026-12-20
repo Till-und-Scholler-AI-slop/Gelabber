@@ -256,6 +256,9 @@ struct State {
     /// The section last jumped to, and the offset the jump left.
     jumped: Option<(&'static str, f32)>,
     content_height: f32,
+    /// How far the anchor row is scrolled to the left, where its links do
+    /// not fit beside each other (a narrow window, GEL-259).
+    nav_x: f32,
     opened_at: f64,
     /// The section the address names (`#server-settings-gefahrenzone`),
     /// jumped to once its heading has a place.
@@ -328,6 +331,41 @@ fn section_in_view(
     }
     let at_end = scroll.offset > 0.0 && scroll.offset + scroll.view >= scroll.content - 2.0;
     (current_section(headings, at_end), None)
+}
+
+/// The anchor row scrolls sideways where its links, `width` together, do
+/// not fit in `nav`: the wheel over it moves it, and the link the keyboard
+/// reaches comes into view.
+fn nav_scroll(
+    ui: &Ui,
+    st: &mut State,
+    nav: Rect,
+    width: f32,
+    links: &[(&'static str, Block, egui::Response)],
+) {
+    let most = (width - nav.width()).max(0.0);
+    let before = st.nav_x;
+    if ui.rect_contains_pointer(nav) && most > 0.0 {
+        let delta = ui.input(|i| i.smooth_scroll_delta);
+        let along = if delta.x != 0.0 { delta.x } else { delta.y };
+        if along != 0.0 {
+            st.nav_x -= along;
+            ui.ctx()
+                .input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
+        }
+    }
+    if let Some((_, _, focused)) = links.iter().find(|(_, _, r)| r.has_focus()) {
+        let r = focused.rect;
+        if r.left() < nav.left() + 8.0 {
+            st.nav_x -= nav.left() + 8.0 - r.left();
+        } else if r.right() > nav.right() - 8.0 {
+            st.nav_x += r.right() - (nav.right() - 8.0);
+        }
+    }
+    st.nav_x = st.nav_x.clamp(0.0, most);
+    if st.nav_x != before {
+        ui.ctx().request_repaint();
+    }
 }
 
 /// The offset a jump to the heading at `y` (in the scroller's content)
@@ -521,7 +559,8 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
     let st = &mut *s;
     let mut links = Vec::with_capacity(ids.len());
     let (_, scrolled) = controls::scroll(ui, body, ("server", server), offset, |ui| {
-        let mut x = nav.left() + 32.0;
+        let start = nav.left() + 32.0 - st.nav_x;
+        let mut x = start;
         for (id, label) in &ids {
             let b = Block::single(ui, label, text::UI, c.muted);
             // A count in a badge, 6px after the label.
@@ -543,6 +582,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
             x += response.rect.width() + 4.0;
             links.push((*id, b, response));
         }
+        nav_scroll(ui, st, nav, x - 4.0 + 32.0 - start, &links);
         let width = ui.available_width().min(1040.0);
         // The roles editor is wider than the reading measure.
         let wide = (width - 80.0).max(0.0);
@@ -551,7 +591,7 @@ pub fn page(ui: &mut Ui, app: &mut AppCtx, server: Uuid) {
         ui.add_space(nav.height() + 32.0);
         let inner = Rect::from_min_size(
             pos2(left + 40.0, ui.cursor().min.y),
-            vec2((width - 80.0).min(controls::MEASURE), f32::INFINITY),
+            vec2(wide.min(controls::MEASURE), f32::INFINITY),
         );
         let mut col = ui.new_child(
             UiBuilder::new()

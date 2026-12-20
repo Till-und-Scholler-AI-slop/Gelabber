@@ -70,7 +70,7 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
-@media (max-width: 480px) {
+@container app (max-width: 480px) {
   .invite-panel__link {
     flex-direction: column;
   }

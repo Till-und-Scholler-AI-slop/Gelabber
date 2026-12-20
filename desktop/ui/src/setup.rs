@@ -696,6 +696,14 @@ impl eframe::App for Launcher {
         // The link's question on top takes Esc from every page under it.
         let link_escape = self.link_switch.is_some()
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        // The app's pages do the same: the text size and its keys.
+        if !matches!(self.stage, Stage::App { .. }) {
+            use crate::screens::settings::{prefs, text_size};
+            if let Some(said) = text_size::keys(&ctx) {
+                self.toasts.text_size(said);
+            }
+            prefs::apply(&ctx, &prefs::get(&ctx));
+        }
         let now = Instant::now();
         match &mut self.stage {
             Stage::App {

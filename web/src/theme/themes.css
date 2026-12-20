@@ -414,7 +414,7 @@
   text-decoration: underline;
 }
 /* Too narrow for two columns: the preview and editor follow the gallery. */
-@media (max-width: 1180px) {
+@container app (max-width: 1180px) {
   .themes-layout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -422,7 +422,7 @@
     position: static;
   }
 }
-@media (max-width: 480px) {
+@container app (max-width: 480px) {
   .themes-toolbar {
     display: block;
   }
@@ -477,7 +477,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-@media (max-width: 420px) {
+@container app (max-width: 420px) {
   .themes-gallery {
     grid-template-columns: minmax(0, 1fr);
   }

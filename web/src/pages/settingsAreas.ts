@@ -3,6 +3,7 @@
 // reach it directly.
 
 import type { SettingsScope } from "../components/settingsScope.ts";
+import { matchesMediaQuery } from "../components/useMediaQuery.ts";
 import { NAVIGATION_DRAWER_MAX_WIDTH } from "../components/WorkspaceNavigation.tsx";
 
 // Labels and descriptions are in the `settings` catalog, as
@@ -137,8 +138,7 @@ export const SETTINGS_LIST_QUERY = `(max-width: ${NAVIGATION_DRAWER_MAX_WIDTH}px
 
 export function settingsListFirst(): boolean {
   return (
-    typeof window !== "undefined" &&
-    window.matchMedia(SETTINGS_LIST_QUERY).matches
+    typeof window !== "undefined" && matchesMediaQuery(SETTINGS_LIST_QUERY)
   );
 }
 

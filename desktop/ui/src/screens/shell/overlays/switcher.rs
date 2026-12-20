@@ -221,19 +221,29 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
             );
             // The hint: body gap 20 + margin-top 12.
             ui.add_space(32.0);
-            ui.horizontal(|ui| {
-                text::label(ui, shell::switcher_hint(), text::META, theme.c.muted);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    everything = ui
-                        .add(
-                            Button::new(shell::mark_everything_read())
-                                .small()
-                                .ghost()
-                                .disabled(!unread),
-                        )
-                        .clicked();
+            let button = || {
+                Button::new(shell::mark_everything_read())
+                    .small()
+                    .ghost()
+                    .disabled(!unread)
+            };
+            let (hint, muted) = (shell::switcher_hint(), theme.c.muted);
+            let beside = text::Block::single(ui, hint, text::META, muted).width()
+                + 12.0
+                + button().natural_width(ui);
+            if beside <= ui.available_width() {
+                ui.horizontal(|ui| {
+                    text::label(ui, hint, text::META, muted);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        everything = ui.add(button()).clicked();
+                    });
                 });
-            });
+            } else {
+                // A narrow window: the button under the hint, not over it.
+                text::label(ui, hint, text::META, muted);
+                ui.add_space(8.0);
+                everything = ui.add(button()).clicked();
+            }
         },
         None,
     );
@@ -274,7 +284,8 @@ fn go(ui: &Ui, app: &mut AppCtx, target: Target) {
 pub type Shortcut = (Vec<String>, &'static str);
 
 /// `shortcutGroups` with the key names of a non-Mac keyboard: the
-/// workspace's keys, with the desktop app's Strg+Umschalt+S, the call's
+/// workspace's keys, with the desktop app's Strg+Umschalt+S and text size
+/// keys, the call's
 /// (`call_bar::shortcuts`, `kino_key`, the large view's M and Leertaste),
 /// then the message list's (`chat::list_keys`). `push_to_talk` is the key
 /// push-to-talk holds, when on.
@@ -320,6 +331,10 @@ pub fn shortcut_groups(push_to_talk: Option<&str>) -> Vec<(&'static str, Vec<Sho
                 (keys(&[shift, "Esc"]), shell::shortcuts_server_read()),
                 // The desktop app's own (setup.rs), as "Instanz wechseln …".
                 (keys(&[ctrl, shift, "S"]), shell::shortcuts_switch_server()),
+                // The desktop app's text size (settings `text_size`, GEL-259).
+                (keys(&[ctrl, "+"]), shell::shortcuts_text_larger()),
+                (keys(&[ctrl, "-"]), shell::shortcuts_text_smaller()),
+                (keys(&[ctrl, "0"]), shell::shortcuts_text_normal()),
                 (keys(&[ctrl, "/"]), shell::shortcuts_help()),
             ],
         ),
@@ -576,6 +591,19 @@ mod tests {
                 "Strg+Alt+Umschalt+↑ / ↓".to_owned(),
                 "Vorheriger oder nächster Kanal mit Erwähnung"
             )
+        );
+        // GEL-259: the text size's keys, the desktop app's own.
+        let at = general
+            .iter()
+            .position(|(k, _)| k == "Strg++")
+            .expect("the text size");
+        assert_eq!(
+            general[at..at + 3],
+            [
+                ("Strg++".to_owned(), "Text größer"),
+                ("Strg+-".to_owned(), "Text kleiner"),
+                ("Strg+0".to_owned(), "Text in normaler Größe (100 %)"),
+            ]
         );
         let with_ptt = shortcut_groups(Some("F"));
         assert!(

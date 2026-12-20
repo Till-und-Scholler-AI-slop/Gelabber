@@ -18,6 +18,7 @@ import { channelOrder } from "../servers/rows.ts";
 import { useVoiceRoster } from "../voice/roster.ts";
 import { forwardTypingToComposer } from "./composerFocus.ts";
 import { CHANNEL_LIST_TOGGLE_ID } from "./SidebarEdge.tsx";
+import { matchesMediaQuery } from "./useMediaQuery.ts";
 import {
   NAVIGATION_BREAKPOINT,
   sidebarLayout,
@@ -45,9 +46,7 @@ function modalOpen(): boolean {
  * not fall back to the page.
  */
 export function foldChannelList(): void {
-  const narrow = window.matchMedia(
-    `(max-width: ${NAVIGATION_BREAKPOINT}px)`,
-  ).matches;
+  const narrow = matchesMediaQuery(`(max-width: ${NAVIGATION_BREAKPOINT}px)`);
   if (narrow || document.documentElement.hasAttribute("data-kino")) return;
   const folding = !sidebarLayout().collapsed;
   const list = document.querySelector(".workspace-navigation");

@@ -1,13 +1,29 @@
 import { describe, expect, it } from "vitest";
 
-import { parsePreferences, UI_SCALES } from "./preferences.ts";
+import {
+  drawnScale,
+  parsePreferences,
+  scaleFactor,
+  UI_SCALES,
+} from "./preferences.ts";
 
 describe("interface preferences", () => {
   it("keeps the compact text size unless another one was chosen", () => {
     expect(parsePreferences(null).uiScale).toBe("compact");
     expect(parsePreferences({ compactRooms: true }).uiScale).toBe("compact");
     expect(parsePreferences({ uiScale: "huge" }).uiScale).toBe("compact");
+    expect(parsePreferences({ uiScale: 200 }).uiScale).toBe("compact");
     expect(parsePreferences({ uiScale: "large" }).uiScale).toBe("large");
+    expect(parsePreferences({ uiScale: "75" }).uiScale).toBe("75");
+    expect(parsePreferences({ uiScale: "200" }).uiScale).toBe("200");
+  });
+
+  it("keeps the size a text size saved by an older version had (GEL-259)", () => {
+    const factor = (saved: string) =>
+      scaleFactor(parsePreferences({ uiScale: saved }).uiScale);
+    expect(factor("compact")).toBe(1);
+    expect(factor("standard")).toBe(1.125);
+    expect(factor("large")).toBe(1.25);
   });
 
   it("double taps with 👍 until another emoji is chosen (GEL-100)", () => {
@@ -41,7 +57,32 @@ describe("interface preferences", () => {
     );
   });
 
-  it("scales the interface by an eighth per step", () => {
-    expect(UI_SCALES).toEqual({ compact: 1, standard: 1.125, large: 1.25 });
+  it("offers text sizes from 75 to 200 %, smallest first (GEL-259)", () => {
+    expect(UI_SCALES.map((step) => step.factor)).toEqual([
+      0.75, 0.9, 1, 1.125, 1.25, 1.5, 1.75, 2,
+    ]);
   });
+
+  // The window's width at text size 1; at least 320 px stay for the page.
+  it.each([
+    ["200", 1280, "200"],
+    ["200", 640, "200"],
+    ["200", 639, "175"],
+    ["200", 560, "175"],
+    ["200", 559, "150"],
+    ["200", 480, "150"],
+    ["200", 479, "large"],
+    ["200", 320, "large"],
+    ["175", 1280, "175"],
+    ["150", 400, "large"],
+    ["large", 320, "large"],
+    ["large", 200, "large"],
+    ["75", 200, "75"],
+    ["compact", 320, "compact"],
+  ] as const)(
+    "draws %s in a window %i px wide at %s (GEL-259)",
+    (chosen, width, drawn) => {
+      expect(drawnScale(chosen, width)).toBe(drawn);
+    },
+  );
 });

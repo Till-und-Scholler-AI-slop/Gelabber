@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { CloseIcon } from "./Icons.tsx";
 import { IconButton } from "./ui/IconButton.tsx";
 import { backdropClicks } from "./modalClose.ts";
+import { useMediaQuery } from "./useMediaQuery.ts";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 
@@ -27,10 +28,7 @@ export function WorkspaceDrawer({
   id: string;
   children: ReactNode;
 }) {
-  const query = `(max-width: ${breakpoint}px)`;
-  const [mobile, setMobile] = useState(
-    () => typeof window !== "undefined" && window.matchMedia(query).matches,
-  );
+  const mobile = useMediaQuery(`(max-width: ${breakpoint}px)`);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const [backdrop] = useState(backdropClicks);
@@ -43,14 +41,6 @@ export function WorkspaceDrawer({
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
-
-  useEffect(() => {
-    const media = window.matchMedia(query);
-    const update = () => setMobile(media.matches);
-    update();
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, [query]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
