@@ -209,7 +209,7 @@ namespace gelabber
 		class WgcScreenSource : public LocalVideoSource
 		{
 		public:
-			explicit WgcScreenSource(const ScreenOptions& options) : options(options)
+			explicit WgcScreenSource(const ScreenOptions& options) : LocalVideoSource(options.fps), options(options)
 			{
 				if (!stop.handle)
 					throw std::runtime_error("screen capture: CreateEvent failed");
@@ -464,8 +464,7 @@ namespace gelabber
 				session.StartCapture();
 				SetState("live");
 
-				const auto interval = std::chrono::microseconds(1'000'000 / std::max(1, options.fps));
-				auto next           = std::chrono::steady_clock::now();
+				auto next = std::chrono::steady_clock::now();
 				webrtc::scoped_refptr<webrtc::I420Buffer> latest;
 				while (!closed->load())
 				{
@@ -476,7 +475,7 @@ namespace gelabber
 					// PipeWire on Linux.
 					if (latest)
 						Deliver(latest);
-					next += interval;
+					next += FrameInterval();
 					const auto now = std::chrono::steady_clock::now();
 					if (next < now)
 						next = now;

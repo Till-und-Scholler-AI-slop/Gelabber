@@ -1875,7 +1875,7 @@ fn own_live_id() -> Id {
 /// The Live button while live, ending at `*x`: the Live icon, "Live"
 /// (not narrow), after a divider the eye and how many watch, the caret, on
 /// the Live pill. Still named "Live gehen"; a press lists who watches, with
-/// "Live beenden" and "Ton mitsenden" (`top-end`).
+/// "Live beenden", "Quelle wechseln" and "Ton mitsenden" (`top-end`).
 fn own_live(
     ui: &mut Ui,
     app: &mut AppCtx,
@@ -1954,9 +1954,24 @@ fn own_live(
     };
     let mut p = prefs::get(&ctx);
     let before = p.clone();
+    let call = app.call.clone();
+    // Not while the first picker is still open.
+    let source_runs = call.with_state(|s| {
+        s.participants
+            .iter()
+            .any(|p| p.user == me && p.live.is_some())
+    });
     let mut extra = |ui: &mut Ui| {
-        sharp_switch(ui, &mut p, 272.0 - 18.0, 0.0);
-        sound_switch(ui, &mut p, 272.0 - 18.0, 0.0);
+        let label = texts::live_switch_source();
+        let width = 272.0 - 18.0;
+        let switch =
+            source_runs && super::watchers::action(ui, Icon::Screen, label, c.text, c.muted, width);
+        if switch {
+            call.switch_live_source();
+        }
+        sharp_switch(ui, &mut p, width, 0.0);
+        sound_switch(ui, &mut p, width, 0.0);
+        switch
     };
     let shown = super::watchers::list(ui, app, &room, me, rect, true, Some(&mut extra));
     if p != before {

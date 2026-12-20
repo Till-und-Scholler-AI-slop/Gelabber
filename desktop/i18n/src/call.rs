@@ -45,6 +45,8 @@ crate::strings! {
         | "Could not rejoin the voice channel. Gelabber keeps trying.";
     screen_failed = "Die Bildschirmaufnahme konnte nicht gestartet werden."
         | "Screen capture could not be started.";
+    source_switch_failed = "Die Quelle konnte nicht gewechselt werden. Dein Live läuft mit der bisherigen weiter."
+        | "The source could not be switched. Your Live continues with the previous one.";
 
     // The microphone.
     mic_not_found = "Kein Mikrofon gefunden, du hörst nur zu."

@@ -2378,10 +2378,12 @@ html[data-reduced-motion="true"] .voice-video-tile.is-speaking::before {
 .voice-watchers-others .voice-watchers-people > li {
   color: var(--lr-muted);
 }
-.voice-watchers-end {
+.voice-watchers-end,
+.voice-watchers-source {
   align-items: center;
 }
-.voice-watchers-end > svg {
+.voice-watchers-end > svg,
+.voice-watchers-source > svg {
   margin-top: 0;
 }
 /* The own Live on the call bar: its count after a divider. */

@@ -307,6 +307,19 @@ fn sink_limits_scale_down_and_cap_the_rate() {
 }
 
 #[test]
+fn a_running_source_changes_its_frame_rate() {
+    let engine = Engine::new(Audio::Dummy).unwrap();
+    let source = Source::test_pattern(&engine, 320, 180, 1).unwrap();
+    source.set_fps(60).unwrap();
+    // At the rate it was opened with, 60 frames take a minute.
+    watch(&source, "frames at the new rate", |seen| seen.frames >= 60);
+    assert!(source.set_fps(0).is_err());
+    assert!(source.set_fps(121).is_err());
+    let mic = Source::microphone(&engine, &json!({})).unwrap();
+    assert!(mic.set_fps(30).is_err(), "sound has no frame rate");
+}
+
+#[test]
 fn removing_a_sink_waits_for_the_frame_in_delivery() {
     let engine = Engine::new(Audio::Dummy).unwrap();
     let source = Source::test_pattern(&engine, 320, 180, 30).unwrap();

@@ -289,6 +289,30 @@ fn the_call_settings_links_lead_to_the_page() {
     });
 }
 
+/// GEL-212: Settings › Video says when the running Live could not take the
+/// chosen resolution and frame rate, and nothing once it ended.
+#[test]
+fn the_live_quality_says_when_it_waits_for_the_next_live() {
+    use gelabber_call::CallState;
+    with_config("live-quality-waits", || {
+        let (mut h, _world, _client, call) = harness("/settings/video", settings_page("video"));
+        let words = "Gilt ab dem nächsten Live.";
+        for (live, live_quality_waits, shown) in [
+            (true, false, false),
+            (true, true, true),
+            (false, true, false),
+        ] {
+            call.set_state(CallState {
+                live,
+                live_quality_waits,
+                ..CallState::default()
+            });
+            h.run_steps(4);
+            assert_eq!(h.query_by_label(words).is_some(), shown);
+        }
+    });
+}
+
 /// GEL-233: under the filter cards Settings › Audio says when the chosen
 /// filter does not run in the call: no filter at all on a microphone that
 /// does not run at 48 kHz, and how to fix it; Standard in Strong's place

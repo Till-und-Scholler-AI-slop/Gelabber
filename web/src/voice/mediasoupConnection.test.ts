@@ -1069,6 +1069,24 @@ describe("public mediasoup connection lifecycle", () => {
     expect(f.connection.sender("a")).toBe(changed);
   });
 
+  it("puts another source under the running producer, whatever codec is preferred by now", async () => {
+    const f = fixture();
+    await f.start();
+    const [old, next] = [
+      new Capture("old", "video"),
+      new Capture("next", "video"),
+    ];
+    expect(await f.connection.replaceTrack("s", next.native())).toBe(false);
+    const sender = await f.connection.publish(publication("s", old));
+    f.setCodec({ opusDtx: true, opusStereo: false });
+    expect(await f.connection.replaceTrack("s", next.native())).toBe(true);
+    expect(f.connection.sender("s")).toBe(sender);
+    expect(sender.track).toBe(next.native());
+    expect(f.calls("produce")).toHaveLength(1);
+    expect(f.calls("closeProducer")).toEqual([]);
+    expect(old.stop).not.toHaveBeenCalled();
+  });
+
   it("retains the previous producer when replacement RPC fails", async () => {
     const f = fixture();
     await f.start();

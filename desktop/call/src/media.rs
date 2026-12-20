@@ -57,6 +57,8 @@ const DUCKING_STEP: Duration = Duration::from_millis(10);
 const BACKGROUND_POLL: Duration = Duration::from_millis(250);
 /// How often an open desktop picker is asked for an answer.
 const PICKER_POLL: Duration = Duration::from_millis(250);
+const FIRST_PICTURE: Duration = Duration::from_secs(5);
+const FIRST_PICTURE_POLL: Duration = Duration::from_millis(50);
 /// How often the quality bars are measured, on a speaking poll.
 const QUALITY_PERIOD: Duration = Duration::from_secs(2);
 
@@ -283,6 +285,7 @@ pub(crate) fn join(
         me,
         fake: crate::fake_media(),
         fake_silent: crate::fake_silent_mic(),
+        fake_screen: crate::fake_screen(),
         st: Mutex::new(St {
             awaiting_join: true,
             sound_on_join: !same,
@@ -291,6 +294,7 @@ pub(crate) fn join(
         }),
         stopped: AtomicBool::new(false),
         gating: Mutex::new(()),
+        switching: tokio::sync::Mutex::new(()),
         seats: AtomicU64::new(0),
         ducking: Mutex::default(),
     });
@@ -552,6 +556,13 @@ pub(crate) fn start_live(inner: &Arc<Inner>, source: LiveSource) {
     inner.write(|s| s.live = true);
     let LiveSource::Screen { with_audio } = source;
     spawn(inner, async move { session.start_screen(with_audio).await });
+}
+
+pub(crate) fn switch_live_source(inner: &Arc<Inner>) {
+    let Some(session) = inner.media.current() else {
+        return;
+    };
+    spawn(inner, async move { session.switch_screen().await });
 }
 
 pub(crate) fn stop_live(inner: &Arc<Inner>) {
@@ -1059,6 +1070,14 @@ struct Local {
     height: u32,
 }
 
+/// Why no screen or window is captured.
+enum NoScreen {
+    /// Called off in the picker, or no longer wanted.
+    Cancelled,
+    /// The reason, if there is one to tell.
+    Failed(String),
+}
+
 #[derive(Default)]
 struct St {
     awaiting_join: bool,
@@ -1082,6 +1101,8 @@ struct St {
     /// answers late knows it is no longer wanted.
     camera_turn: u64,
     screen_turn: u64,
+    /// Bumped by every pick of another source for the running Live.
+    source_turn: u64,
     /// Bumped by every change of the Live's sound while it runs.
     sound_turn: u64,
     seat: Option<Arc<Seat>>,
@@ -1133,6 +1154,19 @@ struct St {
     path: logic::MediaPath,
 }
 
+impl St {
+    /// What is captured for `kind` now.
+    fn local(&self, kind: Kind) -> Option<&Local> {
+        match kind {
+            Kind::A => &self.mic,
+            Kind::V => &self.camera,
+            Kind::S => &self.screen,
+            Kind::Sa => &self.screen_audio,
+        }
+        .as_ref()
+    }
+}
+
 pub(crate) struct Session {
     call: Weak<Inner>,
     server: Uuid,
@@ -1141,10 +1175,15 @@ pub(crate) struct Session {
     fake: bool,
     /// Fake media's microphone delivers no signal (`fake_silent_mic`).
     fake_silent: bool,
+    /// Fake media's test pattern stands in for the picker (`fake_screen`).
+    fake_screen: bool,
     st: Mutex<St>,
     stopped: AtomicBool,
     /// Held while the microphone's track flag is decided and set.
     gating: Mutex<()>,
+    /// Held while the Live's source is replaced: what a failed switch goes
+    /// back to is on the wire.
+    switching: tokio::sync::Mutex<()>,
     seats: AtomicU64,
     /// Locked after a seat's `consumers`.
     ducking: Mutex<Ducking>,
@@ -1557,16 +1596,8 @@ impl Session {
     async fn keep_published(&self, seat: &Seat, kind: Kind, epoch: Uuid) -> bool {
         let (now, newer) = {
             let st = self.st.lock();
-            let local = match kind {
-                Kind::A => &st.mic,
-                Kind::V => &st.camera,
-                Kind::S => &st.screen,
-                Kind::Sa => &st.screen_audio,
-            };
-            (
-                local.as_ref().is_some_and(|l| l.epoch == epoch),
-                local.is_some(),
-            )
+            let local = st.local(kind);
+            (local.is_some_and(|l| l.epoch == epoch), local.is_some())
         };
         let ours = seat
             .producers
@@ -1987,66 +2018,181 @@ impl Session {
         }
     }
 
-    async fn start_screen(self: &Arc<Self>, with_audio: bool) {
-        let Some(inner) = self.inner() else { return };
-        let Some(engine) = self.engine() else { return };
-        let settings = inner.settings();
+    /// A screen or window from the desktop's picker (fake media's test
+    /// pattern), running, and its height. The picker stays open until the
+    /// person chose or the choice is no longer `wanted`.
+    async fn pick_screen(
+        &self,
+        engine: &core::Engine,
+        settings: &CallSettings,
+        wanted: impl Fn(&St) -> bool,
+    ) -> Result<(core::Source, u32), NoScreen> {
         let size = logic::capture_size(true, &settings.screen_profile);
         let hint = logic::ScreenMode::from_sharp(settings.keep_text_sharp).content_hint();
-        let turn = {
-            let mut st = self.st.lock();
-            st.screen_turn += 1;
-            st.screen_turn
-        };
-        let fake = self.fake;
-        let fake_screen = fake && crate::fake_screen();
-        let picked = {
-            let engine = engine.clone();
-            blocking(move || {
-                if fake_screen {
-                    return core::Source::test_pattern(&engine, size.width, size.height, size.fps);
-                }
-                let options = json!({
-                    "type": "any", "fps": size.fps, "cursor": true, "contentHint": hint,
-                });
-                core::Source::screen(&engine, &options)
-            })
-            .await
-        };
-        let fail = |reason: Option<String>| {
-            if self.st.lock().screen_turn == turn {
-                inner.write(|s| s.live = false);
-                if let Some(reason) = reason {
-                    inner.notify(logic::screen_failed(&reason));
-                }
+        let fake_screen = self.fake_screen;
+        let engine = engine.clone();
+        let opened = blocking(move || {
+            if fake_screen {
+                return core::Source::test_pattern(&engine, size.width, size.height, size.fps);
             }
-        };
-        let source = match picked {
+            let options = json!({
+                "type": "any", "fps": size.fps, "cursor": true, "contentHint": hint,
+            });
+            core::Source::screen(&engine, &options)
+        })
+        .await;
+        let source = match opened {
             Some(Ok(source)) => source,
-            Some(Err(e)) => return fail(Some(e.to_string())),
-            None => return,
+            Some(Err(e)) => return Err(NoScreen::Failed(e.to_string())),
+            None => return Err(NoScreen::Cancelled),
         };
-        // The desktop picker stays open until the person chose.
         let mut state = source.state().unwrap_or(Value::Null);
         let mut pending = false;
         while state["state"] == "pending" {
             pending = true;
             tokio::time::sleep(PICKER_POLL).await;
-            if self.st.lock().screen_turn != turn {
-                std::thread::spawn(move || drop(source));
-                return;
+            if !wanted(&self.st.lock()) {
+                drop_source(source);
+                return Err(NoScreen::Cancelled);
             }
             state = source.state().unwrap_or(Value::Null);
         }
         // `screenCancelled` of capture.ts: a failure after the picker was up
         // counts as a cancel; one before it gets the message without reason.
         match state["state"].as_str() {
-            Some("live") => {}
-            Some("cancelled") => return fail(None),
-            Some("failed") if pending => return fail(None),
-            _ => return fail(Some(String::new())),
+            Some("live") => {
+                let height = state["height"].as_u64().map_or(size.height, |h| h as u32);
+                Ok((source, height))
+            }
+            Some("cancelled") => Err(NoScreen::Cancelled),
+            Some("failed") if pending => Err(NoScreen::Cancelled),
+            _ => Err(NoScreen::Failed(String::new())),
         }
-        let height = state["height"].as_u64().map_or(size.height, |h| h as u32);
+    }
+
+    /// "Quelle wechseln" (GEL-212): another screen or window in the running
+    /// Live. Its epoch, producer and viewers stay, so nobody sees an end or
+    /// a start. The old source runs until the new one has a picture and is
+    /// sent; it stays when the picker is called off or the new one fails.
+    async fn switch_screen(self: &Arc<Self>) {
+        let Some(inner) = self.inner() else { return };
+        let Some(engine) = self.engine() else { return };
+        let settings = inner.settings();
+        let (live, turn) = {
+            let mut st = self.st.lock();
+            if st.screen.is_none() {
+                return;
+            }
+            st.source_turn += 1;
+            (st.screen_turn, st.source_turn)
+        };
+        // Neither ended meanwhile nor overtaken by a later pick.
+        let wanted =
+            |st: &St| st.screen_turn == live && st.source_turn == turn && st.screen.is_some();
+        let picked = self.pick_screen(&engine, &settings, wanted).await;
+        let failed = || {
+            if wanted(&self.st.lock()) {
+                inner.notify(logic::source_switch_failed());
+            }
+        };
+        let (source, _) = match picked {
+            Ok(picked) => picked,
+            Err(NoScreen::Cancelled) => return,
+            Err(NoScreen::Failed(reason)) => {
+                tracing::warn!("another source for the Live: {reason}");
+                return failed();
+            }
+        };
+        let Some(height) = first_picture(&source).await else {
+            tracing::warn!("another source for the Live: no picture");
+            drop_source(source);
+            return failed();
+        };
+
+        let switching = self.switching.lock().await;
+        let (old, new) = {
+            let mut st = self.st.lock();
+            if !wanted(&st) || !self.live() {
+                drop(st);
+                return drop_source(source);
+            }
+            let old = st.screen.take().expect("a wanted switch has a Live");
+            let new = Local {
+                source,
+                height,
+                ..old.clone()
+            };
+            st.screen = Some(new.clone());
+            (old, new)
+        };
+        // Without a seat, the next one sends what is current then.
+        if let Some(seat) = self.seat() {
+            match seat.publish(Kind::S, &new, None, false).await {
+                Ok(()) => {
+                    let kept = self.keep_published(&seat, Kind::S, new.epoch).await;
+                    self.announce_once(kept, Kind::S);
+                }
+                // The seat went: its next one sends the new source.
+                Err(e)
+                    if e.code() == "connection_closed" || seat.closed.load(Ordering::Acquire) => {}
+                Err(e) => {
+                    tracing::warn!("another source for the Live: {e}");
+                    let mut st = self.st.lock();
+                    if st.screen_turn == live && st.screen.is_some() {
+                        st.screen = Some(old);
+                        drop(st);
+                        inner.notify(logic::source_switch_failed());
+                    } else {
+                        drop(st);
+                        drop_source(old.source);
+                    }
+                    return drop_source(new.source);
+                }
+            }
+        }
+        drop(switching);
+        if self.shows(&new.source) {
+            self.preview(Kind::S, &new.source);
+        }
+        drop_source(old.source);
+        // Whose sound is sent is a choice of its own here, not the picked
+        // source's; one that went quiet with the old source starts again.
+        let ended = inner.read(|s| s.live_sound == LiveSound::Ended);
+        self.apply_source_audio_choice(inner.settings().share_source_audio, ended)
+            .await;
+    }
+
+    /// Whether `source` is the own Live's now.
+    fn shows(&self, source: &core::Source) -> bool {
+        let st = self.st.lock();
+        st.screen.as_ref().is_some_and(|s| s.source.same(source))
+    }
+
+    async fn start_screen(self: &Arc<Self>, with_audio: bool) {
+        let Some(inner) = self.inner() else { return };
+        let Some(engine) = self.engine() else { return };
+        let settings = inner.settings();
+        let turn = {
+            let mut st = self.st.lock();
+            st.screen_turn += 1;
+            st.screen_turn
+        };
+        let fake = self.fake;
+        let picked = self
+            .pick_screen(&engine, &settings, |st| st.screen_turn == turn)
+            .await;
+        let (source, height) = match picked {
+            Ok(picked) => picked,
+            Err(why) => {
+                if self.st.lock().screen_turn == turn {
+                    inner.write(|s| s.live = false);
+                    if let NoScreen::Failed(reason) = why {
+                        inner.notify(logic::screen_failed(&reason));
+                    }
+                }
+                return;
+            }
+        };
         let mut sound = LiveSound::Off;
         let audio = if with_audio && !fake {
             let app = settings.source_audio_app.clone();
@@ -2253,6 +2399,7 @@ impl Session {
     async fn watch_screen(self: Arc<Self>, turn: u64) {
         let mut app = String::new();
         let mut quiet = 0;
+        let mut size = Value::Null;
         loop {
             tokio::time::sleep(SCREEN_POLL).await;
             // The application may change during the Live.
@@ -2274,8 +2421,21 @@ impl Session {
             let Some(source) = source else { return };
             let state = source.state().unwrap_or(Value::Null);
             if state["state"] != "live" {
+                // The end of a source that was just replaced is not the Live's.
+                if !self.shows(&source) {
+                    continue;
+                }
                 self.stop_video(Kind::S).await;
                 return;
+            }
+            // The size sent follows the window's, known from its first
+            // picture on.
+            let now = json!([state["width"], state["height"]]);
+            if now != size {
+                size = now;
+                if let Some(seat) = self.seat() {
+                    seat.apply_parameters().await;
+                }
             }
             // The sound can end on its own (the application quit); the
             // picture goes on.
@@ -3979,14 +4139,7 @@ impl Seat {
             if !self.sends(kind) || self.keeps_codec(kind, now) {
                 continue;
             }
-            let local = {
-                let st = session.st.lock();
-                if kind == Kind::V {
-                    st.camera.clone()
-                } else {
-                    st.screen.clone()
-                }
-            };
+            let local = session.st.lock().local(kind).cloned();
             let Some(local) = local else { continue };
             if self.publish(kind, &local, None, false).await.is_err() || kind == Kind::V {
                 continue;
@@ -4130,6 +4283,12 @@ impl Seat {
         if self.closed.load(Ordering::Acquire) {
             return Err(MediaError::new("connection_closed"));
         }
+        // Another source may have taken over the Live while this waited.
+        let newest = (kind == Kind::S)
+            .then(|| self.session.upgrade()?.st.lock().screen.clone())
+            .flatten()
+            .filter(|newest| newest.epoch == local.epoch);
+        let local = newest.as_ref().unwrap_or(local);
         let can = if kind.video() {
             self.can_video
         } else {
@@ -4337,15 +4496,7 @@ impl Seat {
             .map(|(k, h)| (*k, h.producer.clone()))
             .collect();
         for (kind, producer) in held {
-            let local = {
-                let st = session.st.lock();
-                match kind {
-                    Kind::A => st.mic.clone(),
-                    Kind::V => st.camera.clone(),
-                    Kind::S => st.screen.clone(),
-                    Kind::Sa => st.screen_audio.clone(),
-                }
-            };
+            let local = session.st.lock().local(kind).cloned();
             if let Some(local) = local {
                 self.apply_parameters_of(kind, &producer, &local, &settings);
             }
@@ -4396,7 +4547,16 @@ impl Seat {
             );
             logic::audio_parameters(&current, bitrate)
         };
-        if let Err(e) = producer.set_parameters(&parameters) {
+        let mut applied = producer.set_parameters(&parameters);
+        drop(producer);
+        if kind == Kind::S {
+            let fps = logic::capture_size(true, &settings.screen_profile).fps;
+            applied = applied.and(local.source.set_fps(fps));
+            if let Some(inner) = self.session.upgrade().and_then(|s| s.inner()) {
+                inner.write(|s| s.live_quality_waits = applied.is_err());
+            }
+        }
+        if let Err(e) = applied {
             tracing::debug!("sender parameters {kind:?}: {}", logic::for_log(&e));
         }
     }
@@ -4886,13 +5046,40 @@ fn forward(
     }
 }
 
+/// Stops a capture off the runtime: its end waits for its thread.
+fn drop_source(source: core::Source) {
+    std::thread::spawn(move || {
+        let _ = source.set_video_sink(None);
+        drop(source);
+    });
+}
+
+/// The height of a capture's first picture. `None` when it ended or showed
+/// nothing in time: a minimised window may never deliver one.
+async fn first_picture(source: &core::Source) -> Option<u32> {
+    let deadline = Instant::now() + FIRST_PICTURE;
+    loop {
+        let state = source.state().ok()?;
+        if state["state"] != "live" || Instant::now() > deadline {
+            return None;
+        }
+        if state["frames"].as_u64().is_some_and(|frames| frames > 0) {
+            return state["height"].as_u64().map(|h| h as u32);
+        }
+        tokio::time::sleep(FIRST_PICTURE_POLL).await;
+    }
+}
+
+#[cfg(test)]
+mod tests_live;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::synth::Cue;
     use crate::{Call, LiveLevel};
 
-    fn offline() -> Call {
+    pub(super) fn offline() -> Call {
         Call::new(Client::new("http://127.0.0.1:9").expect("client"))
     }
 
@@ -4933,7 +5120,7 @@ mod tests {
     }
 
     /// A session as `join` leaves it, without its media connection.
-    fn session(call: &Call) -> Arc<Session> {
+    pub(super) fn session(call: &Call) -> Arc<Session> {
         let session = Arc::new(Session {
             call: Arc::downgrade(&call.inner),
             server: Uuid::new_v4(),
@@ -4941,9 +5128,11 @@ mod tests {
             me: Uuid::new_v4(),
             fake: true,
             fake_silent: false,
+            fake_screen: true,
             st: Mutex::new(St::default()),
             stopped: AtomicBool::new(false),
             gating: Mutex::new(()),
+            switching: tokio::sync::Mutex::new(()),
             seats: AtomicU64::new(0),
             ducking: Mutex::default(),
         });

@@ -17,10 +17,20 @@ export function setSourceAudio(status: SourceAudioStatus): void {
   useVoice.setState({ sourceAudio: { s: status } });
 }
 
-export function bindSourceAudio(
-  stream: MediaStream,
-  track: MediaStreamTrack,
-): void {
+/** Follows the sound `stream` brought along for a Live, and what became of
+ * it: the picker may have given none. */
+export function takeSourceAudio(stream: MediaStream): SourceAudioStatus {
+  for (const track of stream.getAudioTracks()) bindSourceAudio(stream, track);
+  if (!sharesSourceAudio()) {
+    // Switched off while the picker or the capture was still busy.
+    stream.getAudioTracks().forEach((track) => track.stop());
+    return "off";
+  }
+  if (hasLiveTrack(stream, "audio")) return "sharing";
+  return voice.displaySound.get(stream)?.asked ? "unavailable" : "off";
+}
+
+function bindSourceAudio(stream: MediaStream, track: MediaStreamTrack): void {
   hintTrack(track, "music");
   track.addEventListener("ended", () => {
     if (voice.screenStream === stream) stopLocalSourceAudio();
@@ -28,8 +38,11 @@ export function bindSourceAudio(
 }
 
 /** The sound leaves, the video stays: "ended" when the source went away by
- * itself, "off" when the user switched it off. */
-function stopLocalSourceAudio(status: SourceAudioStatus = "ended"): void {
+ * itself, "off" when the user switched it off, "unavailable" when the Live's
+ * new source brought none. */
+export function stopLocalSourceAudio(
+  status: SourceAudioStatus = "ended",
+): void {
   const connection = voice.seat.connection;
   if (connection)
     void connection.closeSource("sa").catch((error) => {

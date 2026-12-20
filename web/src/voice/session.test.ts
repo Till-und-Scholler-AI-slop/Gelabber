@@ -45,6 +45,7 @@ import type {
   MediaSender,
   ReceivedSource,
 } from "./mediasoupConnection.ts";
+import { switchLiveSource } from "./liveSource.ts";
 import type { TrackKind } from "../ws/protocol.ts";
 import { resetSessionForTests, useSession } from "../auth/session.ts";
 import { scopeGeneration } from "../auth/scope.ts";
@@ -221,6 +222,16 @@ class FakeConnection implements MediaConnection {
     if (this.receivedRows.get(source.consumerId) === source)
       this.receivedRows.delete(source.consumerId);
     this.options.onConsumerClosed(source);
+  }
+  async replaceTrack(
+    kind: TrackKind,
+    track: MediaStreamTrack,
+  ): Promise<boolean> {
+    if (this.closed) throw new Error("closed");
+    const sender = this.sender(kind);
+    if (!sender) return false;
+    await sender.replaceTrack(track);
+    return true;
   }
   async closeSource(
     kind: TrackKind,
@@ -435,6 +446,8 @@ function install(opts?: {
     callIndex: number,
     constraints: MediaStreamConstraints,
   ) => Error | undefined;
+  /** A picked source shows its first picture once this resolves. */
+  firstPicture?: (stream: MediaStream) => Promise<void>;
   holdReplaceTrack?: Promise<void>;
   holdPublish?: Promise<void>;
   /** Per connection (0-based): its `start` waits for this, as while its
@@ -558,6 +571,7 @@ function install(opts?: {
         fakeVideoStream("local-scr", true)
       );
     },
+    firstPicture: opts?.firstPicture ?? (async () => {}),
     fetchTicket: async () => {
       const index = ticketCalls++;
       if (opts?.gateTicket) await opts.gateTicket(index);
@@ -3983,6 +3997,281 @@ describe("source and transport continuity", () => {
     expect(env.peers).toHaveLength(1);
     expect(env.streams.every(streamStopped)).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  describe("another source in a running Live (GEL-212)", () => {
+    const SWITCH_FAILED =
+      "Die Quelle konnte nicht gewechselt werden. Dein Live läuft mit der bisherigen weiter.";
+    const picture = (stream: MediaStream) => stream.getVideoTracks()[0]!;
+    const sound = (stream: MediaStream) => stream.getAudioTracks()[0]!;
+    const live = () => useVoice.getState().localScreen;
+
+    /** A call whose Live shows `sources[0]`; the picker gives the next one
+     * each time it opens. */
+    async function running(
+      sources: MediaStream[],
+      options?: Parameters<typeof install>[0],
+    ) {
+      useMediaSettings.getState().patch({ sourceAudioShare: "on" });
+      const env = await connected({
+        displayStreamFor: (index) => sources[index]!,
+        ...options,
+      });
+      toggleShare();
+      await until(() =>
+        expect(env.peers[0]!.sender("s")?.track).toBe(picture(sources[0]!)),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      vi.mocked(callSounds.playCallSound).mockClear();
+      env.sent.length = 0;
+      env.mediaSent.length = 0;
+      const signals = (kind: TrackKind) =>
+        env.sent.flatMap((frame) =>
+          frame.op === "sig" && "k" in frame && frame.k === kind
+            ? [frame.t]
+            : [],
+        );
+      /** Nobody in the room heard of an end or a start. */
+      const goesOn = () => {
+        expect(signals("s")).toEqual([]);
+        expect(env.mediaSent.map((frame) => frame.op)).not.toContain(
+          "closeProducer",
+        );
+        expect(callSounds.playCallSound).not.toHaveBeenCalled();
+        expect(useVoice.getState().sharing).toBe(true);
+      };
+      return { ...env, signals, goesOn };
+    }
+
+    it("shows the new one under the same producer, its sound with it", async () => {
+      const [old, next] = [
+        fakeVideoStream("old", true),
+        fakeVideoStream("next", true),
+      ];
+      const env = await running([old, next]);
+      const peer = env.peers[0]!;
+      const producers = ["s", "sa"].map(
+        (kind) => peer.sender(kind as TrackKind)?.producerId,
+      );
+      env.emitSig({
+        op: "sig",
+        t: "w",
+        s: "srv",
+        c: "voice",
+        u: "ada",
+        w: ["u-self"],
+      } as unknown as SigEvent);
+      vi.mocked(callSounds.playCallSound).mockClear();
+
+      await switchLiveSource();
+
+      expect(live()).toBe(next);
+      expect(peer.sender("s")?.track).toBe(picture(next));
+      expect(peer.sender("sa")?.track).toBe(sound(next));
+      expect(
+        [peer.sender("s"), peer.sender("sa")].map((x) => x?.producerId),
+      ).toEqual(producers);
+      expect(env.mediaSent.map((frame) => frame.op)).not.toContain("produce");
+      expect(streamStopped(old)).toBe(true);
+      expect(streamStopped(next)).toBe(false);
+      expect(useVoice.getState().sourceAudio).toEqual({ s: "sharing" });
+      expect(env.errors).toEqual([]);
+      env.goesOn();
+    });
+
+    it("keeps the old one running until the new one has a picture", async () => {
+      const shown = deferred();
+      const [old, next] = [fakeVideoStream("old"), fakeVideoStream("next")];
+      const env = await running([old, next], {
+        firstPicture: () => shown.promise,
+      });
+      const done = switchLiveSource();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(env.peers[0]!.sender("s")?.track).toBe(picture(old));
+      expect(live()).toBe(old);
+      expect(streamStopped(old)).toBe(false);
+      shown.resolve();
+      await done;
+      expect(env.peers[0]!.sender("s")?.track).toBe(picture(next));
+      expect(streamStopped(old)).toBe(true);
+    });
+
+    it.each([
+      {
+        name: "a picker called off",
+        options: {
+          displayError: (index: number) =>
+            index === 1 ? new DOMException("no", "NotAllowedError") : undefined,
+        },
+        told: [],
+      },
+      {
+        name: "a capture that cannot start",
+        options: {
+          displayError: (index: number) =>
+            index === 1
+              ? new DOMException("no", "NotReadableError")
+              : undefined,
+        },
+        told: [SWITCH_FAILED],
+      },
+      {
+        name: "a source without a picture",
+        options: { firstPicture: () => Promise.reject(new Error("none")) },
+        told: [SWITCH_FAILED],
+      },
+    ])("stays with the old one after $name", async ({ options, told }) => {
+      const [old, next] = [
+        fakeVideoStream("old", true),
+        fakeVideoStream("next", true),
+      ];
+      const env = await running([old, next], options);
+      await switchLiveSource();
+      expect(live()).toBe(old);
+      expect(streamStopped(old)).toBe(false);
+      expect(env.peers[0]!.sender("s")?.track).toBe(picture(old));
+      expect(env.peers[0]!.sender("sa")?.track).toBe(sound(old));
+      expect(messages(env.errors)).toEqual(told);
+      env.goesOn();
+    });
+
+    it("goes back to the old one when the sender refuses the new one", async () => {
+      const [old, next] = [
+        fakeVideoStream("old", true),
+        fakeVideoStream("next", true),
+      ];
+      const env = await running([old, next]);
+      env.peers[0]!.sender("s")!.replaceTrack = async () => {
+        throw new DOMException("no", "InvalidModificationError");
+      };
+      await switchLiveSource();
+      expect(live()).toBe(old);
+      expect(streamStopped(old)).toBe(false);
+      expect(streamStopped(next)).toBe(true);
+      expect(useVoice.getState().sourceAudio).toEqual({ s: "sharing" });
+      expect(messages(env.errors)).toEqual([SWITCH_FAILED]);
+      env.goesOn();
+    });
+
+    it("goes on without sound when the new source brings none, and with it again", async () => {
+      const sources = [
+        fakeVideoStream("loud", true),
+        fakeVideoStream("silent"),
+        fakeVideoStream("loud-again", true),
+      ];
+      const env = await running(sources);
+      const peer = env.peers[0]!;
+      await switchLiveSource();
+      expect(useVoice.getState().sourceAudio).toEqual({ s: "unavailable" });
+      await until(() => expect(peer.sender("sa")).toBeUndefined());
+      expect(env.signals("sa")).toEqual(["u"]);
+      expect(env.signals("s")).toEqual([]);
+
+      await switchLiveSource();
+      expect(useVoice.getState().sourceAudio).toEqual({ s: "sharing" });
+      expect(peer.sender("sa")?.track).toBe(sound(sources[2]!));
+      expect(env.signals("sa")).toEqual(["u", "p"]);
+      expect(env.signals("s")).toEqual([]);
+      expect(env.errors).toEqual([]);
+    });
+
+    it("throws a choice away that comes after the Live ended", async () => {
+      const picker = deferred();
+      const [old, next] = [fakeVideoStream("old"), fakeVideoStream("next")];
+      const env = await running([old, next], {
+        gateDisplay: (index) => (index === 1 ? picker.promise : undefined),
+      });
+      const done = switchLiveSource();
+      // "Stop sharing" in the browser, or the window closed.
+      picture(old).dispatchEvent(new Event("ended"));
+      expect(useVoice.getState().sharing).toBe(false);
+      expect(env.signals("s")).toEqual(["u"]);
+      picker.resolve();
+      await done;
+      expect(streamStopped(next)).toBe(true);
+      expect(live()).toBeNull();
+      expect(useVoice.getState().sharing).toBe(false);
+      expect(env.peers[0]!.sender("s")).toBeUndefined();
+      expect(env.errors).toEqual([]);
+    });
+
+    it("stops both sources when the Live ends during the switch", async () => {
+      const sender = deferred();
+      const [old, next] = [fakeVideoStream("old"), fakeVideoStream("next")];
+      const env = await running([old, next], {
+        holdReplaceTrack: sender.promise,
+      });
+      const done = switchLiveSource();
+      await vi.advanceTimersByTimeAsync(0);
+      toggleShare();
+      expect(streamStopped(old) && streamStopped(next)).toBe(true);
+      sender.resolve();
+      await done;
+      expect(live()).toBeNull();
+      expect(env.peers[0]!.sender("s")).toBeUndefined();
+      expect(env.errors).toEqual([]);
+    });
+
+    it("does not end with the source it no longer shows", async () => {
+      const [old, next] = [fakeVideoStream("old"), fakeVideoStream("next")];
+      const env = await running([old, next]);
+      await switchLiveSource();
+      picture(old).dispatchEvent(new Event("ended"));
+      env.goesOn();
+      expect(live()).toBe(next);
+      picture(next).dispatchEvent(new Event("ended"));
+      expect(useVoice.getState().sharing).toBe(false);
+    });
+
+    it.each(["the picker", "the first picture"] as const)(
+      "survives a reconnect while waiting for %s",
+      async (step) => {
+        const gate = deferred();
+        const [old, next] = [
+          fakeVideoStream("old", true),
+          fakeVideoStream("next", true),
+        ];
+        const env = await running([old, next], {
+          gateDisplay: (index) =>
+            step === "the picker" && index === 1 ? gate.promise : undefined,
+          firstPicture: async () => {
+            if (step === "the first picture") await gate.promise;
+          },
+        });
+        const done = switchLiveSource();
+        await vi.advanceTimersByTimeAsync(0);
+        env.closeMedia();
+        await until(() =>
+          expect(env.peers[1]?.sender("s")?.track).toBe(picture(old)),
+        );
+        gate.resolve();
+        await done;
+        expect(env.peers[1]!.sender("s")?.track).toBe(picture(next));
+        expect(env.peers[1]!.sender("sa")?.track).toBe(sound(next));
+        expect(env.peers[1]!.publicationInputs.at(-1)!.epoch).toBe(
+          env.peers[0]!.publicationInputs.find((x) => x.kind === "s")!.epoch,
+        );
+        expect(env.errors).toEqual([]);
+      },
+    );
+
+    it("is sent by the next connection when this one closes during the switch", async () => {
+      const ticket = deferred();
+      const [old, next] = [fakeVideoStream("old"), fakeVideoStream("next")];
+      const env = await running([old, next], {
+        gateTicket: (index) => (index === 1 ? ticket.promise : undefined),
+      });
+      env.closeMedia();
+      await until(() => expect(env.ticketCalls()).toBe(2));
+      await switchLiveSource();
+      expect(live()).toBe(next);
+      expect(streamStopped(old)).toBe(true);
+      ticket.resolve();
+      await until(() =>
+        expect(env.peers[1]?.sender("s")?.track).toBe(picture(next)),
+      );
+      expect(env.errors).toEqual([]);
+    });
   });
 
   it("leaves ended display capture off until the next explicit toggle", async () => {

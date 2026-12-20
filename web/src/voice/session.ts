@@ -228,6 +228,7 @@ export function configureVoice(next: Partial<VoiceDeps>): void {
       next.getDisplayMedia ??
       voice.deps?.getDisplayMedia ??
       defaultGetDisplayMedia,
+    firstPicture: next.firstPicture ?? voice.deps?.firstPicture,
     fetchTicket:
       next.fetchTicket ?? voice.deps?.fetchTicket ?? requestMediaTicket,
     openMedia: next.openMedia ?? voice.deps?.openMedia ?? openMediaSocket,
@@ -1163,8 +1164,9 @@ function stopPeer(preserveCapture = false): void {
   voice.pendingMicRaw.clear();
   for (const stream of voice.pendingCameraStreams) stopTracks(stream);
   voice.pendingCameraStreams.clear();
-  // Picked already; its sound or profile is still under way.
-  if (!open.has("s")) {
+  // A rebuild keeps what is picked already: its profile, or the switch of the
+  // Live's source, is still under way.
+  if (!preserveCapture) {
     for (const stream of voice.pendingDisplayStreams) stopTracks(stream);
     voice.pendingDisplayStreams.clear();
   }
@@ -2563,8 +2565,9 @@ async function startPeer(
   if (pending.localCamera) {
     await publishLocal("v", pending.localCamera);
   }
-  if (pending.localScreen) {
-    await publishLocal("s", pending.localScreen);
+  // Another source may have taken its place while the camera went out.
+  if (voice.screenStream) {
+    await publishLocal("s", voice.screenStream);
   }
   // A button pressed during the connect has opened its own picker or prompt,
   // and may have been switched off again while the publishes above ran.

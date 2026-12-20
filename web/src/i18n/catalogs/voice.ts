@@ -51,6 +51,7 @@ export const voice = defineCatalog(
     "live.badge": "Live",
     "live.goLive": "Live gehen",
     "live.end": "Live beenden",
+    "live.switchSource": "Quelle wechseln",
     "live.youAreLive": "Du bist live",
     "live.hint": "Sehen alle im Sprachkanal",
     "live.notAllowed": "In diesem Server darfst du nicht live gehen.",
@@ -344,6 +345,8 @@ export const voice = defineCatalog(
       "Der Browser blockiert die Kamera. Erlaube den Zugriff in den Website-Einstellungen.",
     "video.screenFailed":
       "Die Bildschirmaufnahme konnte nicht gestartet werden.",
+    "video.sourceSwitchFailed":
+      "Die Quelle konnte nicht gewechselt werden. Dein Live läuft mit der bisherigen weiter.",
     "mic.processorFallback":
       "Der Rauschfilter ist ausgefallen; die Filter des Browsers springen ein. Über den Pfeil am Mikrofon kannst du es erneut versuchen.",
     "mic.processorFailedBeforeSwitch":
@@ -435,6 +438,7 @@ export const voice = defineCatalog(
     "live.badge": "Live",
     "live.goLive": "Go Live",
     "live.end": "End Live",
+    "live.switchSource": "Switch source",
     "live.youAreLive": "You’re live",
     "live.hint": "Everyone in the voice channel sees it",
     "live.notAllowed": "You can’t go live on this server.",
@@ -719,6 +723,8 @@ export const voice = defineCatalog(
     "video.cameraBlocked":
       "Your browser is blocking the camera. Allow access in the site settings.",
     "video.screenFailed": "Screen capture could not be started.",
+    "video.sourceSwitchFailed":
+      "The source could not be switched. Your Live continues with the previous one.",
     "mic.processorFallback":
       "The noise filter stopped working; your browser’s filters stand in. Try again from the arrow next to the microphone.",
     "mic.processorFailedBeforeSwitch":

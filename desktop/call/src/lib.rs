@@ -306,6 +306,9 @@ pub struct CallState {
     /// The own Live sends application sound.
     pub live_audio: bool,
     pub live_sound: LiveSound,
+    /// The running Live could not take the newest resolution and frame rate:
+    /// they apply from the next one on.
+    pub live_quality_waits: bool,
     pub mic: MicStatus,
     /// The microphone the call captures from ("" the system's) while it
     /// does: the chosen one, or the system's when that one would not open.
@@ -666,6 +669,8 @@ pub(crate) struct Inner {
     refreshes: std::sync::atomic::AtomicU64,
     #[cfg(feature = "testing")]
     watch_asks: Mutex<Vec<(Uuid, bool)>>,
+    #[cfg(feature = "testing")]
+    source_switches: std::sync::atomic::AtomicU64,
     #[cfg(feature = "testing")]
     previews: Mutex<Vec<Sound>>,
     runtime: OnceLock<tokio::runtime::Runtime>,
@@ -1106,6 +1111,8 @@ impl Call {
                 #[cfg(feature = "testing")]
                 watch_asks: Mutex::new(Vec::new()),
                 #[cfg(feature = "testing")]
+                source_switches: std::sync::atomic::AtomicU64::new(0),
+                #[cfg(feature = "testing")]
                 previews: Mutex::new(Vec::new()),
                 runtime: OnceLock::new(),
                 #[cfg(feature = "media")]
@@ -1390,6 +1397,12 @@ impl Call {
     #[cfg(feature = "testing")]
     pub fn watch_asks(&self) -> Vec<(Uuid, bool)> {
         self.inner.watch_asks.lock().clone()
+    }
+
+    /// Tests: how often [`Self::switch_live_source`] was asked.
+    #[cfg(feature = "testing")]
+    pub fn source_switches(&self) -> u64 {
+        self.inner.source_switches.load(Ordering::Relaxed)
     }
 
     /// Tests: what [`Self::preview_sound`] was asked, in order.
@@ -1746,6 +1759,15 @@ impl Call {
     #[cfg(feature = "testing")]
     pub fn live_stops(&self) -> u64 {
         self.inner.live_stops.load(Ordering::Acquire)
+    }
+
+    /// Opens the picker for another source in the running Live, which goes
+    /// on with the one it has until then.
+    pub fn switch_live_source(&self) {
+        #[cfg(feature = "testing")]
+        self.inner.source_switches.fetch_add(1, Ordering::Relaxed);
+        #[cfg(feature = "media")]
+        media::switch_live_source(&self.inner);
     }
 
     pub fn stop_live(&self) {

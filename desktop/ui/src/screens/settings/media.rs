@@ -1690,6 +1690,13 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             profile_fields(ui, "screen-stream-profile", &mut p.screen_profile, true);
             gap(ui);
             hint(ui, texts::media_live_quality_hint());
+            if app.call.with_state(|s| s.live && s.live_quality_waits) {
+                let words = texts::media_live_quality_waits();
+                let id = "gelabber-live-quality-waits";
+                let width = ui.available_width();
+                gap(ui);
+                controls::read_paragraph(ui, id, egui::Role::Status, words, HINT, c.muted, width);
+            }
         });
         // "Text scharf halten" (GEL-26); the same switch sits in the Live menu.
         setting_row(ui, texts::media_live_keep_sharp(), false, |ui| {
