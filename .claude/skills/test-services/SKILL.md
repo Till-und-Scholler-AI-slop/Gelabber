@@ -22,11 +22,12 @@ them with `&&` instead of starting them in an earlier call.
   `CREATE ROLE gelabber LOGIN CREATEDB PASSWORD 'gelabber'` and
   `createdb -O gelabber gelabber` as the `postgres` user.
 - Without MinIO the storage and avatar tests fail; the rest run.
-- One Postgres server per run: when another run (a second worktree, another
-  agent) may test at the same time, give this one its own server.
-  `own-postgres.sh` starts one in Docker on a free port (the image of
-  `deploy/compose/compose.yaml`), takes Redis and MinIO from `services.sh`,
-  runs the command with `DATABASE_URL` pointing at it and removes it again:
+- One Postgres and one Redis server per run: when another run (a second
+  worktree, another agent) may test at the same time, give this one its own.
+  `own-postgres.sh` starts both in Docker on free ports (the images of
+  `deploy/compose/compose.yaml`), takes MinIO from `services.sh`, runs the
+  command with `DATABASE_URL` and `REDIS_URL` pointing at them and removes
+  them again:
   `.claude/skills/test-services/own-postgres.sh sh -c 'cd backend && cargo nextest run --locked -p gelabber-api'`.
   `#[sqlx::test]` names each test's database after the test's path alone,
   and database names hold for the whole server: the second run of a test
