@@ -137,6 +137,17 @@ crate::strings! {
     file_path_placeholder = "/home/…/bild.png" | "/home/…/picture.png";
     file_open = "Öffnen" | "Open";
     file_cannot_open = "Diese Datei lässt sich nicht öffnen." | "This file can’t be opened.";
+    /// Why the window's own file picker opened (GEL-267), per system.
+    file_no_dialog_linux = "Kein Dateidialog des Systems gefunden (xdg-desktop-portal, zenity oder kdialog)."
+        | "No file dialog of the system found (xdg-desktop-portal, zenity or kdialog).";
+    file_no_dialog_windows = "Der Dateidialog von Windows ließ sich nicht öffnen."
+        | "The Windows file dialog couldn’t be opened.";
+    file_no_dialog_macos = "Der Dateidialog von macOS (osascript) ließ sich nicht öffnen."
+        | "The macOS file dialog (osascript) couldn’t be opened.";
+    /// To the folder above.
+    file_up = "Hoch" | "Up";
+    file_folder_empty = "Dieser Ordner ist leer." | "This folder is empty.";
+    file_folder_unreadable = "Dieser Ordner lässt sich nicht lesen." | "This folder can’t be read.";
 
     // System notifications (web chat `notify.*`, `toast.*`).
     notify_open = "Öffnen" | "Open";

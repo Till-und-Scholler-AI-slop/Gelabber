@@ -2374,6 +2374,7 @@ mod drawn {
                 zenity: String::new(),
                 kdialog: String::new(),
                 downloads: Some(dir.clone()),
+                start: None,
             },
         );
         wait_for_label(&mut h, "Bereit bis 18. November 2036, 46,0 MB.");
@@ -2412,6 +2413,7 @@ mod drawn {
                 zenity: String::new(),
                 kdialog: String::new(),
                 downloads: Some(dir.clone()),
+                start: None,
             },
         );
         wait_for_label(&mut h, "Bereit bis 18. November 2036, 46,0 MB.");

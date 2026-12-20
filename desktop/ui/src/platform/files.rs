@@ -2,8 +2,9 @@
 //! `<input type=file>` and downloads. On Linux the FileChooser portal of
 //! xdg-desktop-portal over zbus, then zenity or kdialog; on Windows the
 //! system's open and save dialogs; on macOS `choose file`. Without any of
-//! them a path field in the window picks, and a save goes to the Downloads
-//! folder. A save says in a toast where the file went, or why it did not.
+//! them the window's own picker lists the folders and has a path field,
+//! and a save goes to the Downloads folder. A save says in a toast where
+//! the file went, or why it did not.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -85,6 +86,8 @@ pub struct Choosers {
     pub kdialog: String,
     /// Where a save goes without a dialog; the user's Downloads when `None`.
     pub downloads: Option<PathBuf>,
+    /// Where the window's picker starts; the home folder when `None`.
+    pub start: Option<PathBuf>,
 }
 
 impl Default for Choosers {
@@ -101,6 +104,7 @@ impl Default for Choosers {
             zenity: program("zenity", unix),
             kdialog: program("kdialog", unix),
             downloads: None,
+            start: None,
         }
     }
 }
@@ -446,18 +450,26 @@ fn downloads_dir(choosers: &Choosers) -> Option<PathBuf> {
     if let Some(dir) = &choosers.downloads {
         return Some(dir.clone());
     }
-    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
-    let home = if cfg!(windows) {
-        var("USERPROFILE")
-    } else {
-        var("HOME")
-    }
-    .map(PathBuf::from)?;
+    let home = home()?;
     let downloads = var("XDG_DOWNLOAD_DIR")
         .filter(|_| !cfg!(windows))
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join("Downloads"));
     Some(if downloads.is_dir() { downloads } else { home })
+}
+
+fn var(name: &str) -> Option<std::ffi::OsString> {
+    std::env::var_os(name).filter(|v| !v.is_empty())
+}
+
+/// The user's home folder.
+fn home() -> Option<PathBuf> {
+    if cfg!(windows) {
+        var("USERPROFILE")
+    } else {
+        var("HOME")
+    }
+    .map(PathBuf::from)
 }
 
 /// `name` in `dir`, or `name (2)` and on when it is taken: no dialog asked
@@ -614,14 +626,19 @@ pub fn read(path: &Path) -> Option<(Vec<u8>, String)> {
     std::fs::read(path).ok().map(|bytes| (bytes, name))
 }
 
-/// Takes the path the window's field was given, or `None`.
+/// Takes the path the window's picker was given, or `None`.
 type Done = Box<dyn FnOnce(Option<PathBuf>) + Send>;
 
-/// A choice that ended in the window: the path field's state.
+/// A choice that ended in the window: its picker's state.
 struct InApp {
     title: String,
+    /// The path field.
     path: String,
+    /// The file last clicked in the list, while the field still names it:
+    /// its path as it is, also where it is no valid text.
+    clicked: Option<PathBuf>,
     error: Option<String>,
+    browser: Browser,
     done: Option<Done>,
 }
 
@@ -629,8 +646,105 @@ fn in_app_id() -> egui::Id {
     egui::Id::unique("gelabber-file-path-field")
 }
 
+/// One entry of a folder the window's picker lists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Entry {
+    name: String,
+    path: PathBuf,
+    /// A file's size; `None` for a folder.
+    size: Option<u64>,
+}
+
+/// A folder's entries, as the thread reading them left them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Listing {
+    Loading,
+    Read(Vec<Entry>),
+    Unreadable,
+}
+
+/// The folder the window's picker shows. It is read on a thread: a folder
+/// on a network mount must not stop the window.
+struct Browser {
+    folder: PathBuf,
+    listing: Arc<Mutex<Listing>>,
+}
+
+impl Browser {
+    fn at(ctx: &egui::Context, folder: PathBuf) -> Self {
+        let listing = Arc::new(Mutex::new(Listing::Loading));
+        let (out, ctx, dir) = (listing.clone(), ctx.clone(), folder.clone());
+        let read = move || {
+            *out.lock() = list(&dir).map_or(Listing::Unreadable, Listing::Read);
+            ctx.request_repaint();
+        };
+        if let Err(e) = std::thread::Builder::new()
+            .name("gelabber-list-folder".into())
+            .spawn(read)
+        {
+            tracing::warn!("list a folder: no thread: {e}");
+            *listing.lock() = Listing::Unreadable;
+        }
+        Self { folder, listing }
+    }
+}
+
+/// The entries of `folder` that are not hidden: folders first, then files,
+/// each by name regardless of case. A link counts as what it points to.
+fn list(folder: &Path) -> std::io::Result<Vec<Entry>> {
+    let mut entries: Vec<Entry> = std::fs::read_dir(folder)?
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let meta = std::fs::metadata(&path).ok()?;
+            let size = (!meta.is_dir()).then_some(meta.len());
+            (!hidden(&name, &meta)).then_some(Entry { name, path, size })
+        })
+        .collect();
+    entries.sort_by_cached_key(|e| (e.size.is_some(), e.name.to_lowercase()));
+    Ok(entries)
+}
+
+/// Hidden: a leading dot on Unix, the hidden attribute on Windows.
+fn hidden(name: &str, meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        let _ = name;
+        meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = meta;
+        name.starts_with('.')
+    }
+}
+
+/// Where the window's picker starts.
+fn start_dir(choosers: &Choosers) -> PathBuf {
+    choosers
+        .start
+        .clone()
+        .or_else(home)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from(std::path::MAIN_SEPARATOR_STR))
+}
+
+/// Why the window picks and no dialog of the system does.
+fn no_dialog() -> &'static str {
+    if cfg!(windows) {
+        texts::file_no_dialog_windows()
+    } else if cfg!(target_os = "macos") {
+        texts::file_no_dialog_macos()
+    } else {
+        texts::file_no_dialog_linux()
+    }
+}
+
 /// Asks off the UI thread; `done` gets the paths (empty when none), from the
-/// chooser or from the path field in the window.
+/// chooser or from the window's picker.
 fn open(ctx: &egui::Context, request: Request, done: impl FnOnce(Vec<PathBuf>) + Send + 'static) {
     let ctx = ctx.clone();
     let choosers = choosers(&ctx);
@@ -642,7 +756,9 @@ fn open(ctx: &egui::Context, request: Request, done: impl FnOnce(Vec<PathBuf>) +
                 let field = InApp {
                     title: request.title,
                     path: String::new(),
+                    clicked: None,
                     error: None,
+                    browser: Browser::at(&ctx, start_dir(&choosers)),
                     done: Some(Box::new(move |path| done(path.into_iter().collect()))),
                 };
                 ctx.data_mut(|d| d.insert_temp(in_app_id(), Arc::new(Mutex::new(Some(field)))));
@@ -686,8 +802,22 @@ fn attach_request(title: &str) -> Request {
 
 type Shared = Arc<Mutex<Option<InApp>>>;
 
-/// The path field, when a choice fell through to the window. The app
-/// calls it every frame.
+/// What was done in the picker's list.
+enum Act {
+    Enter(PathBuf),
+    Click(PathBuf),
+    /// A double click on a file.
+    Open(PathBuf),
+}
+
+/// A row of the list.
+const ROW: f32 = 30.0;
+/// The list's height: ten rows.
+const LIST: f32 = 10.0 * ROW;
+
+/// The window's picker, when a choice fell through to it: why, the
+/// folder with "Hoch", its entries, the path field. The app calls it every
+/// frame.
 pub fn show_in_app(ctx: &egui::Context) {
     let Some(shared) = ctx.data(|d| d.get_temp::<Shared>(in_app_id())) else {
         return;
@@ -701,51 +831,86 @@ pub fn show_in_app(ctx: &egui::Context) {
     let (cancel, submit) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
     let title = field.title.clone();
     let error = field.error.clone();
+    let folder = field.browser.folder.clone();
+    let listing = field.browser.listing.lock().clone();
+    let clicked = field.clicked.clone();
     let path = &mut field.path;
     let placeholder = if cfg!(windows) {
         texts::file_path_placeholder_windows()
     } else {
         texts::file_path_placeholder()
     };
-    let output = crate::widgets::Modal::new("file-path", &title).show(
-        ctx,
-        |ui| {
-            let input = crate::widgets::TextField::new("file-path", path)
-                .label(texts::file_path_label())
-                .placeholder(placeholder)
-                .autofocus(true)
-                .error(error.as_deref())
-                .show(ui);
-            if input.submitted {
-                submit.set(true);
-            }
-            input.response.changed()
-        },
-        Some(&mut |ui: &mut egui::Ui| {
-            crate::screens::shell::overlays::row(ui, 36.0, 8.0, |ui| {
-                if ui
-                    .add(crate::widgets::Button::new(gelabber_i18n::common::cancel()).ghost())
-                    .clicked()
-                {
-                    cancel.set(true);
-                }
-                if ui
-                    .add(crate::widgets::Button::new(texts::file_open()).primary())
-                    .clicked()
-                {
+    let output = crate::widgets::Modal::new("file-path", &title)
+        .width(crate::widgets::ModalWidth::Wide)
+        .show(
+            ctx,
+            |ui| {
+                let reason = crate::screens::settings::controls::hint(ui, no_dialog());
+                let reason = ui.interact(
+                    reason,
+                    egui::Id::unique("gelabber-file-picker-reason"),
+                    egui::Sense::hover(),
+                );
+                crate::widgets::announce(&reason, egui::Role::Label, no_dialog());
+                ui.add_space(12.0);
+                let mut act = folder_row(ui, &folder);
+                ui.add_space(8.0);
+                act = act.or(entries(ui, &listing, clicked.as_deref()));
+                ui.add_space(12.0);
+                let input = crate::widgets::TextField::new("file-path", path)
+                    .label(texts::file_path_label())
+                    .placeholder(placeholder)
+                    .autofocus(true)
+                    .error(error.as_deref())
+                    .show(ui);
+                if input.submitted {
                     submit.set(true);
                 }
-            });
-        }),
-    );
-    if output.inner {
+                (input.response.changed(), act)
+            },
+            Some(&mut |ui: &mut egui::Ui| {
+                crate::screens::shell::overlays::row(ui, 36.0, 8.0, |ui| {
+                    if ui
+                        .add(crate::widgets::Button::new(gelabber_i18n::common::cancel()).ghost())
+                        .clicked()
+                    {
+                        cancel.set(true);
+                    }
+                    if ui
+                        .add(crate::widgets::Button::new(texts::file_open()).primary())
+                        .clicked()
+                    {
+                        submit.set(true);
+                    }
+                });
+            }),
+        );
+    let (changed, act) = output.inner;
+    if changed {
         field.error = None;
+        field.clicked = None;
     }
     let mut done = None;
+    match act {
+        Some(Act::Enter(folder)) => enter(ctx, field, folder),
+        Some(Act::Click(file)) => {
+            field.path = file.display().to_string();
+            field.clicked = Some(file);
+            field.error = None;
+        }
+        Some(Act::Open(file)) => done = opens(field, file).map(Some),
+        None => {}
+    }
     if output.close_requested || cancel.get() {
         done = Some(None);
     } else if submit.get() {
-        done = typed(field).map(Some);
+        done = match typed(field) {
+            Typed::File(file) => opens(field, file).map(Some),
+            Typed::Folder(folder) => {
+                enter(ctx, field, folder);
+                None
+            }
+        };
     }
     if let Some(result) = done {
         if let Some(finish) = field.done.take() {
@@ -755,13 +920,180 @@ pub fn show_in_app(ctx: &egui::Context) {
     }
 }
 
-/// The typed path when it names a file that opens, or the field's error.
-fn typed(field: &mut InApp) -> Option<PathBuf> {
+/// Shows `folder` in the list, from the top; the field starts empty.
+fn enter(ctx: &egui::Context, field: &mut InApp, folder: PathBuf) {
+    field.browser = Browser::at(ctx, folder);
+    field.path.clear();
+    field.clicked = None;
+    field.error = None;
+}
+
+/// "Hoch" and the folder shown.
+fn folder_row(ui: &mut egui::Ui, folder: &Path) -> Option<Act> {
+    let c = crate::theme::Theme::of(ui.ctx()).c;
+    let parent = folder.parent().map(Path::to_path_buf);
+    let mut act = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        let up = crate::widgets::Button::new(texts::file_up())
+            .small()
+            .disabled(parent.is_none());
+        if ui.add(up).clicked() {
+            act = parent.map(Act::Enter);
+        }
+        let shown = folder.display().to_string();
+        let text = crate::text::Block::single(ui, &shown, crate::text::UI, c.muted);
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::hover());
+        // The folder's end is what tells it apart.
+        let left = (rect.right() - text.width()).min(rect.left());
+        text.paint(
+            &ui.painter().with_clip_rect(rect),
+            egui::pos2(left, rect.center().y - text.height() / 2.0),
+        );
+        crate::widgets::announce(&response, egui::Role::Label, &shown);
+    });
+    act
+}
+
+/// The folder's entries, or why there are none.
+fn entries(ui: &mut egui::Ui, listing: &Listing, clicked: Option<&Path>) -> Option<Act> {
+    let theme = crate::theme::Theme::of(ui.ctx());
+    let c = theme.c;
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), LIST), egui::Sense::hover());
+    ui.painter().rect_stroke(
+        rect,
+        crate::theme::corner(7.0),
+        egui::Stroke::new(1.0, c.border),
+        egui::StrokeKind::Inside,
+    );
+    let inner = rect.shrink(1.0);
+    let note = match listing {
+        Listing::Loading => Some(gelabber_i18n::common::loading()),
+        Listing::Unreadable => Some(texts::file_folder_unreadable()),
+        Listing::Read(entries) if entries.is_empty() => Some(texts::file_folder_empty()),
+        Listing::Read(_) => None,
+    };
+    if let Some(note) = note {
+        let mut child =
+            ui.new_child(egui::UiBuilder::new().max_rect(inner.shrink2(egui::vec2(12.0, 10.0))));
+        let shown = crate::screens::settings::controls::hint(&mut child, note);
+        let shown = child.interact(
+            shown,
+            egui::Id::unique("gelabber-file-picker-note"),
+            egui::Sense::hover(),
+        );
+        crate::widgets::announce(&shown, egui::Role::Label, note);
+        return None;
+    }
+    let Listing::Read(entries) = listing else {
+        return None;
+    };
+    let mut act = None;
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+    egui::ScrollArea::vertical()
+        .id_salt("gelabber-file-list")
+        .auto_shrink([false, false])
+        .show_rows(&mut child, ROW, entries.len(), |ui, rows| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for entry in &entries[rows] {
+                let selected = entry.size.is_some() && clicked == Some(entry.path.as_path());
+                let response = entry_row(ui, entry, selected);
+                let path = || entry.path.clone();
+                if entry.size.is_none() && response.clicked() {
+                    act = Some(Act::Enter(path()));
+                } else if response.double_clicked() {
+                    act = Some(Act::Open(path()));
+                } else if response.clicked() {
+                    act = Some(Act::Click(path()));
+                }
+            }
+        });
+    act
+}
+
+/// One entry: a folder with a chevron, a file with its size.
+fn entry_row(ui: &mut egui::Ui, entry: &Entry, selected: bool) -> egui::Response {
+    let theme = crate::theme::Theme::of(ui.ctx());
+    let c = theme.c;
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW), egui::Sense::click());
+    crate::widgets::announce(&response, egui::Role::Button, &entry.name);
+    let fill = if selected {
+        c.selected
+    } else if response.hovered() {
+        c.hover
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    let row = rect.shrink2(egui::vec2(4.0, 1.0));
+    ui.painter()
+        .rect_filled(row, crate::theme::corner(5.0), fill);
+    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+        crate::widgets::focus_ring_edge(ui.painter(), row, 5.0, &theme);
+    }
+    let mut right = row.right() - 10.0;
+    match entry.size {
+        None => {
+            right -= 14.0;
+            crate::icons::paint_turned(
+                ui.painter(),
+                crate::icons::Icon::Chevron,
+                egui::pos2(right, row.center().y - 7.0),
+                14.0,
+                c.muted,
+                3,
+            );
+        }
+        Some(size) => {
+            let size = crate::rules::format_size(size);
+            let size = crate::text::Block::single(ui, &size, crate::text::META, c.muted);
+            right -= size.width();
+            size.paint(
+                ui.painter(),
+                egui::pos2(right, row.center().y - size.height() / 2.0),
+            );
+        }
+    }
+    let weight = if entry.size.is_none() { 600.0 } else { 400.0 };
+    let name = crate::text::Block::single(ui, &entry.name, crate::text::UI.weight(weight), c.text);
+    let clip = egui::Rect::from_min_max(row.min, egui::pos2(right - 10.0, row.max.y));
+    name.paint(
+        &ui.painter().with_clip_rect(clip.intersect(ui.clip_rect())),
+        egui::pos2(row.left() + 8.0, row.center().y - name.height() / 2.0),
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response
+}
+
+/// What the path field names.
+enum Typed {
+    File(PathBuf),
+    /// A folder: the list goes there.
+    Folder(PathBuf),
+}
+
+fn typed(field: &InApp) -> Typed {
+    if let Some(clicked) = &field.clicked {
+        return Typed::File(clicked.clone());
+    }
     let typed = field.path.trim();
     let path = typed
         .strip_prefix("~/")
-        .and_then(|rest| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(rest)))
+        .and_then(|rest| home().map(|h| h.join(rest)))
         .unwrap_or_else(|| PathBuf::from(typed));
+    if !typed.is_empty() && path.is_dir() {
+        Typed::Folder(path)
+    } else {
+        Typed::File(path)
+    }
+}
+
+/// `path` when it is a file that opens, else the field's error.
+fn opens(field: &mut InApp, path: PathBuf) -> Option<PathBuf> {
     if path.is_file() && std::fs::File::open(&path).is_ok() {
         Some(path)
     } else {
@@ -783,6 +1115,7 @@ mod tests {
             zenity: "gelabber-test-no-zenity".into(),
             kdialog: "gelabber-test-no-kdialog".into(),
             downloads: None,
+            start: None,
         }
     }
 
@@ -1046,6 +1379,155 @@ mod tests {
             choose(&choosers, &image(Mode::Open)),
             Choice::Chosen(vec!["/tmp/gelabber bild.png".into()])
         );
+    }
+
+    /// Steps `harness` until `label` is there.
+    fn shown(harness: &mut egui_kittest::Harness<'_>, label: &str) {
+        use egui_kittest::kittest::Queryable;
+        crate::app::testkit::eventually(label, || {
+            harness.step();
+            harness.query_by_label(label).is_some()
+        });
+    }
+
+    /// GEL-267: without a dialog of the system the window's picker says
+    /// why, lists the start folder (folders first, by name regardless of
+    /// case, nothing hidden, files with their size), enters a folder, goes
+    /// up again and picks a file from the list.
+    #[test]
+    fn the_window_lists_folders_to_pick_from() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let dir = temp("browse");
+        std::fs::create_dir_all(dir.join("Fotos")).unwrap();
+        std::fs::create_dir_all(dir.join("akten")).unwrap();
+        std::fs::write(dir.join("Fotos").join("urlaub.png"), b"png").unwrap();
+        std::fs::write(dir.join("zettel.txt"), vec![b'x'; 3000]).unwrap();
+        std::fs::write(dir.join("Bericht.pdf"), b"pdf").unwrap();
+        std::fs::write(dir.join(".versteckt"), b"geheim").unwrap();
+        let slot: Picked = Arc::default();
+        let shared = slot.clone();
+        let mut asked = false;
+        let start = dir.clone();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .with_context_setup(move |ctx| {
+                crate::fonts::install(ctx);
+                set_choosers(
+                    ctx,
+                    Choosers {
+                        start: Some(start.clone()),
+                        ..nothing()
+                    },
+                );
+            })
+            .build_ui(move |ui| {
+                if !asked {
+                    asked = true;
+                    pick(ui.ctx(), "Datei anhängen", &[], shared.clone());
+                }
+                show_in_app(ui.ctx());
+            });
+        shown(&mut harness, "zettel.txt");
+        harness.get_by_label(no_dialog());
+        let top = |harness: &egui_kittest::Harness<'_>, label: &str| {
+            harness.get_by_label(label).rect().top()
+        };
+        let order = ["akten", "Fotos", "Bericht.pdf", "zettel.txt"];
+        let tops: Vec<f32> = order.iter().map(|l| top(&harness, l)).collect();
+        assert!(tops.is_sorted(), "{order:?} at {tops:?}");
+        assert!(harness.query_by_label(".versteckt").is_none());
+        assert!(
+            harness
+                .output()
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "3 KB")),
+            "the size of zettel.txt"
+        );
+        harness.get_by_label("Fotos").click();
+        shown(&mut harness, "urlaub.png");
+        assert!(harness.query_by_label("zettel.txt").is_none());
+        harness.get_by_label("Hoch").click();
+        shown(&mut harness, "zettel.txt");
+        harness.get_by_label("zettel.txt").click();
+        harness.run_steps(2);
+        let field = harness
+            .query_all_by_label("Dateipfad")
+            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::TextInput)
+            .unwrap();
+        assert_eq!(
+            field.accesskit_node().value().as_deref(),
+            Some(dir.join("zettel.txt").display().to_string().as_str())
+        );
+        harness.get_by_label("Öffnen").click();
+        harness.run_steps(3);
+        let picked = slot.lock().clone();
+        let _ = std::fs::remove_dir_all(&dir);
+        let (bytes, name) = picked.flatten().expect("the file");
+        assert_eq!((bytes.len(), name.as_str()), (3000, "zettel.txt"));
+        assert!(harness.query_by_label("Dateipfad").is_none());
+    }
+
+    /// A folder typed into the field is entered; a file in the list opens
+    /// with a double click.
+    #[test]
+    fn a_typed_folder_is_entered_and_a_double_click_opens() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let dir = temp("browse-typed");
+        std::fs::create_dir_all(dir.join("Fotos")).unwrap();
+        std::fs::write(dir.join("Fotos").join("urlaub.png"), b"png").unwrap();
+        let slot: Picked = Arc::default();
+        let shared = slot.clone();
+        let mut asked = false;
+        let start = dir.clone();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            // A frame per step, as in the app: two clicks a step apart are
+            // a double click.
+            .with_step_dt(1.0 / 60.0)
+            .with_context_setup(move |ctx| {
+                crate::fonts::install(ctx);
+                set_choosers(
+                    ctx,
+                    Choosers {
+                        start: Some(start.clone()),
+                        ..nothing()
+                    },
+                );
+            })
+            .build_ui(move |ui| {
+                if !asked {
+                    asked = true;
+                    pick(ui.ctx(), "Bild hochladen", &[], shared.clone());
+                }
+                show_in_app(ui.ctx());
+            });
+        shown(&mut harness, "Fotos");
+        harness
+            .query_all_by_label("Dateipfad")
+            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::TextInput)
+            .unwrap()
+            .focus();
+        harness.step();
+        harness
+            .query_all_by_label("Dateipfad")
+            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::TextInput)
+            .unwrap()
+            .type_text(dir.join("Fotos").to_str().unwrap());
+        harness.step();
+        harness.get_by_label("Öffnen").click();
+        shown(&mut harness, "urlaub.png");
+        assert!(slot.lock().is_none(), "nothing picked yet");
+        // Long enough after the click on "Öffnen" not to make a third.
+        harness.run_steps(30);
+        let row = harness.get_by_label("urlaub.png").rect().center();
+        crate::app::testkit::press_at(&mut harness, row);
+        crate::app::testkit::press_at(&mut harness, row);
+        harness.run_steps(3);
+        let picked = slot.lock().clone();
+        let _ = std::fs::remove_dir_all(&dir);
+        let (bytes, name) = picked.flatten().expect("the file");
+        assert_eq!((bytes, name.as_str()), (b"png".to_vec(), "urlaub.png"));
     }
 
     /// The in-app field: it appears, takes a path and fills the slot.
