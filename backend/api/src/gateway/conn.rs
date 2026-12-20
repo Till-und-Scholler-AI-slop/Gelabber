@@ -1331,7 +1331,8 @@ fn frame_scope(frame: &ServerFrame) -> Option<Scope> {
         ServerFrame::Presence { s, .. } => Some((*s, None)),
         ServerFrame::Typing { s, c, .. }
         | ServerFrame::Pin { s, c, .. }
-        | ServerFrame::VoiceStatus { s, c, .. } => Some((*s, Some(*c))),
+        | ServerFrame::VoiceStatus { s, c, .. }
+        | ServerFrame::LivePreview { s, c, .. } => Some((*s, Some(*c))),
         _ => None,
     }
 }

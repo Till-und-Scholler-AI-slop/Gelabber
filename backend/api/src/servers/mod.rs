@@ -19,6 +19,7 @@ pub mod flags;
 pub mod icon;
 pub mod invite;
 pub mod joins;
+pub mod live_preview;
 pub mod membership;
 pub mod moderation;
 pub mod permissions;
@@ -71,6 +72,7 @@ pub fn router() -> Router<AppState> {
         .merge(icon::router())
         .merge(invite::router())
         .merge(joins::router())
+        .merge(live_preview::router())
         .merge(moderation::router())
         .merge(ring::router())
         .merge(roles::router())

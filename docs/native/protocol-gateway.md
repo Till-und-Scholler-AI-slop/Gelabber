@@ -326,7 +326,7 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | op | Exact JSON shape (omitted keys shown in [brackets]) | Notes | Ref |
 |---|---|---|---|
 | `h` | `{"op":"h"}` | heartbeat, reply `h` | `protocol.rs:434-435,858-861` |
-| `ok` | `{"op":"ok","s":"<uuid>",["c":"<uuid>",]"n":4,["ep":"<uuid>",]["v":"0.15.0"]}` | subscribe ack with head seq. `ep` is always present from the subscribe path. `v` (v0.15, GEL-283) is the server's version, so a socket that comes back after an upgrade learns of it; older servers omit it | `protocol.rs:436-444,550-557` |
+| `ok` | `{"op":"ok","s":"<uuid>",["c":"<uuid>",]"n":4,["ep":"<uuid>",]["v":"0.15.0"][,"lp":true]}` | subscribe ack with head seq. `ep` is always present from the subscribe path. `v` (v0.15, GEL-283) is the server's version, so a socket that comes back after an upgrade learns of it; older servers omit it. `lp` (v0.26, GEL-222): the server takes preview images of Lives (§5.2.6); without it clients offer none | `protocol.rs:436-444,550-557` |
 | `e` | `{"op":"e","t":"c","s":"<uuid>",["c":"<uuid>",]"n":7,["ep":"<uuid>",]["i":"<uuid>",]["d":{…},]["r":123]}` | sequenced event, see §4. Key order on the wire: `op,t,s,c,n,ep,i,d,r` | `protocol.rs:445-460,537-548` |
 | `gap` | `{"op":"gap","s":"<uuid>",["ep":"<uuid>",]["c":"<uuid>"]}` | resume impossible / epoch changed → refetch via REST | `protocol.rs:461-468` |
 | `resync` | `{"op":"resync"}` | resubscribe everything, rediscover lists | `protocol.rs:430-431` |
@@ -337,6 +337,7 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | `y` | `{"op":"y","s":"<srv>","c":"<chan>","u":"<user>","on":true[,"st":1]}` | typing; delivered only to sockets subscribed to channel topic `c`. `st` (v0.23, GEL-81): the typist's style, `1` pulse, `2` still; absent for the default dots, on a stop and from older servers; an unknown value is the default | `protocol.rs:509-511`, `hub/fanout.rs:206-221` |
 | `pin` | `{"op":"pin","s":"<srv-or-dm>","c":"<chan>","m":"<message>","on":true}` | v0.24 (GEL-116): message `m` was pinned in `c`, or with `on: false` its pin was taken away → refetch `GET /api/channels/{c}/pins` if `c` is open. To the subscribers of channel topic `c`, for DMs `s == c`. It has no `n` and is not replayed: refetch also after a gap, a `resync` and a new connection, and when a pinned message is edited or deleted. A sender-only message (GEL-21) sends none. Older clients ignore it | `protocol.rs` (`ServerFrame::Pin`, `LiveFrame::Pin`), `messages/pins.rs` |
 | `vst` | `{"op":"vst","s":"<srv>","c":"<voiceChan>"[,"text":"Raid 🎮"]}` | v0.25 (GEL-162): the status of voice channel `c` is now `text`, without it none. To the sockets that get `c`'s `sig` frames. v0.24 clients ignore the op | `fanout.rs` (`deliver_voice`) |
+| `lp` | `{"op":"lp","s":"<srv>","c":"<voiceChan>","u":"<owner>"[,"n":1766000000000]}` | v0.26 (GEL-222): the Live of `u` in `c` has a new preview image, or without `n` none any more (§5.2.6). To the sockets that get `c`'s `sig` frames; not replayed. Older clients ignore it | `fanout.rs` (`deliver_voice`) |
 | `ns` | `{"op":"ns"}` | notification settings changed on some device, or (v0.21, GEL-203) the default level of one of the account's servers changed → refetch them and the unread rows | `protocol.rs:512-515` |
 | `rd` | `{"op":"rd","d":[ReadSync,…]}` | read positions moved on another device | `protocol.rs:516-534` |
 | `pm` | `{"op":"pm","m":"dnd","u":"2026-11-15T18:30:00Z"}` | the account's manual presence (#590) changed on some device (`PUT /api/me/presence`) or ran out → show `m` (`auto` \| `idle` \| `dnd` \| `invisible`) until `u` (absent: until changed). Servers older than v0.11 never send it; older clients ignore it | `protocol.rs` (`ServerFrame::PresenceMode`, `UserFrame::PresenceMode`), `presence.rs` |
@@ -683,6 +684,31 @@ counted. Out of range, or not in `c`: `bad_request`.
 `seat` is on each snapshot row and each `j`, replayed or live, and is left out
 for someone without one. A v0.24 server sends none: the client then hides
 "Raum" (remove in v0.26). v0.24 clients ignore the field and the kind.
+
+### 5.2.6 Preview images of Lives (v0.26, GEL-222)
+
+Whoever is live may send a still picture of their screen, which the members
+who may join the channel see without joining. `/api/channels/{id}/live-preview`:
+
+| Call | Answer |
+|---|---|
+| `PUT` with the JPEG as the body | `204`. At most 640×640 pixels (`400`) and 100 KiB (`413`), checked on the bytes; `403` without a running Live of the caller in the channel; `429` with `retry_after` less than ten seconds after their last one |
+| `DELETE` | the caller's own picture goes: `204`, also without one |
+| `GET …/{user}` | `200 image/jpeg`, `cache-control: private, no-store`. It needs what joining needs, channel access and `join_voice`, on every request; everyone else, and a Live without a picture, gets `404` |
+
+Redis keeps the newest picture only (`gb:voice:preview:{c}:{u}`), for 120 s
+after it came. It goes at once with the Live: ended, the call left, the
+connection lost or `go_live` taken away. A new Live starts without one.
+
+`lp` says that there is a new picture (`n`, higher each time) or, after a
+`DELETE`, none. It is not sent when a Live ends (`sig` `u` or `l` says so) or
+a picture runs out, and not replayed: a client asks for the picture when it is
+about to show one, again on each `lp` while it shows it, and shows none older
+than 120 s.
+
+The sender sends a picture when the Live starts, then every 60 s, and at once
+after its source was switched. Only where `ok` has `lp`: a v0.25 server has no
+such route (remove in v0.27).
 
 ### 5.3 Client-side roster (server-wide occupancy)
 
