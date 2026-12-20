@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 
 use gelabber_i18n::{auth, shell as texts};
 
-use crate::models::{CsrfResponse, Measure, Restore, SignIn};
+use crate::models::{CHANNEL_FULL, CsrfResponse, Measure, Restore, SignIn};
 use crate::network::{self, NetworkFault};
 
 /// Per REST request, as the web (`REQUEST_TIMEOUT_MS`).
@@ -254,7 +254,7 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 66] = [
+const KNOWN_CODES: [&str; 67] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -321,6 +321,7 @@ const KNOWN_CODES: [&str; 66] = [
     "waiting_period",
     "joins_paused",
     "dms_paused",
+    CHANNEL_FULL,
 ];
 
 /// The copy per error code, as web/src/auth/rules.ts (the auth catalog's
@@ -368,6 +369,7 @@ pub fn error_message(code: &str) -> &'static str {
         "timed_out" => auth::error_timed_out(),
         "waiting_period" => auth::error_waiting_period(),
         "joins_paused" => auth::error_joins_paused(),
+        CHANNEL_FULL => auth::error_channel_full(),
         "dms_paused" => auth::error_dms_paused(),
         "join_request_required" => auth::error_join_request_required(),
         "join_request_declined" => auth::error_join_request_declined(),
@@ -1394,14 +1396,16 @@ fn envelope(status: StatusCode, bytes: &[u8], header_wait: Option<f64>) -> ApiEr
         .get("retry_after")
         .and_then(serde_json::Value::as_f64)
         .or(header_wait);
+    let text = |key: &str| value.get(key).and_then(|v| v.as_str());
     ApiError::Api {
         retry_after,
         status: status.as_u16(),
-        code: value
-            .get("error")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_owned(),
+        code: match (text("error"), text("reason")) {
+            // A full voice channel reads as a code of its own here.
+            (Some("forbidden"), Some(CHANNEL_FULL)) => CHANNEL_FULL,
+            (code, _) => code.unwrap_or(""),
+        }
+        .to_owned(),
         message: value
             .get("message")
             .and_then(|v| v.as_str())

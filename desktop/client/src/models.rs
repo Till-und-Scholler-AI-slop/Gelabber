@@ -1202,6 +1202,22 @@ pub enum ChannelKind {
     Dm,
 }
 
+/// Why a `forbidden` keeps someone out of a voice channel (GEL-158): `reason`
+/// in an API error, `r` in the gateway's `err` frame.
+pub const CHANNEL_FULL: &str = "channel_full";
+
+/// The microphone bitrate people in a voice channel send with (GEL-158).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AudioQuality {
+    High,
+    Music,
+    /// Also a quality this client does not know.
+    #[default]
+    #[serde(other)]
+    Standard,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Channel {
     pub id: Uuid,
@@ -1231,6 +1247,14 @@ pub struct Channel {
     /// The roles of a `send_limited` channel; empty when it is not.
     #[serde(default)]
     pub send_role_ids: Vec<Uuid>,
+    /// How many people may be in a voice channel at once (GEL-158); `None`
+    /// for no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_limit: Option<u8>,
+    /// `None` from a v0.24 server, which has neither this nor `user_limit`
+    /// (remove in v0.26).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_quality: Option<AudioQuality>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1635,6 +1659,11 @@ pub struct ChannelPatch {
     pub category_id: Option<String>,
     #[serde(flatten)]
     pub lists: ChannelLists,
+    /// Voice channels only (GEL-158); 0 lifts the limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_limit: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_quality: Option<AudioQuality>,
 }
 
 /// A channel's two lists as create and update take them: who sees it
@@ -4251,6 +4280,9 @@ pub enum ServerFrame {
     #[serde(rename = "err")]
     Err {
         e: String,
+        /// Why, where `e` alone does not say: [`CHANNEL_FULL`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        r: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         s: Option<Uuid>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

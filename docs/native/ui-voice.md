@@ -298,7 +298,7 @@ Results (computed with the real `stage.ts`):
 
 ### 3.4 Room header / stage bar
 
-Room order, not here: the summary, then the way in (the note about the other channel's call, "Beitreten" and the audio buttons), then the seats and cards, then "Fehlt noch jemand?". The way in comes before the cards so it stays in place however they wrap, beside the chat too (design review F21, GEL-512; native `room_content`). Inside the call, the only place with a stage of pictures, there is no way in to show.
+Room order, not here: the summary, then the way in (the note about the other channel's call, "Beitreten" and the audio buttons), then the seats and cards, then "Fehlt noch jemand?". In a full channel (GEL-158) "Dieser Kanal ist voll." stands in place of "Beitreten" and no free seat shows, unless the person is in it on another device or may moderate members; joining from elsewhere says the same as a toast and leaves a running call alone. The way in comes before the cards so it stays in place however they wrap, beside the chat too (design review F21, GEL-512; native `room_content`). Inside the call, the only place with a stage of pictures, there is no way in to show.
 
 Channel page, not staged (`VoiceRoom.tsx:489-493`): one line `.voice-room-summary` (`room.css:21-26`): margin-top 2, body type 400 14/1.5, muted, wraps anywhere. Text from `roomSummary(others, {here, live})` (`voice/roomSummary.ts:26-38`):
 

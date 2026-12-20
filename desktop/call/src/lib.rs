@@ -36,7 +36,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use gelabber_client::{Client, GatewayEvent, ServerFrame, SigFrame, SigKind, Talk, VoiceRights};
+use gelabber_client::{
+    AudioQuality, Client, GatewayEvent, ServerFrame, SigFrame, SigKind, Talk, VoiceRights,
+};
 use parking_lot::{Mutex, RwLock};
 use uuid::Uuid;
 
@@ -260,6 +262,8 @@ pub struct CallState {
     /// (GEL-84, GEL-92); all outside a call. Without `speak` the call stays
     /// muted.
     pub rights: VoiceRights,
+    /// What the call's channel lets its microphones send (GEL-158).
+    pub audio_quality: AudioQuality,
     pub muted: bool,
     pub deafened: bool,
     /// The microphone choice under deafen: what undeafening returns to, and
@@ -649,6 +653,16 @@ impl Inner {
         })
     }
 
+    /// The audio quality of `channel` (GEL-158), once the server's channels
+    /// are loaded; a v0.24 server names none (remove in v0.26).
+    pub(crate) fn audio_quality_of(&self, server: Uuid, channel: Uuid) -> Option<AudioQuality> {
+        self.client.with_state(|s| {
+            let detail = s.raw_detail(server)?;
+            let channel = detail.channels.iter().find(|c| c.id == channel)?;
+            Some(channel.audio_quality.unwrap_or_default())
+        })
+    }
+
     pub(crate) fn write(&self, change: impl FnOnce(&mut CallState)) {
         let changed = {
             let mut state = self.state.write();
@@ -1019,13 +1033,21 @@ impl Call {
     /// the server's permissions change during the call, e.g. by a role
     /// change, or the channel's "Sprechen" list does (GEL-92); the
     /// interface calls it once per frame.
-    /// A server missing from the list for a moment changes nothing.
+    /// The channel's audio quality (GEL-158) is followed the same way. A
+    /// server missing from the list for a moment changes nothing.
     pub fn follow_rights(&self) {
         let Some((server, channel)) = self.with_state(|s| s.server.zip(s.channel)) else {
             return;
         };
         if let Some(rights) = self.inner.rights_in(server, channel) {
             self.set_rights(rights);
+        }
+        if let Some(quality) = self.inner.audio_quality_of(server, channel)
+            && quality != self.with_state(|s| s.audio_quality)
+        {
+            self.inner.write(|s| s.audio_quality = quality);
+            #[cfg(feature = "media")]
+            media::audio_quality_changed(&self.inner);
         }
     }
 

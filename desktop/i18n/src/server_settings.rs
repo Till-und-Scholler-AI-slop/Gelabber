@@ -525,6 +525,8 @@ crate::strings! {
     audit_field_roles = "Rollen" | "Roles";
     audit_field_send_roles = "Rollen, die schreiben dürfen" | "Roles that may write";
     audit_field_category = "Kategorie" | "Category";
+    audit_field_user_limit = "Benutzerlimit" | "User limit";
+    audit_field_audio_quality = "Audioqualität" | "Audio quality";
     audit_field_members = "Mitglieder" | "Members";
     audit_field_listed = "Im Verzeichnis" | "In the directory";
     audit_field_description = "Beschreibung" | "Description";

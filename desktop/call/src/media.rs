@@ -17,7 +17,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use gelabber_client::{Client, GatewayEvent, ServerFrame, SigFrame, SigKind, VoiceRights};
+use gelabber_client::{
+    AudioQuality, CHANNEL_FULL, Client, GatewayEvent, ServerFrame, SigFrame, SigKind, VoiceRights,
+};
 use gelabber_media_core as core;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -214,6 +216,7 @@ pub(crate) fn join(
             server: Some(server),
             channel: Some(channel),
             rights,
+            audio_quality: inner.audio_quality_of(server, channel).unwrap_or_default(),
             muted,
             deafened,
             pre_deafen_muted,
@@ -433,6 +436,13 @@ pub(crate) fn rights_changed(
     if (after.speak && !before.speak) || (after.camera && !before.camera) {
         let generation = session.seats.load(Ordering::Acquire);
         session.schedule_rebuild(generation);
+    }
+}
+
+/// The running senders at the quality the call's channel has now (GEL-158).
+pub(crate) fn audio_quality_changed(inner: &Arc<Inner>) {
+    if let Some(seat) = inner.media.current().and_then(|session| session.seat()) {
+        spawn(inner, async move { seat.apply_parameters().await });
     }
 }
 
@@ -943,7 +953,10 @@ pub(crate) fn on_gateway(inner: &Arc<Inner>, event: &GatewayEvent) {
     match event {
         GatewayEvent::Ready => session.on_ready(),
         GatewayEvent::Frame(ServerFrame::Sig(sig)) => session.on_sig(sig),
-        GatewayEvent::Frame(ServerFrame::Err { e, s, c }) => session.on_gateway_error(e, *s, *c),
+        GatewayEvent::Frame(ServerFrame::Err { e, r, s, c }) => {
+            // The reason is a code of its own, with its own sentence.
+            session.on_gateway_error(r.as_deref().unwrap_or(e), *s, *c)
+        }
         _ => {}
     }
 }
@@ -2580,7 +2593,12 @@ impl Session {
         if awaiting_join
             && matches!(
                 code,
-                "forbidden" | "not_found" | "bad_request" | "timed_out" | "waiting_period"
+                "forbidden"
+                    | "not_found"
+                    | "bad_request"
+                    | "timed_out"
+                    | "waiting_period"
+                    | CHANNEL_FULL
             )
         {
             let current = inner.media.session.lock().take();
@@ -3831,7 +3849,12 @@ impl Seat {
         }
         let mut options = json!({
             "codec": mime,
-            "codecOptions": logic::codec_options(kind, settings.processing_mode, settings.economy_mode),
+            "codecOptions": logic::codec_options(
+                kind,
+                settings.processing_mode,
+                settings.economy_mode,
+                self.audio_quality(),
+            ),
             "appData": app,
         });
         if kind.video()
@@ -3997,16 +4020,26 @@ impl Seat {
                 (kind == Kind::S).then(|| logic::ScreenMode::from_sharp(settings.keep_text_sharp));
             logic::video_parameters(&current, profile, width, height, share, mode)
         } else {
-            let bitrate = match (settings.economy_mode, kind) {
-                (true, Kind::Sa) => Some(128_000),
-                (true, _) => Some(64_000),
-                _ => None,
-            };
+            let bitrate = logic::audio_bitrate(
+                kind,
+                settings.processing_mode,
+                settings.economy_mode,
+                self.audio_quality(),
+            );
             logic::audio_parameters(&current, bitrate)
         };
         if let Err(e) = producer.set_parameters(&parameters) {
             tracing::debug!("sender parameters {kind:?}: {e}");
         }
+    }
+
+    /// The audio quality of the call's channel (GEL-158).
+    fn audio_quality(&self) -> AudioQuality {
+        self.session
+            .upgrade()
+            .and_then(|session| session.inner())
+            .map(|inner| inner.read(|s| s.audio_quality))
+            .unwrap_or_default()
     }
 
     fn video_profiles(&self, settings: &CallSettings) -> Vec<(Kind, logic::StreamProfile)> {
@@ -4938,6 +4971,7 @@ mod tests {
         // Another server's frame: the call stays.
         let other = GatewayEvent::Frame(ServerFrame::Err {
             e: "kicked".into(),
+            r: None,
             s: Some(Uuid::new_v4()),
             c: None,
         });
@@ -4951,6 +4985,7 @@ mod tests {
         }
         let kicked = GatewayEvent::Frame(ServerFrame::Err {
             e: "kicked".into(),
+            r: None,
             s: Some(session.server),
             c: None,
         });
@@ -4972,6 +5007,7 @@ mod tests {
         session.st.lock().awaiting_join = true;
         call.on_gateway(&GatewayEvent::Frame(ServerFrame::Err {
             e: "timed_out".into(),
+            r: None,
             s: Some(session.server),
             c: Some(session.channel),
         }));
@@ -4981,6 +5017,23 @@ mod tests {
             call.take_notices(),
             ["Du hast in diesem Server eine Auszeit."]
         );
+    }
+
+    /// GEL-158: the channel filled up while the join was on its way.
+    #[test]
+    fn a_join_refused_for_a_full_channel_ends_the_call() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let call = offline();
+        let session = session(&call);
+        session.st.lock().awaiting_join = true;
+        call.on_gateway(&GatewayEvent::Frame(ServerFrame::Err {
+            e: "forbidden".into(),
+            r: Some("channel_full".into()),
+            s: Some(session.server),
+            c: Some(session.channel),
+        }));
+        assert!(call.inner.media.current().is_none());
+        assert_eq!(call.take_notices(), ["Dieser Kanal ist voll."]);
     }
 
     /// GEL-157: the gateway refuses the join for a new member's waiting
@@ -4993,6 +5046,7 @@ mod tests {
         session.st.lock().awaiting_join = true;
         call.on_gateway(&GatewayEvent::Frame(ServerFrame::Err {
             e: "waiting_period".into(),
+            r: None,
             s: Some(session.server),
             c: Some(session.channel),
         }));

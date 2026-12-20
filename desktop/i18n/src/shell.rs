@@ -239,6 +239,8 @@ crate::strings! {
     participant_speaking = "spricht" | "speaking";
 
     channel_draft = "Entwurf" | "Draft";
+    /// A voice channel at its user limit (GEL-158).
+    channel_full = "Voll" | "Full";
 
     rail_add_server = "Server hinzufügen" | "Add server";
     rail_dms = "Direktnachrichten" | "Direct messages";
@@ -459,6 +461,22 @@ pub fn category_create_channel_label(name: &str) -> String {
     match get() {
         Locale::De => format!("Kanal in „{name}“ erstellen"),
         Locale::En => format!("Create channel in “{name}”"),
+    }
+}
+
+/// How full a voice channel with a user limit is, read out (GEL-158).
+pub fn channel_seats(people: usize, limit: u8) -> String {
+    match get() {
+        Locale::De => format!("{people} von {limit} Plätzen belegt"),
+        Locale::En => format!("{people} of {limit} places taken"),
+    }
+}
+
+/// [`channel_seats`] once nobody else fits in.
+pub fn channel_seats_full(people: usize, limit: u8) -> String {
+    match get() {
+        Locale::De => format!("Voll, {people} von {limit} Plätzen belegt"),
+        Locale::En => format!("Full, {people} of {limit} places taken"),
     }
 }
 

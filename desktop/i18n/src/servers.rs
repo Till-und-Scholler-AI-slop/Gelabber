@@ -48,6 +48,21 @@ crate::strings! {
     channel_kind_voice_hint = "Reden, Kamera, Live" | "Talk, camera, Live";
     channel_category_label = "Kategorie" | "Category";
     channel_no_category = "Ohne Kategorie" | "No category";
+    channel_user_limit_label = "Benutzerlimit" | "User limit";
+    channel_user_limit_none = "Kein Limit" | "No limit";
+    channel_user_limit_hint = "1 bis 99 Personen, leer für kein Limit. Wer Mitglieder moderieren darf, kommt immer hinein."
+        | "1 to 99 people, empty for no limit. Whoever may moderate members always gets in.";
+    channel_user_limit_invalid = "Gib eine Zahl von 1 bis 99 ein oder lass das Feld leer."
+        | "Enter a number from 1 to 99 or leave the field empty.";
+    channel_quality_label = "Audioqualität" | "Audio quality";
+    channel_quality_standard = "Standard" | "Standard";
+    channel_quality_high = "Hoch" | "High";
+    channel_quality_music = "Musik" | "Music";
+    channel_quality_hint_standard = "Sprache mit bis zu 128 kbit/s." | "Voice at up to 128 kbit/s.";
+    channel_quality_hint_high = "Sprache mit bis zu 192 kbit/s. Braucht mehr Bandbreite."
+        | "Voice at up to 192 kbit/s. Needs more bandwidth.";
+    channel_quality_hint_music = "Sprache mit bis zu 256 kbit/s. Braucht am meisten Bandbreite. Stereo sendet, wer in den eigenen Spracheinstellungen „Original / Musik“ wählt."
+        | "Voice at up to 256 kbit/s. Needs the most bandwidth. Stereo is sent by those who choose “Original / Music” in their own voice settings.";
     channel_access_label = "Zugriff" | "Access";
     channel_access_hint = "Nur diese Rollen sehen den Kanal. Mit „Alle Mitglieder“ sieht ihn jeder auf dem Server."
         | "Only these roles see the channel. With “All members” everyone on the server sees it.";

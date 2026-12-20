@@ -220,7 +220,7 @@ impl Client {
                     self.load_pins(c);
                 }
             }
-            ServerFrame::Err { e, s, c } => {
+            ServerFrame::Err { e, s, c, .. } => {
                 self.write(|st| st.gateway_error = Some((e.clone(), s, c)));
                 match (e.as_str(), s, c) {
                     ("kicked", Some(server), _) => self.removed_from(server, false),

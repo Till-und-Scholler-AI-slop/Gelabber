@@ -114,7 +114,7 @@ pub fn ask(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
 
 /// [`ask`] without the preview's refusal. During one's own timeout
 /// (GEL-113) or waiting period (GEL-157) in the server it says until when
-/// instead of joining. A "Trotzdem beitreten" comes back here.
+/// instead of joining, and of a full channel (GEL-158) that it is. A "Trotzdem beitreten" comes back here.
 pub(super) fn offer(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
     let now = app.client.http().server_now();
     let hold = app.client.with_state(|s| {
@@ -123,6 +123,14 @@ pub(super) fn offer(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
     });
     if let Some(hold) = hold {
         app.toasts.error(crate::timeout::sentence(hold, now));
+        return false;
+    }
+    // A full channel (GEL-158) says so; a running call stays where it is.
+    if app
+        .client
+        .with_state(|s| s.kept_out(join.server, join.channel))
+    {
+        app.toasts.error(gelabber_i18n::auth::error_channel_full());
         return false;
     }
     let (account, blocked) = app.client.with_state(|s| {
@@ -338,6 +346,9 @@ pub struct Room {
     /// A preview of the server as a role runs (GEL-110): not `allowed`,
     /// and the page says why.
     pub preview: bool,
+    /// At its user limit for this account (GEL-158): not `allowed`, and the
+    /// page says so.
+    pub full: bool,
     pub can_live: bool,
     /// `create_invites`: an empty room asks for company (GEL-327).
     pub may_invite: bool,
@@ -397,7 +408,8 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
     let elsewhere = current.is_some() && !here;
     let elsewhere_name = current.and_then(|(_, ch)| s.channel(ch).map(|c| c.name.clone()));
     let view = s.server(server);
-    let allowed = may_join(s, server);
+    let may_join = may_join(s, server);
+    let full = may_join && !here && s.kept_out(server, channel);
     let can_live = view.is_none_or(|v| v.can(Permission::GoLive));
     let may_invite = view.is_some_and(|v| v.may_invite());
     let live_order: Vec<Uuid> = s
@@ -424,7 +436,8 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
         here,
         elsewhere,
         elsewhere_name,
-        allowed,
+        allowed: may_join && !full,
+        full,
         preview: s.previewing(server),
         can_live,
         may_invite,

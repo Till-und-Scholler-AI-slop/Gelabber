@@ -40,8 +40,9 @@ pub use models::*;
 pub use network::NetworkFault;
 pub use preview::{Preview, preview_detail};
 pub use store::{
-    AccountClosed, ChannelMessages, Notice, OpState, OutgoingFile, PendingMessage, SendError,
-    SendStatus, Session, SessionEnd, State, StoredSend, Undo, View, VoiceOccupant, VoiceSelf,
+    AccountClosed, ChannelMessages, Notice, Occupancy, OpState, OutgoingFile, PendingMessage,
+    SendError, SendStatus, Session, SessionEnd, State, StoredSend, Undo, View, VoiceOccupant,
+    VoiceSelf,
 };
 pub use voice::Voice;
 

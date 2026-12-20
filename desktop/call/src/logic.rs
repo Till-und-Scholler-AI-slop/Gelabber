@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+use gelabber_client::AudioQuality;
 use gelabber_i18n::call as texts;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -356,25 +357,47 @@ pub fn noise_filter_levels(levels: &Value) -> Option<crate::NoiseFilterLevels> {
     })
 }
 
+/// What a microphone or a Live's sound sends at most, in bit/s: the codec
+/// is produced with it and the running sender follows it. Economy mode caps
+/// lower than the channel's audio quality (GEL-158); "Original / Musik"
+/// sends its own rate everywhere.
+pub fn audio_bitrate(
+    kind: Kind,
+    mode: ProcessingMode,
+    economy: bool,
+    quality: AudioQuality,
+) -> u64 {
+    match (economy, kind == Kind::Sa) {
+        (true, true) => 128_000,
+        (true, false) => 64_000,
+        (false, true) => 510_000,
+        (false, false) if mode == ProcessingMode::Original => 510_000,
+        (false, false) => match quality {
+            AudioQuality::Standard => 128_000,
+            AudioQuality::High => 192_000,
+            AudioQuality::Music => 256_000,
+        },
+    }
+}
+
 /// Opus options for a microphone or a Live's sound (`codecOptionsFor`);
 /// video gets the start estimate only.
-pub fn codec_options(kind: Kind, mode: ProcessingMode, economy: bool) -> Value {
+pub fn codec_options(
+    kind: Kind,
+    mode: ProcessingMode,
+    economy: bool,
+    quality: AudioQuality,
+) -> Value {
     match kind {
         Kind::V | Kind::S => json!({ "videoGoogleStartBitrate": VIDEO_START_BITRATE_KBPS }),
         Kind::A | Kind::Sa => {
             let source = kind == Kind::Sa;
             let original = mode == ProcessingMode::Original;
-            let bitrate = match (economy, source) {
-                (true, true) => 128_000,
-                (true, false) => 64_000,
-                (false, _) if source || original => 510_000,
-                (false, _) => 128_000,
-            };
             json!({
                 "opusFec": true,
                 "opusDtx": !source && !original,
                 "opusStereo": source || original,
-                "opusMaxAverageBitrate": bitrate,
+                "opusMaxAverageBitrate": audio_bitrate(kind, mode, economy, quality),
             })
         }
     }
@@ -693,7 +716,7 @@ pub fn video_parameters(
 }
 
 /// Audio senders go first on a full uplink.
-pub fn audio_parameters(current: &Value, bitrate: Option<u64>) -> Value {
+pub fn audio_parameters(current: &Value, bitrate: u64) -> Value {
     let encodings: Vec<Value> = current["encodings"]
         .as_array()
         .cloned()
@@ -704,9 +727,7 @@ pub fn audio_parameters(current: &Value, bitrate: Option<u64>) -> Value {
             if e.get("networkPriority").is_some() {
                 e["networkPriority"] = "high".into();
             }
-            if let Some(bitrate) = bitrate {
-                e["maxBitrate"] = bitrate.into();
-            }
+            e["maxBitrate"] = bitrate.into();
             e
         })
         .collect();
@@ -1809,24 +1830,77 @@ mod tests {
 
     #[test]
     fn opus_options_follow_the_mode() {
-        let mic = codec_options(Kind::A, ProcessingMode::Enhanced, false);
+        let mic = codec_options(
+            Kind::A,
+            ProcessingMode::Enhanced,
+            false,
+            AudioQuality::Standard,
+        );
         assert_eq!(mic["opusDtx"], true);
         assert_eq!(mic["opusStereo"], false);
         assert_eq!(mic["opusMaxAverageBitrate"], 128_000);
-        let music = codec_options(Kind::A, ProcessingMode::Original, false);
+        let music = codec_options(
+            Kind::A,
+            ProcessingMode::Original,
+            false,
+            AudioQuality::Standard,
+        );
         assert_eq!(music["opusDtx"], false);
         assert_eq!(music["opusStereo"], true);
         assert_eq!(music["opusMaxAverageBitrate"], 510_000);
-        let live = codec_options(Kind::Sa, ProcessingMode::Enhanced, true);
+        let live = codec_options(
+            Kind::Sa,
+            ProcessingMode::Enhanced,
+            true,
+            AudioQuality::Standard,
+        );
         assert_eq!(live["opusMaxAverageBitrate"], 128_000);
         assert_eq!(live["opusStereo"], true);
         assert_eq!(
-            codec_options(Kind::A, ProcessingMode::Browser, true)["opusMaxAverageBitrate"],
+            codec_options(
+                Kind::A,
+                ProcessingMode::Browser,
+                true,
+                AudioQuality::Standard
+            )["opusMaxAverageBitrate"],
             64_000
         );
         assert_eq!(
-            codec_options(Kind::V, ProcessingMode::Enhanced, false)["videoGoogleStartBitrate"],
+            codec_options(
+                Kind::V,
+                ProcessingMode::Enhanced,
+                false,
+                AudioQuality::Standard
+            )["videoGoogleStartBitrate"],
             5000
+        );
+    }
+
+    /// GEL-158: the channel's audio quality, as settings.test.ts.
+    #[test]
+    fn a_microphone_sends_at_the_channels_audio_quality() {
+        use AudioQuality::{High, Music, Standard};
+        let sent = |mode, economy| {
+            [Standard, High, Music].map(|quality| {
+                let rate = audio_bitrate(Kind::A, mode, economy, quality);
+                let options = codec_options(Kind::A, mode, economy, quality);
+                assert_eq!(options["opusMaxAverageBitrate"], rate);
+                assert_eq!(options["opusStereo"], mode == ProcessingMode::Original);
+                rate
+            })
+        };
+        assert_eq!(
+            sent(ProcessingMode::Enhanced, false),
+            [128_000, 192_000, 256_000]
+        );
+        assert_eq!(sent(ProcessingMode::Original, false), [510_000; 3]);
+        // Economy mode caps lower, whatever the channel allows.
+        assert_eq!(sent(ProcessingMode::Enhanced, true), [64_000; 3]);
+        assert_eq!(sent(ProcessingMode::Original, true), [64_000; 3]);
+        // A Live's sound is no microphone.
+        assert_eq!(
+            audio_bitrate(Kind::Sa, ProcessingMode::Enhanced, false, High),
+            510_000
         );
     }
 
@@ -1902,7 +1976,7 @@ mod tests {
         assert_eq!(out["encodings"][0]["maxFramerate"], 30);
         assert_eq!(out["encodings"][2]["networkPriority"], "low");
         assert!(out["encodings"][0].get("networkPriority").is_none());
-        let audio = audio_parameters(&json!({"encodings": [{}]}), Some(64_000));
+        let audio = audio_parameters(&json!({"encodings": [{}]}), 64_000);
         assert_eq!(audio["encodings"][0]["priority"], "high");
         assert_eq!(audio["encodings"][0]["maxBitrate"], 64_000);
     }
@@ -2818,8 +2892,18 @@ mod tests {
             GateMode::Auto
         );
         assert_eq!(
-            codec_options(Kind::A, ProcessingMode::Strong, false),
-            codec_options(Kind::A, ProcessingMode::Enhanced, false)
+            codec_options(
+                Kind::A,
+                ProcessingMode::Strong,
+                false,
+                AudioQuality::Standard
+            ),
+            codec_options(
+                Kind::A,
+                ProcessingMode::Enhanced,
+                false,
+                AudioQuality::Standard
+            )
         );
         assert_eq!(
             microphone_options(ProcessingMode::Strong, true, true, true, 1.0, json!(null))["processingMode"],

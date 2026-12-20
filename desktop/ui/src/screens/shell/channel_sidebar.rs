@@ -4,7 +4,9 @@
 //! each voice room.
 
 use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
-use gelabber_client::{Category, Channel, ChannelKind, Permission, SettingScope, VoiceOccupant};
+use gelabber_client::{
+    Category, Channel, ChannelKind, Occupancy, Permission, SettingScope, VoiceOccupant,
+};
 use gelabber_i18n::{servers, shell};
 use uuid::Uuid;
 
@@ -762,13 +764,16 @@ pub(super) fn focus_link_from_actions(ctx: &egui::Context, channel: Uuid) {
 struct Marks {
     mention: bool,
     live: bool,
+    /// How full a voice channel with a user limit is (GEL-158).
+    seats: bool,
     draft: bool,
     lock: bool,
 }
 
 /// `trailingMarks` (channelRowMarks.ts): two marks at most, in this order
 /// (design review F25, GEL-512). The unread "@" and the Live say what
-/// happens now, a draft is the user's own, the lock never changes.
+/// happens now, a draft is the user's own, the lock never changes. How full
+/// a voice channel is always shows and takes the room of one.
 fn trailing_marks(has: Marks) -> Marks {
     let mut room = 2;
     let mut take = |wanted: bool| {
@@ -780,10 +785,12 @@ fn trailing_marks(has: Marks) -> Marks {
     };
     let mention = take(has.mention);
     let live = take(has.live);
+    take(has.seats);
     let draft = take(has.draft);
     Marks {
         mention,
         live,
+        seats: has.seats,
         draft,
         lock: take(has.lock),
     }
@@ -825,7 +832,7 @@ fn channel_row(
     }
     let menu_open = row_menu::is_open_for(ui.ctx(), ch.id);
     let own = session::own_seat(app, server).map(|(c, _, _)| c);
-    let (badge, muted, bell, in_voice, live) = app.client.with_state(|s| {
+    let (badge, muted, bell, in_voice, live, occupancy) = app.client.with_state(|s| {
         let read = s.read.get(&ch.id);
         let muted = read.is_some_and(|r| r.is_muted(now));
         (
@@ -847,8 +854,10 @@ fn channel_row(
                 .get(&server)
                 .and_then(|l| l.get(&ch.id))
                 .is_some_and(|users| !users.is_empty()),
+            s.occupancy(server, ch.id).filter(|_| voice),
         )
     });
+    let full = occupancy.is_some_and(Occupancy::is_full);
     let hovered = response.hovered();
     let fill = if active {
         c.selected
@@ -907,8 +916,10 @@ fn channel_row(
     let marks = trailing_marks(Marks {
         mention: badge.count > 0,
         live: live && voice,
+        seats: occupancy.is_some(),
         draft,
-        lock: ch.limited,
+        // One lock a row: that of a full channel goes before.
+        lock: ch.limited && !full,
     });
     // The LIVE chip sits at the end of the link, the "@" of an unread
     // mention (a server channel counts nothing else) before it.
@@ -929,6 +940,28 @@ fn channel_row(
         let count = badge.count.min(i64::from(u32::MAX)) as u32;
         let r = mention_badge(&painter, ui, pos2(right, row.center().y + 9.0), count, None);
         name_right = r.left() - 10.0;
+    }
+    if let Some(Occupancy { people, limit }) = occupancy {
+        // `.channel-row-seats`: "3/5", behind a lock once the channel is full.
+        let count = Block::single(ui, &format!("{people}/{limit}"), text::META, c.muted);
+        let icon = if full { 12.0 + 4.0 } else { 0.0 };
+        let seats = Rect::from_min_max(
+            pos2(name_right - count.width() - icon, row.center().y - 8.0),
+            pos2(name_right, row.center().y + 8.0),
+        );
+        if full {
+            let at = pos2(seats.left(), row.center().y - 6.0);
+            icons::paint(&painter, Icon::Lock, at, 12.0, c.muted);
+        }
+        paint_mid(&painter, &count, seats.left() + icon, row.center().y);
+        let said = if full {
+            shell::channel_seats_full(people, limit)
+        } else {
+            shell::channel_seats(people, limit)
+        };
+        let mark = ui.interact(seats, link_id.with("seats"), egui::Sense::hover());
+        crate::widgets::announce(&mark, egui::Role::Label, &said);
+        name_right = seats.left() - 10.0;
     }
     if let Some(tip) = &bell {
         name_right = common::row_bell(ui, &painter, &response, tip, name_right) - 10.0;
@@ -989,10 +1022,15 @@ fn channel_row(
     let name = line(ui, &ch.name, style, name_color, name_right - name_left);
     paint_mid(&painter, &name, name_left, row.center().y);
     common::focus_visible(ui, &response, row, theme.radius.md);
-    if in_voice {
-        response
-            .clone()
-            .on_hover_text(shell::channel_connected(&ch.name));
+    let title: Vec<String> = [
+        in_voice.then(|| shell::channel_connected(&ch.name)),
+        full.then(|| shell::channel_full().to_owned()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !title.is_empty() {
+        response.clone().on_hover_text(title.join(" · "));
     }
 
     if let Some(actions) = actions {
@@ -1615,6 +1653,7 @@ mod tests {
         let all = Marks {
             mention: true,
             live: true,
+            seats: false,
             draft: true,
             lock: true,
         };
@@ -1645,6 +1684,20 @@ mod tests {
             ..Marks::default()
         };
         assert_eq!(trailing_marks(locked), locked);
+        // How full the channel is takes the room of one (GEL-158).
+        let limited = Marks {
+            seats: true,
+            draft: true,
+            lock: true,
+            ..Marks::default()
+        };
+        assert_eq!(
+            trailing_marks(limited),
+            Marks {
+                lock: false,
+                ..limited
+            }
+        );
     }
 
     /// Design review F6: a muted text channel is dimmed, a muted voice
@@ -2125,6 +2178,50 @@ mod tests {
         assert_eq!(locks(&harness), 2);
     }
 
+    /// GEL-158: the row of a voice channel with a user limit counts the
+    /// people in it; once it is full, "Voll" is read out with the count.
+    #[test]
+    fn a_limited_voice_channel_shows_how_full_it_is() {
+        use crate::app::testkit::{
+            ALLGEMEIN, FakeApi, HOME, LENA, launcher, wait_for_label, workspace,
+        };
+        use crate::platform::paths::testing::TempConfig;
+        use egui_kittest::kittest::Queryable;
+        use serde_json::json;
+
+        const LOUNGE: &str = "00000000-0000-4000-8000-0000000000c2";
+        const MAX: &str = "00000000-0000-4000-8000-0000000000a9";
+        let _config = TempConfig::new("sidebar-user-limit");
+        let api = FakeApi::with_gateway(true, |method, path, _| {
+            let mut reply = workspace(method, path)?;
+            if (method, path) == ("GET", format!("/servers/{HOME}").as_str()) {
+                for ch in reply.body["channels"].as_array_mut().expect("channels") {
+                    if ch["id"] == LOUNGE {
+                        ch["user_limit"] = json!(2);
+                        ch["audio_quality"] = json!("standard");
+                    }
+                }
+            }
+            Some(reply)
+        });
+        let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut h, "0 von 2 Plätzen belegt");
+        let seats = |snap: serde_json::Value| {
+            api.gateway
+                .push(json!({"op": "sig", "t": "r", "s": HOME, "snap": snap}));
+        };
+        seats(json!([{"u": MAX, "c": LOUNGE}]));
+        wait_for_label(&mut h, "1 von 2 Plätzen belegt");
+        seats(json!([{"u": MAX, "c": LOUNGE}, {"u": LENA, "c": LOUNGE}]));
+        wait_for_label(&mut h, "Voll, 2 von 2 Plätzen belegt");
+        assert!(
+            h.get_by_label("Voll, 2 von 2 Plätzen belegt")
+                .rect()
+                .width()
+                > 0.0
+        );
+    }
+
     /// Design review F25 (GEL-512): spiele, limited to roles, with an
     /// unread mention and a draft, draws the "@" and the pencil after its
     /// name; its lock is not drawn but still read out.
@@ -2592,6 +2689,39 @@ mod tests {
             press_at(&mut h, at);
             press_at(&mut h, at);
             wait_for_label(&mut h, "Du kannst in 10 Minuten schreiben.");
+            wait_until_idle(&mut h);
+            assert_eq!(call(&mut h).join_attempts(), 0);
+        }
+
+        /// GEL-158: a full channel says so instead of joining.
+        #[test]
+        fn a_full_channel_refuses_the_join() {
+            use serde_json::json;
+            let _config = TempConfig::new("sidebar-join-full");
+            let api = FakeApi::with_gateway(true, |method, path, body| {
+                let mut reply = as_member(&["join_voice"])(method, path, body)?;
+                if path == format!("/servers/{HOME}") {
+                    for ch in reply.body["channels"].as_array_mut().expect("channels") {
+                        if ch["id"] == VOICE {
+                            ch["user_limit"] = json!(1);
+                        }
+                    }
+                }
+                Some(reply)
+            });
+            let mut h = open(&api);
+            api.gateway
+                .push(json!({"op": "sig", "t": "r", "s": HOME, "snap": [
+                    {"u": "00000000-0000-4000-8000-0000000000a9", "c": VOICE}
+                ]}));
+            wait_for_label(&mut h, "Voll, 1 von 1 Plätzen belegt");
+            let at = row(&h).center();
+            press_at(&mut h, at);
+            press_at(&mut h, at);
+            // On the page the first click opened, and as the join's answer.
+            crate::app::testkit::wait_until(&mut h, "both to say so", |h| {
+                h.query_all_by_label("Dieser Kanal ist voll.").count() == 2
+            });
             wait_until_idle(&mut h);
             assert_eq!(call(&mut h).join_attempts(), 0);
         }
