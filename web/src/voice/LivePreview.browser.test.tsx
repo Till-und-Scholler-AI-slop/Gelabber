@@ -1,7 +1,15 @@
 // Where the preview image of a Live shows to someone who has not joined
 // (GEL-222): the channel list, the header of text channels, the overview.
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
@@ -46,12 +54,17 @@ const server = (permissions: Permission[] = ["join_voice"]) =>
     channels: [{ id: "sofa", name: "Sofa", kind: "voice" }],
   }) as unknown as ServerDetail;
 
-/** A picture of this width, to tell one from another. */
-async function picture(width: number): Promise<Blob> {
-  const canvas = new OffscreenCanvas(width, 9);
-  canvas.getContext("2d")!.fillRect(0, 0, width, 9);
-  return canvas.convertToBlob({ type: "image/jpeg" });
-}
+/** Pictures by their width, which tells one from another. Made before the
+ * tests: Chromium encodes a canvas when the page is idle, on a busy one only
+ * after a second, as long as `expect.poll` waits. */
+const pictures = new Map<number, Blob>();
+beforeAll(async () => {
+  for (const width of [16, 32]) {
+    const canvas = new OffscreenCanvas(width, 9);
+    canvas.getContext("2d")!.fillRect(0, 0, width, 9);
+    pictures.set(width, await canvas.convertToBlob({ type: "image/jpeg" }));
+  }
+});
 
 /** What the server has; null for none. */
 let current: number | null = null;
@@ -71,7 +84,7 @@ beforeEach(() => {
     asked(`${init?.method ?? "GET"} ${String(input)}`);
     return current === null
       ? Response.json({ error: "not_found" }, { status: 404 })
-      : new Response(await picture(current));
+      : new Response(pictures.get(current));
   });
   useSession.setState({ user: { id: "lena", name: "Lena" } as never });
   reportLivePreviews(true);
