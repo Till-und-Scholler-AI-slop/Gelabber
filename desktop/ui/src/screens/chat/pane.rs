@@ -1034,7 +1034,7 @@ pub fn show(ui: &mut Ui, rect: Rect, input: &ListInput, pane: &mut PaneState) ->
     }
     // PageUp and PageDown on the first or last message still scroll the
     // list.
-    let typing_somewhere = ui.memory(|m| m.focused().is_some()) && !keys.in_list
+    let typing_somewhere = !crate::screens::voice::zoom::keyboard_free(ui.ctx()) && !keys.in_list
         || crate::widgets::modal::any_open(ui.ctx());
     if !typing_somewhere
         && let Some(offset) = ui.input(|i| key_scroll(i, pane.offset, max_offset, viewport))

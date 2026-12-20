@@ -1066,7 +1066,7 @@ fn push_to_talk(ui: &Ui, app: &AppCtx, active: bool) {
     let p = prefs::get(ui.ctx());
     let target = window_key(&p.ptt_key, &p.ptt_key_label);
     // Read outside `input`: the context's lock is not reentrant.
-    let typing = ui.ctx().egui_wants_keyboard_input();
+    let typing = !super::zoom::keyboard_free(ui.ctx());
     let hold_was: Hold = ui.ctx().data(|d| d.get_temp(place_id)).unwrap_or_default();
     let (held, hold) = ui.input(|i| match p.ptt_key.as_str() {
         "Mouse4" => (

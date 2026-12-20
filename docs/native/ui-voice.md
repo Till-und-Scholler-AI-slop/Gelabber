@@ -505,6 +505,19 @@ WatchStrip: absolute, centred horizontally, bottom 16; flex gap 8; max-width 100
 | `Nicht mehr zuschauen` | button min-height 36, padding 0 12, radius 5, bg `rgba(255,255,255,.12)` (hover .2), 500 13px, gap 6, EyeOff 16 |
 | `Vollbild beenden` | same button, Collapse 16 |
 
+#### Zoom in a watched Live (GEL-218; `zoom.ts`, `useLiveZoom.ts`; native `zoom.rs`)
+
+Someone else's watched Live can be zoomed from 100 to 400 % in Fokus, Kino, full screen and a window of its own; cameras, the own Live, small tiles and the floating view cannot. The zoom stays on this device, is not stored, and the server is not asked for another picture. Native asks its own core for a multiple of the tile's size meanwhile, as the core shrinks the picture to the tile.
+
+| Input | Does |
+|---|---|
+| Ctrl or ⌘ + wheel over the picture | 25 % per step towards the pointer; a trackpad's pinch as far as the fingers go |
+| Drag while zoomed | moves the visible part, up to the picture's edges; not a click |
+| `+` `-`, arrows, `0` with the picture focused | zoom, move by a tenth of the tile, whole picture; not with Ctrl, ⌘ or Alt |
+| Two fingers (web) | pinch and move; one finger scrolls the page, in full screen it moves the zoomed picture |
+
+Above 100 % a label at the top left says `200 %` with the button `Ganze Ansicht`; on a tile under 480 px it goes below the actions, in Kino below the way out. Full screen and back keep the zoom, and a new size pulls the visible part inside the edges. It ends with the Live and when another picture comes to the front; a window of its own has its own zoom. A press focuses the picture; push-to-talk, K, C, M, Space and typing into the chat work as without a focus.
+
 ### 4.5 The stage in full screen (GEL-180; `VoiceRoom.tsx` `data-full`; native `page.rs` `full_stage`)
 "Bühne im Vollbild" shows the room's stage in element fullscreen (native: the window in full screen, the stage over all of it): bg `--lr-bg`, padding 16 24, always the Raster with the people row and the left-out line, whatever the view. Tiles have no "Anheften". The WatchStrip of §4.4 lies over it with the channel's name, mute and deafen, the Live sound while a Live is watched, and "Vollbild beenden"; it and the cursor hide after 3 s idle. `M` and `Space` mute, `K` does nothing, Esc or the button leaves, with the focus back on the menu's button. It ends by itself with the last picture. A picture's own full screen opens over it and comes back to it.
 

@@ -114,8 +114,8 @@
 }
 .voice-video-tile:hover > .voice-video-scrim,
 .voice-video-tile:hover > .voice-video-actions,
-.voice-video-tile:focus-within > .voice-video-scrim,
-.voice-video-tile:focus-within > .voice-video-actions,
+.voice-video-tile:is(:has(:focus), :focus-visible) > .voice-video-scrim,
+.voice-video-tile:is(:has(:focus), :focus-visible) > .voice-video-actions,
 .voice-video-tile[data-awake] > .voice-video-scrim,
 .voice-video-tile[data-awake] > .voice-video-actions {
   opacity: 1;
@@ -136,6 +136,73 @@
 .voice-watch-strip input:focus-visible {
   outline: 2px solid var(--lr-focus);
   outline-offset: 2px;
+}
+/* A watched Live that can be zoomed (GEL-218). One finger scrolls the page,
+   two are the picture's; in fullscreen both are. */
+.voice-video-tile[data-zoomable] {
+  touch-action: pan-x pan-y;
+}
+.voice-video-tile[data-zoomable]:is(.voice-video-viewer, :fullscreen) {
+  touch-action: none;
+}
+/* Inside the picture, which can reach the window's edges. */
+.voice-video-tile[data-zoomable]:focus-visible {
+  outline: 2px solid var(--lr-focus);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+.voice-video-tile[data-zoomed] {
+  cursor: grab;
+  user-select: none;
+}
+.voice-video-tile[data-zoomed] > video:active {
+  cursor: grabbing;
+}
+/* Kino hides the pointer with its controls. */
+.voice-room[data-kino]:not([data-awake]) .voice-video-tile[data-zoomed] {
+  cursor: none;
+}
+/* Top left, where neither the name nor a button is. */
+.voice-video-zoom {
+  position: absolute;
+  z-index: 1;
+  top: 10px;
+  left: 10px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding: 2px 2px 2px 10px;
+  border-radius: var(--lr-radius-sm);
+  background: rgb(10 12 13 / 0.82);
+  color: #fff;
+  font: var(--lr-type-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: default;
+}
+.voice-video-zoom > button {
+  height: 100%;
+  padding: 0 8px;
+  border-radius: var(--lr-radius-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+.voice-video-zoom > button:hover {
+  background: rgb(255 255 255 / 0.18);
+}
+/* Under the buttons, where they reach across the tile. */
+.voice-video-zoom[data-narrow] {
+  top: 50px;
+}
+/* Under Kino's way out and the name beside it. */
+.voice-room[data-kino] .voice-video-zoom {
+  top: 68px;
+  left: 16px;
+}
+.voice-video-tile:is(.voice-video-viewer, :fullscreen) > .voice-video-zoom {
+  top: max(16px, var(--lr-safe-top));
+  left: max(16px, var(--lr-safe-left));
 }
 .stream-viewer {
   /* 12px from every edge, more where a notch or home indicator cuts in. */
@@ -322,6 +389,12 @@
   }
   .voice-watch-button {
     justify-content: center;
+  }
+  .voice-video-zoom {
+    height: 44px;
+  }
+  .voice-video-zoom[data-narrow] {
+    top: 60px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

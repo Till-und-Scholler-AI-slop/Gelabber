@@ -327,3 +327,7 @@ mod no_audio;
 // preview (GEL-170).
 #[path = "tests_before_air.rs"]
 mod before_air;
+
+// Zoom and pan inside a watched Live (GEL-218).
+#[path = "tests_zoom.rs"]
+mod zoomed;

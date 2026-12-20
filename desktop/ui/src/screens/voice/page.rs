@@ -23,6 +23,7 @@ use super::session::{self, Person, Picture, Room};
 use super::stage::{self, Kind, KinoKey, PicId, StageRect, StageView, Thumb, View};
 use super::tile::{self, Place};
 use super::video::{self, Fit};
+use super::zoom::{self, Zoom};
 use super::{chips, hint, quick, room_view, summary, watchers};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
@@ -1069,7 +1070,7 @@ pub(super) fn kino_keys(ui: &Ui, kino: bool) {
     let ctx = ui.ctx();
     // A dialog over the page owns the keys: also the quick switcher, the
     // shortcut sheet and the profile (`modalOpen` on the web).
-    if ctx.egui_wants_keyboard_input() || dialog_over(ctx) {
+    if !zoom::keyboard_free(ctx) || dialog_over(ctx) {
         return;
     }
     let ptt = window_ptt(ctx);
@@ -1225,7 +1226,7 @@ fn stage_return_id() -> Id {
 /// (`fullscreenMutes`): not with Strg/Alt/⌘ (Strg+Umschalt+M is the call
 /// bar's), and Space stays a focused button's.
 fn mute_keys(ctx: &egui::Context, app: &AppCtx, room: &Room, state: &gelabber_call::CallState) {
-    let space_free = ctx.memory(|m| m.focused().is_none());
+    let space_free = zoom::keyboard_free(ctx);
     let toggle = ctx.input(|i| {
         let m = i.modifiers;
         !(m.ctrl || m.command || m.mac_cmd || m.alt)
@@ -1264,11 +1265,30 @@ fn fullscreen(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
         .show(&ctx, |ui| {
             let painter = ui.painter().clone();
             painter.rect_filled(screen, 0.0, Color32::BLACK);
+            let zoomable = pic.can_zoom();
+            let mut zoomed = if zoomable {
+                zoom::held(&ctx, pic.id)
+            } else {
+                Zoom::WHOLE
+            };
+            ui.allocate_rect(screen, Sense::hover());
+            let body_id = Id::unique("gelabber-voice-large-view");
+            let takes_keyboard = zoom::takes_keyboard(&ctx, body_id);
+            let body = ui.interact(screen, body_id, zoom::sense(zoomed));
             // A double click on the picture leaves, as it came in.
-            leave |= ui.allocate_rect(screen, Sense::click()).double_clicked();
-            if let Some(frame) = pic.key.and_then(|k| app.call.frame(k)) {
+            leave |= body.double_clicked();
+            let frame = pic.key.and_then(|k| app.call.frame(k));
+            if let Some(frame) = &frame {
+                if zoomable {
+                    if takes_keyboard {
+                        body.request_focus();
+                    }
+                    let whole = video::drawn_rect(screen, frame, Fit::Contain);
+                    zoomed = zoom::interact(ui, &body, whole, zoomed, &pic.label);
+                }
+                let fit = Fit::Zoomed(zoomed);
                 if let Some(key) = pic.key {
-                    video::request_fit(ui, app.call, key, screen, Some(&frame), Fit::Contain, 60);
+                    video::request_fit(ui, app.call, key, screen, Some(frame), fit, 60);
                 }
                 if !pic.own {
                     video::received(ui, screen);
@@ -1277,11 +1297,20 @@ fn fullscreen(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
                     ui,
                     Id::unique(("fullscreen", pic.id.user, pic.id.kind == Kind::Live)),
                     screen,
-                    Arc::clone(&frame),
-                    Fit::Contain,
+                    Arc::clone(frame),
+                    fit,
                     pic.mirror,
                     0.0,
                 );
+            }
+            if zoomable {
+                if frame.is_some() {
+                    zoom::focus_ring(ui, &body, 0.0);
+                    zoom::cursor(ui, &body, zoomed);
+                    let at = screen.min + Vec2::splat(16.0);
+                    zoom::label(ui, &body, at, &mut zoomed);
+                }
+                zoom::hold(&ctx, pic.id, zoomed);
             }
             // No Live tag: on the stage a Live's caption carries the badge,
             // and the large view hides the caption (`immersive`).

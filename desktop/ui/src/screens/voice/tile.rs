@@ -12,7 +12,8 @@ use super::look::{self, MARK_ON_PICTURE, VIDEO_BG, pill};
 use super::session::{Person, Picture, Room};
 use super::stage::{self, Kind};
 use super::video::{self, Fit};
-use super::{volume, window};
+use super::zoom::Zoom;
+use super::{volume, window, zoom};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::shell::common::{self, line};
@@ -1259,7 +1260,16 @@ pub fn picture(
         _ => theme.radius.lg,
     };
     let painter = ui.painter().clone();
-    let body = ui.interact(rect, id, Sense::click());
+    let in_window = pic.key.is_some_and(|k| window::is_open(ui.ctx(), k));
+    // Someone else's watched Live in front can be zoomed (GEL-218); in a
+    // window of its own it has a zoom of its own.
+    let zoomable = pic.can_zoom() && matches!(place, Place::Focus | Place::KinoFocus) && !in_window;
+    let mut zoomed = if zoomable {
+        zoom::held(ui.ctx(), pic.id)
+    } else {
+        Zoom::WHOLE
+    };
+    let body = ui.interact(rect, id, zoom::sense(zoomed));
     let hover = ui.rect_contains_pointer(rect);
     if opacity <= 0.0 {
         return out;
@@ -1282,7 +1292,6 @@ pub fn picture(
     };
     // Someone else's Live is watched by choice; until then, "Zuschauen".
     let needs_watch = live && !pic.own && !pic.watching;
-    let in_window = pic.key.is_some_and(|k| window::is_open(ui.ctx(), k));
     if in_window && let Some(key) = pic.key {
         window::retitle(ui.ctx(), key, &pic.label);
     }
@@ -1328,6 +1337,13 @@ pub fn picture(
     match (&frame, needs_watch || in_window || in_large_view) {
         (Some(frame), false) => {
             ui.ctx().data_mut(|d| d.remove::<f64>(wait_id));
+            let fit = if zoomable {
+                let whole = video::drawn_rect(rect, frame, Fit::Contain);
+                zoomed = zoom::interact(ui, &body, whole, zoomed, &pic.label);
+                Fit::Zoomed(zoomed)
+            } else {
+                fit
+            };
             if let Some(key) = pic.key {
                 let fps = if place.strip() { 15 } else { 30 };
                 video::request_fit(ui, app.call, key, rect, Some(frame), fit, fps);
@@ -1396,6 +1412,22 @@ pub fn picture(
                 }
             }
         }
+    }
+    if zoomable {
+        if frame.is_some() {
+            zoom::focus_ring(ui, &body, radius);
+            if place == Place::Focus || awake {
+                zoom::cursor(ui, &body, zoomed);
+            }
+            let at = if place == Place::KinoFocus {
+                // Under Kino's way out and the name beside it.
+                rect.min + vec2(16.0, 68.0)
+            } else {
+                zoom::label_place(rect)
+            };
+            zoom::label(ui, &body, at, &mut zoomed);
+        }
+        zoom::hold(ui.ctx(), pic.id, zoomed);
     }
     // The speaking ring lies over the picture, under the labels.
     if pic.speaking {

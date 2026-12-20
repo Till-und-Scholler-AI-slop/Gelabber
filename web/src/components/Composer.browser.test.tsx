@@ -573,6 +573,29 @@ describe("composer focus (GEL-143)", () => {
       stop();
     }
   });
+
+  it("gets what is typed after a press on a Live, which keeps its zoom's keys (GEL-218)", async () => {
+    const stop = forwardTypingToComposer();
+    const live = document.createElement("figure");
+    live.className = "voice-video-tile";
+    live.dataset.zoomable = "true";
+    live.tabIndex = 0;
+    live.addEventListener("keydown", (event) => {
+      if (event.key === "+") event.preventDefault();
+    });
+    document.body.append(live);
+    try {
+      const { field } = await renderComposer();
+      live.focus();
+      await userEvent.keyboard("+");
+      expect(document.activeElement).toBe(live);
+      await userEvent.keyboard("Hi");
+      await expect.element(field).toHaveValue("Hi");
+    } finally {
+      live.remove();
+      stop();
+    }
+  });
 });
 
 describe("composer ↑ (GEL-188)", () => {

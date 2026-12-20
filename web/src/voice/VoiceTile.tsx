@@ -7,6 +7,10 @@
 // otherwise). Fullscreen and the large view hide the call bar, so they
 // bring a strip of their own: mute, deafen, stream sound, stop watching
 // and the way out. It hides after a few idle seconds.
+//
+// Someone else's Live can be zoomed while it is in front, in fullscreen or
+// in the large view (GEL-218): Ctrl and the wheel, two fingers, or + and −
+// on the focused picture (useLiveZoom.ts).
 
 import {
   useCallback,
@@ -14,8 +18,10 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type Dispatch,
   type KeyboardEvent,
   type ReactNode,
+  type SetStateAction,
 } from "react";
 
 import { useT } from "../i18n/catalog.ts";
@@ -46,8 +52,10 @@ import {
   fullscreenRoute,
 } from "./stage.ts";
 import { LiveViewMenu } from "./LiveViewMenu.tsx";
+import { useLiveZoom } from "./useLiveZoom.ts";
 import { useWake } from "./useWake.ts";
 import { usePictureWakeLock } from "./wakeLock.ts";
+import { WHOLE, zoomPercent, type Zoom } from "./zoom.ts";
 import "./viewer.css";
 
 type VoiceTileProps = {
@@ -90,16 +98,50 @@ type VoiceTileProps = {
 
 export function VoiceTile(props: VoiceTileProps) {
   const [viewing, setViewing] = useState(false);
+  const [filling, setFilling] = useState(false);
+  // One zoom for the tile and its large view: opening or leaving either
+  // keeps it.
+  const [value, setValue] = useState(WHOLE);
+  const on = Boolean(
+    props.screen &&
+    !props.own &&
+    (props.sourceWatch?.watching ?? true) &&
+    (props.spotlight || viewing || filling),
+  );
+  // Another picture came to the front, or this Live is watched no more.
+  if (!on && value !== WHOLE) setValue(WHOLE);
+  const zoom: TileZoom = { on, value, set: setValue };
   return (
     <>
-      <VideoSurface {...props} onViewer={() => setViewing(true)} />
-      {viewing && <StreamViewer {...props} onClose={() => setViewing(false)} />}
+      <VideoSurface
+        {...props}
+        zoom={zoom}
+        filling={filling}
+        onFilling={setFilling}
+        onViewer={() => setViewing(true)}
+      />
+      {viewing && (
+        <StreamViewer
+          {...props}
+          zoom={zoom}
+          onClose={() => setViewing(false)}
+        />
+      )}
     </>
   );
 }
 
+type TileZoom = {
+  on: boolean;
+  value: Zoom;
+  set: Dispatch<SetStateAction<Zoom>>;
+};
+const NO_ZOOM: TileZoom = { on: false, value: WHOLE, set: () => {} };
+
 /** The large view: fullscreen where the page cannot have it. */
-export function StreamViewer(props: VoiceTileProps & { onClose: () => void }) {
+export function StreamViewer(
+  props: VoiceTileProps & { zoom?: TileZoom; onClose: () => void },
+) {
   const t = useT(voice);
   const dialogRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -194,10 +236,17 @@ function VideoSurface({
   sourceAudioOn = false,
   onStopWatching,
   liveCaption,
+  zoom = NO_ZOOM,
+  filling = false,
+  onFilling,
   onViewer,
   onExit,
   viewer = false,
 }: VoiceTileProps & {
+  zoom?: TileZoom;
+  /** This tile is the page's fullscreen element. */
+  filling?: boolean;
+  onFilling?: (filling: boolean) => void;
   onViewer?: () => void;
   onExit?: () => void;
   viewer?: boolean;
@@ -208,9 +257,8 @@ function VideoSurface({
   const playing = usePictureWakeLock(stream, !own);
   const joined = useVoice((s) => s.status === "joined");
   const figureRef = useRef<HTMLElement>(null);
-  const [fullscreen, setFullscreen] = useState(false);
   const [awake, wake] = useWake(viewer);
-  const immersive = viewer || fullscreen;
+  const immersive = viewer || filling;
   const wasFullscreen = useRef(false);
   const refocus = useRef(false);
   useEffect(() => {
@@ -219,7 +267,7 @@ function VideoSurface({
       const on = document.fullscreenElement === figure;
       const was = wasFullscreen.current;
       wasFullscreen.current = on;
-      setFullscreen(on);
+      onFilling?.(on);
       if (on) wake();
       else if (was) {
         if (isScreen) lockLandscape(false);
@@ -232,20 +280,29 @@ function VideoSurface({
     };
     document.addEventListener("fullscreenchange", update);
     return () => document.removeEventListener("fullscreenchange", update);
-  }, [isScreen, wake]);
+  }, [isScreen, wake, onFilling]);
   useEffect(() => {
     const figure = figureRef.current;
     // The button that asked for fullscreen makes way for the strip: the
     // picture takes the focus, and with it M and Space. Back out, the
     // button has it again.
-    if (fullscreen) figure?.focus({ preventScroll: true });
+    if (filling) figure?.focus({ preventScroll: true });
     else if (refocus.current)
       figure
         ?.querySelector<HTMLElement>("[data-fullscreen-toggle]")
         ?.focus({ preventScroll: true });
     refocus.current = false;
-  }, [fullscreen]);
+  }, [filling]);
   const ref = useRef<HTMLVideoElement>(null);
+  const zoomable = zoom.on && (spotlight || immersive);
+  const zooming = useLiveZoom({
+    on: zoomable,
+    oneFinger: immersive,
+    zoom: zoom.value,
+    setZoom: zoom.set,
+    figureRef,
+    videoRef: ref,
+  });
   const enterFullscreen = async () => {
     const figure = figureRef.current;
     const route = fullscreenRoute(
@@ -346,8 +403,10 @@ function VideoSurface({
   const streamSound = Boolean(isScreen && (sourceWatch || onStopWatching));
   const fit = isScreen || spotlight || immersive;
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const zoomed = zooming.onKeyDown(event);
     if (!immersive) return;
     wake();
+    if (zoomed) return;
     if (joined && fullscreenMutes(event.nativeEvent)) {
       event.preventDefault();
       toggleMute();
@@ -360,11 +419,20 @@ function VideoSurface({
   return (
     <figure
       ref={figureRef}
-      aria-label={caption ? undefined : label}
-      tabIndex={immersive ? -1 : undefined}
+      aria-label={caption && !zoomable ? undefined : label}
+      aria-keyshortcuts={zoomable ? "Plus - 0" : undefined}
+      tabIndex={zoomable ? 0 : immersive ? -1 : undefined}
       data-awake={awake || undefined}
-      onPointerMove={immersive ? wake : undefined}
+      data-zoomable={zoomable || undefined}
+      data-zoomed={zooming.zoomed || undefined}
+      onPointerMove={(event) => {
+        if (immersive) wake();
+        zooming.onPointerMove(event);
+      }}
+      onPointerUp={zooming.onPointerEnd}
+      onPointerCancel={zooming.onPointerEnd}
       onPointerDown={(event) => {
+        zooming.onPointerDown(event);
         if (immersive) wake();
         else if (event.pointerType !== "mouse") {
           shownOnPress.current = awake;
@@ -375,8 +443,8 @@ function VideoSurface({
         const hidden = !shownOnPress.current;
         shownOnPress.current = true;
         if (
-          hidden &&
-          (event.target as Element).closest(".voice-video-actions")
+          zooming.endsDrag(event) ||
+          (hidden && (event.target as Element).closest(".voice-video-actions"))
         ) {
           event.preventDefault();
           event.stopPropagation();
@@ -422,9 +490,14 @@ function VideoSurface({
         onEnded={playing.onEnded}
         onDoubleClick={
           offersFullscreen
-            ? () => (immersive ? exitFullscreen() : void enterFullscreen())
+            ? (event) => {
+                if (zooming.endsDrag(event)) return;
+                if (immersive) exitFullscreen();
+                else void enterFullscreen();
+              }
             : undefined
         }
+        style={{ transform: zooming.transform }}
         className={[
           "size-full",
           fit ? "object-contain" : "object-cover",
@@ -498,6 +571,26 @@ function VideoSurface({
             </span>
             <span className="sr-only">{sourceAudioNotice}</span>
           </span>
+        </div>
+      ) : null}
+      {zooming.zoomed ? (
+        <div
+          className="voice-video-zoom"
+          data-narrow={zooming.narrow || undefined}
+        >
+          <span role="status">
+            {t("percent", { percent: zoomPercent(zoom.value) })}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              zoom.set(WHOLE);
+              // The button goes with the zoom; the picture keeps the keys.
+              figureRef.current?.focus({ preventScroll: true });
+            }}
+          >
+            {t("tile.zoomReset")}
+          </button>
         </div>
       ) : null}
       {immersive ? (
