@@ -481,6 +481,14 @@ User panel at the bottom (shell spec).
 
 **`/d` index** (`pages/DmIndexPage.tsx:25-111`, `index.css:1023-1045`): main column, `.dm-index-hint` centred in both axes: column, centre, gap 14, max-width 460, padding 32, muted, centred text. With conversations: p **"Wähle eine Unterhaltung."** (16px/1.5) + secondary md button `PlusIcon 16` **"Neue Nachricht"**. None: h1 **"Keine Unterhaltungen"** (600 20px/1.25, text colour) + **primary** md button "Neue Nachricht". Error: LoadError "Die Direktnachrichten konnten nicht geladen werden." in padding 24.
 
+**`/d/friends`, "Gerade aktiv"** (v0.26, GEL-241; `friends/ActiveCalls.tsx`, `voice/activeCalls.ts`, native `screens/shell/active_calls.rs`, `store/active_calls.rs`): the running calls of all the user's servers, at the top of the tab "Alle"; without a call nothing.
+- Row (min-height 56): `SpeakerIcon 18` in `--lr-online-text`; the channel (600) with the LIVE tag, under it "{server} · {n} Personen" (12px muted); up to five 24px avatars, gap 4; a small secondary button. Five rows, then the ghost "Alle anzeigen" / "Weniger anzeigen".
+- Order: with a Live, with a friend, the fuller ones. Avatars: who is live, friends, by name; people the viewer blocks are only counted.
+- Button: "Zum Anruf" in the own call; "Öffnen" without `join_voice`; "Zuschauen" / "Zum Kanal" when someone else who is not blocked is live (ui-voice §8); otherwise "Beitreten", in another call "Hierher wechseln". Each opens the channel's page.
+- The calls come from the gateway's voice rosters, the names from each server's detail: a row waits for it, and a channel it does not list has none. Such a channel makes the client read that detail again, once. Servers an operator blocked are left out, muted ones are not.
+- While the pointer or the focus is on the rows they keep their places: an ended call stays, muted, as "{server} · Beendet" with "Öffnen"; a new one comes last.
+- A friend's row says after the status where they are: "@lena · Online · In {channel} · {server}".
+
 **`/d/{id}`** (`pages/DmChannelPage.tsx:70-141`): the regular message pane (chat spec) whose header title is a button `.dm-peer-button` (`chat.css:29-42`): inline-flex gap 10, margin-left −6, padding 4/6, radius 7, hover bg hover; PresenceAvatar 32 + h1 peer name (650 15px). Tooltip "Profil von {name}"; opens UserProfileDialog (§8.2). Error: LoadError "Diese Unterhaltung konnte nicht geladen werden.".
 
 **New message dialog** (`components/NewMessageDialog.tsx:20-86`): Modal **"Neue Nachricht"** containing a Picker (§4.4): label "Person", placeholder **"Name suchen"**, options = avatar 28 (initials 11px) + name + detail (**"Unterhaltung fortsetzen"** if a DM exists, else comma-joined shared server names). Empty texts: **"Wird geladen…"**, **"Keine Personen. Direktnachrichten gehen an Mitglieder deiner Server."**, **"Niemand gefunden für „{query}“."**
@@ -747,14 +755,16 @@ Load failure: LoadError "Die Servereinstellungen konnten nicht geladen werden.".
 
 ### 8.2 UserProfileDialog (DM peer) (`components/UserProfileDialog.tsx:11-36`)
 
-Modal **"Profil von {name}"** (448; card 398px wide); body `.member-profile` column gap 22: card + actions (flex wrap gap 12) ghost **"Schließen"**.
+Modal **"Profil von {name}"** (448; card 398px wide); body `.member-profile` column gap 22: card, the person's voice channel (v0.26, GEL-241), actions (flex wrap gap 12) ghost **"Schließen"**.
+
+The voice channel is the row of §8.3, 3 with the server's name after it, "In {channel} · {server}" / "Live in {channel} · {server}". One line at most: the channel they are live in, otherwise the first in the order of the server list. Only servers both share and channels the viewer may see count, since the gateway tells of no others; nothing for someone the viewer blocks.
 
 ### 8.3 MemberProfileDialog (`components/MemberProfileDialog.tsx:19-154`, `overview.css:249-305`)
 
 Modal title **"Dein Profil"** (self) or **"Profil von {name}"**. Body column gap 22:
 1. ProfileCardView with presence.
 2. Details `dl` grid gap 12; rows flex baseline space-between gap 20; dt 13px muted, dd 14px right-aligned: **"Server"** {name}; **"Mitgliedschaft"** "Inhaber"/"Mitglied"; **"Dabei seit"** `dd.mm.yyyy` (de-DE medium).
-3. If in voice: link (flex gap 10, accent-text) `SpeakerIcon 20` "In {channel}". While they are live there (GEL-234): `LiveIcon 20` "Live in {channel}", and 16 after it the small secondary button "Zuschauen" / "Zum Kanal" (ui-voice §8), which joins and watches and closes the dialog; missing for oneself, without `join_voice` and while their Live already plays.
+3. If in voice: link (flex gap 10, accent-text) `SpeakerIcon 20` "In {channel}". While they are live there (GEL-234): `LiveIcon 20` "Live in {channel}", and 16 after it the small secondary button "Zuschauen" / "Zum Kanal" (ui-voice §8), which joins and watches and closes the dialog; missing for oneself, without `join_voice` and while their Live already plays. Without a Live (v0.26, GEL-241) the button is "Beitreten", in another call "Hierher wechseln"; missing for oneself, without `join_voice` and in the same call. No row for someone the viewer blocks (`components/ProfilePlace.tsx`).
 4. If in your call: per-user volume control (voice spec).
 5. Actions flex wrap gap 12: `.lr-primary` (inline-flex gap 10, padding 12/18, radius **9**, 650 14px, accent bg/ink, hover brightness 1.08, disabled opacity .55): self → **"Profil bearbeiten"**; others → `ChatIcon 19` **"Nachricht senden"** (pending "Unterhaltung wird geöffnet…"); with `manage_messages` or `moderate_members`, self included (v0.24, GEL-144), secondary **"Nachrichten von {name}"**: opens the server's search with `from:{username}` in the channel last open there; then ghost **"Schließen"**.
 6. Moderation disclosure (managers, not owner/self) (`components/MemberActions.tsx:62-86`, `memberActions.css:2-40`): padding-top 12, border-top 1; summary min-height 32, caps 11px muted **"MODERATION"** + `ChevronIcon 14` (margin-left 4, rotated 180° open), hover text; actions margin-top 8 flex gap 8: sm danger-outline **"Vom Server entfernen"**, sm danger **"Sperren"**.

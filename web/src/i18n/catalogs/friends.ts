@@ -17,6 +17,11 @@ export const friends = defineCatalog(
     "list.empty":
       "Noch keine Freunde. Schick eine Anfrage per Benutzername, Freundescode oder über das Profil von jemandem.",
     "list.loadFailed": "Die Freundesliste konnte nicht geladen werden.",
+    "active.title": "Gerade aktiv",
+    "active.all": "Alle anzeigen",
+    "active.fewer": "Weniger anzeigen",
+    "active.toCall": "Zum Anruf",
+    "active.ended": "Beendet",
     "status.online": "Online",
     "status.idle": "Abwesend",
     "status.dnd": "Nicht stören",
@@ -98,6 +103,11 @@ export const friends = defineCatalog(
     "list.empty":
       "No friends yet. Send a request by username, friend code or from someone’s profile.",
     "list.loadFailed": "Couldn’t load your friends.",
+    "active.title": "Active now",
+    "active.all": "Show all",
+    "active.fewer": "Show fewer",
+    "active.toCall": "Go to call",
+    "active.ended": "Ended",
     "status.online": "Online",
     "status.idle": "Away",
     "status.dnd": "Do not disturb",

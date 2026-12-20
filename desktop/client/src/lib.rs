@@ -726,6 +726,51 @@ mod tests {
         assert!(client.with_state(|s| s.server_names_asked.is_empty()));
     }
 
+    /// GEL-241: a call in a channel made after the detail was read reads it
+    /// again, once; a call in a listed channel does not.
+    #[test]
+    fn a_call_in_a_new_channel_reads_its_servers_names_again() {
+        let body = include_str!("../tests/fixtures/server_detail.json");
+        let (url, seen) = recording_server(body);
+        let client = Client::new(&url).unwrap();
+        let detail: ServerDetail = serde_json::from_str(body).unwrap();
+        let id = detail.server.id;
+        let listed = detail.channels[0].id;
+        client.write(|s| {
+            s.servers = vec![detail.server.clone()];
+            s.server_details.insert(id, detail);
+        });
+        let sit = |channel: uuid::Uuid| {
+            let frame = serde_json::json!({"op": "sig", "t": "r", "s": id,
+                "snap": [{"u": uuid::Uuid::from_u128(7), "c": channel}]});
+            let frame = serde_json::from_value(frame).unwrap();
+            client.write(|s| s.apply_sig(&frame));
+        };
+        let loads = || {
+            seen.lock()
+                .iter()
+                .filter(|l| l.starts_with(&format!("GET /api/servers/{id}")))
+                .count()
+        };
+        let settle = || {
+            let start = Instant::now();
+            while client.busy() {
+                assert!(start.elapsed() < std::time::Duration::from_secs(10));
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        sit(listed);
+        client.load_calls(None);
+        settle();
+        assert_eq!(loads(), 0);
+        sit(uuid::Uuid::from_u128(99));
+        for _ in 0..3 {
+            client.load_calls(None);
+            settle();
+        }
+        assert_eq!(loads(), 1);
+    }
+
     /// A server shown longer than a minute after its detail came is
     /// fetched again: channels and members change without an event.
     #[test]

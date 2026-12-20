@@ -1,14 +1,18 @@
 import { useSession } from "../auth/store.ts";
 import { BlockButton } from "../blocks/BlockButton.tsx";
+import { useBlockedIds } from "../blocks/queries.ts";
 import { FriendButton } from "../friends/FriendButton.tsx";
 import { useUserProfile } from "../profile/queries.ts";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { members } from "../i18n/catalogs/members.ts";
 import { ReportButton } from "../reports/ReportButton.tsx";
+import { personCall } from "../voice/activeCalls.ts";
+import { useCallServers } from "../voice/useCallServers.ts";
 import type { PresenceStatus } from "../ws/protocol.ts";
 import { GhostButton, Modal } from "./Modal.tsx";
 import { ProfileCardView, type CardPerson } from "./ProfileCard.tsx";
+import { ProfilePlace } from "./ProfilePlace.tsx";
 import { withCard } from "./profileStyle.ts";
 
 /**
@@ -31,6 +35,11 @@ export function UserProfileDialog({
   const { data: card } = useUserProfile(userId, open);
   const person = withCard(known, card, userId);
   const self = useSession((state) => state.user?.id) === userId;
+  const blocked = useBlockedIds().has(userId);
+  const place = personCall(
+    useCallServers(open && !blocked ? userId : null),
+    userId,
+  );
   const t = useT(members);
   const tc = useT(common);
   return (
@@ -41,6 +50,9 @@ export function UserProfileDialog({
     >
       <div className="member-profile">
         <ProfileCardView person={person} presence={presence} />
+        {place ? (
+          <ProfilePlace userId={userId} place={place} named onLeave={onClose} />
+        ) : null}
         <div className="member-profile__actions">
           <FriendButton userId={userId} />
           {self ? null : (

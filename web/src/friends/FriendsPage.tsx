@@ -10,6 +10,7 @@ import { ApiError } from "../api/client.ts";
 import { fieldMessage, fieldMessages } from "../auth/rules.ts";
 import { stampHolds, takeStamp, useUserId } from "../auth/scope.ts";
 import { normaliseUsername, validateUsername } from "../auth/username.ts";
+import { useBlockedIds } from "../blocks/queries.ts";
 import { confirmAction } from "../components/confirm.ts";
 import { PlusIcon } from "../components/Icons.tsx";
 import { LoadError } from "../components/LoadError.tsx";
@@ -23,6 +24,17 @@ import { MainSkeleton } from "../components/ui/Skeleton.tsx";
 import { findCachedDm, useOpenDm } from "../dms/queries.ts";
 import { useT } from "../i18n/catalog.ts";
 import { friends as friendsCatalog } from "../i18n/catalogs/friends.ts";
+import { members as membersCatalog } from "../i18n/catalogs/members.ts";
+import {
+  activeCalls,
+  personCall,
+  type CallServer,
+  type PersonCall,
+} from "../voice/activeCalls.ts";
+import { useVoice } from "../voice/session.ts";
+import { useCallServers } from "../voice/useCallServers.ts";
+import { currentCall } from "../voice/watchLive.ts";
+import { ActiveCalls } from "./ActiveCalls.tsx";
 import { FriendCodeCard } from "./FriendCodeCard.tsx";
 import {
   useAcceptFriend,
@@ -42,6 +54,7 @@ export function FriendsPage({ tab = "all" }: { tab?: FriendsTab }) {
   const { data, isPending, isError, isFetching, refetch } = useFriends({
     live: true,
   });
+  const calls = useCallServers(tab === "all" ? "anyone" : null);
   const pendingCount = data ? data.incoming.length : 0;
   const show = (next: FriendsTab) =>
     void navigate({
@@ -72,6 +85,9 @@ export function FriendsPage({ tab = "all" }: { tab?: FriendsTab }) {
         />
       </header>
       <div className="friends-page__body">
+        {tab === "all" ? (
+          <RunningCalls servers={calls} friends={data?.friends} />
+        ) : null}
         {tab === "add" ? (
           <>
             <AddFriend />
@@ -86,7 +102,11 @@ export function FriendsPage({ tab = "all" }: { tab?: FriendsTab }) {
             onRetry={() => void refetch()}
           />
         ) : tab === "all" ? (
-          <FriendRows friends={data.friends} onAdd={() => show("add")} />
+          <FriendRows
+            friends={data.friends}
+            calls={calls}
+            onAdd={() => show("add")}
+          />
         ) : (
           <PendingRows incoming={data.incoming} outgoing={data.outgoing} />
         )}
@@ -95,11 +115,32 @@ export function FriendsPage({ tab = "all" }: { tab?: FriendsTab }) {
   );
 }
 
+function RunningCalls({
+  servers,
+  friends,
+}: {
+  servers: readonly CallServer[];
+  friends: readonly Friend[] | undefined;
+}) {
+  const id = useUserId();
+  const blocked = useBlockedIds();
+  const call = useVoice(currentCall);
+  const calls = activeCalls(servers, {
+    id,
+    friends: new Set(friends?.map((friend) => friend.user.id)),
+    blocked,
+    call,
+  });
+  return <ActiveCalls calls={calls} />;
+}
+
 function FriendRows({
   friends,
+  calls,
   onAdd,
 }: {
   friends: Friend[];
+  calls: readonly CallServer[];
   onAdd: () => void;
 }) {
   const t = useT(friendsCatalog);
@@ -115,14 +156,25 @@ function FriendRows({
   return (
     <ul className="friend-list" aria-label={t("tab.all")}>
       {friends.map((friend) => (
-        <FriendRow key={friend.user.id} friend={friend} />
+        <FriendRow
+          key={friend.user.id}
+          friend={friend}
+          place={personCall(calls, friend.user.id)}
+        />
       ))}
     </ul>
   );
 }
 
-function FriendRow({ friend }: { friend: Friend }) {
+function FriendRow({
+  friend,
+  place,
+}: {
+  friend: Friend;
+  place: PersonCall | null;
+}) {
   const t = useT(friendsCatalog);
+  const tm = useT(membersCatalog);
   const client = useQueryClient();
   const navigate = useNavigate();
   const me = useUserId();
@@ -161,6 +213,16 @@ function FriendRow({ friend }: { friend: Friend }) {
               : friend.status === "d"
                 ? t("status.dnd")
                 : t("status.idle")}
+          </>
+        ) : null}
+        {place ? (
+          <>
+            {" · "}
+            {tm(place.live ? "profile.liveIn" : "profile.inRoom", {
+              channel: place.channel.name,
+            })}
+            {" · "}
+            {place.server.name}
           </>
         ) : null}
       </PersonName>

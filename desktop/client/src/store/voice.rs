@@ -393,9 +393,19 @@ impl State {
     /// (`railCalls`): those with a Live first, then the fuller ones, so
     /// the tooltip's few lines name what matters most.
     pub fn rail_calls(&self, server: Uuid) -> Vec<RailCall> {
+        let seats = self.voice.get(&server).into_iter().flatten();
+        self.calls_among(server, seats.map(|(user, seat)| (*user, seat.channel_id)))
+    }
+
+    /// [`Self::rail_calls`] of `seats`, each a person and their channel.
+    pub(super) fn calls_among(
+        &self,
+        server: Uuid,
+        seats: impl IntoIterator<Item = (Uuid, Uuid)>,
+    ) -> Vec<RailCall> {
         let mut by_channel: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
-        for (user, seat) in self.voice.get(&server).into_iter().flatten() {
-            by_channel.entry(seat.channel_id).or_default().push(*user);
+        for (user, channel) in seats {
+            by_channel.entry(channel).or_default().push(user);
         }
         let mut calls: Vec<RailCall> = by_channel
             .into_iter()

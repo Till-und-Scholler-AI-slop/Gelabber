@@ -1,4 +1,5 @@
 import { BlockButton } from "../blocks/BlockButton.tsx";
+import { useBlockedIds } from "../blocks/queries.ts";
 import { ReportButton } from "../reports/ReportButton.tsx";
 import { FriendButton } from "../friends/FriendButton.tsx";
 import { useQueryClient } from "@tanstack/react-query";
@@ -18,13 +19,13 @@ import { rolesOf } from "../servers/roles.ts";
 import type { ServerDetail } from "../servers/types.ts";
 import { useVoiceRoster, voiceOf } from "../voice/roster.ts";
 import { useVoice } from "../voice/session.ts";
-import { useWatchLive } from "../voice/useWatchLive.ts";
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
-import { ChatIcon, LiveIcon, SpeakerIcon } from "./Icons.tsx";
+import { ChatIcon } from "./Icons.tsx";
 import { MemberActions } from "./MemberActions.tsx";
 import { MemberRoleChips, MemberRolePicker } from "./MemberRoles.tsx";
 import { GhostButton, Modal } from "./Modal.tsx";
 import { ProfileCardView, type CardPerson } from "./ProfileCard.tsx";
+import { ProfilePlace } from "./ProfilePlace.tsx";
 import { withCard } from "./profileStyle.ts";
 import { Button } from "./ui/Button.tsx";
 import { UserVolumeControl } from "./UserVolumeControl.tsx";
@@ -51,11 +52,7 @@ export function MemberProfileDialog({
   const live = useVoiceRoster((s) =>
     Boolean(room && s.live[server.id]?.[room.channelId]?.[memberId ?? ""]),
   );
-  const offer = useWatchLive(server, {
-    userId: memberId ?? "",
-    channelId: room?.channelId ?? null,
-    live,
-  });
+  const blocked = useBlockedIds().has(memberId ?? "");
   // Whose volume you can set: someone you are in a voice room with.
   const myRoom = useVoice((s) =>
     s.status === "joined" && s.serverId === server.id ? s.channelId : null,
@@ -88,9 +85,10 @@ export function MemberProfileDialog({
     if (cached) go(cached.id);
     else openDm.mutate(member.user_id, { onSuccess: (dm) => go(dm.id) });
   };
-  const channel = room
-    ? server.channels.find((c) => c.id === room.channelId)
-    : undefined;
+  const channel =
+    room && !blocked
+      ? server.channels.find((c) => c.id === room.channelId)
+      : undefined;
   const joinedAt = member ? new Date(member.joined_at) : null;
   const self = member?.user_id === me;
   const sessionUser = useSession((s) => s.user);
@@ -176,30 +174,11 @@ export function MemberProfileDialog({
             </div>
           ) : null}
           {channel ? (
-            <div className="member-profile__place">
-              <Link
-                className="member-profile__room"
-                to="/s/$serverId/c/$channelId"
-                params={{ serverId: server.id, channelId: channel.id }}
-                onClick={close}
-              >
-                {live ? <LiveIcon size={20} /> : <SpeakerIcon size={20} />}
-                {t(live ? "profile.liveIn" : "profile.inRoom", {
-                  channel: channel.name,
-                })}
-              </Link>
-              {offer ? (
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    close();
-                    offer.watch();
-                  }}
-                >
-                  {offer.label}
-                </Button>
-              ) : null}
-            </div>
+            <ProfilePlace
+              userId={member.user_id}
+              place={{ server, channel, live }}
+              onLeave={close}
+            />
           ) : null}
           {!self && room && room.channelId === myRoom ? (
             <UserVolumeControl userId={member.user_id} name={member.name} />
