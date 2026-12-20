@@ -202,6 +202,7 @@ pub fn occupants(
                 deafened: call.deafened,
                 moderator_muted: call.moderator_muted,
                 moderator_deafened: call.moderator_deafened,
+                camera: call.camera,
             };
             match out.iter_mut().find(|(u, _)| *u == me) {
                 Some(entry) => entry.1 = own,

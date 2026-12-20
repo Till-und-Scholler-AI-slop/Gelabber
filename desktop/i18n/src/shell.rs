@@ -230,6 +230,8 @@ crate::strings! {
     channels_delete_category_message = "Die Kanäle darin bleiben erhalten." | "The channels in it stay.";
     channels_delete_category_confirm = "Kategorie löschen" | "Delete category";
 
+    participant_crowd_fold = "Als Avatare anzeigen" | "Show as avatars";
+    participant_crowd_open = "Alle mit Namen anzeigen" | "Show everyone by name";
     participant_deafened = "taub" | "deafened";
     participant_muted = "stumm" | "muted";
     participant_own_profile = "Dein Profil" | "Your profile";
@@ -607,7 +609,21 @@ pub fn rail_call_people_more(names: &str, count: u64) -> String {
     format!("{names} +{count}")
 }
 
-/// The people in [`rail_call`] while none of their names is known.
+/// How many of a voice channel's people speak, in the name of its row of
+/// avatars.
+pub fn participant_crowd_speaking(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("{count} spricht"),
+            format!("{count} sprechen"),
+        ),
+        Locale::En => format!("{count} speaking"),
+    }
+}
+
+/// The people in [`rail_call`] while none of their names is known, and in a
+/// voice channel's row of avatars.
 pub fn rail_call_count(count: u64) -> String {
     match get() {
         Locale::De => plural(

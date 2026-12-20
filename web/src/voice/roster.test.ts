@@ -32,6 +32,7 @@ describe("voice roster", () => {
       deafened: false,
       modMuted: false,
       modDeafened: false,
+      camera: false,
     });
     applyVoiceMute("s1", "u1", true);
     expect(voiceOf(useVoiceRoster.getState().byServer, "s1", "u1")?.muted).toBe(
@@ -44,6 +45,7 @@ describe("voice roster", () => {
       deafened: true,
       modMuted: false,
       modDeafened: false,
+      camera: false,
     });
     applyVoiceLeave("s1", "u1");
     expect(voiceOf(useVoiceRoster.getState().byServer, "s1", "u1")).toBeNull();
@@ -143,6 +145,7 @@ describe("voice roster", () => {
       deafened: false,
       modMuted: false,
       modDeafened: false,
+      camera: false,
     });
     applyVoiceSig({
       op: "sig",
@@ -200,7 +203,59 @@ describe("voice roster", () => {
       channelId: "other",
       modMuted: true,
       modDeafened: false,
+      camera: false,
     });
+  });
+
+  it("knows whose camera is on, in the channel it is on in (GEL-165)", () => {
+    const camera = (u: string) =>
+      voiceOf(useVoiceRoster.getState().byServer, "s1", u)?.camera;
+    const sig = (t: "j" | "p" | "u", c: string, u: string) =>
+      applyVoiceSig({
+        op: "sig",
+        t,
+        s: "s1",
+        c,
+        u,
+        ...(t === "j" ? {} : { k: "v" as const }),
+      });
+    applyVoiceSnap("s1", [
+      { u: "u1", c: "voice", v: true },
+      { u: "u2", c: "voice", v: false },
+    ]);
+    expect([camera("u1"), camera("u2")]).toEqual([true, false]);
+    // Another of their seats goes on or off elsewhere: not shown here.
+    sig("p", "other", "u2");
+    sig("u", "other", "u1");
+    expect([camera("u1"), camera("u2")]).toEqual([true, false]);
+    // A second device joins, then they move.
+    sig("j", "voice", "u1");
+    expect(camera("u1")).toBe(true);
+    sig("j", "other", "u1");
+    expect(camera("u1")).toBe(false);
+    sig("p", "voice", "u2");
+    expect(camera("u2")).toBe(true);
+    applyVoiceSnap("s1", [{ u: "u2", c: "voice", v: false }]);
+    expect(camera("u2")).toBe(false);
+  });
+
+  // A v0.24 server says nothing of cameras in its snapshots and sends one
+  // after every change. Remove in v0.26.
+  it("keeps the cameras it saw go on through a v0.24 server's snapshot", () => {
+    const camera = (u: string) =>
+      voiceOf(useVoiceRoster.getState().byServer, "s1", u)?.camera;
+    applyVoiceSnap("s1", [
+      { u: "u1", c: "voice" },
+      { u: "u2", c: "voice" },
+    ]);
+    applyVoiceSig({ op: "sig", t: "p", s: "s1", c: "voice", u: "u1", k: "v" });
+    applyVoiceSnap("s1", [
+      { u: "u1", c: "voice" },
+      { u: "u2", c: "voice", m: true },
+    ]);
+    expect([camera("u1"), camera("u2")]).toEqual([true, false]);
+    applyVoiceSnap("s1", [{ u: "u1", c: "other" }]);
+    expect(camera("u1")).toBe(false);
   });
 
   it("applies live sig frames, including join flags", () => {

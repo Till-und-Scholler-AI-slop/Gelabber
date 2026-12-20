@@ -88,6 +88,9 @@ crate::strings! {
     appearance_compact_rooms = "Kompakte Sprachkanäle" | "Compact voice channels";
     appearance_compact_rooms_hint = "Kleinere Avatare und weniger Abstand."
         | "Smaller avatars and less spacing.";
+    appearance_participant_names = "Teilnehmernamen immer anzeigen" | "Always show participant names";
+    appearance_participant_names_hint = "Sonst zeigt die Kanalliste ab 9 Personen in einem Sprachkanal nur ihre Avatare."
+        | "Otherwise the channel list shows only avatars once a voice channel has 9 people.";
     appearance_reduced_motion = "Bewegung reduzieren" | "Reduce motion";
     appearance_reduced_motion_hint = "Berücksichtigt auch die Einstellung deines Geräts."
         | "Also follows your device’s setting.";

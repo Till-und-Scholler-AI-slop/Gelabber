@@ -12,6 +12,15 @@ impl State {
         let server = sig.s;
         if sig.t == SigKind::R {
             let snap = sig.snap.as_deref().unwrap_or_default();
+            // A v0.24 server leaves `v` out and resends the snapshot on
+            // every change: what the live events told holds (remove in
+            // v0.26).
+            let before = self.voice.remove(&server).unwrap_or_default();
+            let told = |e: &VoiceEntry| {
+                before
+                    .get(&e.u)
+                    .is_some_and(|o| o.channel_id == e.c && o.camera)
+            };
             let roster = snap
                 .iter()
                 .map(|e| {
@@ -23,6 +32,7 @@ impl State {
                             deafened: e.d,
                             moderator_muted: e.sm,
                             moderator_deafened: e.sd,
+                            camera: e.v.unwrap_or_else(|| told(e)),
                         },
                     )
                 })
@@ -63,6 +73,7 @@ impl State {
                         deafened: sig.d.or(previous.map(|p| p.deafened)).unwrap_or(false),
                         moderator_muted: sig.sm,
                         moderator_deafened: sig.sd,
+                        camera: previous.is_some_and(|p| p.channel_id == channel && p.camera),
                     },
                 );
             }
@@ -129,6 +140,13 @@ impl State {
             SigKind::U if sig.k == Some(TrackKind::S) => {
                 if let Some(users) = self.live.get_mut(&server).and_then(|l| l.get_mut(&channel)) {
                     users.retain(|u| *u != user);
+                }
+            }
+            SigKind::P | SigKind::U if sig.k == Some(TrackKind::V) => {
+                if let Some(o) = roster.get_mut(&user)
+                    && o.channel_id == channel
+                {
+                    o.camera = sig.t == SigKind::P;
                 }
             }
             SigKind::W => {

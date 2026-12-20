@@ -31,6 +31,9 @@ export type VoiceEntry = {
   /** With `s`: when the Live began (ms since the epoch). Lives stand in
    * this order. */
   ls?: number;
+  /** Publishes a camera (GEL-165). Absent: a v0.24 server, which does not
+   * say. */
+  v?: boolean;
 };
 
 export type SigClientFrame = {

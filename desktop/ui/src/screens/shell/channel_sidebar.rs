@@ -13,6 +13,7 @@ use super::overlays::notify;
 use super::row_menu::{self, Owner};
 use super::state;
 use super::unread_edges::{self, UnreadRow};
+use super::voice_crowd::{self, Crowd};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::voice::session;
@@ -26,14 +27,32 @@ enum Row {
     Category(Category),
     Empty,
     Channel(Channel),
-    Person(Uuid, VoiceOccupant, bool),
+    Crowd(Crowd),
+    Person(Seat),
+}
+
+/// One person in a voice channel of the list.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Seat {
+    pub user: Uuid,
+    pub occupant: VoiceOccupant,
+    pub live: bool,
+}
+
+impl Seat {
+    pub(super) fn speaks(&self, app: &AppCtx) -> bool {
+        let o = &self.occupant;
+        app.call.with_state(|call| {
+            session::speaking(call, self.user, o.muted || o.moderator_muted, o.deafened)
+        })
+    }
 }
 
 impl Row {
     fn slot(&self) -> f32 {
         match self {
             Row::Section | Row::Category(_) => 34.0,
-            Row::Empty | Row::Person(..) => 28.0,
+            Row::Empty | Row::Crowd(_) | Row::Person(_) => 28.0,
             Row::Channel(_) => 36.0,
         }
     }
@@ -243,7 +262,7 @@ pub fn show(
     }
 
     // The list: rows from y 98, padding 0 8 12.
-    let rows = build_rows(app, &detail);
+    let rows = build_rows(ui.ctx(), app, &detail);
     let list = Rect::from_min_max(
         pos2(rect.left(), link.bottom() + 2.0),
         pos2(rect.right() - 1.0, rect.bottom()),
@@ -316,6 +335,7 @@ pub fn show(
             Row::Category(category) if can_manage => (0..2)
                 .map(|a| Id::unique(("category-action", category.id, a)))
                 .collect(),
+            Row::Crowd(crowd) => vec![voice_crowd::row_id(crowd.channel)],
             _ => continue,
         };
         nav_of[i] = Some(nav.len());
@@ -443,8 +463,11 @@ pub fn show(
                             keys,
                         );
                     }
-                    Row::Person(user, occupant, live) => {
-                        person_row(ui, app, &theme, slot, &detail, *user, occupant, *live);
+                    Row::Crowd(crowd) => {
+                        voice_crowd::row(ui, app, &theme, slot, &detail, crowd, keys);
+                    }
+                    Row::Person(seat) => {
+                        person_row(ui, app, &theme, slot, &detail, seat);
                     }
                 }
             }
@@ -472,17 +495,40 @@ fn app_refresh(app: &AppCtx, server: Uuid) {
 }
 
 /// The rows of servers/rows.ts `sidebarRows`, each voice room followed by
-/// the people in it.
-fn build_rows(app: &AppCtx, detail: &gelabber_client::ServerDetail) -> Vec<Row> {
+/// the people in it: one row of avatars for a crowd the user did not unfold.
+fn build_rows(
+    ctx: &egui::Context,
+    app: &AppCtx,
+    detail: &gelabber_client::ServerDetail,
+) -> Vec<Row> {
     let server = detail.server.id;
     let call = app.call.state();
+    let always_names = crate::screens::settings::prefs::get(ctx).participant_names;
     let voice_of = |channel: Uuid| -> Vec<Row> {
-        app.client.with_state(|s| {
-            crate::screens::voice::session::occupants(s, &call, server, channel, true)
+        let seats: Vec<Seat> = app.client.with_state(|s| {
+            session::occupants(s, &call, server, channel, true)
                 .into_iter()
-                .map(|(user, o)| Row::Person(user, o, s.is_live(server, channel, user)))
+                .map(|(user, occupant)| Seat {
+                    user,
+                    occupant,
+                    live: s.is_live(server, channel, user),
+                })
                 .collect()
-        })
+        });
+        let people = seats.iter().copied().map(Row::Person);
+        if always_names || seats.len() <= voice_crowd::NAMED_MAX {
+            return people.collect();
+        }
+        let open = voice_crowd::is_open(ctx, channel);
+        let mut rows = vec![Row::Crowd(Crowd {
+            channel,
+            seats: seats.clone(),
+            open,
+        })];
+        if open {
+            rows.extend(people);
+        }
+        rows
     };
     let mut rows = Vec::new();
     for item in listed(detail) {
@@ -587,9 +633,9 @@ fn caps(ui: &Ui, slot: Rect, label: &str, max: f32) {
 
 /// A row's part in its list's roving Tab stop.
 #[derive(Clone, Copy, Debug, Default)]
-struct RowKeys {
+pub(super) struct RowKeys {
     /// The item of this row that Tab reaches, when the row holds the stop.
-    stop: Option<usize>,
+    pub(super) stop: Option<usize>,
     /// Focus is inside the row: its actions show as on hover.
     within: bool,
 }
@@ -1054,17 +1100,19 @@ fn channel_row(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn person_row(
     ui: &mut Ui,
     app: &mut AppCtx,
     theme: &Theme,
     row: Rect,
     detail: &gelabber_client::ServerDetail,
-    user: Uuid,
-    occupant: &VoiceOccupant,
-    live: bool,
+    seat: &Seat,
 ) {
+    let Seat {
+        user,
+        occupant,
+        live,
+    } = *seat;
     let c = theme.c;
     let me = app.client.with_state(|s| s.me().map(|m| m.id));
     let member = detail.members.iter().find(|m| m.user_id == user);
@@ -1093,19 +1141,13 @@ fn person_row(
         pos2(row.left() + 36.0, row.center().y - 10.0),
         Vec2::splat(20.0),
     );
-    let speaking = app.call.with_state(|call| {
-        crate::screens::voice::session::speaking(
-            call,
-            user,
-            occupant.muted || occupant.moderator_muted,
-            occupant.deafened,
-        )
-    });
+    let speaking = seat.speaks(app);
     response.widget_info(|| {
         let label = participant_label(
             name,
             speaking,
             live,
+            occupant.camera,
             occupant.muted || occupant.moderator_muted,
             occupant.deafened || occupant.moderator_deafened,
         );
@@ -1128,6 +1170,9 @@ fn person_row(
     let mut marks: Vec<(Icon, f32, Color32)> = Vec::new();
     if live {
         marks.push((Icon::Live, 13.0, c.live_text));
+    }
+    if occupant.camera {
+        marks.push((Icon::Camera, 13.0, c.muted));
     }
     // A moderator's deafen and mute (GEL-145) as the person's own.
     if occupant.deafened || occupant.moderator_deafened {
@@ -1168,6 +1213,7 @@ fn participant_label(
     name: &str,
     speaking: bool,
     live: bool,
+    camera: bool,
     muted: bool,
     deafened: bool,
 ) -> String {
@@ -1182,6 +1228,7 @@ fn participant_label(
         Some(name),
         speaking.then_some(shell::participant_speaking()),
         live.then_some("Live"),
+        camera.then(gelabber_i18n::voice::room_camera_on),
         state,
     ]
     .into_iter()
@@ -1735,21 +1782,28 @@ mod tests {
     // who speaks, not only a green ring.
     #[test]
     fn participant_names_say_the_voice_state() {
-        assert_eq!(participant_label("Bob", false, false, false, false), "Bob");
         assert_eq!(
-            participant_label("Bob", true, false, false, false),
+            participant_label("Bob", false, false, false, false, false),
+            "Bob"
+        );
+        assert_eq!(
+            participant_label("Bob", true, false, false, false, false),
             "Bob, spricht"
         );
         assert_eq!(
-            participant_label("Bob", true, true, false, false),
+            participant_label("Bob", true, true, false, false, false),
             "Bob, spricht, Live"
         );
         assert_eq!(
-            participant_label("Bob", false, false, true, false),
-            "Bob, stumm"
+            participant_label("Bob", true, true, true, false, false),
+            "Bob, spricht, Live, Kamera an"
         );
         assert_eq!(
-            participant_label("Bob", false, true, true, true),
+            participant_label("Bob", false, false, true, true, false),
+            "Bob, Kamera an, stumm"
+        );
+        assert_eq!(
+            participant_label("Bob", false, true, false, true, true),
             "Bob, Live, taub"
         );
     }

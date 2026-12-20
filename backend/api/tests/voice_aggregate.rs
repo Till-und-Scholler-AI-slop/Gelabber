@@ -318,6 +318,39 @@ async fn unpublish_and_leave_keep_another_seats_camera_publication() {
     g.detach(b).await;
 }
 
+/// GEL-165: whoever subscribes after a camera came on learns of it from the
+/// snapshot, whichever of the person's seats publishes it.
+#[tokio::test]
+async fn the_snapshot_says_whose_camera_is_on() {
+    let g = gateway();
+    let (s, c) = (Uuid::new_v4(), Uuid::new_v4());
+    let (filming, other) = (Uuid::new_v4(), Uuid::new_v4());
+    let (tx, _rx) = mpsc::channel::<ServerFrame>(128);
+    let (a, _) = g.attach_session(filming, "a".repeat(64), tx.clone()).await;
+    let (b, _) = g.attach_session(filming, "b".repeat(64), tx.clone()).await;
+    let (o, _) = g.attach_session(other, "c".repeat(64), tx).await;
+    for (id, u) in [(a, filming), (b, filming), (o, other)] {
+        g.join_voice(id, u, s, c).await.unwrap();
+    }
+    let cameras = async || -> Vec<Uuid> {
+        let rows = g.voice_snapshot(s).await.unwrap();
+        assert_eq!(rows.len(), 2);
+        rows.iter().filter(|row| row.v).map(|row| row.u).collect()
+    };
+    assert!(cameras().await.is_empty());
+    g.set_voice_pub(b, filming, s, c, TrackKind::V, true)
+        .await
+        .unwrap();
+    assert_eq!(cameras().await, [filming]);
+    g.set_voice_pub(b, filming, s, c, TrackKind::V, false)
+        .await
+        .unwrap();
+    assert!(cameras().await.is_empty());
+    for id in [a, b, o] {
+        g.detach(id).await;
+    }
+}
+
 #[tokio::test]
 async fn stale_audio_refresh_preserves_same_user_replacement_screen_audio() {
     let old_api = short_lived_gateway();

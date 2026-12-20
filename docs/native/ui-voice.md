@@ -621,12 +621,25 @@ Participant rows (directly under the channel, sorted by name `localeCompare(…,
 | Name | flex 1, ellipsis; speaking → text colour |
 | Speaking | `.speaking-bars` only while speaking, between name and Live: 3 bars 3 wide, gap 2, 12 high, radius 1.5, `--lr-speaking`; each scales 35 % → 100 % over 0.9 s ease-in-out, alternate, offsets 0 / -0.3 / -0.6 s; reduced motion rests at 50 / 100 / 70 %. Hidden text `spricht` (title too) |
 | Live | `LiveIcon 13`, `--lr-live-text` |
+| Camera | `CameraIcon 13` muted while the camera is on (v0.25, GEL-165); title `Kamera an` |
 | Locally muted | `SpeakerOffIcon 16` muted (others only) |
 | Mute state | `HeadsetOffIcon 13` if deafened else `MicOffIcon 13` if muted, danger; title `taub` / `stumm` |
 
 Speaking here = detector && not muted/deafened.
 
-Accessible name (the web's hidden texts in order; native accesskit label): `{name}`, then `spricht`, `Live`, `taub` or `stumm` as they apply, joined by `, ` (e.g. `Bob, spricht, Live`).
+Accessible name (the web's hidden texts in order; native accesskit label): `{name}`, then `spricht`, `Live`, `Kamera an`, `taub` or `stumm` as they apply, joined by `, ` (e.g. `Bob, spricht, Live`).
+
+Busy channels (v0.25, GEL-165): with more than 8 people, and "Teilnehmernamen immer anzeigen" off, one row of the same size and inset stands for the participant rows.
+
+| Part | Spec |
+|---|---|
+| Row (button) | one keyboard stop, the same button in both states; click opens the names below it or folds them again, per channel until the page or app is closed; tooltip `Alle mit Namen anzeigen` / `Als Avatare anzeigen` |
+| Avatars | the first 8, 20px, each 14px after the one before, a 2px ring in the row's background between them; who is live first, then the list's order; a speaker's ring and glow lie over the neighbours |
+| Rest | `+n`, a pill 20 high, at least 20 wide, 10px 600; has the speaking ring while someone behind it speaks |
+| Live | `LiveIcon 13` at the right end while anyone there is live |
+| Open | `{n} Personen` and `ChevronIcon 14` pointing up in place of the avatars, the participant rows below |
+
+Accessible name: `{n} Personen`, then `{n} sprechen` and `Live` as they apply (e.g. `12 Personen, 2 sprechen, Live`), with the expanded state. Nothing moves but the speaking glow, which rests with reduced motion.
 
 ---
 

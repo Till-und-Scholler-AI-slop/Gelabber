@@ -4151,6 +4151,9 @@ pub struct VoiceEntry {
     /// Deafened by a moderator (GEL-145).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sd: bool,
+    /// The camera is on (GEL-165). A v0.24 server never says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub v: Option<bool>,
 }
 
 /// Frames the client sends on `/ws` (`gateway/protocol.rs` `ClientFrame`).

@@ -854,12 +854,14 @@ impl VoiceRoster {
                 d: true,
                 s: false,
                 ls: None,
+                v: false,
                 sm: false,
                 sd: false,
             });
             entry.m &= row.m;
             entry.d &= row.d;
             entry.s |= row.p.contains(&TrackKind::S);
+            entry.v |= row.p.contains(&TrackKind::V);
             entry.ls = earliest(entry.ls, row.ls);
             entry.sm |= row.sm;
             entry.sd |= row.sd;

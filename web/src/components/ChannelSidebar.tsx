@@ -19,7 +19,6 @@ import {
   useCallback,
   useEffect,
   useId,
-  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -40,10 +39,8 @@ import { useSpeaking } from "../voice/speaking.ts";
 import {
   EMPTY_LIVE,
   EMPTY_LIVE_PEOPLE,
-  EMPTY_OCCUPANCY,
   useVoiceRoster,
   type LiveMap,
-  type VoiceFlags,
 } from "../voice/roster.ts";
 import { liveSentence } from "../voice/roomSummary.ts";
 import { can, mayPauseJoins, seesChannels } from "../servers/permissions.ts";
@@ -69,25 +66,20 @@ import {
   ROW_ITEM,
   useRovingRow,
 } from "./rowKeys.ts";
-import { sidebarRows, type Row, type SectionRow } from "../servers/rows.ts";
 import { usePreview } from "../servers/preview.ts";
 import {
   isPendingId,
   useDeleteCategory,
   useDeleteChannel,
 } from "../servers/queries.ts";
-import type {
-  Category,
-  Channel,
-  Member,
-  ServerDetail,
-} from "../servers/types.ts";
+import type { Category, Channel, ServerDetail } from "../servers/types.ts";
 import { Avatar } from "./Avatar.tsx";
 import {
   ArrowDownIcon,
   ArrowRightIcon,
   BellIcon,
   BellOffIcon,
+  CameraIcon,
   ChatIcon,
   ChevronIcon,
   FlagIcon,
@@ -122,61 +114,21 @@ import {
   type ChannelDialogState,
 } from "./ServerDialogs.tsx";
 import "./shell.css";
-import { translate, useT } from "../i18n/catalog.ts";
+import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { reports } from "../i18n/catalogs/reports.ts";
 import { useFlagCount } from "../reports/queries.ts";
 import { openReport } from "../reports/reportTarget.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { voice as voiceCatalog } from "../i18n/catalogs/voice.ts";
-import { compareNames } from "../i18n/format.ts";
-import { useCurrentLocale } from "../i18n/locale.ts";
 import { trailingMarks } from "./channelRowMarks.ts";
-
-type ParticipantRow = {
-  kind: "participant";
-  key: string;
-  member: Pick<Member, "user_id" | "name" | "avatar_url">;
-  flags: VoiceFlags;
-  live: boolean;
-};
-
-type SidebarRow = Row | SectionRow | ParticipantRow;
-
-/** Who sits in each voice channel, listed right below it. */
-function withParticipants(
-  rows: SidebarRow[],
-  server: ServerDetail,
-  occupancy: Record<string, VoiceFlags>,
-  live: LiveMap,
-): SidebarRow[] {
-  const members = new Map(server.members.map((m) => [m.user_id, m]));
-  const byChannel = new Map<string, ParticipantRow[]>();
-  for (const [userId, flags] of Object.entries(occupancy)) {
-    const member = members.get(userId) ?? {
-      user_id: userId,
-      name: translate(shell, "someone"),
-      avatar_url: null,
-    };
-    const list = byChannel.get(flags.channelId) ?? [];
-    list.push({
-      kind: "participant",
-      key: `participant:${flags.channelId}:${userId}`,
-      member,
-      flags,
-      live: Boolean(live[flags.channelId]?.[userId]),
-    });
-    byChannel.set(flags.channelId, list);
-  }
-  if (byChannel.size === 0) return rows;
-  return rows.flatMap((row) => {
-    if (row.kind !== "channel" || row.channel.kind !== "voice") return [row];
-    const inside = byChannel.get(row.channel.id);
-    if (!inside) return [row];
-    inside.sort((a, b) => compareNames(a.member.name, b.member.name));
-    return [row, ...inside];
-  });
-}
+import { VoiceCrowdRow } from "./VoiceCrowdRow.tsx";
+import {
+  silenced,
+  useSidebarRows,
+  type ParticipantRow,
+  type SidebarRow,
+} from "./voiceRows.ts";
 
 // Touch screens get finger-sized channel and category rows; index.css sizes
 // their content to match under the same media query.
@@ -191,7 +143,8 @@ function subscribeTouchRows(notify: () => void) {
 function sidebarRowHeight(row: SidebarRow | undefined, touch: boolean): number {
   if (row?.kind === "section") return 34;
   if (row?.kind === "category") return touch ? 44 : 34;
-  if (row?.kind === "participant") return touch ? 40 : 28;
+  if (row?.kind === "participant" || row?.kind === "crowd")
+    return touch ? 40 : 28;
   if (row?.kind === "empty") return 28;
   return touch ? 46 : 36;
 }
@@ -330,16 +283,7 @@ export function ChannelSidebar({
     s.serverId === server.id ? s.channelId : null,
   );
   const live = useVoiceRoster((s) => s.live[server.id] ?? EMPTY_LIVE);
-  const occupancy = useVoiceRoster(
-    (s) => s.byServer[server.id] ?? EMPTY_OCCUPANCY,
-  );
-  // The voice heading in the rows is in the current language.
-  const locale = useCurrentLocale();
-  const rows = useMemo(
-    () => withParticipants(sidebarRows(server), server, occupancy, live),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- see locale
-    [server, occupancy, live, locale],
-  );
+  const rows = useSidebarRows(server);
   const [channelDialog, setChannelDialog] = useState<ChannelDialogState | null>(
     null,
   );
@@ -515,7 +459,7 @@ type RowMenu =
 
 /** Rows the arrow keys stop at: those with a link or a button. */
 function navigable(row: SidebarRow, manageChannels: boolean): boolean {
-  if (row.kind === "participant") return true;
+  if (row.kind === "participant" || row.kind === "crowd") return true;
   if (row.kind === "channel") return !isPendingId(row.channel.id);
   if (row.kind === "category")
     return manageChannels && !isPendingId(row.category.id);
@@ -842,6 +786,13 @@ export function ChannelList({
                     hintId={hintId}
                     onOpenProfile={onOpenProfile}
                   />
+                ) : row.kind === "crowd" ? (
+                  <VoiceCrowdRow
+                    row={row}
+                    serverId={server.id}
+                    stop={row.key === stop}
+                    hintId={hintId}
+                  />
                 ) : (
                   <p className="sidebar-empty-category">
                     {t("channels.emptyCategory")}
@@ -1105,7 +1056,7 @@ export function ParticipantRowView({
           ? t("participant.muted")
           : null;
   const speaking =
-    useSpeaking(serverId, flags.channelId, member.user_id) && state === null;
+    useSpeaking(serverId, flags.channelId, member.user_id) && !silenced(flags);
   return (
     // A button, so a tap (iOS sends no contextmenu on long-press) and the
     // keyboard reach the profile with its volume controls too.
@@ -1148,6 +1099,15 @@ export function ParticipantRowView({
         <span className="sidebar-participant-live" title="Live" /* i18n-ok */>
           <LiveIcon size={13} />
           <span className="sr-only">Live{/* i18n-ok */}</span>
+        </span>
+      ) : null}
+      {flags.camera ? (
+        <span
+          className="sidebar-participant-camera"
+          title={tv("room.cameraOn")}
+        >
+          <CameraIcon size={13} />
+          <span className="sr-only">{tv("room.cameraOn")}</span>
         </span>
       ) : null}
       {self ? null : <LocallyMutedIcon userId={row.member.user_id} />}

@@ -620,6 +620,7 @@ Group **"Farbschema"** [FÜR DEIN KONTO]:
 Group **"Ansicht"** [NUR DIESES GERÄT] (groups sit directly in `.settings-area`, not in a 560px `.settings-form`, so these rows and their bottom borders span the full content width: **912 @1280 / 960 @1600**; `AppearanceSettings.tsx:120-151`):
 - Stacked row (min-height 64, padding-y 12, border-bottom, column gap 10): **"Textgröße"** + small "Gilt für die ganze Oberfläche."; ChipGroup **"Normal (100 %)"** (1.0, default), **"Größer (112,5 %)"** (1.125), **"Groß (125 %)"** (1.25); stored as `compact`, `standard`, `large`. Applies zoom instantly.
 - Switch row **"Kompakte Sprachkanäle"** / "Kleinere Avatare und weniger Abstand."
+- Switch row **"Teilnehmernamen immer anzeigen"** / "Sonst zeigt die Kanalliste ab 9 Personen in einem Sprachkanal nur ihre Avatare." (v0.25, GEL-165)
 - Switch row **"Bewegung reduzieren"** / "Berücksichtigt auch die Einstellung deines Geräts."
 
 ### 6.5 Themes (`theme/ThemesPanel.tsx:118-604`, `theme/themes.css`, `theme/ThemePreview.tsx`)
