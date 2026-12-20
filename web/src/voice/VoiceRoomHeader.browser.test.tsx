@@ -163,6 +163,16 @@ describe("the stage's header in a call", () => {
     await expect.element(screen.getByText("2 im Kanal · 1 Live")).toBeVisible();
   });
 
+  it("cuts the facts short before the channel's name", async () => {
+    const screen = await stage(660);
+    const name = screen.getByRole("heading", { name: "Gaming-Lounge" });
+    const facts = screen.container.querySelector<HTMLElement>(
+      "header .voice-header-facts",
+    )!;
+    await expect.poll(() => fits(facts)).toBe(false);
+    expect(fits(name.element() as HTMLElement)).toBe(true);
+  });
+
   it("chooses the view and Kino from the one menu beside the chat", async () => {
     const screen = await stage(468);
     await screen.getByRole("button", { name: "Ansicht: Fokus" }).click();

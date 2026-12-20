@@ -40,7 +40,9 @@
 /* In the call the channel header carries the room's facts after its name,
    and its view and Kino at the right end. */
 .voice-header-facts {
-  flex: 0 1 auto;
+  /* As wide as its words, from what the channel's name leaves. */
+  flex: 1000 1 0;
+  max-width: max-content;
   min-width: 0;
   overflow: hidden;
   color: var(--lr-muted);
