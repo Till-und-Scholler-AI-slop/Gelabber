@@ -20,6 +20,7 @@ import {
   useMediaSettings,
   type AudioProcessingMode,
 } from "./settings.ts";
+import { muteForMicrophoneTest, useVoice } from "./session.ts";
 import "./room.css";
 
 export function MicrophoneTest({ onClose }: { onClose: () => void }) {
@@ -57,6 +58,8 @@ export function MicrophoneTest({ onClose }: { onClose: () => void }) {
     if ((retryNoiseFilter() || mismatch?.retry) && running) start();
   }
   useEffect(() => () => session.current?.stop(), []);
+  const inCall = useVoice((s) => s.status === "joined");
+  useEffect(() => (running ? muteForMicrophoneTest() : undefined), [running]);
   function start() {
     session.current?.stop();
     session.current = createMicrophoneComparison(useMediaSettings.getState(), {
@@ -84,6 +87,9 @@ export function MicrophoneTest({ onClose }: { onClose: () => void }) {
       <div className="voice-microphone-test">
         <MicIcon size={36} />
         <p className="voice-room-muted">{t("micTest.local")}</p>
+        {inCall ? (
+          <p className="voice-room-muted">{t("micTest.mutedInCall")}</p>
+        ) : null}
         {/* "Wähle ein anderes" has its place here: a running test starts
             over on the new microphone. */}
         <div className="voice-quick-field voice-microphone-test-device">

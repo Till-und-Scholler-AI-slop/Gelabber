@@ -46,6 +46,7 @@ pub enum Icon {
     Palette,
     Grid,
     Focus,
+    Room,
     Theater,
     TheaterExit,
     Layout,
@@ -100,7 +101,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 93] = [
+    pub const ALL: [Icon; 94] = [
         Icon::Hash,
         Icon::Speaker,
         Icon::Plus,
@@ -143,6 +144,7 @@ impl Icon {
         Icon::Palette,
         Icon::Grid,
         Icon::Focus,
+        Icon::Room,
         Icon::Theater,
         Icon::TheaterExit,
         Icon::Layout,
@@ -241,6 +243,7 @@ impl Icon {
             Icon::Palette => include_bytes!("../assets/icons/palette.svg"),
             Icon::Grid => include_bytes!("../assets/icons/grid.svg"),
             Icon::Focus => include_bytes!("../assets/icons/focus.svg"),
+            Icon::Room => include_bytes!("../assets/icons/room.svg"),
             Icon::Theater => include_bytes!("../assets/icons/theater.svg"),
             Icon::TheaterExit => include_bytes!("../assets/icons/theater-exit.svg"),
             Icon::Layout => include_bytes!("../assets/icons/layout.svg"),

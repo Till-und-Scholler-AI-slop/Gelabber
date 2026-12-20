@@ -119,6 +119,37 @@
   color: var(--lr-muted);
   font: var(--lr-type-meta);
 }
+/* The own camera before it goes on air: the picture in full, mirrored as
+   the own tile shows it, and in its place what keeps it from showing. */
+.camera-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.camera-preview-picture {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--lr-radius-md);
+  background: var(--lr-surface);
+}
+.camera-preview-picture > video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  transform: scaleX(-1);
+}
+.camera-preview-picture > p {
+  padding: 0 16px;
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
+  text-align: center;
+}
 /* A text in place of a control lines up with the row's name. */
 .media-row-text {
   padding-top: 9px;
@@ -164,6 +195,12 @@
 .media-field > label {
   color: var(--lr-subtle);
   font: var(--lr-type-meta);
+}
+/* A group of call sounds: its switch, then a button per sound. */
+.media-sounds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .media-cards {
   display: flex;

@@ -29,6 +29,8 @@ namespace gelabber
 		// Friendly name of the encoder MFT, "" when there is none.
 		std::string encoder;
 		bool hardwareEncoder{ false };
+		// Friendly name of the software encoder MFT, "" when there is none.
+		std::string softwareEncoder;
 		// Friendly name of the decoder MFT, "" when there is none.
 		std::string decoder;
 		// Whether the GPU decodes the codec, through DXVA.
@@ -38,9 +40,9 @@ namespace gelabber
 	// What the system has, looked up once.
 	const MfCodecs& FindMfCodecs(SystemCodec codec);
 
-	// An encoder on the best encoder MFT, or null without one. H264: one per
-	// simulcast layer.
-	std::unique_ptr<webrtc::VideoEncoder> CreateMfEncoder(SystemCodec codec);
+	// An encoder on the best encoder MFT, or null without one; with
+	// `softwareOnly` never on the GPU. H264: one per simulcast layer.
+	std::unique_ptr<webrtc::VideoEncoder> CreateMfEncoder(SystemCodec codec, bool softwareOnly);
 
 	// A decoder on the decoder MFT, or null without one.
 	std::unique_ptr<webrtc::VideoDecoder> CreateMfDecoder(SystemCodec codec);

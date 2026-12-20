@@ -387,6 +387,17 @@ describe("PWA notification taps", () => {
     }
   });
 
+  it("keeps the fragment that answers a ring (GEL-202)", async () => {
+    const w = worker();
+    for (const [path, target] of [
+      ["/s/srv/c/lounge#ring", "/s/srv/c/lounge#ring"],
+      ["/d/dm-1#ring", "/d/dm-1"],
+    ]) {
+      await w.tap({ path, user: "user-1" });
+      expect(w.openWindow, path).toHaveBeenLastCalledWith(target);
+    }
+  });
+
   // GEL-120: a reminder leads to its message; no other parameter is
   // passed on.
   it("keeps the message a reminder leads to", async () => {

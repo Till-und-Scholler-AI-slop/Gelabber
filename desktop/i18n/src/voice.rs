@@ -34,6 +34,8 @@ crate::strings! {
         | "Muted";
     controls_speak_not_allowed = "Du darfst in diesem Server nicht sprechen."
         | "You may not speak in this server.";
+    controls_afk_channel = "Im AFK-Kanal kann niemand sprechen."
+        | "Nobody can speak in the AFK channel.";
     controls_deafened = "Taub"
         | "Deafened";
     controls_ptt_badge = "PTT"
@@ -54,6 +56,21 @@ crate::strings! {
         | "Turn camera on";
     controls_camera_off = "Kamera ausschalten"
         | "Turn camera off";
+    /// The call bar's microphone while the microphone test mutes the call.
+    controls_test_muted = "Stumm, solange der Mikrofontest läuft"
+        | "Muted while the microphone test runs";
+    camera_preview_title = "Kamera einschalten"
+        | "Turn camera on";
+    camera_preview_hint = "Nur du siehst dieses Bild. Die anderen sehen es, sobald du die Kamera einschaltest."
+        | "Only you can see this picture. The others see it once you turn the camera on.";
+    camera_preview_picture = "Vorschau deiner Kamera"
+        | "Preview of your camera";
+    camera_preview_starting = "Die Kamera startet …"
+        | "The camera is starting…";
+    camera_preview_no_background = "Hintergrund ausschalten"
+        | "Turn background off";
+    camera_preview_dont_ask = "Nicht mehr fragen"
+        | "Don’t ask again";
     mic_none = "Kein Mikrofon"
         | "No microphone";
     mic_not_found = "Mikrofon nicht gefunden oder belegt."
@@ -137,6 +154,14 @@ crate::strings! {
     /// The same, and the other device stays in the call too.
     call_join_as_well = "Zusätzlich beitreten"
         | "Join as well";
+    /// The question before a join while someone the user blocks is in the
+    /// channel (GEL-155). It names no one.
+    call_blocked_inside = "Eine Person, die du blockiert hast, ist in diesem Kanal."
+        | "Someone you blocked is in this channel.";
+    call_blocked_inside_hint = "Ihr werdet euch gegenseitig hören."
+        | "You will hear each other.";
+    call_join_anyway = "Trotzdem beitreten"
+        | "Join anyway";
     /// On the device the call was taken from (GEL-304).
     call_moved_away = "Der Anruf läuft jetzt auf einem anderen Gerät."
         | "The call is now on another device.";
@@ -210,6 +235,14 @@ crate::strings! {
         | "Grid";
     room_view_focus = "Fokus"
         | "Focus";
+    room_view_room = "Raum"
+        | "Room";
+    room_seats = "Plätze im Raum"
+        | "Seats in the room";
+    room_seat_limited = "Du hast gerade zu oft den Platz gewechselt. Warte einen Moment."
+        | "You changed seats too often just now. Wait a moment.";
+    room_seat_refused = "Der Platz wurde nicht gewechselt."
+        | "Your seat was not changed.";
     room_cinema = "Kino"
         | "Cinema";
     room_cinema_title = "Kino (K)"
@@ -222,6 +255,18 @@ crate::strings! {
         | "Stage";
     room_without_camera = "Ohne Kamera"
         | "Without camera";
+    room_camera_hidden = "Kamera ausgeblendet"
+        | "Camera hidden";
+    room_stage_options = "Bühne anpassen"
+        | "Adjust the stage";
+    room_stage_fullscreen = "Bühne im Vollbild"
+        | "Stage in full screen";
+    room_hide_own_picture = "Eigenes Bild ausblenden"
+        | "Hide own picture";
+    room_only_with_picture = "Nur Personen mit Bild"
+        | "Only people with a picture";
+    room_own_camera_on_hint = "Deine Kamera sendet. Nur du siehst dein Bild hier nicht."
+        | "Your camera is sending. Only you don’t see your picture here.";
     room_participants = "Teilnehmer im Sprachkanal"
         | "People in the voice channel";
     room_switch_note_unnamed = "Du verlässt dabei deinen Sprachkanal."
@@ -242,6 +287,24 @@ crate::strings! {
         | "Anyone missing?";
     room_invite = "Einladen"
         | "Invite";
+    ring_open = "Leute holen"
+        | "Call people in";
+    ring_search = "Mitglied"
+        | "Member";
+    ring_search_placeholder = "Mitglied suchen"
+        | "Search for a member";
+    ring_none = "Es gibt niemanden, der noch beitreten kann."
+        | "There is nobody else who can join.";
+    ring_failed = "Die Mitglieder konnten nicht geladen werden."
+        | "The members could not be loaded.";
+    ring_asked = "Angefragt"
+        | "Asked";
+    ring_invite = "Per Link einladen"
+        | "Invite by link";
+    ring_join = "Beitreten"
+        | "Join";
+    ring_later = "Später"
+        | "Later";
     participant_deafened = "Taub"
         | "Deafened";
     participant_muted = "Stumm"
@@ -254,6 +317,10 @@ crate::strings! {
         | "(you)";
     participant_view_profile = "Profil ansehen"
         | "View profile";
+    participant_hide_camera = "Kamera ausblenden"
+        | "Hide camera";
+    participant_show_camera = "Kamera einblenden"
+        | "Show camera";
     participant_local_volume = "Lokale Lautstärke"
         | "Volume for you";
     tile_playback_blocked = "Die Videowiedergabe ist blockiert."
@@ -450,12 +517,28 @@ pub fn moderator_disconnected_you(channel: &str) -> String {
     }
 }
 
+/// The server moved the idle user to its AFK channel (GEL-198).
+pub fn call_moved_idle(channel: &str) -> String {
+    match get() {
+        Locale::De => format!("Du wurdest wegen Inaktivität in {channel} verschoben."),
+        Locale::En => format!("You were moved to {channel} for inactivity."),
+    }
+}
+
 /// A moderator moved the user to `channel` (GEL-145); the call goes on
 /// there.
 pub fn moderator_moved_you(channel: &str) -> String {
     match get() {
         Locale::De => format!("Ein Moderator hat dich nach {channel} verschoben."),
         Locale::En => format!("A moderator moved you to {channel}."),
+    }
+}
+
+/// A free seat of the room view (GEL-205): "Platz 4 nehmen".
+pub fn room_take_seat(seat: usize) -> String {
+    match get() {
+        Locale::De => format!("Platz {seat} nehmen"),
+        Locale::En => format!("Take seat {seat}"),
     }
 }
 
@@ -475,12 +558,51 @@ pub fn percent(percent: &str) -> String {
     }
 }
 
+/// The camera went off rather than show the room (GEL-184); the notice
+/// offers [`camera_without_background`].
+pub fn camera_off_for_background(reason: &str) -> String {
+    match get() {
+        Locale::De => format!("Deine Kamera ist aus. {reason}"),
+        Locale::En => format!("Your camera is off. {reason}"),
+    }
+}
+
+pub fn camera_without_background() -> &'static str {
+    match get() {
+        Locale::De => "Ohne Effekt einschalten",
+        Locale::En => "Turn on without effect",
+    }
+}
+
 /// After a crash or an update restart the app joined the call again
 /// (GEL-290); the notice offers "Verlassen".
 pub fn call_resumed(channel: &str) -> String {
     match get() {
         Locale::De => format!("Anruf in {channel} fortgesetzt."),
         Locale::En => format!("Call in {channel} resumed."),
+    }
+}
+
+pub fn ring_empty(query: &str) -> String {
+    match get() {
+        Locale::De => format!("Niemand gefunden für „{query}“."),
+        Locale::En => format!("Nobody found for “{query}”."),
+    }
+}
+
+/// Someone rings the account into a voice channel (GEL-202).
+pub fn ring_notice(name: &str, channel: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} holt dich in {channel}"),
+        Locale::En => format!("{name} is calling you into {channel}"),
+    }
+}
+
+/// [`ring_notice`] while notifications hide what they are about.
+pub fn ring_notice_hidden(name: &str) -> String {
+    match get() {
+        Locale::De => format!("{name} holt dich in einen Sprachkanal"),
+        Locale::En => format!("{name} is calling you into a voice channel"),
     }
 }
 
@@ -670,11 +792,81 @@ pub fn summary_there_and_live(there: &str, live: &str) -> String {
     }
 }
 
+pub fn call_status_label() -> &'static str {
+    match get() {
+        Locale::De => "Kanalstatus",
+        Locale::En => "Channel status",
+    }
+}
+
+pub fn call_status_set() -> &'static str {
+    match get() {
+        Locale::De => "Kanalstatus festlegen",
+        Locale::En => "Set channel status",
+    }
+}
+
+pub fn call_status_clear() -> &'static str {
+    match get() {
+        Locale::De => "Kanalstatus entfernen",
+        Locale::En => "Clear channel status",
+    }
+}
+
+pub fn call_status_hint() -> &'static str {
+    match get() {
+        Locale::De => {
+            "Alle, die den Kanal sehen, lesen ihn unter dem Kanalnamen. Wenn niemand mehr im Kanal ist, verschwindet er."
+        }
+        Locale::En => {
+            "Everyone who sees the channel reads it under the channel’s name. It goes when nobody is in the channel any more."
+        }
+    }
+}
+
+pub fn call_status_limited() -> &'static str {
+    match get() {
+        Locale::De => "Der Kanalstatus wurde gerade zu oft geändert. Warte einen Moment.",
+        Locale::En => "The channel status was changed too often just now. Wait a moment.",
+    }
+}
+
+pub fn call_status_refused() -> &'static str {
+    match get() {
+        Locale::De => "Der Kanalstatus wurde nicht geändert.",
+        Locale::En => "The channel status was not changed.",
+    }
+}
+
+/// How long the call runs: "Anrufdauer {time}".
+pub fn call_duration_label(time: &str) -> String {
+    match get() {
+        Locale::De => format!("Anrufdauer {time}"),
+        Locale::En => format!("Call duration {time}"),
+    }
+}
+
 /// "{count} im Kanal".
 pub fn facts_people(count: &str) -> String {
     match get() {
         Locale::De => format!("{count} im Kanal"),
         Locale::En => format!("{count} in the channel"),
+    }
+}
+
+/// Under the stage (GEL-180): "{count} Personen ohne Bild ausgeblendet".
+pub fn room_people_hidden(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("{count} Person ohne Bild ausgeblendet"),
+            format!("{count} Personen ohne Bild ausgeblendet"),
+        ),
+        Locale::En => plural(
+            count,
+            format!("{count} person without a picture hidden"),
+            format!("{count} people without a picture hidden"),
+        ),
     }
 }
 

@@ -27,7 +27,11 @@ vi.mock("./roster.ts", () => ({
   EMPTY_OCCUPANCY: {},
   EMPTY_WATCHES: {},
   useVoiceRoster: (select: (state: unknown) => unknown) =>
-    select({ byServer: fixture.byServer, watches: fixture.watches }),
+    select({
+      byServer: fixture.byServer,
+      watches: fixture.watches,
+      calls: {},
+    }),
 }));
 vi.mock("../auth/store.ts", () => ({
   useSession: (select: (state: unknown) => unknown) =>

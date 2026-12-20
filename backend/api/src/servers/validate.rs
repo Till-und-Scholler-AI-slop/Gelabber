@@ -6,7 +6,7 @@ use uuid::Uuid;
 pub use crate::auth::validate::finish;
 use crate::error::FieldErrors;
 
-use super::channel::ChannelKind;
+use super::channel::{AudioQuality, ChannelKind};
 use super::permissions::Permissions;
 
 pub const NAME_MAX: usize = 100;
@@ -20,6 +20,10 @@ pub const ROLES_MAX: usize = 50;
 pub const MEMBERS_MAX: usize = 50;
 /// Single members a limited channel is opened to (GEL-99).
 pub const ACCESS_MEMBERS_MAX: usize = 200;
+/// The highest user limit of a voice channel (GEL-158).
+pub const USER_LIMIT_MAX: i64 = 99;
+/// The longest status of a voice channel, in characters (GEL-162).
+pub const VOICE_STATUS_MAX: usize = 100;
 /// Names of the two fixed roles, in German and English. A custom role may
 /// not take one (compared ignoring case).
 pub const RESERVED_ROLE_NAMES: [&str; 4] = ["Alle Mitglieder", "All members", "Inhaber", "Owner"];
@@ -103,17 +107,84 @@ pub fn kind(raw: Option<&str>, errors: &mut FieldErrors) -> Option<ChannelKind> 
 /// "no category"; `Some(Some(id))` = move into that category. Whether the id
 /// belongs to the same server is checked against the database later.
 pub fn category_id(raw: Option<&str>, errors: &mut FieldErrors) -> Option<Option<Uuid>> {
+    optional_id(raw, "category_id", errors)
+}
+
+/// The id of `field`, which an empty string clears: `None` when the field
+/// is absent, `Some(None)` to clear it.
+pub fn optional_id(
+    raw: Option<&str>,
+    field: &'static str,
+    errors: &mut FieldErrors,
+) -> Option<Option<Uuid>> {
     match raw.map(str::trim) {
         None => None,
         Some("") => Some(None),
         Some(value) => match value.parse::<Uuid>() {
             Ok(id) => Some(Some(id)),
             Err(_) => {
-                errors.insert("category_id", "invalid");
+                errors.insert(field, "invalid");
                 None
             }
         },
     }
+}
+
+/// The times after which a server may move idle members, in seconds: 5, 15,
+/// 30 and 60 minutes (GEL-198).
+pub const AFK_TIMEOUTS: [i32; 4] = [300, 900, 1800, 3600];
+
+pub fn afk_timeout(raw: Option<i32>, errors: &mut FieldErrors) -> Option<i32> {
+    let timeout = raw?;
+    if AFK_TIMEOUTS.contains(&timeout) {
+        Some(timeout)
+    } else {
+        errors.insert("afk_timeout_s", "invalid");
+        None
+    }
+}
+
+/// How many people a voice channel takes (GEL-158). Outer `None` = absent;
+/// `0` = `Some(None)` = no limit.
+pub fn user_limit(
+    raw: Option<i64>,
+    kind: ChannelKind,
+    errors: &mut FieldErrors,
+) -> Option<Option<i16>> {
+    let limit = match (kind, raw?) {
+        (ChannelKind::Voice, 0) => Some(None),
+        (ChannelKind::Voice, limit @ 1..=USER_LIMIT_MAX) => i16::try_from(limit).ok().map(Some),
+        _ => None,
+    };
+    if limit.is_none() {
+        errors.insert("user_limit", "invalid");
+    }
+    limit
+}
+
+/// A voice channel's status (GEL-162), trimmed: one line of at most
+/// [`VOICE_STATUS_MAX`] characters, `Some(None)` for a blank one. Outer
+/// `None` = invalid.
+pub fn voice_status(raw: &str) -> Option<Option<String>> {
+    let value = raw.trim();
+    let breaks = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+    if value.chars().count() > VOICE_STATUS_MAX || value.chars().any(breaks) {
+        return None;
+    }
+    Some((!value.is_empty()).then(|| value.to_owned()))
+}
+
+/// A voice channel's audio quality by name (GEL-158); `None` = absent.
+pub fn audio_quality(
+    raw: Option<&str>,
+    kind: ChannelKind,
+    errors: &mut FieldErrors,
+) -> Option<AudioQuality> {
+    let quality = AudioQuality::from_name(raw?).filter(|_| kind == ChannelKind::Voice);
+    if quality.is_none() {
+        errors.insert("audio_quality", "invalid");
+    }
+    quality
 }
 
 /// A flag set by name; an unknown name is `invalid` under `field`, the body
@@ -341,6 +412,45 @@ mod tests {
             run(|e| category_id(Some("nope"), e)).1.get("category_id"),
             Some(&"invalid")
         );
+    }
+
+    #[test]
+    fn afk_timeout_is_one_of_the_offered_times() {
+        assert_eq!(run(|e| afk_timeout(None, e)).0, None);
+        for time in AFK_TIMEOUTS {
+            assert_eq!(run(|e| afk_timeout(Some(time), e)).0, Some(time));
+        }
+        for bad in [0, -300, 600, i32::MAX] {
+            let (time, errors) = run(|e| afk_timeout(Some(bad), e));
+            assert_eq!(time, None);
+            assert_eq!(errors.get("afk_timeout_s"), Some(&"invalid"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn user_limit_is_one_to_99_or_lifted_and_for_voice_only() {
+        let voice = |raw| run(|e| user_limit(raw, ChannelKind::Voice, e));
+        assert_eq!(voice(None).0, None);
+        assert_eq!(voice(Some(0)).0, Some(None));
+        assert_eq!(voice(Some(1)).0, Some(Some(1)));
+        assert_eq!(voice(Some(99)).0, Some(Some(99)));
+        for bad in [-1, 100, i64::MAX] {
+            let (limit, errors) = voice(Some(bad));
+            assert_eq!(limit, None);
+            assert_eq!(errors.get("user_limit"), Some(&"invalid"), "{bad}");
+        }
+        let (_, errors) = run(|e| user_limit(Some(5), ChannelKind::Text, e));
+        assert_eq!(errors.get("user_limit"), Some(&"invalid"));
+    }
+
+    #[test]
+    fn audio_quality_is_a_known_name_on_a_voice_channel() {
+        let voice = |raw| run(|e| audio_quality(raw, ChannelKind::Voice, e));
+        assert_eq!(voice(None).0, None);
+        assert_eq!(voice(Some("music")).0, Some(AudioQuality::Music));
+        assert_eq!(voice(Some("best")).1.get("audio_quality"), Some(&"invalid"));
+        let (_, errors) = run(|e| audio_quality(Some("high"), ChannelKind::Text, e));
+        assert_eq!(errors.get("audio_quality"), Some(&"invalid"));
     }
 
     #[test]

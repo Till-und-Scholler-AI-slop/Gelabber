@@ -9,8 +9,10 @@
 #include "audio_pipeline.h"
 #include "capture_dsp.h"
 #include "local_video_source.h"
+#include "output_sound.h"
 #include "playout_limiter.h"
 #include "transport_bridge.h"
+#include "voice_mixer.h"
 #include "video_codec_factory.h"
 
 #include "mediasoupclient.hpp"
@@ -95,6 +97,7 @@ using gelabber::MicrophoneSource;
 using gelabber::MonitoringAudioDevice;
 using gelabber::NoiseFilter;
 using gelabber::NoiseFilterName;
+using gelabber::OutputSound;
 using gelabber::PlayoutDevices;
 using gelabber::PreviousAudioDevice;
 using gelabber::PushAudioSource;
@@ -437,6 +440,9 @@ namespace
 	// created from then on.
 	std::mutex strongFilterMutex;
 	std::optional<StrongFilterApi> strongFilterApi;
+	// The same for cameras opened afterwards (gm_set_background_filter).
+	std::mutex backgroundFilterMutex;
+	std::optional<gelabber::BackgroundFilterApi> backgroundFilterApi;
 
 #if defined(WEBRTC_WIN)
 	// libwebrtc leaves Winsock to its embedder, and the network thread's
@@ -465,6 +471,8 @@ struct gm_engine
 	webrtc::scoped_refptr<MonitoringAudioDevice> monitor;
 	std::shared_ptr<MicrophoneHub> microphones{ std::make_shared<MicrophoneHub>() };
 	std::unique_ptr<CaptureTransport> capture;
+	// What the voice engine plays: the received streams and gm_sounds.
+	webrtc::scoped_refptr<gelabber::VoiceMixer> mixer;
 	webrtc::scoped_refptr<webrtc::AudioProcessing> apm;
 	std::shared_ptr<gelabber::CaptureDsp> dsp;
 	webrtc::scoped_refptr<webrtc::PeerConnectionFactoryInterface> factory;
@@ -492,6 +500,12 @@ struct gm_engine
 	{
 		return std::string(prefix) + "-" + std::to_string(++nextTrack);
 	}
+};
+
+struct gm_sound
+{
+	gm_engine* engine;
+	OutputSound source;
 };
 
 struct gm_opus_encoder
@@ -567,6 +581,8 @@ struct gm_consumer
 	// plays at (libwebrtc starts it at 1). Under the engine's playbackMutex.
 	double volume{ 1.0 };
 	double streamVolume{ 1.0 };
+	// Audio: names its stream to the engine's mixer.
+	uint32_t ssrc{ 0 };
 };
 
 namespace
@@ -597,6 +613,20 @@ namespace
 			consumer->streamVolume = stream;
 		}
 		engine.capture->Playout().SetGain(master);
+	}
+
+	// Voices between left and right (gm_consumer_set_pan) reach the
+	// microphone by two ways, so the echo canceller compares both sides. Off,
+	// it takes the mono of the output, as without pans.
+	void ApplySpatial(gm_engine& engine, bool on)
+	{
+		engine.worker->BlockingCall([&] {
+			auto config = engine.apm->GetConfig();
+			if (config.pipeline.multi_channel_render == on)
+				return;
+			config.pipeline.multi_channel_render = on;
+			engine.apm->ApplyConfig(config);
+		});
 	}
 
 	std::string CaptureMode(const json& options)
@@ -675,12 +705,26 @@ void gm_set_strong_filter(const gm_strong_filter* filter)
 		strongFilterApi.reset();
 }
 
+void gm_set_background_filter(const gm_background_filter* filter)
+{
+	std::lock_guard lock(backgroundFilterMutex);
+	if (filter && filter->create && filter->process && filter->destroy)
+		backgroundFilterApi = gelabber::BackgroundFilterApi{ filter->create, filter->process, filter->destroy };
+	else
+		backgroundFilterApi.reset();
+}
+
 void gm_set_log_level(int level)
 {
 	webrtc::LogMessage::LogToDebug(webrtcSeverity(level));
 	mediasoupclient::Logger::SetLogLevel(
 	  static_cast<mediasoupclient::Logger::LogLevel>(std::clamp(level, 0, 4)));
 	mediasoupclient::Logger::SetDefaultHandler();
+}
+
+void gm_set_software_video_encoding(int on)
+{
+	gelabber::SetSoftwareVideoEncoding(on != 0);
 }
 
 gm_engine* gm_engine_new(const char* optionsJson)
@@ -753,7 +797,7 @@ gm_engine* gm_engine_new(const char* optionsJson)
 			adm             = engine->monitor;
 		}
 
-
+		engine->mixer   = webrtc::make_ref_counted<gelabber::VoiceMixer>();
 		engine->factory = webrtc::CreatePeerConnectionFactory(
 		  engine->network.get(),
 		  engine->worker.get(),
@@ -763,7 +807,7 @@ gm_engine* gm_engine_new(const char* optionsJson)
 		  webrtc::CreateBuiltinAudioDecoderFactory(),
 		  gelabber::CreateVideoEncoderFactory(),
 		  gelabber::CreateVideoDecoderFactory(),
-		  nullptr,
+		  engine->mixer,
 		  engine->apm);
 		if (!engine->factory)
 			throw std::runtime_error("failed to create PeerConnectionFactory");
@@ -828,6 +872,8 @@ int gm_audio_configure(gm_engine* engine, const char* optionsJson)
 		// The caller sends "off" for original sound and push-to-talk.
 		if (options.contains("gate"))
 			ApplyGate(*engine, options, false);
+		if (options.contains("spatial"))
+			ApplySpatial(*engine, options["spatial"].get<bool>());
 		const bool input  = options.contains("input");
 		const bool output = options.contains("output");
 		if (!input && !output)
@@ -1003,6 +1049,52 @@ int gm_audio_set_capture_sink(gm_engine* engine, gm_capture_fn fn, void* user)
 {
 	return guarded<int>(-1, [&] {
 		engine->capture->SetSink(fn, user);
+		return 0;
+	});
+}
+
+int gm_audio_set_test_sink(gm_engine* engine, gm_test_fn fn, void* user)
+{
+	return guarded<int>(-1, [&] {
+		engine->capture->SetTestSink(fn, user);
+		return 0;
+	});
+}
+
+gm_sound* gm_sound_play(gm_engine* engine, const float* samples, size_t count, int rate)
+{
+	return guarded<gm_sound*>(nullptr, [&]() -> gm_sound* {
+		if (!samples || rate < 8000 || rate > 48000 || rate % 100 != 0)
+			throw std::invalid_argument("a sound needs samples at 8 to 48 kHz");
+		std::unique_ptr<gm_sound> sound(
+		  new gm_sound{ engine, OutputSound(samples, count, rate, engine->capture->Playout()) });
+		const bool playing = engine->worker->BlockingCall([&] {
+			if (!engine->monitor || !engine->monitor->HoldPlayout())
+				return false;
+			engine->mixer->AddSource(&sound->source);
+			return true;
+		});
+		if (!playing)
+			throw std::runtime_error("no audio output is running");
+		return sound.release();
+	});
+}
+
+uint64_t gm_sound_position(gm_sound* sound)
+{
+	return sound->source.Position();
+}
+
+void gm_sound_free(gm_sound* sound)
+{
+	guarded<int>(0, [&] {
+		if (!sound)
+			return 0;
+		sound->engine->worker->BlockingCall([&] {
+			sound->engine->mixer->RemoveSource(&sound->source);
+			sound->engine->monitor->ReleasePlayout();
+		});
+		delete sound;
 		return 0;
 	});
 }
@@ -1341,10 +1433,12 @@ char* gm_video_codecs(void)
 		json out = { { "h264", nullptr }, { "av1", nullptr } };
 		const auto entry = [](const std::string& encoder,
 		                      bool hardwareEncoder,
+		                      const std::string& softwareEncoder,
 		                      const std::string& decoder,
 		                      bool hardwareDecoder) {
 			return json{ { "encoder", encoder.empty() ? json(nullptr) : json(encoder) },
 				         { "hardwareEncoder", hardwareEncoder },
+				         { "softwareEncoder", softwareEncoder.empty() ? json(nullptr) : json(softwareEncoder) },
 				         { "decoder", decoder.empty() ? json(nullptr) : json(decoder) },
 				         { "hardwareDecoder", hardwareDecoder } };
 		};
@@ -1356,10 +1450,19 @@ char* gm_video_codecs(void)
 			const auto encoder = gelabber::FindGstEncoder(codec);
 			const auto decoder = gelabber::FindGstDecoder(codec);
 			out[key]           = entry(
-			  encoder, gelabber::IsHardwareEncoder(encoder), decoder, gelabber::IsHardwareDecoder(decoder));
+			  encoder,
+			  gelabber::IsHardwareEncoder(encoder),
+			  gelabber::FindGstSoftwareEncoder(codec),
+			  decoder,
+			  gelabber::IsHardwareDecoder(decoder));
 #elif defined(WEBRTC_WIN)
 			const auto& codecs = gelabber::FindMfCodecs(codec);
-			out[key] = entry(codecs.encoder, codecs.hardwareEncoder, codecs.decoder, codecs.hardwareDecoder);
+			out[key]           = entry(
+			  codecs.encoder,
+			  codecs.hardwareEncoder,
+			  codecs.softwareEncoder,
+			  codecs.decoder,
+			  codecs.hardwareDecoder);
 #else
 			(void)key;
 			(void)entry;
@@ -1384,10 +1487,15 @@ gm_source* gm_source_new_camera(gm_engine* engine, const char* optionsJson)
 	return guarded<gm_source*>(nullptr, [&]() -> gm_source* {
 		const auto options = optionsJson ? parseJson(optionsJson, "camera options") : json::object();
 		gelabber::CameraOptions camera;
-		camera.device = options.value("device", std::string());
-		camera.width  = options.value("width", 1280);
-		camera.height = options.value("height", 720);
-		camera.fps    = options.value("fps", 30);
+		camera.device     = options.value("device", std::string());
+		camera.width      = options.value("width", 1280);
+		camera.height     = options.value("height", 720);
+		camera.fps        = options.value("fps", 30);
+		camera.background = options.value("background", std::string());
+		{
+			std::lock_guard lock(backgroundFilterMutex);
+			camera.backgroundFilter = backgroundFilterApi;
+		}
 		if (camera.width < 16 || camera.height < 16 || camera.width > 7680 || camera.height > 4320 ||
 		    camera.fps < 1 || camera.fps > 120)
 			throw std::invalid_argument("camera size or rate out of range");
@@ -1731,6 +1839,7 @@ gm_consumer* gm_transport_consume(gm_transport* transport, const char* consumerJ
 		}
 		else
 		{
+			out->ssrc   = consumer->GetRtpParameters().value(json::json_pointer("/encodings/0/ssrc"), uint32_t{ 0 });
 			out->audio  = std::make_unique<AudioLevelSink>();
 			auto* track = static_cast<webrtc::AudioTrackInterface*>(consumer->GetTrack());
 			track->AddSink(out->audio.get());
@@ -1767,6 +1876,7 @@ void gm_consumer_free(gm_consumer* consumer)
 		std::unique_ptr<mediasoupclient::Consumer> inner(consumer->consumer);
 		if (!inner->IsClosed())
 			inner->Close();
+		consumer->engine->mixer->SetPan(consumer->ssrc, 0.0);
 		return 0;
 	});
 }
@@ -1871,6 +1981,18 @@ int gm_consumer_set_volume(gm_consumer* consumer, double volume)
 		std::lock_guard lock(consumer->engine->playbackMutex);
 		consumer->volume = std::clamp(volume, 0.0, gelabber::PlayoutLimiter::kMaxGain);
 		ApplyPlaybackVolumes(*consumer->engine);
+		return 0;
+	});
+}
+
+int gm_consumer_set_pan(gm_consumer* consumer, double pan)
+{
+	return guarded<int>(-1, [&] {
+		if (!consumer->audio)
+			throw std::invalid_argument("a pan needs an audio consumer");
+		if (!std::isfinite(pan))
+			throw std::invalid_argument("pan must be a number");
+		consumer->engine->mixer->SetPan(consumer->ssrc, std::clamp(pan, -1.0, 1.0));
 		return 0;
 	});
 }

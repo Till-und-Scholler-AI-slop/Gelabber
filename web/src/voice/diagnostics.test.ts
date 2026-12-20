@@ -6,6 +6,8 @@ import { resetSessionForTests, useSession } from "../auth/session.ts";
 import { useLocale } from "../i18n/locale.ts";
 import { APP_VERSION } from "../version.ts";
 import {
+  FEEDBACK_DIAGNOSTICS_MAX_BYTES,
+  feedbackDiagnostics,
   DIAGNOSTIC_LIMITS,
   applyStatsReport,
   callQuality,
@@ -284,6 +286,39 @@ describe("voice diagnostics", () => {
     });
     expect(settled.snapshot.flows[0]?.measuredBitrateBps).toBe(128_000);
     expect(settled.next.has("out-a")).toBe(false);
+  });
+
+  it("names the encoder of a sent video and whether it is in hardware", () => {
+    const report = (
+      encoderImplementation: string,
+      powerEfficientEncoder?: boolean,
+    ) =>
+      reduceConnection({
+        role: "voice",
+        caps,
+        videoSources: {},
+        previous: new Map(),
+        entries: statsEntriesFromReport([
+          {
+            id: "out",
+            type: "outbound-rtp",
+            kind: "video",
+            timestamp: 1_000,
+            encoderImplementation,
+            powerEfficientEncoder,
+          },
+        ]),
+      }).snapshot.flows[0];
+    expect(
+      report("SimulcastEncoderAdapter (libvpx, libvpx)", false),
+    ).toMatchObject({
+      encoder: "SimulcastEncoderAdapter (libvpx, libvpx)",
+      encoderHardware: false,
+    });
+    expect(report("OpenH264")).toMatchObject({
+      encoder: "OpenH264",
+      encoderHardware: null,
+    });
   });
 
   it("keeps missing browser fields unknown instead of zero", () => {
@@ -677,6 +712,40 @@ describe("voice diagnostics", () => {
     expect(exported.note).toContain("keine bewiesene");
   });
 
+  it("gives feedback the export, without the oldest samples once it is too large", () => {
+    expect(feedbackDiagnostics()).toBeNull();
+    const sample = (at: string, rooms: number) => ({
+      at,
+      phase: "voice-only" as const,
+      caps: {
+        ...caps,
+        video: {
+          roomCodecs: Array.from({ length: rooms }, () => "video/vp8"),
+          encoders: null,
+          decodesAv1: null,
+        },
+      },
+      voice: null,
+      watch: null,
+    });
+    const times = (samples: { at: string }[] | undefined) =>
+      samples?.map(({ at }) => at);
+    useVoiceDiagnostics.setState({ samples: [sample("a", 1), sample("b", 1)] });
+    expect(feedbackDiagnostics()).toEqual({
+      ...buildDiagnosticExport(),
+      exportedAt: expect.any(String),
+    });
+
+    useVoiceDiagnostics.setState({
+      samples: ["a", "b", "c", "d"].map((at) => sample(at, 8_500)),
+    });
+    const cut = feedbackDiagnostics();
+    expect(times(cut?.samples)).toEqual(["c", "d"]);
+    expect(JSON.stringify(cut).length).toBeLessThanOrEqual(
+      FEEDBACK_DIAGNOSTICS_MAX_BYTES,
+    );
+  });
+
   it("exports the codec decision the latest sample carried", () => {
     expect(buildDiagnosticExport().video).toBeNull();
     const video = {
@@ -941,6 +1010,8 @@ describe("call quality", () => {
       height: null,
       fps: null,
       qualityLimitationReason: null,
+      encoder: null,
+      encoderHardware: null,
       ...partial,
     };
   }

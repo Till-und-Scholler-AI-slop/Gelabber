@@ -3,7 +3,8 @@ use crate::Client;
 use crate::api::HistoryQuery;
 use crate::gateway::{FocusClaim, Gateway, GatewayEvent, GatewayStatus};
 use crate::models::{
-    ClientFrame, EventKind, ModeState, Notifiers, PresenceStatus, ServerFrame, Topic, TypingStyle,
+    EventKind, ModeState, Notifiers, ServerFrame, SigKind, Topic, TypingStyle, VOICE_SEAT,
+    VOICE_STATUS,
 };
 use crate::store::{Notice, PAGE_SIZE, SessionEnd};
 use futures_util::future::join_all;
@@ -79,6 +80,7 @@ impl Client {
             GatewayEvent::Status(status) => {
                 if status != GatewayStatus::Open {
                     *self.inner.voice_unseated.lock() = true;
+                    self.inner.local.lock().presence.set_connected(false);
                 }
                 self.write(|s| s.gateway = status);
             }
@@ -90,12 +92,9 @@ impl Client {
                 });
                 let this = self.clone();
                 self.spawn(async move { this.reload_presence_mode().await });
-                // The server marks a new socket online; say so if we idle.
-                if self.inner.local.lock().presence.idle() {
-                    self.send_frame(ClientFrame::Presence {
-                        st: Some(PresenceStatus::Idle),
-                    });
-                }
+                // Before the call is joined again (GEL-198).
+                let presence = self.inner.local.lock().presence.set_connected(true);
+                self.send_frame(presence);
                 if self.with_state(|s| s.voice_self.channel.is_some()) {
                     self.voice_hook(&GatewayEvent::Ready);
                     let mut unseated = self.inner.voice_unseated.lock();
@@ -179,13 +178,17 @@ impl Client {
                 self.write(|s| s.session_end_said = Some(SessionEnd::parse(&reason)));
             }
             GatewayEvent::Frame(frame) => {
-                let voice = matches!(
-                    frame,
+                let voice = match &frame {
+                    // A refused channel status or room seat leaves the call
+                    // alone.
+                    ServerFrame::Err { r, .. } => {
+                        !matches!(r.as_deref(), Some(VOICE_STATUS | VOICE_SEAT))
+                    }
                     ServerFrame::Sig(_)
-                        | ServerFrame::Err { .. }
-                        | ServerFrame::VoiceMoved { .. }
-                        | ServerFrame::VoiceRemoved { .. }
-                );
+                    | ServerFrame::VoiceMoved { .. }
+                    | ServerFrame::VoiceRemoved { .. } => true,
+                    _ => false,
+                };
                 let event = voice.then(|| GatewayEvent::Frame(frame.clone()));
                 self.on_frame(frame);
                 if let Some(event) = event {
@@ -202,10 +205,40 @@ impl Client {
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| d.as_millis() as i64);
                 let at = self.http().server_now();
-                self.write(|s| {
+                let joined = self.write(|s| {
                     s.live_event(&sig, now_ms, at);
-                    s.apply_sig(&sig)
-                })
+                    s.apply_sig(&sig);
+                    if sig.t == SigKind::R {
+                        s.apply_calls(sig.s, sig.calls.as_deref(), at - chrono::Utc::now());
+                    }
+                    s.settle_rings()
+                });
+                for channel in joined {
+                    self.answer_ring(channel);
+                }
+            }
+            ServerFrame::VoiceStatus { s, c, text } => {
+                self.write(|st| st.apply_voice_status(s, c, text));
+            }
+            ServerFrame::Err { e, r, .. } if r.as_deref() == Some(VOICE_STATUS) => {
+                use gelabber_i18n::voice;
+                self.notify(Notice::Info(
+                    if e == "rate_limited" {
+                        voice::call_status_limited()
+                    } else {
+                        voice::call_status_refused()
+                    }
+                    .into(),
+                ));
+            }
+            ServerFrame::Err { e, r, .. } if r.as_deref() == Some(VOICE_SEAT) => {
+                use gelabber_i18n::voice;
+                match e.as_str() {
+                    // Someone else was faster, and is seen sitting there.
+                    "conflict" => {}
+                    "rate_limited" => self.notify(Notice::Info(voice::room_seat_limited().into())),
+                    _ => self.notify(Notice::Info(voice::room_seat_refused().into())),
+                }
             }
             ServerFrame::Presence { s, u, st, snap } => {
                 self.write(|state| state.apply_presence(s, u, st, snap.as_deref()));
@@ -220,7 +253,7 @@ impl Client {
                     self.load_pins(c);
                 }
             }
-            ServerFrame::Err { e, s, c } => {
+            ServerFrame::Err { e, s, c, .. } => {
                 self.write(|st| st.gateway_error = Some((e.clone(), s, c)));
                 match (e.as_str(), s, c) {
                     ("kicked", Some(server), _) => self.removed_from(server, false),
@@ -275,8 +308,13 @@ impl Client {
             ServerFrame::OperatorMessages { m } => self.operator_messages_changed(m),
             ServerFrame::OperatorCounts => self.write(|s| s.operator_changes += 1),
             ServerFrame::Reaction(notice) => self.write(|s| s.reactions_arrived.push(notice)),
+            ServerFrame::Ring { s, c, n: Some(n) } => {
+                self.write(|st| st.ring_arrived(s, c, n, Instant::now()));
+                self.load_server_names(s, false);
+            }
+            ServerFrame::Ring { c, n: None, .. } => self.write(|s| s.ring_over(c)),
             ServerFrame::VoiceMoved { .. } => self.voice_moved(),
-            ServerFrame::VoiceRemoved { s, c, to } => self.voice_removed(s, c, to),
+            ServerFrame::VoiceRemoved { s, c, to, r } => self.voice_removed(s, c, to, r),
             _ => {}
         }
     }
@@ -478,11 +516,9 @@ impl Client {
                 .map_or_else(|e| e.is_gone() || e.code() == "server_blocked", |_| true)
         });
         let visible = self.with_state(|s| s.view.channel);
-        // A pin's frame has no number to miss: read them again.
-        if let Some(channel) = visible.filter(|_| self.http().can_pin()) {
-            self.load_pins(channel);
-        }
         if let Some(channel) = visible {
+            // A pin's frame has no number to miss: read them again.
+            self.load_pins(channel);
             self.refresh_shared(channel);
         }
         self.write(|s| {

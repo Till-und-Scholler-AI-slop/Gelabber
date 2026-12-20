@@ -5,14 +5,20 @@ import {
   fitGrid,
   focusOf,
   focusRects,
+  fullscreenMutes,
   fullscreenRoute,
   kinoKey,
   kinoRects,
   LONG_PRESS_MS,
+  panFor,
   peopleStageFits,
   personTile,
   rasterOrder,
   rasterRects,
+  ROOM_SEATS,
+  roomRects,
+  roomSeats,
+  stagePeople,
   type StageKind,
 } from "./stage.ts";
 
@@ -20,6 +26,31 @@ const tile = (id: string, kind: StageKind) => ({ id, kind });
 const live = tile("mia-s", "live");
 const screen = tile("lena-s", "live");
 const camera = tile("rafi-v", "camera");
+
+describe("the place of a voice (GEL-194)", () => {
+  const at = (x: number, width = 100) => panFor({ x, width }, 1000);
+
+  it("follows the middle of the tile from -0.6 at the left edge to 0.6 at the right", () => {
+    expect(at(450)).toBe(0);
+    expect(at(0)).toBe(-0.54);
+    expect(at(900)).toBe(0.54);
+    expect(at(200)).toBe(-0.3);
+    expect(at(700)).toBe(0.3);
+    expect(at(0, 0)).toBe(-0.6);
+    expect(at(1000, 0)).toBe(0.6);
+  });
+
+  it("never goes past the edge, and is the centre on a stage without a size", () => {
+    expect(at(-5000)).toBe(-0.6);
+    expect(at(5000)).toBe(0.6);
+    expect(panFor({ x: 10, width: 10 }, 0)).toBe(0);
+  });
+
+  it("spreads a grid over both sides, each row around the centre", () => {
+    const pans = rasterRects(5, 1200, 600).map((rect) => panFor(rect, 1200));
+    expect(pans).toEqual([-0.4, 0, 0.4, -0.2, 0.2]);
+  });
+});
 
 describe("raster", () => {
   it("puts a pinned picture first, then the Lives, then the cameras", () => {
@@ -89,6 +120,73 @@ describe("raster rects", () => {
 
   it("is empty before the stage has a size", () => {
     expect(rasterRects(2, 0, 0)).toEqual([]);
+  });
+});
+
+describe("room", () => {
+  const people = (...seats: (number | undefined)[]) =>
+    seats.map((seat, index) => ({ id: `p${index}`, seat }));
+  const range = (count: number) => Array.from({ length: count }, (_, i) => i);
+
+  it("has twelve seats, and a second row for the thirteenth person", () => {
+    expect(roomSeats(people(2, 0))).toEqual([
+      "p1",
+      null,
+      "p0",
+      ...Array<null>(9).fill(null),
+    ]);
+    expect(roomSeats(people(...range(12)))).toHaveLength(12);
+    expect(roomSeats(people(...range(13)))).toHaveLength(24);
+    // Who sits in the second row keeps it while others leave.
+    expect(roomSeats(people(17))?.[17]).toBe("p0");
+  });
+
+  it("is not there unless everyone has a seat of their own", () => {
+    expect(roomSeats([])).toBeNull();
+    expect(roomSeats(people(0, undefined))).toBeNull();
+    expect(roomSeats(people(...range(24), undefined))).toBeNull();
+    expect(roomSeats(people(3, 3))).toBeNull();
+    expect(roomSeats(people(ROOM_SEATS))).toBeNull();
+  });
+
+  it("places the seats clockwise from the top around the table", () => {
+    const { table, seats } = roomRects(12, 696, 648)!;
+    expect(table).toEqual({ x: 125, y: 274, width: 446, height: 100 });
+    expect(seats[0]).toEqual({ x: 302, y: 94, width: 92, height: 148 });
+    expect(seats[2]).toEqual({ x: 502, y: 118, width: 92, height: 148 });
+    expect(seats[3]).toEqual({ x: 602, y: 250, width: 92, height: 148 });
+    expect(seats[6]).toEqual({ x: 302, y: 406, width: 92, height: 148 });
+    expect(seats[9]).toEqual({ x: 2, y: 250, width: 92, height: 148 });
+  });
+
+  it("keeps the seats of both rows on the stage and apart", () => {
+    for (const [width, height] of [
+      [696, 648],
+      [1600, 500],
+      [640, 900],
+    ] as const) {
+      const { seats } = roomRects(ROOM_SEATS, width, height)!;
+      expect(seats).toHaveLength(ROOM_SEATS);
+      for (const [index, a] of seats.entries()) {
+        expect(a.x).toBeGreaterThanOrEqual(0);
+        expect(a.y).toBeGreaterThanOrEqual(0);
+        expect(a.x + a.width).toBeLessThanOrEqual(width);
+        expect(a.y + a.height).toBeLessThanOrEqual(height);
+        for (const b of seats.slice(index + 1))
+          expect(
+            a.x + a.width <= b.x ||
+              b.x + b.width <= a.x ||
+              a.y + a.height <= b.y ||
+              b.y + b.height <= a.y,
+          ).toBe(true);
+      }
+    }
+  });
+
+  it("does not fit on a phone or a low stage", () => {
+    expect(roomRects(12, 342, 600)).toBeNull();
+    expect(roomRects(12, 900, 260)).toBeNull();
+    expect(roomRects(24, 900, 400)).toBeNull();
   });
 });
 
@@ -234,6 +332,53 @@ describe("kino", () => {
       kinoKey(key("Escape", { defaultPrevented: true }), true, null),
     ).toBeNull();
     expect(kinoKey(key("j"), false, null)).toBeNull();
+  });
+});
+
+describe("the people without a camera tile", () => {
+  const people = ["mia", "ben", "kim"];
+  const live = (id: string) => id === "kim";
+
+  it("are all there, until only people with a picture are asked for", () => {
+    expect(stagePeople(people, live, false)).toEqual({
+      shown: people,
+      hidden: 0,
+    });
+    // Whoever is live has a picture.
+    expect(stagePeople(people, live, true)).toEqual({
+      shown: ["kim"],
+      hidden: 2,
+    });
+  });
+});
+
+describe("the mute keys in full screen", () => {
+  /** A key pressed in something that matches the selectors in `inside`. */
+  const press = (key: string, inside: string[] = [], more = {}) =>
+    fullscreenMutes({
+      key,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      defaultPrevented: false,
+      target: {
+        closest: (selector: string) =>
+          selector.split(", ").some((each) => inside.includes(each)) || null,
+      } as unknown as EventTarget,
+      ...more,
+    });
+
+  it("are M and Space, where neither types nor presses something", () => {
+    expect(press("m")).toBe(true);
+    expect(press("M")).toBe(true);
+    expect(press(" ")).toBe(true);
+    expect(press("k")).toBe(false);
+    expect(press(" ", ["button"])).toBe(false);
+    expect(press("m", ["button"])).toBe(true);
+    expect(press("m", ["textarea"])).toBe(false);
+    expect(press("m", [], { ctrlKey: true })).toBe(false);
+    // A picture in full screen within the stage took it already.
+    expect(press("m", [], { defaultPrevented: true })).toBe(false);
   });
 });
 

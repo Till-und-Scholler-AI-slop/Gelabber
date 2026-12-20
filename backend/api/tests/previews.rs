@@ -472,10 +472,9 @@ fn more(card: &Value) -> usize {
     card["more_images"].as_array().map_or(0, Vec::len)
 }
 
-/// Author, day, colour and several images (GEL-124): the card keeps its
-/// single `image` for clients that know no other, leaves out an image that
-/// cannot be fetched, and the API serves every one it names until the sweep
-/// drops the preview.
+/// Author, day, colour and several images (GEL-124): the card's first
+/// picture stays in `image`, one that cannot be fetched is left out, and the
+/// API serves every one it names until the sweep drops the preview.
 #[sqlx::test]
 async fn an_article_shows_its_author_day_color_and_images(pool: PgPool) {
     let (site, policy) = serve_site().await;

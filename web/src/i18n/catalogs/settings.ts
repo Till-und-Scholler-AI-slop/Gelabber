@@ -65,6 +65,9 @@ export const settings = defineCatalog(
     "appearance.scale.large": "Groß (125 %)",
     "appearance.compactRooms": "Kompakte Sprachkanäle",
     "appearance.compactRoomsHint": "Kleinere Avatare und weniger Abstand.",
+    "appearance.participantNames": "Teilnehmernamen immer anzeigen",
+    "appearance.participantNamesHint":
+      "Sonst zeigt die Kanalliste ab 9 Personen in einem Sprachkanal nur ihre Avatare.",
     "appearance.reducedMotion": "Bewegung reduzieren",
     "appearance.reducedMotionHint":
       "Berücksichtigt auch die Einstellung deines Geräts.",
@@ -375,6 +378,9 @@ export const settings = defineCatalog(
     "appearance.scale.large": "Large (125%)",
     "appearance.compactRooms": "Compact voice channels",
     "appearance.compactRoomsHint": "Smaller avatars and less spacing.",
+    "appearance.participantNames": "Always show participant names",
+    "appearance.participantNamesHint":
+      "Otherwise the channel list shows only avatars once a voice channel has 9 people.",
     "appearance.reducedMotion": "Reduce motion",
     "appearance.reducedMotionHint": "Also follows your device’s setting.",
 

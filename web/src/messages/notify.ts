@@ -180,6 +180,13 @@ export function dmNoticeDecision(situation: DmNoticeSituation): {
 export const VOICE_CHAT_FRAGMENT = "chat";
 
 /**
+ * The fragment of a voice channel's address that answers a ring into it
+ * (GEL-202): the page joins the call, as long as the ring is open on the
+ * server (`deliver_ring` in backend/api/src/push/voice.rs).
+ */
+export const RING_FRAGMENT = "ring";
+
+/**
  * Where a tap on a message notification leads, as the router spells it. A
  * message of a voice channel's chat leads to the channel's page with the
  * chat open, a reminder (GEL-120) to its message (`messageId`).
@@ -199,12 +206,13 @@ export function conversationPath(
 
 /**
  * A notification tap comes back through the service worker as a message.
- * Only an address `conversationPath` could have produced is navigated to.
+ * Only an address `conversationPath` could have produced, or a ring's, is
+ * navigated to.
  */
 export function isConversationPath(value: unknown): value is string {
   return (
     typeof value === "string" &&
-    /^\/(?:d\/[^/?#]+(?:\?m=[\w-]+)?|s\/[^/?#]+\/c\/[^/?#]+(?:\?m=[\w-]+)?(?:#chat)?)$/.test(
+    /^\/(?:d\/[^/?#]+(?:\?m=[\w-]+)?|s\/[^/?#]+\/c\/[^/?#]+(?:\?m=[\w-]+)?(?:#chat|#ring)?)$/.test(
       value,
     )
   );

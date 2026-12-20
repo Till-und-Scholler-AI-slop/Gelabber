@@ -406,6 +406,16 @@ export function FocusIcon(props: IconProps) {
   );
 }
 
+/** The people on seats around a table (GEL-205). */
+export function RoomIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <rect x="7.5" y="8.5" width="9" height="7" rx="3.5" />
+      <path d="M9.5 4h5M9.5 20h5M3 9.5v5M21 9.5v5" />
+    </svg>
+  );
+}
+
 /** Kino: the picture takes the window. */
 export function TheaterIcon(props: IconProps) {
   return (

@@ -205,6 +205,15 @@ export function AppearanceSettings() {
         />
         <Switch
           className="settings-row"
+          label={t("appearance.participantNames")}
+          description={t("appearance.participantNamesHint")}
+          checked={preferences.participantNames}
+          onChange={(event) =>
+            preferences.patch({ participantNames: event.target.checked })
+          }
+        />
+        <Switch
+          className="settings-row"
           label={t("appearance.reducedMotion")}
           description={t("appearance.reducedMotionHint")}
           checked={preferences.reducedMotion}

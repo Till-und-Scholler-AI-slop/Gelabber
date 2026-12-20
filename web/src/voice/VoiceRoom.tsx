@@ -7,10 +7,16 @@
 // camera line up under it (Raster). In Fokus one picture fills the stage
 // over a row of the others and the people; it is the view while someone
 // else is live, unless the user picked one in this call. Kino (K, Esc)
-// gives that picture the window but for the call bar. In a call of two or
+// gives that picture the window but for the call bar, and the stage in full
+// screen gives the Raster the whole screen. In a call of two or
 // more without pictures the people fill the stage as tiles of the same
-// grid; a phone whose tiles would be too small keeps the cards. A Live is
+// grid; a phone whose tiles would be too small keeps the cards. Instead
+// they may sit in a room (Raum, RoomView), for whoever picks it. A Live is
 // watched in the room: outside it, the room only says who is live.
+//
+// GEL-180: each person shapes the stage for themselves. A camera hidden for
+// them leaves its owner among the people without one; the own picture and
+// the people without any can be left out, which a line under the stage says.
 
 import {
   useEffect,
@@ -18,13 +24,13 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type CSSProperties,
   type ReactNode,
   type RefObject,
 } from "react";
 
 import { useT } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
+import { auth as authCatalog } from "../i18n/catalogs/auth.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { can } from "../servers/permissions.ts";
 import { mayModerate } from "../servers/roles.ts";
@@ -34,8 +40,7 @@ import type { ServerDetail } from "../servers/types.ts";
 import { InviteDialog } from "../components/InviteDialog.tsx";
 import { MemberProfileDialog } from "../components/MemberProfileDialog.tsx";
 import {
-  FocusIcon,
-  GridIcon,
+  CameraIcon,
   HeadsetIcon,
   HeadsetOffIcon,
   LinkIcon,
@@ -44,6 +49,7 @@ import {
   SpeakerIcon,
   TheaterExitIcon,
   TheaterIcon,
+  UsersIcon,
 } from "../components/Icons.tsx";
 import { Button } from "../components/ui/Button.tsx";
 import { ChipGroup } from "../components/ui/ChipGroup.tsx";
@@ -58,6 +64,7 @@ import { useSession } from "../auth/session.ts";
 import {
   toggleDeafen,
   toggleMute,
+  toggleStartMute,
   useVoice,
   toggleSourceWatch,
 } from "./session.ts";
@@ -68,40 +75,62 @@ import {
   useVoiceRoster,
   type VoiceFlags,
 } from "./roster.ts";
+import { CallLine, CallStatusDialog } from "./CallStatus.tsx";
 import { canJoinVoice, joinChannel } from "./joinChannel.ts";
 import { useSpeakingUsers } from "./speaking.ts";
-import { VoiceTile } from "./VoiceTile.tsx";
+import { VoiceTile, WatchStrip } from "./VoiceTile.tsx";
 import { LiveWatchCount } from "./LiveWatchers.tsx";
 import { Participant } from "./Participant.tsx";
 import { MicrophoneTest } from "./MicrophoneTest.tsx";
 import { QuickCallSettingsButton } from "./QuickCallSettings.tsx";
+import { RingDialog } from "./RingDialog.tsx";
+import { RoomView } from "./RoomView.tsx";
+import { takeSeat } from "./roomSeat.ts";
 import { roomSummary, stageFacts } from "./roomSummary.ts";
 import { StageViewMenu } from "./StageViewMenu.tsx";
 import {
   focusOf,
   focusRects,
+  fullscreenMutes,
   kinoKey,
   modalOpen,
   typingIn,
   kinoRects,
+  panFor,
   peopleStageFits,
   personTile,
+  placeStyle,
   rasterOrder,
   rasterRects,
+  roomRects,
+  roomSeats,
+  stagePeople,
   type Rect,
   type StageKind,
 } from "./stage.ts";
 import {
+  STAGE_VIEWS,
   choicesFor,
+  chooseRoom,
   chooseView,
   pinPicture,
   stageViewFor,
   useStageChoices,
+  type PictureView,
   type StageView,
 } from "./stageView.ts";
 import { useMediaSettings } from "./settings.ts";
-import { channelTalk, speakLockHint, voicePolicy } from "./voicePolicy.ts";
+import { keptOut } from "./userLimit.ts";
+import { showsMuted } from "./voiceStore.ts";
+import {
+  callInAfkChannel,
+  channelTalk,
+  micLockHint,
+  voicePolicy,
+} from "./voicePolicy.ts";
+import { hiddenCameras, useUserVolumes } from "./userVolume.ts";
 import { useWake } from "./useWake.ts";
+import { placeVoices } from "./voicePlaces.ts";
 import { watchersOf } from "./watchers.ts";
 import "./room.css";
 
@@ -144,10 +173,10 @@ export function VoiceRoom({
 }) {
   const t = useT(texts);
   const tr = useT(rolesCatalog);
+  const ta = useT(authCatalog);
   // A timeout (GEL-113) or a waiting period (GEL-157) says until when in
   // place of "Beitreten".
   const hold = useActiveHold(server);
-  const allowed = canJoinVoice(server) && !hold;
   const preview = usePreview(server.id) !== null;
   /** In a role preview: whether the role itself may join. */
   const roleJoins = preview && can(server, "join_voice");
@@ -167,6 +196,10 @@ export function VoiceRoom({
     voice.status === "joined" &&
     voice.serverId === server.id &&
     voice.channelId === channelId;
+  // Nor does a full channel offer it (GEL-158).
+  const channel = server.channels.find((c) => c.id === channelId);
+  const full = Boolean(channel && me && keptOut(server, channel, roster, me));
+  const allowed = canJoinVoice(server) && !hold && !full;
   const speakingUsers = useSpeakingUsers(server.id, channelId);
   const roomKey = `${server.id}/${channelId}`;
   const [testingMicrophone, setTestingMicrophone] = useState<string | null>(
@@ -177,6 +210,8 @@ export function VoiceRoom({
     memberId: string;
   } | null>(null);
   const [inviting, setInviting] = useState(false);
+  const [settingStatus, setSettingStatus] = useState(false);
+  const [ringing, setRinging] = useState(false);
   const choices = useStageChoices((state) => choicesFor(state, roomKey));
   const pinned = choices.pinned;
   // A phone keeps its column of pictures; Fokus and its row are for wider
@@ -195,7 +230,7 @@ export function VoiceRoom({
       me,
       {
         channelId,
-        muted: voice.muted,
+        muted: showsMuted(voice),
         deafened: voice.deafened,
         modMuted: voice.modMuted,
         modDeafened: voice.modDeafened,
@@ -221,12 +256,21 @@ export function VoiceRoom({
           name: members.get(id)?.name ?? user?.name ?? t("names.you"),
         })
       : (members.get(id)?.name ?? t("people.member"));
+  const hideOwnPicture = useMediaSettings((s) => s.hideOwnPicture);
+  const onlyWithPicture = useMediaSettings((s) => s.onlyWithPicture);
+  /** The own camera sends, and the stage leaves its picture out. */
+  const ownPictureHidden = here && voice.camera && hideOwnPicture;
   const shares: StageTile[] = [];
   const cameras = new Map<string, StageTile>();
+  const hiddenHere = new Set(
+    useUserVolumes((s) => hiddenKey(s.users)).split(" "),
+  );
+  /** Who sends a camera that is hidden here. */
+  const hiddenSenders = new Set<string>();
   const speaks = (id: string, flags: PersonFlags) =>
     speakingUsers[id] === true &&
     !(id === me && here
-      ? voice.muted || voice.deafened || voice.modMuted
+      ? showsMuted(voice) || voice.deafened || voice.modMuted
       : flags.muted || flags.deafened || flags.modMuted);
   // Pictures only inside: a Live is watched in the room.
   for (const [id, flags] of here ? occupants : []) {
@@ -246,7 +290,8 @@ export function VoiceRoom({
         name: t("room.liveTile", { name }),
       });
     }
-    if (cameraOn) {
+    if (cameraOn && !self && hiddenHere.has(id)) hiddenSenders.add(id);
+    else if (cameraOn && !(self && hideOwnPicture)) {
       cameras.set(id, {
         id: `${id}-v`,
         kind: "camera",
@@ -350,7 +395,36 @@ export function VoiceRoom({
     refocus.current = false;
     setKino(false);
   });
+  const roomRef = useRef<HTMLElement>(null);
+  const fullscreen = useFullscreenWithin(roomRef);
+  const optionsButton = useRef<HTMLButtonElement>(null);
+  const enterFull = () => {
+    setKino(false);
+    wake();
+    // Refused by a policy of the page: the stage stays as it is.
+    void roomRef.current?.requestFullscreen().catch(() => {});
+  };
+  const leaveFull = () => {
+    if (document.fullscreenElement)
+      void document.exitFullscreen().catch(() => {});
+  };
+  const wasFull = useRef(false);
+  useEffect(() => {
+    if (fullscreen === wasFull.current) return;
+    wasFull.current = fullscreen;
+    // The menu that asked for it is out of sight: the stage has the keys.
+    if (fullscreen) roomRef.current?.focus({ preventScroll: true });
+    else
+      (optionsButton.current ?? kinoButton.current)?.focus({
+        preventScroll: true,
+      });
+  }, [fullscreen]);
+  // The last picture ended, or the call did: nothing is left to fill it.
+  useEffect(() => {
+    if (fullscreen && !staged) leaveFull();
+  }, [fullscreen, staged]);
   const onKinoKey = useEffectEvent((event: KeyboardEvent) => {
+    if (fullscreen) return;
     const settings = useMediaSettings.getState();
     const action = kinoKey(
       event,
@@ -384,21 +458,30 @@ export function VoiceRoom({
     refocus.current = false;
     (kino ? kinoExit : kinoButton).current?.focus({ preventScroll: true });
   }, [kino]);
-  const view: StageView = narrow
+  const view: PictureView = narrow
     ? "raster"
     : stageViewFor(
         choices.view,
         shares.some((tile) => tile.userId !== me),
       );
   const focus =
-    view === "fokus" || kino
+    !fullscreen && (view === "fokus" || kino)
       ? focusOf(shares, [...cameras.values()], pinned, me)
       : null;
   const ordered = rasterOrder(shares, [...cameras.values()], pinned);
   // Fokus: the picture in front, the others and then the people without a
   // camera in the row under it.
   const strip = ordered.filter((tile) => tile !== focus);
-  const stripPeople = focus ? occupants.filter(([id]) => !cameras.has(id)) : [];
+  // The own hidden picture leaves no chip either: the line under the stage
+  // says that the camera sends.
+  const people = stagePeople(
+    occupants.filter(
+      ([id]) => !cameras.has(id) && !(id === me && ownPictureHidden),
+    ),
+    ([id]) => shares.some((tile) => tile.userId === id),
+    staged && onlyWithPicture,
+  );
+  const stripPeople = focus ? people.shown : [];
   // The row says who watches the Live in front; a camera in front, nobody.
   const watchingFocus = new Set(
     focus?.kind === "live"
@@ -437,22 +520,11 @@ export function VoiceRoom({
               stageSize.height,
             ),
           };
-  /** A picture's or person's place on the stage, for the stylesheet. */
-  const at = (rect: Rect | null | undefined): CSSProperties | undefined =>
-    rect
-      ? ({
-          "--stage-x": `${rect.x}px`,
-          "--stage-y": `${rect.y}px`,
-          "--stage-w": `${rect.width}px`,
-          "--stage-h": `${rect.height}px`,
-        } as CSSProperties)
-      : undefined;
-  const placed = (tile: StageTile) =>
-    at(
-      tile === focus
-        ? layout?.focus
-        : layout?.strip[(focus ? strip : ordered).indexOf(tile)],
-    );
+  const rectOf = (tile: StageTile) =>
+    tile === focus
+      ? layout?.focus
+      : layout?.strip[(focus ? strip : ordered).indexOf(tile)];
+  const placed = (tile: StageTile) => placeStyle(rectOf(tile));
   /** Where the stage puts a picture, for its classes. */
   const place = (tile: StageTile) =>
     tile === focus ? "is-focus" : focus ? "is-strip" : "";
@@ -474,23 +546,88 @@ export function VoiceRoom({
     : staged
       ? stageFacts({
           people: occupants.length,
-          cameras: cameras.size,
+          cameras:
+            cameras.size + hiddenSenders.size + (ownPictureHidden ? 1 : 0),
           lives: occupants.filter(([id]) => isLive(id)).length,
         })
       : roomSummary(others, { here });
-  // Nobody else here: the space under the room asks for company, of those
-  // who may invite.
-  const askCompany =
-    !staged && others.length === 0 && can(server, "create_invites");
-  // No pictures, and company: the people fill the stage, in the grid the
-  // pictures use. Alone, the card and the invite stay.
-  const peopleStage = here && !staged && occupants.length >= 2;
+  const mayInvite = can(server, "create_invites");
+  // "Leute holen" (GEL-202). A v0.24 server cannot ring; there the space
+  // under the room asks for company while nobody else is here, of those who
+  // may invite (remove in v0.26).
+  const rings = channel?.audio_quality !== undefined;
+  const mayRing = rings && here && !preview;
+  const askCompany = !rings && !staged && others.length === 0 && mayInvite;
+  // No pictures: the people may sit in the room (GEL-205), as long as it
+  // has a seat for everyone.
+  const seats =
+    here && !staged
+      ? roomSeats(occupants.map(([id, { seat }]) => ({ id, seat })))
+      : null;
+  const roomStage = choices.room ? seats : null;
+  // Or, with company, they fill the stage in the grid the pictures use.
+  // Alone, the card and the invite stay.
+  const peopleStage =
+    here && !staged && (roomStage !== null || occupants.length >= 2);
+  /** What the header offers, beside Kino. */
+  const views: { view: StageView; offered: readonly StageView[] } | null =
+    staged
+      ? narrow
+        ? null
+        : { view, offered: ["raster", "fokus"] }
+      : seats
+        ? { view: roomStage ? "raum" : "raster", offered: ["raster", "raum"] }
+        : null;
+  const onView = (next: StageView) => {
+    if (staged && next !== "raum") chooseView(roomKey, next);
+    else chooseRoom(roomKey, next === "raum");
+  };
   const [peopleRef, peopleSize] = useBoxSize<HTMLDivElement>(peopleStage);
   const peopleRects = peopleSize
     ? rasterRects(occupants.length, peopleSize.width, peopleSize.height)
     : [];
   // A phone's tiles below the floor: the cards, with the page scrolling.
   const peopleCards = narrow && !peopleStageFits(peopleRects);
+
+  /** Where the stage shows each person, for "Räumlicher Klang" (GEL-194):
+   * their camera, their own tile or their seat, else their Live; nobody off
+   * the stage.
+   * Null while it is closed or not measured: everyone keeps their place. */
+  const places = ((): Record<string, number> | null => {
+    if (!here) return null;
+    const pans: Record<string, number> = {};
+    if (staged) {
+      if (!layout || !stageSize) return null;
+      const put = (userId: string, rect: Rect | null | undefined) => {
+        if (rect) pans[userId] = panFor(rect, stageSize.width);
+      };
+      // `pictures` has the Lives first: a later tile of the same person wins.
+      for (const tile of pictures) put(tile.userId, rectOf(tile));
+      stripPeople.forEach(([id], index) =>
+        put(id, layout.strip[strip.length + index]),
+      );
+    } else if (peopleStage) {
+      if (!peopleSize) return null;
+      const { width, height } = peopleSize;
+      const put = (id: string | null, rect: Rect | undefined) => {
+        if (id && rect) pans[id] = panFor(rect, width);
+      };
+      if (roomStage) {
+        const room = roomRects(roomStage.length, width, height);
+        roomStage.forEach((id, seat) => put(id, room?.seats[seat]));
+      } else if (!peopleCards) {
+        occupants.forEach(([id], index) => put(id, peopleRects[index]));
+      }
+    }
+    return pans;
+  })();
+  useEffect(() => {
+    if (places)
+      placeVoices(
+        occupants.map(([id]) => id).filter((id) => id !== me),
+        places,
+      );
+  });
 
   const person = (id: string, flags: PersonFlags) => {
     const camera = cameras.get(id);
@@ -501,7 +638,7 @@ export function VoiceRoom({
       self: id === me,
       fallbackName: user?.name ?? t("names.you"),
       fallbackAvatar: id === me ? (user?.avatar_url ?? null) : null,
-      muted: id === me && here ? voice.muted : flags.muted,
+      muted: id === me && here ? showsMuted(voice) : flags.muted,
       deafened: id === me && here ? voice.deafened : flags.deafened,
       modMuted: (id === me && here ? voice.modMuted : flags.modMuted) ?? false,
       modDeafened:
@@ -512,7 +649,12 @@ export function VoiceRoom({
           ? { server, channelId }
           : undefined,
       speaking: speaks(id, flags),
-      media: isLive(id) ? t("live.badge") : camera ? t("room.cameraOn") : null,
+      media: isLive(id)
+        ? t("live.badge")
+        : camera || (id === me && ownPictureHidden)
+          ? t("room.cameraOn")
+          : null,
+      cameraHidden: hiddenSenders.has(id),
       pinned,
       onTogglePin: togglePin,
       channelName,
@@ -583,7 +725,11 @@ export function VoiceRoom({
             </p>
           ) : (
             <p className="voice-room-muted voice-room-denied">
-              {hold ? holdSentence(hold) : t("room.noPermission")}
+              {hold
+                ? holdSentence(hold)
+                : full && canJoinVoice(server)
+                  ? ta("error.channelFull")
+                  : t("room.noPermission")}
             </p>
           )}
           {allowed || roleJoins ? (
@@ -601,22 +747,65 @@ export function VoiceRoom({
     </>
   );
 
+  /** What the stage leaves out: that the own camera sends although its
+   * picture is hidden, and how many people without a picture are. */
+  const leftOut =
+    ownPictureHidden || people.hidden > 0 ? (
+      <div className="voice-stage-left-out">
+        {ownPictureHidden ? (
+          <span
+            className="voice-stage-camera-on"
+            title={t("room.ownCameraOnHint")}
+          >
+            <CameraIcon size={14} />
+            {t("room.cameraOn")}
+          </span>
+        ) : null}
+        {people.hidden > 0 ? (
+          <span>{t("room.peopleHidden", { count: people.hidden })}</span>
+        ) : null}
+      </div>
+    ) : null;
+
+  const callLine = (
+    <CallLine
+      server={server}
+      channelId={channelId}
+      onSetStatus={() => setSettingStatus(true)}
+    />
+  );
   const room = (
     <section
+      ref={roomRef}
       className="voice-room"
       aria-label={channelName}
       data-joined={here || undefined}
       data-stage={staged || (peopleStage ? "people" : undefined)}
       data-kino={kino || undefined}
-      data-awake={(kino && awake) || undefined}
-      onPointerMove={kino ? wake : undefined}
-      onPointerDown={kino ? wake : undefined}
-      onKeyDown={kino ? wake : undefined}
-      onFocus={kino ? wake : undefined}
+      data-full={fullscreen || undefined}
+      data-awake={((kino || fullscreen) && awake) || undefined}
+      tabIndex={fullscreen ? -1 : undefined}
+      onPointerMove={kino || fullscreen ? wake : undefined}
+      onPointerDown={kino || fullscreen ? wake : undefined}
+      onKeyDown={
+        kino || fullscreen
+          ? (event) => {
+              wake();
+              if (fullscreen && fullscreenMutes(event.nativeEvent)) {
+                event.preventDefault();
+                toggleMute();
+              }
+            }
+          : undefined
+      }
+      onFocus={kino || fullscreen ? wake : undefined}
     >
-      {kino ? null : here ? (
+      {kino || fullscreen ? null : here ? (
         compact ? (
-          <p className="voice-room-summary">{facts}</p>
+          <p className="voice-room-summary">
+            {facts}
+            {callLine}
+          </p>
         ) : null
       ) : (
         <p className="voice-room-summary">
@@ -629,7 +818,7 @@ export function VoiceRoom({
           ref={stageRef}
           className="voice-stage"
           aria-label={t("room.stage")}
-          data-view={view}
+          data-view={fullscreen ? "raster" : view}
           data-measured={layout ? "" : undefined}
         >
           {/* One element per picture, in a fixed order: a place on the
@@ -665,7 +854,7 @@ export function VoiceRoom({
                   spotlight={tile === focus}
                   pinned={pinned === tile.id}
                   onTogglePin={
-                    kino && tile === focus
+                    fullscreen || (kino && tile === focus)
                       ? undefined
                       : () => togglePin(tile.id)
                   }
@@ -679,7 +868,7 @@ export function VoiceRoom({
                 camera={tile}
                 tile
                 spotlight={tile === focus}
-                pinnable={!(kino && tile === focus)}
+                pinnable={!fullscreen && !(kino && tile === focus)}
                 onSelect={bringForward(tile)}
                 className={`voice-stage-item ${place(tile)}`.trim()}
                 style={placed(tile)}
@@ -693,7 +882,7 @@ export function VoiceRoom({
               camera={null}
               strip={{ live: isLive(id), watching: watchingFocus.has(id) }}
               className="voice-stage-item is-strip"
-              style={at(layout?.strip[strip.length + index])}
+              style={placeStyle(layout?.strip[strip.length + index])}
             />
           ))}
         </ul>
@@ -723,21 +912,36 @@ export function VoiceRoom({
         </div>
       ) : null}
       {staged ? (
-        !focus && occupants.some(([id]) => !cameras.has(id)) ? (
+        !focus && people.shown.length > 0 ? (
           <ul
             className="voice-room-participants voice-stage-people"
             aria-label={t("room.withoutCamera")}
           >
-            {occupants
-              .filter(([id]) => !cameras.has(id))
-              .map(([id, flags]) => (
-                <Participant key={id} {...person(id, flags)} camera={null} />
-              ))}
+            {people.shown.map(([id, flags]) => (
+              <Participant key={id} {...person(id, flags)} camera={null} />
+            ))}
           </ul>
         ) : null
       ) : peopleStage ? (
         <div ref={peopleRef} className="voice-people">
-          {peopleCards ? (
+          {roomStage ? (
+            <RoomView
+              seats={roomStage}
+              size={peopleSize}
+              me={me}
+              person={(id, seat) => (
+                <Participant
+                  key={id}
+                  {...person(id, flagsOf.get(id) ?? noFlags)}
+                  camera={null}
+                  fill={seat ? { avatar: seat.avatar, small: true } : undefined}
+                  className={seat ? "voice-stage-item" : undefined}
+                  style={placeStyle(seat?.rect)}
+                />
+              )}
+              onTake={(seat) => takeSeat(server.id, channelId, seat)}
+            />
+          ) : peopleCards ? (
             cards
           ) : (
             <ul
@@ -755,7 +959,7 @@ export function VoiceRoom({
                     camera={null}
                     fill={personTile(rect?.height ?? 0)}
                     className="voice-stage-item"
-                    style={at(rect)}
+                    style={placeStyle(rect)}
                   />
                 );
               })}
@@ -764,6 +968,20 @@ export function VoiceRoom({
         </div>
       ) : occupants.length > 0 || freeSeats > 0 ? (
         cards
+      ) : null}
+      {leftOut}
+      {fullscreen ? (
+        <WatchStrip
+          label={channelName}
+          joined={here}
+          streamSound={shares.some(
+            (tile) => voice.sourceSubscriptions[tile.userId]?.s,
+          )}
+          viewOwner={undefined}
+          autoFocus={false}
+          onStopWatching={undefined}
+          onExit={leaveFull}
+        />
       ) : null}
       {askCompany ? (
         <div className="voice-room-invite">
@@ -779,10 +997,30 @@ export function VoiceRoom({
       ) : null}
       {/* Its own lifetime: whoever the link brings in ends the prompt, not
           the dialog, so the link can still be copied. */}
+      <CallStatusDialog
+        serverId={server.id}
+        channelId={channelId}
+        open={settingStatus}
+        onClose={() => setSettingStatus(false)}
+      />
       <InviteDialog
         server={server}
         open={inviting}
         onClose={() => setInviting(false)}
+      />
+      <RingDialog
+        server={server}
+        channelId={channelId}
+        open={ringing && mayRing}
+        onClose={() => setRinging(false)}
+        onInvite={
+          mayInvite
+            ? () => {
+                setRinging(false);
+                setInviting(true);
+              }
+            : undefined
+        }
       />
       {profile?.serverId === server.id ? (
         <MemberProfileDialog
@@ -808,48 +1046,48 @@ export function VoiceRoom({
         {title}
         {here ? null : hint}
         {facts && !compact ? (
-          <p className="voice-header-facts">{facts}</p>
+          <>
+            <p className="voice-header-facts">{facts}</p>
+            {callLine}
+          </>
         ) : null}
         <span className="lr-channel-header-spacer" />
-        {staged && shrunk ? (
-          <StageViewMenu
-            view={view}
-            onView={(next) => chooseView(roomKey, next)}
-            onKino={canKino ? () => enterKino(true) : null}
-            kino={kino}
-            button={kinoButton}
-          />
+        {mayRing ? (
+          compact ? (
+            <IconButton
+              label={t("ring.open")}
+              icon={<UsersIcon size={18} />}
+              onClick={() => setRinging(true)}
+            />
+          ) : (
+            <button
+              type="button"
+              className="voice-stage-kino"
+              onClick={() => setRinging(true)}
+            >
+              <UsersIcon size={15} />
+              <span className="voice-stage-label">{t("ring.open")}</span>
+            </button>
+          )
         ) : null}
-        {staged && !narrow && !shrunk ? (
+        {views && !compact ? (
           <ChipGroup
             label={t("room.viewLabel")}
             className="voice-stage-views"
-            value={view}
-            onChange={(next) => chooseView(roomKey, next)}
-            options={[
-              {
-                value: "raster",
+            value={views.view}
+            onChange={onView}
+            options={views.offered.map((value) => {
+              const { label, Icon } = STAGE_VIEWS[value];
+              return {
+                value,
                 label: (
                   <>
-                    <GridIcon size={15} />
-                    <span className="voice-stage-label">
-                      {t("room.viewGrid")}
-                    </span>
+                    <Icon size={15} />
+                    <span className="voice-stage-label">{t(label)}</span>
                   </>
                 ),
-              },
-              {
-                value: "fokus",
-                label: (
-                  <>
-                    <FocusIcon size={15} />
-                    <span className="voice-stage-label">
-                      {t("room.viewFocus")}
-                    </span>
-                  </>
-                ),
-              },
-            ]}
+              };
+            })}
           />
         ) : null}
         {canKino && !shrunk ? (
@@ -865,11 +1103,49 @@ export function VoiceRoom({
             <span className="voice-stage-label">{t("room.cinema")}</span>
           </button>
         ) : null}
+        {staged || ownPictureHidden || (views && compact) ? (
+          <StageViewMenu
+            views={
+              views && compact
+                ? {
+                    ...views,
+                    onView,
+                    onKino: canKino ? () => enterKino(true) : null,
+                  }
+                : null
+            }
+            onFullscreen={staged && mayFullscreen() ? enterFull : null}
+            kino={kino}
+            button={staged && shrunk ? kinoButton : optionsButton}
+          />
+        ) : null}
         {actions}
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">{room}</div>
     </>
   );
+}
+
+/** Whose cameras are hidden here as one string, so that a volume's change
+ * draws no room again. */
+const hiddenKey = (users: Parameters<typeof hiddenCameras>[0]) =>
+  hiddenCameras(users).join(" ");
+
+/** Whether an element may have the whole screen: not on an iPhone, nor where
+ * the page around this one keeps it. */
+const mayFullscreen = () =>
+  typeof document !== "undefined" && document.fullscreenEnabled === true;
+
+/** Whether `ref`'s element has the whole screen, also while one of its
+ * pictures has it on top. */
+function useFullscreenWithin(ref: RefObject<HTMLElement | null>): boolean {
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    const update = () => setFull(ref.current?.matches(":fullscreen") === true);
+    document.addEventListener("fullscreenchange", update);
+    return () => document.removeEventListener("fullscreenchange", update);
+  }, [ref]);
+  return full;
 }
 
 /** A stage header this wide or narrower shows its view and Kino as one
@@ -881,7 +1157,7 @@ const COMPACT_HEADER = 640;
  * changes; null before the first measure. */
 /** Beside "Beitreten" (GEL-114): the microphone and headset the call starts
  * with, as this device keeps them; in a call elsewhere, that call's, which a
- * switch keeps. The call bar's names, icons and rule. Where the server
+ * switch keeps, except the AFK channel's mute (GEL-198). The call bar's names, icons and rule. Where the server
  * (GEL-84) or the channel (GEL-92) lets the user only listen, the
  * microphone shows muted and locked, as both do while a moderator muted or
  * deafened the user in the call (GEL-145). */
@@ -898,13 +1174,15 @@ function JoinAudioToggles({
   const joined = useVoice((s) => s.status === "joined");
   const modMuted = useVoice((s) => s.modMuted) && joined;
   const modDeafened = useVoice((s) => s.modDeafened) && joined;
-  const mayspeak = policy.speak && !modMuted;
-  const lockHint = modMuted ? t("moderation.muted") : speakLockHint(policy);
+  const testMuted = useVoice((s) => s.testMuted) && joined;
+  const mayspeak = policy.speak && !modMuted && !testMuted;
+  const lockHint = micLockHint(policy, modMuted);
   const callMuted = useVoice((s) => s.muted || s.deafened);
   const callDeafened = useVoice((s) => s.deafened);
   const keptMuted = useMediaSettings((s) => s.joinMuted || s.joinDeafened);
   const keptDeafened = useMediaSettings((s) => s.joinDeafened);
-  const micOff = joined ? callMuted : keptMuted;
+  const inAfk = useVoice(callInAfkChannel);
+  const micOff = joined && !inAfk ? callMuted : keptMuted;
   const deafened = joined ? callDeafened : keptDeafened;
   return (
     <>
@@ -915,7 +1193,7 @@ function JoinAudioToggles({
           pressed={micOff}
           title={t(micOff ? "controls.unmute" : "controls.mute")}
           icon={micOff ? <MicOffIcon size={18} /> : <MicIcon size={18} />}
-          onClick={() => toggleMute()}
+          onClick={() => toggleStartMute()}
           className="voice-room-join-toggle"
         />
       ) : (

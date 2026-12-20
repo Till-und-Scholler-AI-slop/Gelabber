@@ -143,6 +143,7 @@ function list({
       onCreateChannel={noop}
       onEditCategory={noop}
       onOpenProfile={noop}
+      onSetStatus={noop}
       onChannelNotifications={noop}
     />,
   );
@@ -177,6 +178,7 @@ function row({
       active={false}
       inVoice={inVoice}
       live={live}
+      occupancy={null}
       manage={manage}
       coarse={coarse}
       stop

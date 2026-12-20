@@ -2,8 +2,16 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import type { MessageToast } from "../messages/toasts.ts";
+import type { Ring } from "../voice/ring.ts";
 
-const shown = vi.hoisted(() => ({ toasts: [] as MessageToast[] }));
+const shown = vi.hoisted(() => ({
+  toasts: [] as MessageToast[],
+  rings: [] as Ring[],
+}));
+vi.mock("../voice/ring.ts", () => ({
+  useRings: (select: (state: unknown) => unknown) =>
+    select({ rings: shown.rings, answer: () => {} }),
+}));
 vi.mock("../messages/toasts.ts", () => ({
   useMessageToasts: (select: (state: unknown) => unknown) =>
     select({
@@ -99,5 +107,27 @@ describe("message toasts", () => {
     const html = renderToStaticMarkup(<MessageToasts />);
     expect(html).toContain("Hallo");
     expect(html).not.toContain("Wer kommt?");
+  });
+
+  it("shows who rings into a voice channel, above the rest (GEL-202)", () => {
+    shown.toasts = [{ ...base, preview: "Hallo" }];
+    shown.rings = [
+      {
+        id: "r1",
+        at: "2026-12-20T10:00:00Z",
+        from: { id: "ada", name: "Ada", avatar_url: null },
+        serverId: "srv",
+        serverName: "Runde",
+        channelId: "lounge",
+        channelName: "Lounge",
+      },
+    ];
+    const html = renderToStaticMarkup(<MessageToasts />);
+    expect(html.indexOf("Ada holt dich in Lounge")).toBeGreaterThan(-1);
+    expect(html.indexOf("Ada holt dich in Lounge")).toBeLessThan(
+      html.indexOf("Hallo"),
+    );
+    expect(html).toMatch(/<button[^>]*>Beitreten<\/button>/);
+    expect(html).toMatch(/<button[^>]*>Später<\/button>/);
   });
 });

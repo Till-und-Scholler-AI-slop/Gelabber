@@ -56,6 +56,25 @@ impl Client {
         self.server_update(format!("default_notify_level:{id}"), id, patch);
     }
 
+    /// Where the server moves idle members (GEL-198), `None` for nowhere.
+    /// Op key `afk:<id>`, as for the time.
+    pub fn set_afk_channel(&self, id: Uuid, channel: Option<Uuid>) {
+        let patch = ServerPatch {
+            afk_channel_id: Some(channel.map(|c| c.to_string()).unwrap_or_default()),
+            ..Default::default()
+        };
+        self.server_update(format!("afk:{id}"), id, patch);
+    }
+
+    /// After how many seconds, one of [`crate::models::AFK_TIMES`].
+    pub fn set_afk_timeout(&self, id: Uuid, seconds: u32) {
+        let patch = ServerPatch {
+            afk_timeout_s: Some(seconds),
+            ..Default::default()
+        };
+        self.server_update(format!("afk:{id}"), id, patch);
+    }
+
     /// "Alle Mitglieder": the members' permissions, one op per write so
     /// quick toggles each get their own answer. Op key
     /// `member_permissions:<id>:<seq>`; see

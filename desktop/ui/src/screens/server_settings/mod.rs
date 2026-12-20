@@ -19,9 +19,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::{Color32, Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use gelabber_client::models::AFK_TIMES;
 use gelabber_client::{
-    ApiError, Ban, Invite, NotificationLevel, OpState, Permission, Role, Server, ServerDetail,
-    ServerPatch,
+    ApiError, Ban, ChannelKind, Invite, NotificationLevel, OpState, Permission, Role, Server,
+    ServerDetail, ServerPatch,
 };
 use gelabber_i18n::{Text, common, server_settings as texts};
 use parking_lot::Mutex;
@@ -216,6 +217,8 @@ struct State {
     saving_name: bool,
     /// The default notification level picked, shown while its save runs.
     notify_pick: Option<NotificationLevel>,
+    /// The AFK channel and time picked, until the server answered.
+    afk_pick: Option<(Option<Uuid>, u32)>,
     icon_status: Status,
     icon: Load<gelabber_client::Server>,
     icon_removing: bool,
@@ -1223,7 +1226,65 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
         s.name_errors.focus = None;
         ui.add_space(crate::theme::space::S5);
         default_notifications(ui, app, s, &detail.server);
+        afk_settings(ui, app, s, detail);
     });
+}
+
+/// Where idle members of voice channels go, and after how long (GEL-198),
+/// saved as they are picked like the notification level. A v0.24 server has
+/// neither (remove in v0.26).
+fn afk_settings(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) {
+    let server = &detail.server;
+    let Some(saved_time) = server.afk_timeout_s else {
+        return;
+    };
+    let op = format!("afk:{}", server.id);
+    let saving = app
+        .client
+        .with_state(|st| matches!(st.op(&op), Some(OpState::Pending)));
+    if !saving {
+        s.afk_pick = None;
+    }
+    let (channel, time) = s.afk_pick.unwrap_or((server.afk_channel_id, saved_time));
+    let mut channels = vec![(String::new(), texts::afk_none().to_owned())];
+    let voice = detail
+        .channels
+        .iter()
+        .filter(|c| c.kind == ChannelKind::Voice);
+    if let Some(hidden) = channel.filter(|id| !voice.clone().any(|c| c.id == *id)) {
+        channels.push((hidden.to_string(), texts::afk_hidden().to_owned()));
+    }
+    channels.extend(voice.map(|c| (c.id.to_string(), c.name.clone())));
+    let editable = !saving && server.can(Permission::ManageServer);
+    ui.add_space(crate::theme::space::S5);
+    let mut picked = channel.map(|id| id.to_string()).unwrap_or_default();
+    let label = (texts::afk_channel_label(), Some(texts::afk_channel_hint()));
+    let changed = ui
+        .add_enabled_ui(editable, |ui| {
+            safety::labelled_select(ui, ("afk", "channel"), label, &channels, &mut picked)
+        })
+        .inner;
+    if changed {
+        let channel = picked.parse().ok();
+        s.afk_pick = Some((channel, time));
+        app.client.set_afk_channel(server.id, channel);
+    }
+    ui.add_space(crate::theme::space::S5);
+    let times: Vec<(String, String)> = AFK_TIMES
+        .iter()
+        .map(|s| (s.to_string(), texts::afk_minutes(s / 60)))
+        .collect();
+    let mut picked = time.to_string();
+    let label = (texts::afk_time_label(), None);
+    let changed = ui
+        .add_enabled_ui(editable && channel.is_some(), |ui| {
+            safety::labelled_select(ui, ("afk", "time"), label, &times, &mut picked)
+        })
+        .inner;
+    if let Some(time) = picked.parse().ok().filter(|_| changed) {
+        s.afk_pick = Some((channel, time));
+        app.client.set_afk_timeout(server.id, time);
+    }
 }
 
 /// The level members without their own setting for this server get
@@ -2654,7 +2715,7 @@ mod tests {
             ]})
         );
         wait_for(&mut harness, "the included notes", |h| {
-            h.query_all_by_label("in „Administrator“ enthalten").count() == 17
+            h.query_all_by_label("in „Administrator“ enthalten").count() == 18
         });
         assert_eq!(
             switch(&harness, "Administrator"),
@@ -2901,7 +2962,7 @@ mod tests {
     /// Moderation too, Mia no role (GEL-317).
     #[test]
     fn a_moderator_reaches_only_what_ranks_below() {
-        use crate::app::testkit::{FakeApi, HOME, MODERATION, launcher, wait_for_label};
+        use crate::app::testkit::{FakeApi, HOME, MODERATION, launcher, wait_for, wait_for_label};
         use egui::accesskit::Role as A11y;
         use egui_kittest::kittest::{NodeT, Queryable};
         use serde_json::json;
@@ -2962,11 +3023,28 @@ mod tests {
             }
             Some(reply)
         });
-        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        let members = format!("/s/{HOME}/settings#server-settings-mitglieder");
+        let mut harness = launcher(&api, &members);
         wait_for_label(&mut harness, "Aktionen für Mia");
-        for name in ["Jonas", "Kai", "Lena"] {
-            let label = format!("Aktionen für {name}");
-            assert!(harness.query_by_label(&label).is_none(), "{label}");
+        for (name, below) in [
+            ("Jonas", false),
+            ("Kai", false),
+            ("Lena", false),
+            ("Mia", true),
+        ] {
+            click(&mut harness, &format!("Aktionen für {name}"));
+            wait_for_label(&mut harness, &format!("Nachrichten von {name}"));
+            for action in ["Auszeit …", "Vom Server entfernen", "Sperren"] {
+                let offered = harness
+                    .query_by_role_and_label(A11y::Button, action)
+                    .is_some();
+                assert_eq!(offered, below, "{action}: {name}");
+            }
+            harness.key_press(egui::Key::Escape);
+            wait_for(&mut harness, "the menu to close", |h| {
+                h.query_by_label(&format!("Nachrichten von {name}"))
+                    .is_none()
+            });
         }
         click_role(&mut harness, A11y::Link, "Rollen");
         harness.run_steps(4);
@@ -3432,6 +3510,75 @@ mod tests {
             serde_json::json!({"default_notify_level": "mentions"})
         );
         assert_eq!(toggled(&harness, "Alle Nachrichten"), Some(Toggled::False));
+    }
+
+    /// GEL-198: Allgemein sets the AFK channel among the voice channels and
+    /// the time, each saved as it is picked; the time waits for a channel.
+    #[test]
+    fn the_afk_channel_and_time_are_saved_as_picked() {
+        use crate::app::testkit::{FakeApi, HOME, Reply, launcher, wait_for, workspace};
+        use egui::accesskit::Role as A11y;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        const VOICE: &str = "00000000-0000-4000-8000-0000000000c2";
+        let _config = crate::platform::paths::testing::TempConfig::new("server-settings-afk");
+        let log = Log::default();
+        let seen = log.clone();
+        let afk = std::sync::Arc::new(parking_lot::Mutex::new(
+            serde_json::json!({"afk_channel_id": null, "afk_timeout_s": 900}),
+        ));
+        let put = |server: &mut serde_json::Value, afk: &serde_json::Value| {
+            for (field, value) in afk.as_object().unwrap() {
+                server[field] = value.clone();
+            }
+        };
+        let api = FakeApi::start(true, move |method, path, body| {
+            let home = format!("/servers/{HOME}");
+            if (method, path) == ("PATCH", home.as_str()) {
+                seen.lock().push((method.into(), path.into(), body.into()));
+                put(&mut afk.lock(), &serde_json::from_str(body).unwrap());
+                let mut server = workspace("GET", "/servers")?.body[0].clone();
+                put(&mut server, &afk.lock());
+                return Some(Reply::json(server));
+            }
+            let mut reply = workspace(method, path)?;
+            if path == "/servers" {
+                put(&mut reply.body[0], &afk.lock());
+            } else if path == home {
+                put(&mut reply.body, &afk.lock());
+            }
+            Some(reply)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        let enabled = |h: &egui_kittest::Harness<'_, crate::setup::Launcher>, label: &str| {
+            h.query_by_label(label)
+                .is_some_and(|n| !n.accesskit_node().is_disabled())
+        };
+        wait_for(&mut harness, "the channel's select", |h| {
+            enabled(h, "AFK-Kanal")
+        });
+        assert!(!enabled(&harness, "Zeit bis AFK"), "no channel yet");
+        click(&mut harness, "AFK-Kanal");
+        click_role(&mut harness, A11y::ListBoxOption, "Wohnzimmer");
+        wait_for(&mut harness, "the time's select", |h| {
+            enabled(h, "Zeit bis AFK")
+        });
+        click(&mut harness, "Zeit bis AFK");
+        click_role(&mut harness, A11y::ListBoxOption, "5 Minuten");
+        let path = format!("/servers/{HOME}");
+        wait_for(&mut harness, "both saves", |_| {
+            logged(&log, "PATCH", &path).len() == 2
+        });
+        let sent: Vec<serde_json::Value> = logged(&log, "PATCH", &path)
+            .iter()
+            .map(|body| serde_json::from_str(body).unwrap())
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                serde_json::json!({"afk_channel_id": VOICE}),
+                serde_json::json!({"afk_timeout_s": 300}),
+            ]
+        );
     }
 
     /// Raid protection (GEL-157): the waits the server holds are chosen,

@@ -9,6 +9,7 @@
 //! transport's lock would stay held; a consumer gets its video sink before
 //! it is resumed (`consumerReady`), so its first key frame is not lost.
 
+mod camera_preview;
 mod voice;
 
 use std::collections::{HashMap, HashSet};
@@ -16,13 +17,16 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use gelabber_client::{Client, GatewayEvent, ServerFrame, SigFrame, SigKind, VoiceRights};
+use gelabber_client::{
+    AudioQuality, CHANNEL_FULL, Client, GatewayEvent, ServerFrame, SigFrame, SigKind, VoiceRights,
+};
 use gelabber_media_core as core;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+use crate::call_output::{CallOutput, OutputSound};
 use crate::logic::{self, Kind};
 use crate::socket::{MediaError, MediaSocket, SocketEvent};
 use crate::{
@@ -30,6 +34,7 @@ use crate::{
     MicStatus, MicTestPhase, Participant, Sound, VideoKey, VideoRequest,
 };
 
+pub(crate) use camera_preview::set as preview_camera;
 pub(crate) use voice::{EngineMicrophone, opus_decoder};
 
 /// What a sink gets until a tile says how large it draws.
@@ -46,6 +51,8 @@ pub(crate) const RELEASED: VideoRequest = VideoRequest {
 };
 /// How often a Live's capture is asked whether it still runs.
 const SCREEN_POLL: Duration = Duration::from_millis(1000);
+/// How often a camera's background effect is asked how it fares.
+const BACKGROUND_POLL: Duration = Duration::from_millis(250);
 /// How often an open desktop picker is asked for an answer.
 const PICKER_POLL: Duration = Duration::from_millis(250);
 /// How often the quality bars are measured, on a speaking poll.
@@ -63,6 +70,7 @@ pub(crate) struct Media {
     /// AV1 decodes smoothly here; asked once (it scans GStreamer).
     av1_decoding: OnceLock<bool>,
     hardware: OnceLock<logic::HardwareVideo>,
+    preview: camera_preview::Preview,
     /// Who has the microphone run without a call.
     monitoring: Mutex<HashSet<MonitorUser>>,
 }
@@ -140,12 +148,40 @@ impl Media {
         self.session.lock().clone()
     }
 
+    /// The output of the call that runs. Not of one that ends: the sound for
+    /// leaving plays after it.
+    pub(crate) fn call_output(&self) -> Option<Arc<dyn CallOutput>> {
+        self.current()?;
+        let engine = self.engine.lock().clone()?;
+        Some(Arc::new(EngineOutput(engine)))
+    }
+
     /// The app goes away in a call: leave like the web's page unload.
     pub(crate) fn shutdown(&self, client: &Client) {
         if let Some(session) = self.session.lock().take() {
             session.stop();
             client.voice_leave();
         }
+    }
+}
+
+struct EngineOutput(core::Engine);
+
+impl CallOutput for EngineOutput {
+    fn play(&self, samples: &[f32], rate: u32) -> Option<Box<dyn OutputSound>> {
+        match core::OutputSound::play(&self.0, samples, rate) {
+            Ok(sound) => Some(Box::new(sound)),
+            Err(error) => {
+                tracing::debug!(%error, "a sound does not play in the call's output");
+                None
+            }
+        }
+    }
+}
+
+impl OutputSound for core::OutputSound {
+    fn position(&self) -> u64 {
+        self.position()
     }
 }
 
@@ -174,11 +210,19 @@ pub(crate) fn join(
     let client = inner.client().clone();
     let Some(me) = me(&client) else { return };
     let previous = inner.media.session.lock().take();
+    inner.client().set_voice_speaking(false);
+    // The AFK channel's mute ends with it (GEL-198): the own choice is back.
+    let from_afk = inner.in_afk_channel();
     let (current, same, moderated) = inner.read(|s| {
+        let muted = if from_afk {
+            s.pre_deafen_muted
+        } else {
+            s.muted
+        };
         (
             s.channel
                 .is_some()
-                .then_some((s.muted, s.deafened, s.pre_deafen_muted)),
+                .then_some((muted, s.deafened, s.pre_deafen_muted)),
             s.server == Some(server) && s.channel == Some(channel),
             // A moderator's mute and deafen hold in the whole server
             // (GEL-145); the join's echo says them again.
@@ -203,6 +247,7 @@ pub(crate) fn join(
     inner.drop_frames();
     inner.set_sounds_deafened(deafened);
     if !same {
+        inner.place_voices(&[], &HashMap::new());
         inner.diagnostics().clear();
     }
     inner.write(|s| {
@@ -211,14 +256,13 @@ pub(crate) fn join(
             server: Some(server),
             channel: Some(channel),
             rights,
+            audio_quality: inner.audio_quality_of(server, channel).unwrap_or_default(),
             muted,
             deafened,
             pre_deafen_muted,
             moderator_muted: moderated.0,
             moderator_deafened: moderated.1,
-            devices: std::mem::take(&mut s.devices),
-            push_to_talk_open: s.push_to_talk_open,
-            ..CallState::default()
+            ..s.without_call()
         }
     });
     // The gateway seat first, in socket order before any media work. One
@@ -273,12 +317,9 @@ pub(crate) fn end(inner: &Arc<Inner>, leave_seat: bool) {
         inner.client().voice_leave();
     }
     inner.drop_frames();
+    inner.place_voices(&[], &HashMap::new());
     inner.write(|s| {
-        *s = CallState {
-            devices: std::mem::take(&mut s.devices),
-            push_to_talk_open: s.push_to_talk_open,
-            ..CallState::default()
-        }
+        *s = s.without_call();
     });
 }
 
@@ -335,7 +376,7 @@ pub(crate) fn set_deafened(inner: &Arc<Inner>, deafened: bool) {
         return;
     }
     inner.write(|s| {
-        if deafened {
+        if deafened && s.rights.speak {
             s.pre_deafen_muted = s.muted;
         }
         s.muted = deafened || s.pre_deafen_muted || !s.rights.speak;
@@ -355,18 +396,47 @@ pub(crate) fn set_deafened(inner: &Arc<Inner>, deafened: bool) {
     session.publish_participants();
 }
 
+/// The microphone test muted the call, or gave its mute back (GEL-170).
+pub(crate) fn own_mute_changed(inner: &Inner) {
+    let Some(session) = inner.media.current() else {
+        return;
+    };
+    apply_local_audio(inner);
+    session.publish_participants();
+}
+
 /// Microphone on or off as mute, deafen and push-to-talk say
 /// (`applyLocalAudio`), and every playback volume.
-pub(crate) fn apply_local_audio(inner: &Arc<Inner>) {
+pub(crate) fn apply_local_audio(inner: &Inner) {
     if let Some(session) = inner.media.current() {
         session.apply_local_audio();
         session.apply_volumes();
     }
 }
 
+pub(crate) fn follow_hidden_cameras(inner: &Arc<Inner>) {
+    if let Some(session) = inner.media.current() {
+        session.follow_hidden_cameras();
+    }
+}
+
 pub(crate) fn apply_volumes(inner: &Arc<Inner>) {
     if let Some(session) = inner.media.current() {
         session.apply_volumes();
+    }
+}
+
+/// Whether the gateway is still saying who is in the room.
+pub(crate) fn awaiting_join(inner: &Inner) -> bool {
+    inner
+        .media
+        .current()
+        .is_some_and(|session| session.st.lock().awaiting_join)
+}
+
+pub(crate) fn apply_places(inner: &Inner) {
+    if let Some(session) = inner.media.current() {
+        session.apply_places();
     }
 }
 
@@ -389,7 +459,8 @@ pub(crate) fn set_camera(inner: &Arc<Inner>, on: bool) {
     }
     if on {
         inner.write(|s| s.camera = true);
-        spawn(inner, async move { session.start_camera().await });
+        let opened = camera_preview::take(inner);
+        spawn(inner, async move { session.start_camera(opened).await });
     } else {
         spawn(inner, async move { session.stop_video(Kind::V).await });
     }
@@ -426,6 +497,13 @@ pub(crate) fn rights_changed(
     if (after.speak && !before.speak) || (after.camera && !before.camera) {
         let generation = session.seats.load(Ordering::Acquire);
         session.schedule_rebuild(generation);
+    }
+}
+
+/// The running senders at the quality the call's channel has now (GEL-158).
+pub(crate) fn audio_quality_changed(inner: &Arc<Inner>) {
+    if let Some(seat) = inner.media.current().and_then(|session| session.seat()) {
+        spawn(inner, async move { seat.apply_parameters().await });
     }
 }
 
@@ -619,7 +697,11 @@ pub(crate) fn refresh_devices(inner: &Arc<Inner>) {
             move || {
                 let inner = call.upgrade()?;
                 let engine = inner.media.engine().ok()?;
-                Some(list_devices(&engine))
+                let (_, encoders) = inner.media.codecs();
+                Some(Devices {
+                    encoders: Some(encoders),
+                    ..list_devices(&engine)
+                })
             }
         })
         .await
@@ -715,9 +797,7 @@ pub(crate) fn start_mic_test(inner: &Arc<Inner>, turn: u64) {
         let Some(inner) = call.upgrade() else { return };
         let settings = inner.settings();
         let fail = |inner: &Inner, text: &str| {
-            if inner.mic_test_turn() == turn {
-                inner.set_mic_test(|t| t.phase = MicTestPhase::Error(text.into()));
-            }
+            inner.set_mic_test_of(turn, |t| t.phase = MicTestPhase::Error(text.into()));
         };
         let options = json!({
             "processingMode": settings.processing_mode.as_str(),
@@ -737,7 +817,14 @@ pub(crate) fn start_mic_test(inner: &Arc<Inner>, turn: u64) {
                 select_input(&engine, &chosen)
             };
             Some(input.and_then(|input| {
-                monitor(&inner.media, &engine, MonitorUser::Test, Some(&options))
+                let tape = inner.mic_tape.clone();
+                let sink: core::TestSink =
+                    Box::new(move |input, processed| tape.lock().add(input, processed));
+                engine
+                    .set_test_sink(Some(sink))
+                    .and_then(|()| {
+                        monitor(&inner.media, &engine, MonitorUser::Test, Some(&options))
+                    })
                     .map(|()| (engine, input))
                     .map_err(|e| e.to_string())
             }))
@@ -752,7 +839,7 @@ pub(crate) fn start_mic_test(inner: &Arc<Inner>, turn: u64) {
             end_mic_test(inner, engine).await;
             return;
         }
-        inner.set_mic_test(|t| {
+        inner.set_mic_test_of(turn, |t| {
             t.phase = MicTestPhase::Active;
             t.device = Some(device);
         });
@@ -772,13 +859,16 @@ pub(crate) fn start_mic_test(inner: &Arc<Inner>, turn: u64) {
                 fail(&inner, logic::mic_test_no_levels());
                 return end_mic_test(inner, engine).await;
             };
+            if inner.mic_tape.lock().is_full() {
+                inner.finish_mic_recording();
+            }
             let now = Instant::now();
             let count = levels["blocks"].as_u64();
             if count != blocks {
                 blocks = count;
                 moved = now;
                 let quiet = silent.note(logic::input_db(&levels, true), now);
-                inner.set_mic_test(|t| {
+                inner.set_mic_test_of(turn, |t| {
                     t.silent = quiet;
                     t.input = levels["input"].as_f64().unwrap_or(0.0);
                     t.processed = levels["processed"].as_f64().unwrap_or(0.0);
@@ -823,6 +913,9 @@ pub(crate) fn simulate_media_loss(inner: &Arc<Inner>) -> bool {
 }
 
 pub(crate) fn apply_request(inner: &Arc<Inner>, key: VideoKey, request: VideoRequest) {
+    if key == VideoKey::CAMERA_PREVIEW {
+        return camera_preview::apply_request(inner, request);
+    }
     if let Some(session) = inner.media.current() {
         session.apply_request(key, request);
     }
@@ -837,12 +930,16 @@ pub(crate) fn settings_changed(inner: &Arc<Inner>, previous: &CallSettings, next
         if previous.input != next.input
             || previous.output != next.output
             || previous.input_gain != next.input_gain
+            || previous.spatial_audio != next.spatial_audio
             || previous.gate_options() != next.gate_options()
         {
             let mut options = json!({
                 "inputGain": next.input_gain.clamp(0.0, 2.0),
                 "gate": next.gate_options(),
             });
+            if previous.spatial_audio != next.spatial_audio {
+                options["spatial"] = next.spatial_audio.into();
+            }
             if previous.output != next.output {
                 options["output"] = next.output.clone().into();
             }
@@ -877,10 +974,17 @@ pub(crate) fn settings_changed(inner: &Arc<Inner>, previous: &CallSettings, next
             });
         }
         inner.write(|s| s.devices.camera = Some(next.camera.clone()));
+        let camera_changed = previous.camera != next.camera
+            || previous.camera_profile != next.camera_profile
+            || previous.camera_background != next.camera_background;
+        if camera_changed {
+            camera_preview::settings_changed(&inner);
+        }
         let Some(session) = inner.media.current() else {
             return;
         };
         session.apply_volumes();
+        session.apply_places();
         let recapture = previous.processing_mode != next.processing_mode
             || previous.echo_cancellation != next.echo_cancellation
             || previous.noise_suppression != next.noise_suppression
@@ -888,10 +992,8 @@ pub(crate) fn settings_changed(inner: &Arc<Inner>, previous: &CallSettings, next
         if recapture {
             session.restart_microphone().await;
         }
-        let camera_changed =
-            previous.camera != next.camera || previous.camera_profile != next.camera_profile;
         if camera_changed && inner.read(|s| s.camera) {
-            session.start_camera().await;
+            session.start_camera(None).await;
         }
         let limits_changed = previous.video_upload_limit != next.video_upload_limit
             || previous.economy_mode != next.economy_mode
@@ -920,7 +1022,10 @@ pub(crate) fn on_gateway(inner: &Arc<Inner>, event: &GatewayEvent) {
     match event {
         GatewayEvent::Ready => session.on_ready(),
         GatewayEvent::Frame(ServerFrame::Sig(sig)) => session.on_sig(sig),
-        GatewayEvent::Frame(ServerFrame::Err { e, s, c }) => session.on_gateway_error(e, *s, *c),
+        GatewayEvent::Frame(ServerFrame::Err { e, r, s, c }) => {
+            // The reason is a code of its own, with its own sentence.
+            session.on_gateway_error(r.as_deref().unwrap_or(e), *s, *c)
+        }
         _ => {}
     }
 }
@@ -937,6 +1042,8 @@ struct Peer {
 #[derive(Clone)]
 struct Local {
     source: core::Source,
+    /// The camera's background effect, `off` for anything else.
+    background: String,
     epoch: Uuid,
     height: u32,
 }
@@ -982,6 +1089,9 @@ struct St {
     /// room while its picture still arrived. A seat that comes back keeps
     /// the watch; a picture that ends first ends the Live and the watch.
     watched_away: HashSet<Uuid>,
+    /// Who watches the own Live. Kept over a reconnect of the gateway, so
+    /// whoever still watches then is no new viewer.
+    viewers: logic::LiveViewers,
     /// This client's sharp (true) or smooth (false) choice per Live owner
     /// (GEL-32, `viewMode`); absent follows the owner's own setting.
     view_modes: HashMap<Uuid, bool>,
@@ -1143,11 +1253,15 @@ impl Session {
         // The output chosen in the settings; the microphone picks its input
         // as it starts.
         let settings = inner.settings();
+        let mut options = json!({});
+        if settings.spatial_audio {
+            options["spatial"] = true.into();
+        }
         if !self.fake && !settings.output.is_empty() {
-            let options = json!({
-                "output": settings.output,
-                "inputGain": settings.input_gain.clamp(0.0, 2.0),
-            });
+            options["output"] = settings.output.clone().into();
+            options["inputGain"] = settings.input_gain.clamp(0.0, 2.0).into();
+        }
+        if options != json!({}) {
             let engine = engine.clone();
             let _ = blocking(move || engine.configure_audio(&options)).await;
         }
@@ -1251,6 +1365,7 @@ impl Session {
             pause_lock: tokio::sync::Mutex::new(()),
             watch_queue: Mutex::new(std::collections::VecDeque::new()),
             watch_lock: tokio::sync::Mutex::new(()),
+            hidden_cameras: Mutex::new(logic::HiddenCameras::of(&joined)),
             screen_mode_lock: tokio::sync::Mutex::new(()),
             producers: Mutex::new(HashMap::new()),
             consumers: Mutex::new(HashMap::new()),
@@ -1275,6 +1390,8 @@ impl Session {
             }
             st.connecting = None;
         }
+        // Ahead of the receive transport, so no hidden camera arrives.
+        self.follow_hidden_cameras();
         tokio::spawn(seat.clone().pump(events));
         let capabilities = logic::receivable_capabilities(&rtp, av1_decoding);
         match sock
@@ -1543,6 +1660,7 @@ impl Session {
             return None;
         }
         let local = Local {
+            background: "off".into(),
             source,
             epoch: st.mic_epoch,
             height: 0,
@@ -1664,6 +1782,7 @@ impl Session {
             }
             let epoch = st.mic_epoch;
             let local = Local {
+                background: "off".into(),
                 source,
                 epoch,
                 height: 0,
@@ -1702,7 +1821,8 @@ impl Session {
         }
     }
 
-    async fn start_camera(self: &Arc<Self>) {
+    /// `opened`: the capture the preview ran, in place of a new one.
+    async fn start_camera(self: &Arc<Self>, opened: Option<core::Source>) {
         let Some(inner) = self.inner() else { return };
         let Some(engine) = self.engine() else { return };
         let settings = inner.settings();
@@ -1712,29 +1832,25 @@ impl Session {
             st.camera_turn += 1;
             st.camera_turn
         };
-        let fake = self.fake || settings.camera == "test-pattern";
+        let fake = self.fake;
+        let background = settings.camera_background.clone();
+        // Others see no more of a room that is to be hidden while the new
+        // capture starts.
+        if let Some(running) = &self.st.lock().camera
+            && running.background != background
+        {
+            let _ = running.source.set_enabled(false);
+        }
         let device = settings.camera.clone();
         let open = || {
             let (engine, device) = (engine.clone(), device.clone());
-            blocking(move || {
-                if fake {
-                    return core::Source::test_pattern(&engine, size.width, size.height, size.fps);
-                }
-                let options = json!({
-                    "width": size.width, "height": size.height, "fps": size.fps, "device": device,
-                });
-                core::Source::camera(&engine, &options).or_else(|e| {
-                    if device.is_empty() {
-                        return Err(e);
-                    }
-                    let fallback = json!({
-                        "width": size.width, "height": size.height, "fps": size.fps, "device": "",
-                    });
-                    core::Source::camera(&engine, &fallback)
-                })
-            })
+            let background = background.clone();
+            blocking(move || capture_camera(&engine, &device, &background, size, fake))
         };
-        let mut captured = open().await;
+        let mut captured = match opened {
+            Some(source) => Some(Ok(source)),
+            None => open().await,
+        };
         // A running camera may hold the device (V4L2 opens it once): it lets
         // go, and the new capture is tried once more.
         let mut released = None;
@@ -1791,12 +1907,16 @@ impl Session {
                 .unwrap_or_else(Uuid::new_v4);
             let local = Local {
                 source: source.clone(),
+                background: background.clone(),
                 epoch,
                 height: size.height,
             };
             st.camera.replace(local).is_some() || released.is_some()
         };
         self.preview(Kind::V, &source);
+        if background != "off" {
+            tokio::spawn(self.clone().watch_background(turn));
+        }
         if !replacing {
             inner.play(Sound::CameraOn, None);
         }
@@ -1821,6 +1941,30 @@ impl Session {
         })
         .await;
         Some(epoch)
+    }
+
+    /// Turns the camera off when its background effect ended: it failed or
+    /// is too slow, and delivers no more pictures. The interface says so.
+    async fn watch_background(self: Arc<Self>, turn: u64) {
+        loop {
+            tokio::time::sleep(BACKGROUND_POLL).await;
+            let camera = {
+                let st = self.st.lock();
+                if st.camera_turn != turn || !self.live() {
+                    return;
+                }
+                st.camera.clone()
+            };
+            let (Some(camera), Some(inner)) = (camera, self.inner()) else {
+                return;
+            };
+            if let Some(problem) = background_fares(&inner, &camera.source, &camera.background) {
+                *inner.camera_off_for.lock() = Some(problem);
+                drop(camera);
+                self.stop_video(Kind::V).await;
+                return;
+            }
+        }
     }
 
     async fn start_screen(self: &Arc<Self>, with_audio: bool) {
@@ -1917,11 +2061,13 @@ impl Session {
             }
             let epoch = Uuid::new_v4();
             let screen = Local {
+                background: "off".into(),
                 source: source.clone(),
                 epoch,
                 height,
             };
             let screen_audio = audio.map(|source| Local {
+                background: "off".into(),
                 source,
                 epoch,
                 height: 0,
@@ -2034,6 +2180,7 @@ impl Session {
                 return;
             }
             let local = Local {
+                background: "off".into(),
                 source,
                 epoch,
                 height: 0,
@@ -2147,6 +2294,7 @@ impl Session {
             if kind == Kind::S {
                 st.screen_turn += 1;
                 st.awaiting_screen = false;
+                st.viewers.clear();
                 let had = st.screen.is_some();
                 let locals: Vec<Local> = [st.screen.take(), st.screen_audio.take()]
                     .into_iter()
@@ -2284,8 +2432,7 @@ impl Session {
         // Read and set as one step: push-to-talk calls this on the UI
         // thread, a replaced microphone on the runtime.
         let _gating = self.gating.lock();
-        // A moderator's mute closes it whatever the person chose (GEL-145).
-        let (muted, deafened) = inner.read(|s| (s.muted || s.moderator_muted, s.deafened));
+        let (muted, deafened) = inner.read(|s| (s.mic_muted(), s.deafened));
         let switches = logic::mic_switches(muted, deafened, inner.gate_open());
         // A microphone being replaced may still be the one sending.
         let mics: Vec<core::Source> = {
@@ -2299,6 +2446,23 @@ impl Session {
         for mic in &mics {
             let _ = mic.set_enabled(switches.enabled);
         }
+    }
+
+    /// The media server stops sending the cameras hidden here and sends the
+    /// ones shown again (GEL-180).
+    fn follow_hidden_cameras(&self) {
+        let Some(inner) = self.inner() else { return };
+        // The session's lock keeps two callers' changes in order.
+        let st = self.st.lock();
+        let Some(seat) = &st.seat else { return };
+        let hidden = inner
+            .volumes
+            .lock()
+            .iter()
+            .filter(|(user, v)| v.camera_hidden && **user != self.me)
+            .map(|(user, _)| *user)
+            .collect();
+        seat.hide_cameras(hidden);
     }
 
     fn apply_volumes(&self) {
@@ -2316,6 +2480,24 @@ impl Session {
                 r.played = Some(volume);
             }
         }
+    }
+
+    fn apply_places(&self) {
+        let Some(inner) = self.inner() else { return };
+        let Some(seat) = self.seat() else { return };
+        let settings = inner.settings();
+        // One hold of `consumers`, as in `apply_volumes`: the places read
+        // last are the ones the core keeps.
+        let consumers = seat.consumers.lock();
+        for r in consumers.values() {
+            r.place(&inner, &settings);
+        }
+    }
+
+    /// The room's other people, as the gateway said them.
+    fn others(&self) -> Vec<Uuid> {
+        let st = self.st.lock();
+        st.pubs.keys().filter(|u| **u != self.me).copied().collect()
     }
 
     /// Drops what this client receives of `user` in `kinds`.
@@ -2415,6 +2597,7 @@ impl Session {
                     // The room's replay came first: a watch that ended is
                     // not announced again.
                     self.settle_watches();
+                    inner.keep_places(&self.others());
                 }
                 if confirmed.1 {
                     self.reannounce();
@@ -2427,11 +2610,22 @@ impl Session {
                 if mine {
                     return;
                 }
-                let (was, watched) = {
+                let (was, watched, replayed) = {
                     let mut st = self.st.lock();
                     st.peers.remove(&user);
-                    (st.pubs.remove(&user).is_some(), st.watching.contains(&user))
+                    (
+                        st.pubs.remove(&user).is_some(),
+                        st.watching.contains(&user),
+                        st.awaiting_join,
+                    )
                 };
+                // While the room is said again, the own `j` settles it.
+                if !replayed {
+                    inner.keep_places(&self.others());
+                }
+                // First: the leave's own cue replaces it, where that one
+                // plays.
+                self.note_viewer(&inner, user, false, false);
                 if was {
                     inner.play(Sound::LeaveOther, None);
                 }
@@ -2523,9 +2717,30 @@ impl Session {
                     }
                 }
             }
+            SigKind::W => {
+                if !mine {
+                    let watches = sig.w.iter().flatten().any(|owner| *owner == self.me);
+                    self.note_viewer(&inner, user, watches, sig.replay);
+                }
+                return;
+            }
             _ => return,
         }
         self.publish_participants();
+    }
+
+    /// `user` starts or stops watching; only the own Live sounds, not what
+    /// a reconnect repeats (`noteViewer`).
+    fn note_viewer(&self, inner: &Inner, user: Uuid, watches: bool, replay: bool) {
+        let silent = inner.read(|s| !s.live || s.headset_closed());
+        let sound = {
+            let mut st = self.st.lock();
+            let quiet = replay || silent || st.awaiting_join;
+            st.viewers.note(user, watches, quiet, Instant::now())
+        };
+        if let Some(sound) = sound {
+            inner.play(sound, None);
+        }
     }
 
     fn on_gateway_error(self: &Arc<Self>, code: &str, s: Option<Uuid>, c: Option<Uuid>) {
@@ -2542,7 +2757,12 @@ impl Session {
         if awaiting_join
             && matches!(
                 code,
-                "forbidden" | "not_found" | "bad_request" | "timed_out" | "waiting_period"
+                "forbidden"
+                    | "not_found"
+                    | "bad_request"
+                    | "timed_out"
+                    | "waiting_period"
+                    | CHANNEL_FULL
             )
         {
             let current = inner.media.session.lock().take();
@@ -2623,15 +2843,8 @@ impl Session {
                 })
                 .unwrap_or_default()
         });
-        let (own_muted, own_deafened, own_camera, own_live, own_live_audio) = inner.read(|s| {
-            (
-                s.muted || s.moderator_muted,
-                s.deafened,
-                s.camera,
-                s.live,
-                s.live_audio,
-            )
-        });
+        let (own_muted, own_deafened, own_camera, own_live, own_live_audio) =
+            inner.read(|s| (s.mic_muted(), s.deafened, s.camera, s.live, s.live_audio));
         let st = self.st.lock();
         let mut people: Vec<Participant> = Vec::new();
         let mut others: Vec<(Uuid, bool, bool)> =
@@ -2658,6 +2871,7 @@ impl Session {
             view_mode: None,
             volume: 1.0,
             locally_muted: false,
+            camera_hidden: false,
         });
         for (user, muted, deafened) in others {
             let pubs = st.pubs.get(&user);
@@ -2677,6 +2891,7 @@ impl Session {
                 view_mode: st.view_modes.get(&user).copied(),
                 volume: volume.volume as f32,
                 locally_muted: volume.muted,
+                camera_hidden: volume.camera_hidden,
             });
         }
         drop(st);
@@ -2746,7 +2961,7 @@ impl Session {
                 })
             };
             if let Err(e) = seat.restart_ice(direction).await {
-                tracing::debug!("restart ICE {direction}: {e}");
+                tracing::debug!("restart ICE {direction}: {}", logic::for_log(&e));
                 deadline.abort();
                 session.schedule_rebuild(generation);
             }
@@ -2880,10 +3095,8 @@ impl Session {
         inner.write(|s| {
             *s = CallState {
                 status: CallStatus::Failed(message.clone()),
-                devices: std::mem::take(&mut s.devices),
-                push_to_talk_open: s.push_to_talk_open,
                 lost_call: lost,
-                ..CallState::default()
+                ..s.without_call()
             }
         });
         sync_push_to_talk(&inner);
@@ -2975,7 +3188,7 @@ impl Session {
         let Some(inner) = self.inner() else { return };
         let Some(engine) = self.engine() else { return };
         let now = Instant::now();
-        let (muted, deafened) = inner.read(|s| (s.muted || s.moderator_muted, s.deafened));
+        let (muted, deafened) = inner.read(|s| (s.mic_muted(), s.deafened));
         let mut levels: Vec<(Uuid, f64)> = Vec::new();
         // The capture's level in dB (`logic::input_db`), for the notice of a
         // microphone that sends no sound; `None` while nothing measures it.
@@ -3071,6 +3284,7 @@ impl Session {
             },
             now,
         );
+        let speaks = speaking.contains(&self.me);
         let changed = {
             let mut st = self.st.lock();
             let changed = st.speaking_now != speaking;
@@ -3078,6 +3292,7 @@ impl Session {
             changed
         };
         if changed {
+            inner.client().set_voice_speaking(speaks);
             self.publish_participants();
         }
         if quality {
@@ -3157,7 +3372,7 @@ impl Session {
         let mut diag = inner.diagnostics();
         diag.video = Some(diagnostics::VideoCaps {
             room_codecs,
-            encoders: seat.hardware,
+            encoders: seat.hardware.for_choice(inner.settings().video),
             decodes_av1,
         });
         let mut flows = Vec::new();
@@ -3208,6 +3423,46 @@ fn limits(request: VideoRequest) -> core::VideoSinkLimits {
         max_height: request.height,
         max_fps: request.fps,
     }
+}
+
+/// Whether `source`'s background effect ended, noted for the settings as is
+/// that it has kept up.
+fn background_fares(
+    inner: &Inner,
+    source: &core::Source,
+    effect: &str,
+) -> Option<logic::BackgroundProblem> {
+    let state = source.state().unwrap_or(Value::Null);
+    let problem = logic::BackgroundProblem::of(&state);
+    if problem.is_some() || logic::background_keeps_up(&state) {
+        inner.set_background_problem(effect, problem);
+    }
+    problem
+}
+
+/// The chosen camera, or the system's when that one does not open; the
+/// test pattern in its place for fake media. With a background effect it
+/// delivers nothing before the effect's first finished picture. Blocking.
+fn capture_camera(
+    engine: &core::Engine,
+    device: &str,
+    background: &str,
+    size: logic::StreamProfile,
+    fake: bool,
+) -> Result<core::Source, core::Error> {
+    if fake || device == "test-pattern" {
+        return core::Source::test_pattern(engine, size.width, size.height, size.fps);
+    }
+    let open = |device: &str| {
+        let mut options = json!({
+            "width": size.width, "height": size.height, "fps": size.fps, "device": device,
+        });
+        if background != "off" {
+            options["background"] = background.into();
+        }
+        core::Source::camera(engine, &options)
+    };
+    open(device).or_else(|e| if device.is_empty() { Err(e) } else { open("") })
 }
 
 /// Copies each picture into the call's newest frame of `key`, while
@@ -3309,6 +3564,8 @@ struct Held {
     id: String,
     epoch: Uuid,
     mime: String,
+    /// The settings a video started with; changed ones wait for the next.
+    video: logic::VideoChoice,
     paused: bool,
     /// The Live mode the server last confirmed for this screen producer
     /// (it starts smooth).
@@ -3353,7 +3610,23 @@ fn received_volume(
     }
 }
 
+/// Where a voice plays. A Live's sound is stereo of its own and stays in
+/// the centre.
+fn received_pan(k: Kind, owner: Uuid, inner: &Inner, settings: &CallSettings) -> f64 {
+    if k != Kind::A || !settings.spatial_audio {
+        return 0.0;
+    }
+    inner.places.lock().get(&owner).copied().unwrap_or(0.0)
+}
+
 impl Received {
+    fn place(&self, inner: &Inner, settings: &CallSettings) {
+        if self.kind == "audio" {
+            let pan = received_pan(self.k, self.owner, inner, settings);
+            let _ = self.consumer.lock().set_pan(pan);
+        }
+    }
+
     fn key(&self) -> Option<VideoKey> {
         received_key(self.k, self.owner)
     }
@@ -3394,6 +3667,8 @@ pub(crate) struct Seat {
     /// of `watch_lock` sends the oldest.
     watch_queue: Mutex<std::collections::VecDeque<(&'static str, Value)>>,
     watch_lock: tokio::sync::Mutex<()>,
+    /// The cameras this seat asked the media server to leave out.
+    hidden_cameras: Mutex<logic::HiddenCameras>,
     /// Keeps `screenMode` requests one at a time (web: `serialize("s")`).
     screen_mode_lock: tokio::sync::Mutex<()>,
     producers: Mutex<HashMap<Kind, Held>>,
@@ -3562,12 +3837,12 @@ impl Seat {
 
     /// Sends video again where the best codec changed, its sound after it.
     async fn recode(self: &Arc<Self>, session: &Arc<Session>) {
-        let Some(best) = self.choose_codec().map(|(m, _)| m) else {
-            return;
-        };
+        let now = session
+            .inner()
+            .map(|i| i.settings().video)
+            .unwrap_or_default();
         for kind in [Kind::V, Kind::S] {
-            let current = self.producers.lock().get(&kind).map(|h| h.mime.clone());
-            if current.is_none() || current.as_deref() == Some(best.as_str()) {
+            if !self.sends(kind) || self.keeps_codec(kind, now) {
                 continue;
             }
             let local = {
@@ -3594,11 +3869,32 @@ impl Seat {
         }
     }
 
+    fn sends(&self, kind: Kind) -> bool {
+        self.producers.lock().contains_key(&kind)
+    }
+
+    /// Whether the codec a running video is sent in is still the one to
+    /// choose, by the settings it started with or by those of `now`.
+    fn keeps_codec(&self, kind: Kind, now: logic::VideoChoice) -> bool {
+        // Not under `producers`: `note_codecs` takes the locks the other way.
+        let Some((held, started)) = self
+            .producers
+            .lock()
+            .get(&kind)
+            .map(|h| (h.mime.clone(), h.video))
+        else {
+            return false;
+        };
+        [started, now]
+            .into_iter()
+            .any(|choice| self.choose_codec(choice).is_some_and(|(m, _)| m == held))
+    }
+
     /// The codec to send video in and whether VP9 goes in layers.
-    fn choose_codec(&self) -> Option<(String, bool)> {
+    fn choose_codec(&self, choice: logic::VideoChoice) -> Option<(String, bool)> {
         let allowed = self.codecs.lock().as_ref().map(|(v, _)| v.clone());
         let codecs = self.rtp["codecs"].as_array().cloned().unwrap_or_default();
-        let chosen = logic::choose_video_codec(&codecs, allowed.as_deref(), self.hardware)?;
+        let chosen = logic::choose_video_codec(&codecs, allowed.as_deref(), self.hardware, choice)?;
         Some((
             chosen["mimeType"].as_str()?.to_lowercase(),
             self.hardware.vp9_svc,
@@ -3708,20 +4004,21 @@ impl Seat {
         if !can {
             return Err(MediaError::new("unsupported_codec"));
         }
-        let (mime, svc) = if kind.video() {
-            self.choose_codec()
-                .ok_or_else(|| MediaError::new("unsupported_codec"))?
-        } else {
-            ("audio/opus".to_owned(), false)
-        };
         let settings = self
             .session
             .upgrade()
             .and_then(|s| s.inner())
             .map(|i| i.settings())
             .unwrap_or_default();
+        let (mime, svc) = if kind.video() {
+            self.choose_codec(settings.video)
+                .ok_or_else(|| MediaError::new("unsupported_codec"))?
+        } else {
+            ("audio/opus".to_owned(), false)
+        };
+        let same = !kind.video() || self.keeps_codec(kind, settings.video);
         let replace = self.producers.lock().get(&kind).and_then(|h| {
-            (h.mime == mime && h.epoch == local.epoch).then(|| (h.producer.clone(), h.id.clone()))
+            (same && h.epoch == local.epoch).then(|| (h.producer.clone(), h.id.clone()))
         });
         if let Some((producer, _)) = replace {
             let source = local.source.clone();
@@ -3782,13 +4079,21 @@ impl Seat {
         }
         let mut options = json!({
             "codec": mime,
-            "codecOptions": logic::codec_options(kind, settings.processing_mode, settings.economy_mode),
+            "codecOptions": logic::codec_options(
+                kind,
+                settings.processing_mode,
+                settings.economy_mode,
+                self.audio_quality(),
+            ),
             "appData": app,
         });
         if kind.video()
             && let Some(encodings) = logic::video_encodings(&mime, svc)
         {
             options["encodings"] = encodings;
+        }
+        if kind.video() {
+            core::set_software_video_encoding(settings.video.software);
         }
         let source = local.source.clone();
         tp.refusal.lock().take();
@@ -3806,7 +4111,7 @@ impl Seat {
                     && !self.closed.load(Ordering::Acquire)
                     && tp.refusal.lock().is_none() =>
             {
-                tracing::debug!("produce {kind:?} in layers: {e}");
+                tracing::debug!("produce {kind:?} in layers: {}", logic::for_log(&e));
                 options.as_object_mut().map(|o| o.remove("encodings"));
                 let source = local.source.clone();
                 let retry = tp.clone();
@@ -3832,6 +4137,7 @@ impl Seat {
                 id,
                 epoch: local.epoch,
                 mime,
+                video: settings.video,
                 paused,
                 sharp: false,
             },
@@ -3877,7 +4183,7 @@ impl Seat {
         match tp.refusal.lock().take() {
             Some(code) => MediaError(code),
             None => {
-                tracing::debug!("produce: {error}");
+                tracing::debug!("produce: {}", logic::for_log(error));
                 MediaError::new("sdk_failed")
             }
         }
@@ -3948,16 +4254,26 @@ impl Seat {
                 (kind == Kind::S).then(|| logic::ScreenMode::from_sharp(settings.keep_text_sharp));
             logic::video_parameters(&current, profile, width, height, share, mode)
         } else {
-            let bitrate = match (settings.economy_mode, kind) {
-                (true, Kind::Sa) => Some(128_000),
-                (true, _) => Some(64_000),
-                _ => None,
-            };
+            let bitrate = logic::audio_bitrate(
+                kind,
+                settings.processing_mode,
+                settings.economy_mode,
+                self.audio_quality(),
+            );
             logic::audio_parameters(&current, bitrate)
         };
         if let Err(e) = producer.set_parameters(&parameters) {
-            tracing::debug!("sender parameters {kind:?}: {e}");
+            tracing::debug!("sender parameters {kind:?}: {}", logic::for_log(&e));
         }
+    }
+
+    /// The audio quality of the call's channel (GEL-158).
+    fn audio_quality(&self) -> AudioQuality {
+        self.session
+            .upgrade()
+            .and_then(|session| session.inner())
+            .map(|inner| inner.read(|s| s.audio_quality))
+            .unwrap_or_default()
     }
 
     fn video_profiles(&self, settings: &CallSettings) -> Vec<(Kind, logic::StreamProfile)> {
@@ -3983,7 +4299,7 @@ impl Seat {
         let Some(inner) = self.session.upgrade().and_then(|s| s.inner()) else {
             return;
         };
-        let (muted, deafened) = inner.read(|s| (s.muted || s.moderator_muted, s.deafened));
+        let (muted, deafened) = inner.read(|s| (s.mic_muted(), s.deafened));
         let paused = logic::mic_switches(muted, deafened, true).paused;
         self.set_paused(Kind::A, paused).await;
     }
@@ -3992,6 +4308,15 @@ impl Seat {
     /// off already dropped the stream here, so the server must see it too.
     fn queue_watch(self: &Arc<Self>, user: Uuid, on: bool) {
         self.queue("w", json!({ "u": user, "k": "s", "on": on }));
+    }
+
+    /// Queues what changed for the media server to leave out the cameras of
+    /// `hidden`.
+    fn hide_cameras(self: &Arc<Self>, hidden: HashSet<Uuid>) {
+        let changes = self.hidden_cameras.lock().change(hidden);
+        for (user, on) in changes {
+            self.queue("w", json!({ "u": user, "k": "v", "on": on }));
+        }
     }
 
     /// Queues a request about watching behind the ones given before it.
@@ -4210,7 +4535,7 @@ impl Seat {
             Some(Ok(consumer)) => consumer,
             other => {
                 if let Some(Err(e)) = other {
-                    tracing::debug!("consume {id}: {e}");
+                    tracing::debug!("consume {id}: {}", logic::for_log(&e));
                 }
                 if logic::reports_consumer_failure(self.wanted(k, owner), None) {
                     self.consumer_failed(&id, &generation).await;
@@ -4256,7 +4581,11 @@ impl Seat {
             std::thread::spawn(move || drop(received));
             return;
         }
-        self.consumers.lock().insert(id.clone(), received);
+        {
+            let mut consumers = self.consumers.lock();
+            received.place(&inner, &inner.settings());
+            consumers.insert(id.clone(), received);
+        }
         let ready = self
             .sock
             .request(
@@ -4446,6 +4775,26 @@ mod tests {
         drop(made);
         let kept = media.engine_made_by(|| panic!("a made engine is kept"));
         assert!(kept.is_ok());
+    }
+
+    /// GEL-494: the app's sounds are for the call's output from its start
+    /// until it is left, so the sound for leaving is not.
+    #[test]
+    fn sounds_are_for_the_calls_output_until_it_is_left() {
+        let call = offline();
+        let media = &call.inner.media;
+        media
+            .engine_made_by(|| core::Engine::new(core::Audio::Dummy))
+            .expect("an engine");
+        assert!(media.call_output().is_none(), "an engine without a call");
+        let _session = session(&call);
+        let output = media.call_output().expect("the call's output");
+        assert!(
+            output.play(&[0.0; 480], 48_000).is_none(),
+            "it plays nobody"
+        );
+        leave(&call.inner);
+        assert!(media.call_output().is_none(), "left");
     }
 
     /// A session as `join` leaves it, without its media connection.
@@ -4889,6 +5238,7 @@ mod tests {
         // Another server's frame: the call stays.
         let other = GatewayEvent::Frame(ServerFrame::Err {
             e: "kicked".into(),
+            r: None,
             s: Some(Uuid::new_v4()),
             c: None,
         });
@@ -4902,6 +5252,7 @@ mod tests {
         }
         let kicked = GatewayEvent::Frame(ServerFrame::Err {
             e: "kicked".into(),
+            r: None,
             s: Some(session.server),
             c: None,
         });
@@ -4923,6 +5274,7 @@ mod tests {
         session.st.lock().awaiting_join = true;
         call.on_gateway(&GatewayEvent::Frame(ServerFrame::Err {
             e: "timed_out".into(),
+            r: None,
             s: Some(session.server),
             c: Some(session.channel),
         }));
@@ -4932,6 +5284,79 @@ mod tests {
             call.take_notices(),
             ["Du hast in diesem Server eine Auszeit."]
         );
+    }
+
+    /// GEL-194: off, every voice is in the centre, as before; on, a voice
+    /// plays from its place and a Live's sound never does.
+    #[test]
+    fn only_a_voice_has_a_place_and_only_while_spatial_audio_is_on() {
+        let call = offline();
+        let (ada, bea) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        call.place_voices(&[ada, bea], &HashMap::from([(ada, -0.54), (bea, 0.54)]));
+        let off = CallSettings::default();
+        let on = CallSettings {
+            spatial_audio: true,
+            ..CallSettings::default()
+        };
+        let pan = |k, settings| received_pan(k, ada, &call.inner, settings);
+        assert_eq!(pan(Kind::A, &off), 0.0);
+        assert_eq!(pan(Kind::A, &on), -0.54);
+        assert_eq!(pan(Kind::Sa, &on), 0.0);
+        let cem = Uuid::from_u128(3);
+        assert_eq!(received_pan(Kind::A, cem, &call.inner, &on), 0.0);
+    }
+
+    /// GEL-194: a closed stage says no places; they last until their people
+    /// leave, over a reconnect of the gateway, and end with the call.
+    #[test]
+    fn places_last_until_their_people_or_the_call_go() {
+        let call = offline();
+        let session = session(&call);
+        let say = |kind, user| session.on_sig(&sig(&session, kind, user, None));
+        let [ada, bea, cem] = [1, 2, 3].map(Uuid::from_u128);
+        let places = HashMap::from([(ada, -0.54), (bea, 0.3), (cem, 0.54)]);
+        for user in [ada, bea, cem] {
+            say(SigKind::J, user);
+        }
+        call.place_voices(&[ada, bea, cem], &places);
+        assert_eq!(call.voice_places(), places);
+
+        // Cem is gone when the gateway is back.
+        session.on_ready();
+        call.place_voices(&[], &HashMap::new());
+        say(SigKind::J, ada);
+        say(SigKind::J, bea);
+        assert_eq!(call.voice_places(), places, "the room is not said yet");
+        say(SigKind::J, session.me);
+        assert_eq!(
+            call.voice_places(),
+            HashMap::from([(ada, -0.54), (bea, 0.3)])
+        );
+
+        // A single other person plays from the centre.
+        say(SigKind::L, bea);
+        assert_eq!(call.voice_places(), HashMap::new());
+        say(SigKind::J, bea);
+        call.place_voices(&[ada, bea], &places);
+        call.leave();
+        assert_eq!(call.voice_places(), HashMap::new());
+    }
+
+    /// GEL-158: the channel filled up while the join was on its way.
+    #[test]
+    fn a_join_refused_for_a_full_channel_ends_the_call() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let call = offline();
+        let session = session(&call);
+        session.st.lock().awaiting_join = true;
+        call.on_gateway(&GatewayEvent::Frame(ServerFrame::Err {
+            e: "forbidden".into(),
+            r: Some("channel_full".into()),
+            s: Some(session.server),
+            c: Some(session.channel),
+        }));
+        assert!(call.inner.media.current().is_none());
+        assert_eq!(call.take_notices(), ["Dieser Kanal ist voll."]);
     }
 
     /// GEL-157: the gateway refuses the join for a new member's waiting
@@ -4944,6 +5369,7 @@ mod tests {
         session.st.lock().awaiting_join = true;
         call.on_gateway(&GatewayEvent::Frame(ServerFrame::Err {
             e: "waiting_period".into(),
+            r: None,
             s: Some(session.server),
             c: Some(session.channel),
         }));
@@ -5220,10 +5646,12 @@ mod tests {
             m: None,
             d: None,
             snap: None,
+            calls: None,
             replay: false,
             sm: false,
             sd: false,
             w: None,
+            seat: None,
         });
         assert_eq!(watch_frames(&sent, 1), vec![(ada, true)]);
         // Only the first answer of a seat: an echo later sends nothing.
@@ -5238,10 +5666,12 @@ mod tests {
             m: None,
             d: None,
             snap: None,
+            calls: None,
             replay: false,
             sm: false,
             sd: false,
             w: None,
+            seat: None,
         });
         // A marker behind it in the queue: whatever came is in by then.
         let marker = Uuid::from_u128(9);
@@ -5272,10 +5702,12 @@ mod tests {
             m: None,
             d: None,
             snap: None,
+            calls: None,
             replay: false,
             sm: false,
             sd: false,
             w: None,
+            seat: None,
         }
     }
 
@@ -5287,6 +5719,59 @@ mod tests {
                 .find(|p| p.user == owner)
                 .map(|p| (p.live.is_some(), p.watching))
         })
+    }
+
+    /// GEL-175: whoever is live hears a viewer start, stop and leave, but
+    /// not what the gateway replays after a reconnect.
+    #[test]
+    fn the_own_live_sounds_its_viewers() {
+        const ADA: Uuid = Uuid::from_u128(4);
+        fn watch(session: &Arc<Session>, user: Uuid, on: bool, replay: bool) {
+            let mut frame = sig(session, SigKind::W, user, None);
+            frame.w = Some(if on { vec![session.me] } else { vec![] });
+            frame.replay = replay;
+            session.on_sig(&frame);
+        }
+        // A call of its own for each case: the sounds keep their distance.
+        let heard = |live: bool, known: bool, change: &dyn Fn(&Arc<Session>)| {
+            let call = offline();
+            let session = session(&call);
+            call.inner.write(|s| s.live = live);
+            if known {
+                watch(&session, ADA, true, true);
+            }
+            change(&session);
+            session.stop();
+            call.inner.player.played()
+        };
+        assert_eq!(
+            heard(true, false, &|s| watch(s, ADA, true, false)),
+            [Cue::ViewerJoin]
+        );
+        assert_eq!(
+            heard(true, true, &|s| watch(s, ADA, false, false)),
+            [Cue::ViewerLeave]
+        );
+        assert_eq!(heard(false, false, &|s| watch(s, ADA, true, false)), []);
+        assert_eq!(heard(true, false, &|s| watch(s, s.me, true, false)), []);
+        // The gateway is back: its replay, then a viewer who is back later.
+        assert_eq!(heard(true, false, &|s| watch(s, ADA, true, true)), []);
+        assert_eq!(
+            heard(true, true, &|s| {
+                s.on_ready();
+                s.st.lock().awaiting_join = false;
+                watch(s, ADA, true, false);
+            }),
+            []
+        );
+        // Leaving the call ends the watch; its own cue comes last.
+        assert_eq!(
+            heard(true, true, &|s| {
+                s.st.lock().pubs.entry(ADA).or_default();
+                s.on_sig(&sig(s, SigKind::L, ADA, None));
+            }),
+            [Cue::ViewerLeave, Cue::LeaveOther]
+        );
     }
 
     /// GEL-454: a Live that ends takes its watch along, and the owner's

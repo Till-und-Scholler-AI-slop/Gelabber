@@ -38,6 +38,29 @@ describe("an audit entry's text", () => {
     expect(auditText(renamed).sentence).toBe("Ada renamed #allgemein to #chat");
   });
 
+  it("says a voice channel's user limit and audio quality in words (GEL-158)", () => {
+    const changed = entry({
+      target: { id: "c1", name: "Sofa" },
+      changes: {
+        user_limit: { old: null, new: 5 },
+        audio_quality: { old: "standard", new: "music" },
+      },
+    });
+    expect(auditText(changed).changes).toMatchInlineSnapshot(`
+      [
+        "Benutzerlimit: keine → 5",
+        "Audioqualität: Standard → Musik",
+      ]
+    `);
+    setLocale("en", { persist: false });
+    expect(auditText(changed).changes).toMatchInlineSnapshot(`
+      [
+        "User limit: none → 5",
+        "Audio quality: Standard → Music",
+      ]
+    `);
+  });
+
   it("names the emoji added, renamed and deleted (GEL-349)", () => {
     const of = (
       action: string,
@@ -231,6 +254,20 @@ describe("an audit entry's text", () => {
     setLocale("en", { persist: false });
     expect(auditText(changed).changes).toEqual([
       "Default notifications: All messages → Only @mentions",
+    ]);
+  });
+
+  it("names the AFK channel and the time in minutes (GEL-198)", () => {
+    const changed = entry({
+      action: "server.update",
+      changes: {
+        afk_channel: { old: null, new: "Pause" },
+        afk_timeout_s: { old: 900, new: 1800 },
+      },
+    });
+    expect(auditText(changed).changes).toEqual([
+      "AFK-Kanal: keine → Pause",
+      "Zeit bis AFK: 15 Minuten → 30 Minuten",
     ]);
   });
 

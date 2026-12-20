@@ -703,9 +703,10 @@ pub struct VoiceRights {
     /// The microphone may be captured and sent: `speak`, and the call's
     /// channel lets this account talk ([`ServerDetail::talks_in`], GEL-92).
     pub speak: bool,
-    /// `speak` is held, but the call's channel lets only some roles speak
-    /// and this account holds none of them (GEL-92): the microphone's hint
-    /// names those roles instead of the server's flag.
+    /// `speak` is held, but not in the call's channel: it lets only some
+    /// roles speak and this account holds none of them (GEL-92), or is the
+    /// AFK channel (GEL-198). The microphone's hint says so instead of
+    /// naming the server's flag.
     pub speak_limited: bool,
     /// The camera may be sent (`camera`).
     pub camera: bool,
@@ -762,6 +763,15 @@ pub struct Server {
     /// The level for members without their own setting for this server
     /// (GEL-203).
     pub default_notify_level: NotificationLevel,
+    /// The voice channel idle members are moved to, where nobody speaks
+    /// (GEL-198), also for who cannot see it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub afk_channel_id: Option<Uuid>,
+    /// After how many seconds without input or speech ([`AFK_TIMES`]);
+    /// `None` from a v0.24 server, which has no AFK channel (remove in
+    /// v0.26).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub afk_timeout_s: Option<u32>,
     /// An operator blocked the server: it stays in the list, everything
     /// else answers `403 server_blocked`.
     pub blocked: bool,
@@ -782,6 +792,10 @@ pub struct Server {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joins_pause: Option<JoinsPause>,
 }
+
+/// The times after which a server may move idle members, in seconds
+/// (GEL-198).
+pub const AFK_TIMES: [u32; 4] = [300, 900, 1800, 3600];
 
 /// The end of a timeout (GEL-113) while it lasts at `now`: until then the
 /// member does not write, react or join voice in that server. `None`
@@ -904,6 +918,11 @@ impl Server {
             || self.can(Permission::ViewChannels)
     }
 
+    /// Whether the server moves its idle members there (GEL-198).
+    pub fn is_afk_channel(&self, channel: Uuid) -> bool {
+        self.afk_channel_id == Some(channel)
+    }
+
     /// What the caller may do in the call's voice channel (GEL-84), where
     /// `channel` says whether they talk there ([`ServerDetail::talks_in`],
     /// GEL-92).
@@ -929,6 +948,9 @@ pub enum Talk {
     /// order (`ServerDetail::roles`); none left: only the owner and
     /// administrators.
     Only(Vec<String>),
+    /// Nobody does, the owner included: the server's AFK channel
+    /// (GEL-198).
+    Nobody,
 }
 
 impl Talk {
@@ -1015,9 +1037,12 @@ impl ServerDetail {
     /// Whether `me`, the signed-in user, talks in `channel` (GEL-92, the
     /// server's rule): the owner and holders of `administrator` always,
     /// everyone in a channel not `send_limited`, else holders of one of
-    /// its `send_role_ids`. A channel this detail does not list holds
-    /// nobody back.
+    /// its `send_role_ids`; nobody in the AFK channel (GEL-198). A channel
+    /// this detail does not list holds nobody back.
     pub fn talks_in(&self, channel: Uuid, me: Uuid) -> Talk {
+        if self.server.is_afk_channel(channel) {
+            return Talk::Nobody;
+        }
         let Some(channel) = self
             .channels
             .iter()
@@ -1202,6 +1227,22 @@ pub enum ChannelKind {
     Dm,
 }
 
+/// Why a `forbidden` keeps someone out of a voice channel (GEL-158): `reason`
+/// in an API error, `r` in the gateway's `err` frame.
+pub const CHANNEL_FULL: &str = "channel_full";
+
+/// The microphone bitrate people in a voice channel send with (GEL-158).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AudioQuality {
+    High,
+    Music,
+    /// Also a quality this client does not know.
+    #[default]
+    #[serde(other)]
+    Standard,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Channel {
     pub id: Uuid,
@@ -1231,6 +1272,14 @@ pub struct Channel {
     /// The roles of a `send_limited` channel; empty when it is not.
     #[serde(default)]
     pub send_role_ids: Vec<Uuid>,
+    /// How many people may be in a voice channel at once (GEL-158); `None`
+    /// for no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_limit: Option<u8>,
+    /// `None` from a v0.24 server, which has neither this nor `user_limit`
+    /// (remove in v0.26).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_quality: Option<AudioQuality>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1624,6 +1673,11 @@ pub struct ServerPatch {
     /// Needs `manage_server` (GEL-203).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_notify_level: Option<NotificationLevel>,
+    /// `Some("")` for none (GEL-198).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub afk_channel_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub afk_timeout_s: Option<u32>,
 }
 
 /// `PATCH /api/channels/{id}`: `category_id: Some("")` detaches.
@@ -1635,6 +1689,11 @@ pub struct ChannelPatch {
     pub category_id: Option<String>,
     #[serde(flatten)]
     pub lists: ChannelLists,
+    /// Voice channels only (GEL-158); 0 lifts the limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_limit: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_quality: Option<AudioQuality>,
 }
 
 /// A channel's two lists as create and update take them: who sees it
@@ -2366,11 +2425,8 @@ pub struct SearchPage {
     /// is not counted on.
     #[serde(default)]
     pub total: Option<u32>,
-    /// The words of these messages that matched, lower-cased. A server
-    /// before v0.24 has none, nor the filters (remove the `Option` in
-    /// v0.25).
-    #[serde(default)]
-    pub matched: Option<Vec<String>>,
+    /// The words of these messages that matched, lower-cased.
+    pub matched: Vec<String>,
 }
 
 /// A pinned message (GEL-116).
@@ -3587,12 +3643,17 @@ pub struct FeedbackStatus {
     /// The caller's entries with an operator reply they have not seen.
     #[serde(default)]
     pub unread: u32,
+    /// Whether an entry may carry a call's diagnostics (GEL-190). A v0.24
+    /// server does not say; remove the default in v0.26.
+    #[serde(default)]
+    pub diagnostics: bool,
 }
 
 impl FeedbackStatus {
     pub const OFF: Self = Self {
         enabled: false,
         unread: 0,
+        diagnostics: false,
     };
 }
 
@@ -3784,6 +3845,9 @@ pub struct NewFeedback {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<Uuid>,
     pub context: FeedbackContext,
+    /// The last call's measurements, as the person saw them (GEL-190).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostics: Option<serde_json::Value>,
 }
 
 /// `POST /api/feedback/images`: the staged upload's id.
@@ -3936,6 +4000,31 @@ pub struct ReminderNotice {
     /// The message as a push previews it, in the account's language.
     pub excerpt: String,
     pub at: Timestamp,
+}
+
+/// Someone in a voice channel rings the account (`rg`, GEL-202).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RingNotice {
+    /// The ring's own; its push carries the same.
+    pub id: Uuid,
+    pub at: Timestamp,
+    /// Who rings.
+    pub u: Author,
+    /// The notice comes alone, with no sound and no system notification:
+    /// the account is on "Nicht stören" or muted the server.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub q: bool,
+}
+
+/// A member who can be rung into a voice channel, as
+/// `GET /api/channels/{id}/ring` lists them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RingCandidate {
+    pub user_id: Uuid,
+    /// The account rang them less than two minutes ago: the seconds until
+    /// it can again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_after: Option<u64>,
 }
 
 /// A new official message as the gateway frame `om` carries it.
@@ -4115,6 +4204,9 @@ pub enum SigKind {
     Sm,
     /// Deafened by a moderator (GEL-145, server only): `on` for `u` in `s`.
     Sd,
+    /// Take `seat` in the room view (GEL-205); from the server, where `u`
+    /// sits now.
+    Seat,
     /// A kind this client does not know.
     #[serde(other)]
     Unknown,
@@ -4151,7 +4243,38 @@ pub struct VoiceEntry {
     /// Deafened by a moderator (GEL-145).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sd: bool,
+    /// The camera is on (GEL-165). A v0.24 server never says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub v: Option<bool>,
+    /// Their seat in the room view, from 0 (GEL-205). None when all are
+    /// taken, and from a v0.24 server, which has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<u8>,
 }
+
+/// The call in an occupied voice channel (GEL-162), in a `sig` `r` snapshot.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CallEntry {
+    pub c: Uuid,
+    /// When it began, on the server's clock (ms since the epoch); none when
+    /// the server lost it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
+    /// The status line the people there set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+}
+
+/// The longest status of a voice channel (GEL-162), in characters.
+pub const VOICE_STATUS_MAX: usize = 100;
+
+/// The reason (`r`) of an `err` that refuses a [`ClientFrame::VoiceStatus`]:
+/// the seat is not concerned.
+pub const VOICE_STATUS: &str = "voice_status";
+
+/// The reason (`r`) of an `err` that refuses a [`SigKind::Seat`]: being in
+/// the call is not concerned.
+pub const VOICE_SEAT: &str = "voice_seat";
 
 /// Frames the client sends on `/ws` (`gateway/protocol.rs` `ClientFrame`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -4191,6 +4314,9 @@ pub enum ClientFrame {
         /// lose their seats. Only the one join the person asked for says it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         x: bool,
+        /// With [`SigKind::Seat`]: the seat to take in the room view.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seat: Option<u8>,
     },
     /// In front or not; `c` the conversation shown there, `n` that this app
     /// shows system notifications itself (GEL-125).
@@ -4206,9 +4332,21 @@ pub enum ClientFrame {
     Presence {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         st: Option<PresenceStatus>,
+        /// Input or speech on this device in the last seconds (GEL-198); a
+        /// v0.24 server ignores it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        a: Option<bool>,
     },
     #[serde(rename = "y")]
     Typing { s: Uuid, c: Uuid, on: bool },
+    /// The status of a voice channel (GEL-162); without text it is cleared.
+    #[serde(rename = "vst")]
+    VoiceStatus {
+        s: Uuid,
+        c: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
 }
 
 /// Frames the server sends on `/ws`. Unknown ops decode as `Unknown`.
@@ -4248,10 +4386,22 @@ pub enum ServerFrame {
     #[serde(rename = "err")]
     Err {
         e: String,
+        /// Why, where `e` alone does not say: [`CHANNEL_FULL`],
+        /// [`VOICE_STATUS`], [`VOICE_SEAT`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        r: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         s: Option<Uuid>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         c: Option<Uuid>,
+    },
+    /// The status of voice channel `c` changed (GEL-162); none without text.
+    #[serde(rename = "vst")]
+    VoiceStatus {
+        s: Uuid,
+        c: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
     },
     #[serde(rename = "p")]
     Presence {
@@ -4386,6 +4536,15 @@ pub enum ServerFrame {
     /// Someone reacted to one of the account's messages (GEL-231).
     #[serde(rename = "rx")]
     Reaction(ReactionNotice),
+    /// Someone rings the account into the voice channel `c` (GEL-202);
+    /// without `n` the ring was answered, on this device or another.
+    #[serde(rename = "rg")]
+    Ring {
+        s: Uuid,
+        c: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        n: Option<RingNotice>,
+    },
     /// The account took its call to another device (GEL-304): the gateway
     /// dropped this socket's seat. `s`/`c` name where the call went.
     #[serde(rename = "vm")]
@@ -4398,9 +4557,22 @@ pub enum ServerFrame {
         c: Uuid,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<Uuid>,
+        /// Why, when no moderator did it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        r: Option<RemovalReason>,
     },
     #[serde(other)]
     Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RemovalReason {
+    /// Idle for the server's time: moved to its AFK channel (GEL-198).
+    Afk,
+    /// One a newer server names.
+    #[serde(other)]
+    Other,
 }
 
 /// A sequenced chat event (`op: "e"`).
@@ -4554,6 +4726,14 @@ pub struct SigFrame {
         skip_serializing_if = "Option::is_none"
     )]
     pub snap: Option<Vec<VoiceEntry>>,
+    /// With `snap`: the channels' calls (GEL-162). Absent from a v0.24
+    /// server, which knows none (remove in v0.26).
+    #[serde(
+        default,
+        deserialize_with = "lenient_opt_list",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub calls: Option<Vec<CallEntry>>,
     /// Someone who is there already, replayed to a new occupant: no news.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replay: bool,
@@ -4570,6 +4750,10 @@ pub struct SigFrame {
         skip_serializing_if = "Option::is_none"
     )]
     pub w: Option<Vec<Uuid>>,
+    /// On a join and with [`SigKind::Seat`]: where `u` sits in the room
+    /// view (GEL-205).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<u8>,
 }
 
 /// A gateway topic: a server (`c: None`), a channel, or a DM (`s == c`).
@@ -4742,9 +4926,9 @@ mod tests {
         assert_eq!(peer.shown_name(), "Deleted user");
     }
 
-    /// GEL-151: a server before v0.24 sends no `forward`, and one who cannot
-    /// see the original's conversation gets no `origin`; what this client
-    /// cannot read hides no message.
+    /// GEL-151: a message that was not forwarded has no `forward`, and one who
+    /// cannot see the original's conversation gets no `origin`; what this
+    /// client cannot read hides no message.
     #[test]
     fn a_forwarded_message_says_what_it_was_copied_from() {
         let id = Uuid::from_u128(7);

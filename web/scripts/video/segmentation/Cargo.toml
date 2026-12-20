@@ -1,0 +1,25 @@
+[package]
+name = "gelabber-segmentation"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+description = "The camera's background effects (GEL-184) as a plain WebAssembly module for the web client's worker"
+
+# Its own workspace, so cargo does not look for one further up the repository.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# build-segmentation.sh copies the desktop app's crate next to this one; the
+# path exists only inside that build.
+gelabber-background = { path = "../background" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

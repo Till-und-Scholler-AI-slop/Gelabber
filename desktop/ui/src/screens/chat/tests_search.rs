@@ -49,11 +49,6 @@ fn page(hits: &[Value], has_more: bool) -> Option<Reply> {
     })))
 }
 
-/// As a server before v0.24 answers (remove in v0.25).
-fn older_page(hits: &[Value]) -> Option<Reply> {
-    Some(Reply::json(json!({"messages": hits, "has_more": false})))
-}
-
 /// Hits of the server, of all DMs and of the open conversation.
 fn api() -> FakeApi {
     FakeApi::start(true, |method, path, _| {
@@ -181,23 +176,6 @@ fn a_dm_searches_all_dms_or_itself() {
     wait_for_label(&mut harness, mia);
     click_role(&mut harness, Role::Button, mia);
     wait_for_path(&mut harness, &format!("/d/{DM_MIA}"));
-}
-
-/// A v0.23 server answers the wide search with 404 (remove in v0.25).
-#[test]
-fn an_older_server_searches_the_channel() {
-    let _config = TempConfig::new("search-older-server");
-    let api = FakeApi::start(true, |method, path, _| {
-        if path == format!("/channels/{ALLGEMEIN}/messages/search") {
-            return older_page(&[hit(2, ALLGEMEIN, JONAS, "Snacks hier")]);
-        }
-        workspace(method, path)
-    });
-    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-    search(&mut harness, None);
-    wait_for_label(&mut harness, "Zur Nachricht von Jonas: Snacks hier");
-    assert!(api.saw(&format!("GET /servers/{HOME}/messages/search")));
-    assert!(harness.query_by_label("Dieser Server").is_none());
 }
 
 /// What the field holds.
@@ -364,30 +342,6 @@ fn the_oldest_hits_come_first_when_asked_for() {
     wait_for_label(&mut harness, late);
     let top = |label| harness.get_by_label(label).rect().top();
     assert!(top("Zur Nachricht von Jonas in #allgemein: Snacks zuerst") < top(late));
-}
-
-/// A v0.23 server knows no filters: they are words there, as they were
-/// (remove in v0.25).
-#[test]
-fn an_older_server_takes_filters_as_words() {
-    let _config = TempConfig::new("search-older-filters");
-    let api = FakeApi::start(true, |method, path, _| {
-        if path != format!("/channels/{ALLGEMEIN}/messages/search") {
-            return workspace(method, path);
-        }
-        if query().starts_with("q=") {
-            return older_page(&[hit(2, ALLGEMEIN, JONAS, "has:image Snacks")]);
-        }
-        Some(Reply::status(
-            422,
-            json!({"error": "validation_failed", "message": "", "fields": {"q": "required"}}),
-        ))
-    });
-    let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-    search_for(&mut harness, None, "has:image");
-    wait_for_label(&mut harness, "Zur Nachricht von Jonas: has:image Snacks");
-    assert!(harness.query_by_label("Von").is_none());
-    assert!(harness.query_by_label("Älteste").is_none());
 }
 
 /// A hit covers a spoiler's files as the chat does, and its own name says no

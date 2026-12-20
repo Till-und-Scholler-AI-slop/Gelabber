@@ -24,10 +24,12 @@ import { useOperatorBridge } from "../operator/queries.ts";
 import { useOperatorInboxBridge } from "../operatorMessages/queries.ts";
 import { useReactionNoticeBridge } from "../messages/reactionNotices.ts";
 import { FeedbackDialog } from "../feedback/FeedbackDialog.tsx";
+import { CameraPreviewHost } from "../voice/CameraPreview.tsx";
 import { FloatingLiveHost } from "../voice/FloatingLiveHost.tsx";
 import { useVoice } from "../voice/session.ts";
 import { hasActiveMedia } from "../voice/voiceStore.ts";
 import { useLiveNotices } from "../voice/useLiveNotices.ts";
+import { useRingNotices } from "../voice/useRingNotices.ts";
 import { useCallWakeLock } from "../voice/wakeLock.ts";
 import {
   useAuthenticatedSubscriptions,
@@ -113,6 +115,7 @@ export function AppShell() {
   usePushSubscription(user?.id ?? null);
   useMessageToastsBridge();
   useLiveNotices();
+  useRingNotices();
   useWhatsNewNotice(user?.id ?? null);
   useCallWakeLock(useVoice((state) => state.status === "joined"));
   // On a phone the offer sits at the bottom, with the toasts (GEL-514).
@@ -188,6 +191,7 @@ export function AppShell() {
       ) : null}
       {user ? <FloatingLiveHost shownChannel={shownChannel} /> : null}
       {user ? <VoiceSessionControls /> : null}
+      {user ? <CameraPreviewHost /> : null}
     </div>
   );
 }

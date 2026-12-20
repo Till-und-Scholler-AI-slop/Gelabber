@@ -5,12 +5,16 @@
 import { translate, type Catalog, type ParamValue } from "../i18n/catalog.ts";
 import { notifications } from "../i18n/catalogs/notifications.ts";
 import { serverSettings } from "../i18n/catalogs/serverSettings.ts";
+import { servers } from "../i18n/catalogs/servers.ts";
 import { formatUntil } from "../i18n/format.ts";
 import { PERMISSIONS } from "./permissions.ts";
 import type { AuditEntry, AuditKind, AuditValue } from "./types.ts";
 
 type Key = keyof typeof serverSettings.de & string;
-type FieldKey = Extract<Key, `audit.field.${string}`>;
+type FieldKey = Extract<
+  Key,
+  `audit.field.${string}` | "afk.channelLabel" | "afk.timeLabel"
+>;
 type SentenceKey = Extract<Key, `audit.action.${string}`>;
 
 /** The kinds in the order the filter offers them. */
@@ -93,11 +97,21 @@ const notifyLevelName = (level: string) =>
     ? translate(notifications, `level.${level}`)
     : level;
 
+/** "Hoch" for a voice channel's audio quality (GEL-158), else the value. */
+const audioQualityName = (quality: string) =>
+  quality === "standard" || quality === "high" || quality === "music"
+    ? translate(servers, `channel.quality.${quality}`)
+    : quality;
+
 /** "5 Minuten" for a choice the Safety section offers, else the number. */
 const choiceName = (prefix: "safety.wait" | "safety.age") => (n: number) => {
   const key = `${prefix}${n}`;
   return Object.hasOwn(serverSettings.de, key) ? t(key as Key) : String(n);
 };
+
+/** "15 Minuten" for the server's time until AFK (GEL-198). */
+const secondsAsMinutes = (seconds: number) =>
+  t("afk.minutes", { minutes: seconds / 60 });
 
 /** Every field an edit names, by its name in `changes`. */
 const FIELDS: Record<string, Field> = {
@@ -112,6 +126,8 @@ const FIELDS: Record<string, Field> = {
   send_roles: { label: "audit.field.sendRoles", show: "set" },
   members: { label: "audit.field.members", show: "set" },
   category: { label: "audit.field.category" },
+  user_limit: { label: "audit.field.userLimit" },
+  audio_quality: { label: "audit.field.audioQuality", name: audioQualityName },
   order: { label: "audit.field.order", show: "order" },
   listed: { label: "audit.field.listed" },
   description: { label: "audit.field.description" },
@@ -131,6 +147,8 @@ const FIELDS: Record<string, Field> = {
     label: "audit.field.defaultNotifyLevel",
     name: notifyLevelName,
   },
+  afk_channel: { label: "afk.channelLabel" },
+  afk_timeout_s: { label: "afk.timeLabel", amount: secondsAsMinutes },
 };
 
 /** Each action the API writes (`backend/api/src/servers/audit.rs`). */

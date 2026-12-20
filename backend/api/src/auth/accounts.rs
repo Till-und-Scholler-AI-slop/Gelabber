@@ -237,7 +237,6 @@ async fn switch(
         csrf_token,
         operator,
         server_version: crate::SERVER_VERSION,
-        polls: true,
         attachment_removal: true,
         attachment_spoilers: true,
         pins: true,

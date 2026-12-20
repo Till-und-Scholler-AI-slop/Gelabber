@@ -3,7 +3,7 @@
 //! and the cached command connection.
 
 use super::*;
-use crate::gateway::protocol::UserFrame;
+use crate::gateway::protocol::{UserFrame, VoiceStatus};
 
 const SUBSCRIBER_RETRY: Duration = Duration::from_millis(200);
 pub(super) const CATCH_UP_CAPACITY: usize = 128;
@@ -168,11 +168,11 @@ impl ConnTable {
                     };
                     tokio::spawn(async move { voice.apply_moderation(user, s, f).await });
                 }
-                (Ok(user), Ok(UserFrame::VoiceRemoved { s, c, to })) => {
+                (Ok(user), Ok(UserFrame::VoiceRemoved { s, c, to, r })) => {
                     let voice = VoiceRoster {
                         connections: self.clone(),
                     };
-                    tokio::spawn(async move { voice.remove_seats(user, s, c, to).await });
+                    tokio::spawn(async move { voice.remove_seats(user, s, c, to, r).await });
                 }
                 (Ok(user), Ok(frame)) => {
                     let Some(frame) = frame.for_sockets() else {
@@ -196,9 +196,20 @@ impl ConnTable {
         if let Some(channel_id) = voice_channel_id(channel) {
             match serde_json::from_str::<SigEvent>(raw) {
                 Ok(event) => {
-                    self.deliver_sig(channel_id, ServerFrame::sig(event)).await;
+                    self.deliver_voice(event.s, channel_id, ServerFrame::sig(event))
+                        .await;
                 }
                 Err(_) => warn!(channel, "redis payload is not a sig frame"),
+            }
+            return;
+        }
+        if channel.starts_with(VOICE_STATUS_PREFIX) {
+            match serde_json::from_str::<VoiceStatus>(raw) {
+                Ok(status) => {
+                    let (s, c) = (status.s, status.c);
+                    self.deliver_voice(s, c, status.into()).await;
+                }
+                Err(_) => warn!(channel, "redis payload is not a voice status"),
             }
             return;
         }
@@ -257,11 +268,9 @@ impl ConnTable {
         }
     }
 
-    pub(super) async fn deliver_sig(&self, channel_id: Uuid, frame: ServerFrame) {
-        let server_id = match &frame {
-            ServerFrame::Sig { s, .. } => *s,
-            _ => return,
-        };
+    /// A frame about voice channel `channel_id` to whoever follows its
+    /// server or sits in it.
+    async fn deliver_voice(&self, server_id: Uuid, channel_id: Uuid, frame: ServerFrame) {
         let sockets = self.inner.sockets.read().await;
         for socket in sockets.values() {
             let in_room = socket.rooms.contains_key(&channel_id);

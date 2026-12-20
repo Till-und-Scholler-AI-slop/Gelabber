@@ -13,6 +13,7 @@ import {
   type Topic,
   type PinFrame,
   type TypingFrame,
+  type VoiceStatusFrame,
   decode,
   encode,
   nextCursor,
@@ -121,6 +122,8 @@ export class Gateway {
   private showing: string | null = null;
   /** Last explicit presence; idle is re-announced on a new or resynced socket. */
   private idle = false;
+  /** Input or speech was reported while no socket took it (GEL-198). */
+  private activityUnsent = false;
   /** A refused handshake was reported since the last socket that opened. */
   private refusedReported = false;
   private refusedListeners = new Set<() => void>();
@@ -139,6 +142,7 @@ export class Gateway {
   private accountListeners = new Set<(frame: AccountFrame) => void>();
   private typingListeners = new Set<(frame: TypingFrame) => void>();
   private pinListeners = new Set<(frame: PinFrame) => void>();
+  private voiceStatusListeners = new Set<(frame: VoiceStatusFrame) => void>();
   private statusListeners = new Set<(status: GatewayStatus) => void>();
   private currentStatus: GatewayStatus = "idle";
 
@@ -347,6 +351,13 @@ export class Gateway {
     };
   }
 
+  onVoiceStatus(listener: (frame: VoiceStatusFrame) => void): () => void {
+    this.voiceStatusListeners.add(listener);
+    return () => {
+      this.voiceStatusListeners.delete(listener);
+    };
+  }
+
   onPin(listener: (frame: PinFrame) => void): () => void {
     this.pinListeners.add(listener);
     return () => {
@@ -356,16 +367,25 @@ export class Gateway {
 
   /** Send a frame on the live socket (signaling, subscribe, presence). */
   send(frame: ClientFrame): void {
+    this.transmit(frame);
+  }
+
+  /** Whether the live socket took the frame. */
+  private transmit(frame: ClientFrame): boolean {
     try {
       this.socket?.send(encode(frame));
+      return this.socket !== null;
     } catch {
       // Closing / already gone — reconnect will resend.
+      return false;
     }
   }
 
-  sendPresence(st?: "o" | "i"): void {
-    if (st) this.idle = st === "i";
-    this.send(st ? { op: "p", st } : { op: "p" });
+  /** `active`: input or speech on this device in the last seconds. */
+  sendPresence(st: "o" | "i", active: boolean): void {
+    this.idle = st === "i";
+    if (!this.transmit({ op: "p", st, a: active }) && active)
+      this.activityUnsent = true;
   }
 
   /** Whether this page is in front; kept across reconnects. */
@@ -450,6 +470,7 @@ export class Gateway {
     this.discoveredDms.clear();
     this.completedResync = this.resyncVersion;
     this.idle = false;
+    this.activityUnsent = false;
     this.refusedReported = false;
     this.stop();
   }
@@ -520,8 +541,14 @@ export class Gateway {
         );
       }
       if (this.inFront) this.sendFocus();
-      // The server counts the subscribes above as activity.
-      if (this.idle) this.send({ op: "p", st: "i" });
+      // The server counts the subscribes above as activity. It also learns
+      // that this client reports its input, before a call is joined again.
+      this.send({
+        op: "p",
+        st: this.idle ? "i" : "o",
+        a: this.activityUnsent,
+      });
+      this.activityUnsent = false;
       // Over the limit the server accepts a socket only to close it; its
       // first frame says this one counts.
       if (this.currentStatus !== "limited") this.connected();
@@ -740,6 +767,7 @@ export class Gateway {
       case "oc":
       case "om":
       case "rx":
+      case "rg":
       case "vm":
       case "vr":
         for (const listener of this.accountListeners) {
@@ -761,6 +789,12 @@ export class Gateway {
         return;
       case "pin":
         for (const listener of this.pinListeners) {
+          if (!alive()) return;
+          listener(frame);
+        }
+        return;
+      case "vst":
+        for (const listener of this.voiceStatusListeners) {
           if (!alive()) return;
           listener(frame);
         }

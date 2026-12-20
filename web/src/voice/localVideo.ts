@@ -4,6 +4,14 @@
 import { translate } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
 import type { TrackKind } from "../ws/protocol.ts";
+import { notify } from "../components/toasts.ts";
+import {
+  BackgroundError,
+  backgroundFailure,
+  backgroundOf,
+  cameraBehind,
+  replaceBackground,
+} from "./background.ts";
 import { playCallSound } from "./callSounds.ts";
 import type { MediaConnection } from "./mediasoupConnection.ts";
 import { MediaError } from "./media.ts";
@@ -18,6 +26,7 @@ import {
   videoConstraintLadder,
   videoConstraintsFor,
 } from "./settings.ts";
+import { callVoicePolicy } from "./voicePolicy.ts";
 import { useVoice } from "./voiceStore.ts";
 import { bindSourceAudio, setSourceAudio } from "./localSourceAudio.ts";
 import {
@@ -40,6 +49,9 @@ import {
   voice,
 } from "./sessionState.ts";
 
+/** Long enough to read why the camera went off and press the button. */
+const BACKGROUND_NOTICE_MS = 20_000;
+
 function noteStream(kind: LocalVideo, started: boolean): void {
   const state = useVoice.getState();
   noteDiagnosticEvent({
@@ -51,8 +63,11 @@ function noteStream(kind: LocalVideo, started: boolean): void {
 }
 
 function liveVideoTracks(kind: StreamKind): MediaStreamTrack[] {
+  // The camera's own track, not what a background effect makes of it.
   const streams =
-    kind === "camera" ? [voice.cameraStream] : [voice.screenStream];
+    kind === "camera"
+      ? [voice.cameraStream && cameraBehind(voice.cameraStream)]
+      : [voice.screenStream];
   const tracks: MediaStreamTrack[] = [];
   for (const stream of streams) {
     const track = stream?.getVideoTracks()[0];
@@ -149,68 +164,73 @@ export async function applyStreamProfile(kind: StreamKind): Promise<void> {
   noteStreamProfileApply(kind, allApplied ? "live" : "next");
 }
 
-const streamProfileFallback = () => translate(texts, "video.profileFallback");
+export const streamProfileFallback = () =>
+  translate(texts, "video.profileFallback");
 
-async function captureVideo(kind: LocalVideo): Promise<MediaStream> {
-  const streamKind: StreamKind = kind === "v" ? "camera" : "screen";
-  const settings = useMediaSettings.getState();
-  const profile =
-    streamKind === "camera" ? settings.cameraProfile : settings.screenProfile;
+function reportProfileFallback(): void {
+  voice.deps?.onError?.(new Error(streamProfileFallback()));
+}
+
+async function captureScreen(): Promise<MediaStream> {
   const ladder = videoConstraintLadder(
-    streamKind,
-    profile,
-    streamKind === "camera" ? settings.videoInputId : "",
+    "screen",
+    useMediaSettings.getState().screenProfile,
   );
-  const getMedia =
-    kind === "v"
-      ? (voice.deps?.getUserMedia ?? defaultGetUserMedia)
-      : (voice.deps?.getDisplayMedia ?? defaultGetDisplayMedia);
-  if (kind !== "v") {
-    // One browser picker supplies both tracks; profile fallback never reopens it.
-    const asked = sharesSourceAudio();
-    const stream = await getMedia({
-      audio: asked ? { ...SOURCE_AUDIO_CONSTRAINTS } : false,
-      video: ladder[0] ?? true,
-    });
-    voice.pendingDisplayStreams.add(stream);
-    if (!asked) stream.getAudioTracks().forEach((track) => track.stop());
-    voice.displaySound.set(stream, { asked });
-    const track = stream.getVideoTracks()[0];
-    if (track?.applyConstraints) {
-      for (let index = 0; index < ladder.length; index += 1) {
-        try {
-          await track.applyConstraints(ladder[index]);
-          if (index > 0)
-            voice.deps?.onError?.(new Error(streamProfileFallback()));
+  const getMedia = voice.deps?.getDisplayMedia ?? defaultGetDisplayMedia;
+  // One browser picker supplies both tracks; profile fallback never reopens it.
+  const asked = sharesSourceAudio();
+  const stream = await getMedia({
+    audio: asked ? { ...SOURCE_AUDIO_CONSTRAINTS } : false,
+    video: ladder[0] ?? true,
+  });
+  voice.pendingDisplayStreams.add(stream);
+  if (!asked) stream.getAudioTracks().forEach((track) => track.stop());
+  voice.displaySound.set(stream, { asked });
+  const track = stream.getVideoTracks()[0];
+  if (track?.applyConstraints) {
+    for (let index = 0; index < ladder.length; index += 1) {
+      try {
+        await track.applyConstraints(ladder[index]);
+        if (index > 0) reportProfileFallback();
+        break;
+      } catch (error) {
+        if (track.readyState === "ended") break;
+        if (!isOverconstrainedError(error) || index + 1 === ladder.length) {
+          // Capture already succeeded. Keep the browser's usable source.
+          reportProfileFallback();
           break;
-        } catch (error) {
-          if (track.readyState === "ended") break;
-          if (!isOverconstrainedError(error) || index + 1 === ladder.length) {
-            // Capture already succeeded. Keep the browser's usable source.
-            voice.deps?.onError?.(new Error(streamProfileFallback()));
-            break;
-          }
         }
       }
     }
-    return stream;
   }
-  let lastError: unknown;
-  for (let index = 0; index < ladder.length; index += 1) {
+  return stream;
+}
+
+/** The chosen camera with its stream profile and background, for a call or a
+ * preview: with an effect no picture exists before the effect runs.
+ * `fellBack` hears that it refused the profile and runs with a lower one. */
+export async function captureCamera(
+  fellBack: () => void,
+): Promise<MediaStream> {
+  const { cameraProfile, videoInputId } = useMediaSettings.getState();
+  const ladder = videoConstraintLadder("camera", cameraProfile, videoInputId);
+  const getMedia = voice.deps?.getUserMedia ?? defaultGetUserMedia;
+  for (let index = 0; ; index += 1) {
     try {
       const stream = await getMedia({
         audio: false,
         video: ladder[index] ?? true,
       });
-      if (index > 0) voice.deps?.onError?.(new Error(streamProfileFallback()));
-      return stream;
+      if (index > 0) fellBack();
+      const { cameraBackground } = useMediaSettings.getState();
+      return cameraBackground === "off"
+        ? stream
+        : await replaceBackground(stream, cameraBackground);
     } catch (error) {
-      lastError = error;
       const more = index + 1 < ladder.length;
       if (!more || !isOverconstrainedError(error)) throw error;
     }
   }
-  throw lastError instanceof Error ? lastError : new Error("capture failed");
 }
 
 function enqueueCameraCommit(job: () => Promise<void>): Promise<void> {
@@ -236,24 +256,75 @@ function cameraCurrent(
   );
 }
 
+/** The camera goes off rather than show the room. The notice says why and
+ * offers it back without an effect. */
+function cameraOffForBackground(error: BackgroundError): void {
+  if (useVoice.getState().localCamera) stopLocalVideo("v");
+  else useVoice.setState({ camera: false });
+  notify(
+    translate(texts, "video.backgroundCameraOff", { reason: error.message }),
+    {
+      duration: BACKGROUND_NOTICE_MS,
+      action: {
+        label: translate(texts, "video.backgroundWithout"),
+        onClick: () => {
+          useMediaSettings.getState().patch({ cameraBackground: "off" });
+          const { status, camera } = useVoice.getState();
+          if (status !== "joined" || camera || !callVoicePolicy().camera)
+            return;
+          useVoice.setState({ camera: true });
+          void startLocalVideo("v");
+        },
+      },
+    },
+  );
+}
+
+/** Whether the picture on air has the background the settings ask for. */
+const backgroundApplied = (): boolean =>
+  !voice.cameraStream ||
+  backgroundOf(voice.cameraStream) ===
+    useMediaSettings.getState().cameraBackground;
+
+/** Puts the camera on air anew, as the settings now ask for it. */
 export async function refreshCamera(): Promise<void> {
+  if (!useVoice.getState().camera) return;
+  // Others see no more of a room that is to be hidden while the effect starts.
+  const applied = backgroundApplied();
+  voice.cameraStream?.getVideoTracks().forEach((track) => {
+    track.enabled = applied;
+  });
   const pc = voice.seat.connection;
-  if (!pc || !useVoice.getState().camera) return;
+  // Nothing is on air yet, or no connection to swap the picture on: a fresh
+  // start replaces the one under way.
+  if (!pc || !voice.cameraStream) {
+    if (!applied || captureOpen("v")) await startLocalVideo("v");
+    return;
+  }
   const session = voice.seat.generation;
   const epoch = ++voice.cameraEpoch;
   let stream: MediaStream;
   try {
-    stream = await captureVideo("v");
+    stream = await captureCamera(reportProfileFallback);
   } catch (error) {
-    if (isOverconstrainedError(error) && cameraCurrent(pc, session, epoch)) {
+    if (voice.cameraEpoch !== epoch || !useVoice.getState().camera) return;
+    if (error instanceof BackgroundError) cameraOffForBackground(error);
+    else if (!applied) {
+      stopLocalVideo("v");
+      voice.deps?.onError?.(new Error(cameraErrorText(error)));
+    } else if (
+      isOverconstrainedError(error) &&
+      cameraCurrent(pc, session, epoch)
+    )
       voice.deps?.onError?.(
         new Error(translate(texts, "video.cameraProfileUnsupported")),
       );
-    }
     return;
   }
   if (!cameraCurrent(pc, session, epoch)) {
     stopTracks(stream);
+    // The connection was rebuilt meanwhile, and took the hidden picture along.
+    if (voice.cameraEpoch === epoch && !applied) await refreshCamera();
     return;
   }
   const track = stream.getVideoTracks()[0];
@@ -288,6 +359,7 @@ export async function refreshCamera(): Promise<void> {
             ? error
             : new Error(translate(texts, "video.cameraSwitchFailed")),
         );
+        if (!applied) stopLocalVideo("v");
       }
       return;
     }
@@ -332,16 +404,20 @@ function cameraSender(): RtpSender | undefined {
     .find((sender) => sender.track === cam);
 }
 
-function endedListener(kind: LocalVideo): () => void {
+function endedListener(stream: MediaStream, kind: LocalVideo): () => void {
   return () => {
     const state = useVoice.getState();
-    if (kind === "v" && state.camera) stopLocalVideo("v");
+    const failure = backgroundFailure(stream);
+    if (kind === "v" && state.camera) {
+      if (failure) cameraOffForBackground(failure);
+      else stopLocalVideo("v");
+    }
     if (kind === "s" && state.sharing) stopLocalVideo("s");
   };
 }
 
 function bindEnded(stream: MediaStream, kind: LocalVideo): void {
-  const onEnded = endedListener(kind);
+  const onEnded = endedListener(stream, kind);
   for (const track of stream.getVideoTracks()) {
     track.addEventListener("ended", onEnded);
   }
@@ -375,7 +451,22 @@ function displayCancelled(error: unknown): boolean {
   return (error as { name?: unknown } | null)?.name === "NotAllowedError";
 }
 
-export async function startLocalVideo(kind: LocalVideo): Promise<void> {
+/** Why a preview shows no picture, in the words of a call; a refused access
+ * is said as well, as the preview stays open without one. */
+export function cameraErrorText(error: unknown): string {
+  if (error instanceof BackgroundError) return error.message;
+  if (isOverconstrainedError(error))
+    return translate(texts, "video.cameraProfileUnsupported");
+  if ((error as { name?: unknown } | null)?.name === "NotAllowedError")
+    return translate(texts, "video.cameraBlocked");
+  return translate(texts, "video.cameraUnavailable");
+}
+
+/** `opened` is a capture that runs already: the camera's preview. */
+export async function startLocalVideo(
+  kind: LocalVideo,
+  opened?: MediaStream,
+): Promise<void> {
   const epoch = bumpVideoEpoch(kind);
   voice.openCaptures.set(kind, epoch);
   // Stopping this kind, leaving the seat and a newer start all move the
@@ -385,8 +476,16 @@ export async function startLocalVideo(kind: LocalVideo): Promise<void> {
   // A display capture owns its video and optional browser-selected audio.
   let stream: MediaStream;
   try {
-    stream = await captureVideo(kind);
+    stream =
+      opened ??
+      (await (kind === "v"
+        ? captureCamera(reportProfileFallback)
+        : captureScreen()));
   } catch (error) {
+    if (error instanceof BackgroundError) {
+      if (newest()) cameraOffForBackground(error);
+      return;
+    }
     if (isOverconstrainedError(error) && newest()) {
       voice.deps?.onError?.(
         new Error(
@@ -415,7 +514,9 @@ export async function startLocalVideo(kind: LocalVideo): Promise<void> {
       voice.deps?.onError?.(new Error(translate(texts, "video.screenFailed")));
     }
     if (kind === "v" && newest()) {
-      useVoice.setState({ camera: false });
+      // A start that was to replace a picture with another background.
+      if (!backgroundApplied()) stopLocalVideo("v");
+      else useVoice.setState({ camera: false });
     }
     if (kind === "s" && newest()) {
       useVoice.setState({ sharing: false });
@@ -434,7 +535,10 @@ export async function startLocalVideo(kind: LocalVideo): Promise<void> {
   // nothing would ever take this capture down again.
   if (!hasLiveTrack(stream, "video")) {
     stopTracks(stream);
-    useVoice.setState(kind === "v" ? { camera: false } : { sharing: false });
+    const failure = backgroundFailure(stream);
+    if (failure) cameraOffForBackground(failure);
+    else
+      useVoice.setState(kind === "v" ? { camera: false } : { sharing: false });
     return;
   }
   const self = currentUserId();
@@ -496,6 +600,7 @@ export function stopLocalVideo(kind: LocalVideo): void {
     useVoice.setState({ camera: false, localCamera: null });
   } else {
     voice.screenStream = null;
+    voice.viewers.clear();
     useVoice.setState({ sharing: false, localScreen: null });
   }
   const self = currentUserId();

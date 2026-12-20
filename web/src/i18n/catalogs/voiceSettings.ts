@@ -29,18 +29,45 @@ export const voiceSettings = defineCatalog(
     "output.liveSoundHint":
       "Der Ton von Lives hat eine eigene Lautstärke. Taub schaltet auch diesen Ton aus.",
     "output.muteLiveSound": "Live-Ton stummschalten",
+    "output.spatial": "Räumlicher Klang",
+    "output.spatialHint":
+      "Jede Stimme kommt etwas von links oder rechts, passend zu ihrem Platz auf der Bühne. Mit einem Mono-Gerät hörst du keinen Unterschied.",
+    "output.spatialUnsupported":
+      "Dieser Browser kann das nur über den Standardlautsprecher.",
     "output.liveFloat": "Live auf anderen Seiten",
     "output.liveFloatHint":
       "Ein Live, dem du zuschaust, bleibt in einer Ecke sichtbar, während du woanders liest und schreibst.",
     "output.callSounds": "Signaltöne",
-    "output.callSoundsHint":
-      "Töne für Beitreten, Verlassen, Stumm, Taub, Kamera und Live.",
-    "output.otherMuteSounds": "Töne, wenn andere sich stumm schalten",
+    "output.callSoundsHint": "Unten wählst du, welche Töne du im Anruf hörst.",
     "output.callSoundVolume": "Lautstärke der Signaltöne",
     "output.callSoundVolumeSpeakerHint":
       "Nutzt deinen gewählten Lautsprecher und die Wiedergabelautstärke.",
     "output.callSoundVolumeHint": "Nutzt die Wiedergabelautstärke.",
-    "output.testSound": "Testton abspielen",
+    "callSounds.play": "„{sound}“ abspielen",
+    "callSounds.presence": "Kommen und Gehen",
+    "callSounds.joinSelf": "Du trittst bei",
+    "callSounds.joinOther": "Jemand tritt bei",
+    "callSounds.leaveSelf": "Du gehst",
+    "callSounds.leaveOther": "Jemand geht",
+    "callSounds.controls": "Eigene Schalter",
+    "callSounds.muteSelf": "Stumm",
+    "callSounds.unmuteSelf": "Nicht mehr stumm",
+    "callSounds.deafen": "Taub",
+    "callSounds.undeafen": "Nicht mehr taub",
+    "callSounds.cameraOn": "Kamera an",
+    "callSounds.cameraOff": "Kamera aus",
+    "callSounds.otherMute": "Andere schalten stumm",
+    "callSounds.muteOther": "Jemand ist stumm",
+    "callSounds.unmuteOther": "Jemand ist nicht mehr stumm",
+    "callSounds.live": "Live",
+    "callSounds.liveStart": "Live beginnt",
+    "callSounds.liveEnd": "Live endet",
+    "callSounds.viewers": "Zuschauer",
+    "callSounds.viewerJoin": "Jemand schaut dir zu",
+    "callSounds.viewerLeave": "Jemand schaut nicht mehr zu",
+    "callSounds.ptt": "Push-to-Talk",
+    "callSounds.pttOn": "Taste gedrückt",
+    "callSounds.pttOff": "Taste losgelassen",
     "output.messageSoundLink":
       "Der Ton für Nachrichten steht unter Benachrichtigungen",
     "advanced.title": "Echo und Browserfilter",
@@ -55,6 +82,20 @@ export const voiceSettings = defineCatalog(
       "Auto-Gain des Browsers. Gleicht leise und laute Mikrofone auf einen hörbaren Pegel an.",
     "camera.title": "Kamera",
     "camera.device": "Gerät",
+    "camera.preview": "Vorschau",
+    "camera.previewHint": "Nur du siehst dieses Bild.",
+    "camera.background": "Hintergrund",
+    "camera.background.off": "Aus",
+    "camera.background.blur": "Weichzeichnen",
+    "camera.background.dusk": "Dämmerung",
+    "camera.background.sea": "Meer",
+    "camera.background.forest": "Wald",
+    "camera.background.sand": "Sand",
+    "camera.backgroundHint":
+      "Die anderen sehen nur das fertige Bild. Berechnet wird es auf deinem Gerät.",
+    "camera.askFirst": "Vorschau vor dem Einschalten",
+    "camera.askFirstHint":
+      "Die Kamerataste zeigt dir zuerst dein Bild. Die anderen sehen es erst, wenn du bestätigst.",
     "devices.revealMicFailed":
       "Der Browser gibt die Gerätenamen ohne Mikrofonzugriff nicht heraus.",
     "devices.revealMicHint":
@@ -139,6 +180,23 @@ export const voiceSettings = defineCatalog(
     "gate.thresholdHint":
       "Unter dieser Schwelle sendet dein Mikrofon Stille. Sprich und tippe: Beim Sprechen sollte der Balken über die Linie gehen, beim Tippen nicht.",
     "gate.meter": "Pegel deines Mikrofons",
+    "trouble.title": "Fehlerbehebung",
+    "trouble.software": "Video nur in Software kodieren",
+    "trouble.softwareHint":
+      "Gelabber wählt dann keinen Codec mehr wegen deiner Hardware. Am Ende entscheidet der Browser; welcher Encoder läuft, steht in der Diagnose. Gilt ab der nächsten Kamera oder dem nächsten Live.",
+    "trouble.codec": "Bevorzugter Codec",
+    "trouble.codecAuto": "Automatisch",
+    "trouble.codecHint":
+      "Gilt ab der nächsten Kamera oder dem nächsten Live. Können nicht alle im Anruf den Codec empfangen, wählt Gelabber automatisch.",
+    "trouble.codecNotAllowed":
+      "{codec} ist in diesem Anruf nicht möglich. Gelabber wählt den Codec automatisch.",
+    "trouble.settings": "Einstellungen",
+    "trouble.reset": "Auf Standard zurücksetzen",
+    "trouble.resetHint":
+      "Setzt die Audio- und Videoeinstellungen dieses Geräts zurück. Deine gewählten Geräte, der Hintergrund deiner Kamera, Push-to-Talk und die Lautstärken einzelner Personen bleiben.",
+    "trouble.resetTitle": "Audio und Video zurücksetzen?",
+    "trouble.resetConfirm": "Zurücksetzen",
+    "trouble.resetDone": "Audio- und Videoeinstellungen zurückgesetzt.",
     "gate.db": "{db} dB",
     "gate.autoAt": "automatisch {db} dB",
     "gate.open": "Über der Schwelle: wird gesendet",
@@ -158,6 +216,8 @@ export const voiceSettings = defineCatalog(
       "Test beendet. Mikrofon und Aufnahmen wurden freigegeben.",
     "micTest.local":
       "Der Test läuft lokal, ohne Übertragung. Aufnahmen dauern höchstens acht Sekunden und werden beim Schließen gelöscht.",
+    "micTest.mutedInCall":
+      "Solange der Test läuft, bist du im Anruf stummgeschaltet.",
     "micTest.inputLevel": "Eingangspegel",
     "micTest.processed": "Nach dem Rauschfilter",
     "micTest.processing": "Rauschfilter",
@@ -266,18 +326,45 @@ export const voiceSettings = defineCatalog(
     "output.liveSoundHint":
       "Live audio has its own volume. Deafen turns it off too.",
     "output.muteLiveSound": "Mute Live audio",
+    "output.spatial": "Spatial audio",
+    "output.spatialHint":
+      "Each voice comes slightly from the left or right, matching its place on the stage. On a mono device you hear no difference.",
+    "output.spatialUnsupported":
+      "This browser can only do this through the default speaker.",
     "output.liveFloat": "Live on other pages",
     "output.liveFloatHint":
       "A Live you watch stays in view in a corner while you read and write elsewhere.",
     "output.callSounds": "Call sounds",
-    "output.callSoundsHint":
-      "Sounds for join, leave, mute, deafen, camera and Live.",
-    "output.otherMuteSounds": "Sounds when others mute",
+    "output.callSoundsHint": "Choose below which sounds you hear in a call.",
     "output.callSoundVolume": "Call sound volume",
     "output.callSoundVolumeSpeakerHint":
       "Uses your chosen speaker and the playback volume.",
     "output.callSoundVolumeHint": "Uses the playback volume.",
-    "output.testSound": "Play test sound",
+    "callSounds.play": "Play “{sound}”",
+    "callSounds.presence": "Joining and leaving",
+    "callSounds.joinSelf": "You join",
+    "callSounds.joinOther": "Someone joins",
+    "callSounds.leaveSelf": "You leave",
+    "callSounds.leaveOther": "Someone leaves",
+    "callSounds.controls": "Your own controls",
+    "callSounds.muteSelf": "Muted",
+    "callSounds.unmuteSelf": "Unmuted",
+    "callSounds.deafen": "Deafened",
+    "callSounds.undeafen": "Undeafened",
+    "callSounds.cameraOn": "Camera on",
+    "callSounds.cameraOff": "Camera off",
+    "callSounds.otherMute": "Others mute",
+    "callSounds.muteOther": "Someone is muted",
+    "callSounds.unmuteOther": "Someone is unmuted",
+    "callSounds.live": "Live",
+    "callSounds.liveStart": "Live starts",
+    "callSounds.liveEnd": "Live ends",
+    "callSounds.viewers": "Viewers",
+    "callSounds.viewerJoin": "Someone watches you",
+    "callSounds.viewerLeave": "Someone stops watching",
+    "callSounds.ptt": "Push to talk",
+    "callSounds.pttOn": "Key pressed",
+    "callSounds.pttOff": "Key released",
     "output.messageSoundLink": "Message sound is under Notifications",
     "advanced.title": "Echo and browser filters",
     "advanced.subtitle": "For music or speakers",
@@ -291,6 +378,20 @@ export const voiceSettings = defineCatalog(
       "The browser’s auto gain. Brings quiet and loud microphones to an audible level.",
     "camera.title": "Camera",
     "camera.device": "Device",
+    "camera.preview": "Preview",
+    "camera.previewHint": "Only you can see this picture.",
+    "camera.background": "Background",
+    "camera.background.off": "Off",
+    "camera.background.blur": "Blur",
+    "camera.background.dusk": "Dusk",
+    "camera.background.sea": "Sea",
+    "camera.background.forest": "Forest",
+    "camera.background.sand": "Sand",
+    "camera.backgroundHint":
+      "The others only see the finished picture. Your device does the work.",
+    "camera.askFirst": "Preview before turning on",
+    "camera.askFirstHint":
+      "The camera button shows you your picture first. The others see it only once you confirm.",
     "devices.revealMicFailed":
       "Your browser won’t share device names without microphone access.",
     "devices.revealMicHint":
@@ -375,6 +476,23 @@ export const voiceSettings = defineCatalog(
     "gate.thresholdHint":
       "Below this threshold your microphone sends silence. Speak and type: the bar should cross the line when you speak, not when you type.",
     "gate.meter": "Your microphone’s level",
+    "trouble.title": "Troubleshooting",
+    "trouble.software": "Encode video in software only",
+    "trouble.softwareHint":
+      "Gelabber then no longer picks a codec because of your hardware. The browser decides in the end; the diagnostics show which encoder runs. Applies from the next camera or Live.",
+    "trouble.codec": "Preferred codec",
+    "trouble.codecAuto": "Automatic",
+    "trouble.codecHint":
+      "Applies from the next camera or Live. If not everyone in the call can receive the codec, Gelabber chooses automatically.",
+    "trouble.codecNotAllowed":
+      "{codec} is not possible in this call. Gelabber chooses the codec automatically.",
+    "trouble.settings": "Settings",
+    "trouble.reset": "Reset to defaults",
+    "trouble.resetHint":
+      "Resets the audio and video settings of this device. Your chosen devices, camera background, push-to-talk and the volumes of individual people stay.",
+    "trouble.resetTitle": "Reset audio and video?",
+    "trouble.resetConfirm": "Reset",
+    "trouble.resetDone": "Audio and video settings reset.",
     "gate.db": "{db} dB",
     "gate.autoAt": "automatic {db} dB",
     "gate.open": "Above the threshold: sending",
@@ -393,6 +511,7 @@ export const voiceSettings = defineCatalog(
       "Test ended. Microphone and recordings have been released.",
     "micTest.local":
       "The test runs locally and sends nothing. Recordings last eight seconds at most and are deleted when you close it.",
+    "micTest.mutedInCall": "While the test runs, you are muted in the call.",
     "micTest.inputLevel": "Input level",
     "micTest.processed": "After the noise filter",
     "micTest.processing": "Noise filter",

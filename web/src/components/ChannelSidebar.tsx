@@ -19,7 +19,6 @@ import {
   useCallback,
   useEffect,
   useId,
-  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -43,9 +42,14 @@ import {
   EMPTY_OCCUPANCY,
   useVoiceRoster,
   type LiveMap,
-  type VoiceFlags,
+  type VoiceCall,
 } from "../voice/roster.ts";
+import { useCallDuration } from "../voice/callDuration.ts";
+import { CallStatusDialog } from "../voice/CallStatus.tsx";
+import { sendCallStatus, statusRights } from "../voice/callStatus.ts";
 import { liveSentence } from "../voice/roomSummary.ts";
+import { occupancyOf, type Occupancy } from "../voice/userLimit.ts";
+import { isAfkChannel } from "../voice/voicePolicy.ts";
 import { can, mayPauseJoins, seesChannels } from "../servers/permissions.ts";
 import { useHoldMenu } from "./useHoldMenu.ts";
 import { rowMenuKeys } from "./rowMenuTrigger.ts";
@@ -69,25 +73,20 @@ import {
   ROW_ITEM,
   useRovingRow,
 } from "./rowKeys.ts";
-import { sidebarRows, type Row, type SectionRow } from "../servers/rows.ts";
 import { usePreview } from "../servers/preview.ts";
 import {
   isPendingId,
   useDeleteCategory,
   useDeleteChannel,
 } from "../servers/queries.ts";
-import type {
-  Category,
-  Channel,
-  Member,
-  ServerDetail,
-} from "../servers/types.ts";
+import type { Category, Channel, ServerDetail } from "../servers/types.ts";
 import { Avatar } from "./Avatar.tsx";
 import {
   ArrowDownIcon,
   ArrowRightIcon,
   BellIcon,
   BellOffIcon,
+  CameraIcon,
   ChatIcon,
   ChevronIcon,
   FlagIcon,
@@ -122,61 +121,21 @@ import {
   type ChannelDialogState,
 } from "./ServerDialogs.tsx";
 import "./shell.css";
-import { translate, useT } from "../i18n/catalog.ts";
+import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { reports } from "../i18n/catalogs/reports.ts";
 import { useFlagCount } from "../reports/queries.ts";
 import { openReport } from "../reports/reportTarget.ts";
 import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { voice as voiceCatalog } from "../i18n/catalogs/voice.ts";
-import { compareNames } from "../i18n/format.ts";
-import { useCurrentLocale } from "../i18n/locale.ts";
 import { trailingMarks } from "./channelRowMarks.ts";
-
-type ParticipantRow = {
-  kind: "participant";
-  key: string;
-  member: Pick<Member, "user_id" | "name" | "avatar_url">;
-  flags: VoiceFlags;
-  live: boolean;
-};
-
-type SidebarRow = Row | SectionRow | ParticipantRow;
-
-/** Who sits in each voice channel, listed right below it. */
-function withParticipants(
-  rows: SidebarRow[],
-  server: ServerDetail,
-  occupancy: Record<string, VoiceFlags>,
-  live: LiveMap,
-): SidebarRow[] {
-  const members = new Map(server.members.map((m) => [m.user_id, m]));
-  const byChannel = new Map<string, ParticipantRow[]>();
-  for (const [userId, flags] of Object.entries(occupancy)) {
-    const member = members.get(userId) ?? {
-      user_id: userId,
-      name: translate(shell, "someone"),
-      avatar_url: null,
-    };
-    const list = byChannel.get(flags.channelId) ?? [];
-    list.push({
-      kind: "participant",
-      key: `participant:${flags.channelId}:${userId}`,
-      member,
-      flags,
-      live: Boolean(live[flags.channelId]?.[userId]),
-    });
-    byChannel.set(flags.channelId, list);
-  }
-  if (byChannel.size === 0) return rows;
-  return rows.flatMap((row) => {
-    if (row.kind !== "channel" || row.channel.kind !== "voice") return [row];
-    const inside = byChannel.get(row.channel.id);
-    if (!inside) return [row];
-    inside.sort((a, b) => compareNames(a.member.name, b.member.name));
-    return [row, ...inside];
-  });
-}
+import { VoiceCrowdRow } from "./VoiceCrowdRow.tsx";
+import {
+  silenced,
+  useSidebarRows,
+  type ParticipantRow,
+  type SidebarRow,
+} from "./voiceRows.ts";
 
 // Touch screens get finger-sized channel and category rows; index.css sizes
 // their content to match under the same media query.
@@ -191,8 +150,10 @@ function subscribeTouchRows(notify: () => void) {
 function sidebarRowHeight(row: SidebarRow | undefined, touch: boolean): number {
   if (row?.kind === "section") return 34;
   if (row?.kind === "category") return touch ? 44 : 34;
-  if (row?.kind === "participant") return touch ? 40 : 28;
+  if (row?.kind === "participant" || row?.kind === "crowd")
+    return touch ? 40 : 28;
   if (row?.kind === "empty") return 28;
+  if (row?.kind === "status") return 22;
   return touch ? 46 : 36;
 }
 
@@ -330,16 +291,7 @@ export function ChannelSidebar({
     s.serverId === server.id ? s.channelId : null,
   );
   const live = useVoiceRoster((s) => s.live[server.id] ?? EMPTY_LIVE);
-  const occupancy = useVoiceRoster(
-    (s) => s.byServer[server.id] ?? EMPTY_OCCUPANCY,
-  );
-  // The voice heading in the rows is in the current language.
-  const locale = useCurrentLocale();
-  const rows = useMemo(
-    () => withParticipants(sidebarRows(server), server, occupancy, live),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- see locale
-    [server, occupancy, live, locale],
-  );
+  const rows = useSidebarRows(server);
   const [channelDialog, setChannelDialog] = useState<ChannelDialogState | null>(
     null,
   );
@@ -348,6 +300,7 @@ export function ChannelSidebar({
   const [inviting, setInviting] = useState(false);
   const [pausing, setPausing] = useState(false);
   const [profileId, setProfileId] = useState<string | null>(null);
+  const [statusOf, setStatusOf] = useState<string | null>(null);
   const serverMenu = useMenuDetails();
   const serverMuted = useServerMuted(server.id);
   const drawer = useNavigationDrawer();
@@ -457,6 +410,7 @@ export function ChannelSidebar({
           fromDrawer(() => setCategoryDialog({ mode: "edit", category }))
         }
         onOpenProfile={(memberId) => fromDrawer(() => setProfileId(memberId))}
+        onSetStatus={(channel) => fromDrawer(() => setStatusOf(channel.id))}
         onChannelNotifications={(channel) =>
           fromDrawer(() =>
             openNotificationSettings({
@@ -495,6 +449,12 @@ export function ChannelSidebar({
                 open={pausing}
                 onClose={() => setPausing(false)}
               />
+              <CallStatusDialog
+                serverId={server.id}
+                channelId={statusOf ?? ""}
+                open={statusOf !== null}
+                onClose={() => setStatusOf(null)}
+              />
               {profileId ? (
                 <MemberProfileDialog
                   server={server}
@@ -515,7 +475,7 @@ type RowMenu =
 
 /** Rows the arrow keys stop at: those with a link or a button. */
 function navigable(row: SidebarRow, manageChannels: boolean): boolean {
-  if (row.kind === "participant") return true;
+  if (row.kind === "participant" || row.kind === "crowd") return true;
   if (row.kind === "channel") return !isPendingId(row.channel.id);
   if (row.kind === "category")
     return manageChannels && !isPendingId(row.category.id);
@@ -533,6 +493,7 @@ export function ChannelList({
   onCreateChannel,
   onEditCategory,
   onOpenProfile,
+  onSetStatus,
   onChannelNotifications,
 }: {
   server: ServerDetail;
@@ -545,10 +506,15 @@ export function ChannelList({
   onCreateChannel: (categoryId: string | null) => void;
   onEditCategory: (category: Category) => void;
   onOpenProfile: (memberId: string) => void;
+  /** The dialog for the status of a voice channel's call (GEL-162). */
+  onSetStatus: (channel: Channel) => void;
   /** The notification dialog of a text channel, from its menu. */
   onChannelNotifications: (channel: Channel) => void;
 }) {
   const t = useT(shell);
+  const seats = useVoiceRoster((s) => s.byServer[server.id] ?? EMPTY_OCCUPANCY);
+  const calls = useVoiceRoster((s) => s.calls[server.id]);
+  const self = useUserId();
   const scrollRef = useRef<HTMLDivElement>(null);
   // The visible span of the list, for the bars at its edges.
   const [view, setView] = useState({ top: 0, bottom: 0 });
@@ -661,15 +627,16 @@ export function ChannelList({
     channel.kind === "voice" &&
     channel.id !== voiceChannelId &&
     !isPendingId(channel.id);
+  const openPage = (channel: Channel) =>
+    void navigate({
+      to: "/s/$serverId/c/$channelId",
+      params: { serverId: server.id, channelId: channel.id },
+    });
   /** Joins `channel` (or moves the call there); `open` its page with it,
    * as "Beitreten" on the page leaves the user there. */
   const join = (channel: Channel, open: boolean) => {
     if (!joinChannel(server, channel)) return;
-    if (open && channel.id !== activeChannelId)
-      void navigate({
-        to: "/s/$serverId/c/$channelId",
-        params: { serverId: server.id, channelId: channel.id },
-      });
+    if (open && channel.id !== activeChannelId) openPage(channel);
   };
   const hasJoin = rows.some(
     (row) => row.kind === "channel" && joinable(row.channel),
@@ -812,6 +779,12 @@ export function ChannelList({
                         server.members.find((member) => member.user_id === id)
                           ?.name ?? t("someone"),
                     )}
+                    occupancy={
+                      isAfkChannel(server, row.channel.id)
+                        ? null
+                        : occupancyOf(row.channel, seats)
+                    }
+                    call={calls?.[row.channel.id] ?? null}
                     manage={manageChannels}
                     coarse={touch}
                     stop={row.key === stop}
@@ -833,6 +806,10 @@ export function ChannelList({
                       })
                     }
                   />
+                ) : row.kind === "status" ? (
+                  <p className="sidebar-call-status" title={row.text}>
+                    {row.text}
+                  </p>
                 ) : row.kind === "participant" ? (
                   <ParticipantRowView
                     row={row}
@@ -840,6 +817,13 @@ export function ChannelList({
                     stop={row.key === stop}
                     hintId={hintId}
                     onOpenProfile={onOpenProfile}
+                  />
+                ) : row.kind === "crowd" ? (
+                  <VoiceCrowdRow
+                    row={row}
+                    serverId={server.id}
+                    stop={row.key === stop}
+                    hintId={hintId}
                   />
                 ) : (
                   <p className="sidebar-empty-category">
@@ -869,6 +853,18 @@ export function ChannelList({
             onEditChannel={onEditChannel}
             onDeleteChannel={(channel) => void removeChannel(channel)}
             onNotifications={onChannelNotifications}
+            status={
+              menu.kind === "channel" && menu.channel.kind === "voice"
+                ? statusRights(server, menu.channel.id, seats, calls, self)
+                : null
+            }
+            onSetStatus={onSetStatus}
+            onOpen={(channel) => {
+              // As a click on the row: unread, its chat with it (GEL-211).
+              const badge = badges.get(channel.id);
+              if (badge && unreadKind(badge)) askForVoiceChat(channel.id);
+              openPage(channel);
+            }}
             onJoin={
               menu.kind === "channel" && joinable(menu.channel)
                 ? (channel) => {
@@ -929,9 +925,10 @@ function EdgeBar({
 
 /**
  * A row's menu: from its "…" button, a right click, a long press or
- * Umschalt+F10. A voice channel's "Beitreten" first, the channel's
- * notifications (a voice channel's are those of its chat), "Link kopieren",
- * then what managers may do; deleting comes last.
+ * Umschalt+F10. A voice channel's "Beitreten" and "Kanal öffnen" first, the
+ * channel's notifications (a voice channel's are those of its chat), "Link
+ * kopieren", then what managers may do; deleting comes last. The status of a
+ * voice channel's call (GEL-162) comes after opening it.
  */
 function SidebarRowMenu({
   menu,
@@ -944,6 +941,9 @@ function SidebarRowMenu({
   onEditChannel,
   onDeleteChannel,
   onNotifications,
+  status,
+  onSetStatus,
+  onOpen,
   onJoin,
 }: {
   menu: RowMenu;
@@ -956,10 +956,16 @@ function SidebarRowMenu({
   onEditChannel: (channel: Channel) => void;
   onDeleteChannel: (channel: Channel) => void;
   onNotifications: (channel: Channel) => void;
+  /** What the user may do with the voice channel's status. */
+  status: ReturnType<typeof statusRights> | null;
+  onSetStatus: (channel: Channel) => void;
+  /** Opens the page of the menu's voice channel. */
+  onOpen: (channel: Channel) => void;
   /** Joins the menu's voice channel; absent where that is not offered. */
   onJoin: ((channel: Channel) => void) | undefined;
 }) {
   const t = useT(shell);
+  const tv = useT(voiceCatalog);
   if (menu.kind === "category") {
     const { category } = menu;
     return (
@@ -1022,6 +1028,32 @@ function SidebarRowMenu({
         },
       ]
     : [];
+  const opening: MenuEntry[] =
+    channel.kind === "voice"
+      ? [
+          {
+            kind: "item",
+            label: t("rowMenu.openChannel"),
+            icon: "arrow-right",
+            onSelect: () => onOpen(channel),
+          },
+        ]
+      : [];
+  const statusEntries: MenuEntry[] = [];
+  if (status?.set)
+    statusEntries.push({
+      kind: "item",
+      label: tv("callStatus.set"),
+      icon: "smile",
+      onSelect: () => onSetStatus(channel),
+    });
+  if (status?.clear)
+    statusEntries.push({
+      kind: "item",
+      label: tv("callStatus.clear"),
+      icon: "trash",
+      onSelect: () => sendCallStatus(channel.server_id, channel.id, ""),
+    });
   const sharing: MenuEntry = {
     kind: "item",
     label: t("rowMenu.copyLink"),
@@ -1046,7 +1078,7 @@ function SidebarRowMenu({
       }}
       anchor={anchor}
       onClose={onClose}
-      lead={joining}
+      lead={[...joining, ...opening, ...statusEntries]}
       extra={[sharing, ...managing]}
       onSettings={() => onNotifications(channel)}
     />
@@ -1084,7 +1116,7 @@ export function ParticipantRowView({
           ? t("participant.muted")
           : null;
   const speaking =
-    useSpeaking(serverId, flags.channelId, member.user_id) && state === null;
+    useSpeaking(serverId, flags.channelId, member.user_id) && !silenced(flags);
   return (
     // A button, so a tap (iOS sends no contextmenu on long-press) and the
     // keyboard reach the profile with its volume controls too.
@@ -1127,6 +1159,15 @@ export function ParticipantRowView({
         <span className="sidebar-participant-live" title="Live" /* i18n-ok */>
           <LiveIcon size={13} />
           <span className="sr-only">Live{/* i18n-ok */}</span>
+        </span>
+      ) : null}
+      {flags.camera ? (
+        <span
+          className="sidebar-participant-camera"
+          title={tv("room.cameraOn")}
+        >
+          <CameraIcon size={13} />
+          <span className="sr-only">{tv("room.cameraOn")}</span>
         </span>
       ) : null}
       {self ? null : <LocallyMutedIcon userId={row.member.user_id} />}
@@ -1223,6 +1264,8 @@ export function ChannelRow({
   active,
   inVoice,
   live,
+  occupancy,
+  call = null,
   manage,
   coarse,
   stop,
@@ -1237,6 +1280,10 @@ export function ChannelRow({
   inVoice: boolean;
   /** Who is live in this voice channel. */
   live: readonly string[];
+  /** How full this voice channel is; `null` without a user limit. */
+  occupancy: Occupancy | null;
+  /** The call in this voice channel (GEL-162); `null` without one. */
+  call?: VoiceCall | null;
   manage: boolean;
   /** A touch screen: a long press instead of the hover actions. */
   coarse: boolean;
@@ -1253,6 +1300,10 @@ export function ChannelRow({
 }) {
   const t = useT(shell);
   const tr = useT(rolesCatalog);
+  const tv = useT(voiceCatalog);
+  // The title says how long the call runs, and counts while it is read.
+  const [pointed, setPointed] = useState(false);
+  const duration = useCallDuration(pointed ? (call?.startedAt ?? null) : null);
   const pending = isPendingId(channel.id);
   const mute = useChannelMute(channel.id);
   const ownLevel = useOwnLevel(channel.id);
@@ -1271,8 +1322,10 @@ export function ChannelRow({
   const marks = trailingMarks({
     mention: badge.count > 0,
     live: live.length > 0,
+    seats: occupancy !== null,
     draft,
-    lock: Boolean(channel.limited),
+    // One lock a row: that of a full channel goes before.
+    lock: Boolean(channel.limited) && !occupancy?.full,
   });
   const body = (
     <>
@@ -1299,6 +1352,20 @@ export function ChannelRow({
         </span>
       ) : null}
       {bell.icon}
+      {occupancy ? (
+        <span className="channel-row-seats">
+          {occupancy.full ? <LockIcon size={12} /> : null}
+          <span aria-hidden="true">
+            {occupancy.people}/{occupancy.limit}
+          </span>
+          <span className="sr-only">
+            {t(occupancy.full ? "channel.seatsFull" : "channel.seats", {
+              people: occupancy.people,
+              limit: occupancy.limit,
+            })}
+          </span>
+        </span>
+      ) : null}
       <UnreadBadge channelId={channel.id} showDot={false} mention />
       {live.length > 0 ? (
         <span className="channel-row-live" title={liveSentence(live, false)}>
@@ -1321,9 +1388,9 @@ export function ChannelRow({
   ]
     .filter(Boolean)
     .join(" ");
-  // Its menu: joining a voice channel for those who may, the channel's
-  // notifications for everyone, editing and deleting for those who manage
-  // channels.
+  // Its menu: joining a voice channel for those who may, opening it and the
+  // channel's notifications for everyone, editing and deleting for those
+  // who manage channels.
   const actions = !pending;
   const roving = useRovingRow(actions, stop, true);
   const label = text ? `#${channel.name}` : channel.name;
@@ -1364,6 +1431,8 @@ export function ChannelRow({
             } as CSSProperties)
           : undefined
       }
+      onMouseEnter={() => setPointed(true)}
+      onMouseLeave={() => setPointed(false)}
       {...roving.keys}
       {...(actions ? rowMenuKeys(onMenu, roving.keys.onKeyDown) : {})}
     >
@@ -1378,7 +1447,13 @@ export function ChannelRow({
             [hintId, bell.describedBy].filter(Boolean).join(" ") || undefined
           }
           title={
-            inVoice ? t("channel.connected", { name: channel.name }) : undefined
+            [
+              inVoice && t("channel.connected", { name: channel.name }),
+              occupancy?.full && t("channel.full"),
+              duration && tv("callDuration.label", { time: duration }),
+            ]
+              .filter(Boolean)
+              .join(" · ") || undefined
           }
           tabIndex={roving.tabIndex(0)}
           className="channel-row-link"

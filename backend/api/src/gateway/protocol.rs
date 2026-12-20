@@ -285,6 +285,9 @@ pub enum SigKind {
     Sm,
     /// Server only: a moderator's deafen for everyone (GEL-145), likewise.
     Sd,
+    /// The user sits on `seat` of the room view (GEL-205), from the client:
+    /// wants to. Clients before v0.25 skip it.
+    Seat,
 }
 
 impl SigKind {
@@ -300,6 +303,7 @@ impl SigKind {
             Self::W => "w",
             Self::Sm => "sm",
             Self::Sd => "sd",
+            Self::Seat => "seat",
         }
     }
 }
@@ -360,12 +364,56 @@ pub struct VoiceEntry {
     /// it. Absent for a seat an API before v0.15 wrote.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ls: Option<u64>,
+    /// Occupant publishes a camera (GEL-165). Sent as `false` too: a row
+    /// without it is from a v0.24 API, which does not say.
+    #[serde(default)]
+    pub v: bool,
     /// Muted by a moderator (GEL-145).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sm: bool,
     /// Deafened by a moderator (GEL-145).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sd: bool,
+    /// See [`SigEvent::seat`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<u8>,
+}
+
+/// The call in an occupied voice channel (GEL-162). Without `since` nobody
+/// knows when it began: Redis lost it, or a v0.24 API began it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CallEntry {
+    pub c: Uuid,
+    /// When the first person sat down (ms since the epoch).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
+    /// The line the people in the channel set for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+}
+
+/// The voice snapshot of one server (`t: "r"`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Roster {
+    pub seats: Vec<VoiceEntry>,
+    /// By channel id.
+    pub calls: Vec<CallEntry>,
+}
+
+/// A voice channel's status changed (GEL-162): the `vst` frame between API
+/// processes. Without `text` it is gone.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VoiceStatus {
+    pub s: Uuid,
+    pub c: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+impl From<VoiceStatus> for ServerFrame {
+    fn from(VoiceStatus { s, c, text }: VoiceStatus) -> Self {
+        Self::VoiceStatus { s, c, text }
+    }
 }
 
 /// What a moderator imposed on one member's voice in one server (GEL-145):
@@ -416,6 +464,10 @@ pub struct SigEvent {
     /// user watches in this channel. `[]` means none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub w: Option<Vec<Uuid>>,
+    /// Join and `t: "seat"`: the occupant's seat in the room view, from 0
+    /// (GEL-205). A join without it: all seats are taken.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<u8>,
 }
 
 impl SigEvent {
@@ -433,6 +485,7 @@ impl SigEvent {
             sd: None,
             replay: false,
             w: None,
+            seat: None,
         }
     }
 
@@ -513,6 +566,13 @@ impl SigEvent {
         owners.dedup();
         let mut event = Self::base(SigKind::W, server_id, channel_id, user_id);
         event.w = Some(owners);
+        event
+    }
+
+    /// The user sits on this seat of the room view now (GEL-205).
+    pub fn seated(server_id: Uuid, channel_id: Uuid, user_id: Uuid, seat: u8) -> Self {
+        let mut event = Self::base(SigKind::Seat, server_id, channel_id, user_id);
+        event.seat = Some(seat);
         event
     }
 }
@@ -609,6 +669,9 @@ pub enum ClientFrame {
         /// other sockets lose their seats.
         #[serde(default)]
         x: bool,
+        /// The seat to take (`t: "seat"`, GEL-205).
+        #[serde(default)]
+        seat: Option<u8>,
     },
     /// The page is in front (focused and visible) or not (#243): while one
     /// is, no Web Push goes to the account. `c` is the conversation it
@@ -628,9 +691,23 @@ pub enum ClientFrame {
     Presence {
         #[serde(default)]
         st: Option<PresenceStatus>,
+        /// Whether there was input or the user spoke on this device in the
+        /// last seconds (GEL-198). A client that reports it can be moved to
+        /// the AFK channel; one of v0.24 sends none and never is.
+        #[serde(default)]
+        a: Option<bool>,
     },
     #[serde(rename = "y")]
     Typing { s: Uuid, c: Uuid, on: bool },
+    /// Sets the status of voice channel `c` (GEL-162), or without `text`
+    /// clears it.
+    #[serde(rename = "vst")]
+    VoiceStatus {
+        s: Uuid,
+        c: Uuid,
+        #[serde(default)]
+        text: Option<String>,
+    },
 }
 
 impl ClientFrame {
@@ -711,16 +788,30 @@ pub enum ServerFrame {
         sd: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         snap: Option<Vec<VoiceEntry>>,
+        /// With `snap`: the calls of the occupied channels (GEL-162). A
+        /// v0.24 API leaves it out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        calls: Option<Vec<CallEntry>>,
         /// See [`SigEvent::replay`]: clients stay quiet about these.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         replay: bool,
         /// See [`SigEvent::w`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         w: Option<Vec<Uuid>>,
+        /// See [`SigEvent::seat`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seat: Option<u8>,
     },
     #[serde(rename = "err")]
     Err {
         e: &'static str,
+        /// Why, where `e` alone does not say: `channel_full` (GEL-158) on a
+        /// refused join. `e` stays a code every client knows. On a refused
+        /// `vst` it is `voice_status` (GEL-162), so that nobody takes the
+        /// error for one about their seat, and on a refused change of the
+        /// seat in the room view `voice_seat` (GEL-205).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        r: Option<&'static str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         s: Option<Uuid>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -867,11 +958,56 @@ pub enum ServerFrame {
         c: Uuid,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<Uuid>,
+        /// Who or what did it; none is a moderator.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        r: Option<RemovalReason>,
     },
     /// Someone reacted to one of the account's messages (GEL-231), and the
     /// account wants to hear of it there. Only to the author's sockets.
     #[serde(rename = "rx")]
     Reaction(ReactionNotice),
+    /// The status of voice channel `c` changed (GEL-162); without `text` it
+    /// is gone. To whoever sees who sits there.
+    #[serde(rename = "vst")]
+    VoiceStatus {
+        s: Uuid,
+        c: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    /// With `n` someone rings the account into voice channel `c` of server
+    /// `s` (GEL-202): clients show a notice for two minutes. Without it the
+    /// account answered on some device, and the others close theirs. Only
+    /// to that account's own sockets.
+    #[serde(rename = "rg")]
+    Ring {
+        s: Uuid,
+        c: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        n: Option<RingNotice>,
+    },
+}
+
+/// Who rings, and how (GEL-202).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RingNotice {
+    /// Its push names the ring by the same two, so that a device which hears
+    /// both shows one notification.
+    pub id: Uuid,
+    pub at: DateTime<Utc>,
+    pub u: crate::messages::Author,
+    /// Do not disturb is on or the server muted: the notice comes without a
+    /// sound and without a system notification.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub q: bool,
+}
+
+/// Why a seat was taken from its user, when no moderator did it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemovalReason {
+    /// Idle for the server's AFK time (GEL-198).
+    Afk,
 }
 
 /// What the author of a message hears of a reaction to it (GEL-231): the
@@ -981,8 +1117,41 @@ impl ServerFrame {
     pub fn error(code: &'static str, server_id: Option<Uuid>, channel_id: Option<Uuid>) -> Self {
         Self::Err {
             e: code,
+            r: None,
             s: server_id,
             c: channel_id,
+        }
+    }
+
+    /// The channel's user limit refused a join (GEL-158). `forbidden` with
+    /// the reason beside it: a v0.24 client waits forever on a code it does
+    /// not know (a code of its own from v0.26).
+    pub fn channel_full(server_id: Uuid, channel_id: Uuid) -> Self {
+        Self::Err {
+            e: "forbidden",
+            r: Some(crate::error::CHANNEL_FULL),
+            s: Some(server_id),
+            c: Some(channel_id),
+        }
+    }
+
+    /// A refused `vst` (GEL-162).
+    pub fn voice_status_refused(code: &'static str, server_id: Uuid, channel_id: Uuid) -> Self {
+        Self::Err {
+            e: code,
+            r: Some("voice_status"),
+            s: Some(server_id),
+            c: Some(channel_id),
+        }
+    }
+
+    /// A refused change of the seat in the room view (GEL-205).
+    pub fn voice_seat_refused(code: &'static str, server_id: Uuid, channel_id: Uuid) -> Self {
+        Self::Err {
+            e: code,
+            r: Some("voice_seat"),
+            s: Some(server_id),
+            c: Some(channel_id),
         }
     }
 
@@ -999,12 +1168,14 @@ impl ServerFrame {
             sm: event.sm,
             sd: event.sd,
             snap: None,
+            calls: None,
             replay: event.replay,
             w: event.w,
+            seat: event.seat,
         }
     }
 
-    pub fn voice_snap(server_id: Uuid, snap: Vec<VoiceEntry>) -> Self {
+    pub fn voice_snap(server_id: Uuid, roster: Roster) -> Self {
         Self::Sig {
             t: SigKind::R,
             s: server_id,
@@ -1016,9 +1187,11 @@ impl ServerFrame {
             d: None,
             sm: None,
             sd: None,
-            snap: Some(snap),
+            snap: Some(roster.seats),
+            calls: Some(roster.calls),
             replay: false,
             w: None,
+            seat: None,
         }
     }
 
@@ -1358,9 +1531,19 @@ pub enum UserFrame {
         c: Uuid,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<Uuid>,
+        /// Who or what did it; none is a moderator.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        r: Option<RemovalReason>,
     },
     #[serde(rename = "rx")]
     Reaction(ReactionNotice),
+    #[serde(rename = "rg")]
+    Ring {
+        s: Uuid,
+        c: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        n: Option<RingNotice>,
+    },
 }
 
 impl UserFrame {
@@ -1387,8 +1570,9 @@ impl UserFrame {
             UserFrame::Notifiers { front, native } => ServerFrame::Notifiers { front, native },
             UserFrame::Profile { p } => ServerFrame::Profile { p },
             UserFrame::VoiceMoved { s, c, .. } => ServerFrame::VoiceMoved { s, c },
-            UserFrame::VoiceRemoved { s, c, to } => ServerFrame::VoiceRemoved { s, c, to },
+            UserFrame::VoiceRemoved { s, c, to, r } => ServerFrame::VoiceRemoved { s, c, to, r },
             UserFrame::Reaction(notice) => ServerFrame::Reaction(notice),
+            UserFrame::Ring { s, c, n } => ServerFrame::Ring { s, c, n },
             UserFrame::VoiceModerated { .. } => return None,
         })
     }
@@ -1815,16 +1999,21 @@ mod tests {
 
         let json = ServerFrame::voice_snap(
             Uuid::from_u128(1),
-            vec![VoiceEntry {
-                u: Uuid::from_u128(3),
-                c: Uuid::from_u128(2),
-                m: true,
-                d: false,
-                s: true,
-                ls: None,
-                sm: false,
-                sd: false,
-            }],
+            Roster {
+                seats: vec![VoiceEntry {
+                    u: Uuid::from_u128(3),
+                    c: Uuid::from_u128(2),
+                    m: true,
+                    d: false,
+                    s: true,
+                    ls: None,
+                    v: false,
+                    sm: false,
+                    sd: false,
+                    seat: None,
+                }],
+                calls: Vec::new(),
+            },
         )
         .to_json()
         .unwrap();
@@ -1832,7 +2021,67 @@ mod tests {
         assert!(json.contains(r#""m":true"#));
         assert!(json.contains(r#""s":true"#));
         assert!(!json.contains(r#""d""#));
+        // Said even when off: clients tell a v0.24 API by its absence.
+        assert!(json.contains(r#""v":false"#));
+        // Likewise the calls, with nobody in one.
+        assert!(json.contains(r#""calls":[]"#));
         assert!(!json.contains("\"n\""));
+    }
+
+    /// GEL-162: a v0.24 client reads the snapshot as before, the calls
+    /// beside the rows it knows, and gets the status under an `op` of its
+    /// own, which it skips.
+    #[test]
+    fn a_call_stands_beside_what_older_clients_read() {
+        let (s, c, u) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        let row = VoiceEntry {
+            u,
+            c,
+            m: false,
+            d: false,
+            s: false,
+            ls: None,
+            v: false,
+            sm: false,
+            sd: false,
+            seat: None,
+        };
+        let json = |frame: ServerFrame| serde_json::to_value(frame).unwrap();
+        let call = CallEntry {
+            c,
+            since: Some(1_766_000_000_000),
+            status: Some("Spieleabend 🎲".into()),
+        };
+        let mut snap = json(ServerFrame::voice_snap(
+            s,
+            Roster {
+                seats: vec![row],
+                calls: vec![call],
+            },
+        ));
+        assert_eq!(
+            snap.as_object_mut().unwrap().remove("calls").unwrap(),
+            serde_json::json!([{"c": c, "since": 1_766_000_000_000u64, "status": "Spieleabend 🎲"}])
+        );
+        assert_eq!(
+            snap,
+            serde_json::json!({"op": "sig", "t": "r", "s": s, "snap": [{"u": u, "c": c, "v": false}]})
+        );
+        let status = |text: Option<&str>| {
+            json(ServerFrame::from(VoiceStatus {
+                s,
+                c,
+                text: text.map(str::to_owned),
+            }))
+        };
+        assert_eq!(
+            status(Some("Film")),
+            serde_json::json!({"op": "vst", "s": s, "c": c, "text": "Film"})
+        );
+        assert_eq!(
+            status(None),
+            serde_json::json!({"op": "vst", "s": s, "c": c})
+        );
     }
 
     #[test]
@@ -2222,24 +2471,54 @@ mod tests {
             d: false,
             s: false,
             ls: None,
+            v: false,
             sm,
             sd,
+            seat: None,
         };
-        let snap = ServerFrame::voice_snap(s, vec![row(true, true), row(false, false)])
-            .to_json()
-            .unwrap();
+        let seats = vec![row(true, true), row(false, false)];
+        let snap = ServerFrame::voice_snap(
+            s,
+            Roster {
+                seats,
+                calls: Vec::new(),
+            },
+        )
+        .to_json()
+        .unwrap();
         assert!(snap.contains(r#""sm":true,"sd":true}"#), "{snap}");
         assert_eq!(snap.matches(r#""sm""#).count(), 1, "{snap}");
 
         let to = Uuid::from_u128(4);
         for (frame, wire) in [
             (
-                UserFrame::VoiceRemoved { s, c, to: None },
+                UserFrame::VoiceRemoved {
+                    s,
+                    c,
+                    to: None,
+                    r: None,
+                },
                 format!(r#"{{"op":"vr",{ids}}}"#),
             ),
             (
-                UserFrame::VoiceRemoved { s, c, to: Some(to) },
+                UserFrame::VoiceRemoved {
+                    s,
+                    c,
+                    to: Some(to),
+                    r: None,
+                },
                 format!(r#"{{"op":"vr",{ids},"to":"00000000-0000-0000-0000-000000000004"}}"#),
+            ),
+            (
+                UserFrame::VoiceRemoved {
+                    s,
+                    c,
+                    to: Some(to),
+                    r: Some(RemovalReason::Afk),
+                },
+                format!(
+                    r#"{{"op":"vr",{ids},"to":"00000000-0000-0000-0000-000000000004","r":"afk"}}"#
+                ),
             ),
         ] {
             let raw = serde_json::to_string(&frame).unwrap();
@@ -2254,6 +2533,38 @@ mod tests {
             None,
             "no socket gets the flags as such"
         );
+    }
+
+    /// GEL-202: a ring, a quiet one, and its end.
+    #[test]
+    fn ring_frames_wire_format() {
+        let (s, c) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let ring = |q| UserFrame::Ring {
+            s,
+            c,
+            n: Some(RingNotice {
+                id: Uuid::from_u128(4),
+                at: DateTime::UNIX_EPOCH,
+                u: crate::messages::Author {
+                    id: Uuid::from_u128(3),
+                    name: "Tom".into(),
+                    avatar_url: None,
+                    deleted: false,
+                },
+                q,
+            }),
+        };
+        let ids = r#""op":"rg","s":"00000000-0000-0000-0000-000000000001","c":"00000000-0000-0000-0000-000000000002""#;
+        let tom = r#""id":"00000000-0000-0000-0000-000000000004","at":"1970-01-01T00:00:00Z","u":{"id":"00000000-0000-0000-0000-000000000003","name":"Tom","avatar_url":null}"#;
+        for (frame, wire) in [
+            (ring(false), format!(r#"{{{ids},"n":{{{tom}}}}}"#)),
+            (ring(true), format!(r#"{{{ids},"n":{{{tom},"q":true}}}}"#)),
+            (UserFrame::Ring { s, c, n: None }, format!(r#"{{{ids}}}"#)),
+        ] {
+            let raw = serde_json::to_string(&frame).unwrap();
+            assert_eq!(serde_json::from_str::<UserFrame>(&raw).unwrap(), frame);
+            assert_eq!(frame.for_sockets().unwrap().to_json().unwrap(), wire);
+        }
     }
 
     /// Only the join that moves the call here carries `x`; older clients'

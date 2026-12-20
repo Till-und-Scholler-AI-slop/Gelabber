@@ -346,6 +346,8 @@ crate::strings! {
     /// new member (GEL-157) that this client did not know of yet; once it
     /// does, the sentence says when (`servers::waiting_until`).
     error_waiting_period = "Du kannst auf diesem Server bald schreiben." | "You can write in this server soon.";
+    /// A voice channel at its user limit (GEL-158).
+    error_channel_full = "Dieser Kanal ist voll." | "This channel is full.";
     /// A join while the server pauses every way in (GEL-157).
     error_joins_paused = "Dieser Server nimmt gerade keine neuen Mitglieder auf."
         | "This server is not accepting new members right now.";

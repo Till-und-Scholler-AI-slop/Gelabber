@@ -6,8 +6,8 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, Reply, click, click_role, focused_label, launcher, lena, query,
-    wait_for, wait_for_label, wait_until_idle, workspace,
+    ALLGEMEIN, FakeApi, HOME, Reply, click, click_role, focused_label, launcher, query, wait_for,
+    wait_for_label, wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
 use crate::setup::Launcher;
@@ -86,16 +86,12 @@ fn message(channel: &str, n: u8) -> Value {
     })
 }
 
-fn answer(method: &str, path: &str, lists: bool) -> Option<Reply> {
+fn answer(method: &str, path: &str) -> Option<Reply> {
     let dm = json!({
         "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
         "peer": {"id": MIA, "name": PEER, "avatar_url": null},
     });
     let body = match path {
-        "/auth/session" => json!({
-            "user": lena(), "csrf_token": "csrf", "operator": false,
-            "server_version": "0.24.0", "pins": true, "shared_lists": lists,
-        }),
         "/users/me/blocks" => json!([{
             "id": TROLL, "name": "Troll", "avatar_url": null,
             "created_at": "2026-11-01T00:00:00Z",
@@ -124,8 +120,8 @@ fn answer(method: &str, path: &str, lists: bool) -> Option<Reply> {
     Some(Reply::json(body))
 }
 
-fn open(route: &str, lists: bool) -> (FakeApi, Harness) {
-    let api = FakeApi::with_gateway(true, move |method, path, _| answer(method, path, lists));
+fn open(route: &str) -> (FakeApi, Harness) {
+    let api = FakeApi::with_gateway(true, move |method, path, _| answer(method, path));
     let mut harness = launcher(&api, route);
     wait_for_label(&mut harness, "Nachricht 5");
     wait_until_idle(&mut harness);
@@ -134,7 +130,7 @@ fn open(route: &str, lists: bool) -> (FakeApi, Harness) {
 
 /// #allgemein with its details open.
 fn open_details() -> (FakeApi, Harness) {
-    let (api, mut harness) = open(&format!("/s/{HOME}/c/{ALLGEMEIN}"), true);
+    let (api, mut harness) = open(&format!("/s/{HOME}/c/{ALLGEMEIN}"));
     click_role(&mut harness, Role::Button, "Details");
     wait_for_label(&mut harness, "Urlaub.mp4 2 KB");
     wait_until_idle(&mut harness);
@@ -249,22 +245,20 @@ fn a_blocked_persons_entries_are_folded() {
         h.query_by_label_contains("Gemein.png").is_some()
     });
 
-    let (_api, mut harness) = open(&format!("/d/{DM}"), true);
+    let (_api, mut harness) = open(&format!("/d/{DM}"));
     click_role(&mut harness, Role::Button, "Details");
     wait_for(&mut harness, "the picture", |h| {
         h.query_by_label_contains("Gemein.png").is_some()
     });
 }
 
-/// In a DM the name opens the details and the avatar the profile. A server
-/// before v0.24 has no details: both open the profile (remove that part in
-/// v0.25).
+/// In a DM the name opens the details and the avatar the profile.
 #[test]
 fn a_dms_name_opens_its_details() {
     let _config = TempConfig::new("details-dm");
     let profile = format!("GET /users/{MIA}");
     let avatar = &format!("Offline {PEER}");
-    let (api, mut harness) = open(&format!("/d/{DM}"), true);
+    let (api, mut harness) = open(&format!("/d/{DM}"));
     click_role(&mut harness, Role::Button, PEER);
     wait_for_label(&mut harness, "Urlaub.mp4 2 KB");
     click_role(&mut harness, Role::Button, PEER);
@@ -272,17 +266,6 @@ fn a_dms_name_opens_its_details() {
     assert!(!api.saw(&profile));
     click(&mut harness, avatar);
     wait_for(&mut harness, "the profile", |_| api.saw(&profile));
-
-    let (api, mut harness) = open(&format!("/d/{DM}"), false);
-    assert!(harness.query_by_label("Details").is_none());
-    assert!(
-        harness
-            .query_by_role_and_label(Role::Button, PEER)
-            .is_none()
-    );
-    click(&mut harness, avatar);
-    wait_for(&mut harness, "the profile", |_| api.saw(&profile));
-    assert!(!api.saw(&format!("GET /channels/{DM}/attachments")));
 }
 
 /// In a narrow window the name is cut and the search a button: no part of
@@ -290,7 +273,7 @@ fn a_dms_name_opens_its_details() {
 #[test]
 fn a_narrow_header_keeps_the_details_in_reach() {
     let _config = TempConfig::new("details-narrow");
-    let (_api, mut harness) = open(&format!("/d/{DM}"), true);
+    let (_api, mut harness) = open(&format!("/d/{DM}"));
     harness.set_size(egui::vec2(620.0, 600.0));
     wait_until_idle(&mut harness);
     let parts = [PEER, "Suchen", "Angepinnte Nachrichten", "Details"].map(|label| {

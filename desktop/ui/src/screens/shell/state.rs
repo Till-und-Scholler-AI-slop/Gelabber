@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use gelabber_client::{ApiError, Invite, Message, SharedFile};
+use gelabber_client::{ApiError, AudioQuality, Channel, ChannelKind, Invite, Message, SharedFile};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
@@ -131,6 +131,8 @@ pub enum Dialog {
         /// The name it opened with, for the dirty check.
         initial_name: String,
         access: Box<ChannelAccess>,
+        /// An edited voice channel's settings (GEL-158).
+        voice_edit: Option<Box<VoiceEdit>>,
         /// A new channel's lists show the chosen category's until the
         /// user edits one of them (GEL-95).
         follow: bool,
@@ -150,6 +152,8 @@ pub enum Dialog {
         /// "Auch auf {n} Kanäle übertragen" is checked.
         apply: bool,
     },
+    /// The status of a voice channel's call (GEL-162).
+    CallStatus(super::call_status::Edit),
     NewMessage {
         picker: super::overlays::picker::PickerState,
         /// The person picked; the dialog waits for their DM.
@@ -174,6 +178,49 @@ pub struct ChannelAccess {
     pub member_query: String,
     pub initial: super::access::Selection,
     pub initial_talk: super::access::Selection,
+}
+
+/// What an edited voice channel allows (GEL-158), in its dialog.
+#[derive(Clone, PartialEq, Eq)]
+pub struct VoiceSettings {
+    /// The user limit as typed; blank is none.
+    pub limit: String,
+    pub quality: AudioQuality,
+}
+
+impl VoiceSettings {
+    /// Those of `channel`; `None` for a text channel and on a v0.24 server,
+    /// which knows neither (remove in v0.26).
+    pub fn of(channel: &Channel) -> Option<Self> {
+        let quality = channel
+            .audio_quality
+            .filter(|_| channel.kind == ChannelKind::Voice)?;
+        let limit = channel.user_limit.map(|limit| limit.to_string());
+        Some(Self {
+            limit: limit.unwrap_or_default(),
+            quality,
+        })
+    }
+
+    /// The limit to save: 0 for a blank field, `None` for anything that is
+    /// no number from 1 to 99.
+    pub fn user_limit(&self) -> Option<u8> {
+        let text = self.limit.trim();
+        if text.is_empty() {
+            return Some(0);
+        }
+        let digits = text.bytes().all(|b| b.is_ascii_digit());
+        text.parse()
+            .ok()
+            .filter(|limit| digits && (1..=99).contains(limit))
+    }
+}
+
+/// The voice settings of the channel dialog and what they opened with.
+pub struct VoiceEdit {
+    pub value: VoiceSettings,
+    pub initial: VoiceSettings,
+    pub error: bool,
 }
 
 /// A channel's newest messages for the overview's "Verpasst" card.
@@ -219,6 +266,8 @@ pub struct ShellState {
     pub invite_prompt: Option<(Uuid, String)>,
     /// The menu of a channel, category, server or conversation row.
     pub row_menu: Option<super::row_menu::Open>,
+    /// The full voice channels whose people the user unfolded to names.
+    pub open_crowds: HashSet<Uuid>,
     /// Servers being left or deleted: still listed until the request ends.
     pub left: HashSet<Uuid>,
 }

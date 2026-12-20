@@ -27,6 +27,7 @@ use sqlx::PgPool;
 use sqlx::migrate::Migrator;
 
 use common::{Client, SESSION, authenticator};
+use gelabber_api::attachments::cleanup;
 use gelabber_api::auth::two_factor::{key::TotpKey, totp};
 
 const PASSWORD: &str = "correct horse";
@@ -59,8 +60,13 @@ const ENDED_POLL_LINE: &str = "00000000-0000-4000-8000-000000000208";
 const VOICE_MESSAGE: &str = "00000000-0000-4000-8000-000000000209";
 const GIF_WITH_TEXT: &str = "00000000-0000-4000-8000-00000000020a";
 const RUNNING_POLL: &str = "00000000-0000-4000-8000-00000000020b";
+const FORWARD: &str = "00000000-0000-4000-8000-00000000020c";
+const LOST_FORWARD: &str = "00000000-0000-4000-8000-00000000020d";
+// Deleted before the upgrade.
+const GONE_MESSAGE: &str = "00000000-0000-4000-8000-0000000002ff";
 const FILE: &str = "00000000-0000-4000-8000-000000000301";
 const SCHEDULED_FILE: &str = "00000000-0000-4000-8000-000000000303";
+const FORWARDED_FILE: &str = "00000000-0000-4000-8000-000000000304";
 // The client's id for the send attempt that wrote Bob's plan.
 const PLAN_NONCE: &str = "00000000-0000-4000-8000-000000000601";
 const NOTICE: &str = "00000000-0000-4000-8000-000000000701";
@@ -282,11 +288,12 @@ INSERT INTO messages (id, channel_id, author_id, content, created_at, sender_onl
 VALUES ('00000000-0000-4000-8000-000000000206', '00000000-0000-4000-8000-000000000103',
         '00000000-0000-4000-8000-00000000000b', 'Nur für mich', now(), true);
 INSERT INTO attachments (id, message_id, channel_id, uploader_id, object_key, filename,
-                         content_type, size_bytes, quota_state, width, height, description)
+                         content_type, size_bytes, quota_state, width, height, description,
+                         spoiler, shared)
 VALUES ('00000000-0000-4000-8000-000000000301', '00000000-0000-4000-8000-000000000202',
         '00000000-0000-4000-8000-000000000103', '00000000-0000-4000-8000-00000000000b',
         'att/00000000-0000-4000-8000-000000000301', 'plan.png', 'image/png', 4096, 'consumed',
-        640, 480, 'Der Grundriss');
+        640, 480, 'Der Grundriss', true, true);
 INSERT INTO message_reactions (message_id, user_id, emoji) VALUES
   ('00000000-0000-4000-8000-000000000202', '00000000-0000-4000-8000-00000000000a', '👍'),
   ('00000000-0000-4000-8000-000000000202', '00000000-0000-4000-8000-00000000000b', '👍');
@@ -302,9 +309,17 @@ VALUES ('00000000-0000-4000-8000-000000000801', '00000000-0000-4000-8000-0000000
           'created_at', now() - interval '4 minutes', 'edited_at', NULL,
           'server', jsonb_build_object('id', '00000000-0000-4000-8000-000000000101', 'name', 'Werkstatt'),
           'channel', jsonb_build_object('id', '00000000-0000-4000-8000-000000000103', 'name', 'allgemein')));
-INSERT INTO link_previews (id, url_hash, url, status, title)
+INSERT INTO link_previews (id, url_hash, url, status, title, image_key, image_width, image_height,
+                           author, published_on, theme_color)
 VALUES ('00000000-0000-4000-8000-000000000401', sha256('https://example.org/'),
-        'https://example.org/', 'ok', 'Beispiel');
+        'https://example.org/', 'ok', 'Beispiel',
+        'previews/00000000-0000-4000-8000-000000000401/00000000-0000-4000-8000-000000000402',
+        1200, 630, 'Erika Beispiel', '2026-11-30', '#336699');
+INSERT INTO link_preview_images (preview_id, position, image_key, width, height) VALUES
+  ('00000000-0000-4000-8000-000000000401', 1,
+   'previews/00000000-0000-4000-8000-000000000401/00000000-0000-4000-8000-000000000403', 800, 600),
+  ('00000000-0000-4000-8000-000000000401', 2,
+   'previews/00000000-0000-4000-8000-000000000401/00000000-0000-4000-8000-000000000404', 400, 300);
 INSERT INTO message_previews (message_id, preview_id, position)
 VALUES ('00000000-0000-4000-8000-000000000202', '00000000-0000-4000-8000-000000000401', 0);
 INSERT INTO channel_read_state (user_id, channel_id, membership_at, message_at, created_order, message_id)
@@ -387,6 +402,48 @@ INSERT INTO attachments (id, message_id, channel_id, uploader_id, object_key, fi
    '00000000-0000-4000-8000-000000000103', '00000000-0000-4000-8000-00000000000a',
    'att/00000000-0000-4000-8000-000000000303', 'liste.pdf', 'application/pdf', 1024, 'consumed',
    false, NULL, NULL, '00000000-0000-4000-8000-000000000c01');
+
+INSERT INTO messages (id, channel_id, author_id, content, created_at, forward_channel_id,
+                      forward_message_id, forward_created_at)
+SELECT '00000000-0000-4000-8000-00000000020c', '00000000-0000-4000-8000-000000000107',
+       '00000000-0000-4000-8000-00000000000a', content, now() - interval '2 minutes', channel_id, id,
+       created_at
+FROM messages WHERE id = '00000000-0000-4000-8000-000000000202';
+INSERT INTO messages (id, channel_id, author_id, content, created_at, forward_channel_id,
+                      forward_message_id, forward_created_at)
+VALUES ('00000000-0000-4000-8000-00000000020d', '00000000-0000-4000-8000-000000000107',
+        '00000000-0000-4000-8000-00000000000b', 'Das Lager zieht um', now() - interval '1 minute',
+        '00000000-0000-4000-8000-0000000001ff', '00000000-0000-4000-8000-0000000002fe',
+        '2026-12-01T08:00:00Z');
+INSERT INTO attachments (id, message_id, channel_id, uploader_id, object_key, filename,
+                         content_type, size_bytes, quota_state, width, height, description,
+                         spoiler, shared)
+VALUES ('00000000-0000-4000-8000-000000000304', '00000000-0000-4000-8000-00000000020c',
+        '00000000-0000-4000-8000-000000000107', '00000000-0000-4000-8000-00000000000a',
+        'att/00000000-0000-4000-8000-000000000301', 'plan.png', 'image/png', 4096, 'unused',
+        640, 480, 'Der Grundriss', true, true);
+INSERT INTO attachment_releases (object_key, retain_until, picture) VALUES
+  ('att/00000000-0000-4000-8000-000000000301', now() + interval '1 day', true),
+  ('att/00000000-0000-4000-8000-0000000003ff', now() + interval '1 day', true);
+INSERT INTO message_pins (message_id, channel_id, pinned_by, pinned_at) VALUES
+  ('00000000-0000-4000-8000-000000000201', '00000000-0000-4000-8000-000000000103',
+   '00000000-0000-4000-8000-00000000000a', now() - interval '4 minutes'),
+  ('00000000-0000-4000-8000-000000000202', '00000000-0000-4000-8000-000000000103',
+   '00000000-0000-4000-8000-00000000000b', now() - interval '3 minutes'),
+  ('00000000-0000-4000-8000-000000000203', '00000000-0000-4000-8000-000000000103',
+   NULL, now() - interval '2 minutes'),
+  ('00000000-0000-4000-8000-00000000020b', '00000000-0000-4000-8000-000000000107',
+   '00000000-0000-4000-8000-00000000000a', now() - interval '1 minute');
+INSERT INTO pin_views (user_id, channel_id, seen_at)
+VALUES ('00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-000000000103',
+        now() - interval '1 minute');
+INSERT INTO bookmarks (user_id, message_id, remind_at, reminded_at, created_at) VALUES
+  ('00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-000000000202',
+   now() + interval '1 day', NULL, now() - interval '3 minutes'),
+  ('00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-00000000020d',
+   now() - interval '30 seconds', now() - interval '29 seconds', now() - interval '1 minute'),
+  ('00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-0000000002ff',
+   NULL, NULL, now() - interval '2 hours');
 
 INSERT INTO push_subscriptions (endpoint, user_id, session_hash, p256dh, auth, enabled, kinds)
 VALUES ('https://push.example.test/ada', '00000000-0000-4000-8000-00000000000a', '\x{session}',
@@ -814,10 +871,26 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     assert_eq!(file["width"], 640, "{file}");
     assert_eq!(file["height"], 480, "{file}");
     assert_eq!(file["description"], "Der Grundriss", "{file}");
+    assert_eq!(file["spoiler"], true, "{file}");
     let reaction = &plan["reactions"][0];
     assert_eq!(reaction["emoji"], "👍", "{plan}");
     assert_eq!(reaction["user_ids"], json!([ADA, BOB]), "{plan}");
-    assert_eq!(plan["previews"][0]["title"], "Beispiel", "{plan}");
+    let card = &plan["previews"][0];
+    assert_eq!(card["title"], "Beispiel", "{card}");
+    assert_eq!(card["author"], "Erika Beispiel", "{card}");
+    assert_eq!(card["published_on"], "2026-11-30", "{card}");
+    assert_eq!(card["theme_color"], "#336699", "{card}");
+    let images = "/api/previews/00000000-0000-4000-8000-000000000401";
+    assert_eq!(
+        card["more_images"],
+        json!([
+            {"url": format!("{images}/00000000-0000-4000-8000-000000000403"),
+             "width": 800, "height": 600},
+            {"url": format!("{images}/00000000-0000-4000-8000-000000000404"),
+             "width": 400, "height": 300}
+        ]),
+        "{card}"
+    );
     assert_eq!(find(messages, "id", GIF)["gif"]["slug"], "hammer");
     let orphan = find(messages, "id", ORPHAN_REPLY);
     // Its original is gone, as migrations 0017 and 0049 left such replies.
@@ -913,6 +986,88 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     let poll = &find(&bobs_page["messages"], "id", RUNNING_POLL)["poll"];
     assert_eq!(poll["answers"][1]["votes"], 2, "{poll}");
     assert_eq!(poll["mine"], json!([1]), "{poll}");
+    // Ada forwarded Bob's plan to him, with its file.
+    let forward = find(&page["messages"], "id", FORWARD);
+    assert_eq!(forward["content"], "Der Plan", "{forward}");
+    assert_eq!(
+        forward["forward"],
+        json!({"created_at": plan["created_at"],
+               "origin": {"server_id": SERVER, "channel_id": TEXT, "channel_name": "allgemein",
+                          "message_id": PLAN}}),
+        "{forward}"
+    );
+    let file = &forward["attachments"][0];
+    assert_eq!(file["id"], FORWARDED_FILE, "{forward}");
+    assert_eq!(file["filename"], "plan.png", "{forward}");
+    assert_eq!(file["spoiler"], true, "{forward}");
+    // Bob's forward outlived its original and the channel that was in.
+    let lost = find(&page["messages"], "id", LOST_FORWARD);
+    assert_eq!(lost["content"], "Das Lager zieht um", "{lost}");
+    assert_eq!(
+        lost["forward"],
+        json!({"created_at": "2026-12-01T08:00:00Z"}),
+        "{lost}"
+    );
+    // Two forwards were deleted: the plan's file is still named by others,
+    // the other file by nobody, so only that one goes. It stays queued until
+    // nothing can be uploaded to it any more.
+    cleanup::delete_pending(&common::state(pool.clone()), 32)
+        .await
+        .unwrap();
+    let queued: Vec<String> =
+        sqlx::query_scalar("SELECT object_key FROM storage_cleanup WHERE object_key LIKE 'att/0%'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(queued, ["att/00000000-0000-4000-8000-0000000003ff"]);
+
+    // Pinned in the channel, newest first: the GIF by an account that is
+    // gone, the plan by Bob, the greeting by Ada, who has seen them all.
+    let path = format!("/api/channels/{TEXT}/pins");
+    let pins = get(&mut ada, &path).await;
+    let pinned: Vec<&Value> = pins["pins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|pin| &pin["message"]["id"])
+        .collect();
+    assert_eq!(pinned, [GIF, PLAN, GREETING], "{pins}");
+    assert_eq!(pins["unseen"], false, "{pins}");
+    // Bob never opened the list.
+    let pins = get(&mut bob, &path).await;
+    assert_eq!(pins["unseen"], true, "{pins}");
+    // In the DM Ada pinned her poll: new to Bob, not to her.
+    let path = format!("/api/channels/{DM}/pins");
+    let pins = get(&mut ada, &path).await;
+    assert_eq!(pins["pins"][0]["message"]["id"], RUNNING_POLL, "{pins}");
+    assert_eq!(pins["unseen"], false, "{pins}");
+    let pins = get(&mut bob, &path).await;
+    assert_eq!(pins["unseen"], true, "{pins}");
+
+    // What Ada saved, newest first: Bob's forward, whose reminder is due,
+    // his plan with a reminder for tomorrow, and a message that is gone.
+    let bookmarks = get(&mut ada, "/api/me/bookmarks").await;
+    let bookmarks = &bookmarks["bookmarks"];
+    let saved: Vec<&Value> = bookmarks
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|bookmark| &bookmark["message_id"])
+        .collect();
+    assert_eq!(saved, [LOST_FORWARD, PLAN, GONE_MESSAGE], "{bookmarks}");
+    let due = &bookmarks[0];
+    assert_eq!(due["due"], true, "{due}");
+    assert!(due["remind_at"].is_string(), "{due}");
+    assert_eq!(due["saved"]["peer"]["id"], BOB, "{due}");
+    let tomorrow = &bookmarks[1];
+    assert_eq!(tomorrow["due"], false, "{tomorrow}");
+    assert!(tomorrow["remind_at"].is_string(), "{tomorrow}");
+    assert_eq!(tomorrow["saved"]["message"]["id"], PLAN, "{tomorrow}");
+    assert_eq!(tomorrow["saved"]["channel_name"], "allgemein", "{tomorrow}");
+    let gone = &bookmarks[2];
+    assert!(gone["remind_at"].is_null(), "{gone}");
+    assert!(gone["saved"].is_null(), "{gone}");
+
     // What Ada scheduled: two wait for their time, one could not be sent.
     let scheduled = get(&mut ada, "/api/me/scheduled").await;
     let scheduled = &scheduled["messages"];

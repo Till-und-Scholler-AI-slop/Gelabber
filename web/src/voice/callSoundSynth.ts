@@ -20,7 +20,9 @@ export type CueName =
   | "viewerJoin"
   | "viewerLeave"
   | "cameraOn"
-  | "cameraOff";
+  | "cameraOff"
+  | "pttOn"
+  | "pttOff";
 
 /** Target peak of each cue. Someone else's events sit below your own. */
 export const CUE_LEVELS: Readonly<Record<CueName, number>> = {
@@ -41,6 +43,8 @@ export const CUE_LEVELS: Readonly<Record<CueName, number>> = {
   viewerLeave: 0.15,
   cameraOn: 0.24,
   cameraOff: 0.22,
+  pttOn: 0.12,
+  pttOff: 0.12,
 };
 
 /** Room in the reverb, as in the audition the set was picked from. */
@@ -499,6 +503,14 @@ const RECIPES: Record<CueName, (out: Float32Array, v: Voices) => void> = {
   cameraOff(out, { whoosh, tick }) {
     whoosh(out, 0, 0.12, 1800, 500, 0.22);
     tick(out, 0.1, 1600, 0.6, 23);
+  },
+  // Push-to-talk: one soft drop up as the key opens the microphone, one down
+  // as it closes it. Heard with every sentence, so the shortest and quietest.
+  pttOn(out, { bubble }) {
+    bubble(out, 0, 300, 420, 0.02, 1);
+  },
+  pttOff(out, { bubble }) {
+    bubble(out, 0, 380, 270, 0.018, 1);
   },
 };
 

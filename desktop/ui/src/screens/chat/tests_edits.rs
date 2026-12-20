@@ -9,7 +9,7 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::app::testkit::{
-    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click, launcher, lena, wait_for, wait_for_label,
+    ALLGEMEIN, FakeApi, HOME, LENA, Reply, click, launcher, wait_for, wait_for_label,
     wait_until_idle, workspace,
 };
 use crate::platform::paths::testing::TempConfig;
@@ -29,14 +29,10 @@ struct Server {
     written: Mutex<Vec<String>>,
     /// Edits are turned down.
     refuses: Mutex<bool>,
-    /// The session answer says that an edit can remove attachments.
-    removes: bool,
-    /// It says that attachments can be spoilers.
-    marks: bool,
 }
 
 impl Server {
-    fn new(content: &str, files: &[(&str, &str)], removes: bool) -> Arc<Self> {
+    fn new(content: &str, files: &[(&str, &str)]) -> Arc<Self> {
         let files: Vec<Value> = files
             .iter()
             .map(|(id, name)| {
@@ -53,8 +49,6 @@ impl Server {
             })),
             written: Mutex::default(),
             refuses: Mutex::new(false),
-            removes,
-            marks: removes,
         })
     }
 
@@ -87,11 +81,6 @@ impl Server {
             return Some(Reply::json(message.clone()));
         }
         match (method, path) {
-            ("GET", "/auth/session") => Some(Reply::json(json!({
-                "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": "0.24.0", "attachment_removal": self.removes,
-                "attachment_spoilers": self.marks,
-            }))),
             ("GET", p) if p == format!("/channels/{ALLGEMEIN}/messages") => Some(Reply::json(
                 json!({"messages": [*self.message.lock()], "has_more": false}),
             )),
@@ -147,7 +136,7 @@ fn clear(harness: &mut Harness) {
 #[test]
 fn an_emptied_message_asks_to_be_deleted() {
     let _config = TempConfig::new("edit-emptied");
-    let server = Server::new("Kommt ihr **heute**?\n||Um acht||", &[], true);
+    let server = Server::new("Kommt ihr **heute**?\n||Um acht||", &[]);
     let (_api, mut harness) = server.edit();
     clear(&mut harness);
     for close in ["Abbrechen", "Esc"] {
@@ -193,7 +182,7 @@ fn an_emptied_message_asks_to_be_deleted() {
 fn a_file_taken_off_goes_with_the_edit() {
     let _config = TempConfig::new("edit-remove-file");
     let files = [(PLAN, "Plan.pdf"), (LIST, "Liste.pdf")];
-    let server = Server::new("Für heute", &files, true);
+    let server = Server::new("Für heute", &files);
     let (_api, mut harness) = server.edit();
     click(&mut harness, "Plan.pdf entfernen");
     wait_for_label(&mut harness, "Plan.pdf behalten");
@@ -229,7 +218,7 @@ fn a_file_taken_off_goes_with_the_edit() {
 fn a_file_becomes_a_spoiler_with_the_edit() {
     let _config = TempConfig::new("edit-mark-spoiler");
     let files = [(PLAN, "Plan.pdf"), (LIST, "Liste.pdf")];
-    let server = Server::new("Für heute", &files, true);
+    let server = Server::new("Für heute", &files);
     let (_api, mut harness) = server.edit();
     let mark = |name: &str| format!("Als Spoiler markieren: {name}");
     // Marked and unmarked again: nothing to send.
@@ -267,7 +256,7 @@ fn a_file_becomes_a_spoiler_with_the_edit() {
 fn a_message_keeps_text_or_a_file() {
     let _config = TempConfig::new("edit-last-file");
     let files = [(PLAN, "Plan.pdf"), (LIST, "Liste.pdf")];
-    let server = Server::new("", &files, true);
+    let server = Server::new("", &files);
     let (_api, mut harness) = server.edit();
     click(&mut harness, "Plan.pdf entfernen");
     click(&mut harness, "Liste.pdf entfernen");
@@ -290,20 +279,5 @@ fn a_message_keeps_text_or_a_file() {
         [format!(
             r#"PATCH {{"content":"","remove_attachment_ids":["{PLAN}"]}}"#
         )]
-    );
-}
-
-/// A server before v0.24 ignores `remove_attachment_ids`: nothing is
-/// offered there. remove in v0.25.
-#[test]
-fn an_older_server_offers_no_removal() {
-    let _config = TempConfig::new("edit-old-server");
-    let server = Server::new("Für heute", &[(PLAN, "Plan.pdf")], false);
-    let (_api, harness) = server.edit();
-    assert!(harness.query_by_label("Plan.pdf entfernen").is_none());
-    assert!(
-        harness
-            .query_by_label_contains("Als Spoiler markieren")
-            .is_none()
     );
 }

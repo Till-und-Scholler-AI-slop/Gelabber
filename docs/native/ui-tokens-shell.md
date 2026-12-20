@@ -543,6 +543,8 @@ Server menu popup (`ChannelSidebar.tsx:220-278`, `index.css:713-748`, `shell.css
 | category | 34 | 34 |
 | channel (text or voice) | 36 | 34 (top-aligned, so 2px gap below each channel) |
 | voice participant | 28 | 28 |
+| busy voice channel's avatars (GEL-165) | 28 | 28 |
+| voice channel's status (GEL-162) | 22 | text only |
 | empty category ("Leer") | 28 | text only |
 
 - Order (`servers/rows.ts:53-79`): uncategorised text channels; if any uncategorised
@@ -574,7 +576,7 @@ Server menu popup (`ChannelSidebar.tsx:220-278`, `index.css:713-748`, `shell.css
 
 Structure: `div.channel-row` (34 tall, flex, items centred, gap 2, padding-right 3,
 radius 7) › `a.channel-row-link` (flex 1, padding 0 10px, gap 10px, full height) ›
-[icon][name][draft?][count?][LIVE?].
+[icon][name][draft?][seats?][count?][LIVE?].
 
 | Element | Spec |
 |---|---|
@@ -588,6 +590,8 @@ radius 7) › `a.channel-row-link` (flex 1, padding 0 10px, gap 10px, full heigh
 | Muted text channel | name `opacity .5`; `BellOffIcon` 14px `--lr-muted` at the end of the row, before any badge, tooltip "Stumm bis <Zeit>" / "Stumm, bis du es aufhebst" (GEL-195; also the row's description, no Tab stop). Own level "Nichts", not muted: the same bell, tooltip "Benachrichtigungen: Nichts". Voice channels show none |
 | Pending (optimistic) | whole row `opacity .5`, not clickable |
 | Draft mark (text, not active) | `PencilIcon` 13px `--lr-muted`, title "Entwurf" |
+| Seats (voice channel with a `user_limit`, v0.25, GEL-158) | `"3/5"`, 12px `--lr-muted`, tabular digits; at the limit a `LockIcon` 12px before it, gap 4, and the row's title "Voll" (after "<name> · verbunden" where that shows). Read out as "3 von 5 Plätzen belegt", "Voll, 5 von 5 Plätzen belegt". Always drawn; takes the room of one mark, after the LIVE chip and before the draft. The lock of a channel limited to roles is not drawn beside it while the channel is full |
+| Call duration (occupied voice channel, v0.25, GEL-162) | on hover only, in the row's title after the parts above: "Anrufdauer 12:34", "Anrufdauer 1:02:10"; counts while it shows. Nothing when the server does not know the start or is v0.24 |
 | Marks after the name | two at most, in this order: the mention count (`@`), the LIVE chip, the draft mark, the lock of a channel limited to roles; the others are not drawn but still read out (`channelRowMarks.ts` `trailingMarks`, native `channel_sidebar.rs` `trailing_marks`; GEL-512) |
 | Mention/DM count | the pill of 4.6 without ring/offset: `margin-left:auto` at the right end of the link (right edge = row right − 13px) |
 | LIVE chip (voice channel with someone live) | `margin-left:auto`; padding 1px 5px; radius `--lr-radius-small` 5px; bg `--lr-live`; text `--lr-on-live` `700 10px`, letter-spacing .4px, UPPERCASE "LIVE"; line box 15 → chip 17 tall; title = `liveSentence(...)` |

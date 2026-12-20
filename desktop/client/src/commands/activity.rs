@@ -1,7 +1,7 @@
 use crate::api::READ_RESTORE_MAX;
 use crate::gateway::FocusClaim;
 use crate::models::{ClientFrame, PresenceMode, ReadPosition, ReadState, ReadTarget};
-use crate::store::{Notice, Undo};
+use crate::store::{Notice, State, Undo};
 use crate::{Client, presence};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -219,10 +219,12 @@ impl Client {
     pub fn activity(&self) {
         let (send, front) = {
             let mut local = self.inner.local.lock();
-            (local.presence.window_input(Instant::now()), local.focused)
+            let st = local.presence.window_input(Instant::now());
+            let frame = st.map(|st| local.presence.frame(st));
+            (frame, local.focused)
         };
-        if let Some(st) = send {
-            self.send_frame(ClientFrame::Presence { st: Some(st) });
+        if let Some(frame) = send {
+            self.send_frame(frame);
         }
         self.update_front(front);
     }
@@ -317,8 +319,7 @@ impl Client {
         if expired {
             self.write(|s| s.prune_typing(now));
         }
-        // In a voice channel and able to hear it: never away (#566).
-        let in_call = self.with_state(|s| s.voice_self.channel.is_some() && !s.voice_self.deafened);
+        let in_call = self.with_state(State::call_keeps_online);
         let system_input = presence::system_last_input();
         let (refresh, presence, focused) = {
             let mut local = self.inner.local.lock();
@@ -330,14 +331,15 @@ impl Client {
                 _ => None,
             };
             let back = system_input.and_then(|at| local.presence.system_input(at, now));
-            let presence = local.presence.tick(now, in_call).or(back);
+            let st = local.presence.tick(now, in_call).or(back);
+            let presence = st.map(|st| local.presence.frame(st));
             (refresh, presence, local.focused)
         };
         if let Some((s, c)) = refresh {
             self.send_frame(ClientFrame::Typing { s, c, on: true });
         }
-        if let Some(st) = presence {
-            self.send_frame(ClientFrame::Presence { st: Some(st) });
+        if let Some(frame) = presence {
+            self.send_frame(frame);
         }
         // The window leaves the front five minutes after its last input.
         self.update_front(focused);

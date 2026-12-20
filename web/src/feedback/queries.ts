@@ -19,6 +19,7 @@ import {
   takeStamp,
   useUserId,
 } from "../auth/scope.ts";
+import type { DiagnosticExport } from "../voice/diagnostics.ts";
 import * as remote from "./api.ts";
 import type {
   FeedbackContext,
@@ -86,6 +87,7 @@ export type FeedbackSend = {
   kind: FeedbackKind;
   text: string;
   image: File | null;
+  diagnostics: DiagnosticExport | null;
   context: FeedbackContext;
 };
 
@@ -106,8 +108,16 @@ export function useSendFeedback(onSent?: () => void) {
   const client = useQueryClient();
   return useMutation({
     mutationKey: SEND_FEEDBACK_KEY,
-    mutationFn: ({ kind, text, image, context }: FeedbackSend) =>
-      remote.sendFeedback({ kind, text: text.trim(), context }, image),
+    mutationFn: ({ kind, text, image, diagnostics, context }: FeedbackSend) =>
+      remote.sendFeedback(
+        {
+          kind,
+          text: text.trim(),
+          ...(diagnostics ? { diagnostics } : {}),
+          context,
+        },
+        image,
+      ),
     onMutate: () => takeStamp(),
     onSuccess: (_entry, _input, stamp) => {
       if (!stampHolds(stamp)) return;

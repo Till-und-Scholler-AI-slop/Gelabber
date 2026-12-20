@@ -20,13 +20,17 @@ import {
   dismissLostCall,
   joinVoice,
   leaveVoice,
+  muteForMicrophoneTest,
+  pressCamera,
   resetVoiceForTests,
   resumeCall,
   toggleCamera,
   toggleDeafen,
   toggleMute,
+  toggleStartMute,
   toggleShare,
   toggleSourceWatch,
+  turnCameraOn,
   retryPlayback,
   setLiveViewMode,
   useVoice,
@@ -45,7 +49,12 @@ import { resetSessionForTests, useSession } from "../auth/session.ts";
 import { scopeGeneration } from "../auth/scope.ts";
 import { queryClient, setQueryScope } from "../queryClient.ts";
 import { serverKeys } from "../servers/queries.ts";
-import type { Permission, ServerDetail } from "../servers/types.ts";
+import { apiErrorMessage } from "../auth/rules.ts";
+import type {
+  ChannelAudioQuality,
+  Permission,
+  ServerDetail,
+} from "../servers/types.ts";
 import { usePushToTalk } from "./pushToTalk.ts";
 import { ApiError } from "../api/client.ts";
 import { randomUuid } from "../lib/uuid.ts";
@@ -59,6 +68,7 @@ import { resetUserVolumesForTests, useUserVolumes } from "./userVolume.ts";
 import { QUIET_MS } from "./testTiming.ts";
 import { LOST_SEAT_BUDGET_MS, MEDIA_REQUEST_DEADLINE_MS } from "./mediaPeer.ts";
 import { REJOIN_WINDOW_MS } from "./callIntent.ts";
+import { applyLocalAudio } from "./sessionState.ts";
 import { IDLE_VOICE } from "./voiceStore.ts";
 import { useToasts } from "../components/toasts.ts";
 import { resetVoiceRoster, useVoiceRoster, voiceOf } from "./roster.ts";
@@ -444,6 +454,8 @@ function install(opts?: {
    * code, as `gone` when it could not check the ticket. */
   joinError?: (socketIndex: number) => string | undefined;
   mediaVersion?: number;
+  /** The media server takes hidden cameras, as from v0.25 (GEL-180). */
+  hidesCameras?: boolean;
 }) {
   const sent: ClientFrame[] = [];
   const mediaSent: MediaClientFrame[] = [];
@@ -607,6 +619,7 @@ function install(opts?: {
                       v: opts?.mediaVersion ?? 4,
                       generation: randomUuid(),
                       routerRtpCapabilities: { codecs: [] },
+                      ...(opts?.hidesCameras ? { hideCameras: true } : {}),
                     }
                   : frame.op === "produce"
                     ? { producerId: "producer-" + frame.id }
@@ -903,6 +916,78 @@ describe("voice session", () => {
     ]);
   });
 
+  it("sounds who starts and stops watching my Live, not what a reconnect repeats", async () => {
+    const { emitSig, emitReady, peers } = install();
+    let clock = 1_000_000;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const sound = vi
+      .spyOn(callSounds, "playCallSound")
+      .mockImplementation(() => {});
+    const heard = (event: () => void) => {
+      clock += 2000;
+      sound.mockClear();
+      event();
+      return sound.mock.calls.map(([cue]) => cue);
+    };
+    const base = { op: "sig" as const, s: "srv", c: "voice" };
+    const watches = (u: string, owners: string[], replay?: boolean) =>
+      emitSig({ ...base, t: "w", u, w: owners, ...(replay ? { replay } : {}) });
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    for (const u of ["ada", "bob", "cleo"])
+      emitSig({ ...base, t: "j", u, replay: true });
+    emitSig({ ...base, t: "j", u: "u-self" });
+    await until(() => expect(peers.length).toBe(1));
+    // Not live: whoever watches someone else, or still held a watch of me.
+    expect(heard(() => watches("ada", ["bob"]))).toEqual([]);
+    expect(heard(() => watches("cleo", ["u-self"]))).toEqual([]);
+    toggleShare();
+    await until(() => expect(useVoice.getState().localScreen).toBeTruthy());
+
+    expect(heard(() => watches("ada", ["bob", "u-self"]))).toEqual([
+      "viewerJoin",
+    ]);
+    expect(heard(() => watches("ada", ["u-self"]))).toEqual([]);
+    expect(heard(() => watches("u-self", ["bob"]))).toEqual([]);
+    expect(heard(() => watches("ada", []))).toEqual(["viewerLeave"]);
+    // One sound for several at once.
+    expect(
+      heard(() => {
+        watches("ada", ["u-self"]);
+        watches("bob", ["u-self"]);
+      }),
+    ).toEqual(["viewerJoin"]);
+    // Deafened, neither starts nor stops are heard.
+    toggleDeafen();
+    expect(heard(() => watches("cleo", []))).toEqual([]);
+    toggleDeafen();
+
+    // The gateway comes back: its replay, and who is back after me.
+    expect(
+      heard(() => {
+        emitReady();
+        emitSig({ ...base, t: "j", u: "ada", replay: true });
+        watches("ada", ["u-self"], true);
+        emitSig({ ...base, t: "j", u: "u-self" });
+      }),
+    ).toEqual([]);
+    expect(
+      heard(() => {
+        emitSig({ ...base, t: "j", u: "bob" });
+        watches("bob", ["u-self"]);
+      }),
+    ).toEqual(["joinOther"]);
+
+    // Leaving the call ends the watch too; its own cue comes last and wins.
+    expect(heard(() => emitSig({ ...base, t: "l", u: "bob" }))).toEqual([
+      "viewerLeave",
+      "leaveOther",
+    ]);
+
+    // The Live ends: the watches ending with it are no news.
+    toggleShare();
+    expect(heard(() => watches("ada", []))).toEqual([]);
+  });
+
   it("says nothing for a Live called off in the picker", async () => {
     const picker = deferred();
     const { peers } = install({ gateDisplay: () => picker.promise });
@@ -993,6 +1078,60 @@ describe("voice session", () => {
       { op: "sig", t: "w", s: "srv", c: "voice", o: "ada", k: "s", on: true },
       { op: "sig", t: "w", s: "srv", c: "voice", o: "bob", k: "s", on: true },
     ]);
+  });
+
+  it("GEL-180: hides cameras at the media server, again on every new seat, and tells nobody else", async () => {
+    useUserVolumes.getState().setCameraHidden("ada", true);
+    const f = install({ hidesCameras: true });
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    f.emitSig({ op: "sig", t: "j", s: "srv", c: "voice", u: "u-self" });
+    const cameras = () =>
+      f.mediaSent
+        .filter((frame) => frame.op === "w" && frame.k === "v")
+        .map((frame) => "on" in frame && [frame.u, frame.on]);
+    const connected = () =>
+      until(() => expect(useVoice.getState().connection).toBe("connected"));
+    await connected();
+    // Before anything else on the seat, so her camera never arrives.
+    expect(f.mediaSent.slice(0, 2).map((frame) => frame.op)).toEqual([
+      "j",
+      "w",
+    ]);
+    expect(cameras()).toEqual([["ada", false]]);
+
+    useUserVolumes.getState().setCameraHidden("bob", true);
+    useUserVolumes.getState().setVolume("bob", 0.5);
+    useUserVolumes.getState().reset("ada");
+    expect(cameras()).toEqual([
+      ["ada", false],
+      ["bob", false],
+      ["ada", true],
+    ]);
+
+    f.mediaSent.length = 0;
+    f.closeMedia();
+    // Without a seat nothing is sent; the new one hears what holds then.
+    useUserVolumes.getState().setCameraHidden("cleo", true);
+    expect(f.mediaSent).toEqual([]);
+    await until(() => expect(f.mediaSent.length).toBeGreaterThan(0));
+    await connected();
+    expect(cameras()).toEqual([
+      ["bob", false],
+      ["cleo", false],
+    ]);
+    expect(
+      f.sent.filter((frame) => frame.op === "sig" && frame.t === "w"),
+    ).toEqual([]);
+  });
+
+  // remove in v0.26.
+  it("GEL-180: sends no hidden camera to a v0.24 media server, which refuses it", async () => {
+    useUserVolumes.getState().setCameraHidden("ada", true);
+    const f = install();
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    await until(() => expect(useVoice.getState().connection).toBe("connected"));
+    useUserVolumes.getState().setCameraHidden("bob", true);
+    expect(f.mediaSent.filter((frame) => frame.op === "w")).toEqual([]);
   });
 
   it("toggleSourceWatch tells the gateway, also without media watches", () => {
@@ -1544,6 +1683,37 @@ describe("voice session", () => {
     ]);
   });
 
+  // GEL-162, GEL-205: the refusal is about the status or a seat in the
+  // room view, not the call.
+  it.each(["voice_status", "voice_seat"])(
+    "goes on joining when the gateway refuses a %s",
+    (r) => {
+      const { emitErr, errors } = install();
+      joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+      emitErr({ op: "err", e: "rate_limited", r, s: "srv", c: "voice" });
+      emitErr({ op: "err", e: "forbidden", r, s: "srv", c: "voice" });
+      expect(useVoice.getState().status).toBe("joined");
+      expect(errors).toEqual([]);
+    },
+  );
+
+  // GEL-158: the channel filled up while the join was on its way.
+  it("ends a join the gateway refuses for a full channel, saying so", () => {
+    const { emitErr, errors } = install();
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    emitErr({
+      op: "err",
+      e: "forbidden",
+      r: "channel_full",
+      s: "srv",
+      c: "voice",
+    });
+    expect(useVoice.getState().status).toBe("idle");
+    expect(errors.map((error) => apiErrorMessage(error as ApiError))).toEqual([
+      "Dieser Kanal ist voll.",
+    ]);
+  });
+
   it("drops users who left while the socket was down", () => {
     const { emitSig, emitReady } = install();
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
@@ -2091,10 +2261,20 @@ describe("voice session", () => {
       // The call bar tells a held-back microphone from a broken one.
       expect(useVoice.getState().mic).toBe("ptt-idle");
       const before = sent.length;
+      // Its cues: on an open microphone, and at the release itself.
+      const cues: [string, boolean | undefined][] = [];
+      vi.spyOn(callSounds, "playCallSound").mockImplementation((cue) => {
+        cues.push([cue, peers[0]?.audio?.enabled]);
+      });
+      key("keydown");
       key("keydown");
       expect(peers[0]?.audio?.enabled).toBe(true);
       expect(useVoice.getState().mic).toBe("live");
       key("keyup");
+      expect(cues).toEqual([
+        ["pttOn", true],
+        ["pttOff", true],
+      ]);
       // The release delay keeps the end of a word.
       expect(peers[0]?.audio?.enabled).toBe(true);
       vi.advanceTimersByTime(100);
@@ -2105,11 +2285,23 @@ describe("voice session", () => {
       expect(peers[0]?.audio?.enabled).toBe(false);
       key("keyup");
       toggleMute();
+      expect(cues.slice(2).map(([cue]) => cue)).toEqual([
+        "muteSelf",
+        "unmuteSelf",
+      ]);
       // The key is the user's alone: no mute flag for the others.
       expect(sent.slice(before)).toEqual([
         { op: "sig", t: "m", s: "srv", c: "voice", on: true },
         { op: "sig", t: "m", s: "srv", c: "voice", on: false },
       ]);
+      // A running microphone test keeps the key closed and silent.
+      const heard = cues.length;
+      const endTest = muteForMicrophoneTest();
+      key("keydown");
+      expect(peers[0]?.audio?.enabled).toBe(false);
+      key("keyup");
+      endTest();
+      expect(cues).toHaveLength(heard);
       // Back to voice activity: the microphone sends again.
       useMediaSettings.getState().patch({ voiceInput: "activity" });
       expect(peers[0]?.audio?.enabled).toBe(true);
@@ -6038,6 +6230,44 @@ describe("GEL-145: a moderator in the call", () => {
     });
   });
 
+  it("idle: joins the AFK channel muted and says why; leaving it ends the mute (GEL-198)", async () => {
+    queryClient.setQueryData(
+      serverKeys.detail("u-self", scopeGeneration(), "srv"),
+      {
+        id: "srv",
+        role: "owner",
+        permissions: [],
+        afk_channel_id: "pause",
+        channels: [{ id: "pause", name: "Pause" }],
+      } as unknown as ServerDetail,
+    );
+    const f = install();
+    joinVoice(LOUNGE);
+    f.emitSig(self({}));
+    await until(() => expect(f.peers[0]?.sender("a")).toBeTruthy());
+
+    f.emitAccount({ op: "vr", s: "srv", c: "voice", to: "pause", r: "afk" });
+
+    expect(toasts()).toEqual([
+      "Du wurdest wegen Inaktivität in Pause verschoben.",
+    ]);
+    const { muted, channelId } = useVoice.getState();
+    expect({ muted, channelId }).toEqual({ muted: true, channelId: "pause" });
+    toggleMute();
+    expect(useVoice.getState().muted).toBe(true);
+
+    // Beside "Hierher wechseln" the choice for the next channel changes.
+    const start = () => useMediaSettings.getState().joinMuted;
+    expect(start()).toBe(false);
+    toggleStartMute();
+    expect(start()).toBe(true);
+    toggleStartMute();
+    expect([start(), useVoice.getState().muted]).toEqual([false, true]);
+
+    joinVoice(LOUNGE);
+    expect(useVoice.getState().muted).toBe(false);
+  });
+
   it("leaves a call elsewhere alone", () => {
     const f = install();
     joinVoice(LOUNGE);
@@ -6198,6 +6428,40 @@ describe("what the call's server allows (GEL-84)", () => {
     expect(useVoice.getState().camera).toBe(true);
   });
 
+  // GEL-158: the channel's audio quality, also when it changes in the call.
+  it("sends the microphone at the channel's audio quality", async () => {
+    const quality = (audio_quality: ChannelAudioQuality) =>
+      queryClient.setQueryData(
+        serverKeys.detail("u-self", scopeGeneration(), "srv"),
+        {
+          id: "srv",
+          role: "member",
+          permissions: ALL,
+          channels: [{ id: "voice", audio_quality }],
+        } as unknown as ServerDetail,
+      );
+    held = ALL;
+    quality("high");
+    const f = install();
+    const codec = () =>
+      f.mediaSent.filter((frame) => frame.op === "produce").length;
+    const cap = () =>
+      f.peers[0]?.sender("a")?.getParameters?.().encodings[0]?.maxBitrate;
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    await until(() => expect(cap()).toBe(192_000));
+
+    quality("music");
+    await until(() => expect(cap()).toBe(256_000));
+    await until(() => expect(codec()).toBe(2));
+
+    // Economy mode caps lower, whatever the channel allows.
+    useMediaSettings.getState().patch({ economyMode: true });
+    await until(() => expect(cap()).toBe(64_000));
+    quality("high");
+    await vi.advanceTimersByTimeAsync(QUIET_MS);
+    expect(cap()).toBe(64_000);
+  });
+
   // GEL-92: the voice channel lets only some roles speak; the ticket allows
   // the microphone only to them, as the server mints it.
   it("follows the channel's speakers as it follows speak: muted without the role, a new seat when it comes", async () => {
@@ -6240,5 +6504,158 @@ describe("what the call's server allows (GEL-84)", () => {
     speakIn([]);
     expect(useVoice.getState().muted).toBe(true);
     expect(f.peers[1]?.sender("a")).toBeUndefined();
+  });
+});
+
+describe("GEL-170: checking the microphone and the camera before others do", () => {
+  const VOICE = { serverId: "srv", channelId: "voice", channelName: "Lounge" };
+  const self = (sig: Partial<SigEvent>): SigEvent => ({
+    op: "sig",
+    t: "j",
+    s: "srv",
+    c: "voice",
+    u: "u-self",
+    ...sig,
+  });
+  /** The mute flags the gateway was told, in order. */
+  const mutes = (sent: ClientFrame[]) =>
+    sent.flatMap((frame) =>
+      frame.op === "sig" && frame.t === "m" && "on" in frame ? [frame.on] : [],
+    );
+  const published = (sent: ClientFrame[]) =>
+    sent.flatMap((frame) =>
+      frame.op === "sig" && frame.t === "p" && "k" in frame ? [frame.k] : [],
+    );
+  const heard = () =>
+    voiceOf(useVoiceRoster.getState().byServer, "srv", "u-self")?.muted;
+
+  afterEach(() => {
+    resetVoiceForTests();
+    resetVoiceRoster();
+    resetMediaSettingsForTests();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  async function call(opts?: Parameters<typeof install>[0]) {
+    const f = install(opts);
+    joinVoice(VOICE);
+    f.emitSig(self({}));
+    await until(() => expect(f.peers[0]?.audio).toBeTruthy());
+    return f;
+  }
+
+  it("a microphone test mutes the user for the others, and its end opens the microphone again", async () => {
+    const f = await call();
+    const end = muteForMicrophoneTest();
+    expect(mutes(f.sent)).toEqual([true]);
+    expect(heard()).toBe(true);
+    expect(f.peers[0]?.audio?.enabled).toBe(false);
+    // The mute button and shortcut do not open it; the choice is untouched.
+    toggleMute();
+    expect(useVoice.getState()).toMatchObject({
+      muted: false,
+      testMuted: true,
+    });
+    expect(useMediaSettings.getState().joinMuted).toBe(false);
+
+    end();
+    end();
+    expect(mutes(f.sent)).toEqual([true, false]);
+    expect(heard()).toBe(false);
+    expect(f.peers[0]?.audio?.enabled).toBe(true);
+  });
+
+  it("a test over a closed microphone tells the others nothing and leaves it closed", async () => {
+    const f = await call();
+    toggleMute();
+    muteForMicrophoneTest()();
+    expect(mutes(f.sent)).toEqual([true]);
+    expect(useVoice.getState()).toMatchObject({
+      muted: true,
+      testMuted: false,
+    });
+    expect(f.peers[0]?.audio?.enabled).toBe(false);
+  });
+
+  it("a moderator's mute that comes during the test outlasts it", async () => {
+    const f = await call();
+    const end = muteForMicrophoneTest();
+    f.emitSig(self({ t: "sm", on: true }));
+    end();
+    expect(useVoice.getState()).toMatchObject({
+      modMuted: true,
+      testMuted: false,
+    });
+    expect(f.peers.at(-1)?.sender("a")).toBeUndefined();
+  });
+
+  it("push-to-talk sends nothing while the test runs", async () => {
+    useMediaSettings.getState().patch({ voiceInput: "ptt", pttKey: "F13" });
+    const f = await call();
+    const end = muteForMicrophoneTest();
+    usePushToTalk.setState({ open: true });
+    applyLocalAudio();
+    expect(f.peers[0]?.audio?.enabled).toBe(false);
+    end();
+    expect(f.peers[0]?.audio?.enabled).toBe(true);
+  });
+
+  it("a call joined during a test starts closed and opens with its end", async () => {
+    const end = muteForMicrophoneTest();
+    const f = await call();
+    expect(mutes(f.sent)).toEqual([true]);
+    expect(f.peers[0]?.audio?.enabled).toBe(false);
+    end();
+    expect(mutes(f.sent)).toEqual([true, false]);
+    expect(f.peers[0]?.audio?.enabled).toBe(true);
+  });
+
+  it("the camera button asks first; the confirmed picture goes on air without a second capture", async () => {
+    const f = await call();
+    pressCamera();
+    expect(useVoice.getState()).toMatchObject({
+      cameraPreview: true,
+      camera: false,
+    });
+    expect(published(f.sent)).not.toContain("v");
+    expect(f.getUserMediaCalls()).toBe(1);
+
+    const previewed = fakeVideoStream("previewed");
+    turnCameraOn(previewed);
+    expect(useVoice.getState()).toMatchObject({
+      cameraPreview: false,
+      camera: true,
+    });
+    await until(() => expect(published(f.sent)).toContain("v"));
+    expect(f.peers[0]?.sender("v")?.track).toBe(previewed.getVideoTracks()[0]);
+    expect(f.getUserMediaCalls()).toBe(1);
+
+    // Off needs no question.
+    pressCamera();
+    expect(useVoice.getState()).toMatchObject({
+      cameraPreview: false,
+      camera: false,
+    });
+    expect(streamStopped(previewed)).toBe(true);
+  });
+
+  it("with the preview switched off the camera button turns the camera on", async () => {
+    useMediaSettings.getState().patch({ cameraPreview: false });
+    const f = await call();
+    pressCamera();
+    expect(useVoice.getState().cameraPreview).toBe(false);
+    await until(() => expect(published(f.sent)).toContain("v"));
+  });
+
+  it("a call that ends closes the question, and a late answer releases the camera", async () => {
+    await call();
+    pressCamera();
+    leaveVoice();
+    expect(useVoice.getState().cameraPreview).toBe(false);
+    const late = fakeVideoStream("late");
+    turnCameraOn(late);
+    expect(streamStopped(late)).toBe(true);
+    expect(useVoice.getState().camera).toBe(false);
   });
 });

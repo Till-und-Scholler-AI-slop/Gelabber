@@ -5,7 +5,13 @@
 
 import { create } from "zustand";
 
-import type { SigEvent, VoiceEntry } from "../ws/protocol.ts";
+import { serverNow } from "../api/client.ts";
+import type {
+  CallEntry,
+  SigEvent,
+  VoiceEntry,
+  VoiceStatusFrame,
+} from "../ws/protocol.ts";
 
 export type VoiceFlags = {
   channelId: string;
@@ -15,6 +21,10 @@ export type VoiceFlags = {
    * choice is `muted` and `deafened`. Absent: no. */
   modMuted?: boolean;
   modDeafened?: boolean;
+  /** Their camera is on (GEL-165). Absent: no. */
+  camera?: boolean;
+  /** Their seat in the room view, from 0 (GEL-205). Absent: none. */
+  seat?: number;
 };
 
 type FlagPatch = Partial<Omit<VoiceFlags, "channelId">>;
@@ -24,7 +34,9 @@ const sameFlags = (a: VoiceFlags, b: VoiceFlags) =>
   a.muted === b.muted &&
   a.deafened === b.deafened &&
   (a.modMuted ?? false) === (b.modMuted ?? false) &&
-  (a.modDeafened ?? false) === (b.modDeafened ?? false);
+  (a.modDeafened ?? false) === (b.modDeafened ?? false) &&
+  (a.camera ?? false) === (b.camera ?? false) &&
+  a.seat === b.seat;
 
 export type LiveKind = "s";
 /** What one person is live with. */
@@ -48,6 +60,20 @@ export const VOICE_ICON_SLOT_PX = 32;
 /** channelId → watcherId → the owners whose Live they watch there. */
 export type ChannelWatches = Record<string, Record<string, readonly string[]>>;
 
+/** The call in an occupied voice channel (GEL-162). */
+export type VoiceCall = {
+  /** When it began, on the server's clock; `null` when the server does not
+   * know. */
+  since: number | null;
+  /** The same moment on this device's clock, fixed when the call was first
+   * heard of, so the duration runs evenly. */
+  startedAt: number | null;
+  status: string | null;
+};
+
+/** channelId → its call, of the occupied channels. */
+export type ServerCalls = Readonly<Record<string, VoiceCall>>;
+
 type RosterState = {
   byServer: Record<string, Record<string, VoiceFlags>>;
   live: Record<string, LiveMap>;
@@ -55,13 +81,49 @@ type RosterState = {
    * there (`sig t:"w"`). Per channel: the gateway sends each room's set,
    * and one person's seats can sit in two rooms. */
   watches: Record<string, ChannelWatches>;
+  /** serverId → its calls. A v0.24 server sends none and has no entry here
+   * (remove in v0.26). */
+  calls: Record<string, ServerCalls>;
 };
 
 export const useVoiceRoster = create<RosterState>(() => ({
   byServer: {},
   live: {},
   watches: {},
+  calls: {},
 }));
+
+/** `calls` of `serverId` without those of channels nobody is in: a call ends
+ * with its last person. */
+function ongoing(
+  calls: Record<string, ServerCalls>,
+  serverId: string,
+  occupancy: Record<string, VoiceFlags>,
+): Record<string, ServerCalls> {
+  const current = calls[serverId];
+  if (!current) return calls;
+  const occupied = new Set(
+    Object.values(occupancy).map((flags) => flags.channelId),
+  );
+  const kept = Object.entries(current).filter(([id]) => occupied.has(id));
+  return kept.length === Object.keys(current).length
+    ? calls
+    : { ...calls, [serverId]: Object.fromEntries(kept) };
+}
+
+function callOf(entry: CallEntry, before: VoiceCall | undefined): VoiceCall {
+  const since = entry.since ?? null;
+  return {
+    since,
+    startedAt:
+      since === null
+        ? null
+        : before?.since === since
+          ? before.startedAt
+          : since + Date.now() - serverNow(),
+    status: entry.status ?? null,
+  };
+}
 
 export function applyVoiceJoin(
   serverId: string,
@@ -78,16 +140,20 @@ export function applyVoiceJoin(
       deafened: flags?.deafened ?? prev?.deafened ?? false,
       modMuted: flags?.modMuted ?? prev?.modMuted ?? false,
       modDeafened: flags?.modDeafened ?? prev?.modDeafened ?? false,
+      // A camera belongs to the channel it was published in.
+      camera: prev?.channelId === channelId && prev.camera === true,
+      // And so does a seat.
+      seat:
+        flags?.seat ?? (prev?.channelId === channelId ? prev.seat : undefined),
     };
     if (prev && sameFlags(prev, next)) {
       return state;
     }
+    const occupancy = { ...current, [userId]: next };
     return {
       ...state,
-      byServer: {
-        ...state.byServer,
-        [serverId]: { ...current, [userId]: next },
-      },
+      byServer: { ...state.byServer, [serverId]: occupancy },
+      calls: ongoing(state.calls, serverId, occupancy),
     };
   });
 }
@@ -143,6 +209,7 @@ export function applyVoiceLeave(
       watches: watchesChanged
         ? { ...state.watches, [serverId]: nextWatches }
         : state.watches,
+      calls: ongoing(state.calls, serverId, nextOccupancy),
     };
   });
 }
@@ -209,6 +276,18 @@ export function applyVoiceDeafen(
     deafened,
     ...(deafened ? { muted: true } : {}),
   });
+}
+
+/** What belongs to `channelId`, a camera or a seat, changed; in a channel
+ * they are not shown in it changes nothing. */
+function patchInChannel(
+  serverId: string,
+  channelId: string,
+  userId: string,
+  patch: Pick<FlagPatch, "camera" | "seat">,
+): void {
+  const flags = voiceOf(useVoiceRoster.getState().byServer, serverId, userId);
+  if (flags?.channelId === channelId) patchFlags(serverId, userId, patch);
 }
 
 export function applyLiveStart(
@@ -310,16 +389,26 @@ function byLiveStart(a: VoiceEntry, b: VoiceEntry): number {
   return a.u < b.u ? -1 : a.u > b.u ? 1 : 0;
 }
 
-export function applyVoiceSnap(serverId: string, entries: VoiceEntry[]): void {
+export function applyVoiceSnap(
+  serverId: string,
+  entries: VoiceEntry[],
+  calls?: CallEntry[],
+): void {
+  const before = useVoiceRoster.getState().byServer[serverId];
   const next: Record<string, VoiceFlags> = {};
   const live: Record<string, LivePeople> = {};
   for (const entry of entries) {
+    const seat = before?.[entry.u];
     next[entry.u] = {
       channelId: entry.c,
       muted: entry.m === true,
       deafened: entry.d === true,
       modMuted: entry.sm === true,
       modDeafened: entry.sd === true,
+      // A v0.24 server leaves `v` out: what its `p` and `u` frames said
+      // stays (remove in v0.26).
+      camera: entry.v ?? (seat?.channelId === entry.c && seat.camera === true),
+      seat: entry.seat,
     };
   }
   // `live` keeps the order people went live in, not the snapshot's.
@@ -338,17 +427,43 @@ export function applyVoiceSnap(serverId: string, entries: VoiceEntry[]): void {
       }
       if (Object.keys(kept).length > 0) watches[channel] = kept;
     }
+    const { [serverId]: before, ...otherCalls } = state.calls;
     return {
       byServer: { ...state.byServer, [serverId]: next },
       live: { ...state.live, [serverId]: live },
       watches: { ...state.watches, [serverId]: watches },
+      calls: calls
+        ? {
+            ...otherCalls,
+            [serverId]: Object.fromEntries(
+              calls.map((entry) => [entry.c, callOf(entry, before?.[entry.c])]),
+            ),
+          }
+        : otherCalls,
+    };
+  });
+}
+
+/** The status of a channel's call changed (GEL-162). */
+export function applyVoiceStatus(frame: VoiceStatusFrame): void {
+  useVoiceRoster.setState((state) => {
+    const current = state.calls[frame.s];
+    const call = current?.[frame.c] ?? { since: null, startedAt: null };
+    return {
+      calls: {
+        ...state.calls,
+        [frame.s]: {
+          ...current,
+          [frame.c]: { ...call, status: frame.text ?? null },
+        },
+      },
     };
   });
 }
 
 export function applyVoiceSig(event: SigEvent): void {
   if (event.t === "r") {
-    applyVoiceSnap(event.s, event.snap ?? []);
+    applyVoiceSnap(event.s, event.snap ?? [], event.calls);
     return;
   }
   const userId = event.u;
@@ -361,6 +476,7 @@ export function applyVoiceSig(event: SigEvent): void {
         deafened: event.d,
         modMuted: event.sm === true,
         modDeafened: event.sd === true,
+        seat: event.seat,
       });
       return;
     case "l":
@@ -380,9 +496,16 @@ export function applyVoiceSig(event: SigEvent): void {
       return;
     case "p":
       if (event.k === "s") applyLiveStart(event.s, channelId, userId, event.k);
+      if (event.k === "v")
+        patchInChannel(event.s, channelId, userId, { camera: true });
       return;
     case "u":
       if (event.k === "s") applyLiveEnd(event.s, channelId, userId, event.k);
+      if (event.k === "v")
+        patchInChannel(event.s, channelId, userId, { camera: false });
+      return;
+    case "seat":
+      patchInChannel(event.s, channelId, userId, { seat: event.seat });
       return;
     case "w":
       applyVoiceWatches(event.s, channelId, userId, event.w ?? []);
@@ -424,10 +547,11 @@ export function forgetVoiceServer(serverId: string): void {
       byServer: without(state.byServer),
       live: without(state.live),
       watches: without(state.watches),
+      calls: without(state.calls),
     };
   });
 }
 
 export function resetVoiceRoster(): void {
-  useVoiceRoster.setState({ byServer: {}, live: {}, watches: {} });
+  useVoiceRoster.setState({ byServer: {}, live: {}, watches: {}, calls: {} });
 }

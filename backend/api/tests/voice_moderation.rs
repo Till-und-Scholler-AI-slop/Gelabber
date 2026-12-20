@@ -18,16 +18,16 @@ use common::{Client, redis_url};
 
 /// The owner Ada with the members Bob and Cara, and the server's voice
 /// channel "Lounge" and text channel.
-struct Team {
-    ada: Client,
-    bob: Client,
-    cara: Client,
-    sid: Uuid,
-    lounge: Uuid,
-    text: Uuid,
+pub(crate) struct Team {
+    pub ada: Client,
+    pub bob: Client,
+    pub cara: Client,
+    pub sid: Uuid,
+    pub lounge: Uuid,
+    pub text: Uuid,
 }
 
-async fn register(pool: &PgPool, name: &str) -> Client {
+pub async fn register(pool: &PgPool, name: &str) -> Client {
     let mut client = Client::new(pool.clone());
     client.bootstrap().await;
     let res = client
@@ -37,11 +37,11 @@ async fn register(pool: &PgPool, name: &str) -> Client {
     client
 }
 
-fn id(value: &Value) -> Uuid {
+pub fn id(value: &Value) -> Uuid {
     value.as_str().unwrap().parse().unwrap()
 }
 
-async fn voice_channel(ada: &mut Client, sid: Uuid, body: Value) -> Uuid {
+pub(crate) async fn voice_channel(ada: &mut Client, sid: Uuid, body: Value) -> Uuid {
     let res = ada
         .send(
             Method::POST,
@@ -53,7 +53,7 @@ async fn voice_channel(ada: &mut Client, sid: Uuid, body: Value) -> Uuid {
     id(&res.body["id"])
 }
 
-async fn team(pool: &PgPool) -> Team {
+pub(crate) async fn team(pool: &PgPool) -> Team {
     let mut ada = register(pool, "ada").await;
     let mut bob = register(pool, "bob").await;
     let mut cara = register(pool, "cara").await;
@@ -91,7 +91,7 @@ async fn team(pool: &PgPool) -> Team {
 
 /// Sends a join and waits for the socket's own join event, which comes
 /// after the frames the join answers the socket with.
-async fn join(ws: &mut Ws, client: &Client, sid: Uuid, room: Uuid) -> Value {
+pub(crate) async fn join(ws: &mut Ws, client: &Client, sid: Uuid, room: Uuid) -> Value {
     send(ws, json!({"op": "sig", "t": "j", "s": sid, "c": room})).await;
     until(ws, |f| {
         f["op"] == "sig" && f["t"] == "j" && f["u"] == client.user_id() && f["c"] == json!(room)
@@ -99,13 +99,13 @@ async fn join(ws: &mut Ws, client: &Client, sid: Uuid, room: Uuid) -> Value {
     .await
 }
 
-async fn seated(addr: SocketAddr, client: &Client, sid: Uuid, room: Uuid) -> Ws {
+pub(crate) async fn seated(addr: SocketAddr, client: &Client, sid: Uuid, room: Uuid) -> Ws {
     let mut ws = connect(addr, client).await;
     join(&mut ws, client, sid, room).await;
     ws
 }
 
-async fn voice(client: &mut Client, sid: Uuid, action: &str, body: Value) -> common::Response {
+pub async fn voice(client: &mut Client, sid: Uuid, action: &str, body: Value) -> common::Response {
     client
         .send(
             Method::POST,
@@ -126,7 +126,7 @@ async fn destinations(client: &mut Client, sid: Uuid, user: &str) -> common::Res
 }
 
 /// The newest entries of the server's audit log: action, user, target.
-async fn audit(client: &mut Client, sid: Uuid) -> Vec<(String, Value, Value)> {
+pub async fn audit(client: &mut Client, sid: Uuid) -> Vec<(String, Value, Value)> {
     let res = client
         .send(Method::GET, &format!("/api/servers/{sid}/audit"), None)
         .await;
@@ -146,7 +146,7 @@ async fn audit(client: &mut Client, sid: Uuid) -> Vec<(String, Value, Value)> {
 }
 
 /// The claim of a media ticket `client` gets for `room` now.
-async fn ticket(client: &mut Client, room: Uuid) -> Value {
+pub async fn ticket(client: &mut Client, room: Uuid) -> Value {
     let res = client
         .send(
             Method::POST,
@@ -168,7 +168,7 @@ async fn ticket(client: &mut Client, room: Uuid) -> Value {
     serde_json::from_str(&raw).unwrap()
 }
 
-fn sig<'a>(t: &'a str, user: &'a str) -> impl Fn(&Value) -> bool + 'a {
+pub fn sig<'a>(t: &'a str, user: &'a str) -> impl Fn(&Value) -> bool + 'a {
     move |f| f["op"] == "sig" && f["t"] == t && f["u"] == user
 }
 
@@ -496,4 +496,94 @@ async fn a_moderator_moves_a_member_to_a_channel_they_may_join(pool: PgPool) {
         moves,
         [("member.voice_move".to_owned(), json!(bob_id), json!(stage))]
     );
+}
+
+/// Sends a join to `room` and returns the answer: the own join event or the
+/// refusal.
+async fn try_join(ws: &mut Ws, client: &Client, sid: Uuid, room: Uuid) -> Value {
+    send(ws, json!({"op": "sig", "t": "j", "s": sid, "c": room})).await;
+    until(ws, |f| {
+        f["op"] == "err"
+            || (f["op"] == "sig"
+                && f["t"] == "j"
+                && f["u"] == client.user_id()
+                && f["c"] == json!(room))
+    })
+    .await
+}
+
+/// GEL-158: the user limit holds for members, not for whoever moderates nor
+/// for whom they move in.
+#[sqlx::test]
+async fn a_full_channel_takes_moderators_and_whom_they_move(pool: PgPool) {
+    let Team {
+        mut ada,
+        mut bob,
+        mut cara,
+        sid,
+        lounge,
+        ..
+    } = team(&pool).await;
+    let stage = voice_channel(&mut ada, sid, json!({"name": "Bühne", "kind": "voice"})).await;
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/channels/{stage}"),
+            Some(json!({"user_limit": 1})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let (addr, _state) = common::serve_ws(pool).await;
+    let _bob_ws = seated(addr, &bob, sid, stage).await;
+    let mut cara_ws = seated(addr, &cara, sid, lounge).await;
+
+    let refused = try_join(&mut cara_ws, &cara, sid, stage).await;
+    assert_eq!(
+        refused,
+        json!({"op": "err", "e": "forbidden", "r": "channel_full", "s": sid, "c": stage})
+    );
+    // Nor straight to the media service; Bob, who is in, gets his ticket.
+    let path = format!("/api/channels/{stage}/media-ticket");
+    let res = cara.send(Method::POST, &path, None).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    assert_eq!(res.body["error"], "forbidden");
+    assert_eq!(res.body["reason"], "channel_full");
+    ticket(&mut bob, stage).await;
+
+    // The owner may join, and move Cara in.
+    ticket(&mut ada, stage).await;
+    let _ada_ws = seated(addr, &ada, sid, stage).await;
+    let res = voice(
+        &mut ada,
+        sid,
+        "move",
+        json!({"user_id": cara.user_id(), "channel_id": stage}),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    until(&mut cara_ws, |f| f["op"] == "vr").await;
+    ticket(&mut cara, stage).await;
+    let joined = try_join(&mut cara_ws, &cara, sid, stage).await;
+    assert_eq!(joined["t"], "j", "{joined}");
+
+    // With `moderate_members` a member passes it by themselves.
+    send(
+        &mut cara_ws,
+        json!({"op": "sig", "t": "l", "s": sid, "c": stage}),
+    )
+    .await;
+    let refused = try_join(&mut cara_ws, &cara, sid, stage).await;
+    assert_eq!(refused["r"], "channel_full", "{refused}");
+    let res = ada
+        .send(
+            Method::PATCH,
+            &format!("/api/servers/{sid}"),
+            Some(
+                json!({"member_permissions": ["view_channels", "join_voice", "moderate_members"]}),
+            ),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let joined = try_join(&mut cara_ws, &cara, sid, stage).await;
+    assert_eq!(joined["t"], "j", "{joined}");
 }

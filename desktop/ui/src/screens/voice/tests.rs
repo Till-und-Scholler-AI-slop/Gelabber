@@ -71,6 +71,8 @@ fn state() -> State {
         deafened: false,
         moderator_muted: false,
         moderator_deafened: false,
+        camera: false,
+        seat: None,
     };
     s.voice
         .insert(SERVER, [(JONAS, seat(false)), (MIRA, seat(true))].into());
@@ -123,6 +125,18 @@ fn outside_the_room() {
     assert!(empty.occupants.is_empty());
 }
 
+/// GEL-165: the own camera in the channel list is the call's, ahead of the
+/// gateway's word.
+#[test]
+fn the_own_seat_has_the_calls_camera() {
+    for camera in [true, false] {
+        let call = CallState { camera, ..joined() };
+        let seats = session::occupants(&state(), &call, SERVER, SOFA, true);
+        let on: Vec<_> = seats.iter().map(|(u, o)| (*u, o.camera)).collect();
+        assert_eq!(on, [(JONAS, false), (LENA, camera), (MIRA, false)]);
+    }
+}
+
 #[test]
 fn inside_the_room() {
     let call = joined();
@@ -170,7 +184,7 @@ fn pictures_of_the_call() {
     assert_eq!(
         super::summary::stage_facts(
             room.occupants.len(),
-            room.cameras.len(),
+            room.running_cameras(),
             room.occupants.iter().filter(|p| p.live).count(),
         ),
         "3 im Kanal · 1 Live"
@@ -266,13 +280,30 @@ mod drawn;
 #[path = "tests_rights.rs"]
 mod rights;
 
+// What each person leaves out of the stage for themselves, and the stage in
+// full screen (GEL-180).
+#[path = "tests_stage_options.rs"]
+mod stage_options;
+
 // "Hierher holen" before a join (GEL-304).
 #[path = "tests_move.rs"]
 mod moving;
 
+// The question before joining a channel someone blocked is in (GEL-155).
+#[path = "tests_blocked.rs"]
+mod blocked;
+
 // Disconnect, mute, deafen and move by a moderator (GEL-145).
 #[path = "tests_moderation.rs"]
 mod moderation;
+
+// "Leute holen" and a ring's card (GEL-202).
+#[path = "tests_ring.rs"]
+mod ring;
+
+// GEL-205: the room view.
+#[path = "tests_room_view.rs"]
+mod room_view;
 
 // The floating view off the call's page (GEL-147).
 #[path = "tests_floating.rs"]
@@ -287,3 +318,8 @@ mod live;
 #[cfg(all(feature = "media", target_os = "linux"))]
 #[path = "tests_no_audio.rs"]
 mod no_audio;
+
+// Before others hear and see one: the microphone test and the camera's
+// preview (GEL-170).
+#[path = "tests_before_air.rs"]
+mod before_air;

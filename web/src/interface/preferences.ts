@@ -24,6 +24,8 @@ type Preferences = {
   defaultReaction: string;
   /** ":)" and its like are sent as emoji (GEL-344). */
   emoticons: boolean;
+  /** The channel list names everyone in a busy voice channel too (GEL-165). */
+  participantNames: boolean;
   reducedMotion: boolean;
   spoilers: SpoilerChoice;
   uiScale: UiScale;
@@ -32,6 +34,7 @@ const defaults: Preferences = {
   compactRooms: false,
   defaultReaction: "👍",
   emoticons: false,
+  participantNames: false,
   reducedMotion: false,
   spoilers: "click",
   uiScale: "compact",
@@ -52,6 +55,8 @@ export function parsePreferences(saved: unknown): Preferences {
         ? saved.defaultReaction
         : defaults.defaultReaction,
     emoticons: "emoticons" in saved && saved.emoticons === true,
+    participantNames:
+      "participantNames" in saved && saved.participantNames === true,
     reducedMotion: "reducedMotion" in saved && saved.reducedMotion === true,
     spoilers:
       ("spoilers" in saved &&
@@ -84,6 +89,7 @@ export const useInterfacePreferences = create<
         compactRooms: next.compactRooms ?? current.compactRooms,
         defaultReaction: next.defaultReaction ?? current.defaultReaction,
         emoticons: next.emoticons ?? current.emoticons,
+        participantNames: next.participantNames ?? current.participantNames,
         reducedMotion: next.reducedMotion ?? current.reducedMotion,
         spoilers: next.spoilers ?? current.spoilers,
         uiScale: next.uiScale ?? current.uiScale,

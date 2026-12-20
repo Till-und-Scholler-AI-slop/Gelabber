@@ -1,5 +1,6 @@
 use crate::Client;
-use crate::models::{ClientFrame, SigFrame, SigKind, TrackKind};
+use crate::gateway::GatewayStatus;
+use crate::models::{ClientFrame, RemovalReason, SigFrame, SigKind, TrackKind};
 use crate::store::{Notice, VoiceSelf};
 use uuid::Uuid;
 
@@ -40,9 +41,11 @@ impl Client {
                     on: None,
                     o: None,
                     x: false,
+                    seat: None,
                 });
             }
             let me = this.with_state(|s| s.me().map(|u| u.id));
+            let announced = this.announced_mute(&current);
             this.write(|s| {
                 s.voice_self = VoiceSelf {
                     server: Some(server),
@@ -60,13 +63,15 @@ impl Client {
                         u: Some(me),
                         k: None,
                         on: None,
-                        m: Some(current.muted),
+                        m: Some(announced),
                         d: Some(current.deafened),
                         snap: None,
+                        calls: None,
                         replay: false,
                         sm: held.is_some_and(|o| o.moderator_muted),
                         sd: held.is_some_and(|o| o.moderator_deafened),
                         w: None,
+                        seat: None,
                     });
                 }
             });
@@ -98,11 +103,30 @@ impl Client {
         });
     }
 
+    /// "Beitreten" or "Später" on a ring into `channel` (GEL-202): its
+    /// notice goes here and, through the server, on the account's other
+    /// devices. The caller is not told. Should the request fail, the notice
+    /// there goes by itself after two minutes.
+    pub fn answer_ring(&self, channel: Uuid) {
+        self.write(|s| s.ring_over(channel));
+        let this = self.clone();
+        self.spawn(async move {
+            let _ = this.http().answer_ring(channel).await;
+        });
+    }
+
     /// A moderator took this socket's seat in `channel` (`vr`, GEL-145):
     /// the gateway dropped it already, so it goes here without a leave,
     /// and a notice says so; with `to` the call joins there next. A frame
     /// for a seat this device no longer holds changes nothing.
-    pub(super) fn voice_removed(&self, server: Uuid, channel: Uuid, to: Option<Uuid>) {
+    /// Moved as idle to the AFK channel (GEL-198), the user is away at once.
+    pub(super) fn voice_removed(
+        &self,
+        server: Uuid,
+        channel: Uuid,
+        to: Option<Uuid>,
+        reason: Option<RemovalReason>,
+    ) {
         self.voice_queue(move |this| {
             let named = this.write(|s| {
                 if (s.voice_self.server, s.voice_self.channel) != (Some(server), Some(channel)) {
@@ -121,11 +145,55 @@ impl Client {
             });
             let Some(name) = named else { return };
             this.sync_topics();
+            let idle = reason == Some(RemovalReason::Afk);
+            if idle {
+                let away = this.inner.local.lock().presence.moved_idle();
+                this.send_frame(away);
+            }
             use gelabber_i18n::voice;
             this.notify(Notice::Info(match to {
+                Some(_) if idle => voice::call_moved_idle(&name),
                 Some(_) => voice::moderator_moved_you(&name),
                 None => voice::moderator_disconnected_you(&name),
             }));
+        });
+    }
+
+    /// Sets the status of a voice channel (GEL-162), or clears it with a
+    /// blank one. The server tells everyone, or refuses it (a notice).
+    pub fn set_voice_status(&self, server: Uuid, channel: Uuid, text: &str) {
+        if self.with_state(|s| s.gateway) != GatewayStatus::Open {
+            self.notify(Notice::Info(
+                gelabber_i18n::voice::call_status_refused().into(),
+            ));
+            return;
+        }
+        let text = text.trim();
+        self.send_frame(ClientFrame::VoiceStatus {
+            s: server,
+            c: channel,
+            text: (!text.is_empty()).then(|| text.to_owned()),
+        });
+    }
+
+    /// Moves to a free seat of the room view (GEL-205). The server tells
+    /// everyone in the channel, or refuses it.
+    pub fn take_seat(&self, server: Uuid, channel: Uuid, seat: u8) {
+        if self.with_state(|s| s.gateway) != GatewayStatus::Open {
+            self.notify(Notice::Info(
+                gelabber_i18n::voice::room_seat_refused().into(),
+            ));
+            return;
+        }
+        self.send_frame(ClientFrame::Sig {
+            t: SigKind::Seat,
+            s: server,
+            c: channel,
+            k: None,
+            on: None,
+            o: None,
+            x: false,
+            seat: Some(seat),
         });
     }
 
@@ -143,9 +211,10 @@ impl Client {
             on,
             o: None,
             x: take_over && t == SigKind::J,
+            seat: None,
         };
         self.send_frame(sig(SigKind::J, None));
-        if me.muted {
+        if self.announced_mute(&me) {
             self.send_frame(sig(SigKind::M, Some(true)));
         }
         if me.deafened {
@@ -167,6 +236,7 @@ impl Client {
                 on: None,
                 o: None,
                 x: false,
+                seat: None,
             });
             let me = this.with_state(|st| st.me().map(|u| u.id));
             this.write(|st| {
@@ -186,10 +256,12 @@ impl Client {
                         m: None,
                         d: None,
                         snap: None,
+                        calls: None,
                         replay: false,
                         sm: false,
                         sd: false,
                         w: None,
+                        seat: None,
                     });
                 }
             });
@@ -211,31 +283,13 @@ impl Client {
                 s.voice_self.muted = muted;
                 s.voice_self.deafened = deafened;
             });
-            if let (Some(s), Some(c)) = (current.server, current.channel) {
-                if current.muted != muted {
-                    this.send_frame(ClientFrame::Sig {
-                        t: SigKind::M,
-                        s,
-                        c,
-                        k: None,
-                        on: Some(muted),
-                        o: None,
-                        x: false,
-                    });
-                }
-                if current.deafened != deafened {
-                    this.send_frame(ClientFrame::Sig {
-                        t: SigKind::D,
-                        s,
-                        c,
-                        k: None,
-                        on: Some(deafened),
-                        o: None,
-                        x: false,
-                    });
-                }
-            }
+            this.send_flags(&current);
         });
+    }
+
+    /// The user speaks in the call, or stopped (GEL-198).
+    pub fn set_voice_speaking(&self, on: bool) {
+        self.inner.local.lock().presence.set_speaking(on);
     }
 
     /// Deafen implies mute; undeafen restores the mute from before.
@@ -258,28 +312,55 @@ impl Client {
                 s.voice_self.deafened = deafened;
                 s.voice_self.muted = muted;
             });
-            if let (Some(s), Some(c)) = (current.server, current.channel) {
-                if current.muted != muted {
-                    this.send_frame(ClientFrame::Sig {
-                        t: SigKind::M,
-                        s,
-                        c,
-                        k: None,
-                        on: Some(muted),
-                        o: None,
-                        x: false,
-                    });
-                }
-                this.send_frame(ClientFrame::Sig {
-                    t: SigKind::D,
-                    s,
-                    c,
-                    k: None,
-                    on: Some(deafened),
-                    o: None,
-                    x: false,
-                });
+            this.send_flags(&current);
+        });
+    }
+
+    /// The microphone test holds my seat muted for the others, or lets it
+    /// go (GEL-170). My own choice stays as it is, and holds again after.
+    pub fn set_voice_test_muted(&self, on: bool) {
+        self.voice_queue(move |this| {
+            let seat = this.with_state(|s| s.voice_self);
+            let before = this.announced_mute(&seat);
+            this.inner.local.lock().test_muted = on;
+            let after = this.announced_mute(&seat);
+            if before != after {
+                this.send_flag(&seat, SigKind::M, after);
             }
+        });
+    }
+
+    /// The mute the others are told: my choice, or the microphone test's.
+    fn announced_mute(&self, seat: &VoiceSelf) -> bool {
+        seat.muted || self.inner.local.lock().test_muted
+    }
+
+    /// Tells the gateway which of my seat's flags changed since `before`.
+    fn send_flags(&self, before: &VoiceSelf) {
+        let now = self.with_state(|s| s.voice_self);
+        let muted = self.announced_mute(&now);
+        if self.announced_mute(before) != muted {
+            self.send_flag(&now, SigKind::M, muted);
+        }
+        if before.deafened != now.deafened {
+            self.send_flag(&now, SigKind::D, now.deafened);
+        }
+    }
+
+    /// Nothing without a seat.
+    fn send_flag(&self, seat: &VoiceSelf, t: SigKind, on: bool) {
+        let (Some(s), Some(c)) = (seat.server, seat.channel) else {
+            return;
+        };
+        self.send_frame(ClientFrame::Sig {
+            t,
+            s,
+            c,
+            k: None,
+            on: Some(on),
+            o: None,
+            x: false,
+            seat: None,
         });
     }
 
@@ -298,6 +379,7 @@ impl Client {
                 on: None,
                 o: None,
                 x: false,
+                seat: None,
             });
         });
     }
@@ -323,6 +405,7 @@ impl Client {
                 on: Some(on),
                 o: Some(owner),
                 x: false,
+                seat: None,
             });
         });
     }

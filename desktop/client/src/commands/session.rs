@@ -172,7 +172,8 @@ impl Client {
                 };
                 http.restore_session_cookie(&cookie);
                 if let Err(e) = http.sign_out().await {
-                    tracing::info!("sign-out of another account: {e}");
+                    // Not `e`: what the system said may name the server.
+                    tracing::info!("sign-out of another account: {}", e.code());
                 }
             });
         }

@@ -11,6 +11,7 @@ pub mod files;
 pub mod idle;
 pub mod inhibit;
 pub mod instance;
+pub mod log;
 pub mod notify;
 mod open;
 pub mod paths;
@@ -29,7 +30,7 @@ pub mod update;
 
 #[cfg(test)]
 pub(crate) use open::testing as open_testing;
-pub use open::{open_link, open_url};
+pub use open::{open_folder, open_link, open_url};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -435,6 +436,9 @@ impl Platform {
         }
         if let Some(path) = outcome.navigate {
             app.navigate(&path);
+        }
+        if let Some((server, channel)) = outcome.join {
+            crate::screens::voice::ring::join_soon(ctx, server, channel);
         }
         // A notice waiting for its sender's picture shows when the wait
         // ends, hidden in the tray too.
@@ -1299,7 +1303,7 @@ mod tests {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let tap = sent.clone();
         client.set_frame_tap(Some(Arc::new(move |frame: &ClientFrame| {
-            if let ClientFrame::Presence { st } = frame {
+            if let ClientFrame::Presence { st, .. } = frame {
                 tap.lock().push(*st);
             }
         })));

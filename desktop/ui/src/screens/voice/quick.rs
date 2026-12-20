@@ -335,7 +335,7 @@ fn content(ui: &mut Ui, app: &mut AppCtx, panel: Panel) -> bool {
         Some(Link::All) => {
             crate::screens::settings::open_media(&ctx, crate::screens::settings::MediaTarget::Audio)
         }
-        Some(Link::Test) => super::dialogs::open_mic_test(&ctx),
+        Some(Link::Test) => super::dialogs::open_mic_test(&ctx, app.call),
         None => {}
     }
     link.is_some()

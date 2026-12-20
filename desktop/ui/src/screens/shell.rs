@@ -7,6 +7,7 @@
 pub(crate) mod access;
 mod blocked;
 pub mod blocks;
+pub(crate) mod call_status;
 pub(crate) mod channel_sidebar;
 pub(crate) mod common;
 pub mod connection;
@@ -33,6 +34,7 @@ mod unread_edges;
 pub(crate) mod user_panel;
 pub mod username_prompt;
 pub mod version_notice;
+mod voice_crowd;
 
 use egui::{Key, Modifiers, Rect, Ui, UiBuilder, pos2};
 use gelabber_client::{ChannelKind, OpState, View};
@@ -120,7 +122,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     // The columns: the member list counts where one is beside the page
     // (next to pictures it starts closed, so the voice page says first).
     if let Route::Channel(s, c) = route {
-        let staged = is_voice(app, c) && voice::page::staged(app, s, c);
+        let staged = is_voice(app, c) && voice::page::staged(ui.ctx(), app, s, c);
         layout::set_members_video(ui.ctx(), staged);
     } else if let Route::Server(_) = route {
         layout::set_members_video(ui.ctx(), false);
@@ -980,7 +982,7 @@ mod tests {
         let _config = TempConfig::new("fold-channel-list");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-        wait_for_label(&mut harness, "allgemein");
+        wait_for_label(&mut harness, "musik");
         let ctx = harness.ctx.clone();
         assert!(!layout::collapsed(&ctx));
         harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::ALT, Key::S);

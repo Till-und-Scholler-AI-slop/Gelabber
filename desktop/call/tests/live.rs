@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gelabber_call::{Call, CallStatus, LiveSource, VideoKey};
+use gelabber_call::{Call, CallStatus, LiveSource, MicTestUse, VideoKey};
 use gelabber_client::{Client, GatewayEvent, GatewayStatus, ServerFrame, SigKind, TrackKind};
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -202,7 +202,32 @@ fn lena_joins_sofa_with_jonas_and_mira() {
     let frame = call.frame(VideoKey::camera(jonas)).unwrap();
     eprintln!("Jonas' camera: {}x{}", frame.width, frame.height);
 
-    // Lena's camera: the test pattern, its preview, and the others see it.
+    // Lena's microphone test mutes her for the others, and gives the
+    // microphone back (GEL-170). Fake media has no capture to test, which
+    // ends it as any failure does.
+    let muted_before = published.lock().len();
+    call.start_mic_test(MicTestUse::Dialog);
+    wait(
+        "muted by the test, then not",
+        Duration::from_secs(10),
+        || {
+            published.lock()[muted_before..]
+                .iter()
+                .filter(|(t, _)| *t == SigKind::M)
+                .count()
+                == 2
+        },
+    );
+    assert!(!call.with_state(|s| s.muted || s.test_muted));
+    call.stop_mic_test();
+
+    // Lena's camera: the test pattern, first for her alone.
+    call.preview_camera(true);
+    wait("the camera's preview", Duration::from_secs(10), || {
+        call.frame(VideoKey::CAMERA_PREVIEW).is_some()
+    });
+    assert!(!published.lock().contains(&(SigKind::P, Some(TrackKind::V))));
+    // Then on air, its preview, and the others see it.
     call.set_camera(true);
     wait("own camera preview", Duration::from_secs(10), || {
         call.frame(VideoKey::camera(lena))

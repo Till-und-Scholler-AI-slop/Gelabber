@@ -83,6 +83,8 @@ export function channelRequest(
     roles: readonly Pick<ServerRole, "id">[];
     /** The server's members now. */
     members: readonly Pick<Member, "user_id">[];
+    /** A voice channel's settings that changed (GEL-158). */
+    voice?: Pick<UpdateChannelInput, "user_limit" | "audio_quality"> | null;
   },
 ):
   | { mode: "edit"; id: string; patch: UpdateChannelInput }
@@ -104,7 +106,7 @@ export function channelRequest(
     return {
       mode: "edit",
       id: editing.id,
-      patch: { name: form.name, category_id, ...fields },
+      patch: { name: form.name, category_id, ...fields, ...form.voice },
     };
   return {
     mode: "create",

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   choicesFor,
+  chooseRoom,
   chooseView,
   pinPicture,
   stageViewFor,
@@ -34,6 +35,15 @@ describe("stage view", () => {
     });
   });
 
+  it("keeps the room for after the pictures", () => {
+    chooseRoom(call, true);
+    chooseView(call, "raster");
+    pinPicture(call, "mia-v");
+    expect(choices()).toMatchObject({ view: "fokus", room: true });
+    chooseRoom(call, false);
+    expect(choices()).toMatchObject({ view: "fokus", room: false });
+  });
+
   it("forgets the choices when the call ends", () => {
     useVoice.setState({
       ...IDLE_VOICE,
@@ -43,7 +53,12 @@ describe("stage view", () => {
     });
     chooseView(call, "fokus");
     pinPicture(call, "kim-s");
+    chooseRoom(call, true);
     useVoice.setState({ ...IDLE_VOICE });
-    expect(choices()).toMatchObject({ view: null, pinned: null });
+    expect(choices()).toMatchObject({
+      view: null,
+      room: false,
+      pinned: null,
+    });
   });
 });

@@ -5,7 +5,8 @@
 
 use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
 use gelabber_client::{
-    ApiError, Category, CategoryPatch, Channel, ChannelKind, ChannelPatch, Client, Invite, OpState,
+    ApiError, AudioQuality, Category, CategoryPatch, Channel, ChannelKind, ChannelPatch, Client,
+    Invite, OpState,
 };
 use gelabber_i18n::{Text, dms, servers, shell};
 use std::sync::atomic::Ordering;
@@ -15,9 +16,9 @@ use uuid::Uuid;
 use super::access::{Edit, List, Selection};
 use super::common::{self, line, paint_mid};
 use super::overlays::picker::{PickerState, Row, RowIcon};
-use super::state::ChannelAccess;
 pub use super::state::InviteState;
 use super::state::{self, AddStep, Created, Dialog, Terms};
+use super::state::{ChannelAccess, VoiceEdit, VoiceSettings};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::rules;
@@ -83,6 +84,13 @@ pub fn open_channel(
                 member_query: String::new(),
                 initial: editing.and_then(|c| List::See.of(c)),
                 initial_talk: editing.and_then(|c| List::talk(c.kind == ChannelKind::Voice).of(c)),
+            }),
+            voice_edit: editing.and_then(VoiceSettings::of).map(|settings| {
+                Box::new(VoiceEdit {
+                    value: settings.clone(),
+                    initial: settings,
+                    error: false,
+                })
             }),
             follow: editing.is_none(),
         });
@@ -190,6 +198,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             error,
             initial_name,
             access,
+            voice_edit,
             follow,
         } => channel_dialog(
             ui,
@@ -202,6 +211,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
             error,
             initial_name,
             access,
+            voice_edit.as_deref_mut(),
             follow,
         ),
         Dialog::Category {
@@ -231,6 +241,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
                 apply,
             },
         ),
+        Dialog::CallStatus(edit) => super::call_status::dialog(ui, app, edit),
         Dialog::NewMessage {
             picker,
             waiting,
@@ -987,6 +998,7 @@ fn channel_dialog(
     error: &mut Option<String>,
     initial_name: &str,
     access: &mut ChannelAccess,
+    mut voice_edit: Option<&mut VoiceEdit>,
     follow: &mut bool,
 ) -> bool {
     let ctx = ui.ctx().clone();
@@ -1007,6 +1019,7 @@ fn channel_dialog(
     let select_id = Id::unique(("channel-category", server));
     let access_id = Id::unique(("channel-access", server));
     let talk_id = Id::unique(("channel-talk", server));
+    let quality_id = Id::unique(("channel-quality", server));
     let roles_href = crate::screens::server_settings::roles_href(&detail.server);
     // A new channel starts with the chosen category's lists (GEL-95).
     if *follow {
@@ -1014,7 +1027,7 @@ fn channel_dialog(
         access.value = chosen.and_then(|x| List::See.of_category(x));
         access.talk = chosen.and_then(|x| List::Talk.of_category(x));
     }
-    for list in [select_id, access_id, talk_id] {
+    for list in [select_id, access_id, talk_id, quality_id] {
         if ctx.data(|d| d.get_temp::<bool>(list)).unwrap_or(false)
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
@@ -1023,6 +1036,7 @@ fn channel_dialog(
     }
     // Lists that still show the category's are no input of the user's.
     let dirty = name.as_str() != initial_name
+        || voice_edit.as_ref().is_some_and(|v| v.value != v.initial)
         || !*follow
             && (!super::access::same(&access.value, &access.initial)
                 || !super::access::same(&access.talk, &access.initial_talk));
@@ -1135,8 +1149,12 @@ fn channel_dialog(
                     servers::channel_category_label(),
                     &options,
                     category,
-                );
+                )
             });
+            let mut submit = field.submitted;
+            if let Some(edit) = voice_edit.as_deref_mut() {
+                submit |= voice_settings(ui, quality_id, edit);
+            }
             let before = (access.value.clone(), access.talk.clone());
             let mut to_roles = super::access::field(
                 ui,
@@ -1177,7 +1195,6 @@ fn channel_dialog(
                 app.nav.navigate(href);
                 done = true;
             }
-            let mut submit = field.submitted;
             buttons(ui, |ui| {
                 submit |= ui
                     .add(
@@ -1197,8 +1214,13 @@ fn channel_dialog(
                 }
             });
             if submit {
+                if let Some(edit) = voice_edit.as_deref_mut() {
+                    edit.error = edit.value.user_limit().is_none();
+                }
+                let limit_refused = voice_edit.as_ref().is_some_and(|v| v.error);
                 match rules::validate_name(name) {
                     Some(code) => *error = Some(rules::field_message("name", code)),
+                    None if limit_refused => {}
                     None => {
                         let name = name.trim();
                         // A new channel sends both lists as shown, its
@@ -1225,6 +1247,14 @@ fn channel_dialog(
                                         category.map(|c| c.to_string()).unwrap_or_default(),
                                     ),
                                     lists,
+                                    user_limit: voice_edit
+                                        .as_ref()
+                                        .filter(|v| v.value.limit != v.initial.limit)
+                                        .and_then(|v| v.value.user_limit()),
+                                    audio_quality: voice_edit
+                                        .as_ref()
+                                        .filter(|v| v.value.quality != v.initial.quality)
+                                        .map(|v| v.value.quality),
                                 },
                             ),
                             None => app.client.create_channel(
@@ -1247,6 +1277,43 @@ fn channel_dialog(
         None,
     );
     !(output.close_requested || done)
+}
+
+/// "Benutzerlimit" and "Audioqualität" of a voice channel (GEL-158), with
+/// what the quality costs under it. Whether Enter in the limit submits.
+fn voice_settings(ui: &mut Ui, quality_id: Id, edit: &mut VoiceEdit) -> bool {
+    let c = Theme::of(ui.ctx()).c;
+    let limit = TextField::new("channel-user-limit", &mut edit.value.limit)
+        .label(servers::channel_user_limit_label())
+        .placeholder(servers::channel_user_limit_none())
+        .hint(Some(servers::channel_user_limit_hint()))
+        .error(edit.error.then(servers::channel_user_limit_invalid))
+        .show(ui);
+    if limit.response.changed() {
+        edit.error = false;
+    }
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        let label = servers::channel_quality_label();
+        text::label(ui, label, text::UI, c.text);
+        let options = [
+            (AudioQuality::Standard, servers::channel_quality_standard()),
+            (AudioQuality::High, servers::channel_quality_high()),
+            (AudioQuality::Music, servers::channel_quality_music()),
+        ]
+        .map(|(quality, name)| (quality, name.to_owned()));
+        let select = select(ui, quality_id, label, &options, &mut edit.value.quality);
+        let hint = match edit.value.quality {
+            AudioQuality::Standard => servers::channel_quality_hint_standard(),
+            AudioQuality::High => servers::channel_quality_hint_high(),
+            AudioQuality::Music => servers::channel_quality_hint_music(),
+        };
+        ui.ctx()
+            .accesskit_node_builder(select.id, |node| node.set_description(hint));
+        let hint = Block::wrapped(ui, hint, text::META, c.muted, ui.available_width());
+        text::show(ui, &hint);
+    });
+    limit.submitted
 }
 
 /// The category dialog's fields: the name, "Zugriff" and "Schreiben und
@@ -1624,6 +1691,7 @@ fn new_message(
             label: name.clone(),
             detail: Some(detail.clone()),
             note: note.clone(),
+            trailing: None,
             icon: RowIcon::Avatar {
                 name: name.clone(),
                 url: avatar.clone(),
@@ -1720,13 +1788,13 @@ fn nobody_actions(ui: &mut Ui, discover: bool) -> Option<Way> {
 
 /// `Select` (components/ui/Select.tsx): a `.ui-field` box with the chosen
 /// name and a 14px chevron 11px from the right; a click lists the options.
-fn select(
+fn select<T: Copy + PartialEq>(
     ui: &mut Ui,
     id: Id,
     name: &str,
-    options: &[(Option<Uuid>, String)],
-    value: &mut Option<Uuid>,
-) {
+    options: &[(T, String)],
+    value: &mut T,
+) -> egui::Response {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let mut open: bool = ui.data(|d| d.get_temp(id)).unwrap_or(false);
@@ -1792,6 +1860,7 @@ fn select(
         }
     }
     ui.data_mut(|d| d.insert_temp(id, open));
+    response
 }
 
 #[cfg(test)]
@@ -2594,6 +2663,113 @@ mod tests {
             }
             harness.run_steps(4);
         }
+    }
+
+    /// GEL-158: an edited voice channel has "Benutzerlimit" and
+    /// "Audioqualität"; only what changed is sent, and a limit outside 1 to
+    /// 99 is refused.
+    #[test]
+    fn the_channel_dialog_sets_a_user_limit_and_an_audio_quality() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::{NodeT, Queryable};
+
+        use crate::app::testkit::{
+            FakeApi, HOME, SPIELE, launcher, wait_for, wait_for_label, workspace,
+        };
+        use crate::platform::paths::testing::TempConfig;
+
+        let _config = TempConfig::new("channel-voice-settings");
+        let sent: Log = Log::default();
+        let log = sent.clone();
+        let api = FakeApi::start(true, move |method, path, body| {
+            if method == "PATCH" {
+                log.lock()
+                    .push((format!("{method} {path}"), body.to_owned()));
+            }
+            workspace(method, path)
+        });
+        let mut h = launcher(&api, &format!("/s/{HOME}/c/{SPIELE}"));
+        wait_for_label(&mut h, "musik");
+        const LOUNGE: &str = "00000000-0000-4000-8000-0000000000c2";
+        let patch = format!("PATCH /channels/{LOUNGE}");
+        let home: Uuid = HOME.parse().expect("id");
+        let mut lounge = serde_json::json!({
+            "id": LOUNGE, "server_id": HOME, "category_id": null, "name": "Lounge",
+            "kind": "voice", "created_at": "2026-01-01T00:00:00Z",
+            "limited": false, "role_ids": [],
+        });
+        let open = |h: &mut egui_kittest::Harness<'_, crate::Launcher>,
+                    channel: &serde_json::Value| {
+            let channel: Channel = serde_json::from_value(channel.clone()).expect("channel");
+            open_channel(&h.ctx.clone(), home, Some(&channel), None);
+            wait_for_label(h, "Sprechen");
+            h.run_steps(4);
+        };
+        // A v0.24 server has neither setting (remove in v0.26).
+        open(&mut h, &lounge);
+        assert!(h.query_by_label("Audioqualität").is_none());
+        click_role(&mut h, Role::Button, "Abbrechen");
+        h.run_steps(4);
+
+        lounge["audio_quality"] = "standard".into();
+        lounge["user_limit"] = serde_json::Value::Null;
+        open(&mut h, &lounge);
+        let type_limit = |h: &mut egui_kittest::Harness<'_, crate::Launcher>, text: &str| {
+            h.get_by_role_and_label(Role::TextInput, "Benutzerlimit")
+                .focus();
+            h.step();
+            h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+            h.step();
+            h.get_by_role_and_label(Role::TextInput, "Benutzerlimit")
+                .type_text(text);
+            h.run_steps(2);
+        };
+        const INVALID: &str = "Gib eine Zahl von 1 bis 99 ein oder lass das Feld leer.";
+        let note = |h: &egui_kittest::Harness<'_, crate::Launcher>, role, label: &str| {
+            h.get_by_role_and_label(role, label)
+                .accesskit_node()
+                .description()
+                .unwrap_or_default()
+        };
+        type_limit(&mut h, "100");
+        h.key_press(egui::Key::Enter);
+        h.run_steps(4);
+        assert_eq!(note(&h, Role::TextInput, "Benutzerlimit"), INVALID);
+        assert!(sent.lock().is_empty());
+        type_limit(&mut h, "5");
+        assert_ne!(note(&h, Role::TextInput, "Benutzerlimit"), INVALID);
+        click_role(&mut h, Role::ComboBox, "Audioqualität");
+        wait_for_label(&mut h, "Musik");
+        crate::app::testkit::click(&mut h, "Musik");
+        h.run_steps(4);
+        let cost = note(&h, Role::ComboBox, "Audioqualität");
+        assert!(cost.contains("256 kbit/s"), "{cost}");
+        h.get_by_role_and_label(Role::TextInput, "Benutzerlimit")
+            .focus();
+        h.step();
+        h.key_press(egui::Key::Enter);
+        wait_for(&mut h, "the patch", |_| !sent.lock().is_empty());
+        let body = body_of(&sent, &patch);
+        assert_eq!(body["user_limit"], 5, "{body}");
+        assert_eq!(body["audio_quality"], "music", "{body}");
+        h.run_steps(4);
+
+        // A blank field lifts the limit; the quality did not change.
+        sent.lock().clear();
+        lounge["audio_quality"] = "music".into();
+        lounge["user_limit"] = 5.into();
+        open(&mut h, &lounge);
+        h.get_by_role_and_label(Role::TextInput, "Benutzerlimit")
+            .focus();
+        h.step();
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.key_press(egui::Key::Backspace);
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        wait_for(&mut h, "the second patch", |_| !sent.lock().is_empty());
+        let body = body_of(&sent, &patch);
+        assert_eq!(body["user_limit"], 0, "{body}");
+        assert!(body.get("audio_quality").is_none(), "{body}");
     }
 
     /// GEL-92: the dialog has "Schreiben" for a text channel and

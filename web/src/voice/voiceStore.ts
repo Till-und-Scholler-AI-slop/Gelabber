@@ -57,6 +57,12 @@ export type VoiceState = {
    * choice underneath, and their buttons locked. */
   modMuted: boolean;
   modDeafened: boolean;
+  /** The microphone test runs (GEL-170): the others hear nothing until it
+   * ends. `muted` keeps the user's own choice underneath. */
+  testMuted: boolean;
+  /** "Kamera einschalten" asks with a picture only the user sees; nothing is
+   * on air yet (CameraPreview.tsx). */
+  cameraPreview: boolean;
   camera: boolean;
   /** The own Live: a screen or window. */
   sharing: boolean;
@@ -90,6 +96,8 @@ export const IDLE_VOICE: VoiceState = {
   deafened: false,
   modMuted: false,
   modDeafened: false,
+  testMuted: false,
+  cameraPreview: false,
   camera: false,
   sharing: false,
   sourceWatchSupported: false,
@@ -104,6 +112,14 @@ export const IDLE_VOICE: VoiceState = {
 };
 
 export const useVoice = create<VoiceState>(() => ({ ...IDLE_VOICE }));
+
+/** The user's mute as the others see it: their own choice, or a running
+ * microphone test. A moderator's mute is announced by the server. */
+export function showsMuted(
+  state: Pick<VoiceState, "muted" | "testMuted">,
+): boolean {
+  return state.muted || state.testMuted;
+}
 
 /** A call holds the screen: joined, its sound waiting for a click, or just
  * lost and offered again. */

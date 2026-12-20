@@ -18,7 +18,6 @@ import type { StrongInfo } from "./deepFilterNet.ts";
 import { ConnectionStatus } from "./ConnectionStatus.tsx";
 import { flowGroups, lossTone, type FlowGroup } from "./connectionSummary.ts";
 import {
-  audioBitrate,
   VIDEO_MAX_FPS,
   videoSendBudget,
   useMediaSettings,
@@ -42,6 +41,7 @@ import {
   type VideoChoice,
 } from "./diagnostics.ts";
 import { useOpenMediaSettings } from "./mediaSettingsLink.ts";
+import { callAudioBitrate } from "./voicePolicy.ts";
 import "./connection.css";
 import "./quality.css";
 
@@ -125,7 +125,7 @@ function Flows() {
   const latest = useVoiceDiagnostics((state) => state.latest);
   const polling = useVoiceDiagnostics((state) => state.polling);
   const mediaSettings = useMediaSettings();
-  const audioCap = audioBitrate(mediaSettings);
+  const audioCap = callAudioBitrate();
   const videoCap = videoSendBudget(mediaSettings);
   const groups = [
     ...flowGroups(latest?.voice ?? null, "voice"),
@@ -648,6 +648,18 @@ function FlowLine({ flow, watch }: { flow: FlowStats; watch: boolean }) {
             t("line.qualityLimit", {
               limit: formatQualityLimit(flow.qualityLimitationReason),
             }),
+          ])}
+        </span>
+      ) : null}
+      {flow.encoder !== null ? (
+        <span>
+          {dot([
+            t("line.encoder", { encoder: flow.encoder }),
+            flow.encoderHardware === null
+              ? null
+              : flow.encoderHardware
+                ? t("line.hardware")
+                : t("line.software"),
           ])}
         </span>
       ) : null}

@@ -391,14 +391,24 @@ enum Shape {
     /// waiting period in minutes, the account age in days.
     Minutes,
     Days,
+    /// A voice channel's audio quality (GEL-158), read by its name.
+    AudioQuality,
+    /// Seconds read as minutes: the time until AFK (GEL-198).
+    Seconds,
 }
 
 /// Each changed field's label and shape, in the order the lines show; a
 /// field missing here reads by its own name, after these.
-const FIELDS: [(&str, Text, Shape); 21] = [
+const FIELDS: [(&str, Text, Shape); 25] = [
     ("name", texts::audit_field_name, Shape::Value),
     ("color", texts::audit_field_color, Shape::Value),
     ("category", texts::audit_field_category, Shape::Value),
+    ("user_limit", texts::audit_field_user_limit, Shape::Value),
+    (
+        "audio_quality",
+        texts::audit_field_audio_quality,
+        Shape::AudioQuality,
+    ),
     (
         "permissions",
         texts::audit_field_permissions,
@@ -445,6 +455,8 @@ const FIELDS: [(&str, Text, Shape); 21] = [
         texts::audit_field_default_notify_level,
         Shape::NotifyLevel,
     ),
+    ("afk_channel", texts::afk_channel_label, Shape::Value),
+    ("afk_timeout_s", texts::afk_time_label, Shape::Seconds),
 ];
 
 /// The changed field that holds a timeout's end.
@@ -578,7 +590,13 @@ fn change_line(label: &str, shape: Shape, change: &AuditChange) -> String {
     let diff = match shape {
         Shape::Set => set(str::to_owned),
         Shape::Permissions => set(permission_label),
-        Shape::Value | Shape::JoinMode | Shape::NotifyLevel | Shape::Minutes | Shape::Days => None,
+        Shape::Value
+        | Shape::JoinMode
+        | Shape::NotifyLevel
+        | Shape::Minutes
+        | Shape::Days
+        | Shape::Seconds
+        | Shape::AudioQuality => None,
     };
     let amount = |v: &Option<AuditValue>| match v {
         Some(AuditValue::Other(n)) => n.as_u64().and_then(|n| u16::try_from(n).ok()),
@@ -587,11 +605,15 @@ fn change_line(label: &str, shape: Shape, change: &AuditChange) -> String {
     let shown = |v: &Option<AuditValue>| match (shape, v) {
         (Shape::JoinMode, Some(AuditValue::Text(mode))) => join_mode_label(mode),
         (Shape::NotifyLevel, Some(AuditValue::Text(level))) => notify_level_label(level),
+        (Shape::AudioQuality, Some(AuditValue::Text(quality))) => audio_quality_label(quality),
         (Shape::Minutes, v) if let Some(name) = amount(v).and_then(super::safety::wait_name) => {
             name.to_owned()
         }
         (Shape::Days, v) if let Some(name) = amount(v).and_then(super::safety::age_name) => {
             name.to_owned()
+        }
+        (Shape::Seconds, v) if let Some(seconds) = amount(v) => {
+            texts::afk_minutes(u32::from(seconds) / 60)
         }
         (_, v) => value(v),
     };
@@ -628,6 +650,17 @@ fn join_mode_label(mode: &str) -> String {
     match mode {
         "open" => texts::directory_join_open().to_owned(),
         "request" => texts::directory_join_request().to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+/// "Standard", "Hoch" or "Musik"; an unknown quality by its value.
+fn audio_quality_label(quality: &str) -> String {
+    use gelabber_i18n::servers;
+    match quality {
+        "standard" => servers::channel_quality_standard().to_owned(),
+        "high" => servers::channel_quality_high().to_owned(),
+        "music" => servers::channel_quality_music().to_owned(),
         other => other.to_owned(),
     }
 }
@@ -803,6 +836,46 @@ mod tests {
                 ],
                 None
             )
+        );
+    }
+
+    /// GEL-158: a voice channel's user limit and audio quality, by its name.
+    #[test]
+    fn a_voice_channels_settings_read_in_words() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let e = entry(json!({
+            "action": "channel.update",
+            "changes": {
+                "user_limit": {"old": null, "new": 5},
+                "audio_quality": {"old": "standard", "new": "music"}
+            }
+        }));
+        assert_eq!(
+            describe(&e).changes,
+            [
+                "Benutzerlimit: keine \u{2192} 5",
+                "Audioqualität: Standard \u{2192} Musik"
+            ]
+        );
+    }
+
+    /// GEL-198: the AFK channel by its name, the time in minutes.
+    #[test]
+    fn the_afk_settings_read_in_words() {
+        let _de = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let e = entry(json!({
+            "action": "server.update",
+            "changes": {
+                "afk_channel": {"old": null, "new": "Pause"},
+                "afk_timeout_s": {"old": 900, "new": 1800}
+            }
+        }));
+        assert_eq!(
+            describe(&e).changes,
+            [
+                "AFK-Kanal: keine \u{2192} Pause",
+                "Zeit bis AFK: 15 Minuten \u{2192} 30 Minuten"
+            ]
         );
     }
 

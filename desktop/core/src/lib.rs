@@ -9,6 +9,7 @@
 //! alive, a transport its [`Device`], a device its [`Engine`]. Dropping the last
 //! handle closes the native object.
 
+pub mod background;
 mod ffi;
 pub mod opus;
 pub mod strong_filter;
@@ -112,12 +113,24 @@ pub fn set_log_level(level: LogLevel) {
     unsafe { ffi::gm_set_log_level(level as i32) }
 }
 
+/// Whether the video encoders created from now on, by every engine, leave
+/// out the hardware ones: H264 takes the system's software encoder, AV1
+/// libaom. A running video follows when another video starts or ends, as
+/// libwebrtc then creates its encoder anew. libwebrtc creates a producer's
+/// encoder with its first frame, not in [`Transport::produce`].
+pub fn set_software_video_encoding(on: bool) {
+    // SAFETY: plain value argument.
+    unsafe { ffi::gm_set_software_video_encoding(c_int::from(on)) }
+}
+
 /// The system's video codecs beside libwebrtc's own, as an engine uses them:
-/// `{"h264":{"encoder","hardwareEncoder","decoder","hardwareDecoder"},
-/// "av1":{...}}`, encoder and decoder being GStreamer elements (Linux),
-/// Media Foundation MFTs (Windows) or null; a codec is null where the core
-/// has no such codecs. `hardwareDecoder`: the decoder runs on the GPU
-/// (Windows: the GPU has the DXVA profile).
+/// `{"h264":{"encoder","hardwareEncoder","softwareEncoder","decoder",
+/// "hardwareDecoder"},"av1":{...}}`, the encoders and the decoder being
+/// GStreamer elements (Linux), Media Foundation MFTs (Windows) or null; a
+/// codec is null where the core has no such codecs. `softwareEncoder`: what
+/// [`set_software_video_encoding`] takes; without one H264 stays on the
+/// hardware then. `hardwareDecoder`: the decoder runs on the GPU (Windows: the GPU has
+/// the DXVA profile).
 /// AV1 lists only codecs in front of libaom and dav1d, which the core always
 /// has: an encoder or decoder of null means AV1 on the CPU. Blocks while
 /// GStreamer scans its plugins the first time.
@@ -140,6 +153,7 @@ struct EngineInner {
     raw: NonNull<ffi::gm_engine>,
     /// What the native side calls; dropped after the engine is freed.
     capture_sink: Mutex<Option<Box<CaptureSink>>>,
+    test_sink: Mutex<Option<Box<TestSink>>>,
 }
 // SAFETY: the engine owns libwebrtc threads and a thread-safe factory; all
 // entry points marshal onto those threads.
@@ -168,6 +182,8 @@ impl Engine {
         }
         // "strong" microphones get DeepFilterNet3 from this crate.
         strong_filter::register();
+        // Cameras get their background effects from gelabber-background.
+        background::register();
         let options = json_arg(&serde_json::json!({
             "audio": match audio { Audio::Default => "default", Audio::Dummy => "dummy" }
         }))?;
@@ -178,6 +194,7 @@ impl Engine {
                 Self(Arc::new(EngineInner {
                     raw,
                     capture_sink: Mutex::new(None),
+                    test_sink: Mutex::new(None),
                 }))
             })
             .ok_or_else(last_error)
@@ -192,7 +209,8 @@ impl Engine {
     }
 
     /// Live audio settings, each optional:
-    /// `{"input"?: id, "output"?: id, "inputGain"?: 0..2}`.
+    /// `{"input"?: id, "output"?: id, "inputGain"?: 0..2, "spatial"?: bool}`,
+    /// the last for voices with a [`Consumer::set_pan`].
     pub fn configure_audio(&self, options: &Value) -> Result<()> {
         let options = json_arg(options)?;
         // SAFETY: live engine, NUL-terminated JSON.
@@ -257,8 +275,70 @@ impl Engine {
         Ok(())
     }
 
+    /// Hands the microphone as the device delivers it, with what
+    /// [`Self::set_capture_sink`] hands out of the same block, to `sink`
+    /// (the microphone test's recording). It runs beside the capture sink,
+    /// under its rules.
+    pub fn set_test_sink(&self, sink: Option<TestSink>) -> Result<()> {
+        let mut sink = sink.map(Box::new);
+        let (callback, user): (ffi::gm_test_fn, _) = match sink.as_mut() {
+            Some(sink) => (
+                Some(test_sink_trampoline),
+                &mut **sink as *mut TestSink as *mut c_void,
+            ),
+            None => (None, std::ptr::null_mut()),
+        };
+        let mut held = self.0.test_sink.lock().unwrap();
+        // SAFETY: as in `set_capture_sink`.
+        check(unsafe { ffi::gm_audio_set_test_sink(self.raw(), callback, user) })?;
+        *held = sink;
+        Ok(())
+    }
+
     fn raw(&self) -> *mut ffi::gm_engine {
         self.0.raw.as_ptr()
+    }
+}
+
+/// A sound of the app's own in the output that plays the consumers: on its
+/// device, and known to the echo canceller like a voice. Dropping it cuts it.
+pub struct OutputSound {
+    ptr: NonNull<ffi::gm_sound>,
+    _engine: Engine,
+}
+// SAFETY: the calls marshal onto the engine's worker thread or read an atomic.
+unsafe impl Send for OutputSound {}
+impl Drop for OutputSound {
+    fn drop(&mut self) {
+        // SAFETY: owned sound, freed before its engine.
+        unsafe { ffi::gm_sound_free(self.ptr.as_ptr()) }
+    }
+}
+
+impl OutputSound {
+    /// Plays mono `samples` (-1..1) at `rate` (8000..=48000, whole blocks of
+    /// 10 ms), at that level whatever volumes above 1 the consumers have.
+    /// Fails while the output does not run: no consumer plays, or dummy
+    /// audio. The output then runs until the sound is dropped, also when the
+    /// last consumer goes.
+    pub fn play(engine: &Engine, samples: &[f32], rate: u32) -> Result<Self> {
+        let rate = i32::try_from(rate).map_err(|_| Error::Invalid("sample rate"))?;
+        // SAFETY: live engine; the samples are copied during the call.
+        let ptr =
+            unsafe { ffi::gm_sound_play(engine.raw(), samples.as_ptr(), samples.len(), rate) };
+        NonNull::new(ptr)
+            .map(|ptr| Self {
+                ptr,
+                _engine: engine.clone(),
+            })
+            .ok_or_else(last_error)
+    }
+
+    /// Samples the output has taken so far, counting on in silence past the
+    /// last one; it stands still when the output stopped.
+    pub fn position(&self) -> u64 {
+        // SAFETY: live sound.
+        unsafe { ffi::gm_sound_position(self.ptr.as_ptr()) }
     }
 }
 
@@ -670,7 +750,11 @@ impl Source {
     }
 
     /// Camera at the closest format it supports: `{"device"?: id, "width"?,
-    /// "height"?, "fps"?}` (default: first camera, 1280x720 at 30).
+    /// "height"?, "fps"?, "background"?}` (default: first camera, 1280x720
+    /// at 30, no effect). With a background effect
+    /// ([`gelabber_background::picture::Effect::from_id`]) only finished
+    /// pictures leave the source; [`Self::state`] says under `"background"`
+    /// how it fares, `"slow"` and `"failed"` being the end of it.
     pub fn camera(engine: &Engine, options: &Value) -> Result<Self> {
         let options = json_arg(options)?;
         // SAFETY: live engine, NUL-terminated JSON.
@@ -877,6 +961,28 @@ unsafe extern "C" fn capture_sink_trampoline(user: *mut c_void, samples: *const 
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sink(samples)));
 }
 
+/// Receives the microphone on the audio thread, the same block of 480
+/// samples raw and processed ([`Engine::set_test_sink`]).
+pub type TestSink = Box<dyn FnMut(&[f32], &[f32]) + Send>;
+
+unsafe extern "C" fn test_sink_trampoline(
+    user: *mut c_void,
+    raw: *const f32,
+    processed: *const f32,
+    count: usize,
+) {
+    // SAFETY: as in `capture_sink_trampoline`, for both blocks.
+    let (sink, raw, processed) = unsafe {
+        (
+            &mut *(user as *mut TestSink),
+            std::slice::from_raw_parts(raw, count),
+            std::slice::from_raw_parts(processed, count),
+        )
+    };
+    // A panic must not unwind into C++.
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sink(raw, processed)));
+}
+
 /// Receives a video consumer's decoded frames on a decoder thread, or a
 /// local video source's frames on its capture thread.
 pub type VideoSink = Box<dyn FnMut(&VideoFrame<'_>) + Send>;
@@ -1032,6 +1138,13 @@ impl Consumer {
     pub fn set_volume(&self, volume: f64) -> Result<()> {
         // SAFETY: live consumer.
         check(unsafe { ffi::gm_consumer_set_volume(self.ptr.as_ptr(), volume) })
+    }
+
+    /// Where an audio consumer plays between left (-1) and right (1), 0 at
+    /// first; it glides there over 200 ms.
+    pub fn set_pan(&self, pan: f64) -> Result<()> {
+        // SAFETY: live consumer.
+        check(unsafe { ffi::gm_consumer_set_pan(self.ptr.as_ptr(), pan) })
     }
 
     /// Hands each decoded frame of a video consumer to `sink` (on a decoder

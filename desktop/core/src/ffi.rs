@@ -3,7 +3,7 @@
 
 use std::os::raw::{c_char, c_int, c_void};
 
-pub const GM_ABI_VERSION: u32 = 12;
+pub const GM_ABI_VERSION: u32 = 15;
 
 /// `GM_ERROR_NO_AUDIO_DEVICE`: gm_last_error() after gm_engine_new when the
 /// platform's audio device module cannot start.
@@ -59,6 +59,10 @@ pub struct gm_consumer {
     _private: [u8; 0],
 }
 #[repr(C)]
+pub struct gm_sound {
+    _private: [u8; 0],
+}
+#[repr(C)]
 pub struct gm_opus_encoder {
     _private: [u8; 0],
 }
@@ -79,6 +83,10 @@ pub const GM_EVENT_CONNECTION_STATE: gm_event_kind = 3;
 pub type gm_capture_fn =
     Option<unsafe extern "C" fn(user: *mut c_void, samples: *const f32, count: usize)>;
 
+pub type gm_test_fn = Option<
+    unsafe extern "C" fn(user: *mut c_void, raw: *const f32, processed: *const f32, count: usize),
+>;
+
 pub type gm_event_fn =
     unsafe extern "C" fn(user: *mut c_void, kind: gm_event_kind, request: u64, json: *const c_char);
 
@@ -91,13 +99,38 @@ pub struct gm_strong_filter {
     pub destroy: Option<unsafe extern "C" fn(filter: *mut c_void)>,
 }
 
+#[repr(C)]
+pub struct gm_background_filter {
+    pub create: Option<
+        unsafe extern "C" fn(
+            effect: *const c_char,
+            error: *mut c_char,
+            error_size: usize,
+        ) -> *mut c_void,
+    >,
+    pub process: Option<
+        unsafe extern "C" fn(
+            filter: *mut c_void,
+            width: c_int,
+            height: c_int,
+            input: *const *const u8,
+            input_stride: *const c_int,
+            output: *const *mut u8,
+            output_stride: *const c_int,
+        ) -> c_int,
+    >,
+    pub destroy: Option<unsafe extern "C" fn(filter: *mut c_void)>,
+}
+
 #[link(name = "gelabber_media")]
 unsafe extern "C" {
     pub fn gm_abi_version() -> u32;
     pub fn gm_last_error() -> *const c_char;
     pub fn gm_string_free(s: *mut c_char);
     pub fn gm_set_log_level(level: c_int);
+    pub fn gm_set_software_video_encoding(on: c_int);
     pub fn gm_set_strong_filter(filter: *const gm_strong_filter);
+    pub fn gm_set_background_filter(filter: *const gm_background_filter);
     pub fn gm_video_codecs() -> *mut c_char;
 
     pub fn gm_engine_new(options_json: *const c_char) -> *mut gm_engine;
@@ -111,6 +144,20 @@ unsafe extern "C" {
         sink: gm_capture_fn,
         user: *mut c_void,
     ) -> c_int;
+    pub fn gm_audio_set_test_sink(
+        engine: *mut gm_engine,
+        sink: gm_test_fn,
+        user: *mut c_void,
+    ) -> c_int;
+
+    pub fn gm_sound_play(
+        engine: *mut gm_engine,
+        samples: *const f32,
+        count: usize,
+        rate: c_int,
+    ) -> *mut gm_sound;
+    pub fn gm_sound_position(sound: *mut gm_sound) -> u64;
+    pub fn gm_sound_free(sound: *mut gm_sound);
 
     pub fn gm_opus_encoder_new(bitrate: c_int) -> *mut gm_opus_encoder;
     pub fn gm_opus_encoder_free(encoder: *mut gm_opus_encoder);
@@ -215,6 +262,7 @@ unsafe extern "C" {
     pub fn gm_consumer_id(consumer: *mut gm_consumer) -> *const c_char;
     pub fn gm_consumer_pause(consumer: *mut gm_consumer, paused: c_int) -> c_int;
     pub fn gm_consumer_set_volume(consumer: *mut gm_consumer, volume: f64) -> c_int;
+    pub fn gm_consumer_set_pan(consumer: *mut gm_consumer, pan: f64) -> c_int;
     pub fn gm_consumer_stats(consumer: *mut gm_consumer) -> *mut c_char;
     pub fn gm_consumer_set_video_sink(
         consumer: *mut gm_consumer,

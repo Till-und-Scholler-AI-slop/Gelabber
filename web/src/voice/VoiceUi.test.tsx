@@ -89,6 +89,7 @@ vi.mock("./roster.ts", () => ({
       byServer: fixture.roster,
       live: fixture.live,
       watches: fixture.watches,
+      calls: {},
     }),
 }));
 vi.mock("./speaking.ts", () => ({
@@ -187,6 +188,7 @@ const server = {
     "create_invites",
   ],
   members: [],
+  channels: [],
 } as unknown as ServerDetail;
 /** The opening tag of the control with this name, or null. */
 function control(html: string, label: string): string | null {
@@ -219,6 +221,8 @@ beforeEach(() => {
     deafened: false,
     modMuted: false,
     modDeafened: false,
+    testMuted: false,
+    cameraPreview: false,
     camera: false,
     sharing: false,
     sourceWatchSupported: true,
@@ -542,8 +546,8 @@ describe("active media UI", () => {
       '<p class="voice-room-summary">Jemand ist da. Jemand ist live.</p>',
     );
 
-    // In the call with a Live: facts after the name, then the view and
-    // Kino before the members; no pill and no bar over the stage.
+    // In the call with a Live: facts after the name, then the view, Kino and
+    // the stage's options before the members; no pill and no bar over the stage.
     Object.assign(fixture.voice, {
       status: "joined",
       serverId: "a",
@@ -553,7 +557,7 @@ describe("active media UI", () => {
     });
     const staged = page();
     expect(header(staged)).toMatch(
-      /^<h1>Stage<\/h1><p class="voice-header-facts">2 im Kanal · 1 Live<\/p><span class="lr-channel-header-spacer"><\/span><div role="radiogroup" aria-label="Ansicht" class="ui-chip-group voice-stage-views">.*<button type="button" class="voice-stage-kino"[^>]*>.*Kino<\/span><\/button><i data-members-toggle=""><\/i>$/,
+      /^<h1>Stage<\/h1><p class="voice-header-facts">2 im Kanal · 1 Live<\/p><span class="lr-channel-header-spacer"><\/span><div role="radiogroup" aria-label="Ansicht" class="ui-chip-group voice-stage-views">.*<button type="button" class="voice-stage-kino"[^>]*>.*Kino<\/span><\/button><button type="button" class="voice-stage-kino voice-stage-options"[^>]* aria-label="Bühne anpassen"[^>]*>.*<\/button><i data-members-toggle=""><\/i>$/,
     );
     expect(staged).not.toContain("data-live-pill");
     expect(staged).not.toContain("voice-stage-bar");
@@ -574,7 +578,7 @@ describe("active media UI", () => {
     expect(people).not.toContain("voice-room-summary");
   });
 
-  it("keeps only the name and the members in a phone's header", () => {
+  it("keeps only the name, the stage's options and the members in a phone's header", () => {
     fixture.width = 390;
     fixture.live = { a: { stage: { alice: { s: true } } } };
     fixture.roster = {
@@ -599,8 +603,8 @@ describe("active media UI", () => {
         />,
       );
     const staged = page();
-    expect(staged).toContain(
-      '<header class="lr-channel-header"><h1>Stage</h1><span class="lr-channel-header-spacer"></span><i data-members-toggle=""></i></header>',
+    expect(staged).toMatch(
+      /<header class="lr-channel-header"><h1>Stage<\/h1><span class="lr-channel-header-spacer"><\/span><button type="button" class="voice-stage-kino voice-stage-options"[^>]*><svg.*?<\/svg><\/button><i data-members-toggle=""><\/i><\/header>/,
     );
     // The facts open the room's body instead.
     expect(staged).toMatch(
@@ -901,6 +905,26 @@ describe("active media UI", () => {
       'aria-description="Von einem Moderator taub geschaltet"',
     );
     expect(headset).not.toContain("aria-keyshortcuts");
+  });
+  it("locks the microphone while its test runs, and says so; a moderator's mute is the stronger reason (GEL-170)", () => {
+    Object.assign(fixture.voice, {
+      status: "joined",
+      serverId: "a",
+      channelId: "stage",
+      testMuted: true,
+    });
+    const bar = () => renderToStaticMarkup(<VoiceControls />);
+    const mic = () => control(bar(), "Stummschalten");
+    expect(mic()).toContain('aria-pressed="true"');
+    expect(mic()).toContain('aria-disabled="true"');
+    expect(mic()).toContain(
+      'aria-description="Stumm, solange der Mikrofontest läuft"',
+    );
+    expect(bar()).toContain(">Stumm</span>");
+    fixture.voice.modMuted = true;
+    expect(mic()).toContain(
+      'aria-description="Von einem Moderator stummgeschaltet"',
+    );
   });
   // GEL-169: the call settings without leaving the stage.
   it("puts an arrow to the call settings beside the microphone and the headset", () => {
@@ -1368,6 +1392,43 @@ describe("active media UI", () => {
     // The dialog does not hang on the prompt: whoever its link brings in
     // must not close it under the hand that copies the link.
     expect(page()).toContain('data-invite-dialog="closed"');
+  });
+
+  it("brings people in from the call, alone or not (GEL-202)", () => {
+    fixture.live = {};
+    const lounge = {
+      ...server,
+      channels: [{ id: "stage", kind: "voice", audio_quality: "standard" }],
+      permissions: ["join_voice"],
+    } as unknown as ServerDetail;
+    const page = (of: ServerDetail = lounge) =>
+      renderToStaticMarkup(
+        <VoiceRoom server={of} channelId="stage" channelName="Stage" />,
+      );
+    // Who rings sits in the channel; the old prompt is gone.
+    expect(page()).not.toContain("Leute holen");
+    expect(page({ ...lounge, permissions: server.permissions })).not.toContain(
+      "voice-room-invite",
+    );
+
+    Object.assign(fixture.voice, {
+      status: "joined",
+      serverId: "a",
+      channelId: "stage",
+    });
+    const entry = /<button[^>]*>(?:<svg.*?<\/svg>)?<span[^>]*>Leute holen</;
+    expect(page()).toMatch(entry);
+    fixture.roster = {
+      a: { alice: { channelId: "stage", muted: false, deafened: false } },
+    };
+    expect(page()).toMatch(entry);
+    // On a phone its icon stands in the header.
+    fixture.width = 390;
+    expect(page()).toContain('aria-label="Leute holen"');
+    fixture.width = null;
+
+    // A v0.24 server cannot ring (remove in v0.26).
+    expect(page(server)).not.toContain("Leute holen");
   });
 
   it("puts the people on the stage in a call without pictures", () => {

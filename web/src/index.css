@@ -1387,6 +1387,16 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   flex-shrink: 0;
   color: var(--lr-muted);
 }
+/* How full a voice channel with a user limit is (GEL-158). */
+.channel-row-seats {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  color: var(--lr-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
 .unread-count {
   flex-shrink: 0;
   margin-left: auto;
@@ -2878,6 +2888,57 @@ html[data-reduced-motion="true"] .speaking-bars > span:nth-child(3) {
   display: inline-flex;
   flex-shrink: 0;
   color: var(--lr-live-text);
+}
+.sidebar-participant-camera {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+/* The status of a voice channel's call, under its name (GEL-162). */
+.sidebar-call-status {
+  height: 22px;
+  padding: 0 8px 0 36px;
+  overflow: hidden;
+  color: var(--lr-muted);
+  font-size: 12px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A busy voice channel's people in one row (GEL-165). */
+.sidebar-crowd {
+  --crowd-under: var(--lr-panel);
+}
+.sidebar-crowd:hover {
+  --crowd-under: var(--lr-hover);
+}
+.sidebar-crowd-faces {
+  display: inline-flex;
+}
+.sidebar-crowd .gel-avatar:not(:first-child) {
+  margin-left: -6px;
+}
+/* The gap that tells overlapping avatars apart; a speaker's ring takes its
+   place and lies over both neighbours. */
+.sidebar-crowd .gel-avatar:not(.is-speaking) {
+  box-shadow: 0 0 0 2px var(--crowd-under);
+}
+.sidebar-crowd .gel-avatar.is-speaking {
+  z-index: 1;
+}
+.sidebar-crowd .sidebar-crowd-more {
+  width: auto;
+  min-width: var(--avatar-size);
+  padding: 0 5px;
+  border-radius: 10px;
+  color: var(--lr-muted);
+  font-size: 10px;
+}
+.sidebar-crowd .sidebar-participant-live {
+  margin-left: auto;
+}
+.sidebar-crowd-fold {
+  flex-shrink: 0;
+  rotate: 180deg;
 }
 /* Per-participant volume in the profile dialog (#252). */
 .user-volume {

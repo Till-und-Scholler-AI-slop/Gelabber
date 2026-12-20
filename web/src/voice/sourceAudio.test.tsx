@@ -40,7 +40,7 @@ vi.mock("./roster.ts", () => ({
   EMPTY_LIVE_PEOPLE: {},
   EMPTY_WATCHES: {},
   useVoiceRoster: (select: (state: unknown) => unknown) =>
-    select({ byServer: {}, live: {}, watches: {} }),
+    select({ byServer: {}, live: {}, watches: {}, calls: {} }),
 }));
 // A tile as its label and what it says about the sound.
 vi.mock("./VoiceTile.tsx", () => ({
@@ -409,6 +409,7 @@ describe("the own Live's tile", () => {
     role: "member",
     permissions: ["join_voice", "go_live"],
     members: [],
+    channels: [],
   } as unknown as ServerDetail;
   /** What the tile with this label says about its sound. */
   function tile(label: string): string | null {

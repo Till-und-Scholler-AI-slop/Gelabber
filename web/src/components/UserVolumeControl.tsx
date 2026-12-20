@@ -40,7 +40,7 @@ export function UserVolumeView({
   const id = useId();
   const percent = t("percent", { percent: Math.round(level.volume * 100) });
   const { setVolume, setMuted, reset } = useUserVolumes.getState();
-  const changed = level.volume !== 1 || level.muted;
+  const changed = level.volume !== 1 || level.muted || level.cameraHidden;
   return (
     <section
       className="user-volume"

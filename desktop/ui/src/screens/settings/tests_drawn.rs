@@ -7,7 +7,7 @@ use std::rc::Rc;
 use egui::{Ui, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use gelabber_call::Call;
+use gelabber_call::{Call, Sound, SoundGroup};
 use gelabber_client::Client;
 
 use crate::app::{AppCtx, Nav, Session};
@@ -810,6 +810,72 @@ fn adding_a_passkey_in_the_browser_reads_the_list_on_return() {
     wait_for(&mut h, "the list read again", |_| reads() == 2);
 }
 
+/// GEL-175: each group of call sounds has its switch, which the main one
+/// disables; a sound plays from its button even then, but not at volume 0.
+#[test]
+fn the_call_sounds_have_a_switch_per_group_and_a_button_per_sound() {
+    with_config("call-sound-groups", || {
+        let (mut h, _world, _client, call) = harness("/settings/audio", settings_page("audio"));
+        h.set_size(vec2(1280.0, 3200.0));
+        h.run_steps(4);
+        let groups = [
+            "Kommen und Gehen",
+            "Eigene Schalter",
+            "Andere schalten stumm",
+            "Live",
+            "Zuschauer",
+            "Push-to-Talk",
+        ];
+        let switch_disabled = |h: &H, label: &str| {
+            h.get_by_role_and_label(egui::accesskit::Role::Switch, label)
+                .accesskit_node()
+                .is_disabled()
+        };
+        assert!(!groups.iter().any(|group| switch_disabled(&h, group)));
+        h.get_by_role_and_label(egui::accesskit::Role::Switch, "Zuschauer")
+            .click();
+        h.run_steps(4);
+        let heard = super::prefs::get(&h.ctx).call_sound_groups;
+        for group in SoundGroup::ALL {
+            assert_eq!(heard.hears(group), group != SoundGroup::Viewers);
+        }
+
+        super::prefs::update(&h.ctx, |p| p.call_sounds = false);
+        h.run_steps(4);
+        assert!(groups.iter().all(|group| switch_disabled(&h, group)));
+        let watched = "„Jemand schaut dir zu“ abspielen";
+        h.get_by_label(watched).click();
+        h.run_steps(4);
+        h.get_by_label("„Taste losgelassen“ abspielen").click();
+        h.run_steps(4);
+        assert_eq!(call.previews(), [Sound::ViewerJoin, Sound::PttOff]);
+
+        super::prefs::update(&h.ctx, |p| p.call_sound_volume = 0.0);
+        h.run_steps(4);
+        assert!(is_disabled(&h, watched));
+    });
+}
+
+/// GEL-194: "Räumlicher Klang" is off until someone asks for it; the call
+/// follows it.
+#[test]
+fn spatial_audio_is_switched_on_under_the_output() {
+    with_config("spatial-audio", || {
+        let (mut h, _world, _client, _call) = harness("/settings/audio", settings_page("audio"));
+        h.set_size(vec2(1280.0, 3200.0));
+        h.run_steps(4);
+        let follows = |h: &H| {
+            let prefs = super::prefs::get(&h.ctx);
+            crate::screens::voice::sync::settings(&prefs).spatial_audio
+        };
+        assert!(!follows(&h));
+        h.get_by_role_and_label(egui::accesskit::Role::Switch, "Räumlicher Klang")
+            .click();
+        h.run_steps(4);
+        assert!(follows(&h));
+    });
+}
+
 /// GEL-109: the custom video limit says which values it takes once the
 /// field is left, and keeps the stored limit until it holds one of them.
 #[test]
@@ -861,6 +927,96 @@ fn the_custom_video_limit_says_which_values_it_takes() {
         h.run_steps(3);
         assert!(h.query_by_label_contains("Erlaubt sind").is_none());
         assert_eq!(stored(&h), 2_500_000.0);
+    });
+}
+
+#[test]
+fn the_video_settings_choose_how_video_is_encoded() {
+    use egui::accesskit::Role;
+    use gelabber_call::logic::{HardwareVideo, PreferredCodec};
+    with_config("video-trouble", || {
+        let (mut h, _world, _client, call) = harness("/settings/video", settings_page("video"));
+        h.run_steps(3);
+        const SOFTWARE: &str = "Video nur in Software kodieren";
+        assert!(h.query_by_role_and_label(Role::Switch, SOFTWARE).is_none());
+        h.get_by_role_and_label(Role::Button, "Fehlerbehebung")
+            .click_accesskit();
+        h.run_steps(4);
+        h.get_by_role_and_label(Role::Switch, SOFTWARE)
+            .click_accesskit();
+        h.run_steps(3);
+        assert!(super::prefs::get(&h.ctx).video.software);
+
+        let encoders = |h264_software| HardwareVideo {
+            h264: true,
+            h264_software,
+            ..HardwareVideo::default()
+        };
+        let state = |h264_software, room: &str| {
+            let mut state = gelabber_call::CallState {
+                channel: Some(uuid::Uuid::from_u128(1)),
+                ..Default::default()
+            };
+            state.devices.encoders = Some(encoders(h264_software));
+            call.set_state(state);
+            call.set_video_caps(gelabber_call::diagnostics::VideoCaps {
+                room_codecs: Some(vec![room.to_owned()]),
+                ..Default::default()
+            });
+        };
+        let note = "H.264 ist in diesem Anruf nicht möglich. Gelabber wählt den Codec automatisch.";
+        super::prefs::update(&h.ctx, |p| p.video.preferred = PreferredCodec::H264);
+        state(false, "video/vp9");
+        h.run_steps(3);
+        assert!(painted(&h, "Automatisch"));
+        assert!(!painted(&h, "H.264"), "neither offered nor noted");
+        state(true, "video/vp9");
+        h.run_steps(3);
+        assert!(painted(&h, note));
+        state(true, "video/h264");
+        h.run_steps(3);
+        assert!(painted(&h, "H.264"));
+        assert!(!painted(&h, note));
+    });
+}
+
+#[test]
+fn resetting_audio_and_video_asks_first() {
+    use egui::accesskit::Role;
+    with_config("media-reset", || {
+        let (mut h, world, _client, _call) = harness("/settings/audio", settings_page("audio"));
+        super::prefs::update(&h.ctx, |p| {
+            p.input_gain = 1.5;
+            p.video.software = true;
+            p.audio_input_id = "mic".into();
+        });
+        h.run_steps(3);
+        h.get_by_role_and_label(Role::Button, "Fehlerbehebung")
+            .click_accesskit();
+        h.run_steps(4);
+        assert!(!painted(&h, "Bevorzugter Codec"));
+        let ask = |h: &mut H| {
+            h.get_by_role_and_label(Role::Button, "Auf Standard zurücksetzen")
+                .click_accesskit();
+            h.run_steps(3);
+            let question = super::controls::question_for_test(&h.ctx).expect("a question");
+            assert_eq!(question.title, "Audio und Video zurücksetzen?");
+            assert_eq!(super::prefs::get(&h.ctx).input_gain, 1.5);
+        };
+        ask(&mut h);
+        super::controls::answer_for_test(&h.ctx, "media-reset", false);
+        h.run_steps(3);
+        assert_eq!(super::prefs::get(&h.ctx).input_gain, 1.5);
+        ask(&mut h);
+        super::controls::answer_for_test(&h.ctx, "media-reset", true);
+        h.run_steps(3);
+        let p = super::prefs::get(&h.ctx);
+        assert_eq!((p.input_gain, p.video.software), (1.0, false));
+        assert_eq!(p.audio_input_id, "mic");
+        assert_eq!(
+            world.borrow().toasts.texts(),
+            ["Audio- und Videoeinstellungen zurückgesetzt."]
+        );
     });
 }
 

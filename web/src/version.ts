@@ -1,2 +1,2 @@
 /** Shipped web version. Keep equal to `web/package.json`. */
-export const APP_VERSION = "0.24.0";
+export const APP_VERSION = "0.25.0";

@@ -4,9 +4,16 @@
 // Capture devices are the browser's own list.
 
 import { create } from "zustand";
+import type { ChannelAudioQuality } from "../servers/types.ts";
 import type { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
 import { formatNumber } from "../i18n/format.ts";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { BACKDROPS } from "./backgroundMessages.ts";
+import {
+  ALL_CALL_SOUND_GROUPS,
+  storedCallSoundGroups,
+  type CallSoundGroups,
+} from "./callSoundGroups.ts";
 import {
   asVoiceInputMode,
   clampReleaseDelay,
@@ -15,6 +22,7 @@ import {
   pushToTalkKeyLabel,
   type VoiceInputMode,
 } from "./pushToTalk.ts";
+import { asPreferredCodec, type PreferredCodec } from "./videoCodec.ts";
 
 type VoiceSettingsKey = keyof typeof voiceSettings.de;
 
@@ -153,10 +161,23 @@ export const STREAM_PROFILES = {
 } as const;
 export type StreamProfileId = keyof typeof STREAM_PROFILES;
 export type StreamKind = "camera" | "screen";
+
+/** What is behind you in your camera's picture (GEL-184). */
+export const CAMERA_BACKGROUNDS = ["off", "blur", ...BACKDROPS] as const;
+export type CameraBackground = (typeof CAMERA_BACKGROUNDS)[number];
+export function asCameraBackground(value: unknown): CameraBackground {
+  return CAMERA_BACKGROUNDS.find((id) => id === value) ?? "off";
+}
 /** What a Live gives up first on a tight connection (GEL-26): "sharp"
  * keeps the resolution and lowers the frame rate, so text stays readable;
  * "smooth" keeps the frame rate and lowers the resolution. */
 export type ScreenMode = "sharp" | "smooth";
+/** Whether video may be encoded in hardware (GEL-190). "software" drops the
+ * preference for hardware codecs; the browser has the last word. */
+export type VideoEncoderMode = "auto" | "software";
+export function asVideoEncoderMode(value: unknown): VideoEncoderMode {
+  return value === "software" ? "software" : "auto";
+}
 /** Whether a profile change reached the live track or waits for the next one. */
 export type StreamApply = "idle" | "live" | "next";
 
@@ -179,8 +200,17 @@ export type MediaSettings = {
   /** Screen/Live audio, 0–2 like `outputVolume`. */
   sourceAudioVolume: number;
   sourceAudioMuted: boolean;
+  /** Each voice plays from its place on the stage (GEL-194). */
+  spatialAudio: boolean;
   /** A watched Live stays in a small view off the call's page (GEL-147). */
   liveFloat: boolean;
+  /** The camera button shows the picture to the user first (GEL-170). */
+  cameraPreview: boolean;
+  cameraBackground: CameraBackground;
+  /** The stage leaves out the own camera's picture (GEL-180). */
+  hideOwnPicture: boolean;
+  /** The stage leaves out the people without any picture (GEL-180). */
+  onlyWithPicture: boolean;
   quality: AudioQuality;
   processingMode: AudioProcessingMode;
   /** Explicit bandwidth-saving option; false means no application audio/video cap. */
@@ -194,10 +224,13 @@ export type MediaSettings = {
   screenMode: ScreenMode;
   /** 0 = no custom limit; otherwise explicit shared video payload cap in bit/s. */
   videoUploadLimit: number;
+  videoEncoder: VideoEncoderMode;
+  /** The codec for the next camera or Live, where the call allows it. */
+  preferredCodec: PreferredCodec;
   callSounds: boolean;
   callSoundVolume: number;
-  /** A cue when someone else in the call mutes or unmutes. */
-  otherMuteSounds: boolean;
+  /** Which of them, while `callSounds` is on (GEL-175). */
+  callSoundGroups: CallSoundGroups;
   messageToasts: boolean;
   /** A new message of a voice channel's closed chat shows over the stage
    * for a moment (GEL-211). */
@@ -260,7 +293,12 @@ export const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   sourceAudioApp: "",
   sourceAudioVolume: 1,
   sourceAudioMuted: false,
+  spatialAudio: false,
   liveFloat: true,
+  cameraPreview: true,
+  cameraBackground: "off",
+  hideOwnPicture: false,
+  onlyWithPicture: false,
   quality: "normal",
   processingMode: "enhanced",
   economyMode: false,
@@ -268,9 +306,11 @@ export const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   screenProfile: "balanced",
   screenMode: "smooth",
   videoUploadLimit: 0,
+  videoEncoder: "auto",
+  preferredCodec: "auto",
   callSounds: true,
   callSoundVolume: 0.35,
-  otherMuteSounds: true,
+  callSoundGroups: ALL_CALL_SOUND_GROUPS,
   messageToasts: true,
   voiceChatPreview: true,
   desktopNotify: false,
@@ -441,7 +481,12 @@ function snapshot(state: MediaSettingsState): MediaSettings {
     sourceAudioApp: state.sourceAudioApp,
     sourceAudioVolume: state.sourceAudioVolume,
     sourceAudioMuted: state.sourceAudioMuted,
+    spatialAudio: state.spatialAudio,
     liveFloat: state.liveFloat,
+    cameraPreview: state.cameraPreview,
+    cameraBackground: state.cameraBackground,
+    hideOwnPicture: state.hideOwnPicture,
+    onlyWithPicture: state.onlyWithPicture,
     quality: state.quality,
     processingMode: state.processingMode,
     economyMode: state.economyMode,
@@ -449,9 +494,11 @@ function snapshot(state: MediaSettingsState): MediaSettings {
     screenProfile: state.screenProfile,
     screenMode: state.screenMode,
     videoUploadLimit: state.videoUploadLimit,
+    videoEncoder: state.videoEncoder,
+    preferredCodec: state.preferredCodec,
     callSounds: state.callSounds,
     callSoundVolume: state.callSoundVolume,
-    otherMuteSounds: state.otherMuteSounds,
+    callSoundGroups: state.callSoundGroups,
     messageToasts: state.messageToasts,
     voiceChatPreview: state.voiceChatPreview,
     desktopNotify: state.desktopNotify,
@@ -522,7 +569,12 @@ export const useMediaSettings = create<MediaSettingsState>()(
               ? clampPlaybackVolume(partial.sourceAudioVolume)
               : prev.sourceAudioVolume,
           sourceAudioMuted: partial.sourceAudioMuted ?? prev.sourceAudioMuted,
+          spatialAudio: partial.spatialAudio ?? prev.spatialAudio,
           liveFloat: partial.liveFloat ?? prev.liveFloat,
+          cameraPreview: partial.cameraPreview ?? prev.cameraPreview,
+          cameraBackground: partial.cameraBackground ?? prev.cameraBackground,
+          hideOwnPicture: partial.hideOwnPicture ?? prev.hideOwnPicture,
+          onlyWithPicture: partial.onlyWithPicture ?? prev.onlyWithPicture,
           quality:
             partial.quality !== undefined
               ? asQuality(partial.quality)
@@ -548,12 +600,14 @@ export const useMediaSettings = create<MediaSettingsState>()(
             partial.videoUploadLimit !== undefined
               ? clampVideoUploadLimit(partial.videoUploadLimit)
               : prev.videoUploadLimit,
+          videoEncoder: partial.videoEncoder ?? prev.videoEncoder,
+          preferredCodec: partial.preferredCodec ?? prev.preferredCodec,
           callSounds: partial.callSounds ?? prev.callSounds,
           callSoundVolume:
             partial.callSoundVolume !== undefined
               ? clampVolume(partial.callSoundVolume)
               : prev.callSoundVolume,
-          otherMuteSounds: partial.otherMuteSounds ?? prev.otherMuteSounds,
+          callSoundGroups: partial.callSoundGroups ?? prev.callSoundGroups,
           messageToasts:
             partial.messageToasts !== undefined
               ? partial.messageToasts
@@ -648,10 +702,7 @@ export const useMediaSettings = create<MediaSettingsState>()(
           callSounds:
             typeof stored.callSounds === "boolean" ? stored.callSounds : true,
           callSoundVolume: clampVolume(stored.callSoundVolume ?? 0.35),
-          otherMuteSounds:
-            typeof stored.otherMuteSounds === "boolean"
-              ? stored.otherMuteSounds
-              : true,
+          callSoundGroups: storedCallSoundGroups(stored),
           messageSound:
             typeof stored.messageSound === "boolean"
               ? stored.messageSound
@@ -675,6 +726,8 @@ export const useMediaSettings = create<MediaSettingsState>()(
           ),
           screenMode: asScreenMode(stored.screenMode),
           videoUploadLimit: clampVideoUploadLimit(stored.videoUploadLimit),
+          videoEncoder: asVideoEncoderMode(stored.videoEncoder),
+          preferredCodec: asPreferredCodec(stored.preferredCodec),
           sourceAudioShare: asSourceAudioShare(stored.sourceAudioShare),
           sourceAudioApp:
             typeof stored.sourceAudioApp === "string"
@@ -683,7 +736,12 @@ export const useMediaSettings = create<MediaSettingsState>()(
           outputVolume: clampPlaybackVolume(stored.outputVolume ?? 1),
           sourceAudioVolume: clampPlaybackVolume(stored.sourceAudioVolume ?? 1),
           sourceAudioMuted: stored.sourceAudioMuted === true,
+          spatialAudio: stored.spatialAudio === true,
           liveFloat: flag(stored.liveFloat, current.liveFloat),
+          cameraPreview: flag(stored.cameraPreview, current.cameraPreview),
+          cameraBackground: asCameraBackground(stored.cameraBackground),
+          hideOwnPicture: stored.hideOwnPicture === true,
+          onlyWithPicture: stored.onlyWithPicture === true,
           voiceInput: asVoiceInputMode(stored.voiceInput),
           pttKey: typeof stored.pttKey === "string" ? stored.pttKey : "",
           pttKeyLabel: keptKeyLabel(stored.pttKeyLabel),
@@ -702,13 +760,27 @@ export const useMediaSettings = create<MediaSettingsState>()(
   ),
 );
 
+/** What a voice channel's audio quality lets the microphone send (GEL-158);
+ * `null`: as without one. */
+const CHANNEL_BITRATE: Record<ChannelAudioQuality, number | null> = {
+  standard: null,
+  high: 192_000,
+  music: 256_000,
+};
+
+/** The microphone's cap in a channel of `channelQuality`: economy mode caps
+ * lower, and "Original / Musik" sends its own rate everywhere. */
 export function audioBitrate(
   settings: Pick<
     MediaSettings,
-    "economyMode" | "quality"
+    "economyMode" | "quality" | "processingMode"
   > = useMediaSettings.getState(),
+  channelQuality: ChannelAudioQuality = "standard",
 ): number | null {
-  return settings.economyMode ? AUDIO_QUALITY[settings.quality].bitrate : null;
+  if (settings.economyMode) return AUDIO_QUALITY[settings.quality].bitrate;
+  return settings.processingMode === "original"
+    ? null
+    : CHANNEL_BITRATE[channelQuality];
 }
 export function sourceAudioBitrate(
   settings: Pick<MediaSettings, "economyMode"> = useMediaSettings.getState(),
@@ -731,6 +803,73 @@ export function sharesSourceAudio(
  * choice to remember. */
 export function sourceAudioChoice(on: boolean): SourceAudioShare {
   return on ? "on" : "auto";
+}
+
+/** What "Auf Standard zurücksetzen" resets (GEL-190): what the Audio and
+ * Video pages hold. Kept are the chosen devices, push-to-talk and the camera
+ * background, as a reset must not open a microphone that a key keeps closed
+ * nor show the room behind someone whose camera runs. */
+const RESET: Record<keyof MediaSettings, boolean> = {
+  audioInputId: false,
+  audioOutputId: false,
+  videoInputId: false,
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+  outputVolume: true,
+  inputGain: true,
+  sourceAudioShare: true,
+  sourceAudioApp: false,
+  sourceAudioVolume: true,
+  sourceAudioMuted: true,
+  liveFloat: true,
+  spatialAudio: true,
+  quality: true,
+  processingMode: true,
+  economyMode: true,
+  cameraProfile: true,
+  cameraPreview: true,
+  cameraBackground: false,
+  hideOwnPicture: false,
+  onlyWithPicture: false,
+  screenProfile: true,
+  screenMode: true,
+  videoUploadLimit: true,
+  videoEncoder: true,
+  preferredCodec: true,
+  callSounds: true,
+  callSoundVolume: true,
+  callSoundGroups: true,
+  messageToasts: false,
+  voiceChatPreview: false,
+  desktopNotify: false,
+  messageSound: false,
+  openConversationSound: false,
+  unreadDot: false,
+  pushEnabled: false,
+  pushKinds: false,
+  voiceInput: false,
+  pttKey: false,
+  pttKeyLabel: false,
+  pttReleaseDelay: false,
+  gateAuto: true,
+  gateThresholdDb: true,
+  joinMuted: false,
+  joinDeafened: false,
+};
+
+/** The audio and video settings of this device back to their defaults. The
+ * volumes of individual people are kept elsewhere and stay. */
+export function resetAudioVideoSettings(): void {
+  useMediaSettings
+    .getState()
+    .patch(
+      Object.fromEntries(
+        Object.entries(DEFAULT_MEDIA_SETTINGS).filter(
+          ([key]) => RESET[key as keyof MediaSettings],
+        ),
+      ),
+    );
 }
 
 export function resetMediaSettingsForTests(): void {

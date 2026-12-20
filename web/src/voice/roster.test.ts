@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
+import type { CallEntry } from "../ws/protocol.ts";
 import {
   EMPTY_LIVE,
   EMPTY_OCCUPANCY,
@@ -12,6 +13,7 @@ import {
   applyVoiceDeafen,
   applyVoiceSig,
   applyVoiceSnap,
+  applyVoiceStatus,
   isLiveIn,
   liveIn,
   resetVoiceRoster,
@@ -32,6 +34,7 @@ describe("voice roster", () => {
       deafened: false,
       modMuted: false,
       modDeafened: false,
+      camera: false,
     });
     applyVoiceMute("s1", "u1", true);
     expect(voiceOf(useVoiceRoster.getState().byServer, "s1", "u1")?.muted).toBe(
@@ -44,6 +47,7 @@ describe("voice roster", () => {
       deafened: true,
       modMuted: false,
       modDeafened: false,
+      camera: false,
     });
     applyVoiceLeave("s1", "u1");
     expect(voiceOf(useVoiceRoster.getState().byServer, "s1", "u1")).toBeNull();
@@ -143,6 +147,7 @@ describe("voice roster", () => {
       deafened: false,
       modMuted: false,
       modDeafened: false,
+      camera: false,
     });
     applyVoiceSig({
       op: "sig",
@@ -200,7 +205,59 @@ describe("voice roster", () => {
       channelId: "other",
       modMuted: true,
       modDeafened: false,
+      camera: false,
     });
+  });
+
+  it("knows whose camera is on, in the channel it is on in (GEL-165)", () => {
+    const camera = (u: string) =>
+      voiceOf(useVoiceRoster.getState().byServer, "s1", u)?.camera;
+    const sig = (t: "j" | "p" | "u", c: string, u: string) =>
+      applyVoiceSig({
+        op: "sig",
+        t,
+        s: "s1",
+        c,
+        u,
+        ...(t === "j" ? {} : { k: "v" as const }),
+      });
+    applyVoiceSnap("s1", [
+      { u: "u1", c: "voice", v: true },
+      { u: "u2", c: "voice", v: false },
+    ]);
+    expect([camera("u1"), camera("u2")]).toEqual([true, false]);
+    // Another of their seats goes on or off elsewhere: not shown here.
+    sig("p", "other", "u2");
+    sig("u", "other", "u1");
+    expect([camera("u1"), camera("u2")]).toEqual([true, false]);
+    // A second device joins, then they move.
+    sig("j", "voice", "u1");
+    expect(camera("u1")).toBe(true);
+    sig("j", "other", "u1");
+    expect(camera("u1")).toBe(false);
+    sig("p", "voice", "u2");
+    expect(camera("u2")).toBe(true);
+    applyVoiceSnap("s1", [{ u: "u2", c: "voice", v: false }]);
+    expect(camera("u2")).toBe(false);
+  });
+
+  // A v0.24 server says nothing of cameras in its snapshots and sends one
+  // after every change. Remove in v0.26.
+  it("keeps the cameras it saw go on through a v0.24 server's snapshot", () => {
+    const camera = (u: string) =>
+      voiceOf(useVoiceRoster.getState().byServer, "s1", u)?.camera;
+    applyVoiceSnap("s1", [
+      { u: "u1", c: "voice" },
+      { u: "u2", c: "voice" },
+    ]);
+    applyVoiceSig({ op: "sig", t: "p", s: "s1", c: "voice", u: "u1", k: "v" });
+    applyVoiceSnap("s1", [
+      { u: "u1", c: "voice" },
+      { u: "u2", c: "voice", m: true },
+    ]);
+    expect([camera("u1"), camera("u2")]).toEqual([true, false]);
+    applyVoiceSnap("s1", [{ u: "u1", c: "other" }]);
+    expect(camera("u1")).toBe(false);
   });
 
   it("applies live sig frames, including join flags", () => {
@@ -346,5 +403,79 @@ describe("voice roster", () => {
     applyVoiceSig({ op: "sig", t: "l", s: "s1", c: "one", u: "x" });
     expect(useVoiceRoster.getState().watches.s1).toEqual({});
     expect(useVoiceRoster.getState().byServer.s1?.x?.channelId).toBe("two");
+  });
+});
+
+// GEL-162: what the server says about the call in an occupied channel.
+describe("the calls of a server", () => {
+  const snap = (calls?: CallEntry[], ...people: string[]) =>
+    applyVoiceSig({
+      op: "sig",
+      t: "r",
+      s: "s1",
+      snap: people.map((u) => ({ u, c: "voice" })),
+      calls,
+    });
+  const call = () => useVoiceRoster.getState().calls.s1?.voice;
+
+  it("keep their start and status while people change, and end with the last", () => {
+    snap([{ c: "voice", since: 5_000, status: "Raid 🎮" }], "u1");
+    const first = call();
+    expect(first).toMatchObject({ since: 5_000, status: "Raid 🎮" });
+    applyVoiceJoin("s1", "u2", "voice");
+    applyVoiceLeave("s1", "u1");
+    snap([{ c: "voice", since: 5_000, status: "Raid 🎮" }], "u2");
+    expect(call()).toEqual(first);
+    applyVoiceJoin("s1", "u2", "elsewhere");
+    expect(call()).toBeUndefined();
+  });
+
+  it("take a new status at once, and lose it again", () => {
+    snap([{ c: "voice", since: 5_000 }], "u1");
+    applyVoiceStatus({ op: "vst", s: "s1", c: "voice", text: "Pause" });
+    expect(call()).toMatchObject({ since: 5_000, status: "Pause" });
+    applyVoiceStatus({ op: "vst", s: "s1", c: "voice" });
+    expect(call()).toMatchObject({ since: 5_000, status: null });
+  });
+
+  it("have no start when the server lost it", () => {
+    snap([{ c: "voice", status: "Pause" }], "u1");
+    expect(call()).toEqual({ since: null, startedAt: null, status: "Pause" });
+  });
+
+  it("are unknown on a v0.24 server", () => {
+    snap(undefined, "u1");
+    expect(useVoiceRoster.getState().calls.s1).toBeUndefined();
+  });
+});
+
+// GEL-205
+describe("seats in the room view", () => {
+  const seat = (userId: string) =>
+    useVoiceRoster.getState().byServer.s1?.[userId]?.seat;
+  const sig = (t: "j" | "seat", u: string, c: string, at?: number) =>
+    applyVoiceSig({ op: "sig", t, s: "s1", c, u, seat: at });
+
+  it("come with a join and the snapshot, and change with a move", () => {
+    sig("j", "u1", "voice", 2);
+    expect(seat("u1")).toBe(2);
+    sig("seat", "u1", "voice", 5);
+    expect(seat("u1")).toBe(5);
+    applyVoiceSnap("s1", [{ u: "u1", c: "voice", seat: 7 }]);
+    expect(seat("u1")).toBe(7);
+  });
+
+  it("belong to their channel", () => {
+    sig("j", "u1", "voice", 2);
+    sig("seat", "u1", "elsewhere", 5);
+    expect(seat("u1")).toBe(2);
+    applyVoiceJoin("s1", "u1", "elsewhere");
+    expect(seat("u1")).toBeUndefined();
+  });
+
+  it("are unknown on a v0.24 server", () => {
+    sig("j", "u1", "voice", 2);
+    applyVoiceSnap("s1", [{ u: "u1", c: "voice" }]);
+    expect(seat("u1")).toBeUndefined();
   });
 });

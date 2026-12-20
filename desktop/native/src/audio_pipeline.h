@@ -258,6 +258,8 @@ namespace gelabber
 	public:
 		// Blocks of 10 ms, mono, 48 kHz (gm_capture_fn).
 		using Sink = void (*)(void* user, const float* samples, size_t count);
+		// The same block before and after all processing (gm_test_fn).
+		using TestSink = void (*)(void* user, const float* raw, const float* processed, size_t count);
 
 		CaptureTransport(
 		  webrtc::AudioProcessing* apm,
@@ -279,6 +281,15 @@ namespace gelabber
 			std::lock_guard lock(sinkMutex);
 			sink     = fn;
 			sinkUser = user;
+		}
+
+		// As SetSink.
+		void SetTestSink(TestSink fn, void* user)
+		{
+			std::lock_guard lock(sinkMutex);
+			testSink     = fn;
+			testSinkUser = user;
+			rawTaken     = false;
 		}
 
 		int32_t RecordedDataIsAvailable(
@@ -344,11 +355,12 @@ namespace gelabber
 			}
 			if (frame.num_channels() > 1)
 				webrtc::AudioFrameOperations::DownmixChannels(1, &frame);
+			TakeRaw();
 			apm->set_stream_delay_ms(static_cast<int>(totalDelayMs));
 			apm->set_stream_key_pressed(keyPressed);
 			webrtc::ProcessAudioFrame(apm, &frame);
 			hub->Deliver(frame, stereo ? &stereoFrame : nullptr);
-			DeliverToSink();
+			DeliverToSinks();
 			return 0;
 		}
 
@@ -407,18 +419,41 @@ namespace gelabber
 		static constexpr int kSinkRate        = 48000;
 		static constexpr size_t kSinkSamples = kSinkRate / 100;
 
-		void DeliverToSink()
+		using SinkBlock = std::array<float, kSinkSamples>;
+
+		// `frame` as the sinks get it.
+		void ToSinkBlock(webrtc::PushResampler<int16_t>& resampler, SinkBlock& block)
 		{
-			std::lock_guard lock(sinkMutex);
-			if (!sink)
-				return;
 			sinkFrame.SetSampleRateAndChannelSize(kSinkRate);
 			sinkFrame.num_channels_ = 1;
-			webrtc::voe::RemixAndResample(frame, &sinkResampler, &sinkFrame);
+			webrtc::voe::RemixAndResample(frame, &resampler, &sinkFrame);
 			const int16_t* data = sinkFrame.data();
 			for (size_t i = 0; i < kSinkSamples; ++i)
-				sinkSamples[i] = static_cast<float>(data[i]) / 32768.0f;
-			sink(sinkUser, sinkSamples.data(), kSinkSamples);
+				block[i] = static_cast<float>(data[i]) / 32768.0f;
+		}
+
+		// Keeps the block for the test sink before the APM changes it.
+		void TakeRaw()
+		{
+			std::lock_guard lock(sinkMutex);
+			if (!testSink)
+				return;
+			ToSinkBlock(rawResampler, rawSamples);
+			rawTaken = true;
+		}
+
+		void DeliverToSinks()
+		{
+			std::lock_guard lock(sinkMutex);
+			if (!sink && !testSink)
+				return;
+			ToSinkBlock(sinkResampler, sinkSamples);
+			if (sink)
+				sink(sinkUser, sinkSamples.data(), kSinkSamples);
+			// A sink set between the two has no raw half of this block.
+			if (testSink && rawTaken)
+				testSink(testSinkUser, rawSamples.data(), sinkSamples.data(), kSinkSamples);
+			rawTaken = false;
 		}
 
 		static void ApplyGain(webrtc::AudioFrame& target, float gain)
@@ -441,15 +476,22 @@ namespace gelabber
 		std::mutex sinkMutex;
 		Sink sink{ nullptr };
 		void* sinkUser{ nullptr };
+		TestSink testSink{ nullptr };
+		void* testSinkUser{ nullptr };
 		webrtc::AudioFrame sinkFrame;
 		webrtc::PushResampler<int16_t> sinkResampler;
-		std::array<float, kSinkSamples> sinkSamples{};
+		SinkBlock sinkSamples{};
+		webrtc::PushResampler<int16_t> rawResampler;
+		SinkBlock rawSamples{};
+		bool rawTaken{ false };
 	};
 
 	// The platform audio device module as the engine's voice pipeline sees
 	// it. libwebrtc records only while a microphone stream sends and stops
 	// the module when the last one goes; the microphone test needs meters
-	// without a call, so the module records while either wants it.
+	// without a call, so the module records while either wants it. Likewise
+	// it plays until the last sound of the app's own is over (OutputSound),
+	// not only while a stream is received.
 	// Everything else is passed through. Called on the worker thread only.
 	class MonitoringAudioDevice : public webrtc::AudioDeviceModule
 	{
@@ -474,6 +516,21 @@ namespace gelabber
 			if (!streamsRecording && inner->Recording())
 				inner->StopRecording();
 			return true;
+		}
+
+		// Keeps a running output running for a sound of the app's own, until
+		// as many ReleasePlayout; false where it does not run.
+		bool HoldPlayout()
+		{
+			if (!inner->Playing())
+				return false;
+			++sounds;
+			return true;
+		}
+		void ReleasePlayout()
+		{
+			if (--sounds == 0 && !streamsPlaying)
+				inner->StopPlayout();
 		}
 
 		// Whether capture should run, for a stream or for the test. The
@@ -571,7 +628,7 @@ namespace gelabber
 		}
 		int32_t InitPlayout() override
 		{
-			return inner->InitPlayout();
+			return inner->Playing() ? 0 : inner->InitPlayout();
 		}
 		bool PlayoutIsInitialized() const override
 		{
@@ -587,15 +644,20 @@ namespace gelabber
 		}
 		int32_t StartPlayout() override
 		{
-			return inner->StartPlayout();
+			const int32_t result = inner->Playing() ? 0 : inner->StartPlayout();
+			streamsPlaying       = result == 0;
+			return result;
 		}
 		int32_t StopPlayout() override
 		{
-			return inner->StopPlayout();
+			streamsPlaying = false;
+			return sounds > 0 ? 0 : inner->StopPlayout();
 		}
+		// Also false after a device switch that failed stopped the module:
+		// the voice pipeline then starts it again for its next stream.
 		bool Playing() const override
 		{
-			return inner->Playing();
+			return streamsPlaying && inner->Playing();
 		}
 		int32_t InitSpeaker() override
 		{
@@ -747,6 +809,8 @@ namespace gelabber
 		CaptureTransport* const capture;
 		bool monitoring{ false };
 		bool streamsRecording{ false };
+		bool streamsPlaying{ false };
+		int sounds{ 0 };
 	};
 } // namespace gelabber
 

@@ -82,9 +82,13 @@ mod themes;
 mod two_factor;
 mod upgrade;
 mod usernames;
+mod voice_afk;
 mod voice_aggregate;
+mod voice_calls;
 mod voice_chat;
 mod voice_moderation;
+mod voice_ring;
+mod voice_seats;
 mod workers;
 
 /// A file or folder in `tests/` that this file does not declare would

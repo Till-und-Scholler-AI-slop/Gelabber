@@ -41,7 +41,7 @@
 extern "C" {
 #endif
 
-#define GM_ABI_VERSION 12
+#define GM_ABI_VERSION 15
 
 typedef struct gm_engine gm_engine;
 typedef struct gm_device gm_device;
@@ -49,6 +49,7 @@ typedef struct gm_transport gm_transport;
 typedef struct gm_source gm_source;
 typedef struct gm_producer gm_producer;
 typedef struct gm_consumer gm_consumer;
+typedef struct gm_sound gm_sound;
 typedef struct gm_opus_encoder gm_opus_encoder;
 typedef struct gm_opus_decoder gm_opus_decoder;
 
@@ -98,14 +99,37 @@ typedef struct gm_strong_filter {
   void (*destroy)(void* filter);
 } gm_strong_filter;
 GM_API void gm_set_strong_filter(const gm_strong_filter* filter);
+/* The camera's background effects (GEL-184), which the embedder brings
+ * (desktop/background). Cameras opened afterwards use these functions; NULL,
+ * or a filter missing one of them, makes gm_source_new_camera refuse a
+ * "background". All three run on a thread of the camera's own, one at a time
+ * for one filter, and must not unwind into the core.
+ * - create: builds the effect of that name; may take a moment. NULL on
+ *   failure, with a NUL-terminated reason in error (error_size bytes).
+ * - process: one I420 picture from in to out, which do not overlap; three
+ *   planes each, both chroma planes half the size, rounded up. 0, or anything
+ *   else on failure (the camera then delivers no more pictures). */
+typedef struct gm_background_filter {
+  void* (*create)(const char* effect, char* error, size_t error_size);
+  int (*process)(void* filter, int width, int height, const uint8_t* const in[3], const int in_stride[3],
+                 uint8_t* const out[3], const int out_stride[3]);
+  void (*destroy)(void* filter);
+} gm_background_filter;
+GM_API void gm_set_background_filter(const gm_background_filter* filter);
 /* Route libwebrtc logs to stderr: 0 none, 1 error, 2 warning, 3 info, 4 verbose. */
 GM_API void gm_set_log_level(int level);
+/* With `on` not 0, encoders created from now on leave out the hardware ones:
+ * H264 takes the system's software encoder, AV1 libaom. Without a software
+ * H264 encoder H264 stays on the hardware. A running video follows when
+ * another video starts or ends, as libwebrtc then creates its encoder anew.
+ * Off by default; for every engine. */
+GM_API void gm_set_software_video_encoding(int on);
 /* The system's video codecs beside libwebrtc's own, as an engine would use
- * them: {"h264":{"encoder","hardwareEncoder","decoder","hardwareDecoder"},
- * "av1":{...the same}}, encoder and decoder being the GStreamer element
- * (Linux) or the Media Foundation MFT's name (Windows), or null; a codec is
- * null on other platforms. Needs no engine; the first call may take a while
- * (GStreamer scans its plugins). */
+ * them: {"h264":{"encoder","hardwareEncoder","softwareEncoder","decoder",
+ * "hardwareDecoder"},"av1":{...the same}}, the encoders and the decoder being
+ * the GStreamer element (Linux) or the Media Foundation MFT's name (Windows),
+ * or null; a codec is null on other platforms. Needs no engine; the first
+ * call may take a while (GStreamer scans its plugins). */
 GM_API char* gm_video_codecs(void);
 
 /* gm_last_error() of gm_engine_new when the platform's audio device module
@@ -131,7 +155,10 @@ GM_API void gm_engine_free(gm_engine* engine);
 GM_API char* gm_audio_devices(gm_engine* engine);
 /* Live audio settings; every key is optional:
  * {"input"?: "<id>", "output"?: "<id>", "inputGain"?: 0..2,
- *  "gate"?: {"mode": "off|auto|manual", "thresholdDb": -80..0}}.
+ *  "gate"?: {"mode": "off|auto|manual", "thresholdDb": -80..0},
+ *  "spatial"?: bool}.
+ * "spatial" (off at first) is for voices with a pan (gm_consumer_set_pan):
+ * the echo canceller then knows both sides of the output.
  * Switching a device restarts capture/playout if it runs. */
 GM_API int gm_audio_configure(gm_engine* engine, const char* options_json);
 /* Microphone test: with options ({"processingMode","inputGain","gate"} as for
@@ -177,6 +204,29 @@ typedef void (*gm_capture_fn)(void* user, const float* samples, size_t count);
  * engine; fn NULL removes the sink. Once this returns, the previous sink is
  * not running and is not called again. gm_engine_free ends it too. */
 GM_API int gm_audio_set_capture_sink(gm_engine* engine, gm_capture_fn fn, void* user);
+/* The same 10 ms of the microphone twice, count samples each, mono, 48 kHz,
+ * -1..1: raw as the device delivered it, before any processing, and
+ * processed as gm_capture_fn gets it. */
+typedef void (*gm_test_fn)(void* user, const float* raw, const float* processed, size_t count);
+/* Hands both to fn for the microphone test's recording, beside the capture
+ * sink and under its rules. */
+GM_API int gm_audio_set_test_sink(gm_engine* engine, gm_test_fn fn, void* user);
+
+/* A sound of the app's own in the output that plays the consumers: on its
+ * device, and known to the echo canceller like a voice. samples: count mono
+ * samples in -1..1 at rate (8000..48000, whole blocks of 10 ms), copied. They
+ * play at that level whatever volumes above 1 the consumers have
+ * (gm_consumer_set_volume). Sounds mix with each other.
+ * NULL while the output does not run: no consumer plays, or dummy audio. Once
+ * it plays, the output keeps running until gm_sound_free, also when the last
+ * consumer goes. Free every sound before its engine. */
+GM_API gm_sound* gm_sound_play(gm_engine* engine, const float* samples, size_t count, int rate);
+/* Samples the output has taken so far, counting on in silence past the last
+ * one. What it took last still has the device's buffer ahead of it. A count
+ * that stands still means an output that stopped. */
+GM_API uint64_t gm_sound_position(gm_sound* sound);
+/* Cuts the sound if it still plays. */
+GM_API void gm_sound_free(gm_sound* sound);
 
 /* Opus, with the libopus inside libwebrtc: 48 kHz, float samples. One thread
  * at a time per handle. Both need no engine.
@@ -281,7 +331,12 @@ GM_API gm_source* gm_source_new_app_audio(gm_engine* engine, const char* options
 GM_API char* gm_video_devices(gm_engine* engine);
 /* Camera at the closest format it supports:
  * {"device"?: id (default: first camera), "width"?: 1280, "height"?: 720,
- *  "fps"?: 30}. Fails when the camera is missing or busy. */
+ *  "fps"?: 30, "background"?: an effect for gm_set_background_filter (default:
+ *  none)}. Fails when the camera is missing or busy. With an effect nothing is
+ * delivered before its first finished picture, and nothing any more once it
+ * failed or took more than 40 ms per picture over five seconds; gm_source_state
+ * has it as "background": {"state": "off|loading|active|slow|failed",
+ * "msPerPicture"}. */
 GM_API gm_source* gm_source_new_camera(gm_engine* engine, const char* options_json);
 /* {"state":"pending|live|cancelled|ended|failed","width"?,"height"?,"frames"?}.
  * Microphone and test pattern are always live. */
@@ -343,6 +398,11 @@ GM_API int gm_consumer_pause(gm_consumer* consumer, int paused);
  * applies to the whole playout after the mix, through a limiter (see
  * gm_audio_levels), so a loud speaker is limited instead of clipped. */
 GM_API int gm_consumer_set_volume(gm_consumer* consumer, double volume);
+/* Where an audio consumer plays between left (-1) and right (1); 0, the centre,
+ * at first. The nearer side keeps the consumer's volume and the other one is
+ * quieter; a new place is reached over 200 ms. Nothing changes on an output
+ * with one channel. */
+GM_API int gm_consumer_set_pan(gm_consumer* consumer, double pan);
 /* A video frame in I420, valid only during the sink call. rotation is 0, 90,
  * 180 or 270 degrees clockwise to apply for display. source_width and
  * source_height are the size of the picture before the sink's limits scaled

@@ -50,6 +50,25 @@ pub fn open_link(ctx: &egui::Context, url: &str) {
     }
 }
 
+/// Opens `folder` in the system's file manager; a toast names it where
+/// that fails.
+pub fn open_folder(ctx: &egui::Context, folder: &std::path::Path) {
+    let say = {
+        let (ctx, folder) = (ctx.clone(), folder.display().to_string());
+        move |e: String| {
+            tracing::warn!("open folder: {e}");
+            super::files::notice(&ctx, texts::open_folder_failed(&folder), true);
+        }
+    };
+    let opened = match folder.to_str() {
+        Some(path) => hand_over(path, say.clone()),
+        None => Err(format!("{}: not UTF-8", folder.display())), // i18n-ok
+    };
+    if let Err(e) = opened {
+        say(e);
+    }
+}
+
 /// [`cannot_open`] from the thread that watches the opener.
 fn reporter(ctx: &egui::Context, url: &str) -> impl FnOnce(String) + Send + 'static {
     let ctx = ctx.clone();
@@ -312,6 +331,21 @@ mod tests {
         assert_eq!(
             crate::platform::files::take_notices(&ctx),
             [("Der Browser ließ sich nicht öffnen.".to_owned(), true)]
+        );
+    }
+
+    #[test]
+    fn a_folder_that_does_not_open_is_named() {
+        let ctx = copying();
+        let opened = testing::Recording::failing();
+        open_folder(&ctx, std::path::Path::new("/home/lena/Gelabber & Co"));
+        assert_eq!(opened.opened(), ["/home/lena/Gelabber & Co"]);
+        assert_eq!(
+            crate::platform::files::take_notices(&ctx),
+            [(
+                "Der Ordner ließ sich nicht öffnen: /home/lena/Gelabber & Co".to_owned(),
+                true
+            )]
         );
     }
 

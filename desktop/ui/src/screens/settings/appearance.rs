@@ -382,6 +382,14 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     );
     controls::switch_row(
         ui,
+        "participant-names",
+        texts::appearance_participant_names(),
+        Some(texts::appearance_participant_names_hint()),
+        &mut p.participant_names,
+        false,
+    );
+    controls::switch_row(
+        ui,
         "reduced-motion",
         texts::appearance_reduced_motion(),
         Some(texts::appearance_reduced_motion_hint()),
@@ -815,6 +823,7 @@ mod tab_tests {
                 "Weitere Themes",
                 "Normal (100 %)",
                 "Kompakte Sprachkanäle",
+                "Teilnehmernamen immer anzeigen",
                 "Bewegung reduzieren"
             ]
         );

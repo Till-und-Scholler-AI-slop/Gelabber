@@ -5,9 +5,21 @@ import {
 } from "./audioProcessing.ts";
 import { NoiseFilterFallback } from "./NoiseFilterFallback.tsx";
 import { InputSensitivity } from "./InputSensitivity.tsx";
-import { canChooseSpeaker, useCapabilities } from "./capabilities.ts";
+import {
+  BackgroundError,
+  backgroundSupported,
+  useBackgroundProblem,
+} from "./background.ts";
+import {
+  canChooseSpeaker,
+  canPlaceVoices,
+  useCapabilities,
+} from "./capabilities.ts";
+import { CameraPicture } from "./CameraPreview.tsx";
+import { useCameraPreview } from "./cameraPreview.ts";
 import { MicrophoneTest } from "./MicrophoneTest.tsx";
 import { PushToTalkSettings } from "./PushToTalkSettings.tsx";
+import { Troubleshooting } from "./Troubleshooting.tsx";
 import {
   deviceChoices,
   needsDeviceLabels,
@@ -15,9 +27,9 @@ import {
 } from "./devices.ts";
 // Shared Voice/Video form. Used on /settings and in-call.
 
-import { Link } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { useT, type TFunction } from "../i18n/catalog.ts";
+import { common } from "../i18n/catalogs/common.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
 import { formatNumber } from "../i18n/format.ts";
 import { Button } from "../components/ui/Button.tsx";
@@ -26,7 +38,8 @@ import { RadioCard } from "../components/ui/RadioCard.tsx";
 import { Select as UiSelect } from "../components/ui/Select.tsx";
 import { Switch } from "../components/ui/Switch.tsx";
 import "./quality.css";
-import { playCallSound } from "./callSounds.ts";
+import { CallSoundSettings } from "./CallSoundSettings.tsx";
+import { useVoice } from "./voiceStore.ts";
 import {
   SettingRow,
   SettingsGroup,
@@ -39,6 +52,8 @@ import {
   AUDIO_QUALITY,
   audioBitrate,
   type AudioProcessingMode,
+  asCameraBackground,
+  CAMERA_BACKGROUNDS,
   type DeviceOption,
   type StreamApply,
   type StreamKind,
@@ -82,6 +97,7 @@ export function MediaSettingsForm({
   section?: SettingsSection;
 }) {
   const t = useT(voiceSettings);
+  const tc = useT(common);
   const percent = (value: number) => t("percent", { percent: value });
   const showAudio = section === "all" || section === "audio";
   const showVideo = section === "all" || section === "video";
@@ -94,9 +110,25 @@ export function MediaSettingsForm({
   const [revealFailed, setRevealFailed] = useState(false);
   const [cameraRevealFailed, setCameraRevealFailed] = useState(false);
   const chooseSpeaker = canChooseSpeaker();
+  const placeVoices = canPlaceVoices(settings.audioOutputId);
   const capable = useCapabilities();
   const processingModes = AUDIO_PROCESSING;
   const mismatch = filterMismatch(settings.processingMode, processing);
+  // Opening the page asks for nothing: the picture comes by itself once the
+  // browser names the cameras, so after "Kameranamen anzeigen" at the latest.
+  const cameraOn = useVoice((s) => s.localCamera !== null);
+  const showsPreview =
+    showVideo &&
+    (cameraOn ||
+      (capable.camera && loaded && !needsDeviceLabels(devices.videoinput)));
+  const cameraPreview = useCameraPreview(showsPreview);
+  // A preview that failed says it already.
+  const backgroundProblem = useBackgroundProblem(({ effect, reason }) =>
+    effect === settings.cameraBackground &&
+    cameraPreview.preview.phase !== "failed"
+      ? new BackgroundError(reason).message
+      : null,
+  );
 
   return (
     <div className="media-settings-form text-left">
@@ -249,6 +281,18 @@ export function MediaSettingsForm({
               }
             />
           </SettingRow>
+          <SettingRow label={t("output.spatial")} htmlFor="spatial-audio">
+            <SwitchLine
+              id="spatial-audio"
+              checked={settings.spatialAudio}
+              disabled={!placeVoices}
+              onChange={(spatialAudio) => settings.patch({ spatialAudio })}
+            >
+              {placeVoices
+                ? t("output.spatialHint")
+                : t("output.spatialUnsupported")}
+            </SwitchLine>
+          </SettingRow>
           <SettingRow label={t("output.liveFloat")} htmlFor="live-float">
             <SwitchLine
               id="live-float"
@@ -258,69 +302,7 @@ export function MediaSettingsForm({
               {t("output.liveFloatHint")}
             </SwitchLine>
           </SettingRow>
-          <SettingRow label={t("output.callSounds")} htmlFor="call-sounds">
-            <SwitchLine
-              id="call-sounds"
-              checked={settings.callSounds}
-              onChange={(callSounds) => settings.patch({ callSounds })}
-            >
-              {t("output.callSoundsHint")}
-            </SwitchLine>
-            <Toggle
-              id="other-mute-sounds"
-              label={t("output.otherMuteSounds")}
-              checked={settings.otherMuteSounds}
-              disabled={!settings.callSounds}
-              onChange={(otherMuteSounds) =>
-                settings.patch({ otherMuteSounds })
-              }
-            />
-            <div className="media-field">
-              <label htmlFor="call-sound-volume">
-                {t("output.callSoundVolume")}
-              </label>
-              <Slider
-                id="call-sound-volume"
-                min={0}
-                max={1}
-                step={0.05}
-                value={settings.callSoundVolume}
-                suffix={percent(Math.round(settings.callSoundVolume * 100))}
-                disabled={!settings.callSounds}
-                onChange={(callSoundVolume) =>
-                  settings.patch({ callSoundVolume })
-                }
-                hint={
-                  chooseSpeaker
-                    ? t("output.callSoundVolumeSpeakerHint")
-                    : t("output.callSoundVolumeHint")
-                }
-              />
-            </div>
-            <Button
-              size="sm"
-              className="self-start"
-              disabled={
-                !settings.callSounds ||
-                settings.callSoundVolume === 0 ||
-                settings.outputVolume === 0
-              }
-              onClick={() => playCallSound("joinSelf")}
-            >
-              {t("output.testSound")}
-            </Button>
-            {/* The message sound is chosen with the notifications
-                (GEL-247). */}
-            <p className="settings-hint">
-              <Link
-                to="/settings/$area"
-                params={{ area: "notifications" }}
-                className="settings-link"
-              >
-                {t("output.messageSoundLink")}
-              </Link>
-            </p>
-          </SettingRow>
+          <CallSoundSettings />
         </SettingsGroup>
       )}
       {showAudio && (
@@ -396,6 +378,57 @@ export function MediaSettingsForm({
                 </Button>
               </div>
             )}
+          </SettingRow>
+          {backgroundSupported() || settings.cameraBackground !== "off" ? (
+            <SettingRow
+              label={t("camera.background")}
+              htmlFor="camera-background"
+            >
+              <Select
+                id="camera-background"
+                value={settings.cameraBackground}
+                onChange={(id) =>
+                  settings.patch({ cameraBackground: asCameraBackground(id) })
+                }
+                options={CAMERA_BACKGROUNDS.map((id) => ({
+                  id,
+                  label: t(`camera.background.${id}`),
+                }))}
+              />
+              {settings.cameraBackground === "off" ? null : (
+                <p
+                  className="media-hint"
+                  role={backgroundProblem ? "status" : undefined}
+                >
+                  {backgroundProblem ?? t("camera.backgroundHint")}
+                </p>
+              )}
+            </SettingRow>
+          ) : null}
+          {showsPreview ? (
+            <SettingRow label={t("camera.preview")}>
+              <CameraPicture preview={cameraPreview.preview} />
+              {cameraPreview.preview.phase === "failed" ? (
+                <Button
+                  size="sm"
+                  className="self-start"
+                  onClick={cameraPreview.retry}
+                >
+                  {tc("tryAgain")}
+                </Button>
+              ) : (
+                <p className="media-hint">{t("camera.previewHint")}</p>
+              )}
+            </SettingRow>
+          ) : null}
+          <SettingRow label={t("camera.askFirst")} htmlFor="camera-preview">
+            <SwitchLine
+              id="camera-preview"
+              checked={settings.cameraPreview}
+              onChange={(cameraPreview) => settings.patch({ cameraPreview })}
+            >
+              {t("camera.askFirstHint")}
+            </SwitchLine>
           </SettingRow>
           <SettingRow label={t("quality.label")}>
             <StreamProfileFields
@@ -534,6 +567,7 @@ export function MediaSettingsForm({
       {showVideo && (
         <p className="stream-quality-budget">{t("form.applyNote")}</p>
       )}
+      <Troubleshooting video={showVideo} />
       {microphoneTest && (
         <MicrophoneTest onClose={() => setMicrophoneTest(false)} />
       )}

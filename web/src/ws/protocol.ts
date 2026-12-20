@@ -15,7 +15,7 @@ export type Topic = {
  * moderator muted or deafened `u` for everyone (GEL-145); only the server
  * sends them. */
 export type SigType =
-  "j" | "l" | "p" | "u" | "m" | "d" | "r" | "w" | "sm" | "sd";
+  "j" | "l" | "p" | "u" | "m" | "d" | "r" | "w" | "sm" | "sd" | "seat";
 export type TrackKind = "a" | "v" | "s" | "sa";
 
 export type VoiceEntry = {
@@ -31,6 +31,26 @@ export type VoiceEntry = {
   /** With `s`: when the Live began (ms since the epoch). Lives stand in
    * this order. */
   ls?: number;
+  /** Publishes a camera (GEL-165). Absent: a v0.24 server, which does not
+   * say. */
+  v?: boolean;
+  /** Their seat in the room view, from 0 (GEL-205). Absent: all are taken,
+   * or a v0.24 server, which has none. */
+  seat?: number;
+};
+
+/** The call in an occupied voice channel (GEL-162): when it began, on the
+ * server's clock (ms since the epoch; absent when the server lost it), and
+ * the status line the people there set. */
+export type CallEntry = { c: string; since?: number; status?: string };
+
+/** The status of voice channel `c` (GEL-162); none without `text`. A client
+ * sends it to set the status, the server when it changed. */
+export type VoiceStatusFrame = {
+  op: "vst";
+  s: string;
+  c: string;
+  text?: string;
 };
 
 export type SigClientFrame = {
@@ -45,6 +65,8 @@ export type SigClientFrame = {
   /** `t: "j"`: take the call over (GEL-304): every other device of the
    * account loses its seat. Only on the join the user chose it for. */
   x?: true;
+  /** `t: "seat"`: the seat to take in the room view (GEL-205). */
+  seat?: number;
 };
 
 /** Online, away, do not disturb (#590), offline. */
@@ -64,11 +86,14 @@ export type ClientFrame =
   | { op: "h" }
   | { op: "s"; s: string; c?: string; n?: number; ep?: string }
   | { op: "u"; s: string; c?: string }
-  | { op: "p"; st?: "o" | "i" }
+  /** `a`: input or speech on this device in the last seconds, for the AFK
+   * channel (GEL-198); a v0.24 server ignores it. */
+  | { op: "p"; st?: "o" | "i"; a?: boolean }
   /** The page is in front (#243): no Web Push for the account meanwhile.
    * `c`: the conversation it shows there, for the account's `nf` (GEL-125). */
   | { op: "f"; on: boolean; c?: string }
   | { op: "y"; s: string; c: string; on: boolean }
+  | VoiceStatusFrame
   | SigClientFrame;
 
 export type ChatEvent = {
@@ -97,13 +122,27 @@ export type SigEvent = {
   sm?: boolean;
   sd?: boolean;
   snap?: VoiceEntry[];
+  /** With `snap`: the channels' calls (GEL-162). Absent: a v0.24 server,
+   * which knows none. */
+  calls?: CallEntry[];
   /** Existing occupant replay, not a new arrival. */
   replay?: boolean;
   /** `t: "w"`: every owner whose Live `u` watches in `c`; `[]` is none. */
   w?: string[];
+  /** `t: "j"` and `"seat"`: where `u` sits in the room view (GEL-205). */
+  seat?: number;
 };
 
-export type ErrFrame = { op: "err"; e: string; s?: string; c?: string };
+export type ErrFrame = {
+  op: "err";
+  e: string;
+  /** Why, where `e` alone does not say: "channel_full" (GEL-158). On a
+   * refused `vst` "voice_status" (GEL-162), on a refused seat of the room view
+   * "voice_seat" (GEL-205): being in the call is not concerned. */
+  r?: string;
+  s?: string;
+  c?: string;
+};
 
 export type PresenceEntry = { u: string; st: PresenceStatus };
 
@@ -254,6 +293,15 @@ export type AccountFrame =
       [field: string]: unknown;
     }
   | {
+      /** With `n` someone rings the account into voice channel `c` of
+       * server `s` (GEL-202); `n` is checked where it is applied
+       * (voice/ring.ts). Without it the account answered on some device. */
+      op: "rg";
+      s: string;
+      c: string;
+      n?: unknown;
+    }
+  | {
       /** The call moved to another device of the account (GEL-304), to
        * channel `c` of server `s`: this socket lost its seat. */
       op: "vm";
@@ -263,11 +311,13 @@ export type AccountFrame =
   | {
       /** A moderator took this socket's seat in channel `c` of server `s`
        * (GEL-145): disconnected it, or with `to` moved it to that channel
-       * of the same server. */
+       * of the same server. `r: "afk"`: nobody did, the server moved an
+       * idle member to its AFK channel (GEL-198). */
       op: "vr";
       s: string;
       c: string;
       to?: string;
+      r?: string;
     };
 
 /** A conversation's new read position, as `PUT …/read` answers it. */
@@ -306,6 +356,7 @@ export type ServerFrame =
   | PresenceFrame
   | TypingFrame
   | PinFrame
+  | VoiceStatusFrame
   | AccountFrame;
 
 export function topicKey(topic: Topic): string {
@@ -337,6 +388,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "p" ||
     op === "y" ||
     op === "pin" ||
+    op === "vst" ||
     op === "resync" ||
     op === "dm" ||
     op === "ns" ||
@@ -358,6 +410,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "oc" ||
     op === "om" ||
     op === "rx" ||
+    op === "rg" ||
     op === "vm" ||
     op === "vr"
   ) {

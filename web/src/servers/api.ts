@@ -155,6 +155,12 @@ export const updateChannel = (id: string, patch: UpdateChannelInput) =>
       ...(patch.category_id !== undefined
         ? { category_id: patch.category_id ?? "" }
         : {}),
+      ...(patch.user_limit !== undefined
+        ? { user_limit: patch.user_limit ?? 0 }
+        : {}),
+      ...(patch.audio_quality !== undefined
+        ? { audio_quality: patch.audio_quality }
+        : {}),
       ...accessFields(patch),
     },
   }).then(wholeChannel);
@@ -324,6 +330,28 @@ export const voiceDestinations = (
     { signal },
   );
 
+/** Whom the caller may ring into the voice channel they sit in (GEL-202),
+ * with the seconds until the next ring of those they rang. */
+export const ringCandidates = (channelId: string, signal?: AbortSignal) =>
+  api<{ members: { user_id: string; retry_after?: number }[] }>(
+    `/channels/${channelId}/ring`,
+    { signal },
+  );
+
+export const ringMember = (channelId: string, userId: string) =>
+  api<null>(`/channels/${channelId}/ring`, {
+    method: "POST",
+    body: { user_id: userId },
+  });
+
+/** Answers a ring into the channel on all of the account's devices. Whether
+ * one was open; without an answer from the server it counts as none. */
+export const answerRing = (channelId: string): Promise<boolean> =>
+  api<null>(`/channels/${channelId}/ring`, { method: "DELETE" }).then(
+    () => true,
+    () => false,
+  );
+
 /** The inactivity choices of "Remove inactive members" (GEL-126). */
 export const PRUNE_DAYS = [7, 30, 90] as const;
 export type PruneDays = (typeof PRUNE_DAYS)[number];
@@ -395,6 +423,9 @@ export const putSafety = (serverId: string, input: ServerSafetyInput) =>
     method: "PUT",
     body: input,
   });
+
+/** The choices of "Zeit bis AFK" (GEL-198), in seconds. */
+export const AFK_TIMES = [300, 900, 1800, 3600] as const;
 
 /** The choices of Sicherheit's waiting period and account age (GEL-157). */
 export const WAIT_MINUTES = [

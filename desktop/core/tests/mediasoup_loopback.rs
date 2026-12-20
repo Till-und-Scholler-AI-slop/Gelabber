@@ -896,6 +896,14 @@ fn a_decoder_that_has_decoded_starts_afresh_once() {
     run_host_test("decoder_restart_test", "decoder restarts");
 }
 
+/// "Video nur in Software kodieren" on a system whose only H264 encoder is
+/// the GPU's (GEL-190): desktop/native/tests/h264_encoder_choice_test.cc runs
+/// the choice without system codecs, on every platform.
+#[test]
+fn software_encoding_leaves_a_running_h264_video_its_encoder() {
+    run_host_test("h264_encoder_choice_test", "H264 encoder choice");
+}
+
 /// A run that names the H264 encoder to find must not pass on a core without
 /// H264 by skipping the H264 half.
 #[test]

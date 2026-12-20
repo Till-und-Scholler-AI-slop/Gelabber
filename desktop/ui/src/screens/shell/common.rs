@@ -365,7 +365,7 @@ mod tests {
         let _config = TempConfig::new("shell-keys");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-        wait_for_label(&mut harness, "allgemein");
+        wait_for_label(&mut harness, "musik");
         let mut order = Vec::new();
         for _ in 0..10 {
             harness.key_press(egui::Key::Tab);
@@ -445,7 +445,7 @@ mod tests {
         let _config = TempConfig::new("shell-row-actions");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-        wait_for_label(&mut harness, "allgemein");
+        wait_for_label(&mut harness, "musik");
         // Through the skip link, the rail's three stops and the sidebar's.
         for _ in 0..9 {
             harness.key_press(egui::Key::Tab);
@@ -475,7 +475,7 @@ mod tests {
         let _config = TempConfig::new("shell-skip");
         let api = FakeApi::start(true, |method, path, _| workspace(method, path));
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-        wait_for_label(&mut harness, "allgemein");
+        wait_for_label(&mut harness, "musik");
         harness.key_press(egui::Key::Tab);
         harness.run_steps(2);
         assert_eq!(
@@ -486,9 +486,8 @@ mod tests {
         harness.run_steps(2);
         harness.key_press(egui::Key::Tab);
         harness.run_steps(2);
-        // The channel header's search field, the page's first control
-        // (its frame is no Tab stop of its own).
-        assert_eq!(focused_label(&harness).as_deref(), Some("Suchen"));
+        // The channel header's details button, the page's first control.
+        assert_eq!(focused_label(&harness).as_deref(), Some("Details"));
         // Back: the channel list's button at the page's start, its edge,
         // then the user panel's last control, the gear, which ends the
         // navigation (GEL-34).

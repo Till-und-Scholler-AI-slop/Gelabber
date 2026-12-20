@@ -915,6 +915,10 @@ try {
   await dock(owner)
     .getByRole("button", { name: "Kamera", exact: true })
     .click();
+  await owner.page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Kamera einschalten", exact: true })
+    .click();
   stage = "four concurrent sources: start Live";
   await share(owner, "Live gehen");
   stage = "four concurrent sources: watch s";

@@ -41,7 +41,8 @@ export type MediaRequests = {
   screenMode: { producerId: string; sharp: boolean };
   consumerReady: { consumerId: string; generation: string };
   consumerFailed: { consumerId: string; generation: string };
-  w: { u: string; k: "s"; on: boolean };
+  /** `s` watches `u`'s Live, `v` shows or hides `u`'s camera (GEL-180). */
+  w: { u: string; k: "s" | "v"; on: boolean };
   /** GEL-32: this viewer's sharp or smooth choice for `u`'s Live; null
    * follows the sender. */
   viewMode: { u: string; sharp: boolean | null };
@@ -54,6 +55,9 @@ export type MediaResults = {
     v: typeof MEDIA_VERSION;
     generation: string;
     routerRtpCapabilities: RtpCapabilities;
+    /** `w` takes `k: "v"`. A v0.24 media server does not say it and
+     * refuses the frame. remove in v0.26. */
+    hideCameras?: true;
   };
   capabilities: { codecs: VideoCodecs };
   transport: TransportOptions;

@@ -64,9 +64,11 @@ self.addEventListener("fetch", (event) => {
 // (src/pwa/notifications.ts), because phones do not let a page create one
 // itself. While the app is closed, messages arrive here as Web Push
 // (src/pwa/push.ts, backend/api/src/push).
-// A voice channel's page with its chat open (GEL-511): the one fragment a
-// tap keeps (`VOICE_CHAT_FRAGMENT` in src/messages/notify.ts).
-const VOICE_CHAT = /^\/s\/[^/]+\/c\/[^/]+$/;
+// A voice channel's page with its chat open (GEL-511), or answering a ring
+// into the call (GEL-202): the fragments a tap keeps (`VOICE_CHAT_FRAGMENT`
+// and `RING_FRAGMENT` in src/messages/notify.ts).
+const SERVER_CHANNEL = /^\/s\/[^/]+\/c\/[^/]+$/;
+const FRAGMENTS = ["#chat", "#ring"];
 // The one parameter it keeps: the message a reminder leads to (GEL-120).
 const CONVERSATION = /^\/(?:d\/[^/]+|s\/[^/]+\/c\/[^/]+)$/;
 const MESSAGE = /^[\w-]+$/;
@@ -79,9 +81,11 @@ function notificationTarget(data) {
         CONVERSATION.test(url.pathname) && MESSAGE.test(message)
           ? `?m=${message}`
           : "";
-      const chat =
-        url.hash === "#chat" && VOICE_CHAT.test(url.pathname) ? "#chat" : "";
-      return url.pathname + at + chat;
+      const fragment =
+        FRAGMENTS.includes(url.hash) && SERVER_CHANNEL.test(url.pathname)
+          ? url.hash
+          : "";
+      return url.pathname + at + fragment;
     }
   } catch {
     // No usable address on the notification.

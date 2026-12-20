@@ -2,6 +2,7 @@
 // participant keeps a volume of their own, and one per watched Live's sound.
 // Volumes, the output device and the browser's autoplay block live here.
 
+import { canPlaceVoices } from "./capabilities.ts";
 import type { AudioSource } from "./diagnostics.ts";
 import type { ReceivedSource } from "./mediasoupConnection.ts";
 import { createAudioOutput, createStream } from "./media.ts";
@@ -18,6 +19,7 @@ import {
   userVolumeOf,
   useUserVolumes,
 } from "./userVolume.ts";
+import { useVoicePlaces } from "./voicePlaces.ts";
 import { useVoice } from "./voiceStore.ts";
 
 type VoiceAudio = { el: HTMLAudioElement; userId: string | null };
@@ -163,9 +165,9 @@ export class ReceivedAudio {
     if (boosted) void this.applySink(boosted);
   }
 
-  /** A per-user slider moves volumes only: setting the same output device
-   * again is not free in every browser (a short dropout). Only a boost output
-   * the slider just created still needs it. */
+  /** A per-user slider or a voice's new place moves volumes only: setting the
+   * same output device again is not free in every browser (a short dropout).
+   * Only a boost output this just created still needs it. */
   applyUserVolumes(): void {
     const before = boostOutput();
     this.applyVoiceVolumes();
@@ -316,10 +318,16 @@ export class ReceivedAudio {
     }
   }
 
-  /** Each microphone at the output volume times its participant's own. */
+  /** Each microphone at the output volume times its participant's own, with
+   * "Räumlicher Klang" from its participant's place. */
   private applyVoiceVolumes(): void {
     const deafened = callDeafened();
-    const output = useMediaSettings.getState().outputVolume;
+    const settings = useMediaSettings.getState();
+    const output = settings.outputVolume;
+    const places =
+      settings.spatialAudio && canPlaceVoices(settings.audioOutputId)
+        ? useVoicePlaces.getState().pans
+        : null;
     const users = useUserVolumes.getState().users;
     for (const { el, userId } of this.voiceAudio.values()) {
       const user = userVolumeOf(userId, users);
@@ -327,20 +335,23 @@ export class ReceivedAudio {
         el,
         deafened || user.muted,
         effectiveVoiceVolume({ output, user, deafened }),
+        places && ((userId && places[userId]) || 0),
       );
     }
   }
 
-  /** Up to 100 % on the element itself, above that through the Web Audio
-   * boost. Native outputs scale up to 400 % on their own. */
+  /** Up to 100 % on the element itself; above that, and with a `pan` at any
+   * volume, through the Web Audio boost. Native outputs scale up to 400 % on
+   * their own. */
   private setOutputVolume(
     el: HTMLAudioElement,
     muted: boolean,
     volume: number,
+    pan: number | null = null,
   ): void {
-    if (!muted && volume > 1 && !this.boostBlocked) {
+    if (!muted && (volume > 1 || pan !== null) && !this.boostBlocked) {
       const wasBoosted = isBoosted(el);
-      if (boost(el, volume)) {
+      if (boost(el, volume, pan)) {
         // Still playing, so Chromium keeps feeding the boost; heard through it.
         el.muted = true;
         el.volume = 1;

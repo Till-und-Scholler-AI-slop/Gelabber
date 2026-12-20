@@ -92,9 +92,12 @@ fn open(api: &FakeApi) -> H {
     harness
 }
 
-/// The stage header's Chat button.
+/// The stage header's Chat button, left of the open chat's title, which is
+/// a button of the same name.
 fn button<'a>(harness: &'a Harness<'_, Launcher>) -> Option<egui_kittest::Node<'a>> {
-    harness.query_by_role_and_label(Role::Button, "Chat")
+    harness
+        .query_all_by_role_and_label(Role::Button, "Chat")
+        .min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
 }
 
 /// What the button says is unread in the closed chat: its description.
@@ -652,7 +655,7 @@ fn esc_in_the_empty_composer_hands_the_focus_to_the_chat_button() {
     harness.run_steps(2);
     harness.key_press(egui::Key::Escape);
     harness.run_steps(3);
-    assert_eq!(focused_label(&harness).as_deref(), Some("Chat"));
+    assert!(button(&harness).is_some_and(|n| n.accesskit_node().is_focused()));
     assert!(chat_open(&harness));
 }
 

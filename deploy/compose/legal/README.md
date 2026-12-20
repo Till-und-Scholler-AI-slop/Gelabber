@@ -29,6 +29,36 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
 - **Scheduled messages:** a message someone schedules is stored on the
   server with its files before it is sent, for up to 30 days, and for 30
   more if it could not be sent.
+- **Pinned messages:** the server stores who pinned a message in a channel or
+  direct message and when, until it is unpinned or deleted. It also stores
+  when a person last opened the pin list of each channel, until the channel
+  or their account is deleted. Deleting the account leaves the pin without
+  the person.
+- **Saved messages and reminders:** for each message a person saves for
+  themselves, the server stores which one it is, when they saved it and the
+  time of a reminder if they set one. It stores no copy of the message. The
+  entry stays until the person removes it or their account is deleted, also
+  when the message itself is deleted.
+- **Forwarded messages:** forwarding a message makes a copy (text, GIF and
+  files) that belongs to the person who forwards it. The copy does not name
+  the original's author, but the server stores with it which message it came
+  from and when that was written. **The copy outlives its original:** it
+  stays when the original is edited or deleted, also when the author deletes
+  their account together with their messages. It goes when the copy itself
+  is deleted, for example with the messages of the person who forwarded it.
+  Your privacy text should say so.
+- **Activity:** to find idle members of a voice channel, the apps tell the
+  server whether the person has used the device or spoken, only as yes or
+  no. In the desktop app, and in browsers with system idle detection on,
+  input anywhere on the computer counts. The apps send this whether or not a
+  server has an AFK channel. The server keeps the time of the last activity
+  in Redis for up to two hours, not in the database.
+- **Call diagnostics in feedback:** a person who reports a problem can send
+  the diagnostics of their last call along: measurements, times, their audio
+  and video settings, app version, browser, system and language, but no IP
+  addresses and no device names. This is off until they tick it, and the
+  dialog shows the content. Operators can download it. It stays until the
+  feedback entry or the account is deleted.
 - **The Impressum itself** comes from the `GELABBER_OPERATOR_*` values in
   `.env`, not from a file. Without name, street, city and email it is not
   published.

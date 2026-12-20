@@ -44,14 +44,14 @@ import { Popover } from "./ui/Popover.tsx";
 import { useTooltip } from "./ui/Tooltip.tsx";
 import {
   retryMicrophone,
-  toggleCamera,
+  pressCamera,
   toggleDeafen,
   toggleMute,
   toggleShare,
   useVoice,
 } from "../voice/session.ts";
 import { useCapabilities } from "../voice/capabilities.ts";
-import { speakLockHint, useVoicePolicy } from "../voice/voicePolicy.ts";
+import { micLockHint, useVoicePolicy } from "../voice/voicePolicy.ts";
 import { LiveWatchersPopover } from "../voice/LiveWatchers.tsx";
 import { useLiveWatchers, watchersTitle } from "../voice/useLiveWatchers.ts";
 import { formatNumber } from "../i18n/format.ts";
@@ -109,8 +109,9 @@ export function VoiceAudioToggles({
   const deafened = useVoice((s) => s.deafened);
   const modMuted = useVoice((s) => s.modMuted);
   const modDeafened = useVoice((s) => s.modDeafened);
+  const testMuted = useVoice((s) => s.testMuted);
   const mic = useVoice((s) => s.mic);
-  const micOff = muted || deafened || modMuted;
+  const micOff = muted || deafened || modMuted || testMuted;
   const headsetOff = deafened || modDeafened;
   const pushToTalk = usePushToTalk((s) => s.active);
   // With push-to-talk the button shows the key at work: lit while it opens
@@ -147,8 +148,8 @@ export function VoiceAudioToggles({
       : callTip("deafen", deafened),
   );
   const policy = useVoicePolicy();
-  const mayspeak = policy.speak && !modMuted;
-  const lockHint = modMuted ? t("moderation.muted") : speakLockHint(policy);
+  const mayspeak = policy.speak && !modMuted && !testMuted;
+  const lockHint = micLockHint(policy, modMuted);
   const lockTip = useTooltip({ label: lockHint });
   // Closed, each says so in a word beside its icon, as "Kein Mikrofon"
   // does: "Stumm", or "Taub" for both (Participant's order). The name
@@ -190,8 +191,9 @@ export function VoiceAudioToggles({
         {muteTip.tooltip}
       </>
     );
-  // The server lets the user only listen (GEL-84), or a moderator muted
-  // them (GEL-145): muted, and no press opens it.
+  // The server lets the user only listen (GEL-84), a moderator muted them
+  // (GEL-145), or the microphone test runs (GEL-170): muted, and no press
+  // opens it.
   const locked = (
     <>
       <button
@@ -441,7 +443,7 @@ export function VoiceControls({
             type="button"
             aria-pressed={camera}
             aria-label={t("controls.camera")}
-            onClick={() => toggleCamera()}
+            onClick={() => pressCamera()}
             className={`${BUTTON}${camera ? " is-on" : ""}`}
           >
             {camera ? <CameraIcon size={17} /> : <CameraOffIcon size={17} />}

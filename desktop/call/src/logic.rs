@@ -5,12 +5,15 @@
 //! (diagnostics.ts), volumes (userVolume.ts) and the seat retry
 //! (mediaPeer.ts).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+use gelabber_client::AudioQuality;
 use gelabber_i18n::call as texts;
 use serde_json::{Value, json};
 use uuid::Uuid;
+
+use crate::Sound;
 
 pub const H264: &str = "video/h264";
 pub const AV1: &str = "video/av1";
@@ -28,6 +31,9 @@ pub struct HardwareVideo {
     pub av1: bool,
     pub h264: bool,
     pub vp9_svc: bool,
+    /// The system encodes H.264 in software too; the core has no such
+    /// encoder of its own.
+    pub h264_software: bool,
 }
 
 impl HardwareVideo {
@@ -38,8 +44,77 @@ impl HardwareVideo {
             av1: codecs["av1"]["hardwareEncoder"] == true,
             h264: codecs["h264"]["hardwareEncoder"] == true,
             vp9_svc: true,
+            h264_software: codecs["h264"]["softwareEncoder"].is_string(),
         }
     }
+
+    /// What is left of it for `choice`.
+    pub fn for_choice(self, choice: VideoChoice) -> Self {
+        if choice.software {
+            Self {
+                av1: false,
+                h264: false,
+                ..self
+            }
+        } else {
+            self
+        }
+    }
+
+    /// Whether this device can send `codec`: VP8 and AV1 always, with the
+    /// core's own encoders.
+    pub fn sends(self, codec: PreferredCodec) -> bool {
+        codec != PreferredCodec::H264 || self.h264 || self.h264_software
+    }
+}
+
+/// "Bevorzugter Codec" (GEL-190); the web stores the same values.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PreferredCodec {
+    #[default]
+    Auto,
+    Vp8,
+    H264,
+    Av1,
+}
+
+impl PreferredCodec {
+    pub const ALL: [Self; 4] = [Self::Auto, Self::Vp8, Self::H264, Self::Av1];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Vp8 => "vp8",
+            Self::H264 => "h264",
+            Self::Av1 => "av1",
+        }
+    }
+
+    /// A stored value; an unknown one is "auto".
+    pub fn parse(value: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|c| c.as_str() == value)
+            .unwrap_or_default()
+    }
+
+    pub fn mime(self) -> Option<&'static str> {
+        match self {
+            Self::Auto => None,
+            Self::Vp8 => Some(VP8),
+            Self::H264 => Some(H264),
+            Self::Av1 => Some(AV1),
+        }
+    }
+}
+
+/// How the settings want video encoded; it counts from the next camera or
+/// Live on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VideoChoice {
+    /// "Video nur in Software kodieren".
+    pub software: bool,
+    pub preferred: PreferredCodec,
 }
 
 fn mime(codec: &Value) -> String {
@@ -74,18 +149,23 @@ pub fn publishable_h264(codec: &Value) -> bool {
     mode == Some(1.0) && profile.starts_with("42") && constraints & 0x40 != 0
 }
 
-/// The codec to send video in: the best of `codecs` every receiver decodes
+/// The codec to send video in: the preferred one where every receiver
+/// decodes it and this device sends it, else the best of `codecs` they decode
 /// (`chooseVideoCodec`).
 pub fn choose_video_codec<'a>(
     codecs: &'a [Value],
     allowed: Option<&[String]>,
     hardware: HardwareVideo,
+    choice: VideoChoice,
 ) -> Option<&'a Value> {
+    let hardware = hardware.for_choice(choice);
+    // The device lists H.264 for its hardware encoder too.
+    let no_h264 = choice.software && !hardware.h264_software;
     let find = |m: &str, usable: &dyn Fn(&Value) -> bool| {
         codecs.iter().find(|c| mime(c) == m && usable(c))
     };
     if let Some(allowed) = allowed.filter(|a| !a.is_empty()) {
-        let mut order = Vec::new();
+        let mut order = Vec::from_iter(choice.preferred.mime());
         if hardware.av1 {
             order.push(AV1);
         }
@@ -94,7 +174,7 @@ pub fn choose_video_codec<'a>(
         }
         order.extend([VP8, H264, VP9, AV1]);
         for m in order {
-            if !allowed.iter().any(|a| a == m) {
+            if !allowed.iter().any(|a| a == m) || (m == H264 && no_h264) {
                 continue;
             }
             let usable =
@@ -106,6 +186,7 @@ pub fn choose_video_codec<'a>(
     }
     [VP8, H264, VP9, AV1]
         .into_iter()
+        .filter(|m| *m != H264 || !no_h264)
         .find_map(|m| find(m, &|_| true))
 }
 
@@ -354,25 +435,47 @@ pub fn noise_filter_levels(levels: &Value) -> Option<crate::NoiseFilterLevels> {
     })
 }
 
+/// What a microphone or a Live's sound sends at most, in bit/s: the codec
+/// is produced with it and the running sender follows it. Economy mode caps
+/// lower than the channel's audio quality (GEL-158); "Original / Musik"
+/// sends its own rate everywhere.
+pub fn audio_bitrate(
+    kind: Kind,
+    mode: ProcessingMode,
+    economy: bool,
+    quality: AudioQuality,
+) -> u64 {
+    match (economy, kind == Kind::Sa) {
+        (true, true) => 128_000,
+        (true, false) => 64_000,
+        (false, true) => 510_000,
+        (false, false) if mode == ProcessingMode::Original => 510_000,
+        (false, false) => match quality {
+            AudioQuality::Standard => 128_000,
+            AudioQuality::High => 192_000,
+            AudioQuality::Music => 256_000,
+        },
+    }
+}
+
 /// Opus options for a microphone or a Live's sound (`codecOptionsFor`);
 /// video gets the start estimate only.
-pub fn codec_options(kind: Kind, mode: ProcessingMode, economy: bool) -> Value {
+pub fn codec_options(
+    kind: Kind,
+    mode: ProcessingMode,
+    economy: bool,
+    quality: AudioQuality,
+) -> Value {
     match kind {
         Kind::V | Kind::S => json!({ "videoGoogleStartBitrate": VIDEO_START_BITRATE_KBPS }),
         Kind::A | Kind::Sa => {
             let source = kind == Kind::Sa;
             let original = mode == ProcessingMode::Original;
-            let bitrate = match (economy, source) {
-                (true, true) => 128_000,
-                (true, false) => 64_000,
-                (false, _) if source || original => 510_000,
-                (false, _) => 128_000,
-            };
             json!({
                 "opusFec": true,
                 "opusDtx": !source && !original,
                 "opusStereo": source || original,
-                "opusMaxAverageBitrate": bitrate,
+                "opusMaxAverageBitrate": audio_bitrate(kind, mode, economy, quality),
             })
         }
     }
@@ -691,7 +794,7 @@ pub fn video_parameters(
 }
 
 /// Audio senders go first on a full uplink.
-pub fn audio_parameters(current: &Value, bitrate: Option<u64>) -> Value {
+pub fn audio_parameters(current: &Value, bitrate: u64) -> Value {
     let encodings: Vec<Value> = current["encodings"]
         .as_array()
         .cloned()
@@ -702,9 +805,7 @@ pub fn audio_parameters(current: &Value, bitrate: Option<u64>) -> Value {
             if e.get("networkPriority").is_some() {
                 e["networkPriority"] = "high".into();
             }
-            if let Some(bitrate) = bitrate {
-                e["maxBitrate"] = bitrate.into();
-            }
+            e["maxBitrate"] = bitrate.into();
             e
         })
         .collect();
@@ -1136,6 +1237,53 @@ pub fn voice_volume(output: f64, user: f64, locally_muted: bool, deafened: bool)
     (clamp_playback_volume(output) * clamp_playback_volume(user)).min(MAX_PLAYBACK_VOLUME)
 }
 
+/// Where the voices of `others` play (`placeVoices`): `places` without the
+/// centre. A single other person has no one to be told apart from and plays
+/// from there too.
+pub fn voice_places(others: &[Uuid], places: &HashMap<Uuid, f64>) -> HashMap<Uuid, f64> {
+    if others.len() < 2 {
+        return HashMap::new();
+    }
+    others
+        .iter()
+        .filter_map(|user| Some((*user, *places.get(user)?)))
+        .filter(|(_, pan)| *pan != 0.0)
+        .collect()
+}
+
+/// The cameras one seat asked the media server to leave out (GEL-180). A
+/// server that cannot says nothing of it in its `j` answer and is never
+/// asked: the stage alone hides them there (v0.24; remove in v0.26).
+#[derive(Debug, Default)]
+pub struct HiddenCameras {
+    supported: bool,
+    told: HashSet<Uuid>,
+}
+
+impl HiddenCameras {
+    /// For the seat whose `j` was answered with `joined`.
+    pub fn of(joined: &Value) -> Self {
+        Self {
+            supported: joined["hideCameras"] == true,
+            told: HashSet::new(),
+        }
+    }
+
+    /// What to tell the server so that it leaves out the cameras of
+    /// `hidden`: each person whose camera goes (`false`) or comes back.
+    pub fn change(&mut self, hidden: HashSet<Uuid>) -> Vec<(Uuid, bool)> {
+        if !self.supported {
+            return Vec::new();
+        }
+        let told = std::mem::replace(&mut self.told, hidden);
+        let now = &self.told;
+        now.difference(&told)
+            .map(|user| (*user, false))
+            .chain(told.difference(now).map(|user| (*user, true)))
+            .collect()
+    }
+}
+
 /// A Live's sound: its own volume, silent when muted or deafened.
 pub fn stream_volume(volume: f64, muted: bool, deafened: bool) -> f64 {
     if deafened || muted {
@@ -1179,6 +1327,47 @@ pub const MEDIA_REQUEST_DEADLINE: Duration = Duration::from_millis(10_000);
 pub const MEDIA_PROTOCOL_VERSION: u8 = 4;
 /// A peer's mute change sounds once they were in the room this long.
 pub const PEER_SETTLE: Duration = Duration::from_millis(2000);
+
+/// `VIEWER_SOUND_GAP_MS`.
+pub const VIEWER_SOUND_GAP: Duration = Duration::from_millis(2000);
+
+/// Who watches the own Live, and the sound for someone who starts or stops:
+/// at most one every [`VIEWER_SOUND_GAP`], the first of several (web
+/// voice/watchers.ts `LiveViewers`).
+#[derive(Debug, Default)]
+pub struct LiveViewers {
+    watching: HashSet<Uuid>,
+    sounded_at: Option<Instant>,
+}
+
+impl LiveViewers {
+    /// `user` watches the own Live now, or does not. `quiet`: no news, as
+    /// in a replay.
+    pub fn note(&mut self, user: Uuid, watches: bool, quiet: bool, now: Instant) -> Option<Sound> {
+        let changed = if watches {
+            self.watching.insert(user)
+        } else {
+            self.watching.remove(&user)
+        };
+        let soon = self
+            .sounded_at
+            .is_some_and(|at| now.saturating_duration_since(at) < VIEWER_SOUND_GAP);
+        if !changed || quiet || soon {
+            return None;
+        }
+        self.sounded_at = Some(now);
+        Some(if watches {
+            Sound::ViewerJoin
+        } else {
+            Sound::ViewerLeave
+        })
+    }
+
+    /// The Live ended.
+    pub fn clear(&mut self) {
+        self.watching.clear();
+    }
+}
 
 /// The text for a media error code of the server (session.ts), in the
 /// current language.
@@ -1444,6 +1633,39 @@ pub fn live_forbidden_message() -> &'static str {
 pub fn camera_unavailable() -> &'static str {
     texts::camera_unavailable()
 }
+
+/// What ended the camera's background effect (GEL-184), from
+/// `Source::state` of the media core.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackgroundProblem {
+    /// More than 40 ms per picture over five seconds.
+    Slow,
+    Failed,
+}
+
+impl BackgroundProblem {
+    pub fn of(source: &serde_json::Value) -> Option<Self> {
+        match source["background"]["state"].as_str()? {
+            "slow" => Some(Self::Slow),
+            "failed" => Some(Self::Failed),
+            _ => None,
+        }
+    }
+
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Slow => texts::camera_background_slow(),
+            Self::Failed => texts::camera_background_failed(),
+        }
+    }
+}
+
+/// Whether the effect has kept up over a full window of five seconds.
+pub fn background_keeps_up(source: &serde_json::Value) -> bool {
+    let background = &source["background"];
+    background["state"] == "active" && background["msPerPicture"].as_f64() > Some(0.0)
+}
+
 /// A Live the seat refused (`forbidden`): its ticket predates the grant.
 pub fn live_needs_rejoin() -> &'static str {
     texts::rejoin_to_go_live()
@@ -1631,9 +1853,78 @@ pub fn video_key(user: Uuid, kind: Kind) -> u64 {
     (hash & !3) | if kind == Kind::S { 1 } else { 0 }
 }
 
+/// An error of the media core for the log, without the network addresses and
+/// the SDP attributes (candidates, ICE passwords) it may quote.
+pub fn for_log(error: &impl std::fmt::Display) -> String {
+    let private = |word: &str| {
+        let word = word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != ':');
+        word.parse::<std::net::IpAddr>().is_ok()
+            || word.parse::<std::net::SocketAddr>().is_ok()
+            || format!("[{word}").parse::<std::net::SocketAddr>().is_ok()
+            || word.starts_with("a=")
+            || word.starts_with("candidate:")
+            || word.ends_with(".local")
+    };
+    error
+        .to_string()
+        .split_whitespace()
+        .map(|word| if private(word) { "…" } else { word }) // i18n-ok
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The web's tests are the same (watchers.test.ts).
+    #[test]
+    fn a_viewer_sounds_once_as_they_start_and_stop() {
+        let (mira, start) = (Uuid::from_u128(1), Instant::now());
+        let mut viewers = LiveViewers::default();
+        assert_eq!(viewers.note(mira, false, false, start), None);
+        assert_eq!(
+            viewers.note(mira, true, false, start),
+            Some(Sound::ViewerJoin)
+        );
+        let later = start + VIEWER_SOUND_GAP;
+        assert_eq!(viewers.note(mira, true, false, later), None);
+        assert_eq!(
+            viewers.note(mira, false, false, later),
+            Some(Sound::ViewerLeave)
+        );
+    }
+
+    #[test]
+    fn several_viewers_within_two_seconds_make_one_sound() {
+        let (mira, tom, start) = (Uuid::from_u128(1), Uuid::from_u128(2), Instant::now());
+        let mut viewers = LiveViewers::default();
+        assert_eq!(
+            viewers.note(mira, true, false, start),
+            Some(Sound::ViewerJoin)
+        );
+        assert_eq!(viewers.note(tom, true, false, start), None);
+        let just_before = start + VIEWER_SOUND_GAP - Duration::from_millis(1);
+        assert_eq!(viewers.note(mira, false, false, just_before), None);
+        assert_eq!(
+            viewers.note(tom, false, false, start + VIEWER_SOUND_GAP),
+            Some(Sound::ViewerLeave)
+        );
+    }
+
+    #[test]
+    fn a_replay_of_viewers_is_silent_and_the_next_live_starts_over() {
+        let (mira, now) = (Uuid::from_u128(1), Instant::now());
+        let mut viewers = LiveViewers::default();
+        assert_eq!(viewers.note(mira, true, true, now), None);
+        assert_eq!(viewers.note(mira, true, false, now), None, "known already");
+        viewers.clear();
+        assert_eq!(viewers.note(mira, false, false, now), None);
+        assert_eq!(
+            viewers.note(mira, true, false, now),
+            Some(Sound::ViewerJoin)
+        );
+    }
 
     #[test]
     fn a_chosen_application_counts_as_silent_after_three_quiet_polls() {
@@ -1678,7 +1969,7 @@ mod tests {
         let codecs = device_codecs();
         let soft = HardwareVideo::default();
         let pick = |allowed: Option<&[String]>, hardware| {
-            choose_video_codec(&codecs, allowed, hardware).cloned()
+            choose_video_codec(&codecs, allowed, hardware, VideoChoice::default()).cloned()
         };
         let all: Vec<String> = [VP8, H264, VP9, AV1].map(String::from).to_vec();
         assert_eq!(pick(Some(&all), soft).unwrap()["mimeType"], "video/VP8");
@@ -1694,6 +1985,59 @@ mod tests {
             "profile 0 only"
         );
         assert_eq!(pick(None, av1).unwrap()["mimeType"], "video/VP8");
+    }
+
+    #[test]
+    fn codec_follows_the_troubleshooting_settings() {
+        let codecs = device_codecs();
+        let gpu = HardwareVideo::from_codecs(&json!({
+            "h264": { "hardwareEncoder": true, "softwareEncoder": "x264enc" },
+            "av1": { "hardwareEncoder": true, "softwareEncoder": null },
+        }));
+        let gpu_only = HardwareVideo::from_codecs(&json!({
+            "h264": { "hardwareEncoder": true, "softwareEncoder": null },
+        }));
+        let pick = |allowed: &[&str], hardware, software, preferred| {
+            let allowed: Vec<String> = allowed.iter().map(ToString::to_string).collect();
+            let choice = VideoChoice {
+                software,
+                preferred,
+            };
+            mime(choose_video_codec(&codecs, Some(&allowed), hardware, choice).expect("a codec"))
+        };
+        use PreferredCodec::{Auto, Av1, H264 as Avc, Vp8};
+        let all = [VP8, H264, VP9, AV1];
+
+        assert_eq!(pick(&all, gpu, false, Auto), AV1);
+        assert_eq!(pick(&all, gpu, true, Auto), VP8, "as without a GPU");
+
+        assert_eq!(pick(&all, gpu, false, Vp8), VP8);
+        assert_eq!(pick(&all, gpu, true, Avc), H264);
+        assert_eq!(pick(&all, HardwareVideo::default(), false, Av1), AV1);
+
+        assert_eq!(pick(&[VP8, VP9], gpu, false, Avc), VP8, "not in this room");
+        assert_eq!(pick(&[VP8, H264], gpu, false, Av1), H264, "then automatic");
+
+        assert_eq!(pick(&all, gpu_only, false, Avc), H264);
+        assert_eq!(pick(&all, gpu_only, true, Avc), VP8, "no software encoder");
+        assert_eq!(pick(&[H264, AV1], gpu_only, true, Auto), AV1);
+        assert!(
+            !gpu_only
+                .for_choice(VideoChoice {
+                    software: true,
+                    preferred: Auto
+                })
+                .sends(Avc)
+        );
+        assert!(gpu_only.sends(Avc));
+    }
+
+    #[test]
+    fn an_unknown_codec_setting_is_automatic() {
+        for codec in PreferredCodec::ALL {
+            assert_eq!(PreferredCodec::parse(codec.as_str()), codec);
+        }
+        assert_eq!(PreferredCodec::parse("vp9"), PreferredCodec::Auto);
     }
 
     #[test]
@@ -1717,24 +2061,77 @@ mod tests {
 
     #[test]
     fn opus_options_follow_the_mode() {
-        let mic = codec_options(Kind::A, ProcessingMode::Enhanced, false);
+        let mic = codec_options(
+            Kind::A,
+            ProcessingMode::Enhanced,
+            false,
+            AudioQuality::Standard,
+        );
         assert_eq!(mic["opusDtx"], true);
         assert_eq!(mic["opusStereo"], false);
         assert_eq!(mic["opusMaxAverageBitrate"], 128_000);
-        let music = codec_options(Kind::A, ProcessingMode::Original, false);
+        let music = codec_options(
+            Kind::A,
+            ProcessingMode::Original,
+            false,
+            AudioQuality::Standard,
+        );
         assert_eq!(music["opusDtx"], false);
         assert_eq!(music["opusStereo"], true);
         assert_eq!(music["opusMaxAverageBitrate"], 510_000);
-        let live = codec_options(Kind::Sa, ProcessingMode::Enhanced, true);
+        let live = codec_options(
+            Kind::Sa,
+            ProcessingMode::Enhanced,
+            true,
+            AudioQuality::Standard,
+        );
         assert_eq!(live["opusMaxAverageBitrate"], 128_000);
         assert_eq!(live["opusStereo"], true);
         assert_eq!(
-            codec_options(Kind::A, ProcessingMode::Browser, true)["opusMaxAverageBitrate"],
+            codec_options(
+                Kind::A,
+                ProcessingMode::Browser,
+                true,
+                AudioQuality::Standard
+            )["opusMaxAverageBitrate"],
             64_000
         );
         assert_eq!(
-            codec_options(Kind::V, ProcessingMode::Enhanced, false)["videoGoogleStartBitrate"],
+            codec_options(
+                Kind::V,
+                ProcessingMode::Enhanced,
+                false,
+                AudioQuality::Standard
+            )["videoGoogleStartBitrate"],
             5000
+        );
+    }
+
+    /// GEL-158: the channel's audio quality, as settings.test.ts.
+    #[test]
+    fn a_microphone_sends_at_the_channels_audio_quality() {
+        use AudioQuality::{High, Music, Standard};
+        let sent = |mode, economy| {
+            [Standard, High, Music].map(|quality| {
+                let rate = audio_bitrate(Kind::A, mode, economy, quality);
+                let options = codec_options(Kind::A, mode, economy, quality);
+                assert_eq!(options["opusMaxAverageBitrate"], rate);
+                assert_eq!(options["opusStereo"], mode == ProcessingMode::Original);
+                rate
+            })
+        };
+        assert_eq!(
+            sent(ProcessingMode::Enhanced, false),
+            [128_000, 192_000, 256_000]
+        );
+        assert_eq!(sent(ProcessingMode::Original, false), [510_000; 3]);
+        // Economy mode caps lower, whatever the channel allows.
+        assert_eq!(sent(ProcessingMode::Enhanced, true), [64_000; 3]);
+        assert_eq!(sent(ProcessingMode::Original, true), [64_000; 3]);
+        // A Live's sound is no microphone.
+        assert_eq!(
+            audio_bitrate(Kind::Sa, ProcessingMode::Enhanced, false, High),
+            510_000
         );
     }
 
@@ -1810,7 +2207,7 @@ mod tests {
         assert_eq!(out["encodings"][0]["maxFramerate"], 30);
         assert_eq!(out["encodings"][2]["networkPriority"], "low");
         assert!(out["encodings"][0].get("networkPriority").is_none());
-        let audio = audio_parameters(&json!({"encodings": [{}]}), Some(64_000));
+        let audio = audio_parameters(&json!({"encodings": [{}]}), 64_000);
         assert_eq!(audio["encodings"][0]["priority"], "high");
         assert_eq!(audio["encodings"][0]["maxBitrate"], 64_000);
     }
@@ -2334,6 +2731,34 @@ mod tests {
     }
 
     #[test]
+    fn voices_have_places_from_two_other_people_on() {
+        let (ada, bea, cem) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        let places = HashMap::from([(ada, -0.54), (bea, 0.0), (cem, 0.54)]);
+        assert_eq!(
+            voice_places(&[ada, bea], &places),
+            HashMap::from([(ada, -0.54)]),
+            "no place for who is in the centre or not in the call"
+        );
+        assert_eq!(voice_places(&[ada], &places), HashMap::new());
+    }
+
+    #[test]
+    fn the_media_server_hears_of_each_hidden_camera_once() {
+        let (ada, bea) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let mut seat = HiddenCameras::of(&json!({ "hideCameras": true }));
+        assert_eq!(seat.change([ada].into()), [(ada, false)]);
+        assert_eq!(seat.change([ada].into()), []);
+        assert_eq!(seat.change([ada, bea].into()), [(bea, false)]);
+        assert_eq!(seat.change([bea].into()), [(ada, true)]);
+        // A new seat hears of all of them again.
+        let mut next = HiddenCameras::of(&json!({ "hideCameras": true }));
+        assert_eq!(next.change([bea].into()), [(bea, false)]);
+        // v0.24 does not know them (remove in v0.26).
+        let mut old = HiddenCameras::of(&json!({ "v": 4 }));
+        assert_eq!(old.change([ada].into()), []);
+    }
+
+    #[test]
     fn muting_again_changes_nothing() {
         assert_eq!(mute_change(false, false, true, true), Some((true, false)));
         assert_eq!(mute_change(true, false, true, true), None);
@@ -2726,8 +3151,18 @@ mod tests {
             GateMode::Auto
         );
         assert_eq!(
-            codec_options(Kind::A, ProcessingMode::Strong, false),
-            codec_options(Kind::A, ProcessingMode::Enhanced, false)
+            codec_options(
+                Kind::A,
+                ProcessingMode::Strong,
+                false,
+                AudioQuality::Standard
+            ),
+            codec_options(
+                Kind::A,
+                ProcessingMode::Enhanced,
+                false,
+                AudioQuality::Standard
+            )
         );
         assert_eq!(
             microphone_options(ProcessingMode::Strong, true, true, true, 1.0, json!(null))["processingMode"],
@@ -2769,6 +3204,32 @@ mod tests {
         assert_eq!(noise_filter_levels(&json!({"denoised": true})), None);
     }
 
+    /// GEL-184: only "slow" and "failed" end the camera; a source without
+    /// an effect, or one whose effect still loads, goes on.
+    #[test]
+    fn a_background_effect_ends_the_camera_when_it_is_slow_or_failed() {
+        let source = |state: &str, ms: f64| {
+            serde_json::json!({"state": "live",
+                "background": {"state": state, "msPerPicture": ms}})
+        };
+        assert_eq!(
+            BackgroundProblem::of(&source("slow", 41.0)),
+            Some(BackgroundProblem::Slow)
+        );
+        assert_eq!(
+            BackgroundProblem::of(&source("failed", 0.0)),
+            Some(BackgroundProblem::Failed)
+        );
+        for state in ["off", "loading", "active"] {
+            assert_eq!(BackgroundProblem::of(&source(state, 12.0)), None, "{state}");
+        }
+        assert_eq!(BackgroundProblem::of(&serde_json::Value::Null), None);
+        // Nothing is known before the first window of five seconds is over.
+        assert!(!background_keeps_up(&source("active", 0.0)));
+        assert!(background_keeps_up(&source("active", 12.0)));
+        assert!(!background_keeps_up(&source("slow", 41.0)));
+    }
+
     #[test]
     fn messages_follow_the_language() {
         assert_eq!(
@@ -2800,6 +3261,17 @@ mod tests {
         assert_eq!(
             screen_failed(" timeout "),
             "Screen capture could not be started (timeout)."
+        );
+    }
+
+    #[test]
+    fn a_logged_core_error_holds_no_address() {
+        let error = "Failed to parse: \"a=candidate:1 1 udp 2122 192.168.1.7 50000 typ host\" \
+            a=ice-pwd:secret c=IN IP6 fe80::1, 10.0.0.1:443 [2001:db8::1]:443 \
+            candidate:2 (0f1e.local). Invalid m-line 3";
+        assert_eq!(
+            for_log(&error),
+            "Failed to parse: … 1 udp 2122 … 50000 typ host\" … c=IN IP6 … … … … … Invalid m-line 3"
         );
     }
 }

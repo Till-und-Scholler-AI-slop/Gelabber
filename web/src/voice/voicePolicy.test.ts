@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { Permission } from "../servers/types.ts";
-import { speakLockHint, voicePolicy } from "./voicePolicy.ts";
+import type { Permission, Server } from "../servers/types.ts";
+import { channelTalk, speakLockHint, voicePolicy } from "./voicePolicy.ts";
 
 const member = (...permissions: Permission[]) => ({
   role: "member" as const,
@@ -14,6 +14,7 @@ describe("voice policy (GEL-84)", () => {
     expect(voicePolicy(all, "activity")).toEqual({
       speak: true,
       speakers: null,
+      afk: false,
       camera: true,
       voiceActivity: true,
       input: "activity",
@@ -43,6 +44,7 @@ describe("voice policy (GEL-84)", () => {
       {
         speak: true,
         speakers: null,
+        afk: false,
         camera: true,
         voiceActivity: true,
         input: "activity",
@@ -54,6 +56,7 @@ describe("voice policy (GEL-84)", () => {
     expect(voicePolicy(undefined, "activity")).toEqual({
       speak: true,
       speakers: null,
+      afk: false,
       camera: true,
       voiceActivity: true,
       input: "activity",
@@ -69,6 +72,7 @@ describe("voice policy in a channel that lets only some roles speak (GEL-92)", (
     expect(voicePolicy(all, "activity", others)).toEqual({
       speak: false,
       speakers: ["Moderation", "Team"],
+      afk: false,
       camera: true,
       voiceActivity: true,
       input: "activity",
@@ -89,5 +93,25 @@ describe("voice policy in a channel that lets only some roles speak (GEL-92)", (
     expect(speakLockHint(policy)).toBe(
       "Du darfst in diesem Server nicht sprechen.",
     );
+  });
+});
+
+describe("voice policy in the AFK channel (GEL-198)", () => {
+  it("lets nobody speak there, the owner included, and says why", () => {
+    const server = {
+      role: "owner",
+      permissions: [],
+      afk_channel_id: "pause",
+    } as unknown as Server;
+    const policy = voicePolicy(
+      server,
+      "activity",
+      channelTalk(server, "pause"),
+    );
+    expect(policy).toMatchObject({ speak: false, camera: true });
+    expect(speakLockHint(policy)).toBe("Im AFK-Kanal kann niemand sprechen.");
+    expect(
+      voicePolicy(server, "activity", channelTalk(server, "lounge")).speak,
+    ).toBe(true);
   });
 });

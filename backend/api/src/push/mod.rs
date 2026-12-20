@@ -103,7 +103,7 @@ pub enum Kind {
     Dm,
     /// A friend or message request, and its acceptance.
     Request,
-    /// A Live, and a call that began.
+    /// A Live, a call that began, and a ring into a voice channel.
     Voice,
 }
 
@@ -915,17 +915,7 @@ async fn deliver(
     .await;
     let sent = settle(state, push, results).await;
     if !sent.is_empty() {
-        let _ = sqlx::query(
-            "INSERT INTO push_receipts (message_id, endpoint, channel_id)
-             SELECT $1, endpoint, $3 FROM push_subscriptions WHERE endpoint=ANY($2)
-             ON CONFLICT DO NOTHING",
-        )
-        .bind(message.id)
-        .bind(&sent)
-        .bind(message.channel_id)
-        .execute(&state.db)
-        .await;
-        push.prune_receipts(state).await;
+        keep_receipts(state, push, message.id, message.channel_id, &sent).await;
         // Deleted while its pushes were on their way: the delete found no
         // receipts to recall, so recall here. The pushes are out either way,
         // so a failure here is only logged.
@@ -954,6 +944,27 @@ async fn deliver(
     let sent = sent.len();
     debug!(message_id = %message.id, sent, "push delivered");
     Ok(())
+}
+
+/// Remembers which endpoints took the push of `message`, to take it back.
+async fn keep_receipts(
+    state: &AppState,
+    push: &Push,
+    message: Uuid,
+    channel: Uuid,
+    sent: &[String],
+) {
+    let _ = sqlx::query(
+        "INSERT INTO push_receipts (message_id, endpoint, channel_id)
+         SELECT $1, endpoint, $3 FROM push_subscriptions WHERE endpoint=ANY($2)
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(message)
+    .bind(sent)
+    .bind(channel)
+    .execute(&state.db)
+    .await;
+    push.prune_receipts(state).await;
 }
 
 /// Records what the push services answered; returns the endpoints that took
@@ -1519,9 +1530,33 @@ async fn withdraw_read(
         return Ok(());
     };
     let (_, path) = heading(state, read.channel, read.server).await?;
-    let link = navigate(state, &path);
+    let sent = close_shown(
+        state,
+        push,
+        held,
+        &path,
+        read.channel,
+        read.message,
+        read.at,
+    )
+    .await;
+    debug!(channel_id = %read.channel, sent, "read withdrawn");
+    Ok(())
+}
+
+/// Has the workers of `held` close what they show of `channel` up to
+/// `message` of `at`. Returns how many push services took it.
+async fn close_shown(
+    state: &AppState,
+    push: &Push,
+    held: Vec<Held>,
+    path: &str,
+    channel: Uuid,
+    message: Uuid,
+    at: chrono::DateTime<chrono::Utc>,
+) -> usize {
+    let link = navigate(state, path);
     let link = link.as_str();
-    let path = path.as_str();
     let results = futures_util::stream::iter(held.into_iter().filter_map(|held| {
         let locale = held.target.locale;
         let payload = Payload {
@@ -1529,9 +1564,9 @@ async fn withdraw_read(
             body: "",
             path,
             user: held.target.user_id,
-            channel: read.channel,
-            message: read.message,
-            at: held.at.max(read.at),
+            channel,
+            message,
+            at: held.at.max(at),
             recall: Some(Recall::Read),
         };
         match payload.encode(link, locale) {
@@ -1553,9 +1588,7 @@ async fn withdraw_read(
     .buffer_unordered(8)
     .collect::<Vec<_>>()
     .await;
-    let sent = settle(state, push, results).await.len();
-    debug!(channel_id = %read.channel, sent, "read withdrawn");
-    Ok(())
+    settle(state, push, results).await.len()
 }
 
 /// The users the message names who are still in the server and still see

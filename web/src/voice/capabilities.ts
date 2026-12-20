@@ -32,6 +32,15 @@ export function canChooseSpeaker(): boolean {
   );
 }
 
+/** "Räumlicher Klang" (GEL-194) runs through Web Audio, which reaches a
+ * chosen speaker only where audio elements have setSinkId. */
+export function canPlaceVoices(audioOutputId: string): boolean {
+  return (
+    typeof AudioContext !== "undefined" &&
+    (audioOutputId === "" || canChooseSpeaker())
+  );
+}
+
 export type Capabilities = {
   screen: boolean;
   appAudio: boolean;

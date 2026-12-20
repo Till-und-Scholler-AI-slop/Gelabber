@@ -3,11 +3,13 @@
 // announcements, the microphone's mute state and the send bitrates.
 
 import type { MicProcessor } from "./audioProcessing.ts";
+import { releaseBackground } from "./background.ts";
 import { prioritizeSender } from "./mediaPriority.ts";
 import { useSession } from "../auth/store.ts";
 import { translate } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
 import { randomUuid } from "../lib/uuid.ts";
+import type { ChannelAudioQuality } from "../servers/types.ts";
 import type { Gateway } from "../ws/client.ts";
 import type { TrackKind } from "../ws/protocol.ts";
 import {
@@ -28,13 +30,13 @@ import type {
 import {
   type ScreenMode,
   type StreamProfileId,
-  audioBitrate,
   sourceAudioBitrate,
   useMediaSettings,
 } from "./settings.ts";
 import { pushToTalkOpen } from "./pushToTalk.ts";
-import type { VoicePolicy } from "./voicePolicy.ts";
-import { useVoice, type VoiceMic } from "./voiceStore.ts";
+import { callAudioBitrate, type VoicePolicy } from "./voicePolicy.ts";
+import { showsMuted, useVoice, type VoiceMic } from "./voiceStore.ts";
+import { LiveViewers } from "./watchers.ts";
 
 export type RtpSender = MediaSender;
 
@@ -74,6 +76,7 @@ export type VoiceSession = {
   /** The gateway, settings, volume and device listeners are attached. */
   bound: boolean;
   unsubscribeUserVolumes: (() => void) | null;
+  unsubscribeVoicePlaces: (() => void) | null;
   unsubscribePushToTalk: (() => void) | null;
   /** The chosen filter asked to try again (GEL-28, GEL-233): capture once
    * more. */
@@ -83,9 +86,14 @@ export type VoiceSession = {
   /** What the call's server allowed when the call last followed it
    * (GEL-84); null outside a call. */
   policy: VoicePolicy | null;
+  /** The quality of the call's channel its microphone sends with (GEL-158). */
+  audioQuality: ChannelAudioQuality | null;
   /** Remember a deliberate mute while temporarily deafened, also across
    * room switches. */
   preDeafenMuted: boolean;
+  /** Microphone tests running, also outside a call: a call joined meanwhile
+   * starts closed (GEL-170). */
+  microphoneTests: number;
   /** The page looked for a call to resume after a reload (GEL-290). */
   resumeChecked: boolean;
   soundOnJoin: boolean;
@@ -117,6 +125,9 @@ export type VoiceSession = {
    * the seat's already, for the server's events, but its device has not
    * loaded and it turns every publication down. */
   startedConnections: WeakSet<MediaConnection>;
+  /** The seat's media server stops a hidden camera (GEL-180); one before
+   * v0.25 keeps sending it, and only the page hides it. remove in v0.26. */
+  hidesCameras: boolean;
   /** The seat generation whose start has not reached its connection yet;
    * 0 when none is under way. A gateway reconnect leaves such a start be. */
   seatStarting: number;
@@ -182,6 +193,9 @@ export type VoiceSession = {
    * while its picture still arrived. A seat that comes back keeps the
    * watch; a picture that ends first ends the Live and the watch. */
   watchedAway: Set<string>;
+  /** Who watches the own Live. Kept over a reconnect, so whoever still
+   * watches then is no new viewer. */
+  viewers: LiveViewers;
 };
 
 /** The epochs an answer is held to. They only ever move on, also across a
@@ -201,11 +215,14 @@ export function createVoiceSession(previous?: VoiceSession): VoiceSession {
     deps: null,
     bound: false,
     unsubscribeUserVolumes: null,
+    unsubscribeVoicePlaces: null,
     unsubscribePushToTalk: null,
     unsubscribeFilterRetry: null,
     unsubscribeVoicePolicy: null,
     policy: null,
+    audioQuality: null,
     preDeafenMuted: false,
+    microphoneTests: 0,
     resumeChecked: false,
     soundOnJoin: false,
     streamReported: false,
@@ -221,6 +238,7 @@ export function createVoiceSession(previous?: VoiceSession): VoiceSession {
     seatRevocations: [],
     mediaPath: newMediaPath(),
     startedConnections: new WeakSet(),
+    hidesCameras: false,
     seatStarting: 0,
     videoBudget: new VideoLimits(() => session.seat, profileForVideoTrack),
     captureEpochs: new WeakMap(),
@@ -261,6 +279,7 @@ export function createVoiceSession(previous?: VoiceSession): VoiceSession {
     }),
     receivedVideo: new Map(),
     watchedAway: new Set(),
+    viewers: new LiveViewers(),
   };
   if (previous) for (const key of VOICE_EPOCHS) session[key] = previous[key];
   return session;
@@ -354,6 +373,7 @@ export function setPub(userId: string, kind: TrackKind, on: boolean): void {
 
 export function stopTracks(stream: MediaStream | null): void {
   stream?.getTracks().forEach((track) => track.stop());
+  if (stream) releaseBackground(stream);
 }
 
 /** What the client captures itself: the camera, or a Live. */
@@ -389,7 +409,7 @@ export function syncMicState(): void {
 
 export function applyLocalAudio(): void {
   const state = useVoice.getState();
-  const micOff = state.muted || state.deafened || state.modMuted;
+  const micOff = showsMuted(state) || state.deafened || state.modMuted;
   // Push-to-talk with its key up silences the track only: the producer
   // stays resumed, so pressing the key needs no round trip to the server.
   const silent = micOff || !pushToTalkOpen();
@@ -423,7 +443,7 @@ export function applyLocalAudio(): void {
 export async function applySendBitrate(): Promise<void> {
   const pc = voice.seat.connection,
     generation = voice.seat.generation;
-  const bitrate = audioBitrate();
+  const bitrate = callAudioBitrate();
   for (const sender of voice.seat.connection?.senders() ?? []) {
     if (sender.track?.kind !== "audio") continue;
     const params = sender.getParameters?.();

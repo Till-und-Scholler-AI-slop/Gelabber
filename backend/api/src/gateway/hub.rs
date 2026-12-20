@@ -17,8 +17,8 @@ use uuid::Uuid;
 
 use super::leases::SeatExit;
 use super::protocol::{
-    CatchUp, Event, EventDraft, LiveTopic, Moderated, REDIS_PREFIX, ServerFrame, SigEvent, Topic,
-    TrackKind, VoiceEntry, plan_catch_up,
+    CatchUp, Event, EventDraft, LiveTopic, Moderated, REDIS_PREFIX, Roster, ServerFrame, SigEvent,
+    Topic, TrackKind, VoiceEntry, plan_catch_up,
 };
 use crate::auth::session::EndReason;
 use crate::error::ApiError;
@@ -111,10 +111,15 @@ pub(super) struct VoiceSeat {
     /// A moderator's mute or deafen for everyone (GEL-145), from the join
     /// and then from [`super::protocol::UserFrame::VoiceModerated`].
     pub(super) moderated: Moderated,
+    /// The channel is its server's AFK channel (GEL-198), as of the last
+    /// [`Gateway::reconcile_access`]. Only on this process.
+    pub(super) afk: bool,
 }
 
 pub(super) struct Socket {
     pub(super) user_id: Uuid,
+    /// Its client says whether there was input or speech (GEL-198).
+    pub(super) reports_input: bool,
     /// The session's fingerprint, and the signal that it was revoked: why,
     /// once it was.
     pub(super) session: Option<(String, tokio::sync::watch::Sender<Option<Closing>>)>,
@@ -128,7 +133,7 @@ pub(super) struct Socket {
     /// DM ids in `servers` (a DM topic is `s == c`). They keep presence and
     /// signaling fan-out, but have no voice roster to refresh.
     pub(super) dms: HashSet<Uuid>,
-    pub(super) voice_rosters: HashMap<Uuid, Vec<VoiceEntry>>,
+    pub(super) voice_rosters: HashMap<Uuid, Roster>,
     /// Channels this socket started typing in (`server`, `channel`).
     typing: HashSet<(Uuid, Uuid)>,
     pub(super) topics: HashSet<Topic>,
@@ -165,6 +170,15 @@ impl Socket {
         if self.tx.try_send(frame).is_err() {
             self.overflowed();
         }
+    }
+
+    /// Whether a voice frame of `server`, or of its channel `channel`, is
+    /// for this socket: it follows the server or sits in the channel.
+    fn hears_voice(&self, server: Uuid, channel: Option<Uuid>) -> bool {
+        self.servers.contains(&server)
+            || channel
+                .and_then(|id| self.rooms.get(&id))
+                .is_some_and(|seat| seat.server_id == server)
     }
 
     /// Ends the socket for an overflow, unless it is ending already.
@@ -236,6 +250,7 @@ impl ConnTable {
             id,
             Socket {
                 user_id,
+                reports_input: false,
                 session: None,
                 access: HashMap::new(),
                 servers: HashSet::new(),
@@ -823,15 +838,8 @@ impl Gateway {
             ServerFrame::Event { s, c, .. } | ServerFrame::Gap { s, c, .. } => {
                 socket.topics.contains(&Topic::of(*s, *c))
             }
-            ServerFrame::Sig { s, c, .. } => {
-                socket.servers.contains(s)
-                    || c.is_some_and(|cid| {
-                        socket
-                            .rooms
-                            .get(&cid)
-                            .is_some_and(|seat| seat.server_id == *s)
-                    })
-            }
+            ServerFrame::Sig { s, c, .. } => socket.hears_voice(*s, *c),
+            ServerFrame::VoiceStatus { s, c, .. } => socket.hears_voice(*s, Some(*c)),
             ServerFrame::Presence { s, .. } => socket.servers.contains(s),
             ServerFrame::Typing { c, .. } | ServerFrame::Pin { c, .. } => {
                 socket.topics.contains(&Topic::Channel(*c))
@@ -879,7 +887,8 @@ impl Gateway {
                         .rooms
                         .iter()
                         .map(|(cid, seat)| {
-                            (*cid, seat.server_id, seat.pubs.contains(&TrackKind::A))
+                            let speaking = seat.pubs.contains(&TrackKind::A);
+                            (*cid, seat.server_id, speaking, seat.afk)
                         })
                         .collect::<Vec<_>>(),
                 )
@@ -901,7 +910,7 @@ impl Gateway {
                 Topic::Channel(cid) => Some(*cid),
                 Topic::Server(_) => None,
             })
-            .chain(rooms.iter().map(|(cid, _, _)| *cid))
+            .chain(rooms.iter().map(|(cid, ..)| *cid))
             .collect();
         // DMs are channel rows too. A channel limited to roles the user does
         // not hold counts as gone. `talks` is the channel's "who writes / who
@@ -980,13 +989,28 @@ impl Gateway {
                 self.unsubscribe(id, topic).await;
             }
         }
-        for (cid, sid, speaking) in rooms {
+        for (cid, sid, speaking, was_afk) in rooms {
             let member = crate::servers::membership::load(&mut *db, sid, user_id).await;
-            let allowed = match member {
-                Ok(member) => member.can(crate::servers::permissions::Permission::JoinVoice),
-                Err(ApiError::NotFound | ApiError::ServerBlocked) => false,
+            let (allowed, afk) = match member {
+                Ok(member) => (
+                    member.can(crate::servers::permissions::Permission::JoinVoice),
+                    member.is_afk_channel(cid),
+                ),
+                Err(ApiError::NotFound | ApiError::ServerBlocked) => (false, false),
                 Err(err) => return Err(err),
             };
+            if afk != was_afk
+                && let Some(seat) = self
+                    .connections
+                    .inner
+                    .sockets
+                    .write()
+                    .await
+                    .get_mut(&id)
+                    .and_then(|socket| socket.rooms.get_mut(&cid))
+            {
+                seat.afk = afk;
+            }
             // A microphone the room's "who speaks" list no longer allows
             // (GEL-92). The writer rotated the media authority, which voids
             // the media connection on any process; leaving the seat ends the
@@ -1220,7 +1244,66 @@ impl Gateway {
         self.voice.in_voice(id, server_id, channel_id).await
     }
 
-    /// In a voice channel on this socket and not deafened (#566).
+    /// The socket's client says whether there was input or speech on its
+    /// device (GEL-198); `active` restarts the account's AFK time.
+    pub async fn report_input(
+        &self,
+        id: ConnId,
+        user_id: Uuid,
+        active: bool,
+    ) -> Result<(), ApiError> {
+        if let Some(socket) = self.connections.inner.sockets.write().await.get_mut(&id) {
+            socket.reports_input = true;
+        }
+        if active {
+            self.voice.note_activity(user_id).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn reports_input(&self, id: ConnId) -> bool {
+        self.connections
+            .inner
+            .sockets
+            .read()
+            .await
+            .get(&id)
+            .is_some_and(|socket| socket.reports_input)
+    }
+
+    /// The account was active just now: its AFK time starts anew.
+    pub async fn note_voice_activity(&self, user_id: Uuid) -> Result<(), ApiError> {
+        self.voice.note_activity(user_id).await
+    }
+
+    /// Whom of this process's voice seats the AFK sweep may move, by server.
+    pub(crate) async fn movable_seats(&self) -> HashMap<Uuid, HashSet<Uuid>> {
+        self.voice.movable_seats().await
+    }
+
+    /// Whether `user_id` is live or shows their camera in `server_id`, on
+    /// any API process.
+    pub(crate) async fn shows_picture(
+        &self,
+        server_id: Uuid,
+        user_id: Uuid,
+    ) -> Result<bool, ApiError> {
+        self.voice.shows_picture(server_id, user_id).await
+    }
+
+    /// Whether to move `user_id`, idle for `timeout`, to the AFK channel of
+    /// `server_id` now: for one caller on all API processes.
+    pub(crate) async fn claim_afk_move(
+        &self,
+        server_id: Uuid,
+        user_id: Uuid,
+        timeout: Duration,
+    ) -> Result<bool, ApiError> {
+        self.voice.claim_afk_move(server_id, user_id, timeout).await
+    }
+
+    /// In a voice channel on this socket that is not its server's AFK
+    /// channel (GEL-198), and not deafened (#566).
     pub async fn listening(&self, id: ConnId) -> bool {
         self.voice.listening(id).await
     }
@@ -1244,6 +1327,7 @@ impl Gateway {
                 channel_id,
                 false,
                 Moderated::default(),
+                None,
             )
             .await
     }
@@ -1251,7 +1335,9 @@ impl Gateway {
     /// [`Self::join_voice`] for a member a moderator may have muted or
     /// deafened (GEL-145), and with `take_over` moving the call here
     /// (GEL-304): every other socket of the account, on any API process,
-    /// loses its seat.
+    /// loses its seat. `limit` people at most (GEL-158): one more gets
+    /// [`ApiError::ChannelFull`] and stays where they sit.
+    #[allow(clippy::too_many_arguments)]
     pub async fn seat_voice(
         &self,
         id: ConnId,
@@ -1260,10 +1346,30 @@ impl Gateway {
         channel_id: Uuid,
         take_over: bool,
         moderated: Moderated,
+        limit: Option<i16>,
     ) -> Result<super::leases::VoiceJoin, ApiError> {
         self.voice
-            .join_voice(id, user_id, server_id, channel_id, take_over, moderated)
+            .join_voice(
+                id, user_id, server_id, channel_id, take_over, moderated, limit,
+            )
             .await
+    }
+
+    /// Whether `user_id` is in `channel_id` or fits in under its user
+    /// `limit` (GEL-158), so a media ticket is no way around it.
+    pub async fn voice_has_room(
+        &self,
+        user_id: Uuid,
+        channel_id: Uuid,
+        limit: i16,
+    ) -> Result<bool, ApiError> {
+        self.voice.has_room(user_id, channel_id, limit).await
+    }
+
+    /// Keeps a place in `channel_id` for `user_id` as long as a seat lease
+    /// lasts (GEL-158): a moderator moves them there, full or not.
+    pub async fn hold_voice_place(&self, user_id: Uuid, channel_id: Uuid) -> Result<(), ApiError> {
+        self.voice.hold_place(user_id, channel_id).await
     }
 
     /// The channels of `server_id` where `user_id` holds a voice seat, on
@@ -1316,6 +1422,38 @@ impl Gateway {
 
     pub async fn voice_snapshot(&self, server_id: Uuid) -> Result<Vec<VoiceEntry>, ApiError> {
         self.voice.voice_snapshot(server_id).await
+    }
+
+    /// [`Self::voice_snapshot`] with the channels' calls (GEL-162).
+    pub async fn voice_roster(&self, server_id: Uuid) -> Result<Roster, ApiError> {
+        self.voice.roster(server_id).await
+    }
+
+    /// See [`VoiceRoster::set_voice_status`].
+    pub async fn set_voice_status(
+        &self,
+        user_id: Uuid,
+        server_id: Uuid,
+        channel_id: Uuid,
+        text: Option<String>,
+        clears: bool,
+    ) -> Result<super::leases::StatusChange, ApiError> {
+        self.voice
+            .set_voice_status(user_id, server_id, channel_id, text, clears)
+            .await
+    }
+
+    /// See [`VoiceRoster::take_place`].
+    pub async fn take_room_seat(
+        &self,
+        user_id: Uuid,
+        server_id: Uuid,
+        channel_id: Uuid,
+        seat: u8,
+    ) -> Result<super::leases::SeatChange, ApiError> {
+        self.voice
+            .take_place(user_id, server_id, channel_id, seat)
+            .await
     }
 
     pub async fn set_voice_pub(
@@ -1454,6 +1592,14 @@ pub fn voice_redis_channel(channel_id: Uuid) -> String {
     format!("{REDIS_PREFIX}v:{channel_id}")
 }
 
+/// The `vst` frames of a voice channel (GEL-162). Not on
+/// [`voice_redis_channel`], where every message is a [`SigEvent`].
+pub(super) const VOICE_STATUS_PREFIX: &str = "gb:vst:";
+
+pub(super) fn voice_status_channel(channel_id: Uuid) -> String {
+    format!("{VOICE_STATUS_PREFIX}{channel_id}")
+}
+
 #[cfg(test)]
 mod resilience_tests {
     use super::fanout::CATCH_UP_CAPACITY;
@@ -1539,7 +1685,7 @@ mod resilience_tests {
         let bind = |id| async move {
             if let Some(socket) = g.connections.inner.sockets.write().await.get_mut(&id) {
                 socket.access.insert(s, (chrono::Utc::now(), 0));
-                socket.voice_rosters.insert(s, Vec::new());
+                socket.voice_rosters.insert(s, Roster::default());
             }
         };
         bind(id).await;

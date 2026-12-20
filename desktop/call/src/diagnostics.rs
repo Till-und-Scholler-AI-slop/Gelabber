@@ -17,6 +17,8 @@ pub const INTERVAL_MS: u64 = 2_000;
 pub const SAMPLES: usize = 48;
 pub const EVENTS: usize = 64;
 pub const PHASES: usize = 16;
+/// What of the export goes along with feedback: below the server's 256 KiB.
+pub const FEEDBACK_BYTES: usize = 240 * 1024;
 
 /// One sent or received track (`FlowStats`).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -36,6 +38,9 @@ pub struct Flow {
     pub fps: Option<f64>,
     /// `cpu`, `bandwidth` or `other`.
     pub limited_by: Option<String>,
+    /// The encoder at work on a sent video, and whether it is hardware.
+    pub encoder: Option<String>,
+    pub encoder_hardware: Option<bool>,
 }
 
 /// The transport of a sample (`TransportSnapshot`).
@@ -119,6 +124,8 @@ impl Flow {
             "height": self.height,
             "fps": self.fps,
             "qualityLimitationReason": self.limited_by,
+            "encoder": self.encoder,
+            "encoderHardware": self.encoder_hardware,
         })
     }
 }
@@ -283,6 +290,7 @@ impl Diagnostics {
                 (loss, lost, e["jitter"].as_f64().map(|s| s * 1000.0), None)
             };
             let audio = matches!(kind, Kind::A | Kind::Sa);
+            let encodes = send && !audio;
             out.push(Flow {
                 send,
                 audio,
@@ -300,10 +308,26 @@ impl Diagnostics {
                     .as_str()
                     .filter(|r| *r != "none")
                     .map(str::to_owned),
+                encoder: e["encoderImplementation"]
+                    .as_str()
+                    .filter(|_| encodes)
+                    .and_then(encoder_name),
+                encoder_hardware: e["powerEfficientEncoder"].as_bool().filter(|_| encodes),
             });
         }
         out
     }
+}
+
+/// An encoder's name in the characters the web lets through; an MFT may
+/// bring others.
+fn encoder_name(name: &str) -> Option<String> {
+    let name: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || "_.:/+(), -".contains(*c))
+        .take(120)
+        .collect();
+    (!name.is_empty()).then_some(name)
 }
 
 /// Path, round trip and available bitrates of a transport's stats.
@@ -508,6 +532,8 @@ fn relevant_settings(settings: &CallSettings, processing: &Value) -> Value {
         "customAudioInput": !settings.input.is_empty(),
         "customAudioOutput": !settings.output.is_empty(),
         "customVideoInput": !settings.camera.is_empty(),
+        "videoEncoder": if settings.video.software { "software" } else { "auto" },
+        "preferredCodec": settings.video.preferred.as_str(),
     })
 }
 
@@ -540,6 +566,23 @@ pub fn export(
         })).collect::<Vec<_>>(),
         "samples": diagnostics.samples.iter().map(Sample::to_json).collect::<Vec<_>>(),
     })
+}
+
+/// `export` for a feedback entry, without its oldest samples where it would
+/// be too large.
+pub fn for_feedback(mut export: Value) -> Value {
+    let size = |value: &Value| value.to_string().len();
+    let mut over = size(&export).saturating_sub(FEEDBACK_BYTES);
+    if let Some(samples) = export["samples"].as_array_mut() {
+        let comma = 1;
+        let mut drop = 0;
+        while over > 0 && drop < samples.len() {
+            over = over.saturating_sub(size(&samples[drop]) + comma);
+            drop += 1;
+        }
+        samples.drain(..drop);
+    }
+    export
 }
 
 /// The export's file name (`gelabber-diagnose-<time>.json`, `:` and `.`
@@ -670,6 +713,8 @@ mod tests {
             "customAudioInput",
             "customAudioOutput",
             "customVideoInput",
+            "videoEncoder",
+            "preferredCodec",
         ];
         settings.sort();
         assert_eq!(keys(&out["settings"]), settings);
@@ -684,6 +729,125 @@ mod tests {
             out["note"],
             "Messwerte sind Anhaltspunkte und keine bewiesene Fehlerursache."
         );
+    }
+
+    #[test]
+    fn the_export_names_no_address_candidate_or_device() {
+        let mut d = Diagnostics::default();
+        let candidate = |id: &str, kind: &str, ip: &str| {
+            json!({"type": kind, "id": id, "candidateType": "srflx", "ip": ip, "address": ip,
+                "port": 50_123, "relatedAddress": "192.168.178.20", "usernameFragment": "uFrAg",
+                "url": "turn:turn.example.org:3478", "networkType": "wifi"})
+        };
+        let connection = json!([
+            {"type": "candidate-pair", "id": "CP1", "nominated": true, "state": "succeeded",
+             "localCandidateId": "I1", "remoteCandidateId": "I2", "currentRoundTripTime": 0.014,
+             "availableOutgoingBitrate": 2_500_000.0},
+            candidate("I1", "local-candidate", "203.0.113.7"),
+            candidate("I2", "remote-candidate", "2001:db8::17"),
+        ]);
+        let sent = json!([
+            {"type": "codec", "id": "C1", "mimeType": "video/H264"},
+            {"type": "outbound-rtp", "id": "O1", "codecId": "C1", "bytesSent": 1,
+             "timestamp": 1, "trackIdentifier": "Kamera-Kennung", "rid": "r0",
+             "encoderImplementation": "GStreamer x264enc", "powerEfficientEncoder": false},
+        ]);
+        let flows = d.flows(&sent, true, Kind::V, 0.0);
+        d.push(Sample {
+            at: iso(0),
+            phase: "voice-only",
+            transport: transport(&connection),
+            flows,
+        });
+        d.note("stream-start", "Live");
+        let settings = CallSettings {
+            input: "alsa_input.usb-Mikrofon".into(),
+            output: "Lautsprecher-Kennung".into(),
+            camera: "/dev/video-Kamera".into(),
+            source_audio_app: "Musikprogramm".into(),
+            video: logic::VideoChoice {
+                software: true,
+                preferred: logic::PreferredCodec::H264,
+            },
+            ..CallSettings::default()
+        };
+        let out = export(&d, &settings, &Value::Null, "0.25.0", &iso(0));
+
+        assert_eq!(out["settings"]["videoEncoder"], "software");
+        assert_eq!(out["settings"]["preferredCodec"], "h264");
+        let voice = &out["samples"][0]["voice"];
+        assert_eq!(voice["transport"]["rttMs"], 14.0);
+        assert_eq!(voice["flows"][0]["encoder"], "GStreamer x264enc");
+        assert_eq!(voice["flows"][0]["encoderHardware"], false);
+        let text = out.to_string();
+        for secret in [
+            "203.0.113.7",
+            "2001:db8",
+            "192.168.178.20",
+            "50123",
+            "uFrAg",
+            "turn.example.org",
+            "Mikrofon",
+            "Lautsprecher",
+            "Kamera",
+            "Musikprogramm",
+        ] {
+            assert!(!text.contains(secret), "{secret} in {text}");
+        }
+    }
+
+    #[test]
+    fn only_a_sent_video_names_its_encoder() {
+        let mut d = Diagnostics::default();
+        let stats = |kind: &str, name: &str| {
+            json!([{"type": kind, "id": "1", "encoderImplementation": name,
+                "powerEfficientEncoder": true}])
+        };
+        let gpu = stats("outbound-rtp", "Media Foundation Intel® H.264 <MFT>");
+        let camera = &d.flows(&gpu, true, Kind::V, 0.0)[0];
+        assert_eq!(
+            camera.encoder.as_deref(),
+            Some("Media Foundation Intel H.264 MFT")
+        );
+        assert_eq!(camera.encoder_hardware, Some(true));
+        assert_eq!(d.flows(&gpu, true, Kind::A, 0.0)[0].encoder, None);
+        let watched = stats("inbound-rtp", "x");
+        assert_eq!(d.flows(&watched, false, Kind::S, 0.0)[0].encoder, None);
+    }
+
+    #[test]
+    fn feedback_takes_the_newest_samples_that_fit() {
+        let mut d = Diagnostics::default();
+        let sample = |n: i64, flows: usize| Sample {
+            at: iso(n * 1000),
+            phase: "watch",
+            transport: Transport::default(),
+            flows: vec![flow(false, 0.0); flows],
+        };
+        let send = |d: &Diagnostics| {
+            let settings = CallSettings::default();
+            for_feedback(export(d, &settings, &Value::Null, "0.25.0", &iso(0)))
+        };
+        d.push(sample(0, 3));
+        assert_eq!(send(&d)["samples"].as_array().expect("samples").len(), 1);
+
+        for n in 1..=SAMPLES as i64 {
+            d.push(sample(n, 60));
+        }
+        let sent = send(&d);
+        let size = serde_json::to_vec(&sent).expect("JSON").len();
+        let one = sample(0, 60).to_json().to_string().len();
+        assert!(size <= FEEDBACK_BYTES, "{size}");
+        assert!(
+            size + one + 1 > FEEDBACK_BYTES,
+            "no more than needed: {size}"
+        );
+        let left = sent["samples"].as_array().expect("samples");
+        assert_eq!(
+            left.last().expect("the newest")["at"],
+            iso(SAMPLES as i64 * 1000)
+        );
+        assert_eq!(sent["settings"], send(&Diagnostics::default())["settings"]);
     }
 
     #[test]

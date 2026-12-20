@@ -40,8 +40,9 @@ pub use models::*;
 pub use network::NetworkFault;
 pub use preview::{Preview, preview_detail};
 pub use store::{
-    AccountClosed, ChannelMessages, Notice, OpState, OutgoingFile, PendingMessage, SendError,
-    SendStatus, Session, SessionEnd, State, StoredSend, Undo, View, VoiceOccupant, VoiceSelf,
+    AccountClosed, ChannelMessages, Notice, Occupancy, OpState, OutgoingFile, PendingMessage,
+    SendError, SendStatus, Session, SessionEnd, State, StatusRights, StoredSend, Undo, View,
+    VoiceCall, VoiceOccupant, VoiceSelf,
 };
 pub use voice::Voice;
 
@@ -81,6 +82,8 @@ struct Local {
     /// The focus claim last handed to the gateway (GEL-125).
     claimed: Option<gateway::FocusClaim>,
     muted_before_deafen: bool,
+    /// The microphone test holds my seat muted ([`Client::set_voice_test_muted`]).
+    test_muted: bool,
     /// When the oldest event of a pending unread refresh arrived.
     unread_since: Option<Instant>,
 }

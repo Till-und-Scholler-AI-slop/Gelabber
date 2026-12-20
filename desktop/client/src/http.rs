@@ -3,7 +3,7 @@
 //! non-safe request).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use parking_lot::RwLock;
@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 
 use gelabber_i18n::{auth, shell as texts};
 
-use crate::models::{CsrfResponse, Measure, Restore, SignIn};
+use crate::models::{CHANNEL_FULL, CsrfResponse, Measure, Restore, SignIn};
 use crate::network::{self, NetworkFault};
 
 /// Per REST request, as the web (`REQUEST_TIMEOUT_MS`).
@@ -254,7 +254,7 @@ impl ApiError {
     }
 }
 
-const KNOWN_CODES: [&str; 66] = [
+const KNOWN_CODES: [&str; 67] = [
     "validation_failed",
     "bad_request",
     "unauthenticated",
@@ -321,6 +321,7 @@ const KNOWN_CODES: [&str; 66] = [
     "waiting_period",
     "joins_paused",
     "dms_paused",
+    CHANNEL_FULL,
 ];
 
 /// The copy per error code, as web/src/auth/rules.ts (the auth catalog's
@@ -368,6 +369,7 @@ pub fn error_message(code: &str) -> &'static str {
         "timed_out" => auth::error_timed_out(),
         "waiting_period" => auth::error_waiting_period(),
         "joins_paused" => auth::error_joins_paused(),
+        CHANNEL_FULL => auth::error_channel_full(),
         "dms_paused" => auth::error_dms_paused(),
         "join_request_required" => auth::error_join_request_required(),
         "join_request_declined" => auth::error_join_request_declined(),
@@ -448,25 +450,6 @@ pub struct Http {
     /// The version the server named last (`server_version`, the `ok`
     /// frame's `v`); `None` from servers before v0.15.
     server_version: Arc<RwLock<Option<String>>>,
-    /// An edit can remove attachments (`attachment_removal` beside
-    /// `server_version`, GEL-108); a v0.23 server does not say it (remove in
-    /// v0.25).
-    attachment_removal: Arc<AtomicBool>,
-    /// Attachments can be spoilers (`attachment_spoilers`, GEL-112); a
-    /// v0.23 server does not say it (remove in v0.25).
-    attachment_spoilers: Arc<AtomicBool>,
-    /// Messages can be pinned (`pins`, GEL-116); a v0.23 server does not say
-    /// it (remove in v0.25).
-    pins: Arc<AtomicBool>,
-    /// Messages can be forwarded (`message_forwards`, GEL-151); a v0.23
-    /// server does not say it (remove in v0.25).
-    message_forwards: Arc<AtomicBool>,
-    /// Messages can be saved for later (`bookmarks`, GEL-120); a v0.23
-    /// server does not say it (remove in v0.25).
-    bookmarks: Arc<AtomicBool>,
-    /// Lists what a conversation shares (`shared_lists`, GEL-148); a v0.23
-    /// server does not say it (remove in v0.25).
-    shared_lists: Arc<AtomicBool>,
     update_required: Arc<RwLock<Option<Hook>>>,
     /// A sign-out the server has not confirmed yet; see [`Http::sign_out`].
     held: Arc<RwLock<Option<HeldSignOut>>>,
@@ -572,12 +555,6 @@ impl Http {
             clock_offset: Arc::new(AtomicI64::new(0)),
             unauthenticated: Arc::new(RwLock::new(None)),
             server_version: Arc::new(RwLock::new(None)),
-            attachment_removal: Arc::new(AtomicBool::new(false)),
-            attachment_spoilers: Arc::new(AtomicBool::new(false)),
-            pins: Arc::new(AtomicBool::new(false)),
-            message_forwards: Arc::new(AtomicBool::new(false)),
-            bookmarks: Arc::new(AtomicBool::new(false)),
-            shared_lists: Arc::new(AtomicBool::new(false)),
             update_required: Arc::new(RwLock::new(None)),
             held: Arc::new(RwLock::new(None)),
             signing_out,
@@ -1247,59 +1224,11 @@ impl Http {
         self.note_server(&value);
     }
 
-    /// Session answers name the server's version (GEL-283) and what it can.
-    pub(crate) fn note_server(&self, answer: &serde_json::Value) {
+    /// Session answers name the server's version (GEL-283).
+    fn note_server(&self, answer: &serde_json::Value) {
         if let Some(version) = answer.get("server_version").and_then(|v| v.as_str()) {
             self.note_server_version(version);
-            let can = |what: &str| answer.get(what).and_then(|can| can.as_bool()) == Some(true);
-            self.attachment_removal
-                .store(can("attachment_removal"), Ordering::Relaxed);
-            self.attachment_spoilers
-                .store(can("attachment_spoilers"), Ordering::Relaxed);
-            self.pins.store(can("pins"), Ordering::Relaxed);
-            self.message_forwards
-                .store(can("message_forwards"), Ordering::Relaxed);
-            self.bookmarks.store(can("bookmarks"), Ordering::Relaxed);
-            self.shared_lists
-                .store(can("shared_lists"), Ordering::Relaxed);
         }
-    }
-
-    /// Whether an edit can remove single attachments.
-    pub fn attachment_removal(&self) -> bool {
-        self.attachment_removal.load(Ordering::Relaxed)
-    }
-
-    /// Whether attachments can be marked as spoilers.
-    pub fn attachment_spoilers(&self) -> bool {
-        self.attachment_spoilers.load(Ordering::Relaxed)
-    }
-
-    /// Whether the search covers a whole server and filters by author
-    /// (GEL-137, GEL-141). A v0.23 server's does not, and that server does
-    /// not say `attachment_removal` either (remove in v0.25).
-    pub fn search_filters(&self) -> bool {
-        self.attachment_removal()
-    }
-
-    /// Whether messages can be pinned.
-    pub fn can_pin(&self) -> bool {
-        self.pins.load(Ordering::Relaxed)
-    }
-
-    /// Whether messages can be forwarded.
-    pub fn message_forwards(&self) -> bool {
-        self.message_forwards.load(Ordering::Relaxed)
-    }
-
-    /// Whether messages can be saved for later.
-    pub fn can_bookmark(&self) -> bool {
-        self.bookmarks.load(Ordering::Relaxed)
-    }
-
-    /// Whether the server lists what a conversation shares.
-    pub fn shared_lists(&self) -> bool {
-        self.shared_lists.load(Ordering::Relaxed)
     }
 
     /// The version the server named last; `None` before it named one.
@@ -1394,14 +1323,16 @@ fn envelope(status: StatusCode, bytes: &[u8], header_wait: Option<f64>) -> ApiEr
         .get("retry_after")
         .and_then(serde_json::Value::as_f64)
         .or(header_wait);
+    let text = |key: &str| value.get(key).and_then(|v| v.as_str());
     ApiError::Api {
         retry_after,
         status: status.as_u16(),
-        code: value
-            .get("error")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_owned(),
+        code: match (text("error"), text("reason")) {
+            // A full voice channel reads as a code of its own here.
+            (Some("forbidden"), Some(CHANNEL_FULL)) => CHANNEL_FULL,
+            (code, _) => code.unwrap_or(""),
+        }
+        .to_owned(),
         message: value
             .get("message")
             .and_then(|v| v.as_str())
@@ -1446,6 +1377,18 @@ fn measure(body: &serde_json::Value) -> Option<Measure> {
         contact: text("contact"),
     };
     (measure != Measure::default()).then_some(measure)
+}
+
+/// Why a WebSocket did not open, for the log: the kind alone, as the error
+/// may name the server or its address.
+pub fn ws_failure(error: &tokio_tungstenite::tungstenite::Error) -> String {
+    use tokio_tungstenite::tungstenite::Error;
+    match error {
+        Error::Http(response) => format!("HTTP {}", response.status().as_u16()), // i18n-ok
+        Error::Io(error) => error.kind().to_string(),
+        Error::Tls(_) => "TLS".into(), // i18n-ok
+        _ => "protocol".into(),        // i18n-ok
+    }
 }
 
 /// TLS for `/ws` and `/media/ws`, verified like REST (reqwest's
@@ -1800,15 +1743,9 @@ mod tests {
         let http = Http::new(&new).unwrap();
         runtime.block_on(http.session()).unwrap();
         assert_eq!(http.server_version().as_deref(), Some("0.15.0"));
-        assert!(!http.attachment_removal());
-        assert!(!http.attachment_spoilers());
-        assert!(!http.can_pin());
-        assert!(!http.message_forwards());
-        assert!(!http.can_bookmark());
-        assert!(!http.shared_lists());
         // Any other answer that carries a session, a sign-in say.
         let (login, _) = serve(answer(
-            r#"{"user":null,"csrf_token":"d","operator":false,"server_version":"0.16.1","attachment_removal":true,"attachment_spoilers":true,"pins":true,"message_forwards":true,"bookmarks":true,"shared_lists":true}"#,
+            r#"{"user":null,"csrf_token":"d","operator":false,"server_version":"0.16.1"}"#,
         ));
         let http = Http::new(&login).unwrap();
         runtime
@@ -1819,12 +1756,6 @@ mod tests {
             ))
             .unwrap();
         assert_eq!(http.server_version().as_deref(), Some("0.16.1"));
-        assert!(http.attachment_removal());
-        assert!(http.attachment_spoilers());
-        assert!(http.can_pin());
-        assert!(http.message_forwards());
-        assert!(http.can_bookmark());
-        assert!(http.shared_lists());
     }
 
     /// A server that no longer supports this version answers `426

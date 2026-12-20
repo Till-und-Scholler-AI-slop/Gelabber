@@ -131,6 +131,7 @@ pub struct AppState {
     /// The end of operator measures (`operator::measure`).
     pub(crate) measure_worker_started: Arc<AtomicBool>,
     pub(crate) presence_worker_started: Arc<AtomicBool>,
+    pub(crate) afk_worker_started: Arc<AtomicBool>,
     /// The sending of scheduled messages (`messages::scheduled`).
     pub(crate) scheduled_worker_started: Arc<AtomicBool>,
     pub(crate) poll_worker_started: Arc<AtomicBool>,
@@ -196,6 +197,8 @@ pub struct Workers {
     pub polls: Option<Duration>,
     /// The reminders of saved messages (`messages::bookmarks`).
     pub reminders: Option<Duration>,
+    /// The moves of idle members to the AFK channel (`servers::afk`).
+    pub afk: Option<Duration>,
 }
 
 impl Workers {
@@ -218,6 +221,7 @@ impl Workers {
             scheduled_messages: None,
             polls: None,
             reminders: None,
+            afk: None,
         }
     }
 }
@@ -241,6 +245,7 @@ impl Default for Workers {
             scheduled_messages: Some(crate::messages::scheduled::TICK),
             polls: Some(crate::messages::polls::TICK),
             reminders: Some(crate::messages::bookmarks::TICK),
+            afk: Some(crate::servers::afk::SWEEP_EVERY),
         }
     }
 }
@@ -267,6 +272,7 @@ pub enum Worker {
     ScheduledMessages,
     Polls,
     Reminders,
+    Afk,
 }
 
 /// The background workers that finished a pass in this process; a pass
@@ -453,6 +459,7 @@ impl AppState {
             report_mail_worker_started: Arc::new(AtomicBool::new(false)),
             measure_worker_started: Arc::new(AtomicBool::new(false)),
             presence_worker_started: Arc::new(AtomicBool::new(false)),
+            afk_worker_started: Arc::new(AtomicBool::new(false)),
             scheduled_worker_started: Arc::new(AtomicBool::new(false)),
             poll_worker_started: Arc::new(AtomicBool::new(false)),
             reminder_worker_started: Arc::new(AtomicBool::new(false)),

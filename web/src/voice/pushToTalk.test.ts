@@ -10,6 +10,7 @@ import {
   configurePushToTalk,
   holdToTalk,
   onPushToTalkGate,
+  onPushToTalkKey,
   pushToTalkCode,
   pushToTalkKeyLabel,
   pushToTalkOpen,
@@ -94,6 +95,30 @@ describe("push-to-talk", () => {
     // Other keys do nothing.
     press("keydown", "KeyA");
     expect(pushToTalkOpen()).toBe(false);
+  });
+
+  it("tells of each press after the gate opened, and of each release at once", () => {
+    vi.useFakeTimers();
+    const told: string[] = [];
+    onPushToTalkKey((down) =>
+      told.push(
+        `${down ? "down" : "up"}, ${pushToTalkOpen() ? "open" : "closed"}`,
+      ),
+    );
+    gate.mockImplementation(() => told.push("gate"));
+    configurePushToTalk({ key: "F13", releaseDelay: 150 });
+    told.length = 0;
+    press("keydown", "F13");
+    press("keydown", "F13"); // the key's repeat
+    press("keyup", "F13");
+    expect(told).toEqual(["gate", "down, open", "up, open"]);
+    vi.advanceTimersByTime(150);
+    expect(told).toHaveLength(4); // the gate, after the delay
+    // The call ends under a held key: nobody let go of it.
+    press("keydown", "F13");
+    told.length = 0;
+    configurePushToTalk(null);
+    expect(told).toEqual([]);
   });
 
   it("does not take a letter typed into a text field, but a function key", () => {

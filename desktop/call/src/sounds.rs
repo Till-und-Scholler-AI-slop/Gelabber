@@ -1,15 +1,80 @@
 //! Plays the call cues (web/src/voice/callSounds.ts): one at a time, a new
-//! one cuts the previous, on the output device chosen for calls. The media
-//! core has no way to play a sound of its own, so Linux pipes the WAV into
-//! the sound server's player, told the sink, and Windows plays it through
-//! waveOut on the device of the chosen endpoint. The cues reach neither the
-//! call's playout nor its echo canceller, as before.
+//! one cuts the previous, on the output device chosen for calls. In a call
+//! they play in its own output ([`crate::call_output`]). Where that does not
+//! run, Linux pipes the WAV into the sound server's player, told the sink,
+//! and Windows plays it through waveOut on the device of the chosen endpoint.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 
 use parking_lot::Mutex;
 
+use crate::Sound;
+use crate::call_output::{self, CallOutput, InCall};
 use crate::synth::{self, Cue};
+
+/// The groups of call sounds, each with a switch of its own beneath the
+/// main one (web/src/voice/callSoundGroups.ts), in the settings' order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SoundGroup {
+    Presence,
+    Controls,
+    OtherMute,
+    Live,
+    Viewers,
+    Ptt,
+}
+
+impl SoundGroup {
+    pub const ALL: [Self; 6] = [
+        Self::Presence,
+        Self::Controls,
+        Self::OtherMute,
+        Self::Live,
+        Self::Viewers,
+        Self::Ptt,
+    ];
+
+    /// Its name in the stored settings (`CallSoundGroup`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Presence => "presence",
+            Self::Controls => "controls",
+            Self::OtherMute => "otherMute",
+            Self::Live => "live",
+            Self::Viewers => "viewers",
+            Self::Ptt => "ptt",
+        }
+    }
+
+    /// Its sounds, in the settings' order (`soundsOf`).
+    pub fn sounds(self) -> impl Iterator<Item = Sound> {
+        Sound::ALL
+            .into_iter()
+            .filter(move |sound| Cue::of(*sound).group() == Some(self))
+    }
+}
+
+/// Which groups are heard; all until switched off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SoundGroups([bool; SoundGroup::ALL.len()]);
+
+impl Default for SoundGroups {
+    fn default() -> Self {
+        Self([true; SoundGroup::ALL.len()])
+    }
+}
+
+impl SoundGroups {
+    pub fn hears(self, group: SoundGroup) -> bool {
+        self.0[group as usize]
+    }
+
+    pub fn set(&mut self, group: SoundGroup, on: bool) {
+        self.0[group as usize] = on;
+    }
+}
 
 /// What decides whether and how loud a cue plays (`MediaSettings`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -17,7 +82,7 @@ pub(crate) struct SoundSettings {
     pub enabled: bool,
     pub volume: f64,
     pub output_volume: f64,
-    pub other_mute: bool,
+    pub groups: SoundGroups,
 }
 
 /// `wanted` in callSounds.ts.
@@ -25,7 +90,7 @@ pub(crate) fn wanted(settings: SoundSettings, cue: Cue) -> bool {
     settings.enabled
         && settings.volume > 0.0
         && settings.output_volume > 0.0
-        && (settings.other_mute || !matches!(cue, Cue::MuteOther | Cue::UnmuteOther))
+        && cue.group().is_none_or(|group| settings.groups.hears(group))
 }
 
 /// The element volume of the web: the cue volume times the output volume,
@@ -84,13 +149,15 @@ impl Player {
 
     /// `remote`: an event of the call, as [`Cue::remote`] says by default.
     /// `device`: the output device chosen for calls (`CallSettings::output`,
-    /// the media core's id), empty for the system's default.
+    /// the media core's id), empty for the system's default. `call`: the
+    /// output of the call that runs, which comes first.
     pub(crate) fn play(
         &self,
         cue: Cue,
         remote: Option<bool>,
         settings: SoundSettings,
         device: &str,
+        call: Option<Arc<dyn CallOutput>>,
     ) {
         let remote = remote.unwrap_or(cue.remote());
         if !wanted(settings, cue) || (*self.deafened.lock() && remote) {
@@ -98,14 +165,42 @@ impl Player {
         }
         #[cfg(test)]
         self.played.lock().push((cue, device.to_owned()));
-        let samples = self.samples(cue);
-        let wav = synth::wave(&samples, cue.rate(), volume(settings));
-        self.output.lock().play(wav, cue.rate(), device);
+        let rendered = Rendered {
+            samples: self.samples(cue),
+            rate: cue.rate(),
+            volume: volume(settings),
+        };
+        self.output.lock().play(rendered, device, call);
     }
 }
 
-/// Each cue plays on a thread of its own: it finds the device, plays, and
-/// ends the sound early once [`Output::stop`] drops its sender.
+/// A cue and how loud it plays.
+struct Rendered {
+    samples: Arc<Vec<f32>>,
+    rate: u32,
+    volume: f64,
+}
+
+impl Rendered {
+    /// Plays it in `call`'s output, and returns the WAV of what is left for
+    /// the system's players: all of it without a call.
+    fn left_by(&self, call: Option<&dyn CallOutput>, stopped: &Receiver<()>) -> Option<Vec<u8>> {
+        let played = call.map(|call| {
+            let volume = self.volume as f32;
+            let samples: Vec<f32> = self.samples.iter().map(|s| s * volume).collect();
+            call_output::play(call, &samples, self.rate, stopped, |_| {})
+        });
+        let from = match played {
+            Some(InCall::Finished | InCall::Stopped) => return None,
+            Some(InCall::Left(from)) => from,
+            None => 0,
+        };
+        Some(synth::wave(&self.samples[from..], self.rate, self.volume))
+    }
+}
+
+/// Each cue plays on a thread of its own: it plays in the call's output, or
+/// finds the device and plays there, and ends the sound early once [`Output::stop`] drops its sender.
 #[derive(Default)]
 struct Output {
     waiter: Option<std::sync::mpsc::Sender<()>>,
@@ -315,7 +410,7 @@ impl Output {
     }
 
     #[cfg(unix)]
-    fn play(&mut self, wav: Vec<u8>, _rate: u32, device: &str) {
+    fn play(&mut self, cue: Rendered, device: &str, call: Option<Arc<dyn CallOutput>>) {
         self.stop();
         let programs = self.programs.clone();
         let device = device.to_owned();
@@ -334,6 +429,9 @@ impl Output {
             use std::io::Write;
             use std::process::{Command, Stdio};
             use std::sync::atomic::Ordering;
+            let Some(wav) = cue.left_by(call.as_deref(), &stopped) else {
+                return;
+            };
             let sink = sink_of(&programs, &device, &stopped, |pid| {
                 #[cfg(test)]
                 let _ = listing.send(pid);
@@ -376,16 +474,20 @@ impl Output {
 
     /// waveOut rather than PlaySound, which knows the default device only.
     #[cfg(windows)]
-    fn play(&mut self, wav: Vec<u8>, rate: u32, device: &str) {
+    fn play(&mut self, cue: Rendered, device: &str, call: Option<Arc<dyn CallOutput>>) {
         self.stop();
         let device = device.to_owned();
         let (waiter, stopped) = std::sync::mpsc::channel();
         self.waiter = Some(waiter);
-        std::thread::spawn(move || windows_out::play(&device, &wav, rate, &stopped));
+        std::thread::spawn(move || {
+            if let Some(wav) = cue.left_by(call.as_deref(), &stopped) {
+                windows_out::play(&device, &wav, cue.rate, &stopped);
+            }
+        });
     }
 
     #[cfg(not(any(unix, windows)))]
-    fn play(&mut self, _wav: Vec<u8>, _rate: u32, _device: &str) {}
+    fn play(&mut self, _cue: Rendered, _device: &str, _call: Option<Arc<dyn CallOutput>>) {}
 }
 
 /// How often a cue's thread looks whether its process ended or it was
@@ -682,24 +784,52 @@ mod tests {
             enabled: true,
             volume: 0.5,
             output_volume: 1.0,
-            other_mute: false,
+            groups: SoundGroups::default(),
+        }
+    }
+
+    /// The web's table is the same (callSounds.test.ts).
+    #[test]
+    fn each_call_sound_is_in_one_group() {
+        use Sound::*;
+        let table = SoundGroup::ALL.map(|g| (g.key(), g.sounds().collect::<Vec<_>>()));
+        assert_eq!(
+            table,
+            [
+                ("presence", vec![JoinSelf, JoinOther, LeaveSelf, LeaveOther]),
+                (
+                    "controls",
+                    vec![Mute, Unmute, Deafen, Undeafen, CameraOn, CameraOff]
+                ),
+                ("otherMute", vec![OtherMute, OtherUnmute]),
+                ("live", vec![LiveStart, LiveEnd]),
+                ("viewers", vec![ViewerJoin, ViewerLeave]),
+                ("ptt", vec![PttOn, PttOff]),
+            ]
+        );
+    }
+
+    #[test]
+    fn each_group_has_a_switch_of_its_own() {
+        for off in SoundGroup::ALL {
+            let mut settings = on();
+            settings.groups.set(off, false);
+            for group in SoundGroup::ALL {
+                for sound in group.sounds() {
+                    assert_eq!(
+                        wanted(settings, Cue::of(sound)),
+                        group != off,
+                        "{sound:?} without {off:?}"
+                    );
+                }
+            }
+            assert!(wanted(settings, Cue::Message));
         }
     }
 
     #[test]
     fn sounds_follow_the_switches() {
         assert!(wanted(on(), Cue::JoinSelf));
-        assert!(
-            !wanted(on(), Cue::MuteOther),
-            "others' mute needs its switch"
-        );
-        assert!(wanted(
-            SoundSettings {
-                other_mute: true,
-                ..on()
-            },
-            Cue::UnmuteOther
-        ));
         assert!(!wanted(
             SoundSettings {
                 output_volume: 0.0,
@@ -802,10 +932,19 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
+    fn short() -> Rendered {
+        Rendered {
+            samples: Arc::new(vec![0.0; 10]),
+            rate: 48_000,
+            volume: 1.0,
+        }
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_player_that_ends_is_reaped_without_another_cue() {
         let mut output = output_with(&[&["true"]], "false");
-        output.play(vec![0; 64], 48_000, "");
+        output.play(short(), "", None);
         let pid = started(&output);
         assert!(reaped_soon(pid), "player {pid} stays a zombie (#431)");
     }
@@ -814,7 +953,7 @@ mod tests {
     #[test]
     fn stop_ends_a_running_player() {
         let mut output = output_with(&[&["sleep", "30"]], "false");
-        output.play(vec![0; 64], 48_000, "");
+        output.play(short(), "", None);
         let pid = started(&output);
         output.stop();
         assert!(reaped_soon(pid), "player {pid} still runs after stop");
@@ -1014,7 +1153,7 @@ Sink #70
             &[&[&player, "--client-name=Gelabber"]],
             &listing_pactl(&dir),
         );
-        output.play(vec![0; 64], 48_000, "USB Headset Analog Stereo (2)");
+        output.play(short(), "USB Headset Analog Stereo (2)", None);
         assert_eq!(
             player_args(&dir, &output),
             [
@@ -1036,7 +1175,7 @@ Sink #70
             &program(&dir, "pactl", "exec sleep 60\n"),
         );
         output.programs.pactl_timeout = std::time::Duration::from_millis(50);
-        output.play(vec![0; 64], 48_000, "USB Headset Analog Stereo");
+        output.play(short(), "USB Headset Analog Stereo", None);
         let pactl = listing(&output);
         assert_eq!(player_args(&dir, &output), ["--client-name=Gelabber"]);
         assert!(reaped_soon(pactl), "pactl {pactl} still runs");
@@ -1047,7 +1186,7 @@ Sink #70
     fn stop_ends_a_pactl_that_hangs() {
         let dir = scratch(line!());
         let mut output = output_with(&[&["true"]], &program(&dir, "pactl", "exec sleep 60\n"));
-        output.play(vec![0; 64], 48_000, "USB Headset Analog Stereo");
+        output.play(short(), "USB Headset Analog Stereo", None);
         let pactl = listing(&output);
         output.stop();
         assert!(reaped_soon(pactl), "pactl {pactl} still runs after stop");
@@ -1062,5 +1201,93 @@ Sink #70
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected),
             "a stopped cue starts no player"
         );
+    }
+
+    /// A player for [`Player`] that writes what it plays to `file`.
+    #[cfg(unix)]
+    fn writing_player(file: &std::path::Path) -> Player {
+        let player = Player::default();
+        let script = r#"cat >"$0.part" && mv "$0.part" "$0""#;
+        let file = file.to_str().expect("utf-8 path");
+        player.output.lock().programs.players =
+            vec![vec!["sh".into(), "-c".into(), script.into(), file.into()]];
+        player
+    }
+
+    /// The samples of the WAV that a [`writing_player`] got.
+    #[cfg(unix)]
+    fn written(file: &std::path::Path) -> usize {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            if let Ok(wav) = std::fs::read(file) {
+                let _ = std::fs::remove_file(file);
+                return (wav.len() - synth::WAVE_HEADER) / 2;
+            }
+            assert!(std::time::Instant::now() < until, "no player ran");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// Nothing the last cue started is left, and it started no player.
+    #[cfg(unix)]
+    fn no_player_ran(player: &Player) -> bool {
+        use std::sync::mpsc::RecvTimeoutError::Disconnected;
+        let output = player.output.lock();
+        let started = output.started.as_ref().expect("a cue played");
+        started.recv_timeout(std::time::Duration::from_secs(10)) == Err(Disconnected)
+    }
+
+    /// GEL-494: at the cue's level times its volume, until it ended, the
+    /// next one comes or the call is deafened.
+    #[cfg(unix)]
+    #[test]
+    fn in_a_call_a_cue_plays_in_its_output() {
+        use crate::call_output::fake::FakeOutput;
+        let player = Player::default();
+        let call = FakeOutput::running();
+        let play = |cue| player.play(cue, None, on(), "", Some(call.of_call()));
+        play(Cue::JoinOther);
+        let heard = call.wait(|sounds| sounds.len() == 1).remove(0);
+        assert_eq!(heard.rate, Cue::JoinOther.rate());
+        let peak = heard
+            .samples
+            .iter()
+            .fold(0.0f32, |most, s| most.max(s.abs()));
+        let wanted = Cue::JoinOther.level() * volume(on());
+        assert!((f64::from(peak) - wanted).abs() < 0.01, "{peak}");
+        call.take(u64::MAX);
+        call.wait(|sounds| sounds[0].over);
+        assert!(no_player_ran(&player));
+
+        play(Cue::JoinOther);
+        call.wait(|sounds| sounds.len() == 2);
+        play(Cue::LeaveOther);
+        call.wait(|sounds| sounds.len() == 3 && sounds[1].over && !sounds[2].over);
+        player.set_deafened(true);
+        call.wait(|sounds| sounds[2].over);
+        assert!(no_player_ran(&player));
+    }
+
+    /// GEL-494: no cue is lost where the call's output does not run, and
+    /// where it stops the system's player has the rest.
+    #[cfg(unix)]
+    #[test]
+    fn what_the_calls_output_does_not_take_goes_to_the_systems_player() {
+        use crate::call_output::fake::FakeOutput;
+        let name = format!("gelabber-cue-{}", std::process::id());
+        let file = std::env::temp_dir().join(name);
+        let player = writing_player(&file);
+        let whole = player.samples(Cue::JoinOther).len();
+        let silent = Arc::new(FakeOutput::default());
+        let play = |call| player.play(Cue::JoinOther, None, on(), "", Some(call));
+        play(silent.of_call());
+        assert_eq!(written(&file), whole);
+
+        let call = FakeOutput::running();
+        play(call.of_call());
+        call.wait(|sounds| sounds.len() == 1);
+        call.take(1000);
+        assert_eq!(written(&file), whole - 1000);
+        call.wait(|sounds| sounds[0].over);
     }
 }

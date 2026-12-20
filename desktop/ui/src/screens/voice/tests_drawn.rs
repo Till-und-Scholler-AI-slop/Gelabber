@@ -92,7 +92,7 @@ fn harness_from(
         })
 }
 
-fn bar(ui: &mut Ui, app: &mut AppCtx) {
+pub(super) fn bar(ui: &mut Ui, app: &mut AppCtx) {
     call_bar::show(
         ui,
         app,
@@ -100,7 +100,7 @@ fn bar(ui: &mut Ui, app: &mut AppCtx) {
     );
 }
 
-fn in_sofa(mic: MicStatus) -> CallState {
+pub(super) fn in_sofa(mic: MicStatus) -> CallState {
     CallState {
         status: CallStatus::Connected,
         server: Some(SERVER),
@@ -408,6 +408,8 @@ fn person(id: uuid::Uuid, name: &str, me: bool) -> Person {
         speaking: false,
         live: me,
         camera: !me,
+        camera_hidden: false,
+        seat: None,
     }
 }
 
@@ -629,8 +631,8 @@ fn the_call_bar_speaks_english() {
 fn the_microphone_test_speaks_as_the_desktop_app() {
     use crate::screens::voice::dialogs;
     let (client, call) = offline();
-    let mut h = harness(client, call, dialogs::show);
-    dialogs::open_mic_test(&h.ctx);
+    let mut h = harness(client, call.clone(), dialogs::show);
+    dialogs::open_mic_test(&h.ctx, &call);
     h.run_steps(6);
     assert_eq!(h.query_all_by_label("WebRTC-Filter").count(), 1);
     assert!(h.query_by_label("Browserfilter").is_none());
@@ -645,7 +647,7 @@ fn the_microphone_test_says_silence_under_the_input_level() {
     use gelabber_call::{MicTest, MicTestPhase};
     let (client, call) = offline();
     let mut h = harness(client, call.clone(), dialogs::show);
-    dialogs::open_mic_test(&h.ctx);
+    dialogs::open_mic_test(&h.ctx, &call);
     h.run_steps(4);
     call.set_mic_test(MicTest {
         phase: MicTestPhase::Active,
@@ -687,7 +689,7 @@ fn the_microphone_test_offers_another_try_when_the_filter_falls_back() {
     let (client, call) = offline();
     let mut h = harness(client, call.clone(), dialogs::show);
     prefs::update(&h.ctx, |p| p.processing_mode = "strong".into());
-    dialogs::open_mic_test(&h.ctx);
+    dialogs::open_mic_test(&h.ctx, &call);
     h.run_steps(4);
     let levels = |used, strong| {
         Some(NoiseFilterLevels {
@@ -951,7 +953,7 @@ fn the_media_form_lists_devices_as_it_opens_and_on_focus() {
 }
 
 /// The label of the node with the focus.
-fn focused(h: &H) -> Option<String> {
+pub(super) fn focused(h: &H) -> Option<String> {
     use egui_kittest::kittest::NodeT;
     h.query_all(egui_kittest::kittest::By::new().predicate(|n| n.is_focused()))
         .next()
@@ -2423,9 +2425,12 @@ fn a_narrow_stage_header_has_one_view_menu() {
     assert_eq!(focused(&h).as_deref(), Some("Raster"));
     for (key, to) in [
         (egui::Key::ArrowDown, "Fokus"),
-        (egui::Key::End, "Kino"),
+        (egui::Key::ArrowDown, "Kino"),
+        // Then the stage in full screen and what it leaves out (GEL-180).
+        (egui::Key::ArrowDown, "Bühne im Vollbild"),
+        (egui::Key::End, "Nur Personen mit Bild"),
         (egui::Key::ArrowDown, "Raster"),
-        (egui::Key::ArrowUp, "Kino"),
+        (egui::Key::ArrowUp, "Nur Personen mit Bild"),
         (egui::Key::Home, "Raster"),
         (egui::Key::ArrowDown, "Fokus"),
     ] {
@@ -2458,7 +2463,7 @@ fn a_narrow_stage_header_has_one_view_menu() {
     h.get_by_role_and_label(Role::MenuItem, "Kino").click();
     h.run_steps(4);
     assert!(stage::kino(&h.ctx));
-    assert!(h.query_by_role(Role::MenuItem).is_none());
+    assert!(h.query_by_role_and_label(Role::MenuItem, "Kino").is_none());
     h.key_press(egui::Key::Escape);
     h.run_steps(4);
     assert!(!stage::kino(&h.ctx));
@@ -2470,12 +2475,12 @@ fn a_narrow_stage_header_has_one_view_menu() {
     h.key_press(egui::Key::K);
     h.run_steps(4);
     assert!(!stage::kino(&h.ctx));
-    assert!(h.query_by_role(Role::MenuItem).is_some());
+    assert!(h.query_by_role_and_label(Role::MenuItem, "Kino").is_some());
     // A menu the header stops drawing (Kino from elsewhere) is closed after.
     stage::set_kino(&h.ctx, true);
     h.run_steps(4);
     stage::set_kino(&h.ctx, false);
     h.run_steps(4);
-    assert!(h.query_by_role(Role::MenuItem).is_none());
+    assert!(h.query_by_role_and_label(Role::MenuItem, "Kino").is_none());
     assert_eq!(expanded(&h), Some(false));
 }

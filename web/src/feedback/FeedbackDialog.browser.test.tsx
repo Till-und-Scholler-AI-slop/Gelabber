@@ -6,9 +6,17 @@ const sending = vi.hoisted(() => ({
   mutate: vi.fn(),
   /** What the dialog runs once the server took the feedback. */
   onSent: undefined as (() => void) | undefined,
+  /** The status says the server takes diagnostics (v0.25). */
+  diagnostics: true,
 }));
 vi.mock("./queries.ts", () => ({
-  useFeedbackStatus: () => ({ data: { enabled: true, unread: 0 } }),
+  useFeedbackStatus: () => ({
+    data: {
+      enabled: true,
+      unread: 0,
+      ...(sending.diagnostics ? { diagnostics: true } : {}),
+    },
+  }),
   useSendFeedback: (onSent: () => void) => {
     sending.onSent = onSent;
     return { isPending: false, mutate: sending.mutate };
@@ -20,6 +28,12 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   useNavigate: () => () => Promise.resolve(),
 }));
 
+import "../index.css";
+import {
+  noteDiagnosticEvent,
+  resetDiagnostics,
+  type DiagnosticExport,
+} from "../voice/diagnostics.ts";
 import { OS_NAMES } from "../auth/devices.ts";
 import {
   clearFeedbackDraft,
@@ -32,6 +46,8 @@ import type { FeedbackContext } from "./types.ts";
 
 beforeEach(() => {
   sending.mutate.mockReset();
+  sending.diagnostics = true;
+  resetDiagnostics();
   closeFeedbackDialog();
   clearFeedbackDraft();
 });
@@ -58,6 +74,7 @@ function sent() {
     kind: string;
     text: string;
     image: File | null;
+    diagnostics: DiagnosticExport | null;
     context: FeedbackContext;
   };
 }
@@ -145,6 +162,70 @@ describe("feedback dialog", () => {
       .toBeVisible();
     await userEvent.click(dialog.getByRole("button", { name: "Senden" }));
     expect(sent().image?.name).toBe("shot.png");
+  });
+});
+
+describe("the last call's diagnostics", () => {
+  const called = (detail = "camera") =>
+    noteDiagnosticEvent({ kind: "stream-start", connection: "voice", detail });
+  async function problem() {
+    const { opener, dialog, text } = await renderDialog();
+    await userEvent.click(opener);
+    const kind = (name: string) =>
+      userEvent.click(dialog.getByRole("radio", { name }));
+    await kind("Problem");
+    await userEvent.fill(text, "Das Bild ruckelt");
+    const box = dialog.getByRole("checkbox", { name: "Diagnose mitschicken" });
+    const send = () =>
+      userEvent.click(dialog.getByRole("button", { name: "Senden" }));
+    return { dialog, kind, box, send };
+  }
+
+  it("go along with a problem once ticked, exactly as shown", async () => {
+    called();
+    const { dialog, box, send } = await problem();
+    await expect.element(box).not.toBeChecked();
+    await userEvent.click(box);
+    await expect
+      .element(dialog.getByRole("term").filter({ hasText: "Diagnose" }))
+      .toBeVisible();
+    await userEvent.click(dialog.getByText("Inhalt ansehen"));
+    called("screen");
+    const shown = dialog.element().querySelector("pre")!;
+    await expect.element(page.elementLocator(shown)).toBeVisible();
+    await send();
+    const { diagnostics } = sent();
+    expect(diagnostics?.events.map((event) => event.detail)).toEqual([
+      "camera",
+    ]);
+    expect(JSON.parse(shown.textContent)).toEqual(diagnostics);
+  });
+
+  it("stay out while unticked, and with another kind", async () => {
+    called();
+    const { box, kind, send } = await problem();
+    await send();
+    expect(sent().diagnostics).toBeNull();
+    sending.mutate.mockReset();
+
+    await userEvent.click(box);
+    await kind("Idee");
+    await expect.element(box).not.toBeInTheDocument();
+    await send();
+    expect(sent().diagnostics).toBeNull();
+  });
+
+  it("are not offered before a call, nor by a v0.24 server", async () => {
+    const { box } = await problem();
+    await expect.element(box).not.toBeInTheDocument();
+    sending.diagnostics = false;
+    called();
+    closeFeedbackDialog();
+    openFeedbackDialog();
+    await expect
+      .element(page.getByRole("radio", { name: "Problem" }))
+      .toBeVisible();
+    expect(box.query()).toBeNull();
   });
 });
 

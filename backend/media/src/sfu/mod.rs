@@ -52,6 +52,8 @@ use stop::{remember_retired, stop_consumer, stop_producer};
 const STOP_TIMEOUT: Duration = Duration::from_millis(500);
 const STOP_CONCURRENCY: usize = 64;
 const WATCH_LIMIT: usize = 64;
+/// Users whose camera one viewer may hide: everyone a room can hold.
+const HIDDEN_CAMERA_LIMIT: usize = PEERS_PER_ROOM;
 const CONSUMER_LIMIT: usize = 1024;
 /// Peers one user may hold on this SFU: a few devices and tabs at once.
 const PEERS_PER_USER: usize = 8;
@@ -108,7 +110,10 @@ struct PeerData {
     pending_consumers: HashSet<String>,
     /// Producer ID -> `consumerFailed` reports from this viewer for that producer.
     failed_consumers: HashMap<String, u8>,
-    watches: HashMap<(Uuid, WatchKind), Arc<Grant>>,
+    /// Owner user ID -> this viewer watches their Live.
+    watches: HashMap<Uuid, Arc<Grant>>,
+    /// Owners whose camera this viewer does not receive (GEL-180).
+    hidden_cameras: HashSet<Uuid>,
     /// Sender user ID -> this viewer's own sharp (true) or smooth (false)
     /// choice for that sender's Live (GEL-32, `viewMode`).
     view_modes: HashMap<Uuid, bool>,
@@ -750,6 +755,7 @@ impl Sfu {
                 pending_consumers: HashSet::new(),
                 failed_consumers: HashMap::new(),
                 watches: HashMap::new(),
+                hidden_cameras: HashSet::new(),
                 view_modes: HashMap::new(),
                 retired_producers: VecDeque::new(),
                 retired_transports: VecDeque::new(),
@@ -762,12 +768,15 @@ impl Sfu {
         Self::watch_authority(Arc::downgrade(self), channel, Arc::downgrade(&peer));
         Ok(id)
     }
+    /// `hideCameras` is always `true`: clients send `w` with `k:"v"` only
+    /// where they read it, since a v0.24 media service refuses the frame.
+    /// remove in v0.26.
     pub async fn join_data(&self, id: PeerId, channel: Uuid) -> Result<Value, SfuError> {
         let room = self.room(channel).await?;
         let data = room.data.lock().await;
         let peer = &data.peers.get(&id).ok_or(SfuError::NotInRoom)?.peer;
         Ok(
-            json!({"c":channel,"u":peer.authority.claim.u,"v":MEDIA_PROTOCOL_VERSION,"generation":id.0,"routerRtpCapabilities":room.router.get().ok_or(SfuError::Unavailable)?.rtp_capabilities()}),
+            json!({"c":channel,"u":peer.authority.claim.u,"v":MEDIA_PROTOCOL_VERSION,"generation":id.0,"hideCameras":true,"routerRtpCapabilities":room.router.get().ok_or(SfuError::Unavailable)?.rtp_capabilities()}),
         )
     }
     /// Signaling may close only after leave has confirmed native resource stop

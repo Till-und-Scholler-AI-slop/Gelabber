@@ -764,6 +764,7 @@ fn watch_frames() {
         on: Some(true),
         o: Some(owner.parse().unwrap()),
         x: false,
+        seat: None,
     };
     let json = serde_json::json!(
         {"op": "sig", "t": "w", "s": s, "c": c, "k": "s", "on": true, "o": owner}
@@ -782,8 +783,25 @@ fn watch_frames() {
         on: None,
         o: None,
         x: false,
+        seat: None,
     };
     assert!(!serde_json::to_string(&request).unwrap().contains(r#""o""#));
+    assert!(!serde_json::to_string(&request).unwrap().contains("seat"));
+    // A seat of the room view (GEL-205); the first one is 0.
+    let request = ClientFrame::Sig {
+        t: SigKind::Seat,
+        s: s.parse().unwrap(),
+        c: c.parse().unwrap(),
+        k: None,
+        on: None,
+        o: None,
+        x: false,
+        seat: Some(0),
+    };
+    assert_eq!(
+        serde_json::to_value(&request).unwrap(),
+        serde_json::json!({"op": "sig", "t": "seat", "s": s, "c": c, "seat": 0})
+    );
 }
 
 /// Roles and limited channels (#516), as `servers/roles.rs` and
@@ -1131,6 +1149,12 @@ fn who_talks_in_a_channel() {
     );
     // Another channel, not limited, holds nobody back.
     assert_eq!(decoded.talks_in(uuid::Uuid::from_u128(0xc4), me), Talk::Yes);
+    // Nobody speaks in the AFK channel, the owner included (GEL-198).
+    let mut afk = decoded.clone();
+    afk.server.role = gelabber_client::Role::Owner;
+    afk.server.afk_channel_id = Some(channel);
+    assert_eq!(afk.talks_in(channel, me), Talk::Nobody);
+    assert!(!afk.server.voice_rights(&Talk::Nobody).speak);
 
     // In a call: speak and the channel's list together; the mic's hint
     // names the list only when the server's flag is held.
@@ -2021,8 +2045,10 @@ fn feedback_entries_status_and_bodies() {
         status,
         FeedbackStatus {
             enabled: true,
-            unread: 1
-        }
+            unread: 1,
+            diagnostics: false
+        },
+        "a v0.24 server"
     );
     assert_eq!(FeedbackStatus::OFF, FeedbackStatus::default());
 
@@ -2083,10 +2109,11 @@ fn feedback_entries_status_and_bodies() {
         text: "Mehr Themes".into(),
         image: Some(staged.image),
         context: context.clone(),
+        diagnostics: Some(json!({"samples": []})),
     };
     assert_eq!(
         serde_json::to_value(&with_image).unwrap(),
-        json!({"kind": "idea", "text": "Mehr Themes",
+        json!({"kind": "idea", "text": "Mehr Themes", "diagnostics": {"samples": []},
             "image": "00000000-0000-0000-0000-000000000005",
             "context": {"client": "desktop", "os": "windows", "app_version": "0.10.0",
                 "locale": "en", "page": "/settings/appearance"}})
@@ -2096,9 +2123,11 @@ fn feedback_entries_status_and_bodies() {
         text: "Toll".into(),
         image: None,
         context,
+        diagnostics: None,
     };
     let body = serde_json::to_value(&without).unwrap();
     assert!(body.get("image").is_none(), "{body}");
+    assert!(body.get("diagnostics").is_none(), "{body}");
     assert_eq!(body["kind"], "praise");
 }
 
@@ -2247,4 +2276,37 @@ fn reaction_notices_and_their_frame() {
     };
     assert_eq!(notice.server, None);
     assert_eq!(serde_json::to_value(&frame).unwrap(), dm);
+}
+
+/// GEL-202: the gateway frame `rg` that rings the account into a voice
+/// channel, quiet or not, and the one that ends the ring. One this client
+/// cannot read ends nothing.
+#[test]
+fn rings_and_their_frame() {
+    use serde_json::json;
+    let mut ring = json!({"op": "rg",
+        "s": "00000000-0000-4000-8000-000000000001",
+        "c": "00000000-0000-4000-8000-000000000002",
+        "n": {"id": "00000000-0000-4000-8000-000000000003", "at": "2026-12-20T10:00:00Z",
+              "u": {"id": "00000000-0000-4000-8000-000000000004", "name": "Ada",
+                    "avatar_url": null}}});
+    let frame: ServerFrame = serde_json::from_value(ring.clone()).unwrap();
+    let ServerFrame::Ring {
+        n: Some(notice), ..
+    } = &frame
+    else {
+        panic!("{frame:?}");
+    };
+    assert_eq!((notice.u.name.as_str(), notice.q), ("Ada", false));
+    assert_eq!(serde_json::to_value(&frame).unwrap(), ring);
+
+    ring["n"]["q"] = json!(true);
+    let frame: ServerFrame = serde_json::from_value(ring.clone()).unwrap();
+    assert!(matches!(&frame, ServerFrame::Ring { n: Some(n), .. } if n.q));
+
+    ring["n"] = json!({"id": 7});
+    assert!(serde_json::from_value::<ServerFrame>(ring.clone()).is_err());
+    ring.as_object_mut().unwrap().remove("n");
+    let frame: ServerFrame = serde_json::from_value(ring).unwrap();
+    assert!(matches!(frame, ServerFrame::Ring { n: None, .. }));
 }

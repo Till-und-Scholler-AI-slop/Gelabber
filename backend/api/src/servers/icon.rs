@@ -28,7 +28,7 @@ use super::access;
 use super::audit::{self, Action, Entry};
 use super::membership::{self, Membership};
 use super::permissions::Permission;
-use super::{ServerRow, ServerView};
+use super::{ServerRow, ServerView, server_columns};
 
 const URL_PREFIX: &str = "/api/server-icons/";
 
@@ -194,11 +194,11 @@ async fn stage<'a>(
         }
     }
     let url = icon.as_ref().map(|(url, _)| url.as_str());
-    let server = sqlx::query_as::<_, ServerRow>(
-        "UPDATE servers SET icon_url = $2, updated_at = now() WHERE id = $1 \
-         RETURNING id, name, owner_id, member_permissions, icon_url, created_at, \
-         default_notify_level",
-    )
+    let server = sqlx::query_as::<_, ServerRow>(concat!(
+        "UPDATE servers AS s SET icon_url = $2, updated_at = now() WHERE s.id = $1 \
+         RETURNING ",
+        server_columns!()
+    ))
     .bind(server_id)
     .bind(url)
     .fetch_optional(&mut *tx)

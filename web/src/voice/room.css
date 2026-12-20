@@ -40,7 +40,9 @@
 /* In the call the channel header carries the room's facts after its name,
    and its view and Kino at the right end. */
 .voice-header-facts {
-  flex: 0 1 auto;
+  /* As wide as its words, from what the channel's name leaves. */
+  flex: 1000 1 0;
+  max-width: max-content;
   min-width: 0;
   overflow: hidden;
   color: var(--lr-muted);
@@ -48,6 +50,23 @@
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* How long the call runs, and the pencil for its status (GEL-162). */
+.voice-call-line {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--lr-muted);
+}
+.voice-call-duration {
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.voice-room-summary > .voice-call-line {
+  margin-left: 8px;
+  vertical-align: middle;
 }
 .lr-channel-header > .voice-stage-views,
 .lr-channel-header > .voice-stage-kino {
@@ -59,9 +78,12 @@
   color: var(--lr-muted);
 }
 .ui-popover.voice-stage-view-popover {
-  width: 200px;
+  width: 272px;
 }
-.voice-stage-view-popover .voice-menu-item > span {
+.voice-stage-options {
+  padding: 0 8px;
+}
+.voice-stage-view-popover .voice-menu-item > span:first-of-type {
   flex: 1;
 }
 .voice-stage-view-popover .voice-menu-item > .voice-stage-view-check {
@@ -451,6 +473,72 @@ html[data-kino] .app-shell-workspace .voice-session-dock {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+/* A hidden camera is said in words where the state otherwise is not shown
+   (GEL-180). */
+.voice-stage-people
+  > .has-hidden-camera:not(.has-video)
+  .voice-room-participant-status {
+  position: static;
+  width: auto;
+  height: auto;
+  clip-path: none;
+}
+/* What the stage leaves out on this device (GEL-180): one line under it. */
+.voice-stage-left-out {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--lr-muted);
+  font: var(--lr-type-meta);
+}
+.voice-stage-camera-on {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: var(--lr-radius-full);
+  background: var(--lr-selected);
+  color: var(--lr-accent-text);
+  font-weight: 600;
+}
+.voice-room[data-kino] > .voice-stage-left-out {
+  position: absolute;
+  z-index: 3;
+  bottom: 24px;
+  left: 16px;
+  padding: 6px 10px;
+  border-radius: var(--lr-radius);
+  background: rgb(10 12 13 / 0.72);
+  color: #fff;
+  pointer-events: none;
+}
+.voice-room[data-kino] .voice-stage-camera-on {
+  padding: 0;
+  background: none;
+  color: inherit;
+}
+/* The stage in full screen (GEL-180): the Raster as it is, on the app's
+   ground, and the strip of a single picture in full screen over it. */
+.voice-room[data-full] {
+  width: 100%;
+  height: 100%;
+  padding: max(16px, var(--lr-safe-top)) max(24px, var(--lr-safe-right))
+    max(16px, var(--lr-safe-bottom)) max(24px, var(--lr-safe-left));
+  background: var(--lr-bg);
+  outline: none;
+}
+.voice-room[data-full]:not([data-awake]):not(
+    :has(.voice-watch-strip:hover, .voice-watch-strip:focus-within)
+  ) {
+  cursor: none;
+}
+.voice-room[data-full]:not([data-awake])
+  > .voice-watch-strip:not(:hover, :focus-within) {
+  opacity: 0;
+  pointer-events: none;
+}
 @media (min-width: 641px) {
   /* The frame before the first measure has no places yet. */
   .voice-stage:not([data-measured]) > .voice-stage-item {
@@ -483,6 +571,7 @@ html[data-kino] .app-shell-workspace .voice-session-dock {
     display: none;
   }
   .voice-stage-people .voice-room-participant-text {
+    align-items: flex-start;
     margin: 0;
   }
   .voice-stage-people .voice-room-participant-marks,
@@ -928,6 +1017,20 @@ html[data-compact-rooms="true"] .voice-room-seat {
   }
   .voice-stage-people {
     margin-top: 16px;
+  }
+  /* A phone's column does not scroll in full screen: the pictures are placed
+     as on wider screens. */
+  .voice-room[data-full] .voice-stage {
+    display: block;
+    margin: 0;
+  }
+  .voice-room[data-full] .voice-stage > .voice-stage-item {
+    position: absolute;
+    left: var(--stage-x);
+    top: var(--stage-y);
+    width: var(--stage-w);
+    height: var(--stage-h);
+    aspect-ratio: auto;
   }
   .voice-room-join {
     flex: 1 1 auto;
@@ -2313,4 +2416,115 @@ html[data-reduced-motion="true"] .voice-video-tile.is-speaking::before {
 }
 .voice-room-participant.is-speaking .voice-room-participant-status.is-watching {
   color: var(--lr-muted);
+}
+/* Raum (GEL-205): the people of the call on seats around a table, RoomView
+   places them like the tiles of the people stage. A seat is its cushion:
+   the circle around the avatar, or without a person a button. */
+.voice-table {
+  position: absolute;
+  left: var(--stage-x);
+  top: var(--stage-y);
+  width: var(--stage-w);
+  height: var(--stage-h);
+  border: 1px solid var(--lr-border);
+  border-radius: var(--lr-radius-full);
+  background: var(--lr-surface);
+}
+.voice-seats[data-view="people"] > .voice-room-participant {
+  padding: 6px;
+  overflow: visible;
+  border: 0;
+  background: none;
+}
+.voice-seats .voice-room-avatar {
+  box-shadow: 0 0 0 7px var(--lr-selected);
+}
+.voice-seats[data-view="people"] > .is-small .voice-room-participant-text {
+  max-width: 100%;
+  margin-top: 12px;
+}
+.voice-seats[data-view="people"]
+  > .is-small
+  .voice-room-participant-text
+  strong {
+  font-size: 13px;
+}
+.voice-seat > button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--lr-radius-lg);
+  color: var(--lr-muted);
+  font: var(--lr-type-ui);
+  cursor: pointer;
+}
+.voice-seats > .voice-seat > button {
+  justify-content: center;
+}
+.voice-seat-cushion {
+  flex: none;
+  width: calc(var(--person-avatar) * 0.75);
+  aspect-ratio: 1;
+  border: 1.5px dashed var(--lr-border-strong);
+  border-radius: 50%;
+}
+.voice-seat > button:hover {
+  color: var(--lr-text);
+}
+.voice-seat > button:hover > .voice-seat-cushion {
+  border-color: var(--lr-accent);
+  background: var(--lr-selected);
+}
+/* The seats as a list: one to a row, a person with their marks and menu at
+   its end. */
+.voice-people > .voice-room-participants.voice-seat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 480px;
+}
+.voice-seat-list > .voice-room-participant,
+.voice-seat-list > .voice-seat {
+  aspect-ratio: auto;
+  height: 48px;
+}
+.voice-seat-list > .voice-room-participant {
+  flex: none;
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 0 8px 0 4px;
+  border: 0;
+  border-radius: var(--lr-radius);
+  background: none;
+}
+.voice-seat-list .voice-room-avatar {
+  width: 36px;
+}
+.voice-seat-list .voice-room-avatar > .gel-avatar {
+  font-size: 14px;
+}
+.voice-seat-list .voice-room-connection {
+  display: none;
+}
+.voice-seat-list .voice-room-participant-text {
+  flex: 1;
+  align-items: flex-start;
+  margin: 0;
+  text-align: left;
+}
+.voice-seat-list
+  > .voice-room-participant:not(.has-video)
+  > .voice-room-participant-marks,
+.voice-seat-list > .voice-room-participant > .voice-room-participant-more {
+  position: static;
+  margin: 0;
+}
+.voice-seat-list > .voice-seat > button {
+  gap: 12px;
+  padding: 0 8px 0 4px;
+}
+.voice-seat-list .voice-seat-cushion {
+  width: 36px;
 }

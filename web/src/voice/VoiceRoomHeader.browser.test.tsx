@@ -59,6 +59,7 @@ vi.mock("./roster.ts", async (original) => ({
       },
       live: { s1: { sofa: { alice: { s: true } } } },
       watches: {},
+      calls: {},
     }),
 }));
 vi.mock("./VoiceTile.tsx", () => ({
@@ -162,6 +163,16 @@ describe("the stage's header in a call", () => {
     await expect.element(screen.getByText("2 im Kanal · 1 Live")).toBeVisible();
   });
 
+  it("cuts the facts short before the channel's name", async () => {
+    const screen = await stage(660);
+    const name = screen.getByRole("heading", { name: "Gaming-Lounge" });
+    const facts = screen.container.querySelector<HTMLElement>(
+      "header .voice-header-facts",
+    )!;
+    await expect.poll(() => fits(facts)).toBe(false);
+    expect(fits(name.element() as HTMLElement)).toBe(true);
+  });
+
   it("chooses the view and Kino from the one menu beside the chat", async () => {
     const screen = await stage(468);
     await screen.getByRole("button", { name: "Ansicht: Fokus" }).click();
@@ -197,12 +208,15 @@ describe("the stage's header in a call", () => {
     (item("Raster").element() as HTMLElement).focus();
     await userEvent.keyboard("{ArrowDown}");
     expect(focused()).toBe("Fokus");
-    await userEvent.keyboard("{End}");
+    await userEvent.keyboard("{ArrowDown}");
     expect(focused()).toBe("KinoK");
+    // Then the stage in full screen and what it leaves out (GEL-180).
+    await userEvent.keyboard("{End}");
+    expect(focused()).toBe("Nur Personen mit Bild");
     await userEvent.keyboard("{ArrowDown}");
     expect(focused()).toBe("Raster");
     await userEvent.keyboard("{ArrowUp}");
-    expect(focused()).toBe("KinoK");
+    expect(focused()).toBe("Nur Personen mit Bild");
     await userEvent.keyboard("{Home}");
     expect(focused()).toBe("Raster");
     await userEvent.keyboard("{Escape}");

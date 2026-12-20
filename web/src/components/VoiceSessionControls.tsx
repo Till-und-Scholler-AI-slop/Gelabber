@@ -16,7 +16,7 @@ import {
   type VoiceState,
 } from "../voice/session.ts";
 import { retryCall } from "../voice/joinChannel.ts";
-import { hasActiveMedia } from "../voice/voiceStore.ts";
+import { hasActiveMedia, showsMuted } from "../voice/voiceStore.ts";
 import { HoldToTalk, VoiceControls } from "./VoiceControls.tsx";
 import {
   CheckIcon,
@@ -525,7 +525,7 @@ function CallPeople({
     .map(([id, flags]) => {
       const silenced =
         id === self
-          ? voice.muted || voice.deafened
+          ? showsMuted(voice) || voice.deafened
           : flags.muted || flags.deafened;
       return {
         id,

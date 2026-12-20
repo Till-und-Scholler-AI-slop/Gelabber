@@ -93,8 +93,8 @@ const NAME_MIN: f32 = 80.0;
 /// The lock after the name of a limited channel, with its gap.
 const LOCK_ROOM: f32 = 10.0 + 14.0;
 
-/// Draws the header at the top of `page`. `details`: what was shared here
-/// can be listed (GEL-148), and whether it is now.
+/// Draws the header at the top of `page`. `details`: what was shared here is
+/// listed now (GEL-148).
 #[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut Ui,
@@ -103,8 +103,8 @@ pub fn show(
     title: Title,
     members_toggle: bool,
     muted: bool,
-    pins: Option<PinsButton>,
-    details: Option<bool>,
+    pins: PinsButton,
+    details: bool,
     search: &mut String,
     images: &Images,
 ) -> HeaderOut {
@@ -147,16 +147,12 @@ pub fn show(
     let toggle_rect = (members_toggle || close).then(&mut take);
     let close_rect = close.then(&mut take);
     let bell_rect = take();
-    if let Some(on) = details {
-        let (id, label) = (details_id(channel), texts::details_title());
-        let button = header_icon(ui, take(), Icon::Info, 16.0, on, label, id);
-        button.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, label));
-        out.details_clicked = button.clicked();
-    }
-    if let Some(pins) = pins {
-        let button = pins_button(ui, take(), pins, pins_id(channel));
-        out.pins_clicked = button.clicked();
-    }
+    let (id, label) = (details_id(channel), texts::details_title());
+    let button = header_icon(ui, take(), Icon::Info, 16.0, details, label, id);
+    button.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, details, label));
+    out.details_clicked = button.clicked();
+    let button = pins_button(ui, take(), pins, pins_id(channel));
+    out.pins_clicked = button.clicked();
 
     // The title starts after the channel list's button (`HEADER_LEAD`).
     let lead = if column { -4.0 } else { layout::HEADER_LEAD };
@@ -254,15 +250,10 @@ pub fn show(
             deleted,
         } => {
             let block = (!covered).then(|| name_block(name, name_room));
-            // The name opens the details, the avatar alone the profile;
-            // with a server before v0.24 both open it (remove in v0.25).
-            let name_w = match (&block, details) {
-                (Some(block), None) => 10.0 + block.width(),
-                _ => 0.0,
-            };
+            // The name opens the details, the avatar alone the profile.
             let button = Rect::from_min_size(
                 pos2(icon_left - 6.0, mid - 20.0),
-                vec2(6.0 + 32.0 + name_w + 6.0, 40.0),
+                vec2(6.0 + 32.0 + 6.0, 40.0),
             );
             let response = ui.interact(
                 button,
@@ -353,7 +344,7 @@ pub fn show(
         }
         Title::Channel { .. } | Title::VoiceChat { .. } => {}
     }
-    if let Some((name, width)) = name_shown.filter(|_| details.is_some()) {
+    if let Some((name, width)) = name_shown {
         let name_rect =
             Rect::from_min_size(pos2(name_left, name_top), vec2(width, TITLE.line_px()));
         out.details_clicked |= name_button(ui, name_rect, name, channel).clicked();

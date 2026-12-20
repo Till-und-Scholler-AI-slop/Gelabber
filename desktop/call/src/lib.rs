@@ -13,12 +13,14 @@
 #![cfg_attr(not(feature = "media"), allow(dead_code))]
 
 mod audio_file;
+mod call_output;
 pub mod diagnostics;
 #[cfg(any(test, feature = "testing"))]
 pub mod fakes;
 pub mod logic;
 #[cfg(feature = "media")]
 mod media;
+mod mic_clips;
 mod ogg_opus;
 mod playback;
 pub mod ptt;
@@ -35,13 +37,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use gelabber_client::{Client, GatewayEvent, ServerFrame, SigFrame, SigKind, Talk, VoiceRights};
+use gelabber_client::{
+    AudioQuality, Client, GatewayEvent, ServerFrame, SigFrame, SigKind, Talk, VoiceRights,
+};
 use parking_lot::{Mutex, RwLock};
 use uuid::Uuid;
 
-pub use logic::{MAX_PLAYBACK_VOLUME, ProcessingMode};
+pub use logic::{BackgroundProblem, MAX_PLAYBACK_VOLUME, ProcessingMode};
+pub use mic_clips::{MAX_LENGTH as MAX_MIC_CLIP, MicClips};
 pub use playback::{Playback, PlaybackPhase};
 pub use recorder::{MAX_MILLIS as MAX_VOICE_MILLIS, RecorderState, RecordingEnd, VoiceRecording};
+pub use sounds::{SoundGroup, SoundGroups};
 pub use voice_message::in_call;
 
 /// Where a call stands, as the call bar shows it.
@@ -62,6 +68,9 @@ pub enum CallStatus {
 pub struct VideoKey(pub u64);
 
 impl VideoKey {
+    /// The own camera before the others see it ([`Call::preview_camera`]).
+    pub const CAMERA_PREVIEW: Self = Self(2);
+
     pub fn camera(user: Uuid) -> Self {
         Self(logic::video_key(user, logic::Kind::V))
     }
@@ -95,6 +104,9 @@ pub struct Participant {
     pub volume: f32,
     /// Muted for this client only ("Lokal stummschalten").
     pub locally_muted: bool,
+    /// The person's camera is hidden on this client ("Kamera ausblenden",
+    /// GEL-180): `camera` still says whether it runs.
+    pub camera_hidden: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -113,6 +125,20 @@ pub struct Devices {
     pub input: Option<String>,
     pub output: Option<String>,
     pub camera: Option<String>,
+    /// The video encoders, once looked up.
+    pub encoders: Option<logic::HardwareVideo>,
+}
+
+/// The own camera for this client alone (GEL-170), shown under
+/// [`VideoKey::CAMERA_PREVIEW`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum CameraPreview {
+    #[default]
+    Off,
+    Starting,
+    Live,
+    /// Text for the person, as in a call.
+    Failed(String),
 }
 
 /// What to share as a Live.
@@ -161,8 +187,16 @@ pub struct Connection {
     pub received_bps: Option<f64>,
 }
 
-/// Where the microphone test stands (web `ComparisonState` of the desktop
-/// branch: no recordings, meters only).
+/// Who runs the microphone test.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MicTestUse {
+    /// "Mikrofon testen": a call is muted for the others meanwhile (GEL-170).
+    Dialog,
+    /// The input sensitivity's meter, which mutes nothing.
+    LevelCheck,
+}
+
+/// Where the microphone test stands (web `ComparisonState`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum MicTestPhase {
     #[default]
@@ -172,7 +206,15 @@ pub enum MicTestPhase {
     Error(String),
 }
 
-/// The microphone test's meters, 0..100 (`media_audio_levels`).
+impl MicTestPhase {
+    /// The microphone is open, or opening.
+    pub fn running(&self) -> bool {
+        matches!(self, Self::Pending | Self::Active)
+    }
+}
+
+/// The microphone test: its meters, 0..100 (`media_audio_levels`), and its
+/// recording.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MicTest {
     pub phase: MicTestPhase,
@@ -188,6 +230,10 @@ pub struct MicTest {
     pub input_gate: Option<GateLevels>,
     /// The noise filter the test hears.
     pub noise_filter: Option<NoiseFilterLevels>,
+    /// It records for the comparison (GEL-170).
+    pub recording: bool,
+    /// The last recording, while the test runs.
+    pub clips: Option<MicClips>,
 }
 
 /// The microphone's noise filter on its last 10 ms block (GEL-28).
@@ -222,6 +268,8 @@ pub struct CallState {
     /// (GEL-84, GEL-92); all outside a call. Without `speak` the call stays
     /// muted.
     pub rights: VoiceRights,
+    /// What the call's channel lets its microphones send (GEL-158).
+    pub audio_quality: AudioQuality,
     pub muted: bool,
     pub deafened: bool,
     /// The microphone choice under deafen: what undeafening returns to, and
@@ -235,6 +283,11 @@ pub struct CallState {
     /// A moderator deafened this account (GEL-145): nobody is heard, and
     /// the headset's control is locked.
     pub moderator_deafened: bool,
+    /// The microphone test runs (GEL-170): the others do not hear it, and
+    /// the microphone's control is locked. `muted` stays the person's own
+    /// choice, which holds again once the test ends. Also set outside a
+    /// call, for one joined meanwhile.
+    pub test_muted: bool,
     pub camera: bool,
     pub live: bool,
     /// The own Live sends application sound.
@@ -273,15 +326,30 @@ pub struct CallState {
 }
 
 impl CallState {
-    /// The microphone sends nothing: muted, deafened or muted by a
-    /// moderator (push-to-talk aside).
+    /// Muted: by the own choice, a moderator or the microphone test.
+    pub fn mic_muted(&self) -> bool {
+        self.muted || self.moderator_muted || self.test_muted
+    }
+
+    /// The microphone sends nothing: muted or deafened (push-to-talk aside).
     pub fn mic_closed(&self) -> bool {
-        self.muted || self.deafened || self.moderator_muted
+        self.mic_muted() || self.deafened
     }
 
     /// Nobody is heard: deafened, or deafened by a moderator.
     pub fn headset_closed(&self) -> bool {
         self.deafened || self.moderator_deafened
+    }
+
+    /// The state without a call, with what outlasts one; a join starts
+    /// from it too.
+    fn without_call(&mut self) -> Self {
+        Self {
+            devices: std::mem::take(&mut self.devices),
+            push_to_talk_open: self.push_to_talk_open,
+            test_muted: self.test_muted,
+            ..Self::default()
+        }
     }
 }
 
@@ -314,22 +382,50 @@ pub struct Frame {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sound {
     JoinSelf,
-    LeaveSelf,
     JoinOther,
+    LeaveSelf,
     LeaveOther,
     Mute,
     Unmute,
     Deafen,
     Undeafen,
+    CameraOn,
+    CameraOff,
     OtherMute,
     OtherUnmute,
     LiveStart,
     LiveEnd,
-    CameraOn,
-    CameraOff,
-    Message,
     ViewerJoin,
     ViewerLeave,
+    /// The push-to-talk key opens the microphone, and closes it.
+    PttOn,
+    PttOff,
+    Message,
+}
+
+impl Sound {
+    /// In the order the settings list them ([`SoundGroup::sounds`]).
+    const ALL: [Self; 19] = [
+        Self::JoinSelf,
+        Self::JoinOther,
+        Self::LeaveSelf,
+        Self::LeaveOther,
+        Self::Mute,
+        Self::Unmute,
+        Self::Deafen,
+        Self::Undeafen,
+        Self::CameraOn,
+        Self::CameraOff,
+        Self::OtherMute,
+        Self::OtherUnmute,
+        Self::LiveStart,
+        Self::LiveEnd,
+        Self::ViewerJoin,
+        Self::ViewerLeave,
+        Self::PttOn,
+        Self::PttOff,
+        Self::Message,
+    ];
 }
 
 /// The media settings a call follows (web voice/settings.ts), set by the
@@ -346,11 +442,17 @@ pub struct CallSettings {
     pub input: String,
     pub output: String,
     pub camera: String,
+    /// What is behind one in the camera's picture (GEL-184): `off` or an
+    /// effect of the media core.
+    pub camera_background: String,
     /// "Anrufe", up to 4.0.
     pub output_volume: f64,
     /// "Stream-Ton".
     pub stream_volume: f64,
     pub stream_muted: bool,
+    /// "Räumlicher Klang" (GEL-194, off by default): each voice plays from
+    /// its place on the stage ([`Call::place_voices`]).
+    pub spatial_audio: bool,
     /// `balanced`, `economy`, `detail` or `<height>p<fps>`.
     pub camera_profile: String,
     pub screen_profile: String,
@@ -360,13 +462,16 @@ pub struct CallSettings {
     pub economy_mode: bool,
     /// All videos together, bit/s; 0 = no limit.
     pub video_upload_limit: f64,
+    /// Encoder and codec of the next camera or Live.
+    pub video: logic::VideoChoice,
     /// The application whose sound a Live sends; "" = every one but this.
     pub source_audio_app: String,
     /// "Ton mitsenden".
     pub share_source_audio: bool,
     pub call_sounds: bool,
     pub call_sound_volume: f64,
-    pub other_mute_sounds: bool,
+    /// Which of them, while `call_sounds` is on (GEL-175).
+    pub call_sound_groups: SoundGroups,
     pub message_sound: bool,
     pub push_to_talk: bool,
     pub ptt_release_delay_ms: u64,
@@ -392,19 +497,22 @@ impl Default for CallSettings {
             input: String::new(),
             output: String::new(),
             camera: String::new(),
+            camera_background: "off".into(),
             output_volume: 1.0,
             stream_volume: 1.0,
             stream_muted: false,
+            spatial_audio: false,
             camera_profile: "balanced".into(),
             screen_profile: "balanced".into(),
             keep_text_sharp: false,
             economy_mode: false,
             video_upload_limit: 0.0,
+            video: logic::VideoChoice::default(),
             source_audio_app: String::new(),
             share_source_audio: true,
             call_sounds: true,
             call_sound_volume: 0.5,
-            other_mute_sounds: false,
+            call_sound_groups: SoundGroups::default(),
             message_sound: true,
             push_to_talk: false,
             ptt_release_delay_ms: ptt::RELEASE_DELAY_DEFAULT_MS,
@@ -430,7 +538,7 @@ impl CallSettings {
             enabled: self.call_sounds,
             volume: self.call_sound_volume,
             output_volume: self.output_volume,
-            other_mute: self.other_mute_sounds,
+            groups: self.call_sound_groups,
         }
     }
 }
@@ -440,6 +548,9 @@ impl CallSettings {
 pub struct UserVolume {
     pub volume: f64,
     pub muted: bool,
+    /// Their camera is neither shown nor, where the media server can leave
+    /// it out, received (GEL-180).
+    pub camera_hidden: bool,
 }
 
 impl Default for UserVolume {
@@ -447,6 +558,7 @@ impl Default for UserVolume {
         Self {
             volume: 1.0,
             muted: false,
+            camera_hidden: false,
         }
     }
 }
@@ -464,6 +576,8 @@ pub(crate) struct Inner {
     state: RwLock<CallState>,
     settings: RwLock<CallSettings>,
     volumes: Mutex<HashMap<Uuid, UserVolume>>,
+    /// Where each voice of this call plays ([`Call::place_voices`]).
+    places: Mutex<HashMap<Uuid, f64>>,
     frames: Mutex<HashMap<VideoKey, Arc<Frame>>>,
     /// Per key, whether its current sink may still put frames.
     sinks: Mutex<HashMap<VideoKey, Arc<AtomicBool>>>,
@@ -478,6 +592,16 @@ pub(crate) struct Inner {
     mic_test: Mutex<MicTest>,
     /// Bumped by every start and stop of the microphone test.
     mic_test_turn: std::sync::atomic::AtomicU64,
+    /// The running test mutes the call ([`MicTestUse::Dialog`]).
+    mic_test_mutes: AtomicBool,
+    mic_tape: Arc<Mutex<mic_clips::Tape>>,
+    /// The files of [`MicTest::clips`].
+    mic_clips: Mutex<HashMap<Uuid, Vec<u8>>>,
+    camera_preview: Mutex<CameraPreview>,
+    /// The background effect that last ended and why, until it has kept up.
+    background_problem: Mutex<Option<(String, BackgroundProblem)>>,
+    /// The effect took the camera off air; the interface has yet to say so.
+    camera_off_for: Mutex<Option<BackgroundProblem>>,
     player: sounds::Player,
     voice_messages: voice_message::VoiceMessages,
     gate: Mutex<ptt::Gate>,
@@ -485,6 +609,8 @@ pub(crate) struct Inner {
     retries: std::sync::atomic::AtomicU64,
     #[cfg(feature = "testing")]
     filter_retries: std::sync::atomic::AtomicU64,
+    #[cfg(feature = "testing")]
+    camera_presses: Mutex<Vec<bool>>,
     #[cfg(feature = "testing")]
     joins: std::sync::atomic::AtomicU64,
     #[cfg(feature = "testing")]
@@ -497,6 +623,8 @@ pub(crate) struct Inner {
     refreshes: std::sync::atomic::AtomicU64,
     #[cfg(feature = "testing")]
     watch_asks: Mutex<Vec<(Uuid, bool)>>,
+    #[cfg(feature = "testing")]
+    previews: Mutex<Vec<Sound>>,
     runtime: OnceLock<tokio::runtime::Runtime>,
     #[cfg(feature = "media")]
     media: media::Media,
@@ -546,9 +674,29 @@ impl Inner {
         self.client.with_state(|s| {
             let talk = match (s.raw_detail(server), s.me()) {
                 (Some(detail), Some(me)) => detail.talks_in(channel, me.id),
+                _ if s.is_afk_channel(server, channel) => Talk::Nobody,
                 _ => Talk::Yes,
             };
             s.raw_server(server).map(|v| v.voice_rights(&talk))
+        })
+    }
+
+    /// The call is in its server's AFK channel (GEL-198).
+    pub(crate) fn in_afk_channel(&self) -> bool {
+        self.read(|s| s.server.zip(s.channel))
+            .is_some_and(|(server, channel)| {
+                self.client
+                    .with_state(|s| s.is_afk_channel(server, channel))
+            })
+    }
+
+    /// The audio quality of `channel` (GEL-158), once the server's channels
+    /// are loaded; a v0.24 server names none (remove in v0.26).
+    pub(crate) fn audio_quality_of(&self, server: Uuid, channel: Uuid) -> Option<AudioQuality> {
+        self.client.with_state(|s| {
+            let detail = s.raw_detail(server)?;
+            let channel = detail.channels.iter().find(|c| c.id == channel)?;
+            Some(channel.audio_quality.unwrap_or_default())
         })
     }
 
@@ -578,8 +726,17 @@ impl Inner {
             let settings = self.settings.read();
             (settings.sounds(), settings.output.clone())
         };
+        let call = self.call_output();
         self.player
-            .play(synth::Cue::of(sound), remote, settings, &device);
+            .play(synth::Cue::of(sound), remote, settings, &device, call);
+    }
+
+    /// The output of the call that runs, for the app's own sounds.
+    fn call_output(&self) -> Option<Arc<dyn call_output::CallOutput>> {
+        #[cfg(feature = "media")]
+        return self.media.call_output();
+        #[cfg(not(feature = "media"))]
+        None
     }
 
     pub(crate) fn set_sounds_deafened(&self, deafened: bool) {
@@ -592,6 +749,26 @@ impl Inner {
 
     pub(crate) fn volume_of(&self, user: Uuid) -> UserVolume {
         self.volumes.lock().get(&user).copied().unwrap_or_default()
+    }
+
+    pub(crate) fn place_voices(&self, others: &[Uuid], places: &HashMap<Uuid, f64>) {
+        let next = logic::voice_places(others, places);
+        {
+            let mut current = self.places.lock();
+            if *current == next {
+                return;
+            }
+            *current = next;
+        }
+        #[cfg(feature = "media")]
+        media::apply_places(self);
+    }
+
+    /// Someone left: `others` are still in the call.
+    #[cfg(feature = "media")]
+    pub(crate) fn keep_places(&self, others: &[Uuid]) {
+        let places = self.places.lock().clone();
+        self.place_voices(others, &places);
     }
 
     pub(crate) fn request_of(&self, key: VideoKey) -> Option<VideoRequest> {
@@ -682,16 +859,93 @@ impl Inner {
         self.diagnostics.lock()
     }
 
+    /// Every change of the microphone test goes through here: whatever ends
+    /// it also ends its recording and gives the call its mute back.
     pub(crate) fn set_mic_test(&self, change: impl FnOnce(&mut MicTest)) {
-        let changed = {
+        let (changed, muted) = {
             let mut test = self.mic_test.lock();
             let before = test.clone();
             change(&mut test);
-            *test != before
+            let running = test.phase.running();
+            if !running {
+                test.recording = false;
+                test.clips = None;
+            }
+            self.mic_tape.lock().run(test.recording);
+            if let Some(old) = before.clips.filter(|_| test.clips != before.clips) {
+                let mut files = self.mic_clips.lock();
+                for id in [old.input, old.processed] {
+                    files.remove(&id);
+                    self.voice_messages.player().forget(id);
+                }
+            }
+            // Set under the test's lock, so the last change has the last word.
+            let mutes = running && self.mic_test_mutes.load(Ordering::Acquire);
+            let muted = self.read(|s| s.test_muted) != mutes;
+            if muted {
+                self.write(|s| s.test_muted = mutes);
+                self.client.set_voice_test_muted(mutes);
+            }
+            (*test != before, muted)
         };
+        #[cfg(feature = "media")]
+        if muted {
+            media::own_mute_changed(self);
+        }
+        #[cfg(not(feature = "media"))]
+        let _ = muted;
         if changed {
             self.client.repaint();
         }
+    }
+
+    /// [`Self::set_mic_test`] by the test started as `turn`: changes nothing
+    /// once that test was stopped or replaced.
+    pub(crate) fn set_mic_test_of(&self, turn: u64, change: impl FnOnce(&mut MicTest)) {
+        self.set_mic_test(|test| {
+            if self.mic_test_turn() == turn {
+                change(test);
+            }
+        });
+    }
+
+    /// Ends the recording, if one runs, and offers its two clips.
+    pub(crate) fn finish_mic_recording(&self) {
+        self.set_mic_test(|test| {
+            let Some(([input, processed], length)) = self.mic_tape.lock().finish() else {
+                test.recording = false;
+                return;
+            };
+            test.recording = false;
+            let clips = MicClips {
+                input: Uuid::new_v4(),
+                processed: Uuid::new_v4(),
+                length,
+            };
+            self.mic_clips
+                .lock()
+                .extend([(clips.input, input), (clips.processed, processed)]);
+            test.clips = Some(clips);
+        });
+    }
+
+    pub(crate) fn set_camera_preview(&self, next: CameraPreview) {
+        let before = std::mem::replace(&mut *self.camera_preview.lock(), next.clone());
+        if before != next {
+            self.client.repaint();
+        }
+    }
+
+    #[cfg(feature = "media")]
+    pub(crate) fn set_background_problem(&self, effect: &str, problem: Option<BackgroundProblem>) {
+        let mut last = self.background_problem.lock();
+        match problem {
+            Some(problem) => *last = Some((effect.to_owned(), problem)),
+            None if last.as_ref().is_some_and(|(ended, _)| ended == effect) => *last = None,
+            None => return,
+        }
+        drop(last);
+        self.client.repaint();
     }
 
     pub(crate) fn mic_test_turn(&self) -> u64 {
@@ -757,6 +1011,7 @@ impl Call {
                 }),
                 settings: RwLock::new(CallSettings::default()),
                 volumes: Mutex::new(HashMap::new()),
+                places: Mutex::new(HashMap::new()),
                 frames: Mutex::new(HashMap::new()),
                 sinks: Mutex::new(HashMap::new()),
                 levels: Mutex::new(HashMap::new()),
@@ -766,6 +1021,12 @@ impl Call {
                 diagnostics: Mutex::new(diagnostics::Diagnostics::default()),
                 mic_test: Mutex::new(MicTest::default()),
                 mic_test_turn: std::sync::atomic::AtomicU64::new(0),
+                mic_test_mutes: AtomicBool::new(false),
+                mic_tape: Arc::default(),
+                mic_clips: Mutex::new(HashMap::new()),
+                camera_preview: Mutex::default(),
+                background_problem: Mutex::default(),
+                camera_off_for: Mutex::default(),
                 player: sounds::Player::default(),
                 voice_messages: voice_message::VoiceMessages::new(&client),
                 gate: Mutex::new(ptt::Gate::default()),
@@ -773,6 +1034,8 @@ impl Call {
                 retries: std::sync::atomic::AtomicU64::new(0),
                 #[cfg(feature = "testing")]
                 filter_retries: std::sync::atomic::AtomicU64::new(0),
+                #[cfg(feature = "testing")]
+                camera_presses: Mutex::new(Vec::new()),
                 #[cfg(feature = "testing")]
                 joins: std::sync::atomic::AtomicU64::new(0),
                 #[cfg(feature = "testing")]
@@ -785,6 +1048,8 @@ impl Call {
                 refreshes: std::sync::atomic::AtomicU64::new(0),
                 #[cfg(feature = "testing")]
                 watch_asks: Mutex::new(Vec::new()),
+                #[cfg(feature = "testing")]
+                previews: Mutex::new(Vec::new()),
                 runtime: OnceLock::new(),
                 #[cfg(feature = "media")]
                 media: media::Media::default(),
@@ -859,13 +1124,21 @@ impl Call {
     /// the server's permissions change during the call, e.g. by a role
     /// change, or the channel's "Sprechen" list does (GEL-92); the
     /// interface calls it once per frame.
-    /// A server missing from the list for a moment changes nothing.
+    /// The channel's audio quality (GEL-158) is followed the same way. A
+    /// server missing from the list for a moment changes nothing.
     pub fn follow_rights(&self) {
         let Some((server, channel)) = self.with_state(|s| s.server.zip(s.channel)) else {
             return;
         };
         if let Some(rights) = self.inner.rights_in(server, channel) {
             self.set_rights(rights);
+        }
+        if let Some(quality) = self.inner.audio_quality_of(server, channel)
+            && quality != self.with_state(|s| s.audio_quality)
+        {
+            self.inner.write(|s| s.audio_quality = quality);
+            #[cfg(feature = "media")]
+            media::audio_quality_changed(&self.inner);
         }
     }
 
@@ -974,14 +1247,12 @@ impl Call {
             if let (Some(server), Some(channel)) = (s.server, s.channel) {
                 *s = CallState {
                     status: CallStatus::Failed(logic::LostCause::ConnectionLost.message().into()),
-                    devices: std::mem::take(&mut s.devices),
-                    push_to_talk_open: s.push_to_talk_open,
                     lost_call: Some(LostCall {
                         server,
                         channel,
                         cause: logic::LostCause::ConnectionLost,
                     }),
-                    ..CallState::default()
+                    ..s.without_call()
                 };
             }
         });
@@ -1059,6 +1330,12 @@ impl Call {
         self.inner.watch_asks.lock().clone()
     }
 
+    /// Tests: what [`Self::preview_sound`] was asked, in order.
+    #[cfg(feature = "testing")]
+    pub fn previews(&self) -> Vec<Sound> {
+        self.inner.previews.lock().clone()
+    }
+
     /// Tests: how often [`Self::refresh_devices`] was called.
     #[cfg(feature = "testing")]
     pub fn device_refreshes(&self) -> u64 {
@@ -1082,10 +1359,22 @@ impl Call {
         self.inner.diagnostics.lock().clone()
     }
 
+    /// Whether a call left anything to export.
+    pub fn has_diagnostics(&self) -> bool {
+        let diagnostics = self.inner.diagnostics.lock();
+        !diagnostics.samples.is_empty() || !diagnostics.events.is_empty()
+    }
+
     /// Tests: a measurement as the call would take it.
     #[cfg(feature = "testing")]
     pub fn push_sample(&self, sample: diagnostics::Sample) {
         self.inner.diagnostics.lock().push(sample);
+    }
+
+    /// What the running call said of its room's codecs and the encoders.
+    #[cfg(feature = "testing")]
+    pub fn set_video_caps(&self, video: diagnostics::VideoCaps) {
+        self.inner.diagnostics.lock().video = Some(video);
     }
 
     /// The microphone test's state and meters.
@@ -1094,16 +1383,21 @@ impl Call {
     }
 
     /// Replaces the microphone test's state, as a running test would
-    /// (interface tests).
-    #[cfg(feature = "testing")]
+    /// (interface tests). It takes over from a test started before: what that
+    /// one's engine still reports no longer counts.
+    #[cfg(any(test, feature = "testing"))]
     pub fn set_mic_test(&self, test: MicTest) {
+        self.inner.mic_test_turn.fetch_add(1, Ordering::AcqRel);
         self.inner.set_mic_test(|t| *t = test);
     }
 
     /// Starts the microphone test (`media_audio_monitor`): capture and
     /// processing without a call, the meters polled until [`Self::stop_mic_test`].
-    pub fn start_mic_test(&self) {
+    pub fn start_mic_test(&self, by: MicTestUse) {
         self.inner.voice_messages.release_microphone();
+        self.inner
+            .mic_test_mutes
+            .store(by == MicTestUse::Dialog, Ordering::Release);
         let turn = self.inner.mic_test_turn.fetch_add(1, Ordering::AcqRel) + 1;
         self.inner.set_mic_test(|t| {
             *t = MicTest {
@@ -1120,6 +1414,64 @@ impl Call {
                 t.phase = MicTestPhase::Error(logic::mic_test_failed().into());
             });
         }
+    }
+
+    /// Records what the running test hears, raw and processed, for up to
+    /// [`MAX_MIC_CLIP`]; a recording before it goes. What plays is paused,
+    /// so that it is not recorded.
+    pub fn record_mic_test(&self) {
+        self.inner.voice_messages.player().pause_any();
+        self.inner.set_mic_test(|t| {
+            if t.phase == MicTestPhase::Active && !t.recording {
+                t.recording = true;
+                t.clips = None;
+            }
+        });
+    }
+
+    /// Ends the recording before its time is up: [`MicTest::clips`].
+    pub fn finish_mic_recording(&self) {
+        self.inner.finish_mic_recording();
+    }
+
+    /// "Aufnahmen löschen".
+    pub fn delete_mic_clips(&self) {
+        self.inner.set_mic_test(|t| t.clips = None);
+    }
+
+    /// Plays one of [`MicTest::clips`] on the output device of calls, from
+    /// where [`Self::pause_audio`] paused it; [`Self::playback`] says where
+    /// it is.
+    pub fn play_mic_clip(&self, id: Uuid) {
+        let Some(file) = self.inner.mic_clips.lock().get(&id).cloned() else {
+            return;
+        };
+        let player = self.inner.voice_messages.player();
+        player.play(id, self.clip_output(), Box::new(move |_| Ok(file)));
+    }
+
+    /// Goes to `millis` of one of [`MicTest::clips`], as
+    /// [`Self::seek_audio`] does.
+    pub fn seek_mic_clip(&self, id: Uuid, millis: u64) {
+        let Some(file) = self.inner.mic_clips.lock().get(&id).cloned() else {
+            return;
+        };
+        let output = self.clip_output();
+        let player = self.inner.voice_messages.player();
+        player.seek(id, millis, None, output, Box::new(move |_| Ok(file)));
+    }
+
+    fn clip_output(&self) -> playback::Output {
+        playback::Output {
+            device: self.inner.settings().output,
+            call: self.inner.call_output(),
+        }
+    }
+
+    /// Tests: a block of the microphone, as the running test hears it.
+    #[cfg(feature = "testing")]
+    pub fn hear_mic_test(&self, input: &[f32], processed: &[f32]) {
+        self.inner.mic_tape.lock().add(input, processed);
     }
 
     /// Ends the microphone test and frees the microphone; `ended` says so
@@ -1148,9 +1500,10 @@ impl Call {
     }
 
     /// Mute on or off; unmuting while deafened also undeafens. Locked
-    /// while a moderator mutes the account (GEL-145).
+    /// while a moderator mutes the account (GEL-145) and while the
+    /// microphone test does (GEL-170).
     pub fn set_muted(&self, muted: bool) {
-        if self.with_state(|s| s.moderator_muted) {
+        if self.with_state(|s| s.moderator_muted || s.test_muted) {
             return;
         }
         #[cfg(feature = "media")]
@@ -1176,6 +1529,32 @@ impl Call {
         self.set_muted(!(muted || deafened));
     }
 
+    /// The microphone a switch of channels starts with is closed (GEL-114):
+    /// the call's own, but in the AFK channel, where it is locked, the
+    /// choice that comes back on leaving (GEL-198).
+    pub fn start_muted(&self) -> bool {
+        let in_afk = self.inner.in_afk_channel();
+        self.with_state(|s| {
+            if in_afk {
+                s.pre_deafen_muted || s.deafened
+            } else {
+                s.mic_closed()
+            }
+        })
+    }
+
+    /// Turns [`Self::start_muted`] around.
+    pub fn toggle_start_mute(&self) {
+        if !self.inner.in_afk_channel() {
+            return self.toggle_mute();
+        }
+        let muted = !self.start_muted();
+        if self.with_state(|s| s.deafened) {
+            self.set_deafened(false);
+        }
+        self.inner.write(|s| s.pre_deafen_muted = muted);
+    }
+
     pub fn toggle_deafen(&self) {
         let deafened = self.with_state(|s| s.deafened);
         self.set_deafened(!deafened);
@@ -1186,10 +1565,87 @@ impl Call {
         if on && !self.with_state(|s| s.rights.camera) {
             return;
         }
+        #[cfg(feature = "testing")]
+        self.inner.camera_presses.lock().push(on);
         #[cfg(feature = "media")]
         media::set_camera(&self.inner, on);
         #[cfg(not(feature = "media"))]
         let _ = on;
+    }
+
+    /// Tests: what [`Self::set_camera`] was asked for.
+    #[cfg(feature = "testing")]
+    pub fn camera_presses(&self) -> Vec<bool> {
+        self.inner.camera_presses.lock().clone()
+    }
+
+    /// Why the chosen background effect last ended here (GEL-184), until it
+    /// has kept up for a while.
+    pub fn background_problem(&self) -> Option<BackgroundProblem> {
+        let chosen = self.inner.settings.read().camera_background.clone();
+        let last = self.inner.background_problem.lock();
+        last.as_ref()
+            .filter(|(effect, _)| *effect == chosen)
+            .map(|(_, problem)| *problem)
+    }
+
+    /// Told once after the background effect took the camera off air: it
+    /// goes off rather than show the room.
+    pub fn take_camera_off_for_background(&self) -> Option<BackgroundProblem> {
+        self.inner.camera_off_for.lock().take()
+    }
+
+    /// Tests: the background effect ended, on air or in the preview.
+    #[cfg(feature = "testing")]
+    pub fn end_background(&self, problem: BackgroundProblem, on_air: bool) {
+        let effect = self.inner.settings.read().camera_background.clone();
+        *self.inner.background_problem.lock() = Some((effect, problem));
+        if on_air {
+            *self.inner.camera_off_for.lock() = Some(problem);
+        }
+    }
+
+    /// Where the own camera's preview stands.
+    pub fn camera_preview(&self) -> CameraPreview {
+        self.inner.camera_preview.lock().clone()
+    }
+
+    /// Opens the chosen camera for this client alone, or lets it go
+    /// (GEL-170): no call needed, and nothing of it reaches the server. It
+    /// follows the chosen camera and quality; [`Self::set_camera`] takes
+    /// the running capture over.
+    pub fn preview_camera(&self, on: bool) {
+        if on == (self.camera_preview() != CameraPreview::Off) {
+            return;
+        }
+        self.start_camera_preview(on);
+    }
+
+    /// Tries the preview again after it failed.
+    pub fn retry_camera_preview(&self) {
+        if matches!(self.camera_preview(), CameraPreview::Failed(_)) {
+            self.start_camera_preview(true);
+        }
+    }
+
+    fn start_camera_preview(&self, on: bool) {
+        // Interface tests say themselves how the camera opened, and start
+        // no engine; the live tests run the test pattern.
+        #[cfg(feature = "media")]
+        if cfg!(not(feature = "testing")) || fake_media() {
+            return media::preview_camera(&self.inner, on);
+        }
+        self.inner.set_camera_preview(match on {
+            true if cfg!(feature = "testing") => CameraPreview::Starting,
+            true => CameraPreview::Failed(logic::no_media_core().into()),
+            false => CameraPreview::Off,
+        });
+    }
+
+    /// Tests: how opening the previewed camera went.
+    #[cfg(feature = "testing")]
+    pub fn set_camera_preview(&self, preview: CameraPreview) {
+        self.inner.set_camera_preview(preview);
     }
 
     pub fn start_live(&self, source: LiveSource) {
@@ -1239,6 +1695,18 @@ impl Call {
         self.volumes_changed();
     }
 
+    /// Hides a person's camera on this client, or shows it again (GEL-180);
+    /// nobody hears of it.
+    pub fn set_camera_hidden(&self, user: Uuid, hidden: bool) {
+        self.inner
+            .volumes
+            .lock()
+            .entry(user)
+            .or_default()
+            .camera_hidden = hidden;
+        self.volumes_changed();
+    }
+
     /// The volume the media core plays `user`'s voice at (1.0 = 100 %, 0
     /// when muted for me or deafened), once their voice is received here:
     /// where [`Self::set_volume`] and [`Self::set_user_muted`] arrive.
@@ -1263,15 +1731,38 @@ impl Call {
         self.volumes_changed();
     }
 
+    /// Where the open stage shows the call's `others`, from -0.6 (left) to
+    /// 0.6 (right); who is not in `places` plays from the centre, and so
+    /// does a single other person. The stage says it in every frame. While
+    /// it is closed everyone keeps the last place (web voicePlaces.ts).
+    pub fn place_voices(&self, others: &[Uuid], places: &HashMap<Uuid, f64>) {
+        #[cfg(feature = "media")]
+        if media::awaiting_join(&self.inner) {
+            // The room is said again: who is in it shows only after that.
+            return;
+        }
+        self.inner.place_voices(others, places);
+    }
+
+    /// The voices that do not play from the centre while
+    /// [`CallSettings::spatial_audio`] is on.
+    pub fn voice_places(&self) -> HashMap<Uuid, f64> {
+        self.inner.places.lock().clone()
+    }
+
     fn volumes_changed(&self) {
         #[cfg(feature = "media")]
-        media::apply_volumes(&self.inner);
+        {
+            media::apply_volumes(&self.inner);
+            media::follow_hidden_cameras(&self.inner);
+        }
         let volumes = self.inner.volumes.lock().clone();
         self.inner.write(|s| {
             for p in &mut s.participants {
                 let v = volumes.get(&p.user).copied().unwrap_or_default();
                 p.volume = v.volume as f32;
                 p.locally_muted = v.muted;
+                p.camera_hidden = v.camera_hidden;
             }
         });
     }
@@ -1307,12 +1798,20 @@ impl Call {
     /// Push-to-talk key down or up (window keys or a global hook).
     pub fn push_to_talk(&self, pressed: bool) {
         let now = Instant::now();
-        let (changed, pending) = {
+        let (changed, turned, pending) = {
             let mut gate = self.inner.gate.lock();
-            (gate.set_held(pressed, now), gate.pending())
+            let held = gate.held();
+            let changed = gate.set_held(pressed, now);
+            (changed, gate.held() != held, gate.pending())
         };
         if changed {
             self.gate_changed();
+        }
+        // After the gate, which it must not hold up; a release sounds as
+        // the key comes up. Only where the key opens or closes a microphone.
+        if turned && self.with_state(|s| s.mic == MicStatus::Live && !s.mic_closed()) {
+            let sound = if pressed { Sound::PttOn } else { Sound::PttOff };
+            self.inner.play(sound, None);
         }
         if let Some(at) = pending {
             let call = Arc::downgrade(&self.inner);
@@ -1352,20 +1851,39 @@ impl Call {
         media::apply_local_audio(&self.inner);
     }
 
+    /// The sound of a notice: a message, or a Live that starts elsewhere.
+    /// No group holds it back, as those are for the call's own events.
     pub fn play_sound(&self, sound: Sound) {
-        if sound == Sound::Message {
-            let settings = self.settings();
-            let message = sounds::SoundSettings {
-                enabled: settings.message_sound,
-                ..settings.sounds()
-            };
-            self.inner
-                .player
-                .play(synth::Cue::Message, Some(false), message, &settings.output);
-            return;
-        }
-        // The test tone ("Testton abspielen") is not an event of a call.
-        self.inner.play(sound, Some(false));
+        let settings = self.settings();
+        let enabled = if sound == Sound::Message {
+            settings.message_sound
+        } else {
+            settings.call_sounds
+        };
+        self.play_ungrouped(sound, enabled, &settings);
+    }
+
+    /// The settings' play button: heard whatever the switches and deafen
+    /// say, at the set volume.
+    pub fn preview_sound(&self, sound: Sound) {
+        #[cfg(feature = "testing")]
+        self.inner.previews.lock().push(sound);
+        self.play_ungrouped(sound, true, &self.settings());
+    }
+
+    fn play_ungrouped(&self, sound: Sound, enabled: bool, settings: &CallSettings) {
+        let sounds = sounds::SoundSettings {
+            enabled,
+            groups: SoundGroups::default(),
+            ..settings.sounds()
+        };
+        self.inner.player.play(
+            synth::Cue::of(sound),
+            Some(false),
+            sounds,
+            &settings.output,
+            self.inner.call_output(),
+        );
     }
 
     /// The last measured sound level per person in the call, 0..1 RMS
@@ -1421,7 +1939,7 @@ impl Call {
     fn on_gateway(&self, event: &GatewayEvent) {
         match event {
             GatewayEvent::Frame(ServerFrame::VoiceMoved { .. }) => return self.moved_away(),
-            GatewayEvent::Frame(ServerFrame::VoiceRemoved { s, c, to }) => {
+            GatewayEvent::Frame(ServerFrame::VoiceRemoved { s, c, to, .. }) => {
                 return self.removed(*s, *c, *to);
             }
             GatewayEvent::Frame(ServerFrame::Sig(sig)) => self.follow_moderation(sig),
@@ -1431,7 +1949,8 @@ impl Call {
         media::on_gateway(&self.inner, event);
     }
 
-    /// A moderator took the call's seat (`vr`, GEL-145): the call ends
+    /// A moderator took the call's seat (`vr`, GEL-145), or the server moved
+    /// an idle member to its AFK channel (GEL-198): the call ends
     /// here without a leave, as a move to another device ends it; with
     /// `to` it joins there at once, as a switch of channels keeps the
     /// microphone and headset. The client lets the seat go and says why.
@@ -1490,11 +2009,7 @@ impl Call {
         media::end(&self.inner, false);
         self.inner.write(|s| {
             if s.channel.is_some() {
-                *s = CallState {
-                    devices: std::mem::take(&mut s.devices),
-                    push_to_talk_open: s.push_to_talk_open,
-                    ..CallState::default()
-                }
+                *s = s.without_call();
             }
         });
         self.sync_push_to_talk();
@@ -1571,15 +2086,88 @@ mod tests {
     #[test]
     fn sounds_play_on_the_output_device_of_calls() {
         let call = Call::new(Client::new("http://127.0.0.1:9").unwrap());
-        call.play_sound(Sound::JoinSelf);
+        call.preview_sound(Sound::JoinSelf);
         call.set_output(Some("USB Headset".into()));
-        call.play_sound(Sound::JoinSelf);
+        call.preview_sound(Sound::JoinSelf);
         call.play_sound(Sound::Message);
         call.inner.play(Sound::JoinOther, None);
         assert_eq!(
             call.inner.player.played_on(),
             ["", "USB Headset", "USB Headset", "USB Headset"]
         );
+        call.inner.stop_sounds();
+    }
+
+    /// GEL-175: a preview is heard with everything switched off and while
+    /// deafened, but not at volume 0; a notice hangs on no group.
+    #[test]
+    fn a_preview_sounds_whatever_the_switches_say() {
+        let call = Call::new(Client::new("http://127.0.0.1:9").unwrap());
+        let mut settings = call.settings();
+        for group in SoundGroup::ALL {
+            settings.call_sound_groups.set(group, false);
+        }
+        call.set_settings(settings.clone());
+        call.inner.play(Sound::LiveStart, None);
+        assert_eq!(call.inner.player.played(), []);
+        call.play_sound(Sound::LiveStart);
+        assert_eq!(call.inner.player.played(), [synth::Cue::LiveStart]);
+
+        settings.call_sounds = false;
+        call.set_settings(settings.clone());
+        call.inner.set_sounds_deafened(true);
+        call.play_sound(Sound::LiveStart);
+        call.preview_sound(Sound::ViewerJoin);
+        assert_eq!(
+            call.inner.player.played(),
+            [synth::Cue::LiveStart, synth::Cue::ViewerJoin]
+        );
+
+        settings.call_sound_volume = 0.0;
+        call.set_settings(settings);
+        call.preview_sound(Sound::ViewerJoin);
+        assert_eq!(call.inner.player.played().len(), 2);
+        call.inner.stop_sounds();
+    }
+
+    /// GEL-175: one sound per press and release, the release's at once, and
+    /// none without a call or a microphone that the key opens.
+    #[test]
+    fn push_to_talk_sounds_where_it_opens_the_microphone() {
+        use synth::Cue::{PttOff, PttOn};
+        let call = Call::new(Client::new("http://127.0.0.1:9").unwrap());
+        let mut settings = call.settings();
+        settings.push_to_talk = true;
+        settings.ptt_release_delay_ms = 1000;
+        call.set_settings(settings);
+        let press = || {
+            for pressed in [true, true, false, false] {
+                call.push_to_talk(pressed);
+            }
+        };
+        press();
+        assert_eq!(call.inner.player.played(), [], "no call");
+
+        call.inner.write(|s| s.channel = Some(Uuid::new_v4()));
+        call.sync_push_to_talk();
+        press();
+        assert!(call.inner.gate_open(), "the delay still runs");
+        assert_eq!(call.inner.player.played(), [PttOn, PttOff]);
+
+        let closed: [fn(&mut CallState); 5] = [
+            |s| s.muted = true,
+            |s| s.deafened = true,
+            |s| s.moderator_muted = true,
+            |s| s.test_muted = true,
+            |s| s.mic = MicStatus::Unavailable,
+        ];
+        for close in closed {
+            let before = call.state();
+            call.inner.write(close);
+            press();
+            call.inner.write(|s| *s = before);
+        }
+        assert_eq!(call.inner.player.played(), [PttOn, PttOff]);
         call.inner.stop_sounds();
     }
 
@@ -1638,6 +2226,7 @@ mod tests {
                 s: server,
                 c,
                 to: None,
+                r: None,
             })
         };
         call.on_gateway(&removed(Uuid::from_u128(9)));
@@ -1693,6 +2282,105 @@ mod tests {
         });
         call.sync_push_to_talk();
         call
+    }
+
+    /// GEL-170: "Mikrofon testen" closes the call's microphone while it
+    /// runs, however it ends; the own choice stays underneath, also across
+    /// a join, and a moderator's mute outlasts it. The sensitivity's meter
+    /// mutes nothing.
+    #[test]
+    fn a_microphone_test_mutes_the_call_while_it_runs() {
+        let call = in_a_call(CallSettings::default());
+        let phase = |phase| call.inner.set_mic_test(|t| t.phase = phase);
+        let start = |by: MicTestUse| {
+            call.inner
+                .mic_test_mutes
+                .store(by == MicTestUse::Dialog, Ordering::Release);
+            phase(MicTestPhase::Pending);
+        };
+        for end in [MicTestPhase::Idle, MicTestPhase::Error("weg".into())] {
+            start(MicTestUse::Dialog);
+            assert!(call.state().mic_closed(), "from the start on");
+            phase(MicTestPhase::Active);
+            let state = call.state();
+            assert!(state.mic_closed() && state.test_muted && !state.muted);
+            phase(end);
+            assert!(!call.state().mic_closed(), "back to the own choice");
+        }
+
+        start(MicTestUse::LevelCheck);
+        assert!(!call.state().mic_closed());
+        phase(MicTestPhase::Idle);
+
+        start(MicTestUse::Dialog);
+        call.set_moderation((true, false));
+        phase(MicTestPhase::Idle);
+        let state = call.state();
+        assert!(state.mic_closed() && state.moderator_muted && !state.test_muted);
+        call.set_moderation((false, false));
+
+        start(MicTestUse::Dialog);
+        call.moved_away();
+        assert!(call.state().test_muted, "for a call joined meanwhile");
+        call.stop_mic_test();
+        assert!(!call.state().mic_closed());
+    }
+
+    /// GEL-675: the engine answers a start late. By then the test may have
+    /// been replaced or stopped, and the answer changes neither.
+    #[test]
+    fn a_late_answer_to_a_microphone_tests_start_changes_nothing() {
+        let call = in_a_call(CallSettings::default());
+        call.inner.mic_test_mutes.store(true, Ordering::Release);
+        let answer = |turn, phase| call.inner.set_mic_test_of(turn, |t| t.phase = phase);
+
+        let replaced = call.inner.mic_test_turn();
+        answer(replaced, MicTestPhase::Pending);
+        assert!(call.state().test_muted, "in time, it counts");
+        call.set_mic_test(MicTest {
+            phase: MicTestPhase::Active,
+            ..MicTest::default()
+        });
+        answer(replaced, MicTestPhase::Error("weg".into()));
+        assert_eq!(call.mic_test().phase, MicTestPhase::Active);
+        assert!(call.state().test_muted);
+
+        let stopped = call.inner.mic_test_turn();
+        call.stop_mic_test();
+        answer(stopped, MicTestPhase::Active);
+        assert_eq!(call.mic_test().phase, MicTestPhase::Idle);
+        assert!(!call.state().test_muted, "nobody stays muted");
+    }
+
+    /// GEL-170: the recording is there to play while the test runs, and
+    /// goes with it, with a new one, or when deleted.
+    #[test]
+    fn a_microphone_tests_recording_goes_with_the_test() {
+        let call = Call::new(Client::new("http://127.0.0.1:9").unwrap());
+        let hear = || call.inner.mic_tape.lock().add(&[0.5; 480], &[0.1; 480]);
+        let files = || call.inner.mic_clips.lock().len();
+        call.record_mic_test();
+        assert!(!call.mic_test().recording, "nothing to record");
+        let record = || {
+            call.inner.set_mic_test(|t| t.phase = MicTestPhase::Active);
+            call.record_mic_test();
+            hear();
+            call.finish_mic_recording();
+            call.mic_test().clips.expect("two clips")
+        };
+        let first = record();
+        assert_eq!(files(), 2);
+        let second = record();
+        assert_ne!(first, second);
+        assert_eq!(files(), 2, "only the last one is kept");
+        call.delete_mic_clips();
+        assert_eq!((call.mic_test().clips, files()), (None, 0));
+        record();
+        call.stop_mic_test();
+        assert_eq!((call.mic_test(), files()), (MicTest::default(), 0));
+        hear();
+        call.finish_mic_recording();
+        assert_eq!(call.mic_test().clips, None, "nothing records after it");
     }
 
     /// GEL-84: a server without `voice_activity` holds the call to

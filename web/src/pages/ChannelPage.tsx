@@ -40,6 +40,7 @@ import { roles as rolesCatalog } from "../i18n/catalogs/roles.ts";
 import { servers } from "../i18n/catalogs/servers.ts";
 import { VoiceRoomPart } from "../voice/voiceRoomPart.ts";
 import { LiveHint } from "../voice/LiveHint.tsx";
+import { useRingLink } from "../voice/useRingLink.ts";
 import { conversationPath } from "../messages/appLinks.ts";
 import { channelOptions } from "../messages/channelLinks.ts";
 import type { WideSearch } from "../messages/MessageSearch.tsx";
@@ -189,6 +190,7 @@ function VoiceChannel({
   pill: ReactNode;
 }) {
   useVoiceChatLink(channel.id);
+  useRingLink(server.id, channel.id, channel.name);
   const jumpWanted = useMessageJump(
     (state) => state.jump?.channelId === channel.id,
   );

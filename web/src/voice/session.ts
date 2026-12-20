@@ -54,7 +54,8 @@ import {
 } from "./media.ts";
 import { MediaPeer } from "./mediaPeer.ts";
 import { resetPlaybackBoostForTests } from "./playbackBoost.ts";
-import { useUserVolumes } from "./userVolume.ts";
+import { hiddenCameras, useUserVolumes } from "./userVolume.ts";
+import { keepVoicePlaces, useVoicePlaces } from "./voicePlaces.ts";
 import {
   createMediaConnection,
   preloadMediaSdk,
@@ -84,11 +85,18 @@ import {
   streamProfileFps,
   useMediaSettings,
 } from "./settings.ts";
-import { configurePushToTalk, onPushToTalkGate } from "./pushToTalk.ts";
 import {
+  configurePushToTalk,
+  onPushToTalkGate,
+  onPushToTalkKey,
+} from "./pushToTalk.ts";
+import {
+  callAudioBitrate,
+  callAudioQuality,
   callMayCapture,
   callVoicePolicy,
   channelTalk,
+  callInAfkChannel,
   knownMembership,
   onServerCacheChange,
   voicePolicy,
@@ -96,6 +104,7 @@ import {
 } from "./voicePolicy.ts";
 import {
   IDLE_VOICE,
+  showsMuted,
   useVoice,
   type LiveViewMode,
   type LostCause,
@@ -158,6 +167,8 @@ import {
 } from "./sessionState.ts";
 
 import { keepCallIntent, takeCallIntent } from "./callIntent.ts";
+import { STATUS_REFUSED } from "./callStatus.ts";
+import { SEAT_REFUSED } from "./roomSeat.ts";
 export { retryMicrophone } from "./callMicrophone.ts";
 export type { RtpSender, VoiceDeps, VoiceGateway } from "./sessionState.ts";
 export {
@@ -253,10 +264,16 @@ function ensureBound(): void {
     if (useVoice.getState().status === "joined") void refreshMic();
   });
   voice.unsubscribeUserVolumes?.();
-  voice.unsubscribeUserVolumes = useUserVolumes.subscribe(() =>
+  voice.unsubscribeUserVolumes = useUserVolumes.subscribe((next, prev) => {
+    voice.receivedAudio.applyUserVolumes();
+    followHiddenCameras(hiddenCameras(next.users), hiddenCameras(prev.users));
+  });
+  voice.unsubscribeVoicePlaces?.();
+  voice.unsubscribeVoicePlaces = useVoicePlaces.subscribe(() =>
     voice.receivedAudio.applyUserVolumes(),
   );
   onPushToTalkGate(applyLocalAudio);
+  onPushToTalkKey(soundPushToTalk);
   voice.unsubscribePushToTalk?.();
   voice.unsubscribePushToTalk = useVoice.subscribe((next, prev) => {
     if (next.status !== prev.status) {
@@ -267,7 +284,8 @@ function ensureBound(): void {
       next.status !== prev.status ||
       next.muted !== prev.muted ||
       next.deafened !== prev.deafened ||
-      next.modMuted !== prev.modMuted
+      next.modMuted !== prev.modMuted ||
+      next.testMuted !== prev.testMuted
     )
       syncMicrophoneActive(next);
     if (
@@ -279,7 +297,10 @@ function ensureBound(): void {
       syncCallIntent(next);
   });
   voice.unsubscribeVoicePolicy?.();
-  voice.unsubscribeVoicePolicy = onServerCacheChange(followVoicePolicy);
+  voice.unsubscribeVoicePolicy = onServerCacheChange(() => {
+    followVoicePolicy();
+    followAudioQuality();
+  });
   syncPushToTalk();
   // Re-adding the same listener after a rebind is a no-op.
   if (typeof document !== "undefined")
@@ -315,7 +336,7 @@ function syncCallIntent(state: VoiceState): void {
  */
 function onAccount(frame: AccountFrame): void {
   if (frame.op === "vr") {
-    followModeratorMove(frame);
+    followRemoval(frame);
     return;
   }
   if (frame.op !== "vm") return;
@@ -327,15 +348,17 @@ function onAccount(frame: AccountFrame): void {
 }
 
 /**
- * GEL-145: a moderator took this device's seat. The gateway dropped it
+ * A moderator took this device's seat (GEL-145), or the server moved an
+ * idle member to its AFK channel (GEL-198). The gateway dropped the seat
  * already, so the call ends here without a leave, and says so. Moved (`to`),
  * the call goes on in that channel at once, with the user's own microphone
  * and headset; disconnected, the user may join again.
  */
-function followModeratorMove(frame: {
+function followRemoval(frame: {
   s: string;
   c: string;
   to?: string;
+  r?: string;
 }): void {
   const state = useVoice.getState();
   if (
@@ -352,7 +375,15 @@ function followModeratorMove(frame: {
   }
   const channelName = voiceChannelName(frame.s, frame.to);
   joinVoice({ serverId: frame.s, channelId: frame.to, channelName });
-  notify(translate(texts, "moderation.moved", { channel: channelName }));
+  notify(
+    translate(
+      texts,
+      frame.r === "afk" ? "call.movedIdle" : "moderation.moved",
+      {
+        channel: channelName,
+      },
+    ),
+  );
 }
 
 /** A channel's name as the cached server holds it. */
@@ -459,7 +490,7 @@ function syncMicrophoneActive(state: VoiceState): void {
   try {
     void Promise.resolve(
       session.setMicrophoneActive(
-        !(state.muted || state.deafened || state.modMuted),
+        !(showsMuted(state) || state.deafened || state.modMuted),
       ),
     ).catch(() => undefined);
   } catch {
@@ -575,6 +606,33 @@ function settled(userId: string): boolean {
   return peer !== undefined && Date.now() - peer.since >= PEER_SETTLE_MS;
 }
 
+/** The key's own cue, only where it opens or closes a microphone. */
+function soundPushToTalk(down: boolean): void {
+  const { muted, deafened, modMuted, testMuted } = useVoice.getState();
+  if (muted || deafened || modMuted || testMuted) return;
+  if (hasLiveTrack(voice.localStream, "audio"))
+    playCallSound(down ? "pttOn" : "pttOff");
+}
+
+/** `userId` starts or stops watching; only the own Live on air sounds, not
+ * what a reconnect repeats. */
+function noteViewer(userId: string, watches: boolean, replay = false): void {
+  const { localScreen, deafened, modDeafened } = useVoice.getState();
+  const quiet =
+    replay ||
+    voice.awaitingJoin !== null ||
+    !localScreen ||
+    deafened ||
+    modDeafened;
+  const cue = voice.viewers.note(userId, watches, quiet);
+  if (cue) playCallSound(cue);
+}
+
+function othersIn(participants: Record<string, VoiceParticipant>): string[] {
+  const self = currentUserId();
+  return Object.keys(participants).filter((id) => id !== self);
+}
+
 function onSig(event: SigEvent): void {
   const state = useVoice.getState();
   const inRoom =
@@ -608,6 +666,7 @@ function onSig(event: SigEvent): void {
         // The room's replay comes before this own `j`. Settled while the
         // join is still awaited, so a watch that ended is not announced.
         settleWatches(state.participants);
+        keepVoicePlaces(othersIn(state.participants));
         voice.awaitingJoin = null;
         if (voice.soundOnJoin) {
           voice.soundOnJoin = false;
@@ -630,11 +689,16 @@ function onSig(event: SigEvent): void {
         return;
       }
       {
+        // First: the leave's own cue replaces it, where that one plays.
+        noteViewer(userId, false);
         if (state.participants[userId]) playCallSound("leaveOther");
         voice.peers.delete(userId);
         const next = { ...state.participants };
         delete next[userId];
         useVoice.setState({ participants: next });
+        // While the room is replayed after a reconnect, the own `j` settles
+        // it once for everyone.
+        if (!voice.awaitingJoin) keepVoicePlaces(othersIn(next));
         // Gateway absence is not the end of the media track. The tile
         // stays until the receiver track or this peer connection ends.
         // A watched Live without its picture ended with the leave; one
@@ -651,6 +715,12 @@ function onSig(event: SigEvent): void {
       if (peer?.muted !== muted && settled(userId))
         playCallSound(muted ? "muteOther" : "unmuteOther");
       voice.peers.set(userId, { since: peer?.since ?? Date.now(), muted });
+      return;
+    }
+    case "w": {
+      const me = currentUserId();
+      if (me && userId !== me)
+        noteViewer(userId, event.w?.includes(me) === true, event.replay);
       return;
     }
     case "sm":
@@ -722,6 +792,9 @@ const JOIN_REFUSALS: readonly ApiErrorCode[] = [
 ];
 
 function onErr(err: ErrFrame): void {
+  // About the channel's status (callStatus.ts) or a seat of the room view
+  // (roomSeat.ts), not the call.
+  if (err.r === STATUS_REFUSED || err.r === SEAT_REFUSED) return;
   const pending = voice.awaitingJoin;
   const refusal = JOIN_REFUSALS.find((code) => code === err.e);
   if (
@@ -740,7 +813,11 @@ function onErr(err: ErrFrame): void {
         ...IDLE_VOICE,
         playbackBlocked: state.playbackBlocked,
       });
-      voice.deps?.onError?.(new ApiError(refusal, 0, errorMessage(refusal)));
+      voice.deps?.onError?.(
+        new ApiError(refusal, 0, errorMessage(refusal), {}, null, {
+          reason: err.r,
+        }),
+      );
     }
     return;
   }
@@ -785,7 +862,7 @@ function onReady(): void {
     s: state.serverId,
     c: state.channelId,
   });
-  if (state.muted) sendFlag("m", state.serverId, state.channelId, true);
+  if (showsMuted(state)) sendFlag("m", state.serverId, state.channelId, true);
   if (state.deafened) sendFlag("d", state.serverId, state.channelId, true);
   // Rebuild only when the media transport has actually closed or failed; a
   // start still under way has no socket yet and is not one of those.
@@ -946,7 +1023,7 @@ function codecOptionsFor(kind: TrackKind): ProducerCodecOptions {
   if (kind === "v" || kind === "s") return {};
   const source = kind === "sa";
   const original = useMediaSettings.getState().processingMode === "original";
-  const bitrate = source ? sourceAudioBitrate() : audioBitrate();
+  const bitrate = source ? sourceAudioBitrate() : callAudioBitrate();
   return {
     opusFec: true,
     opusDtx: !source && !original,
@@ -1131,6 +1208,7 @@ function rollbackSeat(error?: unknown, lost: LostCause | null = null): void {
   voice.republishOnJoin = false;
   voice.peers.clear();
   voice.watchedAway.clear();
+  voice.viewers.clear();
   stopPeer();
   vacateSelf(serverId, channelId);
   useVoice.setState({
@@ -1213,11 +1291,14 @@ function followVoicePolicy(): void {
     if (!state.muted) {
       useVoice.setState({ muted: true });
       occupySelf({ ...state, muted: true });
-      sendFlag("m", state.serverId, state.channelId, true);
+      announceMute(state);
     }
     applyLocalAudio();
   }
-  if (!policy.camera) stopLocalVideo("v");
+  if (!policy.camera) {
+    closeCameraPreview();
+    stopLocalVideo("v");
+  }
   const regained =
     before &&
     ((policy.speak && !before.speak) || (policy.camera && !before.camera));
@@ -1225,6 +1306,23 @@ function followVoicePolicy(): void {
   // The rebuilt seat captures the microphone again.
   if (policy.speak && !before.speak) voice.micCaptureJoin = -1;
   rebuildSeat();
+}
+
+/** Sends the microphone with the quality its channel has (GEL-158), also
+ * when that changes during the call. */
+function followAudioQuality(): void {
+  const before = voice.audioQuality;
+  const joined = useVoice.getState().status === "joined";
+  voice.audioQuality = joined ? callAudioQuality() : null;
+  if (!before || !voice.audioQuality) return;
+  const settings = useMediaSettings.getState();
+  if (
+    audioBitrate(settings, before) ===
+    audioBitrate(settings, voice.audioQuality)
+  )
+    return;
+  void applySendBitrate();
+  void refreshAudioCodecs();
 }
 
 /** Puts away the note of a call whose connection was lost. */
@@ -1247,7 +1345,9 @@ function handleSettingsChange(prev: MediaSettings, next: MediaSettings): void {
   // Strong chosen again after it switched to Standard: another try.
   if (prev.processingMode !== next.processingMode) forgetStrongFallback();
   if (prev.audioInputId !== next.audioInputId) voice.micFellBack = false;
-  const camChanged = prev.videoInputId !== next.videoInputId;
+  const camChanged =
+    prev.videoInputId !== next.videoInputId ||
+    prev.cameraBackground !== next.cameraBackground;
   const qualityChanged =
     prev.quality !== next.quality ||
     prev.economyMode !== next.economyMode ||
@@ -1317,8 +1417,11 @@ async function refreshAudioCodecs(): Promise<void> {
     if (voice.seat.connection !== connection || voice.seat.generation !== mine)
       return;
     if (voice.screenStream) await publishLocal("s", voice.screenStream);
-    if (voice.seat.connection === connection && voice.seat.generation === mine)
-      applyLocalAudio();
+    if (voice.seat.connection !== connection || voice.seat.generation !== mine)
+      return;
+    applyLocalAudio();
+    // A new sender starts without the cap.
+    await applySendBitrate();
   } catch (error) {
     if (voice.seat.generation === mine) voice.deps?.onError?.(error);
   }
@@ -1328,12 +1431,13 @@ function occupySelf(state: {
   serverId: string | null;
   channelId: string | null;
   muted: boolean;
+  testMuted: boolean;
   deafened: boolean;
 }): void {
   const self = currentUserId();
   if (!self || !state.serverId || !state.channelId) return;
   applyVoiceJoin(state.serverId, self, state.channelId, {
-    muted: state.muted,
+    muted: showsMuted(state),
     deafened: state.deafened,
   });
 }
@@ -1357,6 +1461,15 @@ function sendFlag(
     c: channelId,
     on,
   });
+}
+
+/** Tells the others of the user's mute when what they see has changed since
+ * `prev`: a test over a closed microphone changes nothing. */
+function announceMute(prev: VoiceState): void {
+  const state = useVoice.getState();
+  const on = showsMuted(state);
+  if (on === showsMuted(prev) || !state.serverId || !state.channelId) return;
+  sendFlag("m", state.serverId, state.channelId, on);
 }
 
 /**
@@ -1580,10 +1693,13 @@ export function joinVoice(input: {
     useMediaSettings.getState().voiceInput,
     channelTalk(known, input.channelId),
   ).speak;
+  // The AFK channel's mute ends with it (GEL-198): the own choice is back.
+  const keepsMute = prev.status === "joined" && !callInAfkChannel();
   const muted =
-    (prev.status === "joined"
+    (keepsMute
       ? prev.muted || prev.deafened
       : voice.preDeafenMuted || deafened) || !mayspeak;
+  const testMuted = voice.microphoneTests > 0;
   setCallSoundsDeafened(deafened);
   resetDiagnostics();
   voice.streamReported = false;
@@ -1605,6 +1721,7 @@ export function joinVoice(input: {
   const self = userId;
   voice.peers.clear();
   voice.watchedAway.clear();
+  voice.viewers.clear();
   // What a moderator set holds from the start, as far as the server's
   // roster says; the gateway confirms it with the join (GEL-145).
   const moderated = voiceOf(
@@ -1623,6 +1740,8 @@ export function joinVoice(input: {
     deafened,
     modMuted: moderated?.modMuted ?? false,
     modDeafened: moderated?.modDeafened ?? false,
+    testMuted,
+    cameraPreview: false,
     camera: false,
     sharing: false,
     localCamera: null,
@@ -1639,7 +1758,7 @@ export function joinVoice(input: {
   });
   syncMicState();
   applyVoiceJoin(input.serverId, self, input.channelId, {
-    muted,
+    muted: muted || testMuted,
     deafened,
   });
   voice.awaitingJoin = { serverId: input.serverId, channelId: input.channelId };
@@ -1651,11 +1770,13 @@ export function joinVoice(input: {
     ...(input.takeOver ? { x: true as const } : {}),
   });
   // The join frame has no mute fields. Sync flags in socket order before media work.
-  if (muted) sendFlag("m", input.serverId, input.channelId, true);
+  if (muted || testMuted) sendFlag("m", input.serverId, input.channelId, true);
   if (deafened) sendFlag("d", input.serverId, input.channelId, true);
   voice.receivedAudio.applyPlayback();
   voice.policy = null;
   followVoicePolicy();
+  voice.audioQuality = null;
+  followAudioQuality();
   void startPeer(input.serverId, input.channelId);
 }
 
@@ -1679,6 +1800,7 @@ function endCall(announce: boolean): void {
   voice.republishOnJoin = false;
   voice.peers.clear();
   voice.watchedAway.clear();
+  voice.viewers.clear();
   stopPeer();
   if (announce) vacateSelf(serverId, channelId);
   useVoice.setState({
@@ -1722,10 +1844,9 @@ export function toggleMute(): void {
     toggleJoinMute();
     return;
   }
-  // Locked: the server does not let the user speak (GEL-84), or a
-  // moderator muted them (GEL-145).
-  if (!callMayCapture()) return;
-  const prevMuted = state.muted;
+  // Locked: the server does not let the user speak (GEL-84), a moderator
+  // muted them (GEL-145), or the microphone test runs (GEL-170).
+  if (!callMayCapture() || state.testMuted) return;
   const prevDeafened = state.deafened;
   const muted = !(state.muted || state.deafened);
   const deafened = muted ? state.deafened : false;
@@ -1736,12 +1857,24 @@ export function toggleMute(): void {
   playCallSound(muted ? "muteSelf" : "unmuteSelf");
   applyLocalAudio();
   occupySelf({ ...state, muted, deafened });
-  if (muted !== prevMuted) {
-    sendFlag("m", state.serverId, state.channelId, muted);
-  }
+  announceMute(state);
   if (deafened !== prevDeafened) {
     sendFlag("d", state.serverId, state.channelId, deafened);
   }
+}
+
+/**
+ * The microphone of the next join, beside "Beitreten" (GEL-114): in a call
+ * that call's, which a switch keeps. In the AFK channel it is locked, and the
+ * choice that comes back on leaving (GEL-198) changes instead.
+ */
+export function toggleStartMute(): void {
+  if (!callInAfkChannel()) return toggleMute();
+  const { joinMuted, joinDeafened } = useMediaSettings.getState();
+  const muted = !(joinMuted || joinDeafened);
+  if (useVoice.getState().deafened) toggleDeafen();
+  voice.preDeafenMuted = muted;
+  rememberJoinFlags(muted, false);
 }
 
 /**
@@ -1757,7 +1890,6 @@ export function toggleDeafen(): void {
   }
   // Locked: a moderator deafened the user (GEL-145).
   if (state.modDeafened) return;
-  const prevMuted = state.muted;
   const prevDeafened = state.deafened;
   const deafened = !state.deafened;
   // Without `speak` the microphone stays shut, and the user's own choice
@@ -1771,30 +1903,81 @@ export function toggleDeafen(): void {
   playCallSound(deafened ? "deafen" : "undeafen");
   applyLocalAudio();
   occupySelf({ ...state, muted, deafened });
-  if (muted !== prevMuted) {
-    sendFlag("m", state.serverId, state.channelId, muted);
-  }
+  announceMute(state);
   if (deafened !== prevDeafened) {
     sendFlag("d", state.serverId, state.channelId, deafened);
   }
 }
 
 /**
- * Camera preview is local and immediate; publish rides the media path.
+ * GEL-170: a microphone test mutes the user for the others while it runs, in
+ * a call that is on or joined meanwhile. Their own choice stays what it was
+ * and applies again with the returned release, under a moderator's mute too.
+ */
+export function muteForMicrophoneTest(): () => void {
+  const session = voice;
+  session.microphoneTests += 1;
+  followMicrophoneTests();
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    session.microphoneTests -= 1;
+    followMicrophoneTests();
+  };
+}
+
+function followMicrophoneTests(): void {
+  const state = useVoice.getState();
+  const testMuted = voice.microphoneTests > 0;
+  if (state.status !== "joined" || state.testMuted === testMuted) return;
+  useVoice.setState({ testMuted });
+  applyLocalAudio();
+  occupySelf({ ...state, testMuted });
+  announceMute(state);
+}
+
+/**
+ * The camera button: off at once, on through the preview (GEL-170) unless
+ * this device turned that off. The preview ends in `turnCameraOn`, or in
+ * `closeCameraPreview` with nothing sent.
+ */
+export function pressCamera(): void {
+  const state = useVoice.getState();
+  if (state.camera || !useMediaSettings.getState().cameraPreview) {
+    toggleCamera();
+    return;
+  }
+  if (state.status !== "joined" || !callVoicePolicy().camera) return;
+  useVoice.setState({ cameraPreview: true });
+}
+
+export function closeCameraPreview(): void {
+  if (useVoice.getState().cameraPreview)
+    useVoice.setState({ cameraPreview: false });
+}
+
+/**
+ * The local picture is immediate; publish rides the media path.
  */
 export function toggleCamera(): void {
+  if (useVoice.getState().camera) {
+    ensureBound();
+    stopLocalVideo("v");
+  } else turnCameraOn();
+}
+
+/** `previewed` is the preview's open capture: it goes on air as it is, with
+ * no second prompt, and belongs to the call from here on. */
+export function turnCameraOn(previewed?: MediaStream): void {
   ensureBound();
   const state = useVoice.getState();
-  if (state.status !== "joined" || !state.serverId || !state.channelId) {
+  if (state.status !== "joined" || state.camera || !callVoicePolicy().camera) {
+    stopTracks(previewed ?? null);
     return;
   }
-  if (state.camera) {
-    stopLocalVideo("v");
-    return;
-  }
-  if (!callVoicePolicy().camera) return;
-  useVoice.setState({ camera: true });
-  void startLocalVideo("v");
+  useVoice.setState({ camera: true, cameraPreview: false });
+  void startLocalVideo("v", previewed);
 }
 
 /**
@@ -1826,10 +2009,12 @@ export function resetVoiceForTests(): void {
   useVoice.setState({ ...IDLE_VOICE });
   onMediaSettingsChange(null);
   previous.unsubscribeUserVolumes?.();
+  previous.unsubscribeVoicePlaces?.();
   previous.unsubscribePushToTalk?.();
   previous.unsubscribeFilterRetry?.();
   previous.unsubscribeVoicePolicy?.();
   onPushToTalkGate(null);
+  onPushToTalkKey(null);
   configurePushToTalk(null);
 }
 
@@ -1957,6 +2142,27 @@ export function setLiveViewMode(
   else delete liveViewModes[userId];
   useVoice.setState({ liveViewModes });
   if (state.sourceWatchSupported) sendViewMode(userId, mode);
+}
+
+/** GEL-180: the media server stops sending a camera hidden here and sends
+ * one shown again. The room's page hides it by the same store, so a refusal
+ * costs only the bandwidth. Without a seat the next one's join says it. */
+function followHiddenCameras(next: string[], prev: string[]): void {
+  if (!voice.hidesCameras || !voice.seat.isOpen() || !voice.seat.accepted)
+    return;
+  for (const userId of next)
+    if (!prev.includes(userId)) sendCameraShown(userId, false);
+  for (const userId of prev)
+    if (!next.includes(userId)) sendCameraShown(userId, true);
+}
+
+function sendCameraShown(userId: string, on: boolean): void {
+  if (userId === currentUserId()) return;
+  void voice.seat
+    .request("w", { u: userId, k: "v", on })
+    .catch((error: unknown) =>
+      logVoice("warn", "camera-hide", { peer: userId, detail: String(error) }),
+    );
 }
 
 /** Best effort: without an answer the Live plays as its owner set it. */
@@ -2129,6 +2335,9 @@ async function startPeer(
     });
     if (voice.seat.generation !== mine) return;
     voice.mediaPath = { ...voice.mediaPath, signalling: "answered" };
+    // Ahead of the receive transport, so no hidden camera arrives at all.
+    voice.hidesCameras = joined.hideCameras === true;
+    followHiddenCameras(hiddenCameras(), []);
     pc = makeMediaConnection(
       voice.seat,
       joined.generation,

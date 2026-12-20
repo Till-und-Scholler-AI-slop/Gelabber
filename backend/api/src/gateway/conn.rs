@@ -14,8 +14,8 @@ use super::budget::{self, Admit, Class, FrameBudget};
 use super::hub::ConnId;
 use super::live::Notifier;
 use super::protocol::{
-    CatchUp, ClientFrame, HistoryCut, PresenceMode, PresenceStatus, ServerFrame, SigKind, Topic,
-    VoiceEntry,
+    CatchUp, ClientFrame, HistoryCut, PresenceMode, PresenceStatus, Roster, ServerFrame, SigKind,
+    Topic,
 };
 use crate::auth::session::{CurrentSession, EndReason};
 use crate::auth::user::User;
@@ -80,7 +80,7 @@ struct Subscribed {
     /// Replay or gap, then `ok`.
     texts: Vec<String>,
     presence: Option<ServerFrame>,
-    roster: Option<Vec<VoiceEntry>>,
+    roster: Option<Roster>,
 }
 
 /// A message read off the socket. Text is parsed as it is read, so the
@@ -103,7 +103,9 @@ impl Held {
     fn class(&self) -> Class {
         match &self.inbound {
             Inbound::Text(Some(ClientFrame::Typing { .. })) => Class::Typing,
-            Inbound::Text(Some(ClientFrame::Sig { .. })) => Class::Signal,
+            Inbound::Text(Some(ClientFrame::Sig { .. } | ClientFrame::VoiceStatus { .. })) => {
+                Class::Signal
+            }
             Inbound::Text(Some(ClientFrame::Presence { .. })) => Class::Presence,
             _ => Class::Frame,
         }
@@ -761,19 +763,42 @@ async fn handle_text(
         }
         ClientFrame::Sig { .. } => {
             super::signal::handle(state, db, user, conn, frame, &mut reply.frames).await?;
-            Ok(FrameEffect::Activity)
+            // A client that reports its input (GEL-198) also signals on its
+            // own: it joins the AFK channel after the move, still idle.
+            Ok(if state.gateway.reports_input(conn).await {
+                FrameEffect::Liveness
+            } else {
+                FrameEffect::Activity // remove in v0.26
+            })
         }
         ClientFrame::Focus { on, c, n } => Ok(FrameEffect::Focus {
             on,
             channel: c,
             native: n,
         }),
-        ClientFrame::Presence { st } => Ok(match st {
-            Some(PresenceStatus::Idle) => FrameEffect::Idle,
-            _ => FrameEffect::Activity,
-        }),
+        ClientFrame::Presence { st, a } => {
+            let idle = st == Some(PresenceStatus::Idle);
+            let noted = match a {
+                Some(active) => state.gateway.report_input(conn, user.id, active).await,
+                // v0.24 says `o` on input (remove in v0.26).
+                None if !idle => state.gateway.note_voice_activity(user.id).await,
+                None => Ok(()),
+            };
+            if let Err(err) = noted {
+                debug!(error = err.code(), "voice activity not noted");
+            }
+            Ok(if idle {
+                FrameEffect::Idle
+            } else {
+                FrameEffect::Activity
+            })
+        }
         ClientFrame::Typing { s, c, on } => {
             typing(state, db, user, conn, (s, c), on, &mut reply.frames).await?;
+            Ok(FrameEffect::Activity)
+        }
+        ClientFrame::VoiceStatus { s, c, text } => {
+            super::signal::set_status(state, db, user, (s, c), text, &mut reply.frames).await?;
             Ok(FrameEffect::Activity)
         }
     }
@@ -900,11 +925,11 @@ async fn subscribe(
             None
         }
     };
-    let roster = match state.gateway.voice_snapshot(server_id).await {
-        Ok(voice) => Some(if _guard.is_some() {
-            visible_seats(voice, &hidden_rooms(&mut *db, server_id, user.id).await?)
+    let roster = match state.gateway.voice_roster(server_id).await {
+        Ok(roster) => Some(if _guard.is_some() {
+            visible(roster, &hidden_rooms(&mut *db, server_id, user.id).await?)
         } else {
-            voice
+            roster
         }),
         Err(err) => {
             warn!(error = err.code(), "voice snapshot on subscribe failed");
@@ -952,9 +977,9 @@ async fn write_reply(
         if let Some(frame) = sub.presence {
             send(sink, frame).await?;
         }
-        if let Some(seats) = sub.roster {
-            send(sink, ServerFrame::voice_snap(sub.server_id, seats.clone())).await?;
-            rosters.insert(sub.server_id, seats);
+        if let Some(roster) = sub.roster {
+            send(sink, ServerFrame::voice_snap(sub.server_id, roster.clone())).await?;
+            rosters.insert(sub.server_id, roster);
         }
         Ok::<_, ApiError>(())
     }
@@ -968,8 +993,8 @@ async fn write_reply(
 }
 
 /// The channels of `server_id` that `user_id` cannot see, open ones
-/// included without `view_channels` (GEL-103). Their seats leave the voice
-/// roster, so nobody learns who sits or is live there.
+/// included without `view_channels` (GEL-103). Their seats and calls leave
+/// the voice roster, so nobody learns who sits or is live there.
 async fn hidden_rooms(
     db: &mut sqlx::PgConnection,
     server_id: Uuid,
@@ -986,11 +1011,10 @@ async fn hidden_rooms(
     .collect())
 }
 
-fn visible_seats(seats: Vec<VoiceEntry>, hidden: &HashSet<Uuid>) -> Vec<VoiceEntry> {
-    seats
-        .into_iter()
-        .filter(|seat| !hidden.contains(&seat.c))
-        .collect()
+fn visible(mut roster: Roster, hidden: &HashSet<Uuid>) -> Roster {
+    roster.seats.retain(|seat| !hidden.contains(&seat.c));
+    roster.calls.retain(|call| !hidden.contains(&call.c));
+    roster
 }
 
 async fn typing(
@@ -1124,7 +1148,7 @@ type Scope = (Uuid, Option<Uuid>);
 /// its user. A roster pass that changes only a hidden room filters to the
 /// same list and is dropped, so the frame itself does not tell that
 /// something happened there.
-type Rosters = HashMap<Uuid, Vec<VoiceEntry>>;
+type Rosters = HashMap<Uuid, Roster>;
 
 /// Frames queued for the socket of `user`, each as they may read it,
 /// without those not for them ([`ServerFrame::for_user`]): possibly none.
@@ -1222,6 +1246,7 @@ async fn deliver(
                     t: SigKind::R,
                     s,
                     snap: Some(seats),
+                    calls,
                     ..
                 } => {
                     let hidden = match hidden.entry(s) {
@@ -1230,15 +1255,19 @@ async fn deliver(
                             entry.insert(hidden_rooms(&mut db, s, user_id).await?)
                         }
                     };
-                    let (seats, json) = if seats.iter().any(|seat| hidden.contains(&seat.c)) {
-                        let seats = visible_seats(seats, hidden);
-                        let json = to_json(&ServerFrame::voice_snap(s, seats.clone()))?;
-                        (seats, json)
-                    } else {
-                        (seats, json)
+                    let roster = Roster {
+                        seats,
+                        calls: calls.unwrap_or_default(),
                     };
-                    if rosters.get(&s) != Some(&seats) {
-                        rosters.insert(s, seats);
+                    let (roster, json) = if hidden.is_empty() {
+                        (roster, json)
+                    } else {
+                        let roster = visible(roster, hidden);
+                        let json = to_json(&ServerFrame::voice_snap(s, roster.clone()))?;
+                        (roster, json)
+                    };
+                    if rosters.get(&s) != Some(&roster) {
+                        rosters.insert(s, roster);
                         out.push(json);
                     }
                 }
@@ -1300,7 +1329,9 @@ fn frame_scope(frame: &ServerFrame) -> Option<Scope> {
         | ServerFrame::Gap { s, c, .. }
         | ServerFrame::Sig { s, c, .. } => Some((*s, *c)),
         ServerFrame::Presence { s, .. } => Some((*s, None)),
-        ServerFrame::Typing { s, c, .. } | ServerFrame::Pin { s, c, .. } => Some((*s, Some(*c))),
+        ServerFrame::Typing { s, c, .. }
+        | ServerFrame::Pin { s, c, .. }
+        | ServerFrame::VoiceStatus { s, c, .. } => Some((*s, Some(*c))),
         _ => None,
     }
 }

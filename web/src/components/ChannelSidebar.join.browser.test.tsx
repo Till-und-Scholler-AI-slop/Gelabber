@@ -27,6 +27,7 @@ vi.mock("../messages/useBadge.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../messages/useBadge.ts")>()),
   useBadge: ({ channelId }: { channelId?: string }) =>
     session.badges[channelId ?? ""] ?? { count: 0, dot: false },
+  useBadges: () => new Map(Object.entries(session.badges)),
 }));
 const clipboard = vi.hoisted(() => ({
   copyText: vi.fn<(text: string) => Promise<boolean>>(async () => true),
@@ -104,6 +105,7 @@ async function mount({
           onCreateChannel={noop}
           onEditCategory={noop}
           onOpenProfile={noop}
+          onSetStatus={noop}
           onChannelNotifications={noop}
         />
         <Outlet />
@@ -249,14 +251,49 @@ describe("joining a voice channel from the channel list", () => {
     // Set apart from the notifications of the channel's chat (GEL-211).
     expect(
       [...menu.element().querySelectorAll("hr, [role=menuitem]")]
-        .slice(0, 3)
-        .map((entry) => (entry.tagName === "HR" ? "separator" : "item")),
-    ).toEqual(["item", "separator", "item"]);
+        .slice(0, 4)
+        .map((entry) =>
+          entry.tagName === "HR" ? "separator" : entry.textContent,
+        ),
+    ).toEqual([
+      "Beitreten",
+      "Kanal öffnen",
+      "separator",
+      "Als gelesen markieren",
+    ]);
 
     await userEvent.click(menu.getByRole("menuitem", { name: "Beitreten" }));
     expect(joined()).toEqual(["sofa"]);
     expect(await settled()).toBe("/s/s1/c/sofa");
     await expect.element(menu).not.toBeInTheDocument();
+  });
+
+  // GEL-155: every member has the menu, from the keyboard too.
+  it("opens the channel from the menu the menu key opens", async () => {
+    session.badges = { sofa: { count: 0, dot: true } };
+    const { navigations, settled } = await mount({ permissions: [] });
+    const sofa = page.getByRole("link", { name: /^sofa/ });
+    await expect.element(sofa).toBeVisible();
+    await userEvent.keyboard("{Tab}{ArrowDown}");
+    expect(document.activeElement).toBe(sofa.element());
+    await userEvent.keyboard("{ContextMenu}");
+    const menu = page.getByRole("menu", { name: "sofa" });
+    await userEvent.click(menu.getByRole("menuitem", { name: "Kanal öffnen" }));
+    expect(await settled()).toBe("/s/s1/c/sofa");
+    expect(navigations).toEqual(["/s/s1/c/sofa"]);
+    expect(joined()).toEqual([]);
+    // As a click on the row: its unread chat opens with the page.
+    expect(useVoiceChatState.getState().asked).toBe("sofa");
+    await expect.element(menu).not.toBeInTheDocument();
+
+    // A text channel's row is its own way in.
+    await userEvent.click(row("allgemein"), { button: "right" });
+    await expect
+      .element(page.getByRole("menu", { name: "#allgemein" }))
+      .toBeVisible();
+    expect(
+      page.getByRole("menuitem", { name: "Kanal öffnen" }).elements(),
+    ).toEqual([]);
   });
 
   it("copies a link to the channel from the row's menu (GEL-310)", async () => {
@@ -286,13 +323,13 @@ describe("joining a voice channel from the channel list", () => {
     expect(page.getByRole("button", { name: /beitreten/ }).elements()).toEqual(
       [],
     );
-    // The menu is there for the notifications of the channel's chat
-    // (GEL-211), without the join.
+    // The menu is there to open the channel and for the notifications of
+    // its chat (GEL-211), without the join.
     await userEvent.click(row("sofa"), { button: "right" });
     const menu = page.getByRole("menu", { name: "sofa" });
     await expect
       .element(menu.getByRole("menuitem").first())
-      .toHaveTextContent("Als gelesen markieren");
+      .toHaveTextContent("Kanal öffnen");
     expect(
       menu.getByRole("menuitem", { name: "Beitreten" }).elements(),
     ).toEqual([]);

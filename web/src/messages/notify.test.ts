@@ -219,6 +219,10 @@ describe("message toast rules", () => {
     const voiceChat = conversationPath(false, "srv-1", "v-1", true);
     expect(voiceChat).toBe("/s/srv-1/c/v-1#chat");
     expect(isConversationPath(voiceChat)).toBe(true);
+    // A ring's push (GEL-202): the page answers it, and opens no chat.
+    const ring = `${conversationPath(false, "srv-1", "v-1")}#ring`;
+    expect(isConversationPath(ring)).toBe(true);
+    expect(voiceChatTarget(ring)).toBe(null);
     // The running app goes to the page and asks for the chat itself.
     expect(voiceChatTarget(voiceChat)).toEqual({
       page: "/s/srv-1/c/v-1",
@@ -244,6 +248,7 @@ describe("message toast rules", () => {
       expect(voiceChatTarget(other)).toBe(null);
     for (const other of [
       "/d/dm-1#chat",
+      "/d/dm-1#ring",
       "/s/srv-1/c/c-1#other",
       "/s/srv-1/c/c-1#chat#chat",
       "/",

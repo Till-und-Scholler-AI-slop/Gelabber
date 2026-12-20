@@ -42,18 +42,38 @@ crate::strings! {
         | "Mute Live audio";
     output_call_sounds = "Signaltöne"
         | "Call sounds";
-    output_call_sounds_hint = "Töne für Beitreten, Verlassen, Stumm, Taub, Kamera und Live."
-        | "Sounds for join, leave, mute, deafen, camera and Live.";
-    output_other_mute_sounds = "Töne, wenn andere sich stumm schalten"
-        | "Sounds when others mute";
+    output_call_sounds_hint = "Unten wählst du, welche Töne du im Anruf hörst."
+        | "Choose below which sounds you hear in a call.";
     output_call_sound_volume = "Lautstärke der Signaltöne"
         | "Call sound volume";
     output_call_sound_volume_speaker_hint = "Nutzt deinen gewählten Lautsprecher und die Wiedergabelautstärke."
         | "Uses your chosen speaker and the playback volume.";
     output_call_sound_volume_hint = "Nutzt die Wiedergabelautstärke."
         | "Uses the playback volume.";
-    output_test_sound = "Testton abspielen"
-        | "Play test sound";
+    call_sounds_presence = "Kommen und Gehen" | "Joining and leaving";
+    call_sounds_join_self = "Du trittst bei" | "You join";
+    call_sounds_join_other = "Jemand tritt bei" | "Someone joins";
+    call_sounds_leave_self = "Du gehst" | "You leave";
+    call_sounds_leave_other = "Jemand geht" | "Someone leaves";
+    call_sounds_controls = "Eigene Schalter" | "Your own controls";
+    call_sounds_mute_self = "Stumm" | "Muted";
+    call_sounds_unmute_self = "Nicht mehr stumm" | "Unmuted";
+    call_sounds_deafen = "Taub" | "Deafened";
+    call_sounds_undeafen = "Nicht mehr taub" | "Undeafened";
+    call_sounds_camera_on = "Kamera an" | "Camera on";
+    call_sounds_camera_off = "Kamera aus" | "Camera off";
+    call_sounds_other_mute = "Andere schalten stumm" | "Others mute";
+    call_sounds_mute_other = "Jemand ist stumm" | "Someone is muted";
+    call_sounds_unmute_other = "Jemand ist nicht mehr stumm" | "Someone is unmuted";
+    call_sounds_live = "Live" | "Live";
+    call_sounds_live_start = "Live beginnt" | "Live starts";
+    call_sounds_live_end = "Live endet" | "Live ends";
+    call_sounds_viewers = "Zuschauer" | "Viewers";
+    call_sounds_viewer_join = "Jemand schaut dir zu" | "Someone watches you";
+    call_sounds_viewer_leave = "Jemand schaut nicht mehr zu" | "Someone stops watching";
+    call_sounds_ptt = "Push-to-Talk" | "Push to talk";
+    call_sounds_ptt_on = "Taste gedrückt" | "Key pressed";
+    call_sounds_ptt_off = "Taste losgelassen" | "Key released";
     advanced_title = "Echo und Browserfilter"
         | "Echo and browser filters";
     advanced_subtitle = "Für Musik oder Lautsprecher"
@@ -295,8 +315,11 @@ crate::strings! {
     devices_system_default = "Systemstandard" | "System default";
     quick_filter_hint_browser = "Der Rauschfilter von WebRTC im nativen Kern."
         | "WebRTC's own noise filter in the native core.";
-    mic_test_local_only = "Der Test läuft lokal, ohne Aufnahme oder Übertragung."
-        | "The test runs locally, without recording or sending.";
+    mic_test_muted_in_call = "Solange der Test läuft, bist du im Anruf stummgeschaltet."
+        | "While the test runs, you are muted in the call.";
+    /// The recording before the processing; the web's names the browser.
+    mic_test_raw_clip = "Eingang, unbearbeitet"
+        | "Input, unprocessed";
     mic_test_starting = "Mikrofon wird gestartet." | "Starting the microphone.";
     mic_test_silent = "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes."
         | "Your microphone isn’t picking up any sound. Check the device or choose another one.";
@@ -316,6 +339,14 @@ pub fn filter_mismatch_none(chosen: &str) -> String {
     match get() {
         Locale::De => format!("„{chosen}“ läuft nicht: Es ist gar kein Rauschfilter an."),
         Locale::En => format!("“{chosen}” isn’t running: no noise filter is on."),
+    }
+}
+
+/// "„{sound}“ abspielen": the name of a call sound's play button.
+pub fn call_sounds_play(sound: &str) -> String {
+    match get() {
+        Locale::De => format!("„{sound}“ abspielen"),
+        Locale::En => format!("Play “{sound}”"),
     }
 }
 

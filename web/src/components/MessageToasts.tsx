@@ -13,6 +13,7 @@ import { useVoice } from "../voice/session.ts";
 import { currentCall, joinToWatch, watchLabel } from "../voice/watchLive.ts";
 import { Avatar } from "./Avatar.tsx";
 import { CloseIcon } from "./Icons.tsx";
+import { RingNotices } from "./RingNotices.tsx";
 import { Button } from "./ui/Button.tsx";
 import { IconButton } from "./ui/IconButton.tsx";
 import { usePresenceList } from "./ui/usePresence.ts";
@@ -41,6 +42,7 @@ export function MessageToasts() {
 
   return (
     <div aria-live="polite" className="gel-message-toasts">
+      <RingNotices />
       {entries.map(({ key, item: toast, state }) => {
         const where =
           toast.count > 1

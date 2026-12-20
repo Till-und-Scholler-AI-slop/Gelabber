@@ -81,13 +81,26 @@ pub fn participant_menu(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
             child.add_space(8.0);
             // A row of the menu: out to its edges, the label in line.
             let left = child.cursor().min.x - 12.0;
+            let hidden = volume::level(child.ctx(), user).camera_hidden;
+            let camera = super::chips::ghost_row(
+                &mut child,
+                if hidden {
+                    texts::participant_show_camera()
+                } else {
+                    texts::participant_hide_camera()
+                },
+                left,
+                inner + 24.0,
+            );
             let profile = super::chips::ghost_row(
                 &mut child,
                 texts::participant_view_profile(),
                 left,
                 inner + 24.0,
             );
-            let chosen = if profile.clicked() {
+            let chosen = if camera.clicked() {
+                Some(MenuChoice::HideCamera(!hidden))
+            } else if profile.clicked() {
                 Some(MenuChoice::Profile)
             } else if person.moderate {
                 moderation_rows(&mut child, &person, destinations.as_deref(), left, inner)
@@ -104,6 +117,15 @@ pub fn participant_menu(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
         Some(None) => false,
         Some(Some(MenuChoice::Profile)) => {
             open_profile(ui.ctx(), server, &person);
+            true
+        }
+        Some(Some(MenuChoice::HideCamera(hidden))) => {
+            let ctx = ui.ctx();
+            let level = volume::Level {
+                camera_hidden: hidden,
+                ..volume::level(ctx, user)
+            };
+            volume::set(ctx, &call, user, level);
             true
         }
         Some(Some(MenuChoice::Mute(on))) => {
@@ -142,6 +164,8 @@ fn close_menu(ctx: &egui::Context) {
 /// What a press in the participant menu asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MenuChoice {
+    /// Hides their camera here or shows it again (GEL-180).
+    HideCamera(bool),
     Profile,
     Mute(bool),
     Deafen(bool),
@@ -568,16 +592,28 @@ pub fn seat(ui: &Ui, rect: Rect, id: Id) -> bool {
     response.clicked()
 }
 
-/// The width of a chip in the row of people without a camera.
-pub fn chip_width(ui: &Ui, p: &Person, open: bool) -> f32 {
+/// A chip's name, and under it that the person's camera is hidden here:
+/// the only state a chip says in words (GEL-180).
+fn chip_text(ui: &Ui, p: &Person) -> (Block, Option<Block>) {
+    let c = Theme::of(ui.ctx()).c;
     let name = if p.me {
         texts::people_you(&p.name)
     } else {
         p.name.clone()
     };
-    let block = Block::single(ui, &name, text::UI.weight(600.0), Color32::WHITE);
+    (
+        Block::single(ui, &name, text::UI.weight(600.0), c.text),
+        p.camera_hidden
+            .then(|| Block::single(ui, &p.status(), text::META, c.muted)),
+    )
+}
+
+/// The width of a chip in the row of people without a camera.
+pub fn chip_width(ui: &Ui, p: &Person, open: bool) -> f32 {
+    let (name, status) = chip_text(ui, p);
+    let text_w = name.width().max(status.map_or(0.0, |s| s.width()));
     let marks_w = marks_width(ui, p);
-    let base = 1.0 + 5.0 + 32.0 + 10.0 + block.width() + 10.0 + marks_w + 14.0 + 1.0;
+    let base = 1.0 + 5.0 + 32.0 + 10.0 + text_w + 10.0 + marks_w + 14.0 + 1.0;
     if p.member && !p.me {
         // "…" pulls back 8px past the end; shut, its 1px border still
         // keeps 2px of it, after a gap the -10px margin takes back.
@@ -641,16 +677,22 @@ pub fn chip(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &Person)
         c.surface,
         p.speaking,
     );
-    let name = if p.me {
-        texts::people_you(&p.name)
-    } else {
-        p.name.clone()
-    };
     avatar_button(ui, avatar, id.with("avatar"), server, p);
-    let block = Block::single(ui, &name, text::UI.weight(600.0), c.text);
+    let (name, status) = chip_text(ui, p);
     let x = avatar.right() + 10.0;
-    common::paint_mid(&painter, &block, x, cy);
-    let mx = x + block.width() + 10.0;
+    let mut text_w = name.width();
+    if let Some(status) = status {
+        let top = cy - (name.height() + status.height()) / 2.0;
+        name.paint(&painter, pos2(x, top));
+        status.paint(&painter, pos2(x, top + name.height()));
+        text_w = text_w.max(status.width());
+        let at = Rect::from_min_size(pos2(x, top + name.height()), status.size());
+        ui.interact(at, id.with("status"), Sense::hover())
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, p.status()));
+    } else {
+        common::paint_mid(&painter, &name, x, cy);
+    }
+    let mx = x + text_w + 10.0;
     if has_marks(ui.ctx(), p) {
         marks(ui, &painter, mx, cy, p, c.muted, c.muted, false);
     }
@@ -674,7 +716,8 @@ pub fn chip(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &Person)
 /// A person in Fokus's or Kino's row: a 40px avatar and the name on a
 /// surface card (Kino: the panel at 92 % with a shadow). In Fokus the
 /// avatar sits at the start, the name and one status line beside it: live,
-/// else watching the Live in front (`watching`), else the state.
+/// else watching the Live in front (`watching`), else the camera hidden
+/// here, else the state.
 #[allow(clippy::too_many_arguments)]
 pub fn strip_person(
     ui: &mut Ui,
@@ -783,8 +826,8 @@ pub fn strip_person(
 
 /// Fokus's row beside the avatar: the name (meta 600, "(du)" at 400 and
 /// 75 %), under it one status line (meta) with its 12px icon: "Du bist
-/// live" / "Ist live" in the Live text colour, else "Schaut zu" muted, else
-/// the state, green while speaking.
+/// live" / "Ist live" in the Live text colour, else "Schaut zu" or "Kamera
+/// ausgeblendet" muted, else the state, green while speaking.
 fn strip_text(
     ui: &Ui,
     painter: &Painter,
@@ -823,6 +866,8 @@ fn strip_text(
         )
     } else if watching {
         (Some(Icon::Eye), texts::strip_watching(), c.muted)
+    } else if p.camera_hidden {
+        (None, texts::room_camera_hidden(), c.muted)
     } else if p.speaking {
         (None, p.state(), c.online_text)
     } else {
@@ -850,13 +895,100 @@ fn strip_text(
     .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, words));
 }
 
+/// How far a seat's cushion reaches past the avatar on it.
+const CUSHION: f32 = 7.0;
+
+/// A row of the room view's list (`.voice-seat-list`): the avatar at 36px,
+/// the name and the state beside it, then the marks and "…" at the end.
+pub fn seat_row(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &Person) {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let shown = snap(ui.ctx(), rect);
+    let painter = ui.painter().clone();
+    let id = Id::unique(("voice-seat-row", p.id));
+    let body = ui.interact(shown, id, Sense::click());
+    let cy = shown.center().y;
+    let avatar = Rect::from_min_size(
+        pos2(shown.left() + 4.0, cy - ROW_AVATAR / 2.0),
+        Vec2::splat(ROW_AVATAR),
+    );
+    look::avatar(
+        ui,
+        app.images,
+        avatar,
+        &p.name,
+        p.avatar.as_deref(),
+        14.0,
+        c.bg,
+        p.speaking,
+    );
+    avatar_button(ui, avatar, room_avatar_id(p.id), server, p);
+    let more = Rect::from_min_size(
+        pos2(shown.right() - 8.0 - 28.0, cy - 14.0),
+        Vec2::splat(28.0),
+    );
+    let marks_w = marks_width(ui, p);
+    let marks_x = more.left() - 12.0 - marks_w;
+    let x = avatar.right() + 12.0;
+    let name = if p.me {
+        texts::people_you(&p.name)
+    } else {
+        p.name.clone()
+    };
+    let text_w = (marks_x - 12.0 - x).max(0.0);
+    let name = line(ui, &name, text::UI.weight(600.0), c.text, text_w);
+    let color = if p.speaking { c.online_text } else { c.muted };
+    let state = p.status();
+    let status = line(ui, &state, text::META, color, text_w);
+    let top = cy - (name.height() + status.height()) / 2.0;
+    name.paint(&painter, pos2(x, top));
+    let at = pos2(x, top + name.height());
+    status.paint(&painter, at);
+    ui.interact(
+        Rect::from_min_size(at, status.size()),
+        id.with("status"),
+        Sense::hover(),
+    )
+    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &state));
+    if has_marks(ui.ctx(), p) {
+        marks(ui, &painter, marks_x, cy, p, c.muted, c.muted, false);
+    }
+    if p.member && !p.me {
+        let lit = menu_open(ui.ctx(), p.id) || ui.rect_contains_pointer(shown);
+        let visible = if lit { 1.0 } else { 0.0 };
+        if more_button(ui, more, id.with("more-button"), &p.name, visible, false).clicked()
+            || body.secondary_clicked()
+        {
+            open_menu(ui.ctx(), p.id, more);
+        }
+    }
+}
+
+/// The avatar in a row of the room view's list.
+pub const ROW_AVATAR: f32 = 36.0;
+
+/// Someone's avatar in the room view, where the focus goes after they took
+/// a seat.
+pub fn room_avatar_id(user: Uuid) -> Id {
+    Id::unique(("voice-room-avatar", user))
+}
+
 /// A person on the people stage (`Participant fill`, a call of two or more
 /// without pictures): radius 10, the avatar a third of the tile's height
 /// with a 3px ring 2px out while speaking, the name 16/600 and the state
 /// 13px under it, the voice mark in the top left corner (10px in, 16px;
 /// speaking the green speaker), "…" top right on hover. Under 180px high
 /// the name is 12px, the state line goes and the mark is 13px at 7px.
-pub fn person_tile(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &Person) {
+/// `on_seat`: on a seat of the room view (`.voice-seats`, GEL-205), without
+/// the tile's card, the avatar on a cushion and the name 13px.
+pub fn person_tile(
+    ui: &mut Ui,
+    app: &mut AppCtx,
+    rect: Rect,
+    server: Uuid,
+    p: &Person,
+    on_seat: bool,
+) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let shown = snap(ui.ctx(), rect);
@@ -864,23 +996,35 @@ pub fn person_tile(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &
     let id = Id::unique(("voice-person-tile", p.id));
     let hover = ui.rect_contains_pointer(shown);
     let body = ui.interact(shown, id, Sense::click());
-    painter.rect(
-        shown,
-        corner(10.0),
-        c.surface,
-        Stroke::new(1.0, c.border),
-        StrokeKind::Inside,
-    );
-    let (diameter, small) = stage::person_tile(shown.height());
+    if !on_seat {
+        painter.rect(
+            shown,
+            corner(10.0),
+            c.surface,
+            Stroke::new(1.0, c.border),
+            StrokeKind::Inside,
+        );
+    }
+    let (diameter, small) = if on_seat {
+        (stage::seat_avatar(shown.height()), true)
+    } else {
+        stage::person_tile(shown.height())
+    };
     // The text column: 90 % of the padding box (padding 12, border 1).
-    let inner_w = shown.width() - 2.0 - 24.0;
-    let text_w = inner_w * 0.9;
+    let pad = if on_seat { 6.0 } else { 1.0 + 12.0 };
+    let inner_w = shown.width() - 2.0 * pad;
+    let text_w = if on_seat { inner_w } else { inner_w * 0.9 };
     let name_text = if p.me {
         texts::people_you(&p.name)
     } else {
         p.name.clone()
     };
-    let name_style = TextStyle::new(if small { 12.0 } else { 16.0 }, 600.0, 1.3);
+    let name_size = match (on_seat, small) {
+        (true, _) => 13.0,
+        (false, true) => 12.0,
+        (false, false) => 16.0,
+    };
+    let name_style = TextStyle::new(name_size, 600.0, 1.3);
     let name = line(ui, &name_text, name_style, c.text, text_w);
     let status = (!small).then(|| {
         let color = if p.speaking { c.online_text } else { c.muted };
@@ -893,14 +1037,25 @@ pub fn person_tile(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &
         )
     });
     // `gap: 4px` (0 small) and the text's `margin-top: 10px` (8 small).
-    let gap = if small { 8.0 } else { 4.0 + 10.0 };
+    let gap = match (on_seat, small) {
+        (true, _) => 12.0,
+        (false, true) => 8.0,
+        (false, false) => 4.0 + 10.0,
+    };
     let content = diameter + gap + name.height() + status.as_ref().map_or(0.0, |s| s.height());
-    let inner_top = shown.top() + 1.0 + 12.0;
-    let inner_h = shown.height() - 2.0 - 24.0;
+    let inner_top = shown.top() + pad;
+    let inner_h = shown.height() - 2.0 * pad;
     let top = (inner_top + (inner_h - content) / 2.0).round();
     let cx = shown.center().x;
     let avatar = Rect::from_min_size(pos2(cx - diameter / 2.0, top), Vec2::splat(diameter));
-    let clip = ui.painter().clone().with_clip_rect(shown.shrink(1.0));
+    let clip = ui.painter().with_clip_rect(if on_seat {
+        painter.clip_rect()
+    } else {
+        shown.shrink(1.0)
+    });
+    if on_seat {
+        painter.circle_filled(avatar.center(), diameter / 2.0 + CUSHION, c.selected);
+    }
     if p.speaking {
         // `outline: 3px solid var(--lr-speaking); outline-offset: 2px`.
         clip.circle_stroke(
@@ -956,7 +1111,12 @@ pub fn person_tile(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &
         p.speaking.then_some(c.online_text),
         c.muted,
     );
-    avatar_button(ui, avatar, id.with("avatar"), server, p);
+    let avatar_id = if on_seat {
+        room_avatar_id(p.id)
+    } else {
+        id.with("avatar")
+    };
+    avatar_button(ui, avatar, avatar_id, server, p);
     // The name is the profile's button too (`.voice-room-profile-name`).
     if p.member {
         let hit = ui.interact(
@@ -1035,6 +1195,8 @@ fn tile_note(ui: &Ui, painter: &Painter, rect: Rect, text_s: &str, pad: Vec2, fi
 pub enum Place {
     /// Raster.
     Grid,
+    /// Raster while the stage has the whole screen: nothing to pin there.
+    FullGrid,
     /// Fokus's (or Kino's) picture in front.
     Focus,
     /// Fokus's row.
@@ -1369,7 +1531,7 @@ pub fn picture(
         ));
     }
     // The pin and the large view are the stage's.
-    if !kino_focus && !float {
+    if !matches!(place, Place::KinoFocus | Place::Float | Place::FullGrid) {
         buttons.push((Icon::Pin, texts::tile_pin(), pinned, 1));
     }
     if !float {

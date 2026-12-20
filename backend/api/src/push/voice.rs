@@ -21,16 +21,31 @@
 //! called wants to hear it while the call lasts. Once per voice channel in
 //! [`STARTED_COOLDOWN`], so someone who drops out and comes back does not
 //! ring twice.
+//!
+//! **A ring.** Someone in a voice channel rings one member into it
+//! (GEL-202, [`crate::servers::ring`]): named, they hear it whatever they
+//! chose for the server. The push service keeps it as long as the notice in
+//! the app shows, and a tap joins the call. Once they answer it on one
+//! device, the others close theirs ([`ring_over`]).
 
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
-use super::{Kind, MAX_RECIPIENTS, Payload, Push, Target, navigate, send, settle};
+use super::{
+    APPLE_ENDPOINT, Extras, Held, Kind, MAX_RECIPIENTS, Payload, Push, Recalling, Target,
+    close_shown, keep_receipts, navigate, own_targets, send, settle,
+};
 use crate::{
-    auth::user::User, error::ApiError, i18n, servers::permissions::Permission, state::AppState,
+    auth::user::User,
+    error::ApiError,
+    i18n,
+    messages::Author,
+    servers::{permissions::Permission, ring},
+    state::AppState,
 };
 
 /// One Live push per streamer and server in this long, as the pages hold
@@ -206,7 +221,7 @@ async fn deliver(
     let link = navigate(state, &path);
     let (link, path) = (link.as_str(), path.as_str());
     let message = Uuid::new_v4();
-    let at = chrono::Utc::now();
+    let at = Utc::now();
     let (urgency, ttl) = match occasion {
         Occasion::Live => ("normal", LIVE_TTL.as_secs()),
         Occasion::Started => ("high", STARTED_COOLDOWN.as_secs()),
@@ -262,4 +277,169 @@ async fn deliver(
     let sent = settle(state, push, results).await.len();
     debug!(channel_id = %channel, ?occasion, sent, "voice push delivered");
     Ok(())
+}
+
+/// Rings `to` into the voice channel in the background, on the devices that
+/// take voice pushes. `ring` is its id, for [`ring_over`], and its time. The
+/// caller of this has checked that `to` wants to be disturbed there.
+pub fn ring(
+    state: &AppState,
+    from: &Author,
+    to: Uuid,
+    server: Uuid,
+    channel: Uuid,
+    ring: (Uuid, DateTime<Utc>),
+) {
+    let Some(push) = state.push.clone() else {
+        return;
+    };
+    // Meant for one person, as a direct message: a burst of Lives does not
+    // crowd it out.
+    let Ok(slot) = push.dm_deliveries.clone().try_acquire_owned() else {
+        state.metrics.rate_limited("push_dropped");
+        return;
+    };
+    let (state, from) = (state.clone(), from.clone());
+    tokio::spawn(async move {
+        if let Err(err) = deliver_ring(&state, &push, &from, to, server, channel, ring).await {
+            debug!(error = err.code(), "ring push not sent");
+        }
+        drop(slot);
+    });
+}
+
+async fn deliver_ring(
+    state: &AppState,
+    push: &Push,
+    from: &Author,
+    to: Uuid,
+    server: Uuid,
+    channel: Uuid,
+    (ring, at): (Uuid, DateTime<Utc>),
+) -> Result<(), ApiError> {
+    let targets = own_targets(state, to, Some(Kind::Voice)).await?;
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let Some((voice, server_name)): Option<(String, String)> = sqlx::query_as(
+        "SELECT c.name, s.name FROM channels c JOIN servers s ON s.id=c.server_id
+         WHERE c.id=$1 AND c.server_id=$2",
+    )
+    .bind(channel)
+    .bind(server)
+    .fetch_optional(&state.db)
+    .await?
+    else {
+        return Ok(());
+    };
+    let name = from.name.as_str();
+    // `RING_FRAGMENT` in web/src/messages/notify.ts: the page joins the
+    // call, as long as the ring is open.
+    let path = format!("/s/{server}/c/{channel}#ring");
+    let link = navigate(state, &path);
+    let (link, path) = (link.as_str(), path.as_str());
+    let icon = from
+        .avatar_url
+        .as_deref()
+        .filter(|url| crate::avatars::parse_url(url).is_some());
+    let results = futures_util::stream::iter(targets.into_iter().filter_map(|target| {
+        let locale = target.locale;
+        let (title, body) = if target.hide_content {
+            (i18n::rings_you_somewhere(locale, name), String::new())
+        } else {
+            (
+                format!("{name} · {server_name}"),
+                i18n::rings_you(locale, name, &voice),
+            )
+        };
+        let payload = Payload {
+            title: &title,
+            body: &body,
+            path,
+            user: target.user_id,
+            channel,
+            message: ring,
+            at,
+            recall: None,
+        };
+        let extras = Extras {
+            icon,
+            ..Extras::default()
+        };
+        match payload.encode_with(link, locale, &extras) {
+            Ok(raw) => Some((target, raw)),
+            Err(err) => {
+                warn!(error = %err, "push payload not encoded");
+                None
+            }
+        }
+    }))
+    .map(|(target, raw)| async move {
+        (
+            send(push, &target, &raw, "high", ring, ring::EVERY.as_secs()).await,
+            target.endpoint,
+        )
+    })
+    .buffer_unordered(8)
+    .collect::<Vec<_>>()
+    .await;
+    let sent = settle(state, push, results).await;
+    if !sent.is_empty() {
+        keep_receipts(state, push, ring, channel, &sent).await;
+    }
+    debug!(channel_id = %channel, sent = sent.len(), "ring push delivered");
+    Ok(())
+}
+
+/// `user` answered `ring` with `session`: their other devices close its
+/// notification, in the background. Not Apple's, as for a read elsewhere
+/// ([`super::withdraw`]).
+pub fn ring_over(
+    state: &AppState,
+    user: Uuid,
+    session: &[u8],
+    server: Uuid,
+    channel: Uuid,
+    ring: Uuid,
+) {
+    let Some(push) = state.push.clone() else {
+        return;
+    };
+    let (state, session) = (state.clone(), session.to_vec());
+    let recalling = Recalling::start(&push.recalls);
+    tokio::spawn(async move {
+        let _recalling = recalling;
+        let held: Result<Vec<Held>, sqlx::Error> = sqlx::query_as(
+            "WITH taken AS (
+                DELETE FROM push_receipts r USING push_subscriptions p
+                WHERE r.message_id=$1 AND p.endpoint=r.endpoint AND p.user_id=$2
+                  AND p.session_hash IS DISTINCT FROM $3 AND p.endpoint !~ $4
+                RETURNING r.endpoint, r.message_id, r.sent_at
+             )
+             SELECT p.endpoint, p.user_id, p.p256dh, p.auth,
+                    u.notifications_hide_content AS hide_content, u.locale,
+                    t.message_id AS message, t.sent_at AS at
+             FROM taken t
+             JOIN push_subscriptions p ON p.endpoint=t.endpoint
+             JOIN users u ON u.id=p.user_id",
+        )
+        .bind(ring)
+        .bind(user)
+        .bind(&session)
+        .bind(APPLE_ENDPOINT)
+        .fetch_all(&state.db)
+        .await;
+        let held = match held {
+            Ok(held) if !held.is_empty() => held,
+            Ok(_) => return,
+            Err(err) => {
+                debug!(error = %err, "ring not withdrawn");
+                return;
+            }
+        };
+        let path = format!("/s/{server}/c/{channel}");
+        let at = chrono::Utc::now();
+        let sent = close_shown(&state, &push, held, &path, channel, ring, at).await;
+        debug!(channel_id = %channel, sent, "ring withdrawn");
+    });
 }

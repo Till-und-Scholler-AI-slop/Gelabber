@@ -2,6 +2,8 @@
 #ifndef GELABBER_LOCAL_VIDEO_SOURCE_H
 #define GELABBER_LOCAL_VIDEO_SOURCE_H
 
+#include "background_filter.h"
+
 #include <api/scoped_refptr.h>
 #include <media/base/adapted_video_track_source.h>
 
@@ -99,6 +101,9 @@ namespace gelabber
 		int width{ 1280 };
 		int height{ 720 };
 		int fps{ 30 };
+		// Empty: none. Else an effect's name for `backgroundFilter`.
+		std::string background;
+		std::optional<BackgroundFilterApi> backgroundFilter;
 	};
 
 	// Cameras the platform's capture module sees.

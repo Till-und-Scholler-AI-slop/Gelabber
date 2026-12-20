@@ -11,6 +11,7 @@ mod operator;
 mod outgoing;
 mod presence;
 mod requests;
+mod rings;
 mod shared;
 mod voice;
 
@@ -25,6 +26,7 @@ pub use outgoing::{
 };
 pub use presence::{MemberGroup, MemberHeading};
 pub use requests::{RequestArrival, RequestKind};
+pub use rings::{OpenRing, RING_FOR, Ring};
 pub use shared::{SharedList, SharedRead};
 
 use std::collections::HashMap;
@@ -103,7 +105,7 @@ pub struct View {
 pub fn failure_text(op: &str) -> Option<&'static str> {
     let kind = op.split_once(':').map_or(op, |(kind, _)| kind);
     Some(match kind {
-        "server_update" | "member_permissions" | "default_notify_level" => {
+        "server_update" | "member_permissions" | "default_notify_level" | "afk" => {
             servers::error_server_not_saved()
         }
         "delete_server" => servers::error_server_not_deleted(),
@@ -190,6 +192,41 @@ pub struct VoiceOccupant {
     pub moderator_muted: bool,
     /// Deafened for everyone by a moderator (GEL-145).
     pub moderator_deafened: bool,
+    pub camera: bool,
+    /// Their seat in the room view, from 0 (GEL-205).
+    pub seat: Option<u8>,
+}
+
+/// The call in an occupied voice channel (GEL-162).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VoiceCall {
+    /// When it began, on the server's clock (ms); `None` when the server
+    /// does not know.
+    pub since: Option<i64>,
+    /// The same moment on this device's clock, fixed when the call was first
+    /// heard of, so the duration runs evenly.
+    pub started_at: Option<Timestamp>,
+    pub status: Option<String>,
+}
+
+/// What the user may do with the status of a voice channel (GEL-162).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StatusRights {
+    pub set: bool,
+    pub clear: bool,
+}
+
+/// How full a voice channel with a user limit is (GEL-158).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Occupancy {
+    pub people: usize,
+    pub limit: u8,
+}
+
+impl Occupancy {
+    pub fn is_full(self) -> bool {
+        self.people >= usize::from(self.limit)
+    }
 }
 
 /// Names in one line of a rail tooltip; the others are counted ("+2")
@@ -450,6 +487,9 @@ pub struct State {
     /// (`sig t:"w"`). Per channel, as the web keeps it: the gateway sends
     /// each room's set, and one person's seats can sit in two rooms.
     pub watches: HashMap<Uuid, HashMap<Uuid, HashMap<Uuid, Vec<Uuid>>>>,
+    /// server → occupied voice channel → its call. A v0.24 server sends none
+    /// and has no entry (remove in v0.26).
+    pub calls: HashMap<Uuid, HashMap<Uuid, VoiceCall>>,
     pub voice_self: VoiceSelf,
     /// The account took its call to another device (`vm`, GEL-304) since
     /// its data loaded: a call a start would join again stays left.
@@ -566,6 +606,9 @@ pub struct State {
     /// The due reminders of saved messages (`bm` with `n`, GEL-120), as
     /// `reactions_arrived`.
     pub reminders_arrived: Arrivals<ReminderNotice>,
+    /// The rings into voice channels (`rg`, GEL-202), as
+    /// [`State::open_rings`] reads them.
+    pub(crate) rings: Vec<Ring>,
     /// Bumped by every `oc` and every recovery after a (re)connect: the
     /// operator counts on screen read themselves again (GEL-172).
     pub operator_changes: u64,
@@ -1138,6 +1181,7 @@ impl State {
         self.voice.remove(&server);
         self.live.remove(&server);
         self.watches.remove(&server);
+        self.calls.remove(&server);
         if self.view.server == Some(server) {
             self.view = View::default();
         }

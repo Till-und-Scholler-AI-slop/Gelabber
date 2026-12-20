@@ -79,9 +79,9 @@ describe("stream settings form", () => {
       expect(html).toContain(
         `<label for="${id}" class="media-row-label">${name}</label>`,
       );
-    // The others' mute cues have a switch beside the call sounds'.
+    // Under the call sounds' switch and volume, a switch per group.
     expect(html).toMatch(
-      /id="call-sounds"[\s\S]*Töne, wenn andere sich stumm schalten[\s\S]*id="other-mute-sounds"[\s\S]*id="call-sound-volume"/,
+      /id="call-sounds"[\s\S]*id="call-sound-volume"[\s\S]*Kommen und Gehen[\s\S]*id="call-sounds-presence"[\s\S]*Andere schalten stumm[\s\S]*id="call-sounds-otherMute"/,
     );
     // The economy mode limits uploads; it sits with the video upload only.
     expect(html).not.toContain('id="economy-mode"');

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { useLocale } from "../i18n/locale.ts";
 
+import { ALL_CALL_SOUND_GROUPS } from "./callSoundGroups.ts";
 import { pushToTalkKeyLabel } from "./pushToTalk.ts";
 import {
   DEFAULT_MEDIA_SETTINGS,
@@ -39,6 +40,7 @@ import {
   GATE_THRESHOLD_MIN,
   noteStreamProfileApply,
   playbackSliderFill,
+  resetAudioVideoSettings,
   type MediaSettings,
 } from "./settings.ts";
 afterEach(resetMediaSettingsForTests);
@@ -69,6 +71,18 @@ describe("capture and explicit bandwidth preferences", () => {
     expect(clampVideoUploadLimit(-1)).toBe(0);
     useMediaSettings.getState().patch({ economyMode: false });
     expect(audioBitrate()).toBeNull();
+  });
+  it("sends at the channel's audio quality, below it in economy mode, and original sound as ever (GEL-158)", () => {
+    const { patch } = useMediaSettings.getState();
+    const caps = () =>
+      (["standard", "high", "music"] as const).map((quality) =>
+        audioBitrate(useMediaSettings.getState(), quality),
+      );
+    expect(caps()).toEqual([null, 192_000, 256_000]);
+    patch({ processingMode: "original" });
+    expect(caps()).toEqual([null, null, null]);
+    patch({ economyMode: true });
+    expect(caps()).toEqual([64_000, 64_000, 64_000]);
   });
   it("reads the custom upload limit field only once it holds a limit", () => {
     // Half-typed: kept as text, the stored limit and its mode stay.
@@ -167,8 +181,8 @@ describe("capture and explicit bandwidth preferences", () => {
       economyMode: false,
       cameraProfile: "2160p60",
       screenProfile: "detail",
-      // Saved before it existed: the others' mute cues are on.
-      otherMuteSounds: true,
+      // Saved before they existed: every group of call sounds is on.
+      callSoundGroups: ALL_CALL_SOUND_GROUPS,
     });
     expect(audioBitrate()).toBeNull();
     expect(videoSendBudget(useMediaSettings.getState())).toBeNull();
@@ -329,7 +343,7 @@ describe("capture and explicit bandwidth preferences", () => {
       sourceAudioVolume: 0.35,
       callSounds: false,
       callSoundVolume: 2,
-      otherMuteSounds: false,
+      callSoundGroups: { ...ALL_CALL_SOUND_GROUPS, otherMute: false },
     });
     const storage = useMediaSettings.persist.getOptions().storage!;
     const saved = await storage.getItem("gelabber.media");
@@ -343,7 +357,7 @@ describe("capture and explicit bandwidth preferences", () => {
       sourceAudioVolume: 0.35,
       callSounds: false,
       callSoundVolume: 1,
-      otherMuteSounds: false,
+      callSoundGroups: { ...ALL_CALL_SOUND_GROUPS, otherMute: false },
     });
     expect(DEFAULT_MEDIA_SETTINGS.outputVolume).toBe(1);
     expect(clampGain(5)).toBe(2);
@@ -588,7 +602,12 @@ describe("every setting on its own", () => {
     sourceAudioApp: "player",
     sourceAudioVolume: 0.5,
     sourceAudioMuted: true,
+    spatialAudio: true,
     liveFloat: false,
+    cameraBackground: "sea",
+    cameraPreview: false,
+    hideOwnPicture: true,
+    onlyWithPicture: true,
     quality: "high",
     processingMode: "browser",
     economyMode: true,
@@ -596,9 +615,11 @@ describe("every setting on its own", () => {
     screenProfile: "detail",
     screenMode: "sharp",
     videoUploadLimit: 5_000_000,
+    videoEncoder: "software",
+    preferredCodec: "h264",
     callSounds: false,
     callSoundVolume: 0.8,
-    otherMuteSounds: false,
+    callSoundGroups: { ...ALL_CALL_SOUND_GROUPS, presence: false, ptt: false },
     messageToasts: false,
     voiceChatPreview: false,
     desktopNotify: true,
@@ -633,6 +654,58 @@ describe("every setting on its own", () => {
       }
   });
 
+  it("resets audio and video, and keeps devices, the camera background, push-to-talk, the stage and notifications", () => {
+    useMediaSettings.getState().patch(CHOSEN);
+    resetAudioVideoSettings();
+    const {
+      audioInputId,
+      audioOutputId,
+      videoInputId,
+      cameraBackground,
+      hideOwnPicture,
+      onlyWithPicture,
+      sourceAudioApp,
+      voiceInput,
+      pttKey,
+      pttKeyLabel,
+      pttReleaseDelay,
+      joinMuted,
+      joinDeafened,
+      messageToasts,
+      voiceChatPreview,
+      desktopNotify,
+      messageSound,
+      openConversationSound,
+      unreadDot,
+      pushEnabled,
+      pushKinds,
+    } = CHOSEN;
+    expect(settingsOf(useMediaSettings.getState())).toEqual({
+      ...DEFAULT_MEDIA_SETTINGS,
+      audioInputId,
+      audioOutputId,
+      videoInputId,
+      cameraBackground,
+      hideOwnPicture,
+      onlyWithPicture,
+      sourceAudioApp,
+      voiceInput,
+      pttKey,
+      pttKeyLabel,
+      pttReleaseDelay,
+      joinMuted,
+      joinDeafened,
+      messageToasts,
+      voiceChatPreview,
+      desktopNotify,
+      messageSound,
+      openConversationSound,
+      unreadDot,
+      pushEnabled,
+      pushKinds,
+    });
+  });
+
   it("remembers every choice, and every default, across a reload", async () => {
     expect(await reload()).toEqual(DEFAULT_MEDIA_SETTINGS);
     useMediaSettings.getState().patch(CHOSEN);
@@ -644,12 +717,32 @@ describe("every setting on its own", () => {
     await useMediaSettings.persist.rehydrate();
     expect(useMediaSettings.getState()).toMatchObject({
       callSounds: true,
-      otherMuteSounds: true,
+      callSoundGroups: ALL_CALL_SOUND_GROUPS,
       messageSound: true,
       videoUploadLimit: 0,
       sourceAudioApp: "",
       pttKey: "",
     });
+  });
+
+  it("keeps what v0.24 stored about the call sounds (GEL-175)", async () => {
+    await storage().setItem("gelabber.media", {
+      state: {
+        callSounds: false,
+        callSoundVolume: 0.6,
+        otherMuteSounds: false,
+      } as never,
+    });
+    const kept = {
+      callSounds: false,
+      callSoundVolume: 0.6,
+      callSoundGroups: { ...ALL_CALL_SOUND_GROUPS, otherMute: false },
+    };
+    await useMediaSettings.persist.rehydrate();
+    expect(useMediaSettings.getState()).toMatchObject(kept);
+    // And after the next change has saved them in the new form.
+    useMediaSettings.getState().patch({ liveFloat: false });
+    expect(await reload()).toMatchObject(kept);
   });
 
   it("keeps the browser's filters for a saved filter that was only partly off", async () => {

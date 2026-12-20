@@ -107,6 +107,7 @@ crate::strings! {
     row_menu_edit_category = "Kategorie bearbeiten" | "Edit category";
     row_menu_edit_channel = "Kanal bearbeiten" | "Edit channel";
     row_menu_join = "Beitreten" | "Join";
+    row_menu_open_channel = "Kanal öffnen" | "Open channel";
 
     /// The inbox (GEL-221): the account's mentions and its unread
     /// conversations across servers and DMs.
@@ -229,6 +230,8 @@ crate::strings! {
     channels_delete_category_message = "Die Kanäle darin bleiben erhalten." | "The channels in it stay.";
     channels_delete_category_confirm = "Kategorie löschen" | "Delete category";
 
+    participant_crowd_fold = "Als Avatare anzeigen" | "Show as avatars";
+    participant_crowd_open = "Alle mit Namen anzeigen" | "Show everyone by name";
     participant_deafened = "taub" | "deafened";
     participant_muted = "stumm" | "muted";
     participant_own_profile = "Dein Profil" | "Your profile";
@@ -236,6 +239,8 @@ crate::strings! {
     participant_speaking = "spricht" | "speaking";
 
     channel_draft = "Entwurf" | "Draft";
+    /// A voice channel at its user limit (GEL-158).
+    channel_full = "Voll" | "Full";
 
     rail_add_server = "Server hinzufügen" | "Add server";
     rail_dms = "Direktnachrichten" | "Direct messages";
@@ -459,6 +464,22 @@ pub fn category_create_channel_label(name: &str) -> String {
     }
 }
 
+/// How full a voice channel with a user limit is, read out (GEL-158).
+pub fn channel_seats(people: usize, limit: u8) -> String {
+    match get() {
+        Locale::De => format!("{people} von {limit} Plätzen belegt"),
+        Locale::En => format!("{people} of {limit} places taken"),
+    }
+}
+
+/// [`channel_seats`] once nobody else fits in.
+pub fn channel_seats_full(people: usize, limit: u8) -> String {
+    match get() {
+        Locale::De => format!("Voll, {people} von {limit} Plätzen belegt"),
+        Locale::En => format!("Full, {people} of {limit} places taken"),
+    }
+}
+
 /// The voice room you sit in: "{name} · verbunden".
 pub fn channel_connected(name: &str) -> String {
     match get() {
@@ -606,7 +627,21 @@ pub fn rail_call_people_more(names: &str, count: u64) -> String {
     format!("{names} +{count}")
 }
 
-/// The people in [`rail_call`] while none of their names is known.
+/// How many of a voice channel's people speak, in the name of its row of
+/// avatars.
+pub fn participant_crowd_speaking(count: u64) -> String {
+    match get() {
+        Locale::De => plural(
+            count,
+            format!("{count} spricht"),
+            format!("{count} sprechen"),
+        ),
+        Locale::En => format!("{count} speaking"),
+    }
+}
+
+/// The people in [`rail_call`] while none of their names is known, and in a
+/// voice channel's row of avatars.
 pub fn rail_call_count(count: u64) -> String {
     match get() {
         Locale::De => plural(

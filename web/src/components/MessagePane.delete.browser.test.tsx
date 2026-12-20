@@ -12,6 +12,7 @@ vi.mock("../blocks/queries.ts", async (importOriginal) => ({
 }));
 
 import { useSession } from "../auth/store.ts";
+import type { ReadState } from "../messages/readState.ts";
 import type { Attachment, Message } from "../messages/types.ts";
 import { useConfirm } from "./confirm.ts";
 import { ConfirmHost } from "./ConfirmHost.tsx";
@@ -20,12 +21,30 @@ import { MessagePane } from "./MessagePane.tsx";
 import "./chat.css";
 
 const BEA = "0197f1c2-3a4b-7c5d-8e6f-0123456789ab";
+/** Not a text file: the preview of one loads after the message is drawn and
+ * moves it away from the pointer (GEL-681). */
 const file = (id: string, filename: string): Attachment => ({
   id,
   filename,
-  content_type: "text/plain",
+  content_type: "application/pdf",
   size: 2048,
 });
+
+/** The answer to "mark as read", 600 ms after the pane opened. Any other one
+ * puts a notice over the chat, which moves the message away from the pointer
+ * and hides its buttons (GEL-681). */
+const read: ReadState = {
+  channel_id: "c1",
+  server_id: "s1",
+  read_message_id: "m1",
+  read_at: "2025-11-27T08:00:00Z",
+  read_order: 1,
+  membership_at: "2025-11-01T00:00:00Z",
+  latest_order: 1,
+  unread_count: 0,
+  mention_count: 0,
+  suppress_everyone: false,
+};
 
 let history: Message[] = [];
 let requests: { method: string; path: string; body: unknown }[] = [];
@@ -94,6 +113,7 @@ beforeEach(() => {
         }));
         return json(history[0]);
       }
+      if (path === "/api/channels/c1/read") return json(read);
       return json(
         path === "/api/channels/c1/messages"
           ? { messages: history, has_more: false }
@@ -179,8 +199,8 @@ it("asks to delete a message saved without text, and goes back to the editor", a
 it("shows which message goes: author, time, first lines and files", async () => {
   await renderPane(
     mine(`**Eins** für <@${BEA}>\n\nzwei ||geheim||\ndrei\nvier`, [
-      file("a1", "plan.txt"),
-      file("a2", "liste.txt"),
+      file("a1", "plan.pdf"),
+      file("a2", "liste.pdf"),
     ]),
   );
   await press("Weitere Aktionen");
@@ -214,23 +234,23 @@ it("shows which message goes: author, time, first lines and files", async () => 
 
 it("takes one attachment off on save, and puts it back before", async () => {
   await renderPane(
-    mine("Pläne", [file("a1", "falsch.txt"), file("a2", "richtig.txt")]),
+    mine("Pläne", [file("a1", "falsch.pdf"), file("a2", "richtig.pdf")]),
   );
   await openEditor();
   const files = page.getByRole("list", { name: "Anhänge" });
   await userEvent.click(
-    files.getByRole("button", { name: "richtig.txt entfernen" }),
+    files.getByRole("button", { name: "richtig.pdf entfernen" }),
   );
   await userEvent.click(
-    files.getByRole("button", { name: "richtig.txt behalten" }),
+    files.getByRole("button", { name: "richtig.pdf behalten" }),
   );
   await userEvent.click(
-    files.getByRole("button", { name: "falsch.txt entfernen" }),
+    files.getByRole("button", { name: "falsch.pdf entfernen" }),
   );
   await expect
     .element(files.getByText("Wird beim Speichern entfernt"))
     .toBeVisible();
-  expect(files.getByText("falsch.txt").element().tagName).toBe("S");
+  expect(files.getByText("falsch.pdf").element().tagName).toBe("S");
   expect(requests).toEqual([]);
 
   await userEvent.click(page.getByRole("button", { name: "Speichern" }));
@@ -243,27 +263,27 @@ it("takes one attachment off on save, and puts it back before", async () => {
       },
     ]),
   );
-  await expect.element(page.getByText("falsch.txt")).not.toBeInTheDocument();
-  await expect.element(page.getByText("richtig.txt")).toBeVisible();
+  await expect.element(page.getByText("falsch.pdf")).not.toBeInTheDocument();
+  await expect.element(page.getByText("richtig.pdf")).toBeVisible();
 });
 
 it("marks a file as a spoiler, and one no more (GEL-112)", async () => {
   await renderPane(
     mine("Pläne", [
-      file("a1", "ende.txt"),
-      { ...file("a2", "alt.txt"), spoiler: true },
-      file("a3", "offen.txt"),
+      file("a1", "ende.pdf"),
+      { ...file("a2", "alt.pdf"), spoiler: true },
+      file("a3", "offen.pdf"),
     ]),
   );
   await openEditor();
   const mark = (name: string) =>
     page.getByRole("checkbox", { name: `Als Spoiler markieren: ${name}` });
-  await expect.element(mark("alt.txt")).toBeChecked();
-  await mark("ende.txt").click();
-  await mark("alt.txt").click();
+  await expect.element(mark("alt.pdf")).toBeChecked();
+  await mark("ende.pdf").click();
+  await mark("alt.pdf").click();
   // Back to what it was: nothing to save about it.
-  await mark("offen.txt").click();
-  await mark("offen.txt").click();
+  await mark("offen.pdf").click();
+  await mark("offen.pdf").click();
   await userEvent.click(page.getByRole("button", { name: "Speichern" }));
   await vi.waitFor(() =>
     expect(requests).toEqual([
@@ -280,23 +300,23 @@ it("marks a file as a spoiler, and one no more (GEL-112)", async () => {
 });
 
 it("forgets the removal with „Abbrechen“", async () => {
-  await renderPane(mine("Pläne", [file("a1", "falsch.txt")]));
+  await renderPane(mine("Pläne", [file("a1", "falsch.pdf")]));
   await openEditor();
   await userEvent.click(
-    page.getByRole("button", { name: "falsch.txt entfernen" }),
+    page.getByRole("button", { name: "falsch.pdf entfernen" }),
   );
   await userEvent.click(page.getByRole("button", { name: "Abbrechen" }));
   await openEditor();
   await expect
-    .element(page.getByRole("button", { name: "falsch.txt entfernen" }))
+    .element(page.getByRole("button", { name: "falsch.pdf entfernen" }))
     .toBeVisible();
 });
 
 it("asks to delete once the last attachment and the text are gone", async () => {
-  await renderPane(mine("", [file("a1", "falsch.txt")]));
+  await renderPane(mine("", [file("a1", "falsch.pdf")]));
   await openEditor();
   await userEvent.click(
-    page.getByRole("button", { name: "falsch.txt entfernen" }),
+    page.getByRole("button", { name: "falsch.pdf entfernen" }),
   );
   await userEvent.click(page.getByRole("button", { name: "Speichern" }));
   await expect.element(question()).toMatchTextContent(/1 Anhang/);

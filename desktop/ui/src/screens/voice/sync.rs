@@ -3,7 +3,7 @@
 //! (GEL-84), the call's messages as error toasts (`onError:
 //! notifyError`), and no call after signing out.
 
-use gelabber_call::{Call, CallSettings, ProcessingMode};
+use gelabber_call::{Call, CallSettings, MicTestPhase, ProcessingMode};
 
 use crate::screens::settings::prefs::{self, Prefs};
 use crate::toasts::Toasts;
@@ -19,19 +19,22 @@ pub fn settings(p: &Prefs) -> CallSettings {
         input: p.audio_input_id.clone(),
         output: p.audio_output_id.clone(),
         camera: p.video_input_id.clone(),
+        camera_background: p.camera_background.clone(),
         output_volume: p.output_volume,
         stream_volume: p.source_audio_volume,
         stream_muted: p.source_audio_muted,
+        spatial_audio: p.spatial_audio,
         camera_profile: p.camera_profile.clone(),
         screen_profile: p.screen_profile.clone(),
         keep_text_sharp: p.screen_mode == "sharp",
         economy_mode: p.economy_mode,
         video_upload_limit: p.video_upload_limit,
+        video: p.video,
         source_audio_app: p.source_audio_app.clone(),
         share_source_audio: p.source_audio_share != "off",
         call_sounds: p.call_sounds,
         call_sound_volume: p.call_sound_volume,
-        other_mute_sounds: p.other_mute_sounds,
+        call_sound_groups: p.call_sound_groups,
         message_sound: p.message_sound,
         // Without a key push-to-talk keeps the microphone closed, as on the web.
         push_to_talk: p.voice_input == "ptt",
@@ -53,8 +56,28 @@ pub fn sync(ctx: &egui::Context, call: &Call, toasts: &mut Toasts, signed_in: bo
     for text in call.take_notices() {
         toasts.error(text);
     }
-    if !signed_in && call.with_state(|s| s.channel.is_some()) {
-        call.leave();
+    if let Some(problem) = call.take_camera_off_for_background() {
+        toasts.camera_off_for_background(problem);
+    }
+    if !signed_in {
+        if call.with_state(|s| s.channel.is_some()) {
+            call.leave();
+        }
+        // The dialogs that end these are drawn only while signed in.
+        if call.mic_test().phase != MicTestPhase::Idle {
+            call.stop_mic_test();
+        }
+        call.preview_camera(false);
+    }
+}
+
+/// The camera again, without the background effect that took it off air
+/// (GEL-184). The call follows the setting before the camera opens.
+pub fn camera_without_background(ctx: &egui::Context, call: &Call) {
+    prefs::update(ctx, |p| p.camera_background = "off".into());
+    call.set_settings(settings(&prefs::get(ctx)));
+    if call.with_state(|s| s.channel.is_some() && !s.camera) {
+        call.set_camera(true);
     }
 }
 

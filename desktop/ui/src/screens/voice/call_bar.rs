@@ -324,7 +324,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             None,
         );
         if camera.clicked() {
-            app.call.set_camera(!state.camera);
+            super::camera_preview::press(ui.ctx(), app.call);
         }
     }
     // Closed, the headset says "Taub" and the microphone "Stumm" beside
@@ -407,12 +407,9 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
     } else if !state.rights.speak {
         // One who may not speak listens (GEL-84): the microphone stays
         // closed, and its control says why: the server's flag, or the
-        // channel's "Sprechen" list (GEL-92).
-        let why = if state.rights.speak_limited {
-            texts::controls_speak_only_roles(&only_roles(app, server, channel))
-        } else {
-            texts::controls_speak_not_allowed().to_owned()
-        };
+        // channel's "Sprechen" list (GEL-92), or that it is the AFK
+        // channel (GEL-198).
+        let why = speak_hint(app, server, channel);
         control(
             ui,
             &mut x,
@@ -423,6 +420,21 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
             Tone::Locked,
             texts::controls_mute(),
             &why,
+            None,
+        );
+        release_window(ui.ctx(), app.call);
+    } else if state.test_muted {
+        // The microphone test mutes the call while it runs (GEL-170).
+        control(
+            ui,
+            &mut x,
+            cy,
+            Icon::MicOff,
+            (!narrow).then_some(texts::controls_muted()),
+            false,
+            Tone::Locked,
+            texts::controls_mute(),
+            texts::controls_test_muted(),
             None,
         );
         release_window(ui.ctx(), app.call);
@@ -1110,19 +1122,24 @@ fn settings_arrow(
     rect
 }
 
-/// The roles that speak in the call's channel, for the locked
-/// microphone's hint (GEL-92). The running call's own, as the API sent
-/// it: a preview of the server (GEL-110) leaves the call as it is.
-fn only_roles(app: &AppCtx, server: Uuid, channel: Uuid) -> Vec<String> {
+/// Why the microphone is locked in the call's channel. The server is read
+/// as the API sent it: a preview of it (GEL-110) leaves the call as it is.
+fn speak_hint(app: &AppCtx, server: Uuid, channel: Uuid) -> String {
+    use gelabber_client::{Permission, Talk};
     app.client
         .with_state(|s| {
-            let me = s.me()?.id;
-            match s.raw_detail(server)?.talks_in(channel, me) {
-                gelabber_client::Talk::Only(roles) => Some(roles),
-                gelabber_client::Talk::Yes => None,
+            if s.is_afk_channel(server, channel) {
+                return Some(texts::controls_afk_channel().to_owned());
+            }
+            let detail = s.raw_detail(server)?;
+            match detail.talks_in(channel, s.me()?.id) {
+                Talk::Only(roles) if detail.server.can(Permission::Speak) => {
+                    Some(texts::controls_speak_only_roles(&roles))
+                }
+                _ => None,
             }
         })
-        .unwrap_or_default()
+        .unwrap_or_else(|| texts::controls_speak_not_allowed().to_owned())
 }
 
 /// A `.voice-control-compact` button ending at `*x`; moves `*x` left.

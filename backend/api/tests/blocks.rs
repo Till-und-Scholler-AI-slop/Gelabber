@@ -481,7 +481,10 @@ fn undescribed(message: &Value) -> bool {
 /// keeps what they saw, also after an unblock.
 #[sqlx::test]
 async fn an_edit_of_a_seen_message_stays_the_senders(pool: PgPool) {
-    let mut w = world(common::state(pool)).await;
+    let mut state = common::state(pool);
+    // Its thumbnails would change the photo between two reads.
+    state.workers.pictures = None;
+    let mut w = world(state).await;
     let ada = w.ada.user_id().to_owned();
     let bob = w.bob.user_id().to_owned();
     w.ada.befriend(&bob).await;
@@ -607,9 +610,8 @@ async fn an_edit_of_a_seen_message_stays_the_senders(pool: PgPool) {
         assert!(message["edited_at"].is_string(), "{message}");
     }
     // Dropping only his own alt text changes nothing she reads, and sends
-    // her no event: her copy does not take its revision. (Hers may still
-    // move by the picture's own processing, which runs on its own time.)
-    let mut photo_before = read(&mut w.ada, &dm, &photo).await;
+    // her no event: her copy does not take its revision.
+    let photo_before = read(&mut w.ada, &dm, &photo).await;
     let dropped = edit(
         &mut w.bob,
         &photo,
@@ -619,12 +621,8 @@ async fn an_edit_of_a_seen_message_stays_the_senders(pool: PgPool) {
     assert_eq!(dropped.status, StatusCode::OK, "{}", dropped.body);
     assert!(undescribed(&dropped.body), "{}", dropped.body);
     assert!(undescribed(&read(&mut w.bob, &dm, &photo).await));
-    let mut photo_after = read(&mut w.ada, &dm, &photo).await;
-    assert_ne!(photo_after["revision"], dropped.body["revision"]);
-    for photo in [&mut photo_before, &mut photo_after] {
-        photo.as_object_mut().unwrap().remove("revision");
-    }
-    assert_eq!(photo_after, photo_before);
+    assert_ne!(photo_before["revision"], dropped.body["revision"]);
+    assert_eq!(read(&mut w.ada, &dm, &photo).await, photo_before);
     let open = edit(&mut w.bob, &seen, json!({ "content": "für alle" })).await;
     assert_eq!(open.status, StatusCode::OK, "{}", open.body);
     for client in [&mut w.ada, &mut w.bob] {

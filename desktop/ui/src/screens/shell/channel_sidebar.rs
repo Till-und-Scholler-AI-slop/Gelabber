@@ -4,15 +4,19 @@
 //! each voice room.
 
 use egui::{Color32, Id, Rect, Stroke, StrokeKind, Ui, Vec2, pos2};
-use gelabber_client::{Category, Channel, ChannelKind, Permission, SettingScope, VoiceOccupant};
+use gelabber_client::{
+    Category, Channel, ChannelKind, Occupancy, Permission, SettingScope, VoiceOccupant,
+};
 use gelabber_i18n::{servers, shell};
 use uuid::Uuid;
 
+use super::call_status;
 use super::common::{self, line, paint_mid};
 use super::overlays::notify;
 use super::row_menu::{self, Owner};
 use super::state;
 use super::unread_edges::{self, UnreadRow};
+use super::voice_crowd::{self, Crowd};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::voice::session;
@@ -26,15 +30,36 @@ enum Row {
     Category(Category),
     Empty,
     Channel(Channel),
-    Person(Uuid, VoiceOccupant, bool),
+    /// The status of a voice channel's call (GEL-162).
+    Status(Uuid, String),
+    Crowd(Crowd),
+    Person(Seat),
+}
+
+/// One person in a voice channel of the list.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Seat {
+    pub user: Uuid,
+    pub occupant: VoiceOccupant,
+    pub live: bool,
+}
+
+impl Seat {
+    pub(super) fn speaks(&self, app: &AppCtx) -> bool {
+        let o = &self.occupant;
+        app.call.with_state(|call| {
+            session::speaking(call, self.user, o.muted || o.moderator_muted, o.deafened)
+        })
+    }
 }
 
 impl Row {
     fn slot(&self) -> f32 {
         match self {
             Row::Section | Row::Category(_) => 34.0,
-            Row::Empty | Row::Person(..) => 28.0,
+            Row::Empty | Row::Crowd(_) | Row::Person(_) => 28.0,
             Row::Channel(_) => 36.0,
+            Row::Status(..) => 22.0,
         }
     }
 }
@@ -243,7 +268,7 @@ pub fn show(
     }
 
     // The list: rows from y 98, padding 0 8 12.
-    let rows = build_rows(app, &detail);
+    let rows = build_rows(ui.ctx(), app, &detail);
     let list = Rect::from_min_max(
         pos2(rect.left(), link.bottom() + 2.0),
         pos2(rect.right() - 1.0, rect.bottom()),
@@ -316,6 +341,7 @@ pub fn show(
             Row::Category(category) if can_manage => (0..2)
                 .map(|a| Id::unique(("category-action", category.id, a)))
                 .collect(),
+            Row::Crowd(crowd) => vec![voice_crowd::row_id(crowd.channel)],
             _ => continue,
         };
         nav_of[i] = Some(nav.len());
@@ -443,8 +469,14 @@ pub fn show(
                             keys,
                         );
                     }
-                    Row::Person(user, occupant, live) => {
-                        person_row(ui, app, &theme, slot, &detail, *user, occupant, *live);
+                    Row::Status(channel, status) => {
+                        call_status::sidebar_row(ui, slot, *channel, status);
+                    }
+                    Row::Crowd(crowd) => {
+                        voice_crowd::row(ui, app, &theme, slot, &detail, crowd, keys);
+                    }
+                    Row::Person(seat) => {
+                        person_row(ui, app, &theme, slot, &detail, seat);
                     }
                 }
             }
@@ -472,17 +504,49 @@ fn app_refresh(app: &AppCtx, server: Uuid) {
 }
 
 /// The rows of servers/rows.ts `sidebarRows`, each voice room followed by
-/// the people in it.
-fn build_rows(app: &AppCtx, detail: &gelabber_client::ServerDetail) -> Vec<Row> {
+/// the people in it: one row of avatars for a crowd the user did not unfold.
+fn build_rows(
+    ctx: &egui::Context,
+    app: &AppCtx,
+    detail: &gelabber_client::ServerDetail,
+) -> Vec<Row> {
     let server = detail.server.id;
     let call = app.call.state();
+    let always_names = crate::screens::settings::prefs::get(ctx).participant_names;
     let voice_of = |channel: Uuid| -> Vec<Row> {
-        app.client.with_state(|s| {
-            crate::screens::voice::session::occupants(s, &call, server, channel, true)
+        let seats: Vec<Seat> = app.client.with_state(|s| {
+            session::occupants(s, &call, server, channel, true)
                 .into_iter()
-                .map(|(user, o)| Row::Person(user, o, s.is_live(server, channel, user)))
+                .map(|(user, occupant)| Seat {
+                    user,
+                    occupant,
+                    live: s.is_live(server, channel, user),
+                })
                 .collect()
-        })
+        });
+        let status = app
+            .client
+            .with_state(|s| s.call(server, channel)?.status.clone())
+            .filter(|_| !seats.is_empty());
+        let mut rows: Vec<Row> = status
+            .map(|text| Row::Status(channel, text))
+            .into_iter()
+            .collect();
+        let people = seats.iter().copied().map(Row::Person);
+        if always_names || seats.len() <= voice_crowd::NAMED_MAX {
+            rows.extend(people);
+            return rows;
+        }
+        let open = voice_crowd::is_open(ctx, channel);
+        rows.push(Row::Crowd(Crowd {
+            channel,
+            seats: seats.clone(),
+            open,
+        }));
+        if open {
+            rows.extend(people);
+        }
+        rows
     };
     let mut rows = Vec::new();
     for item in listed(detail) {
@@ -587,9 +651,9 @@ fn caps(ui: &Ui, slot: Rect, label: &str, max: f32) {
 
 /// A row's part in its list's roving Tab stop.
 #[derive(Clone, Copy, Debug, Default)]
-struct RowKeys {
+pub(super) struct RowKeys {
     /// The item of this row that Tab reaches, when the row holds the stop.
-    stop: Option<usize>,
+    pub(super) stop: Option<usize>,
     /// Focus is inside the row: its actions show as on hover.
     within: bool,
 }
@@ -676,6 +740,23 @@ pub(super) fn offers_join(app: &AppCtx, server: Uuid, ch: &Channel) -> bool {
     )
 }
 
+/// Opens `channel`'s page as a click on its row: an unread voice row opens
+/// its chat with the page, as a toast of that chat does (design review
+/// F5); read, it opens the stage.
+fn open_page(ctx: &egui::Context, app: &mut AppCtx, server: Uuid, ch: &Channel, unread: bool) {
+    if ch.kind == ChannelKind::Voice && unread {
+        crate::screens::voice::chat::ask(ctx, ch.id);
+    }
+    app.nav.navigate(&format!("/s/{server}/c/{}", ch.id));
+}
+
+/// "Kanal öffnen" in the menu of `ch`'s row.
+pub(super) fn open_from_menu(ctx: &egui::Context, app: &mut AppCtx, server: Uuid, ch: &Channel) {
+    let now = app.client.http().server_now();
+    let badge = app.client.with_state(|s| s.channel_badge(ch.id, now));
+    open_page(ctx, app, server, ch, badge.count > 0 || badge.dot);
+}
+
 /// The link of `channel`'s row.
 fn row_link_id(channel: Uuid) -> Id {
     Id::unique(("channel-row", channel))
@@ -699,13 +780,16 @@ pub(super) fn focus_link_from_actions(ctx: &egui::Context, channel: Uuid) {
 struct Marks {
     mention: bool,
     live: bool,
+    /// How full a voice channel with a user limit is (GEL-158).
+    seats: bool,
     draft: bool,
     lock: bool,
 }
 
 /// `trailingMarks` (channelRowMarks.ts): two marks at most, in this order
 /// (design review F25, GEL-512). The unread "@" and the Live say what
-/// happens now, a draft is the user's own, the lock never changes.
+/// happens now, a draft is the user's own, the lock never changes. How full
+/// a voice channel is always shows and takes the room of one.
 fn trailing_marks(has: Marks) -> Marks {
     let mut room = 2;
     let mut take = |wanted: bool| {
@@ -717,10 +801,12 @@ fn trailing_marks(has: Marks) -> Marks {
     };
     let mention = take(has.mention);
     let live = take(has.live);
+    take(has.seats);
     let draft = take(has.draft);
     Marks {
         mention,
         live,
+        seats: has.seats,
         draft,
         lock: take(has.lock),
     }
@@ -748,8 +834,8 @@ fn channel_row(
     let stop = keys.stop == Some(0) || ui.memory(|m| m.has_focus(link_id));
     let response = common::click_stop(ui, row, link_id, stop);
     let voice = ch.kind == ChannelKind::Voice;
-    // Its menu: joining a voice channel for those who may, the
-    // notifications of its conversation for everyone, editing and deleting
+    // Its menu: joining a voice channel for those who may, opening it and
+    // the notifications of its conversation for everyone, editing and deleting
     // for those who manage channels. A voice channel's row shows what is
     // unread in its chat (GEL-211).
     if response.secondary_clicked() || row_menu::menu_key(ui, &response) {
@@ -762,7 +848,7 @@ fn channel_row(
     }
     let menu_open = row_menu::is_open_for(ui.ctx(), ch.id);
     let own = session::own_seat(app, server).map(|(c, _, _)| c);
-    let (badge, muted, bell, in_voice, live) = app.client.with_state(|s| {
+    let (badge, muted, bell, in_voice, live, occupancy) = app.client.with_state(|s| {
         let read = s.read.get(&ch.id);
         let muted = read.is_some_and(|r| r.is_muted(now));
         (
@@ -784,8 +870,10 @@ fn channel_row(
                 .get(&server)
                 .and_then(|l| l.get(&ch.id))
                 .is_some_and(|users| !users.is_empty()),
+            s.occupancy(server, ch.id).filter(|_| voice),
         )
     });
+    let full = occupancy.is_some_and(Occupancy::is_full);
     let hovered = response.hovered();
     let fill = if active {
         c.selected
@@ -844,8 +932,10 @@ fn channel_row(
     let marks = trailing_marks(Marks {
         mention: badge.count > 0,
         live: live && voice,
+        seats: occupancy.is_some(),
         draft,
-        lock: ch.limited,
+        // One lock a row: that of a full channel goes before.
+        lock: ch.limited && !full,
     });
     // The LIVE chip sits at the end of the link, the "@" of an unread
     // mention (a server channel counts nothing else) before it.
@@ -866,6 +956,28 @@ fn channel_row(
         let count = badge.count.min(i64::from(u32::MAX)) as u32;
         let r = mention_badge(&painter, ui, pos2(right, row.center().y + 9.0), count, None);
         name_right = r.left() - 10.0;
+    }
+    if let Some(Occupancy { people, limit }) = occupancy {
+        // `.channel-row-seats`: "3/5", behind a lock once the channel is full.
+        let count = Block::single(ui, &format!("{people}/{limit}"), text::META, c.muted);
+        let icon = if full { 12.0 + 4.0 } else { 0.0 };
+        let seats = Rect::from_min_max(
+            pos2(name_right - count.width() - icon, row.center().y - 8.0),
+            pos2(name_right, row.center().y + 8.0),
+        );
+        if full {
+            let at = pos2(seats.left(), row.center().y - 6.0);
+            icons::paint(&painter, Icon::Lock, at, 12.0, c.muted);
+        }
+        paint_mid(&painter, &count, seats.left() + icon, row.center().y);
+        let said = if full {
+            shell::channel_seats_full(people, limit)
+        } else {
+            shell::channel_seats(people, limit)
+        };
+        let mark = ui.interact(seats, link_id.with("seats"), egui::Sense::hover());
+        crate::widgets::announce(&mark, egui::Role::Label, &said);
+        name_right = seats.left() - 10.0;
     }
     if let Some(tip) = &bell {
         name_right = common::row_bell(ui, &painter, &response, tip, name_right) - 10.0;
@@ -926,10 +1038,20 @@ fn channel_row(
     let name = line(ui, &ch.name, style, name_color, name_right - name_left);
     paint_mid(&painter, &name, name_left, row.center().y);
     common::focus_visible(ui, &response, row, theme.radius.md);
-    if in_voice {
-        response
-            .clone()
-            .on_hover_text(shell::channel_connected(&ch.name));
+    let title: Vec<String> = [
+        in_voice.then(|| shell::channel_connected(&ch.name)),
+        full.then(|| shell::channel_full().to_owned()),
+        // Counts while it is read (GEL-162).
+        (voice && hovered)
+            .then(|| call_status::duration(ui.ctx(), app, server, ch.id))
+            .flatten()
+            .map(|time| gelabber_i18n::voice::call_duration_label(&time)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !title.is_empty() {
+        response.clone().on_hover_text(title.join(" · "));
     }
 
     if let Some(actions) = actions {
@@ -1029,29 +1151,27 @@ fn channel_row(
     // opened the page, and its second one goes to the page already open,
     // which is no navigation (`Nav::navigate`).
     if response.clicked() {
-        // An unread voice row opens its chat with the page, as a toast of
-        // that chat does (design review F5); read, it opens the stage.
-        if voice && unread && !response.double_clicked() {
-            crate::screens::voice::chat::ask(ui.ctx(), ch.id);
-        }
-        app.nav.navigate(&format!("/s/{server}/c/{}", ch.id));
+        let unread = unread && !response.double_clicked();
+        open_page(ui.ctx(), app, server, ch, unread);
     }
     if join && response.double_clicked() {
         session::join(ui.ctx(), app, server, ch.id);
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn person_row(
     ui: &mut Ui,
     app: &mut AppCtx,
     theme: &Theme,
     row: Rect,
     detail: &gelabber_client::ServerDetail,
-    user: Uuid,
-    occupant: &VoiceOccupant,
-    live: bool,
+    seat: &Seat,
 ) {
+    let Seat {
+        user,
+        occupant,
+        live,
+    } = *seat;
     let c = theme.c;
     let me = app.client.with_state(|s| s.me().map(|m| m.id));
     let member = detail.members.iter().find(|m| m.user_id == user);
@@ -1080,19 +1200,13 @@ fn person_row(
         pos2(row.left() + 36.0, row.center().y - 10.0),
         Vec2::splat(20.0),
     );
-    let speaking = app.call.with_state(|call| {
-        crate::screens::voice::session::speaking(
-            call,
-            user,
-            occupant.muted || occupant.moderator_muted,
-            occupant.deafened,
-        )
-    });
+    let speaking = seat.speaks(app);
     response.widget_info(|| {
         let label = participant_label(
             name,
             speaking,
             live,
+            occupant.camera,
             occupant.muted || occupant.moderator_muted,
             occupant.deafened || occupant.moderator_deafened,
         );
@@ -1115,6 +1229,9 @@ fn person_row(
     let mut marks: Vec<(Icon, f32, Color32)> = Vec::new();
     if live {
         marks.push((Icon::Live, 13.0, c.live_text));
+    }
+    if occupant.camera {
+        marks.push((Icon::Camera, 13.0, c.muted));
     }
     // A moderator's deafen and mute (GEL-145) as the person's own.
     if occupant.deafened || occupant.moderator_deafened {
@@ -1155,6 +1272,7 @@ fn participant_label(
     name: &str,
     speaking: bool,
     live: bool,
+    camera: bool,
     muted: bool,
     deafened: bool,
 ) -> String {
@@ -1169,6 +1287,7 @@ fn participant_label(
         Some(name),
         speaking.then_some(shell::participant_speaking()),
         live.then_some("Live"),
+        camera.then(gelabber_i18n::voice::room_camera_on),
         state,
     ]
     .into_iter()
@@ -1555,6 +1674,7 @@ mod tests {
         let all = Marks {
             mention: true,
             live: true,
+            seats: false,
             draft: true,
             lock: true,
         };
@@ -1585,6 +1705,20 @@ mod tests {
             ..Marks::default()
         };
         assert_eq!(trailing_marks(locked), locked);
+        // How full the channel is takes the room of one (GEL-158).
+        let limited = Marks {
+            seats: true,
+            draft: true,
+            lock: true,
+            ..Marks::default()
+        };
+        assert_eq!(
+            trailing_marks(limited),
+            Marks {
+                lock: false,
+                ..limited
+            }
+        );
     }
 
     /// Design review F6: a muted text channel is dimmed, a muted voice
@@ -1722,21 +1856,28 @@ mod tests {
     // who speaks, not only a green ring.
     #[test]
     fn participant_names_say_the_voice_state() {
-        assert_eq!(participant_label("Bob", false, false, false, false), "Bob");
         assert_eq!(
-            participant_label("Bob", true, false, false, false),
+            participant_label("Bob", false, false, false, false, false),
+            "Bob"
+        );
+        assert_eq!(
+            participant_label("Bob", true, false, false, false, false),
             "Bob, spricht"
         );
         assert_eq!(
-            participant_label("Bob", true, true, false, false),
+            participant_label("Bob", true, true, false, false, false),
             "Bob, spricht, Live"
         );
         assert_eq!(
-            participant_label("Bob", false, false, true, false),
-            "Bob, stumm"
+            participant_label("Bob", true, true, true, false, false),
+            "Bob, spricht, Live, Kamera an"
         );
         assert_eq!(
-            participant_label("Bob", false, true, true, true),
+            participant_label("Bob", false, false, true, true, false),
+            "Bob, Kamera an, stumm"
+        );
+        assert_eq!(
+            participant_label("Bob", false, true, false, true, true),
             "Bob, Live, taub"
         );
     }
@@ -1977,7 +2118,7 @@ mod tests {
     #[test]
     fn a_muted_or_silent_row_describes_its_bell() {
         use crate::app::testkit::{
-            ALLGEMEIN, FakeApi, HOME, Reply, SPIELE, launcher, wait_for_label, workspace,
+            ALLGEMEIN, FakeApi, HOME, Reply, SPIELE, launcher, wait_for, workspace,
         };
         use crate::platform::paths::testing::TempConfig;
         use egui_kittest::kittest::{NodeT, Queryable};
@@ -2008,18 +2149,19 @@ mod tests {
             _ => workspace(method, path),
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-        wait_for_label(&mut harness, "musik");
-        harness.run_steps(4);
-        let described = |label: &str| harness.get_by_label(label).accesskit_node().description();
-        assert_eq!(
-            described("musik").as_deref(),
-            Some("Stumm, bis du es aufhebst")
-        );
-        assert_eq!(
-            described("spiele").as_deref(),
-            Some("Benachrichtigungen: Nichts")
-        );
-        assert_eq!(described("allgemein"), None);
+        // Each bell comes with an answer of its own, after the rows.
+        for (row, bell) in [
+            ("musik", "Stumm, bis du es aufhebst"),
+            ("spiele", "Benachrichtigungen: Nichts"),
+        ] {
+            wait_for(&mut harness, &format!("{row}: {bell}"), |h| {
+                h.query_by_label(row)
+                    .is_some_and(|n| n.accesskit_node().description().as_deref() == Some(bell))
+            });
+        }
+        let allgemein = harness.get_by_role_and_label(egui::accesskit::Role::Link, "allgemein");
+        let allgemein = allgemein.accesskit_node();
+        assert_eq!(allgemein.description(), None);
         // The muted voice channel Wohnzimmer: its mute is its chat's, so
         // only musik says it.
         let muted_rows = harness
@@ -2058,6 +2200,50 @@ mod tests {
         assert_eq!(locks(&harness), 2);
     }
 
+    /// GEL-158: the row of a voice channel with a user limit counts the
+    /// people in it; once it is full, "Voll" is read out with the count.
+    #[test]
+    fn a_limited_voice_channel_shows_how_full_it_is() {
+        use crate::app::testkit::{
+            ALLGEMEIN, FakeApi, HOME, LENA, launcher, wait_for_label, workspace,
+        };
+        use crate::platform::paths::testing::TempConfig;
+        use egui_kittest::kittest::Queryable;
+        use serde_json::json;
+
+        const LOUNGE: &str = "00000000-0000-4000-8000-0000000000c2";
+        const MAX: &str = "00000000-0000-4000-8000-0000000000a9";
+        let _config = TempConfig::new("sidebar-user-limit");
+        let api = FakeApi::with_gateway(true, |method, path, _| {
+            let mut reply = workspace(method, path)?;
+            if (method, path) == ("GET", format!("/servers/{HOME}").as_str()) {
+                for ch in reply.body["channels"].as_array_mut().expect("channels") {
+                    if ch["id"] == LOUNGE {
+                        ch["user_limit"] = json!(2);
+                        ch["audio_quality"] = json!("standard");
+                    }
+                }
+            }
+            Some(reply)
+        });
+        let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
+        wait_for_label(&mut h, "0 von 2 Plätzen belegt");
+        let seats = |snap: serde_json::Value| {
+            api.gateway
+                .push(json!({"op": "sig", "t": "r", "s": HOME, "snap": snap}));
+        };
+        seats(json!([{"u": MAX, "c": LOUNGE}]));
+        wait_for_label(&mut h, "1 von 2 Plätzen belegt");
+        seats(json!([{"u": MAX, "c": LOUNGE}, {"u": LENA, "c": LOUNGE}]));
+        wait_for_label(&mut h, "Voll, 2 von 2 Plätzen belegt");
+        assert!(
+            h.get_by_label("Voll, 2 von 2 Plätzen belegt")
+                .rect()
+                .width()
+                > 0.0
+        );
+    }
+
     /// Design review F25 (GEL-512): spiele, limited to roles, with an
     /// unread mention and a draft, draws the "@" and the pencil after its
     /// name; its lock is not drawn but still read out.
@@ -2081,7 +2267,7 @@ mod tests {
             _ => workspace(method, path),
         });
         let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-        wait_for_label(&mut h, "musik");
+        wait_for_label(&mut h, "spiele, 1 ungelesene Benachrichtigung");
         let spiele: Uuid = SPIELE.parse().expect("an id");
         crate::screens::chat::restore_drafts(
             &h.ctx.clone(),
@@ -2126,12 +2312,9 @@ mod tests {
             _ => workspace(method, path),
         });
         let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-        wait_for_label(&mut h, "spiele");
-        let row = h
-            .query_all_by(|n| n.label().is_some_and(|l| l.starts_with("musik,")))
-            .next()
-            .expect("the musik row")
-            .rect();
+        let musik = "musik, 3 ungelesene Benachrichtigungen";
+        wait_for_label(&mut h, musik);
+        let row = h.get_by_label(musik).rect();
         h.hover_at(row.center());
         h.run_steps(3);
         // The owner's actions: edit, then the menu; their box starts 6 before.
@@ -2380,7 +2563,8 @@ mod tests {
                     .is_some()
             });
             let top = |label: &str| h.get_by_role_and_label(Role::MenuItem, label).rect().top();
-            assert!(top("Beitreten") < top("Kanal bearbeiten"));
+            assert!(top("Beitreten") < top("Kanal öffnen"));
+            assert!(top("Kanal öffnen") < top("Kanal bearbeiten"));
             assert!(top("Kanal bearbeiten") < top("Kanal löschen"));
 
             click_role(&mut h, Role::MenuItem, "Beitreten");
@@ -2404,10 +2588,11 @@ mod tests {
             let mut h = open(&api);
             hover_row(&mut h);
             assert!(h.query_by_label(JOIN).is_none());
-            // The menu is there for the notifications of the channel's chat
-            // (GEL-211), without the join.
+            // The menu is there to open the channel and for the
+            // notifications of its chat (GEL-211), without the join.
             click(&mut h, MORE);
             wait_for_label(&mut h, "Chat-Benachrichtigungen");
+            h.get_by_role_and_label(Role::MenuItem, "Kanal öffnen");
             assert!(h.query_by_label("Beitreten").is_none());
             h.key_press(egui::Key::Escape);
             h.run_steps(3);
@@ -2441,6 +2626,28 @@ mod tests {
             session::join_and_open(&ctx, &mut app, id(HOME), id(VOICE));
             assert_eq!(call.join_attempts(), 0);
             assert_eq!(app.nav.location().path, "/");
+        }
+
+        /// GEL-155: every member has the menu, from the keyboard too, and
+        /// "Kanal öffnen" there opens the page without joining.
+        #[test]
+        fn the_menu_key_opens_the_menu_that_opens_the_channel() {
+            let _config = TempConfig::new("sidebar-open-menu");
+            let api = FakeApi::start(true, as_member(&[]));
+            let mut h = open(&api);
+            h.ctx
+                .memory_mut(|m| m.request_focus(row_link_id(id(VOICE))));
+            h.run_steps(3);
+            h.key_press(egui::Key::Menu);
+            h.run_steps(3);
+            assert_eq!(focused_label(&h).as_deref(), Some("Kanal öffnen"));
+            let top = |label: &str| h.get_by_role_and_label(Role::MenuItem, label).rect().top();
+            assert!(top("Kanal öffnen") < top("Als gelesen markieren"));
+            assert!(top("Als gelesen markieren") < top("Link kopieren"));
+            h.key_press(egui::Key::Enter);
+            wait_for_path(&mut h, &page(VOICE));
+            wait_until_idle(&mut h);
+            assert_eq!(call(&mut h).join_attempts(), 0);
         }
 
         /// GEL-113: during her timeout Lena, who may join, is told until
@@ -2501,6 +2708,39 @@ mod tests {
             press_at(&mut h, at);
             press_at(&mut h, at);
             wait_for_label(&mut h, "Du kannst in 10 Minuten schreiben.");
+            wait_until_idle(&mut h);
+            assert_eq!(call(&mut h).join_attempts(), 0);
+        }
+
+        /// GEL-158: a full channel says so instead of joining.
+        #[test]
+        fn a_full_channel_refuses_the_join() {
+            use serde_json::json;
+            let _config = TempConfig::new("sidebar-join-full");
+            let api = FakeApi::with_gateway(true, |method, path, body| {
+                let mut reply = as_member(&["join_voice"])(method, path, body)?;
+                if path == format!("/servers/{HOME}") {
+                    for ch in reply.body["channels"].as_array_mut().expect("channels") {
+                        if ch["id"] == VOICE {
+                            ch["user_limit"] = json!(1);
+                        }
+                    }
+                }
+                Some(reply)
+            });
+            let mut h = open(&api);
+            api.gateway
+                .push(json!({"op": "sig", "t": "r", "s": HOME, "snap": [
+                    {"u": "00000000-0000-4000-8000-0000000000a9", "c": VOICE}
+                ]}));
+            wait_for_label(&mut h, "Voll, 1 von 1 Plätzen belegt");
+            let at = row(&h).center();
+            press_at(&mut h, at);
+            press_at(&mut h, at);
+            // On the page the first click opened, and as the join's answer.
+            crate::app::testkit::wait_until(&mut h, "both to say so", |h| {
+                h.query_all_by_label("Dieser Kanal ist voll.").count() == 2
+            });
             wait_until_idle(&mut h);
             assert_eq!(call(&mut h).join_attempts(), 0);
         }

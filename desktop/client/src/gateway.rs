@@ -906,7 +906,7 @@ async fn connect(http: Http) -> Result<Socket, Failure> {
     match tokio::time::timeout(Duration::from_secs(10), connect).await {
         Ok(Ok((socket, _))) => Ok(socket),
         Ok(Err(error)) => {
-            tracing::debug!(%error, "gateway connect failed");
+            tracing::debug!("gateway connect: {}", crate::http::ws_failure(&error));
             let failure = Failure::of(&error);
             if failure == Failure::Unauthenticated {
                 // The session ended (sign-out elsewhere): as a 401 on REST,
@@ -944,7 +944,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{ProfileUpdate, SigKind};
+    use crate::models::{ProfileUpdate, RemovalReason, SigKind};
 
     fn id(n: u128) -> Uuid {
         Uuid::from_u128(n)
@@ -1220,7 +1220,8 @@ mod tests {
             ServerFrame::VoiceRemoved {
                 s: id(1),
                 c: id(2),
-                to: None
+                to: None,
+                r: None,
             }
         );
         assert_eq!(serde_json::to_string(&f).unwrap(), out);
@@ -1231,10 +1232,19 @@ mod tests {
             ServerFrame::VoiceRemoved {
                 s: id(1),
                 c: id(2),
-                to: Some(id(3))
+                to: Some(id(3)),
+                r: None,
             }
         );
         assert_eq!(serde_json::to_string(&f).unwrap(), moved);
+        for (reason, r) in [("afk", RemovalReason::Afk), ("new", RemovalReason::Other)] {
+            let why = moved.replace('}', &format!(r#","r":"{reason}"}}"#));
+            let f: ServerFrame = serde_json::from_str(&why).unwrap();
+            let ServerFrame::VoiceRemoved { r: read, .. } = f else {
+                panic!("a removal");
+            };
+            assert_eq!(read, Some(r));
+        }
     }
 
     /// GEL-145: a moderator's mute and deafen as their own kinds, and on
@@ -1724,8 +1734,9 @@ mod tests {
             (
                 ClientFrame::Presence {
                     st: Some(crate::models::PresenceStatus::Idle),
+                    a: Some(false),
                 },
-                serde_json::json!({"op":"p","st":"i"}),
+                serde_json::json!({"op":"p","st":"i","a":false}),
             ),
             (
                 ClientFrame::Focus {
@@ -1752,6 +1763,7 @@ mod tests {
                     on: None,
                     o: None,
                     x: false,
+                    seat: None,
                 },
                 serde_json::json!({"op":"sig","t":"p","s":s,"c":c,"k":"sa"}),
             ),
@@ -1765,6 +1777,7 @@ mod tests {
                     on: None,
                     o: None,
                     x: true,
+                    seat: None,
                 },
                 serde_json::json!({"op":"sig","t":"j","s":s,"c":c,"x":true}),
             ),
@@ -1777,6 +1790,7 @@ mod tests {
                     on: None,
                     o: None,
                     x: false,
+                    seat: None,
                 },
                 serde_json::json!({"op":"sig","t":"j","s":s,"c":c}),
             ),

@@ -132,7 +132,9 @@ export const isServer: Check<Server> = (value): value is Server =>
   textOrNull(value.timeout_until) &&
   textOrNull(value.waiting_until) &&
   isJoinsPauseOrNull(value.joins_pause) &&
-  isServerLevel(value.default_notify_level);
+  isServerLevel(value.default_notify_level) &&
+  absentOr(value.afk_channel_id, textOrNull) &&
+  absentOr(value.afk_timeout_s, count);
 
 const isCategory: Check<Category> = (value): value is Category =>
   record(value) &&
@@ -157,7 +159,9 @@ export const isChannel: Check<Channel> = (value): value is Channel =>
   texts(value.role_ids) &&
   absentOr(value.member_ids, texts) &&
   absentOr(value.send_limited, flag) &&
-  absentOr(value.send_role_ids, texts);
+  absentOr(value.send_role_ids, texts) &&
+  absentOr(value.user_limit, (limit) => limit === null || count(limit)) &&
+  absentOr(value.audio_quality, text);
 
 export const isMember: Check<Member> = (value): value is Member =>
   record(value) &&

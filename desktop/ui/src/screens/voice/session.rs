@@ -102,19 +102,20 @@ impl Join {
     }
 }
 
-/// Every join the person asks for goes through here (`joinCall`,
-/// GEL-304): while the account sits in a call on another device, a
-/// question offers to move that call here, to join as well or not at all;
-/// otherwise the join starts. A rejoin nobody asked for (a start's, a new
-/// socket's) never asks. Whether the join goes on.
+/// Every join the person asks for goes through here (`joinCall`). It asks
+/// first when someone the person blocks is in the channel (GEL-155), then
+/// while the account sits in a call on another device (GEL-304): to move
+/// that call here, to join as well or not at all; otherwise the join
+/// starts. A rejoin nobody asked for (a start's, a new socket's) never
+/// asks. Whether the join goes on.
 pub fn ask(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
     !app.client.with_state(|s| s.previewing(join.server)) && offer(ctx, app, join)
 }
 
 /// [`ask`] without the preview's refusal. During one's own timeout
 /// (GEL-113) or waiting period (GEL-157) in the server it says until when
-/// instead of joining.
-fn offer(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
+/// instead of joining, and of a full channel (GEL-158) that it is. A "Trotzdem beitreten" comes back here.
+pub(super) fn offer(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
     let now = app.client.http().server_now();
     let hold = app.client.with_state(|s| {
         s.raw_server(join.server)
@@ -123,6 +124,27 @@ fn offer(ctx: &egui::Context, app: &mut AppCtx, join: Join) -> bool {
     if let Some(hold) = hold {
         app.toasts.error(crate::timeout::sentence(hold, now));
         return false;
+    }
+    // A full channel (GEL-158) says so; a running call stays where it is.
+    if app
+        .client
+        .with_state(|s| s.kept_out(join.server, join.channel))
+    {
+        app.toasts.error(gelabber_i18n::auth::error_channel_full());
+        return false;
+    }
+    let (account, blocked) = app.client.with_state(|s| {
+        (
+            s.me().map(|me| me.id),
+            s.blocked_inside(join.server, join.channel),
+        )
+    });
+    if let Some(account) = account
+        && blocked
+        && !super::dialogs::joined_anyway(ctx, account, join.channel)
+    {
+        super::dialogs::ask_blocked(ctx, account, join);
+        return true;
     }
     let here = app.call.with_state(joined);
     match app.client.with_state(|s| s.seat_elsewhere(here)) {
@@ -182,12 +204,15 @@ pub fn occupants(
     let mut out = s.voice_occupants(server, channel);
     if let Some(me) = me {
         if here {
+            let seat = out.iter().find(|(u, _)| *u == me).and_then(|(_, o)| o.seat);
             let own = VoiceOccupant {
                 channel_id: channel,
-                muted: call.muted,
+                muted: call.muted || call.test_muted,
                 deafened: call.deafened,
                 moderator_muted: call.moderator_muted,
                 moderator_deafened: call.moderator_deafened,
+                camera: call.camera,
+                seat,
             };
             match out.iter_mut().find(|(u, _)| *u == me) {
                 Some(entry) => entry.1 = own,
@@ -230,24 +255,31 @@ pub struct Person {
     pub moderate: bool,
     pub speaking: bool,
     pub live: bool,
+    /// Their camera runs, whether or not the stage has its picture.
     pub camera: bool,
+    /// And it is hidden here ("Kamera ausblenden", GEL-180).
+    pub camera_hidden: bool,
+    /// Their seat in the room view, from 0 (GEL-205).
+    pub seat: Option<u8>,
 }
 
 impl Person {
-    /// `Taub` / `Stumm` / `Spricht` / `Im Raum` + ` · Live` / ` · Kamera an`.
+    /// `Taub` / `Stumm` / `Spricht` / `Im Raum` + ` · Live` / ` · Kamera an`
+    /// + ` · Kamera ausgeblendet`.
     pub fn status(&self) -> String {
-        let state = self.state();
         let media = if self.live {
             Some(texts::live_badge())
-        } else if self.camera {
+        } else if self.camera && !self.camera_hidden {
             Some(texts::room_camera_on())
         } else {
             None
         };
-        match media {
-            Some(media) => format!("{state} · {media}"),
-            None => state.to_owned(),
-        }
+        let hidden = self.camera_hidden.then(texts::room_camera_hidden);
+        [Some(self.state()), media, hidden]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ")
     }
 }
 
@@ -323,9 +355,16 @@ pub struct Room {
     /// A preview of the server as a role runs (GEL-110): not `allowed`,
     /// and the page says why.
     pub preview: bool,
+    /// At its user limit for this account (GEL-158): not `allowed`, and the
+    /// page says so.
+    pub full: bool,
     pub can_live: bool,
-    /// `create_invites`: an empty room asks for company (GEL-327).
+    /// `create_invites`: an empty room asks for company (GEL-327),
+    /// and "Leute holen" offers a link.
     pub may_invite: bool,
+    /// The server rings members into a call (GEL-202); one before v0.25
+    /// cannot, and its empty rooms ask for company (remove in v0.26).
+    pub rings: bool,
     pub me: Option<Uuid>,
     pub occupants: Vec<Person>,
     pub shares: Vec<Picture>,
@@ -334,6 +373,8 @@ pub struct Room {
     pub others: Vec<String>,
     pub others_live: Vec<String>,
     pub own_live: bool,
+    /// The own camera sends and the stage leaves its picture out (GEL-180).
+    pub own_picture_hidden: bool,
     /// A watched Live of someone else plays (the stream sound control).
     pub watching_any: bool,
     /// Per live occupant: who else here watches the Live, and who does
@@ -344,6 +385,40 @@ pub struct Room {
 impl Room {
     pub fn staged(&self) -> bool {
         !self.shares.is_empty() || !self.cameras.is_empty()
+    }
+
+    /// The room without the own camera's picture ("Eigenes Bild
+    /// ausblenden"); the own Live stays.
+    pub fn without_own_picture(&self) -> Self {
+        let mut room = self.clone();
+        room.cameras.retain(|picture| !picture.own);
+        room.own_picture_hidden = room.cameras.len() < self.cameras.len();
+        room
+    }
+
+    /// "Leute holen" is there: in the call, and not in a preview.
+    pub fn can_ring(&self) -> bool {
+        self.rings && self.here && !self.preview
+    }
+
+    /// How many cameras run, the hidden ones too.
+    pub fn running_cameras(&self) -> usize {
+        self.occupants.iter().filter(|p| p.camera).count()
+    }
+
+    /// The people the stage shows without a camera's picture, and how many
+    /// it leaves out (GEL-180, web `stagePeople`): everyone, or with
+    /// `only_with_picture` those whose Live is on the stage. The own hidden
+    /// picture leaves nobody here: the line under the stage says that the
+    /// camera sends.
+    pub fn people_without_camera(&self, only_with_picture: bool) -> (Vec<Person>, usize) {
+        let has = |pictures: &[Picture], id| pictures.iter().any(|t| t.id.user == id);
+        let (shown, hidden): (Vec<&Person>, Vec<&Person>) = self
+            .occupants
+            .iter()
+            .filter(|p| !has(&self.cameras, p.id) && !(p.me && self.own_picture_hidden))
+            .partition(|p| !only_with_picture || has(&self.shares, p.id));
+        (shown.into_iter().cloned().collect(), hidden.len())
     }
 
     pub fn person(&self, id: Uuid) -> Option<&Person> {
@@ -369,12 +444,9 @@ pub fn room(app: &AppCtx, server: Uuid, channel: Uuid) -> Option<Room> {
 /// [`room`] from the two states (tests build them by hand).
 pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option<Room> {
     let detail = s.detail(server)?;
-    let channel_name = detail
-        .channels
-        .iter()
-        .find(|c| c.id == channel)
-        .map(|c| c.name.clone())
-        .unwrap_or_default();
+    let found = detail.channels.iter().find(|c| c.id == channel);
+    let channel_name = found.map(|c| c.name.clone()).unwrap_or_default();
+    let rings = found.is_some_and(|c| c.audio_quality.is_some());
     let me_user = s.me();
     let me = me_user.map(|u| u.id);
     let current = joined(call);
@@ -382,7 +454,8 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
     let elsewhere = current.is_some() && !here;
     let elsewhere_name = current.and_then(|(_, ch)| s.channel(ch).map(|c| c.name.clone()));
     let view = s.server(server);
-    let allowed = may_join(s, server);
+    let may_join = may_join(s, server);
+    let full = may_join && !here && s.kept_out(server, channel);
     let can_live = view.is_none_or(|v| v.can(Permission::GoLive));
     let may_invite = view.is_some_and(|v| v.may_invite());
     let live_order: Vec<Uuid> = s
@@ -409,10 +482,12 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
         here,
         elsewhere,
         elsewhere_name,
-        allowed,
+        allowed: may_join && !full,
+        full,
         preview: s.previewing(server),
         can_live,
         may_invite,
+        rings,
         me,
         own_live: here && call.live,
         ..Room::default()
@@ -438,6 +513,7 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
             } else {
                 p.is_some_and(|p| p.camera.is_some())
             };
+        let camera_hidden = camera && !own && p.is_some_and(|p| p.camera_hidden);
         let sharing = here
             && if own {
                 call.live
@@ -465,6 +541,8 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
             speaking: speaks,
             live,
             camera,
+            camera_hidden,
+            seat: flags.seat,
         });
         if !own {
             let summary_name =
@@ -490,7 +568,7 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
                 own,
             });
         }
-        if camera {
+        if camera && !camera_hidden {
             room.cameras.push(Picture {
                 id: PicId {
                     user: id,
@@ -599,10 +677,14 @@ mod tests {
             speaking: true,
             live: false,
             camera: true,
+            camera_hidden: false,
+            seat: None,
         };
         assert_eq!(p.status(), "Spricht · Kamera an");
+        p.camera_hidden = true;
+        assert_eq!(p.status(), "Spricht · Kamera ausgeblendet");
         p.muted = true;
         p.live = true;
-        assert_eq!(p.status(), "Stumm · Live");
+        assert_eq!(p.status(), "Stumm · Live · Kamera ausgeblendet");
     }
 }

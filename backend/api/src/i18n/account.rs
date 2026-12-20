@@ -338,7 +338,7 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
                  \x20                         Einladungen, die du erstellt hast\n\
                  \x20 profile/                dein Profilbild und Banner, wenn du welche\n\
                  \x20                         hochgeladen hast\n\
-                 \x20 feedback.json           dein Feedback und die Antworten darauf\n\
+                 \x20 feedback.json           dein Feedback, Diagnosen dazu und die Antworten darauf\n\
                  \x20 operator_messages.json  die offiziellen Nachrichten der Betreiber an dich\n",
             ),
             (
@@ -349,7 +349,10 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
                  \x20 scheduled_messages.json deine geplanten Nachrichten, wenn du welche hast\n\
                  \x20 reactions.json          deine Reaktionen\n\
                  \x20 poll_votes.json         deine Stimmen in Umfragen\n\
-                 \x20 bookmarks.json          welche Nachrichten du dir gespeichert hast\n",
+                 \x20 bookmarks.json          welche Nachrichten du dir gespeichert hast\n\
+                 \x20 pins.json               welche Nachrichten du angepinnt hast und wann du\n\
+                 \x20                         die angepinnten Nachrichten eines Kanals zuletzt\n\
+                 \x20                         geöffnet hast\n",
             ),
             (
                 "Gesendete Dateien",
@@ -370,7 +373,7 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
                  \x20                         devices and servers, and the invites you created\n\
                  \x20 profile/                your profile picture and banner, if you uploaded\n\
                  \x20                         them\n\
-                 \x20 feedback.json           your feedback and the replies to it\n\
+                 \x20 feedback.json           your feedback, its diagnostics and the replies to it\n\
                  \x20 operator_messages.json  the official messages the operators sent you\n",
             ),
             (
@@ -381,7 +384,9 @@ fn readme_parts(locale: Locale, options: ExportOptions) -> [ReadmePart; 4] {
                  \x20 scheduled_messages.json your scheduled messages, if you have any\n\
                  \x20 reactions.json          your reactions\n\
                  \x20 poll_votes.json         your votes in polls\n\
-                 \x20 bookmarks.json          which messages you saved\n",
+                 \x20 bookmarks.json          which messages you saved\n\
+                 \x20 pins.json               which messages you pinned, and when you last\n\
+                 \x20                         opened the pinned messages of a channel\n",
             ),
             (
                 "Files you sent",
@@ -576,6 +581,7 @@ mod tests {
                 "reactions.json",
                 "poll_votes.json",
                 "bookmarks.json",
+                "pins.json",
                 "files/",
                 "feedback.json",
                 "feedback/",

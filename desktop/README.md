@@ -26,9 +26,12 @@ client dropped its Tauri code.
 | `native/tests/playout_limiter_test.cc` | The playout limiter for volumes above 100 % on generated mixes; plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/signal_level_test.cc` | The capture's level in dB of full scale (`native/src/signal_level.h`, `inputDb` of `gm_audio_levels`), which the app holds against -80 dBFS for the notice of a microphone that sends no sound (GEL-169): a signal at -69 dBFS stays above it, zeros, a constant offset and a converter's last bit below; plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/strong_filter_test.cc` | The "strong" microphone filter's slot (`native/src/strong_filter.h`) against a fake filter: built off the audio thread, warm-up, restart per stream, fallback to RNNoise when it cannot be built, fails or is too slow; plain C++, built and run by `core/tests/voice.rs` like the mix test |
+| `native/tests/background_filter_test.cc` | The camera's background slot (`native/src/background_filter.h`, GEL-184) against a fake effect: without an effect pictures pass unchanged, with one only finished pictures come out, and none once it failed or took more than 40 ms per picture over five seconds; plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/audio_device_switch_test.cc` | Switching the microphone or speakers against a fake device module that refuses devices: restart, and rollback to the previous device; plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/audio_device_list_test.cc` | The audio device list (`native/src/audio_device_list.h`) from a fake module that cuts names as libwebrtc's PulseAudio module does: every name and id is valid UTF-8, a character the cut splits is dropped, and each id finds its device (GEL-492); plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/decoder_restart_test.cc` | A GStreamer decoder in front of a software one whose pipeline fails while it runs (`native/src/decoder_restart.h`): after frames it starts afresh once, before its first frame or a second time the software decoder takes over (GEL-520); plain C++, built and run by `core/tests/mediasoup_loopback.rs` |
+| `native/tests/h264_encoder_choice_test.cc` | Which H264 encoder "Video nur in Software kodieren" leaves a video with (`native/src/h264_encoder_choice.h`): the software one, or without one the hardware's, so that a running picture does not stop (GEL-190); plain C++, built and run by `core/tests/mediasoup_loopback.rs` |
+| `background/` | Rust crate `gelabber-background`, without dependencies: finds the person in a picture with MediaPipe's selfie segmentation model (`model/PROVENANCE.json`) and replaces the background; the web client's WASM is built from it too (`web/scripts/video/build-segmentation.sh`) |
 | `core/` | Rust crate `gelabber-media-core`: safe API over the C ABI |
 | `core/tests/mediasoup_loopback.rs` | Loopback call against mediasoup 0.36 with the server's router codecs (VP8 and H264 in three layers, VP9 as SVC, AV1 as one stream); on Windows also application sound through process loopback |
 | `core/tests/source_preview.rs` | Video sinks for views in the app: a local source without a producer, scaling and rate limits, sinks going away mid-frame |
@@ -445,6 +448,15 @@ and the installed uninstaller (`authenticode.ps1 verify`).
     (`nvav1enc` from GStreamer 1.24, `vaav1enc`, `vaav1lpenc`; with
     `av1parse` from gst-plugins-bad), `GELABBER_AV1_ENCODER=<element>|none`
     (`av1enc` in CI). VP8/VP9 are libvpx's.
+  - "Video nur in Software kodieren" (Settings › Video › Fehlerbehebung)
+    calls `gm_set_software_video_encoding`. Encoders created after it skip
+    the hardware, also one named in a variable above: H264 runs on the
+    software element or Microsoft's software encoder, AV1 on libaom. Without
+    a software H264 encoder (`softwareEncoder` in `gm_video_codecs`) the app
+    starts no H264 video then, and one that already runs stays on the
+    hardware. Other running videos follow as soon as another video starts or
+    ends, as libwebrtc then creates their encoders anew. The decoders stay as
+    they are.
   - Linux decode: through GStreamer. H264: a hardware decoder
     (`nvh264dec`, `vah264dec`, `vaapih264dec`) behind libwebrtc's software
     fallback to a software element (`avdec_h264`, `openh264dec`), else the
@@ -533,6 +545,16 @@ and the installed uninstaller (`authenticode.ps1 verify`).
   (`ui/src/screens/voice/floating.rs`). It draws the call's one decoded
   picture of that video, as the stage's tile does, and asks for it at the
   view's size.
+- Camera backgrounds (GEL-184): `core/src/background.rs` hands the effects
+  of `background/` to the core as three C functions
+  (`gm_set_background_filter`), and the camera source runs the chosen one
+  before any encoder or view gets a picture (`native/src/background_filter.h`,
+  on a thread of its own, the newest picture only). The model is 256x256 and
+  runs on the CPU, on a small runtime of our own (`background/src/network.rs`).
+  Nothing is sent before the effect's first finished picture; an effect that
+  fails or takes more than 40 ms per picture over five seconds ends the
+  pictures (`"background"` of `gm_source_state`), and the app turns the
+  camera off and offers it without an effect. The test pattern has none.
 - Voice: libwebrtc's audio device module (Linux: PulseAudio API, served by
   pipewire-pulse) with its APM for echo cancellation, noise suppression and
   AGC. The web client's modes carry over: `enhanced` runs RNNoise (same
@@ -583,6 +605,28 @@ and the installed uninstaller (`authenticode.ps1 verify`).
   ten minutes from the session's start; the test says so when it is started
   too late in it, so build it before the session
   (`cargo test --no-run`).
+- The app's own sounds in a call (GEL-494): the call sounds, the message
+  sound and the microphone test's clips play in the call's output
+  (`gm_sound_play`), each as one more source of libwebrtc's audio mixer
+  (`native/src/output_sound.h`). The mix is the echo canceller's reference,
+  so others do not hear them back; `core/tests/voice.rs` measures it with a
+  microphone that hears only the speakers. The output runs while somebody
+  is received, and until a sound that plays then is over. Where it does not
+  run (alone in the channel, after leaving, without a call) or stops, the
+  system's player has the sound or the rest of it (`paplay`, `pw-play` or
+  `aplay`; `waveOut` on Windows; `call/src/sounds.rs`). Voice messages and
+  audio files always take that way: they are too long to hand over at once.
+- "Räumlicher Klang" (GEL-194): each voice plays from its person's place on
+  the stage, between 0.6 to the left and to the right
+  (`gm_consumer_set_pan`). `native/src/voice_mixer.h` wraps libwebrtc's
+  mixer and gives each received stream a gain per side before the mix, so
+  the echo canceller's reference has the voices as the speakers play them;
+  while the switch is on it compares both channels. The nearer side keeps
+  the voice's level, the other goes down by up to 9.8 dB, over 200 ms
+  (`native/src/voice_pan.h`, the web's `panGains`). A Live's sound and the
+  app's own sounds have no place. With the switch off, or an output with
+  one channel, the mixer passes every voice on unchanged.
+  `core/tests/voice.rs` measures both sides of the speakers.
 - Voice messages and audio files (GEL-309, `call/src/voice_message.rs`): a
   recording is the microphone test with a sink
   (`gm_audio_monitor`), so it has the devices and the voice processing of

@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::auth::session::CurrentUser;
 use crate::error::{ApiError, FieldErrors};
-use crate::gateway::protocol::{Moderated, UserFrame};
+use crate::gateway::protocol::{Moderated, RemovalReason, UserFrame};
 use crate::json::Body;
 use crate::path::Id;
 use crate::servers::audit::{self, Action, Entry};
@@ -137,7 +137,7 @@ async fn disconnect(
         .await?;
     }
     tx.commit().await?;
-    remove(&state, server_id, target.user_id, &seats, None).await?;
+    remove(&state, server_id, target.user_id, &seats, None, None).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -187,12 +187,20 @@ async fn move_member(
     )
     .await?;
     tx.commit().await?;
+    // Their time until the AFK channel (GEL-198) starts anew.
+    state.gateway.note_voice_activity(target.user_id).await?;
+    // The caller may join a full channel (GEL-158), so whom they move may.
+    state
+        .gateway
+        .hold_voice_place(target.user_id, destination.id)
+        .await?;
     remove(
         &state,
         server_id,
         target.user_id,
         &from,
         Some(destination.id),
+        None,
     )
     .await?;
     Ok(StatusCode::NO_CONTENT)
@@ -315,12 +323,12 @@ async fn destinations(
     }))
 }
 
-fn may_join(member: &Membership, channel: &Channel) -> bool {
+pub(super) fn may_join(member: &Membership, channel: &Channel) -> bool {
     member.can(Permission::JoinVoice) && member.sees(channel)
 }
 
 /// The channels of `server_id` among `ids`.
-async fn channels(
+pub(super) async fn channels(
     db: &mut sqlx::PgConnection,
     server_id: Uuid,
     ids: &[Uuid],
@@ -336,15 +344,17 @@ async fn channels(
     .await?)
 }
 
-/// Takes `user_id` out of `seats`, with `to` into that channel: rotates their
+/// Takes `user_id` out of `seats`, with `to` into that channel, for `reason`
+/// or a moderator: rotates their
 /// media generation, so the ticket for `to` is the first that counts, then
 /// tells the API process that holds each seat.
-async fn remove(
+pub(super) async fn remove(
     state: &AppState,
     server_id: Uuid,
     user_id: Uuid,
     seats: &[Uuid],
     to: Option<Uuid>,
+    reason: Option<RemovalReason>,
 ) -> Result<(), ApiError> {
     state.gateway.revoke_members(server_id, &[user_id]).await?;
     for channel in seats {
@@ -356,6 +366,7 @@ async fn remove(
                     s: server_id,
                     c: *channel,
                     to,
+                    r: reason,
                 },
             )
             .await?;

@@ -7,6 +7,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use egui::{Context, Id};
+use gelabber_call::logic::{PreferredCodec, VideoChoice};
+use gelabber_call::{SoundGroup, SoundGroups};
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
@@ -91,11 +93,18 @@ impl Spoilers {
     }
 }
 
+/// The camera's backgrounds, as the media core names them: none, the blur and
+/// the built-in pictures (web voice/settings.ts).
+pub const CAMERA_BACKGROUNDS: [&str; 6] = ["off", "blur", "dusk", "sea", "forest", "sand"];
+
 /// Every device-local setting, with the web's defaults.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
     pub ui_scale: UiScale,
     pub compact_rooms: bool,
+    /// A full voice channel's people show with their names in the channel
+    /// list, not as one row of avatars (GEL-165).
+    pub participant_names: bool,
     pub reduced_motion: bool,
     /// ":)" and its like are sent as emoji (GEL-344).
     pub emoticons: bool,
@@ -103,6 +112,12 @@ pub struct Prefs {
     pub audio_input_id: String,
     pub audio_output_id: String,
     pub video_input_id: String,
+    /// "Vorschau vor dem Einschalten" (GEL-170): the camera button shows the
+    /// own picture first.
+    pub camera_preview: bool,
+    /// What is behind one in the camera's picture (GEL-184), one of
+    /// [`CAMERA_BACKGROUNDS`].
+    pub camera_background: String,
     pub echo_cancellation: bool,
     pub noise_suppression: bool,
     pub auto_gain_control: bool,
@@ -113,6 +128,8 @@ pub struct Prefs {
     pub source_audio_app: String,
     pub source_audio_volume: f64,
     pub source_audio_muted: bool,
+    /// "Räumlicher Klang" (GEL-194).
+    pub spatial_audio: bool,
     /// `enhanced` (Standard), `strong`, `browser` or `original`.
     pub processing_mode: String,
     pub economy_mode: bool,
@@ -123,9 +140,13 @@ pub struct Prefs {
     pub screen_mode: String,
     /// Bits per second; 0 = no limit.
     pub video_upload_limit: f64,
+    /// "Video nur in Software kodieren" and "Bevorzugter Codec" (GEL-190),
+    /// the web's `videoEncoder` (`auto` or `software`) and `preferredCodec`.
+    pub video: VideoChoice,
     pub call_sounds: bool,
     pub call_sound_volume: f64,
-    pub other_mute_sounds: bool,
+    /// Which of them, while `call_sounds` is on (GEL-175).
+    pub call_sound_groups: SoundGroups,
     pub message_toasts: bool,
     /// A new message of a voice channel's closed chat shows over the stage
     /// for a moment (GEL-211).
@@ -165,6 +186,11 @@ pub struct Prefs {
     /// Whether a watched Live floats off the call's page at all (the web's
     /// media setting `liveFloat`).
     pub live_float: bool,
+    /// What the stage leaves out on this device (GEL-180, the web's media
+    /// settings `hideOwnPicture` and `onlyWithPicture`): the own camera's
+    /// picture, and the people without any.
+    pub hide_own_picture: bool,
+    pub only_with_picture: bool,
     /// The account's last theme, painted at start before /me/themes answers.
     pub theme: Option<gelabber_client::Theme>,
     /// The language the app showed last, for the next start and while
@@ -194,12 +220,15 @@ impl Default for Prefs {
         Self {
             ui_scale: UiScale::Compact,
             compact_rooms: false,
+            participant_names: false,
             reduced_motion: false,
             emoticons: false,
             spoilers: Spoilers::Click,
             audio_input_id: String::new(),
             audio_output_id: String::new(),
             video_input_id: String::new(),
+            camera_preview: true,
+            camera_background: "off".into(),
             echo_cancellation: true,
             noise_suppression: true,
             auto_gain_control: true,
@@ -209,15 +238,17 @@ impl Default for Prefs {
             source_audio_app: String::new(),
             source_audio_volume: 1.0,
             source_audio_muted: false,
+            spatial_audio: false,
             processing_mode: "enhanced".into(),
             economy_mode: false,
             camera_profile: "balanced".into(),
             screen_profile: "balanced".into(),
             screen_mode: "smooth".into(),
             video_upload_limit: 0.0,
+            video: VideoChoice::default(),
             call_sounds: true,
             call_sound_volume: 0.35,
-            other_mute_sounds: true,
+            call_sound_groups: SoundGroups::default(),
             message_toasts: true,
             voice_chat_preview: true,
             // The desktop app announces messages from the start, as chat
@@ -239,6 +270,8 @@ impl Default for Prefs {
             live_float_corner: "top-right".into(),
             live_float_size: "small".into(),
             live_float: true,
+            hide_own_picture: false,
+            only_with_picture: false,
             theme: None,
             locale: None,
             whats_new_seen: None,
@@ -250,7 +283,60 @@ impl Default for Prefs {
     }
 }
 
+/// `storedCallSoundGroups`: a group that is not stored is on. Up to v0.24
+/// the only one was `otherMuteSounds`, which names its group until the first
+/// save.
+fn stored_sound_groups(v: &Value) -> SoundGroups {
+    let on = |value: Option<&Value>| value.and_then(Value::as_bool);
+    let mut groups = SoundGroups::default();
+    groups.set(
+        SoundGroup::OtherMute,
+        on(v.get("otherMuteSounds")).unwrap_or(true),
+    );
+    let kept = v.get("callSoundGroups");
+    for group in SoundGroup::ALL {
+        if let Some(on) = on(kept.and_then(|kept| kept.get(group.key()))) {
+            groups.set(group, on);
+        }
+    }
+    groups
+}
+
 impl Prefs {
+    /// "Auf Standard zurücksetzen": what the Audio and Video pages hold, at
+    /// its defaults. The chosen devices stay, and all of push-to-talk and the
+    /// camera background: a reset must not open a microphone that a key keeps
+    /// closed, nor show the room behind someone whose camera runs.
+    pub fn reset_audio_video(&mut self) {
+        let d = Self::default();
+        *self = Self {
+            echo_cancellation: d.echo_cancellation,
+            noise_suppression: d.noise_suppression,
+            auto_gain_control: d.auto_gain_control,
+            output_volume: d.output_volume,
+            input_gain: d.input_gain,
+            source_audio_share: d.source_audio_share,
+            source_audio_volume: d.source_audio_volume,
+            source_audio_muted: d.source_audio_muted,
+            processing_mode: d.processing_mode,
+            economy_mode: d.economy_mode,
+            camera_profile: d.camera_profile,
+            camera_preview: d.camera_preview,
+            screen_profile: d.screen_profile,
+            screen_mode: d.screen_mode,
+            video_upload_limit: d.video_upload_limit,
+            video: d.video,
+            call_sounds: d.call_sounds,
+            call_sound_volume: d.call_sound_volume,
+            call_sound_groups: d.call_sound_groups,
+            gate_auto: d.gate_auto,
+            gate_threshold_db: d.gate_threshold_db,
+            live_float: d.live_float,
+            spatial_audio: d.spatial_audio,
+            ..self.clone()
+        };
+    }
+
     fn from_json(v: &Value) -> Self {
         let d = Self::default();
         let b = |k: &str, def: bool| v.get(k).and_then(Value::as_bool).unwrap_or(def);
@@ -264,6 +350,7 @@ impl Prefs {
         Self {
             ui_scale: UiScale::parse(&s("uiScale", "compact")),
             compact_rooms: b("compactRooms", d.compact_rooms),
+            participant_names: b("participantNames", d.participant_names),
             reduced_motion: b("reducedMotion", d.reduced_motion),
             emoticons: b("emoticons", d.emoticons),
             spoilers: Spoilers::ALL
@@ -286,6 +373,7 @@ impl Prefs {
             source_audio_app: s("sourceAudioApp", ""),
             source_audio_volume: n("sourceAudioVolume", d.source_audio_volume).clamp(0.0, 4.0),
             source_audio_muted: b("sourceAudioMuted", d.source_audio_muted),
+            spatial_audio: b("spatialAudio", d.spatial_audio),
             processing_mode: match s("processingMode", "enhanced").as_str() {
                 "strong" => "strong".into(),
                 "browser" => "browser".into(),
@@ -301,9 +389,13 @@ impl Prefs {
                 "smooth".into()
             },
             video_upload_limit: n("videoUploadLimit", 0.0).max(0.0),
+            video: VideoChoice {
+                software: s("videoEncoder", "auto") == "software",
+                preferred: PreferredCodec::parse(&s("preferredCodec", "auto")),
+            },
             call_sounds: b("callSounds", d.call_sounds),
             call_sound_volume: n("callSoundVolume", d.call_sound_volume).clamp(0.0, 1.0),
-            other_mute_sounds: b("otherMuteSounds", d.other_mute_sounds),
+            call_sound_groups: stored_sound_groups(v),
             message_toasts: b("messageToasts", d.message_toasts),
             voice_chat_preview: b("voiceChatPreview", d.voice_chat_preview),
             desktop_notify: b("desktopNotify", d.desktop_notify),
@@ -339,6 +431,14 @@ impl Prefs {
             live_float_corner: s("liveFloatCorner", &d.live_float_corner),
             live_float_size: s("liveFloatSize", &d.live_float_size),
             live_float: b("liveFloat", d.live_float),
+            camera_preview: b("cameraPreview", d.camera_preview),
+            camera_background: CAMERA_BACKGROUNDS
+                .into_iter()
+                .find(|id| *id == s("cameraBackground", ""))
+                .unwrap_or("off")
+                .into(),
+            hide_own_picture: b("hideOwnPicture", d.hide_own_picture),
+            only_with_picture: b("onlyWithPicture", d.only_with_picture),
             theme: v
                 .get("theme")
                 .and_then(|t| serde_json::from_value(t.clone()).ok()),
@@ -376,6 +476,7 @@ impl Prefs {
         };
         put("uiScale", json!(self.ui_scale.key()));
         put("compactRooms", json!(self.compact_rooms));
+        put("participantNames", json!(self.participant_names));
         put("reducedMotion", json!(self.reduced_motion));
         put("emoticons", json!(self.emoticons));
         put("spoilers", json!(self.spoilers.key()));
@@ -391,15 +492,30 @@ impl Prefs {
         put("sourceAudioApp", json!(self.source_audio_app));
         put("sourceAudioVolume", json!(self.source_audio_volume));
         put("sourceAudioMuted", json!(self.source_audio_muted));
+        put("spatialAudio", json!(self.spatial_audio));
         put("processingMode", json!(self.processing_mode));
         put("economyMode", json!(self.economy_mode));
         put("cameraProfile", json!(self.camera_profile));
         put("screenProfile", json!(self.screen_profile));
         put("screenMode", json!(self.screen_mode));
         put("videoUploadLimit", json!(self.video_upload_limit));
+        let encoder = if self.video.software {
+            "software"
+        } else {
+            "auto"
+        };
+        put("videoEncoder", json!(encoder));
+        put("preferredCodec", json!(self.video.preferred.as_str()));
         put("callSounds", json!(self.call_sounds));
         put("callSoundVolume", json!(self.call_sound_volume));
-        put("otherMuteSounds", json!(self.other_mute_sounds));
+        let groups: Map<String, Value> = SoundGroup::ALL
+            .into_iter()
+            .map(|group| {
+                let on = self.call_sound_groups.hears(group);
+                (group.key().to_owned(), json!(on))
+            })
+            .collect();
+        put("callSoundGroups", Value::Object(groups));
         put("messageToasts", json!(self.message_toasts));
         put("voiceChatPreview", json!(self.voice_chat_preview));
         put("desktopNotify", json!(self.desktop_notify));
@@ -419,6 +535,10 @@ impl Prefs {
         put("liveFloatCorner", json!(self.live_float_corner));
         put("liveFloatSize", json!(self.live_float_size));
         put("liveFloat", json!(self.live_float));
+        put("cameraPreview", json!(self.camera_preview));
+        put("cameraBackground", json!(self.camera_background));
+        put("hideOwnPicture", json!(self.hide_own_picture));
+        put("onlyWithPicture", json!(self.only_with_picture));
         put("trustedDomains", json!(self.trusted_domains));
         put("signOutUnasked", json!(self.sign_out_unasked));
         put(
@@ -576,10 +696,77 @@ mod tests {
     }
 
     #[test]
+    fn a_reset_keeps_devices_push_to_talk_and_everything_else() {
+        let d = Prefs::default();
+        let kept = Prefs {
+            audio_input_id: "mic".into(),
+            audio_output_id: "speaker".into(),
+            video_input_id: "cam".into(),
+            camera_background: "sea".into(),
+            hide_own_picture: true,
+            only_with_picture: true,
+            voice_input: "ptt".into(),
+            join_muted: true,
+            join_deafened: true,
+            ui_scale: UiScale::Large,
+            ..d.clone()
+        };
+        let mut p = Prefs {
+            echo_cancellation: !d.echo_cancellation,
+            noise_suppression: !d.noise_suppression,
+            auto_gain_control: !d.auto_gain_control,
+            output_volume: 0.3,
+            input_gain: 1.5,
+            source_audio_share: "never".into(),
+            source_audio_volume: 0.4,
+            source_audio_muted: !d.source_audio_muted,
+            processing_mode: "original".into(),
+            economy_mode: !d.economy_mode,
+            camera_profile: "low".into(),
+            camera_preview: !d.camera_preview,
+            screen_profile: "low".into(),
+            screen_mode: "sharp".into(),
+            video_upload_limit: 2_000_000.0,
+            video: VideoChoice {
+                software: true,
+                preferred: PreferredCodec::Av1,
+            },
+            call_sounds: !d.call_sounds,
+            call_sound_volume: 0.9,
+            call_sound_groups: {
+                let mut groups = d.call_sound_groups;
+                groups.set(SoundGroup::Live, false);
+                groups
+            },
+            gate_auto: !d.gate_auto,
+            gate_threshold_db: d.gate_threshold_db + 5.0,
+            live_float: !d.live_float,
+            spatial_audio: !d.spatial_audio,
+            ..kept.clone()
+        };
+        p.reset_audio_video();
+        assert_eq!(p, kept);
+    }
+
+    #[test]
+    fn unknown_video_settings_are_automatic() {
+        let stored = json!({ "videoEncoder": "gpu", "preferredCodec": "h265" });
+        assert_eq!(Prefs::from_json(&stored).video, VideoChoice::default());
+        let stored = json!({ "videoEncoder": "software", "preferredCodec": "h264" });
+        let video = VideoChoice {
+            software: true,
+            preferred: PreferredCodec::H264,
+        };
+        assert_eq!(Prefs::from_json(&stored).video, video);
+    }
+
+    #[test]
     fn round_trip_keeps_values_and_fills_defaults() {
         let p = Prefs {
             ui_scale: UiScale::Large,
+            participant_names: true,
             input_gain: 1.5,
+            spatial_audio: true,
             voice_input: "ptt".into(),
             join_muted: true,
             join_deafened: true,
@@ -587,6 +774,10 @@ mod tests {
             live_float_corner: "top-left".into(),
             live_float_size: "large".into(),
             live_float: false,
+            camera_preview: false,
+            camera_background: "sea".into(),
+            hide_own_picture: true,
+            only_with_picture: true,
             voice_chat_preview: false,
             locale: Some(gelabber_i18n::Locale::En),
             whats_new_seen: Some("0.17.0".into()),
@@ -607,6 +798,7 @@ mod tests {
             Prefs::from_json(&json!({"noticeDismissed": "x"})).notice_dismissed,
             None
         );
+        assert_eq!(p.to_json()["participantNames"], true);
         assert_eq!(p.to_json()["locale"], "en");
         assert_eq!(p.to_json()["whatsNewSeen"], "0.17.0");
         assert_eq!(Prefs::from_json(&json!({})).whats_new_seen, None);
@@ -618,10 +810,18 @@ mod tests {
         assert_eq!(partial.input_gain, 2.0);
         assert_eq!(partial.voice_input, "activity");
         assert!(partial.message_toasts);
-        // Off until someone asks for it (GEL-201).
-        assert!(!partial.open_conversation_sound);
+        assert!(!partial.participant_names);
+        // Off until someone asks for them (GEL-201, GEL-194).
+        assert!(!partial.open_conversation_sound && !partial.spatial_audio);
         // The floating view floats top right, small, until chosen otherwise.
         assert!(partial.live_float);
+        assert!(partial.camera_preview);
+        // No effect until someone asks for one, nor for one unknown here.
+        assert_eq!(partial.camera_background, "off");
+        let unknown = Prefs::from_json(&json!({"cameraBackground": "beach"}));
+        assert_eq!(unknown.camera_background, "off");
+        // The stage shows everyone until asked otherwise (GEL-180).
+        assert!(!partial.hide_own_picture && !partial.only_with_picture);
         assert_eq!(partial.live_float_corner, "top-right");
         assert_eq!(partial.live_float_size, "small");
         assert!(partial.voice_chat_preview);
@@ -630,6 +830,28 @@ mod tests {
         assert!(!partial.search_conversation_only);
         assert!(!partial.emoticons);
         assert_eq!(partial.spoilers, Spoilers::Click);
+    }
+
+    /// GEL-175: the switch of the others' mute that v0.24 stored names its
+    /// group until the groups are stored, each on its own.
+    #[test]
+    fn the_call_sound_groups_keep_the_old_switch() {
+        let read = |v: Value| Prefs::from_json(&v);
+        let only_off = |off: SoundGroup| {
+            let mut groups = SoundGroups::default();
+            groups.set(off, false);
+            groups
+        };
+        assert_eq!(read(json!({})).call_sound_groups, SoundGroups::default());
+        let old = read(json!({"callSounds": false, "otherMuteSounds": false}));
+        assert!(!old.call_sounds);
+        assert_eq!(old.call_sound_groups, only_off(SoundGroup::OtherMute));
+        assert_eq!(read(old.to_json()), old);
+        let since = json!({
+            "otherMuteSounds": false,
+            "callSoundGroups": {"otherMute": true, "ptt": false, "live": "no"},
+        });
+        assert_eq!(read(since).call_sound_groups, only_off(SoundGroup::Ptt));
     }
 
     /// GEL-161: a stored list reads sorted and without repeats; what is not

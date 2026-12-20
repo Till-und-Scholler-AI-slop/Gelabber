@@ -4,13 +4,17 @@
 //! ([`crate::Client::activity`]); the platform may add the system's last
 //! input anywhere through [`set_system_idle`].
 //!
+//! Each report also says whether there was input or speech on this device
+//! since the last one that reached the server (GEL-198): a server moves who
+//! had neither for its time from a voice channel to its AFK channel.
+//!
 //! Kept free of I/O so the rules are tested as plain state transitions, and
 //! so a manual status (#590) can sit on top of the automatic one.
 
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::models::PresenceStatus;
+use crate::models::{ClientFrame, PresenceStatus};
 
 /// Away after this long without input (the web's `CLIENT_IDLE_MS`).
 pub const CLIENT_IDLE: Duration = Duration::from_secs(300);
@@ -49,12 +53,52 @@ pub(crate) struct Presence {
     last_window_input: Option<Instant>,
     last_pulse: Option<Instant>,
     idle: bool,
+    /// The user speaks in the call right now.
+    speaking: bool,
+    /// Latest input anywhere or speech, and the one the server knows of.
+    last_active: Option<Instant>,
+    reported_active: Option<Instant>,
+    /// A socket takes the reports.
+    connected: bool,
 }
 
 impl Presence {
-    /// Away as last reported.
-    pub(crate) fn idle(&self) -> bool {
-        self.idle
+    /// The frame that reports `st`.
+    pub(crate) fn frame(&mut self, st: PresenceStatus) -> ClientFrame {
+        let active = self.unreported();
+        if self.connected {
+            self.reported_active = self.last_active;
+        }
+        ClientFrame::Presence {
+            st: Some(st),
+            a: Some(active),
+        }
+    }
+
+    fn unreported(&self) -> bool {
+        self.last_active > self.reported_active
+    }
+
+    /// A socket opened or went. What it is told first: the server marks a
+    /// new socket online and knows nothing of this client's input.
+    pub(crate) fn set_connected(&mut self, on: bool) -> ClientFrame {
+        self.connected = on;
+        self.frame(if self.idle {
+            PresenceStatus::Idle
+        } else {
+            PresenceStatus::Online
+        })
+    }
+
+    pub(crate) fn set_speaking(&mut self, on: bool) {
+        self.speaking = on;
+    }
+
+    /// The server found the user idle and moved them to its AFK channel:
+    /// away at once, until the next input.
+    pub(crate) fn moved_idle(&mut self) -> ClientFrame {
+        self.idle = true;
+        self.frame(PresenceStatus::Idle)
     }
 
     /// No input in the window for [`CLIENT_IDLE`] (or none yet).
@@ -66,12 +110,16 @@ impl Presence {
     /// Pointer or key input in the window.
     pub(crate) fn window_input(&mut self, now: Instant) -> Option<PresenceStatus> {
         self.last_window_input = Some(now);
+        self.last_active = Some(now);
         self.input(now, now)
     }
 
     /// The system's last input anywhere. Older input than known changes
     /// nothing.
     pub(crate) fn system_input(&mut self, at: Instant, now: Instant) -> Option<PresenceStatus> {
+        if now.saturating_duration_since(at) < CLIENT_IDLE {
+            self.last_active = self.last_active.max(Some(at));
+        }
         if self.last_input.is_some_and(|t| t >= at)
             || now.saturating_duration_since(at) >= CLIENT_IDLE
         {
@@ -99,8 +147,16 @@ impl Presence {
     /// the call ends or the user deafens.
     pub(crate) fn tick(&mut self, now: Instant, in_call: bool) -> Option<PresenceStatus> {
         if in_call {
+            if self.speaking {
+                self.last_active = Some(now);
+            }
             self.last_input = Some(now);
-            return self.report_online(now, CALL_PULSE);
+            let every = if self.connected && self.unreported() {
+                PULSE
+            } else {
+                CALL_PULSE
+            };
+            return self.report_online(now, every);
         }
         let away = !self.idle
             && self
@@ -131,10 +187,10 @@ mod tests {
         let (mut p, t0) = started();
         assert_eq!(p.tick(t0 + S(299), false), None);
         assert_eq!(p.tick(t0 + S(300), false), Some(PresenceStatus::Idle));
-        assert!(p.idle());
+        assert!(p.idle);
         assert_eq!(p.tick(t0 + S(301), false), None, "said once");
         assert_eq!(p.window_input(t0 + S(302)), Some(PresenceStatus::Online));
-        assert!(!p.idle());
+        assert!(!p.idle);
     }
 
     #[test]
@@ -153,7 +209,7 @@ mod tests {
             p.system_input(now - S(20), now);
             assert_eq!(p.tick(now, false), None, "minute {minute}");
         }
-        assert!(!p.idle());
+        assert!(!p.idle);
         // Then nobody touches anything: away five minutes after the last input.
         let last = t0 + S(60 * 20 - 20);
         assert_eq!(p.system_input(last, last + S(60)), None, "nothing newer");
@@ -170,7 +226,7 @@ mod tests {
             p.system_input(now - S(2), now),
             Some(PresenceStatus::Online)
         );
-        assert!(!p.idle());
+        assert!(!p.idle);
     }
 
     #[test]
@@ -180,7 +236,7 @@ mod tests {
         // Read late: the input was already five minutes ago.
         let now = t0 + S(700);
         assert_eq!(p.system_input(now - S(300), now), None);
-        assert!(p.idle());
+        assert!(p.idle);
     }
 
     #[test]
@@ -195,7 +251,7 @@ mod tests {
                 other => panic!("{other:?} at {second}"),
             }
         }
-        assert!(!p.idle());
+        assert!(!p.idle);
         assert_eq!(said, 60, "online once a minute during the call");
         // Left (or deafened) at 3600: away five minutes later, not at once.
         let left = t0 + S(3600);
@@ -204,12 +260,83 @@ mod tests {
         assert_eq!(p.tick(left + S(300), false), Some(PresenceStatus::Idle));
     }
 
+    /// The frame a tick sends says whether there was input or speech.
+    fn reported(p: &mut Presence, st: Option<PresenceStatus>) -> Option<bool> {
+        let ClientFrame::Presence { a, .. } = p.frame(st?) else {
+            panic!("a presence frame");
+        };
+        a
+    }
+
+    /// GEL-198: in a call input and speech are reported within seconds,
+    /// and the pulses without either say so.
+    #[test]
+    fn a_call_reports_input_and_speech() {
+        let (mut p, t0) = started();
+        p.set_connected(true);
+        let at = |p: &mut Presence, second: u64| {
+            let st = p.tick(t0 + S(second), true);
+            reported(p, st)
+        };
+        assert_eq!(at(&mut p, 59), None, "nothing new");
+        assert_eq!(at(&mut p, 60), Some(false));
+        // One click just after that pulse, then nothing.
+        p.system_input(t0 + S(61), t0 + S(62));
+        assert_eq!(at(&mut p, 62), None, "at most every ten seconds");
+        assert_eq!(at(&mut p, 70), Some(true));
+        assert_eq!(at(&mut p, 130), Some(false), "said once");
+        p.set_speaking(true);
+        for second in [140, 150, 160] {
+            assert_eq!(at(&mut p, second), Some(true), "at {second}");
+        }
+        p.set_speaking(false);
+        assert_eq!(at(&mut p, 220), Some(false));
+    }
+
+    /// GEL-198: input while no socket was open reaches the next one.
+    #[test]
+    fn a_new_socket_hears_of_input_it_missed() {
+        let (mut p, t0) = started();
+        let online = |a| ClientFrame::Presence {
+            st: Some(PresenceStatus::Online),
+            a: Some(a),
+        };
+        p.frame(PresenceStatus::Online);
+        assert_eq!(p.set_connected(true), online(true), "from before it opened");
+        p.set_connected(false);
+        assert_eq!(p.set_connected(true), online(false));
+        p.set_connected(false);
+        assert!(p.window_input(t0 + S(20)).is_some());
+        p.frame(PresenceStatus::Online);
+        assert_eq!(p.set_connected(true), online(true));
+    }
+
+    /// GEL-198: moved to the AFK channel one is away at once and stays so
+    /// until input.
+    #[test]
+    fn moved_as_idle_one_is_away_until_input() {
+        let (mut p, t0) = started();
+        p.set_connected(true);
+        p.tick(t0 + S(300), true);
+        assert_eq!(
+            p.moved_idle(),
+            ClientFrame::Presence {
+                st: Some(PresenceStatus::Idle),
+                a: Some(false),
+            }
+        );
+        assert_eq!(p.tick(t0 + S(301), false), None);
+        assert_eq!(p.system_input(t0 + S(1), t0 + S(302)), None, "old input");
+        assert!(p.idle);
+        assert_eq!(p.window_input(t0 + S(303)), Some(PresenceStatus::Online));
+    }
+
     #[test]
     fn joining_a_call_while_away_comes_back_online() {
         let (mut p, t0) = started();
         assert_eq!(p.tick(t0 + S(300), false), Some(PresenceStatus::Idle));
         assert_eq!(p.tick(t0 + S(400), true), Some(PresenceStatus::Online));
-        assert!(!p.idle());
+        assert!(!p.idle);
     }
 
     #[test]

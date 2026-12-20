@@ -1,8 +1,9 @@
 //! Multi-seat deltas observed through actual Redis Pub/Sub.
 use futures_util::StreamExt;
+use gelabber_api::error::ApiError;
 use gelabber_api::gateway::{
-    Gateway,
-    protocol::{ServerFrame, SigEvent, SigKind, TrackKind},
+    ConnId, Gateway,
+    protocol::{Moderated, ServerFrame, SigEvent, SigKind, TrackKind},
 };
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -318,6 +319,39 @@ async fn unpublish_and_leave_keep_another_seats_camera_publication() {
     g.detach(b).await;
 }
 
+/// GEL-165: whoever subscribes after a camera came on learns of it from the
+/// snapshot, whichever of the person's seats publishes it.
+#[tokio::test]
+async fn the_snapshot_says_whose_camera_is_on() {
+    let g = gateway();
+    let (s, c) = (Uuid::new_v4(), Uuid::new_v4());
+    let (filming, other) = (Uuid::new_v4(), Uuid::new_v4());
+    let (tx, _rx) = mpsc::channel::<ServerFrame>(128);
+    let (a, _) = g.attach_session(filming, "a".repeat(64), tx.clone()).await;
+    let (b, _) = g.attach_session(filming, "b".repeat(64), tx.clone()).await;
+    let (o, _) = g.attach_session(other, "c".repeat(64), tx).await;
+    for (id, u) in [(a, filming), (b, filming), (o, other)] {
+        g.join_voice(id, u, s, c).await.unwrap();
+    }
+    let cameras = async || -> Vec<Uuid> {
+        let rows = g.voice_snapshot(s).await.unwrap();
+        assert_eq!(rows.len(), 2);
+        rows.iter().filter(|row| row.v).map(|row| row.u).collect()
+    };
+    assert!(cameras().await.is_empty());
+    g.set_voice_pub(b, filming, s, c, TrackKind::V, true)
+        .await
+        .unwrap();
+    assert_eq!(cameras().await, [filming]);
+    g.set_voice_pub(b, filming, s, c, TrackKind::V, false)
+        .await
+        .unwrap();
+    assert!(cameras().await.is_empty());
+    for id in [a, b, o] {
+        g.detach(id).await;
+    }
+}
+
 #[tokio::test]
 async fn stale_audio_refresh_preserves_same_user_replacement_screen_audio() {
     let old_api = short_lived_gateway();
@@ -365,4 +399,155 @@ async fn stale_audio_refresh_preserves_same_user_replacement_screen_audio() {
     old_api.detach(old).await;
     new_api.detach(new).await;
     new_api.detach(observer).await;
+}
+
+/// The join was refused for the user limit.
+#[derive(Debug, PartialEq)]
+struct Full;
+
+/// A channel that takes `limit` people, and whoever joins it.
+struct Limited {
+    s: Uuid,
+    c: Uuid,
+    limit: i16,
+}
+
+impl Limited {
+    fn new(limit: i16) -> Self {
+        Self {
+            s: Uuid::new_v4(),
+            c: Uuid::new_v4(),
+            limit,
+        }
+    }
+    async fn socket(&self, g: &Gateway, u: Uuid) -> ConnId {
+        let (tx, _rx) = mpsc::channel::<ServerFrame>(128);
+        g.attach_session(u, Uuid::new_v4().to_string(), tx).await.0
+    }
+    async fn join(&self, g: &Gateway, id: ConnId, u: Uuid) -> Result<(), Full> {
+        self.join_as(g, id, u, Some(self.limit)).await
+    }
+    async fn join_as(
+        &self,
+        g: &Gateway,
+        id: ConnId,
+        u: Uuid,
+        limit: Option<i16>,
+    ) -> Result<(), Full> {
+        g.seat_voice(id, u, self.s, self.c, false, Moderated::default(), limit)
+            .await
+            .map(|_| ())
+            .map_err(|err| match err {
+                ApiError::ChannelFull => Full,
+                other => panic!("{other:?}"),
+            })
+    }
+}
+
+/// GEL-158: the limit counts people, not seats, and lets in whoever may
+/// pass it.
+#[tokio::test]
+async fn a_full_channel_takes_nobody_else_but_counts_each_person_once() {
+    let g = gateway();
+    let room = Limited::new(2);
+    let (ada, bob, cara) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let phone = room.socket(&g, ada).await;
+    let laptop = room.socket(&g, ada).await;
+    room.join(&g, phone, ada).await.unwrap();
+    room.join(&g, laptop, ada).await.unwrap();
+    let b = room.socket(&g, bob).await;
+    room.join(&g, b, bob).await.unwrap();
+
+    let c = room.socket(&g, cara).await;
+    assert_eq!(room.join(&g, c, cara).await, Err(Full));
+    assert!(!g.voice_has_room(cara, room.c, 2).await.unwrap());
+    assert!(g.voice_has_room(ada, room.c, 2).await.unwrap());
+    // Someone inside joins again and from a third device.
+    room.join(&g, b, bob).await.unwrap();
+    let tablet = room.socket(&g, ada).await;
+    room.join(&g, tablet, ada).await.unwrap();
+    // Nobody has to go for a lower limit, but nobody else comes in.
+    assert_eq!(room.join_as(&g, c, cara, Some(1)).await, Err(Full));
+    // Whom the limit does not bind.
+    room.join_as(&g, c, cara, None).await.unwrap();
+    assert_eq!(g.voice_snapshot(room.s).await.unwrap().len(), 3);
+    for id in [phone, laptop, tablet, b, c] {
+        g.detach(id).await;
+    }
+}
+
+/// A refused join changes nothing: the call in the other channel goes on.
+#[tokio::test]
+async fn a_refused_join_keeps_the_seat_elsewhere() {
+    let g = gateway();
+    let room = Limited::new(1);
+    let (ada, bob) = (Uuid::new_v4(), Uuid::new_v4());
+    let a = room.socket(&g, ada).await;
+    room.join(&g, a, ada).await.unwrap();
+    let b = room.socket(&g, bob).await;
+    let lounge = Uuid::new_v4();
+    g.join_voice(b, bob, room.s, lounge).await.unwrap();
+    assert_eq!(room.join(&g, b, bob).await, Err(Full));
+    assert!(g.in_voice(b, room.s, lounge).await);
+    assert!(!g.in_voice(b, room.s, room.c).await);
+    assert_eq!(
+        g.voice_channels_of(room.s, bob).await.unwrap(),
+        [lounge],
+        "no seat in the full channel"
+    );
+    g.detach(a).await;
+    g.detach(b).await;
+}
+
+/// Two API processes, many people, one last place.
+#[tokio::test]
+async fn people_joining_at_once_never_pass_the_limit() {
+    let apis = [gateway(), gateway()];
+    let room = Limited::new(3);
+    let mut joining = Vec::new();
+    for n in 0..12 {
+        let (g, u) = (&apis[n % 2], Uuid::new_v4());
+        joining.push((g, room.socket(g, u).await, u));
+    }
+    let joined =
+        futures_util::future::join_all(joining.iter().map(|(g, id, u)| room.join(g, *id, *u)))
+            .await;
+    assert_eq!(joined.iter().filter(|seat| seat.is_ok()).count(), 3);
+    assert_eq!(apis[0].voice_snapshot(room.s).await.unwrap().len(), 3);
+    for (g, id, _) in joining {
+        g.detach(id).await;
+    }
+}
+
+/// Whoever's connection drops finds their place again within a lease;
+/// whoever leaves gives it up at once.
+#[tokio::test]
+async fn a_dropped_connection_keeps_the_place_for_a_lease() {
+    let g = gateway();
+    let dropping = short_lived_gateway();
+    let room = Limited::new(1);
+    let (ada, bob) = (Uuid::new_v4(), Uuid::new_v4());
+    let b = room.socket(&g, bob).await;
+
+    let a = room.socket(&g, ada).await;
+    room.join(&g, a, ada).await.unwrap();
+    g.detach(a).await;
+    assert_eq!(room.join(&g, b, bob).await, Err(Full));
+    let a = room.socket(&g, ada).await;
+    room.join(&g, a, ada).await.unwrap();
+    g.leave_voice(a, ada, room.s, room.c).await.unwrap();
+    room.join(&g, b, bob).await.unwrap();
+    g.leave_voice(b, bob, room.s, room.c).await.unwrap();
+
+    let a = room.socket(&dropping, ada).await;
+    room.join(&dropping, a, ada).await.unwrap();
+    dropping.detach(a).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while room.join(&g, b, bob).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the place is free once the lease ran out");
+    g.detach(b).await;
 }

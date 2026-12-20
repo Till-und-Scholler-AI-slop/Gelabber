@@ -11,13 +11,12 @@ use crate::screens::chat;
 
 /// The channel the search opens in: the one last open on the server, which
 /// is the one on screen if there is one, else its first text channel.
-/// `None` for who does not moderate, where no channel can show the search,
-/// and on a server that cannot search by author. Everyone else can still
-/// type the filter.
+/// `None` for who does not moderate, and where no channel can show the
+/// search. Everyone else can still type the filter.
 pub(crate) fn channel(ctx: &egui::Context, app: &AppCtx, detail: &ServerDetail) -> Option<Uuid> {
     let moderates = detail.server.can(Permission::ManageMessages)
         || detail.server.can(Permission::ModerateMembers);
-    if !moderates || !app.client.http().search_filters() {
+    if !moderates {
         return None;
     }
     let user = app.client.with_state(|s| s.me().map(|u| u.id));
@@ -58,8 +57,7 @@ mod tests {
 
     use crate::app::testkit::{
         ALLGEMEIN, FakeApi, HOME, LENA, Reply, SPIELE, click, click_role, focused_label, launcher,
-        lena, member_workspace, wait_for, wait_for_label, wait_for_path, wait_until_idle,
-        workspace,
+        member_workspace, wait_for, wait_for_label, wait_for_path, wait_until_idle, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::screens::settings::prefs;
@@ -72,14 +70,9 @@ mod tests {
     type Base = fn(&str, &str) -> Option<Reply>;
 
     /// Wohnzimmer with Lena, who holds `right` besides what `base` gives
-    /// her, and Jonas, whom she blocks. `searches`: the server is v0.24,
-    /// which can search by author.
-    fn api(base: Base, right: &'static str, searches: bool) -> FakeApi {
+    /// her, and Jonas, whom she blocks.
+    fn api(base: Base, right: &'static str) -> FakeApi {
         FakeApi::start(true, move |method, path, _| match (method, path) {
-            ("GET", "/auth/session") => Some(Reply::json(json!({
-                "user": lena(), "csrf_token": "csrf", "operator": false,
-                "server_version": env!("CARGO_PKG_VERSION"), "attachment_removal": searches
-            }))),
             ("GET", "/users/me/blocks") => Some(Reply::json(json!([{
                 "id": JONAS, "name": "Jonas", "avatar_url": null,
                 "created_at": "2026-01-01T00:00:00Z"
@@ -152,7 +145,7 @@ mod tests {
     #[test]
     fn the_profile_leads_to_the_members_messages_in_the_open_channel() {
         let _config = TempConfig::new("member-messages-profile");
-        let api = api(member_workspace, "manage_messages", true);
+        let api = api(member_workspace, "manage_messages");
         let mut harness = profile(&api);
         // The entry covers the server, whatever the device remembers.
         prefs::update(&harness.ctx, |p| p.search_conversation_only = true);
@@ -168,7 +161,7 @@ mod tests {
     #[test]
     fn the_row_menu_leads_to_them_in_the_channel_last_open() {
         let _config = TempConfig::new("member-messages-menu");
-        let api = api(workspace, "moderate_members", true);
+        let api = api(workspace, "moderate_members");
         let mut harness = launcher(
             &api,
             &format!("/s/{HOME}/settings#server-settings-mitglieder"),
@@ -196,18 +189,9 @@ mod tests {
             ("manage_channels", false),
         ] {
             let _config = TempConfig::new("member-messages-right");
-            let api = api(member_workspace, right, true);
+            let api = api(member_workspace, right);
             let harness = profile(&api);
             assert_eq!(harness.query_by_label(ENTRY).is_some(), shown, "{right}");
         }
-    }
-
-    /// A v0.23 server cannot search by author (remove in v0.25).
-    #[test]
-    fn an_older_server_has_no_entry() {
-        let _config = TempConfig::new("member-messages-older");
-        let api = api(member_workspace, "manage_messages", false);
-        let harness = profile(&api);
-        assert!(harness.query_by_label(ENTRY).is_none());
     }
 }

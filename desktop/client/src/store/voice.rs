@@ -1,10 +1,18 @@
 use super::{
-    RAIL_CALL_NAMES_MAX, RAIL_CALLS_MAX, RailCall, RailCallLine, State, VoiceOccupant,
-    collation_key,
+    Occupancy, RAIL_CALL_NAMES_MAX, RAIL_CALLS_MAX, RailCall, RailCallLine, State, StatusRights,
+    VoiceCall, VoiceOccupant, collation_key,
 };
-use crate::models::{SigFrame, SigKind, TrackKind, VoiceEntry};
+use crate::models::{CallEntry, Permission, SigFrame, SigKind, TrackKind, VoiceEntry};
 use std::collections::HashMap;
 use uuid::Uuid;
+
+/// Drops the calls of channels nobody is in: a call ends with its last
+/// person (GEL-162).
+fn end_empty(calls: Option<&mut HashMap<Uuid, VoiceCall>>, roster: &HashMap<Uuid, VoiceOccupant>) {
+    if let Some(calls) = calls {
+        calls.retain(|channel, _| roster.values().any(|o| o.channel_id == *channel));
+    }
+}
 
 impl State {
     /// A `sig` frame into the server-wide roster (`voice/roster.ts`).
@@ -12,6 +20,15 @@ impl State {
         let server = sig.s;
         if sig.t == SigKind::R {
             let snap = sig.snap.as_deref().unwrap_or_default();
+            // A v0.24 server leaves `v` out and resends the snapshot on
+            // every change: what the live events told holds (remove in
+            // v0.26).
+            let before = self.voice.remove(&server).unwrap_or_default();
+            let told = |e: &VoiceEntry| {
+                before
+                    .get(&e.u)
+                    .is_some_and(|o| o.channel_id == e.c && o.camera)
+            };
             let roster = snap
                 .iter()
                 .map(|e| {
@@ -23,6 +40,8 @@ impl State {
                             deafened: e.d,
                             moderator_muted: e.sm,
                             moderator_deafened: e.sd,
+                            camera: e.v.unwrap_or_else(|| told(e)),
+                            seat: e.seat,
                         },
                     )
                 })
@@ -55,6 +74,8 @@ impl State {
         match sig.t {
             SigKind::J => {
                 let previous = roster.get(&user).copied();
+                // A camera and a seat belong to their channel.
+                let here = previous.filter(|p| p.channel_id == channel);
                 roster.insert(
                     user,
                     VoiceOccupant {
@@ -63,8 +84,11 @@ impl State {
                         deafened: sig.d.or(previous.map(|p| p.deafened)).unwrap_or(false),
                         moderator_muted: sig.sm,
                         moderator_deafened: sig.sd,
+                        camera: here.is_some_and(|p| p.camera),
+                        seat: sig.seat.or(here.and_then(|p| p.seat)),
                     },
                 );
+                end_empty(self.calls.get_mut(&server), roster);
             }
             SigKind::L => {
                 // Nobody watches from a channel they left; the watches of a
@@ -86,6 +110,7 @@ impl State {
                     return;
                 }
                 roster.remove(&user);
+                end_empty(self.calls.get_mut(&server), roster);
                 if let Some(old) = shown
                     && let Some(users) = live.get_mut(&old)
                 {
@@ -131,6 +156,20 @@ impl State {
                     users.retain(|u| *u != user);
                 }
             }
+            SigKind::P | SigKind::U if sig.k == Some(TrackKind::V) => {
+                if let Some(o) = roster.get_mut(&user)
+                    && o.channel_id == channel
+                {
+                    o.camera = sig.t == SigKind::P;
+                }
+            }
+            SigKind::Seat => {
+                if let Some(o) = roster.get_mut(&user)
+                    && o.channel_id == channel
+                {
+                    o.seat = sig.seat;
+                }
+            }
             SigKind::W => {
                 // The full set of the room: it replaces what was there.
                 self.watches
@@ -141,6 +180,86 @@ impl State {
                     .insert(user, sig.w.clone().unwrap_or_default());
             }
             _ => {}
+        }
+    }
+
+    /// The calls of a `sig` `r` snapshot (GEL-162), `ahead` being how far the
+    /// server's clock is ahead of this one; `None` from a v0.24 server
+    /// (remove in v0.26).
+    pub fn apply_calls(
+        &mut self,
+        server: Uuid,
+        calls: Option<&[CallEntry]>,
+        ahead: chrono::Duration,
+    ) {
+        let before = self.calls.remove(&server).unwrap_or_default();
+        let Some(calls) = calls else { return };
+        let calls = calls
+            .iter()
+            .map(|entry| {
+                let known = before
+                    .get(&entry.c)
+                    .filter(|call| call.since == entry.since);
+                let started_at = match known {
+                    Some(call) => call.started_at,
+                    None => entry
+                        .since
+                        .and_then(chrono::DateTime::from_timestamp_millis)
+                        .map(|since| since - ahead),
+                };
+                (
+                    entry.c,
+                    VoiceCall {
+                        since: entry.since,
+                        started_at,
+                        status: entry.status.clone(),
+                    },
+                )
+            })
+            .collect();
+        self.calls.insert(server, calls);
+    }
+
+    /// The status of a channel's call changed (`vst`, GEL-162).
+    pub fn apply_voice_status(&mut self, server: Uuid, channel: Uuid, text: Option<String>) {
+        self.calls
+            .entry(server)
+            .or_default()
+            .entry(channel)
+            .or_default()
+            .status = text;
+    }
+
+    /// The call in a voice channel; `None` while it is empty, and on a v0.24
+    /// server.
+    pub fn call(&self, server: Uuid, channel: Uuid) -> Option<&VoiceCall> {
+        self.calls.get(&server)?.get(&channel)
+    }
+
+    /// What the user may do with the channel's status (GEL-162, the web's
+    /// `statusRights`): who sits there, on any device, sets and clears it;
+    /// who manages channels or moderates members clears it from outside.
+    /// Nothing on a v0.24 server (remove in v0.26) nor in a role preview
+    /// (GEL-110).
+    pub fn status_rights(&self, server: Uuid, channel: Uuid) -> StatusRights {
+        if !self.calls.contains_key(&server) || self.previewing(server) {
+            return StatusRights::default();
+        }
+        let inside = self.me().is_some_and(|me| {
+            self.voice
+                .get(&server)
+                .and_then(|seats| seats.get(&me.id))
+                .is_some_and(|seat| seat.channel_id == channel)
+        });
+        let manages = self.server(server).is_some_and(|s| {
+            s.can(Permission::ManageChannels) || s.can(Permission::ModerateMembers)
+        });
+        let set = self
+            .call(server, channel)
+            .is_some_and(|call| call.status.is_some());
+        StatusRights {
+            set: inside,
+            clear: set && (inside || manages),
         }
     }
 
@@ -189,6 +308,71 @@ impl State {
             (name, *u)
         });
         out
+    }
+
+    /// Whether someone the user blocks is in the voice channel (GEL-155,
+    /// the web's `blockedInside`); false until the blocks are read.
+    pub fn blocked_inside(&self, server: Uuid, channel: Uuid) -> bool {
+        self.voice.get(&server).is_some_and(|seats| {
+            seats
+                .iter()
+                .any(|(user, seat)| seat.channel_id == channel && self.blocks_user(*user))
+        })
+    }
+
+    /// Whether `server` moves its idle members to `channel` (GEL-198).
+    pub fn is_afk_channel(&self, server: Uuid, channel: Uuid) -> bool {
+        self.raw_server(server)
+            .is_some_and(|v| v.is_afk_channel(channel))
+    }
+
+    /// In a voice channel and able to hear it: never away (#566), except in
+    /// the server's AFK channel.
+    pub(crate) fn call_keeps_online(&self) -> bool {
+        let seat = &self.voice_self;
+        seat.server
+            .zip(seat.channel)
+            .is_some_and(|(server, channel)| {
+                !seat.deafened && !self.is_afk_channel(server, channel)
+            })
+    }
+
+    /// How many people are in the voice channel and how many it takes
+    /// (GEL-158, the web's `occupancyOf`); `None` without a user limit. A
+    /// lowered limit removes nobody: there may be more people in it. The
+    /// AFK channel takes everybody (GEL-198).
+    pub fn occupancy(&self, server: Uuid, channel: Uuid) -> Option<Occupancy> {
+        if self.is_afk_channel(server, channel) {
+            return None;
+        }
+        let limit = self.channel(channel)?.user_limit?;
+        let people = self.voice.get(&server).map_or(0, |seats| {
+            seats
+                .values()
+                .filter(|seat| seat.channel_id == channel)
+                .count()
+        });
+        Some(Occupancy { people, limit })
+    }
+
+    /// Whether the limit keeps the user out of the voice channel (the web's
+    /// `keptOut`): not who is in it already, on another device too, nor who
+    /// may moderate members.
+    pub fn kept_out(&self, server: Uuid, channel: Uuid) -> bool {
+        let inside = self.me().is_some_and(|me| {
+            self.voice
+                .get(&server)
+                .and_then(|seats| seats.get(&me.id))
+                .is_some_and(|seat| seat.channel_id == channel)
+        });
+        let moderates = self
+            .raw_server(server)
+            .is_some_and(|v| v.can(Permission::ModerateMembers));
+        !inside
+            && !moderates
+            && self
+                .occupancy(server, channel)
+                .is_some_and(Occupancy::is_full)
     }
 
     /// Where the account sits in a voice channel on another device

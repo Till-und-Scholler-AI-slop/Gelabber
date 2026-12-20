@@ -269,7 +269,7 @@ fn a_channels_menu_copies_its_link() {
     let _config = TempConfig::new("links-copy-channel");
     let api = FakeApi::start(true, |method, path, _| workspace(method, path));
     let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-    wait_for_label(&mut harness, "allgemein");
+    wait_for_label(&mut harness, "musik");
     wait_until_idle(&mut harness);
     record_copies(&harness.ctx);
     for (name, channel) in [("musik", MUSIK), ("Wohnzimmer", LOUNGE)] {
