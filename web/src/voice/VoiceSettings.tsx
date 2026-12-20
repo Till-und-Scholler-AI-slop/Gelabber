@@ -15,7 +15,6 @@ import {
 } from "./devices.ts";
 // Shared Voice/Video form. Used on /settings and in-call.
 
-import { Link } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { useT, type TFunction } from "../i18n/catalog.ts";
 import { voiceSettings } from "../i18n/catalogs/voiceSettings.ts";
@@ -26,7 +25,7 @@ import { RadioCard } from "../components/ui/RadioCard.tsx";
 import { Select as UiSelect } from "../components/ui/Select.tsx";
 import { Switch } from "../components/ui/Switch.tsx";
 import "./quality.css";
-import { playCallSound } from "./callSounds.ts";
+import { CallSoundSettings } from "./CallSoundSettings.tsx";
 import {
   SettingRow,
   SettingsGroup,
@@ -258,69 +257,7 @@ export function MediaSettingsForm({
               {t("output.liveFloatHint")}
             </SwitchLine>
           </SettingRow>
-          <SettingRow label={t("output.callSounds")} htmlFor="call-sounds">
-            <SwitchLine
-              id="call-sounds"
-              checked={settings.callSounds}
-              onChange={(callSounds) => settings.patch({ callSounds })}
-            >
-              {t("output.callSoundsHint")}
-            </SwitchLine>
-            <Toggle
-              id="other-mute-sounds"
-              label={t("output.otherMuteSounds")}
-              checked={settings.otherMuteSounds}
-              disabled={!settings.callSounds}
-              onChange={(otherMuteSounds) =>
-                settings.patch({ otherMuteSounds })
-              }
-            />
-            <div className="media-field">
-              <label htmlFor="call-sound-volume">
-                {t("output.callSoundVolume")}
-              </label>
-              <Slider
-                id="call-sound-volume"
-                min={0}
-                max={1}
-                step={0.05}
-                value={settings.callSoundVolume}
-                suffix={percent(Math.round(settings.callSoundVolume * 100))}
-                disabled={!settings.callSounds}
-                onChange={(callSoundVolume) =>
-                  settings.patch({ callSoundVolume })
-                }
-                hint={
-                  chooseSpeaker
-                    ? t("output.callSoundVolumeSpeakerHint")
-                    : t("output.callSoundVolumeHint")
-                }
-              />
-            </div>
-            <Button
-              size="sm"
-              className="self-start"
-              disabled={
-                !settings.callSounds ||
-                settings.callSoundVolume === 0 ||
-                settings.outputVolume === 0
-              }
-              onClick={() => playCallSound("joinSelf")}
-            >
-              {t("output.testSound")}
-            </Button>
-            {/* The message sound is chosen with the notifications
-                (GEL-247). */}
-            <p className="settings-hint">
-              <Link
-                to="/settings/$area"
-                params={{ area: "notifications" }}
-                className="settings-link"
-              >
-                {t("output.messageSoundLink")}
-              </Link>
-            </p>
-          </SettingRow>
+          <CallSoundSettings />
         </SettingsGroup>
       )}
       {showAudio && (

@@ -34,6 +34,9 @@ describe("call sound synth", () => {
       expect(renderCue(name as CueName, 24000).length).toBeLessThan(
         0.35 * 24000,
       );
+    // Push-to-talk sounds with every sentence.
+    for (const name of ["pttOn", "pttOff"] as const)
+      expect(renderCue(name, 24000).length, name).toBeLessThan(0.12 * 24000);
   });
 
   it("gives every event a sound of its own", () => {
@@ -45,7 +48,7 @@ describe("call sound synth", () => {
 
   it("matches the audition it was picked from, at its 48 kHz", () => {
     // Lengths of the "Signatur" set on the audition page; the samples were
-    // compared one by one when the set was ported.
+    // compared one by one when the set was ported. Push-to-talk came later.
     expect(
       Object.fromEntries(
         names.map((name) => [name, renderCue(name, 48000).length]),
@@ -68,6 +71,8 @@ describe("call sound synth", () => {
       viewerLeave: 58181,
       cameraOn: 10459,
       cameraOff: 10771,
+      pttOn: 5377,
+      pttOff: 5487,
     });
   });
 });

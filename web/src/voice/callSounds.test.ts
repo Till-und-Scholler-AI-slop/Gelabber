@@ -1,4 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  ALL_CALL_SOUND_GROUPS,
+  CALL_SOUND_GROUPS,
+  soundsOf,
+  storedCallSoundGroups,
+  type CallSound,
+} from "./callSoundGroups.ts";
 import { CUE_LEVELS, renderCue } from "./callSoundSynth.ts";
 import {
   CallSoundPlayer,
@@ -122,18 +129,86 @@ describe("call sounds", () => {
     expect(audio.play).toHaveBeenCalledTimes(8);
   });
 
-  it("has a switch of its own for the others' mute", () => {
+  // The desktop app's table is the same (desktop/call/src/sounds.rs).
+  it("has each call cue in one group", () => {
+    expect(
+      Object.fromEntries(CALL_SOUND_GROUPS.map((g) => [g, soundsOf(g)])),
+    ).toEqual({
+      presence: ["joinSelf", "joinOther", "leaveSelf", "leaveOther"],
+      controls: [
+        "muteSelf",
+        "unmuteSelf",
+        "deafen",
+        "undeafen",
+        "cameraOn",
+        "cameraOff",
+      ],
+      otherMute: ["muteOther", "unmuteOther"],
+      live: ["liveStart", "liveEnd"],
+      viewers: ["viewerJoin", "viewerLeave"],
+      ptt: ["pttOn", "pttOff"],
+    });
+    expect([...CALL_SOUND_GROUPS.flatMap(soundsOf), "message"].sort()).toEqual(
+      Object.keys(CUE_LEVELS).sort(),
+    );
+  });
+
+  it("has a switch of its own for each group", () => {
     const { settings, audio, player } = harness();
-    settings.otherMuteSounds = false;
-    player.play("muteOther");
-    player.play("unmuteOther");
-    expect(audio.play).not.toHaveBeenCalled();
-    player.play("muteSelf");
-    player.play("joinOther");
-    expect(audio.play).toHaveBeenCalledTimes(2);
-    settings.otherMuteSounds = true;
-    player.play("muteOther");
-    expect(audio.play).toHaveBeenCalledTimes(3);
+    const heard = (kind: CallSound) => {
+      audio.play.mockClear();
+      player.play(kind);
+      return audio.play.mock.calls.length === 1;
+    };
+    for (const off of CALL_SOUND_GROUPS) {
+      settings.callSoundGroups = { ...ALL_CALL_SOUND_GROUPS, [off]: false };
+      for (const group of CALL_SOUND_GROUPS)
+        for (const kind of soundsOf(group))
+          expect(heard(kind), `${kind} without ${off}`).toBe(group !== off);
+    }
+    // The main switch is above them all.
+    settings.callSoundGroups = ALL_CALL_SOUND_GROUPS;
+    settings.callSounds = false;
+    for (const kind of CALL_SOUND_GROUPS.flatMap(soundsOf))
+      expect(heard(kind), kind).toBe(false);
+  });
+
+  it("previews a cue whatever the switches and deafen say, but not at volume 0", () => {
+    const { settings, audio, player } = harness();
+    settings.callSounds = false;
+    settings.callSoundGroups = {
+      ...ALL_CALL_SOUND_GROUPS,
+      viewers: false,
+    };
+    player.setDeafened(true);
+    player.preview("viewerJoin");
+    expect(audio.src).toBe(callSoundSource(callSoundWave("viewerJoin")));
+    expect(audio.volume).toBe(DEFAULT_MEDIA_SETTINGS.callSoundVolume);
+    expect(audio.play).toHaveBeenCalledTimes(1);
+    settings.callSoundVolume = 0;
+    player.preview("viewerJoin");
+    expect(audio.play).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the groups from stored settings, and the old switch of the others' mute", () => {
+    expect(storedCallSoundGroups({})).toEqual(ALL_CALL_SOUND_GROUPS);
+    expect(storedCallSoundGroups({ otherMuteSounds: true })).toEqual(
+      ALL_CALL_SOUND_GROUPS,
+    );
+    expect(storedCallSoundGroups({ otherMuteSounds: false })).toEqual({
+      ...ALL_CALL_SOUND_GROUPS,
+      otherMute: false,
+    });
+    // Saved since: the groups say it, each on its own.
+    expect(
+      storedCallSoundGroups({
+        otherMuteSounds: false,
+        callSoundGroups: { otherMute: true, ptt: false, live: "no", old: 1 },
+      }),
+    ).toEqual({ ...ALL_CALL_SOUND_GROUPS, ptt: false });
+    expect(storedCallSoundGroups({ callSoundGroups: "off" })).toEqual(
+      ALL_CALL_SOUND_GROUPS,
+    );
   });
 
   it("does not cut a cue off for one that does not play", () => {
@@ -143,8 +218,8 @@ describe("call sounds", () => {
     player.play("deafen");
     expect(audio.pause).toHaveBeenCalledTimes(2);
     player.play("joinOther");
-    settings.otherMuteSounds = false;
-    player.play("muteOther");
+    settings.callSoundGroups = { ...ALL_CALL_SOUND_GROUPS, controls: false };
+    player.play("muteSelf");
     expect(audio.pause).toHaveBeenCalledTimes(2);
     expect(audio.play).toHaveBeenCalledTimes(2);
   });
@@ -298,9 +373,11 @@ describe("call sounds", () => {
     useMediaSettings.getState().patch({ messageSound: false });
     playLiveSound();
     expect(played).toHaveLength(0);
-    useMediaSettings
-      .getState()
-      .patch({ messageSound: true, callSounds: false });
+    useMediaSettings.getState().patch({
+      messageSound: true,
+      callSounds: false,
+      callSoundGroups: { ...ALL_CALL_SOUND_GROUPS, live: false },
+    });
     playLiveSound();
     expect(played).toEqual([callSoundSource(callSoundWave("liveStart"))]);
   });

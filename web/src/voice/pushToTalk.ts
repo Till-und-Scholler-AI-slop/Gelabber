@@ -88,6 +88,7 @@ export type PushToTalkBinding = { key: string; releaseDelay: number };
 
 let binding: PushToTalkBinding | null = null;
 let gateListener: (() => void) | null = null;
+let keyListener: ((down: boolean) => void) | null = null;
 let pageHeld = false;
 let touchHeld = false;
 let releaseTimer: ReturnType<typeof setTimeout> | null = null;
@@ -100,6 +101,14 @@ export function pushToTalkOpen(): boolean {
 
 export function onPushToTalkGate(listener: (() => void) | null): void {
   gateListener = listener;
+}
+
+/** Told once per press and release, after the gate has followed a press. A
+ * release counts as the key comes up, not after the delay. */
+export function onPushToTalkKey(
+  listener: ((down: boolean) => void) | null,
+): void {
+  keyListener = listener;
 }
 
 /** The binding while in a call with push-to-talk on, else null. A key of
@@ -146,12 +155,13 @@ function setHeld(source: "page" | "touch", down: boolean): void {
   if (held) {
     usePushToTalk.setState({ held: true, open: true });
     if (!state.open) gateListener?.();
-    return;
+  } else {
+    usePushToTalk.setState({ held: false });
+    if (binding.releaseDelay > 0)
+      releaseTimer = setTimeout(close, binding.releaseDelay);
+    else close();
   }
-  usePushToTalk.setState({ held: false });
-  if (binding.releaseDelay > 0)
-    releaseTimer = setTimeout(close, binding.releaseDelay);
-  else close();
+  keyListener?.(held);
 }
 
 function close(): void {
@@ -319,5 +329,6 @@ function listenInPage(key: string): () => void {
 /** Tests: back to no binding, without telling the session. */
 export function resetPushToTalkForTests(): void {
   gateListener = null;
+  keyListener = null;
   end();
 }

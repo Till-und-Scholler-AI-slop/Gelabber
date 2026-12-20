@@ -982,6 +982,9 @@ struct St {
     /// room while its picture still arrived. A seat that comes back keeps
     /// the watch; a picture that ends first ends the Live and the watch.
     watched_away: HashSet<Uuid>,
+    /// Who watches the own Live. Kept over a reconnect of the gateway, so
+    /// whoever still watches then is no new viewer.
+    viewers: logic::LiveViewers,
     /// This client's sharp (true) or smooth (false) choice per Live owner
     /// (GEL-32, `viewMode`); absent follows the owner's own setting.
     view_modes: HashMap<Uuid, bool>,
@@ -2147,6 +2150,7 @@ impl Session {
             if kind == Kind::S {
                 st.screen_turn += 1;
                 st.awaiting_screen = false;
+                st.viewers.clear();
                 let had = st.screen.is_some();
                 let locals: Vec<Local> = [st.screen.take(), st.screen_audio.take()]
                     .into_iter()
@@ -2432,6 +2436,9 @@ impl Session {
                     st.peers.remove(&user);
                     (st.pubs.remove(&user).is_some(), st.watching.contains(&user))
                 };
+                // First: the leave's own cue replaces it, where that one
+                // plays.
+                self.note_viewer(&inner, user, false, false);
                 if was {
                     inner.play(Sound::LeaveOther, None);
                 }
@@ -2523,9 +2530,30 @@ impl Session {
                     }
                 }
             }
+            SigKind::W => {
+                if !mine {
+                    let watches = sig.w.iter().flatten().any(|owner| *owner == self.me);
+                    self.note_viewer(&inner, user, watches, sig.replay);
+                }
+                return;
+            }
             _ => return,
         }
         self.publish_participants();
+    }
+
+    /// `user` starts or stops watching; only the own Live sounds, not what
+    /// a reconnect repeats (`noteViewer`).
+    fn note_viewer(&self, inner: &Inner, user: Uuid, watches: bool, replay: bool) {
+        let silent = inner.read(|s| !s.live || s.headset_closed());
+        let sound = {
+            let mut st = self.st.lock();
+            let quiet = replay || silent || st.awaiting_join;
+            st.viewers.note(user, watches, quiet, Instant::now())
+        };
+        if let Some(sound) = sound {
+            inner.play(sound, None);
+        }
     }
 
     fn on_gateway_error(self: &Arc<Self>, code: &str, s: Option<Uuid>, c: Option<Uuid>) {
@@ -5287,6 +5315,59 @@ mod tests {
                 .find(|p| p.user == owner)
                 .map(|p| (p.live.is_some(), p.watching))
         })
+    }
+
+    /// GEL-175: whoever is live hears a viewer start, stop and leave, but
+    /// not what the gateway replays after a reconnect.
+    #[test]
+    fn the_own_live_sounds_its_viewers() {
+        const ADA: Uuid = Uuid::from_u128(4);
+        fn watch(session: &Arc<Session>, user: Uuid, on: bool, replay: bool) {
+            let mut frame = sig(session, SigKind::W, user, None);
+            frame.w = Some(if on { vec![session.me] } else { vec![] });
+            frame.replay = replay;
+            session.on_sig(&frame);
+        }
+        // A call of its own for each case: the sounds keep their distance.
+        let heard = |live: bool, known: bool, change: &dyn Fn(&Arc<Session>)| {
+            let call = offline();
+            let session = session(&call);
+            call.inner.write(|s| s.live = live);
+            if known {
+                watch(&session, ADA, true, true);
+            }
+            change(&session);
+            session.stop();
+            call.inner.player.played()
+        };
+        assert_eq!(
+            heard(true, false, &|s| watch(s, ADA, true, false)),
+            [Cue::ViewerJoin]
+        );
+        assert_eq!(
+            heard(true, true, &|s| watch(s, ADA, false, false)),
+            [Cue::ViewerLeave]
+        );
+        assert_eq!(heard(false, false, &|s| watch(s, ADA, true, false)), []);
+        assert_eq!(heard(true, false, &|s| watch(s, s.me, true, false)), []);
+        // The gateway is back: its replay, then a viewer who is back later.
+        assert_eq!(heard(true, false, &|s| watch(s, ADA, true, true)), []);
+        assert_eq!(
+            heard(true, true, &|s| {
+                s.on_ready();
+                s.st.lock().awaiting_join = false;
+                watch(s, ADA, true, false);
+            }),
+            []
+        );
+        // Leaving the call ends the watch; its own cue comes last.
+        assert_eq!(
+            heard(true, true, &|s| {
+                s.st.lock().pubs.entry(ADA).or_default();
+                s.on_sig(&sig(s, SigKind::L, ADA, None));
+            }),
+            [Cue::ViewerLeave, Cue::LeaveOther]
+        );
     }
 
     /// GEL-454: a Live that ends takes its watch along, and the owner's

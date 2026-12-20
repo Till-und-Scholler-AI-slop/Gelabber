@@ -42,6 +42,7 @@ use uuid::Uuid;
 pub use logic::{MAX_PLAYBACK_VOLUME, ProcessingMode};
 pub use playback::{Playback, PlaybackPhase};
 pub use recorder::{MAX_MILLIS as MAX_VOICE_MILLIS, RecorderState, RecordingEnd, VoiceRecording};
+pub use sounds::{SoundGroup, SoundGroups};
 pub use voice_message::in_call;
 
 /// Where a call stands, as the call bar shows it.
@@ -314,22 +315,50 @@ pub struct Frame {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sound {
     JoinSelf,
-    LeaveSelf,
     JoinOther,
+    LeaveSelf,
     LeaveOther,
     Mute,
     Unmute,
     Deafen,
     Undeafen,
+    CameraOn,
+    CameraOff,
     OtherMute,
     OtherUnmute,
     LiveStart,
     LiveEnd,
-    CameraOn,
-    CameraOff,
-    Message,
     ViewerJoin,
     ViewerLeave,
+    /// The push-to-talk key opens the microphone, and closes it.
+    PttOn,
+    PttOff,
+    Message,
+}
+
+impl Sound {
+    /// In the order the settings list them ([`SoundGroup::sounds`]).
+    const ALL: [Self; 19] = [
+        Self::JoinSelf,
+        Self::JoinOther,
+        Self::LeaveSelf,
+        Self::LeaveOther,
+        Self::Mute,
+        Self::Unmute,
+        Self::Deafen,
+        Self::Undeafen,
+        Self::CameraOn,
+        Self::CameraOff,
+        Self::OtherMute,
+        Self::OtherUnmute,
+        Self::LiveStart,
+        Self::LiveEnd,
+        Self::ViewerJoin,
+        Self::ViewerLeave,
+        Self::PttOn,
+        Self::PttOff,
+        Self::Message,
+    ];
 }
 
 /// The media settings a call follows (web voice/settings.ts), set by the
@@ -366,7 +395,8 @@ pub struct CallSettings {
     pub share_source_audio: bool,
     pub call_sounds: bool,
     pub call_sound_volume: f64,
-    pub other_mute_sounds: bool,
+    /// Which of them, while `call_sounds` is on (GEL-175).
+    pub call_sound_groups: SoundGroups,
     pub message_sound: bool,
     pub push_to_talk: bool,
     pub ptt_release_delay_ms: u64,
@@ -404,7 +434,7 @@ impl Default for CallSettings {
             share_source_audio: true,
             call_sounds: true,
             call_sound_volume: 0.5,
-            other_mute_sounds: false,
+            call_sound_groups: SoundGroups::default(),
             message_sound: true,
             push_to_talk: false,
             ptt_release_delay_ms: ptt::RELEASE_DELAY_DEFAULT_MS,
@@ -430,7 +460,7 @@ impl CallSettings {
             enabled: self.call_sounds,
             volume: self.call_sound_volume,
             output_volume: self.output_volume,
-            other_mute: self.other_mute_sounds,
+            groups: self.call_sound_groups,
         }
     }
 }
@@ -497,6 +527,8 @@ pub(crate) struct Inner {
     refreshes: std::sync::atomic::AtomicU64,
     #[cfg(feature = "testing")]
     watch_asks: Mutex<Vec<(Uuid, bool)>>,
+    #[cfg(feature = "testing")]
+    previews: Mutex<Vec<Sound>>,
     runtime: OnceLock<tokio::runtime::Runtime>,
     #[cfg(feature = "media")]
     media: media::Media,
@@ -785,6 +817,8 @@ impl Call {
                 refreshes: std::sync::atomic::AtomicU64::new(0),
                 #[cfg(feature = "testing")]
                 watch_asks: Mutex::new(Vec::new()),
+                #[cfg(feature = "testing")]
+                previews: Mutex::new(Vec::new()),
                 runtime: OnceLock::new(),
                 #[cfg(feature = "media")]
                 media: media::Media::default(),
@@ -1059,6 +1093,12 @@ impl Call {
         self.inner.watch_asks.lock().clone()
     }
 
+    /// Tests: what [`Self::preview_sound`] was asked, in order.
+    #[cfg(feature = "testing")]
+    pub fn previews(&self) -> Vec<Sound> {
+        self.inner.previews.lock().clone()
+    }
+
     /// Tests: how often [`Self::refresh_devices`] was called.
     #[cfg(feature = "testing")]
     pub fn device_refreshes(&self) -> u64 {
@@ -1307,12 +1347,20 @@ impl Call {
     /// Push-to-talk key down or up (window keys or a global hook).
     pub fn push_to_talk(&self, pressed: bool) {
         let now = Instant::now();
-        let (changed, pending) = {
+        let (changed, turned, pending) = {
             let mut gate = self.inner.gate.lock();
-            (gate.set_held(pressed, now), gate.pending())
+            let held = gate.held();
+            let changed = gate.set_held(pressed, now);
+            (changed, gate.held() != held, gate.pending())
         };
         if changed {
             self.gate_changed();
+        }
+        // After the gate, which it must not hold up; a release sounds as
+        // the key comes up. Only where the key opens or closes a microphone.
+        if turned && self.with_state(|s| s.mic == MicStatus::Live && !s.mic_closed()) {
+            let sound = if pressed { Sound::PttOn } else { Sound::PttOff };
+            self.inner.play(sound, None);
         }
         if let Some(at) = pending {
             let call = Arc::downgrade(&self.inner);
@@ -1352,20 +1400,35 @@ impl Call {
         media::apply_local_audio(&self.inner);
     }
 
+    /// The sound of a notice: a message, or a Live that starts elsewhere.
+    /// No group holds it back, as those are for the call's own events.
     pub fn play_sound(&self, sound: Sound) {
-        if sound == Sound::Message {
-            let settings = self.settings();
-            let message = sounds::SoundSettings {
-                enabled: settings.message_sound,
-                ..settings.sounds()
-            };
-            self.inner
-                .player
-                .play(synth::Cue::Message, Some(false), message, &settings.output);
-            return;
-        }
-        // The test tone ("Testton abspielen") is not an event of a call.
-        self.inner.play(sound, Some(false));
+        let settings = self.settings();
+        let enabled = if sound == Sound::Message {
+            settings.message_sound
+        } else {
+            settings.call_sounds
+        };
+        self.play_ungrouped(sound, enabled, &settings);
+    }
+
+    /// The settings' play button: heard whatever the switches and deafen
+    /// say, at the set volume.
+    pub fn preview_sound(&self, sound: Sound) {
+        #[cfg(feature = "testing")]
+        self.inner.previews.lock().push(sound);
+        self.play_ungrouped(sound, true, &self.settings());
+    }
+
+    fn play_ungrouped(&self, sound: Sound, enabled: bool, settings: &CallSettings) {
+        let sounds = sounds::SoundSettings {
+            enabled,
+            groups: SoundGroups::default(),
+            ..settings.sounds()
+        };
+        self.inner
+            .player
+            .play(synth::Cue::of(sound), Some(false), sounds, &settings.output);
     }
 
     /// The last measured sound level per person in the call, 0..1 RMS
@@ -1571,15 +1634,87 @@ mod tests {
     #[test]
     fn sounds_play_on_the_output_device_of_calls() {
         let call = Call::new(Client::new("http://127.0.0.1:9").unwrap());
-        call.play_sound(Sound::JoinSelf);
+        call.preview_sound(Sound::JoinSelf);
         call.set_output(Some("USB Headset".into()));
-        call.play_sound(Sound::JoinSelf);
+        call.preview_sound(Sound::JoinSelf);
         call.play_sound(Sound::Message);
         call.inner.play(Sound::JoinOther, None);
         assert_eq!(
             call.inner.player.played_on(),
             ["", "USB Headset", "USB Headset", "USB Headset"]
         );
+        call.inner.stop_sounds();
+    }
+
+    /// GEL-175: a preview is heard with everything switched off and while
+    /// deafened, but not at volume 0; a notice hangs on no group.
+    #[test]
+    fn a_preview_sounds_whatever_the_switches_say() {
+        let call = Call::new(Client::new("http://127.0.0.1:9").unwrap());
+        let mut settings = call.settings();
+        for group in SoundGroup::ALL {
+            settings.call_sound_groups.set(group, false);
+        }
+        call.set_settings(settings.clone());
+        call.inner.play(Sound::LiveStart, None);
+        assert_eq!(call.inner.player.played(), []);
+        call.play_sound(Sound::LiveStart);
+        assert_eq!(call.inner.player.played(), [synth::Cue::LiveStart]);
+
+        settings.call_sounds = false;
+        call.set_settings(settings.clone());
+        call.inner.set_sounds_deafened(true);
+        call.play_sound(Sound::LiveStart);
+        call.preview_sound(Sound::ViewerJoin);
+        assert_eq!(
+            call.inner.player.played(),
+            [synth::Cue::LiveStart, synth::Cue::ViewerJoin]
+        );
+
+        settings.call_sound_volume = 0.0;
+        call.set_settings(settings);
+        call.preview_sound(Sound::ViewerJoin);
+        assert_eq!(call.inner.player.played().len(), 2);
+        call.inner.stop_sounds();
+    }
+
+    /// GEL-175: one sound per press and release, the release's at once, and
+    /// none without a call or a microphone that the key opens.
+    #[test]
+    fn push_to_talk_sounds_where_it_opens_the_microphone() {
+        use synth::Cue::{PttOff, PttOn};
+        let call = Call::new(Client::new("http://127.0.0.1:9").unwrap());
+        let mut settings = call.settings();
+        settings.push_to_talk = true;
+        settings.ptt_release_delay_ms = 1000;
+        call.set_settings(settings);
+        let press = || {
+            for pressed in [true, true, false, false] {
+                call.push_to_talk(pressed);
+            }
+        };
+        press();
+        assert_eq!(call.inner.player.played(), [], "no call");
+
+        call.inner.write(|s| s.channel = Some(Uuid::new_v4()));
+        call.sync_push_to_talk();
+        press();
+        assert!(call.inner.gate_open(), "the delay still runs");
+        assert_eq!(call.inner.player.played(), [PttOn, PttOff]);
+
+        let closed: [fn(&mut CallState); 4] = [
+            |s| s.muted = true,
+            |s| s.deafened = true,
+            |s| s.moderator_muted = true,
+            |s| s.mic = MicStatus::Unavailable,
+        ];
+        for close in closed {
+            let before = call.state();
+            call.inner.write(close);
+            press();
+            call.inner.write(|s| *s = before);
+        }
+        assert_eq!(call.inner.player.played(), [PttOn, PttOff]);
         call.inner.stop_sounds();
     }
 

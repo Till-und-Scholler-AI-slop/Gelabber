@@ -7,7 +7,7 @@ use std::rc::Rc;
 use egui::{Ui, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use gelabber_call::Call;
+use gelabber_call::{Call, Sound, SoundGroup};
 use gelabber_client::Client;
 
 use crate::app::{AppCtx, Nav, Session};
@@ -808,6 +808,52 @@ fn adding_a_passkey_in_the_browser_reads_the_list_on_return() {
     assert_eq!(reads(), 1);
     h.input_mut().focused = true;
     wait_for(&mut h, "the list read again", |_| reads() == 2);
+}
+
+/// GEL-175: each group of call sounds has its switch, which the main one
+/// disables; a sound plays from its button even then, but not at volume 0.
+#[test]
+fn the_call_sounds_have_a_switch_per_group_and_a_button_per_sound() {
+    with_config("call-sound-groups", || {
+        let (mut h, _world, _client, call) = harness("/settings/audio", settings_page("audio"));
+        h.set_size(vec2(1280.0, 3200.0));
+        h.run_steps(4);
+        let groups = [
+            "Kommen und Gehen",
+            "Eigene Schalter",
+            "Andere schalten stumm",
+            "Live",
+            "Zuschauer",
+            "Push-to-Talk",
+        ];
+        let switch_disabled = |h: &H, label: &str| {
+            h.get_by_role_and_label(egui::accesskit::Role::Switch, label)
+                .accesskit_node()
+                .is_disabled()
+        };
+        assert!(!groups.iter().any(|group| switch_disabled(&h, group)));
+        h.get_by_role_and_label(egui::accesskit::Role::Switch, "Zuschauer")
+            .click();
+        h.run_steps(4);
+        let heard = super::prefs::get(&h.ctx).call_sound_groups;
+        for group in SoundGroup::ALL {
+            assert_eq!(heard.hears(group), group != SoundGroup::Viewers);
+        }
+
+        super::prefs::update(&h.ctx, |p| p.call_sounds = false);
+        h.run_steps(4);
+        assert!(groups.iter().all(|group| switch_disabled(&h, group)));
+        let watched = "„Jemand schaut dir zu“ abspielen";
+        h.get_by_label(watched).click();
+        h.run_steps(4);
+        h.get_by_label("„Taste losgelassen“ abspielen").click();
+        h.run_steps(4);
+        assert_eq!(call.previews(), [Sound::ViewerJoin, Sound::PttOff]);
+
+        super::prefs::update(&h.ctx, |p| p.call_sound_volume = 0.0);
+        h.run_steps(4);
+        assert!(is_disabled(&h, watched));
+    });
 }
 
 /// GEL-109: the custom video limit says which values it takes once the

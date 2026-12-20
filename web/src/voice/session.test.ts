@@ -903,6 +903,78 @@ describe("voice session", () => {
     ]);
   });
 
+  it("sounds who starts and stops watching my Live, not what a reconnect repeats", async () => {
+    const { emitSig, emitReady, peers } = install();
+    let clock = 1_000_000;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const sound = vi
+      .spyOn(callSounds, "playCallSound")
+      .mockImplementation(() => {});
+    const heard = (event: () => void) => {
+      clock += 2000;
+      sound.mockClear();
+      event();
+      return sound.mock.calls.map(([cue]) => cue);
+    };
+    const base = { op: "sig" as const, s: "srv", c: "voice" };
+    const watches = (u: string, owners: string[], replay?: boolean) =>
+      emitSig({ ...base, t: "w", u, w: owners, ...(replay ? { replay } : {}) });
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    for (const u of ["ada", "bob", "cleo"])
+      emitSig({ ...base, t: "j", u, replay: true });
+    emitSig({ ...base, t: "j", u: "u-self" });
+    await until(() => expect(peers.length).toBe(1));
+    // Not live: whoever watches someone else, or still held a watch of me.
+    expect(heard(() => watches("ada", ["bob"]))).toEqual([]);
+    expect(heard(() => watches("cleo", ["u-self"]))).toEqual([]);
+    toggleShare();
+    await until(() => expect(useVoice.getState().localScreen).toBeTruthy());
+
+    expect(heard(() => watches("ada", ["bob", "u-self"]))).toEqual([
+      "viewerJoin",
+    ]);
+    expect(heard(() => watches("ada", ["u-self"]))).toEqual([]);
+    expect(heard(() => watches("u-self", ["bob"]))).toEqual([]);
+    expect(heard(() => watches("ada", []))).toEqual(["viewerLeave"]);
+    // One sound for several at once.
+    expect(
+      heard(() => {
+        watches("ada", ["u-self"]);
+        watches("bob", ["u-self"]);
+      }),
+    ).toEqual(["viewerJoin"]);
+    // Deafened, neither starts nor stops are heard.
+    toggleDeafen();
+    expect(heard(() => watches("cleo", []))).toEqual([]);
+    toggleDeafen();
+
+    // The gateway comes back: its replay, and who is back after me.
+    expect(
+      heard(() => {
+        emitReady();
+        emitSig({ ...base, t: "j", u: "ada", replay: true });
+        watches("ada", ["u-self"], true);
+        emitSig({ ...base, t: "j", u: "u-self" });
+      }),
+    ).toEqual([]);
+    expect(
+      heard(() => {
+        emitSig({ ...base, t: "j", u: "bob" });
+        watches("bob", ["u-self"]);
+      }),
+    ).toEqual(["joinOther"]);
+
+    // Leaving the call ends the watch too; its own cue comes last and wins.
+    expect(heard(() => emitSig({ ...base, t: "l", u: "bob" }))).toEqual([
+      "viewerLeave",
+      "leaveOther",
+    ]);
+
+    // The Live ends: the watches ending with it are no news.
+    toggleShare();
+    expect(heard(() => watches("ada", []))).toEqual([]);
+  });
+
   it("says nothing for a Live called off in the picker", async () => {
     const picker = deferred();
     const { peers } = install({ gateDisplay: () => picker.promise });
@@ -2091,10 +2163,20 @@ describe("voice session", () => {
       // The call bar tells a held-back microphone from a broken one.
       expect(useVoice.getState().mic).toBe("ptt-idle");
       const before = sent.length;
+      // Its cues: on an open microphone, and at the release itself.
+      const cues: [string, boolean | undefined][] = [];
+      vi.spyOn(callSounds, "playCallSound").mockImplementation((cue) => {
+        cues.push([cue, peers[0]?.audio?.enabled]);
+      });
+      key("keydown");
       key("keydown");
       expect(peers[0]?.audio?.enabled).toBe(true);
       expect(useVoice.getState().mic).toBe("live");
       key("keyup");
+      expect(cues).toEqual([
+        ["pttOn", true],
+        ["pttOff", true],
+      ]);
       // The release delay keeps the end of a word.
       expect(peers[0]?.audio?.enabled).toBe(true);
       vi.advanceTimersByTime(100);
@@ -2105,6 +2187,10 @@ describe("voice session", () => {
       expect(peers[0]?.audio?.enabled).toBe(false);
       key("keyup");
       toggleMute();
+      expect(cues.slice(2).map(([cue]) => cue)).toEqual([
+        "muteSelf",
+        "unmuteSelf",
+      ]);
       // The key is the user's alone: no mute flag for the others.
       expect(sent.slice(before)).toEqual([
         { op: "sig", t: "m", s: "srv", c: "voice", on: true },

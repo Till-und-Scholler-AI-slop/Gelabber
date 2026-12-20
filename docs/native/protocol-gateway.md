@@ -868,7 +868,8 @@ media socket is still open, the own `j` echo triggers `reannounceActive`
 |---|---|
 | `j` (other) | add participant; play `joinOther` unless already a participant; remember `{since: now, muted: m===true}` |
 | `j` (me, pending) | join confirmed (see 7.2) |
-| `l` (other) | play `leaveOther` if they were a participant; remove participant (their media tiles stay until their tracks end) |
+| `w` (other) | while the own Live runs, `w` is whom they watch now: play `viewerJoin` when this client is newly among them, `viewerLeave` when it no longer is; nothing for a replayed frame, and at most one of the two every `VIEWER_SOUND_GAP_MS = 2000` ms |
+| `l` (other) | play `viewerLeave` if they watched the own Live; play `leaveOther` if they were a participant; remove participant (their media tiles stay until their tracks end) |
 | `m` (other) | play `muteOther`/`unmuteOther` only if value changed and peer joined ≥ `PEER_SETTLE_MS = 2000` ms ago |
 | `p`/`u` | update participant `pubs`; for remote `k:"s"`: `liveStart` on new Live (settled peers only), `liveEnd` when it ends; `u v`/`u s` → forget received video; `u sa` → drop that Live's audio |
 

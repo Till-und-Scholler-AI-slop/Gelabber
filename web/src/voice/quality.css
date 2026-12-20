@@ -165,6 +165,12 @@
   color: var(--lr-subtle);
   font: var(--lr-type-meta);
 }
+/* A group of call sounds: its switch, then a button per sound. */
+.media-sounds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .media-cards {
   display: flex;
   flex-direction: column;

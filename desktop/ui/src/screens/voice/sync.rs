@@ -31,7 +31,7 @@ pub fn settings(p: &Prefs) -> CallSettings {
         share_source_audio: p.source_audio_share != "off",
         call_sounds: p.call_sounds,
         call_sound_volume: p.call_sound_volume,
-        other_mute_sounds: p.other_mute_sounds,
+        call_sound_groups: p.call_sound_groups,
         message_sound: p.message_sound,
         // Without a key push-to-talk keeps the microphone closed, as on the web.
         push_to_talk: p.voice_input == "ptt",

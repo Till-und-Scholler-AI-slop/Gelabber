@@ -84,7 +84,11 @@ import {
   streamProfileFps,
   useMediaSettings,
 } from "./settings.ts";
-import { configurePushToTalk, onPushToTalkGate } from "./pushToTalk.ts";
+import {
+  configurePushToTalk,
+  onPushToTalkGate,
+  onPushToTalkKey,
+} from "./pushToTalk.ts";
 import {
   callMayCapture,
   callVoicePolicy,
@@ -257,6 +261,7 @@ function ensureBound(): void {
     voice.receivedAudio.applyUserVolumes(),
   );
   onPushToTalkGate(applyLocalAudio);
+  onPushToTalkKey(soundPushToTalk);
   voice.unsubscribePushToTalk?.();
   voice.unsubscribePushToTalk = useVoice.subscribe((next, prev) => {
     if (next.status !== prev.status) {
@@ -575,6 +580,28 @@ function settled(userId: string): boolean {
   return peer !== undefined && Date.now() - peer.since >= PEER_SETTLE_MS;
 }
 
+/** The key's own cue, only where it opens or closes a microphone. */
+function soundPushToTalk(down: boolean): void {
+  const { muted, deafened, modMuted } = useVoice.getState();
+  if (muted || deafened || modMuted) return;
+  if (hasLiveTrack(voice.localStream, "audio"))
+    playCallSound(down ? "pttOn" : "pttOff");
+}
+
+/** `userId` starts or stops watching; only the own Live on air sounds, not
+ * what a reconnect repeats. */
+function noteViewer(userId: string, watches: boolean, replay = false): void {
+  const { localScreen, deafened, modDeafened } = useVoice.getState();
+  const quiet =
+    replay ||
+    voice.awaitingJoin !== null ||
+    !localScreen ||
+    deafened ||
+    modDeafened;
+  const cue = voice.viewers.note(userId, watches, quiet);
+  if (cue) playCallSound(cue);
+}
+
 function onSig(event: SigEvent): void {
   const state = useVoice.getState();
   const inRoom =
@@ -630,6 +657,8 @@ function onSig(event: SigEvent): void {
         return;
       }
       {
+        // First: the leave's own cue replaces it, where that one plays.
+        noteViewer(userId, false);
         if (state.participants[userId]) playCallSound("leaveOther");
         voice.peers.delete(userId);
         const next = { ...state.participants };
@@ -651,6 +680,12 @@ function onSig(event: SigEvent): void {
       if (peer?.muted !== muted && settled(userId))
         playCallSound(muted ? "muteOther" : "unmuteOther");
       voice.peers.set(userId, { since: peer?.since ?? Date.now(), muted });
+      return;
+    }
+    case "w": {
+      const me = currentUserId();
+      if (me && userId !== me)
+        noteViewer(userId, event.w?.includes(me) === true, event.replay);
       return;
     }
     case "sm":
@@ -1131,6 +1166,7 @@ function rollbackSeat(error?: unknown, lost: LostCause | null = null): void {
   voice.republishOnJoin = false;
   voice.peers.clear();
   voice.watchedAway.clear();
+  voice.viewers.clear();
   stopPeer();
   vacateSelf(serverId, channelId);
   useVoice.setState({
@@ -1605,6 +1641,7 @@ export function joinVoice(input: {
   const self = userId;
   voice.peers.clear();
   voice.watchedAway.clear();
+  voice.viewers.clear();
   // What a moderator set holds from the start, as far as the server's
   // roster says; the gateway confirms it with the join (GEL-145).
   const moderated = voiceOf(
@@ -1679,6 +1716,7 @@ function endCall(announce: boolean): void {
   voice.republishOnJoin = false;
   voice.peers.clear();
   voice.watchedAway.clear();
+  voice.viewers.clear();
   stopPeer();
   if (announce) vacateSelf(serverId, channelId);
   useVoice.setState({
@@ -1830,6 +1868,7 @@ export function resetVoiceForTests(): void {
   previous.unsubscribeFilterRetry?.();
   previous.unsubscribeVoicePolicy?.();
   onPushToTalkGate(null);
+  onPushToTalkKey(null);
   configurePushToTalk(null);
 }
 
