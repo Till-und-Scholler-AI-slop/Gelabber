@@ -13,7 +13,7 @@ use super::controls;
 use super::prefs::{self, Prefs};
 use crate::app::AppCtx;
 use crate::icons::Icon;
-use crate::screens::voice::camera_preview;
+use crate::screens::voice::{camera_preview, sound_app};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::{Button, Switch, eased};
@@ -1729,24 +1729,8 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         // `SourceAudioApp`: whose sound a Live carries; a saved application
         // that is quiet now stays selectable.
         setting_row(ui, texts::media_live_sound_from(), true, |ui| {
-            let apps = &listed.apps;
             let saved = &p.source_audio_app;
-            let listed_id = |id: &str| apps.iter().any(|a| a.id == id);
-            // Apps before v0.6 saved the name as the id; the list shows the app.
-            let mut chosen = if listed_id(saved) {
-                saved.clone()
-            } else {
-                apps.iter()
-                    .find(|a| &a.label == saved)
-                    .map_or_else(|| saved.clone(), |a| a.id.clone())
-            };
-            let quiet = (!chosen.is_empty() && !listed_id(&chosen))
-                .then(|| (chosen.clone(), texts::media_live_sound_quiet(&chosen)));
-            let options: Vec<(String, String)> =
-                std::iter::once((String::new(), texts::media_live_sound_all_apps().to_owned()))
-                    .chain(quiet)
-                    .chain(apps.iter().map(|a| (a.id.clone(), a.label.clone())))
-                    .collect();
+            let (options, mut chosen) = sound_app::options(&listed.apps, saved, saved);
             let was_open = controls::select_open(ui.ctx(), "source-audio-app");
             if controls::select(ui, "source-audio-app", &options, &mut chosen) {
                 p.source_audio_app = chosen;

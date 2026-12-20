@@ -299,3 +299,57 @@ fn a_running_live_takes_another_resolution_and_frame_rate_at_once() {
         assert_eq!(live.heard(), [""; 0]);
     });
 }
+
+/// GEL-230: whose sound the Live sends, with the windows' applications as the
+/// system would name them.
+#[test]
+fn another_source_decides_again_unless_an_application_was_chosen() {
+    run(async {
+        let live = Live::start().await;
+        let app = || live.call.state().live_app;
+        let game = LiveApp::Window(Device {
+            id: "game.exe".into(),
+            label: "Spiel".into(),
+        });
+        live.call.inner.write(|s| s.live_app = game.clone());
+        assert_eq!(live.call.inner.live_app(), "game.exe");
+        // The fake screen is nobody's window.
+        live.session.switch_screen().await;
+        assert_eq!(app(), LiveApp::Saved);
+        assert_eq!(live.call.inner.live_app(), "");
+
+        live.call.choose_live_app("spotify.exe");
+        live.session.switch_screen().await;
+        assert_eq!(live.call.inner.live_app(), "spotify.exe");
+        assert_eq!(live.call.settings().source_audio_app, "");
+
+        live.session.stop_video(Kind::S).await;
+        assert_eq!(app(), LiveApp::Saved, "until the Live ends");
+    });
+}
+
+/// An application chosen in the settings counts for the running Live too,
+/// over the window's.
+#[test]
+fn the_settings_choose_for_a_running_live() {
+    run(async {
+        let live = Live::start().await;
+        let choose = |app: &str| {
+            let mut settings = live.call.settings();
+            settings.source_audio_app = app.into();
+            live.call.set_settings(settings);
+        };
+        choose("spotify.exe");
+        until("the choice counts", || {
+            live.call.state().live_app == LiveApp::Chosen("spotify.exe".into())
+        })
+        .await;
+        live.session.stop_video(Kind::S).await;
+
+        // Without a Live it is only saved; the next window decides.
+        choose("firefox.exe");
+        live.session.start_screen(false).await;
+        assert_eq!(live.call.state().live_app, LiveApp::Saved);
+        assert_eq!(live.call.inner.live_app(), "firefox.exe");
+    });
+}

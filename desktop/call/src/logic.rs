@@ -1862,6 +1862,16 @@ pub fn source_audio_change(wanted: bool, running: bool, app_changed: bool) -> (b
     )
 }
 
+/// Whose window a shared source is, from the `app` of its state; a source
+/// without one is a screen, or a window the system does not name.
+pub fn window_app(app: &serde_json::Value) -> Option<crate::Device> {
+    let id = app["id"].as_str().filter(|id| !id.is_empty())?;
+    Some(crate::Device {
+        id: id.to_owned(),
+        label: app["name"].as_str().unwrap_or_default().to_owned(),
+    })
+}
+
 /// What becomes of a Live's sound once its publication is answered
 /// (`addLocalSourceAudio`'s `mine()`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3112,6 +3122,26 @@ mod tests {
         assert_eq!(source_audio_change(true, true, true), (true, true));
         // Another application while off: nothing to do.
         assert_eq!(source_audio_change(false, false, true), (false, false));
+    }
+
+    /// GEL-230: the saved application never turns into the window's, a choice
+    /// made by hand holds for every source until the Live ends.
+    #[test]
+    fn a_shared_window_brings_its_application_for_this_source_only() {
+        use crate::LiveApp;
+        let game = json!({ "id": "game.exe", "name": "Spiel" });
+        let mut app = LiveApp::default();
+        assert_eq!((app.id("saved"), app.name("saved")), ("saved", "saved"));
+        app.follow(window_app(&game));
+        assert_eq!((app.id("saved"), app.name("saved")), ("game.exe", "Spiel"));
+        // A screen, or a system that names nothing (Linux' portal).
+        app.follow(window_app(&Value::Null));
+        assert_eq!(app, LiveApp::Saved);
+        assert_eq!(window_app(&json!({ "id": "", "name": "Spiel" })), None);
+
+        let mut app = LiveApp::Chosen(String::new());
+        app.follow(window_app(&game));
+        assert_eq!(app.id("saved"), "", "every application, as chosen");
     }
 
     #[test]
