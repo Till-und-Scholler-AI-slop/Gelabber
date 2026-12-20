@@ -715,19 +715,7 @@ pub fn select(
     }
     let mut changed = false;
     if open {
-        let shown = Popover::new(("select", open_id), rect)
-            .min_width(width)
-            .select_list()
-            .show(ui.ctx(), |ui| {
-                let mut pick = None;
-                for (k, l) in options {
-                    if option_row(ui, l, k == value).clicked() {
-                        pick = Some(k.clone());
-                    }
-                }
-                pick
-            });
-        match shown {
+        match select_list(ui.ctx(), open_id, rect, options, value) {
             Some(Some(k)) => {
                 if *value != k {
                     *value = k;
@@ -741,6 +729,29 @@ pub fn select(
     }
     ui.data_mut(|d| d.insert_temp(open_id, open));
     changed
+}
+
+/// The open list of a [`select`] at `field`: `None` once it should close,
+/// `Some(Some(_))` with the option pressed.
+pub fn select_list(
+    ctx: &egui::Context,
+    id: Id,
+    field: Rect,
+    options: &[(String, String)],
+    value: &str,
+) -> Option<Option<String>> {
+    Popover::new(("select", id), field)
+        .min_width(field.width())
+        .select_list()
+        .show(ctx, |ui| {
+            let mut pick = None;
+            for (k, l) in options {
+                if option_row(ui, l, k == value).clicked() {
+                    pick = Some(k.clone());
+                }
+            }
+            pick
+        })
 }
 
 fn option_row(ui: &mut Ui, label: &str, selected: bool) -> Response {

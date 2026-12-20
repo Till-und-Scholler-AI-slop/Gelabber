@@ -13,6 +13,7 @@ import {
   replaceBackground,
 } from "./background.ts";
 import { playCallSound } from "./callSounds.ts";
+import { canLeaveOutOwnSound } from "./capabilities.ts";
 import type { MediaConnection } from "./mediasoupConnection.ts";
 import { MediaError } from "./media.ts";
 import { noteDiagnosticEvent } from "./diagnostics.ts";
@@ -171,6 +172,34 @@ function reportProfileFallback(): void {
   voice.deps?.onError?.(new Error(streamProfileFallback()));
 }
 
+/** Options newer than the DOM types. */
+type DisplayOptions = DisplayMediaStreamOptions & {
+  systemAudio?: "include" | "exclude";
+  audio: boolean | (MediaTrackConstraints & { restrictOwnAudio?: boolean });
+};
+
+/** What to ask the browser's picker for. The call must not come back through
+ * the sound of a shared screen: the browser leaves this page out of it, or
+ * does not offer system sound at all. A browser that does not know
+ * `systemAudio` ignores it, as any member a dictionary does not have, and
+ * the bar warns instead (`carriesCall`). */
+function displayOptions(
+  video: MediaTrackConstraints | true,
+  sound: boolean,
+): DisplayOptions {
+  if (!sound) return { audio: false, video };
+  if (canLeaveOutOwnSound())
+    return {
+      audio: { ...SOURCE_AUDIO_CONSTRAINTS, restrictOwnAudio: true },
+      video,
+    };
+  return {
+    audio: { ...SOURCE_AUDIO_CONSTRAINTS },
+    video,
+    systemAudio: "exclude",
+  };
+}
+
 /** The screen, window or tab the person picks. The stream is stopped with
  * the Live while it is in `pendingDisplayStreams`; the caller takes it out. */
 export async function captureScreen(): Promise<MediaStream> {
@@ -181,14 +210,16 @@ export async function captureScreen(): Promise<MediaStream> {
   const getMedia = voice.deps?.getDisplayMedia ?? defaultGetDisplayMedia;
   // One browser picker supplies both tracks; profile fallback never reopens it.
   const asked = sharesSourceAudio();
-  const stream = await getMedia({
-    audio: asked ? { ...SOURCE_AUDIO_CONSTRAINTS } : false,
-    video: ladder[0] ?? true,
-  });
+  const stream = await getMedia(displayOptions(ladder[0] ?? true, asked));
   voice.pendingDisplayStreams.add(stream);
   if (!asked) stream.getAudioTracks().forEach((track) => track.stop());
-  voice.displaySound.set(stream, { asked });
   const track = stream.getVideoTracks()[0];
+  voice.displaySound.set(stream, {
+    asked,
+    carriesCall:
+      track?.getSettings?.().displaySurface === "monitor" &&
+      !canLeaveOutOwnSound(),
+  });
   if (track?.applyConstraints) {
     for (let index = 0; index < ladder.length; index += 1) {
       try {

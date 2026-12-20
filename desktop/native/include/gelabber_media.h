@@ -339,7 +339,9 @@ GM_API char* gm_video_devices(gm_engine* engine);
  * "msPerPicture"}. */
 GM_API gm_source* gm_source_new_camera(gm_engine* engine, const char* options_json);
 /* {"state":"pending|live|cancelled|ended|failed","width"?,"height"?,"frames"?}.
- * Microphone and test pattern are always live. */
+ * Microphone and test pattern are always live. A window shared on Windows adds
+ * "app": {"id","name"}, the id as in gm_audio_apps, where its title leaves no
+ * doubt whose window it is; Linux' portal does not say. */
 GM_API char* gm_source_state(gm_source* source);
 GM_API void gm_source_free(gm_source* source);
 /* Disabled tracks keep their producer and send silence (audio) or black

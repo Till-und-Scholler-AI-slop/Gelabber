@@ -30,8 +30,8 @@ use crate::call_output::{CallOutput, OutputSound};
 use crate::logic::{self, Kind};
 use crate::socket::{MediaError, MediaSocket, SocketEvent};
 use crate::{
-    CallSettings, CallState, CallStatus, Device, Devices, Frame, Inner, LiveSeat, LiveSound,
-    LiveSource, MicStatus, MicTestPhase, Participant, Sound, VideoKey, VideoRequest,
+    CallSettings, CallState, CallStatus, Device, Devices, Frame, Inner, LiveApp, LiveSeat,
+    LiveSound, LiveSource, MicStatus, MicTestPhase, Participant, Sound, VideoKey, VideoRequest,
 };
 
 pub(crate) use camera_preview::set as preview_camera;
@@ -565,6 +565,16 @@ pub(crate) fn switch_live_source(inner: &Arc<Inner>) {
     spawn(inner, async move { session.switch_screen().await });
 }
 
+pub(crate) fn live_app_chosen(inner: &Arc<Inner>) {
+    let Some(session) = inner.media.current() else {
+        return;
+    };
+    let wanted = inner.settings().share_source_audio;
+    spawn(inner, async move {
+        session.apply_source_audio_choice(wanted, false).await;
+    });
+}
+
 pub(crate) fn stop_live(inner: &Arc<Inner>) {
     let Some(session) = inner.media.current() else {
         return;
@@ -1025,10 +1035,24 @@ pub(crate) fn settings_changed(inner: &Arc<Inner>, previous: &CallSettings, next
         if limits_changed && let Some(seat) = session.seat() {
             seat.apply_parameters().await;
         }
-        let app_changed = previous.source_audio_app != next.source_audio_app;
-        if previous.share_source_audio != next.share_source_audio || app_changed {
+        // Chosen by hand in the settings: it counts for a running Live, and
+        // over an earlier choice for the next one. The Live menu's own choice
+        // is in effect already.
+        let mut chosen = false;
+        if previous.source_audio_app != next.source_audio_app {
+            let running = session.st.lock().screen.is_some();
+            let app = LiveApp::Chosen(next.source_audio_app.clone());
+            inner.write(|s| {
+                let counts = running || matches!(s.live_app, LiveApp::Chosen(_));
+                if counts && s.live_app != app {
+                    s.live_app = app;
+                    chosen = true;
+                }
+            });
+        }
+        if previous.share_source_audio != next.share_source_audio || chosen {
             session
-                .apply_source_audio_choice(next.share_source_audio, app_changed)
+                .apply_source_audio_choice(next.share_source_audio, false)
                 .await;
         }
     });
@@ -1070,6 +1094,14 @@ struct Local {
     height: u32,
 }
 
+/// What the person picked to share.
+struct Picked {
+    source: core::Source,
+    height: u32,
+    /// Whose window it is, where the system says so.
+    app: Option<Device>,
+}
+
 /// Why no screen or window is captured.
 enum NoScreen {
     /// Called off in the picker, or no longer wanted.
@@ -1097,6 +1129,8 @@ struct St {
     camera: Option<Local>,
     screen: Option<Local>,
     screen_audio: Option<Local>,
+    /// The id of the application `screen_audio` captures.
+    screen_audio_app: String,
     /// Bumped by every camera or Live start and stop, so a capture that
     /// answers late knows it is no longer wanted.
     camera_turn: u64,
@@ -2019,14 +2053,14 @@ impl Session {
     }
 
     /// A screen or window from the desktop's picker (fake media's test
-    /// pattern), running, and its height. The picker stays open until the
+    /// pattern), running. The picker stays open until the
     /// person chose or the choice is no longer `wanted`.
     async fn pick_screen(
         &self,
         engine: &core::Engine,
         settings: &CallSettings,
         wanted: impl Fn(&St) -> bool,
-    ) -> Result<(core::Source, u32), NoScreen> {
+    ) -> Result<Picked, NoScreen> {
         let size = logic::capture_size(true, &settings.screen_profile);
         let hint = logic::ScreenMode::from_sharp(settings.keep_text_sharp).content_hint();
         let fake_screen = self.fake_screen;
@@ -2062,7 +2096,12 @@ impl Session {
         match state["state"].as_str() {
             Some("live") => {
                 let height = state["height"].as_u64().map_or(size.height, |h| h as u32);
-                Ok((source, height))
+                let app = logic::window_app(&state["app"]);
+                Ok(Picked {
+                    source,
+                    height,
+                    app,
+                })
             }
             Some("cancelled") => Err(NoScreen::Cancelled),
             Some("failed") if pending => Err(NoScreen::Cancelled),
@@ -2095,7 +2134,7 @@ impl Session {
                 inner.notify(logic::source_switch_failed());
             }
         };
-        let (source, _) = match picked {
+        let Picked { source, app, .. } = match picked {
             Ok(picked) => picked,
             Err(NoScreen::Cancelled) => return,
             Err(NoScreen::Failed(reason)) => {
@@ -2155,8 +2194,9 @@ impl Session {
             self.preview(Kind::S, &new.source);
         }
         drop_source(old.source);
-        // Whose sound is sent is a choice of its own here, not the picked
-        // source's; one that went quiet with the old source starts again.
+        // The new source's application, unless one was chosen by hand; sound
+        // that went with the old source starts again.
+        inner.write(|s| s.live_app.follow(app));
         let ended = inner.read(|s| s.live_sound == LiveSound::Ended);
         self.apply_source_audio_choice(inner.settings().share_source_audio, ended)
             .await;
@@ -2181,7 +2221,11 @@ impl Session {
         let picked = self
             .pick_screen(&engine, &settings, |st| st.screen_turn == turn)
             .await;
-        let (source, height) = match picked {
+        let Picked {
+            source,
+            height,
+            app,
+        } = match picked {
             Ok(picked) => picked,
             Err(why) => {
                 if self.st.lock().screen_turn == turn {
@@ -2193,11 +2237,12 @@ impl Session {
                 return;
             }
         };
+        inner.write(|s| s.live_app.follow(app));
         let mut sound = LiveSound::Off;
+        let sound_app = inner.live_app();
         let audio = if with_audio && !fake {
-            let app = settings.source_audio_app.clone();
-            let made =
-                blocking(move || core::Source::app_audio(&engine, &json!({ "app": app }))).await;
+            let app = json!({ "app": sound_app });
+            let made = blocking(move || core::Source::app_audio(&engine, &app)).await;
             match made {
                 Some(Ok(audio)) => {
                     sound = LiveSound::Sharing;
@@ -2240,9 +2285,12 @@ impl Session {
             });
             st.screen = Some(screen.clone());
             st.screen_audio = screen_audio.clone();
+            st.screen_audio_app = sound_app.clone();
             st.awaiting_screen = true;
             (screen, screen_audio)
         };
+        // One chosen while the sound opened found no Live to change.
+        let overtaken = screen_audio.is_some() && inner.live_app() != sound_app;
         inner.write(|s| {
             s.live_audio = screen_audio.is_some();
             s.live_sound = sound;
@@ -2252,29 +2300,37 @@ impl Session {
         self.preview(Kind::S, &source);
         self.publish_participants();
         tokio::spawn(self.clone().watch_screen(turn));
-        let Some(seat) = self.seat() else { return };
-        if self.send_video(&seat, Kind::S, &screen).await {
+        if let Some(seat) = self.seat()
+            && self.send_video(&seat, Kind::S, &screen).await
+        {
             self.send_live_sound(&seat, screen.epoch).await;
+        }
+        if overtaken {
+            self.apply_source_audio_choice(inner.settings().share_source_audio, false)
+                .await;
         }
     }
 
     /// `applySourceAudioChoice`: during a Live, "Ton mitsenden" and the
-    /// chosen application take effect at once, the video untouched.
-    async fn apply_source_audio_choice(self: &Arc<Self>, wanted: bool, app_changed: bool) {
+    /// application its sound comes from take effect at once, the video
+    /// untouched. `again`: a capture of the right application starts anew.
+    async fn apply_source_audio_choice(self: &Arc<Self>, wanted: bool, again: bool) {
         let Some(inner) = self.inner() else { return };
-        let (live, running, turn) = {
+        let app = inner.live_app();
+        let (live, running, app_changed, turn) = {
             let mut st = self.st.lock();
             st.sound_turn += 1;
             (
                 st.screen.is_some(),
                 st.screen_audio.is_some(),
+                st.screen_audio_app != app,
                 st.sound_turn,
             )
         };
         if !live {
             return;
         }
-        let (stop, start) = logic::source_audio_change(wanted, running, app_changed);
+        let (stop, start) = logic::source_audio_change(wanted, running, app_changed || again);
         if stop {
             self.stop_live_sound(LiveSound::Off).await;
         } else if !wanted {
@@ -2316,11 +2372,12 @@ impl Session {
         let current =
             |st: &St| st.sound_turn == turn && st.screen_turn == screen_turn && st.screen.is_some();
         // The test pattern has no sound to give, as when a Live starts.
+        let app = inner.live_app();
         let made = if self.fake {
             None
         } else {
-            let app = inner.settings().source_audio_app;
-            blocking(move || core::Source::app_audio(&engine, &json!({ "app": app }))).await
+            let app = json!({ "app": app });
+            blocking(move || core::Source::app_audio(&engine, &app)).await
         };
         let source = match made {
             Some(Ok(source)) => source,
@@ -2352,6 +2409,7 @@ impl Session {
                 height: 0,
             };
             st.screen_audio = Some(local.clone());
+            st.screen_audio_app = app;
             local
         };
         inner.write(|s| {
@@ -2405,7 +2463,10 @@ impl Session {
             // The application may change during the Live.
             let now = self
                 .inner()
-                .map(|i| i.settings().source_audio_app)
+                .map(|i| {
+                    let saved = i.settings().source_audio_app;
+                    i.read(|s| s.live_app.name(&saved).to_owned())
+                })
                 .unwrap_or_default();
             if now != app {
                 app = now;
@@ -2493,6 +2554,7 @@ impl Session {
                 s.live = false;
                 s.live_audio = false;
                 s.live_sound = LiveSound::Off;
+                s.live_app = LiveApp::Saved;
             });
             if had {
                 inner.diagnostics().note("stream-stop", "Live");

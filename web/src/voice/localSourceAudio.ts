@@ -2,7 +2,11 @@
 // it runs.
 
 import { sharesSourceAudio } from "./settings.ts";
-import { useVoice, type SourceAudioStatus } from "./voiceStore.ts";
+import {
+  useVoice,
+  type SourceAudioStatus,
+  type VoiceState,
+} from "./voiceStore.ts";
 import {
   currentUserId,
   hasLiveTrack,
@@ -28,6 +32,18 @@ export function takeSourceAudio(stream: MediaStream): SourceAudioStatus {
   }
   if (hasLiveTrack(stream, "audio")) return "sharing";
   return voice.displaySound.get(stream)?.asked ? "unavailable" : "off";
+}
+
+/** The own Live sends the others their own voices. */
+export function liveCarriesCall({
+  sourceAudio,
+  localScreen,
+}: Pick<VoiceState, "sourceAudio" | "localScreen">): boolean {
+  return (
+    sourceAudio.s === "sharing" &&
+    localScreen !== null &&
+    voice.displaySound.get(localScreen)?.carriesCall === true
+  );
 }
 
 function bindSourceAudio(stream: MediaStream, track: MediaStreamTrack): void {

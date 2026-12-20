@@ -1296,6 +1296,14 @@ fn application_sound_is_read_inside_pipewires_buffer() {
     run_host_test("pipewire_chunk_test", "reading PipeWire's buffers");
 }
 
+/// Whose window was picked for a Live (GEL-230): desktop/native/tests/
+/// window_program_test.cc matches titles with made-up windows and programs,
+/// on every platform. Nothing is named unless one program is meant.
+#[test]
+fn a_picked_window_names_its_program_only_without_doubt() {
+    run_host_test("window_program_test", "the program of a picked window");
+}
+
 /// Playback above 100 % on generated mixes: desktop/native/tests/
 /// playout_limiter_test.cc runs the playout limiter without a sound card,
 /// on every platform.

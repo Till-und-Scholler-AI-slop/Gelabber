@@ -174,6 +174,49 @@ pub enum LiveSound {
     Ended,
 }
 
+/// Whose sound the own Live sends (GEL-230).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum LiveApp {
+    /// The saved [`CallSettings::source_audio_app`]: for a screen, and where
+    /// the system does not say whose window is shared.
+    #[default]
+    Saved,
+    /// The application of the window shared now, for this source only. It
+    /// stays on this device and out of the logs.
+    Window(Device),
+    /// Chosen by hand, until the Live ends.
+    Chosen(String),
+}
+
+impl LiveApp {
+    /// The application's id, with `saved` as the saved one; "" is every
+    /// application but this.
+    pub fn id<'a>(&'a self, saved: &'a str) -> &'a str {
+        match self {
+            Self::Saved => saved,
+            Self::Window(app) => &app.id,
+            Self::Chosen(id) => id,
+        }
+    }
+
+    /// What to call it, as [`Self::id`] where only that is known.
+    pub fn name<'a>(&'a self, saved: &'a str) -> &'a str {
+        match self {
+            Self::Window(app) if !app.label.is_empty() => &app.label,
+            _ => self.id(saved),
+        }
+    }
+
+    /// Another source was picked: a window of `app`, or one nobody can name.
+    /// A choice made by hand goes on.
+    #[cfg_attr(not(feature = "media"), allow(dead_code))]
+    fn follow(&mut self, app: Option<Device>) {
+        if !matches!(self, Self::Chosen(_)) {
+            *self = app.map_or(Self::Saved, Self::Window);
+        }
+    }
+}
+
 /// How the call's connection goes, from the newest measurement (web
 /// `callQuality` and `directionTotal`); `None` fields are unmeasured.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -306,6 +349,7 @@ pub struct CallState {
     /// The own Live sends application sound.
     pub live_audio: bool,
     pub live_sound: LiveSound,
+    pub live_app: LiveApp,
     /// The running Live could not take the newest resolution and frame rate:
     /// they apply from the next one on.
     pub live_quality_waits: bool,
@@ -710,6 +754,13 @@ impl Inner {
         let mut settings = self.settings.read().clone();
         settings.push_to_talk = self.read(|s| s.rights).push_to_talk(settings.push_to_talk);
         settings
+    }
+
+    /// The application the own Live takes its sound from, by its id.
+    #[cfg(feature = "media")]
+    pub(crate) fn live_app(&self) -> String {
+        let saved = self.settings.read().source_audio_app.clone();
+        self.read(|s| s.live_app.id(&saved).to_owned())
     }
 
     /// What `server` lets this account do in a call in `channel` (GEL-84),
@@ -1768,6 +1819,16 @@ impl Call {
         self.inner.source_switches.fetch_add(1, Ordering::Relaxed);
         #[cfg(feature = "media")]
         media::switch_live_source(&self.inner);
+    }
+
+    /// "Ton von" in the Live menu: the running Live, or else the next one of
+    /// this call, sends the sound of `app` ("" every application but this),
+    /// whatever window it shows. The interface saves the choice as well.
+    pub fn choose_live_app(&self, app: &str) {
+        self.inner
+            .write(|s| s.live_app = LiveApp::Chosen(app.to_owned()));
+        #[cfg(feature = "media")]
+        media::live_app_chosen(&self.inner);
     }
 
     pub fn stop_live(&self) {

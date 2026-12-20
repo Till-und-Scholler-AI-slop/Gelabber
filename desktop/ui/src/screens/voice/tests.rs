@@ -313,6 +313,10 @@ mod floating;
 #[path = "tests_live_sound.rs"]
 mod live_sound;
 
+// The application the own Live's sound comes from (GEL-230).
+#[path = "tests_sound_app.rs"]
+mod sound_app;
+
 // The drawn app in a real call against the seeded stack (GEL-437).
 #[cfg(feature = "media")]
 #[path = "tests_live.rs"]

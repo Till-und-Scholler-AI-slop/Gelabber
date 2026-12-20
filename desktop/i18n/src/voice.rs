@@ -477,10 +477,13 @@ crate::strings! {
     controls_live_shortcut = "Strg+Umschalt+L" | "Ctrl+Shift+L";
     mic_blocked_system = "Kein Zugriff auf das Mikrofon. Erlaube ihn in den Systemeinstellungen."
         | "No access to the microphone. Allow it in your system settings.";
-    live_sound_all_apps = "Ton aller Anwendungen außer Gelabber"
-        | "Sound of every application except Gelabber";
-    live_sound_choose_app = "Anwendung für den Ton wählen …"
-        | "Choose an application for the sound…";
+    // Under "Ton von: …" in the Live menus (GEL-230).
+    live_sound_of_window = "Die Anwendung des geteilten Fensters."
+        | "The application of the shared window.";
+    live_sound_source_unnamed = "Das System nennt keine Anwendung zu dieser Quelle. Es gilt deine gespeicherte Auswahl."
+        | "The system names no application for this source. Your saved choice applies.";
+    live_sound_window_decides = "Teilst du ein Fenster, gilt dessen Anwendung, wenn Gelabber sie erkennt."
+        | "If you share a window, its application applies when Gelabber recognizes it.";
     members_show = "Mitgliederliste einblenden" | "Show member list";
     members_hide = "Mitgliederliste ausblenden" | "Hide member list";
     // The chat of the voice channel (GEL-211, web `chat.*`; its title
@@ -1089,11 +1092,12 @@ pub fn notice_sound_silent(name: &str) -> String {
     }
 }
 
-/// "Ton von „{app}“": the Live's sound comes from one application.
+/// "Ton von: {app}": whose sound the Live sends, "Alle Anwendungen außer
+/// Gelabber" included.
 pub fn live_sound_from(app: &str) -> String {
     match get() {
-        Locale::De => format!("Ton von „{app}“"),
-        Locale::En => format!("Sound from “{app}”"),
+        Locale::De => format!("Ton von: {app}"),
+        Locale::En => format!("Sound from: {app}"),
     }
 }
 

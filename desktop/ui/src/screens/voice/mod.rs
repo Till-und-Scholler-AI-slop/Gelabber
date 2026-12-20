@@ -21,6 +21,7 @@ pub mod quick;
 pub mod ring;
 pub mod room_view;
 pub mod session;
+pub mod sound_app;
 pub mod stage;
 pub mod summary;
 pub mod sync;

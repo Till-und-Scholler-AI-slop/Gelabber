@@ -191,8 +191,10 @@ export type VoiceSession = {
   pendingDisplayStreams: Set<MediaStream>;
   /** Epoch of the start whose picker or camera prompt has not answered yet. */
   openCaptures: Map<LocalVideo, number>;
-  /** Whether a display capture was asked for sound. */
-  displaySound: WeakMap<MediaStream, { asked: boolean }>;
+  /** Whether a display capture was asked for sound, and whether its sound
+   * has the call in it: a whole screen's, in a browser that cannot leave
+   * this page out. */
+  displaySound: WeakMap<MediaStream, { asked: boolean; carriesCall: boolean }>;
 
   receivedIdentity: WeakMap<MediaStreamTrack, ReceivedSource>;
   receivedAudio: ReceivedAudio;

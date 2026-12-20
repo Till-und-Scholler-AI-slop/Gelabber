@@ -12,7 +12,7 @@ use gelabber_i18n::{common as shared, voice as texts};
 use uuid::Uuid;
 
 use super::look;
-use super::{quick, session, volume};
+use super::{quick, session, sound_app, volume};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::settings::prefs;
@@ -745,7 +745,8 @@ fn action_width(ui: &Ui, label: &str) -> f32 {
 }
 
 /// `dockNotices` of the desktop app: what the bar says about the own
-/// Live's sound, most important first; `None` without one.
+/// Live's sound, which comes from `app`, most important first; `None`
+/// without one.
 pub fn dock_notice(state: &CallState, app: &str) -> Option<String> {
     if !state.live {
         return None;
@@ -767,7 +768,7 @@ pub fn dock_notice(state: &CallState, app: &str) -> Option<String> {
 /// was about, not its words, so a language switch keeps it away.
 fn notice_text(ctx: &egui::Context, state: &CallState) -> Option<String> {
     let p = prefs::get(ctx);
-    let text_s = dock_notice(state, &p.source_audio_app);
+    let text_s = dock_notice(state, state.live_app.id(&p.source_audio_app));
     let subject = text_s.as_ref().map(|_| state.live_sound.clone());
     let dismissed: Option<LiveSound> = ctx.data(|d| d.get_temp(dismissed_id())).flatten();
     // A put-away notice that went may come back with the next Live.
@@ -1752,21 +1753,7 @@ fn live_menu(
             // "Text scharf halten" and "Ton mitsenden" with their switch tracks.
             sharp_switch(ui, &mut p, 320.0 - 18.0, 27.0);
             sound_switch(ui, &mut p, 320.0 - 18.0, 27.0);
-            if menu_entry(
-                ui,
-                Icon::Gear,
-                texts::live_sound_choose_app(),
-                None,
-                false,
-                false,
-            ) {
-                // The app the Live's sound comes from is set in Video.
-                crate::screens::settings::open_media(
-                    ui.ctx(),
-                    crate::screens::settings::MediaTarget::Video,
-                );
-                done = true;
-            }
+            sound_app::entry(ui, app.call, &mut p, false, 320.0 - 18.0, 27.0);
             done
         });
     if prefs::get(&ctx) != p {
@@ -1789,40 +1776,45 @@ fn sharp_switch(ui: &mut Ui, p: &mut prefs::Prefs, width: f32, indent: f32) {
     } else {
         texts::live_keep_sharp_off()
     };
-    if switch_entry(ui, texts::live_keep_sharp(), hint, sharp, width, indent) {
+    if switch_entry(
+        ui,
+        texts::live_keep_sharp(),
+        Some(hint),
+        sharp,
+        width,
+        indent,
+    ) {
         p.screen_mode = if sharp { "smooth" } else { "sharp" }.into();
     }
 }
 
-/// "Ton mitsenden" (`ShareSoundSwitch`): the title and where the sound
-/// comes from, the switch track at the end; `indent` is where the words
-/// start (after the menu's icon column, or 10 without one).
+/// "Ton mitsenden" (`ShareSoundSwitch`): the title and the switch track at
+/// the end; where the sound comes from is the entry under it. `indent` is
+/// where the words start (after the menu's icon column, or 10 without one).
 fn sound_switch(ui: &mut Ui, p: &mut prefs::Prefs, width: f32, indent: f32) {
     let sound = sound_on(&p.source_audio_share);
-    let hint = if p.source_audio_app.is_empty() {
-        texts::live_sound_all_apps().to_owned()
-    } else {
-        texts::live_sound_from(&p.source_audio_app)
-    };
-    if switch_entry(ui, texts::live_share_sound(), &hint, sound, width, indent) {
+    if switch_entry(ui, texts::live_share_sound(), None, sound, width, indent) {
         p.source_audio_share = if sound { "off" } else { "on" }.into();
     }
 }
 
-/// A menu entry with a title, a hint and a switch track at the end; true
-/// when it was clicked.
-fn switch_entry(ui: &mut Ui, label: &str, hint: &str, on: bool, width: f32, indent: f32) -> bool {
+/// A menu entry with a title, maybe a hint, and a switch track at the end;
+/// true when it was clicked.
+fn switch_entry(
+    ui: &mut Ui,
+    label: &str,
+    hint: Option<&str>,
+    on: bool,
+    width: f32,
+    indent: f32,
+) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let title = Block::single(ui, label, text::UI, c.text);
-    let small = Block::wrapped(
-        ui,
-        hint,
-        text::META,
-        c.muted,
-        width - 10.0 - indent - 10.0 - 32.0,
-    );
-    let h = (16.0 + title.height() + 2.0 + small.height()).max(36.0);
+    let room = width - 10.0 - indent - 10.0 - 32.0;
+    let small = hint.map(|h| Block::wrapped(ui, h, text::META, c.muted, room));
+    let words = title.height() + small.as_ref().map_or(0.0, |b| 2.0 + b.height());
+    let h = (16.0 + words).max(36.0);
     let (rect, response) = ui.allocate_exact_size(vec2(width, h), Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, label));
     crate::widgets::popover::focus_first(&response);
@@ -1832,9 +1824,11 @@ fn switch_entry(ui: &mut Ui, label: &str, hint: &str, on: bool, width: f32, inde
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let tx = rect.left() + 10.0 + indent;
-    let ty = rect.center().y - (title.height() + 2.0 + small.height()) / 2.0;
+    let ty = rect.center().y - words / 2.0;
     title.paint(ui.painter(), pos2(tx, ty));
-    small.paint(ui.painter(), pos2(tx, ty + title.height() + 2.0));
+    if let Some(small) = small {
+        small.paint(ui.painter(), pos2(tx, ty + title.height() + 2.0));
+    }
     let track = Rect::from_min_size(
         pos2(rect.right() - 10.0 - 32.0, rect.center().y - 9.0),
         vec2(32.0, 18.0),
@@ -1971,6 +1965,7 @@ fn own_live(
         }
         sharp_switch(ui, &mut p, width, 0.0);
         sound_switch(ui, &mut p, width, 0.0);
+        sound_app::entry(ui, &call, &mut p, source_runs, width, 0.0);
         switch
     };
     let shown = super::watchers::list(ui, app, &room, me, rect, true, Some(&mut extra));

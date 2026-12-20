@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,11 @@ namespace gelabber
 	// Applications on different binaries that call themselves the same are
 	// listed as "name (binary)", next to the name, which chooses them all.
 	std::vector<AudioApp> ListAudioApps();
+
+	// Windows only: the application of the window titled `title`, whether it
+	// plays anything or not (no streams counted). None where the title leaves
+	// that open (window_program.h). Neither is logged.
+	std::optional<AudioApp> AppOfWindow(const std::string& title);
 
 	class AppAudioCapture
 	{

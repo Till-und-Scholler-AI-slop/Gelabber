@@ -32,6 +32,7 @@
 // closed or the monitor went away: the item's Closed event), failed (with
 // "error").
 
+#include "app_audio.h"
 #include "local_video_source.h"
 
 #include <api/make_ref_counted.h>
@@ -100,6 +101,21 @@ namespace gelabber
 			char text[16];
 			std::snprintf(text, sizeof text, "0x%08X", static_cast<unsigned>(code));
 			return text;
+		}
+
+		// `text` inside a JSON string: what Windows calls its errors and
+		// programs, where quotes and backslashes must not break it.
+		std::string Escaped(const std::string& text)
+		{
+			std::string escaped;
+			for (char c : text)
+			{
+				if (c == '"' || c == '\\')
+					escaped += '\\';
+				if (static_cast<unsigned char>(c) >= 0x20)
+					escaped += c;
+			}
+			return escaped;
 		}
 
 		std::string Describe(const winrt::hresult_error& error)
@@ -251,20 +267,10 @@ namespace gelabber
 				if (width > 0)
 					out += R"(,"width":)" + std::to_string(width) + R"(,"height":)" + std::to_string(height);
 				out += R"(,"frames":)" + std::to_string(frames);
+				if (app)
+					out += R"(,"app":{"id":")" + Escaped(app->id) + R"(","name":")" + Escaped(app->name) + R"("})";
 				if (!error.empty())
-				{
-					// Messages from Windows; no quotes or backslashes of
-					// their own are expected, but they must not break the JSON.
-					std::string escaped;
-					for (char c : error)
-					{
-						if (c == '"' || c == '\\')
-							escaped += '\\';
-						if (static_cast<unsigned char>(c) >= 0x20)
-							escaped += c;
-					}
-					out += R"(,"error":")" + escaped + R"(")";
-				}
+					out += R"(,"error":")" + Escaped(error) + R"(")";
 				return out + "}";
 			}
 
@@ -365,6 +371,12 @@ namespace gelabber
 					item = Pick(owner);
 					if (!item)
 						return;
+				}
+				// Before "live", so whoever waits for that finds it.
+				auto shared = AppOfWindow(winrt::to_string(item.DisplayName()));
+				{
+					std::lock_guard lock(mutex);
+					app = std::move(shared);
 				}
 				Stream(item);
 			}
@@ -678,6 +690,8 @@ namespace gelabber
 			mutable std::mutex mutex;
 			std::string current{ "pending" };
 			std::string error;
+			// Whose window this is, where the picked title says it.
+			std::optional<AudioApp> app;
 			int width{ 0 };
 			int height{ 0 };
 			uint64_t frames{ 0 };
