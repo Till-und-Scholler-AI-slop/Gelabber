@@ -15,7 +15,7 @@
 # - h264-aac.mp4: H.264 High with two B-frames between the reference frames
 #   (decode order differs from presentation order), AAC, the moov atom in
 #   front (faststart).
-# - h264-silent.mp4: H.264 High with B-frames, no sound.
+# - h264-silent.mp4: H.264 High with B-frames, no sound, faststart.
 # - moov-at-end.mp4: as h264-aac.mp4, with the moov atom behind the frames,
 #   as ffmpeg writes by default.
 # - vp8-vorbis.webm: VP8 and Vorbis, written to a pipe as a browser records:
@@ -40,14 +40,18 @@ aac="-c:a aac -b:a 24k -ac 1"
 
 ffmpeg $quiet -f lavfi -i "$video" -f lavfi -i "$tone" $x264 $aac $exact \
   -movflags +faststart "$out/h264-aac.mp4"
-ffmpeg $quiet -f lavfi -i "$video" $x264 $exact "$out/h264-silent.mp4"
+ffmpeg $quiet -f lavfi -i "$video" $x264 $exact -movflags +faststart \
+  "$out/h264-silent.mp4"
 ffmpeg $quiet -f lavfi -i "$video" -f lavfi -i "$tone" $x264 $aac $exact \
   "$out/moov-at-end.mp4"
 ffmpeg $quiet -f lavfi -i "$video" -f lavfi -i "$tone" \
   -c:v libvpx -b:v 60k -g 10 -keyint_min 10 -auto-alt-ref 0 \
   -c:a libvorbis -ac 1 -q:a 0 $exact -f webm - >"$out/vp8-vorbis.webm"
-ffmpeg $quiet -f lavfi -i "$video" -f lavfi -i "$tone" \
-  -c:v libvpx-vp9 -b:v 60k -g 10 -keyint_min 10 -auto-alt-ref 1 -lag-in-frames 9 \
+# libvpx makes hidden alternate reference frames only in two passes.
+vp9="-c:v libvpx-vp9 -b:v 60k -g 10 -keyint_min 10 -auto-alt-ref 1 \
+  -lag-in-frames 25 -passlogfile /tmp/vp9"
+ffmpeg $quiet -f lavfi -i "$video" $vp9 -pass 1 -f null /dev/null
+ffmpeg $quiet -f lavfi -i "$video" -f lavfi -i "$tone" $vp9 -pass 2 \
   -c:a libopus -b:a 24k -ac 1 $exact "$out/vp9-opus.webm"
 ffmpeg $quiet -f lavfi -i "$video" -f lavfi -i "$tone" \
   -c:v libaom-av1 -cpu-used 8 -crf 50 -g 10 -keyint_min 10 \
