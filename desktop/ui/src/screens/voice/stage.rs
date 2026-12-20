@@ -65,6 +65,8 @@ pub const STRIP_GAP: i32 = 10;
 const KINO_PICTURE: f64 = 160.0;
 const KINO_PERSON: f64 = 90.0;
 const KINO_HEIGHT: f64 = 90.0;
+/// From the stage's bottom to clear of Kino's small pictures.
+pub const KINO_ABOVE_STRIP: f32 = (KINO_BOTTOM + KINO_HEIGHT) as f32 + 8.0;
 const KINO_GAP: f64 = 8.0;
 const KINO_RIGHT: f64 = 16.0;
 const KINO_BOTTOM: f64 = 24.0;

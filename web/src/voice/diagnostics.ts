@@ -168,7 +168,8 @@ export type PictureStrain = {
   limitation: "cpu" | "bandwidth" | null;
   /** Sent: the captured picture's pixels. */
   sourcePixels: number | null;
-  /** Sent: the frame rate it may have. */
+  /** Sent: the frame rate it may have, at most that of the capture: a window
+   * where nothing moves has few frames to send. */
   maxFps: number | null;
   /** Sent: whether the largest layer's encoder runs in hardware. */
   hardware: boolean | null;
@@ -822,6 +823,7 @@ export function reduceConnection(input: {
           captured?.width && captured.height
             ? captured.width * captured.height
             : null,
+        sourceFps: captured?.framesPerSecond ?? null,
         froze:
           direction === "recv" &&
           ((deltas.freezeCount.delta ?? 0) > 0 ||
@@ -855,6 +857,7 @@ export function reduceConnection(input: {
 type Layer = {
   flow: FlowStats;
   sourcePixels: number | null;
+  sourceFps: number | null;
   froze: boolean;
 };
 
@@ -867,6 +870,11 @@ function largestRunning(layers: readonly FlowStats[]): FlowStats {
   );
 }
 
+function smallest(values: readonly (number | null)[]): number | null {
+  const known = values.filter((value) => value !== null);
+  return known.length > 0 ? Math.min(...known) : null;
+}
+
 function strainOf(layers: readonly Layer[]): PictureStrain {
   const reasons = layers.map(({ flow }) => flow.qualityLimitationReason);
   const largest = largestRunning(layers.map(({ flow }) => flow));
@@ -877,7 +885,10 @@ function strainOf(layers: readonly Layer[]): PictureStrain {
       ) ?? null,
     sourcePixels:
       layers.find((layer) => layer.sourcePixels !== null)?.sourcePixels ?? null,
-    maxFps: largest.configuredMaxFps,
+    maxFps: smallest([
+      largest.configuredMaxFps,
+      ...layers.map((layer) => layer.sourceFps),
+    ]),
     hardware: largest.encoderHardware,
     froze: layers.some((layer) => layer.froze),
     loss: worst(

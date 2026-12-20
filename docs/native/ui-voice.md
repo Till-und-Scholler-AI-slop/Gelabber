@@ -471,11 +471,31 @@ Native path (desktop app): frames come from `media_view_*` (§12); a tile draws 
 | Own-Live sound tag | own Live | `.voice-video-sound` beside the Live badge in `.voice-video-tags` (top 8 left 8, flex gap 4, z 1): inline-flex gap 4, padding 2 6, radius 3, bg `--lr-bg` 82%, colour `--lr-text`, caps 11px, nowrap. `SpeakerIcon 12` + `Mit Ton` while sharing; else `SpeakerOffIcon 12` in `--lr-warning` + `Ohne Ton` (`.voice-video-sound--off`). The full sentence is its tooltip and screen-reader text (role status). Hidden in the strip and on Kino's focus, like the Live badge (`room.css`). Sentences (`VoiceRoom.tsx:213-231`): desktop `Live-Ton nicht aufgenommen · Video läuft weiter` / browser `Kein Live-Ton freigegeben · Video läuft weiter` (unavailable); `Live-Ton beendet · Video läuft weiter` (ended); `Kein Ton von „{app}“` (silent); `Ton wird mitgesendet` (sharing) |
 | Placeholder | no picture yet | column centred, gap 8, padding 12, 500 13px, `rgba(255,255,255,.72)`. idle (stream null): the label; after 300 ms: spinner (16px ring, 2px `rgba(255,255,255,.25)`, top `#fff`, 0.9s linear) + `Video wird geladen …`; after 8 s: `Kein Bild empfangen` + sm button `Neu laden` (re-watch or reattach). Native window: `Läuft im eigenen Fenster.` (12px) + sm `Fenster schließen`; the web's own window (GEL-238): `In eigenem Fenster` + sm `Zurückholen` |
 | Caption (non-stage) | `caption && !immersive` | bottom strip, padding 4 8, bg `rgba(0,0,0,.5)`, 400 12px/1.4, ellipsis. On the stage it becomes the pill of §3.5 |
+| Stutter hint | a Live with a known cause | bottom centre, above the name pill, the buttons and Kino's strip; see below |
 | Live badge | `live` | in `.voice-video-tags` (top 8 left 8), padding 2 6, radius 3, bg `--lr-live`, ink `--lr-on-live`, 600 11px/1.3, text `Live` |
 | Low quality | – | not in the native app: it draws every picture through its wgpu pipeline, which it builds before the first frame (GEL-451) |
 | Speaking ring | §1.5 | |
 | Scrim (non-stage) | hover | top 56px gradient `rgba(0,0,0,.55)`→transparent; hidden on the stage (`room.css:196-198`) |
 | Actions | hover / focus-within / awake | §4.3 |
+
+Stutter hint (GEL-226; `PictureHint.tsx`, `liveCauses.ts`; native `picture_hint.rs`, `live_causes.rs`): says on a Live why it stutters, with the step that helps. Never on cameras. One at a time, the first that applies:
+
+| Cause | Text | Buttons |
+|---|---|---|
+| own Live: the hardware encoder failed | `Die Videokodierung deiner Hardware ist ausgefallen` | `Video nur in Software kodieren` (the setting of §6.5) |
+| own Live: the encoder reports `cpu` | `Dein Gerät kommt nicht mit` | `Qualität senken`, `Flüssig statt scharf` |
+| own Live: the encoder reports `bandwidth`, and the picture is under 80 % of the captured pixels or 75 % of the frame rate it could have | `Deine Leitung bremst das Live` | the same |
+| watched Live: the picture froze and at least 2 % of its packets were lost here | `Deine Verbindung bremst das Bild` | `Bildqualität: Flüssig` |
+| watched Live: its owner sent `q` with `cpu` | `Das Gerät von {name} kommt nicht mit` | – |
+| watched Live: its owner sent `q` with `bw` | `Die Leitung von {name} bremst das Live` | – |
+
+- Hold: a cause shows after 10 s without a break and goes 10 s after it ended. A freeze or a loss counts for 4 s, as they come in bursts. The owner's `q` has both behind it already.
+- `Qualität senken` opens the choice of §4.3 and changes nothing itself. A button whose setting is on already is missing. Nothing changes without a click.
+- `Schließen` hides that cause until the Live ends. The encoder's hint comes once per Live.
+- Limits the user set are no news: with an upload limit or the economy mode there is no upload hint and no `q`.
+- The encoder: web compares with the hardware encoder this Live had before; native also sees one that never started although the device has it. In the web the call bar's warning that the Live carries the call goes before every hint on the own Live.
+- Size, by the picture's width: from 280 px words and buttons, from 200 px words, below that the sign alone with the words for screen readers. Screen readers hear a hint once, as it appears.
+- Places: the stage, the rows of small pictures, full screen and the floating view. While a Live runs in its own window, the hint stays on its tile.
 
 ### 4.3 Hover actions (`VoiceTile.tsx:614-658`)
 Container: absolute top 6 right 6, gap 2 (stage: top 10 right 10, gap 6; strip: top 4 right 4, gap 2), opacity 0 → 1 on tile hover/focus-within/awake, 120ms `--lr-ease`. Buttons: IconButton sm 32x32, radius 5 (stage), icon 16, white; non-stage hover/pressed bg `rgba(255,255,255,.18)`; stage bg `rgba(10,12,13,.62)`, hover/pressed `.82`; pressed icon colour accent.
@@ -504,7 +524,7 @@ Technical details (GEL-209; `PictureStats.tsx`, native `picture_stats.rs`): last
 - Large: at least 480 px wide, the picture in front in Fokus and Kino, fullscreen and the app's own windows from that width on. Never in the rows of small pictures and the floating view.
 - Place: under what hangs in the corner already (the Live's sound tag, the zoom label) and clear of the buttons top right.
 - Screen readers read it as `Technische Angaben: …` when they reach it; it is no live region.
-- Pace: while a line or the own Live's list is open, one read per second for the whole connection; otherwise nothing is read for it.
+- Pace: while a line or the own Live's list is open, one read per second for the whole connection; otherwise nothing is read for it. Lives are read at that pace as long as one is sent or watched, for the stutter hint (§4.2).
 
 ### 4.4 Fullscreen / large view + WatchStrip (`VoiceTile.tsx:105-139, 594-611, 702-814`; `viewer.css:125-321`)
 Route: element fullscreen where allowed, else a modal "large view" dialog: fixed inset 12 px, border 1 border, radius 12, bg `#0b0d0e`, backdrop `#000000bb`. For egui: open the tile in a fullscreen viewport (bg `#000`, video contain), with the WatchStrip; no caption, no hover actions. Keys while immersive: `M` or `Space` (not on a button/field) → `toggleMute()` when joined; Esc leaves.
@@ -770,7 +790,7 @@ Groups (`voice/callSoundGroups.ts`, native `SoundGroup`): `presence` `Kommen und
 Desktop: cues play on the output device chosen for calls, in a call through its own output.
 
 ## 11. Voice signalling used by this UI (gateway WebSocket, `op:"sig"`)
-Sent: `{op:"sig",t:"j",s,c}` join; `t:"l"` leave; `t:"m"|"d", on` mute/deafen; `t:"p"|"u", k:"v"|"s"|"sa"` publish/unpublish (`sessionState.ts:415-431`); `t:"w", o, k:"s", on` watch a Live (#521). Received in room: `j`, `l`, `m`(on), `p`/`u`(k), `w`(the watcher's full set of owners). Media seat requests: `"j" {tk, v}` → router caps; `"w" {u,k,on}` (`k:"s"` watches a Live; `k:"v"` with `on:false` hides a camera, only where the `j` answer has `hideCameras`, GEL-180); mediasoup requests `capabilities`, `closeProducer`, `closeTransport`, `restartIce`, `consumerReady`, `consumerFailed` (`mediasoupConnection.ts`). Full protocol belongs to the protocol spec.
+Sent: `{op:"sig",t:"j",s,c}` join; `t:"l"` leave; `t:"m"|"d", on` mute/deafen; `t:"p"|"u", k:"v"|"s"|"sa"` publish/unpublish (`sessionState.ts:415-431`); `t:"w", o, k:"s", on` watch a Live (#521); `t:"q", r` what limits the own Live (GEL-226). Received in room: `j`, `l`, `m`(on), `p`/`u`(k), `w`(the watcher's full set of owners), `q`(r). Media seat requests: `"j" {tk, v}` → router caps; `"w" {u,k,on}` (`k:"s"` watches a Live; `k:"v"` with `on:false` hides a camera, only where the `j` answer has `hideCameras`, GEL-180); mediasoup requests `capabilities`, `closeProducer`, `closeTransport`, `restartIce`, `consumerReady`, `consumerFailed` (`mediasoupConnection.ts`). Full protocol belongs to the protocol spec.
 
 ---
 

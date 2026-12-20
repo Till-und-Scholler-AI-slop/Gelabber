@@ -257,6 +257,14 @@ impl Client {
         version::gap(version::APP_VERSION, &server)
     }
 
+    /// Whether the server named a version of `major.minor` or later.
+    pub fn server_at_least(&self, major: u64, minor: u64) -> bool {
+        self.inner
+            .http
+            .server_version()
+            .is_some_and(|server| version::at_least(&server, major, minor))
+    }
+
     pub fn set_event_tap(&self, tap: Option<EventTap>) {
         *self.inner.event_tap.write() = tap;
     }

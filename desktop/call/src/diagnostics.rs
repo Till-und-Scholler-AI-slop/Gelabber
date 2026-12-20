@@ -41,6 +41,24 @@ pub struct Flow {
     /// The encoder at work on a sent video, and whether it is hardware.
     pub encoder: Option<String>,
     pub encoder_hardware: Option<bool>,
+    /// What a sent video is captured at: its size and frame rate.
+    pub captured: Option<(u32, u32)>,
+    pub captured_fps: Option<f64>,
+    /// A received video froze or lost frames since the last answer.
+    pub froze: bool,
+    /// The share of received packets lost since the last answer.
+    pub lost_now: Option<f64>,
+}
+
+/// The largest layer of `flows` that is really sent. A stopped layer keeps
+/// its last size in the report.
+pub fn largest_running(flows: &[Flow]) -> Option<&Flow> {
+    let area = |f: &&Flow| u64::from(f.width.unwrap_or(0)) * u64::from(f.height.unwrap_or(0));
+    flows
+        .iter()
+        .filter(|f| f.bitrate_bps != Some(0.0))
+        .max_by_key(area)
+        .or_else(|| flows.iter().max_by_key(area))
 }
 
 /// One picture's figures: what is measured over all its layers as one.
@@ -55,15 +73,9 @@ pub struct Picture {
 }
 
 impl Picture {
-    /// The largest layer of `flows` that is really sent, with the bitrate of
-    /// them all. A stopped layer keeps its last size in the report.
+    /// The largest running layer, with the bitrate of them all.
     pub fn of(flows: &[Flow]) -> Option<Self> {
-        let area = |f: &&Flow| u64::from(f.width.unwrap_or(0)) * u64::from(f.height.unwrap_or(0));
-        let largest = flows
-            .iter()
-            .filter(|f| f.bitrate_bps != Some(0.0))
-            .max_by_key(area)
-            .or_else(|| flows.iter().max_by_key(area))?;
+        let largest = largest_running(flows)?;
         let rates: Vec<f64> = flows.iter().filter_map(|f| f.bitrate_bps).collect();
         Some(Self {
             width: largest.width,
@@ -232,9 +244,54 @@ pub struct Diagnostics {
     pub counters: Counters,
 }
 
-/// Bytes and the time they were counted, per stats entry, for rates.
+/// What each stats entry had counted at the last answer, for rates.
 #[derive(Clone, Debug, Default)]
-pub struct Counters(HashMap<String, (u64, f64)>);
+pub struct Counters(HashMap<String, Counted>);
+
+#[derive(Clone, Debug, Default)]
+struct Counted {
+    bytes: u64,
+    at_us: f64,
+    received: u64,
+    lost: u64,
+    decoded: Option<u64>,
+    /// Freezes, the seconds they took and the frames dropped, all together.
+    trouble: f64,
+}
+
+impl Counted {
+    fn of(e: &Value, bytes_key: &str, at_ms: f64) -> Self {
+        let count = |key: &str| e[key].as_f64().unwrap_or(0.0);
+        Self {
+            bytes: e[bytes_key].as_u64().unwrap_or(0),
+            // libwebrtc stamps stats in microseconds.
+            at_us: e["timestamp"].as_f64().unwrap_or(at_ms * 1000.0),
+            received: e["packetsReceived"].as_u64().unwrap_or(0),
+            lost: e["packetsLost"].as_i64().unwrap_or(0).max(0) as u64,
+            decoded: e["framesDecoded"].as_u64(),
+            trouble: count("freezeCount") + count("totalFreezesDuration") + count("framesDropped"),
+        }
+    }
+
+    fn bitrate_since(&self, before: &Self) -> Option<f64> {
+        let seconds = (self.at_us - before.at_us) / 1_000_000.0;
+        (seconds > 0.0).then(|| self.bytes.saturating_sub(before.bytes) as f64 * 8.0 / seconds)
+    }
+
+    fn loss_since(&self, before: &Self) -> Option<f64> {
+        let lost = self.lost.saturating_sub(before.lost);
+        let all = lost + self.received.saturating_sub(before.received);
+        (all > 0).then(|| lost as f64 / all as f64)
+    }
+
+    /// It froze or dropped frames, or packets came and no picture did.
+    fn froze_since(&self, before: &Self) -> bool {
+        self.trouble > before.trouble
+            || (self.decoded.is_some()
+                && self.decoded == before.decoded
+                && self.received > before.received)
+    }
+}
 
 impl Diagnostics {
     pub fn latest(&self) -> Option<&Sample> {
@@ -311,13 +368,11 @@ impl Counters {
         for e in entries.iter().filter(|e| e["type"] == wanted) {
             let id = e["id"].as_str().unwrap_or_default().to_owned();
             let bytes_key = if send { "bytesSent" } else { "bytesReceived" };
-            let bytes = e[bytes_key].as_u64().unwrap_or(0);
-            // libwebrtc stamps stats in microseconds.
-            let at = e["timestamp"].as_f64().unwrap_or(at_ms * 1000.0);
-            let bitrate = self.0.insert(id.clone(), (bytes, at)).and_then(|(b0, t0)| {
-                let seconds = (at - t0) / 1_000_000.0;
-                (seconds > 0.0).then(|| bytes.saturating_sub(b0) as f64 * 8.0 / seconds)
-            });
+            let counted = Counted::of(e, bytes_key, at_ms);
+            let before = self.0.insert(id, counted.clone());
+            let captured = e["mediaSourceId"]
+                .as_str()
+                .and_then(|source| entries.iter().find(|s| s["id"] == source));
             // Loss of a sent stream is what the far end reports back.
             let remote = e["remoteId"].as_str().and_then(|rid| {
                 entries
@@ -350,7 +405,7 @@ impl Counters {
                 audio,
                 source,
                 codec: codec_of(&e["codecId"]),
-                bitrate_bps: bitrate,
+                bitrate_bps: before.as_ref().and_then(|b| counted.bitrate_since(b)),
                 loss,
                 packets_lost: lost,
                 jitter_ms: jitter,
@@ -367,6 +422,16 @@ impl Counters {
                     .filter(|_| encodes)
                     .and_then(encoder_name),
                 encoder_hardware: e["powerEfficientEncoder"].as_bool().filter(|_| encodes),
+                captured: captured.and_then(|s| {
+                    let side = |key: &str| s[key].as_u64().map(|v| v as u32).filter(|v| *v > 0);
+                    side("width").zip(side("height"))
+                }),
+                captured_fps: captured.and_then(|s| s["framesPerSecond"].as_f64()),
+                froze: !send && !audio && before.as_ref().is_some_and(|b| counted.froze_since(b)),
+                lost_now: before
+                    .as_ref()
+                    .filter(|_| !send)
+                    .and_then(|b| counted.loss_since(b)),
             });
         }
         out
@@ -957,6 +1022,38 @@ mod tests {
             at_ms + 2000.0,
         );
         assert_eq!(second[0].bitrate_bps, Some(40_000.0));
+    }
+
+    /// What the hint on a Live goes by (GEL-226): since the last answer, not
+    /// since the call began.
+    #[test]
+    fn a_received_picture_tells_new_freezes_and_losses() {
+        let mut counters = Counters::default();
+        let mut read = |received: u64, lost: i64, decoded: u64, freezes: u64| {
+            let stats = json!([{"type": "inbound-rtp", "id": "I1", "packetsReceived": received,
+                "packetsLost": lost, "framesDecoded": decoded, "freezeCount": freezes}]);
+            let flow = counters.flows(&stats, false, Kind::S, 0.0).remove(0);
+            (flow.froze, flow.lost_now)
+        };
+        assert_eq!(read(1000, 500, 100, 3), (false, None), "before this look");
+        assert_eq!(read(1090, 510, 130, 4), (true, Some(0.1)));
+        assert_eq!(read(1190, 510, 160, 4), (false, Some(0.0)));
+        assert_eq!(read(1200, 510, 160, 4), (true, Some(0.0)), "no frame came");
+        assert_eq!(read(1200, 510, 160, 4), (false, None), "nothing is sent");
+    }
+
+    #[test]
+    fn a_sent_picture_tells_what_it_was_captured_at() {
+        let stats = json!([
+            {"type": "media-source", "id": "S1", "width": 2560, "height": 1440,
+             "framesPerSecond": 12.0},
+            {"type": "outbound-rtp", "id": "O1", "mediaSourceId": "S1"},
+        ]);
+        let flow = Counters::default()
+            .flows(&stats, true, Kind::S, 0.0)
+            .remove(0);
+        assert_eq!(flow.captured, Some((2560, 1440)));
+        assert_eq!(flow.captured_fps, Some(12.0));
     }
 
     #[test]

@@ -907,7 +907,7 @@ describe("voice diagnostics", () => {
     });
 
     it("reads what holds a picture back (GEL-226)", () => {
-      const at = (seconds: number) =>
+      const at = (seconds: number, captured = {}) =>
         statsEntriesFromReport([
           {
             id: "src",
@@ -915,6 +915,7 @@ describe("voice diagnostics", () => {
             trackIdentifier: OWN,
             width: 1920,
             height: 1080,
+            ...captured,
           },
           ...[
             { id: "large", width: 1920, rate: 0, hardware: true },
@@ -948,10 +949,10 @@ describe("voice diagnostics", () => {
             freezeCount: bad,
           })),
         ]);
-      const read = (seconds: number, previous = new Map()) =>
+      const read = (seconds: number, previous = new Map(), captured = {}) =>
         reduceConnection({
           role: "voice",
-          entries: at(seconds),
+          entries: at(seconds, captured),
           previous,
           caps,
           videoSources: { [OWN]: "screen" },
@@ -967,6 +968,9 @@ describe("voice diagnostics", () => {
       });
       expect(strains[MIA]).toMatchObject({ froze: true, loss: 0.1 });
       expect(strains["ben-live"]).toMatchObject({ froze: false, loss: 0 });
+      // A window where little moves has fewer frames to send.
+      const still = { framesPerSecond: 4 };
+      expect(read(12, read(10).next, still).strains.screen?.maxFps).toBe(4);
     });
 
     it("reads once a second while watched, and the samples keep their pace", async () => {

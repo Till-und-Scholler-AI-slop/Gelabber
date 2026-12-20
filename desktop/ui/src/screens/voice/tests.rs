@@ -297,6 +297,10 @@ mod blocked;
 #[path = "tests_moderation.rs"]
 mod moderation;
 
+// Why a Live stutters, on its picture (GEL-226).
+#[path = "tests_picture_hint.rs"]
+mod picture_hint;
+
 // "Leute holen" and a ring's card (GEL-202).
 #[path = "tests_ring.rs"]
 mod ring;
