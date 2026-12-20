@@ -75,6 +75,7 @@ import {
   useVoiceRoster,
   type VoiceFlags,
 } from "./roster.ts";
+import { CallLine, CallStatusDialog } from "./CallStatus.tsx";
 import { canJoinVoice, joinChannel } from "./joinChannel.ts";
 import { useSpeakingUsers } from "./speaking.ts";
 import { VoiceTile, WatchStrip } from "./VoiceTile.tsx";
@@ -193,6 +194,7 @@ export function VoiceRoom({
     memberId: string;
   } | null>(null);
   const [inviting, setInviting] = useState(false);
+  const [settingStatus, setSettingStatus] = useState(false);
   const choices = useStageChoices((state) => choicesFor(state, roomKey));
   const pinned = choices.pinned;
   // A phone keeps its column of pictures; Fokus and its row are for wider
@@ -695,6 +697,13 @@ export function VoiceRoom({
       </div>
     ) : null;
 
+  const callLine = (
+    <CallLine
+      server={server}
+      channelId={channelId}
+      onSetStatus={() => setSettingStatus(true)}
+    />
+  );
   const room = (
     <section
       ref={roomRef}
@@ -723,7 +732,10 @@ export function VoiceRoom({
     >
       {kino || fullscreen ? null : here ? (
         compact ? (
-          <p className="voice-room-summary">{facts}</p>
+          <p className="voice-room-summary">
+            {facts}
+            {callLine}
+          </p>
         ) : null
       ) : (
         <p className="voice-room-summary">
@@ -898,6 +910,12 @@ export function VoiceRoom({
       ) : null}
       {/* Its own lifetime: whoever the link brings in ends the prompt, not
           the dialog, so the link can still be copied. */}
+      <CallStatusDialog
+        serverId={server.id}
+        channelId={channelId}
+        open={settingStatus}
+        onClose={() => setSettingStatus(false)}
+      />
       <InviteDialog
         server={server}
         open={inviting}
@@ -927,7 +945,10 @@ export function VoiceRoom({
         {title}
         {here ? null : hint}
         {facts && !compact ? (
-          <p className="voice-header-facts">{facts}</p>
+          <>
+            <p className="voice-header-facts">{facts}</p>
+            {callLine}
+          </>
         ) : null}
         <span className="lr-channel-header-spacer" />
         {staged && !narrow && !shrunk ? (

@@ -49,6 +49,23 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* How long the call runs, and the pencil for its status (GEL-162). */
+.voice-call-line {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--lr-muted);
+}
+.voice-call-duration {
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.voice-room-summary > .voice-call-line {
+  margin-left: 8px;
+  vertical-align: middle;
+}
 .lr-channel-header > .voice-stage-views,
 .lr-channel-header > .voice-stage-kino {
   flex: none;

@@ -2893,6 +2893,17 @@ html[data-reduced-motion="true"] .speaking-bars > span:nth-child(3) {
   display: inline-flex;
   flex-shrink: 0;
 }
+/* The status of a voice channel's call, under its name (GEL-162). */
+.sidebar-call-status {
+  height: 22px;
+  padding: 0 8px 0 36px;
+  overflow: hidden;
+  color: var(--lr-muted);
+  font-size: 12px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* A busy voice channel's people in one row (GEL-165). */
 .sidebar-crowd {
   --crowd-under: var(--lr-panel);

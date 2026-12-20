@@ -44,6 +44,7 @@ vi.mock("./roster.ts", async (original) => ({
       },
       live: {},
       watches: {},
+      calls: {},
     }),
 }));
 vi.mock("./VoiceTile.tsx", async (original) => ({

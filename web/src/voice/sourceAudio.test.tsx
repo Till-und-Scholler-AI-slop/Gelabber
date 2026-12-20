@@ -40,7 +40,7 @@ vi.mock("./roster.ts", () => ({
   EMPTY_LIVE_PEOPLE: {},
   EMPTY_WATCHES: {},
   useVoiceRoster: (select: (state: unknown) => unknown) =>
-    select({ byServer: {}, live: {}, watches: {} }),
+    select({ byServer: {}, live: {}, watches: {}, calls: {} }),
 }));
 // A tile as its label and what it says about the sound.
 vi.mock("./VoiceTile.tsx", () => ({

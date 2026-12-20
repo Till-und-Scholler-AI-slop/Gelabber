@@ -20,7 +20,12 @@ import { createIdlePresence } from "./idlePresence.ts";
 import { shareInput } from "./inputShare.ts";
 import { useSystemIdle, watchSystemIdle } from "../presence/systemIdle.ts";
 import { isInvisible } from "../presence/mode.ts";
-import { applyVoiceSig, resetVoiceRoster } from "../voice/roster.ts";
+import { onStatusRefused } from "../voice/callStatus.ts";
+import {
+  applyVoiceSig,
+  applyVoiceStatus,
+  resetVoiceRoster,
+} from "../voice/roster.ts";
 import { useVoice, type VoiceState } from "../voice/voiceStore.ts";
 
 export function useLiveBridge(): void {
@@ -48,11 +53,15 @@ export function useLiveBridge(): void {
     const offSig = gateway.onSig((event) => {
       applyVoiceSig(event);
     });
+    const offStatus = gateway.onVoiceStatus(applyVoiceStatus);
+    const offRefused = gateway.onErr(onStatusRefused);
     const tick = window.setInterval(() => pruneTyping(Date.now()), 400);
     return () => {
       offPresence();
       offTyping();
       offSig();
+      offStatus();
+      offRefused();
       window.clearInterval(tick);
     };
   }, []);
