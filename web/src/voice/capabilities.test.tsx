@@ -30,6 +30,7 @@ import { LiveMenuItems, VoiceControls } from "../components/VoiceControls.tsx";
 import { VoiceSessionControls } from "../components/VoiceSessionControls.tsx";
 import {
   canChooseSpeaker,
+  canPlaceVoices,
   canShareAppAudio,
   canShareScreen,
   canUseCamera,
@@ -233,5 +234,22 @@ describe("settings form", () => {
     expect(
       renderToStaticMarkup(<MediaSettingsForm section="video" />),
     ).not.toContain("Lautsprecher nicht wählen");
+  });
+});
+
+describe("canPlaceVoices", () => {
+  it("needs a selectable speaker only for a speaker other than the default", async () => {
+    vi.stubGlobal("AudioContext", class {});
+    await cases.phoneBrowser();
+    expect(canPlaceVoices("")).toBe(true);
+    expect(canPlaceVoices("headset")).toBe(false);
+    await cases.desktopBrowser();
+    expect(canPlaceVoices("headset")).toBe(true);
+  });
+
+  it("needs Web Audio", async () => {
+    vi.stubGlobal("AudioContext", undefined);
+    await cases.desktopBrowser();
+    expect(canPlaceVoices("")).toBe(false);
   });
 });

@@ -10,6 +10,7 @@ import {
   kinoKey,
   kinoRects,
   LONG_PRESS_MS,
+  panFor,
   peopleStageFits,
   personTile,
   rasterOrder,
@@ -25,6 +26,31 @@ const tile = (id: string, kind: StageKind) => ({ id, kind });
 const live = tile("mia-s", "live");
 const screen = tile("lena-s", "live");
 const camera = tile("rafi-v", "camera");
+
+describe("the place of a voice (GEL-194)", () => {
+  const at = (x: number, width = 100) => panFor({ x, width }, 1000);
+
+  it("follows the middle of the tile from -0.6 at the left edge to 0.6 at the right", () => {
+    expect(at(450)).toBe(0);
+    expect(at(0)).toBe(-0.54);
+    expect(at(900)).toBe(0.54);
+    expect(at(200)).toBe(-0.3);
+    expect(at(700)).toBe(0.3);
+    expect(at(0, 0)).toBe(-0.6);
+    expect(at(1000, 0)).toBe(0.6);
+  });
+
+  it("never goes past the edge, and is the centre on a stage without a size", () => {
+    expect(at(-5000)).toBe(-0.6);
+    expect(at(5000)).toBe(0.6);
+    expect(panFor({ x: 10, width: 10 }, 0)).toBe(0);
+  });
+
+  it("spreads a grid over both sides, each row around the centre", () => {
+    const pans = rasterRects(5, 1200, 600).map((rect) => panFor(rect, 1200));
+    expect(pans).toEqual([-0.4, 0, 0.4, -0.2, 0.2]);
+  });
+});
 
 describe("raster", () => {
   it("puts a pinned picture first, then the Lives, then the cameras", () => {

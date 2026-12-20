@@ -29,6 +29,11 @@ export const voiceSettings = defineCatalog(
     "output.liveSoundHint":
       "Der Ton von Lives hat eine eigene Lautstärke. Taub schaltet auch diesen Ton aus.",
     "output.muteLiveSound": "Live-Ton stummschalten",
+    "output.spatial": "Räumlicher Klang",
+    "output.spatialHint":
+      "Jede Stimme kommt etwas von links oder rechts, passend zu ihrem Platz auf der Bühne. Mit einem Mono-Gerät hörst du keinen Unterschied.",
+    "output.spatialUnsupported":
+      "Dieser Browser kann das nur über den Standardlautsprecher.",
     "output.liveFloat": "Live auf anderen Seiten",
     "output.liveFloatHint":
       "Ein Live, dem du zuschaust, bleibt in einer Ecke sichtbar, während du woanders liest und schreibst.",
@@ -321,6 +326,11 @@ export const voiceSettings = defineCatalog(
     "output.liveSoundHint":
       "Live audio has its own volume. Deafen turns it off too.",
     "output.muteLiveSound": "Mute Live audio",
+    "output.spatial": "Spatial audio",
+    "output.spatialHint":
+      "Each voice comes slightly from the left or right, matching its place on the stage. On a mono device you hear no difference.",
+    "output.spatialUnsupported":
+      "This browser can only do this through the default speaker.",
     "output.liveFloat": "Live on other pages",
     "output.liveFloatHint":
       "A Live you watch stays in view in a corner while you read and write elsewhere.",

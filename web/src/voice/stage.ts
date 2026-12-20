@@ -118,6 +118,23 @@ export function rasterRects(
   });
 }
 
+/** How far from the centre a voice plays at the stage's edge (GEL-194):
+ * mild, so that it stays in both ears. */
+const PAN_MAX = 0.6;
+
+/** Where the voice of a tile's person plays, from -0.6 (left) to 0.6
+ * (right): the middle of the tile on the stage's width. */
+export function panFor(
+  rect: Pick<Rect, "x" | "width">,
+  stageWidth: number,
+): number {
+  if (!(stageWidth > 0)) return 0;
+  const middle = ((rect.x + rect.width / 2) / stageWidth) * 2 - 1;
+  const pan = Math.min(1, Math.max(-1, middle)) * PAN_MAX;
+  // Whole hundredths; `+ 0` turns -0 into 0.
+  return Math.round(pan * 100) / 100 + 0;
+}
+
 /** A call without pictures puts its people on the stage, each in a tile of
  * rasterRects' size: the avatar a third of the tile's height, between 36
  * and 96 pixels; below 180 pixels high a smaller name and no status line.

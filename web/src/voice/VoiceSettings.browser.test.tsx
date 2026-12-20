@@ -1,8 +1,19 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
-import { useMediaSettings, videoSendBudget } from "./settings.ts";
+// The audio section links to the notification settings.
+vi.mock("@tanstack/react-router", async (original) => ({
+  ...(await original<typeof import("@tanstack/react-router")>()),
+  Link: ({ children }: { children: ReactNode }) => <a>{children}</a>,
+}));
+
+import {
+  resetMediaSettingsForTests,
+  useMediaSettings,
+  videoSendBudget,
+} from "./settings.ts";
 import { MediaSettingsForm } from "./VoiceSettings.tsx";
 
 const field = () =>
@@ -89,5 +100,40 @@ describe("custom video upload limit", () => {
     await userEvent.keyboard("{Enter}");
     await expect.element(error()).toHaveTextContent(RANGE);
     expect(stored()).toBe(10_000_000);
+  });
+});
+
+describe("spatial audio (GEL-194)", () => {
+  const spatial = () => page.getByRole("switch", { name: "Räumlicher Klang" });
+  const reason = "Dieser Browser kann das nur über den Standardlautsprecher.";
+  const own = Object.getOwnPropertyDescriptor(
+    HTMLMediaElement.prototype,
+    "setSinkId",
+  )!;
+  afterEach(() => {
+    Object.defineProperty(HTMLMediaElement.prototype, "setSinkId", own);
+    resetMediaSettingsForTests();
+  });
+
+  it("is off at first and kept on this device once switched on", async () => {
+    await render(<MediaSettingsForm section="audio" />);
+    await expect.element(spatial()).not.toBeChecked();
+    await spatial().click();
+    await expect.element(spatial()).toBeChecked();
+    expect(useMediaSettings.getState().spatialAudio).toBe(true);
+    expect(localStorage.getItem("gelabber.media")).toContain(
+      '"spatialAudio":true',
+    );
+  });
+
+  it("is disabled with a reason only while the browser cannot reach the chosen speaker", async () => {
+    Reflect.deleteProperty(HTMLMediaElement.prototype, "setSinkId");
+    await render(<MediaSettingsForm section="audio" />);
+    await expect.element(spatial()).toBeEnabled();
+    expect(page.getByText(reason).query()).toBeNull();
+
+    useMediaSettings.getState().patch({ audioOutputId: "headset" });
+    await expect.element(spatial()).toBeDisabled();
+    await expect.element(page.getByText(reason)).toBeVisible();
   });
 });

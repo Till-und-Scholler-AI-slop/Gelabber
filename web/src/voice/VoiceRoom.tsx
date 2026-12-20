@@ -96,13 +96,16 @@ import {
   modalOpen,
   typingIn,
   kinoRects,
+  panFor,
   peopleStageFits,
   personTile,
   placeStyle,
   rasterOrder,
   rasterRects,
+  roomRects,
   roomSeats,
   stagePeople,
+  type Rect,
   type StageKind,
 } from "./stage.ts";
 import {
@@ -127,6 +130,7 @@ import {
 } from "./voicePolicy.ts";
 import { hiddenCameras, useUserVolumes } from "./userVolume.ts";
 import { useWake } from "./useWake.ts";
+import { placeVoices } from "./voicePlaces.ts";
 import { watchersOf } from "./watchers.ts";
 import "./room.css";
 
@@ -516,12 +520,11 @@ export function VoiceRoom({
               stageSize.height,
             ),
           };
-  const placed = (tile: StageTile) =>
-    placeStyle(
-      tile === focus
-        ? layout?.focus
-        : layout?.strip[(focus ? strip : ordered).indexOf(tile)],
-    );
+  const rectOf = (tile: StageTile) =>
+    tile === focus
+      ? layout?.focus
+      : layout?.strip[(focus ? strip : ordered).indexOf(tile)];
+  const placed = (tile: StageTile) => placeStyle(rectOf(tile));
   /** Where the stage puts a picture, for its classes. */
   const place = (tile: StageTile) =>
     tile === focus ? "is-focus" : focus ? "is-strip" : "";
@@ -585,6 +588,46 @@ export function VoiceRoom({
     : [];
   // A phone's tiles below the floor: the cards, with the page scrolling.
   const peopleCards = narrow && !peopleStageFits(peopleRects);
+
+  /** Where the stage shows each person, for "Räumlicher Klang" (GEL-194):
+   * their camera, their own tile or their seat, else their Live; nobody off
+   * the stage.
+   * Null while it is closed or not measured: everyone keeps their place. */
+  const places = ((): Record<string, number> | null => {
+    if (!here) return null;
+    const pans: Record<string, number> = {};
+    if (staged) {
+      if (!layout || !stageSize) return null;
+      const put = (userId: string, rect: Rect | null | undefined) => {
+        if (rect) pans[userId] = panFor(rect, stageSize.width);
+      };
+      // `pictures` has the Lives first: a later tile of the same person wins.
+      for (const tile of pictures) put(tile.userId, rectOf(tile));
+      stripPeople.forEach(([id], index) =>
+        put(id, layout.strip[strip.length + index]),
+      );
+    } else if (peopleStage) {
+      if (!peopleSize) return null;
+      const { width, height } = peopleSize;
+      const put = (id: string | null, rect: Rect | undefined) => {
+        if (id && rect) pans[id] = panFor(rect, width);
+      };
+      if (roomStage) {
+        const room = roomRects(roomStage.length, width, height);
+        roomStage.forEach((id, seat) => put(id, room?.seats[seat]));
+      } else if (!peopleCards) {
+        occupants.forEach(([id], index) => put(id, peopleRects[index]));
+      }
+    }
+    return pans;
+  })();
+  useEffect(() => {
+    if (places)
+      placeVoices(
+        occupants.map(([id]) => id).filter((id) => id !== me),
+        places,
+      );
+  });
 
   const person = (id: string, flags: PersonFlags) => {
     const camera = cameras.get(id);
