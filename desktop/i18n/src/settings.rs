@@ -213,6 +213,14 @@ crate::strings! {
     media_output_live_sound_hint = "Der Ton von Lives hat eine eigene Lautstärke. Taub schaltet auch diesen Ton aus."
         | "Live audio has its own volume. Deafen turns it off too.";
     media_output_mute_live_sound = "Live-Ton stummschalten" | "Mute Live audio";
+    media_output_ducking = "Live-Ton absenken, wenn jemand spricht"
+        | "Lower Live audio when someone speaks";
+    media_output_ducking_hint = "Lives werden leiser, solange du jemanden im Anruf sprechen hörst. Stimmen und Signaltöne bleiben gleich laut."
+        | "Lives get quieter while you hear someone speak in the call. Voices and call sounds stay as loud as they are.";
+    media_output_ducking_light = "Leicht" | "Light";
+    media_output_ducking_medium = "Mittel" | "Medium";
+    media_output_ducking_strong = "Stark" | "Strong";
+    media_output_ducking_own = "Auch wenn du selbst sprichst" | "Also when you speak yourself";
     media_output_spatial = "Räumlicher Klang" | "Spatial audio";
     media_output_spatial_hint = "Jede Stimme kommt etwas von links oder rechts, passend zu ihrem Platz auf der Bühne. Mit einem Mono-Gerät hörst du keinen Unterschied."
         | "Each voice comes slightly from the left or right, matching its place on the stage. On a mono device you hear no difference.";

@@ -871,7 +871,7 @@ fn the_bar_says_whose_live_and_which_call() {
         assert!(stage.h.query_by_label(gone).is_none(), "{gone}");
     }
     stage.h.get_by_label("Nicht mehr zuschauen");
-    stage.h.get_by_label("Bildqualität");
+    stage.h.get_by_label("Ton und Bild");
 }
 
 /// A screen reader hears where the view went: the menu's corner and size

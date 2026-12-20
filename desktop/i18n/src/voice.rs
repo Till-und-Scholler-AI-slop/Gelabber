@@ -115,7 +115,21 @@ crate::strings! {
         | "On a weak connection the frame rate drops first. Good for office work and terminals.";
     live_keep_sharp_off = "Bei schwacher Verbindung sinkt zuerst die Auflösung. Gut für Spiele und Videos."
         | "On a weak connection the resolution drops first. Good for games and videos.";
-    view_label = "Bildqualität"
+    live_sound_volume = "Lautstärke"
+        | "Volume";
+    live_sound_volume_one = "Lautstärke dieses Lives"
+        | "Volume of this Live";
+    live_sound_off = "Ton aus"
+        | "Sound off";
+    live_sound_on = "Ton wieder einschalten"
+        | "Turn the sound back on";
+    live_sound_all_muted = "Der Live-Ton ist für alle Lives stummgeschaltet."
+        | "Live audio is muted for all Lives.";
+    live_sound_all_on = "Live-Ton für alle Lives wieder einschalten"
+        | "Unmute Live audio for all Lives";
+    view_label = "Ton und Bild"
+        | "Sound and picture";
+    view_quality = "Bildqualität"
         | "Picture quality";
     view_auto = "Wie gesendet"
         | "As sent";

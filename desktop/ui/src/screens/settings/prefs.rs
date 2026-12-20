@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use egui::{Context, Id};
-use gelabber_call::logic::{PreferredCodec, VideoChoice};
+use gelabber_call::logic::{DuckingStrength, PreferredCodec, VideoChoice};
 use gelabber_call::{SoundGroup, SoundGroups};
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
@@ -128,6 +128,11 @@ pub struct Prefs {
     pub source_audio_app: String,
     pub source_audio_volume: f64,
     pub source_audio_muted: bool,
+    /// "Live-Ton absenken, wenn jemand spricht" (GEL-215), how far, and
+    /// whether the own voice counts.
+    pub live_ducking: bool,
+    pub live_ducking_strength: DuckingStrength,
+    pub live_ducking_own: bool,
     /// "Räumlicher Klang" (GEL-194).
     pub spatial_audio: bool,
     /// `enhanced` (Standard), `strong`, `browser` or `original`.
@@ -238,6 +243,9 @@ impl Default for Prefs {
             source_audio_app: String::new(),
             source_audio_volume: 1.0,
             source_audio_muted: false,
+            live_ducking: false,
+            live_ducking_strength: DuckingStrength::default(),
+            live_ducking_own: false,
             spatial_audio: false,
             processing_mode: "enhanced".into(),
             economy_mode: false,
@@ -318,6 +326,9 @@ impl Prefs {
             source_audio_share: d.source_audio_share,
             source_audio_volume: d.source_audio_volume,
             source_audio_muted: d.source_audio_muted,
+            live_ducking: d.live_ducking,
+            live_ducking_strength: d.live_ducking_strength,
+            live_ducking_own: d.live_ducking_own,
             processing_mode: d.processing_mode,
             economy_mode: d.economy_mode,
             camera_profile: d.camera_profile,
@@ -373,6 +384,9 @@ impl Prefs {
             source_audio_app: s("sourceAudioApp", ""),
             source_audio_volume: n("sourceAudioVolume", d.source_audio_volume).clamp(0.0, 4.0),
             source_audio_muted: b("sourceAudioMuted", d.source_audio_muted),
+            live_ducking: b("liveDucking", d.live_ducking),
+            live_ducking_strength: DuckingStrength::parse(&s("liveDuckingStrength", "")),
+            live_ducking_own: b("liveDuckingOwn", d.live_ducking_own),
             spatial_audio: b("spatialAudio", d.spatial_audio),
             processing_mode: match s("processingMode", "enhanced").as_str() {
                 "strong" => "strong".into(),
@@ -492,6 +506,12 @@ impl Prefs {
         put("sourceAudioApp", json!(self.source_audio_app));
         put("sourceAudioVolume", json!(self.source_audio_volume));
         put("sourceAudioMuted", json!(self.source_audio_muted));
+        put("liveDucking", json!(self.live_ducking));
+        put(
+            "liveDuckingStrength",
+            json!(self.live_ducking_strength.as_str()),
+        );
+        put("liveDuckingOwn", json!(self.live_ducking_own));
         put("spatialAudio", json!(self.spatial_audio));
         put("processingMode", json!(self.processing_mode));
         put("economyMode", json!(self.economy_mode));
@@ -720,6 +740,9 @@ mod tests {
             source_audio_share: "never".into(),
             source_audio_volume: 0.4,
             source_audio_muted: !d.source_audio_muted,
+            live_ducking: !d.live_ducking,
+            live_ducking_strength: DuckingStrength::Strong,
+            live_ducking_own: !d.live_ducking_own,
             processing_mode: "original".into(),
             economy_mode: !d.economy_mode,
             camera_profile: "low".into(),
@@ -767,6 +790,9 @@ mod tests {
             participant_names: true,
             input_gain: 1.5,
             spatial_audio: true,
+            live_ducking: true,
+            live_ducking_strength: DuckingStrength::Light,
+            live_ducking_own: true,
             voice_input: "ptt".into(),
             join_muted: true,
             join_deafened: true,

@@ -5,7 +5,7 @@
 //! native media core reports devices.
 
 use egui::{Color32, Id, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Widget, pos2, vec2};
-use gelabber_call::logic::{PreferredCodec, VideoChoice};
+use gelabber_call::logic::{DuckingStrength, PreferredCodec, VideoChoice};
 use gelabber_call::{CameraPreview, MicTestUse, Sound, SoundGroup, SoundGroups};
 use gelabber_i18n::{Locale, Text, settings as texts, voice_settings as voice_texts};
 
@@ -863,6 +863,46 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 texts::media_output_mute_live_sound(),
                 &mut p.source_audio_muted,
                 false,
+            );
+        });
+        setting_row(ui, texts::media_output_ducking(), false, |ui| {
+            let on = &mut p.live_ducking;
+            let name = texts::media_output_ducking();
+            let hint = texts::media_output_ducking_hint();
+            let switch = switch_line(ui, "live-ducking", hint, on, false);
+            switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, *on, name));
+            gap(ui);
+            let off = !p.live_ducking;
+            let strengths = [
+                texts::media_output_ducking_light(),
+                texts::media_output_ducking_medium(),
+                texts::media_output_ducking_strong(),
+            ];
+            let chosen = DuckingStrength::ALL
+                .iter()
+                .position(|strength| *strength == p.live_ducking_strength);
+            let picked = ui
+                .add_enabled_ui(!off, |ui| {
+                    controls::chips(
+                        ui,
+                        "live-ducking-strength",
+                        &strengths,
+                        chosen.unwrap_or_default(),
+                        36.0,
+                        None,
+                    )
+                })
+                .inner;
+            if let Some(i) = picked {
+                p.live_ducking_strength = DuckingStrength::ALL[i];
+            }
+            gap(ui);
+            toggle(
+                ui,
+                "live-ducking-own",
+                texts::media_output_ducking_own(),
+                &mut p.live_ducking_own,
+                off,
             );
         });
         setting_row(ui, texts::media_output_spatial(), false, |ui| {
