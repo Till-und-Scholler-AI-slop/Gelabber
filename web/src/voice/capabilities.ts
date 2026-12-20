@@ -20,6 +20,16 @@ export function canShareAppAudio(): boolean {
   return canShareScreen();
 }
 
+/** The browser can leave this page's playback, and with it the call, out of
+ * the sound of a shared screen (`restrictOwnAudio`). */
+export function canLeaveOutOwnSound(): boolean {
+  if (!canShareScreen()) return false;
+  const supported: MediaTrackSupportedConstraints & {
+    restrictOwnAudio?: boolean;
+  } = navigator.mediaDevices.getSupportedConstraints?.() ?? {};
+  return supported.restrictOwnAudio === true;
+}
+
 export function canUseCamera(): boolean {
   return browserCaptures("getUserMedia");
 }

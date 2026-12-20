@@ -86,6 +86,7 @@ import {
 import { VoiceSessionControls } from "../components/VoiceSessionControls.tsx";
 import { useSilentMic } from "./silentMic.ts";
 import { dockNotices } from "./callBar.ts";
+import { captureScreen } from "./localVideo.ts";
 import {
   resetMediaSettingsForTests,
   useMediaSettings,
@@ -325,6 +326,90 @@ describe("whose sound a running share sends", () => {
     fixture.voice.sourceAudio = { s: "sharing" };
     expect(session()).not.toContain("Dein Stream sendet");
   });
+});
+
+/** The browser's picker answers with a capture of `surface`, sound included;
+ * `leavesOut`: the browser can leave this page's playback out of it. */
+function picker(surface: string | undefined, leavesOut: boolean) {
+  const track = (settings: object) => ({
+    readyState: "live",
+    getSettings: () => settings,
+    stop: () => {},
+  });
+  const video = [track({ displaySurface: surface })];
+  const audio = [track({})];
+  const getDisplayMedia = vi.fn<
+    (options: Record<string, unknown>) => Promise<MediaStream>
+  >(
+    async () =>
+      ({
+        getVideoTracks: () => video,
+        getAudioTracks: () => audio,
+      }) as unknown as MediaStream,
+  );
+  browser({
+    getUserMedia: capture,
+    getDisplayMedia,
+    getSupportedConstraints: () =>
+      leavesOut ? { restrictOwnAudio: true } : { echoCancellation: true },
+  });
+  return getDisplayMedia;
+}
+
+// GEL-230: the others must not hear themselves through a Live.
+describe("the call's own sound in a Live", () => {
+  it("is left out by a browser that can, which still offers system sound", async () => {
+    const asked = picker("monitor", true);
+    choose({ sourceAudioShare: "on" });
+    await captureScreen();
+    const [options] = asked.mock.lastCall!;
+    expect(options.audio).toMatchObject({
+      restrictOwnAudio: true,
+      echoCancellation: false,
+    });
+    expect(options).not.toHaveProperty("systemAudio");
+  });
+
+  it("keeps system sound off the offer of any other browser", async () => {
+    const asked = picker("monitor", false);
+    choose({ sourceAudioShare: "on" });
+    await captureScreen();
+    const [options] = asked.mock.lastCall!;
+    expect(options.systemAudio).toBe("exclude");
+    expect(options.audio).not.toHaveProperty("restrictOwnAudio");
+  });
+
+  it("asks for no sound where none is to be sent", async () => {
+    const asked = picker("monitor", false);
+    await captureScreen();
+    expect(asked.mock.lastCall![0]).toEqual({
+      audio: false,
+      video: expect.anything(),
+    });
+  });
+
+  it.each([
+    ["monitor", false, true],
+    ["monitor", true, false],
+    ["window", false, false],
+    ["browser", false, false],
+    [undefined, false, false],
+  ] as const)(
+    "shared %s, left out by the browser: %s, so the bar warns: %s",
+    async (surface, leavesOut, warns) => {
+      picker(surface, leavesOut);
+      choose({ sourceAudioShare: "on" });
+      const localScreen = await captureScreen();
+      Object.assign(fixture.voice, { sharing: true, localScreen });
+      fixture.voice.sourceAudio = { s: "sharing" };
+      const warning = "Andere hören ihre Stimmen in deinem Live";
+      expect(session().includes(warning)).toBe(warns);
+      expect(session().includes("Ton ausschalten")).toBe(warns);
+      // A screen without sound carries nobody's voice.
+      fixture.voice.sourceAudio = { s: "unavailable" };
+      expect(session()).not.toContain(warning);
+    },
+  );
 });
 
 describe("why a share has no sound", () => {

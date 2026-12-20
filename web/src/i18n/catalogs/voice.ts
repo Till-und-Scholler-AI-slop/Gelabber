@@ -134,6 +134,8 @@ export const voice = defineCatalog(
       "Dieser Medienserver unterstützt Live-Ton noch nicht. Das Video läuft weiter.",
     "notice.soundEnded": "Der Live-Ton wurde beendet. Das Video läuft weiter.",
     "notice.soundNextLive": "Ton ab dem nächsten Live.",
+    "notice.soundCarriesCall": "Andere hören ihre Stimmen in deinem Live.",
+    "notice.soundOff": "Ton ausschalten",
     "notice.micSilent":
       "Niemand hört dich: Dein Mikrofon sendet keinen Ton. Prüfe den Stummschalter am Headset oder wähle ein anderes.",
     "notice.chooseMic": "Mikrofon wählen",
@@ -519,6 +521,8 @@ export const voice = defineCatalog(
       "This media server doesn’t support Live audio yet. The video keeps going.",
     "notice.soundEnded": "The Live audio has ended. The video keeps going.",
     "notice.soundNextLive": "Sound from your next Live.",
+    "notice.soundCarriesCall": "Others hear their own voices in your Live.",
+    "notice.soundOff": "Turn sound off",
     "notice.micSilent":
       "Nobody can hear you: your microphone isn’t picking up any sound. Check your headset’s mute switch or choose another one.",
     "notice.chooseMic": "Choose microphone",

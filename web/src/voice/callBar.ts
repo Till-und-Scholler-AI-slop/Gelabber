@@ -7,6 +7,7 @@ import { create } from "zustand";
 
 import { translate } from "../i18n/catalog.ts";
 import { voice as texts } from "../i18n/catalogs/voice.ts";
+import { liveCarriesCall } from "./localSourceAudio.ts";
 import type { VoiceState } from "./session.ts";
 
 /** The arrow the call settings open from, and the field they start on: the
@@ -51,15 +52,25 @@ export type NoticeContext = {
   sharesSound: boolean;
 };
 
+/** The notice of a Live that sends the call's own sound, the one with
+ * something to do about it ("Ton ausschalten"). */
+export const CARRIES_CALL = "carries-call";
+
 /** What the dock may have to say about the own Live's sound, most
  * important first. It shows one at a time; each is about a Live that
  * runs, never a warning ahead of one. */
 export function dockNotices(
   voice: Pick<VoiceState, "sourceAudio" | "localScreen">,
   context: NoticeContext,
-): { key: string; text: string }[] {
+): { id: string; key: string; text: string }[] {
   const sound = voice.sourceAudio.s;
   const notices: { id: string; text: string | null }[] = [
+    {
+      id: CARRIES_CALL,
+      text: liveCarriesCall(voice)
+        ? translate(texts, "notice.soundCarriesCall")
+        : null,
+    },
     {
       id: "unavailable",
       text:
@@ -89,7 +100,7 @@ export function dockNotices(
     },
   ];
   return notices.flatMap(({ id, text }) =>
-    text ? [{ key: `${id}:${text}`, text }] : [],
+    text ? [{ id, key: `${id}:${text}`, text }] : [],
   );
 }
 
