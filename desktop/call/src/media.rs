@@ -3837,8 +3837,8 @@ impl Session {
 
     /// Tells the call what limits the own Live, when that changed.
     fn send_live_limit(&self, inner: &Inner, now: Instant) {
-        // A v0.25 server refuses the kind (remove in v0.27).
-        if !inner.client().server_at_least(0, 26) {
+        // remove in v0.27
+        if !inner.client().takes_live_limits() {
             return;
         }
         let limit = inner.read(|s| s.live_causes.limit_of(self.me));
