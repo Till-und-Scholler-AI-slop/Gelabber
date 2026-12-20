@@ -7,6 +7,7 @@
 pub mod account_file;
 pub mod accounts;
 pub mod aumid;
+pub mod autostart;
 pub mod call_control;
 pub mod files;
 pub mod idle;
@@ -33,13 +34,22 @@ pub mod update;
 pub(crate) use open::testing as open_testing;
 pub use open::{open_file, open_folder, open_link, open_url, opens, show_in_folder};
 
+/// What the launcher shows, for [`Platform::logic`].
+pub enum Page<'a> {
+    /// The setup screen: no server chosen yet.
+    Setup,
+    /// The page that tries the chosen server again.
+    Retry,
+    App(&'a mut GelabberApp),
+}
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use egui::{Context, Id, ViewportCommand};
 use gelabber_call::logic::{self as call_logic, CallIntent, Resume};
-use gelabber_client::{Client, GatewayStatus};
+use gelabber_client::{Client, GatewayStatus, Session};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
@@ -75,15 +85,51 @@ pub fn app_id() -> &'static str {
 }
 
 /// What the settings page shows only in the desktop app.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DesktopInfo {
-    /// A tray is on screen: closing can hide the window there.
+    /// A tray is on screen.
     pub tray: bool,
+    /// The window can hide in the tray and come back: not on Wayland,
+    /// where winit neither hides nor raises it.
+    pub window_hides: bool,
     pub close_to_tray: bool,
+    /// "Im Hintergrund starten".
+    pub start_hidden: bool,
     /// The system shows the notifications (no browser permission): false
     /// once it turned out to have no notification service, true while it
     /// is still asked.
     pub system_notifications: bool,
+    pub drawing: Drawing,
+}
+
+impl DesktopInfo {
+    /// Closing and starting in the tray need both.
+    pub fn can_hide_in_tray(&self) -> bool {
+        self.tray && self.window_hides
+    }
+}
+
+/// How the window draws (GEL-253).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Drawing {
+    /// "Ohne Grafikkarte zeichnen", for the next start.
+    pub setting: bool,
+    /// Why this start draws without the graphics card, if it does.
+    pub software: Option<Software>,
+    /// The system has a software renderer (Linux: a software Vulkan
+    /// driver; Windows: WARP).
+    pub available: bool,
+}
+
+/// Why a start draws without the graphics card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Software {
+    /// "Ohne Grafikkarte zeichnen".
+    Setting,
+    /// `--software-render`.
+    StartOption,
+    /// The graphics card failed at start.
+    Fallback,
 }
 
 fn info_id() -> Id {
@@ -104,20 +150,75 @@ pub(crate) fn show_desktop_info(ctx: &Context, info: Option<DesktopInfo>) {
 
 /// `close_to_tray` of desktop.json, as the window's close reads it.
 static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(false);
+/// `start_hidden` and `software_render` of desktop.json, for the settings page.
+static START_HIDDEN: AtomicBool = AtomicBool::new(false);
+static SOFTWARE_RENDER: AtomicBool = AtomicBool::new(false);
 
-/// The settings switch "Fenster schließen minimiert in den Infobereich".
-pub fn set_close_to_tray(ctx: &Context, enabled: bool) -> Result<(), String> {
-    settings::set_close_to_tray(enabled)?;
-    CLOSE_TO_TRAY.store(enabled, Ordering::Relaxed);
+/// Writes a switch of desktop.json and shows it on the settings page at once.
+fn set_switch(
+    ctx: &Context,
+    write: fn(bool) -> Result<(), String>,
+    kept: &AtomicBool,
+    shown: fn(&mut DesktopInfo) -> &mut bool,
+    enabled: bool,
+) -> Result<(), String> {
+    write(enabled)?;
+    kept.store(enabled, Ordering::Relaxed);
     ctx.data_mut(|d| {
         if let Some(info) = d
             .get_temp_mut_or_default::<Option<DesktopInfo>>(info_id())
             .as_mut()
         {
-            info.close_to_tray = enabled;
+            *shown(info) = enabled;
         }
     });
     Ok(())
+}
+
+/// The settings switch "Fenster schließen minimiert in den Infobereich".
+pub fn set_close_to_tray(ctx: &Context, enabled: bool) -> Result<(), String> {
+    set_switch(
+        ctx,
+        settings::set_close_to_tray,
+        &CLOSE_TO_TRAY,
+        |i| &mut i.close_to_tray,
+        enabled,
+    )
+}
+
+/// The settings switch "Im Hintergrund starten".
+pub fn set_start_hidden(ctx: &Context, enabled: bool) -> Result<(), String> {
+    set_switch(
+        ctx,
+        settings::set_start_hidden,
+        &START_HIDDEN,
+        |i| &mut i.start_hidden,
+        enabled,
+    )
+}
+
+/// The settings switch "Ohne Grafikkarte zeichnen".
+pub fn set_software_render(ctx: &Context, enabled: bool) -> Result<(), String> {
+    set_switch(
+        ctx,
+        settings::set_software_render,
+        &SOFTWARE_RENDER,
+        |i| &mut i.drawing.setting,
+        enabled,
+    )
+}
+
+/// How long a start in the background waits for a tray before it shows
+/// the window.
+const TRAY_WAIT: Duration = Duration::from_secs(5);
+
+/// A start in the background that has not settled yet: the window waits
+/// in the tray until a tray showed and an account is signed in, and comes
+/// out for whatever needs it.
+#[derive(Clone, Copy, Debug)]
+struct BackgroundStart {
+    /// A tray must show by then; `None` once one did.
+    tray_by: Option<Instant>,
 }
 
 /// The global push-to-talk key as the call sees it.
@@ -175,6 +276,14 @@ pub struct Platform {
     hidden: bool,
     /// False on Wayland, where winit can neither hide nor raise the window.
     window_can_hide: bool,
+    /// A start by the system with "Im Hintergrund starten" (GEL-253),
+    /// until its first pass hides the window.
+    start_in_background: bool,
+    background: Option<BackgroundStart>,
+    /// Why this start draws without the graphics card, if it does.
+    software: Option<Software>,
+    /// The system has a software renderer.
+    software_available: bool,
     quitting: bool,
     front: Option<bool>,
     /// The egui pass whose input presence last looked at.
@@ -212,6 +321,8 @@ impl Platform {
         let notifier = notify::Notifier::new(notify::start_backend, waker(&wake));
         let stored = state::load();
         CLOSE_TO_TRAY.store(settings::close_to_tray(), Ordering::Relaxed);
+        START_HIDDEN.store(settings::start_hidden(), Ordering::Relaxed);
+        SOFTWARE_RENDER.store(settings::software_render(), Ordering::Relaxed);
         Self {
             instance,
             tray: None,
@@ -221,6 +332,10 @@ impl Platform {
             started: false,
             hidden: false,
             window_can_hide: true,
+            start_in_background: false,
+            background: None,
+            software: None,
+            software_available: false,
             quitting: false,
             front: None,
             input_pass: None,
@@ -254,8 +369,23 @@ impl Platform {
         })
     }
 
+    /// Before the window opens: a start by the system with "Im Hintergrund
+    /// starten" keeps the window in the tray where it can.
+    pub fn start_in_background(&mut self) {
+        self.start_in_background = true;
+    }
+
+    /// Before the window opens: why this start draws without the graphics
+    /// card, if it does.
+    pub fn set_software(&mut self, software: Option<Software>) {
+        self.software = software;
+    }
+
     /// Once the window exists. On Wayland winit 0.30 ignores hiding, un-minimizing
     /// and focus, so a window closed to the tray would stay and never return.
+    /// eframe 0.38 could open a window again after its loop ended, but the
+    /// new renderer would lack every texture the old one had (the font
+    /// atlas, pictures, emoji): Wayland keeps closing the app (GEL-253).
     pub fn set_window(&mut self, cc: &eframe::CreationContext<'_>) {
         use eframe::egui_wgpu::wgpu::rwh::{HasDisplayHandle, RawDisplayHandle};
         let wayland = matches!(
@@ -263,6 +393,13 @@ impl Platform {
             Ok(RawDisplayHandle::Wayland(_))
         );
         self.window_can_hide = !wayland;
+        if let Some(render) = &cc.wgpu_render_state {
+            use eframe::egui_wgpu::wgpu::DeviceType;
+            self.software_available = render
+                .available_adapters
+                .iter()
+                .any(|a| a.get_info().device_type == DeviceType::Cpu);
+        }
         #[cfg(windows)]
         {
             use eframe::egui_wgpu::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
@@ -313,10 +450,51 @@ impl Platform {
 
     fn show_window(&mut self, ctx: &Context) {
         self.hidden = false;
+        self.background = None;
         inhibit::in_tray(ctx, false);
         ctx.send_viewport_cmd(ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(ViewportCommand::Focus);
+    }
+
+    fn hide_window(&mut self, ctx: &Context) {
+        ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+        self.hidden = true;
+        // Its taskbar button goes, and may be back before the next tick.
+        #[cfg(windows)]
+        if let Some(taskbar) = &mut self.taskbar {
+            taskbar.hidden();
+        }
+    }
+
+    /// A start in the background shows the window for the setup screen,
+    /// the sign-in, or when no tray turns up in time; it has settled once
+    /// a tray showed and an account is signed in. The page that tries the
+    /// server again waits in the tray: the network may come up later.
+    fn settle_background(&mut self, ctx: &Context, page: &Page<'_>) {
+        let Some(mut start) = self.background else {
+            return;
+        };
+        if self.tray.as_ref().is_some_and(tray::Tray::visible) {
+            start.tray_by = None;
+        }
+        let late = start.tray_by.is_some_and(|by| Instant::now() >= by);
+        let session = match page {
+            Page::App(app) => Some(app.client().with_state(|s| s.session.clone())),
+            Page::Setup | Page::Retry => None,
+        };
+        match session {
+            _ if late => self.show_window(ctx),
+            None if matches!(page, Page::Setup) => self.show_window(ctx),
+            Some(Session::Anonymous) => self.show_window(ctx),
+            Some(Session::Authenticated(_)) if start.tray_by.is_none() => self.background = None,
+            _ => {
+                self.background = Some(start);
+                if let Some(by) = start.tray_by {
+                    ctx.request_repaint_after(by.saturating_duration_since(Instant::now()));
+                }
+            }
+        }
     }
 
     /// The `gelabber://` links to open since the last call (GEL-312): the
@@ -330,7 +508,7 @@ impl Platform {
     }
 
     /// Every pass, also while the window is hidden in the tray.
-    pub fn logic(&mut self, ctx: &Context, app: Option<&mut GelabberApp>) {
+    pub fn logic(&mut self, ctx: &Context, page: Page<'_>) {
         if !self.started {
             self.start(ctx);
         }
@@ -361,14 +539,17 @@ impl Platform {
         // A call keeps running in the hidden window.
         if close && !self.quitting && CLOSE_TO_TRAY.load(Ordering::Relaxed) && tray_shown {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
-            self.hidden = true;
-            // Its taskbar button goes, and may be back before the next tick.
-            #[cfg(windows)]
-            if let Some(taskbar) = &mut self.taskbar {
-                taskbar.hidden();
-            }
+            self.hide_window(ctx);
         }
+        // eframe shows the window after its first frame; hidden again in
+        // the same pass, before anything is on screen for long.
+        if std::mem::take(&mut self.start_in_background) && self.window_can_hide {
+            self.hide_window(ctx);
+            self.background = Some(BackgroundStart {
+                tray_by: Some(Instant::now() + TRAY_WAIT),
+            });
+        }
+        self.settle_background(ctx, &page);
         // The window's passes go on in the tray: its pictures show nobody
         // anything there, and must not keep the screen on (GEL-152).
         inhibit::in_tray(ctx, self.hidden);
@@ -377,9 +558,16 @@ impl Platform {
             d.insert_temp(
                 info_id(),
                 Some(DesktopInfo {
-                    tray: tray_shown,
+                    tray: self.tray.as_ref().is_some_and(tray::Tray::visible),
+                    window_hides: self.window_can_hide,
                     close_to_tray: CLOSE_TO_TRAY.load(Ordering::Relaxed),
+                    start_hidden: START_HIDDEN.load(Ordering::Relaxed),
                     system_notifications: self.notifier.shows_notifications(),
+                    drawing: Drawing {
+                        setting: SOFTWARE_RENDER.load(Ordering::Relaxed),
+                        software: self.software,
+                        available: self.software_available,
+                    },
                 }),
             )
         });
@@ -396,6 +584,10 @@ impl Platform {
             ctx.send_viewport_cmd(ViewportCommand::SetTheme(title_bar));
         }
         self.updates.setup(ctx);
+        let app = match page {
+            Page::App(app) => Some(app),
+            Page::Setup | Page::Retry => None,
+        };
         self.in_setup = app.is_none();
         let Some(app) = app else {
             // Leaving for another instance left the call.
@@ -870,7 +1062,7 @@ mod tests {
         ));
         for _ in 0..2 {
             let mut out = ctx.run_ui(input.clone(), |ui| {
-                platform.logic(ui.ctx(), Some(&mut app));
+                platform.logic(ui.ctx(), Page::App(&mut app));
                 platform.paint(ui.ctx());
             });
             out.textures_delta.clear();
@@ -914,7 +1106,7 @@ mod tests {
         let mut pass = || {
             platform.next_tick = None;
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), Some(&mut app));
+                platform.logic(ui.ctx(), Page::App(&mut app));
             });
             out.textures_delta.clear();
         };
@@ -964,7 +1156,7 @@ mod tests {
         let pass = |platform: &mut Platform, app: &mut GelabberApp| {
             platform.next_tick = None;
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), Some(app));
+                platform.logic(ui.ctx(), Page::App(app));
             });
             out.textures_delta.clear();
         };
@@ -1063,7 +1255,7 @@ mod tests {
         let pass = |platform: &mut Platform, app: &mut GelabberApp| {
             platform.next_tick = None;
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), Some(app));
+                platform.logic(ui.ctx(), Page::App(app));
             });
             out.textures_delta.clear();
         };
@@ -1194,7 +1386,7 @@ mod tests {
         let mut platform = Platform::new(None);
         let mut app = GelabberApp::with_context(&ctx, client, Some("/login".into()));
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            platform.logic(ui.ctx(), Some(&mut app));
+            platform.logic(ui.ctx(), Page::App(&mut app));
         });
         out.textures_delta.clear();
         assert_eq!(platform.title, "Anmelden – 127.0.0.1:9 – Gelabber");
@@ -1237,7 +1429,7 @@ mod tests {
             // The tick is due on this pass.
             platform.next_tick = None;
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), Some(&mut app));
+                platform.logic(ui.ctx(), Page::App(&mut app));
             });
             out.textures_delta.clear();
             platform.title.clone()
@@ -1277,7 +1469,7 @@ mod tests {
                 },
             );
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), Some(&mut app));
+                platform.logic(ui.ctx(), Page::App(&mut app));
             });
             out.textures_delta.clear();
             client.closed_voice_chat()
@@ -1326,7 +1518,7 @@ mod tests {
                 .entry(egui::ViewportId::ROOT)
                 .or_default()
                 .minimized = Some(true);
-            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Some(&mut app)));
+            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Page::App(&mut app)));
             out.textures_delta.clear();
             out.viewport_output[&egui::ViewportId::ROOT]
                 .commands
@@ -1360,7 +1552,7 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Some(&mut app)));
+            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Page::App(&mut app)));
             out.textures_delta.clear();
         };
         pass(Vec::new());
@@ -1389,7 +1581,7 @@ mod tests {
                 .entry(egui::ViewportId::ROOT)
                 .or_default()
                 .inner_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size));
-            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Some(app)));
+            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Page::App(app)));
             out.textures_delta.clear();
         };
         pass(&mut platform, &mut app, egui::vec2(900.0, 700.0));
@@ -1427,7 +1619,7 @@ mod tests {
                 .entry(egui::ViewportId::ROOT)
                 .or_default()
                 .minimized = Some(minimized);
-            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Some(app)));
+            let mut out = ctx.run_ui(input, |ui| platform.logic(ui.ctx(), Page::App(app)));
             out.textures_delta.clear();
         };
         prefs::update(&ctx, |p| {
@@ -1465,7 +1657,7 @@ mod tests {
         let pass = |platform: &mut Platform, app: &mut GelabberApp| {
             let before = inhibit::watching(&ctx).last();
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), Some(app));
+                platform.logic(ui.ctx(), Page::App(app));
                 crate::screens::voice::video::received(ui, ui.max_rect());
             });
             out.textures_delta.clear();
@@ -1480,6 +1672,104 @@ mod tests {
         platform.show_window(&ctx);
         assert!(pass(&mut platform, &mut app), "shown again");
         drop(config);
+    }
+
+    /// GEL-253: a start by the system with "Im Hintergrund starten" hides
+    /// the window on its first pass and keeps it in the tray while the
+    /// account signs in; the tray's "Gelabber öffnen" brings it back. It
+    /// comes out by itself for the sign-in page, the setup screen, or when
+    /// no tray showed in time.
+    #[test]
+    fn a_start_in_the_background_waits_in_the_tray() {
+        use crate::app::testkit::{FakeApi, eventually, workspace};
+        let _config = paths::testing::TempConfig::new("platform-background");
+        let ctx = Context::default();
+        // A pass; whether it asked the window to show or hide.
+        let pass_on = |platform: &mut Platform, page: Page<'_>| {
+            let mut page = Some(page);
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                platform.logic(ui.ctx(), page.take().expect("one run"));
+            });
+            out.textures_delta.clear();
+            let commands = out
+                .viewport_output
+                .remove(&egui::ViewportId::ROOT)
+                .map(|v| v.commands)
+                .unwrap_or_default();
+            commands.into_iter().rev().find_map(|c| match c {
+                ViewportCommand::Visible(visible) => Some(visible),
+                _ => None,
+            })
+        };
+        let pass =
+            |platform: &mut Platform, app: &mut GelabberApp| pass_on(platform, Page::App(app));
+        let start = |signed_in: bool| {
+            let api = FakeApi::start(signed_in, |method, path, _| workspace(method, path));
+            let client = Client::new(&api.origin).unwrap();
+            let app = GelabberApp::with_context(&ctx, client.clone(), None);
+            client.restore_session();
+            let mut platform = Platform::new(None);
+            platform.start_in_background();
+            (api, client, app, platform)
+        };
+        let tray_shows = |platform: &mut Platform| {
+            platform.background = Some(BackgroundStart { tray_by: None });
+        };
+
+        let (_api, client, mut app, mut platform) = start(true);
+        assert_eq!(pass(&mut platform, &mut app), Some(false));
+        assert!(platform.hidden);
+        tray_shows(&mut platform);
+        eventually("the sign-in", || {
+            client.with_state(|s| matches!(s.session, Session::Authenticated(_)))
+        });
+        assert_eq!(pass(&mut platform, &mut app), None);
+        assert!(platform.hidden && platform.background.is_none(), "settled");
+        platform.tray_events.lock().push(tray::Event::Show);
+        assert_eq!(pass(&mut platform, &mut app), Some(true));
+        assert!(!platform.hidden);
+
+        // Nobody signed in: the sign-in page needs the window, from the
+        // first pass on once the answer is there (no stored sign-in may
+        // answer before any request).
+        let (_api, client, mut app, mut platform) = start(false);
+        eventually("the answer", || {
+            client.with_state(|s| s.session == Session::Anonymous)
+        });
+        assert_eq!(pass(&mut platform, &mut app), Some(true));
+        assert!(!platform.hidden && platform.background.is_none());
+
+        // No tray in time (Windows has a real one in tests: gone here).
+        let (_api, _client, mut app, mut platform) = start(true);
+        pass(&mut platform, &mut app);
+        platform.tray = None;
+        platform.background = Some(BackgroundStart {
+            tray_by: Some(Instant::now()),
+        });
+        assert_eq!(pass(&mut platform, &mut app), Some(true));
+
+        // The setup screen: no server to sign in to.
+        let mut platform = Platform::new(None);
+        platform.start_in_background();
+        let first = pass_on(&mut platform, Page::Setup);
+        assert!(!platform.hidden, "{first:?}");
+        assert_eq!(first, Some(true));
+
+        // The server does not answer yet (the network comes up after the
+        // sign-in to the system): its page tries again in the tray, and
+        // the app it opens then settles the start as above.
+        let mut platform = Platform::new(None);
+        platform.start_in_background();
+        assert_eq!(pass_on(&mut platform, Page::Retry), Some(false));
+        tray_shows(&mut platform);
+        assert_eq!(pass_on(&mut platform, Page::Retry), None);
+        assert!(platform.hidden && platform.background.is_some());
+        let (_api, client, mut app, _) = start(false);
+        eventually("the answer", || {
+            client.with_state(|s| s.session == Session::Anonymous)
+        });
+        assert_eq!(pass(&mut platform, &mut app), Some(true));
+        assert!(!platform.hidden && platform.background.is_none());
     }
 
     /// GEL-245: the tray's "Stummschalten" mutes the call, also while the
@@ -1507,7 +1797,7 @@ mod tests {
                 .lock()
                 .push(tray::Event::Call(CallAction::Mute));
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                platform.logic(ui.ctx(), Some(app));
+                platform.logic(ui.ctx(), Page::App(app));
             });
             out.textures_delta.clear();
         };
@@ -1533,7 +1823,7 @@ mod tests {
         platform.ptt.status = Some(PttStatus::Bound { trigger: None });
         ctx.data_mut(|d| d.insert_temp(ptt_id(), platform.ptt.status.clone()));
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            platform.logic(ui.ctx(), None);
+            platform.logic(ui.ctx(), Page::Setup);
         });
         out.textures_delta.clear();
         assert_eq!(platform.ptt.key, None);

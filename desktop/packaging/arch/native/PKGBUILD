@@ -38,6 +38,7 @@ optdepends=(
   'xdg-desktop-portal-gnome: screen share on GNOME'
   'xdg-desktop-portal-kde: screen share and push-to-talk on KDE Plasma'
   'vulkan-driver: the window (nvidia-utils, vulkan-intel, vulkan-radeon)'
+  'vulkan-swrast: drawing without the graphics card (Settings › App, --software-render)'
   'libx11: the window on X11 (with libxcursor, libxrandr, libxi)'
   'libxkbcommon-x11: the keyboard on X11'
   'gst-plugins-bad: H264 and AV1 on the GPU (h264parse, av1parse; NVIDIA through nvcodec)'

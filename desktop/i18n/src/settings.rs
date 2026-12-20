@@ -43,11 +43,12 @@ crate::strings! {
     area_advanced_description = "Konto-ID für Support-Anfragen." | "Account ID for support requests.";
     area_app_label = "App" | "App";
     /// The desktop app's "App" area: its updates, its window and its log.
-    area_app_description_desktop = "Updates, Fenster und Log dieser App."
-        | "Updates, window and log of this app.";
-    /// The desktop app's "App" area with a tray but no updates.
-    area_app_description_window = "Fenster und Log dieser App." | "Window and log of this app.";
-    /// The desktop app's "App" area with updates but no tray.
+    area_app_description_desktop = "Updates, Start, Fenster und Log dieser App."
+        | "Updates, start, window and log of this app.";
+    /// The desktop app's "App" area without updates.
+    area_app_description_window = "Start, Fenster und Log dieser App."
+        | "Start, window and log of this app.";
+    /// The "App" area with updates outside the desktop app.
     area_app_description_updates = "Updates und Log dieser App." | "Updates and log of this app.";
     area_app_description_log = "Log dieser App." | "Log of this app.";
     area_about_label = "Über" | "About";
@@ -392,6 +393,34 @@ crate::strings! {
         | "Closing the window minimises it to the notification area";
     app_close_to_tray_hint = "Ein laufender Anruf geht weiter. Beenden über das Symbol im Infobereich."
         | "A running call goes on. Quit from the icon in the notification area.";
+    // Start and drawing (GEL-253).
+    app_start_title = "Start" | "Start";
+    app_autostart = "Mit dem System starten" | "Start with the system";
+    app_autostart_hint_linux = "Die Arbeitsumgebung muss Autostart-Einträge unterstützen."
+        | "The desktop must support autostart entries.";
+    app_autostart_switched_off = "Im Task-Manager unter Autostart-Apps ausgeschaltet. Dort lässt es sich wieder einschalten."
+        | "Switched off in Task Manager under Startup apps. Switch it on again there.";
+    app_autostart_refused = "Das System lässt die App nicht mit dem System starten."
+        | "The system does not let the app start with it.";
+    /// The Background portal's question (Flatpak).
+    app_autostart_reason = "Gelabber startet mit dem System, auf Wunsch im Hintergrund."
+        | "Gelabber starts with the system, in the background if you like.";
+    app_start_hidden = "Im Hintergrund starten" | "Start in the background";
+    app_start_hidden_hint = "Nur das Symbol im Infobereich erscheint. „Gelabber öffnen“ dort öffnet das Fenster."
+        | "Only the icon in the notification area appears. “Open Gelabber” there opens the window.";
+    app_wayland_tray = "Unter Wayland kann die App ihr Fenster nicht im Infobereich verstecken und wieder öffnen. Deshalb gibt es hier weder Schließen in den Infobereich noch den Start im Hintergrund; Schließen beendet die App."
+        | "On Wayland the app cannot hide its window in the notification area and open it again. So there is neither closing to the notification area nor starting in the background here; closing quits the app.";
+    app_software_render = "Ohne Grafikkarte zeichnen" | "Draw without the graphics card";
+    app_software_render_hint = "Gilt ab dem nächsten Start. Hilft, wenn das Fenster schwarz bleibt oder flackert; große Fenster werden langsamer."
+        | "Applies from the next start. Helps when the window stays black or flickers; large windows get slower.";
+    app_software_render_missing = "Dafür fehlt ein Software-Treiber für Vulkan, unter Arch das Paket vulkan-swrast."
+        | "This needs a software Vulkan driver, on Arch the package vulkan-swrast.";
+    app_software_now_setting = "Die App zeichnet gerade ohne Grafikkarte."
+        | "The app is drawing without the graphics card.";
+    app_software_now_option = "Die App zeichnet gerade ohne Grafikkarte, weil sie mit --software-render gestartet wurde."
+        | "The app is drawing without the graphics card because it was started with --software-render.";
+    app_software_now_fallback = "Die App zeichnet gerade ohne Grafikkarte, weil die Grafikkarte beim Start nicht ging. Das Log nennt den Fehler."
+        | "The app is drawing without the graphics card because the graphics card failed at start. The log names the error.";
     app_log_title = "Log" | "Log";
     app_log_open = "Log-Ordner öffnen" | "Open log folder";
     app_log_verbose = "Ausführliches Log" | "Verbose log";
@@ -895,5 +924,13 @@ pub fn mbit(value: f64) -> String {
             Locale::De => format!("{} Mbit/s", number.replace('.', ",")),
             Locale::En => format!("{number} Mbit/s"),
         }
+    }
+}
+
+/// App › Start: the autostart entry could not be written or removed.
+pub fn app_autostart_failed(detail: &str) -> String {
+    match get() {
+        Locale::De => format!("Der Autostart-Eintrag ließ sich nicht ändern: {detail}"),
+        Locale::En => format!("The autostart entry could not be changed: {detail}"),
     }
 }

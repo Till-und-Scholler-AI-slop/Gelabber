@@ -108,7 +108,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     }
     // Closed without a tray to run in, the app ends and nothing arrives
     // (GEL-247); the switch for it is in "App".
-    if crate::platform::desktop_info(&ctx).is_some_and(|d| d.tray) {
+    if crate::platform::desktop_info(&ctx).is_some_and(|d| d.can_hide_in_tray()) {
         ui.add_space(10.0);
         let w = ui.available_width();
         controls::paragraph(ui, texts::alerts_tray_hint(), controls::HINT, c.muted, w);
@@ -570,9 +570,8 @@ mod tests {
                 .is_some()
         });
         let info = |service| DesktopInfo {
-            tray: false,
-            close_to_tray: false,
             system_notifications: service,
+            ..DesktopInfo::default()
         };
         show_desktop_info(&harness.ctx, Some(info(true)));
         harness.run_steps(3);

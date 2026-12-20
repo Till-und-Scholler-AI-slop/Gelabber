@@ -299,6 +299,16 @@ impl Launcher {
         }
     }
 
+    /// What shows, for the platform's pass.
+    pub fn page(&mut self) -> crate::platform::Page<'_> {
+        use crate::platform::Page;
+        match &mut self.stage {
+            Stage::App { app, .. } => Page::App(app.as_mut()),
+            Stage::Setup(_) => Page::Setup,
+            Stage::Retry(_) => Page::Retry,
+        }
+    }
+
     /// True while the app loads, an address is being checked or the
     /// sign-in pages' artwork decodes.
     pub fn busy(&self) -> bool {

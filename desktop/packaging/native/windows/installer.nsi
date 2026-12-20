@@ -50,6 +50,10 @@ RequestExecutionLevel user
 !define AUMIDKEY "Software\Classes\AppUserModelId\${BUNDLEID}"
 ; gelabber:// links open in the app (GEL-312, ui/src/links.rs SCHEME).
 !define SCHEMEKEY "Software\Classes\gelabber"
+; "Mit dem System starten" (GEL-253, ui/src/platform/autostart.rs): the app's
+; value, and Task Manager's switch for it.
+!define RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
+!define STARTUPKEY "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 
 Name "${PRODUCTNAME}"
 OutFile "${OUTFILE}"
@@ -379,6 +383,8 @@ Section "Uninstall"
   ; Written by the app at every start; gone with the app, as Tauri's hook did.
   DeleteRegKey HKCU "${AUMIDKEY}"
   DeleteRegKey HKCU "${SCHEMEKEY}"
+  DeleteRegValue HKCU "${RUNKEY}" "${PRODUCTNAME}"
+  DeleteRegValue HKCU "${STARTUPKEY}" "${PRODUCTNAME}"
 
   ; Settings and sign-in stay unless the user asks, never in a silent run.
   MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "$(deleteData)" /SD IDNO IDNO keep

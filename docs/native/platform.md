@@ -18,7 +18,7 @@ renamed, so a crash never leaves half a file.
 
 | File | Content | Written by the Tauri app too |
 |---|---|---|
-| `desktop.json` | `server`, `close_to_tray`; unknown keys are kept | yes |
+| `desktop.json` | `server`, `close_to_tray`; `start_hidden`, `software_render` and, in a Flatpak, `portal_autostart` (GEL-253); unknown keys are kept | `server`, `close_to_tray` |
 | `update.json` | `autoCheck` (read only) | yes |
 | `settings.json` | device settings (`screens/settings/prefs.rs`) | no |
 | `session.json` (0600) | `gelabber_session` cookie per server origin, only where the keyring did not take it (see Sign-in) | no |
@@ -125,6 +125,42 @@ without notifications; the settings page then shows the browser texts.
   den Infobereich" appears in Settings › App only with a tray. Not on
   Wayland: winit 0.30 can neither hide the window there nor raise it again,
   so closing ends the app (the tray still shows the dot and "Beenden").
+  eframe 0.38 can open a window again after its loop returned
+  (`run_and_return`, `run_native_ext` with the same `egui::Context`), but
+  the new renderer gets only the textures that change after it starts: the
+  font atlas, pictures and emoji would be missing. So Settings › App says on
+  Wayland why closing to the tray and starting in the background are not
+  offered (GEL-253).
+- Starting with the system (`autostart.rs`, GEL-253): "Mit dem System
+  starten" shows what the system has, read each time. Linux:
+  `gelabber.desktop` in `$XDG_CONFIG_HOME/autostart` (or
+  `~/.config/autostart`), `Exec=gelabber --autostart` for the Arch package's
+  `/opt/gelabber/gelabber`, else the quoted full path; `Hidden=true` or
+  `X-GNOME-Autostart-enabled=false` count as off. Desktops without XDG
+  autostart (Hyprland) ignore the file; the app does not edit their
+  configuration. In a Flatpak (`/.flatpak-info`, `platform::flatpak`, GEL-249) the
+  Background portal writes the entry, and `portal_autostart` keeps what it
+  granted. Windows: the value `Gelabber` in
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`; one Task Manager
+  switched off (`Explorer\StartupApproved\Run`, odd first byte) stays off and
+  the switch says where to change it. Each start points an existing entry at
+  the running program. The uninstaller removes both values.
+- Starting in the background: a start with `--autostart`, `start_hidden`
+  and a server hides the window on its first pass (eframe shows it after the
+  first frame, so it may flash once) and leaves only the tray icon. It shows
+  the window for the sign-in page, the setup screen, a notification that
+  opens a conversation, or when no tray turned up within 5 seconds. The page
+  that tries an unreachable server again stays in the tray (the network may
+  come up after the sign-in to the system). A start with `--autostart` while
+  the app runs asks nothing of it.
+- Drawing without the graphics card: `software_render` ("Ohne Grafikkarte
+  zeichnen", from the next start) or `--software-render` (this start only,
+  before the setting) pick wgpu's software adapter (device type CPU: WARP
+  on Windows, lavapipe from `vulkan-swrast` on Arch). When the graphics card
+  fails before the app is made, the start tries once more in software and
+  writes that to the log; Settings › App says why the app draws without the
+  graphics card. Without a software adapter the switch is off and says
+  what to install. A black or flickering window is not detected.
 - One instance: a Unix socket in `$XDG_RUNTIME_DIR` (0600), a loopback port
   with a secret on Windows. A second start shows the first window and ends;
   one started with a `gelabber://` link hands the link over first.
