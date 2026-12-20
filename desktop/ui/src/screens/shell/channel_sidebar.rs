@@ -2118,7 +2118,7 @@ mod tests {
     #[test]
     fn a_muted_or_silent_row_describes_its_bell() {
         use crate::app::testkit::{
-            ALLGEMEIN, FakeApi, HOME, Reply, SPIELE, launcher, wait_for_label, workspace,
+            ALLGEMEIN, FakeApi, HOME, Reply, SPIELE, launcher, wait_for, workspace,
         };
         use crate::platform::paths::testing::TempConfig;
         use egui_kittest::kittest::{NodeT, Queryable};
@@ -2149,18 +2149,18 @@ mod tests {
             _ => workspace(method, path),
         });
         let mut harness = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-        wait_for_label(&mut harness, "musik");
-        harness.run_steps(4);
-        let described = |label: &str| harness.get_by_label(label).accesskit_node().description();
-        assert_eq!(
-            described("musik").as_deref(),
-            Some("Stumm, bis du es aufhebst")
-        );
-        assert_eq!(
-            described("spiele").as_deref(),
-            Some("Benachrichtigungen: Nichts")
-        );
-        assert_eq!(described("allgemein"), None);
+        // Each bell comes with an answer of its own, after the rows.
+        for (row, bell) in [
+            ("musik", "Stumm, bis du es aufhebst"),
+            ("spiele", "Benachrichtigungen: Nichts"),
+        ] {
+            wait_for(&mut harness, &format!("{row}: {bell}"), |h| {
+                h.query_by_label(row)
+                    .is_some_and(|n| n.accesskit_node().description().as_deref() == Some(bell))
+            });
+        }
+        let allgemein = harness.get_by_label("allgemein").accesskit_node();
+        assert_eq!(allgemein.description(), None);
         // The muted voice channel Wohnzimmer: its mute is its chat's, so
         // only musik says it.
         let muted_rows = harness
@@ -2266,7 +2266,7 @@ mod tests {
             _ => workspace(method, path),
         });
         let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-        wait_for_label(&mut h, "musik");
+        wait_for_label(&mut h, "spiele, 1 ungelesene Benachrichtigung");
         let spiele: Uuid = SPIELE.parse().expect("an id");
         crate::screens::chat::restore_drafts(
             &h.ctx.clone(),
@@ -2311,12 +2311,9 @@ mod tests {
             _ => workspace(method, path),
         });
         let mut h = launcher(&api, &format!("/s/{HOME}/c/{ALLGEMEIN}"));
-        wait_for_label(&mut h, "spiele");
-        let row = h
-            .query_all_by(|n| n.label().is_some_and(|l| l.starts_with("musik,")))
-            .next()
-            .expect("the musik row")
-            .rect();
+        let musik = "musik, 3 ungelesene Benachrichtigungen";
+        wait_for_label(&mut h, musik);
+        let row = h.get_by_label(musik).rect();
         h.hover_at(row.center());
         h.run_steps(3);
         // The owner's actions: edit, then the menu; their box starts 6 before.
