@@ -3,6 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 const fixture = vi.hoisted(() => ({
+  chosen: "compact",
+  /** Null draws the chosen text size. */
+  drawn: null as string | null,
   themes: {
     owner: "u1",
     doc: {
@@ -16,6 +19,20 @@ const fixture = vi.hoisted(() => ({
     error:
       "Auf einem anderen Gerät geändert. Deine Änderung bleibt erhalten. Erneut anwenden übernimmt sie auf den aktuellen Stand.",
   },
+}));
+// The text size chosen and the one drawn, which a narrow window lowers.
+vi.mock("../interface/preferences.ts", async (actual) => {
+  const module = await actual<typeof import("../interface/preferences.ts")>();
+  return {
+    ...module,
+    useInterfacePreferences: () => ({
+      ...module.parsePreferences({ uiScale: fixture.chosen }),
+      patch: vi.fn(),
+    }),
+  };
+});
+vi.mock("../interface/drawnScale.ts", () => ({
+  useDrawnScale: () => fixture.drawn ?? fixture.chosen,
 }));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="#">{children}</a>,
@@ -105,6 +122,48 @@ describe("appearance settings", () => {
     } finally {
       doc.active = "dark";
       doc.customThemes = [];
+      setLocale("de", { persist: false });
+    }
+  });
+
+  it("offers every text size in a select, the chosen one selected (GEL-259)", () => {
+    fixture.chosen = "large";
+    try {
+      const html = renderToStaticMarkup(<AppearanceSettings />);
+      const select = html.match(
+        /<select[^>]*id="text-size"[^>]*>(.*?)<\/select>/,
+      );
+      expect(select?.[1].match(/<option[^>]*>[^<]*<\/option>/g)).toEqual([
+        '<option value="75">75 %</option>',
+        '<option value="90">90 %</option>',
+        '<option value="compact">Normal (100 %)</option>',
+        '<option value="standard">112,5 %</option>',
+        '<option value="large" selected="">125 %</option>',
+        '<option value="150">150 %</option>',
+        '<option value="175">175 %</option>',
+        '<option value="200">200 %</option>',
+      ]);
+      expect(html).toMatch(/<label for="text-size"[^>]*>Textgröße/);
+      expect(html).not.toContain("zu schmal");
+    } finally {
+      fixture.chosen = "compact";
+    }
+  });
+
+  it("says which text size a narrow window draws instead (GEL-259)", () => {
+    fixture.chosen = "200";
+    fixture.drawn = "large";
+    try {
+      expect(renderToStaticMarkup(<AppearanceSettings />)).toContain(
+        "Dieses Fenster ist zu schmal für 200 %. Bis es breiter ist, gilt 125 %.",
+      );
+      setLocale("en", { persist: false });
+      expect(renderToStaticMarkup(<AppearanceSettings />)).toContain(
+        "This window is too narrow for 200%. Until it is wider, 125% is used.",
+      );
+    } finally {
+      fixture.drawn = null;
+      fixture.chosen = "compact";
       setLocale("de", { persist: false });
     }
   });

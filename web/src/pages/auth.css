@@ -7,7 +7,7 @@
   min-height: calc(var(--lr-100dvh) - var(--lr-safe-top));
   padding: var(--lr-space-8) var(--lr-space-4);
 }
-@media (min-width: 800px) {
+@container app (min-width: 800px) {
   /* The approved Living Room artwork, dimmed and fading into the page. */
   .auth-layout::before,
   .auth-layout::after {
@@ -70,7 +70,7 @@
   outline: none;
   box-shadow: none;
 }
-@media (max-width: 480px) {
+@container app (max-width: 480px) {
   .lr-auth-card {
     padding: var(--lr-space-6) var(--lr-space-5);
   }

@@ -973,7 +973,7 @@
       opacity: 0;
     }
   }
-  @media (max-width: 639px) {
+  @container app (max-width: 639px) {
     .gel-modal,
     .gel-modal--wide,
     .gel-modal--large,
@@ -1269,7 +1269,50 @@
       bottom: calc(12px + anchor(--lr-composer top, var(--lr-toast-floor)));
     }
   }
-  @media (max-width: 800px), (pointer: coarse) {
+  @container app (max-width: 800px) {
+    .gel-toasts {
+      left: calc(16px + var(--lr-safe-left));
+      align-items: center;
+      width: auto;
+      max-width: 420px;
+      margin-inline: auto;
+    }
+    @supports (anchor-name: --lr-composer) {
+      /* Centred over the content column, clear of a sidebar beside it. */
+      .app-shell-workspace .gel-toasts {
+        left: calc(16px + anchor(--lr-main left, 0px));
+      }
+    }
+    .gel-message-toasts {
+      top: calc(
+        8px + var(--lr-safe-top) + var(--lr-header-height) +
+          var(--lr-live-dock-space, 0px)
+      );
+      right: calc(8px + var(--lr-safe-right));
+      left: calc(8px + var(--lr-safe-left));
+      width: auto;
+    }
+    /* The notices hang under the header and the docked strip; a page's
+       Live banner (chat.css `.lr-live-hint`) sits there in the strip's
+       place when the Live is not docked. */
+    @supports (anchor-name: --lr-top-notices) {
+      .gel-message-toasts {
+        --lr-message-toasts-under: calc(
+          var(--lr-safe-top) + var(--lr-header-height) +
+            var(--lr-live-dock-space, 0px)
+        );
+        top: calc(
+          8px +
+            max(
+              anchor(--lr-top-notices bottom, var(--lr-message-toasts-under)),
+              anchor(--lr-live-hint bottom, var(--lr-message-toasts-under))
+            )
+        );
+      }
+    }
+  }
+  /* The same with a finger, at any width. */
+  @media (pointer: coarse) {
     .gel-toasts {
       left: calc(16px + var(--lr-safe-left));
       align-items: center;

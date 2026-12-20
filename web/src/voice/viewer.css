@@ -382,7 +382,7 @@
 .voice-watch-button:hover {
   background: rgb(255 255 255 / 0.2);
 }
-@media (max-width: 640px) {
+@container app (max-width: 640px) {
   .stream-viewer {
     inset: 0;
     width: var(--lr-100vw);

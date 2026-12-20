@@ -1,0 +1,6 @@
+/* Layouts ask `@container app` how wide the page is (GEL-259). A media
+   query measures the window and misses the Textgröße's zoom on html. The
+   browser tests load this too (browserTestSetup.ts). */
+body {
+  container: app / inline-size;
+}

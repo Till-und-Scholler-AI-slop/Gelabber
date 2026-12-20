@@ -14,6 +14,8 @@ import {
   useSidebarLayout,
   type Fitted,
 } from "./sidebarLayout.ts";
+import { useDrawnScale } from "../interface/drawnScale.ts";
+import { scaleFactor } from "../interface/preferences.ts";
 import { useMediaQuery } from "./useMediaQuery.ts";
 
 function subscribeResize(onChange: () => void) {
@@ -21,12 +23,15 @@ function subscribeResize(onChange: () => void) {
   return () => window.removeEventListener("resize", onChange);
 }
 
+/** The window's width in the page's pixels, which the text size enlarges. */
 function useViewportWidth(): number {
-  return useSyncExternalStore(
+  const factor = scaleFactor(useDrawnScale());
+  const width = useSyncExternalStore(
     subscribeResize,
     () => window.innerWidth,
     () => 1280,
   );
+  return width / factor;
 }
 
 /** The widths the columns get now: the chosen ones, fitted to the window. */

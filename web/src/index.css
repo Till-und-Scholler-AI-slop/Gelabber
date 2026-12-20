@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./appContainer.css";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -144,7 +145,7 @@
   --lr-type-page: 700 28px / 1.15 var(--lr-font);
   --lr-type-hero: 700 clamp(28px, 3vw, 36px) / 1.1 var(--lr-font);
   --lr-type-input-touch: 16px;
-  /* Kompakt (1), Standard (1.125) or Groß (1.25). */
+  /* The Textgröße drawn now, 0.75 to 2 (interface/preferences.ts). */
   --lr-ui-scale: 1;
 
   /* 4px grid. */
@@ -258,7 +259,9 @@ html {
 body {
   margin: 0;
   font-family: var(--lr-font);
-  min-width: 320px;
+  /* 320 pixels of the screen: a phone 390 wide at 125 % has 312 of the
+     page's, and fills them instead of scrolling sideways (GEL-259). */
+  min-width: calc(320px / var(--lr-ui-scale));
   color: var(--lr-text);
 }
 button,
@@ -438,7 +441,7 @@ summary {
   flex-shrink: 0;
   color: var(--lr-muted);
 }
-@media (max-width: 800px) {
+@container app (max-width: 800px) {
   .lr-channel-title-server {
     display: block;
     overflow: hidden;
@@ -521,7 +524,7 @@ summary {
   border-bottom: 1px solid var(--lr-border);
   background: var(--lr-bg);
 }
-@media (max-width: 800px) {
+@container app (max-width: 800px) {
   .page-header-line {
     display: none;
   }
@@ -586,7 +589,7 @@ summary {
   cursor: col-resize;
   user-select: none;
 }
-@media (min-width: 801px) {
+@container app (min-width: 801px) {
   .lr-header-icon.channel-list-toggle {
     display: grid;
     position: absolute;
@@ -656,7 +659,7 @@ summary {
     white-space: nowrap;
   }
 }
-@media (min-width: 1131px) {
+@container app (min-width: 1131px) {
   .sidebar-edge.is-members {
     display: block;
   }
@@ -1643,7 +1646,7 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
    still meet. Its own row stays in the strip's first 56px, beside the
    bar's controls. `--lr-media-space` is the bar's measured height
    (VoiceSessionControls). */
-@media (min-width: 801px) {
+@container app (min-width: 801px) {
   .has-active-media .workspace:not(.is-nav-collapsed) .user-panel {
     min-height: max(
       calc(var(--lr-dock-height) + var(--lr-safe-bottom)),
@@ -2256,7 +2259,7 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
   color: var(--lr-muted);
 }
 
-@media (max-width: 1130px) {
+@container app (max-width: 1130px) {
   .member-panel-drawer {
     position: fixed;
     top: 0;
@@ -2356,7 +2359,7 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
     padding-right: 156px;
   }
 }
-@media (max-width: 800px) {
+@container app (max-width: 800px) {
   .workspace-navigation {
     position: fixed;
     inset: 0 auto auto 0;
@@ -2557,7 +2560,7 @@ html[data-reduced-motion="true"] .gel-avatar.is-speaking::after {
     font-size: 34px;
   }
 }
-@media (max-width: 370px) {
+@container app (max-width: 370px) {
   .workspace-navigation .server-rail {
     width: var(--lr-rail-width);
   }

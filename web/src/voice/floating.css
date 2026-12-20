@@ -35,7 +35,7 @@
 .app-shell:not(.app-shell-workspace) .live-float-area {
   bottom: calc(12px + var(--live-float-toasts) + var(--live-float-floor));
 }
-@media (min-width: 801px) {
+@container app (min-width: 801px) {
   /* Where the channel list ends, as the call bar starts there. */
   .app-shell-workspace .live-float-area {
     left: calc(16px + var(--lr-nav-edge, var(--lr-navigation-width)));
@@ -115,7 +115,7 @@
       )
   );
 }
-@media (min-width: 1131px) {
+@container app (min-width: 1131px) {
   /* Beside the page, the member list is not the view's room. Narrower, it
      is a drawer over everything. */
   .member-panel-drawer {

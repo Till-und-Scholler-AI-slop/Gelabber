@@ -3,15 +3,48 @@ import { create } from "zustand";
 const STORAGE_KEY = "gelabber.interface";
 
 /**
- * Text size. The keys are what is stored, so they keep their old names:
- * `compact` is the normal size and the default, the others enlarge it.
+ * The text sizes, smallest first. The keys are what is stored, so the
+ * three older ones keep their names: `compact` is the normal size and the
+ * default.
  */
-export const UI_SCALES = {
-  compact: 1,
-  standard: 1.125,
-  large: 1.25,
-} as const;
-export type UiScale = keyof typeof UI_SCALES;
+export const UI_SCALES = [
+  { key: "75", factor: 0.75 },
+  { key: "90", factor: 0.9 },
+  { key: "compact", factor: 1 },
+  { key: "standard", factor: 1.125 },
+  { key: "large", factor: 1.25 },
+  { key: "150", factor: 1.5 },
+  { key: "175", factor: 1.75 },
+  { key: "200", factor: 2 },
+] as const;
+export type UiScale = (typeof UI_SCALES)[number]["key"];
+
+export function scaleFactor(scale: UiScale): number {
+  return UI_SCALES.find((step) => step.key === scale)?.factor ?? 1;
+}
+
+/** Up to this factor a text size is drawn in any window. */
+const ALWAYS_DRAWN = 1.25;
+/** A larger one leaves at least this much width, in the page's pixels. */
+const MIN_PAGE_WIDTH = 320;
+
+/**
+ * The text size the page is drawn at: the chosen one, or the largest
+ * smaller step that leaves the window `MIN_PAGE_WIDTH` of room. The choice
+ * stays stored, so a wider window brings it back. `windowWidth` is in CSS
+ * pixels at text size 1, as `innerWidth` measures it.
+ */
+export function drawnScale(chosen: UiScale, windowWidth: number): UiScale {
+  const limit = scaleFactor(chosen);
+  return (
+    UI_SCALES.findLast(
+      (step) =>
+        step.factor <= limit &&
+        (step.factor <= ALWAYS_DRAWN ||
+          windowWidth / step.factor >= MIN_PAGE_WIDTH),
+    )?.key ?? "compact"
+  );
+}
 
 /** When a spoiler shows without a click (GEL-112). `moderated`: on servers
  * where the person has `manage_messages`. */
@@ -41,7 +74,7 @@ const defaults: Preferences = {
 };
 
 export function isUiScale(value: unknown): value is UiScale {
-  return typeof value === "string" && Object.hasOwn(UI_SCALES, value);
+  return UI_SCALES.some((step) => step.key === value);
 }
 
 export function parsePreferences(saved: unknown): Preferences {

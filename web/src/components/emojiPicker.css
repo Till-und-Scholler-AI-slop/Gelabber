@@ -121,7 +121,7 @@ a.lr-emoji-note {
 }
 /* A sheet at the bottom: the grid takes what its 90% of the screen leaves
    beside the 330px of everything else. */
-@media (max-width: 639px) {
+@container app (max-width: 639px) {
   .lr-emoji-grid {
     height: clamp(
       160px,
