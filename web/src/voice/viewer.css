@@ -52,6 +52,10 @@
 .voice-video-sound > svg {
   flex-shrink: 0;
 }
+.voice-video-preview > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 /* Sound that should go out and does not: noticed, not an alarm. */
 .voice-video-sound--off > svg {
   color: var(--lr-warning);
@@ -114,8 +118,8 @@
 }
 .voice-video-tile:hover > .voice-video-scrim,
 .voice-video-tile:hover > .voice-video-actions,
-.voice-video-tile:focus-within > .voice-video-scrim,
-.voice-video-tile:focus-within > .voice-video-actions,
+.voice-video-tile:is(:has(:focus), :focus-visible) > .voice-video-scrim,
+.voice-video-tile:is(:has(:focus), :focus-visible) > .voice-video-actions,
 .voice-video-tile[data-awake] > .voice-video-scrim,
 .voice-video-tile[data-awake] > .voice-video-actions {
   opacity: 1;
@@ -136,6 +140,111 @@
 .voice-watch-strip input:focus-visible {
   outline: 2px solid var(--lr-focus);
   outline-offset: 2px;
+}
+/* A watched Live that can be zoomed (GEL-218). One finger scrolls the page,
+   two are the picture's; in fullscreen both are. */
+.voice-video-tile[data-zoomable] {
+  touch-action: pan-x pan-y;
+}
+.voice-video-tile[data-zoomable]:is(.voice-video-viewer, :fullscreen) {
+  touch-action: none;
+}
+/* Inside the picture, which can reach the window's edges. */
+.voice-video-tile[data-zoomable]:focus-visible {
+  outline: 2px solid var(--lr-focus);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+.voice-video-tile[data-zoomed] {
+  cursor: grab;
+  user-select: none;
+}
+.voice-video-tile[data-zoomed] > video:active {
+  cursor: grabbing;
+}
+/* Kino hides the pointer with its controls. */
+.voice-room[data-kino]:not([data-awake]) .voice-video-tile[data-zoomed] {
+  cursor: none;
+}
+/* Top left, where neither the name nor a button is. */
+.voice-video-zoom {
+  position: absolute;
+  z-index: 1;
+  top: 10px;
+  left: 10px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding: 2px 2px 2px 10px;
+  border-radius: var(--lr-radius-sm);
+  background: rgb(10 12 13 / 0.82);
+  color: #fff;
+  font: var(--lr-type-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: default;
+}
+.voice-video-zoom > button {
+  height: 100%;
+  padding: 0 8px;
+  border-radius: var(--lr-radius-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+.voice-video-zoom > button:hover {
+  background: rgb(255 255 255 / 0.18);
+}
+/* Under the buttons, where they reach across the tile. */
+.voice-video-zoom[data-narrow] {
+  top: 50px;
+}
+/* Under Kino's way out and the name beside it. */
+.voice-room[data-kino] .voice-video-zoom {
+  top: 68px;
+  left: 16px;
+}
+.voice-video-tile:is(.voice-video-viewer, :fullscreen) > .voice-video-zoom {
+  top: max(16px, var(--lr-safe-top));
+  left: max(16px, var(--lr-safe-left));
+}
+.voice-video-stats {
+  position: absolute;
+  z-index: 1;
+  top: calc(var(--corner-top, 8px) + var(--corner-taken, 0px));
+  left: var(--corner-left, 8px);
+  max-width: calc(100% - var(--corner-left, 8px) - 220px);
+  padding: 2px 6px;
+  border-radius: var(--lr-radius-xs);
+  background: rgb(10 12 13 / 0.82);
+  color: #fff;
+  font: var(--lr-type-meta);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.voice-video-tags ~ .voice-video-stats {
+  --corner-taken: 26px;
+}
+.voice-video-zoom ~ .voice-video-stats {
+  --corner-taken: 40px;
+}
+.voice-video-stats[data-narrow] {
+  --corner-top: 50px;
+  max-width: calc(100% - 16px);
+}
+.voice-video-tags ~ .voice-video-stats[data-narrow] {
+  --corner-taken: 0px;
+}
+.voice-room[data-kino] .voice-video-stats {
+  --corner-top: 68px;
+  --corner-left: 16px;
+}
+.voice-room[data-kino] .voice-video-tags ~ .voice-video-stats {
+  --corner-taken: 0px;
+}
+.voice-video-tile:is(.voice-video-viewer, :fullscreen) > .voice-video-stats {
+  --corner-top: max(16px, var(--lr-safe-top));
+  --corner-left: max(16px, var(--lr-safe-left));
 }
 .stream-viewer {
   /* 12px from every edge, more where a notch or home indicator cuts in. */
@@ -323,6 +432,18 @@
   .voice-watch-button {
     justify-content: center;
   }
+  .voice-video-zoom {
+    height: 44px;
+  }
+  .voice-video-zoom[data-narrow] {
+    top: 60px;
+  }
+  .voice-video-zoom ~ .voice-video-stats {
+    --corner-taken: 52px;
+  }
+  .voice-video-stats[data-narrow] {
+    --corner-top: 60px;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .voice-video-spinner {
@@ -349,4 +470,84 @@ html[data-reduced-motion="true"] .voice-video-spinner {
   font: var(--lr-type-ui);
   font-weight: 600;
   cursor: pointer;
+}
+
+/* Why a Live stutters (GEL-226): above the name in the tile's corner, and
+   above the strip in the large view. */
+.voice-video-hint {
+  position: absolute;
+  z-index: 2;
+  right: 8px;
+  bottom: var(--hint-bottom, 44px);
+  left: 8px;
+  container-type: inline-size;
+  color: #fff;
+  font: var(--lr-type-ui);
+  pointer-events: none;
+}
+.voice-video-hint > div {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: max-content;
+  max-width: 100%;
+  border-radius: var(--lr-radius-sm);
+  cursor: default;
+}
+.voice-video-hint[data-shown] > div {
+  padding: 4px 4px 4px 10px;
+  background: rgb(10 12 13 / 0.86);
+  pointer-events: auto;
+}
+.voice-video-hint > div > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.voice-video-hint p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  margin: 0;
+}
+.voice-video-hint p > svg {
+  flex-shrink: 0;
+  color: var(--lr-warning);
+}
+.voice-video-hint .ui-icon-button {
+  color: #fff;
+}
+.voice-video-hint .ui-icon-button:hover {
+  background: rgb(255 255 255 / 0.18);
+}
+/* A small tile has room for the words alone. */
+@container (max-width: 279px) {
+  .voice-video-hint > div {
+    font: var(--lr-type-meta);
+  }
+  .voice-video-hint .ui-button {
+    display: none;
+  }
+}
+/* And a thumbnail for the sign alone; a screen reader still gets the words. */
+@container (max-width: 199px) {
+  .voice-video-hint p > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+.voice-video-tile:is(.voice-video-viewer, :fullscreen) > .voice-video-hint {
+  --hint-bottom: calc(60px + max(16px, var(--lr-safe-bottom)));
+  right: max(16px, var(--lr-safe-right));
+  left: max(16px, var(--lr-safe-left));
+}
+.voice-stage > .is-strip .voice-video-hint {
+  --hint-bottom: 28px;
+  right: 6px;
+  left: 6px;
 }

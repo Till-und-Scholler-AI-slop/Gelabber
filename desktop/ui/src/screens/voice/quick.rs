@@ -113,7 +113,13 @@ pub fn sound_button(ui: &mut Ui, response: Response, anchor: Rect) {
             let width = 264.0 - 18.0 - 12.0;
             let left = ui.cursor().min.x + 6.0;
             ui.add_space(6.0);
-            live_sound_mute(ui, left, width);
+            let muted = prefs::get(ui.ctx()).source_audio_muted;
+            let mut mute = muted;
+            let label = texts::output_mute_live_sound();
+            switch_row(ui, "all-lives-mute", label, &mut mute, left, width);
+            if mute != muted {
+                prefs::update(ui.ctx(), |p| p.source_audio_muted = mute);
+            }
             ui.add_space(8.0);
             // While the viewer hid a watched Live's floating view: the way
             // back, next to that Live's sound (GEL-147).
@@ -135,19 +141,16 @@ pub fn sound_button(ui: &mut Ui, response: Response, anchor: Rect) {
     }
 }
 
-/// `Switch` "Live-Ton stummschalten" as a `.ui-choice-row--between`: the
-/// label left, the switch right, 36 high; the whole row toggles it.
-fn live_sound_mute(ui: &mut Ui, left: f32, width: f32) {
-    let theme = Theme::of(ui.ctx());
-    let c = theme.c;
-    let label = texts::output_mute_live_sound();
-    let mut p = prefs::get(ui.ctx());
-    let on = p.source_audio_muted;
+/// A `Switch` as a `.ui-choice-row--between`: the label left, the switch
+/// right, 36 high; the whole row toggles it.
+pub(super) fn switch_row(ui: &mut Ui, id: &str, label: &str, on: &mut bool, left: f32, width: f32) {
+    let c = Theme::of(ui.ctx()).c;
     let top = ui.cursor().min.y;
     ui.allocate_exact_size(vec2(ui.available_width().max(1.0), 36.0), Sense::hover());
     let rect = Rect::from_min_size(egui::pos2(left, top), vec2(width, 36.0));
-    let response = ui.interact(rect, Id::unique("gelabber-sound-mute"), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, on, label));
+    let response = ui.interact(rect, Id::unique(("voice-switch-row", id)), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, *on, label));
+    crate::widgets::popover::focus_first(&response);
     let block = Block::single(ui, label, text::UI, c.text);
     block.paint(
         ui.painter(),
@@ -157,22 +160,14 @@ fn live_sound_mute(ui: &mut Ui, left: f32, width: f32) {
         egui::pos2(rect.right() - 38.0, rect.center().y - 11.0),
         vec2(38.0, 22.0),
     );
-    let mut value = on;
-    let mut changed = controls::place(
-        ui,
-        UiBuilder::new().max_rect(at).id_salt("sound-mute-switch"),
-        |ui| ui.add(crate::widgets::Switch::new(&mut value)).changed(),
-    );
+    let changed = controls::place(ui, UiBuilder::new().max_rect(at).id_salt(id), |ui| {
+        ui.add(crate::widgets::Switch::new(on)).changed()
+    });
     if response.clicked() && !changed {
-        value = !value;
-        changed = true;
+        *on = !*on;
     }
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    if changed {
-        p.source_audio_muted = value;
-        prefs::update(ui.ctx(), |q| *q = p);
     }
 }
 

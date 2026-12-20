@@ -84,6 +84,63 @@ div.friends-empty {
   font-size: 12px;
   font-weight: 400;
 }
+.friend-row__name > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* "Gerade aktiv" (GEL-241): the channel over its server, who is there and
+   the way in. */
+.active-call__icon {
+  flex-shrink: 0;
+  color: var(--lr-online-text);
+}
+.active-call__channel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.active-call__channel > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.active-call__live {
+  flex-shrink: 0;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--lr-live);
+  color: var(--lr-on-live);
+  font: 700 10px / 18px var(--lr-font);
+  letter-spacing: 0.04em;
+}
+.active-call__people {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+}
+.active-call__people .gel-avatar {
+  --avatar-size: 24px;
+}
+.active-call.is-ended .friend-row__name,
+.active-call.is-ended .active-call__icon {
+  color: var(--lr-muted);
+}
+/* A phone: what a row says wraps, and who is there goes under it. */
+@media (max-width: 560px) {
+  .friend-row__detail {
+    white-space: normal;
+  }
+  .active-call {
+    flex-wrap: wrap;
+  }
+  .active-call__people {
+    order: 1;
+    flex-basis: 100%;
+    padding-left: 30px;
+  }
+}
 .friend-row__actions {
   display: flex;
   flex-shrink: 0;

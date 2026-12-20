@@ -23,6 +23,8 @@ beforeEach(() => {
 
 const server = (id: string, role: Server["role"]): Server => ({
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
   id,
   name: `Server ${id}`,
   owner_id: "owner",

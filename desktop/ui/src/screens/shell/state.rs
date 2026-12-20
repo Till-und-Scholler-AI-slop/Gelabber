@@ -189,16 +189,14 @@ pub struct VoiceSettings {
 }
 
 impl VoiceSettings {
-    /// Those of `channel`; `None` for a text channel and on a v0.24 server,
-    /// which knows neither (remove in v0.26).
+    /// Those of `channel`; `None` for a text channel.
     pub fn of(channel: &Channel) -> Option<Self> {
-        let quality = channel
-            .audio_quality
-            .filter(|_| channel.kind == ChannelKind::Voice)?;
-        let limit = channel.user_limit.map(|limit| limit.to_string());
-        Some(Self {
-            limit: limit.unwrap_or_default(),
-            quality,
+        (channel.kind == ChannelKind::Voice).then(|| Self {
+            limit: channel
+                .user_limit
+                .map(|limit| limit.to_string())
+                .unwrap_or_default(),
+            quality: channel.audio_quality,
         })
     }
 

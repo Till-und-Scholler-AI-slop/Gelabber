@@ -1236,7 +1236,7 @@ impl Http {
         self.server_version.read().clone()
     }
 
-    pub(crate) fn note_server_version(&self, version: &str) {
+    pub fn note_server_version(&self, version: &str) {
         if version.trim().is_empty() {
             return;
         }

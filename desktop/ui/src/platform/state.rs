@@ -4,8 +4,8 @@
 //! (messages/drafts.ts), the messages not sent yet (GEL-306), the window's
 //! size and position, and the sidebars' widths and the folded channel list
 //! (components/sidebarLayout.ts), and the call a crash or an update restart
-//! would end (GEL-290). Per-person volumes are screens/voice/volume.rs's
-//! (`user-volumes.json`).
+//! would end (GEL-290). Per-person volumes are screens/voice/levels.rs's
+//! (`user-volumes.json`, `live-volumes.json`).
 
 use std::collections::HashMap;
 

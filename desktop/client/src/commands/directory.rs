@@ -293,6 +293,24 @@ impl Client {
         });
     }
 
+    /// Reads the names in the calls of all servers, or only where `user`
+    /// sits (GEL-241, web `useCallServers`), as [`Self::load_server_names`].
+    /// A call in a channel the loaded detail does not list, one made since,
+    /// reads that detail again, once per channel. Cheap to call every frame.
+    pub fn load_calls(&self, user: Option<Uuid>) {
+        for (server, unlisted) in self.with_state(|s| s.servers_in_call(user)) {
+            self.load_server_names(server, false);
+            let new = |s: &State| unlisted.iter().any(|c| !s.call_channels_asked.contains(c));
+            if self.with_state(new) {
+                self.write(|s| s.call_channels_asked.extend(unlisted));
+                let this = self.clone();
+                self.spawn(async move {
+                    let _ = this.reload_server(server).await;
+                });
+            }
+        }
+    }
+
     /// Fetches a server's detail again (retry after an error).
     pub fn refresh_server(&self, id: Uuid) {
         let this = self.clone();

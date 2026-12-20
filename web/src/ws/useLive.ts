@@ -21,6 +21,10 @@ import { shareInput } from "./inputShare.ts";
 import { useSystemIdle, watchSystemIdle } from "../presence/systemIdle.ts";
 import { isInvisible } from "../presence/mode.ts";
 import { onStatusRefused } from "../voice/callStatus.ts";
+import {
+  onLivePreviewFrame,
+  renewLivePreviews,
+} from "../voice/livePreviews.ts";
 import { onSeatRefused } from "../voice/roomSeat.ts";
 import {
   applyVoiceSig,
@@ -61,6 +65,8 @@ export function useLiveBridge(): void {
       applyVoiceSig(event);
     });
     const offStatus = gateway.onVoiceStatus(applyVoiceStatus);
+    const offPreview = gateway.onLivePreview(onLivePreviewFrame);
+    const offReady = gateway.onReady(renewLivePreviews);
     const offRefused = gateway.onErr(onStatusRefused);
     const offSeatRefused = gateway.onErr(onSeatRefused);
     const tick = window.setInterval(() => pruneTyping(Date.now()), 400);
@@ -69,6 +75,8 @@ export function useLiveBridge(): void {
       offTyping();
       offSig();
       offStatus();
+      offPreview();
+      offReady();
       offRefused();
       offSeatRefused();
       window.clearInterval(tick);

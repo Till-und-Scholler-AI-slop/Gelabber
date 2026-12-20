@@ -65,6 +65,8 @@ pub const STRIP_GAP: i32 = 10;
 const KINO_PICTURE: f64 = 160.0;
 const KINO_PERSON: f64 = 90.0;
 const KINO_HEIGHT: f64 = 90.0;
+/// From the stage's bottom to clear of Kino's small pictures.
+pub const KINO_ABOVE_STRIP: f32 = (KINO_BOTTOM + KINO_HEIGHT) as f32 + 8.0;
 const KINO_GAP: f64 = 8.0;
 const KINO_RIGHT: f64 = 16.0;
 const KINO_BOTTOM: f64 = 24.0;
@@ -312,8 +314,7 @@ pub const ROOM_SEATS: usize = 2 * ROOM_ROW;
 /// `roomSeats`: which of `people`, given by their seats, sits where; `None`
 /// for a free one. The second row is there when the first is too small for
 /// everyone, or someone sits in it. `None` altogether where the room cannot
-/// show everyone: more people than seats, or someone without one, as
-/// everyone is on a v0.24 server (remove in v0.26).
+/// show everyone: more people than seats, or someone without one.
 pub fn room_seats(people: &[Option<u8>]) -> Option<Vec<Option<usize>>> {
     let last = people.iter().copied().map(|seat| seat.map(usize::from));
     let last = last.collect::<Option<Vec<_>>>()?.into_iter().max()?;
@@ -753,8 +754,8 @@ mod tests {
         // keeps it while others leave.
         assert_eq!(room_seats(&all(13)).map(|s| s.len()), Some(24));
         assert_eq!(room_seats(&people(&[17])).map(|s| s[17]), Some(Some(0)));
-        // Nobody, someone without a seat (a v0.24 server, or all taken), two
-        // on one, and a seat there is not.
+        // Nobody, someone without a seat (all taken), two on one, and a seat
+        // there is not.
         assert_eq!(room_seats(&[]), None);
         assert_eq!(room_seats(&[Some(0), None]), None);
         assert_eq!(room_seats(&people(&[3, 3])), None);

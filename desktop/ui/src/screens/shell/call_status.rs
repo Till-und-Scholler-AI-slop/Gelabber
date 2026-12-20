@@ -182,14 +182,13 @@ pub fn dialog(ui: &mut Ui, app: &AppCtx, edit: &mut Edit) -> bool {
 mod tests {
     use egui::accesskit::Role;
     use egui_kittest::Harness;
-    use egui_kittest::kittest::{NodeT, Queryable};
+    use egui_kittest::kittest::Queryable;
     use gelabber_call::{CallState, CallStatus};
     use serde_json::{Value, json};
 
     use super::*;
     use crate::app::testkit::{
-        FakeApi, HOME, LENA, click, click_role, launcher, wait_for, wait_for_label,
-        wait_until_idle, workspace,
+        FakeApi, HOME, LENA, click, click_role, launcher, wait_for, wait_for_label, workspace,
     };
     use crate::platform::paths::testing::TempConfig;
     use crate::setup::Launcher;
@@ -224,16 +223,13 @@ mod tests {
         h
     }
 
-    /// The gateway's snapshot: Lena sits in the channel; `calls` as a v0.25
-    /// server adds them.
-    fn seated(api: &FakeApi, calls: Option<Value>) {
-        let mut frame = json!({
-            "op": "sig", "t": "r", "s": HOME, "snap": [{"u": LENA, "c": LOUNGE, "v": false}]
-        });
-        if let Some(calls) = calls {
-            frame["calls"] = calls;
-        }
-        api.gateway.push(frame);
+    /// The gateway's snapshot: Lena sits in the channel; its `calls`
+    /// beside.
+    fn seated(api: &FakeApi, calls: Value) {
+        api.gateway.push(json!({
+            "op": "sig", "t": "r", "s": HOME, "calls": calls,
+            "snap": [{"u": LENA, "c": LOUNGE, "v": false}]
+        }));
     }
 
     fn sent(api: &FakeApi) -> Vec<Value> {
@@ -260,7 +256,7 @@ mod tests {
         let api = FakeApi::with_gateway(true, |method, path, _| workspace(method, path));
         let mut h = in_call(&api);
         let since = Utc::now().timestamp_millis() - 3_720_000;
-        seated(&api, Some(json!([{"c": LOUNGE, "since": since}])));
+        seated(&api, json!([{"c": LOUNGE, "since": since}]));
         wait_for(&mut h, "the duration", |h| {
             h.query_by_label_contains("Anrufdauer 1:02:").is_some()
         });
@@ -294,24 +290,5 @@ mod tests {
         );
         let call = h.state_mut().app().expect("the app").call().clone();
         assert_eq!(call.state().status, CallStatus::Connected);
-    }
-
-    /// GEL-162: a v0.24 server knows neither (remove in v0.26).
-    #[test]
-    fn an_older_server_offers_neither() {
-        let _config = TempConfig::new("call-status-old");
-        let api = FakeApi::with_gateway(true, |method, path, _| workspace(method, path));
-        let mut h = in_call(&api);
-        seated(&api, None);
-        wait_for(&mut h, "the seat", |h| {
-            h.query_all_by_role(Role::Button)
-                .any(|n| n.accesskit_node().label().as_deref() == Some("Lena"))
-        });
-        open_menu(&mut h);
-        wait_until_idle(&mut h);
-        for label in [SET, CLEAR] {
-            assert!(h.query_by_label(label).is_none());
-        }
-        assert!(h.query_by_label_contains("Anrufdauer").is_none());
     }
 }

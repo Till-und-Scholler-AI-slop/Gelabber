@@ -235,7 +235,7 @@ fn calls_state() -> State {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
-        "default_notify_level": "all",
+        "default_notify_level": "all", "afk_timeout_s": 900,
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [], "categories": [],
         "channels": [voice(10, "Lounge"), voice(11, "Kino"), voice(12, "Werkstatt")],
@@ -449,7 +449,7 @@ fn every_channel_of_the_server_is_subscribed() {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
-        "default_notify_level": "all",
+        "default_notify_level": "all", "afk_timeout_s": 900,
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [], "categories": [], "members": [],
         "channels": [channel(100, "text"), channel(200, "voice")], "emoji": [],
@@ -474,7 +474,7 @@ fn a_blocked_server_stays_listed_and_marked() {
         serde_json::from_value(serde_json::json!({
             "id": id(n), "name": name, "owner_id": id(9), "icon_url": null,
             "created_at": "2026-10-01T00:00:00Z", "role": "member",
-            "default_notify_level": "all",
+            "default_notify_level": "all", "afk_timeout_s": 900,
             "permissions": [], "blocked": false, "member_permissions": [],
         }))
         .unwrap()
@@ -783,7 +783,7 @@ fn live(u: Uuid, c: Uuid) -> VoiceEntry {
         ls: None,
         sm: false,
         sd: false,
-        v: None,
+        v: false,
         seat: None,
     }
 }
@@ -892,6 +892,7 @@ fn frames_queue_only_new_lives_of_others() {
         sd: false,
         w: None,
         seat: None,
+        r: None,
     };
     let at = chrono::Utc::now();
     let roster = SigFrame {
@@ -952,6 +953,7 @@ fn a_live_is_queued_only_on_the_open_or_last_server_and_the_calls() {
         sd: false,
         w: None,
         seat: None,
+        r: None,
     };
     let stop = |s: Uuid| SigFrame {
         t: SigKind::U,
@@ -1175,7 +1177,7 @@ fn voice_server(permissions: &[&str], user_limit: Option<u8>) -> State {
     let server = serde_json::json!({
         "id": home, "name": "Wohnzimmer", "owner_id": ada, "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
-        "default_notify_level": "all", "permissions": permissions,
+        "default_notify_level": "all", "afk_timeout_s": 900, "permissions": permissions,
         "blocked": false, "member_permissions": [],
     });
     s.servers = vec![serde_json::from_value(server.clone()).unwrap()];
@@ -1294,6 +1296,7 @@ fn voice_roster_follows_sig() {
         sd: false,
         w: None,
         seat: None,
+        r: None,
     };
     s.apply_sig(&SigFrame {
         snap: Some(vec![VoiceEntry {
@@ -1305,7 +1308,7 @@ fn voice_roster_follows_sig() {
             ls: None,
             sm: false,
             sd: false,
-            v: None,
+            v: false,
             seat: None,
         }]),
         u: None,
@@ -1350,16 +1353,14 @@ fn the_roster_knows_whose_camera_is_on() {
     };
     let none: Vec<Uuid> = Vec::new();
     let event = |t: &str, c: Uuid, u: Uuid| serde_json::json!({"t": t, "c": c, "u": u, "k": "v"});
-    let snap = |ada_v: Option<bool>, ada_in: Uuid| {
-        let mut seat = serde_json::json!({"u": ada, "c": ada_in});
-        if let Some(v) = ada_v {
-            seat["v"] = serde_json::json!(v);
-        }
-        serde_json::json!({"t": "r", "snap": [seat, {"u": bo, "c": sofa}]})
+    let snap = |ada_on: bool| {
+        serde_json::json!({"t": "r", "snap": [
+            {"u": ada, "c": sofa, "v": ada_on}, {"u": bo, "c": sofa, "v": false}
+        ]})
     };
 
-    assert_eq!(sig(snap(Some(true), sofa)), [vec![ada], none.clone()]);
-    assert_eq!(sig(snap(Some(false), sofa)), [none.clone(), none.clone()]);
+    assert_eq!(sig(snap(true)), [vec![ada], none.clone()]);
+    assert_eq!(sig(snap(false)), [none.clone(), none.clone()]);
     assert_eq!(sig(event("p", sofa, ada)), [vec![ada], none.clone()]);
     // Another room's event is not about the seat shown.
     assert_eq!(sig(event("u", kino, ada)), [vec![ada], none.clone()]);
@@ -1368,11 +1369,7 @@ fn the_roster_knows_whose_camera_is_on() {
     sig(event("p", sofa, ada));
     let join = |c: Uuid| serde_json::json!({"t": "j", "c": c, "u": ada});
     assert_eq!(sig(join(sofa)), [vec![ada], none.clone()]);
-    assert_eq!(sig(join(kino)), [none.clone(), none.clone()]);
-    // A v0.24 server's snapshot does not say (remove in v0.26).
-    sig(event("p", kino, ada));
-    assert_eq!(sig(snap(None, kino)), [none.clone(), vec![ada]]);
-    assert_eq!(sig(snap(None, sofa)), [none.clone(), none]);
+    assert_eq!(sig(join(kino)), [none.clone(), none]);
 }
 
 /// GEL-145: a moderator's mute and deafen from the snapshot, a join and
@@ -1397,6 +1394,7 @@ fn the_roster_keeps_a_moderators_mute_and_deafen_apart() {
         sd: false,
         w: None,
         seat: None,
+        r: None,
     };
     let flags = |s: &State| {
         let o = s.voice_occupants(srv, room)[0].1;
@@ -1412,7 +1410,7 @@ fn the_roster_keeps_a_moderators_mute_and_deafen_apart() {
             ls: None,
             sm: true,
             sd: false,
-            v: None,
+            v: false,
             seat: None,
         }]),
         c: None,
@@ -1462,7 +1460,7 @@ fn the_roster_knows_the_seats_of_the_room_view() {
         (snap(Some(8)), Some(8)),
         (sig("j", kino, None), None),
         (sig("seat", kino, Some(1)), Some(1)),
-        // A v0.24 server knows none.
+        // All seats are taken.
         (snap(None), None),
     ] {
         s.apply_sig(&frame);
@@ -1485,7 +1483,7 @@ fn a_snapshot_keeps_the_order_lives_began_in() {
         ls,
         sm: false,
         sd: false,
-        v: None,
+        v: false,
         seat: None,
     };
     let snap = |entries| SigFrame {
@@ -1504,6 +1502,7 @@ fn a_snapshot_keeps_the_order_lives_began_in() {
         sd: false,
         w: None,
         seat: None,
+        r: None,
     };
     // id(9) went live first, id(5) after.
     s.apply_sig(&snap(vec![
@@ -1556,6 +1555,7 @@ fn watches_follow_sig_and_split_the_room() {
         sd: false,
         w: None,
         seat: None,
+        r: None,
     };
     let watch = |u: Uuid, c: Uuid, owners: Vec<Uuid>| SigFrame {
         w: Some(owners),
@@ -1597,7 +1597,7 @@ fn watches_follow_sig_and_split_the_room() {
         ls: None,
         sm: false,
         sd: false,
-        v: None,
+        v: false,
         seat: None,
     };
     s.apply_sig(&watch(cid, room, vec![owner]));
@@ -1909,7 +1909,7 @@ fn workspace() -> State {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
-        "default_notify_level": "all",
+        "default_notify_level": "all", "afk_timeout_s": 900,
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [], "categories": [],
         "channels": [{"id": id(100), "server_id": id(1), "limited": false, "role_ids": [], "category_id": null,
@@ -2249,7 +2249,7 @@ fn member_groups_list_online_members_under_their_role_shown_apart() {
     let detail: ServerDetail = serde_json::from_value(serde_json::json!({
         "id": id(1), "name": "Wohnzimmer", "owner_id": id(9), "icon_url": null,
         "created_at": "2026-10-01T00:00:00Z", "role": "member",
-        "default_notify_level": "all",
+        "default_notify_level": "all", "afk_timeout_s": 900,
         "permissions": [], "blocked": false, "member_permissions": [],
         "roles": [
             role(50, "Stammgäste", 2, true),
@@ -2367,11 +2367,7 @@ fn a_call_lasts_until_its_channel_is_empty() {
             since,
             status: None,
         };
-        s.apply_calls(
-            srv,
-            Some(&[entry]),
-            chrono::Duration::milliseconds(ahead_ms),
-        );
+        s.apply_calls(srv, &[entry], chrono::Duration::milliseconds(ahead_ms));
     };
     let started = |s: &State| {
         let at = s.call(srv, sofa)?.started_at?;
@@ -2403,8 +2399,7 @@ fn a_call_lasts_until_its_channel_is_empty() {
 }
 
 /// GEL-162: who sits in the channel sets and clears its status; managers and
-/// moderators clear it from outside. A v0.24 server has none (remove in
-/// v0.26).
+/// moderators clear it from outside.
 #[test]
 fn a_status_is_for_those_inside_and_managers() {
     let (home, sofa, me) = (id(1), id(3), id(5));
@@ -2413,7 +2408,6 @@ fn a_status_is_for_those_inside_and_managers() {
         if inside {
             s.voice.get_mut(&home).unwrap().insert(me, seat_in(sofa));
         }
-        assert_eq!(s.status_rights(home, sofa), StatusRights::default());
         s.apply_voice_status(home, sofa, status.map(str::to_owned));
         let StatusRights { set, clear } = s.status_rights(home, sofa);
         (set, clear)
@@ -2484,4 +2478,163 @@ fn a_ring_stays_until_it_is_over_or_the_account_is_there() {
     s.ring_arrived(id(1), id(12), notice(2, "Bo"), now);
     s.ring_over(id(12));
     assert!(names(&s, now).is_empty(), "answered");
+}
+
+// ------------------------------------------------- "Gerade aktiv" (GEL-241)
+
+/// [`calls_state`] with Bo (2) signed in and a second server (2),
+/// "Spieleabend", with the voice channel Garten (20) and the same people.
+fn two_servers_state() -> State {
+    let mut s = calls_state();
+    let mut evening = s.server_details[&id(1)].clone();
+    evening.server.id = id(2);
+    evening.server.name = "Spieleabend".into();
+    evening.channels.truncate(1);
+    evening.channels[0].id = id(20);
+    evening.channels[0].name = "Garten".into();
+    s.servers.push(evening.server.clone());
+    s.server_details.insert(id(2), evening);
+    s.session = Session::Authenticated(Box::new(
+        serde_json::from_value(serde_json::json!({
+            "id": id(2), "email": "bo@example.test", "name": "Bo", "username": "bo", "username_chosen": true,
+            "email_verified": true, "created_at": "2026-10-01T00:00:00Z",
+            "locale": "de",
+        }))
+        .unwrap(),
+    ));
+    s
+}
+
+fn seat_evening(s: &mut State, user: u128) {
+    seat(s, user, 20);
+    let moved = s.voice.get_mut(&id(1)).unwrap().remove(&id(user)).unwrap();
+    s.voice.entry(id(2)).or_default().insert(id(user), moved);
+}
+
+fn go_live(s: &mut State, server: u128, channel: u128, user: u128) {
+    s.live
+        .entry(id(server))
+        .or_default()
+        .entry(id(channel))
+        .or_default()
+        .push(id(user));
+}
+
+fn befriend(s: &mut State, user: u128) {
+    s.friends = serde_json::from_value(serde_json::json!({
+        "friends": [{"user": {"id": id(user), "name": "x", "username": "x", "avatar_url": null},
+            "since": "2026-10-01T00:00:00Z"}],
+        "incoming": [], "outgoing": []
+    }))
+    .unwrap();
+}
+
+fn block(s: &mut State, user: u128) {
+    s.blocks = serde_json::from_value(serde_json::json!([{
+        "id": id(user), "name": "x", "username": "x", "avatar_url": null,
+        "created_at": "2026-10-01T00:00:00Z"
+    }]))
+    .unwrap();
+}
+
+fn channels_of(calls: &[ActiveCall]) -> Vec<&str> {
+    calls.iter().map(|c| c.channel_name.as_str()).collect()
+}
+
+#[test]
+fn active_calls_put_a_live_first_then_a_friend_then_the_fuller_one() {
+    let mut s = two_servers_state();
+    seat(&mut s, 1, 10);
+    for user in [3, 4] {
+        seat(&mut s, user, 11);
+    }
+    seat_evening(&mut s, 5);
+    befriend(&mut s, 5);
+    assert_eq!(
+        channels_of(&s.active_calls(None)),
+        ["Garten", "Kino", "Lounge"]
+    );
+    go_live(&mut s, 1, 10, 1);
+    assert_eq!(
+        channels_of(&s.active_calls(None)),
+        ["Lounge", "Garten", "Kino"]
+    );
+}
+
+#[test]
+fn active_calls_leave_out_blocked_servers_and_unlisted_channels() {
+    let mut s = two_servers_state();
+    seat(&mut s, 1, 10);
+    seat(&mut s, 3, 99);
+    seat_evening(&mut s, 5);
+    s.servers[1].blocked = true;
+    assert_eq!(channels_of(&s.active_calls(None)), ["Lounge"]);
+    // Without the detail the row waits.
+    s.server_details.remove(&id(1));
+    assert!(s.active_calls(None).is_empty());
+}
+
+#[test]
+fn an_active_call_only_counts_blocked_people_and_watches_neither_them_nor_oneself() {
+    let mut s = two_servers_state();
+    for user in [1, 2, 3, 4, 77] {
+        seat(&mut s, user, 10);
+    }
+    for user in [2, 3, 4] {
+        go_live(&mut s, 1, 10, user);
+    }
+    block(&mut s, 3);
+    let calls = s.active_calls(None);
+    let names: Vec<&str> = calls[0].people.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Bo", "Dee", "Ada"]);
+    assert_eq!(calls[0].count, 5);
+    assert_eq!(calls[0].watch, [id(4)]);
+}
+
+/// The own seat, where the call is, before the gateway's echo.
+#[test]
+fn an_active_call_counts_the_own_seat_at_once() {
+    let mut s = two_servers_state();
+    seat(&mut s, 2, 11);
+    let calls = s.active_calls(Some((id(1), id(10))));
+    assert_eq!(channels_of(&calls), ["Lounge"]);
+    assert_eq!(calls[0].count, 1);
+}
+
+#[test]
+fn a_person_is_where_they_are_live_otherwise_in_the_first_server() {
+    let mut s = two_servers_state();
+    assert_eq!(s.person_call(id(1)), None);
+    seat(&mut s, 1, 10);
+    let here = s.voice[&id(1)][&id(1)];
+    seat_evening(&mut s, 1);
+    s.voice.get_mut(&id(1)).unwrap().insert(id(1), here);
+    let place = |s: &State| s.person_call(id(1)).map(|c| (c.channel_name, c.live));
+    assert_eq!(place(&s), Some(("Lounge".into(), false)));
+    go_live(&mut s, 2, 20, 1);
+    assert_eq!(place(&s), Some(("Garten".into(), true)));
+    block(&mut s, 1);
+    assert_eq!(place(&s), None);
+}
+
+#[test]
+fn held_rows_keep_their_places_an_ended_one_too_and_a_new_one_comes_last() {
+    let mut s = two_servers_state();
+    for user in [1, 3] {
+        seat(&mut s, user, 10);
+    }
+    seat(&mut s, 4, 11);
+    let before = fresh_rows(s.active_calls(None));
+    s.voice.get_mut(&id(1)).unwrap().retain(|u, _| *u == id(4));
+    seat_evening(&mut s, 5);
+    go_live(&mut s, 2, 20, 5);
+    let rows = held_rows(before, s.active_calls(None));
+    let shown: Vec<(&str, bool)> = rows
+        .iter()
+        .map(|row| (row.call.channel_name.as_str(), row.ended))
+        .collect();
+    assert_eq!(
+        shown,
+        [("Lounge", true), ("Kino", false), ("Garten", false)]
+    );
 }

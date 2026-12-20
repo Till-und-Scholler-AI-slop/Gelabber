@@ -2,10 +2,12 @@
 //! ([`crate::Client::state`]). Only the client runtime writes it; the
 //! reducers here are pure so they are tested without a server.
 
+mod active_calls;
 mod arrivals;
 mod badges;
 mod history;
 mod live;
+mod live_previews;
 mod mentions;
 mod operator;
 mod outgoing;
@@ -15,9 +17,12 @@ mod rings;
 mod shared;
 mod voice;
 
+pub use active_calls::{ActiveCall, ActiveRow, CallPerson, PersonCall, fresh_rows, held_rows};
 pub use arrivals::Arrivals;
 pub use history::{ChannelMessages, excerpt};
 pub use live::{LIVE_NOTICE_COOLDOWN_MS, LIVE_ROSTER_GRACE_MS, LiveStart, LiveStarts};
+pub(crate) use live_previews::LiveKey;
+pub use live_previews::{LivePicture, PREVIEW_KEPT};
 pub use mentions::{MentionRead, Mentions};
 pub use operator::OperatorArrival;
 pub use outgoing::{
@@ -29,7 +34,7 @@ pub use requests::{RequestArrival, RequestKind};
 pub use rings::{OpenRing, RING_FOR, Ring};
 pub use shared::{SharedList, SharedRead};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use gelabber_i18n::{chat, dms, friends, polls, servers, shell};
@@ -483,12 +488,15 @@ pub struct State {
     pub voice: HashMap<Uuid, HashMap<Uuid, VoiceOccupant>>,
     /// server → channel → users who are live, in the order they went live.
     pub live: HashMap<Uuid, HashMap<Uuid, Vec<Uuid>>>,
+    /// server → (channel, who is live) → when their Live there began, on the
+    /// server's clock (ms); only what a roster told (`ls`).
+    pub(crate) live_since: HashMap<Uuid, HashMap<(Uuid, Uuid), u64>>,
+    pub(crate) live_previews: live_previews::LivePreviews,
     /// server → channel → watcher → the owners whose Live they watch there
     /// (`sig t:"w"`). Per channel, as the web keeps it: the gateway sends
     /// each room's set, and one person's seats can sit in two rooms.
     pub watches: HashMap<Uuid, HashMap<Uuid, HashMap<Uuid, Vec<Uuid>>>>,
-    /// server → occupied voice channel → its call. A v0.24 server sends none
-    /// and has no entry (remove in v0.26).
+    /// server → occupied voice channel → its call.
     pub calls: HashMap<Uuid, HashMap<Uuid, VoiceCall>>,
     pub voice_self: VoiceSelf,
     /// The account took its call to another device (`vm`, GEL-304) since
@@ -558,6 +566,9 @@ pub struct State {
     /// When a server's detail was last asked for only for its names
     /// (`Client::load_server_names`).
     pub(crate) server_names_asked: HashMap<Uuid, Instant>,
+    /// Channels with a call that their server's detail did not list, for
+    /// which it was read again (`Client::load_calls`).
+    pub(crate) call_channels_asked: HashSet<Uuid>,
     /// Each read of a server's detail is numbered when it is sent; per
     /// server, the number of the read whose answer was written last. An
     /// answer to an earlier read is older than that one and is dropped.
@@ -1180,6 +1191,8 @@ impl State {
         self.presence.remove(&server);
         self.voice.remove(&server);
         self.live.remove(&server);
+        let began = self.live_since.remove(&server).unwrap_or_default();
+        self.lives_told(server, &began);
         self.watches.remove(&server);
         self.calls.remove(&server);
         if self.view.server == Some(server) {

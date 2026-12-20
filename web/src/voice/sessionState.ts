@@ -3,6 +3,7 @@
 // announcements, the microphone's mute state and the send bitrates.
 
 import type { MicProcessor } from "./audioProcessing.ts";
+import { AutoWatch } from "./autoWatch.ts";
 import { releaseBackground } from "./background.ts";
 import { prioritizeSender } from "./mediaPriority.ts";
 import { useSession } from "../auth/store.ts";
@@ -11,7 +12,7 @@ import { voice as texts } from "../i18n/catalogs/voice.ts";
 import { randomUuid } from "../lib/uuid.ts";
 import type { ChannelAudioQuality } from "../servers/types.ts";
 import type { Gateway } from "../ws/client.ts";
-import type { TrackKind } from "../ws/protocol.ts";
+import type { LiveLimit, TrackKind } from "../ws/protocol.ts";
 import {
   newMediaPath,
   type IceServer,
@@ -19,6 +20,8 @@ import {
   type OpenMedia,
 } from "./media.ts";
 import { MediaPeer, MediaRetry } from "./mediaPeer.ts";
+import type { LeftCall } from "./leftCall.ts";
+import { LivePreviewSender } from "./livePreviewSender.ts";
 import { ReceivedAudio } from "./receivedAudio.ts";
 import { VideoLimits } from "./videoLimits.ts";
 import type {
@@ -53,6 +56,9 @@ export type VoiceDeps = {
   getDisplayMedia: (
     constraints: MediaStreamConstraints,
   ) => Promise<MediaStream>;
+  /** Resolves once the capture has delivered a picture, rejects when none
+   * came. */
+  firstPicture?: (stream: MediaStream) => Promise<void>;
   fetchTicket?: (channelId: string) => Promise<{
     ticket: string;
     media_path: string;
@@ -77,6 +83,8 @@ export type VoiceSession = {
   bound: boolean;
   unsubscribeUserVolumes: (() => void) | null;
   unsubscribeVoicePlaces: (() => void) | null;
+  unsubscribeLiveVolumes: (() => void) | null;
+  unsubscribeLiveCauses: (() => void) | null;
   unsubscribePushToTalk: (() => void) | null;
   /** The chosen filter asked to try again (GEL-28, GEL-233): capture once
    * more. */
@@ -125,15 +133,12 @@ export type VoiceSession = {
    * the seat's already, for the server's events, but its device has not
    * loaded and it turns every publication down. */
   startedConnections: WeakSet<MediaConnection>;
-  /** The seat's media server stops a hidden camera (GEL-180); one before
-   * v0.25 keeps sending it, and only the page hides it. remove in v0.26. */
-  hidesCameras: boolean;
   /** The seat generation whose start has not reached its connection yet;
    * 0 when none is under way. A gateway reconnect leaves such a start be. */
   seatStarting: number;
   videoBudget: VideoLimits;
   /** Each browser capture lifetime has one UUID, shared with its source
-   * audio. */
+   * audio. A Live keeps its UUID when it changes its source. */
   captureEpochs: WeakMap<MediaStream, string>;
 
   localStream: MediaStream | null;
@@ -177,13 +182,20 @@ export type VoiceSession = {
   screenEpoch: number;
   cameraProfileEpoch: number;
   screenProfileEpoch: number;
+  /** Bumped by every switch of the Live's source: the newest one counts. */
+  sourceSwitchEpoch: number;
+  sourceSwitches: Promise<void>;
   cameraCommitChain: Promise<void>;
   pendingCameraStreams: Set<MediaStream>;
+  /** Screen captures beside the Live's current one, which stop with it: one
+   * just picked, and one a switch replaces. */
   pendingDisplayStreams: Set<MediaStream>;
   /** Epoch of the start whose picker or camera prompt has not answered yet. */
   openCaptures: Map<LocalVideo, number>;
-  /** Whether a display capture was asked for sound. */
-  displaySound: WeakMap<MediaStream, { asked: boolean }>;
+  /** Whether a display capture was asked for sound, and whether its sound
+   * has the call in it: a whole screen's, in a browser that cannot leave
+   * this page out. */
+  displaySound: WeakMap<MediaStream, { asked: boolean; carriesCall: boolean }>;
 
   receivedIdentity: WeakMap<MediaStreamTrack, ReceivedSource>;
   receivedAudio: ReceivedAudio;
@@ -193,9 +205,17 @@ export type VoiceSession = {
    * while its picture still arrived. A seat that comes back keeps the
    * watch; a picture that ends first ends the Live and the watch. */
   watchedAway: Set<string>;
+  /** The Lives watched without a click (GEL-222). */
+  autoWatch: AutoWatch;
+  /** The call left last, until the sign-out. */
+  leftCall: LeftCall | null;
   /** Who watches the own Live. Kept over a reconnect, so whoever still
    * watches then is no new viewer. */
   viewers: LiveViewers;
+  /** GEL-226: what the call last heard of the own Live's limit, and when. */
+  sentLimit: { limit: LiveLimit | null; at: number };
+  /** The own Live's preview image for those who have not joined (GEL-222). */
+  livePreview: LivePreviewSender;
 };
 
 /** The epochs an answer is held to. They only ever move on, also across a
@@ -207,6 +227,7 @@ export const VOICE_EPOCHS = [
   "screenEpoch",
   "cameraProfileEpoch",
   "screenProfileEpoch",
+  "sourceSwitchEpoch",
 ] as const;
 
 export function createVoiceSession(previous?: VoiceSession): VoiceSession {
@@ -216,6 +237,8 @@ export function createVoiceSession(previous?: VoiceSession): VoiceSession {
     bound: false,
     unsubscribeUserVolumes: null,
     unsubscribeVoicePlaces: null,
+    unsubscribeLiveVolumes: null,
+    unsubscribeLiveCauses: null,
     unsubscribePushToTalk: null,
     unsubscribeFilterRetry: null,
     unsubscribeVoicePolicy: null,
@@ -238,7 +261,6 @@ export function createVoiceSession(previous?: VoiceSession): VoiceSession {
     seatRevocations: [],
     mediaPath: newMediaPath(),
     startedConnections: new WeakSet(),
-    hidesCameras: false,
     seatStarting: 0,
     videoBudget: new VideoLimits(() => session.seat, profileForVideoTrack),
     captureEpochs: new WeakMap(),
@@ -265,6 +287,8 @@ export function createVoiceSession(previous?: VoiceSession): VoiceSession {
     screenEpoch: 0,
     cameraProfileEpoch: 0,
     screenProfileEpoch: 0,
+    sourceSwitchEpoch: 0,
+    sourceSwitches: Promise.resolve(),
     cameraCommitChain: Promise.resolve(),
     pendingCameraStreams: new Set(),
     pendingDisplayStreams: new Set(),
@@ -279,7 +303,15 @@ export function createVoiceSession(previous?: VoiceSession): VoiceSession {
     }),
     receivedVideo: new Map(),
     watchedAway: new Set(),
+    autoWatch: new AutoWatch(),
+    leftCall: null,
     viewers: new LiveViewers(),
+    sentLimit: { limit: null, at: -Infinity },
+    livePreview: new LivePreviewSender((error) =>
+      logVoice("warn", "live-preview", {
+        detail: error instanceof Error ? error.message : String(error),
+      }),
+    ),
   };
   if (previous) for (const key of VOICE_EPOCHS) session[key] = previous[key];
   return session;
@@ -488,10 +520,13 @@ export function sendPub(kind: TrackKind, on: boolean): void {
   if (!state.serverId || !state.channelId) return;
   if (on) voice.announced.add(kind);
   else voice.announced.delete(kind);
-  if (kind === "s")
+  if (kind === "s") {
     voice.awaitingScreen = on
       ? { serverId: state.serverId, channelId: state.channelId }
       : null;
+    // Each announcement starts over without a limit.
+    voice.sentLimit = { ...voice.sentLimit, limit: null };
+  }
   voice.deps?.gateway.send({
     op: "sig",
     t: on ? "p" : "u",

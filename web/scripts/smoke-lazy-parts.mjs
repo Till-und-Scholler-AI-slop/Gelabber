@@ -60,6 +60,8 @@ const server = {
   waiting_until: null,
   joins_pause: null,
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
 };
 const channel = (cid, name, kind) => ({
   id: cid,
@@ -70,6 +72,8 @@ const channel = (cid, name, kind) => ({
   created_at: AT,
   limited: false,
   role_ids: [],
+  user_limit: null,
+  audio_quality: "standard",
 });
 const person = (uid, name) => ({ id: uid, name, avatar_url: null });
 /** A member as `GET /api/servers/{id}` lists them. */

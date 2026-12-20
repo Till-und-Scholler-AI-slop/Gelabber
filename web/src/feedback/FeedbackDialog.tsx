@@ -118,9 +118,7 @@ function FeedbackForm({ descriptionId }: { descriptionId: string }) {
     (state) => state.samples.length > 0 || state.events.length > 0,
   );
   const offersDiagnostics =
-    draft.kind === "problem" &&
-    status.data?.diagnostics === true &&
-    (hasDiagnostics || draft.diagnostics !== null);
+    draft.kind === "problem" && (hasDiagnostics || draft.diagnostics !== null);
   const diagnostics = offersDiagnostics ? draft.diagnostics : null;
   // A send from before a close and reopen still counts.
   const sending = useFeedbackSending();

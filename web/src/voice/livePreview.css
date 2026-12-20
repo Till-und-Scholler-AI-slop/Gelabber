@@ -1,0 +1,22 @@
+.live-preview-card {
+  max-width: none;
+  padding: 4px;
+}
+.live-preview-card img,
+.live-preview-intro {
+  display: block;
+  width: 320px;
+  max-width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--lr-radius-sm);
+  background: #000;
+  object-fit: contain;
+}
+.live-preview-thumb {
+  flex-shrink: 0;
+  width: 36px;
+  height: 20px;
+  border-radius: 4px;
+  background: #000;
+  object-fit: cover;
+}

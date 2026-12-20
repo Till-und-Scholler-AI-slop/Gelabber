@@ -85,12 +85,26 @@ crate::strings! {
         | "Go Live";
     live_end = "Live beenden"
         | "End Live";
+    live_switch_source = "Quelle wechseln"
+        | "Switch source";
     live_you_are_live = "Du bist live"
         | "You’re live";
     live_hint = "Sehen alle im Sprachkanal"
         | "Everyone in the voice channel sees it";
     live_not_allowed = "In diesem Server darfst du nicht live gehen."
         | "You can’t go live on this server.";
+    live_rejoin_needed = "Dein Recht, live zu gehen, gilt erst nach einem neuen Beitritt."
+        | "Your permission to go live applies once you rejoin.";
+    live_rejoin = "Neu beitreten"
+        | "Rejoin";
+    live_rejoin_hint = "Der Ton setzt dabei kurz aus."
+        | "The sound cuts out for a moment.";
+    live_rejoining = "Du trittst gerade neu bei …"
+        | "Rejoining…";
+    live_end_short = "Beenden"
+        | "End";
+    live_to_own = "Zum Live"
+        | "Go to your Live";
     live_share_sound = "Ton mitsenden"
         | "Share sound";
     live_sound_hint = "Wähle den Ton im Freigabedialog des Browsers aus."
@@ -103,7 +117,35 @@ crate::strings! {
         | "On a weak connection the frame rate drops first. Good for office work and terminals.";
     live_keep_sharp_off = "Bei schwacher Verbindung sinkt zuerst die Auflösung. Gut für Spiele und Videos."
         | "On a weak connection the resolution drops first. Good for games and videos.";
-    view_label = "Bildqualität"
+    live_nobody_receives = "Niemand empfängt das Live"
+        | "Nobody receives the Live";
+    live_sending_nothing = "Sendet gerade kein Bild"
+        | "Sending no picture right now";
+    live_sending_measuring = "Das gesendete Bild wird gemessen …"
+        | "Measuring the picture being sent…";
+    live_preview = "Vorschaubild zeigen"
+        | "Show a preview image";
+    live_preview_hint = "Mitglieder des Servers, die dem Kanal beitreten dürfen, sehen ein Bild deines Bildschirms, jede Minute ein neues."
+        | "Members of the server who may join the channel see a picture of your screen, a new one every minute.";
+    live_preview_visible = "Vorschau sichtbar für Mitglieder"
+        | "Preview visible to members";
+    live_sound_volume = "Lautstärke"
+        | "Volume";
+    live_sound_volume_one = "Lautstärke dieses Lives"
+        | "Volume of this Live";
+    live_sound_off = "Ton aus"
+        | "Sound off";
+    live_sound_on = "Ton wieder einschalten"
+        | "Turn the sound back on";
+    live_sound_all_muted = "Der Live-Ton ist für alle Lives stummgeschaltet."
+        | "Live audio is muted for all Lives.";
+    live_sound_all_on = "Live-Ton für alle Lives wieder einschalten"
+        | "Unmute Live audio for all Lives";
+    view_label = "Ton und Bild"
+        | "Sound and picture";
+    view_options = "Bildoptionen"
+        | "Picture options";
+    view_quality = "Bildqualität"
         | "Picture quality";
     view_auto = "Wie gesendet"
         | "As sent";
@@ -117,6 +159,12 @@ crate::strings! {
         | "Smooth";
     view_smooth_hint = "Bei schwacher Verbindung sinkt zuerst die Auflösung."
         | "On a weak connection the resolution drops first.";
+    stats_label = "Technische Angaben"
+        | "Technical details";
+    stats_hint = "Auflösung, Bildrate, Codec und Bitrate auf allen großen Bildern."
+        | "Resolution, frame rate, codec and bitrate on every large picture.";
+    stats_measuring = "Wird gemessen …"
+        | "Measuring…";
     hold_to_talk_hold = "Zum Sprechen gedrückt halten"
         | "Hold to talk";
     hold_to_talk_talking = "Du sprichst"
@@ -283,10 +331,6 @@ crate::strings! {
         | "Preview: voice channels can’t be joined.";
     room_test_microphone = "Mikrofon testen"
         | "Test microphone";
-    room_ask_company = "Fehlt noch jemand?"
-        | "Anyone missing?";
-    room_invite = "Einladen"
-        | "Invite";
     ring_open = "Leute holen"
         | "Call people in";
     ring_search = "Mitglied"
@@ -347,10 +391,26 @@ crate::strings! {
         | "Full screen (or double-click)";
     tile_exit_fullscreen = "Vollbild beenden"
         | "Exit full screen";
+    tile_zoom_reset = "Ganze Ansicht" | "Whole picture";
     tile_mute_live_sound = "Live-Ton stummschalten"
         | "Mute Live audio";
     tile_unmute_live_sound = "Live-Ton wieder einschalten"
         | "Unmute Live audio";
+    /// Why a Live stutters, on its picture (GEL-226), and what helps.
+    slow_encoder = "Die Videokodierung deiner Hardware ist ausgefallen"
+        | "Your hardware’s video encoding has failed";
+    slow_cpu = "Dein Gerät kommt nicht mit"
+        | "Your device can’t keep up";
+    slow_upload = "Deine Leitung bremst das Live"
+        | "Your connection is slowing the Live down";
+    slow_download = "Deine Verbindung bremst das Bild"
+        | "Your connection is slowing the picture down";
+    slow_lower_quality = "Qualität senken"
+        | "Lower the quality";
+    slow_smooth = "Flüssig statt scharf"
+        | "Smooth instead of sharp";
+    slow_smooth_view = "Bildqualität: Flüssig"
+        | "Picture quality: Smooth";
     tile_live_sound_volume = "Live-Ton-Lautstärke"
         | "Live audio volume";
     error_failed = "Die Sprachverbindung ist fehlgeschlagen."
@@ -395,8 +455,6 @@ crate::strings! {
         | "The camera isn’t available.";
     video_screen_failed = "Die Bildschirmaufnahme konnte nicht gestartet werden."
         | "Screen capture could not be started.";
-    video_rejoin_to_go_live = "Betritt den Sprachkanal neu, um live zu gehen."
-        | "Rejoin the voice channel to go live.";
     mic_processor_fallback = "Der Rauschfilter ist ausgefallen; die Filter des Browsers springen ein. Über den Pfeil am Mikrofon kannst du es erneut versuchen."
         | "The noise filter stopped working; your browser’s filters stand in. Try again from the arrow next to the microphone.";
     mic_processor_failed_before_switch = "Der Rauschfilter ist beim Mikrofonwechsel ausgefallen; die Filter des Browsers springen ein. Über den Pfeil am Mikrofon kannst du es erneut versuchen."
@@ -447,12 +505,16 @@ crate::strings! {
         | "Your stream sends the sound of every application except Gelabber.";
     controls_mute_shortcut = "Strg+Umschalt+M" | "Ctrl+Shift+M";
     controls_deafen_shortcut = "Strg+Umschalt+D" | "Ctrl+Shift+D";
+    controls_live_shortcut = "Strg+Umschalt+L" | "Ctrl+Shift+L";
     mic_blocked_system = "Kein Zugriff auf das Mikrofon. Erlaube ihn in den Systemeinstellungen."
         | "No access to the microphone. Allow it in your system settings.";
-    live_sound_all_apps = "Ton aller Anwendungen außer Gelabber"
-        | "Sound of every application except Gelabber";
-    live_sound_choose_app = "Anwendung für den Ton wählen …"
-        | "Choose an application for the sound…";
+    // Under "Ton von: …" in the Live menus (GEL-230).
+    live_sound_of_window = "Die Anwendung des geteilten Fensters."
+        | "The application of the shared window.";
+    live_sound_source_unnamed = "Das System nennt keine Anwendung zu dieser Quelle. Es gilt deine gespeicherte Auswahl."
+        | "The system names no application for this source. Your saved choice applies.";
+    live_sound_window_decides = "Teilst du ein Fenster, gilt dessen Anwendung, wenn Gelabber sie erkennt."
+        | "If you share a window, its application applies when Gelabber recognizes it.";
     members_show = "Mitgliederliste einblenden" | "Show member list";
     members_hide = "Mitgliederliste ausblenden" | "Hide member list";
     // The chat of the voice channel (GEL-211, web `chat.*`; its title
@@ -548,6 +610,32 @@ pub fn room_view_menu(view: &str) -> String {
         Locale::De => format!("Ansicht: {view}"),
         Locale::En => format!("View: {view}"),
     }
+}
+
+/// What the own Live sends: "Sendet 1280×720 · 30 fps".
+pub fn live_sending(picture: &str) -> String {
+    match get() {
+        Locale::De => format!("Sendet {picture}"),
+        Locale::En => format!("Sending {picture}"),
+    }
+}
+
+/// [`live_sending`] while nobody watches.
+pub fn live_sending_to_nobody(picture: &str) -> String {
+    match get() {
+        Locale::De => format!("Sendet {picture} · niemand empfängt es"),
+        Locale::En => format!("Sending {picture} · nobody receives it"),
+    }
+}
+
+/// A frame rate on a picture: "30 fps" in both languages.
+pub fn stats_fps(fps: u32) -> String {
+    format!("{fps} fps")
+}
+
+/// The line on a picture for a screen reader: "Technische Angaben: …".
+pub fn stats_line(figures: &str) -> String {
+    format!("{}: {figures}", stats_label())
 }
 
 /// "{percent} %".
@@ -1061,11 +1149,28 @@ pub fn notice_sound_silent(name: &str) -> String {
     }
 }
 
-/// "Ton von „{app}“": the Live's sound comes from one application.
+/// "Ton von: {app}": whose sound the Live sends, "Alle Anwendungen außer
+/// Gelabber" included.
 pub fn live_sound_from(app: &str) -> String {
     match get() {
-        Locale::De => format!("Ton von „{app}“"),
-        Locale::En => format!("Sound from “{app}”"),
+        Locale::De => format!("Ton von: {app}"),
+        Locale::En => format!("Sound from: {app}"),
+    }
+}
+
+/// "Das Gerät von {name} kommt nicht mit": on their Live (GEL-226).
+pub fn slow_owner_cpu(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Das Gerät von {name} kommt nicht mit"),
+        Locale::En => format!("{name}’s device can’t keep up"),
+    }
+}
+
+/// "Die Leitung von {name} bremst das Live": on their Live (GEL-226).
+pub fn slow_owner_upload(name: &str) -> String {
+    match get() {
+        Locale::De => format!("Die Leitung von {name} bremst das Live"),
+        Locale::En => format!("{name}’s connection is slowing the Live down"),
     }
 }
 

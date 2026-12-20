@@ -265,6 +265,7 @@ function FloatingBox({
           key={live.owner}
           stream={live.stream}
           label={t("room.liveTile", { name })}
+          picture={{ userId: live.owner, kind: "s" }}
           screen
           // The bar says whose Live it is.
           caption={false}
@@ -274,6 +275,7 @@ function FloatingBox({
             watching: true,
             toggle: () => toggleSourceWatch(live.owner, "s"),
             owner: live.owner,
+            ownerName: name,
           }}
         />
         <span role="status" className="sr-only">

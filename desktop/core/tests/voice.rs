@@ -1194,6 +1194,25 @@ async fn voices_with_places(server: &Server, mic_id: &str, speakers_id: &str) {
     two.set_volume(0.0).unwrap();
     let (centre, _) = balance_when("a voice in the centre", 1.0).await;
 
+    // A fade turns down one stream alone (GEL-215), also one above 100 %,
+    // whose gain all of them share.
+    one.set_fade(0.25).unwrap();
+    let (faded, _) = balance_when("a voice turned down", 1.0).await;
+    assert!(
+        (faded / centre / 0.25 - 1.0).abs() < 0.1,
+        "a quarter of it: {centre}, {faded}"
+    );
+    one.set_fade(1.0).unwrap();
+    two.set_volume(2.0).unwrap();
+    two.set_fade(0.0).unwrap();
+    let (beside, _) = balance_when("a voice beside one turned off", 1.0).await;
+    assert!(
+        (beside / centre - 1.0).abs() < 0.1,
+        "which leaves the other one alone: {centre}, {beside}"
+    );
+    two.set_volume(0.0).unwrap();
+    two.set_fade(1.0).unwrap();
+
     engine.configure_audio(&json!({"spatial": true})).unwrap();
     one.set_pan(-0.6).unwrap();
     two.set_pan(0.6).unwrap();
@@ -1277,6 +1296,14 @@ fn application_sound_is_read_inside_pipewires_buffer() {
     run_host_test("pipewire_chunk_test", "reading PipeWire's buffers");
 }
 
+/// Whose window was picked for a Live (GEL-230): desktop/native/tests/
+/// window_program_test.cc matches titles with made-up windows and programs,
+/// on every platform. Nothing is named unless one program is meant.
+#[test]
+fn a_picked_window_names_its_program_only_without_doubt() {
+    run_host_test("window_program_test", "the program of a picked window");
+}
+
 /// Playback above 100 % on generated mixes: desktop/native/tests/
 /// playout_limiter_test.cc runs the playout limiter without a sound card,
 /// on every platform.
@@ -1291,6 +1318,14 @@ fn the_playout_limiter_keeps_a_boost_below_full_scale() {
 #[test]
 fn a_voice_glides_to_its_place_without_a_jump() {
     run_host_test("voice_pan_test", "a voice's place");
+}
+
+/// A Live turned down while someone speaks (GEL-215) on generated blocks:
+/// desktop/native/tests/voice_fade_test.cc runs the untouched full gain and
+/// the ramp to a new one without a sound card, on every platform.
+#[test]
+fn a_stream_fades_without_a_jump() {
+    run_host_test("voice_fade_test", "a stream's fade");
 }
 
 /// Input sensitivity (GEL-27) on generated blocks: desktop/native/tests/

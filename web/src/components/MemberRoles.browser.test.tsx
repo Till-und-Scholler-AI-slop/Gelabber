@@ -43,6 +43,8 @@ const NAMES = [
 function server(count: number): ServerDetail {
   return {
     default_notify_level: "all",
+    afk_channel_id: null,
+    afk_timeout_s: 900,
     id: "s1",
     name: "Wohnzimmer",
     owner_id: "lena",

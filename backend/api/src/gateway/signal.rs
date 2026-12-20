@@ -8,7 +8,9 @@ use uuid::Uuid;
 
 use super::hub::ConnId;
 use super::leases::{ROOM_SEATS, SeatChange, StatusChange};
-use super::protocol::{ClientFrame, ModeratorFlag, ServerFrame, SigEvent, SigKind, TrackKind};
+use super::protocol::{
+    ClientFrame, LiveLimit, ModeratorFlag, ServerFrame, SigEvent, SigKind, TrackKind,
+};
 use crate::auth::user::User;
 use crate::error::ApiError;
 use crate::servers::channel::{Channel, ChannelKind};
@@ -37,6 +39,8 @@ struct Call<'a> {
     take_over: bool,
     /// The seat of the room view to take (GEL-205).
     seat: Option<u8>,
+    /// What limits the own Live (GEL-226).
+    limit: Option<LiveLimit>,
     out: &'a mut Out,
 }
 
@@ -57,6 +61,7 @@ pub async fn handle(
         o,
         x,
         seat,
+        r,
     } = frame
     else {
         return send_err(out, "bad_request", None, None).await;
@@ -78,6 +83,7 @@ pub async fn handle(
         owner: o,
         take_over: x,
         seat,
+        limit: r,
         out,
     };
     if let Err(err) = membership::lock_server_conn(call.db, server_id, false).await {
@@ -91,6 +97,7 @@ pub async fn handle(
         SigKind::R | SigKind::Sm | SigKind::Sd => bad(&mut call).await,
         SigKind::W => watch(&mut call).await,
         SigKind::Seat => take_seat(&mut call).await,
+        SigKind::Q => limit_live(&mut call).await,
     }
 }
 
@@ -298,6 +305,28 @@ async fn watch(call: &mut Call<'_>) -> Result<(), ApiError> {
             call.channel_id,
             owner,
             on,
+        )
+        .await?;
+    if !ok {
+        return bad(call).await;
+    }
+    Ok(())
+}
+
+/// What limits the own Live (GEL-226): only from the seat that is live.
+async fn limit_live(call: &mut Call<'_>) -> Result<(), ApiError> {
+    if require_room(call).await?.is_none() {
+        return Ok(());
+    }
+    let ok = call
+        .state
+        .gateway
+        .set_live_limit(
+            call.conn,
+            call.user.id,
+            call.server_id,
+            call.channel_id,
+            call.limit,
         )
         .await?;
     if !ok {

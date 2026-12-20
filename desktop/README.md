@@ -22,6 +22,7 @@ client dropped its Tauri code.
 | `native/scripts/` | Reproducible libwebrtc builds (Linux, Windows), the check whether the `libwebrtc-packages` release holds a package (`libwebrtc-stored.sh`) and the fetch of a stored package against its listed SHA-256 (`libwebrtc-fetch.sh` for Linux, `libwebrtc-fetch.ps1` for Windows, used by `desktop-native.yml` and `e2e-extended.yml`); a test desktop session with a ScreenCast portal |
 | `native/patches/` | Patches applied to libwebrtc; `libmediasoupclient/` to libmediasoupclient |
 | `native/tests/app_audio_mix_test.cc` | The source-audio mix against simulated sound cards whose clocks are off; plain C++, built and run by `core/tests/voice.rs` with the host's compiler |
+| `native/tests/window_program_test.cc` | Which program a window picked for a Live belongs to (`native/src/window_program.h`, GEL-230), on made-up titles and processes: named only without doubt; plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/pipewire_chunk_test.cc` | Application sound on Linux stays inside PipeWire's buffer whatever offset and size a chunk carries; plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/playout_limiter_test.cc` | The playout limiter for volumes above 100 % on generated mixes; plain C++, built and run by `core/tests/voice.rs` like the mix test |
 | `native/tests/signal_level_test.cc` | The capture's level in dB of full scale (`native/src/signal_level.h`, `inputDb` of `gm_audio_levels`), which the app holds against -80 dBFS for the notice of a microphone that sends no sound (GEL-169): a signal at -69 dBFS stays above it, zeros, a constant offset and a converter's last bit below; plain C++, built and run by `core/tests/voice.rs` like the mix test |
@@ -519,6 +520,10 @@ and the installed uninstaller (`authenticode.ps1 verify`).
   picker (`IGraphicsCaptureItemInterop::CreateForMonitor`), for CI, where
   nobody could pick; a page cannot set it. The picker itself (owner
   window, cancel, a window closed while shared) is only tested by hand.
+  It gives a title and no window handle, so the core compares the title
+  with the visible windows and names the program in the source's state
+  (`app`) only when all windows of that title belong to one
+  (`native/src/window_program.h`); the other titles stay in the core.
 - Camera: libwebrtc's video capture module (V4L2 on Linux, DirectShow on
   Windows) at the closest format to the requested profile. CI runners have
   no camera, so only the "no camera" path is tested there.
@@ -627,6 +632,14 @@ and the installed uninstaller (`authenticode.ps1 verify`).
   app's own sounds have no place. With the switch off, or an output with
   one channel, the mixer passes every voice on unchanged.
   `core/tests/voice.rs` measures both sides of the speakers.
+- "Live-Ton absenken, wenn jemand spricht" (GEL-215): while a voice this
+  person hears is speaking, the Lives go down by 6, 12 or 18 dB, 95 % of the
+  way in 50 ms, and come back in 600 ms (`duck_step` in `call/src/logic.rs`,
+  the web's `duckStep`). The call looks every 250 ms who speaks. The fade
+  goes through `gm_consumer_set_fade` (`native/src/voice_fade.h`, in the
+  mixer before the mix) and not through the volume: a volume above 100 %
+  plays through a gain that all streams share, and each step would be heard
+  in the voices.
 - Voice messages and audio files (GEL-309, `call/src/voice_message.rs`): a
   recording is the microphone test with a sink
   (`gm_audio_monitor`), so it has the devices and the voice processing of
@@ -722,7 +735,9 @@ and the installed uninstaller (`authenticode.ps1 verify`).
   up, and dropped when the process ends. A binary with no process playing
   yet is a live source with no streams, as on Linux. The list comes from
   the audio sessions of the active playback devices
-  (`IAudioSessionManager2`), without Gelabber's tree and the system sounds;
+  (`IAudioSessionManager2`), without Gelabber's tree and the system sounds,
+  and without a process that started Gelabber (Explorer, a browser that
+  opened a link): its tree has the call's playout in it;
   programs on one binary are one entry, named by the session's display name
   or else the binary's file description. Windows has no virtual devices
   that play applications on, so nothing like PipeWire's loopback streams

@@ -16,6 +16,11 @@ crate::strings! {
         | "No friends yet. Send a request by username, friend code or from someone’s profile.";
     list_load_failed = "Die Freundesliste konnte nicht geladen werden."
         | "Couldn’t load your friends.";
+    active_title = "Gerade aktiv" | "Active now";
+    active_all = "Alle anzeigen" | "Show all";
+    active_fewer = "Weniger anzeigen" | "Show fewer";
+    active_to_call = "Zum Anruf" | "Go to call";
+    active_ended = "Beendet" | "Ended";
     status_online = "Online" | "Online";
     status_idle = "Abwesend" | "Away";
     pending_empty = "Keine offenen Anfragen." | "No open requests.";

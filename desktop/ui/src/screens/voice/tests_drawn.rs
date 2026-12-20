@@ -6,7 +6,7 @@ use egui::{Rect, Ui, pos2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, HarnessBuilder};
 use gelabber_call::{Call, CallState, CallStatus, LiveSound, MicStatus, Participant, VideoKey};
-use gelabber_client::{Client, Permission};
+use gelabber_client::Client;
 
 use super::{JONAS, LENA, SERVER, SOFA};
 use crate::app::{AppCtx, Nav, Session};
@@ -183,7 +183,7 @@ fn key_event(logical: egui::Key, physical: Option<egui::Key>, pressed: bool) -> 
 }
 
 /// `code` and its label as the settings store them, the call following.
-fn push_to_talk_key(ctx: &egui::Context, call: &Call, code: &str, label: &str) {
+pub(super) fn push_to_talk_key(ctx: &egui::Context, call: &Call, code: &str, label: &str) {
     prefs::update(ctx, |p| {
         p.voice_input = "ptt".into();
         p.ptt_key = code.into();
@@ -413,7 +413,7 @@ fn person(id: uuid::Uuid, name: &str, me: bool) -> Person {
     }
 }
 
-fn picture(user: uuid::Uuid, kind: Kind, label: &str, own: bool) -> Picture {
+pub(super) fn picture(user: uuid::Uuid, kind: Kind, label: &str, own: bool) -> Picture {
     Picture {
         id: PicId { user, kind },
         key: Some(match kind {
@@ -1145,56 +1145,6 @@ fn an_open_popover_takes_the_esc_before_kino() {
     h.key_press(egui::Key::Escape);
     h.run_steps(4);
     assert!(!stage::kino(&h.ctx), "the next Esc leaves Kino");
-}
-
-#[test]
-fn only_a_room_nobody_else_is_in_asks_for_company() {
-    let draw = |channel| {
-        let room = crate::screens::voice::session::build(
-            &super::state(),
-            &CallState::default(),
-            SERVER,
-            channel,
-        )
-        .expect("room");
-        let (client, call) = offline();
-        let mut h = harness(client, call, move |ui, app| {
-            crate::screens::voice::page::room_content(ui, app, &room, 288.0, 52.0, 992.0);
-        });
-        h.run_steps(4);
-        h
-    };
-    // Kino is empty: under the way in, "Einladen".
-    let empty = draw(super::KINO);
-    empty.get_by_label("Beitreten");
-    empty.get_by_label("Einladen");
-    // Jonas and Mira are on the Sofa: the room has its company.
-    let busy = draw(SOFA);
-    busy.get_by_label("Beitreten");
-    assert!(busy.query_by_label("Einladen").is_none());
-}
-
-/// GEL-327: a member without `create_invites` is not asked for company
-/// under an empty room.
-#[test]
-fn an_empty_room_asks_company_only_of_those_who_may_invite() {
-    let mut s = super::state();
-    for server in &mut s.servers {
-        server
-            .permissions
-            .retain(|p| *p != Permission::CreateInvites);
-    }
-    let room =
-        crate::screens::voice::session::build(&s, &CallState::default(), SERVER, super::KINO)
-            .expect("room");
-    let (client, call) = offline();
-    let mut h = harness(client, call, move |ui, app| {
-        crate::screens::voice::page::room_content(ui, app, &room, 288.0, 52.0, 992.0);
-    });
-    h.run_steps(4);
-    h.get_by_label("Beitreten");
-    assert!(h.query_by_label("Einladen").is_none());
-    assert!(h.query_by_label("Fehlt noch jemand?").is_none());
 }
 
 /// GEL-114: beside "Beitreten" the microphone and headset to join with,
@@ -2167,12 +2117,48 @@ fn the_own_live_button_lists_who_watches() {
     h.get_by_label("Im Kanal, schaut nicht zu");
     h.get_by_label("Mira");
     h.get_by_label("Ton mitsenden");
-    h.get_by_label("Live beenden").click();
+    // The bar's own button of that name lies below the list.
+    h.query_all_by_label("Live beenden")
+        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .expect("the list's entry")
+        .click();
     h.run_steps(4);
     assert!(h.query_by_label("Dein Live in Sofa").is_none());
 }
 
-/// GEL-32: a watched Live's gear opens "Bildqualität" with the three
+/// GEL-212: a running Live's list offers another source and closes with the
+/// press; while the first picker is still open there is none to replace.
+#[test]
+fn the_own_live_button_switches_the_source() {
+    use crate::screens::voice::session;
+    let mut state = super::joined();
+    state.live = true;
+    let mut s = super::state();
+    s.live.insert(SERVER, [(SOFA, vec![LENA])].into());
+    let room = session::build(&s, &state, SERVER, SOFA).expect("room");
+    let (client, call) = offline();
+    call.set_state(state.clone());
+    let mut h = harness(client, call.clone(), bar);
+    h.ctx
+        .data_mut(|d| d.insert_temp(call_bar::test_room_id(), room));
+    h.run_steps(4);
+    h.get_by_label("Live gehen").click();
+    h.run_steps(4);
+    h.get_by_label("Dein Live in Sofa");
+    assert!(h.query_by_label("Quelle wechseln").is_none());
+
+    let own = state.participants.iter_mut().find(|p| p.user == LENA);
+    own.expect("the own tile").live = Some(VideoKey::live(LENA));
+    call.set_state(state);
+    h.run_steps(2);
+    h.get_by_label("Quelle wechseln").click();
+    h.run_steps(4);
+    assert_eq!(call.source_switches(), 1);
+    assert!(call.state().live, "the Live goes on");
+    assert!(h.query_by_label("Dein Live in Sofa").is_none(), "closed");
+}
+
+/// GEL-32: a watched Live's gear opens a menu with "Bildqualität", the three
 /// choices, the current one checked; a choice comes back once and closes it.
 #[test]
 fn a_watched_live_offers_its_picture_quality() {
@@ -2210,7 +2196,7 @@ fn a_watched_live_offers_its_picture_quality() {
         }
     });
     h.run_steps(6);
-    h.get_by_label("Bildqualität").click();
+    h.get_by_label("Ton und Bild").click();
     h.run_steps(6);
     let radios: Vec<(String, bool)> = h
         .query_all_by_role(egui::accesskit::Role::MenuItemRadio)
@@ -2264,7 +2250,7 @@ fn only_a_watched_live_of_someone_else_has_picture_quality() {
             );
         });
         h.run_steps(6);
-        assert!(h.query_by_label("Bildqualität").is_none());
+        assert!(h.query_by_label("Ton und Bild").is_none());
     }
 }
 

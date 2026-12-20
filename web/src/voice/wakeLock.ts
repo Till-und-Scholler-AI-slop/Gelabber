@@ -101,17 +101,18 @@ export type PlayingHandlers = {
  * from someone else; the own camera or Live is a preview and keeps nothing
  * awake. A stream that still waits for its first frame, or one the browser
  * would not start (autoplay blocked), shows nobody a moving picture: the
- * desktop app's tile counts from its first drawn frame too. Returns the
- * handlers the element needs for this. */
+ * desktop app's tile counts from its first drawn frame too. `target`: the
+ * window it plays in, if not the app's. Returns the handlers the element needs for this. */
 export function usePictureWakeLock(
   stream: MediaStream | null,
   received: boolean,
+  target?: Window,
 ): PlayingHandlers {
   const [playing, setPlaying] = useState<MediaStream | null>(null);
   const plays = received && stream !== null && playing === stream;
   useEffect(
-    () => (plays ? keepScreenAwake(window, "picture") : undefined),
-    [plays],
+    () => (plays ? keepScreenAwake(target ?? window, "picture") : undefined),
+    [plays, target],
   );
   return useMemo(() => {
     const stopped = () => setPlaying(null);

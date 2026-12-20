@@ -5,7 +5,7 @@
 //! native media core reports devices.
 
 use egui::{Color32, Id, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Widget, pos2, vec2};
-use gelabber_call::logic::{PreferredCodec, VideoChoice};
+use gelabber_call::logic::{DuckingStrength, PreferredCodec, VideoChoice};
 use gelabber_call::{CameraPreview, MicTestUse, Sound, SoundGroup, SoundGroups};
 use gelabber_i18n::{Locale, Text, settings as texts, voice_settings as voice_texts};
 
@@ -13,7 +13,7 @@ use super::controls;
 use super::prefs::{self, Prefs};
 use crate::app::AppCtx;
 use crate::icons::Icon;
-use crate::screens::voice::camera_preview;
+use crate::screens::voice::{camera_preview, sound_app};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::{Button, Switch, eased};
@@ -412,21 +412,6 @@ pub(super) fn button(ui: &mut Ui, label: &str, ghost: bool, disabled: bool) -> b
 
 fn button_width(ui: &Ui, label: &str) -> f32 {
     Block::single(ui, label, text::UI, Color32::WHITE).width() + 2.0 * 12.0 + 2.0
-}
-
-/// A field with its small label above (`.media-field`).
-fn labelled_select(
-    ui: &mut Ui,
-    id: &str,
-    label: &str,
-    options: &[(String, String)],
-    value: &mut String,
-) -> bool {
-    let theme = Theme::of(ui.ctx());
-    let c = &theme.c;
-    controls::paint(ui, ui.cursor().min, label, HINT, c.subtle);
-    ui.add_space(16.8 + 4.0);
-    controls::select(ui, id.to_owned(), options, value)
 }
 
 /// Where `db` sits on the input sensitivity's meter and slider, 0..1.
@@ -863,6 +848,46 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
                 texts::media_output_mute_live_sound(),
                 &mut p.source_audio_muted,
                 false,
+            );
+        });
+        setting_row(ui, texts::media_output_ducking(), false, |ui| {
+            let on = &mut p.live_ducking;
+            let name = texts::media_output_ducking();
+            let hint = texts::media_output_ducking_hint();
+            let switch = switch_line(ui, "live-ducking", hint, on, false);
+            switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, *on, name));
+            gap(ui);
+            let off = !p.live_ducking;
+            let strengths = [
+                texts::media_output_ducking_light(),
+                texts::media_output_ducking_medium(),
+                texts::media_output_ducking_strong(),
+            ];
+            let chosen = DuckingStrength::ALL
+                .iter()
+                .position(|strength| *strength == p.live_ducking_strength);
+            let picked = ui
+                .add_enabled_ui(!off, |ui| {
+                    controls::chips(
+                        ui,
+                        "live-ducking-strength",
+                        &strengths,
+                        chosen.unwrap_or_default(),
+                        36.0,
+                        None,
+                    )
+                })
+                .inner;
+            if let Some(i) = picked {
+                p.live_ducking_strength = DuckingStrength::ALL[i];
+            }
+            gap(ui);
+            toggle(
+                ui,
+                "live-ducking-own",
+                texts::media_output_ducking_own(),
+                &mut p.live_ducking_own,
+                off,
             );
         });
         setting_row(ui, texts::media_output_spatial(), false, |ui| {
@@ -1473,11 +1498,49 @@ fn summary(id: &str) -> String {
     format!("{res} · {f} FPS")
 }
 
-/// `StreamProfileFields`: resolution and frame rate side by side.
-fn profile_fields(ui: &mut Ui, name: &str, value: &mut String, screen: bool) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fields {
+    Columns,
+    Rows,
+}
+
+/// "Qualität" in the Live menu: the fields of
+/// Settings → Video → Live, and under them when a running Live takes the
+/// choice later.
+pub(crate) fn live_quality(ui: &mut Ui, call: &gelabber_call::Call, p: &mut Prefs) {
+    profile_fields(
+        ui,
+        "live-menu-profile",
+        &mut p.screen_profile,
+        true,
+        Fields::Rows,
+    );
+    live_quality_waits(ui, call, "gelabber-live-menu-waits");
+}
+
+fn live_quality_waits(ui: &mut Ui, call: &gelabber_call::Call, id: &'static str) {
+    if call.with_state(|s| s.live && s.live_quality_waits) {
+        let words = texts::media_live_quality_waits();
+        let muted = Theme::of(ui.ctx()).c.muted;
+        let width = ui.available_width();
+        gap(ui);
+        controls::read_paragraph(ui, id, egui::Role::Status, words, HINT, muted, width);
+    }
+}
+
+fn profile_fields(
+    ui: &mut Ui,
+    name: &str,
+    value: &mut String,
+    screen: bool,
+    fields: Fields,
+) -> bool {
     let (auto, h, f) = profile(value);
     let height = if auto && screen { 1080 } else { h };
     let width = ui.available_width();
+    const SELECT_HEIGHT: f32 = 37.0;
+    const LABELLED_HEIGHT: f32 = SELECT_HEIGHT + 16.8 + 4.0;
+    const ROW_FIELD: f32 = 172.0;
     let half = (width - 12.0) / 2.0;
     let top = ui.cursor().min;
     let mut res = if auto {
@@ -1527,10 +1590,20 @@ fn profile_fields(ui: &mut Ui, name: &str, value: &mut String, screen: bool) -> 
     .into_iter()
     .enumerate()
     {
-        let rect = Rect::from_min_size(
-            pos2(top.x + i as f32 * (half + 12.0), top.y),
-            vec2(half, 57.8),
-        );
+        let nth = i as f32;
+        let rect = match fields {
+            Fields::Columns => Rect::from_min_size(
+                pos2(top.x + nth * (half + 12.0), top.y),
+                vec2(half, LABELLED_HEIGHT),
+            ),
+            Fields::Rows => Rect::from_min_size(
+                pos2(
+                    top.x + width - ROW_FIELD,
+                    top.y + nth * (SELECT_HEIGHT + 6.0),
+                ),
+                vec2(ROW_FIELD, SELECT_HEIGHT),
+            ),
+        };
         let mut child = ui.new_child(
             UiBuilder::new()
                 .max_rect(rect)
@@ -1538,11 +1611,27 @@ fn profile_fields(ui: &mut Ui, name: &str, value: &mut String, screen: bool) -> 
         );
         child.spacing_mut().item_spacing = egui::Vec2::ZERO;
         let slot = if i == 0 { &mut res } else { &mut fps };
-        if labelled_select(&mut child, &format!("{name}-{i}"), label, opts, slot) {
-            changed = true;
+        match fields {
+            Fields::Columns => {
+                let subtle = Theme::of(ui.ctx()).c.subtle;
+                controls::paint(&child, child.cursor().min, label, HINT, subtle);
+                child.add_space(LABELLED_HEIGHT - SELECT_HEIGHT);
+            }
+            Fields::Rows => {
+                let muted = Theme::of(ui.ctx()).c.muted;
+                let block = Block::single(ui, label, HINT, muted);
+                let at = pos2(top.x, rect.center().y - block.height() / 2.0);
+                block.paint(ui.painter(), at);
+            }
         }
+        let id = format!("{name}-{i}");
+        changed |= controls::select_named(&mut child, id, Some(label), opts, slot);
     }
-    ui.allocate_exact_size(vec2(width, 57.8), Sense::hover());
+    let used = match fields {
+        Fields::Columns => LABELLED_HEIGHT,
+        Fields::Rows => 2.0 * SELECT_HEIGHT + 6.0,
+    };
+    ui.allocate_exact_size(vec2(width, used), Sense::hover());
     if changed {
         let next = if res == "auto" {
             "balanced".to_owned()
@@ -1637,7 +1726,8 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             switch_line(ui, "camera-preview", why, &mut p.camera_preview, false);
         });
         setting_row(ui, texts::media_quality_label(), true, |ui| {
-            profile_fields(ui, "camera-stream-profile", &mut p.camera_profile, false);
+            let value = &mut p.camera_profile;
+            profile_fields(ui, "camera-stream-profile", value, false, Fields::Columns);
         });
         ui.add_space(20.0);
 
@@ -1647,9 +1737,11 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             Some(&summary(&p.screen_profile)),
         );
         setting_row(ui, texts::media_quality_label(), false, |ui| {
-            profile_fields(ui, "screen-stream-profile", &mut p.screen_profile, true);
+            let value = &mut p.screen_profile;
+            profile_fields(ui, "screen-stream-profile", value, true, Fields::Columns);
             gap(ui);
             hint(ui, texts::media_live_quality_hint());
+            live_quality_waits(ui, app.call, "gelabber-live-quality-waits");
         });
         // "Text scharf halten" (GEL-26); the same switch sits in the Live menu.
         setting_row(ui, texts::media_live_keep_sharp(), false, |ui| {
@@ -1662,6 +1754,13 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             if switch_line(ui, "screen-keep-sharp", hint, &mut sharp, false).changed() {
                 p.screen_mode = if sharp { "sharp" } else { "smooth" }.into();
             }
+        });
+        setting_row(ui, texts::media_live_auto_watch(), false, |ui| {
+            let name = texts::media_live_auto_watch();
+            let on = &mut p.auto_watch_lives;
+            let hint = texts::media_live_auto_watch_hint();
+            let switch = switch_line(ui, "auto-watch-lives", hint, on, false);
+            switch.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, *on, name));
         });
         setting_row(ui, texts::media_live_share_sound(), false, |ui| {
             // `sharesSourceAudio` where "every application" leaves Gelabber
@@ -1682,24 +1781,8 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         // `SourceAudioApp`: whose sound a Live carries; a saved application
         // that is quiet now stays selectable.
         setting_row(ui, texts::media_live_sound_from(), true, |ui| {
-            let apps = &listed.apps;
             let saved = &p.source_audio_app;
-            let listed_id = |id: &str| apps.iter().any(|a| a.id == id);
-            // Apps before v0.6 saved the name as the id; the list shows the app.
-            let mut chosen = if listed_id(saved) {
-                saved.clone()
-            } else {
-                apps.iter()
-                    .find(|a| &a.label == saved)
-                    .map_or_else(|| saved.clone(), |a| a.id.clone())
-            };
-            let quiet = (!chosen.is_empty() && !listed_id(&chosen))
-                .then(|| (chosen.clone(), texts::media_live_sound_quiet(&chosen)));
-            let options: Vec<(String, String)> =
-                std::iter::once((String::new(), texts::media_live_sound_all_apps().to_owned()))
-                    .chain(quiet)
-                    .chain(apps.iter().map(|a| (a.id.clone(), a.label.clone())))
-                    .collect();
+            let (options, mut chosen) = sound_app::options(&listed.apps, saved, saved);
             let was_open = controls::select_open(ui.ctx(), "source-audio-app");
             if controls::select(ui, "source-audio-app", &options, &mut chosen) {
                 p.source_audio_app = chosen;

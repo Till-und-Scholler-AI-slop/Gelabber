@@ -668,6 +668,17 @@ pub fn select(
     options: &[(String, String)],
     value: &mut String,
 ) -> bool {
+    select_named(ui, id, None, options, value)
+}
+
+/// [`select`] that tells screen readers its `name` and what is chosen.
+pub fn select_named(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug + Clone,
+    name: Option<&str>,
+    options: &[(String, String)],
+    value: &mut String,
+) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
     let width = ui.available_width();
@@ -697,6 +708,13 @@ pub fn select(
         .or(options.first())
         .map(|(_, l)| l.as_str())
         .unwrap_or("");
+    if let Some(name) = name {
+        response.widget_info(|| {
+            let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, name);
+            info.current_text_value = Some(label.to_owned());
+            info
+        });
+    }
     let block = Block::single(ui, label, text::BODY, c.text);
     let clip = Rect::from_min_max(rect.min, pos2(rect.right() - 34.0, rect.bottom()));
     block.paint(
@@ -715,19 +733,7 @@ pub fn select(
     }
     let mut changed = false;
     if open {
-        let shown = Popover::new(("select", open_id), rect)
-            .min_width(width)
-            .select_list()
-            .show(ui.ctx(), |ui| {
-                let mut pick = None;
-                for (k, l) in options {
-                    if option_row(ui, l, k == value).clicked() {
-                        pick = Some(k.clone());
-                    }
-                }
-                pick
-            });
-        match shown {
+        match select_list(ui.ctx(), open_id, rect, options, value) {
             Some(Some(k)) => {
                 if *value != k {
                     *value = k;
@@ -741,6 +747,29 @@ pub fn select(
     }
     ui.data_mut(|d| d.insert_temp(open_id, open));
     changed
+}
+
+/// The open list of a [`select`] at `field`: `None` once it should close,
+/// `Some(Some(_))` with the option pressed.
+pub fn select_list(
+    ctx: &egui::Context,
+    id: Id,
+    field: Rect,
+    options: &[(String, String)],
+    value: &str,
+) -> Option<Option<String>> {
+    Popover::new(("select", id), field)
+        .min_width(field.width())
+        .select_list()
+        .show(ctx, |ui| {
+            let mut pick = None;
+            for (k, l) in options {
+                if option_row(ui, l, k == value).clicked() {
+                    pick = Some(k.clone());
+                }
+            }
+            pick
+        })
 }
 
 fn option_row(ui: &mut Ui, label: &str, selected: bool) -> Response {

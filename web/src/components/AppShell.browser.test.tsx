@@ -22,6 +22,7 @@ vi.mock("../ws/useGateway.ts", async (importOriginal) => ({
 import "../index.css";
 import { useSession } from "../auth/store.ts";
 import { FloatingLivePart } from "../voice/floatingLivePart.ts";
+import { popOut } from "../voice/popout.ts";
 import { IDLE_VOICE, useVoice } from "../voice/voiceStore.ts";
 import { AppShell } from "./AppShell.tsx";
 
@@ -57,34 +58,38 @@ async function mount(path: string) {
   return router;
 }
 
+/** Lena in the call in sofa, watching Jonas's Live. */
+function watchingJonas() {
+  useSession.setState({
+    status: "authenticated",
+    user: {
+      id: "lena",
+      email: "lena@example.com",
+      name: "Lena",
+      username: "lena",
+      username_chosen: true,
+      avatar_url: null,
+      created_at: "2026-01-01T00:00:00.000Z",
+      locale: "de",
+    },
+  });
+  useVoice.setState({
+    ...IDLE_VOICE,
+    status: "joined",
+    connection: "connected",
+    serverId: "s1",
+    channelId: "sofa",
+    channelName: "Sofa",
+    sourceWatchSupported: true,
+    sourceSubscriptions: { jonas: { s: true } },
+    remote: { jonas: { s: new MediaStream() } },
+    participants: { jonas: { pubs: ["a", "s"] } },
+  });
+}
+
 describe("the app shell", () => {
   it("shows the watched Live off the call's page, and leads back to it", async () => {
-    useSession.setState({
-      status: "authenticated",
-      user: {
-        id: "lena",
-        email: "lena@example.com",
-        name: "Lena",
-        username: "lena",
-        username_chosen: true,
-        avatar_url: null,
-        created_at: "2026-01-01T00:00:00.000Z",
-        locale: "de",
-      },
-    });
-    // In the call in sofa, watching Jonas's Live.
-    useVoice.setState({
-      ...IDLE_VOICE,
-      status: "joined",
-      connection: "connected",
-      serverId: "s1",
-      channelId: "sofa",
-      channelName: "Sofa",
-      sourceWatchSupported: true,
-      sourceSubscriptions: { jonas: { s: true } },
-      remote: { jonas: { s: new MediaStream() } },
-      participants: { jonas: { pubs: ["a", "s"] } },
-    });
+    watchingJonas();
     const router = await mount("/s/s1/c/plaudern");
     await expect.element(view()).toBeVisible();
 
@@ -96,5 +101,28 @@ describe("the app shell", () => {
       .toBe("/s/s1/c/sofa");
     // The call's own page: the stage has the picture.
     await expect.element(view()).not.toBeInTheDocument();
+  });
+
+  it("keeps a picture's own window open off the call's page (GEL-238)", async () => {
+    watchingJonas();
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const opened = frame.contentWindow!;
+    opened.close = () => frame.remove();
+    vi.stubGlobal("documentPictureInPicture", {
+      requestWindow: async () => opened,
+    });
+    await mount("/s/s1/c/plaudern");
+    await expect.element(view()).toBeVisible();
+    await popOut({ userId: "jonas", kind: "s" });
+    await expect
+      .poll(() => opened.document.querySelector("video"))
+      .not.toBeNull();
+    await expect.element(view()).not.toBeInTheDocument();
+
+    // Signed out: nothing of the account stays open.
+    useSession.setState({ status: "anonymous", user: null });
+    await expect.poll(() => frame.isConnected).toBe(false);
+    vi.unstubAllGlobals();
   });
 });

@@ -8,6 +8,7 @@
 
 use chrono::{Datelike, Timelike};
 use egui::{Rect, Sense, Ui, Vec2, pos2};
+use gelabber_client::store::PersonCall;
 use gelabber_client::{OpState, Permission, Role, RoleColor};
 use gelabber_i18n::{intl, members};
 use uuid::Uuid;
@@ -18,6 +19,8 @@ use crate::icons::{self, Icon};
 use crate::screens::server_settings::roles::{self, Roles};
 use crate::screens::settings::card::{CardPerson, paint_card};
 use crate::screens::shell::{common, member_messages};
+use crate::screens::voice::entry::{self, Entry};
+use crate::screens::voice::hint;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::{
@@ -394,10 +397,97 @@ fn detail_row(ui: &mut Ui, dt: &str, dd: &str) {
     }
 }
 
+/// "In Sofa" or "Live in Sofa"; `named`: with the server's name, outside
+/// the server.
+pub(crate) fn place_text(place: &PersonCall, named: bool) -> String {
+    let text = if place.live {
+        members::profile_live_in(&place.channel_name)
+    } else {
+        members::profile_in_room(&place.channel_name)
+    };
+    if named {
+        format!("{text} · {}", place.server_name)
+    } else {
+        text
+    }
+}
+
+/// `.member-profile__place` (ProfilePlace.tsx): where the person is, as a
+/// link to the channel, and after it with a gap of 16 "Zuschauen" (GEL-234)
+/// or "Beitreten" (GEL-241). What was pressed.
+fn place_row(
+    ui: &mut Ui,
+    app: &AppCtx,
+    user: Uuid,
+    place: &PersonCall,
+    named: bool,
+    first: bool,
+) -> Option<Entry> {
+    let theme = Theme::of(ui.ctx());
+    let c = theme.c;
+    let label = place_text(place, named);
+    let (server, channel) = (place.server, place.channel);
+    let own = app
+        .client
+        .with_state(|s| s.me().is_some_and(|me| me.id == user));
+    let offer = if place.live {
+        hint::watch_offer(app, server, channel, user).map(|word| (Entry::Watch, word))
+    } else {
+        Some(entry::entry(app, server, channel, &[])).filter(|(way, _)| !own && *way == Entry::Join)
+    };
+    let button = offer.map(|(way, word)| {
+        let button = Button::new(word).small();
+        (way, button.natural_width(ui), button)
+    });
+    let room_for_link =
+        ui.available_width() - 30.0 - button.as_ref().map_or(0.0, |(_, w, _)| w + 16.0);
+    let block = common::line(ui, &label, text::BODY, c.accent_text, room_for_link);
+    let height = if button.is_some() {
+        32.0
+    } else {
+        text::BODY.line_px()
+    };
+    let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+    let rect = Rect::from_min_size(
+        pos2(row.left(), row.center().y - text::BODY.line_px() / 2.0),
+        Vec2::new(20.0 + 10.0 + block.width(), text::BODY.line_px()),
+    );
+    let response = ui.interact(rect, ui.scope_id().with("profile-room"), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, &label));
+    icons::paint(
+        ui.painter(),
+        if place.live {
+            Icon::Live
+        } else {
+            Icon::Speaker
+        },
+        pos2(rect.left(), rect.center().y - 10.0),
+        20.0,
+        c.accent_text,
+    );
+    block.paint(ui.painter(), pos2(rect.left() + 30.0, rect.top()));
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if response.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+        crate::widgets::focus_ring(ui.painter(), rect, 3.0, &theme);
+    }
+    // The first focusable element takes the focus as it opens.
+    if first {
+        response.request_focus();
+    }
+    let mut pressed = response.clicked().then_some(Entry::Open);
+    if let Some((way, w, button)) = button {
+        let at = Rect::from_min_size(pos2(rect.right() + 16.0, row.top()), Vec2::new(w, 32.0));
+        if ui.put(at, button).clicked() {
+            pressed = Some(way);
+        }
+    }
+    pressed
+}
+
 pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> bool {
     let ctx = ui.ctx().clone();
-    let theme = Theme::of(&ctx);
-    let c = theme.c;
     let Some(detail) = app.client.with_state(|s| s.detail(d.server).cloned()) else {
         return false;
     };
@@ -415,7 +505,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
         presence: Presence,
         name: String,
         me: bool,
-        room: Option<(Uuid, String)>,
+        place: Option<PersonCall>,
         moderate: bool,
         /// The member's timeout runs (GEL-113): "Auszeit aufheben".
         timed_out: bool,
@@ -437,13 +527,16 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 .and_then(|r| r.get(&m.user_id))
                 .map(|o| o.channel_id)
         };
-        let room = occupant.and_then(|ch| {
-            detail
-                .channels
-                .iter()
-                .find(|c| c.id == ch)
-                .map(|c| (c.id, c.name.clone()))
-        });
+        let place = occupant
+            .filter(|_| !s.blocks_user(m.user_id))
+            .and_then(|ch| detail.channels.iter().find(|c| c.id == ch))
+            .map(|c| PersonCall {
+                server: d.server,
+                server_name: detail.server.name.clone(),
+                channel: c.id,
+                channel_name: c.name.clone(),
+                live: s.is_live(d.server, c.id, m.user_id),
+            });
         // Your own account from the session, anyone else's from their
         // profile once it is in.
         let created = if own {
@@ -475,7 +568,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
             presence: common::presence(s.presence_of(d.server, m.user_id)),
             name: m.name.clone(),
             me: own,
-            room,
+            place,
             // Only members ranked below oneself (GEL-317): never the
             // owner or oneself.
             moderate: detail.server.can(Permission::ModerateMembers)
@@ -523,6 +616,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
     };
     let mut done = false;
     let mut go: Option<String> = None;
+    let mut taken = None;
     let mut ask: Option<Question> = None;
     let mut lift = false;
     let mut show_messages = false;
@@ -574,35 +668,8 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                     go = Some(format!("/s/{}/settings#server-settings-rollen", d.server));
                 }
             }
-            if let Some((channel, name)) = &data.room {
-                let label = members::profile_in_room(name);
-                let block = Block::single(ui, &label, text::BODY, c.accent_text);
-                let (rect, response) = ui.allocate_exact_size(
-                    Vec2::new(20.0 + 10.0 + block.width(), text::BODY.line_px()),
-                    Sense::click(),
-                );
-                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, &label));
-                icons::paint(
-                    ui.painter(),
-                    Icon::Speaker,
-                    pos2(rect.left(), rect.center().y - 10.0),
-                    20.0,
-                    c.accent_text,
-                );
-                block.paint(ui.painter(), pos2(rect.left() + 30.0, rect.top()));
-                if response.hovered() {
-                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                if response.has_focus() && crate::widgets::keyboard_focus(&ctx) {
-                    crate::widgets::focus_ring(ui.painter(), rect, 3.0, &theme);
-                }
-                // The first focusable element takes the focus as it opens.
-                if first {
-                    response.request_focus();
-                }
-                if response.clicked() {
-                    go = Some(format!("/s/{}/c/{channel}", d.server));
-                }
+            if let Some(place) = &data.place {
+                taken = place_row(ui, app, d.member, place, false, first);
             }
             actions(ui, PRIMARY_H, |ui| {
                 let primary = if data.me {
@@ -612,7 +679,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                 } else {
                     lr_primary(ui, Some(Icon::Chat), members::profile_message(), false)
                 };
-                if first && data.room.is_none() {
+                if first && data.place.is_none() {
                     primary.request_focus();
                 }
                 if primary.clicked() {
@@ -661,6 +728,10 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
     }
     if let Some(href) = go {
         app.nav.navigate(&href);
+        return false;
+    }
+    if let Some((way, place)) = taken.zip(data.place.as_ref()) {
+        entry::enter(&ctx, app, way, place.server, place.channel, &[d.member]);
         return false;
     }
     !(output.close_requested || done)
@@ -782,13 +853,14 @@ pub fn member_menu_item(ui: &mut Ui, label: &str, danger: bool) -> egui::Respons
     response
 }
 
-/// The DM peer's card (`UserProfileDialog`) with only "Schließen".
+/// The DM peer's card (`UserProfileDialog`).
 pub fn user_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut UserDialog) -> bool {
     let ctx = ui.ctx().clone();
     if !d.requested {
         d.requested = true;
         app.client.load_profile(d.user);
     }
+    app.client.load_calls(Some(d.user));
     let data = app.client.with_state(|s| {
         let dm = s.dms.iter().find(|x| x.peer.id == d.user)?;
         let person = card_of(
@@ -800,25 +872,30 @@ pub fn user_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut UserDialog) -> bool {
                 ..CardPerson::default()
             },
         );
-        Some((person, common::presence(s.presence_of(dm.id, d.user))))
+        let presence = common::presence(s.presence_of(dm.id, d.user));
+        Some((person, presence, s.person_call(d.user)))
     });
-    let Some((person, presence)) = data else {
+    let Some((person, presence, place)) = data else {
         return false;
     };
     let title = members::profile_title(&person.name);
     let mut done = false;
+    let mut taken = None;
     let first = crate::widgets::field::mounted(&ctx, egui::Id::unique("gelabber-user-open"));
     let output = Modal::new("user-profile", &title).show(
         &ctx,
         |ui| {
             ui.spacing_mut().item_spacing.y = 22.0;
             card(ui, app, &person, presence);
+            if let Some(place) = &place {
+                taken = place_row(ui, app, d.user, place, true, first);
+            }
             actions(ui, 36.0, |ui| {
                 friend_button(ui, app, d.user, 36.0);
                 block_button(ui, app, d.user, &person.name, 36.0);
                 report_button(ui, d.user, &person.name, 36.0);
                 let close = close_button(ui, 36.0);
-                if first {
+                if first && place.is_none() {
                     close.request_focus();
                 }
                 if close.clicked() {
@@ -828,6 +905,10 @@ pub fn user_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut UserDialog) -> bool {
         },
         None,
     );
+    if let Some((way, place)) = taken.zip(place.as_ref()) {
+        entry::enter(&ctx, app, way, place.server, place.channel, &[d.user]);
+        return false;
+    }
     !(output.close_requested || done)
 }
 

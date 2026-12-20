@@ -20,15 +20,6 @@ impl State {
         let server = sig.s;
         if sig.t == SigKind::R {
             let snap = sig.snap.as_deref().unwrap_or_default();
-            // A v0.24 server leaves `v` out and resends the snapshot on
-            // every change: what the live events told holds (remove in
-            // v0.26).
-            let before = self.voice.remove(&server).unwrap_or_default();
-            let told = |e: &VoiceEntry| {
-                before
-                    .get(&e.u)
-                    .is_some_and(|o| o.channel_id == e.c && o.camera)
-            };
             let roster = snap
                 .iter()
                 .map(|e| {
@@ -40,7 +31,7 @@ impl State {
                             deafened: e.d,
                             moderator_muted: e.sm,
                             moderator_deafened: e.sd,
-                            camera: e.v.unwrap_or_else(|| told(e)),
+                            camera: e.v,
                             seat: e.seat,
                         },
                     )
@@ -56,6 +47,13 @@ impl State {
                 live.entry(entry.c).or_default().push(entry.u);
             }
             self.live.insert(server, live);
+            let began = snap
+                .iter()
+                .filter(|e| e.s)
+                .filter_map(|e| Some(((e.c, e.u), e.ls?)))
+                .collect();
+            let before = self.live_since.insert(server, began).unwrap_or_default();
+            self.lives_told(server, &before);
             // The snapshot carries no watches: keep those of people still
             // in a call.
             if let Some(watches) = self.watches.get_mut(&server) {
@@ -70,6 +68,10 @@ impl State {
         let (Some(channel), Some(user)) = (sig.c, sig.u) else {
             return;
         };
+        let screen_off = sig.t == SigKind::U && sig.k == Some(TrackKind::S);
+        if sig.t == SigKind::L || screen_off {
+            self.live_ended((server, channel, user));
+        }
         let roster = self.voice.entry(server).or_default();
         match sig.t {
             SigKind::J => {
@@ -184,16 +186,9 @@ impl State {
     }
 
     /// The calls of a `sig` `r` snapshot (GEL-162), `ahead` being how far the
-    /// server's clock is ahead of this one; `None` from a v0.24 server
-    /// (remove in v0.26).
-    pub fn apply_calls(
-        &mut self,
-        server: Uuid,
-        calls: Option<&[CallEntry]>,
-        ahead: chrono::Duration,
-    ) {
+    /// server's clock is ahead of this one.
+    pub fn apply_calls(&mut self, server: Uuid, calls: &[CallEntry], ahead: chrono::Duration) {
         let before = self.calls.remove(&server).unwrap_or_default();
-        let Some(calls) = calls else { return };
         let calls = calls
             .iter()
             .map(|entry| {
@@ -230,8 +225,7 @@ impl State {
             .status = text;
     }
 
-    /// The call in a voice channel; `None` while it is empty, and on a v0.24
-    /// server.
+    /// The call in a voice channel; `None` while it is empty.
     pub fn call(&self, server: Uuid, channel: Uuid) -> Option<&VoiceCall> {
         self.calls.get(&server)?.get(&channel)
     }
@@ -239,10 +233,9 @@ impl State {
     /// What the user may do with the channel's status (GEL-162, the web's
     /// `statusRights`): who sits there, on any device, sets and clears it;
     /// who manages channels or moderates members clears it from outside.
-    /// Nothing on a v0.24 server (remove in v0.26) nor in a role preview
-    /// (GEL-110).
+    /// Nothing in a role preview (GEL-110).
     pub fn status_rights(&self, server: Uuid, channel: Uuid) -> StatusRights {
-        if !self.calls.contains_key(&server) || self.previewing(server) {
+        if self.previewing(server) {
             return StatusRights::default();
         }
         let inside = self.me().is_some_and(|me| {
@@ -393,9 +386,19 @@ impl State {
     /// (`railCalls`): those with a Live first, then the fuller ones, so
     /// the tooltip's few lines name what matters most.
     pub fn rail_calls(&self, server: Uuid) -> Vec<RailCall> {
+        let seats = self.voice.get(&server).into_iter().flatten();
+        self.calls_among(server, seats.map(|(user, seat)| (*user, seat.channel_id)))
+    }
+
+    /// [`Self::rail_calls`] of `seats`, each a person and their channel.
+    pub(super) fn calls_among(
+        &self,
+        server: Uuid,
+        seats: impl IntoIterator<Item = (Uuid, Uuid)>,
+    ) -> Vec<RailCall> {
         let mut by_channel: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
-        for (user, seat) in self.voice.get(&server).into_iter().flatten() {
-            by_channel.entry(seat.channel_id).or_default().push(*user);
+        for (user, channel) in seats {
+            by_channel.entry(channel).or_default().push(user);
         }
         let mut calls: Vec<RailCall> = by_channel
             .into_iter()
@@ -462,6 +465,12 @@ impl State {
         let more = lines.len().saturating_sub(RAIL_CALLS_MAX);
         lines.truncate(RAIL_CALLS_MAX);
         (lines, more)
+    }
+
+    /// When the Live of `user` in `channel` began, on the server's clock
+    /// (ms); none until a roster told it.
+    pub fn live_since(&self, server: Uuid, channel: Uuid, user: Uuid) -> Option<u64> {
+        self.live_since.get(&server)?.get(&(channel, user)).copied()
     }
 
     pub fn is_live(&self, server: Uuid, channel: Uuid, user: Uuid) -> bool {

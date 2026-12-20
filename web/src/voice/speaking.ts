@@ -258,6 +258,21 @@ function captureDevice(track: MediaStreamTrack): string {
   return `${id}/${settings.groupId ?? ""}`;
 }
 
+function pageHidden(): boolean {
+  return (
+    typeof document !== "undefined" && document.visibilityState === "hidden"
+  );
+}
+
+/** Nobody sees who speaks on a hidden page, but a Live heard from there
+ * still goes down for them (liveDucking.ts). */
+function lowersLives(): boolean {
+  return (
+    useMediaSettings.getState().liveDucking &&
+    Object.values(useVoice.getState().sourceSubscriptions).some(({ s }) => s)
+  );
+}
+
 /** Polls while a call is joined; returns the stop for tests and HMR. */
 export function watchSpeaking(): () => void {
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -352,6 +367,7 @@ export function watchSpeaking(): () => void {
       else lastLoud.delete(user);
     }
     publish(current, users);
+    if (pageHidden()) return;
     // The own microphone, open and without a signal (silentMic.ts). With
     // push-to-talk it counts while the key holds it open ("live"), and
     // waits while the key is up ("ptt-idle").
@@ -370,11 +386,7 @@ export function watchSpeaking(): () => void {
   }
 
   function tick() {
-    if (
-      polling ||
-      (typeof document !== "undefined" && document.visibilityState === "hidden")
-    )
-      return;
+    if (polling || (pageHidden() && !lowersLives())) return;
     polling = true;
     void poll()
       .catch(() => undefined)

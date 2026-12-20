@@ -362,17 +362,7 @@ pub async fn simulcast_sizes(
         tokio::time::sleep(Duration::from_millis(200)).await;
         let stats = at_server.get_stats().await.unwrap_or_default();
         live = stats.iter().filter(|s| s.byte_count > 0).count();
-        sizes = outbound_rtp(native)
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|layer| {
-                Some((
-                    layer["frameWidth"].as_u64()?,
-                    layer["frameHeight"].as_u64()?,
-                ))
-            })
-            .collect();
+        sizes = encoded_sizes(native);
     }
     eprintln!(
         "{name}: {live} live layer(s) after {:?}: {}",
@@ -380,6 +370,22 @@ pub async fn simulcast_sizes(
         outbound_rtp(native)
     );
     assert_eq!(live, 2, "{name} sends both simulcast layers");
+    sizes
+}
+
+/// The sizes the native producer encodes its layers at, the smallest first.
+pub fn encoded_sizes(native: &gelabber_media_core::Producer) -> Vec<(u64, u64)> {
+    let mut sizes: Vec<_> = outbound_rtp(native)
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|layer| {
+            Some((
+                layer["frameWidth"].as_u64()?,
+                layer["frameHeight"].as_u64()?,
+            ))
+        })
+        .collect();
     sizes.sort_unstable();
     sizes
 }

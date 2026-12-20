@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use egui::{Context, Id};
-use gelabber_call::logic::{PreferredCodec, VideoChoice};
+use gelabber_call::logic::{DuckingStrength, PreferredCodec, VideoChoice};
 use gelabber_call::{SoundGroup, SoundGroups};
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
@@ -128,6 +128,15 @@ pub struct Prefs {
     pub source_audio_app: String,
     pub source_audio_volume: f64,
     pub source_audio_muted: bool,
+    /// "Live-Ton absenken, wenn jemand spricht" (GEL-215), how far, and
+    /// whether the own voice counts.
+    pub live_ducking: bool,
+    pub live_ducking_strength: DuckingStrength,
+    pub live_ducking_own: bool,
+    /// "Vorschaubild zeigen" (GEL-222).
+    pub live_preview: bool,
+    /// "Neue Lives automatisch ansehen" (GEL-222).
+    pub auto_watch_lives: bool,
     /// "Räumlicher Klang" (GEL-194).
     pub spatial_audio: bool,
     /// `enhanced` (Standard), `strong`, `browser` or `original`.
@@ -191,6 +200,8 @@ pub struct Prefs {
     /// picture, and the people without any.
     pub hide_own_picture: bool,
     pub only_with_picture: bool,
+    /// "Technische Angaben" on every large picture.
+    pub picture_stats: bool,
     /// The account's last theme, painted at start before /me/themes answers.
     pub theme: Option<gelabber_client::Theme>,
     /// The language the app showed last, for the next start and while
@@ -238,6 +249,11 @@ impl Default for Prefs {
             source_audio_app: String::new(),
             source_audio_volume: 1.0,
             source_audio_muted: false,
+            live_ducking: false,
+            live_ducking_strength: DuckingStrength::default(),
+            live_ducking_own: false,
+            live_preview: false,
+            auto_watch_lives: false,
             spatial_audio: false,
             processing_mode: "enhanced".into(),
             economy_mode: false,
@@ -272,6 +288,7 @@ impl Default for Prefs {
             live_float: true,
             hide_own_picture: false,
             only_with_picture: false,
+            picture_stats: false,
             theme: None,
             locale: None,
             whats_new_seen: None,
@@ -318,6 +335,11 @@ impl Prefs {
             source_audio_share: d.source_audio_share,
             source_audio_volume: d.source_audio_volume,
             source_audio_muted: d.source_audio_muted,
+            live_ducking: d.live_ducking,
+            live_ducking_strength: d.live_ducking_strength,
+            live_ducking_own: d.live_ducking_own,
+            live_preview: d.live_preview,
+            auto_watch_lives: d.auto_watch_lives,
             processing_mode: d.processing_mode,
             economy_mode: d.economy_mode,
             camera_profile: d.camera_profile,
@@ -373,6 +395,11 @@ impl Prefs {
             source_audio_app: s("sourceAudioApp", ""),
             source_audio_volume: n("sourceAudioVolume", d.source_audio_volume).clamp(0.0, 4.0),
             source_audio_muted: b("sourceAudioMuted", d.source_audio_muted),
+            live_ducking: b("liveDucking", d.live_ducking),
+            live_ducking_strength: DuckingStrength::parse(&s("liveDuckingStrength", "")),
+            live_ducking_own: b("liveDuckingOwn", d.live_ducking_own),
+            live_preview: b("livePreview", d.live_preview),
+            auto_watch_lives: b("autoWatchLives", d.auto_watch_lives),
             spatial_audio: b("spatialAudio", d.spatial_audio),
             processing_mode: match s("processingMode", "enhanced").as_str() {
                 "strong" => "strong".into(),
@@ -439,6 +466,7 @@ impl Prefs {
                 .into(),
             hide_own_picture: b("hideOwnPicture", d.hide_own_picture),
             only_with_picture: b("onlyWithPicture", d.only_with_picture),
+            picture_stats: b("pictureStats", d.picture_stats),
             theme: v
                 .get("theme")
                 .and_then(|t| serde_json::from_value(t.clone()).ok()),
@@ -492,6 +520,14 @@ impl Prefs {
         put("sourceAudioApp", json!(self.source_audio_app));
         put("sourceAudioVolume", json!(self.source_audio_volume));
         put("sourceAudioMuted", json!(self.source_audio_muted));
+        put("liveDucking", json!(self.live_ducking));
+        put(
+            "liveDuckingStrength",
+            json!(self.live_ducking_strength.as_str()),
+        );
+        put("liveDuckingOwn", json!(self.live_ducking_own));
+        put("livePreview", json!(self.live_preview));
+        put("autoWatchLives", json!(self.auto_watch_lives));
         put("spatialAudio", json!(self.spatial_audio));
         put("processingMode", json!(self.processing_mode));
         put("economyMode", json!(self.economy_mode));
@@ -539,6 +575,7 @@ impl Prefs {
         put("cameraBackground", json!(self.camera_background));
         put("hideOwnPicture", json!(self.hide_own_picture));
         put("onlyWithPicture", json!(self.only_with_picture));
+        put("pictureStats", json!(self.picture_stats));
         put("trustedDomains", json!(self.trusted_domains));
         put("signOutUnasked", json!(self.sign_out_unasked));
         put(
@@ -705,6 +742,7 @@ mod tests {
             camera_background: "sea".into(),
             hide_own_picture: true,
             only_with_picture: true,
+            picture_stats: true,
             voice_input: "ptt".into(),
             join_muted: true,
             join_deafened: true,
@@ -720,6 +758,11 @@ mod tests {
             source_audio_share: "never".into(),
             source_audio_volume: 0.4,
             source_audio_muted: !d.source_audio_muted,
+            live_ducking: !d.live_ducking,
+            live_ducking_strength: DuckingStrength::Strong,
+            live_ducking_own: !d.live_ducking_own,
+            live_preview: !d.live_preview,
+            auto_watch_lives: !d.auto_watch_lives,
             processing_mode: "original".into(),
             economy_mode: !d.economy_mode,
             camera_profile: "low".into(),
@@ -767,6 +810,11 @@ mod tests {
             participant_names: true,
             input_gain: 1.5,
             spatial_audio: true,
+            live_ducking: true,
+            live_ducking_strength: DuckingStrength::Light,
+            live_ducking_own: true,
+            live_preview: true,
+            auto_watch_lives: true,
             voice_input: "ptt".into(),
             join_muted: true,
             join_deafened: true,
@@ -778,6 +826,7 @@ mod tests {
             camera_background: "sea".into(),
             hide_own_picture: true,
             only_with_picture: true,
+            picture_stats: true,
             voice_chat_preview: false,
             locale: Some(gelabber_i18n::Locale::En),
             whats_new_seen: Some("0.17.0".into()),
@@ -822,6 +871,7 @@ mod tests {
         assert_eq!(unknown.camera_background, "off");
         // The stage shows everyone until asked otherwise (GEL-180).
         assert!(!partial.hide_own_picture && !partial.only_with_picture);
+        assert!(!partial.picture_stats);
         assert_eq!(partial.live_float_corner, "top-right");
         assert_eq!(partial.live_float_size, "small");
         assert!(partial.voice_chat_preview);

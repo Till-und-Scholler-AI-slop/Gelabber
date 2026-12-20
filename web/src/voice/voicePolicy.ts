@@ -125,8 +125,17 @@ export function callVoicePolicy(): VoicePolicy {
   );
 }
 
+/** Whether a server, the call's by default, lets the user go live
+ * (`go_live`). One not known (yet) does, as in `voicePolicy`. */
+export function mayGoLive(
+  serverId: string | null = useVoice.getState().serverId,
+): boolean {
+  const server = knownMembership(serverId);
+  return !server || can(server, "go_live");
+}
+
 /** The audio quality of the channel the call is in (GEL-158), as far as the
- * cache knows; a v0.24 server names none (remove in v0.26). */
+ * cache knows. */
 export function callAudioQuality(): ChannelAudioQuality {
   const { serverId, channelId } = useVoice.getState();
   const server = knownMembership(serverId);

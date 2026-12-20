@@ -13,10 +13,14 @@
 #![cfg_attr(not(feature = "media"), allow(dead_code))]
 
 mod audio_file;
+mod auto_watch;
 mod call_output;
 pub mod diagnostics;
 #[cfg(any(test, feature = "testing"))]
 pub mod fakes;
+mod left_call;
+pub mod live_causes;
+mod live_preview;
 pub mod logic;
 #[cfg(feature = "media")]
 mod media;
@@ -174,6 +178,49 @@ pub enum LiveSound {
     Ended,
 }
 
+/// Whose sound the own Live sends (GEL-230).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum LiveApp {
+    /// The saved [`CallSettings::source_audio_app`]: for a screen, and where
+    /// the system does not say whose window is shared.
+    #[default]
+    Saved,
+    /// The application of the window shared now, for this source only. It
+    /// stays on this device and out of the logs.
+    Window(Device),
+    /// Chosen by hand, until the Live ends.
+    Chosen(String),
+}
+
+impl LiveApp {
+    /// The application's id, with `saved` as the saved one; "" is every
+    /// application but this.
+    pub fn id<'a>(&'a self, saved: &'a str) -> &'a str {
+        match self {
+            Self::Saved => saved,
+            Self::Window(app) => &app.id,
+            Self::Chosen(id) => id,
+        }
+    }
+
+    /// What to call it, as [`Self::id`] where only that is known.
+    pub fn name<'a>(&'a self, saved: &'a str) -> &'a str {
+        match self {
+            Self::Window(app) if !app.label.is_empty() => &app.label,
+            _ => self.id(saved),
+        }
+    }
+
+    /// Another source was picked: a window of `app`, or one nobody can name.
+    /// A choice made by hand goes on.
+    #[cfg_attr(not(feature = "media"), allow(dead_code))]
+    fn follow(&mut self, app: Option<Device>) {
+        if !matches!(self, Self::Chosen(_)) {
+            *self = app.map_or(Self::Saved, Self::Window);
+        }
+    }
+}
+
 /// How the call's connection goes, from the newest measurement (web
 /// `callQuality` and `directionTotal`); `None` fields are unmeasured.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -258,6 +305,18 @@ pub struct GateLevels {
     pub open: bool,
 }
 
+/// Whether the seat's ticket lets this account go live (GEL-234). The
+/// server mints `go_live` into a ticket and never adds it later.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LiveSeat {
+    #[default]
+    Ready,
+    /// Taken without the right: going live needs a new seat.
+    Outdated,
+    /// [`Call::renew_live_seat`] fetches the new one.
+    Renewing,
+}
+
 /// Everything the interface draws about the call.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CallState {
@@ -290,9 +349,14 @@ pub struct CallState {
     pub test_muted: bool,
     pub camera: bool,
     pub live: bool,
+    pub live_seat: LiveSeat,
     /// The own Live sends application sound.
     pub live_audio: bool,
     pub live_sound: LiveSound,
+    pub live_app: LiveApp,
+    /// The running Live could not take the newest resolution and frame rate:
+    /// they apply from the next one on.
+    pub live_quality_waits: bool,
     pub mic: MicStatus,
     /// The microphone the call captures from ("" the system's) while it
     /// does: the chosen one, or the system's when that one would not open.
@@ -302,6 +366,12 @@ pub struct CallState {
     pub quality: u8,
     /// The newest measurement, while one runs.
     pub connection: Option<Connection>,
+    /// Each picture's figures, while something asks for them
+    /// ([`Call::watch_pictures`]): the own ones as sent, the others' as
+    /// received.
+    pub pictures: HashMap<VideoKey, diagnostics::Picture>,
+    /// Why the Lives here stutter (GEL-226).
+    pub live_causes: live_causes::LiveCauses,
     pub devices: Devices,
     /// Lives can be watched (the media connection is up).
     pub watch_supported: bool,
@@ -450,6 +520,11 @@ pub struct CallSettings {
     /// "Stream-Ton".
     pub stream_volume: f64,
     pub stream_muted: bool,
+    /// How far the Lives go down while someone speaks (GEL-215); `None`,
+    /// the default, leaves them as they are.
+    pub live_ducking: Option<logic::DuckingStrength>,
+    /// Whether the own voice lowers them too.
+    pub live_ducking_own: bool,
     /// "Räumlicher Klang" (GEL-194, off by default): each voice plays from
     /// its place on the stage ([`Call::place_voices`]).
     pub spatial_audio: bool,
@@ -459,6 +534,11 @@ pub struct CallSettings {
     /// "Text scharf halten" (GEL-26, off by default): a Live lowers its
     /// frame rate before its resolution on a tight connection.
     pub keep_text_sharp: bool,
+    /// "Vorschaubild zeigen" (GEL-222): members who may join the channel see
+    /// a still picture of the own Live.
+    pub live_preview: bool,
+    /// "Neue Lives automatisch ansehen" (GEL-222).
+    pub auto_watch_lives: bool,
     pub economy_mode: bool,
     /// All videos together, bit/s; 0 = no limit.
     pub video_upload_limit: f64,
@@ -501,10 +581,14 @@ impl Default for CallSettings {
             output_volume: 1.0,
             stream_volume: 1.0,
             stream_muted: false,
+            live_ducking: None,
+            live_ducking_own: false,
             spatial_audio: false,
             camera_profile: "balanced".into(),
             screen_profile: "balanced".into(),
             keep_text_sharp: false,
+            live_preview: false,
+            auto_watch_lives: false,
             economy_mode: false,
             video_upload_limit: 0.0,
             video: logic::VideoChoice::default(),
@@ -563,6 +647,23 @@ impl Default for UserVolume {
     }
 }
 
+/// How one streamer's Live plays here (web voice/liveVolume.ts), apart from
+/// the person's voice.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LiveLevel {
+    pub volume: f64,
+    pub muted: bool,
+}
+
+impl Default for LiveLevel {
+    fn default() -> Self {
+        Self {
+            volume: 1.0,
+            muted: false,
+        }
+    }
+}
+
 /// What a tile asked for a video ([`Call::request_video`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct VideoRequest {
@@ -576,6 +677,8 @@ pub(crate) struct Inner {
     state: RwLock<CallState>,
     settings: RwLock<CallSettings>,
     volumes: Mutex<HashMap<Uuid, UserVolume>>,
+    /// Who is not in it plays their Live at "Live-Ton".
+    live_levels: Mutex<HashMap<Uuid, LiveLevel>>,
     /// Where each voice of this call plays ([`Call::place_voices`]).
     places: Mutex<HashMap<Uuid, f64>>,
     frames: Mutex<HashMap<VideoKey, Arc<Frame>>>,
@@ -589,6 +692,7 @@ pub(crate) struct Inner {
     released: Mutex<HashSet<VideoKey>>,
     notices: Mutex<Vec<String>>,
     diagnostics: Mutex<diagnostics::Diagnostics>,
+    picture_meter: Mutex<diagnostics::PictureMeter>,
     mic_test: Mutex<MicTest>,
     /// Bumped by every start and stop of the microphone test.
     mic_test_turn: std::sync::atomic::AtomicU64,
@@ -605,12 +709,17 @@ pub(crate) struct Inner {
     player: sounds::Player,
     voice_messages: voice_message::VoiceMessages,
     gate: Mutex<ptt::Gate>,
+    live_preview: live_preview::LivePreview,
     #[cfg(feature = "testing")]
     retries: std::sync::atomic::AtomicU64,
     #[cfg(feature = "testing")]
     filter_retries: std::sync::atomic::AtomicU64,
     #[cfg(feature = "testing")]
     camera_presses: Mutex<Vec<bool>>,
+    #[cfg(feature = "testing")]
+    live_starts: std::sync::atomic::AtomicU64,
+    #[cfg(feature = "testing")]
+    live_stops: std::sync::atomic::AtomicU64,
     #[cfg(feature = "testing")]
     joins: std::sync::atomic::AtomicU64,
     #[cfg(feature = "testing")]
@@ -623,6 +732,8 @@ pub(crate) struct Inner {
     refreshes: std::sync::atomic::AtomicU64,
     #[cfg(feature = "testing")]
     watch_asks: Mutex<Vec<(Uuid, bool)>>,
+    #[cfg(feature = "testing")]
+    source_switches: std::sync::atomic::AtomicU64,
     #[cfg(feature = "testing")]
     previews: Mutex<Vec<Sound>>,
     runtime: OnceLock<tokio::runtime::Runtime>,
@@ -664,6 +775,13 @@ impl Inner {
         settings
     }
 
+    /// The application the own Live takes its sound from, by its id.
+    #[cfg(feature = "media")]
+    pub(crate) fn live_app(&self) -> String {
+        let saved = self.settings.read().source_audio_app.clone();
+        self.read(|s| s.live_app.id(&saved).to_owned())
+    }
+
     /// What `server` lets this account do in a call in `channel` (GEL-84),
     /// once the server list holds it. Whether one speaks there also
     /// follows the channel's "Sprechen" list (GEL-92) once the server's
@@ -681,6 +799,15 @@ impl Inner {
         })
     }
 
+    /// Whether `server` lets this account go live (`go_live`); one not
+    /// loaded yet does, as in [`Self::rights_in`]'s callers.
+    pub(crate) fn may_go_live(&self, server: Uuid) -> bool {
+        self.client.with_state(|s| {
+            s.raw_server(server)
+                .is_none_or(|v| v.can(gelabber_client::Permission::GoLive))
+        })
+    }
+
     /// The call is in its server's AFK channel (GEL-198).
     pub(crate) fn in_afk_channel(&self) -> bool {
         self.read(|s| s.server.zip(s.channel))
@@ -691,12 +818,12 @@ impl Inner {
     }
 
     /// The audio quality of `channel` (GEL-158), once the server's channels
-    /// are loaded; a v0.24 server names none (remove in v0.26).
+    /// are loaded.
     pub(crate) fn audio_quality_of(&self, server: Uuid, channel: Uuid) -> Option<AudioQuality> {
         self.client.with_state(|s| {
             let detail = s.raw_detail(server)?;
             let channel = detail.channels.iter().find(|c| c.id == channel)?;
-            Some(channel.audio_quality.unwrap_or_default())
+            Some(channel.audio_quality)
         })
     }
 
@@ -1011,6 +1138,7 @@ impl Call {
                 }),
                 settings: RwLock::new(CallSettings::default()),
                 volumes: Mutex::new(HashMap::new()),
+                live_levels: Mutex::new(HashMap::new()),
                 places: Mutex::new(HashMap::new()),
                 frames: Mutex::new(HashMap::new()),
                 sinks: Mutex::new(HashMap::new()),
@@ -1019,6 +1147,7 @@ impl Call {
                 released: Mutex::new(HashSet::new()),
                 notices: Mutex::new(Vec::new()),
                 diagnostics: Mutex::new(diagnostics::Diagnostics::default()),
+                picture_meter: Mutex::new(diagnostics::PictureMeter::default()),
                 mic_test: Mutex::new(MicTest::default()),
                 mic_test_turn: std::sync::atomic::AtomicU64::new(0),
                 mic_test_mutes: AtomicBool::new(false),
@@ -1030,12 +1159,17 @@ impl Call {
                 player: sounds::Player::default(),
                 voice_messages: voice_message::VoiceMessages::new(&client),
                 gate: Mutex::new(ptt::Gate::default()),
+                live_preview: live_preview::LivePreview::default(),
                 #[cfg(feature = "testing")]
                 retries: std::sync::atomic::AtomicU64::new(0),
                 #[cfg(feature = "testing")]
                 filter_retries: std::sync::atomic::AtomicU64::new(0),
                 #[cfg(feature = "testing")]
                 camera_presses: Mutex::new(Vec::new()),
+                #[cfg(feature = "testing")]
+                live_starts: std::sync::atomic::AtomicU64::new(0),
+                #[cfg(feature = "testing")]
+                live_stops: std::sync::atomic::AtomicU64::new(0),
                 #[cfg(feature = "testing")]
                 joins: std::sync::atomic::AtomicU64::new(0),
                 #[cfg(feature = "testing")]
@@ -1048,6 +1182,8 @@ impl Call {
                 refreshes: std::sync::atomic::AtomicU64::new(0),
                 #[cfg(feature = "testing")]
                 watch_asks: Mutex::new(Vec::new()),
+                #[cfg(feature = "testing")]
+                source_switches: std::sync::atomic::AtomicU64::new(0),
                 #[cfg(feature = "testing")]
                 previews: Mutex::new(Vec::new()),
                 runtime: OnceLock::new(),
@@ -1116,6 +1252,7 @@ impl Call {
             self.inner.stop_sounds();
         }
         self.sync_push_to_talk();
+        self.follow_live_preview();
         #[cfg(feature = "media")]
         media::settings_changed(&self.inner, &followed, &self.inner.settings());
     }
@@ -1132,6 +1269,11 @@ impl Call {
         };
         if let Some(rights) = self.inner.rights_in(server, channel) {
             self.set_rights(rights);
+        }
+        // The server cuts a seat that loses `go_live`, and one given back
+        // needs a new ticket (GEL-234).
+        if self.with_state(|s| s.live_seat) == LiveSeat::Ready && !self.inner.may_go_live(server) {
+            self.inner.write(|s| s.live_seat = LiveSeat::Outdated);
         }
         if let Some(quality) = self.inner.audio_quality_of(server, channel)
             && quality != self.with_state(|s| s.audio_quality)
@@ -1330,6 +1472,12 @@ impl Call {
         self.inner.watch_asks.lock().clone()
     }
 
+    /// Tests: how often [`Self::switch_live_source`] was asked.
+    #[cfg(feature = "testing")]
+    pub fn source_switches(&self) -> u64 {
+        self.inner.source_switches.load(Ordering::Relaxed)
+    }
+
     /// Tests: what [`Self::preview_sound`] was asked, in order.
     #[cfg(feature = "testing")]
     pub fn previews(&self) -> Vec<Sound> {
@@ -1357,6 +1505,24 @@ impl Call {
     /// The measurements of the running call, for the diagnostics tab.
     pub fn diagnostics(&self) -> diagnostics::Diagnostics {
         self.inner.diagnostics.lock().clone()
+    }
+
+    /// Has [`CallState::pictures`] read every second, once for the whole
+    /// connection however many ask. Holds for a few seconds, so what shows
+    /// them asks with each frame.
+    pub fn watch_pictures(&self) {
+        self.inner
+            .picture_meter
+            .lock()
+            .ask(std::time::Instant::now());
+    }
+
+    #[cfg(feature = "testing")]
+    pub fn pictures_watched(&self) -> bool {
+        self.inner
+            .picture_meter
+            .lock()
+            .asked(std::time::Instant::now())
     }
 
     /// Whether a call left anything to export.
@@ -1648,14 +1814,66 @@ impl Call {
         self.inner.set_camera_preview(preview);
     }
 
+    /// Asks for the screen and goes live; on a seat without the right no
+    /// picker opens (GEL-234).
     pub fn start_live(&self, source: LiveSource) {
+        if self.with_state(|s| s.live_seat) != LiveSeat::Ready {
+            return;
+        }
+        #[cfg(feature = "testing")]
+        self.inner.live_starts.fetch_add(1, Ordering::AcqRel);
         #[cfg(feature = "media")]
         media::start_live(&self.inner, source);
         #[cfg(not(feature = "media"))]
         let _ = source;
     }
 
+    /// Tests: how often [`Self::start_live`] asked for the screen.
+    #[cfg(feature = "testing")]
+    pub fn live_starts(&self) -> u64 {
+        self.inner.live_starts.load(Ordering::Acquire)
+    }
+
+    /// "Neu beitreten" in the Live menu (GEL-234): the same call on a new
+    /// seat, whose ticket lets this account go live. Mute, deafen and the
+    /// watched Lives stay.
+    pub fn renew_live_seat(&self) {
+        if self.with_state(|s| s.channel.is_none() || s.live_seat != LiveSeat::Outdated) {
+            return;
+        }
+        self.inner.write(|s| s.live_seat = LiveSeat::Renewing);
+        #[cfg(feature = "media")]
+        media::renew_seat(&self.inner);
+    }
+
+    /// Tests: how often [`Self::stop_live`] was called.
+    #[cfg(feature = "testing")]
+    pub fn live_stops(&self) -> u64 {
+        self.inner.live_stops.load(Ordering::Acquire)
+    }
+
+    /// Opens the picker for another source in the running Live, which goes
+    /// on with the one it has until then.
+    pub fn switch_live_source(&self) {
+        #[cfg(feature = "testing")]
+        self.inner.source_switches.fetch_add(1, Ordering::Relaxed);
+        #[cfg(feature = "media")]
+        media::switch_live_source(&self.inner);
+    }
+
+    /// "Ton von" in the Live menu: the running Live, or else the next one of
+    /// this call, sends the sound of `app` ("" every application but this),
+    /// whatever window it shows. The interface saves the choice as well.
+    pub fn choose_live_app(&self, app: &str) {
+        self.inner
+            .write(|s| s.live_app = LiveApp::Chosen(app.to_owned()));
+        #[cfg(feature = "media")]
+        media::live_app_chosen(&self.inner);
+    }
+
     pub fn stop_live(&self) {
+        #[cfg(feature = "testing")]
+        self.inner.live_stops.fetch_add(1, Ordering::AcqRel);
         #[cfg(feature = "media")]
         media::stop_live(&self.inner);
     }
@@ -1668,6 +1886,11 @@ impl Call {
         media::watch(&self.inner, user, on);
         #[cfg(not(feature = "media"))]
         let _ = (user, on);
+    }
+
+    /// Puts the hint on `owner`'s Live away until that Live ends (GEL-226).
+    pub fn close_live_hint(&self, owner: Uuid, hint: live_causes::LiveHint) {
+        self.inner.write(|s| s.live_causes.close(owner, hint));
     }
 
     /// How this client wants someone's Live (`viewMode`, GEL-32): sharp,
@@ -1729,6 +1952,18 @@ impl Call {
     pub fn set_volumes(&self, volumes: HashMap<Uuid, UserVolume>) {
         *self.inner.volumes.lock() = volumes;
         self.volumes_changed();
+    }
+
+    /// The level of each streamer's Live on this client (GEL-215), on top
+    /// of [`CallSettings::stream_volume`], also for Lives not watched yet.
+    pub fn set_live_levels(&self, levels: HashMap<Uuid, LiveLevel>) {
+        *self.inner.live_levels.lock() = levels;
+        #[cfg(feature = "media")]
+        media::apply_volumes(&self.inner);
+    }
+
+    pub fn live_levels(&self) -> HashMap<Uuid, LiveLevel> {
+        self.inner.live_levels.lock().clone()
     }
 
     /// Where the open stage shows the call's `others`, from -0.6 (left) to
@@ -1943,10 +2178,17 @@ impl Call {
                 return self.removed(*s, *c, *to);
             }
             GatewayEvent::Frame(ServerFrame::Sig(sig)) => self.follow_moderation(sig),
+            GatewayEvent::LivePreviews(_) => return self.follow_live_preview(),
             _ => {}
         }
         #[cfg(feature = "media")]
         media::on_gateway(&self.inner, event);
+    }
+
+    fn follow_live_preview(&self) {
+        let on = self.inner.settings.read().live_preview;
+        let offered = self.inner.client.with_state(|s| s.live_previews_offered());
+        self.inner.live_preview.follow(on, offered);
     }
 
     /// A moderator took the call's seat (`vr`, GEL-145), or the server moved

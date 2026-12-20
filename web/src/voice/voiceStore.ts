@@ -4,7 +4,7 @@
 
 import { create } from "zustand";
 
-import type { TrackKind } from "../ws/protocol.ts";
+import type { LiveLimit, TrackKind } from "../ws/protocol.ts";
 
 export type SourceAudioStatus =
   "off" | "sharing" | "unavailable" | "ended" | "unsupported";
@@ -31,6 +31,12 @@ export type LostCall = {
   channelName: string;
   cause: LostCause;
 };
+
+/** Whether the seat's ticket lets the user go live (GEL-234). The server
+ * mints `go_live` into a ticket and never adds it later: a seat that is
+ * `outdated` was taken without it and needs a new one, which "Neu beitreten"
+ * fetches (`renewing`). */
+export type LiveSeat = "ready" | "outdated" | "renewing";
 
 export type VoiceParticipant = {
   pubs: TrackKind[];
@@ -66,6 +72,7 @@ export type VoiceState = {
   camera: boolean;
   /** The own Live: a screen or window. */
   sharing: boolean;
+  liveSeat: LiveSeat;
   sourceWatchSupported: boolean;
   /** The own Live's sound. */
   sourceAudio: Record<"s", SourceAudioStatus>;
@@ -74,6 +81,8 @@ export type VoiceState = {
   /** GEL-32: how this viewer wants someone's Live, by owner; absent follows
    * the owner's "Text scharf halten". */
   liveViewModes: Record<string, LiveViewMode>;
+  /** GEL-226: what slows someone's Live down on their side, by owner. */
+  liveLimits: Record<string, LiveLimit>;
   localCamera: MediaStream | null;
   localScreen: MediaStream | null;
   playbackBlocked: boolean;
@@ -100,10 +109,12 @@ export const IDLE_VOICE: VoiceState = {
   cameraPreview: false,
   camera: false,
   sharing: false,
+  liveSeat: "ready",
   sourceWatchSupported: false,
   sourceAudio: { s: "off" },
   sourceSubscriptions: {},
   liveViewModes: {},
+  liveLimits: {},
   localCamera: null,
   localScreen: null,
   playbackBlocked: false,

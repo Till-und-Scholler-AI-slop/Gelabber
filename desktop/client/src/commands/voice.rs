@@ -1,6 +1,6 @@
 use crate::Client;
 use crate::gateway::GatewayStatus;
-use crate::models::{ClientFrame, RemovalReason, SigFrame, SigKind, TrackKind};
+use crate::models::{ClientFrame, LiveLimit, RemovalReason, SigFrame, SigKind, TrackKind};
 use crate::store::{Notice, VoiceSelf};
 use uuid::Uuid;
 
@@ -42,6 +42,7 @@ impl Client {
                     o: None,
                     x: false,
                     seat: None,
+                    r: None,
                 });
             }
             let me = this.with_state(|s| s.me().map(|u| u.id));
@@ -72,6 +73,7 @@ impl Client {
                         sd: held.is_some_and(|o| o.moderator_deafened),
                         w: None,
                         seat: None,
+                        r: None,
                     });
                 }
             });
@@ -194,6 +196,7 @@ impl Client {
             o: None,
             x: false,
             seat: Some(seat),
+            r: None,
         });
     }
 
@@ -212,6 +215,7 @@ impl Client {
             o: None,
             x: take_over && t == SigKind::J,
             seat: None,
+            r: None,
         };
         self.send_frame(sig(SigKind::J, None));
         if self.announced_mute(&me) {
@@ -237,6 +241,7 @@ impl Client {
                 o: None,
                 x: false,
                 seat: None,
+                r: None,
             });
             let me = this.with_state(|st| st.me().map(|u| u.id));
             this.write(|st| {
@@ -262,6 +267,7 @@ impl Client {
                         sd: false,
                         w: None,
                         seat: None,
+                        r: None,
                     });
                 }
             });
@@ -361,6 +367,7 @@ impl Client {
             o: None,
             x: false,
             seat: None,
+            r: None,
         });
     }
 
@@ -380,6 +387,7 @@ impl Client {
                 o: None,
                 x: false,
                 seat: None,
+                r: None,
             });
         });
     }
@@ -387,6 +395,37 @@ impl Client {
     /// Announces (`on`) or retracts watching `owner`'s Live from my seat;
     /// the gateway tells the room who watches (`sig t:"w"`).
     pub fn voice_watch(&self, owner: Uuid, on: bool) {
+        self.send_from_seat(move |s, c| ClientFrame::Sig {
+            t: SigKind::W,
+            s,
+            c,
+            k: Some(TrackKind::S),
+            on: Some(on),
+            o: Some(owner),
+            x: false,
+            seat: None,
+            r: None,
+        });
+    }
+
+    /// Tells the call what limits my Live there, or that nothing does any
+    /// more (GEL-226).
+    pub fn voice_live_limit(&self, limit: Option<LiveLimit>) {
+        self.send_from_seat(move |s, c| ClientFrame::Sig {
+            t: SigKind::Q,
+            s,
+            c,
+            k: None,
+            on: None,
+            o: None,
+            x: false,
+            seat: None,
+            r: limit,
+        });
+    }
+
+    /// Nothing between a dropped socket and the next one's join.
+    fn send_from_seat(&self, frame: impl FnOnce(Uuid, Uuid) -> ClientFrame + Send + 'static) {
         self.voice_queue(move |this| {
             // Held while sending, so a new socket's `J` goes first.
             let unseated = this.inner.voice_unseated.lock();
@@ -397,16 +436,7 @@ impl Client {
             let (Some(s), Some(c)) = (me.server, me.channel) else {
                 return;
             };
-            this.send_frame(ClientFrame::Sig {
-                t: SigKind::W,
-                s,
-                c,
-                k: Some(TrackKind::S),
-                on: Some(on),
-                o: Some(owner),
-                x: false,
-                seat: None,
-            });
+            this.send_frame(frame(s, c));
         });
     }
 

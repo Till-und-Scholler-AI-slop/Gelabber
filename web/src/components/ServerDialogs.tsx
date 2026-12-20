@@ -586,10 +586,9 @@ function ChannelForm({
   const baseline = initial ?? fromCategory;
   const setAccess = (next: AccessSelection) => setOwn({ access: next, send });
   const setSend = (next: AccessSelection) => setOwn({ access, send: next });
-  // What a voice channel allows (GEL-158); a v0.24 server knows neither
-  // setting (remove in v0.26).
+  // What a voice channel allows (GEL-158).
   const [voice] = useState(() =>
-    editing?.kind === "voice" && editing.audio_quality
+    editing?.kind === "voice"
       ? {
           limit: editing.user_limit ? String(editing.user_limit) : "",
           quality: editing.audio_quality,

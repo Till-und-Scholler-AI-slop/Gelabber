@@ -2719,7 +2719,7 @@
           "wait": 3000
         },
         {
-          "click": "Bildqualität"
+          "click": "Ton und Bild"
         },
         {
           "wait": 500
@@ -2756,6 +2756,24 @@
         }
       ],
       "mask": [[312, 72, 944, 530]]
+    },
+    {
+      "name": "voice-live-menu",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "call": "Sofa jonas,mira:muted",
+      "media": true,
+      "actions": [
+        {
+          "click": "Beitreten"
+        },
+        {
+          "wait": 3000
+        },
+        {
+          "click": "Live gehen"
+        }
+      ]
     },
     {
       "name": "voice-live-own-watchers",

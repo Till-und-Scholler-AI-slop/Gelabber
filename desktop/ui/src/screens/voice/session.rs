@@ -341,6 +341,19 @@ pub struct Picture {
     pub own: bool,
 }
 
+impl Picture {
+    /// In front it can be zoomed (GEL-218).
+    pub fn can_zoom(&self) -> bool {
+        self.watched_live()
+    }
+
+    /// Someone else's Live that plays here, whose sound and quality this
+    /// viewer chooses.
+    pub fn watched_live(&self) -> bool {
+        self.id.kind == Kind::Live && !self.own && self.watching
+    }
+}
+
 /// The room as the channel's page draws it; the overview reads its Lives.
 #[derive(Clone, Debug, Default)]
 pub struct Room {
@@ -359,12 +372,6 @@ pub struct Room {
     /// page says so.
     pub full: bool,
     pub can_live: bool,
-    /// `create_invites`: an empty room asks for company (GEL-327),
-    /// and "Leute holen" offers a link.
-    pub may_invite: bool,
-    /// The server rings members into a call (GEL-202); one before v0.25
-    /// cannot, and its empty rooms ask for company (remove in v0.26).
-    pub rings: bool,
     pub me: Option<Uuid>,
     pub occupants: Vec<Person>,
     pub shares: Vec<Picture>,
@@ -398,7 +405,7 @@ impl Room {
 
     /// "Leute holen" is there: in the call, and not in a preview.
     pub fn can_ring(&self) -> bool {
-        self.rings && self.here && !self.preview
+        self.here && !self.preview
     }
 
     /// How many cameras run, the hidden ones too.
@@ -446,7 +453,6 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
     let detail = s.detail(server)?;
     let found = detail.channels.iter().find(|c| c.id == channel);
     let channel_name = found.map(|c| c.name.clone()).unwrap_or_default();
-    let rings = found.is_some_and(|c| c.audio_quality.is_some());
     let me_user = s.me();
     let me = me_user.map(|u| u.id);
     let current = joined(call);
@@ -457,7 +463,6 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
     let may_join = may_join(s, server);
     let full = may_join && !here && s.kept_out(server, channel);
     let can_live = view.is_none_or(|v| v.can(Permission::GoLive));
-    let may_invite = view.is_some_and(|v| v.may_invite());
     let live_order: Vec<Uuid> = s
         .live
         .get(&server)
@@ -486,8 +491,6 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
         full,
         preview: s.previewing(server),
         can_live,
-        may_invite,
-        rings,
         me,
         own_live: here && call.live,
         ..Room::default()

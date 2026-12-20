@@ -77,9 +77,13 @@ const channel = (id: string, category_id: string | null = null): Channel => ({
   created_at,
   limited: false,
   role_ids: [],
+  user_limit: null,
+  audio_quality: "standard",
 });
 const server = (id: string, name = id): Server => ({
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
   id,
   name,
   owner_id: "lena",

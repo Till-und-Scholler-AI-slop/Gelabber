@@ -178,6 +178,13 @@ export type VideoEncoderMode = "auto" | "software";
 export function asVideoEncoderMode(value: unknown): VideoEncoderMode {
   return value === "software" ? "software" : "auto";
 }
+/** How far "Live-Ton absenken" lowers the Lives (GEL-215); liveDucking.ts
+ * has the decibels. */
+export const DUCKING_STRENGTHS = ["light", "medium", "strong"] as const;
+export type DuckingStrength = (typeof DUCKING_STRENGTHS)[number];
+export function asDuckingStrength(value: unknown): DuckingStrength {
+  return DUCKING_STRENGTHS.find((id) => id === value) ?? "medium";
+}
 /** Whether a profile change reached the live track or waits for the next one. */
 export type StreamApply = "idle" | "live" | "next";
 
@@ -200,6 +207,16 @@ export type MediaSettings = {
   /** Screen/Live audio, 0–2 like `outputVolume`. */
   sourceAudioVolume: number;
   sourceAudioMuted: boolean;
+  /** Lives play quieter while someone speaks (GEL-215), by how much, and
+   * whether the own speech counts. */
+  liveDucking: boolean;
+  liveDuckingStrength: DuckingStrength;
+  liveDuckingOwn: boolean;
+  /** The own Live shows a still picture to those who may join its channel
+   * (GEL-222). */
+  livePreview: boolean;
+  /** Lives that start in the call are watched without a press (GEL-222). */
+  autoWatchLives: boolean;
   /** Each voice plays from its place on the stage (GEL-194). */
   spatialAudio: boolean;
   /** A watched Live stays in a small view off the call's page (GEL-147). */
@@ -211,6 +228,8 @@ export type MediaSettings = {
   hideOwnPicture: boolean;
   /** The stage leaves out the people without any picture (GEL-180). */
   onlyWithPicture: boolean;
+  /** "Technische Angaben" on every large picture. */
+  pictureStats: boolean;
   quality: AudioQuality;
   processingMode: AudioProcessingMode;
   /** Explicit bandwidth-saving option; false means no application audio/video cap. */
@@ -293,12 +312,18 @@ export const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   sourceAudioApp: "",
   sourceAudioVolume: 1,
   sourceAudioMuted: false,
+  liveDucking: false,
+  liveDuckingStrength: "medium",
+  liveDuckingOwn: false,
+  livePreview: false,
+  autoWatchLives: false,
   spatialAudio: false,
   liveFloat: true,
   cameraPreview: true,
   cameraBackground: "off",
   hideOwnPicture: false,
   onlyWithPicture: false,
+  pictureStats: false,
   quality: "normal",
   processingMode: "enhanced",
   economyMode: false,
@@ -481,12 +506,18 @@ function snapshot(state: MediaSettingsState): MediaSettings {
     sourceAudioApp: state.sourceAudioApp,
     sourceAudioVolume: state.sourceAudioVolume,
     sourceAudioMuted: state.sourceAudioMuted,
+    liveDucking: state.liveDucking,
+    liveDuckingStrength: state.liveDuckingStrength,
+    liveDuckingOwn: state.liveDuckingOwn,
+    livePreview: state.livePreview,
+    autoWatchLives: state.autoWatchLives,
     spatialAudio: state.spatialAudio,
     liveFloat: state.liveFloat,
     cameraPreview: state.cameraPreview,
     cameraBackground: state.cameraBackground,
     hideOwnPicture: state.hideOwnPicture,
     onlyWithPicture: state.onlyWithPicture,
+    pictureStats: state.pictureStats,
     quality: state.quality,
     processingMode: state.processingMode,
     economyMode: state.economyMode,
@@ -569,12 +600,19 @@ export const useMediaSettings = create<MediaSettingsState>()(
               ? clampPlaybackVolume(partial.sourceAudioVolume)
               : prev.sourceAudioVolume,
           sourceAudioMuted: partial.sourceAudioMuted ?? prev.sourceAudioMuted,
+          liveDucking: partial.liveDucking ?? prev.liveDucking,
+          liveDuckingStrength:
+            partial.liveDuckingStrength ?? prev.liveDuckingStrength,
+          liveDuckingOwn: partial.liveDuckingOwn ?? prev.liveDuckingOwn,
+          livePreview: partial.livePreview ?? prev.livePreview,
+          autoWatchLives: partial.autoWatchLives ?? prev.autoWatchLives,
           spatialAudio: partial.spatialAudio ?? prev.spatialAudio,
           liveFloat: partial.liveFloat ?? prev.liveFloat,
           cameraPreview: partial.cameraPreview ?? prev.cameraPreview,
           cameraBackground: partial.cameraBackground ?? prev.cameraBackground,
           hideOwnPicture: partial.hideOwnPicture ?? prev.hideOwnPicture,
           onlyWithPicture: partial.onlyWithPicture ?? prev.onlyWithPicture,
+          pictureStats: partial.pictureStats ?? prev.pictureStats,
           quality:
             partial.quality !== undefined
               ? asQuality(partial.quality)
@@ -736,12 +774,18 @@ export const useMediaSettings = create<MediaSettingsState>()(
           outputVolume: clampPlaybackVolume(stored.outputVolume ?? 1),
           sourceAudioVolume: clampPlaybackVolume(stored.sourceAudioVolume ?? 1),
           sourceAudioMuted: stored.sourceAudioMuted === true,
+          liveDucking: stored.liveDucking === true,
+          liveDuckingStrength: asDuckingStrength(stored.liveDuckingStrength),
+          liveDuckingOwn: stored.liveDuckingOwn === true,
+          livePreview: stored.livePreview === true,
+          autoWatchLives: stored.autoWatchLives === true,
           spatialAudio: stored.spatialAudio === true,
           liveFloat: flag(stored.liveFloat, current.liveFloat),
           cameraPreview: flag(stored.cameraPreview, current.cameraPreview),
           cameraBackground: asCameraBackground(stored.cameraBackground),
           hideOwnPicture: stored.hideOwnPicture === true,
           onlyWithPicture: stored.onlyWithPicture === true,
+          pictureStats: stored.pictureStats === true,
           voiceInput: asVoiceInputMode(stored.voiceInput),
           pttKey: typeof stored.pttKey === "string" ? stored.pttKey : "",
           pttKeyLabel: keptKeyLabel(stored.pttKeyLabel),
@@ -823,6 +867,11 @@ const RESET: Record<keyof MediaSettings, boolean> = {
   sourceAudioVolume: true,
   sourceAudioMuted: true,
   liveFloat: true,
+  liveDucking: true,
+  liveDuckingStrength: true,
+  liveDuckingOwn: true,
+  livePreview: true,
+  autoWatchLives: true,
   spatialAudio: true,
   quality: true,
   processingMode: true,
@@ -832,6 +881,7 @@ const RESET: Record<keyof MediaSettings, boolean> = {
   cameraBackground: false,
   hideOwnPicture: false,
   onlyWithPicture: false,
+  pictureStats: false,
   screenProfile: true,
   screenMode: true,
   videoUploadLimit: true,
@@ -859,7 +909,8 @@ const RESET: Record<keyof MediaSettings, boolean> = {
 };
 
 /** The audio and video settings of this device back to their defaults. The
- * volumes of individual people are kept elsewhere and stay. */
+ * volumes of individual people and of their Lives are kept elsewhere and
+ * stay. */
 export function resetAudioVideoSettings(): void {
   useMediaSettings
     .getState()

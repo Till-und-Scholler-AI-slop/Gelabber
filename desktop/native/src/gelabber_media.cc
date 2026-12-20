@@ -194,7 +194,7 @@ namespace
 	class TestPatternSource : public gelabber::LocalVideoSource
 	{
 	public:
-		TestPatternSource(int width, int height, int fps) : width(width), height(height), fps(fps)
+		TestPatternSource(int width, int height, int fps) : LocalVideoSource(fps), width(width), height(height)
 		{
 		}
 
@@ -216,6 +216,12 @@ namespace
 				worker.join();
 		}
 
+		std::string StateJson() const override
+		{
+			return json{ { "state", "live" }, { "width", width }, { "height", height }, { "frames", frames.load() } }
+			  .dump();
+		}
+
 		bool is_screencast() const override
 		{
 			return false;
@@ -224,11 +230,11 @@ namespace
 	private:
 		void Run()
 		{
-			const auto interval = std::chrono::microseconds(1'000'000 / std::max(1, fps));
-			auto next           = std::chrono::steady_clock::now();
-			uint32_t tick       = 0;
+			auto next     = std::chrono::steady_clock::now();
+			uint32_t tick = 0;
 			while (running)
 			{
+				++frames;
 				const int64_t nowUs = webrtc::TimeMicros();
 				int outWidth, outHeight, cropWidth, cropHeight, cropX, cropY;
 				if (AdaptFrame(
@@ -259,14 +265,14 @@ namespace
 					          .build());
 				}
 				++tick;
-				next += interval;
+				next += FrameInterval();
 				std::this_thread::sleep_until(next);
 			}
 		}
 
 		const int width;
 		const int height;
-		const int fps;
+		std::atomic<uint64_t> frames{ 0 };
 		std::atomic<bool> running{ false };
 		std::thread worker;
 	};
@@ -1770,6 +1776,8 @@ int gm_producer_set_parameters(gm_producer* producer, const char* parametersJson
 				encoding.max_framerate = item["maxFramerate"].is_null()
 				                           ? std::nullopt
 				                           : std::optional<double>(item["maxFramerate"].get<double>());
+			if (item.contains("scaleResolutionDownBy"))
+				encoding.scale_resolution_down_by = item["scaleResolutionDownBy"].get<double>();
 			if (item.contains("active"))
 				encoding.active = item["active"].get<bool>();
 			if (item.contains("priority"))
@@ -1804,6 +1812,17 @@ int gm_source_set_enabled(gm_source* source, int enabled)
 {
 	return guarded<int>(-1, [&] {
 		source->track->set_enabled(enabled != 0);
+		return 0;
+	});
+}
+
+int gm_source_set_fps(gm_source* source, int fps)
+{
+	return guarded<int>(-1, [&] {
+		if (fps < 1 || fps > 120)
+			throw std::invalid_argument("fps out of range");
+		if (!source->video || !source->video->SetFps(fps))
+			throw std::runtime_error("the source has no frame rate of its own");
 		return 0;
 	});
 }
@@ -1877,6 +1896,7 @@ void gm_consumer_free(gm_consumer* consumer)
 		if (!inner->IsClosed())
 			inner->Close();
 		consumer->engine->mixer->SetPan(consumer->ssrc, 0.0);
+		consumer->engine->mixer->SetFade(consumer->ssrc, 1.0);
 		return 0;
 	});
 }
@@ -1993,6 +2013,18 @@ int gm_consumer_set_pan(gm_consumer* consumer, double pan)
 		if (!std::isfinite(pan))
 			throw std::invalid_argument("pan must be a number");
 		consumer->engine->mixer->SetPan(consumer->ssrc, std::clamp(pan, -1.0, 1.0));
+		return 0;
+	});
+}
+
+int gm_consumer_set_fade(gm_consumer* consumer, double gain)
+{
+	return guarded<int>(-1, [&] {
+		if (!consumer->audio)
+			throw std::invalid_argument("a fade needs an audio consumer");
+		if (!std::isfinite(gain))
+			throw std::invalid_argument("gain must be a number");
+		consumer->engine->mixer->SetFade(consumer->ssrc, std::clamp(gain, 0.0, 1.0));
 		return 0;
 	});
 }

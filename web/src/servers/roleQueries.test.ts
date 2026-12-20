@@ -72,11 +72,15 @@ const spiele: Channel = {
   created_at,
   limited: true,
   role_ids: ["r-mod"],
+  user_limit: null,
+  audio_quality: "standard",
 };
 const moderation = role("r-mod", "Moderation", 0, ["moderate_members"]);
 const regulars = role("r-reg", "Stammgäste", 1);
 const listItem: Server = {
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
   id: "s1",
   name: "Spieleabend",
   owner_id: "lena",

@@ -23,10 +23,14 @@ pub fn settings(p: &Prefs) -> CallSettings {
         output_volume: p.output_volume,
         stream_volume: p.source_audio_volume,
         stream_muted: p.source_audio_muted,
+        live_ducking: p.live_ducking.then_some(p.live_ducking_strength),
+        live_ducking_own: p.live_ducking_own,
         spatial_audio: p.spatial_audio,
         camera_profile: p.camera_profile.clone(),
         screen_profile: p.screen_profile.clone(),
         keep_text_sharp: p.screen_mode == "sharp",
+        live_preview: p.live_preview,
+        auto_watch_lives: p.auto_watch_lives,
         economy_mode: p.economy_mode,
         video_upload_limit: p.video_upload_limit,
         video: p.video,
@@ -53,6 +57,7 @@ pub fn sync(ctx: &egui::Context, call: &Call, toasts: &mut Toasts, signed_in: bo
         call.set_settings(wanted);
     }
     call.follow_rights();
+    super::live_preview::forget_old(ctx, call.client());
     for text in call.take_notices() {
         toasts.error(text);
     }

@@ -225,10 +225,12 @@ beforeEach(() => {
     cameraPreview: false,
     camera: false,
     sharing: false,
+    liveSeat: "ready",
     sourceWatchSupported: true,
     sourceAudio: { s: "off" },
     sourceSubscriptions: {},
     liveViewModes: {},
+    liveLimits: {},
     localCamera: null,
     localScreen: null,
     remote: {},
@@ -546,8 +548,9 @@ describe("active media UI", () => {
       '<p class="voice-room-summary">Jemand ist da. Jemand ist live.</p>',
     );
 
-    // In the call with a Live: facts after the name, then the view, Kino and
-    // the stage's options before the members; no pill and no bar over the stage.
+    // In the call with a Live: facts after the name, then "Leute holen", the
+    // view, Kino and the stage's options before the members; no pill and no
+    // bar over the stage.
     Object.assign(fixture.voice, {
       status: "joined",
       serverId: "a",
@@ -557,7 +560,7 @@ describe("active media UI", () => {
     });
     const staged = page();
     expect(header(staged)).toMatch(
-      /^<h1>Stage<\/h1><p class="voice-header-facts">2 im Kanal · 1 Live<\/p><span class="lr-channel-header-spacer"><\/span><div role="radiogroup" aria-label="Ansicht" class="ui-chip-group voice-stage-views">.*<button type="button" class="voice-stage-kino"[^>]*>.*Kino<\/span><\/button><button type="button" class="voice-stage-kino voice-stage-options"[^>]* aria-label="Bühne anpassen"[^>]*>.*<\/button><i data-members-toggle=""><\/i>$/,
+      /^<h1>Stage<\/h1><p class="voice-header-facts">2 im Kanal · 1 Live<\/p><span class="lr-channel-header-spacer"><\/span><button type="button" class="voice-stage-kino"[^>]*>.*Leute holen<\/span><\/button><div role="radiogroup" aria-label="Ansicht" class="ui-chip-group voice-stage-views">.*<button type="button" class="voice-stage-kino"[^>]*>.*Kino<\/span><\/button><button type="button" class="voice-stage-kino voice-stage-options"[^>]* aria-label="Bühne anpassen"[^>]*>.*<\/button><i data-members-toggle=""><\/i>$/,
     );
     expect(staged).not.toContain("data-live-pill");
     expect(staged).not.toContain("voice-stage-bar");
@@ -572,13 +575,13 @@ describe("active media UI", () => {
     fixture.voice.remote = {};
     fixture.live = {};
     const people = page();
-    expect(header(people)).toBe(
-      '<h1>Stage</h1><p class="voice-header-facts">Du bist hier mit Jemand.</p><span class="lr-channel-header-spacer"></span><i data-members-toggle=""></i>',
+    expect(header(people)).toMatch(
+      /^<h1>Stage<\/h1><p class="voice-header-facts">Du bist hier mit Jemand\.<\/p><span class="lr-channel-header-spacer"><\/span><button type="button" class="voice-stage-kino"[^>]*>.*Leute holen<\/span><\/button><i data-members-toggle=""><\/i>$/,
     );
     expect(people).not.toContain("voice-room-summary");
   });
 
-  it("keeps only the name, the stage's options and the members in a phone's header", () => {
+  it("keeps only the name, who to ring, the stage's options and the members in a phone's header", () => {
     fixture.width = 390;
     fixture.live = { a: { stage: { alice: { s: true } } } };
     fixture.roster = {
@@ -604,7 +607,7 @@ describe("active media UI", () => {
       );
     const staged = page();
     expect(staged).toMatch(
-      /<header class="lr-channel-header"><h1>Stage<\/h1><span class="lr-channel-header-spacer"><\/span><button type="button" class="voice-stage-kino voice-stage-options"[^>]*><svg.*?<\/svg><\/button><i data-members-toggle=""><\/i><\/header>/,
+      /<header class="lr-channel-header"><h1>Stage<\/h1><span class="lr-channel-header-spacer"><\/span><button type="button" aria-label="Leute holen"[^>]*><svg.*?<\/svg><\/button><button type="button" class="voice-stage-kino voice-stage-options"[^>]*><svg.*?<\/svg><\/button><i data-members-toggle=""><\/i><\/header>/,
     );
     // The facts open the room's body instead.
     expect(staged).toMatch(
@@ -783,6 +786,51 @@ describe("active media UI", () => {
     fixture.server.permissions = ["go_live"];
     expect(entry(menu(), "Live gehen")).not.toContain("aria-disabled");
     expect(entry(menu(), "Live gehen")).toContain("Sehen alle im Sprachkanal");
+  });
+  it("ends the own Live with one click beside its list of watchers (GEL-234)", () => {
+    Object.assign(fixture.voice, {
+      status: "joined",
+      serverId: "a",
+      channelId: "stage",
+      channelName: "Voice A",
+    });
+    const bar = () => renderToStaticMarkup(<VoiceControls canLive />);
+    expect(control(bar(), "Live beenden")).toBeNull();
+    expect(control(bar(), "Live gehen")).toContain(
+      'aria-keyshortcuts="Control+Shift+L"',
+    );
+    fixture.voice.sharing = true;
+    expect(control(bar(), "Live gehen")).toContain('aria-haspopup="dialog"');
+    expect(control(bar(), "Live beenden")).toContain(
+      'aria-keyshortcuts="Control+Shift+L"',
+    );
+  });
+  it("offers Neu beitreten in the Live menu where the right came after the seat (GEL-234)", () => {
+    Object.assign(fixture.voice, {
+      status: "joined",
+      serverId: "a",
+      channelId: "stage",
+      liveSeat: "outdated",
+    });
+    const menu = (canLive = true) =>
+      renderToStaticMarkup(<LiveMenuItems canLive={canLive} />);
+    expect(entry(menu(), "Live gehen")).toContain('aria-disabled="true"');
+    expect(entry(menu(), "Live gehen")).toContain(
+      "Dein Recht, live zu gehen, gilt erst nach einem neuen Beitritt.",
+    );
+    expect(entry(menu(), "Neu beitreten")).toContain(
+      "Der Ton setzt dabei kurz aus.",
+    );
+    expect(entry(menu(false), "Neu beitreten")).toBeNull();
+    expect(entry(menu(false), "Live gehen")).toContain(
+      "In diesem Server darfst du nicht live gehen.",
+    );
+    fixture.voice.liveSeat = "renewing";
+    expect(entry(menu(), "Neu beitreten")).toBeNull();
+    expect(entry(menu(), "Live gehen")).toContain('aria-disabled="true"');
+    expect(entry(menu(), "Live gehen")).toContain(
+      "Du trittst gerade neu bei …",
+    );
   });
   it("keeps the running call's own rights during a role preview (GEL-110)", () => {
     Object.assign(fixture.voice, {
@@ -1346,54 +1394,6 @@ describe("active media UI", () => {
     expect(html.match(/voice-state-icons-moderator/g)).toHaveLength(2);
   });
 
-  it("asks no company of a member without create_invites (GEL-327)", () => {
-    fixture.live = {};
-    const html = renderToStaticMarkup(
-      <VoiceRoom
-        server={{ ...server, permissions: ["join_voice"] }}
-        channelId="stage"
-        channelName="Stage"
-      />,
-    );
-    expect(html).toContain("voice-room-actions");
-    expect(html).not.toContain("voice-room-invite");
-    expect(html).not.toContain("Fehlt noch jemand?");
-  });
-
-  it("asks for company under a room nobody else is in", () => {
-    fixture.live = {};
-    const page = () =>
-      renderToStaticMarkup(
-        <VoiceRoom server={server} channelId="stage" channelName="Stage" />,
-      );
-    const empty = page();
-    expect(empty).toMatch(
-      /<div class="voice-room-invite"><p>Fehlt noch jemand\?<\/p><button[^>]*>(?:<svg.*?<\/svg>)?Einladen<\/button>/,
-    );
-    // Under the way in, not between the seats and it.
-    expect(empty.indexOf("voice-room-invite")).toBeGreaterThan(
-      empty.indexOf("voice-room-actions"),
-    );
-
-    // Alone in the call: still asking.
-    Object.assign(fixture.voice, {
-      status: "joined",
-      serverId: "a",
-      channelId: "stage",
-    });
-    expect(page()).toContain("Nur du bist im Kanal.");
-    expect(page()).toContain('class="voice-room-invite"');
-
-    // Someone else is here: the room has its company.
-    fixture.roster = {
-      a: { alice: { channelId: "stage", muted: false, deafened: false } },
-    };
-    expect(page()).not.toContain("voice-room-invite");
-    // The dialog does not hang on the prompt: whoever its link brings in
-    // must not close it under the hand that copies the link.
-    expect(page()).toContain('data-invite-dialog="closed"');
-  });
-
   it("brings people in from the call, alone or not (GEL-202)", () => {
     fixture.live = {};
     const lounge = {
@@ -1405,11 +1405,8 @@ describe("active media UI", () => {
       renderToStaticMarkup(
         <VoiceRoom server={of} channelId="stage" channelName="Stage" />,
       );
-    // Who rings sits in the channel; the old prompt is gone.
+    // Who rings sits in the channel.
     expect(page()).not.toContain("Leute holen");
-    expect(page({ ...lounge, permissions: server.permissions })).not.toContain(
-      "voice-room-invite",
-    );
 
     Object.assign(fixture.voice, {
       status: "joined",
@@ -1426,9 +1423,9 @@ describe("active media UI", () => {
     fixture.width = 390;
     expect(page()).toContain('aria-label="Leute holen"');
     fixture.width = null;
-
-    // A v0.24 server cannot ring (remove in v0.26).
-    expect(page(server)).not.toContain("Leute holen");
+    // The dialog does not hang on the button: whoever its link brings in
+    // must not close it under the hand that copies the link.
+    expect(page()).toContain('data-invite-dialog="closed"');
   });
 
   it("puts the people on the stage in a call without pictures", () => {
@@ -1491,7 +1488,6 @@ describe("active media UI", () => {
     // Volume and profile stay a press away.
     expect(html).toContain('aria-label="Optionen für Alice"');
     expect(html).toContain('aria-label="Profil von Bob"');
-    expect(html).not.toContain("voice-room-invite");
 
     // A picture brings the pictures' stage back.
     fixture.voice.participants = { alice: { pubs: ["v"] } };
@@ -1501,14 +1497,13 @@ describe("active media UI", () => {
     expect(camera).not.toContain("is-fill");
     expect(camera).toMatch(/<section class="voice-room"[^>]*data-stage="true"/);
 
-    // Alone in the call: the shipped card and the invite.
+    // Alone in the call: the shipped card.
     fixture.voice.participants = {};
     fixture.voice.remote = {};
     fixture.roster = {};
     const alone = page();
     expect(alone).not.toContain("data-stage");
     expect(alone).toContain('aria-label="Teilnehmer im Sprachkanal"');
-    expect(alone).toContain('class="voice-room-invite"');
   });
 
   it("says who watches a Live: on its caption, in Fokus's row and on the own Live's button (#521)", () => {

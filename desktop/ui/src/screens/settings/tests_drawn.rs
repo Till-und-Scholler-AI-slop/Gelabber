@@ -289,6 +289,30 @@ fn the_call_settings_links_lead_to_the_page() {
     });
 }
 
+/// GEL-212: Settings › Video says when the running Live could not take the
+/// chosen resolution and frame rate, and nothing once it ended.
+#[test]
+fn the_live_quality_says_when_it_waits_for_the_next_live() {
+    use gelabber_call::CallState;
+    with_config("live-quality-waits", || {
+        let (mut h, _world, _client, call) = harness("/settings/video", settings_page("video"));
+        let words = "Gilt ab dem nächsten Live.";
+        for (live, live_quality_waits, shown) in [
+            (true, false, false),
+            (true, true, true),
+            (false, true, false),
+        ] {
+            call.set_state(CallState {
+                live,
+                live_quality_waits,
+                ..CallState::default()
+            });
+            h.run_steps(4);
+            assert_eq!(h.query_by_label(words).is_some(), shown);
+        }
+    });
+}
+
 /// GEL-233: under the filter cards Settings › Audio says when the chosen
 /// filter does not run in the call: no filter at all on a microphone that
 /// does not run at 48 kHz, and how to fix it; Standard in Strong's place
@@ -853,6 +877,61 @@ fn the_call_sounds_have_a_switch_per_group_and_a_button_per_sound() {
         super::prefs::update(&h.ctx, |p| p.call_sound_volume = 0.0);
         h.run_steps(4);
         assert!(is_disabled(&h, watched));
+    });
+}
+
+/// GEL-215: lowering the Lives is off until someone asks for it; then its
+/// strength and the own voice can be chosen, and the call follows.
+#[test]
+fn lowering_the_lives_is_switched_on_under_the_output() {
+    use egui::accesskit::Role;
+    use gelabber_call::logic::DuckingStrength;
+    with_config("live-ducking", || {
+        let (mut h, _world, _client, _call) = harness("/settings/audio", settings_page("audio"));
+        h.set_size(vec2(1280.0, 3200.0));
+        h.run_steps(4);
+        let follows = |h: &H| {
+            let settings = crate::screens::voice::sync::settings(&super::prefs::get(&h.ctx));
+            (settings.live_ducking, settings.live_ducking_own)
+        };
+        let press = |h: &mut H, role: Role, label: &str| {
+            h.get_by_role_and_label(role, label).click();
+            h.run_steps(4);
+        };
+        assert_eq!(follows(&h), (None, false));
+        press(&mut h, Role::RadioButton, "Stark");
+        press(
+            &mut h,
+            Role::Switch,
+            "Live-Ton absenken, wenn jemand spricht",
+        );
+        assert_eq!(follows(&h), (Some(DuckingStrength::Medium), false));
+        press(&mut h, Role::RadioButton, "Stark");
+        press(&mut h, Role::Switch, "Auch wenn du selbst sprichst");
+        assert_eq!(follows(&h), (Some(DuckingStrength::Strong), true));
+    });
+}
+
+/// GEL-222: new Lives wait for a click until someone asks for them; the
+/// call follows the switch.
+#[test]
+fn watching_new_lives_is_switched_on_under_the_lives() {
+    with_config("auto-watch", || {
+        let (mut h, _world, _client, _call) = harness("/settings/video", settings_page("video"));
+        h.set_size(vec2(1280.0, 3200.0));
+        h.run_steps(4);
+        let follows = |h: &H| {
+            let prefs = super::prefs::get(&h.ctx);
+            crate::screens::voice::sync::settings(&prefs).auto_watch_lives
+        };
+        assert!(!follows(&h));
+        h.get_by_role_and_label(
+            egui::accesskit::Role::Switch,
+            "Neue Lives automatisch ansehen",
+        )
+        .click();
+        h.run_steps(4);
+        assert!(follows(&h));
     });
 }
 

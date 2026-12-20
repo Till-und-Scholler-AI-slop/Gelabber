@@ -32,6 +32,8 @@ const channel = (id: string, rest: Partial<Channel> = {}): Channel => ({
   created_at,
   limited: false,
   role_ids: [],
+  user_limit: null,
+  audio_quality: "standard",
   member_ids: [],
   send_limited: false,
   send_role_ids: [],
@@ -81,6 +83,8 @@ const member = (user_id: string, rest: Partial<Member> = {}): Member => ({
 // and empty, "Offen" is open and empty.
 const server: ServerDetail = {
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",

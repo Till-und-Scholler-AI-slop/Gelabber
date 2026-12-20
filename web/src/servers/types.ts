@@ -69,11 +69,10 @@ export type Server = {
    * push, badges and pop-ups follow it. */
   default_notify_level: ServerNotifyLevel;
   /** The voice channel idle members are moved to, where nobody speaks
-   * (GEL-198), also for who cannot see it; null for none. A v0.24 server
-   * sends neither this nor the time (required from v0.26 on). */
-  afk_channel_id?: string | null;
+   * (GEL-198), also for who cannot see it; null for none. */
+  afk_channel_id: string | null;
   /** After how many seconds without input or speech (`AFK_TIMES`). */
-  afk_timeout_s?: number;
+  afk_timeout_s: number;
 };
 
 /** The levels a server's default can take (GEL-203). */
@@ -124,10 +123,10 @@ export type Channel = {
   /** The roles of a `send_limited` channel; empty when it is not. */
   send_role_ids?: string[];
   /** How many people may be in a voice channel at once (GEL-158); `null`
-   * for no limit. Absent from a v0.24 server, as is `audio_quality`
-   * (remove in v0.26). */
-  user_limit?: number | null;
-  audio_quality?: ChannelAudioQuality;
+   * for no limit and in a text channel. */
+  user_limit: number | null;
+  /** "standard" in a text channel. */
+  audio_quality: ChannelAudioQuality;
 };
 
 export type Member = Pick<

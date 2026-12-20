@@ -5,6 +5,11 @@
 import { canPlaceVoices } from "./capabilities.ts";
 import type { AudioSource } from "./diagnostics.ts";
 import type { ReceivedSource } from "./mediasoupConnection.ts";
+import {
+  effectiveLiveVolume,
+  liveVolumeOf,
+  useLiveVolumes,
+} from "./liveVolume.ts";
 import { createAudioOutput, createStream } from "./media.ts";
 import {
   boost,
@@ -149,18 +154,10 @@ export class ReceivedAudio {
   }
 
   applyPlayback(): void {
-    const deafened = callDeafened();
-    const settings = useMediaSettings.getState();
     this.applyVoiceVolumes();
     for (const { el } of this.voiceAudio.values()) void this.applySink(el);
-    for (const { el } of this.sourceAudio.values()) {
-      this.setOutputVolume(
-        el,
-        deafened || settings.sourceAudioMuted,
-        deafened ? 0 : settings.sourceAudioVolume,
-      );
-      void this.applySink(el);
-    }
+    this.setLiveVolumes();
+    for (const { el } of this.sourceAudio.values()) void this.applySink(el);
     const boosted = boostOutput();
     if (boosted) void this.applySink(boosted);
   }
@@ -169,8 +166,18 @@ export class ReceivedAudio {
    * same output device again is not free in every browser (a short dropout).
    * Only a boost output this just created still needs it. */
   applyUserVolumes(): void {
+    this.applyVolumesOnly(() => this.applyVoiceVolumes());
+  }
+
+  /** The same for the Lives: a Live's own level, and every step of their
+   * fade while someone speaks (liveDucking.ts). */
+  applyLiveVolumes(): void {
+    this.applyVolumesOnly(() => this.setLiveVolumes());
+  }
+
+  private applyVolumesOnly(apply: () => void): void {
     const before = boostOutput();
-    this.applyVoiceVolumes();
+    apply();
     const boosted = boostOutput();
     if (boosted && boosted !== before) void this.applySink(boosted);
   }
@@ -340,18 +347,38 @@ export class ReceivedAudio {
     }
   }
 
+  /** Each Live at "Live-Ton" times its own level, and quieter while someone
+   * speaks. */
+  private setLiveVolumes(): void {
+    const deafened = callDeafened();
+    const { sourceAudioVolume, sourceAudioMuted } = useMediaSettings.getState();
+    const { lives, ducking } = useLiveVolumes.getState();
+    for (const { el, userId } of this.sourceAudio.values()) {
+      const live = liveVolumeOf(userId, lives);
+      this.setOutputVolume(
+        el,
+        deafened || sourceAudioMuted || live.muted,
+        deafened ? 0 : effectiveLiveVolume(sourceAudioVolume, live),
+        null,
+        ducking,
+      );
+    }
+  }
+
   /** Up to 100 % on the element itself; above that, and with a `pan` at any
    * volume, through the Web Audio boost. Native outputs scale up to 400 % on
-   * their own. */
+   * their own. `fade` lowers the result only: it does not move a Live off
+   * the boost and back, which would be heard each time someone speaks. */
   private setOutputVolume(
     el: HTMLAudioElement,
     muted: boolean,
     volume: number,
     pan: number | null = null,
+    fade = 1,
   ): void {
     if (!muted && (volume > 1 || pan !== null) && !this.boostBlocked) {
       const wasBoosted = isBoosted(el);
-      if (boost(el, volume, pan)) {
+      if (boost(el, volume * fade, pan)) {
         // Still playing, so Chromium keeps feeding the boost; heard through it.
         el.muted = true;
         el.volume = 1;
@@ -361,7 +388,7 @@ export class ReceivedAudio {
     }
     releaseBoost(el);
     el.muted = muted;
-    el.volume = Math.min(1, volume);
+    el.volume = Math.min(1, volume) * fade;
   }
 
   /** Stops an element the session no longer plays. */

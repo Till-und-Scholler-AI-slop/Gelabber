@@ -5,6 +5,7 @@
 //! hover actions.
 
 use egui::{Color32, Id, Painter, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use gelabber_call::Call;
 use gelabber_i18n::voice as texts;
 use uuid::Uuid;
 
@@ -12,9 +13,11 @@ use super::look::{self, MARK_ON_PICTURE, VIDEO_BG, pill};
 use super::session::{Person, Picture, Room};
 use super::stage::{self, Kind};
 use super::video::{self, Fit};
-use super::{volume, window};
+use super::zoom::Zoom;
+use super::{levels, live_sound, picture_hint, picture_stats, volume, window, zoom};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::screens::settings::prefs;
 use crate::screens::shell::common::{self, line};
 use crate::task::{Pending, poll};
 use crate::text::{self, Block, TextStyle};
@@ -125,7 +128,7 @@ pub fn participant_menu(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
                 camera_hidden: hidden,
                 ..volume::level(ctx, user)
             };
-            volume::set(ctx, &call, user, level);
+            levels::set(ctx, &call, user, level);
             true
         }
         Some(Some(MenuChoice::Mute(on))) => {
@@ -1259,7 +1262,16 @@ pub fn picture(
         _ => theme.radius.lg,
     };
     let painter = ui.painter().clone();
-    let body = ui.interact(rect, id, Sense::click());
+    let in_window = pic.key.is_some_and(|k| window::is_open(ui.ctx(), k));
+    // Someone else's watched Live in front can be zoomed (GEL-218); in a
+    // window of its own it has a zoom of its own.
+    let zoomable = pic.can_zoom() && matches!(place, Place::Focus | Place::KinoFocus) && !in_window;
+    let mut zoomed = if zoomable {
+        zoom::held(ui.ctx(), pic.id)
+    } else {
+        Zoom::WHOLE
+    };
+    let body = ui.interact(rect, id, zoom::sense(zoomed));
     let hover = ui.rect_contains_pointer(rect);
     if opacity <= 0.0 {
         return out;
@@ -1282,7 +1294,6 @@ pub fn picture(
     };
     // Someone else's Live is watched by choice; until then, "Zuschauen".
     let needs_watch = live && !pic.own && !pic.watching;
-    let in_window = pic.key.is_some_and(|k| window::is_open(ui.ctx(), k));
     if in_window && let Some(key) = pic.key {
         window::retitle(ui.ctx(), key, &pic.label);
     }
@@ -1328,6 +1339,13 @@ pub fn picture(
     match (&frame, needs_watch || in_window || in_large_view) {
         (Some(frame), false) => {
             ui.ctx().data_mut(|d| d.remove::<f64>(wait_id));
+            let fit = if zoomable {
+                let whole = video::drawn_rect(rect, frame, Fit::Contain);
+                zoomed = zoom::interact(ui, &body, whole, zoomed, &pic.label);
+                Fit::Zoomed(zoomed)
+            } else {
+                fit
+            };
             if let Some(key) = pic.key {
                 let fps = if place.strip() { 15 } else { 30 };
                 video::request_fit(ui, app.call, key, rect, Some(frame), fit, fps);
@@ -1397,11 +1415,31 @@ pub fn picture(
             }
         }
     }
+    let kino_focus = place == Place::KinoFocus;
+    let mut corner_y = rect.top() + if kino_focus { 68.0 } else { 8.0 };
+    if zoomable {
+        if frame.is_some() {
+            zoom::focus_ring(ui, &body, radius);
+            if place == Place::Focus || awake {
+                zoom::cursor(ui, &body, zoomed);
+            }
+            let at = if place == Place::KinoFocus {
+                // Under Kino's way out and the name beside it.
+                rect.min + vec2(16.0, 68.0)
+            } else {
+                zoom::label_place(rect)
+            };
+            zoom::label(ui, &body, at, &mut zoomed);
+            if zoomed.zoomed() {
+                corner_y = at.y + zoom::LABEL_HEIGHT + 6.0;
+            }
+        }
+        zoom::hold(ui.ctx(), pic.id, zoomed);
+    }
     // The speaking ring lies over the picture, under the labels.
     if pic.speaking {
         look::picture_speaking_edge(ui, &painter, rect, radius);
     }
-    let kino_focus = place == Place::KinoFocus;
     let strip = place.small();
     let float = place == Place::Float;
     // The Live badge, top left; beside it, on the own Live, what becomes of
@@ -1420,42 +1458,53 @@ pub fn picture(
         if watchers.is_none() && !float {
             painter.rect_filled(badge, corner(theme.radius.xs), c.live);
             label.paint(&painter, badge.min + vec2(6.0, 2.0));
+            corner_y = badge.bottom() + 6.0;
         } else {
             badge.max.x = badge.min.x - 4.0;
         }
+        // A tag beside the badge: an icon, its word where there is room, and
+        // the full sentence for screen readers and on hover.
+        let mut left = badge.right() + 4.0;
+        let mut tag = |ui: &mut Ui, icon: Icon, color: Color32, word: &str, notice: &str| {
+            let room = rect.right() - inset - left - 28.0;
+            let word = (!strip).then(|| line(ui, word, style, c.text, room.max(1.0)));
+            let word_w = word.as_ref().map_or(0.0, |w| 4.0 + w.width());
+            let chip = Rect::from_min_size(
+                pos2(left, badge.top()),
+                vec2(6.0 + 12.0 + word_w + 6.0, badge.height()),
+            );
+            painter.rect_filled(chip, corner(theme.radius.xs), c.bg.gamma_multiply(0.82));
+            let at = pos2(chip.left() + 6.0, chip.center().y - 6.0);
+            icons::paint(&painter, icon, at, 12.0, color);
+            if let Some(word) = word {
+                word.paint(&painter, pos2(chip.left() + 22.0, badge.top() + 2.0));
+            }
+            ui.interact(chip, id.with(("live-tag", icon as usize)), Sense::hover())
+                .on_hover_text(notice)
+                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, notice));
+            left = chip.right() + 4.0;
+            corner_y = chip.bottom() + 6.0;
+        };
         let sound = (pic.own && !strip).then(|| app.call.with_state(|s| s.live_sound.clone()));
         if let Some(sound) = sound
             && let Some(notice) = live_sound_notice(&sound)
         {
-            let on = matches!(sound, gelabber_call::LiveSound::Sharing);
-            let word = Block::single(
-                ui,
-                if on {
-                    texts::tile_with_sound()
-                } else {
-                    texts::tile_without_sound()
-                },
-                style,
-                c.text,
-            );
-            let chip = Rect::from_min_size(
-                pos2(badge.right() + 4.0, badge.top()),
-                vec2(6.0 + 12.0 + 4.0 + word.width() + 6.0, badge.height()),
-            );
-            painter.rect_filled(chip, corner(theme.radius.xs), c.bg.gamma_multiply(0.82));
-            icons::paint(
-                &painter,
-                if on { Icon::Speaker } else { Icon::SpeakerOff },
-                pos2(chip.left() + 6.0, chip.center().y - 6.0),
-                12.0,
+            if matches!(sound, gelabber_call::LiveSound::Sharing) {
+                tag(ui, Icon::Speaker, c.text, texts::tile_with_sound(), &notice);
+            } else {
                 // Sound that should go out and does not: noticed, no alarm.
-                if on { c.text } else { c.warning },
-            );
-            word.paint(&painter, pos2(chip.left() + 22.0, badge.top() + 2.0));
-            // The full sentence for screen readers and on hover.
-            ui.interact(chip, id.with("live-sound"), Sense::hover())
-                .on_hover_text(&notice)
-                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &notice));
+                let word = texts::tile_without_sound();
+                tag(ui, Icon::SpeakerOff, c.warning, word, &notice);
+            }
+        }
+        // Who has not joined sees a picture of it (GEL-222).
+        if pic.own
+            && !float
+            && prefs::get(ui.ctx()).live_preview
+            && app.client.with_state(|s| s.live_previews_offered())
+        {
+            let words = texts::live_preview_visible();
+            tag(ui, Icon::Eye, c.text, words, words);
         }
     }
     // The name pill, bottom left; a Live's caption on the channel's stage.
@@ -1508,27 +1557,19 @@ pub fn picture(
         _ => (32.0, 6.0, 10.0, 10.0),
     };
     let mut buttons: Vec<(Icon, &str, bool, u8)> = Vec::new();
-    // `LiveViewMenu`: the picture quality of someone else's Live.
-    if live && pic.watching && !pic.own {
+    // `PictureMenu`: on a small picture only a watched Live has one.
+    if pic.watched_live() || (frame.is_some() && !place.small()) {
         let open = view_open(ui.ctx()) == Some((pic.id, false));
-        buttons.push((Icon::Gear, texts::view_label(), open, 5));
+        buttons.push((Icon::Gear, view_name(pic), open, 5));
     }
     if live && pic.watching {
         buttons.push((Icon::EyeOff, texts::tile_stop_watching(), false, 0));
     }
-    // `StreamSoundAction`: the global stream sound, on the picture in front.
-    let stream_muted = crate::screens::settings::prefs::get(ui.ctx()).source_audio_muted;
-    if live && !pic.own && pic.watching && matches!(place, Place::Focus | Place::KinoFocus) {
-        buttons.push((
-            if stream_muted {
-                Icon::SpeakerOff
-            } else {
-                Icon::Speaker
-            },
-            texts::tile_mute_live_sound(),
-            stream_muted,
-            3,
-        ));
+    // `LiveSoundAction`: this Live's sound; a small picture on the stage has
+    // it in its menu only.
+    let sound = live_sound::Sound::of(ui.ctx(), pic.id.user);
+    if live && !pic.own && pic.watching && !place.strip() {
+        buttons.push((sound.icon(), texts::live_sound_off(), sound.off(), 3));
     }
     // The pin and the large view are the stage's.
     if !matches!(place, Place::KinoFocus | Place::Float | Place::FullGrid) {
@@ -1554,11 +1595,14 @@ pub fn picture(
         let r = Rect::from_min_size(pos2(x - size, y), Vec2::splat(size));
         x -= size + gap;
         let response = ui.interact(r, id.with(("action", *action)), Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, *label));
-        let tip = if *action == 2 {
-            texts::tile_fullscreen_title()
-        } else {
-            label
+        response.widget_info(|| match action {
+            3 => egui::WidgetInfo::selected(egui::Role::Button, true, *pressed, *label),
+            _ => egui::WidgetInfo::labeled(egui::Role::Button, true, *label),
+        });
+        let tip = match action {
+            2 => texts::tile_fullscreen_title(),
+            3 => sound.title(),
+            _ => label,
         };
         let response = response.on_hover_text(tip);
         if actions_t > 0.0 {
@@ -1595,9 +1639,7 @@ pub fn picture(
             match action {
                 0 => out.watch = Some(false),
                 1 => out.pin = true,
-                3 => crate::screens::settings::prefs::update(ui.ctx(), |p| {
-                    p.source_audio_muted = !stream_muted;
-                }),
+                3 => sound.toggle(ui.ctx(), app.call),
                 4 => {
                     let open = more_open(ui.ctx()) == Some(pic.id);
                     set_more_open(ui.ctx(), (!open).then_some((pic.id, r)));
@@ -1610,8 +1652,31 @@ pub fn picture(
             tile_menu(ui, pic, r);
         }
         if *action == 5 {
-            out.view_mode = view_menu(ui, pic, r, false).or(out.view_mode);
+            out.view_mode = view_menu(ui, app.call, pic, r, false).or(out.view_mode);
         }
+    }
+    let large = rect.width() >= picture_stats::LARGE || matches!(place, Place::Focus);
+    if let Some(key) = pic.key.filter(|_| frame.is_some() && !place.small())
+        && (large || kino_focus)
+        && let Some(line) = picture_stats::Line::of(ui, app.call, key)
+    {
+        let left = rect.left() + if kino_focus { 16.0 } else { 8.0 };
+        let buttons_bottom = rect.top() + top + size;
+        if left + line.size().x + 8.0 > x && corner_y < buttons_bottom {
+            corner_y = buttons_bottom + 8.0;
+        }
+        line.paint(ui, key, pos2(left, corner_y), opacity);
+    }
+    if !in_large_view {
+        // Above the name, and in Kino above the small pictures.
+        let (side, bottom) = match place {
+            Place::KinoFocus => (16.0, stage::KINO_ABOVE_STRIP),
+            Place::Strip | Place::KinoStrip => (6.0, 28.0),
+            _ => (8.0, 44.0),
+        };
+        let area = Rect::from_min_max(rect.min + vec2(side, 0.0), rect.max - vec2(side, bottom));
+        let owner = person.map_or(texts::people_someone(), |p| &p.name);
+        picture_hint::show(ui, app.call, pic, owner, area);
     }
     // A press on the floating picture goes back to the call; no double
     // click to the large view there, as the first press leaves the view.
@@ -1646,19 +1711,39 @@ fn view_id() -> Id {
     Id::unique("gelabber-voice-view-menu")
 }
 
-/// Whose "Bildqualität" menu is open, and whether from the watch strip.
+pub(super) fn view_name(pic: &Picture) -> &'static str {
+    if pic.watched_live() {
+        texts::view_label()
+    } else {
+        texts::view_options()
+    }
+}
+
+/// Whose picture's menu is open, and whether from the watch strip.
 fn view_open(ctx: &egui::Context) -> Option<(stage::PicId, bool)> {
     ctx.data(|d| d.get_temp::<Option<(stage::PicId, bool)>>(view_id()))
         .flatten()
 }
 
-/// Opens or closes the "Bildqualität" menu of `pic`.
+/// Opens or closes the menu of `pic`.
 pub(super) fn toggle_view(ctx: &egui::Context, pic: stage::PicId, strip: bool) {
     let open = view_open(ctx) == Some((pic, strip));
     ctx.data_mut(|d| d.insert_temp(view_id(), (!open).then_some((pic, strip))));
 }
 
-/// The choices of `LiveViewMenu`: as sent, sharp text, smooth.
+pub(super) fn menu_title(ui: &mut Ui, label: &str, width: f32) {
+    let c = Theme::of(ui.ctx()).c;
+    ui.add_space(8.0);
+    let top = ui.cursor().min;
+    crate::widgets::rule_h(ui.painter(), c.border, top.x..=top.x + width, top.y);
+    let title = Block::single(ui, label, text::META.weight(600.0), c.muted);
+    let (row, heading) =
+        ui.allocate_exact_size(vec2(width, 11.0 + title.height() + 4.0), Sense::hover());
+    heading.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Heading, true, label));
+    title.paint(ui.painter(), pos2(row.left() + 6.0, row.top() + 11.0));
+}
+
+/// The choices of `PictureMenu`: as sent, sharp text, smooth.
 fn view_choices() -> [(Option<bool>, &'static str, &'static str); 3] {
     [
         (None, texts::view_auto(), texts::view_auto_hint()),
@@ -1667,12 +1752,15 @@ fn view_choices() -> [(Option<bool>, &'static str, &'static str); 3] {
     ]
 }
 
-/// `LiveViewMenu` (GEL-32): "Wie gesendet", "Text scharf" or "Flüssig"
-/// for someone else's Live, each with its hint, the chosen one checked.
+/// `PictureMenu`: on someone else's Live its sound (GEL-215), then
+/// "Bildqualität" (GEL-32), "Wie gesendet", "Text scharf" or "Flüssig", each
+/// with its hint, the chosen one checked; on every picture "Technische
+/// Angaben".
 /// Under the gear on the tile, over the button in the watch strip; returns
 /// the choice once made.
 pub(super) fn view_menu(
     ui: &mut Ui,
+    call: &Call,
     pic: &Picture,
     anchor: Rect,
     strip: bool,
@@ -1685,6 +1773,7 @@ pub(super) fn view_menu(
     const WIDTH: f32 = 320.0;
     let popover = Popover::new(("voice-view-menu", pic.id.user, strip), anchor)
         .align_end()
+        .scrolls()
         .min_width(WIDTH);
     let popover = if strip { popover.above() } else { popover };
     let shown = popover.show(&ctx, |ui| {
@@ -1696,6 +1785,12 @@ pub(super) fn view_menu(
         // `.voice-menu`: 2px between the entries.
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let mut chosen = None;
+        if !pic.watched_live() {
+            picture_stats::switch(ui, width, 0.0);
+            return chosen;
+        }
+        live_sound::settings(ui, call, pic.id.user, width);
+        menu_title(ui, texts::view_quality(), width);
         for (i, (mode, name, hint)) in view_choices().into_iter().enumerate() {
             let hint = Block::wrapped(ui, hint, text::META, c.muted, width - text_x - 10.0);
             let height = 8.0 + text::UI.line_px() + 2.0 + hint.height() + 8.0;
@@ -1739,6 +1834,11 @@ pub(super) fn view_menu(
                 ui.add_space(2.0);
             }
         }
+        ui.add_space(4.0);
+        let top = ui.cursor().min;
+        crate::widgets::rule_h(ui.painter(), c.border, top.x..=top.x + width, top.y);
+        ui.add_space(1.0 + 4.0);
+        picture_stats::switch(ui, width, text_x - 10.0);
         chosen
     });
     match shown {

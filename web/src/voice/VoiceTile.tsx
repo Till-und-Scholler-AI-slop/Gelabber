@@ -7,15 +7,23 @@
 // otherwise). Fullscreen and the large view hide the call bar, so they
 // bring a strip of their own: mute, deafen, stream sound, stop watching
 // and the way out. It hides after a few idle seconds.
+//
+// Someone else's Live can be zoomed while it is in front, in fullscreen or
+// in the large view (GEL-218): Ctrl and the wheel, two fingers, or + and −
+// on the focused picture (useLiveZoom.ts).
+//
+// A picture in a window of its own (GEL-238, popout.ts) does not play here
+// as well: the tile says where it is and brings it back.
 
 import {
   useCallback,
   useEffect,
   useRef,
   useState,
-  type CSSProperties,
+  type Dispatch,
   type KeyboardEvent,
   type ReactNode,
+  type SetStateAction,
 } from "react";
 
 import { useT } from "../i18n/catalog.ts";
@@ -23,6 +31,7 @@ import { voice } from "../i18n/catalogs/voice.ts";
 import {
   CollapseIcon,
   ExpandIcon,
+  EyeIcon,
   EyeOffIcon,
   PinIcon,
   SpeakerIcon,
@@ -33,21 +42,28 @@ import { Button } from "../components/ui/Button.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { toggleMute, useVoice } from "./session.ts";
 import {
-  PLAYBACK_SLIDER_MAX,
-  playbackSliderFill,
-  playbackSliderPosition,
-  playbackSliderVolume,
-  useMediaSettings,
-} from "./settings.ts";
-import {
   FRAME_LOADING_MS,
   FRAME_STALLED_MS,
   fullscreenMutes,
   fullscreenRoute,
 } from "./stage.ts";
-import { LiveViewMenu } from "./LiveViewMenu.tsx";
+import {
+  AllLivesStripVolume,
+  LiveSoundAction,
+  LiveStripVolume,
+} from "./LiveSound.tsx";
+import { OWN_LIVE } from "./liveCauses.ts";
+import { PictureHint } from "./PictureHint.tsx";
+import { PictureMenu } from "./PictureMenu.tsx";
+import { PictureStatsLine } from "./PictureStats.tsx";
+import { popIn, usePoppedOut, type CallPicture } from "./popout.ts";
+import { useMediaSettings } from "./settings.ts";
+import { useLivePreviewSupport } from "./livePreviewSupport.ts";
+import { useLiveZoom } from "./useLiveZoom.ts";
 import { useWake } from "./useWake.ts";
+import { useWideTile } from "./useWideTile.ts";
 import { usePictureWakeLock } from "./wakeLock.ts";
+import { WHOLE, zoomPercent, type Zoom } from "./zoom.ts";
 import "./viewer.css";
 
 type VoiceTileProps = {
@@ -56,6 +72,9 @@ type VoiceTileProps = {
   /** The viewer's own camera or Live: a preview, which does not keep the
    * screen on as a received picture does (GEL-152). */
   own?: boolean;
+  /** Which picture of the call it is, where it can have a window of its own:
+   * someone else's camera or Live. */
+  picture?: CallPicture;
   mirror?: boolean;
   screen?: boolean;
   /** The camera's owner is speaking. */
@@ -74,8 +93,14 @@ type VoiceTileProps = {
   /** False where the name is written next to the tile already. */
   caption?: boolean;
   /** Someone else's Live in the call: whether it plays here, and its
-   * owner, whose picture quality this viewer can choose (GEL-32). */
-  sourceWatch?: { watching: boolean; toggle: () => void; owner?: string };
+   * owner, whose sound (GEL-215) and picture quality (GEL-32) this viewer
+   * can choose. */
+  sourceWatch?: {
+    watching: boolean;
+    toggle: () => void;
+    owner?: string;
+    ownerName?: string;
+  };
   /** The own Live's sound, in words: a tag beside the Live tag, the full
    * sentence for screen readers and on hover. */
   sourceAudioNotice?: string;
@@ -89,17 +114,56 @@ type VoiceTileProps = {
 };
 
 export function VoiceTile(props: VoiceTileProps) {
+  const poppedOut = usePoppedOut(props.picture);
   const [viewing, setViewing] = useState(false);
+  if (poppedOut && viewing) setViewing(false);
+  const [filling, setFilling] = useState(false);
+  // One zoom for the tile and its large view: opening or leaving either
+  // keeps it.
+  const [value, setValue] = useState(WHOLE);
+  const on = Boolean(
+    props.screen &&
+    !props.own &&
+    !poppedOut &&
+    (props.sourceWatch?.watching ?? true) &&
+    (props.spotlight || viewing || filling),
+  );
+  // Another picture came to the front, or this Live is watched no more.
+  if (!on && value !== WHOLE) setValue(WHOLE);
+  const zoom: TileZoom = { on, value, set: setValue };
   return (
     <>
-      <VideoSurface {...props} onViewer={() => setViewing(true)} />
-      {viewing && <StreamViewer {...props} onClose={() => setViewing(false)} />}
+      <VideoSurface
+        {...props}
+        stream={poppedOut ? null : props.stream}
+        poppedOut={poppedOut}
+        zoom={zoom}
+        filling={filling}
+        onFilling={setFilling}
+        onViewer={() => setViewing(true)}
+      />
+      {viewing && (
+        <StreamViewer
+          {...props}
+          zoom={zoom}
+          onClose={() => setViewing(false)}
+        />
+      )}
     </>
   );
 }
 
+type TileZoom = {
+  on: boolean;
+  value: Zoom;
+  set: Dispatch<SetStateAction<Zoom>>;
+};
+const NO_ZOOM: TileZoom = { on: false, value: WHOLE, set: () => {} };
+
 /** The large view: fullscreen where the page cannot have it. */
-export function StreamViewer(props: VoiceTileProps & { onClose: () => void }) {
+export function StreamViewer(
+  props: VoiceTileProps & { zoom?: TileZoom; onClose: () => void },
+) {
   const t = useT(voice);
   const dialogRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -180,6 +244,7 @@ function VideoSurface({
   stream,
   label,
   own = false,
+  picture: source,
   mirror,
   screen: isScreen,
   speaking,
@@ -187,17 +252,27 @@ function VideoSurface({
   pinned = false,
   onTogglePin,
   onSelect,
-  fullscreen: offersFullscreen = true,
+  fullscreen = true,
   caption = true,
   sourceWatch,
   sourceAudioNotice,
   sourceAudioOn = false,
   onStopWatching,
   liveCaption,
+  poppedOut = false,
+  zoom = NO_ZOOM,
+  filling = false,
+  onFilling,
   onViewer,
   onExit,
   viewer = false,
 }: VoiceTileProps & {
+  /** The picture is in a window of its own. */
+  poppedOut?: boolean;
+  zoom?: TileZoom;
+  /** This tile is the page's fullscreen element. */
+  filling?: boolean;
+  onFilling?: (filling: boolean) => void;
   onViewer?: () => void;
   onExit?: () => void;
   viewer?: boolean;
@@ -207,10 +282,12 @@ function VideoSurface({
   const picture = stream !== null && framed === stream;
   const playing = usePictureWakeLock(stream, !own);
   const joined = useVoice((s) => s.status === "joined");
+  const previewOn = useMediaSettings((s) => s.livePreview);
+  const previewSupported = useLivePreviewSupport((s) => s.supported);
+  const previewShown = own && isScreen && previewOn && previewSupported;
   const figureRef = useRef<HTMLElement>(null);
-  const [fullscreen, setFullscreen] = useState(false);
   const [awake, wake] = useWake(viewer);
-  const immersive = viewer || fullscreen;
+  const immersive = viewer || filling;
   const wasFullscreen = useRef(false);
   const refocus = useRef(false);
   useEffect(() => {
@@ -219,7 +296,7 @@ function VideoSurface({
       const on = document.fullscreenElement === figure;
       const was = wasFullscreen.current;
       wasFullscreen.current = on;
-      setFullscreen(on);
+      onFilling?.(on);
       if (on) wake();
       else if (was) {
         if (isScreen) lockLandscape(false);
@@ -232,20 +309,29 @@ function VideoSurface({
     };
     document.addEventListener("fullscreenchange", update);
     return () => document.removeEventListener("fullscreenchange", update);
-  }, [isScreen, wake]);
+  }, [isScreen, wake, onFilling]);
   useEffect(() => {
     const figure = figureRef.current;
     // The button that asked for fullscreen makes way for the strip: the
     // picture takes the focus, and with it M and Space. Back out, the
     // button has it again.
-    if (fullscreen) figure?.focus({ preventScroll: true });
+    if (filling) figure?.focus({ preventScroll: true });
     else if (refocus.current)
       figure
         ?.querySelector<HTMLElement>("[data-fullscreen-toggle]")
         ?.focus({ preventScroll: true });
     refocus.current = false;
-  }, [fullscreen]);
+  }, [filling, poppedOut]);
   const ref = useRef<HTMLVideoElement>(null);
+  const zoomable = zoom.on && (spotlight || immersive);
+  const zooming = useLiveZoom({
+    on: zoomable,
+    oneFinger: immersive,
+    zoom: zoom.value,
+    setZoom: zoom.set,
+    figureRef,
+    videoRef: ref,
+  });
   const enterFullscreen = async () => {
     const figure = figureRef.current;
     const route = fullscreenRoute(
@@ -273,6 +359,10 @@ function VideoSurface({
       void document.exitFullscreen().catch(() => {});
     else onExit?.();
   };
+  // Nothing is left here to fill the screen.
+  useEffect(() => {
+    if (poppedOut && filling) void document.exitFullscreen().catch(() => {});
+  }, [poppedOut, filling]);
   const [blockedStream, setBlockedStream] = useState<MediaStream | null>(null);
   const play = useCallback(() => {
     const el = ref.current;
@@ -320,7 +410,11 @@ function VideoSurface({
 
   const blocked = stream !== null && blockedStream === stream;
   // A picture is due unless the source is not watched.
-  const due = !picture && !blocked && !(sourceWatch && !sourceWatch.watching);
+  const due =
+    !picture &&
+    !blocked &&
+    !poppedOut &&
+    !(sourceWatch && !sourceWatch.watching);
   const [reloads, setReloads] = useState(0);
   const wait = useFrameWait(`${stream?.id ?? "none"}:${reloads}`, due);
   const canReload = Boolean(sourceWatch?.watching || stream);
@@ -342,12 +436,27 @@ function VideoSurface({
   const stopWatching = sourceWatch?.watching
     ? sourceWatch.toggle
     : onStopWatching;
+  const liveOwner = sourceWatch?.watching ? sourceWatch.owner : undefined;
+  const offersFullscreen = fullscreen && !poppedOut;
+  const hintLive = isScreen && own ? OWN_LIVE : liveOwner;
+  const hasMenu =
+    fullscreen &&
+    (stream !== null || poppedOut) &&
+    sourceWatch?.watching !== false;
+  const statsOn =
+    useMediaSettings((s) => s.pictureStats) && hasMenu && !poppedOut;
+  // Its window opens with a picture in it.
+  const movable = stream !== null || poppedOut ? source : undefined;
+  const wide = useWideTile(figureRef, statsOn);
+  const statsShow = statsOn && (wide || spotlight || immersive);
   // Stream sound plays for someone else's screen or Live.
   const streamSound = Boolean(isScreen && (sourceWatch || onStopWatching));
   const fit = isScreen || spotlight || immersive;
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const zoomed = zooming.onKeyDown(event);
     if (!immersive) return;
     wake();
+    if (zoomed) return;
     if (joined && fullscreenMutes(event.nativeEvent)) {
       event.preventDefault();
       toggleMute();
@@ -360,11 +469,21 @@ function VideoSurface({
   return (
     <figure
       ref={figureRef}
-      aria-label={caption ? undefined : label}
-      tabIndex={immersive ? -1 : undefined}
+      aria-label={caption && !zoomable ? undefined : label}
+      aria-keyshortcuts={zoomable ? "Plus - 0" : undefined}
+      tabIndex={zoomable ? 0 : immersive ? -1 : undefined}
       data-awake={awake || undefined}
-      onPointerMove={immersive ? wake : undefined}
+      data-popped-out={poppedOut || undefined}
+      data-zoomable={zoomable || undefined}
+      data-zoomed={zooming.zoomed || undefined}
+      onPointerMove={(event) => {
+        if (immersive) wake();
+        zooming.onPointerMove(event);
+      }}
+      onPointerUp={zooming.onPointerEnd}
+      onPointerCancel={zooming.onPointerEnd}
       onPointerDown={(event) => {
+        zooming.onPointerDown(event);
         if (immersive) wake();
         else if (event.pointerType !== "mouse") {
           shownOnPress.current = awake;
@@ -375,8 +494,8 @@ function VideoSurface({
         const hidden = !shownOnPress.current;
         shownOnPress.current = true;
         if (
-          hidden &&
-          (event.target as Element).closest(".voice-video-actions")
+          zooming.endsDrag(event) ||
+          (hidden && (event.target as Element).closest(".voice-video-actions"))
         ) {
           event.preventDefault();
           event.stopPropagation();
@@ -422,9 +541,14 @@ function VideoSurface({
         onEnded={playing.onEnded}
         onDoubleClick={
           offersFullscreen
-            ? () => (immersive ? exitFullscreen() : void enterFullscreen())
+            ? (event) => {
+                if (zooming.endsDrag(event)) return;
+                if (immersive) exitFullscreen();
+                else void enterFullscreen();
+              }
             : undefined
         }
+        style={{ transform: zooming.transform }}
         className={[
           "size-full",
           fit ? "object-contain" : "object-cover",
@@ -451,7 +575,22 @@ function VideoSurface({
           up for it, only a spinner if it takes longer. */}
       {!picture && !blocked && (stream === null || wait !== "idle") ? (
         <div className="voice-video-placeholder">
-          {wait === "idle" ? <span>{label}</span> : null}
+          {poppedOut ? (
+            <>
+              <span role="status">{t("tile.poppedOut")}</span>
+              <Button
+                size="sm"
+                onClick={() => {
+                  refocus.current = true;
+                  popIn();
+                }}
+              >
+                {t("tile.popIn")}
+              </Button>
+            </>
+          ) : wait === "idle" ? (
+            <span>{label}</span>
+          ) : null}
           {wait === "loading" ? (
             <span role="status" className="voice-video-wait">
               <span className="voice-video-spinner" aria-hidden="true" />
@@ -481,24 +620,74 @@ function VideoSurface({
           <figcaption className="voice-video-caption">{label}</figcaption>
         )
       ) : null}
-      {sourceAudioNotice ? (
+      {sourceAudioNotice || previewShown ? (
         <div className="voice-video-tags">
-          <span
-            role="status"
-            className={`voice-video-sound${sourceAudioOn ? "" : " voice-video-sound--off"}`}
-            title={sourceAudioNotice}
-          >
-            {sourceAudioOn ? (
-              <SpeakerIcon size={12} />
-            ) : (
-              <SpeakerOffIcon size={12} />
-            )}
-            <span aria-hidden="true">
-              {sourceAudioOn ? t("tile.withSound") : t("tile.withoutSound")}
+          {sourceAudioNotice ? (
+            <span
+              role="status"
+              className={`voice-video-sound${sourceAudioOn ? "" : " voice-video-sound--off"}`}
+              title={sourceAudioNotice}
+            >
+              {sourceAudioOn ? (
+                <SpeakerIcon size={12} />
+              ) : (
+                <SpeakerOffIcon size={12} />
+              )}
+              <span aria-hidden="true">
+                {sourceAudioOn ? t("tile.withSound") : t("tile.withoutSound")}
+              </span>
+              <span className="sr-only">{sourceAudioNotice}</span>
             </span>
-            <span className="sr-only">{sourceAudioNotice}</span>
-          </span>
+          ) : null}
+          {previewShown ? (
+            <span
+              className="voice-video-sound voice-video-preview"
+              title={t("live.previewVisible")}
+            >
+              <EyeIcon size={12} />
+              <span>{t("live.previewVisible")}</span>
+            </span>
+          ) : null}
         </div>
+      ) : null}
+      {zooming.zoomed ? (
+        <div
+          className="voice-video-zoom"
+          data-narrow={zooming.narrow || undefined}
+        >
+          <span role="status">
+            {t("percent", { percent: zoomPercent(zoom.value) })}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              zoom.set(WHOLE);
+              // The button goes with the zoom; the picture keeps the keys.
+              figureRef.current?.focus({ preventScroll: true });
+            }}
+          >
+            {t("tile.zoomReset")}
+          </button>
+        </div>
+      ) : null}
+      {statsShow ? (
+        <PictureStatsLine
+          picture={
+            own
+              ? isScreen
+                ? "screen"
+                : "camera"
+              : stream?.getVideoTracks()[0]?.id
+          }
+          wide={wide ?? true}
+        />
+      ) : null}
+      {hintLive ? (
+        <PictureHint
+          key={hintLive}
+          live={hintLive}
+          ownerName={sourceWatch?.ownerName ?? label}
+        />
       ) : null}
       {immersive ? (
         <>
@@ -506,7 +695,9 @@ function VideoSurface({
             label={label}
             joined={joined}
             streamSound={streamSound}
-            viewOwner={sourceWatch?.watching ? sourceWatch.owner : undefined}
+            viewOwner={liveOwner}
+            picture={movable}
+            hasMenu={hasMenu}
             autoFocus={viewer}
             onStopWatching={
               stopWatching
@@ -523,8 +714,12 @@ function VideoSurface({
         <>
           <div className="voice-video-scrim" aria-hidden="true" />
           <div className="voice-video-actions">
-            {sourceWatch?.watching && sourceWatch.owner ? (
-              <LiveViewMenu userId={sourceWatch.owner} name={label} />
+            {hasMenu || liveOwner ? (
+              <PictureMenu
+                liveOwner={liveOwner}
+                picture={movable}
+                name={label}
+              />
             ) : null}
             {sourceWatch?.watching ? (
               <IconButton
@@ -535,11 +730,7 @@ function VideoSurface({
                 className="voice-video-action"
               />
             ) : null}
-            {spotlight &&
-            streamSound &&
-            !(sourceWatch && !sourceWatch.watching) ? (
-              <StreamSoundAction />
-            ) : null}
+            {liveOwner ? <LiveSoundAction owner={liveOwner} /> : null}
             {onTogglePin ? (
               <IconButton
                 size="sm"
@@ -568,14 +759,16 @@ function VideoSurface({
   );
 }
 
-/** Mute, deafen, the stream's sound, its picture quality, stop watching and
- * the way out, while the call bar is out of sight: over one picture or the
- * stage in full screen. */
+/** Mute, deafen, the stream's sound, its menu, stop watching and the way
+ * out, while the call bar is out of sight: over one picture or the stage
+ * in full screen. */
 export function WatchStrip({
   label,
   joined,
   streamSound,
   viewOwner,
+  picture,
+  hasMenu,
   autoFocus,
   onStopWatching,
   onExit,
@@ -583,8 +776,12 @@ export function WatchStrip({
   label: string;
   joined: boolean;
   streamSound: boolean;
-  /** Whose Live plays: its picture quality can be chosen. */
+  /** Whose one Live plays: its sound and picture quality can be chosen;
+   * without one, the sound is that of all Lives. */
   viewOwner: string | undefined;
+  /** The one picture, if its menu can move it into a window of its own. */
+  picture?: CallPicture;
+  hasMenu: boolean;
   autoFocus: boolean;
   onStopWatching: (() => void) | undefined;
   onExit: () => void;
@@ -602,9 +799,18 @@ export function WatchStrip({
           <VoiceAudioToggles />
         </div>
       ) : null}
-      {streamSound ? <StreamVolume /> : null}
-      {viewOwner ? (
-        <LiveViewMenu userId={viewOwner} name={label} strip />
+      {!streamSound ? null : viewOwner ? (
+        <LiveStripVolume owner={viewOwner} />
+      ) : (
+        <AllLivesStripVolume />
+      )}
+      {viewOwner || hasMenu ? (
+        <PictureMenu
+          liveOwner={viewOwner}
+          picture={picture}
+          name={label}
+          strip
+        />
       ) : null}
       {onStopWatching ? (
         <button
@@ -626,66 +832,6 @@ export function WatchStrip({
         <CollapseIcon size={16} />
         <span>{t("tile.exitFullscreen")}</span>
       </button>
-    </div>
-  );
-}
-
-/** The stream sound on and off, on the picture in front. */
-function StreamSoundAction() {
-  const t = useT(voice);
-  const muted = useMediaSettings((s) => s.sourceAudioMuted);
-  const patch = useMediaSettings((s) => s.patch);
-  return (
-    <IconButton
-      size="sm"
-      label={t("tile.muteLiveSound")}
-      pressed={muted}
-      icon={muted ? <SpeakerOffIcon size={16} /> : <SpeakerIcon size={16} />}
-      onClick={() => patch({ sourceAudioMuted: !muted })}
-      className="voice-video-action"
-    />
-  );
-}
-
-/** The stream sound's own volume, next to the picture it belongs to. */
-function StreamVolume() {
-  const t = useT(voice);
-  const volume = useMediaSettings((s) => s.sourceAudioVolume);
-  const muted = useMediaSettings((s) => s.sourceAudioMuted);
-  const deafened = useVoice((s) => s.deafened);
-  const patch = useMediaSettings((s) => s.patch);
-  return (
-    <div className="voice-watch-strip-group voice-watch-volume">
-      <button
-        type="button"
-        aria-pressed={muted}
-        aria-label={t("tile.muteLiveSound")}
-        title={muted ? t("tile.unmuteLiveSound") : t("tile.muteLiveSound")}
-        className={`voice-control voice-control-compact${muted ? " is-off" : ""}`}
-        onClick={() => patch({ sourceAudioMuted: !muted })}
-      >
-        {muted ? <SpeakerOffIcon size={17} /> : <SpeakerIcon size={17} />}
-      </button>
-      <input
-        type="range"
-        min={0}
-        max={PLAYBACK_SLIDER_MAX}
-        value={playbackSliderPosition(volume)}
-        style={
-          {
-            "--lr-range-value": playbackSliderFill(volume),
-          } as CSSProperties
-        }
-        aria-label={t("tile.liveSoundVolume")}
-        aria-valuetext={t("percent", { percent: Math.round(volume * 100) })}
-        disabled={muted || deafened}
-        onChange={(event) =>
-          patch({
-            sourceAudioVolume: playbackSliderVolume(Number(event.target.value)),
-          })
-        }
-        className="lr-range"
-      />
     </div>
   );
 }

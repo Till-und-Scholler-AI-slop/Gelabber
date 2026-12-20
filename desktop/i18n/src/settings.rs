@@ -213,6 +213,14 @@ crate::strings! {
     media_output_live_sound_hint = "Der Ton von Lives hat eine eigene Lautstärke. Taub schaltet auch diesen Ton aus."
         | "Live audio has its own volume. Deafen turns it off too.";
     media_output_mute_live_sound = "Live-Ton stummschalten" | "Mute Live audio";
+    media_output_ducking = "Live-Ton absenken, wenn jemand spricht"
+        | "Lower Live audio when someone speaks";
+    media_output_ducking_hint = "Lives werden leiser, solange du jemanden im Anruf sprechen hörst. Stimmen und Signaltöne bleiben gleich laut."
+        | "Lives get quieter while you hear someone speak in the call. Voices and call sounds stay as loud as they are.";
+    media_output_ducking_light = "Leicht" | "Light";
+    media_output_ducking_medium = "Mittel" | "Medium";
+    media_output_ducking_strong = "Stark" | "Strong";
+    media_output_ducking_own = "Auch wenn du selbst sprichst" | "Also when you speak yourself";
     media_output_spatial = "Räumlicher Klang" | "Spatial audio";
     media_output_spatial_hint = "Jede Stimme kommt etwas von links oder rechts, passend zu ihrem Platz auf der Bühne. Mit einem Mono-Gerät hörst du keinen Unterschied."
         | "Each voice comes slightly from the left or right, matching its place on the stage. On a mono device you hear no difference.";
@@ -268,6 +276,10 @@ crate::strings! {
     media_live_title = "Live" | "Live";
     media_live_quality_hint = "Höhere Werte brauchen mehr Rechenleistung und Upload. Die erreichbare Qualität hängt von Quelle, Gerät und Verbindung ab."
         | "Higher values need more processing power and upload. The quality you get depends on source, device and connection.";
+    media_live_quality_waits = "Gilt ab dem nächsten Live." | "Applies from your next Live.";
+    media_live_auto_watch = "Neue Lives automatisch ansehen" | "Watch new Lives automatically";
+    media_live_auto_watch_hint = "Startet im Anruf jemand ein Live, siehst du es sofort, höchstens vier zugleich. Laufende Lives und der Ton bleiben, wie sie sind."
+        | "When someone in the call starts a Live, you see it at once, four at most. Lives already running and the sound stay as they are.";
     media_live_keep_sharp = "Text scharf halten" | "Keep text sharp";
     media_live_keep_sharp_on = "Bei schwacher Verbindung sinkt zuerst die Bildrate, die Auflösung bleibt. Gut für Office und Terminal. Gilt sofort, auch im laufenden Live."
         | "On a weak connection the frame rate drops first and the resolution stays. Good for office work and terminals. Applies at once, also during a Live.";

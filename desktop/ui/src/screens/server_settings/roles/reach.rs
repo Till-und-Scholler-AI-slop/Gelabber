@@ -148,7 +148,7 @@ mod tests {
             "id": id(100), "name": "Wohnzimmer", "owner_id": id(1), "icon_url": null,
             "created_at": "2026-01-01T00:00:00Z", "role": "owner",
             "permissions": [], "blocked": false,
-            "default_notify_level": "all",
+            "default_notify_level": "all", "afk_timeout_s": 900,
             "member_permissions": ["view_channels", "send_messages", "join_voice", "speak"],
             "categories": [{"id": id(50), "server_id": id(100), "name": "Plaudern",
                             "created_at": "2026-01-01T00:00:00Z"}],

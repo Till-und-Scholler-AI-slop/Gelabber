@@ -1027,8 +1027,10 @@ export async function click(actor, name) {
       .getByRole("button", { name: "Live gehen", exact: true })
       .first();
     const popup = await control.getAttribute("aria-haspopup");
+    const live = (await control.getAttribute("aria-pressed")) === "true";
     await control.click();
-    if (popup === "dialog") {
+    if (popup === null) return;
+    if (live) {
       // Live: the press lists who watches; "Live gehen" only opens it.
       if (name === "Live beenden")
         await actor.page
@@ -1037,7 +1039,6 @@ export async function click(actor, name) {
           .click();
       return;
     }
-    if (popup !== "menu") return;
     await actor.page.getByRole("menuitem", { name, exact: true }).click();
     return;
   }

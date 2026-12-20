@@ -26,6 +26,7 @@ pub struct Popover {
     padding: f32,
     /// `matchAnchorWidth`: at least the anchor's width, past the 360 cap.
     anchor_width: bool,
+    scrolls: bool,
 }
 
 /// `SUBMENU_INSET` of RowMenu.tsx: the submenu's padding and border, so its
@@ -46,6 +47,7 @@ impl Popover {
             inside: None,
             padding: 8.0,
             anchor_width: false,
+            scrolls: false,
         }
     }
 
@@ -98,6 +100,12 @@ impl Popover {
     pub fn match_anchor_width(mut self) -> Self {
         self.anchor_width = true;
         self.min_width = self.min_width.max(self.anchor.width());
+        self
+    }
+
+    /// `overflow: auto`: content taller than the window scrolls.
+    pub fn scrolls(mut self) -> Self {
+        self.scrolls = true;
         self
     }
 
@@ -213,7 +221,16 @@ impl Popover {
                     StrokeKind::Inside,
                 );
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner_rect));
-                out = Some(content(&mut child));
+                out = Some(if self.scrolls {
+                    let room = screen.height() - 2.0 * (8.0 + inset);
+                    egui::ScrollArea::vertical()
+                        .max_height(room)
+                        .min_scrolled_height(room)
+                        .show(&mut child, content)
+                        .inner
+                } else {
+                    content(&mut child)
+                });
                 let used = child.min_rect();
                 let measured = Vec2::new(
                     if self.anchor_width {

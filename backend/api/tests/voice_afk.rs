@@ -16,7 +16,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::voice_moderation::{
-    Team, audit, join, register, seated, sig, team, ticket, voice, voice_channel,
+    Team, audit, join, register, sig, team, ticket, voice, voice_channel,
 };
 use common::ws::{Ws, connect, send, until, within};
 use common::{Client, redis_url};
@@ -53,7 +53,8 @@ async fn report(ws: &mut Ws, active: bool) {
     send(ws, json!({"op": "p", "st": "o", "a": active})).await;
 }
 
-/// Seated like [`seated`], by a client that reports its input.
+/// Seated like [`crate::voice_moderation::seated`], after a first report
+/// as the clients send it.
 async fn reporting(addr: SocketAddr, client: &Client, sid: Uuid, room: Uuid) -> Ws {
     let mut ws = connect(addr, client).await;
     report(&mut ws, true).await;
@@ -154,15 +155,14 @@ async fn an_idle_member_is_moved_and_cannot_speak_there(pool: PgPool) {
     );
 }
 
-/// Input or speech on any device of the account counts, a moderator's move
-/// starts the time anew, and a client of v0.24 is never moved.
+/// Input or speech on any device of the account counts, and a moderator's
+/// move starts the time anew.
 #[sqlx::test]
 async fn activity_on_any_device_keeps_a_member_in_the_channel(pool: PgPool) {
     let (
         Team {
             mut ada,
             bob,
-            cara,
             sid,
             lounge,
             ..
@@ -189,10 +189,6 @@ async fn activity_on_any_device_keeps_a_member_in_the_channel(pool: PgPool) {
     until(&mut seat, |f| f["op"] == "vr").await;
     join(&mut seat, &bob, sid, other).await;
     assert_eq!(moved(&state).await, 0, "a moderator just moved them");
-
-    let _old_client = seated(addr, &cara, sid, lounge).await;
-    idle_for(&cara, 2 * FIVE_MINUTES).await;
-    assert_eq!(moved(&state).await, 0, "v0.24 does not report");
 
     // A report of no input or speech does not count as activity.
     idle_for(&bob, FIVE_MINUTES).await;

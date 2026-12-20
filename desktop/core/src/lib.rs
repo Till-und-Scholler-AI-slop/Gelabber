@@ -642,7 +642,7 @@ impl Transport {
             ptr,
             id,
             transport: self.clone(),
-            _source: source.clone(),
+            source: source.clone(),
         })
     }
 
@@ -764,7 +764,8 @@ impl Source {
     }
 
     /// `{"state": "pending|live|cancelled|ended|failed", ...}`; microphone and
-    /// test pattern are always `live`.
+    /// test pattern are always `live`. A window shared on Windows adds
+    /// `"app": {"id", "name"}` where it is clear whose it is.
     pub fn state(&self) -> Result<Value> {
         // SAFETY: live source.
         owned_json(unsafe { ffi::gm_source_state(self.raw()) })
@@ -775,6 +776,20 @@ impl Source {
     pub fn set_enabled(&self, enabled: bool) -> Result<()> {
         // SAFETY: live source.
         check(unsafe { ffi::gm_source_set_enabled(self.raw(), enabled as i32) })
+    }
+
+    /// The frame rate (1 to 120) of a running screen or test pattern, from
+    /// its next frame on and without the picker. Fails for a camera, which
+    /// its device paces, and for audio sources.
+    pub fn set_fps(&self, fps: u32) -> Result<()> {
+        let fps = i32::try_from(fps).map_err(|_| Error::Invalid("frame rate"))?;
+        // SAFETY: live source; the range is checked natively.
+        check(unsafe { ffi::gm_source_set_fps(self.raw(), fps) })
+    }
+
+    /// Whether `other` is a handle to this very source.
+    pub fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
 
     /// Hands each frame of a local video source (camera, screen, test
@@ -827,7 +842,7 @@ pub struct Producer {
     ptr: NonNull<ffi::gm_producer>,
     id: String,
     transport: Transport,
-    _source: Source,
+    source: Source,
 }
 // SAFETY: producer calls go through libmediasoupclient, which marshals onto
 // libwebrtc threads, and those that read the transport's state (stats, replace,
@@ -860,7 +875,7 @@ impl Producer {
         // SAFETY: each field is read once; Drop does not run for `this`.
         unsafe {
             drop(ptr::read(&this.id));
-            drop(ptr::read(&this._source));
+            drop(ptr::read(&this.source));
             drop(ptr::read(&this.transport));
         }
         released
@@ -876,15 +891,20 @@ impl Producer {
         check(unsafe { ffi::gm_producer_pause(self.ptr.as_ptr(), paused as i32) })
     }
 
+    /// Whether this sends `source` now.
+    pub fn sends(&self, source: &Source) -> bool {
+        self.source.same(source)
+    }
+
     /// Swaps the source, keeping the producer id (mediasoup `replaceTrack`).
     pub fn replace_source(&mut self, source: &Source) -> Result<()> {
         {
             let _guard = self.transport.0.lock.lock().unwrap();
             // SAFETY: live producer and source; the old source stays alive in
-            // `self._source` until the call returned.
+            // `self.source` until the call returned.
             check(unsafe { ffi::gm_producer_replace_source(self.ptr.as_ptr(), source.raw()) })?;
         }
-        self._source = source.clone();
+        self.source = source.clone();
         Ok(())
     }
 
@@ -1145,6 +1165,13 @@ impl Consumer {
     pub fn set_pan(&self, pan: f64) -> Result<()> {
         // SAFETY: live consumer.
         check(unsafe { ffi::gm_consumer_set_pan(self.ptr.as_ptr(), pan) })
+    }
+
+    /// Turns an audio consumer down on top of its volume, 0..1 and 1 at
+    /// first, without touching what else plays; reached over 10 ms.
+    pub fn set_fade(&self, gain: f64) -> Result<()> {
+        // SAFETY: live consumer.
+        check(unsafe { ffi::gm_consumer_set_fade(self.ptr.as_ptr(), gain) })
     }
 
     /// Hands each decoded frame of a video consumer to `sink` (on a decoder

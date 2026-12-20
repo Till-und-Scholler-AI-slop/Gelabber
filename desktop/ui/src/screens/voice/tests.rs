@@ -39,7 +39,7 @@ fn state() -> State {
         "id": SERVER, "name": "Wohnzimmer", "owner_id": LENA, "icon_url": null,
         "created_at": "2026-01-01T00:00:00Z", "role": "member",
         "permissions": ["join_voice", "go_live", "create_invites"], "blocked": false,
-        "default_notify_level": "all",
+        "default_notify_level": "all", "afk_timeout_s": 900,
         "member_permissions": []
     });
     let mut detail = server.clone();
@@ -297,6 +297,10 @@ mod blocked;
 #[path = "tests_moderation.rs"]
 mod moderation;
 
+// Why a Live stutters, on its picture (GEL-226).
+#[path = "tests_picture_hint.rs"]
+mod picture_hint;
+
 // "Leute holen" and a ring's card (GEL-202).
 #[path = "tests_ring.rs"]
 mod ring;
@@ -309,10 +313,29 @@ mod room_view;
 #[path = "tests_floating.rs"]
 mod floating;
 
+// The sound of one watched Live (GEL-215).
+#[path = "tests_live_sound.rs"]
+mod live_sound;
+
+// The application the own Live's sound comes from (GEL-230).
+#[path = "tests_sound_app.rs"]
+mod sound_app;
+
+#[path = "tests_picture_stats.rs"]
+mod picture_stats;
+
 // The drawn app in a real call against the seeded stack (GEL-437).
 #[cfg(feature = "media")]
 #[path = "tests_live.rs"]
 mod live;
+
+// The ways to go live, end it and watch (GEL-234).
+#[path = "tests_go_live.rs"]
+mod go_live;
+
+// The picture of a Live before joining it (GEL-222).
+#[path = "tests_live_preview.rs"]
+mod live_preview;
 
 // "Beitreten" without an audio device (GEL-505).
 #[cfg(all(feature = "media", target_os = "linux"))]
@@ -323,3 +346,7 @@ mod no_audio;
 // preview (GEL-170).
 #[path = "tests_before_air.rs"]
 mod before_air;
+
+// Zoom and pan inside a watched Live (GEL-218).
+#[path = "tests_zoom.rs"]
+mod zoomed;

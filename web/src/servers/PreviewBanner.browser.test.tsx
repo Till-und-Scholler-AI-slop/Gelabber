@@ -36,6 +36,8 @@ const channel = (id: string, rest: Partial<Channel> = {}): Channel => ({
   created_at,
   limited: false,
   role_ids: [],
+  user_limit: null,
+  audio_quality: "standard",
   ...rest,
 });
 const role = (id: string, name: string, position: number): ServerRole => ({
@@ -53,6 +55,8 @@ const role = (id: string, name: string, position: number): ServerRole => ({
 // Lena owns it; #team is Moderation's.
 const SERVER: ServerDetail = {
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",

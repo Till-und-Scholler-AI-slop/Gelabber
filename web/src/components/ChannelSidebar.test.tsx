@@ -92,10 +92,14 @@ const channel = (
   created_at,
   limited: false,
   role_ids: [],
+  user_limit: null,
+  audio_quality: "standard",
 });
 
 const server: ServerDetail = {
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",
@@ -394,7 +398,7 @@ describe("sidebar voice participant", () => {
     const html = renderToStaticMarkup(
       <ParticipantRowView
         row={participant}
-        serverId="srv"
+        server={server}
         onOpenProfile={() => {}}
       />,
     );
@@ -406,7 +410,7 @@ describe("sidebar voice participant", () => {
     return renderToStaticMarkup(
       <ParticipantRowView
         row={{ ...participant, flags: { ...participant.flags, ...flags } }}
-        serverId="srv"
+        server={server}
         onOpenProfile={() => {}}
       />,
     );

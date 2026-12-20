@@ -223,8 +223,8 @@ pub enum ApiError {
     /// and voice (GEL-157); the body carries `until`.
     WaitingPeriod { until: DateTime<Utc> },
     /// 403 `forbidden` with `reason: "channel_full"`: as many people are in
-    /// the voice channel as its user limit allows (GEL-158). v0.24 clients
-    /// retry on a code they do not know (a code of its own from v0.26).
+    /// the voice channel as its user limit allows (GEL-158). Clients
+    /// know it by the reason and retry on a code they do not know.
     ChannelFull,
     /// 403: a moderator paused joins to the server (GEL-157).
     JoinsPaused,

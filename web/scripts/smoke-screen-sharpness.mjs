@@ -468,7 +468,7 @@ try {
   if (viewMode) {
     await liveTile.hover();
     await liveTile
-      .getByRole("button", { name: "Bildqualität", exact: true })
+      .getByRole("button", { name: "Ton und Bild", exact: true })
       .click();
     const choice = b.page.getByRole("menuitemradio", {
       name: viewMode === "sharp" ? "Text scharf" : "Flüssig",

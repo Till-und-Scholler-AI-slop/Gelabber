@@ -19,10 +19,10 @@ use super::unread_edges::{self, UnreadRow};
 use super::voice_crowd::{self, Crowd};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
-use crate::screens::voice::session;
+use crate::screens::voice::{live_preview, session};
 use crate::text::{self, Block};
 use crate::theme::{Theme, corner, mix};
-use crate::widgets::{Button, Popover, hairline_h, mention_badge};
+use crate::widgets::{Button, Popover, hairline_h, mention_badge, tooltip};
 
 /// What the list shows, in the web's order (servers/rows.ts).
 enum Row {
@@ -1181,21 +1181,46 @@ fn person_row(
     } else {
         shell::participant_profile()
     };
-    let response = common::click(
-        ui,
-        row,
-        Id::unique(("voice-person", occupant.channel_id, user)),
-    )
-    .on_hover_text(title);
-    // A click or a right click: the profile with its volume controls.
-    if response.clicked() || response.secondary_clicked() {
-        super::overlays::open_member(ui.ctx(), detail.server.id, user);
+    let person_id = Id::unique(("voice-person", occupant.channel_id, user));
+    let watch_id = Id::unique(("voice-person-watch", occupant.channel_id, user));
+    // Read before the row is drawn: on Tab the row lets the focus go, and
+    // its button has to be there to take it.
+    let focused = ui.memory(|m| m.focused());
+    let focus_within = focused == Some(person_id) || focused == Some(watch_id);
+    let response = common::click(ui, row, person_id);
+    let server = detail.server.id;
+    let offer = crate::screens::voice::hint::watch_offer(app, server, occupant.channel_id, user);
+    let open_menu = |ui: &Ui, opener: Id| {
+        let owner = Owner::Live {
+            server,
+            channel: occupant.channel_id,
+            user,
+            name: name.to_owned(),
+        };
+        row_menu::open(ui.ctx(), owner, row, Some(opener));
+    };
+    // A click opens the profile with its volume controls. So does a right
+    // click, unless the person is live: that opens the menu with
+    // "Zuschauen" (GEL-234).
+    if offer.is_some() && (response.secondary_clicked() || row_menu::menu_key(ui, &response)) {
+        open_menu(ui, person_id);
+    } else if response.clicked() || response.secondary_clicked() {
+        super::overlays::open_member(ui.ctx(), server, user);
     }
     let painter = ui.painter().clone();
-    if response.hovered() {
+    let menu_open = offer.is_some() && row_menu::is_open_for(ui.ctx(), user);
+    let lit = ui.rect_contains_pointer(row) || menu_open;
+    if lit {
         common::fill(&painter, row, theme.radius.md, c.hover);
     }
-    let under = if response.hovered() { c.hover } else { c.panel };
+    let under = if lit { c.hover } else { c.panel };
+    let watch = offer.filter(|_| lit || focus_within).map(|label| {
+        let at = Rect::from_center_size(
+            pos2(row.right() - 3.0 - 13.0, row.center().y),
+            Vec2::splat(26.0),
+        );
+        (label, at)
+    });
     let avatar = Rect::from_min_size(
         pos2(row.left() + 36.0, row.center().y - 10.0),
         Vec2::splat(20.0),
@@ -1225,7 +1250,8 @@ fn person_row(
         1.0,
         under,
     );
-    let mut right = row.right() - 8.0;
+    let mut right = watch.map_or(row.right() - 8.0, |(_, at)| at.left() - 6.0);
+    let mut live_mark = None;
     let mut marks: Vec<(Icon, f32, Color32)> = Vec::new();
     if live {
         marks.push((Icon::Live, 13.0, c.live_text));
@@ -1241,13 +1267,11 @@ fn person_row(
     }
     for (icon, size, color) in marks.iter().rev() {
         right -= size;
-        icons::paint(
-            &painter,
-            *icon,
-            pos2(right, row.center().y - size / 2.0),
-            *size,
-            *color,
-        );
+        let at = pos2(right, row.center().y - size / 2.0);
+        icons::paint(&painter, *icon, at, *size, *color);
+        if *icon == Icon::Live {
+            live_mark = Some(Rect::from_min_size(at, Vec2::splat(*size)));
+        }
         right -= 8.0;
     }
     if speaking {
@@ -1264,6 +1288,36 @@ fn person_row(
         right - left,
     );
     paint_mid(&painter, &block, left, row.center().y);
+    // The Live's preview picture at its mark (GEL-222), in the row's
+    // tooltip's place.
+    let preview = live_mark.filter(|_| !menu_open).and_then(|mark| {
+        let id = person_id.with("live-mark");
+        let hover = ui.interact(mark.expand(3.0), id, egui::Sense::hover());
+        let due = tooltip::hovered(&hover) || tooltip::focused(&response);
+        let person = (server, occupant.channel_id, user);
+        let picture = due.then(|| live_preview::texture(ui.ctx(), app.client, person));
+        Some((mark, picture??))
+    });
+    match preview {
+        Some((mark, picture)) => live_preview::card(ui.ctx(), mark, &picture),
+        None => {
+            response.on_hover_text(title);
+        }
+    }
+    if let Some((label, at)) = watch {
+        let button = shell_icon_button_stop(ui, at, Icon::Eye, 14.0, label, watch_id, true);
+        if button.secondary_clicked() || row_menu::menu_key(ui, &button) {
+            open_menu(ui, watch_id);
+        } else if button.clicked() {
+            crate::screens::voice::hint::join_to_watch(
+                ui.ctx(),
+                app,
+                server,
+                occupant.channel_id,
+                &[user],
+            );
+        }
+    }
 }
 
 /// A voice member row's accessible name: the web row's hidden texts after
@@ -1759,7 +1813,7 @@ mod tests {
         serde_json::from_value(serde_json::json!({
             "id": id('a', 0), "name": "Wohnzimmer", "owner_id": id('d', 1), "icon_url": null,
             "created_at": "2026-01-01T00:00:00Z", "role": "owner",
-            "default_notify_level": "all",
+            "default_notify_level": "all", "afk_timeout_s": 900,
             "permissions": [], "blocked": false, "member_permissions": [],
             "roles": [], "categories": categories, "channels": channels, "members": [], "emoji": []
         }))

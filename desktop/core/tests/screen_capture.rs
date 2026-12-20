@@ -240,6 +240,7 @@ async fn share_the_primary_monitor(server: &Server) {
         width >= 320 && height >= 200,
         "a monitor of {width}x{height}"
     );
+    assert!(captured.get("app").is_none(), "a screen is no program's");
 
     let device = Device::new(&engine).unwrap();
     device

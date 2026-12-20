@@ -41,7 +41,7 @@
 extern "C" {
 #endif
 
-#define GM_ABI_VERSION 15
+#define GM_ABI_VERSION 16
 
 typedef struct gm_engine gm_engine;
 typedef struct gm_device gm_device;
@@ -339,13 +339,19 @@ GM_API char* gm_video_devices(gm_engine* engine);
  * "msPerPicture"}. */
 GM_API gm_source* gm_source_new_camera(gm_engine* engine, const char* options_json);
 /* {"state":"pending|live|cancelled|ended|failed","width"?,"height"?,"frames"?}.
- * Microphone and test pattern are always live. */
+ * Microphone and test pattern are always live. A window shared on Windows adds
+ * "app": {"id","name"}, the id as in gm_audio_apps, where its title leaves no
+ * doubt whose window it is; Linux' portal does not say. */
 GM_API char* gm_source_state(gm_source* source);
 GM_API void gm_source_free(gm_source* source);
 /* Disabled tracks keep their producer and send silence (audio) or black
  * frames (video), like MediaStreamTrack.enabled. This is the same flag that
  * gm_producer_pause sets: whichever call came last decides. */
 GM_API int gm_source_set_enabled(gm_source* source, int enabled);
+/* The frame rate (1..120) of a running screen or test pattern, from its next
+ * frame on; the picker stays closed. Fails for sources the device paces (a
+ * camera) and for audio. */
+GM_API int gm_source_set_fps(gm_source* source, int fps);
 
 /* Produce a source. options_json:
  * {"codec"?: "video/H264"|"video/VP8"|..., "encodings"?: [{"scaleResolutionDownBy":4},{...}],
@@ -380,7 +386,8 @@ GM_API int gm_producer_replace_source(gm_producer* producer, gm_source* source);
  *  "priority"?,"networkPriority"?: "very-low|low|medium|high"}]} */
 GM_API char* gm_producer_get_parameters(gm_producer* producer);
 /* Update encodings by index with the same keys; null clears maxBitrate or
- * maxFramerate. Keys left out stay unchanged. priority and networkPriority
+ * maxFramerate. scaleResolutionDownBy (1 or more) changes the sent size from
+ * the next frame on. Keys left out stay unchanged. priority and networkPriority
  * are per sender: set on any encoding, they apply to all. */
 GM_API int gm_producer_set_parameters(gm_producer* producer, const char* parameters_json);
 
@@ -403,6 +410,10 @@ GM_API int gm_consumer_set_volume(gm_consumer* consumer, double volume);
  * quieter; a new place is reached over 200 ms. Nothing changes on an output
  * with one channel. */
 GM_API int gm_consumer_set_pan(gm_consumer* consumer, double pan);
+/* Turns an audio consumer down on top of its volume, 0..1 (1 = not at all, as
+ * at first), without touching the others: unlike a volume above 1 it never
+ * moves the gain after the mix. Reached over 10 ms. */
+GM_API int gm_consumer_set_fade(gm_consumer* consumer, double gain);
 /* A video frame in I420, valid only during the sink call. rotation is 0, 90,
  * 180 or 270 degrees clockwise to apply for display. source_width and
  * source_height are the size of the picture before the sink's limits scaled

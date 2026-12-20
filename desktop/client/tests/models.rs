@@ -765,6 +765,7 @@ fn watch_frames() {
         o: Some(owner.parse().unwrap()),
         x: false,
         seat: None,
+        r: None,
     };
     let json = serde_json::json!(
         {"op": "sig", "t": "w", "s": s, "c": c, "k": "s", "on": true, "o": owner}
@@ -784,6 +785,7 @@ fn watch_frames() {
         o: None,
         x: false,
         seat: None,
+        r: None,
     };
     assert!(!serde_json::to_string(&request).unwrap().contains(r#""o""#));
     assert!(!serde_json::to_string(&request).unwrap().contains("seat"));
@@ -797,10 +799,58 @@ fn watch_frames() {
         o: None,
         x: false,
         seat: Some(0),
+        r: None,
     };
     assert_eq!(
         serde_json::to_value(&request).unwrap(),
         serde_json::json!({"op": "sig", "t": "seat", "s": s, "c": c, "seat": 0})
+    );
+}
+
+#[test]
+fn live_limit_frames() {
+    let (s, c, u) = (
+        "00000000-0000-0000-0000-000000000001",
+        "00000000-0000-0000-0000-000000000002",
+        "00000000-0000-0000-0000-000000000003",
+    );
+    let limit = |json: &serde_json::Value| {
+        let frame: ServerFrame = serde_json::from_value(json.clone()).unwrap();
+        let ServerFrame::Sig(sig) = frame else {
+            panic!("not a sig frame: {frame:?}");
+        };
+        assert_eq!(sig.t, SigKind::Q);
+        sig.r
+    };
+    let told = |r: &str| serde_json::json!({"op": "sig", "t": "q", "s": s, "c": c, "u": u, "r": r});
+    assert_eq!(limit(&told("bw")), Some(LiveLimit::Bw));
+    assert_eq!(limit(&told("cpu")), Some(LiveLimit::Cpu));
+    // A newer server's reason is none this client can name.
+    assert_eq!(limit(&told("weather")), None);
+    let over = serde_json::json!({"op": "sig", "t": "q", "s": s, "c": c, "u": u});
+    assert_eq!(limit(&over), None);
+
+    let say = |r| {
+        serde_json::to_value(ClientFrame::Sig {
+            t: SigKind::Q,
+            s: s.parse().unwrap(),
+            c: c.parse().unwrap(),
+            k: None,
+            on: None,
+            o: None,
+            x: false,
+            seat: None,
+            r,
+        })
+        .unwrap()
+    };
+    assert_eq!(
+        say(Some(LiveLimit::Cpu)),
+        serde_json::json!({"op": "sig", "t": "q", "s": s, "c": c, "r": "cpu"})
+    );
+    assert_eq!(
+        say(None),
+        serde_json::json!({"op": "sig", "t": "q", "s": s, "c": c})
     );
 }
 
@@ -2045,10 +2095,8 @@ fn feedback_entries_status_and_bodies() {
         status,
         FeedbackStatus {
             enabled: true,
-            unread: 1,
-            diagnostics: false
-        },
-        "a v0.24 server"
+            unread: 1
+        }
     );
     assert_eq!(FeedbackStatus::OFF, FeedbackStatus::default());
 

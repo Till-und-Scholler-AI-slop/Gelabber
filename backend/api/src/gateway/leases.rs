@@ -2,9 +2,10 @@
 //! index expiry use Redis `TIME`, never an API process's clock, and a seat's
 //! owner never comes from fields the client signals.
 use super::hub::{ConnId, Gateway, VoiceRoster, VoiceSeat, redis_err};
+use super::live_preview::preview_key;
 use super::protocol::{
-    CallEntry, Moderated, ModeratorFlag, RemovalReason, Roster, ServerFrame, SigEvent, TrackKind,
-    VoiceEntry, VoiceStatus,
+    CallEntry, LiveLimit, Moderated, ModeratorFlag, RemovalReason, Roster, ServerFrame, SigEvent,
+    TrackKind, VoiceEntry, VoiceStatus,
 };
 use crate::error::ApiError;
 use serde::{Deserialize, Serialize};
@@ -32,6 +33,9 @@ struct SeatRecord {
     /// has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ls: Option<u64>,
+    /// What limits this seat's Live (GEL-226).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    q: Option<LiveLimit>,
     /// Muted by a moderator (GEL-145). A seat from an older API has none.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     sm: bool,
@@ -336,7 +340,8 @@ return 'ok'
 "#
 );
 // Read aggregate and publish in one Redis turn. A concurrent tab cannot make
-// a delta stale between the aggregate read and Pub/Sub publication.
+// a delta stale between the aggregate read and Pub/Sub publication. A Live's
+// preview image (KEYS[5], GEL-222) goes in the same turn as the Live.
 const AGGREGATE_SIGNAL: &str = r#"
 local now=redis.call('TIME')
 local ms=tonumber(now[1])*1000+math.floor(tonumber(now[2])/1000)
@@ -348,6 +353,7 @@ local modmuted=false
 local moddeafened=false
 local pubs={}
 local watch={}
+local limit=nil
 for _,key in ipairs(redis.call('ZRANGE',KEYS[1],0,-1)) do
   local seat=redis.call('GET',key)
   if seat then
@@ -357,6 +363,7 @@ for _,key in ipairs(redis.call('ZRANGE',KEYS[1],0,-1)) do
       if row.sm==true then modmuted=true end
       if row.sd==true then moddeafened=true end
       for _,kind in ipairs(row.p) do pubs[kind]=true end
+      if row.q and limit~='cpu' then limit=row.q end
       if type(row.w)=='table' then for _,owner in ipairs(row.w) do watch[owner]=true end end
     end
   else redis.call('ZREM',KEYS[1],key) end
@@ -373,11 +380,13 @@ local function watches()
   for i,owner in ipairs(owners) do list=list..(i>1 and ',' or '')..'"'..owner..'"' end
   send('w',',"w":'..list..']')
 end
+local function limits() send('q',limit and ',"r":"'..limit..'"') end
 -- A lost socket may reannounce its Live from another API process. Keep
 -- only the pending unpublishes, never a departed seat. Each kind carries
 -- the seat id so an older timer cannot end a later reconnect.
 local pending=0
 local function unpublish(kind)
+  if kind=='s' then redis.call('DEL',KEYS[5]) end
   if pubs[kind] then return end
   if kind=='s' or kind=='sa' then
     if ARGV[4]=='detach' then
@@ -401,7 +410,7 @@ elseif ARGV[4]=='sd' and count>0 then send('sd',',"on":'..tostring(moddeafened))
 elseif (ARGV[4]=='d' or ARGV[4]=='d+') and count>0 then
   send('d',',"on":'..tostring(deafened)); if ARGV[4]=='d+' then send('m',',"on":'..tostring(muted)) end
 elseif ARGV[4]=='leave' or ARGV[4]=='detach' then
-  if count==0 then redis.call('DEL',KEYS[3]); send('l') else
+  if count==0 then redis.call('DEL',KEYS[3],KEYS[5]); send('l') else
     flags()
     for _,kind in ipairs(cjson.decode(ARGV[6])) do unpublish(kind) end
     watches()
@@ -414,8 +423,11 @@ elseif ARGV[4]=='u' then
   for _,kind in ipairs(cjson.decode(ARGV[6])) do unpublish(kind) end
 elseif ARGV[4]=='p' and pubs[ARGV[5]] then
   if ARGV[5]=='s' or ARGV[5]=='sa' then redis.call('HDEL',KEYS[3],ARGV[5]) end
+  -- What a Live of a crashed API left behind is not the new one's.
+  if ARGV[5]=='s' then redis.call('DEL',KEYS[5]) end
   send('p',',"k":"'..ARGV[5]..'"')
 elseif ARGV[4]=='w' and count>0 then watches()
+elseif ARGV[4]=='q' and pubs['s'] then limits()
 end
 return pending
 "#;
@@ -463,10 +475,19 @@ fn earliest(a: Option<u64>, b: Option<u64>) -> Option<u64> {
     }
 }
 
+/// The limit of someone's Lives together, where both devices have one: the
+/// device before the connection, as `AGGREGATE_SIGNAL` counts them.
+fn weightier(a: Option<LiveLimit>, b: Option<LiveLimit>) -> Option<LiveLimit> {
+    match (a, b) {
+        (Some(LiveLimit::Cpu), _) | (_, Some(LiveLimit::Cpu)) => Some(LiveLimit::Cpu),
+        (a, b) => a.or(b),
+    }
+}
+
 fn seat_key(id: Uuid) -> String {
     format!("gb:voice:seat:{id}")
 }
-fn room_key(c: Uuid) -> String {
+pub(super) fn room_key(c: Uuid) -> String {
     format!("gb:voice:channel:{c}")
 }
 fn held_key(c: Uuid) -> String {
@@ -576,6 +597,7 @@ impl VoiceRoster {
             p: seat.pubs.clone(),
             w: seat.watches.clone(),
             ls: seat.live_since,
+            q: seat.limit,
             sm: seat.moderated.muted,
             sd: seat.moderated.deafened,
         })?;
@@ -697,6 +719,7 @@ impl VoiceRoster {
                         .key(super::hub::voice_redis_channel(c))
                         .key(format!("gb:voice:pending:{c}:{u}"))
                         .key(places_key(c))
+                        .key(preview_key(c, u))
                         .arg(u.to_string())
                         .arg(s.to_string())
                         .arg(c.to_string())
@@ -736,6 +759,7 @@ impl VoiceRoster {
                 deafened: false,
                 watches: HashSet::new(),
                 live_since: None,
+                limit: None,
                 taken: None,
                 moderated,
                 afk: false,
@@ -784,6 +808,7 @@ impl VoiceRoster {
                 pubs: HashSet<TrackKind>,
                 watches: HashSet<Uuid>,
                 live_since: Option<u64>,
+                limit: Option<LiveLimit>,
             }
             let mut peers: HashMap<Uuid, Peer> = HashMap::new();
             for row in rows.into_iter().filter(|row| row.u != u) {
@@ -794,6 +819,7 @@ impl VoiceRoster {
                     pubs: HashSet::new(),
                     watches: HashSet::new(),
                     live_since: None,
+                    limit: None,
                 });
                 peer.muted &= row.m;
                 peer.deafened &= row.d;
@@ -802,6 +828,7 @@ impl VoiceRoster {
                 peer.pubs.extend(row.p);
                 peer.watches.extend(row.w);
                 peer.live_since = earliest(peer.live_since, row.ls);
+                peer.limit = weightier(peer.limit, row.q);
             }
             // Replayed in the order the Lives started, as they happened.
             let mut peers: Vec<_> = peers.into_iter().collect();
@@ -816,6 +843,7 @@ impl VoiceRoster {
                     moderated,
                     pubs,
                     watches,
+                    limit,
                     ..
                 } = peer;
                 let mut joined =
@@ -827,6 +855,11 @@ impl VoiceRoster {
                     let mut published = SigEvent::published(s, c, uid, kind);
                     published.replay = true;
                     events.push(published);
+                }
+                if limit.is_some() {
+                    let mut limited = SigEvent::limited(s, c, uid, limit);
+                    limited.replay = true;
+                    events.push(limited);
                 }
                 // Also an empty set: a rejoin after a reconnect gets the whole room.
                 let mut watching = SigEvent::watching(s, c, uid, watches.into_iter().collect());
@@ -928,6 +961,7 @@ impl VoiceRoster {
             .await
             .map_err(redis_err)?;
         let (s, id) = (seat.server_id, seat.id);
+        let limited = seat.limit.is_some();
         let mode = match exit {
             SeatExit::Leave => "leave",
             SeatExit::Disconnect => "detach",
@@ -950,6 +984,9 @@ impl VoiceRoster {
                     );
                 }
             });
+        }
+        if limited {
+            self.relay_limit(u, s, c).await?;
         }
         Ok(())
     }
@@ -1055,6 +1092,9 @@ impl VoiceRoster {
                 seat.pubs.remove(&audio);
             }
         }
+        if kind == TrackKind::S {
+            seat.limit = None;
+        }
         if !seat.pubs.contains(&TrackKind::S) {
             seat.live_since = None;
         } else if seat.live_since.is_none() {
@@ -1083,6 +1123,9 @@ impl VoiceRoster {
                 removed.insert(audio);
             }
             self.aggregate_signal(u, s, c, "u", &removed, None).await?;
+            if previous.limit.is_some() && seat.limit.is_none() {
+                self.relay_limit(u, s, c).await?;
+            }
         }
         Ok(true)
     }
@@ -1130,6 +1173,46 @@ impl VoiceRoster {
             .await?;
         Ok(true)
     }
+    /// What limits the Live of this connection's seat in `c` (GEL-226);
+    /// `false` when it has none there.
+    pub async fn set_live_limit(
+        &self,
+        id: ConnId,
+        u: Uuid,
+        s: Uuid,
+        c: Uuid,
+        limit: Option<LiveLimit>,
+    ) -> Result<bool, ApiError> {
+        let _guard = self.connections.inner.voice_ops.lock().await;
+        let mut seat = {
+            let sockets = self.connections.inner.sockets.read().await;
+            let Some(seat) = sockets
+                .get(&id)
+                .and_then(|socket| socket.rooms.get(&c))
+                .filter(|seat| seat.server_id == s && seat.pubs.contains(&TrackKind::S))
+            else {
+                return Ok(false);
+            };
+            seat.clone()
+        };
+        if seat.limit == limit {
+            return Ok(true);
+        }
+        seat.limit = limit;
+        self.write_seat(id, u, c, &seat).await?;
+        if let Some(socket) = self.connections.inner.sockets.write().await.get_mut(&id) {
+            socket.rooms.insert(c, seat);
+        }
+        self.relay_limit(u, s, c).await?;
+        Ok(true)
+    }
+    /// Tells the call what limits the Live of `u` now, where one still runs
+    /// on any of their devices.
+    async fn relay_limit(&self, u: Uuid, s: Uuid, c: Uuid) -> Result<(), ApiError> {
+        self.aggregate_signal(u, s, c, "q", &HashSet::new(), None)
+            .await?;
+        Ok(())
+    }
     pub(super) async fn note_activity(&self, u: Uuid) -> Result<(), ApiError> {
         self.connections
             .with_conn(|mut conn| async move {
@@ -1164,14 +1247,13 @@ impl VoiceRoster {
             .map_err(redis_err)
     }
     /// The users of this process's seats outside an AFK channel, by server,
-    /// without those whose client does not report input (v0.24) and those
-    /// who are live or show their camera.
+    /// without those who are live or show their camera.
     pub(super) async fn movable_seats(&self) -> HashMap<Uuid, HashSet<Uuid>> {
         let mut movable: HashMap<Uuid, HashSet<Uuid>> = HashMap::new();
         let mut kept = HashSet::new();
         for socket in self.connections.inner.sockets.read().await.values() {
             for seat in socket.rooms.values() {
-                if !socket.reports_input || shows_picture(&seat.pubs) {
+                if shows_picture(&seat.pubs) {
                     kept.insert((seat.server_id, socket.user_id));
                 } else if !seat.afk {
                     movable

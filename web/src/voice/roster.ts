@@ -39,8 +39,9 @@ const sameFlags = (a: VoiceFlags, b: VoiceFlags) =>
   a.seat === b.seat;
 
 export type LiveKind = "s";
-/** What one person is live with. */
-export type LiveKinds = Partial<Record<LiveKind, true>>;
+/** What one person is live with, and since when (`ls`, ms): a start event
+ * does not say, the next snapshot does. */
+export type LiveKinds = Partial<Record<LiveKind, true>> & { since?: number };
 /** userId → what they are live with, in the order they went live. */
 export type LivePeople = Record<string, LiveKinds>;
 /** channelId → who is live there. */
@@ -81,8 +82,7 @@ type RosterState = {
    * there (`sig t:"w"`). Per channel: the gateway sends each room's set,
    * and one person's seats can sit in two rooms. */
   watches: Record<string, ChannelWatches>;
-  /** serverId → its calls. A v0.24 server sends none and has no entry here
-   * (remove in v0.26). */
+  /** serverId → its calls. */
   calls: Record<string, ServerCalls>;
 };
 
@@ -392,28 +392,30 @@ function byLiveStart(a: VoiceEntry, b: VoiceEntry): number {
 export function applyVoiceSnap(
   serverId: string,
   entries: VoiceEntry[],
-  calls?: CallEntry[],
+  calls: CallEntry[] = [],
 ): void {
-  const before = useVoiceRoster.getState().byServer[serverId];
   const next: Record<string, VoiceFlags> = {};
   const live: Record<string, LivePeople> = {};
   for (const entry of entries) {
-    const seat = before?.[entry.u];
     next[entry.u] = {
       channelId: entry.c,
       muted: entry.m === true,
       deafened: entry.d === true,
       modMuted: entry.sm === true,
       modDeafened: entry.sd === true,
-      // A v0.24 server leaves `v` out: what its `p` and `u` frames said
-      // stays (remove in v0.26).
-      camera: entry.v ?? (seat?.channelId === entry.c && seat.camera === true),
+      camera: entry.v === true,
       seat: entry.seat,
     };
   }
   // `live` keeps the order people went live in, not the snapshot's.
   for (const entry of entries.filter((e) => e.s).sort(byLiveStart)) {
-    live[entry.c] = { ...live[entry.c], [entry.u]: { s: true } };
+    live[entry.c] = {
+      ...live[entry.c],
+      [entry.u]: {
+        s: true,
+        ...(entry.ls === undefined ? {} : { since: entry.ls }),
+      },
+    };
   }
   useVoiceRoster.setState((state) => {
     // The snapshot carries no watches: keep those of people still in a call.
@@ -427,19 +429,17 @@ export function applyVoiceSnap(
       }
       if (Object.keys(kept).length > 0) watches[channel] = kept;
     }
-    const { [serverId]: before, ...otherCalls } = state.calls;
+    const before = state.calls[serverId];
     return {
       byServer: { ...state.byServer, [serverId]: next },
       live: { ...state.live, [serverId]: live },
       watches: { ...state.watches, [serverId]: watches },
-      calls: calls
-        ? {
-            ...otherCalls,
-            [serverId]: Object.fromEntries(
-              calls.map((entry) => [entry.c, callOf(entry, before?.[entry.c])]),
-            ),
-          }
-        : otherCalls,
+      calls: {
+        ...state.calls,
+        [serverId]: Object.fromEntries(
+          calls.map((entry) => [entry.c, callOf(entry, before?.[entry.c])]),
+        ),
+      },
     };
   });
 }

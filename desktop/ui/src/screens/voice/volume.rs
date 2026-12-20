@@ -3,25 +3,21 @@
 //! playback slider's mapping (voice/settings.ts): 100 % in the middle.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
 
 use egui::{Color32, Id, Sense, Ui, UiBuilder, vec2};
+use gelabber_call::Call;
 use gelabber_i18n::voice as texts;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::screens::settings::{controls, prefs};
+use super::levels::{self, Kept};
+use crate::screens::settings::controls;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::Theme;
 use crate::widgets::Checkbox;
 
 /// `MAX_PLAYBACK_VOLUME`.
 pub const MAX_PLAYBACK: f64 = 4.0;
-/// `SAVE_DELAY_MS`: a slider drag is written once it rests.
-const SAVE_DELAY: Duration = Duration::from_millis(400);
-/// Per account.
-pub(crate) const FILE: &str = "user-volumes.json";
 
 /// `playbackSliderPosition` (0..200).
 pub fn position(volume: f64) -> f64 {
@@ -62,166 +58,46 @@ impl Default for Level {
     }
 }
 
-/// The levels of the signed-in account (`gelabber.user-volumes:<account>`):
-/// only people at 100 %, unmuted and with their camera shown are left out.
-#[derive(Clone, Default)]
-struct Store {
-    account: Option<Uuid>,
-    levels: HashMap<Uuid, Level>,
-    save_at: Option<Instant>,
-}
+impl Kept for Level {
+    const FILE: &'static str = "user-volumes.json";
 
-fn store_id() -> Id {
-    Id::unique("gelabber-user-volumes")
-}
+    fn read(entry: &Map<String, Value>) -> Self {
+        Self {
+            volume: levels::saved_volume(entry, MAX_PLAYBACK),
+            muted: levels::saved_flag(entry, "muted"),
+            camera_hidden: levels::saved_flag(entry, "cameraHidden"),
+        }
+    }
 
-fn with_store<R>(ctx: &egui::Context, f: impl FnOnce(&mut Store) -> R) -> R {
-    ctx.data_mut(|d| f(d.get_temp_mut_or_default::<Store>(store_id())))
+    /// `cameraHidden` only while it is, as the web.
+    fn entry(&self) -> Value {
+        let mut entry = json!({ "volume": self.volume, "muted": self.muted });
+        if self.camera_hidden {
+            entry["cameraHidden"] = json!(true);
+        }
+        entry
+    }
+
+    fn apply(call: &Call, levels: HashMap<Uuid, Self>) {
+        let volumes = levels.into_iter().map(|(user, l)| {
+            let volume = gelabber_call::UserVolume {
+                volume: l.volume,
+                muted: l.muted,
+                camera_hidden: l.camera_hidden,
+            };
+            (user, volume)
+        });
+        call.set_volumes(volumes.collect());
+    }
 }
 
 pub fn level(ctx: &egui::Context, user: Uuid) -> Level {
-    ctx.data(|d| {
-        d.get_temp::<Store>(store_id())
-            .and_then(|s| s.levels.get(&user).copied())
-    })
-    .unwrap_or_default()
-}
-
-/// Keeps `level` for the account and hands it to the call.
-pub fn set(ctx: &egui::Context, call: &gelabber_call::Call, user: Uuid, level: Level) {
-    with_store(ctx, |s| {
-        if level == Level::default() {
-            s.levels.remove(&user);
-        } else {
-            s.levels.insert(user, level);
-        }
-        s.save_at = Some(Instant::now() + SAVE_DELAY);
-    });
-    ctx.request_repaint_after(SAVE_DELAY);
-    call.set_volume(user, level.volume as f32);
-    call.set_user_muted(user, level.muted);
-    call.set_camera_hidden(user, level.camera_hidden);
-}
-
-/// Once per frame: the account's kept levels reach the call when someone
-/// signs in, and a change is written once it rests.
-pub fn sync(ctx: &egui::Context, call: &gelabber_call::Call, account: Option<Uuid>) {
-    let (switched, write) = with_store(ctx, |s| {
-        let due = s
-            .save_at
-            .is_some_and(|at| at <= Instant::now() || s.account != account);
-        let write = due.then(|| (s.account, s.levels.clone()));
-        if due {
-            s.save_at = None;
-        }
-        let switched = s.account != account;
-        if switched {
-            s.account = account;
-            s.levels = account.map(load).unwrap_or_default();
-        }
-        (switched.then(|| s.levels.clone()), write)
-    });
-    if let Some((Some(owner), levels)) = write {
-        save(owner, levels);
-    }
-    if let Some(levels) = switched {
-        call.set_volumes(
-            levels
-                .into_iter()
-                .map(|(user, l)| {
-                    let v = gelabber_call::UserVolume {
-                        volume: l.volume,
-                        muted: l.muted,
-                        camera_hidden: l.camera_hidden,
-                    };
-                    (user, v)
-                })
-                .collect(),
-        );
-    }
-}
-
-fn read_file() -> Map<String, Value> {
-    prefs::config_file(FILE)
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default()
-}
-
-/// The account's levels, sanitized like `sanitize` of userVolume.ts.
-fn load(account: Uuid) -> HashMap<Uuid, Level> {
-    parse(
-        read_file()
-            .get(&account.to_string())
-            .unwrap_or(&Value::Null),
-    )
-}
-
-fn parse(saved: &Value) -> HashMap<Uuid, Level> {
-    let Some(entries) = saved.as_object() else {
-        return HashMap::new();
-    };
-    entries
-        .iter()
-        .filter_map(|(id, v)| {
-            let user = Uuid::parse_str(id).ok()?;
-            let v = v.as_object()?;
-            let level = Level {
-                volume: v
-                    .get("volume")
-                    .and_then(Value::as_f64)
-                    .filter(|x| x.is_finite())
-                    .unwrap_or(1.0)
-                    .clamp(0.0, MAX_PLAYBACK),
-                muted: v.get("muted").and_then(Value::as_bool) == Some(true),
-                camera_hidden: v.get("cameraHidden").and_then(Value::as_bool) == Some(true),
-            };
-            (level != Level::default()).then_some((user, level))
-        })
-        .collect()
-}
-
-/// A level as the file keeps it; `cameraHidden` only while it is, as the web.
-fn entry(level: &Level) -> Value {
-    let mut entry = json!({ "volume": level.volume, "muted": level.muted });
-    if level.camera_hidden {
-        entry["cameraHidden"] = json!(true);
-    }
-    entry
-}
-
-/// The whole file as this process last queued it, so that a queued write of
-/// one account never drops another's.
-static WRITTEN: parking_lot::Mutex<Option<(PathBuf, Map<String, Value>)>> =
-    parking_lot::Mutex::new(None);
-
-fn save(account: Uuid, levels: HashMap<Uuid, Level>) {
-    let Some(path) = prefs::config_file(FILE) else {
-        return;
-    };
-    let mut written = WRITTEN.lock();
-    let all = match &mut *written {
-        Some((at, all)) if *at == path => all,
-        slot => &mut slot.insert((path.clone(), read_file())).1,
-    };
-    let entries: Map<String, Value> = levels
-        .iter()
-        .map(|(u, l)| (u.to_string(), entry(l)))
-        .collect();
-    if entries.is_empty() {
-        all.remove(&account.to_string());
-    } else {
-        all.insert(account.to_string(), Value::Object(entries));
-    }
-    let text = serde_json::to_vec_pretty(&Value::Object(all.clone())).unwrap_or_default();
-    // Off the UI thread and in order; a failed write only loses the levels on restart.
-    crate::platform::paths::write_latest(path, text, false);
+    levels::level(ctx, user)
 }
 
 /// `UserVolumeControl`: "Lautstärke" and the percentage, the slider,
 /// "Lokal stummschalten" with "Zurücksetzen", and the hint. Grid gap 10.
-pub fn control(ui: &mut Ui, call: &gelabber_call::Call, user: Uuid) {
+pub fn control(ui: &mut Ui, call: &Call, user: Uuid) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let mut lv = level(ui.ctx(), user);
@@ -319,7 +195,7 @@ pub fn control(ui: &mut Ui, call: &gelabber_call::Call, user: Uuid) {
     let (r, _) = ui.allocate_exact_size(vec2(width, hint.height()), Sense::hover());
     hint.paint(ui.painter(), r.min);
     if lv != before {
-        set(ui.ctx(), call, user, lv);
+        levels::set(ui.ctx(), call, user, lv);
     }
 }
 
@@ -382,7 +258,7 @@ mod tests {
             ada.to_string(): { "volume": 1.0, "muted": false, "cameraHidden": true },
             "nobody": { "volume": 0.5 },
         });
-        let levels = parse(&saved);
+        let levels = levels::parse::<Level>(&saved);
         assert_eq!(levels.len(), 3);
         assert_eq!(
             levels[&jonas],
@@ -404,7 +280,7 @@ mod tests {
             ..Level::default()
         };
         assert_eq!(levels[&ada], hidden);
-        assert_eq!(entry(&hidden), saved[&ada.to_string()]);
-        assert!(entry(&levels[&mira]).get("cameraHidden").is_none());
+        assert_eq!(hidden.entry(), saved[&ada.to_string()]);
+        assert!(levels[&mira].entry().get("cameraHidden").is_none());
     }
 }

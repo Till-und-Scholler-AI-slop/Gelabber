@@ -6,11 +6,9 @@
 // hears, sees or is told a difference.
 
 import { create } from "zustand";
-import { clampPlaybackVolume, MAX_PLAYBACK_VOLUME } from "./settings.ts";
 
-const STORAGE_PREFIX = "gelabber.user-volumes:";
-/** A slider drag writes once it rests, not on every step. */
-const SAVE_DELAY_MS = 400;
+import { accountLevels } from "./accountLevels.ts";
+import { clampPlaybackVolume, MAX_PLAYBACK_VOLUME } from "./settings.ts";
 
 export type UserVolume = {
   volume: number;
@@ -41,61 +39,22 @@ function kept(level: UserVolume): UserVolume | null {
   };
 }
 
-function sanitize(saved: unknown): UserVolumes {
-  if (!saved || typeof saved !== "object") return {};
-  const users: UserVolumes = {};
-  for (const [id, value] of Object.entries(saved)) {
-    if (!id || !value || typeof value !== "object") continue;
-    const entry = value as Record<keyof UserVolume, unknown>;
-    const level = kept({
+const storage = accountLevels<UserVolume>(
+  "gelabber.user-volumes:",
+  (entry) =>
+    kept({
       volume: typeof entry.volume === "number" ? entry.volume : 1,
       muted: entry.muted === true,
       cameraHidden: entry.cameraHidden === true || undefined,
-    });
-    if (level) users[id] = level;
-  }
-  return users;
-}
+    }),
+  (users) => useUserVolumes.setState({ users }),
+);
 
-/** Whose levels the store holds: the signed-in account, or nobody. */
-let owner: string | null = null;
-let pending: { owner: string; users: UserVolumes } | null = null;
-let saveTimer: ReturnType<typeof setTimeout> | null = null;
-
-function load(account: string | null): UserVolumes {
-  if (!account) return {};
-  try {
-    return sanitize(
-      JSON.parse(localStorage.getItem(STORAGE_PREFIX + account) ?? "null"),
-    );
-  } catch {
-    return {};
-  }
-}
-
-/** Writes a change still waiting for its delay. */
-export function flushUserVolumes(): void {
-  if (saveTimer !== null) clearTimeout(saveTimer);
-  saveTimer = null;
-  const write = pending;
-  pending = null;
-  if (!write) return;
-  try {
-    const key = STORAGE_PREFIX + write.owner;
-    if (Object.keys(write.users).length === 0) localStorage.removeItem(key);
-    else localStorage.setItem(key, JSON.stringify(write.users));
-  } catch {
-    // Keep the controls usable when storage is disabled.
-  }
-}
-
-function scheduleSave(users: UserVolumes): void {
-  // Signed out, levels last for the page only.
-  if (!owner) return;
-  pending = { owner, users };
-  if (saveTimer !== null) clearTimeout(saveTimer);
-  saveTimer = setTimeout(flushUserVolumes, SAVE_DELAY_MS);
-}
+/** Called from `releaseUserScope` on every identity change, like the drafts
+ * and themes, so this module needs no session import. */
+export const bindUserVolumeAccount = storage.bind;
+export const flushUserVolumes = storage.flush;
+export const syncUserVolumesFromStorage = storage.sync;
 
 function update(
   users: UserVolumes,
@@ -110,7 +69,7 @@ function update(
 
 export const useUserVolumes = create<UserVolumeState>((set) => {
   const write = (users: UserVolumes) => {
-    scheduleSave(users);
+    storage.save(users);
     set({ users });
   };
   return {
@@ -134,40 +93,6 @@ export const useUserVolumes = create<UserVolumeState>((set) => {
       ),
   };
 });
-
-/**
- * Switches to the levels of the account that now owns the tab (null:
- * nobody). Called from `releaseUserScope` on every identity change, like
- * the drafts and themes, so this module needs no session import.
- */
-export function bindUserVolumeAccount(account: string | null): void {
-  if (account === owner) return;
-  flushUserVolumes();
-  owner = account;
-  useUserVolumes.setState({ users: load(account) });
-}
-
-/**
- * Another tab of this browser saved levels (null key: storage cleared).
- * Takes them over, so this tab's next change does not write back an old
- * map; a change of our own still waiting to be saved wins instead.
- */
-export function syncUserVolumesFromStorage(key: string | null): void {
-  if (!owner || pending) return;
-  if (key !== null && key !== STORAGE_PREFIX + owner) return;
-  useUserVolumes.setState({ users: load(owner) });
-}
-
-// A drag the page is closed in the middle of still lands.
-if (typeof window !== "undefined" && window.addEventListener) {
-  window.addEventListener("pagehide", flushUserVolumes);
-  window.addEventListener("storage", (event) =>
-    syncUserVolumesFromStorage(event.key),
-  );
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") flushUserVolumes();
-  });
-}
 
 export function userVolumeOf(
   userId: string | null | undefined,
@@ -203,9 +128,6 @@ export function effectiveVoiceVolume(input: {
 /** Tests: forget every participant's level and the account in memory;
  * storage stays. */
 export function resetUserVolumesForTests(): void {
-  if (saveTimer !== null) clearTimeout(saveTimer);
-  saveTimer = null;
-  pending = null;
-  owner = null;
+  storage.forget();
   useUserVolumes.setState({ users: {} });
 }

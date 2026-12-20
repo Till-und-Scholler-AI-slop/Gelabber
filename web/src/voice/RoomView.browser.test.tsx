@@ -224,7 +224,7 @@ describe("the room view", () => {
     await expect.element(room()).toBeVisible();
   });
 
-  it("is not there without seats, as on a v0.24 server", async () => {
+  it("is not there without a seat for everyone", async () => {
     await show(1000);
     await page.getByRole("radio", { name: "Raum" }).click();
     snapshot({ self: undefined, mia: undefined, ben: undefined });

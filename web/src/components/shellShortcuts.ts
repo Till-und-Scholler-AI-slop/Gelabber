@@ -40,8 +40,8 @@ type Keys = {
  *
  * Taken, so later shortcuts pick others: Strg/⌘+F and Strg/⌘+Umschalt+F
  * (search, MessagePane), Strg/⌘+B, +I and +U on selected text in a message
- * field (useFormatting.tsx, GEL-333), Strg/⌘+Umschalt+M and +D (mute and deafen,
- * voice/pushToTalk.ts callShortcut), Strg+Umschalt+L (Go Live, GEL-234),
+ * field (useFormatting.tsx, GEL-333), Strg/⌘+Umschalt+M, +D and +L (mute,
+ * deafen and the own Live, voice/pushToTalk.ts callShortcut),
  * Strg+Umschalt+S (the desktop app's instance switch). Strg+Alt+S is in
  * none of the shortcut lists of Chrome, Edge and Firefox (GEL-89; GNOME's
  * screen reader key is Super+Alt+S). Alt Gr is Strg+Alt on Windows, so
@@ -238,6 +238,7 @@ export function shortcutGroups(
           keys: [mod, shift, "D"],
           label: translate(shell, "shortcuts.deafen"),
         },
+        { keys: [mod, shift, "L"], label: translate(shell, "shortcuts.live") },
         ...(pushToTalk
           ? [
               {

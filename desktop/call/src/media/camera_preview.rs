@@ -131,7 +131,7 @@ fn follow(inner: &Arc<Inner>) {
     match opened {
         Ok(source) => {
             let frames = inner.open_sink(KEY);
-            let sink = frame_sink(&Arc::downgrade(inner), KEY, frames.clone());
+            let sink = frame_sink(&Arc::downgrade(inner), KEY, frames.clone(), None);
             let _ = source.set_video_sink_limits(limits(sink_request(inner, KEY)));
             let _ = source.set_video_sink(Some(sink));
             if want.background != "off" {

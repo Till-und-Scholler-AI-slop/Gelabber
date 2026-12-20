@@ -237,12 +237,6 @@ async fn switch(
         csrf_token,
         operator,
         server_version: crate::SERVER_VERSION,
-        attachment_removal: true,
-        attachment_spoilers: true,
-        pins: true,
-        message_forwards: true,
-        bookmarks: true,
-        shared_lists: true,
     };
     Ok((AppendHeaders(cookies), Json(body)).into_response())
 }

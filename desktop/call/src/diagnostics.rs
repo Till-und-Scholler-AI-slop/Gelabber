@@ -4,7 +4,7 @@
 //! grouped as people think of them, and the export's shape.
 
 use std::collections::{HashMap, VecDeque};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gelabber_i18n::{diagnostics as texts, intl};
 use serde_json::{Value, json};
@@ -41,6 +41,70 @@ pub struct Flow {
     /// The encoder at work on a sent video, and whether it is hardware.
     pub encoder: Option<String>,
     pub encoder_hardware: Option<bool>,
+    /// What a sent video is captured at: its size and frame rate.
+    pub captured: Option<(u32, u32)>,
+    pub captured_fps: Option<f64>,
+    /// A received video froze or lost frames since the last answer.
+    pub froze: bool,
+    /// The share of received packets lost since the last answer.
+    pub lost_now: Option<f64>,
+}
+
+/// The largest layer of `flows` that is really sent. A stopped layer keeps
+/// its last size in the report.
+pub fn largest_running(flows: &[Flow]) -> Option<&Flow> {
+    let area = |f: &&Flow| u64::from(f.width.unwrap_or(0)) * u64::from(f.height.unwrap_or(0));
+    flows
+        .iter()
+        .filter(|f| f.bitrate_bps != Some(0.0))
+        .max_by_key(area)
+        .or_else(|| flows.iter().max_by_key(area))
+}
+
+/// One picture's figures: what is measured over all its layers as one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Picture {
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub fps: Option<f64>,
+    pub codec: Option<String>,
+    /// 0 while no picture is sent or received.
+    pub bitrate_bps: Option<f64>,
+}
+
+impl Picture {
+    /// The largest running layer, with the bitrate of them all.
+    pub fn of(flows: &[Flow]) -> Option<Self> {
+        let largest = largest_running(flows)?;
+        let rates: Vec<f64> = flows.iter().filter_map(|f| f.bitrate_bps).collect();
+        Some(Self {
+            width: largest.width,
+            height: largest.height,
+            fps: largest.fps,
+            codec: largest.codec.clone(),
+            bitrate_bps: (!rates.is_empty()).then(|| rates.iter().sum()),
+        })
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct PictureMeter {
+    asked: Option<Instant>,
+    pub counters: Counters,
+}
+
+impl PictureMeter {
+    pub const EVERY: Duration = Duration::from_secs(1);
+    const ASK_HOLDS: Duration = Duration::from_secs(3);
+
+    pub fn ask(&mut self, now: Instant) {
+        self.asked = Some(now);
+    }
+
+    pub fn asked(&self, now: Instant) -> bool {
+        self.asked
+            .is_some_and(|at| now.saturating_duration_since(at) < Self::ASK_HOLDS)
+    }
 }
 
 /// The transport of a sample (`TransportSnapshot`).
@@ -177,8 +241,56 @@ pub struct Diagnostics {
     pub events: VecDeque<Event>,
     /// `(at, phase)` whenever the phase changed.
     pub phases: VecDeque<(String, &'static str)>,
-    /// Bytes and the time they were counted, per stats entry, for rates.
-    counters: HashMap<String, (u64, f64)>,
+    pub counters: Counters,
+}
+
+/// What each stats entry had counted at the last answer, for rates.
+#[derive(Clone, Debug, Default)]
+pub struct Counters(HashMap<String, Counted>);
+
+#[derive(Clone, Debug, Default)]
+struct Counted {
+    bytes: u64,
+    at_us: f64,
+    received: u64,
+    lost: u64,
+    decoded: Option<u64>,
+    /// Freezes, the seconds they took and the frames dropped, all together.
+    trouble: f64,
+}
+
+impl Counted {
+    fn of(e: &Value, bytes_key: &str, at_ms: f64) -> Self {
+        let count = |key: &str| e[key].as_f64().unwrap_or(0.0);
+        Self {
+            bytes: e[bytes_key].as_u64().unwrap_or(0),
+            // libwebrtc stamps stats in microseconds.
+            at_us: e["timestamp"].as_f64().unwrap_or(at_ms * 1000.0),
+            received: e["packetsReceived"].as_u64().unwrap_or(0),
+            lost: e["packetsLost"].as_i64().unwrap_or(0).max(0) as u64,
+            decoded: e["framesDecoded"].as_u64(),
+            trouble: count("freezeCount") + count("totalFreezesDuration") + count("framesDropped"),
+        }
+    }
+
+    fn bitrate_since(&self, before: &Self) -> Option<f64> {
+        let seconds = (self.at_us - before.at_us) / 1_000_000.0;
+        (seconds > 0.0).then(|| self.bytes.saturating_sub(before.bytes) as f64 * 8.0 / seconds)
+    }
+
+    fn loss_since(&self, before: &Self) -> Option<f64> {
+        let lost = self.lost.saturating_sub(before.lost);
+        let all = lost + self.received.saturating_sub(before.received);
+        (all > 0).then(|| lost as f64 / all as f64)
+    }
+
+    /// It froze or dropped frames, or packets came and no picture did.
+    fn froze_since(&self, before: &Self) -> bool {
+        self.trouble > before.trouble
+            || (self.decoded.is_some()
+                && self.decoded == before.decoded
+                && self.received > before.received)
+    }
 }
 
 impl Diagnostics {
@@ -229,7 +341,9 @@ impl Diagnostics {
         out.extend(recent.into_iter().rev());
         out
     }
+}
 
+impl Counters {
     /// Flows of one producer's or consumer's stats answer.
     pub fn flows(&mut self, stats: &Value, send: bool, kind: Kind, at_ms: f64) -> Vec<Flow> {
         let entries = logic::stats_entries(stats);
@@ -254,16 +368,11 @@ impl Diagnostics {
         for e in entries.iter().filter(|e| e["type"] == wanted) {
             let id = e["id"].as_str().unwrap_or_default().to_owned();
             let bytes_key = if send { "bytesSent" } else { "bytesReceived" };
-            let bytes = e[bytes_key].as_u64().unwrap_or(0);
-            // libwebrtc stamps stats in microseconds.
-            let at = e["timestamp"].as_f64().unwrap_or(at_ms * 1000.0);
-            let bitrate = self
-                .counters
-                .insert(id.clone(), (bytes, at))
-                .and_then(|(b0, t0)| {
-                    let seconds = (at - t0) / 1_000_000.0;
-                    (seconds > 0.0).then(|| bytes.saturating_sub(b0) as f64 * 8.0 / seconds)
-                });
+            let counted = Counted::of(e, bytes_key, at_ms);
+            let before = self.0.insert(id, counted.clone());
+            let captured = e["mediaSourceId"]
+                .as_str()
+                .and_then(|source| entries.iter().find(|s| s["id"] == source));
             // Loss of a sent stream is what the far end reports back.
             let remote = e["remoteId"].as_str().and_then(|rid| {
                 entries
@@ -296,7 +405,7 @@ impl Diagnostics {
                 audio,
                 source,
                 codec: codec_of(&e["codecId"]),
-                bitrate_bps: bitrate,
+                bitrate_bps: before.as_ref().and_then(|b| counted.bitrate_since(b)),
                 loss,
                 packets_lost: lost,
                 jitter_ms: jitter,
@@ -313,6 +422,16 @@ impl Diagnostics {
                     .filter(|_| encodes)
                     .and_then(encoder_name),
                 encoder_hardware: e["powerEfficientEncoder"].as_bool().filter(|_| encodes),
+                captured: captured.and_then(|s| {
+                    let side = |key: &str| s[key].as_u64().map(|v| v as u32).filter(|v| *v > 0);
+                    side("width").zip(side("height"))
+                }),
+                captured_fps: captured.and_then(|s| s["framesPerSecond"].as_f64()),
+                froze: !send && !audio && before.as_ref().is_some_and(|b| counted.froze_since(b)),
+                lost_now: before
+                    .as_ref()
+                    .filter(|_| !send)
+                    .and_then(|b| counted.loss_since(b)),
             });
         }
         out
@@ -752,7 +871,7 @@ mod tests {
              "timestamp": 1, "trackIdentifier": "Kamera-Kennung", "rid": "r0",
              "encoderImplementation": "GStreamer x264enc", "powerEfficientEncoder": false},
         ]);
-        let flows = d.flows(&sent, true, Kind::V, 0.0);
+        let flows = d.counters.flows(&sent, true, Kind::V, 0.0);
         d.push(Sample {
             at: iso(0),
             phase: "voice-only",
@@ -804,15 +923,18 @@ mod tests {
                 "powerEfficientEncoder": true}])
         };
         let gpu = stats("outbound-rtp", "Media Foundation Intel® H.264 <MFT>");
-        let camera = &d.flows(&gpu, true, Kind::V, 0.0)[0];
+        let camera = &d.counters.flows(&gpu, true, Kind::V, 0.0)[0];
         assert_eq!(
             camera.encoder.as_deref(),
             Some("Media Foundation Intel H.264 MFT")
         );
         assert_eq!(camera.encoder_hardware, Some(true));
-        assert_eq!(d.flows(&gpu, true, Kind::A, 0.0)[0].encoder, None);
+        assert_eq!(d.counters.flows(&gpu, true, Kind::A, 0.0)[0].encoder, None);
         let watched = stats("inbound-rtp", "x");
-        assert_eq!(d.flows(&watched, false, Kind::S, 0.0)[0].encoder, None);
+        assert_eq!(
+            d.counters.flows(&watched, false, Kind::S, 0.0)[0].encoder,
+            None
+        );
     }
 
     #[test]
@@ -861,10 +983,12 @@ mod tests {
                  "jitter": 0.002}
             ])
         };
-        let first = d.flows(&stats(0, 0.0), false, Kind::A, 0.0);
+        let first = d.counters.flows(&stats(0, 0.0), false, Kind::A, 0.0);
         assert_eq!(first[0].bitrate_bps, None);
         assert_eq!(first[0].codec.as_deref(), Some("opus"));
-        let second = d.flows(&stats(10_000, 2_000_000.0), false, Kind::A, 2000.0);
+        let second = d
+            .counters
+            .flows(&stats(10_000, 2_000_000.0), false, Kind::A, 2000.0);
         assert_eq!(second[0].bitrate_bps, Some(40_000.0));
         assert_eq!(second[0].loss, Some(0.01));
         assert_eq!(second[0].jitter_ms, Some(2.0));
@@ -886,15 +1010,87 @@ mod tests {
             ])
         };
         let at_ms = 1_793_217_600_000.0;
-        let first = d.flows(&sample(10_000, 1_793_217_600_000_000), true, Kind::A, at_ms);
+        let first = d
+            .counters
+            .flows(&sample(10_000, 1_793_217_600_000_000), true, Kind::A, at_ms);
         assert_eq!(first[0].bitrate_bps, None);
         // 10 kB more two seconds later: 40 kbit/s.
-        let second = d.flows(
+        let second = d.counters.flows(
             &sample(20_000, 1_793_217_602_000_000),
             true,
             Kind::A,
             at_ms + 2000.0,
         );
         assert_eq!(second[0].bitrate_bps, Some(40_000.0));
+    }
+
+    /// What the hint on a Live goes by (GEL-226): since the last answer, not
+    /// since the call began.
+    #[test]
+    fn a_received_picture_tells_new_freezes_and_losses() {
+        let mut counters = Counters::default();
+        let mut read = |received: u64, lost: i64, decoded: u64, freezes: u64| {
+            let stats = json!([{"type": "inbound-rtp", "id": "I1", "packetsReceived": received,
+                "packetsLost": lost, "framesDecoded": decoded, "freezeCount": freezes}]);
+            let flow = counters.flows(&stats, false, Kind::S, 0.0).remove(0);
+            (flow.froze, flow.lost_now)
+        };
+        assert_eq!(read(1000, 500, 100, 3), (false, None), "before this look");
+        assert_eq!(read(1090, 510, 130, 4), (true, Some(0.1)));
+        assert_eq!(read(1190, 510, 160, 4), (false, Some(0.0)));
+        assert_eq!(read(1200, 510, 160, 4), (true, Some(0.0)), "no frame came");
+        assert_eq!(read(1200, 510, 160, 4), (false, None), "nothing is sent");
+    }
+
+    #[test]
+    fn a_sent_picture_tells_what_it_was_captured_at() {
+        let stats = json!([
+            {"type": "media-source", "id": "S1", "width": 2560, "height": 1440,
+             "framesPerSecond": 12.0},
+            {"type": "outbound-rtp", "id": "O1", "mediaSourceId": "S1"},
+        ]);
+        let flow = Counters::default()
+            .flows(&stats, true, Kind::S, 0.0)
+            .remove(0);
+        assert_eq!(flow.captured, Some((2560, 1440)));
+        assert_eq!(flow.captured_fps, Some(12.0));
+    }
+
+    #[test]
+    fn a_picture_is_the_largest_layer_really_sent() {
+        let layer = |height: u32, bitrate: Option<f64>| Flow {
+            send: true,
+            source: "screen",
+            codec: Some("VP9".into()),
+            bitrate_bps: bitrate,
+            width: Some(height * 16 / 9),
+            height: Some(height),
+            fps: Some(30.0),
+            ..Flow::default()
+        };
+        let layers = [
+            layer(1080, Some(0.0)),
+            layer(720, Some(1_000_000.0)),
+            layer(360, Some(200_000.0)),
+        ];
+        let picture = Picture::of(&layers).expect("a picture");
+        assert_eq!((picture.width, picture.height), (Some(1280), Some(720)));
+        assert_eq!(picture.bitrate_bps, Some(1_200_000.0));
+        assert_eq!(picture.codec.as_deref(), Some("VP9"));
+        let first = Picture::of(&[layer(720, None)]).expect("a picture");
+        assert_eq!((first.height, first.bitrate_bps), (Some(720), None));
+        let idle = Picture::of(&[layer(720, Some(0.0))]).expect("a picture");
+        assert_eq!(idle.bitrate_bps, Some(0.0));
+        assert_eq!(Picture::of(&[]), None);
+    }
+
+    #[test]
+    fn pictures_are_read_only_while_something_asks() {
+        let mut meter = PictureMeter::default();
+        let now = Instant::now();
+        assert!(!meter.asked(now));
+        meter.ask(now);
+        assert!(meter.asked(now + PictureMeter::EVERY));
+        assert!(!meter.asked(now + Duration::from_secs(10)));
     }
 }

@@ -37,6 +37,8 @@ const server = (
   members = [member("lena", "Lena"), member("jonas", "Jonas")],
 ): ServerDetail => ({
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
   id: "s1",
   name: "Spieleabend",
   owner_id: "lena",
@@ -66,6 +68,8 @@ const channel = (
   created_at,
   limited: false,
   role_ids: [],
+  user_limit: null,
+  audio_quality: "standard",
   ...access,
 });
 const audience = (c: Channel) => channelStart(server([]), c, false).audience;

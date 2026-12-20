@@ -11,6 +11,8 @@
 //! channel's menu starts with "Beitreten" for who may join it, and "Kanal
 //! öffnen" for everyone; then "Kanalstatus festlegen" and "Kanalstatus
 //! entfernen" for who may (GEL-162).
+//! Someone live in a voice channel has one with "Zuschauen" and their
+//! profile (GEL-234).
 //! ↑/↓/Pos1/Ende walk a menu, → and ← open and close a submenu, Esc closes
 //! the submenu first, then the menu, and focus goes back to the row.
 
@@ -44,6 +46,13 @@ pub enum Owner {
     RailDm(Uuid, String),
     /// The rail's home tile: every conversation.
     AllDms,
+    /// Someone live in a voice channel of the channel list.
+    Live {
+        server: Uuid,
+        channel: Uuid,
+        user: Uuid,
+        name: String,
+    },
     /// A server in Entdecken: its id, name and whether the caller's
     /// request to join is pending.
     Listing(Uuid, String, bool),
@@ -57,6 +66,7 @@ impl Owner {
             Owner::Category(_, cat) => cat.id,
             Owner::Server(id, _) | Owner::Dm(id, _) | Owner::RailDm(id, _) => *id,
             Owner::AllDms => Uuid::nil(),
+            Owner::Live { user, .. } => *user,
             Owner::Listing(id, ..) => *id,
         }
     }
@@ -76,7 +86,7 @@ impl Owner {
             Owner::Server(id, name) => Some(Target::server(*id, name)),
             Owner::Dm(id, name) | Owner::RailDm(id, name) => Some(Target::dm(*id, name.clone())),
             Owner::AllDms => Some(Target::all_dms()),
-            Owner::Listing(..) => None,
+            Owner::Live { .. } | Owner::Listing(..) => None,
         }
     }
 
@@ -87,6 +97,7 @@ impl Owner {
             Owner::Channel(_, ch) => ch.name.clone(),
             Owner::Category(_, cat) => shell::row_menu_category_label(&cat.name),
             Owner::Server(_, name) | Owner::Dm(_, name) | Owner::RailDm(_, name) => name.clone(),
+            Owner::Live { name, .. } => name.clone(),
             Owner::AllDms => shell::rail_dms().into(),
             Owner::Listing(_, name, _) => gelabber_i18n::discovery::actions_more(name),
         }
@@ -180,6 +191,9 @@ enum Act {
     /// A server: "Leute einladen" and "Server verlassen".
     Invite,
     Leave,
+    /// Someone live: "Zuschauen" and their profile.
+    Watch,
+    Profile,
     /// Entdecken: "Melden" and "Anfrage zurückziehen".
     Report,
     Withdraw,
@@ -615,6 +629,24 @@ fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
             if !previewing {
                 out.push(Entry::Leaf(Leaf::Separator));
                 out.extend(server_entries(owner, can_invite));
+            }
+        }
+        // No entries close the menu: it does not outlast the Live.
+        Owner::Live {
+            server,
+            channel,
+            user,
+            ..
+        } => {
+            if let Some(label) =
+                crate::screens::voice::hint::watch_offer(app, *server, *channel, *user)
+            {
+                out.push(item(label, Icon::Eye, Act::Watch));
+                out.push(item(
+                    shell::participant_profile(),
+                    Icon::Users,
+                    Act::Profile,
+                ));
             }
         }
         // `listingMenuActions`: "Melden" always, also to members, and
@@ -1084,6 +1116,18 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
         }
         (Owner::Server(server, name), Act::Leave) => {
             overlays::ask(ctx, overlays::Question::leave(*server, name))
+        }
+        (
+            Owner::Live {
+                server,
+                channel,
+                user,
+                ..
+            },
+            Act::Watch,
+        ) => crate::screens::voice::hint::join_to_watch(ctx, app, *server, *channel, &[*user]),
+        (Owner::Live { server, user, .. }, Act::Profile) => {
+            overlays::open_member(ctx, *server, *user)
         }
         (Owner::Listing(server, name, _), Act::Report) => overlays::open_report(
             ctx,

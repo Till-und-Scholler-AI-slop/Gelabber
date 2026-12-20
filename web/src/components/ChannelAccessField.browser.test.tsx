@@ -59,6 +59,8 @@ const person = (user_id: string, role_ids: string[] = []): Member => ({
 });
 const SERVER: ServerDetail = {
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
   id: "s1",
   name: "Wohnzimmer",
   owner_id: "lena",
@@ -90,6 +92,8 @@ const channel = (role_ids: string[]): Channel => ({
   created_at,
   limited: true,
   role_ids,
+  user_limit: null,
+  audio_quality: "standard",
   member_ids: [],
 });
 

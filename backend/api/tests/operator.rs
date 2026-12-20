@@ -3387,10 +3387,10 @@ async fn an_operator_hands_a_server_to_a_member(pool: PgPool) {
         )]
     );
 
-    // Both owners hear of it, each in their language; Tom heard of the
-    // block before.
+    // Both owners hear of it, each in their language; Tom hears of the
+    // block too. Mails leave in any order.
     let mut sent = common::settled_mails(&mailer).await;
-    sent.sort_by(|a, b| a.to.cmp(&b.to));
+    sent.sort_by(|a, b| (&a.to, &a.subject).cmp(&(&b.to, &b.subject)));
     let sent: Vec<(&str, &str)> = sent
         .iter()
         .map(|mail| (mail.to.as_str(), mail.subject.as_str()))

@@ -13,7 +13,7 @@ use gelabber_i18n::call as texts;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::Sound;
+use crate::{LiveSeat, Sound};
 
 pub const H264: &str = "video/h264";
 pub const AV1: &str = "video/av1";
@@ -735,9 +735,21 @@ pub fn layer_frame_rates(scales: &[f64], fps: u32, mode: Option<ScreenMode>) -> 
         .collect()
 }
 
+/// The layers' `scaleResolutionDownBy` that bring a screen of `width` x
+/// `height` within `profile`, never enlarged. A browser captures within the
+/// profile; the desktop captures what was picked at its own size.
+fn fit_layers(scales: &[f64], profile: StreamProfile, width: u32, height: u32) -> Vec<f64> {
+    let fit = (f64::from(width) / f64::from(profile.width))
+        .max(f64::from(height) / f64::from(profile.height))
+        .max(1.0);
+    // The running layers may already carry an earlier profile's fit.
+    let top = scales.iter().copied().fold(f64::INFINITY, f64::min);
+    scales.iter().map(|s| (s / top).round() * fit).collect()
+}
+
 /// The sender parameters for a video producer: bitrate and rate per
 /// layer, low priority (audio goes first, `prioritizeSender`). A Live
-/// (`mode`) also gets its content hint and degradation preference.
+/// (`mode`) also gets its size, content hint and degradation preference.
 pub fn video_parameters(
     current: &Value,
     profile: StreamProfile,
@@ -757,6 +769,10 @@ pub fn video_parameters(
     } else {
         (profile.width, profile.height)
     };
+    let scales = match mode {
+        Some(_) => fit_layers(&scales, profile, w, h),
+        None => scales,
+    };
     let rates = layer_frame_rates(&scales, fps, mode);
     let rates_f: Vec<f64> = rates.iter().map(|r| f64::from(*r)).collect();
     let weights = layer_bitrate_weights(&scales, mode);
@@ -770,10 +786,14 @@ pub fn video_parameters(
     );
     let encodings: Vec<Value> = encodings
         .iter()
+        .zip(scales)
         .zip(bitrates)
         .zip(rates)
-        .map(|((e, bitrate), rate)| {
+        .map(|(((e, scale), bitrate), rate)| {
             let mut e = e.clone();
+            if mode.is_some() {
+                e["scaleResolutionDownBy"] = scale.into();
+            }
             e["maxBitrate"] = bitrate.into();
             e["maxFramerate"] = rate.into();
             e["priority"] = "low".into();
@@ -1228,13 +1248,14 @@ pub fn clamp_playback_volume(volume: f64) -> f64 {
     }
 }
 
-/// A participant's voice: output volume times their own, silent while
-/// deafened or muted here (`effectiveVoiceVolume`).
-pub fn voice_volume(output: f64, user: f64, locally_muted: bool, deafened: bool) -> f64 {
-    if deafened || locally_muted {
+/// One person's voice at "Anrufe" times their own volume, or their Live at
+/// "Live-Ton" times its own; silent while muted here or deafened
+/// (`effectiveVoiceVolume`, `effectiveLiveVolume`).
+pub fn received_volume(overall: f64, own: f64, muted: bool, deafened: bool) -> f64 {
+    if deafened || muted {
         return 0.0;
     }
-    (clamp_playback_volume(output) * clamp_playback_volume(user)).min(MAX_PLAYBACK_VOLUME)
+    (clamp_playback_volume(overall) * clamp_playback_volume(own)).min(MAX_PLAYBACK_VOLUME)
 }
 
 /// Where the voices of `others` play (`placeVoices`): `places` without the
@@ -1251,30 +1272,16 @@ pub fn voice_places(others: &[Uuid], places: &HashMap<Uuid, f64>) -> HashMap<Uui
         .collect()
 }
 
-/// The cameras one seat asked the media server to leave out (GEL-180). A
-/// server that cannot says nothing of it in its `j` answer and is never
-/// asked: the stage alone hides them there (v0.24; remove in v0.26).
+/// The cameras one seat asked the media server to leave out (GEL-180).
 #[derive(Debug, Default)]
 pub struct HiddenCameras {
-    supported: bool,
     told: HashSet<Uuid>,
 }
 
 impl HiddenCameras {
-    /// For the seat whose `j` was answered with `joined`.
-    pub fn of(joined: &Value) -> Self {
-        Self {
-            supported: joined["hideCameras"] == true,
-            told: HashSet::new(),
-        }
-    }
-
     /// What to tell the server so that it leaves out the cameras of
     /// `hidden`: each person whose camera goes (`false`) or comes back.
     pub fn change(&mut self, hidden: HashSet<Uuid>) -> Vec<(Uuid, bool)> {
-        if !self.supported {
-            return Vec::new();
-        }
         let told = std::mem::replace(&mut self.told, hidden);
         let now = &self.told;
         now.difference(&told)
@@ -1284,12 +1291,63 @@ impl HiddenCameras {
     }
 }
 
-/// A Live's sound: its own volume, silent when muted or deafened.
-pub fn stream_volume(volume: f64, muted: bool, deafened: bool) -> f64 {
-    if deafened || muted {
-        0.0
+/// "Live-Ton absenken, wenn jemand spricht" (GEL-215, web
+/// voice/liveDucking.ts): how far the Lives go down.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DuckingStrength {
+    Light,
+    #[default]
+    Medium,
+    Strong,
+}
+
+impl DuckingStrength {
+    pub const ALL: [Self; 3] = [Self::Light, Self::Medium, Self::Strong];
+
+    /// As the settings keep it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Medium => "medium",
+            Self::Strong => "strong",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|strength| strength.as_str() == value)
+            .unwrap_or_default()
+    }
+
+    pub fn db(self) -> f64 {
+        match self {
+            Self::Light => -6.0,
+            Self::Medium => -12.0,
+            Self::Strong => -18.0,
+        }
+    }
+}
+
+/// The fade is 95 % of the way after this long, down and up.
+const DUCKING_ATTACK: Duration = Duration::from_millis(50);
+const DUCKING_RELEASE: Duration = Duration::from_millis(600);
+/// Closer than this to its end, in dB, a fade is over.
+const DUCKING_ARRIVED: f64 = 0.1;
+
+/// Where a fade at `db` towards `target` is after `elapsed` (`duckStep`).
+pub fn duck_step(db: f64, target: f64, elapsed: Duration) -> f64 {
+    let whole = if target < db {
+        DUCKING_ATTACK
     } else {
-        clamp_playback_volume(volume)
+        DUCKING_RELEASE
+    };
+    let time_constant = whole.as_secs_f64() / 3.0;
+    let next = target + (db - target) * (-elapsed.as_secs_f64() / time_constant).exp();
+    if (next - target).abs() < DUCKING_ARRIVED {
+        target
+    } else {
+        next
     }
 }
 
@@ -1666,9 +1724,26 @@ pub fn background_keeps_up(source: &serde_json::Value) -> bool {
     background["state"] == "active" && background["msPerPicture"].as_f64() > Some(0.0)
 }
 
-/// A Live the seat refused (`forbidden`): its ticket predates the grant.
-pub fn live_needs_rejoin() -> &'static str {
-    texts::rejoin_to_go_live()
+/// A seat whose ticket was minted with `go_live` or without it (GEL-234).
+pub fn seat_for_live(may_go_live: bool) -> LiveSeat {
+    if may_go_live {
+        LiveSeat::Ready
+    } else {
+        LiveSeat::Outdated
+    }
+}
+/// A Live the media server refused (`forbidden`): the seat's ticket
+/// predates the right, or the right is gone.
+pub fn live_refused(may_go_live: bool) -> &'static str {
+    if may_go_live {
+        texts::live_rejoin_needed()
+    } else {
+        texts::live_not_allowed()
+    }
+}
+/// The seat asked for with "Neu beitreten" did not come.
+pub fn live_rejoin_failed() -> &'static str {
+    texts::live_rejoin_failed()
 }
 /// `microphoneFailure` for a join that goes on listening.
 pub fn mic_not_found() -> &'static str {
@@ -1773,6 +1848,16 @@ pub fn source_audio_change(wanted: bool, running: bool, app_changed: bool) -> (b
     )
 }
 
+/// Whose window a shared source is, from the `app` of its state; a source
+/// without one is a screen, or a window the system does not name.
+pub fn window_app(app: &serde_json::Value) -> Option<crate::Device> {
+    let id = app["id"].as_str().filter(|id| !id.is_empty())?;
+    Some(crate::Device {
+        id: id.to_owned(),
+        label: app["name"].as_str().unwrap_or_default().to_owned(),
+    })
+}
+
 /// What becomes of a Live's sound once its publication is answered
 /// (`addLocalSourceAudio`'s `mine()`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1840,6 +1925,11 @@ pub fn screen_failed(reason: &str) -> String {
     } else {
         texts::screen_failed_because(reason)
     }
+}
+
+/// Another source did not start: the Live goes on with the one it has.
+pub fn source_switch_failed() -> &'static str {
+    texts::source_switch_failed()
 }
 
 /// A stable picture key per person and kind, so a tile keeps its key
@@ -2210,6 +2300,46 @@ mod tests {
         let audio = audio_parameters(&json!({"encodings": [{}]}), 64_000);
         assert_eq!(audio["encodings"][0]["priority"], "high");
         assert_eq!(audio["encodings"][0]["maxBitrate"], 64_000);
+    }
+
+    #[test]
+    fn a_live_is_sent_within_its_profile_at_any_time() {
+        let sizes = |parameters: &Value| -> Vec<f64> {
+            parameters["encodings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| 2880.0 / e["scaleResolutionDownBy"].as_f64().unwrap())
+                .collect()
+        };
+        let mode = Some(ScreenMode::Smooth);
+        let mut current = json!({ "encodings": [
+            { "scaleResolutionDownBy": 4 }, { "scaleResolutionDownBy": 1 },
+        ]});
+        // From profile to profile, each time from what the sender has now.
+        for (profile, widths, bitrate) in [
+            ("1080p30", [480.0, 1920.0], 6_220_800),
+            ("720p60", [320.0, 1280.0], 5_529_600),
+            ("1440p30", [640.0, 2560.0], 11_059_200),
+            // Never larger than what is captured.
+            ("2160p30", [720.0, 2880.0], 13_996_800),
+            ("1080p30", [480.0, 1920.0], 6_220_800),
+        ] {
+            current = video_parameters(&current, stream_profile(profile), 2880, 1620, None, mode);
+            for (size, wanted) in sizes(&current).iter().zip(widths) {
+                assert!((size - wanted).abs() < 0.01, "{profile}: {current}");
+            }
+            assert_eq!(current["encodings"][1]["maxBitrate"], bitrate, "{profile}");
+        }
+        // A screen on its side fits by its height.
+        let portrait =
+            video_parameters(&current, stream_profile("1080p30"), 1080, 1920, None, mode);
+        let scale = portrait["encodings"][1]["scaleResolutionDownBy"].as_f64();
+        assert!((scale.unwrap() - 1920.0 / 1080.0).abs() < 0.001);
+        // The only stream of a codec without layers has no factor yet.
+        let single = json!({ "encodings": [{ "active": true }] });
+        let single = video_parameters(&single, stream_profile("1080p30"), 3840, 2160, None, mode);
+        assert_eq!(single["encodings"][0]["scaleResolutionDownBy"], 2.0);
     }
 
     #[test]
@@ -2722,12 +2852,23 @@ mod tests {
 
     #[test]
     fn volumes() {
-        assert_eq!(voice_volume(1.0, 2.0, false, false), 2.0);
-        assert_eq!(voice_volume(3.0, 3.0, false, false), 4.0);
-        assert_eq!(voice_volume(1.0, 1.0, true, false), 0.0);
-        assert_eq!(voice_volume(1.0, 1.0, false, true), 0.0);
-        assert_eq!(stream_volume(0.5, false, false), 0.5);
-        assert_eq!(stream_volume(0.5, true, false), 0.0);
+        assert_eq!(received_volume(1.0, 2.0, false, false), 2.0);
+        assert_eq!(received_volume(3.0, 3.0, false, false), 4.0);
+        assert_eq!(received_volume(1.0, 1.0, true, false), 0.0);
+        assert_eq!(received_volume(1.0, 1.0, false, true), 0.0);
+    }
+
+    /// GEL-215: down within 50 ms, back over 600 ms, the same way in many
+    /// steps as in one (web liveDucking.test.ts).
+    #[test]
+    fn the_lives_go_down_quickly_and_come_back_slowly() {
+        let after = |db, target, ms| duck_step(db, target, Duration::from_millis(ms));
+        assert!((after(0.0, -12.0, 50) + 11.4).abs() < 0.05);
+        assert!((after(-12.0, 0.0, 600) + 0.6).abs() < 0.05);
+        assert!(after(-12.0, 0.0, 100) < -7.0, "a pause brings back little");
+        let steps = |count| (0..count).fold(-12.0, |db, _| after(db, 0.0, 10));
+        assert!((steps(30) - after(-12.0, 0.0, 300)).abs() < 1e-6);
+        assert_eq!(steps(100), 0.0);
     }
 
     #[test]
@@ -2745,17 +2886,14 @@ mod tests {
     #[test]
     fn the_media_server_hears_of_each_hidden_camera_once() {
         let (ada, bea) = (Uuid::from_u128(1), Uuid::from_u128(2));
-        let mut seat = HiddenCameras::of(&json!({ "hideCameras": true }));
+        let mut seat = HiddenCameras::default();
         assert_eq!(seat.change([ada].into()), [(ada, false)]);
         assert_eq!(seat.change([ada].into()), []);
         assert_eq!(seat.change([ada, bea].into()), [(bea, false)]);
         assert_eq!(seat.change([bea].into()), [(ada, true)]);
         // A new seat hears of all of them again.
-        let mut next = HiddenCameras::of(&json!({ "hideCameras": true }));
+        let mut next = HiddenCameras::default();
         assert_eq!(next.change([bea].into()), [(bea, false)]);
-        // v0.24 does not know them (remove in v0.26).
-        let mut old = HiddenCameras::of(&json!({ "v": 4 }));
-        assert_eq!(old.change([ada].into()), []);
     }
 
     #[test]
@@ -2967,6 +3105,26 @@ mod tests {
         assert_eq!(source_audio_change(true, true, true), (true, true));
         // Another application while off: nothing to do.
         assert_eq!(source_audio_change(false, false, true), (false, false));
+    }
+
+    /// GEL-230: the saved application never turns into the window's, a choice
+    /// made by hand holds for every source until the Live ends.
+    #[test]
+    fn a_shared_window_brings_its_application_for_this_source_only() {
+        use crate::LiveApp;
+        let game = json!({ "id": "game.exe", "name": "Spiel" });
+        let mut app = LiveApp::default();
+        assert_eq!((app.id("saved"), app.name("saved")), ("saved", "saved"));
+        app.follow(window_app(&game));
+        assert_eq!((app.id("saved"), app.name("saved")), ("game.exe", "Spiel"));
+        // A screen, or a system that names nothing (Linux' portal).
+        app.follow(window_app(&Value::Null));
+        assert_eq!(app, LiveApp::Saved);
+        assert_eq!(window_app(&json!({ "id": "", "name": "Spiel" })), None);
+
+        let mut app = LiveApp::Chosen(String::new());
+        app.follow(window_app(&game));
+        assert_eq!(app.id("saved"), "", "every application, as chosen");
     }
 
     #[test]

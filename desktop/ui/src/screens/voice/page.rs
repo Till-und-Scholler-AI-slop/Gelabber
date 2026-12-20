@@ -23,7 +23,8 @@ use super::session::{self, Person, Picture, Room};
 use super::stage::{self, Kind, KinoKey, PicId, StageRect, StageView, Thumb, View};
 use super::tile::{self, Place};
 use super::video::{self, Fit};
-use super::{chips, hint, quick, room_view, summary, watchers};
+use super::zoom::{self, Zoom};
+use super::{chips, hint, live_sound, picture_stats, quick, room_view, summary, watchers};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
 use crate::screens::layout;
@@ -32,7 +33,7 @@ use crate::screens::shell::common;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner, mix};
 use crate::widgets::tooltip::{Side, Tooltip};
-use crate::widgets::{Button, IconButton, eased};
+use crate::widgets::{IconButton, eased};
 
 const HEADER: f32 = 52.0;
 const TITLE: TextStyle = TextStyle::new(15.0, 650.0, 1.5).tracking(-0.1 / 15.0);
@@ -160,7 +161,7 @@ fn place_voices(app: &AppCtx, room: &Room, places: &HashMap<Uuid, f64>) {
 }
 
 /// No pictures, and company: the people fill the stage, in the grid the
-/// pictures use. Alone, the card and the invite stay.
+/// pictures use. Alone, the card stays.
 pub(super) fn people_stage(room: &Room) -> bool {
     room.here && !room.staged() && room.occupants.len() >= 2
 }
@@ -561,46 +562,7 @@ pub(super) fn room_content(
         left_out.paint(ui, left, y + left_out.height() / 2.0);
         y += left_out.height();
     }
-    // A v0.24 server has no "Leute holen" (remove in v0.26).
-    if room.others.is_empty() && room.may_invite && !room.rings {
-        y += 24.0;
-        y = invite_prompt(ui, app, room, left, y, w);
-    }
     y + if compact { 16.0 } else { 28.0 }
-}
-
-/// `.voice-room-invite`: nobody else in the room, so the space under it
-/// asks those who may invite for company and opens the invite dialog. The button wraps under
-/// the question when the row is too narrow (flex-wrap, row gap 8).
-/// Returns the row's bottom.
-fn invite_prompt(ui: &mut Ui, app: &AppCtx, room: &Room, left: f32, top: f32, width: f32) -> f32 {
-    let theme = Theme::of(ui.ctx());
-    let row_h = 32.0;
-    let ask = Block::single(ui, texts::room_ask_company(), text::BODY, theme.c.muted);
-    // The small button: its label, the 16px icon and gap 8, padding 12.
-    let label = Block::single(ui, texts::room_invite(), text::UI, theme.c.text);
-    let button_w = label.width() + 24.0 + 24.0;
-    let wraps = ask.width() + 16.0 + button_w > width;
-    common::paint_mid(ui.painter(), &ask, left, top + row_h / 2.0);
-    let (bx, by) = if wraps {
-        (left, top + row_h + 8.0)
-    } else {
-        (left + ask.width() + 16.0, top)
-    };
-    let mut child = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(
-        pos2(bx, by),
-        vec2(button_w.max(200.0), row_h),
-    )));
-    let button = Button::new(texts::room_invite()).small().icon(Icon::Link);
-    if child.add(button).clicked() {
-        let name = app.client.with_state(|s| {
-            s.server(room.server)
-                .map(|v| v.name.clone())
-                .unwrap_or_default()
-        });
-        crate::screens::shell::dialogs::open_invite(ui.ctx(), room.server, &name);
-    }
-    by + row_h
 }
 
 /// A card's height without its 16:10 (`aspect-ratio: auto`): the 64px
@@ -1069,11 +1031,7 @@ pub(super) fn kino_keys(ui: &Ui, kino: bool) {
     let ctx = ui.ctx();
     // A dialog over the page owns the keys: also the quick switcher, the
     // shortcut sheet and the profile (`modalOpen` on the web).
-    if ctx.egui_wants_keyboard_input()
-        || crate::screens::shell::dialog_open(ctx)
-        || super::dialogs::open(ctx)
-        || ctx.memory(|m| m.top_modal_layer().is_some())
-    {
+    if !zoom::keyboard_free(ctx) || dialog_over(ctx) {
         return;
     }
     let ptt = window_ptt(ctx);
@@ -1108,6 +1066,13 @@ pub(super) fn kino_keys(ui: &Ui, kino: bool) {
         Some(KinoKey::Toggle) => stage::set_kino(ctx, !kino),
         None => {}
     }
+}
+
+/// A dialog lies over the page and its call bar.
+pub(super) fn dialog_over(ctx: &egui::Context) -> bool {
+    crate::screens::shell::dialog_open(ctx)
+        || super::dialogs::open(ctx)
+        || ctx.memory(|m| m.top_modal_layer().is_some())
 }
 
 /// Set while Kino shows: the header that follows hands the focus back.
@@ -1222,7 +1187,7 @@ fn stage_return_id() -> Id {
 /// (`fullscreenMutes`): not with Strg/Alt/⌘ (Strg+Umschalt+M is the call
 /// bar's), and Space stays a focused button's.
 fn mute_keys(ctx: &egui::Context, app: &AppCtx, room: &Room, state: &gelabber_call::CallState) {
-    let space_free = ctx.memory(|m| m.focused().is_none());
+    let space_free = zoom::keyboard_free(ctx);
     let toggle = ctx.input(|i| {
         let m = i.modifiers;
         !(m.ctrl || m.command || m.mac_cmd || m.alt)
@@ -1261,11 +1226,30 @@ fn fullscreen(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
         .show(&ctx, |ui| {
             let painter = ui.painter().clone();
             painter.rect_filled(screen, 0.0, Color32::BLACK);
+            let zoomable = pic.can_zoom();
+            let mut zoomed = if zoomable {
+                zoom::held(&ctx, pic.id)
+            } else {
+                Zoom::WHOLE
+            };
+            ui.allocate_rect(screen, Sense::hover());
+            let body_id = Id::unique("gelabber-voice-large-view");
+            let takes_keyboard = zoom::takes_keyboard(&ctx, body_id);
+            let body = ui.interact(screen, body_id, zoom::sense(zoomed));
             // A double click on the picture leaves, as it came in.
-            leave |= ui.allocate_rect(screen, Sense::click()).double_clicked();
-            if let Some(frame) = pic.key.and_then(|k| app.call.frame(k)) {
+            leave |= body.double_clicked();
+            let frame = pic.key.and_then(|k| app.call.frame(k));
+            if let Some(frame) = &frame {
+                if zoomable {
+                    if takes_keyboard {
+                        body.request_focus();
+                    }
+                    let whole = video::drawn_rect(screen, frame, Fit::Contain);
+                    zoomed = zoom::interact(ui, &body, whole, zoomed, &pic.label);
+                }
+                let fit = Fit::Zoomed(zoomed);
                 if let Some(key) = pic.key {
-                    video::request_fit(ui, app.call, key, screen, Some(&frame), Fit::Contain, 60);
+                    video::request_fit(ui, app.call, key, screen, Some(frame), fit, 60);
                 }
                 if !pic.own {
                     video::received(ui, screen);
@@ -1274,12 +1258,37 @@ fn fullscreen(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
                     ui,
                     Id::unique(("fullscreen", pic.id.user, pic.id.kind == Kind::Live)),
                     screen,
-                    Arc::clone(&frame),
-                    Fit::Contain,
+                    Arc::clone(frame),
+                    fit,
                     pic.mirror,
                     0.0,
                 );
             }
+            let mut at = screen.min + Vec2::splat(16.0);
+            if zoomable {
+                if frame.is_some() {
+                    zoom::focus_ring(ui, &body, 0.0);
+                    zoom::cursor(ui, &body, zoomed);
+                    zoom::label(ui, &body, at, &mut zoomed);
+                    if zoomed.zoomed() {
+                        at.y += zoom::LABEL_HEIGHT + 6.0;
+                    }
+                }
+                zoom::hold(&ctx, pic.id, zoomed);
+            }
+            if let Some(key) = pic.key.filter(|_| frame.is_some())
+                && let Some(line) = picture_stats::Line::of(ui, app.call, key)
+            {
+                line.paint(ui, key, at, 1.0);
+            }
+            let area = Rect::from_min_max(
+                screen.min + vec2(16.0, 0.0),
+                screen.max - vec2(16.0, STRIP_BOTTOM + STRIP_HEIGHT + 10.0),
+            );
+            let owner = room
+                .person(pic.id.user)
+                .map_or(texts::people_someone(), |p| &p.name);
+            super::picture_hint::show(ui, app.call, &pic, owner, area);
             // No Live tag: on the stage a Live's caption carries the badge,
             // and the large view hides the caption (`immersive`).
             leave |= watch_strip(ui, app, room, Some(&pic), screen, &state);
@@ -1313,12 +1322,10 @@ fn watch_strip(
     let button_label = |ui: &Ui, s: &str| Block::single(ui, s, text::UI, white);
     let end = button_label(ui, texts::tile_exit_fullscreen());
     let stop = watched.map(|_| button_label(ui, texts::tile_stop_watching()));
-    // `LiveViewMenu`: the picture quality of someone else's watched Live.
-    let view = watched
-        .filter(|pic| !pic.own)
-        .map(|pic| (pic, button_label(ui, texts::view_label())));
+    let view = pic.map(|pic| (pic, button_label(ui, super::tile::view_name(pic))));
     let toggles = room.here;
-    // `StreamVolume`: someone else's Live has the stream sound beside it.
+    // `StripVolume`: someone else's Live has its sound beside it, the whole
+    // stage that of all Lives.
     let stream_sound = pic.map_or(room.watching_any, |pic| {
         pic.id.kind == Kind::Live && !pic.own
     });
@@ -1331,7 +1338,7 @@ fn watch_strip(
         w += 1.0 + 8.0 + COMPACT + 4.0 + COMPACT + 8.0;
     }
     if stream_sound {
-        w += 1.0 + 8.0 + COMPACT + 4.0 + 112.0 + 8.0;
+        w += 1.0 + 8.0 + COMPACT + 4.0 + live_sound::STRIP_SLIDER + 8.0;
     }
     for s in view.iter().map(|(_, s)| s).chain(&stop) {
         w += 12.0 + 16.0 + 6.0 + s.width() + 12.0 + 8.0;
@@ -1437,69 +1444,9 @@ fn watch_strip(
             cy - 18.0..=cy + 18.0,
         );
         x += 9.0;
-        let mut p = crate::screens::settings::prefs::get(ui.ctx());
-        let muted = p.source_audio_muted;
-        let r = Rect::from_min_size(pos2(x, cy - 18.0), vec2(COMPACT, 36.0));
-        let resp = common::click(ui, r, Id::unique("watch-strip-stream-mute"));
-        resp.widget_info(|| {
-            egui::WidgetInfo::selected(
-                egui::Role::Button,
-                true,
-                muted,
-                texts::tile_mute_live_sound(),
-            )
-        });
-        let resp = resp.on_hover_text(if muted {
-            texts::tile_unmute_live_sound()
-        } else {
-            texts::tile_mute_live_sound()
-        });
-        let fill = if muted {
-            c.danger_bg.gamma_multiply(0.45)
-        } else if resp.hovered() {
-            Color32::from_white_alpha(36)
-        } else {
-            Color32::TRANSPARENT
-        };
-        painter.rect_filled(r, corner(theme.radius.md), fill);
-        icons::paint_centered(
-            &painter,
-            if muted {
-                Icon::SpeakerOff
-            } else {
-                Icon::Speaker
-            },
-            r,
-            17.0,
-            white,
-        );
-        if resp.clicked() {
-            p.source_audio_muted = !muted;
-        }
-        x += COMPACT + 4.0;
-        let slider = Rect::from_min_size(pos2(x, cy - 10.0), vec2(112.0, 20.0));
-        let mut pos = super::volume::position(p.source_audio_volume);
-        let changed = crate::screens::settings::controls::place(
-            ui,
-            UiBuilder::new().max_rect(slider),
-            |ui| {
-                crate::screens::settings::controls::slider_named(
-                    ui,
-                    "watch-strip-stream-volume",
-                    texts::tile_live_sound_volume(),
-                    &mut pos,
-                    (0.0, 200.0, 1.0),
-                    muted || state.deafened,
-                )
-            },
-        );
-        if changed {
-            p.source_audio_volume = super::volume::volume(pos);
-        }
-        if p != crate::screens::settings::prefs::get(ui.ctx()) {
-            crate::screens::settings::prefs::update(ui.ctx(), |q| *q = p);
-        }
-        x += 112.0 + 8.0;
+        let owner = pic.filter(|pic| pic.watched_live()).map(|pic| pic.id.user);
+        live_sound::strip(ui, app.call, owner, (x, cy), COMPACT);
+        x += COMPACT + 4.0 + live_sound::STRIP_SLIDER + 8.0;
     }
     let pill_button =
         |ui: &mut Ui, x: &mut f32, icon: Icon, block: &Block, id: &str| -> (bool, Rect) {
@@ -1519,11 +1466,11 @@ fn watch_strip(
             (resp.clicked(), r)
         };
     if let Some((pic, s)) = &view {
-        let (clicked, r) = pill_button(ui, &mut x, Icon::Gear, s, texts::view_label());
+        let (clicked, r) = pill_button(ui, &mut x, Icon::Gear, s, super::tile::view_name(pic));
         if clicked {
             super::tile::toggle_view(ui.ctx(), pic.id, true);
         }
-        if let Some(mode) = super::tile::view_menu(ui, pic, r, true) {
+        if let Some(mode) = super::tile::view_menu(ui, app.call, pic, r, true) {
             app.call.set_view_mode(pic.id.user, mode);
         }
     }

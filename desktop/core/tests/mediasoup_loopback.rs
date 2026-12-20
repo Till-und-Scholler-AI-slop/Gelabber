@@ -18,8 +18,9 @@
 mod common;
 
 use common::{
-    Server, blocking, check_decoder, check_encoder, h264_demanded_by, h264_under_test, layers_of,
-    listen_ip, listen_ip_from, outbound_rtp, run_host_test, simulcast_sizes, wait_for,
+    Server, blocking, check_decoder, check_encoder, encoded_sizes, h264_demanded_by,
+    h264_under_test, layers_of, listen_ip, listen_ip_from, outbound_rtp, run_host_test,
+    simulcast_sizes, wait_for,
 };
 use gelabber_media_core::{Audio, Device, Direction, Engine, Source, Transport, VideoFrame};
 use mediasoup::prelude::*;
@@ -821,8 +822,55 @@ async fn layers_by_size(server: &Server) {
         );
     }
 
+    // A Live's other resolution and other source (GEL-212): the producer
+    // sends its layers at the new size, from the source that runs.
+    let name = "a running VP8 producer";
+    let source = Source::test_pattern(&engine, 960, 720, 10).unwrap();
+    let options = json!({
+        "codec": "video/VP8",
+        "encodings": [{ "scaleResolutionDownBy": 4 }, { "scaleResolutionDownBy": 1 }],
+        "codecOptions": { "videoGoogleStartBitrate": 3000, "videoGoogleMinBitrate": 3000 },
+    });
+    let mut native = {
+        let send = send.clone();
+        blocking(move || send.produce(&source, &options))
+            .await
+            .unwrap()
+    };
+    let id = native.id().to_string();
+    let at_server = server_producers.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(at_server.id().to_string(), id);
+    assert_eq!(
+        simulcast_sizes(name, &native, &at_server).await,
+        layers_of(960, 720, 4)
+    );
+    native
+        .set_parameters(&json!({"encodings": [
+            { "scaleResolutionDownBy": 6 }, { "scaleResolutionDownBy": 1.5 },
+        ]}))
+        .unwrap();
+    until_sizes("two thirds", &native, layers_of(640, 480, 4)).await;
+    let other = Source::test_pattern(&engine, 480, 360, 10).unwrap();
+    native.replace_source(&other).unwrap();
+    until_sizes("another source", &native, layers_of(320, 240, 4)).await;
+    assert_eq!(native.id(), id);
+    assert!(!at_server.closed());
+
     drop(audio);
     drop(send);
+}
+
+async fn until_sizes(what: &str, native: &gelabber_media_core::Producer, wanted: Vec<(u64, u64)>) {
+    let start = Instant::now();
+    while encoded_sizes(native) != wanted {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "{what}: {} instead of {wanted:?}",
+            outbound_rtp(native)
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    eprintln!("{what}: {wanted:?} after {:?}", start.elapsed());
 }
 
 /// Application sound on Windows (WASAPI process loopback), as far as a

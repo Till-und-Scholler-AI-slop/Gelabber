@@ -1231,13 +1231,9 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
 }
 
 /// Where idle members of voice channels go, and after how long (GEL-198),
-/// saved as they are picked like the notification level. A v0.24 server has
-/// neither (remove in v0.26).
+/// saved as they are picked like the notification level.
 fn afk_settings(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) {
     let server = &detail.server;
-    let Some(saved_time) = server.afk_timeout_s else {
-        return;
-    };
     let op = format!("afk:{}", server.id);
     let saving = app
         .client
@@ -1245,7 +1241,9 @@ fn afk_settings(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDet
     if !saving {
         s.afk_pick = None;
     }
-    let (channel, time) = s.afk_pick.unwrap_or((server.afk_channel_id, saved_time));
+    let (channel, time) = s
+        .afk_pick
+        .unwrap_or((server.afk_channel_id, server.afk_timeout_s));
     let mut channels = vec![(String::new(), texts::afk_none().to_owned())];
     let voice = detail
         .channels
@@ -3646,7 +3644,7 @@ mod tests {
             serde_json::from_value(serde_json::json!({
                 "id": Uuid::nil(), "name": "W", "owner_id": Uuid::nil(), "icon_url": null,
                 "created_at": "2026-01-01T00:00:00Z", "role": role,
-                "default_notify_level": "all",
+                "default_notify_level": "all", "afk_timeout_s": 900,
                 "permissions": perms, "blocked": false, "member_permissions": []
             }))
             .unwrap()
@@ -3774,7 +3772,7 @@ mod tests {
             serde_json::from_value(serde_json::json!({
                 "id": Uuid::nil(), "name": "W", "owner_id": Uuid::nil(), "icon_url": null,
                 "created_at": "2026-01-01T00:00:00Z", "role": "member",
-                "default_notify_level": "all",
+                "default_notify_level": "all", "afk_timeout_s": 900,
                 "permissions": perms, "blocked": false, "member_permissions": []
             }))
             .unwrap()

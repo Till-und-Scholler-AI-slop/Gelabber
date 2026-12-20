@@ -43,7 +43,6 @@ import {
   CameraIcon,
   HeadsetIcon,
   HeadsetOffIcon,
-  LinkIcon,
   MicIcon,
   MicOffIcon,
   SpeakerIcon,
@@ -340,6 +339,7 @@ export function VoiceRoom({
           watching: voice.sourceSubscriptions[tile.userId]?.[kind] === true,
           toggle: () => toggleSourceWatch(tile.userId, kind),
           owner: tile.userId,
+          ownerName: plainName(tile.userId),
         },
       };
     return {};
@@ -552,12 +552,8 @@ export function VoiceRoom({
         })
       : roomSummary(others, { here });
   const mayInvite = can(server, "create_invites");
-  // "Leute holen" (GEL-202). A v0.24 server cannot ring; there the space
-  // under the room asks for company while nobody else is here, of those who
-  // may invite (remove in v0.26).
-  const rings = channel?.audio_quality !== undefined;
-  const mayRing = rings && here && !preview;
-  const askCompany = !rings && !staged && others.length === 0 && mayInvite;
+  // "Leute holen" (GEL-202).
+  const mayRing = here && !preview;
   // No pictures: the people may sit in the room (GEL-205), as long as it
   // has a seat for everyone.
   const seats =
@@ -836,6 +832,11 @@ export function VoiceRoom({
                   stream={tile.stream}
                   label={tile.name}
                   own={tile.userId === me}
+                  picture={
+                    tile.userId === me
+                      ? undefined
+                      : { userId: tile.userId, kind: "s" }
+                  }
                   screen
                   liveCaption={{
                     name: nameOf(tile.userId),
@@ -978,25 +979,12 @@ export function VoiceRoom({
             (tile) => voice.sourceSubscriptions[tile.userId]?.s,
           )}
           viewOwner={undefined}
+          hasMenu={false}
           autoFocus={false}
           onStopWatching={undefined}
           onExit={leaveFull}
         />
       ) : null}
-      {askCompany ? (
-        <div className="voice-room-invite">
-          <p>{t("room.askCompany")}</p>
-          <Button
-            size="sm"
-            icon={<LinkIcon size={16} />}
-            onClick={() => setInviting(true)}
-          >
-            {t("room.invite")}
-          </Button>
-        </div>
-      ) : null}
-      {/* Its own lifetime: whoever the link brings in ends the prompt, not
-          the dialog, so the link can still be copied. */}
       <CallStatusDialog
         serverId={server.id}
         channelId={channelId}

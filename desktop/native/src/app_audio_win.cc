@@ -12,7 +12,9 @@
 // every second, so processes that start playing later are picked up. The
 // list comes from the audio sessions of the active playback devices
 // (IAudioSessionManager2), without this process's tree and without the
-// system sounds.
+// system sounds. A process that started this one (Explorer, a browser that
+// opened a link) is left out of both as well: its tree has the call's playout
+// in it, and Windows cannot take a part out of a tree.
 //
 // Windows has none of PipeWire's virtual devices that play applications'
 // sound on: no such streams to leave out here. Programs on one binary are
@@ -27,6 +29,7 @@
 
 #include "app_audio.h"
 #include "app_audio_mix.h"
+#include "window_program.h"
 
 #include <rtc_base/logging.h>
 
@@ -239,6 +242,36 @@ namespace gelabber
 			return text;
 		}
 
+		// What a program calls itself, else its binary without the ending.
+		std::wstring ProgramName(const std::wstring& path)
+		{
+			std::wstring name = Description(path);
+			if (!name.empty())
+				return name;
+			name           = FileName(path);
+			const auto dot = name.find_last_of(L'.');
+			if (dot != std::wstring::npos && dot > 0)
+				name.resize(dot);
+			return name;
+		}
+
+		BOOL CALLBACK AddOpenWindow(HWND window, LPARAM list)
+		{
+			if (!IsWindowVisible(window))
+				return TRUE;
+			// GetWindowText would ask a window of this process on its own
+			// thread; this reads the title Windows keeps, of any window.
+			wchar_t title[1024];
+			const int length = InternalGetWindowText(window, title, static_cast<int>(std::size(title)));
+			if (length <= 0)
+				return TRUE;
+			DWORD process = 0;
+			GetWindowThreadProcessId(window, &process);
+			reinterpret_cast<std::vector<OpenWindow>*>(list)->push_back(
+			  { Utf8(std::wstring(title, static_cast<size_t>(length))), process });
+			return TRUE;
+		}
+
 		struct Session
 		{
 			DWORD process{ 0 };
@@ -313,7 +346,8 @@ namespace gelabber
 		}
 
 		// A session's process with its binary's id, lowercased
-		// ("firefox.exe"), and path; none for this process's own tree.
+		// ("firefox.exe"), and path; none for this process's own tree, nor
+		// for a process whose tree this one is in.
 		struct Player
 		{
 			DWORD process{ 0 };
@@ -329,7 +363,7 @@ namespace gelabber
 			std::vector<Player> out;
 			for (auto& session : Sessions())
 			{
-				if (InTreeOf(session.process, self, parents))
+				if (InTreeOf(session.process, self, parents) || InTreeOf(self, session.process, parents))
 					continue;
 				Player player;
 				player.process = session.process;
@@ -820,16 +854,7 @@ namespace gelabber
 			std::vector<AudioApp> out;
 			for (auto& [id, entry] : byId)
 			{
-				std::wstring name = entry.name;
-				if (name.empty())
-					name = Description(paths[id]);
-				if (name.empty())
-				{
-					name            = FileName(paths[id]);
-					const auto dot  = name.find_last_of(L'.');
-					if (dot != std::wstring::npos && dot > 0)
-						name.resize(dot);
-				}
+				const std::wstring name = entry.name.empty() ? ProgramName(paths[id]) : entry.name;
 				AudioApp app;
 				app.id      = Utf8(id);
 				app.name    = Utf8(name);
@@ -846,6 +871,23 @@ namespace gelabber
 					app.name += " (" + app.id + ")";
 			return out;
 		});
+	}
+
+	std::optional<AudioApp> AppOfWindow(const std::string& title)
+	{
+		std::vector<OpenWindow> windows;
+		EnumWindows(AddOpenWindow, reinterpret_cast<LPARAM>(&windows));
+		std::wstring path;
+		const std::string program = ProgramOfWindow(title, windows, [&path](uint32_t process) {
+			path = ImagePath(process);
+			return Utf8(Lower(FileName(path)));
+		});
+		if (program.empty())
+			return std::nullopt;
+		AudioApp app;
+		app.id   = program;
+		app.name = Utf8(ProgramName(path));
+		return app;
 	}
 
 	std::unique_ptr<AppAudioCapture> AppAudioCapture::Start(const std::string& app, Sink sink)

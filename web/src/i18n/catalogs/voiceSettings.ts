@@ -29,6 +29,14 @@ export const voiceSettings = defineCatalog(
     "output.liveSoundHint":
       "Der Ton von Lives hat eine eigene Lautstärke. Taub schaltet auch diesen Ton aus.",
     "output.muteLiveSound": "Live-Ton stummschalten",
+    "output.ducking": "Live-Ton absenken, wenn jemand spricht",
+    "output.duckingHint":
+      "Lives werden leiser, solange du jemanden im Anruf sprechen hörst. Stimmen und Signaltöne bleiben gleich laut.",
+    "output.duckingStrength": "Wie stark der Live-Ton sinkt",
+    "output.ducking.light": "Leicht",
+    "output.ducking.medium": "Mittel",
+    "output.ducking.strong": "Stark",
+    "output.duckingOwn": "Auch wenn du selbst sprichst",
     "output.spatial": "Räumlicher Klang",
     "output.spatialHint":
       "Jede Stimme kommt etwas von links oder rechts, passend zu ihrem Platz auf der Bühne. Mit einem Mono-Gerät hörst du keinen Unterschied.",
@@ -126,6 +134,9 @@ export const voiceSettings = defineCatalog(
       "Bei schwacher Verbindung sinkt zuerst die Bildrate, die Auflösung bleibt. Gut für Office und Terminal. Gilt sofort, auch im laufenden Live.",
     "live.keepSharpOff":
       "Bei schwacher Verbindung sinkt zuerst die Auflösung, das Bild bleibt flüssig. Gut für Spiele und Videos. Gilt sofort, auch im laufenden Live.",
+    "live.autoWatch": "Neue Lives automatisch ansehen",
+    "live.autoWatchHint":
+      "Startet im Anruf jemand ein Live, siehst du es sofort, höchstens vier zugleich. Laufende Lives und der Ton bleiben, wie sie sind.",
     "live.soundLabel": "Ton im Live",
     "live.shareSound": "Ton mitsenden",
     "live.shareSoundHint":
@@ -326,6 +337,14 @@ export const voiceSettings = defineCatalog(
     "output.liveSoundHint":
       "Live audio has its own volume. Deafen turns it off too.",
     "output.muteLiveSound": "Mute Live audio",
+    "output.ducking": "Lower Live audio when someone speaks",
+    "output.duckingHint":
+      "Lives get quieter while you hear someone speak in the call. Voices and call sounds stay as loud as they are.",
+    "output.duckingStrength": "How far Live audio goes down",
+    "output.ducking.light": "Light",
+    "output.ducking.medium": "Medium",
+    "output.ducking.strong": "Strong",
+    "output.duckingOwn": "Also when you speak yourself",
     "output.spatial": "Spatial audio",
     "output.spatialHint":
       "Each voice comes slightly from the left or right, matching its place on the stage. On a mono device you hear no difference.",
@@ -422,6 +441,9 @@ export const voiceSettings = defineCatalog(
       "On a weak connection the frame rate drops first and the resolution stays. Good for office work and terminals. Applies at once, also during a Live.",
     "live.keepSharpOff":
       "On a weak connection the resolution drops first and motion stays smooth. Good for games and videos. Applies at once, also during a Live.",
+    "live.autoWatch": "Watch new Lives automatically",
+    "live.autoWatchHint":
+      "When someone in the call starts a Live, you see it at once, four at most. Lives already running and the sound stay as they are.",
     "live.soundLabel": "Sound in a Live",
     "live.shareSound": "Share sound",
     "live.shareSoundHint":

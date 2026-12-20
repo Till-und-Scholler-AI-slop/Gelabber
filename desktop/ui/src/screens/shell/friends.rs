@@ -88,23 +88,28 @@ pub fn friends_page(ui: &mut Ui, app: &mut AppCtx, rect: Rect) {
                         ui.add_space(28.0);
                         code_card(ui, app, width);
                     }
-                    _ => match (&list, &op) {
-                        (Some(list), _) if tab == Tab::All => friend_rows(ui, app, list, width),
-                        (Some(list), _) => pending_rows(ui, app, list, width),
-                        (None, Some(OpState::Failed(_))) => {
-                            if load_error(ui, t::list_load_failed(), false) {
-                                app.client.load_friends();
+                    _ => {
+                        if tab == Tab::All {
+                            super::active_calls::show(ui, app, width);
+                        }
+                        match (&list, &op) {
+                            (Some(list), _) if tab == Tab::All => friend_rows(ui, app, list, width),
+                            (Some(list), _) => pending_rows(ui, app, list, width),
+                            (None, Some(OpState::Failed(_))) => {
+                                if load_error(ui, t::list_load_failed(), false) {
+                                    app.client.load_friends();
+                                }
+                            }
+                            (None, _) => {
+                                crate::widgets::skeleton::main(
+                                    ui,
+                                    Rect::from_min_size(ui.cursor().min, vec2(width, 240.0)),
+                                    crate::widgets::skeleton::Kind::List,
+                                    Id::unique("friends-skeleton"),
+                                );
                             }
                         }
-                        (None, _) => {
-                            crate::widgets::skeleton::main(
-                                ui,
-                                Rect::from_min_size(ui.cursor().min, vec2(width, 240.0)),
-                                crate::widgets::skeleton::Kind::List,
-                                Id::unique("friends-skeleton"),
-                            );
-                        }
-                    },
+                    }
                 }
                 ui.add_space(24.0);
             });
@@ -213,10 +218,13 @@ pub(crate) fn person_row(
         right - left,
     );
     match person.under {
-        Some(detail) => {
-            let detail = line(ui, detail, text::META, c.muted, right - left);
+        Some(under) => {
+            let detail = line(ui, under, text::META, c.muted, right - left);
             paint_mid(ui.painter(), &name, left, rect.center().y - 9.0);
             paint_mid(ui.painter(), &detail, left, rect.center().y + 10.0);
+            let at = Rect::from_min_size(pos2(left, rect.center().y + 1.0), detail.size());
+            let read = ui.interact(at, ui.scope_id().with(("under", under)), Sense::hover());
+            crate::widgets::announce(&read, egui::Role::Label, under);
         }
         None => paint_mid(ui.painter(), &name, left, rect.center().y),
     }
@@ -241,10 +249,16 @@ fn friend_rows(ui: &mut Ui, app: &mut AppCtx, list: &FriendList, width: f32) {
     let opening = pending_op(app, "dm");
     for friend in &list.friends {
         let user = friend.user.id;
-        let detail = friend.status.map(|s| match s {
-            gelabber_client::PresenceStatus::Idle => t::status_idle(),
-            _ => t::status_online(),
+        let status = friend.status.map(|s| match s {
+            gelabber_client::PresenceStatus::Idle => t::status_idle().to_owned(),
+            _ => t::status_online().to_owned(),
         });
+        let place = app
+            .client
+            .with_state(|s| s.person_call(user))
+            .map(|call| overlays::profile::place_text(&call, true));
+        let detail: Vec<String> = [status, place].into_iter().flatten().collect();
+        let detail = (!detail.is_empty()).then(|| detail.join(" · "));
         let presence = Some(common::presence(
             friend
                 .status
@@ -258,7 +272,15 @@ fn friend_rows(ui: &mut Ui, app: &mut AppCtx, list: &FriendList, width: f32) {
                 .ghost()
                 .disabled(removing),
         ];
-        match friend_row(ui, app, &friend.user, detail, presence, buttons, width) {
+        match friend_row(
+            ui,
+            app,
+            &friend.user,
+            detail.as_deref(),
+            presence,
+            buttons,
+            width,
+        ) {
             Some(0) => message(app, user),
             Some(1) => overlays::ask(
                 ui.ctx(),
@@ -285,11 +307,12 @@ fn message(app: &mut AppCtx, user: Uuid) {
     }
 }
 
-fn section_title(ui: &mut Ui, title: &str) {
+pub(super) fn section_title(ui: &mut Ui, title: &str) {
     let c = Theme::of(ui.ctx()).c;
     let block = Block::single(ui, title, text::META.weight(650.0), c.muted);
-    let (rect, _) =
+    let (rect, response) =
         ui.allocate_exact_size(vec2(block.width(), block.height() + 6.0), Sense::hover());
+    crate::widgets::announce(&response, egui::Role::Label, title);
     block.paint(ui.painter(), rect.min);
 }
 

@@ -28,6 +28,7 @@ import {
   toggleDeafen,
   toggleMute,
   toggleStartMute,
+  renewLiveSeat,
   toggleShare,
   toggleSourceWatch,
   turnCameraOn,
@@ -37,6 +38,12 @@ import {
   voiceSessionForTests,
   type RtpSender,
 } from "./session.ts";
+import { useServerVersion } from "../serverVersion.ts";
+import {
+  closeLiveHint,
+  followLiveCauses,
+  useLiveCauses,
+} from "./liveCauses.ts";
 import type {
   MediaConnection,
   MediaConnectionOptions,
@@ -44,8 +51,10 @@ import type {
   MediaSender,
   ReceivedSource,
 } from "./mediasoupConnection.ts";
+import { switchLiveSource } from "./liveSource.ts";
 import type { TrackKind } from "../ws/protocol.ts";
 import { resetSessionForTests, useSession } from "../auth/session.ts";
+import { releaseUserScope } from "../auth/release.ts";
 import { scopeGeneration } from "../auth/scope.ts";
 import { queryClient, setQueryScope } from "../queryClient.ts";
 import { serverKeys } from "../servers/queries.ts";
@@ -64,6 +73,7 @@ import {
   useVoiceDiagnostics,
 } from "./diagnostics.ts";
 import { videoBitrateCeiling } from "./videoLimits.ts";
+import { resetLiveVolumesForTests, useLiveVolumes } from "./liveVolume.ts";
 import { resetUserVolumesForTests, useUserVolumes } from "./userVolume.ts";
 import { QUIET_MS } from "./testTiming.ts";
 import { LOST_SEAT_BUDGET_MS, MEDIA_REQUEST_DEADLINE_MS } from "./mediaPeer.ts";
@@ -71,7 +81,13 @@ import { REJOIN_WINDOW_MS } from "./callIntent.ts";
 import { applyLocalAudio } from "./sessionState.ts";
 import { IDLE_VOICE } from "./voiceStore.ts";
 import { useToasts } from "../components/toasts.ts";
-import { resetVoiceRoster, useVoiceRoster, voiceOf } from "./roster.ts";
+import {
+  applyVoiceSig,
+  resetVoiceRoster,
+  useVoiceRoster,
+  voiceOf,
+} from "./roster.ts";
+import { reportLivePreviews } from "./livePreviewSupport.ts";
 import {
   resetMediaSettingsForTests,
   useMediaSettings,
@@ -84,6 +100,11 @@ vi.mock("./callSounds.ts", () => ({
   unlockCallSounds: vi.fn(),
   stopCallSounds: vi.fn(),
   setCallSoundsDeafened: vi.fn(),
+}));
+
+// There is no picture to take here (livePreviewImage.browser.test.ts).
+vi.mock("./livePreviewImage.ts", () => ({
+  livePreviewImage: async () => new Blob(["picture"]),
 }));
 
 type MutableSender = Omit<MediaSender, "track"> & {
@@ -219,6 +240,16 @@ class FakeConnection implements MediaConnection {
     if (this.receivedRows.get(source.consumerId) === source)
       this.receivedRows.delete(source.consumerId);
     this.options.onConsumerClosed(source);
+  }
+  async replaceTrack(
+    kind: TrackKind,
+    track: MediaStreamTrack,
+  ): Promise<boolean> {
+    if (this.closed) throw new Error("closed");
+    const sender = this.sender(kind);
+    if (!sender) return false;
+    await sender.replaceTrack(track);
+    return true;
   }
   async closeSource(
     kind: TrackKind,
@@ -433,6 +464,8 @@ function install(opts?: {
     callIndex: number,
     constraints: MediaStreamConstraints,
   ) => Error | undefined;
+  /** A picked source shows its first picture once this resolves. */
+  firstPicture?: (stream: MediaStream) => Promise<void>;
   holdReplaceTrack?: Promise<void>;
   holdPublish?: Promise<void>;
   /** Per connection (0-based): its `start` waits for this, as while its
@@ -454,8 +487,6 @@ function install(opts?: {
    * code, as `gone` when it could not check the ticket. */
   joinError?: (socketIndex: number) => string | undefined;
   mediaVersion?: number;
-  /** The media server takes hidden cameras, as from v0.25 (GEL-180). */
-  hidesCameras?: boolean;
 }) {
   const sent: ClientFrame[] = [];
   const mediaSent: MediaClientFrame[] = [];
@@ -556,6 +587,7 @@ function install(opts?: {
         fakeVideoStream("local-scr", true)
       );
     },
+    firstPicture: opts?.firstPicture ?? (async () => {}),
     fetchTicket: async () => {
       const index = ticketCalls++;
       if (opts?.gateTicket) await opts.gateTicket(index);
@@ -619,7 +651,6 @@ function install(opts?: {
                       v: opts?.mediaVersion ?? 4,
                       generation: randomUuid(),
                       routerRtpCapabilities: { codecs: [] },
-                      ...(opts?.hidesCameras ? { hideCameras: true } : {}),
                     }
                   : frame.op === "produce"
                     ? { producerId: "producer-" + frame.id }
@@ -728,6 +759,7 @@ describe("voice session", () => {
     resetVoiceForTests();
     resetVoiceRoster();
     resetMediaSettingsForTests();
+    resetUserVolumesForTests();
     trackSeq = 0;
     vi.restoreAllMocks();
     vi.useRealTimers();
@@ -1082,7 +1114,7 @@ describe("voice session", () => {
 
   it("GEL-180: hides cameras at the media server, again on every new seat, and tells nobody else", async () => {
     useUserVolumes.getState().setCameraHidden("ada", true);
-    const f = install({ hidesCameras: true });
+    const f = install();
     joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
     f.emitSig({ op: "sig", t: "j", s: "srv", c: "voice", u: "u-self" });
     const cameras = () =>
@@ -1122,16 +1154,6 @@ describe("voice session", () => {
     expect(
       f.sent.filter((frame) => frame.op === "sig" && frame.t === "w"),
     ).toEqual([]);
-  });
-
-  // remove in v0.26.
-  it("GEL-180: sends no hidden camera to a v0.24 media server, which refuses it", async () => {
-    useUserVolumes.getState().setCameraHidden("ada", true);
-    const f = install();
-    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
-    await until(() => expect(useVoice.getState().connection).toBe("connected"));
-    useUserVolumes.getState().setCameraHidden("bob", true);
-    expect(f.mediaSent.filter((frame) => frame.op === "w")).toEqual([]);
   });
 
   it("toggleSourceWatch tells the gateway, also without media watches", () => {
@@ -1190,6 +1212,95 @@ describe("voice session", () => {
     });
     return { ...f, base, picture, watchFrames };
   }
+
+  it("GEL-226: what limits a Live is kept by its owner, and ends with the Live", async () => {
+    const f = await watchingAda();
+    const limits = () => useVoice.getState().liveLimits;
+    f.emitSig({ ...f.base, t: "q", u: "ada", r: "bw" });
+    expect(limits()).toEqual({ ada: "bw" });
+    // Her camera does not touch it, the end of the Live does.
+    f.emitSig({ ...f.base, t: "p", u: "ada", k: "v" });
+    f.emitSig({ ...f.base, t: "q", u: "ada", r: "cpu" });
+    expect(limits()).toEqual({ ada: "cpu" });
+    f.emitSig({ ...f.base, t: "u", u: "ada", k: "s" });
+    expect(limits()).toEqual({});
+    f.emitSig({ ...f.base, t: "p", u: "ada", k: "s" });
+    f.emitSig({ ...f.base, t: "q", u: "ada", r: "cpu" });
+    f.emitSig({ ...f.base, t: "q", u: "ada" });
+    expect(limits()).toEqual({});
+  });
+
+  it("GEL-226: a closed hint stays closed through the owner's reconnect, not into the next Live", async () => {
+    const f = await watchingAda();
+    closeLiveHint("ada", "download");
+    const closed = () =>
+      useLiveCauses.getState().lives.ada?.closed.has("download") ?? false;
+    f.emitSig({ ...f.base, t: "l", u: "ada" });
+    f.emitSig({ ...f.base, t: "j", u: "ada" });
+    f.emitSig({ ...f.base, t: "p", u: "ada", k: "s" });
+    expect(closed()).toBe(true);
+    f.emitSig({ ...f.base, t: "u", u: "ada", k: "s" });
+    expect(closed()).toBe(false);
+  });
+
+  it("GEL-226: tells the call what limits the own Live, at most every five seconds", async () => {
+    const f = install();
+    useServerVersion.setState({ server: "0.26.0" });
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    const base = { op: "sig" as const, s: "srv", c: "voice" };
+    f.emitSig({ ...base, t: "j", u: "u-self" });
+    await until(() => expect(f.peers[0]?.audio).toBeTruthy());
+    toggleShare();
+    const published = () =>
+      f.sent.filter((frame) => frame.op === "sig" && frame.t === "p").at(-1);
+    await until(() => expect(published()).toMatchObject({ k: "s" }));
+    const screen = {
+      stats: { width: 640, height: 360, fps: 30, codec: "H264", bitrateBps: 1 },
+      strain: {
+        limitation: null as "cpu" | "bandwidth" | null,
+        sourcePixels: 1280 * 720,
+        maxFps: 30,
+        hardware: null,
+        froze: false,
+        loss: null,
+      },
+    };
+    let now = 0;
+    /** Two-second reports with this reason, for so long. */
+    const last = (limitation: "cpu" | "bandwidth" | null, seconds: number) => {
+      useVoiceDiagnostics.setState({
+        pictures: { screen: screen.stats },
+        strains: { screen: { ...screen.strain, limitation } },
+      });
+      for (const end = now + seconds * 1_000; now < end; now += 2_000)
+        followLiveCauses(now);
+    };
+    const told = () =>
+      f.sent.flatMap((frame) =>
+        frame.op === "sig" && frame.t === "q" ? [frame.r] : [],
+      );
+    last("bandwidth", 8);
+    expect(told()).toEqual([]);
+    last("bandwidth", 6);
+    expect(told()).toEqual(["bw"]);
+    // Both change at once: the call hears where it ended up.
+    last("cpu", 12);
+    expect(told()).toEqual(["bw", "cpu"]);
+    // A new seat knows nothing of it.
+    f.emitReady();
+    last("cpu", 6);
+    expect(told()).toEqual(["bw", "cpu"]);
+    f.emitSig({ ...base, t: "j", u: "u-self" });
+    last("cpu", 2);
+    expect(told()).toEqual(["bw", "cpu", "cpu"]);
+    last(null, 14);
+    expect(told()).toEqual(["bw", "cpu", "cpu", null]);
+    // remove in v0.27: a v0.25 server refuses the kind.
+    useServerVersion.setState({ server: "0.25.0" });
+    last("cpu", 14);
+    expect(told()).toHaveLength(4);
+    useServerVersion.setState({ server: null });
+  });
 
   it("GEL-454: a Live that ends takes the watch along; the next one asks again", async () => {
     const f = await watchingAda();
@@ -3983,6 +4094,281 @@ describe("source and transport continuity", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  describe("another source in a running Live (GEL-212)", () => {
+    const SWITCH_FAILED =
+      "Die Quelle konnte nicht gewechselt werden. Dein Live läuft mit der bisherigen weiter.";
+    const picture = (stream: MediaStream) => stream.getVideoTracks()[0]!;
+    const sound = (stream: MediaStream) => stream.getAudioTracks()[0]!;
+    const live = () => useVoice.getState().localScreen;
+
+    /** A call whose Live shows `sources[0]`; the picker gives the next one
+     * each time it opens. */
+    async function running(
+      sources: MediaStream[],
+      options?: Parameters<typeof install>[0],
+    ) {
+      useMediaSettings.getState().patch({ sourceAudioShare: "on" });
+      const env = await connected({
+        displayStreamFor: (index) => sources[index]!,
+        ...options,
+      });
+      toggleShare();
+      await until(() =>
+        expect(env.peers[0]!.sender("s")?.track).toBe(picture(sources[0]!)),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      vi.mocked(callSounds.playCallSound).mockClear();
+      env.sent.length = 0;
+      env.mediaSent.length = 0;
+      const signals = (kind: TrackKind) =>
+        env.sent.flatMap((frame) =>
+          frame.op === "sig" && "k" in frame && frame.k === kind
+            ? [frame.t]
+            : [],
+        );
+      /** Nobody in the room heard of an end or a start. */
+      const goesOn = () => {
+        expect(signals("s")).toEqual([]);
+        expect(env.mediaSent.map((frame) => frame.op)).not.toContain(
+          "closeProducer",
+        );
+        expect(callSounds.playCallSound).not.toHaveBeenCalled();
+        expect(useVoice.getState().sharing).toBe(true);
+      };
+      return { ...env, signals, goesOn };
+    }
+
+    it("shows the new one under the same producer, its sound with it", async () => {
+      const [old, next] = [
+        fakeVideoStream("old", true),
+        fakeVideoStream("next", true),
+      ];
+      const env = await running([old, next]);
+      const peer = env.peers[0]!;
+      const producers = ["s", "sa"].map(
+        (kind) => peer.sender(kind as TrackKind)?.producerId,
+      );
+      env.emitSig({
+        op: "sig",
+        t: "w",
+        s: "srv",
+        c: "voice",
+        u: "ada",
+        w: ["u-self"],
+      } as unknown as SigEvent);
+      vi.mocked(callSounds.playCallSound).mockClear();
+
+      await switchLiveSource();
+
+      expect(live()).toBe(next);
+      expect(peer.sender("s")?.track).toBe(picture(next));
+      expect(peer.sender("sa")?.track).toBe(sound(next));
+      expect(
+        [peer.sender("s"), peer.sender("sa")].map((x) => x?.producerId),
+      ).toEqual(producers);
+      expect(env.mediaSent.map((frame) => frame.op)).not.toContain("produce");
+      expect(streamStopped(old)).toBe(true);
+      expect(streamStopped(next)).toBe(false);
+      expect(useVoice.getState().sourceAudio).toEqual({ s: "sharing" });
+      expect(env.errors).toEqual([]);
+      env.goesOn();
+    });
+
+    it("keeps the old one running until the new one has a picture", async () => {
+      const shown = deferred();
+      const [old, next] = [fakeVideoStream("old"), fakeVideoStream("next")];
+      const env = await running([old, next], {
+        firstPicture: () => shown.promise,
+      });
+      const done = switchLiveSource();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(env.peers[0]!.sender("s")?.track).toBe(picture(old));
+      expect(live()).toBe(old);
+      expect(streamStopped(old)).toBe(false);
+      shown.resolve();
+      await done;
+      expect(env.peers[0]!.sender("s")?.track).toBe(picture(next));
+      expect(streamStopped(old)).toBe(true);
+    });
+
+    it.each([
+      {
+        name: "a picker called off",
+        options: {
+          displayError: (index: number) =>
+            index === 1 ? new DOMException("no", "NotAllowedError") : undefined,
+        },
+        told: [],
+      },
+      {
+        name: "a capture that cannot start",
+        options: {
+          displayError: (index: number) =>
+            index === 1
+              ? new DOMException("no", "NotReadableError")
+              : undefined,
+        },
+        told: [SWITCH_FAILED],
+      },
+      {
+        name: "a source without a picture",
+        options: { firstPicture: () => Promise.reject(new Error("none")) },
+        told: [SWITCH_FAILED],
+      },
+    ])("stays with the old one after $name", async ({ options, told }) => {
+      const [old, next] = [
+        fakeVideoStream("old", true),
+        fakeVideoStream("next", true),
+      ];
+      const env = await running([old, next], options);
+      await switchLiveSource();
+      expect(live()).toBe(old);
+      expect(streamStopped(old)).toBe(false);
+      expect(env.peers[0]!.sender("s")?.track).toBe(picture(old));
+      expect(env.peers[0]!.sender("sa")?.track).toBe(sound(old));
+      expect(messages(env.errors)).toEqual(told);
+      env.goesOn();
+    });
+
+    it("goes back to the old one when the sender refuses the new one", async () => {
+      const [old, next] = [
+        fakeVideoStream("old", true),
+        fakeVideoStream("next", true),
+      ];
+      const env = await running([old, next]);
+      env.peers[0]!.sender("s")!.replaceTrack = async () => {
+        throw new DOMException("no", "InvalidModificationError");
+      };
+      await switchLiveSource();
+      expect(live()).toBe(old);
+      expect(streamStopped(old)).toBe(false);
+      expect(streamStopped(next)).toBe(true);
+      expect(useVoice.getState().sourceAudio).toEqual({ s: "sharing" });
+      expect(messages(env.errors)).toEqual([SWITCH_FAILED]);
+      env.goesOn();
+    });
+
+    it("goes on without sound when the new source brings none, and with it again", async () => {
+      const sources = [
+        fakeVideoStream("loud", true),
+        fakeVideoStream("silent"),
+        fakeVideoStream("loud-again", true),
+      ];
+      const env = await running(sources);
+      const peer = env.peers[0]!;
+      await switchLiveSource();
+      expect(useVoice.getState().sourceAudio).toEqual({ s: "unavailable" });
+      await until(() => expect(peer.sender("sa")).toBeUndefined());
+      expect(env.signals("sa")).toEqual(["u"]);
+      expect(env.signals("s")).toEqual([]);
+
+      await switchLiveSource();
+      expect(useVoice.getState().sourceAudio).toEqual({ s: "sharing" });
+      expect(peer.sender("sa")?.track).toBe(sound(sources[2]!));
+      expect(env.signals("sa")).toEqual(["u", "p"]);
+      expect(env.signals("s")).toEqual([]);
+      expect(env.errors).toEqual([]);
+    });
+
+    it("throws a choice away that comes after the Live ended", async () => {
+      const picker = deferred();
+      const [old, next] = [fakeVideoStream("old"), fakeVideoStream("next")];
+      const env = await running([old, next], {
+        gateDisplay: (index) => (index === 1 ? picker.promise : undefined),
+      });
+      const done = switchLiveSource();
+      // "Stop sharing" in the browser, or the window closed.
+      picture(old).dispatchEvent(new Event("ended"));
+      expect(useVoice.getState().sharing).toBe(false);
+      expect(env.signals("s")).toEqual(["u"]);
+      picker.resolve();
+      await done;
+      expect(streamStopped(next)).toBe(true);
+      expect(live()).toBeNull();
+      expect(useVoice.getState().sharing).toBe(false);
+      expect(env.peers[0]!.sender("s")).toBeUndefined();
+      expect(env.errors).toEqual([]);
+    });
+
+    it("stops both sources when the Live ends during the switch", async () => {
+      const sender = deferred();
+      const [old, next] = [fakeVideoStream("old"), fakeVideoStream("next")];
+      const env = await running([old, next], {
+        holdReplaceTrack: sender.promise,
+      });
+      const done = switchLiveSource();
+      await vi.advanceTimersByTimeAsync(0);
+      toggleShare();
+      expect(streamStopped(old) && streamStopped(next)).toBe(true);
+      sender.resolve();
+      await done;
+      expect(live()).toBeNull();
+      expect(env.peers[0]!.sender("s")).toBeUndefined();
+      expect(env.errors).toEqual([]);
+    });
+
+    it("does not end with the source it no longer shows", async () => {
+      const [old, next] = [fakeVideoStream("old"), fakeVideoStream("next")];
+      const env = await running([old, next]);
+      await switchLiveSource();
+      picture(old).dispatchEvent(new Event("ended"));
+      env.goesOn();
+      expect(live()).toBe(next);
+      picture(next).dispatchEvent(new Event("ended"));
+      expect(useVoice.getState().sharing).toBe(false);
+    });
+
+    it.each(["the picker", "the first picture"] as const)(
+      "survives a reconnect while waiting for %s",
+      async (step) => {
+        const gate = deferred();
+        const [old, next] = [
+          fakeVideoStream("old", true),
+          fakeVideoStream("next", true),
+        ];
+        const env = await running([old, next], {
+          gateDisplay: (index) =>
+            step === "the picker" && index === 1 ? gate.promise : undefined,
+          firstPicture: async () => {
+            if (step === "the first picture") await gate.promise;
+          },
+        });
+        const done = switchLiveSource();
+        await vi.advanceTimersByTimeAsync(0);
+        env.closeMedia();
+        await until(() =>
+          expect(env.peers[1]?.sender("s")?.track).toBe(picture(old)),
+        );
+        gate.resolve();
+        await done;
+        expect(env.peers[1]!.sender("s")?.track).toBe(picture(next));
+        expect(env.peers[1]!.sender("sa")?.track).toBe(sound(next));
+        expect(env.peers[1]!.publicationInputs.at(-1)!.epoch).toBe(
+          env.peers[0]!.publicationInputs.find((x) => x.kind === "s")!.epoch,
+        );
+        expect(env.errors).toEqual([]);
+      },
+    );
+
+    it("is sent by the next connection when this one closes during the switch", async () => {
+      const ticket = deferred();
+      const [old, next] = [fakeVideoStream("old"), fakeVideoStream("next")];
+      const env = await running([old, next], {
+        gateTicket: (index) => (index === 1 ? ticket.promise : undefined),
+      });
+      env.closeMedia();
+      await until(() => expect(env.ticketCalls()).toBe(2));
+      await switchLiveSource();
+      expect(live()).toBe(next);
+      expect(streamStopped(old)).toBe(true);
+      ticket.resolve();
+      await until(() =>
+        expect(env.peers[1]?.sender("s")?.track).toBe(picture(next)),
+      );
+      expect(env.errors).toEqual([]);
+    });
+  });
+
   it("leaves ended display capture off until the next explicit toggle", async () => {
     const env = await connected();
     toggleShare();
@@ -4517,6 +4903,7 @@ describe("authoritative mediasoup session lifecycle", () => {
     resetVoiceRoster();
     resetMediaSettingsForTests();
     resetUserVolumesForTests();
+    resetLiveVolumesForTests();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     vi.useRealTimers();
@@ -4999,6 +5386,40 @@ describe("authoritative mediasoup session lifecycle", () => {
     expect(
       elements.filter((candidate) => candidate.srcObject === audio.stream),
     ).toHaveLength(1);
+  });
+  it("sets one Live's sound alone and lowers all Lives without touching voices (GEL-215)", async () => {
+    const elements = playback();
+    const env = await joined();
+    const seat = env.peers[0]!;
+    const of = (source: { stream: MediaStream }) =>
+      elements.find((el) => el.srcObject === source.stream)!;
+    const voice = of(seat.receive("u-bob", "a", fakeStream("voice")));
+    const watched = (owner: string) => {
+      const audio = seat.receive(owner, "sa", fakeStream(`${owner}-live`));
+      seat.receive(owner, "s", fakeVideoStream(`${owner}-picture`));
+      toggleSourceWatch(owner, "s");
+      return of(audio);
+    };
+    const bob = watched("u-bob");
+    const cara = watched("u-cara");
+    useMediaSettings
+      .getState()
+      .patch({ sourceAudioVolume: 0.5, outputVolume: 0.8 });
+
+    useLiveVolumes.getState().setVolume("u-bob", 1.6);
+    expect(bob.volume).toBeCloseTo(0.8);
+    expect(cara.volume).toBeCloseTo(0.5);
+
+    useLiveVolumes.getState().setMuted("u-bob", true);
+    expect([bob.muted, cara.muted, voice.muted]).toEqual([true, false, false]);
+    useLiveVolumes.getState().setMuted("u-bob", false);
+
+    useLiveVolumes.setState({ ducking: 0.25 });
+    expect(bob.volume).toBeCloseTo(0.2);
+    expect(cara.volume).toBeCloseTo(0.125);
+    expect(voice.volume).toBeCloseTo(0.8);
+    useLiveVolumes.setState({ ducking: 1 });
+    expect(bob.volume).toBeCloseTo(0.8);
   });
   it("plays each participant at their own volume, mutes locally and lets Deafen win", async () => {
     const elements = playback();
@@ -5490,7 +5911,7 @@ describe("display-source audio", () => {
     expect(useVoice.getState().sourceAudio.s).toBe("off");
   });
 
-  it("asks to rejoin when the media server refuses a screen for a ticket without go_live", async () => {
+  it("ends a Live the media server refuses for want of go_live, and asks for a new seat before the next one", async () => {
     const capture = fakeVideoStream("stale-ticket", false);
     const env = await joined({
       displayStreamFor: () => capture,
@@ -5503,8 +5924,11 @@ describe("display-source audio", () => {
     expect(streamStopped(capture)).toBe(true);
     expect(useVoice.getState().status).toBe("joined");
     expect(env.errors.map((error) => (error as Error).message)).toEqual([
-      "Betritt den Sprachkanal neu, um live zu gehen.",
+      "Dein Recht, live zu gehen, gilt erst nach einem neuen Beitritt.",
     ]);
+    toggleShare();
+    expect(useVoice.getState().sharing).toBe(false);
+    expect(env.getDisplayMediaCalls()).toBe(1);
     expect(
       env.sent.some(
         (frame) => frame.op === "sig" && frame.t === "p" && frame.k === "s",
@@ -6507,6 +6931,108 @@ describe("what the call's server allows (GEL-84)", () => {
   });
 });
 
+describe("the right to go live (GEL-234)", () => {
+  const allow = (...permissions: Permission[]) =>
+    queryClient.setQueryData(
+      serverKeys.detail("u-self", scopeGeneration(), "srv"),
+      { id: "srv", role: "member", permissions } as unknown as ServerDetail,
+    );
+  const MEMBER: Permission[] = ["join_voice", "speak", "voice_activity"];
+  const connected = () =>
+    until(() => expect(useVoice.getState().connection).toBe("connected"));
+  const texts = (errors: unknown[]) =>
+    errors.map((error) => (error as Error).message);
+
+  beforeEach(() => setQueryScope("u-self", scopeGeneration()));
+  afterEach(() => {
+    resetVoiceForTests();
+    resetVoiceRoster();
+    resetMediaSettingsForTests();
+    queryClient.clear();
+    setQueryScope(null, 0);
+    trackSeq = 0;
+    vi.restoreAllMocks();
+  });
+
+  it("opens no picker on a seat older than the right; after rejoining it does, with mute and the watched Lives as they were", async () => {
+    allow(...MEMBER);
+    const f = installCall({});
+    joinVoice({
+      serverId: "srv",
+      channelId: "voice",
+      channelName: "Lounge",
+      watch: ["u-bob"],
+    });
+    await until(() => expect(f.peers[0]?.audio).toBeTruthy());
+    await connected();
+    toggleMute();
+    toggleShare();
+    expect(useVoice.getState().sharing).toBe(false);
+
+    allow(...MEMBER, "go_live");
+    await vi.advanceTimersByTimeAsync(QUIET_MS);
+    expect(f.ticketCalls()).toBe(1);
+    expect(useVoice.getState().liveSeat).toBe("outdated");
+    toggleShare();
+    expect(useVoice.getState().sharing).toBe(false);
+
+    renewLiveSeat();
+    expect(useVoice.getState().liveSeat).toBe("renewing");
+    toggleShare();
+    renewLiveSeat();
+    expect(useVoice.getState().sharing).toBe(false);
+    await until(() => expect(useVoice.getState().liveSeat).toBe("ready"));
+    expect(f.ticketCalls()).toBe(2);
+    expect(f.getDisplayMediaCalls()).toBe(0);
+    expect(useVoice.getState().muted).toBe(true);
+    expect(useVoice.getState().sourceSubscriptions).toEqual({
+      "u-bob": { s: true },
+    });
+    await until(() => expect(f.peers[1]?.sender("a")).toBeTruthy());
+    expect(f.getUserMediaCalls()).toBe(1);
+
+    toggleShare();
+    await until(() => expect(useVoice.getState().localScreen).not.toBeNull());
+    expect(f.getDisplayMediaCalls()).toBe(1);
+    expect(f.errors).toEqual([]);
+  });
+
+  it("says once when rejoining fails, keeps trying and opens no picker", async () => {
+    allow(...MEMBER);
+    const f = installCall({
+      ticketError: (index) =>
+        index === 1 || index === 2 ? new Error("offline") : undefined,
+    });
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    await connected();
+    allow(...MEMBER, "go_live");
+    renewLiveSeat();
+    await until(() =>
+      expect(texts(f.errors)).toEqual([
+        "Der Sprachkanal ließ sich nicht neu betreten. Gelabber versucht es weiter.",
+      ]),
+    );
+    toggleShare();
+    expect(useVoice.getState().sharing).toBe(false);
+    await connected();
+    expect(f.ticketCalls()).toBe(4);
+    expect(useVoice.getState().liveSeat).toBe("ready");
+    expect(f.errors).toHaveLength(1);
+    expect(f.getDisplayMediaCalls()).toBe(0);
+  });
+
+  it("needs a new seat for a right that was taken and given back", async () => {
+    allow(...MEMBER, "go_live");
+    installCall({});
+    joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+    await connected();
+    expect(useVoice.getState().liveSeat).toBe("ready");
+    allow(...MEMBER);
+    allow(...MEMBER, "go_live");
+    expect(useVoice.getState().liveSeat).toBe("outdated");
+  });
+});
+
 describe("GEL-170: checking the microphone and the camera before others do", () => {
   const VOICE = { serverId: "srv", channelId: "voice", channelName: "Lounge" };
   const self = (sig: Partial<SigEvent>): SigEvent => ({
@@ -6657,5 +7183,300 @@ describe("GEL-170: checking the microphone and the camera before others do", () 
     turnCameraOn(late);
     expect(streamStopped(late)).toBe(true);
     expect(useVoice.getState().camera).toBe(false);
+  });
+});
+
+describe("the Lives of a call (GEL-222)", () => {
+  const ROOM = { op: "sig" as const, s: "srv", c: "voice" };
+
+  afterEach(() => {
+    resetVoiceForTests();
+    resetVoiceRoster();
+    resetMediaSettingsForTests();
+    reportLivePreviews(undefined);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  /** In the lounge with the media up; every frame reaches the roster too,
+   * as in the app. */
+  async function inLounge(options: Parameters<typeof install>[0] = {}) {
+    const f = install(options);
+    const emit = (event: SigEvent) => {
+      applyVoiceSig(event);
+      f.emitSig(event);
+    };
+    const join = async (channelId = "voice", watch?: string[]) => {
+      joinVoice({ serverId: "srv", channelId, channelName: "Lounge", watch });
+      emit({ ...ROOM, c: channelId, t: "j", u: "u-self" });
+      await until(() =>
+        expect(useVoice.getState().sourceWatchSupported).toBe(true),
+      );
+    };
+    const starts = (owner: string, replay = false) => {
+      emit({ ...ROOM, t: "j", u: owner, replay });
+      emit({ ...ROOM, t: "p", u: owner, k: "s", replay });
+    };
+    const ends = (owner: string) => emit({ ...ROOM, t: "u", u: owner, k: "s" });
+    const leaves = (owner: string) => emit({ ...ROOM, t: "l", u: owner });
+    /** The server's roster: who is live in the lounge, since when. */
+    const lives = (since: Record<string, number>) =>
+      emit({
+        op: "sig",
+        t: "r",
+        s: "srv",
+        snap: Object.entries(since).map(([u, ls]) => ({
+          u,
+          c: "voice",
+          s: true,
+          ls,
+        })),
+      });
+    return { ...f, emit, join, starts, ends, leaves, lives };
+  }
+
+  const watched = () =>
+    Object.entries(useVoice.getState().sourceSubscriptions)
+      .filter(([, kinds]) => kinds.s)
+      .map(([owner]) => owner);
+
+  describe("watched automatically", () => {
+    const choose = (autoWatchLives: boolean) =>
+      useMediaSettings.getState().patch({ autoWatchLives });
+
+    it("a Live that starts in the call is watched as after a click", async () => {
+      choose(true);
+      const f = await inLounge();
+      await f.join();
+      f.sent.length = 0;
+      f.mediaSent.length = 0;
+      f.starts("ada");
+      expect(watched()).toEqual(["ada"]);
+      expect(f.sent).toEqual([{ ...ROOM, t: "w", o: "ada", k: "s", on: true }]);
+      expect(f.mediaSent).toMatchObject([
+        { op: "w", u: "ada", k: "s", on: true },
+      ]);
+    });
+
+    it("not without the setting", async () => {
+      const f = await inLounge();
+      await f.join();
+      f.starts("ada");
+      expect(watched()).toEqual([]);
+    });
+
+    it("not one that ran before, at the join or after a reconnect", async () => {
+      choose(true);
+      const f = await inLounge();
+      f.lives({ ada: 1 });
+      joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+      f.starts("ada", true);
+      f.emit({ ...ROOM, t: "j", u: "u-self" });
+      f.emitReady();
+      // The room again, as a server tells it that marks no replay.
+      f.starts("ada");
+      f.emit({ ...ROOM, t: "j", u: "u-self" });
+      f.emit({ ...ROOM, t: "p", u: "ada", k: "s" });
+      expect(watched()).toEqual([]);
+    });
+
+    it("not the own one", async () => {
+      choose(true);
+      const f = await inLounge();
+      await f.join();
+      f.emit({ ...ROOM, t: "p", u: "u-self", k: "s" });
+      expect(watched()).toEqual([]);
+    });
+
+    it("stays stopped until that Live ends", async () => {
+      choose(true);
+      const f = await inLounge();
+      await f.join();
+      f.starts("ada");
+      toggleSourceWatch("ada", "s");
+      f.emit({ ...ROOM, t: "p", u: "ada", k: "s" });
+      expect(watched()).toEqual([]);
+      // Ada's connection drops and comes back: the same Live.
+      f.leaves("ada");
+      await vi.advanceTimersByTimeAsync(9_000);
+      f.starts("ada");
+      expect(watched()).toEqual([]);
+      f.ends("ada");
+      f.starts("ada");
+      expect(watched()).toEqual(["ada"]);
+      toggleSourceWatch("ada", "s");
+      f.leaves("ada");
+      await vi.advanceTimersByTimeAsync(10_000);
+      f.starts("ada");
+      expect(watched()).toEqual(["ada"]);
+    });
+
+    it("at most four at once; one stopped or ended makes room", async () => {
+      choose(true);
+      const f = await inLounge();
+      await f.join();
+      for (const owner of ["a", "b", "c", "d", "e"]) f.starts(owner);
+      expect(watched()).toEqual(["a", "b", "c", "d"]);
+      // Chosen by hand: beside the four.
+      toggleSourceWatch("e", "s");
+      toggleSourceWatch("a", "s");
+      f.starts("f");
+      expect(watched()).toEqual(["b", "c", "d", "e", "f"]);
+      f.starts("g");
+      f.ends("b");
+      f.starts("h");
+      expect(watched()).toEqual(["c", "d", "e", "f", "h"]);
+    });
+  });
+
+  describe("after joining again", () => {
+    it("the same Lives are watched, beside the ones the join asks for", async () => {
+      const f = await inLounge();
+      await f.join();
+      for (const owner of ["ada", "bob", "cem"]) f.starts(owner);
+      f.lives({ ada: 1_000, bob: 2_000, cem: 3_000 });
+      toggleSourceWatch("ada", "s");
+      toggleSourceWatch("bob", "s");
+      leaveVoice();
+      // Bob ended and started another one meanwhile.
+      f.lives({ ada: 1_000, bob: 2_500, cem: 3_000 });
+      joinVoice({
+        serverId: "srv",
+        channelId: "voice",
+        channelName: "Lounge",
+        watch: ["cem"],
+      });
+      expect(watched().sort()).toEqual(["ada", "cem"]);
+    });
+
+    it("a Live whose start is not known asks again", async () => {
+      const f = await inLounge();
+      await f.join();
+      f.starts("ada");
+      toggleSourceWatch("ada", "s");
+      leaveVoice();
+      joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+      expect(watched()).toEqual([]);
+      f.lives({ ada: 1_000 });
+      joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+      expect(watched()).toEqual([]);
+    });
+
+    it("a call in another channel in between takes its place", async () => {
+      const f = await inLounge();
+      await f.join();
+      f.starts("ada");
+      f.lives({ ada: 1_000 });
+      toggleSourceWatch("ada", "s");
+      await f.join("other");
+      expect(watched()).toEqual([]);
+      await f.join();
+      expect(watched()).toEqual([]);
+    });
+
+    it("also after a moderator, another device or a failure ended the call", async () => {
+      const f = await inLounge();
+      f.lives({ ada: 1_000 });
+      const watchAda = async () => {
+        await f.join();
+        f.starts("ada", true);
+        f.lives({ ada: 1_000 });
+        if (!watched().includes("ada")) toggleSourceWatch("ada", "s");
+      };
+      const back = () => {
+        joinVoice({
+          serverId: "srv",
+          channelId: "voice",
+          channelName: "Lounge",
+        });
+        expect(watched()).toEqual(["ada"]);
+      };
+      await watchAda();
+      f.emitAccount({ op: "vr", s: "srv", c: "voice" });
+      expect(useVoice.getState().status).toBe("idle");
+      back();
+      await watchAda();
+      f.emitAccount({ op: "vm", s: "srv", c: "voice" });
+      expect(useVoice.getState().status).toBe("idle");
+      back();
+      await watchAda();
+      f.emitMedia({ op: "err", e: "update_required" } as MediaServerFrame);
+      expect(useVoice.getState().status).toBe("idle");
+      back();
+    });
+
+    it("they take none of the four places", async () => {
+      useMediaSettings.getState().patch({ autoWatchLives: true });
+      const f = await inLounge();
+      await f.join();
+      f.starts("ada");
+      f.lives({ ada: 1_000 });
+      leaveVoice();
+      joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+      f.starts("ada", true);
+      f.emit({ ...ROOM, t: "j", u: "u-self" });
+      for (const owner of ["a", "b", "c", "d", "e"]) f.starts(owner);
+      expect(watched()).toEqual(["ada", "a", "b", "c", "d"]);
+    });
+
+    it("none after signing out", async () => {
+      const f = await inLounge();
+      await f.join();
+      f.starts("ada");
+      f.lives({ ada: 1_000 });
+      toggleSourceWatch("ada", "s");
+      releaseUserScope(null);
+      f.lives({ ada: 1_000 });
+      joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+      expect(watched()).toEqual([]);
+    });
+  });
+
+  describe("the preview image of the own one", () => {
+    /** What reached the server, over the gateway and the API, in order. */
+    async function live() {
+      const order: string[] = [];
+      vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+        order.push(`${init.method} ${url}`);
+        return new Response(null, { status: 204 });
+      });
+      reportLivePreviews(true);
+      useMediaSettings.getState().patch({ livePreview: true });
+      const f = await inLounge();
+      await f.join();
+      f.sent.push = (...frames) => {
+        for (const frame of frames)
+          if (frame.op === "sig" && frame.k === "s")
+            order.push(`${frame.t} ${frame.k}`);
+        return frames.length;
+      };
+      toggleShare();
+      await until(() => expect(order).toHaveLength(2));
+      return { ...f, order };
+    }
+    const PUT = "PUT /api/channels/voice/live-preview";
+
+    it("goes out once the gateway was told of the Live", async () => {
+      const { order } = await live();
+      expect(order).toEqual(["p s", PUT]);
+    });
+
+    it("goes out again once the gateway was told again after a reconnect", async () => {
+      const { order, emitReady, emit } = await live();
+      emitReady();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(order).toEqual(["p s", PUT]);
+      emit({ ...ROOM, t: "j", u: "u-self" });
+      await until(() => expect(order).toHaveLength(4));
+      expect(order).toEqual(["p s", PUT, "p s", PUT]);
+    });
+
+    it("ends with the call", async () => {
+      const { order } = await live();
+      leaveVoice();
+      const before = order.length;
+      await vi.advanceTimersByTimeAsync(130_000);
+      expect(order).toHaveLength(before);
+    });
   });
 });

@@ -13,12 +13,15 @@ import { ThemeController } from "./theme/ThemeController.tsx";
 import { InterfacePreferences } from "./interface/InterfacePreferences.tsx";
 import { trackInstallation } from "./pwa/install.ts";
 import { startPwa } from "./pwa/start.ts";
+import { watchLiveDucking } from "./voice/liveDucking.ts";
 import { watchSpeaking } from "./voice/speaking.ts";
 
 const stopInstallTracking = trackInstallation(window);
 if (import.meta.hot) import.meta.hot.dispose(stopInstallTracking);
 const stopSpeaking = watchSpeaking();
 if (import.meta.hot) import.meta.hot.dispose(stopSpeaking);
+const stopLiveDucking = watchLiveDucking();
+if (import.meta.hot) import.meta.hot.dispose(stopLiveDucking);
 startPwa({
   user: () => useSession.getState().user?.id,
   navigate: (to) => router.navigate(to),

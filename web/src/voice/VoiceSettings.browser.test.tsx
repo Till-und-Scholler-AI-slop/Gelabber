@@ -103,6 +103,37 @@ describe("custom video upload limit", () => {
   });
 });
 
+describe("lowering the Lives while someone speaks (GEL-215)", () => {
+  afterEach(resetMediaSettingsForTests);
+
+  it("is off at first; switched on, its strength and the own voice can be chosen", async () => {
+    await render(<MediaSettingsForm section="audio" />);
+    const lower = page.getByRole("switch", {
+      name: "Live-Ton absenken, wenn jemand spricht",
+    });
+    const own = page.getByRole("switch", {
+      name: "Auch wenn du selbst sprichst",
+    });
+    const strong = page.getByRole("radio", { name: "Stark" });
+    await expect.element(lower).not.toBeChecked();
+    await expect.element(strong).toBeDisabled();
+    await expect.element(own).toBeDisabled();
+
+    await lower.click();
+    await expect
+      .element(page.getByRole("radio", { name: "Mittel" }))
+      .toBeChecked();
+    await expect.element(own).not.toBeChecked();
+    await strong.click();
+    await own.click();
+    expect(useMediaSettings.getState()).toMatchObject({
+      liveDucking: true,
+      liveDuckingStrength: "strong",
+      liveDuckingOwn: true,
+    });
+  });
+});
+
 describe("spatial audio (GEL-194)", () => {
   const spatial = () => page.getByRole("switch", { name: "Räumlicher Klang" });
   const reason = "Dieser Browser kann das nur über den Standardlautsprecher.";
@@ -135,5 +166,20 @@ describe("spatial audio (GEL-194)", () => {
     useMediaSettings.getState().patch({ audioOutputId: "headset" });
     await expect.element(spatial()).toBeDisabled();
     await expect.element(page.getByText(reason)).toBeVisible();
+  });
+});
+
+describe("watching new Lives automatically (GEL-222)", () => {
+  afterEach(resetMediaSettingsForTests);
+
+  it("is off until it is switched on", async () => {
+    await render(<MediaSettingsForm section="video" />);
+    const watch = page.getByRole("switch", {
+      name: "Neue Lives automatisch ansehen",
+    });
+    await expect.element(watch).not.toBeChecked();
+    await watch.click();
+    await expect.element(watch).toBeChecked();
+    expect(useMediaSettings.getState().autoWatchLives).toBe(true);
   });
 });

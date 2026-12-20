@@ -39,6 +39,8 @@ const NAMES = "Ada Bob Cem Dora Emil Finn Greta Hana Ida Jan Kim Lea".split(
 const created_at = "2026-09-13T00:00:00Z";
 const server: ServerDetail = {
   default_notify_level: "all",
+  afk_channel_id: null,
+  afk_timeout_s: 900,
   id: "s1",
   name: "Spieleabend",
   owner_id: "u1",
@@ -61,6 +63,8 @@ const server: ServerDetail = {
       created_at,
       limited: false,
       role_ids: [],
+      user_limit: null,
+      audio_quality: "standard",
     },
   ],
   members: NAMES.map(

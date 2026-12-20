@@ -3,7 +3,7 @@
 //! and the cached command connection.
 
 use super::*;
-use crate::gateway::protocol::{UserFrame, VoiceStatus};
+use crate::gateway::protocol::{LivePreview, UserFrame, VoiceStatus};
 
 const SUBSCRIBER_RETRY: Duration = Duration::from_millis(200);
 pub(super) const CATCH_UP_CAPACITY: usize = 128;
@@ -213,6 +213,16 @@ impl ConnTable {
             }
             return;
         }
+        if channel.starts_with(LIVE_PREVIEW_PREFIX) {
+            match serde_json::from_str::<LivePreview>(raw) {
+                Ok(preview) => {
+                    let (s, c) = (preview.s, preview.c);
+                    self.deliver_voice(s, c, preview.into()).await;
+                }
+                Err(_) => warn!(channel, "redis payload is not a live preview notice"),
+            }
+            return;
+        }
         if let Some(live) = LiveTopic::from_redis_channel(channel) {
             match serde_json::from_str::<super::super::protocol::LiveFrame>(raw) {
                 Ok(frame) => self.deliver_live(live, frame.into()).await,
@@ -269,12 +279,13 @@ impl ConnTable {
     }
 
     /// A frame about voice channel `channel_id` to whoever follows its
-    /// server or sits in it.
+    /// server or sits in it; a Live's limit only to the latter (GEL-226).
     async fn deliver_voice(&self, server_id: Uuid, channel_id: Uuid, frame: ServerFrame) {
+        let room_only = matches!(frame, ServerFrame::Sig { t: SigKind::Q, .. });
         let sockets = self.inner.sockets.read().await;
         for socket in sockets.values() {
             let in_room = socket.rooms.contains_key(&channel_id);
-            if in_room || socket.servers.contains(&server_id) {
+            if in_room || (!room_only && socket.servers.contains(&server_id)) {
                 socket.send(frame.clone());
             }
         }

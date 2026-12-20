@@ -50,11 +50,4 @@ describe("the rights to a channel's status", () => {
       );
     }
   });
-
-  it("are none on a v0.24 server", () => {
-    expect(statusRights(member, "sofa", seats, undefined, "ada")).toEqual({
-      set: false,
-      clear: false,
-    });
-  });
 });

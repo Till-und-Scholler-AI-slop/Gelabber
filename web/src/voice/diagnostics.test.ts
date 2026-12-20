@@ -28,6 +28,7 @@ import {
   sanitizeDetail,
   statsEntriesFromReport,
   useVoiceDiagnostics,
+  watchPictures,
   type Caps,
   type ConnectionSnapshot,
   type FlowStats,
@@ -821,6 +822,182 @@ describe("voice diagnostics", () => {
     expect(
       useVoiceDiagnostics.getState().phases.map((phase) => phase.phase),
     ).toEqual(["stream-on", "stream-off"]);
+  });
+
+  describe("the figures of a picture (GEL-209)", () => {
+    const MIA = "{3f1c8c0e-1111-4222-8333-abcdefabcdef}";
+    const OWN = "own-screen";
+    const report = (seconds: number) =>
+      statsEntriesFromReport([
+        { id: "vp9", type: "codec", mimeType: "video/VP9" },
+        { id: "src", type: "media-source", trackIdentifier: OWN },
+        ...[
+          { id: "large", width: 1920, height: 1080, rate: 0 },
+          { id: "small", width: 1280, height: 720, rate: 1_000_000 },
+          { id: "tiny", width: 640, height: 360, rate: 200_000 },
+        ].map(({ id, width, height, rate }) => ({
+          id,
+          type: "outbound-rtp",
+          kind: "video",
+          codecId: "vp9",
+          mediaSourceId: "src",
+          timestamp: seconds * 1_000,
+          bytesSent: 50_000 + (seconds * rate) / 8,
+          frameWidth: width,
+          frameHeight: height,
+          framesPerSecond: 30,
+        })),
+        {
+          id: "mia",
+          type: "inbound-rtp",
+          kind: "video",
+          codecId: "vp9",
+          trackIdentifier: MIA,
+          timestamp: seconds * 1_000,
+          bytesReceived: (seconds * 800_000) / 8,
+          frameWidth: 640,
+          frameHeight: 480,
+        },
+      ]);
+    const pictures = () => useVoiceDiagnostics.getState().pictures;
+    const call = () => {
+      vi.useFakeTimers();
+      const start = Date.now();
+      const getReport = vi.fn(async () =>
+        report(10 + (Date.now() - start) / 1_000),
+      );
+      attachDiagnostics({
+        role: "voice",
+        caps: () => caps,
+        videoSources: () => ({ [OWN]: "screen" }),
+        getReport,
+      });
+      return () => getReport.mock.calls.length;
+    };
+
+    it("names the largest layer really sent, and each received track", async () => {
+      call();
+      const release = watchPictures();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(pictures()[MIA]).toEqual({
+        width: 640,
+        height: 480,
+        fps: null,
+        codec: "VP9",
+        bitrateBps: null,
+      });
+      await vi.advanceTimersByTimeAsync(DIAGNOSTIC_LIMITS.picturesMs);
+      expect(pictures()).toEqual({
+        screen: {
+          width: 1280,
+          height: 720,
+          fps: 30,
+          codec: "VP9",
+          bitrateBps: 1_200_000,
+        },
+        [MIA]: {
+          width: 640,
+          height: 480,
+          fps: null,
+          codec: "VP9",
+          bitrateBps: 800_000,
+        },
+      });
+      release();
+    });
+
+    it("reads what holds a picture back (GEL-226)", () => {
+      const at = (seconds: number, captured = {}) =>
+        statsEntriesFromReport([
+          {
+            id: "src",
+            type: "media-source",
+            trackIdentifier: OWN,
+            width: 1920,
+            height: 1080,
+            ...captured,
+          },
+          ...[
+            { id: "large", width: 1920, rate: 0, hardware: true },
+            { id: "small", width: 960, rate: 1_000, hardware: false },
+          ].map(({ id, width, rate, hardware }) => ({
+            id,
+            type: "outbound-rtp",
+            kind: "video",
+            mediaSourceId: "src",
+            timestamp: seconds * 1_000,
+            bytesSent: 9 + seconds * rate,
+            frameWidth: width,
+            frameHeight: (width * 9) / 16,
+            qualityLimitationReason: "bandwidth",
+            powerEfficientEncoder: hardware,
+          })),
+          // Mia's freezes end and cost packets; Ben's does neither.
+          ...[
+            { id: "mia", track: MIA, bad: seconds },
+            { id: "ben", track: "ben-live", bad: 0 },
+          ].map(({ id, track, bad }) => ({
+            id,
+            type: "inbound-rtp",
+            kind: "video",
+            trackIdentifier: track,
+            timestamp: seconds * 1_000,
+            bytesReceived: seconds * 1_000,
+            packetsReceived: seconds * 90,
+            packetsLost: bad * 10,
+            framesDecoded: seconds * 30,
+            freezeCount: bad,
+          })),
+        ]);
+      const read = (seconds: number, previous = new Map(), captured = {}) =>
+        reduceConnection({
+          role: "voice",
+          entries: at(seconds, captured),
+          previous,
+          caps,
+          videoSources: { [OWN]: "screen" },
+        });
+      const { strains } = read(12, read(10).next);
+      expect(strains.screen).toEqual({
+        limitation: "bandwidth",
+        sourcePixels: 1920 * 1080,
+        maxFps: 30,
+        hardware: false,
+        froze: false,
+        loss: null,
+      });
+      expect(strains[MIA]).toMatchObject({ froze: true, loss: 0.1 });
+      expect(strains["ben-live"]).toMatchObject({ froze: false, loss: 0 });
+      // A window where little moves has fewer frames to send.
+      const still = { framesPerSecond: 4 };
+      expect(read(12, read(10).next, still).strains.screen?.maxFps).toBe(4);
+    });
+
+    it("reads once a second while watched, and the samples keep their pace", async () => {
+      const reads = call();
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(reads()).toBe(3);
+      const releases = [watchPictures(), watchPictures()];
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(reads()).toBe(7);
+      const { samples } = useVoiceDiagnostics.getState();
+      expect(samples).toHaveLength(5);
+      expect(samples.at(-1)?.voice?.flows[1]?.measuredBitrateBps).toBe(
+        1_000_000,
+      );
+      for (const release of releases) release();
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(reads()).toBe(9);
+    });
+
+    it("forgets them with the call and leaves the track's id out of the export", async () => {
+      call();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(Object.keys(pictures())).toContain(MIA);
+      expect(JSON.stringify(buildDiagnosticExport())).not.toContain("3f1c8c0e");
+      detachDiagnostics("voice");
+      expect(pictures()).toEqual({});
+    });
   });
 
   it("stops the old interval on leave, rejoin, and logout", async () => {

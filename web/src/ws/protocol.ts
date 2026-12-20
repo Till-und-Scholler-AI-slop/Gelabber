@@ -15,7 +15,9 @@ export type Topic = {
  * moderator muted or deafened `u` for everyone (GEL-145); only the server
  * sends them. */
 export type SigType =
-  "j" | "l" | "p" | "u" | "m" | "d" | "r" | "w" | "sm" | "sd" | "seat";
+  "j" | "l" | "p" | "u" | "m" | "d" | "r" | "w" | "sm" | "sd" | "seat" | "q";
+/** What limits a Live at its owner (GEL-226): the upload or the device. */
+export type LiveLimit = "bw" | "cpu";
 export type TrackKind = "a" | "v" | "s" | "sa";
 
 export type VoiceEntry = {
@@ -31,11 +33,10 @@ export type VoiceEntry = {
   /** With `s`: when the Live began (ms since the epoch). Lives stand in
    * this order. */
   ls?: number;
-  /** Publishes a camera (GEL-165). Absent: a v0.24 server, which does not
-   * say. */
+  /** Publishes a camera (GEL-165). */
   v?: boolean;
-  /** Their seat in the room view, from 0 (GEL-205). Absent: all are taken,
-   * or a v0.24 server, which has none. */
+  /** Their seat in the room view, from 0 (GEL-205). Absent: all are
+   * taken. */
   seat?: number;
 };
 
@@ -53,6 +54,16 @@ export type VoiceStatusFrame = {
   text?: string;
 };
 
+/** A new preview image of the Live of `u` in voice channel `c` (GEL-222),
+ * `n` higher each time; without `n` it has none any more. */
+export type LivePreviewFrame = {
+  op: "lp";
+  s: string;
+  c: string;
+  u: string;
+  n?: number;
+};
+
 export type SigClientFrame = {
   op: "sig";
   t: Exclude<SigType, "r" | "sm" | "sd">;
@@ -67,6 +78,8 @@ export type SigClientFrame = {
   x?: true;
   /** `t: "seat"`: the seat to take in the room view (GEL-205). */
   seat?: number;
+  /** `t: "q"`: what limits the own Live (GEL-226); `null` is nothing. */
+  r?: LiveLimit | null;
 };
 
 /** Online, away, do not disturb (#590), offline. */
@@ -87,7 +100,7 @@ export type ClientFrame =
   | { op: "s"; s: string; c?: string; n?: number; ep?: string }
   | { op: "u"; s: string; c?: string }
   /** `a`: input or speech on this device in the last seconds, for the AFK
-   * channel (GEL-198); a v0.24 server ignores it. */
+   * channel (GEL-198). */
   | { op: "p"; st?: "o" | "i"; a?: boolean }
   /** The page is in front (#243): no Web Push for the account meanwhile.
    * `c`: the conversation it shows there, for the account's `nf` (GEL-125). */
@@ -122,8 +135,7 @@ export type SigEvent = {
   sm?: boolean;
   sd?: boolean;
   snap?: VoiceEntry[];
-  /** With `snap`: the channels' calls (GEL-162). Absent: a v0.24 server,
-   * which knows none. */
+  /** With `snap`: the channels' calls (GEL-162). */
   calls?: CallEntry[];
   /** Existing occupant replay, not a new arrival. */
   replay?: boolean;
@@ -131,6 +143,9 @@ export type SigEvent = {
   w?: string[];
   /** `t: "j"` and `"seat"`: where `u` sits in the room view (GEL-205). */
   seat?: number;
+  /** `t: "q"`: what limits the Live of `u` (GEL-226). Absent: nothing, as
+   * after each `p` or `u` of the Live. */
+  r?: LiveLimit;
 };
 
 export type ErrFrame = {
@@ -346,6 +361,8 @@ export type ServerFrame =
       ep?: string;
       /** The server's version (v0.15, GEL-283). */
       v?: string;
+      /** The server takes preview images of Lives (v0.26, GEL-222). */
+      lp?: boolean;
     }
   | ChatEvent
   | SigEvent
@@ -357,6 +374,7 @@ export type ServerFrame =
   | TypingFrame
   | PinFrame
   | VoiceStatusFrame
+  | LivePreviewFrame
   | AccountFrame;
 
 export function topicKey(topic: Topic): string {
@@ -389,6 +407,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "y" ||
     op === "pin" ||
     op === "vst" ||
+    op === "lp" ||
     op === "resync" ||
     op === "dm" ||
     op === "ns" ||

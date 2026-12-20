@@ -553,14 +553,13 @@ function NotifyDefault({ server }: { server: ServerDetail }) {
 }
 
 /** Where idle members of voice channels go, and after how long (GEL-198);
- * both apply at once. A v0.24 server has neither (remove in v0.26). */
+ * both apply at once. */
 function AfkSettings({ server }: { server: ServerDetail }) {
   const t = useT(serverSettings);
   const update = useUpdateServer(server.id);
   const channelId = useId();
   const timeId = useId();
   const current = server.afk_channel_id;
-  if (current === undefined) return null;
   const channels = server.channels.filter((c) => c.kind === "voice");
   const hint = t("afk.channelHint");
   return (

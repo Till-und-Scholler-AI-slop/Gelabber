@@ -506,6 +506,8 @@ mod tests {
         let one = format!("/servers/{HOME}/emoji/{PARTY}");
         let mut harness = launcher(&api, &settings());
         wait_for_label(&mut harness, "1 von 50");
+        harness.get_by_label(":party: umbenennen").scroll_to_me();
+        harness.run_steps(4);
         click(&mut harness, ":party: umbenennen");
         wait_for_label(&mut harness, "Emoji umbenennen");
         // The field has the focus, at the end of the name.

@@ -51,13 +51,16 @@ import { useUserId } from "../auth/scope.ts";
 import { lostCallDiagnosable } from "../voice/media.ts";
 import { useOpenMediaSettings } from "../voice/mediaSettingsLink.ts";
 import { sharesSourceAudio, useMediaSettings } from "../voice/settings.ts";
+import { stopLocalSourceAudio } from "../voice/localSourceAudio.ts";
 import {
+  CARRIES_CALL,
   callAnnouncement,
   dockNotices,
   fromKeyboard,
   openCallSettings,
   type CallMoment,
 } from "../voice/callBar.ts";
+import { closeLiveHint, OWN_LIVE } from "../voice/liveCauses.ts";
 import { dismissSilentMic, useSilentMic } from "../voice/silentMic.ts";
 import "../voice/room.css";
 
@@ -116,10 +119,14 @@ export function VoiceSessionControls() {
       capable.appAudio &&
       sharesSourceAudio({ sourceAudioShare }),
   });
-  // A dismissed notice that went away may come back with the next share.
+  // A dismissed notice that went away may come back with the next share; the
+  // one about the call's sound not before the next Live.
   const current = new Set(notices.map((notice) => notice.key));
-  if ([...dismissed].some((key) => !current.has(key)))
-    setDismissed(new Set([...dismissed].filter((key) => current.has(key))));
+  const stays = (key: string) =>
+    current.has(key) ||
+    (voice.localScreen !== null && key.startsWith(`${CARRIES_CALL}:`));
+  if (![...dismissed].every(stays))
+    setDismissed(new Set([...dismissed].filter(stays)));
   const announcement = (
     <CallAnnouncement
       voice={session}
@@ -208,16 +215,27 @@ export function VoiceSessionControls() {
         ) : joined && micBack ? (
           <MicBackNotice />
         ) : notice ? (
-          <div role="status" className="voice-session-notice">
+          <div
+            role="status"
+            className={`voice-session-notice${notice.id === CARRIES_CALL ? " has-action" : ""}`}
+          >
             <WarningIcon size={15} />
             <span>{notice.text}</span>
+            {notice.id === CARRIES_CALL ? (
+              <Button size="sm" onClick={() => stopLocalSourceAudio("off")}>
+                {t("notice.soundOff")}
+              </Button>
+            ) : null}
             <IconButton
               label={t("dock.dismissNotice")}
               size="xs"
               icon={<CloseIcon size={14} />}
-              onClick={() =>
-                setDismissed((previous) => new Set(previous).add(notice.key))
-              }
+              onClick={() => {
+                setDismissed((previous) => new Set(previous).add(notice.key));
+                // The picture may show its next hint now (GEL-226).
+                if (notice.id === CARRIES_CALL)
+                  closeLiveHint(OWN_LIVE, "sound");
+              }}
             />
           </div>
         ) : null}

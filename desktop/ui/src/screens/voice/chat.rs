@@ -234,10 +234,8 @@ pub fn chat_key(
 /// is open or a picture fills the window.
 pub fn keys(ui: &Ui, plan: Plan) {
     let ctx = ui.ctx();
-    if ctx.egui_wants_keyboard_input()
-        || crate::screens::shell::dialog_open(ctx)
-        || super::dialogs::open(ctx)
-        || ctx.memory(|m| m.top_modal_layer().is_some())
+    if !super::zoom::keyboard_free(ctx)
+        || super::page::dialog_over(ctx)
         || super::page::fullscreen_open(ctx)
     {
         return;

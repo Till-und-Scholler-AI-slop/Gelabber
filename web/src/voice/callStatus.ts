@@ -20,8 +20,7 @@ export const STATUS_REFUSED = "voice_status";
 
 /** What `self` may do with the status of `channelId`. Whoever sits there, on
  * any device, sets and clears it; those who manage channels or moderate
- * members clear it from outside. Nothing on a v0.24 server, which sends no
- * `calls` (remove in v0.26), nor in a role preview (GEL-110). */
+ * members clear it from outside. Nothing in a role preview (GEL-110). */
 export function statusRights(
   server: Pick<Server, "id" | "role" | "permissions">,
   channelId: string,
@@ -29,14 +28,13 @@ export function statusRights(
   calls: ServerCalls | undefined,
   self: string | undefined,
 ): { set: boolean; clear: boolean } {
-  if (!calls || !self || previewing(server.id))
-    return { set: false, clear: false };
+  if (!self || previewing(server.id)) return { set: false, clear: false };
   const inside = seats[self]?.channelId === channelId;
   const manages =
     can(server, "manage_channels") || can(server, "moderate_members");
   return {
     set: inside,
-    clear: Boolean(calls[channelId]?.status) && (inside || manages),
+    clear: Boolean(calls?.[channelId]?.status) && (inside || manages),
   };
 }
 

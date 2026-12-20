@@ -125,7 +125,8 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, room: &Room) {
 
 /// The list of `owner`'s Live over `anchor`, from its start or (`end`) its
 /// end. `None` once it should close (Esc, a press outside), `Some(true)`
-/// once "Live beenden" ended the own Live. `extra` draws under that.
+/// once "Live beenden" ended the own Live or `extra`, drawn under that, is
+/// done.
 pub fn list(
     ui: &mut Ui,
     app: &mut AppCtx,
@@ -133,13 +134,14 @@ pub fn list(
     owner: Uuid,
     anchor: Rect,
     end: bool,
-    extra: Option<&mut dyn FnMut(&mut Ui)>,
+    extra: Option<&mut dyn FnMut(&mut Ui) -> bool>,
 ) -> Option<bool> {
     let ctx = ui.ctx().clone();
     let (watching, others) = room.watchers.get(&owner).cloned().unwrap_or_default();
     let own = Some(owner) == room.me;
     let popover = Popover::new(("voice-watchers", owner), anchor)
         .min_width(WIDTH)
+        .scrolls()
         .above();
     let popover = if end { popover.align_end() } else { popover };
     popover.show(&ctx, |ui| {
@@ -196,21 +198,21 @@ pub fn list(
                 person_row(ui, app, room, *id, true, width);
             }
         }
-        let mut ended = false;
+        let mut done = false;
         if own {
             ui.add_space(4.0);
             let top = ui.cursor().min;
             hairline_h(ui.painter(), &theme, top.x..=top.x + width, top.y);
             ui.add_space(1.0 + 4.0);
-            ended = end_live(ui, width);
-            if ended {
+            if action(ui, Icon::Stop, texts::live_end(), c.danger, c.danger, width) {
                 app.call.stop_live();
+                done = true;
             }
             if let Some(extra) = extra {
-                extra(ui);
+                done |= extra(ui);
             }
         }
-        ended
+        done
     })
 }
 
@@ -251,13 +253,19 @@ fn person_row(ui: &mut Ui, app: &AppCtx, room: &Room, id: Uuid, muted: bool, wid
     common::paint_mid(ui.painter(), &name, avatar.right() + 10.0, row.center().y);
 }
 
-/// "Live beenden" (`.voice-menu-item.is-danger`): the square stop and the
-/// words in the danger colour, 36 high; true when pressed.
-fn end_live(ui: &mut Ui, width: f32) -> bool {
+/// A `.voice-menu-item` of the own Live's list ("Live beenden", "Quelle
+/// wechseln"): the icon and one line of words, 36 high; true when pressed.
+pub fn action(
+    ui: &mut Ui,
+    icon: Icon,
+    label: &str,
+    tone: egui::Color32,
+    icon_tone: egui::Color32,
+    width: f32,
+) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let label = texts::live_end();
-    let words = Block::single(ui, label, text::UI, c.danger);
+    let words = Block::single(ui, label, text::UI, tone);
     let (rect, response) = ui.allocate_exact_size(
         vec2(width, (words.height() + 16.0).max(36.0)),
         Sense::click(),
@@ -272,10 +280,10 @@ fn end_live(ui: &mut Ui, width: f32) -> bool {
     }
     icons::paint(
         ui.painter(),
-        Icon::Stop,
+        icon,
         pos2(rect.left() + 10.0, rect.center().y - 8.0),
         16.0,
-        c.danger,
+        icon_tone,
     );
     common::paint_mid(
         ui.painter(),
