@@ -836,6 +836,11 @@ export function VoiceRoom({
                   stream={tile.stream}
                   label={tile.name}
                   own={tile.userId === me}
+                  picture={
+                    tile.userId === me
+                      ? undefined
+                      : { userId: tile.userId, kind: "s" }
+                  }
                   screen
                   liveCaption={{
                     name: nameOf(tile.userId),

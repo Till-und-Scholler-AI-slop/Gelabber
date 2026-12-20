@@ -2,17 +2,27 @@
 // "Bildqualität" (GEL-32). There a viewer on a weak download chooses for
 // itself whether the Live keeps sharp text (the frame rate drops first) or
 // stays smooth (the resolution drops first); "Wie gesendet" follows the
-// owner's "Text scharf halten". The quality holds for this call.
+// owner's "Text scharf halten". The quality holds for this call. "Eigenes
+// Fenster" (GEL-238) is there for every picture of someone else.
 
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
-import { CheckIcon, GearIcon } from "../components/Icons.tsx";
+import { CheckIcon, ExternalIcon, GearIcon } from "../components/Icons.tsx";
 import { IconButton } from "../components/ui/IconButton.tsx";
 import { Popover } from "../components/ui/Popover.tsx";
+import { notifyError } from "../components/toasts.ts";
 import { useT } from "../i18n/catalog.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
 import { LiveSoundSettings } from "./LiveSound.tsx";
 import { PictureStatsSwitch } from "./PictureStats.tsx";
+import {
+  canPopOut,
+  popIn,
+  popOut,
+  preparePopout,
+  usePoppedOut,
+  type CallPicture,
+} from "./popout.ts";
 import { setLiveViewMode, useVoice, type LiveViewMode } from "./session.ts";
 import "./room.css";
 
@@ -28,11 +38,14 @@ const CHOICES = [
 
 export function PictureMenu({
   liveOwner,
+  picture,
   name,
   strip = false,
 }: {
   /** Whose watched Live it is; without one, a camera or the own Live. */
   liveOwner: string | undefined;
+  /** The picture, if it is someone else's and plays here. */
+  picture: CallPicture | undefined;
   name: string;
   strip?: boolean;
 }) {
@@ -81,9 +94,46 @@ export function PictureMenu({
             <div role="separator" className="voice-menu-separator" />
           </>
         ) : null}
+        {picture && canPopOut() ? (
+          <PopoutItem picture={picture} onDone={() => setOpen(false)} />
+        ) : null}
         <PictureStatsSwitch />
       </Popover>
     </>
+  );
+}
+
+function PopoutItem({
+  picture: { userId, kind },
+  onDone,
+}: {
+  picture: CallPicture;
+  onDone: () => void;
+}) {
+  const t = useT(voice);
+  const out = usePoppedOut({ userId, kind });
+  useEffect(
+    () => (out ? undefined : preparePopout({ userId, kind })),
+    [userId, kind, out],
+  );
+  return (
+    <button
+      type="button"
+      className="voice-menu-item"
+      onClick={() => {
+        if (out) popIn();
+        else
+          popOut({ userId, kind }).catch(() =>
+            notifyError(new Error(t("tile.popOutFailed"))),
+          );
+        onDone();
+      }}
+    >
+      <ExternalIcon size={17} />
+      <span>
+        <strong>{t(out ? "tile.popIn" : "tile.popOut")}</strong>
+      </span>
+    </button>
   );
 }
 

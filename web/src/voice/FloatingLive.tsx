@@ -265,6 +265,7 @@ function FloatingBox({
           key={live.owner}
           stream={live.stream}
           label={t("room.liveTile", { name })}
+          picture={{ userId: live.owner, kind: "s" }}
           screen
           // The bar says whose Live it is.
           caption={false}

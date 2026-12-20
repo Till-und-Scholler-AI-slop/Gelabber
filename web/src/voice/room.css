@@ -416,6 +416,11 @@ html[data-kino] .app-shell-workspace .voice-session-dock {
   top: 6px;
   left: 6px;
 }
+/* "Zurückholen" clear of the name. */
+.voice-stage > .is-strip [data-popped-out] > .voice-video-placeholder {
+  gap: 4px;
+  padding: 4px 6px 28px;
+}
 /* A small picture has no room for the Live's speaker; its menu has the
    sound. Nor for the technical details, which only a large one shows. */
 .voice-stage > .is-strip .voice-live-sound-action,
