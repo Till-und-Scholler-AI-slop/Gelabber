@@ -1630,6 +1630,7 @@ a.voice-session-link:hover > span {
 }
 .voice-session-dock .voice-control-leave,
 .voice-session-dock .voice-control-leave:hover {
+  flex-shrink: 0;
   margin-left: 4px;
   padding: 0 12px;
   background: var(--lr-danger-bg);
