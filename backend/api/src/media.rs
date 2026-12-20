@@ -69,6 +69,16 @@ async fn issue_ticket(
             "Media tickets are for voice channels.".into(),
         ));
     }
+    // The seat comes over the gateway, at the same time as this request: in
+    // a full channel only who is counted already gets a ticket (GEL-158).
+    if let Some(limit) = member.user_limit(&channel)
+        && !state
+            .gateway
+            .voice_has_room(user.id, channel.id, limit)
+            .await?
+    {
+        return Err(ApiError::ChannelFull);
+    }
     // A moderator's mute and deafen for everyone (GEL-145).
     let moderated = voice_moderation::load(&mut session_guard, server_id, user.id).await?;
     let (ticket, expires_in) = mint(

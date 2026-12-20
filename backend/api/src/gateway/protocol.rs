@@ -725,6 +725,10 @@ pub enum ServerFrame {
     #[serde(rename = "err")]
     Err {
         e: &'static str,
+        /// Why, where `e` alone does not say: `channel_full` (GEL-158) on a
+        /// refused join. `e` stays a code every client knows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        r: Option<&'static str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         s: Option<Uuid>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -985,8 +989,21 @@ impl ServerFrame {
     pub fn error(code: &'static str, server_id: Option<Uuid>, channel_id: Option<Uuid>) -> Self {
         Self::Err {
             e: code,
+            r: None,
             s: server_id,
             c: channel_id,
+        }
+    }
+
+    /// The channel's user limit refused a join (GEL-158). `forbidden` with
+    /// the reason beside it: a v0.24 client waits forever on a code it does
+    /// not know (a code of its own from v0.26).
+    pub fn channel_full(server_id: Uuid, channel_id: Uuid) -> Self {
+        Self::Err {
+            e: "forbidden",
+            r: Some(crate::error::CHANNEL_FULL),
+            s: Some(server_id),
+            c: Some(channel_id),
         }
     }
 

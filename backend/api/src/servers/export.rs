@@ -8,7 +8,7 @@ use serde::Serialize;
 use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
-use super::channel::{self, Category, Channel, ChannelKind};
+use super::channel::{self, AudioQuality, Category, Channel, ChannelKind};
 use super::permissions::Permissions;
 use super::roles::{self, Role};
 use super::safety::Safety;
@@ -62,6 +62,8 @@ struct OwnedChannel {
     single_members: usize,
     send_limited: bool,
     send_role_ids: Vec<Uuid>,
+    user_limit: Option<i16>,
+    audio_quality: AudioQuality,
 }
 
 impl From<Channel> for OwnedChannel {
@@ -77,6 +79,8 @@ impl From<Channel> for OwnedChannel {
             single_members: channel.member_ids.len(),
             send_limited: channel.send_limited,
             send_role_ids: channel.send_role_ids,
+            user_limit: channel.user_limit,
+            audio_quality: channel.audio_quality,
         }
     }
 }

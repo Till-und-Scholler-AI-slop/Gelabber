@@ -187,6 +187,11 @@ async fn move_member(
     )
     .await?;
     tx.commit().await?;
+    // The caller may join a full channel (GEL-158), so whom they move may.
+    state
+        .gateway
+        .hold_voice_place(target.user_id, destination.id)
+        .await?;
     remove(
         &state,
         server_id,
