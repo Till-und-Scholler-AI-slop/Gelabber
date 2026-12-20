@@ -276,6 +276,8 @@ async fn past_the_mail_limit_a_registration_changes_nothing(pool: PgPool) {
     for _ in 0..4 {
         stranger.register(ADA, "stranger password", "Mallory").await;
     }
+    // Mails leave in any order: with these four out, the fifth is Ada's.
+    outbox(&mailer, 4).await;
     let mut ada = client(&state).await;
     ada.register(ADA, PASSWORD, "Ada").await;
     let sent = outbox(&mailer, 5).await;
