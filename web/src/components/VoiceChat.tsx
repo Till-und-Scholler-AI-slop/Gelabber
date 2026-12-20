@@ -37,6 +37,7 @@ import "./ui/ui.css";
 import { useVoiceChat, type VoiceChatView } from "./useVoiceChat.ts";
 import { useRings } from "../voice/ring.ts";
 import { useMediaSettings } from "../voice/settings.ts";
+import { pushToTalkBinding } from "../voice/shortcuts.ts";
 import { modalOpen, typingIn } from "../voice/stage.ts";
 import {
   CHAT_MIN,
@@ -80,7 +81,12 @@ export function VoiceChatFrame({
   const onChatKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
     const settings = useMediaSettings.getState();
     if (
-      !chatKey(event, settings.voiceInput === "ptt" ? settings.pttKey : null) ||
+      !chatKey(
+        event,
+        settings.voiceInput === "ptt"
+          ? pushToTalkBinding(settings.shortcuts)
+          : null,
+      ) ||
       typingIn(event.target) ||
       modalOpen() ||
       document.fullscreenElement

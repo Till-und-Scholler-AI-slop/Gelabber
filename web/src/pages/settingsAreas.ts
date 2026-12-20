@@ -58,6 +58,11 @@ export const SETTINGS_AREAS = [
     group: "app",
   },
   {
+    id: "shortcuts",
+    scope: "device",
+    group: "app",
+  },
+  {
     id: "notifications",
     group: "app",
   },

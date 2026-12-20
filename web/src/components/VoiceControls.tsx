@@ -87,16 +87,12 @@ import {
   MicrophoneSettings,
   OutputSettings,
 } from "../voice/QuickCallSettings.tsx";
-import {
-  callShortcutKeys,
-  callShortcutLabel,
-  callTip,
-  holdToTalk,
-  usePushToTalk,
-} from "../voice/pushToTalk.ts";
+import { holdToTalk, usePushToTalk } from "../voice/pushToTalk.ts";
+import { callTip } from "../voice/shortcuts.ts";
 import {
   sharesSourceAudio,
   sourceAudioChoice,
+  useCallShortcut,
   useMediaSettings,
   usePushToTalkKeyName,
 } from "../voice/settings.ts";
@@ -146,7 +142,14 @@ export function VoiceAudioToggles({
     filterFallback ? t("controls.filterFallback") : null,
   ].filter((mark) => mark !== null);
   const marked = marks.length > 0;
-  const muteCall = callTip("mute", micOff, pushToTalk ? pttKey : null);
+  const muteKeys = useCallShortcut("mute");
+  const deafenKeys = useCallShortcut("deafen");
+  const muteCall = callTip(
+    "mute",
+    micOff,
+    muteKeys?.text ?? null,
+    pushToTalk ? pttKey : null,
+  );
   const muteTip = useTooltip(
     marked
       ? {
@@ -158,7 +161,7 @@ export function VoiceAudioToggles({
   const deafenTip = useTooltip(
     modDeafened
       ? { label: t("moderation.deafened") }
-      : callTip("deafen", deafened),
+      : callTip("deafen", deafened, deafenKeys?.text ?? null),
   );
   const policy = useVoicePolicy();
   const mayspeak = policy.speak && !modMuted && !testMuted;
@@ -181,7 +184,7 @@ export function VoiceAudioToggles({
           type="button"
           aria-pressed={micOff}
           aria-label={t("controls.mute")}
-          aria-keyshortcuts={callShortcutKeys("mute")}
+          aria-keyshortcuts={muteKeys?.aria}
           onClick={() => toggleMute()}
           aria-description={marked ? marks.join(". ") : undefined}
           className={`${className}${micOff ? " is-off" : ""}${talking ? " is-talking" : ""}${idle ? " is-ptt-idle" : ""}${marked ? " has-dot" : ""}`}
@@ -239,7 +242,7 @@ export function VoiceAudioToggles({
         // A moderator's deafen: no press turns the headset back on.
         aria-disabled={modDeafened ? "true" : undefined}
         aria-description={modDeafened ? t("moderation.deafened") : undefined}
-        aria-keyshortcuts={modDeafened ? undefined : callShortcutKeys("deafen")}
+        aria-keyshortcuts={modDeafened ? undefined : deafenKeys?.aria}
         onClick={modDeafened ? undefined : () => toggleDeafen()}
         className={`${className}${headsetOff ? " is-off" : ""}`}
       >
@@ -442,8 +445,10 @@ export function VoiceControls({
   const camera = useVoice((s) => s.camera);
   const capable = useCapabilities();
   const allowsCamera = useVoicePolicy().camera;
+  const cameraKeys = useCallShortcut("camera");
   const cameraTip = useTooltip({
     label: camera ? t("controls.cameraOff") : t("controls.cameraOn"),
+    detail: cameraKeys?.text,
   });
 
   return (
@@ -456,6 +461,7 @@ export function VoiceControls({
             type="button"
             aria-pressed={camera}
             aria-label={t("controls.camera")}
+            aria-keyshortcuts={cameraKeys?.aria}
             onClick={() => pressCamera()}
             className={`${BUTTON}${camera ? " is-on" : ""}`}
           >
@@ -501,6 +507,7 @@ function LiveControl({
   const me = useUserId();
   const capable = useCapabilities();
   const seat = useVoice((s) => s.liveSeat);
+  const liveKeys = useCallShortcut("live");
   const panel = live ? "watchers" : "menu";
   const open = useLivePanel((s) => s.open === panel);
   const close = () => openLivePanel(null);
@@ -528,13 +535,13 @@ function LiveControl({
         }
       : {
           label: t("live.goLive"),
-          detail: callShortcutLabel("live"),
+          detail: liveKeys?.text,
           disabled: open,
         },
   );
   const endTip = useTooltip({
     label: t("live.end"),
-    detail: callShortcutLabel("live"),
+    detail: liveKeys?.text,
   });
   // A phone browser cannot capture a screen: nothing to offer, nothing to
   // explain.
@@ -550,7 +557,7 @@ function LiveControl({
         aria-label={t("live.goLive")}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-keyshortcuts={live ? undefined : callShortcutKeys("live")}
+        aria-keyshortcuts={live ? undefined : liveKeys?.aria}
         onClick={() => openLivePanel(open ? null : panel)}
         className={`${BUTTON}${live ? " voice-control-live" : ""}${reason ? " opacity-50" : ""}`}
       >
@@ -571,7 +578,7 @@ function LiveControl({
             {...endTip.trigger}
             type="button"
             aria-label={t("live.end")}
-            aria-keyshortcuts={callShortcutKeys("live")}
+            aria-keyshortcuts={liveKeys?.aria}
             onClick={() => {
               anchor.current?.focus({ preventScroll: true });
               toggleShare();

@@ -4,6 +4,7 @@
 import { translate } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import type { Format } from "../messages/formatting.ts";
+import type { CallAction } from "../voice/shortcuts.ts";
 
 /** Strg/⌘ and these format the selected text of a message field
  * (useFormatting.tsx, GEL-333). */
@@ -40,8 +41,8 @@ type Keys = {
  *
  * Taken, so later shortcuts pick others: Strg/⌘+F and Strg/⌘+Umschalt+F
  * (search, MessagePane), Strg/⌘+B, +I and +U on selected text in a message
- * field (useFormatting.tsx, GEL-333), Strg/⌘+Umschalt+M, +D and +L (mute,
- * deafen and the own Live, voice/pushToTalk.ts callShortcut),
+ * field (useFormatting.tsx, GEL-333), Strg/⌘+Umschalt+M, +D and +L (the
+ * defaults of mute, deafen and the own Live, voice/shortcuts.ts),
  * Strg+Umschalt+S (the desktop app's instance switch). Strg+Alt+S is in
  * none of the shortcut lists of Chrome, Edge and Firefox (GEL-89; GNOME's
  * screen reader key is Super+Alt+S). Alt Gr is Strg+Alt on Windows, so
@@ -168,28 +169,42 @@ export function isMac(): boolean {
   return /mac|iphone|ipad/i.test(platform);
 }
 
-/** Key names as the keyboard prints them. */
+/** Key names as the keyboard prints them. `mod` is the platform's
+ * command key: ⌘ on a Mac, else Strg. */
 export function keyNames(mac: boolean) {
-  return mac
-    ? { mod: "⌘", alt: "⌥", shift: "⇧" }
-    : {
-        mod: translate(shell, "keys.ctrl"),
-        alt: translate(shell, "keys.alt"),
-        shift: translate(shell, "keys.shift"),
-      };
+  if (mac) return { mod: "⌘", ctrl: "⌃", alt: "⌥", shift: "⇧", meta: "⌘" };
+  const ctrl = translate(shell, "keys.ctrl");
+  return {
+    mod: ctrl,
+    ctrl,
+    alt: translate(shell, "keys.alt"),
+    shift: translate(shell, "keys.shift"),
+    meta: translate(shell, "keys.super"),
+  };
 }
 
 export type Shortcut = { keys: string[]; label: string };
 export type ShortcutGroup = { title: string; shortcuts: Shortcut[] };
 
+/** The sheet's line for each call action, in the actions' order. */
+const CALL_SHEET: Record<CallAction, keyof typeof shell.de> = {
+  pushToTalk: "shortcuts.pushToTalk",
+  mute: "shortcuts.mute",
+  deafen: "shortcuts.deafen",
+  camera: "shortcuts.camera",
+  live: "shortcuts.live",
+  leave: "shortcuts.leave",
+  voiceInput: "shortcuts.voiceInput",
+};
+
 /** What the shortcut sheet shows, in its order: the workspace's keys, the
  * call's (voice/callShortcuts.ts, kinoKey, VoiceTile), the message fields'
  * (useFormatting.tsx), then the message list's (messageListKeys.ts,
- * messageKeys.ts). `pushToTalk` is the key push-to-talk holds, as the
- * settings name it, when it is on. */
+ * messageKeys.ts). `call` has the keys of the call actions that have
+ * some (voice/shortcuts.ts callSheetKeys). */
 export function shortcutGroups(
   mac: boolean,
-  pushToTalk: string | null = null,
+  call: Partial<Record<CallAction, string[]>> = {},
 ): ShortcutGroup[] {
   const { mod, alt, shift } = keyNames(mac);
   const deleteKeys = `${translate(shell, "keys.delete")} / ${translate(shell, "keys.backspace")}`;
@@ -233,20 +248,12 @@ export function shortcutGroups(
     {
       title: translate(shell, "shortcuts.voice"),
       shortcuts: [
-        { keys: [mod, shift, "M"], label: translate(shell, "shortcuts.mute") },
-        {
-          keys: [mod, shift, "D"],
-          label: translate(shell, "shortcuts.deafen"),
-        },
-        { keys: [mod, shift, "L"], label: translate(shell, "shortcuts.live") },
-        ...(pushToTalk
-          ? [
-              {
-                keys: [pushToTalk],
-                label: translate(shell, "shortcuts.pushToTalk"),
-              },
-            ]
-          : []),
+        ...(Object.keys(CALL_SHEET) as CallAction[]).flatMap((action) => {
+          const keys = call[action];
+          return keys
+            ? [{ keys, label: translate(shell, CALL_SHEET[action]) }]
+            : [];
+        }),
         { keys: ["K"], label: translate(shell, "shortcuts.cinema") },
         { keys: ["C"], label: translate(shell, "shortcuts.voiceChat") },
         {

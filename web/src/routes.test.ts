@@ -297,6 +297,7 @@ describe("settings routes", () => {
       "themes",
       "audio",
       "video",
+      "shortcuts",
       "notifications",
       "privacy",
       "advanced",

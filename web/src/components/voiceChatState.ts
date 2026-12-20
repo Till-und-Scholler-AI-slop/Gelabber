@@ -8,6 +8,7 @@ import { useEffect, useEffectEvent, useRef } from "react";
 import { create } from "zustand";
 
 import { dismissStageToasts } from "../messages/toasts.ts";
+import { pushToTalkTakes } from "../voice/shortcuts.ts";
 import { KEY_STEP } from "./sidebarLayout.ts";
 
 export const CHAT_MIN = 272;
@@ -261,7 +262,8 @@ const plainKey = (event: ChatKeyEvent): boolean =>
  * does a key push-to-talk holds. Text fields and open dialogs are the
  * caller's to check. */
 export function chatKey(event: ChatKeyEvent, pttKey: string | null): boolean {
-  if (!plainKey(event) || event.repeat || event.code === pttKey) return false;
+  if (!plainKey(event) || event.repeat || pushToTalkTakes(pttKey, event))
+    return false;
   return event.key.toLowerCase() === "c";
 }
 

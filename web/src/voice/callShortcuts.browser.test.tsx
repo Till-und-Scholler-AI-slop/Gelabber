@@ -8,8 +8,10 @@ vi.mock("./session.ts", async (importOriginal) => ({
   renewLiveSeat: session.renewLiveSeat,
 }));
 
+import { isMac } from "../components/shellShortcuts.ts";
 import { VoiceControls } from "../components/VoiceControls.tsx";
 import { useCallShortcuts } from "./callShortcuts.ts";
+import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
 import { IDLE_VOICE, useVoice, type VoiceState } from "./voiceStore.ts";
 
 function Bar({ canLive = true }: { canLive?: boolean }) {
@@ -22,8 +24,9 @@ function Bar({ canLive = true }: { canLive?: boolean }) {
   );
 }
 
-const press = () =>
-  userEvent.keyboard("{Control>}{Shift>}{l}{/Shift}{/Control}");
+// The default: Strg+Umschalt+L, ⌘⇧L on a Mac.
+const mod = isMac() ? "Meta" : "Control";
+const press = () => userEvent.keyboard(`{${mod}>}{Shift>}{l}{/Shift}{/${mod}}`);
 const menu = () => page.getByRole("menu", { name: "Live gehen" });
 const goLive = () => menu().getByRole("menuitem", { name: "Live gehen" });
 const inCall = (state: Partial<VoiceState> = {}) =>
@@ -120,5 +123,53 @@ describe("Neu beitreten in the Live menu (GEL-234)", () => {
     await expect
       .element(goLive())
       .toHaveAccessibleDescription("Sehen alle im Sprachkanal");
+  });
+});
+
+describe("assigned shortcuts (GEL-256)", () => {
+  beforeEach(() => inCall());
+  afterEach(() => {
+    useVoice.setState({ ...IDLE_VOICE });
+    resetMediaSettingsForTests();
+  });
+
+  it("does what the button does, with the keys the user chose", async () => {
+    useMediaSettings.getState().patch({
+      shortcuts: {
+        mute: { key: "Alt+KeyM", label: "M" },
+        voiceInput: { key: "F9", label: "" },
+      },
+    });
+    await render(<Bar />);
+    const mute = page.getByRole("button", { name: "Stummschalten" });
+    await expect.element(mute).toHaveAttribute("aria-keyshortcuts", "Alt+M");
+    await userEvent.keyboard("{Alt>}{m}{/Alt}");
+    await expect.element(mute).toHaveAttribute("aria-pressed", "true");
+    // The old keys no longer mute.
+    await userEvent.keyboard(`{${mod}>}{Shift>}{m}{/Shift}{/${mod}}`);
+    await expect.element(mute).toHaveAttribute("aria-pressed", "true");
+    // F9 switches to push-to-talk and back.
+    await userEvent.keyboard("{F9}");
+    expect(useMediaSettings.getState().voiceInput).toBe("ptt");
+    await userEvent.keyboard("{F9}");
+    expect(useMediaSettings.getState().voiceInput).toBe("activity");
+  });
+
+  it("does nothing on a held key's repeat", async () => {
+    useMediaSettings.getState().patch({
+      shortcuts: { voiceInput: { key: "F9", label: "" } },
+    });
+    await render(<Bar />);
+    await userEvent.keyboard("{F9>2/}");
+    expect(useMediaSettings.getState().voiceInput).toBe("ptt");
+  });
+
+  it("leaves the keys of a cleared action to the page, and shows none on its button", async () => {
+    useMediaSettings.getState().patch({ shortcuts: { mute: null } });
+    await render(<Bar />);
+    const mute = page.getByRole("button", { name: "Stummschalten" });
+    await expect.element(mute).not.toHaveAttribute("aria-keyshortcuts");
+    await userEvent.keyboard(`{${mod}>}{Shift>}{m}{/Shift}{/${mod}}`);
+    await expect.element(mute).toHaveAttribute("aria-pressed", "false");
   });
 });
