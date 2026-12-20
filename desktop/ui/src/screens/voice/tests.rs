@@ -72,6 +72,7 @@ fn state() -> State {
         moderator_muted: false,
         moderator_deafened: false,
         camera: false,
+        seat: None,
     };
     s.voice
         .insert(SERVER, [(JONAS, seat(false)), (MIRA, seat(true))].into());
@@ -299,6 +300,10 @@ mod moderation;
 // "Leute holen" and a ring's card (GEL-202).
 #[path = "tests_ring.rs"]
 mod ring;
+
+// GEL-205: the room view.
+#[path = "tests_room_view.rs"]
+mod room_view;
 
 // The floating view off the call's page (GEL-147).
 #[path = "tests_floating.rs"]

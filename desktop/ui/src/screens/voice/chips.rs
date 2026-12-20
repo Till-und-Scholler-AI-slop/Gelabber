@@ -7,7 +7,7 @@ use egui::{Color32, Id, Rect, Response, Stroke, StrokeKind, Ui, Vec2, pos2, vec2
 use gelabber_i18n::voice as texts;
 
 use super::look::pill;
-use super::stage::View;
+use super::stage::{StageView, View};
 use crate::icons::{self, Icon};
 use crate::screens::settings::prefs;
 use crate::screens::shell::common::{self, paint_mid};
@@ -91,15 +91,29 @@ pub fn ghost_row(ui: &mut Ui, label: &str, left: f32, width: f32) -> Response {
     response
 }
 
-/// The view switch (`ChipGroup "Ansicht"`): Raster and Fokus in one 36px
+/// The views the header offers: the current one, and the two to choose
+/// from.
+#[derive(Clone, Copy, Debug)]
+pub struct Views {
+    pub current: StageView,
+    pub offered: [StageView; 2],
+}
+
+/// The view switch (`ChipGroup "Ansicht"`): the offered views in one 36px
 /// frame; returns the choice when it changed. `right` is its right edge.
-pub fn view_switch(ui: &mut Ui, right: f32, center_y: f32, view: View) -> (Rect, Option<View>) {
+pub fn view_switch(
+    ui: &mut Ui,
+    right: f32,
+    center_y: f32,
+    views: Views,
+) -> (Rect, Option<StageView>) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
-    let options = [
-        (View::Raster, Icon::Grid, texts::room_view_grid()),
-        (View::Fokus, Icon::Focus, texts::room_view_focus()),
-    ];
+    let view = views.current;
+    let options = views.offered.map(|v| {
+        let (icon, label) = view_look(v);
+        (v, icon, label)
+    });
     let widths: Vec<(f32, Block, Block)> = options
         .iter()
         .map(|(v, _, label)| {
@@ -260,7 +274,7 @@ fn header_button(
 /// What the stage's menu chose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ViewChoice {
-    View(View),
+    View(StageView),
     Kino,
     Fullscreen,
 }
@@ -269,7 +283,7 @@ pub enum ViewChoice {
 /// for them as buttons (GEL-512).
 #[derive(Clone, Copy, Debug)]
 pub struct MenuViews {
-    pub current: View,
+    pub views: Views,
     pub kino: bool,
 }
 
@@ -347,10 +361,11 @@ fn set_view_menu(ctx: &egui::Context, open: bool) {
 }
 
 /// The view's icon and name.
-fn view_look(view: View) -> (Icon, &'static str) {
+fn view_look(view: StageView) -> (Icon, &'static str) {
     match view {
-        View::Raster => (Icon::Grid, texts::room_view_grid()),
-        View::Fokus => (Icon::Focus, texts::room_view_focus()),
+        StageView::Pictures(View::Raster) => (Icon::Grid, texts::room_view_grid()),
+        StageView::Pictures(View::Fokus) => (Icon::Focus, texts::room_view_focus()),
+        StageView::Raum => (Icon::Room, texts::room_view_room()),
     }
 }
 
@@ -358,7 +373,7 @@ fn view_look(view: View) -> (Icon, &'static str) {
 /// "…", or in a header 640 wide or less, with `view`, one button with the
 /// Kino button's look that names the current view, `ChevronIcon 12` after
 /// it (GEL-512). `right` is its right edge.
-pub fn view_menu_button(ui: &mut Ui, right: f32, center_y: f32, view: Option<View>) -> Rect {
+pub fn view_menu_button(ui: &mut Ui, right: f32, center_y: f32, view: Option<StageView>) -> Rect {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
     let named = view.map(|view| {
@@ -430,8 +445,8 @@ pub fn view_menu_button(ui: &mut Ui, right: f32, center_y: f32, view: Option<Vie
     rect
 }
 
-/// The stage's menu under its button (`anchor`): with `views` "Raster" and
-/// "Fokus" as radio entries, the current one checked at the end, and "Kino"
+/// The stage's menu under its button (`anchor`): with `views` the offered
+/// ones as radio entries, the current one checked at the end, and "Kino"
 /// with its key; "Bühne im Vollbild" with `fullscreen`; then, under a rule,
 /// the switches of what the stage leaves out. Returns the choice once made;
 /// a choice, Esc or a press outside closes it, and a choice or Esc gives
@@ -459,7 +474,7 @@ pub fn view_menu(
             let mut chosen = None;
             let mut entries = Vec::new();
             if let Some(views) = views {
-                entries.extend([View::Raster, View::Fokus].map(ViewChoice::View));
+                entries.extend(views.views.offered.map(ViewChoice::View));
                 entries.extend(views.kino.then_some(ViewChoice::Kino));
             }
             entries.extend(fullscreen.then_some(ViewChoice::Fullscreen));
@@ -498,7 +513,7 @@ pub fn view_menu(
                 }
                 let checked = match entry {
                     Entry::Choice(ViewChoice::View(v)) => {
-                        views.is_some_and(|views| views.current == v)
+                        views.is_some_and(|views| views.views.current == v)
                     }
                     Entry::Choice(_) => false,
                     Entry::Switch(leaves) => *leaves.of(&mut prefs::get(ui.ctx())),

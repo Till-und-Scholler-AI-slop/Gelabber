@@ -258,6 +258,7 @@ fn seat(s: &mut State, user: u128, channel: u128) {
             moderator_muted: false,
             moderator_deafened: false,
             camera: false,
+            seat: None,
         },
     );
 }
@@ -783,6 +784,7 @@ fn live(u: Uuid, c: Uuid) -> VoiceEntry {
         sm: false,
         sd: false,
         v: None,
+        seat: None,
     }
 }
 
@@ -889,6 +891,7 @@ fn frames_queue_only_new_lives_of_others() {
         sm: false,
         sd: false,
         w: None,
+        seat: None,
     };
     let at = chrono::Utc::now();
     let roster = SigFrame {
@@ -948,6 +951,7 @@ fn a_live_is_queued_only_on_the_open_or_last_server_and_the_calls() {
         sm: false,
         sd: false,
         w: None,
+        seat: None,
     };
     let stop = |s: Uuid| SigFrame {
         t: SigKind::U,
@@ -1122,6 +1126,7 @@ fn someone_blocked_is_inside_their_own_channel_only() {
         moderator_muted: false,
         moderator_deafened: false,
         camera: false,
+        seat: None,
     };
     let mut s = State::default();
     s.voice
@@ -1148,6 +1153,7 @@ fn seat_in(channel_id: Uuid) -> VoiceOccupant {
         moderator_muted: false,
         moderator_deafened: false,
         camera: false,
+        seat: None,
     }
 }
 
@@ -1237,6 +1243,7 @@ fn a_seat_elsewhere_is_the_own_one_outside_this_call() {
         moderator_muted: false,
         moderator_deafened: false,
         camera: false,
+        seat: None,
     };
     let mut s = State::default();
     s.voice.insert(home, [(me, seat(sofa))].into());
@@ -1286,6 +1293,7 @@ fn voice_roster_follows_sig() {
         sm: false,
         sd: false,
         w: None,
+        seat: None,
     };
     s.apply_sig(&SigFrame {
         snap: Some(vec![VoiceEntry {
@@ -1298,6 +1306,7 @@ fn voice_roster_follows_sig() {
             sm: false,
             sd: false,
             v: None,
+            seat: None,
         }]),
         u: None,
         ..sig(SigKind::R, None)
@@ -1387,6 +1396,7 @@ fn the_roster_keeps_a_moderators_mute_and_deafen_apart() {
         sm: false,
         sd: false,
         w: None,
+        seat: None,
     };
     let flags = |s: &State| {
         let o = s.voice_occupants(srv, room)[0].1;
@@ -1403,6 +1413,7 @@ fn the_roster_keeps_a_moderators_mute_and_deafen_apart() {
             sm: true,
             sd: false,
             v: None,
+            seat: None,
         }]),
         c: None,
         u: None,
@@ -1423,6 +1434,42 @@ fn the_roster_keeps_a_moderators_mute_and_deafen_apart() {
     assert_eq!(flags(&s), (false, false, false, false));
 }
 
+/// GEL-205: a seat comes with a join and the snapshot, changes with its own
+/// event, and belongs to its channel.
+#[test]
+fn the_roster_knows_the_seats_of_the_room_view() {
+    let mut s = State::default();
+    let (srv, sofa, kino, u) = (id(1), id(2), id(3), id(4));
+    let sig = |t: &str, c: Uuid, seat: Option<u8>| -> SigFrame {
+        serde_json::from_value(serde_json::json!({
+            "t": t, "s": srv, "c": c, "u": u, "seat": seat
+        }))
+        .unwrap()
+    };
+    let snap = |seat: Option<u8>| -> SigFrame {
+        serde_json::from_value(serde_json::json!({
+            "t": "r", "s": srv, "snap": [{"u": u, "c": sofa, "seat": seat}]
+        }))
+        .unwrap()
+    };
+    for (frame, seat) in [
+        (sig("j", sofa, Some(2)), Some(2)),
+        (sig("seat", sofa, Some(5)), Some(5)),
+        // Another device's join says nothing new; another room's news is
+        // not this room's.
+        (sig("j", sofa, None), Some(5)),
+        (sig("seat", kino, Some(7)), Some(5)),
+        (snap(Some(8)), Some(8)),
+        (sig("j", kino, None), None),
+        (sig("seat", kino, Some(1)), Some(1)),
+        // A v0.24 server knows none.
+        (snap(None), None),
+    ] {
+        s.apply_sig(&frame);
+        assert_eq!(s.voice[&srv][&u].seat, seat, "{frame:?}");
+    }
+}
+
 /// GEL-109: a snapshot (a reconnect, a subscribe) keeps the order people
 /// went live in, not its own order by user id.
 #[test]
@@ -1439,6 +1486,7 @@ fn a_snapshot_keeps_the_order_lives_began_in() {
         sm: false,
         sd: false,
         v: None,
+        seat: None,
     };
     let snap = |entries| SigFrame {
         t: SigKind::R,
@@ -1455,6 +1503,7 @@ fn a_snapshot_keeps_the_order_lives_began_in() {
         sm: false,
         sd: false,
         w: None,
+        seat: None,
     };
     // id(9) went live first, id(5) after.
     s.apply_sig(&snap(vec![
@@ -1506,6 +1555,7 @@ fn watches_follow_sig_and_split_the_room() {
         sm: false,
         sd: false,
         w: None,
+        seat: None,
     };
     let watch = |u: Uuid, c: Uuid, owners: Vec<Uuid>| SigFrame {
         w: Some(owners),
@@ -1548,6 +1598,7 @@ fn watches_follow_sig_and_split_the_room() {
         sm: false,
         sd: false,
         v: None,
+        seat: None,
     };
     s.apply_sig(&watch(cid, room, vec![owner]));
     s.apply_sig(&SigFrame {

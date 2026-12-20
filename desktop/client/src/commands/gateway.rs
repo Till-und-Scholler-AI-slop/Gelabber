@@ -3,7 +3,8 @@ use crate::Client;
 use crate::api::HistoryQuery;
 use crate::gateway::{FocusClaim, Gateway, GatewayEvent, GatewayStatus};
 use crate::models::{
-    EventKind, ModeState, Notifiers, ServerFrame, SigKind, Topic, TypingStyle, VOICE_STATUS,
+    EventKind, ModeState, Notifiers, ServerFrame, SigKind, Topic, TypingStyle, VOICE_SEAT,
+    VOICE_STATUS,
 };
 use crate::store::{Notice, PAGE_SIZE, SessionEnd};
 use futures_util::future::join_all;
@@ -178,8 +179,11 @@ impl Client {
             }
             GatewayEvent::Frame(frame) => {
                 let voice = match &frame {
-                    // A refused channel status leaves the seat alone.
-                    ServerFrame::Err { r, .. } => r.as_deref() != Some(VOICE_STATUS),
+                    // A refused channel status or room seat leaves the call
+                    // alone.
+                    ServerFrame::Err { r, .. } => {
+                        !matches!(r.as_deref(), Some(VOICE_STATUS | VOICE_SEAT))
+                    }
                     ServerFrame::Sig(_)
                     | ServerFrame::VoiceMoved { .. }
                     | ServerFrame::VoiceRemoved { .. } => true,
@@ -226,6 +230,15 @@ impl Client {
                     }
                     .into(),
                 ));
+            }
+            ServerFrame::Err { e, r, .. } if r.as_deref() == Some(VOICE_SEAT) => {
+                use gelabber_i18n::voice;
+                match e.as_str() {
+                    // Someone else was faster, and is seen sitting there.
+                    "conflict" => {}
+                    "rate_limited" => self.notify(Notice::Info(voice::room_seat_limited().into())),
+                    _ => self.notify(Notice::Info(voice::room_seat_refused().into())),
+                }
             }
             ServerFrame::Presence { s, u, st, snap } => {
                 self.write(|state| state.apply_presence(s, u, st, snap.as_deref()));

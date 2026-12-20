@@ -764,6 +764,7 @@ fn watch_frames() {
         on: Some(true),
         o: Some(owner.parse().unwrap()),
         x: false,
+        seat: None,
     };
     let json = serde_json::json!(
         {"op": "sig", "t": "w", "s": s, "c": c, "k": "s", "on": true, "o": owner}
@@ -782,8 +783,25 @@ fn watch_frames() {
         on: None,
         o: None,
         x: false,
+        seat: None,
     };
     assert!(!serde_json::to_string(&request).unwrap().contains(r#""o""#));
+    assert!(!serde_json::to_string(&request).unwrap().contains("seat"));
+    // A seat of the room view (GEL-205); the first one is 0.
+    let request = ClientFrame::Sig {
+        t: SigKind::Seat,
+        s: s.parse().unwrap(),
+        c: c.parse().unwrap(),
+        k: None,
+        on: None,
+        o: None,
+        x: false,
+        seat: Some(0),
+    };
+    assert_eq!(
+        serde_json::to_value(&request).unwrap(),
+        serde_json::json!({"op": "sig", "t": "seat", "s": s, "c": c, "seat": 0})
+    );
 }
 
 /// Roles and limited channels (#516), as `servers/roles.rs` and

@@ -2,7 +2,8 @@
 //! choices for the call (voice/stageView.ts): Raster gives every picture a
 //! tile sized to fill the stage, Fokus one picture over a row of the
 //! others and the people, Kino one picture over the window with small
-//! pictures in its corner.
+//! pictures in its corner. Without pictures the people may sit on seats
+//! around a table (Raum, GEL-205).
 
 use egui::{Context, Id};
 use uuid::Uuid;
@@ -295,6 +296,116 @@ pub fn view_for(picked: Option<View>, others_live: bool) -> View {
     })
 }
 
+/// What the header offers (`StageView`): the views of the pictures, or
+/// without pictures Raster and Raum.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StageView {
+    Pictures(View),
+    Raum,
+}
+
+/// `ROOM_ROW`: twelve seats around the table, and behind them a second row
+/// of twelve. The server gives everyone their seat.
+pub const ROOM_ROW: usize = 12;
+pub const ROOM_SEATS: usize = 2 * ROOM_ROW;
+
+/// `roomSeats`: which of `people`, given by their seats, sits where; `None`
+/// for a free one. The second row is there when the first is too small for
+/// everyone, or someone sits in it. `None` altogether where the room cannot
+/// show everyone: more people than seats, or someone without one, as
+/// everyone is on a v0.24 server (remove in v0.26).
+pub fn room_seats(people: &[Option<u8>]) -> Option<Vec<Option<usize>>> {
+    let last = people.iter().copied().map(|seat| seat.map(usize::from));
+    let last = last.collect::<Option<Vec<_>>>()?.into_iter().max()?;
+    let last = last.max(people.len() - 1);
+    if last >= ROOM_SEATS {
+        return None;
+    }
+    let mut seats = vec![
+        None;
+        if last < ROOM_ROW {
+            ROOM_ROW
+        } else {
+            ROOM_SEATS
+        }
+    ];
+    for (person, seat) in people.iter().enumerate() {
+        if seats[usize::from((*seat)?)].replace(person).is_some() {
+            return None;
+        }
+    }
+    Some(seats)
+}
+
+/// `ROOM_SEAT`: a seat is at most this many pixels either way. Smaller than
+/// the minimum the names do not fit any more, and the seats become a list.
+const SEAT_MIN: i32 = 84;
+const SEAT_MAX: i32 = 148;
+const SEAT_GAP: i32 = 8;
+/// `ROOM_BOW`: how much the ends of a row come forward around the table, of
+/// a seat.
+const ROOM_BOW: f64 = 0.16;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoomRects {
+    pub table: StageRect,
+    pub seats: Vec<StageRect>,
+}
+
+/// `roomRects`: where the `seats` (one row or two) and the table are, both
+/// rows numbered clockwise from the top centre. `None` when the stage is too
+/// small for them.
+pub fn room_rects(seats: usize, width: i32, height: i32) -> Option<RoomRects> {
+    let gap = SEAT_GAP;
+    let rows = if seats > ROOM_ROW { 5 } else { 3 };
+    let w = SEAT_MAX.min((width - 6 * gap).div_euclid(7));
+    let h = SEAT_MAX.min((height - (rows - 1) * gap).div_euclid(rows));
+    if w < SEAT_MIN || h < SEAT_MIN {
+        return None;
+    }
+    let half = |v: i32| js_round(f64::from(v) / 2.0);
+    let left = half(width - 7 * w - 6 * gap);
+    let top = half(height - rows * h - (rows - 1) * gap);
+    let middle = (rows - 1) / 2;
+    let bow = js_round(f64::from(h) * ROOM_BOW);
+    // `reach`: how far from the centre the row's ends are.
+    let at = |column: f64, row: i32, reach: f64| {
+        let forward = f64::from((middle - row).signum() * bow) * ((column - 3.0) / reach).powi(2);
+        StageRect::new(
+            left + js_round(column * f64::from(w + gap)),
+            top + row * (h + gap) + js_round(forward),
+            w,
+            h,
+        )
+    };
+    let mut places = Vec::with_capacity(ROOM_SEATS);
+    places.extend([3.0, 4.0, 5.0].map(|column| at(column, middle - 1, 2.0)));
+    places.push(at(6.0, middle, 3.0));
+    places.extend([5.0, 4.0, 3.0, 2.0, 1.0].map(|column| at(column, middle + 1, 2.0)));
+    places.push(at(0.0, middle, 3.0));
+    places.extend([1.0, 2.0].map(|column| at(column, middle - 1, 2.0)));
+    if rows > 3 {
+        places.extend([3.5, 4.5, 5.5].map(|column| at(column, 0, 2.5)));
+        places.extend([5.5, 4.5, 3.5, 2.5, 1.5, 0.5].map(|column| at(column, 4, 2.5)));
+        places.extend([0.5, 1.5, 2.5].map(|column| at(column, 0, 2.5)));
+    }
+    let ends = js_round(f64::from(w) / 4.0);
+    Some(RoomRects {
+        table: StageRect::new(
+            left + w + gap + ends,
+            top + middle * (h + gap) + bow,
+            5 * w + 4 * gap - 2 * ends,
+            h - 2 * bow,
+        ),
+        seats: places,
+    })
+}
+
+/// `seatAvatar`: the avatar on a seat this high.
+pub fn seat_avatar(height: f32) -> f32 {
+    (js_round(f64::from(height) * 0.42) as f32).clamp(36.0, 64.0)
+}
+
 /// What a key does to Kino (`kinoKey`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KinoKey {
@@ -331,6 +442,9 @@ pub struct Choices {
     /// `serverId/channelId` of the call the choices belong to.
     pub call: Option<(Uuid, Uuid)>,
     pub view: Option<View>,
+    /// Raum was picked for the time without pictures (GEL-205). It outlasts
+    /// the pictures in between.
+    pub room: bool,
     pub pinned: Option<PicId>,
     /// The call seen last frame: a call that ends takes its choices along.
     joined: Option<(Uuid, Uuid)>,
@@ -378,8 +492,8 @@ pub fn sync(ctx: &Context, joined: Option<(Uuid, Uuid)>) -> Choices {
     all
 }
 
-/// `chooseView`.
-pub fn choose_view(ctx: &Context, call: (Uuid, Uuid), view: View) {
+/// Changes the choices of `call`, after dropping another one's.
+fn change(ctx: &Context, call: (Uuid, Uuid), change: impl FnOnce(&mut Choices)) {
     let mut all = load(ctx);
     if all.call != Some(call) {
         all = Choices {
@@ -390,28 +504,29 @@ pub fn choose_view(ctx: &Context, call: (Uuid, Uuid), view: View) {
         };
     }
     all.call = Some(call);
-    all.view = Some(view);
+    change(&mut all);
     store(ctx, all);
+}
+
+/// `chooseView`.
+pub fn choose_view(ctx: &Context, call: (Uuid, Uuid), view: View) {
+    change(ctx, call, |all| all.view = Some(view));
+}
+
+/// `chooseRoom`: Raum or Raster while nobody shows a picture.
+pub fn choose_room(ctx: &Context, call: (Uuid, Uuid), room: bool) {
+    change(ctx, call, |all| all.room = room);
 }
 
 /// `pinPicture`: pins a picture to the front, which is Fokus; `None` unpins
 /// and keeps the view.
 pub fn pin(ctx: &Context, call: (Uuid, Uuid), id: Option<PicId>) {
-    let mut all = load(ctx);
-    if all.call != Some(call) {
-        all = Choices {
-            joined: all.joined,
-            kino: all.kino,
-            awake_until: all.awake_until,
-            ..Choices::default()
-        };
-    }
-    all.call = Some(call);
-    all.pinned = id;
-    if id.is_some() {
-        all.view = Some(View::Fokus);
-    }
-    store(ctx, all);
+    change(ctx, call, |all| {
+        all.pinned = id;
+        if id.is_some() {
+            all.view = Some(View::Fokus);
+        }
+    });
 }
 
 /// Kino on or off for the call's page; on wakes the controls.
@@ -600,11 +715,63 @@ mod tests {
         pin(&ctx, call, None);
         assert_eq!(choices(&ctx, call, Some(call)).view, Some(View::Fokus));
         assert_eq!(choices(&ctx, call, None).view, None);
+        // Raum outlasts the pictures in between, and ends with the call.
+        choose_room(&ctx, call, true);
+        pin(&ctx, call, Some(pic));
+        assert!(choices(&ctx, call, Some(call)).room);
+        assert!(!choices(&ctx, call, None).room);
         // Kino belongs to the page and holds before any view is picked.
         sync(&ctx, Some(call));
         set_kino(&ctx, true);
         assert!(choices(&ctx, call, Some(call)).kino);
         assert!(kino(&ctx));
+    }
+
+    #[test]
+    fn the_room_seats_everyone_or_nobody() {
+        let people = |seats: &[u8]| seats.iter().copied().map(Some).collect::<Vec<_>>();
+        let all = |count: u8| people(&(0..count).collect::<Vec<_>>());
+        let mut seats = vec![None; 12];
+        (seats[0], seats[2]) = (Some(1), Some(0));
+        assert_eq!(room_seats(&people(&[2, 0])), Some(seats));
+        assert_eq!(room_seats(&all(12)).map(|s| s.len()), Some(12));
+        // The thirteenth person brings the second row, and who sits there
+        // keeps it while others leave.
+        assert_eq!(room_seats(&all(13)).map(|s| s.len()), Some(24));
+        assert_eq!(room_seats(&people(&[17])).map(|s| s[17]), Some(Some(0)));
+        // Nobody, someone without a seat (a v0.24 server, or all taken), two
+        // on one, and a seat there is not.
+        assert_eq!(room_seats(&[]), None);
+        assert_eq!(room_seats(&[Some(0), None]), None);
+        assert_eq!(room_seats(&people(&[3, 3])), None);
+        assert_eq!(room_seats(&people(&[24])), None);
+    }
+
+    /// The numbers of web/src/voice/stage.test.ts.
+    #[test]
+    fn the_room_matches_the_web() {
+        let room = room_rects(12, 696, 648).unwrap();
+        assert_eq!(room.table, r(125, 274, 446, 100));
+        assert_eq!(room.seats.len(), 12);
+        assert_eq!(room.seats[0], r(302, 94, 92, 148));
+        assert_eq!(room.seats[2], r(502, 118, 92, 148));
+        assert_eq!(room.seats[3], r(602, 250, 92, 148));
+        assert_eq!(room.seats[6], r(302, 406, 92, 148));
+        assert_eq!(room.seats[9], r(2, 250, 92, 148));
+        for (width, height) in [(696, 648), (1600, 500), (640, 900)] {
+            let seats = room_rects(ROOM_SEATS, width, height).unwrap().seats;
+            assert_eq!(seats.len(), ROOM_SEATS);
+            for (i, a) in seats.iter().enumerate() {
+                assert!(a.x >= 0 && a.y >= 0 && a.x + a.w <= width && a.y + a.h <= height);
+                assert!(seats[i + 1..].iter().all(|b| a.x + a.w <= b.x
+                    || b.x + b.w <= a.x
+                    || a.y + a.h <= b.y
+                    || b.y + b.h <= a.y));
+            }
+        }
+        assert_eq!(room_rects(12, 342, 600), None);
+        assert_eq!(room_rects(12, 900, 260), None);
+        assert_eq!(room_rects(24, 900, 400), None);
     }
 
     /// The people stage of the references: 696×648 at 1280×800 with the

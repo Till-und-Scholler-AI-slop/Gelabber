@@ -193,6 +193,8 @@ pub struct VoiceOccupant {
     /// Deafened for everyone by a moderator (GEL-145).
     pub moderator_deafened: bool,
     pub camera: bool,
+    /// Their seat in the room view, from 0 (GEL-205).
+    pub seat: Option<u8>,
 }
 
 /// The call in an occupied voice channel (GEL-162).

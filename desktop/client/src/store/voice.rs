@@ -41,6 +41,7 @@ impl State {
                             moderator_muted: e.sm,
                             moderator_deafened: e.sd,
                             camera: e.v.unwrap_or_else(|| told(e)),
+                            seat: e.seat,
                         },
                     )
                 })
@@ -73,6 +74,8 @@ impl State {
         match sig.t {
             SigKind::J => {
                 let previous = roster.get(&user).copied();
+                // A camera and a seat belong to their channel.
+                let here = previous.filter(|p| p.channel_id == channel);
                 roster.insert(
                     user,
                     VoiceOccupant {
@@ -81,7 +84,8 @@ impl State {
                         deafened: sig.d.or(previous.map(|p| p.deafened)).unwrap_or(false),
                         moderator_muted: sig.sm,
                         moderator_deafened: sig.sd,
-                        camera: previous.is_some_and(|p| p.channel_id == channel && p.camera),
+                        camera: here.is_some_and(|p| p.camera),
+                        seat: sig.seat.or(here.and_then(|p| p.seat)),
                     },
                 );
                 end_empty(self.calls.get_mut(&server), roster);
@@ -157,6 +161,13 @@ impl State {
                     && o.channel_id == channel
                 {
                     o.camera = sig.t == SigKind::P;
+                }
+            }
+            SigKind::Seat => {
+                if let Some(o) = roster.get_mut(&user)
+                    && o.channel_id == channel
+                {
+                    o.seat = sig.seat;
                 }
             }
             SigKind::W => {

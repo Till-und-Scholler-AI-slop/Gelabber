@@ -366,6 +366,7 @@ mod tests {
                     moderator_muted: false,
                     moderator_deafened: false,
                     camera: false,
+                    seat: None,
                 },
                 live: n == 1 || n == 3,
             })
