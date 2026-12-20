@@ -565,7 +565,9 @@ impl Player {
         let (Some(run), Some(begun)) = (&state.run, state.begun.get(&id)) else {
             return;
         };
+        // Gone from the media cache (a sign-out): from the next start on.
         let path = begun.video.as_ref().and_then(|v| v.path.clone());
+        let path = path.filter(|path| path.is_file());
         let (Stage::Sounding(_), Some(path)) = (&run.stage, path) else {
             return;
         };
