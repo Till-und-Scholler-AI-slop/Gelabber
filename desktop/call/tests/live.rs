@@ -319,6 +319,19 @@ fn lena_joins_sofa_with_jonas_and_mira() {
         live.width <= 640 && live.height <= 360,
         "sized by request_video"
     );
+    // GEL-209: the Live's figures, as Lena sends and as Tom receives it.
+    wait("the Live's figures", Duration::from_secs(15), || {
+        [&call, &tom_call].into_iter().all(|call| {
+            call.watch_pictures();
+            call.with_state(|s| {
+                s.pictures.get(&VideoKey::live(lena)).is_some_and(|p| {
+                    p.width.is_some_and(|w| w > 0)
+                        && p.codec.is_some()
+                        && p.bitrate_bps.is_some_and(|rate| rate > 0.0)
+                })
+            })
+        })
+    });
     tom_call.watch(lena, false);
     wait("watching ends", Duration::from_secs(5), || {
         tom_call.frame(VideoKey::live(lena)).is_none()

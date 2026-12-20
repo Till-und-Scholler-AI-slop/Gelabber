@@ -362,6 +362,10 @@ pub struct CallState {
     pub quality: u8,
     /// The newest measurement, while one runs.
     pub connection: Option<Connection>,
+    /// Each picture's figures, while something asks for them
+    /// ([`Call::watch_pictures`]): the own ones as sent, the others' as
+    /// received.
+    pub pictures: HashMap<VideoKey, diagnostics::Picture>,
     pub devices: Devices,
     /// Lives can be watched (the media connection is up).
     pub watch_supported: bool,
@@ -675,6 +679,7 @@ pub(crate) struct Inner {
     released: Mutex<HashSet<VideoKey>>,
     notices: Mutex<Vec<String>>,
     diagnostics: Mutex<diagnostics::Diagnostics>,
+    picture_meter: Mutex<diagnostics::PictureMeter>,
     mic_test: Mutex<MicTest>,
     /// Bumped by every start and stop of the microphone test.
     mic_test_turn: std::sync::atomic::AtomicU64,
@@ -1128,6 +1133,7 @@ impl Call {
                 released: Mutex::new(HashSet::new()),
                 notices: Mutex::new(Vec::new()),
                 diagnostics: Mutex::new(diagnostics::Diagnostics::default()),
+                picture_meter: Mutex::new(diagnostics::PictureMeter::default()),
                 mic_test: Mutex::new(MicTest::default()),
                 mic_test_turn: std::sync::atomic::AtomicU64::new(0),
                 mic_test_mutes: AtomicBool::new(false),
@@ -1483,6 +1489,24 @@ impl Call {
     /// The measurements of the running call, for the diagnostics tab.
     pub fn diagnostics(&self) -> diagnostics::Diagnostics {
         self.inner.diagnostics.lock().clone()
+    }
+
+    /// Has [`CallState::pictures`] read every second, once for the whole
+    /// connection however many ask. Holds for a few seconds, so what shows
+    /// them asks with each frame.
+    pub fn watch_pictures(&self) {
+        self.inner
+            .picture_meter
+            .lock()
+            .ask(std::time::Instant::now());
+    }
+
+    #[cfg(feature = "testing")]
+    pub fn pictures_watched(&self) -> bool {
+        self.inner
+            .picture_meter
+            .lock()
+            .asked(std::time::Instant::now())
     }
 
     /// Whether a call left anything to export.

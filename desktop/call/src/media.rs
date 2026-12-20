@@ -27,6 +27,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::call_output::{CallOutput, OutputSound};
+use crate::diagnostics::{Picture, PictureMeter};
 use crate::logic::{self, Kind};
 use crate::socket::{MediaError, MediaSocket, SocketEvent};
 use crate::{
@@ -3420,6 +3421,7 @@ impl Session {
             logic::SPEAKING_POLL
         };
         let quality_every = (QUALITY_PERIOD.as_millis() / poll.as_millis()).max(1) as u32;
+        let pictures_every = (PictureMeter::EVERY.as_millis() / poll.as_millis()).max(1) as u32;
         let mut tick = tokio::time::interval(poll);
         // A poll still running skips the tick, as the web's `polling` guard.
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -3439,8 +3441,15 @@ impl Session {
             let Some(seat) = self.seat() else { return };
             let session = self.clone();
             let measure = count.is_multiple_of(quality_every);
+            let pictures = count.is_multiple_of(pictures_every);
             count = count.wrapping_add(1);
-            let _ = blocking(move || session.measure(&seat, measure)).await;
+            let _ = blocking(move || {
+                session.measure(&seat, measure);
+                if pictures {
+                    session.measure_pictures(&seat);
+                }
+            })
+            .await;
         }
     }
 
@@ -3639,13 +3648,62 @@ impl Session {
         }
     }
 
+    fn measure_pictures(&self, seat: &Seat) {
+        let Some(inner) = self.inner() else { return };
+        let mut counters = {
+            let mut meter = inner.picture_meter.lock();
+            let counters = std::mem::take(&mut meter.counters);
+            if !meter.asked(Instant::now()) {
+                drop(meter);
+                if inner.read(|s| !s.pictures.is_empty()) {
+                    inner.write(|s| s.pictures.clear());
+                }
+                return;
+            }
+            counters
+        };
+        let sent: Vec<(Kind, Arc<Mutex<core::Producer>>)> = seat
+            .producers
+            .lock()
+            .iter()
+            .filter(|(_, h)| !h.paused)
+            .map(|(k, h)| (*k, h.producer.clone()))
+            .collect();
+        let received: Vec<(Kind, Uuid, Arc<Mutex<core::Consumer>>)> = seat
+            .consumers
+            .lock()
+            .values()
+            .filter(|r| !r.paused)
+            .map(|r| (r.k, r.owner, r.consumer.clone()))
+            .collect();
+        let sent = sent.into_iter().filter_map(|(k, producer)| {
+            let key = picture_key(k, self.me)?;
+            Some((key, k, true, producer.lock().stats().ok()))
+        });
+        let received = received.into_iter().filter_map(|(k, owner, consumer)| {
+            let key = picture_key(k, owner)?;
+            Some((key, k, false, consumer.lock().stats().ok()))
+        });
+        let at_ms = now_ms();
+        let mut pictures = HashMap::new();
+        for (key, k, send, stats) in sent.chain(received) {
+            let last_known = || inner.read(|s| s.pictures.get(&key).cloned());
+            let picture = stats.map_or_else(last_known, |stats| {
+                Picture::of(&counters.flows(&stats, send, k, at_ms))
+            });
+            pictures.extend(picture.map(|p| (key, p)));
+        }
+        inner.picture_meter.lock().counters = counters;
+        if self.live() {
+            inner.write(|s| s.pictures = pictures);
+        }
+    }
+
     /// One diagnostics sample (`sampleConnection`): the transports' pair,
     /// each producer's and consumer's flows.
     fn sample(&self, inner: &Inner, seat: &Seat, transport_stats: &Value) -> crate::Connection {
         use crate::diagnostics::{self, Sample};
-        let at_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_secs_f64() * 1000.0);
+        let at_ms = now_ms();
         let producers: Vec<(Kind, Arc<Mutex<core::Producer>>)> = seat
             .producers
             .lock()
@@ -3685,10 +3743,10 @@ impl Session {
         });
         let mut flows = Vec::new();
         for (k, stats) in &sent {
-            flows.extend(diag.flows(stats, true, *k, at_ms));
+            flows.extend(diag.counters.flows(stats, true, *k, at_ms));
         }
         for (k, stats) in &received {
-            flows.extend(diag.flows(stats, false, *k, at_ms));
+            flows.extend(diag.counters.flows(stats, false, *k, at_ms));
         }
         let sample = Sample {
             at: diagnostics::iso(at_ms as i64),
@@ -3706,6 +3764,12 @@ impl Session {
         diag.push(sample);
         connection
     }
+}
+
+fn now_ms() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
 }
 
 /// 0..1 from the clock, enough for a retry's jitter.
@@ -3893,7 +3957,7 @@ struct Received {
     played: Option<f64>,
 }
 
-fn received_key(k: Kind, owner: Uuid) -> Option<VideoKey> {
+fn picture_key(k: Kind, owner: Uuid) -> Option<VideoKey> {
     match k {
         Kind::V => Some(VideoKey::camera(owner)),
         Kind::S => Some(VideoKey::live(owner)),
@@ -3984,7 +4048,7 @@ impl Received {
     }
 
     fn key(&self) -> Option<VideoKey> {
-        received_key(self.k, self.owner)
+        picture_key(self.k, self.owner)
     }
 
     /// Its picture goes at once; the sink itself with the consumer.
@@ -4908,7 +4972,7 @@ impl Seat {
         if kind == "audio" {
             let volume = received_volume(k, owner, &inner, &settings, deafened);
             played = consumer.set_volume(volume).is_ok().then_some(volume);
-        } else if let Some(video) = received_key(k, owner) {
+        } else if let Some(video) = picture_key(k, owner) {
             // The sink before `consumerReady` resumes it: the first key
             // frame reaches it.
             let request = sink_request(&inner, video);
