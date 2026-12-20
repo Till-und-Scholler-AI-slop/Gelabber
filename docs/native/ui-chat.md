@@ -671,7 +671,7 @@ Flex, `align-items: flex-end`, gap **2**, padding **5**. While a voice message i
 
 Desktop height: the textarea is ONE line (34px) and scrolls internally for longer drafts — auto-grow (`field-sizing: content`, up to 160) applies only under `pointer: coarse` (`chat.css:1447-1459`, `composerHeight.ts`). So idle field = 1 + 5 + 34 + 5 + 1 = **46**; composer = **60**.
 Horizontal: field inner width = pane - 32 - 2; textarea width = inner - 10 - 2*gaps - buttons (e.g. server 744: 710 - 10 - 4*34 - 4*2 = 556 with attach+emoji+GIF+send; 520 with the microphone).
-Keys: Enter sends, Shift+Enter newline, Esc cancels a reply (`Composer.tsx:309-324`). Paste/drop of files attaches.
+Keys: Enter sends, Shift+Enter newline, Esc cancels a reply (`Composer.tsx:309-324`). Paste/drop of files attaches. Desktop (GEL-267): Strg+V in the field with files copied in a file manager attaches the files, the way a drop does; only without files a picture, else the text. The files are only read, a cut file stays where it is. Windows Explorer copies files without text, so egui sends no paste for the keys; letting go of V reads the clipboard then.
 Files dragged over what does not take them (GEL-307): the hint "Zieh Dateien auf den Chat, um sie anzuhängen.", and a drop there says "Nichts angehängt. Zieh Dateien auf den Chat." in a toast. Web: a banner while the pointer is off the pane. Desktop: the window system names no position during a drag, so a drop anywhere in the window attaches while a chat that takes files is open; the hint shows beside the pane, or on the whole window where nothing takes files.
 
 ### 21.3 Read-only

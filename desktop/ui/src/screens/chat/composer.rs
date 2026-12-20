@@ -96,6 +96,9 @@ pub struct ComposerState {
     /// keyboard going to the emoji picker, so picks with Shift land there.
     kept_caret: Option<usize>,
     recorder: RecorderBar,
+    /// A paste came with Strg (⌘) or Shift held and its V or Insert is not
+    /// let go yet: that key's release pastes nothing more.
+    chord_pasted: bool,
 }
 
 impl ComposerState {
@@ -879,6 +882,21 @@ pub fn show(
     let focused = ui.memory(|m| m.has_focus(edit_id));
     // Esc drops egui's focus before the frame runs; it was ours.
     let had_focus = focused || ui.memory(|m| m.had_focus_last_frame(edit_id));
+    // Files copied in a file manager, before the field types their paths
+    // (GEL-267); without any the paste goes on as before.
+    let mut pasted = Vec::new();
+    if had_focus && input.can_send_files {
+        let paste = ui.input(|i| pastes(&i.events, i.modifiers, &mut state.chord_pasted));
+        if paste {
+            pasted = super::clipboard::copied_files(ui.ctx());
+        }
+        if !pasted.is_empty() {
+            ui.input_mut(|i| {
+                i.events
+                    .retain(|e| !matches!(e, egui::Event::Paste(_) | egui::Event::PasteImage(_)));
+            });
+        }
+    }
     // `.ui-field-shell` (#561): the field tokens, its radius plus the row's
     // 4px padding so the buttons inside sit concentric, the flush ring.
     let f = theme.field;
@@ -1676,6 +1694,7 @@ pub fn show(
             state.focus = true;
         }
     }
+    sources.extend(pasted.into_iter().map(files::Source::Path));
     if input.can_send_files {
         // A picture pasted into the draft (`pastedFiles`).
         if had_focus {
@@ -1716,6 +1735,40 @@ pub fn show(
         ui.ctx().request_repaint();
     }
     actions
+}
+
+/// Whether `events` paste: a paste event, or Strg+V (⌘V, on Windows also
+/// Shift+Insert) let go without one. egui-winit swallows the chord's press
+/// and sends nothing for it when the clipboard holds neither text nor a
+/// picture, as when Windows Explorer copied files. `chord_pasted` keeps a
+/// paste made with the chord until its key is let go, so it is not read
+/// twice; one from the field's menu does not count.
+fn pastes(events: &[egui::Event], modifiers: egui::Modifiers, chord_pasted: &mut bool) -> bool {
+    use egui::{Event, Key};
+    let mut pastes = false;
+    for event in events {
+        match event {
+            Event::Paste(_) | Event::PasteImage(_) => {
+                pastes = true;
+                *chord_pasted |= modifiers.command || modifiers.shift;
+            }
+            Event::Key {
+                key: key @ (Key::V | Key::Insert),
+                pressed: false,
+                modifiers,
+                ..
+            } => {
+                let chord = match key {
+                    Key::V => modifiers.command_only(),
+                    _ => cfg!(windows) && modifiers.shift_only(),
+                };
+                pastes |= chord && !*chord_pasted;
+                *chord_pasted = false;
+            }
+            _ => {}
+        }
+    }
+    pastes
 }
 
 /// The GIF that goes with the text, as a chip at `min` at most `width`
@@ -2765,6 +2818,93 @@ mod tests {
         loaded(&mut harness, &state);
         assert_eq!(state.borrow().files.len(), 1);
         assert_eq!(state.borrow().draft, "Hallo Welt");
+    }
+
+    /// The files `copied` names, as a file manager put them on the
+    /// clipboard: a text file and a folder.
+    fn copied(harness: &egui_kittest::Harness<'_>) -> std::path::PathBuf {
+        let dir = temp_dir("copied");
+        std::fs::write(dir.join("bericht.txt"), b"Sonne").expect("write");
+        std::fs::create_dir_all(dir.join("Fotos")).expect("folder");
+        super::super::clipboard::set_file_reader(&harness.ctx, |_| {
+            let dir = temp_dir("copied");
+            vec![dir.join("bericht.txt"), dir.join("Fotos")]
+        });
+        dir
+    }
+
+    /// GEL-267: Strg+V with files copied in a file manager attaches them,
+    /// not their paths, and names the folder it leaves out; letting go of
+    /// the keys reads the clipboard no second time.
+    #[test]
+    fn a_paste_attaches_files_copied_in_a_file_manager() {
+        let members: Vec<Member> = Vec::new();
+        let state = focused();
+        let mut harness = composer(&state, &members);
+        harness.run_steps(2);
+        let dir = copied(&harness);
+        harness.event(egui::Event::ModifiersChanged(egui::Modifiers::COMMAND));
+        harness.event(egui::Event::Paste(format!(
+            "file://{}\nfile://{}",
+            dir.join("bericht.txt").display(),
+            dir.join("Fotos").display()
+        )));
+        harness.step();
+        harness.event(egui::Event::Key {
+            key: egui::Key::V,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        });
+        harness.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+        harness.run_steps(2);
+        loaded(&mut harness, &state);
+        let _ = std::fs::remove_dir_all(&dir);
+        harness.get_by_label("Ordner können nicht angehängt werden. Häng die Dateien darin an.");
+        let state = state.borrow();
+        let names: Vec<&str> = state.files.iter().map(|f| f.filename.as_str()).collect();
+        assert_eq!(names, ["bericht.txt"]);
+        assert_eq!(state.draft, "");
+    }
+
+    /// Without files on the clipboard a paste types its text, as before.
+    #[test]
+    fn without_copied_files_a_paste_types_its_text() {
+        let members: Vec<Member> = Vec::new();
+        let state = focused();
+        let mut harness = composer(&state, &members);
+        harness.run_steps(2);
+        super::super::clipboard::set_file_reader(&harness.ctx, |_| Vec::new());
+        harness.event(egui::Event::Paste("Guten Tag".into()));
+        harness.run_steps(2);
+        assert_eq!(state.borrow().draft, "Guten Tag");
+        assert!(state.borrow().loading.is_empty());
+        assert!(state.borrow().files.is_empty());
+    }
+
+    /// Windows Explorer copies files without text or a picture: egui sends
+    /// no paste for Strg+V, and letting go of V reads the files.
+    #[test]
+    fn strg_v_without_a_paste_event_attaches_the_copied_files() {
+        let members: Vec<Member> = Vec::new();
+        let state = focused();
+        let mut harness = composer(&state, &members);
+        harness.run_steps(2);
+        let dir = copied(&harness);
+        harness.event(egui::Event::Key {
+            key: egui::Key::V,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        });
+        harness.run_steps(2);
+        loaded(&mut harness, &state);
+        let _ = std::fs::remove_dir_all(&dir);
+        let state = state.borrow();
+        let names: Vec<&str> = state.files.iter().map(|f| f.filename.as_str()).collect();
+        assert_eq!(names, ["bericht.txt"]);
     }
 
     /// Esc closes the menu alone; the reply stays until the next one, and
