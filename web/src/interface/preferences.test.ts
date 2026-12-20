@@ -32,6 +32,15 @@ describe("interface preferences", () => {
     );
   });
 
+  it("shortens busy voice channels until names are asked for (GEL-165)", () => {
+    expect(parsePreferences({ compactRooms: true }).participantNames).toBe(
+      false,
+    );
+    expect(parsePreferences({ participantNames: true }).participantNames).toBe(
+      true,
+    );
+  });
+
   it("scales the interface by an eighth per step", () => {
     expect(UI_SCALES).toEqual({ compact: 1, standard: 1.125, large: 1.25 });
   });
