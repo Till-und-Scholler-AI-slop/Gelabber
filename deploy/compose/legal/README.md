@@ -47,6 +47,18 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   their account together with their messages. It goes when the copy itself
   is deleted, for example with the messages of the person who forwarded it.
   Your privacy text should say so.
+- **Activity:** to find idle members of a voice channel, the apps tell the
+  server whether the person has used the device or spoken, only as yes or
+  no. In the desktop app, and in browsers with system idle detection on,
+  input anywhere on the computer counts. The apps send this whether or not a
+  server has an AFK channel. The server keeps the time of the last activity
+  in Redis for up to two hours, not in the database.
+- **Call diagnostics in feedback:** a person who reports a problem can send
+  the diagnostics of their last call along: measurements, times, their audio
+  and video settings, app version, browser, system and language, but no IP
+  addresses and no device names. This is off until they tick it, and the
+  dialog shows the content. Operators can download it. It stays until the
+  feedback entry or the account is deleted.
 - **The Impressum itself** comes from the `GELABBER_OPERATOR_*` values in
   `.env`, not from a file. Without name, street, city and email it is not
   published.
