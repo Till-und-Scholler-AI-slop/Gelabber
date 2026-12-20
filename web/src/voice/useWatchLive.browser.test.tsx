@@ -158,7 +158,7 @@ describe("someone live in the channel list (GEL-234)", () => {
     await expect.element(menu).toBeVisible();
     expect(onOpenProfile).not.toHaveBeenCalled();
     await userEvent.click(
-      menu.getByRole("menuitem", { name: "Profil und Lautstärke" }),
+      menu.getByRole("menuitem", { name: "Profil", exact: true }),
     );
     expect(onOpenProfile).toHaveBeenCalledExactlyOnceWith("jonas");
     await userEvent.click(person(), { button: "right" });

@@ -20,7 +20,7 @@ use crate::screens::server_settings::roles::{self, Roles};
 use crate::screens::settings::card::{CardPerson, paint_card};
 use crate::screens::shell::{common, member_messages};
 use crate::screens::voice::entry::{self, Entry};
-use crate::screens::voice::hint;
+use crate::screens::voice::{hint, session, volume};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::{
@@ -506,6 +506,9 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
         name: String,
         me: bool,
         place: Option<PersonCall>,
+        /// Someone else in this device's call (web `room.channelId ===
+        /// myRoom`): their volume under the place line.
+        volume: bool,
         moderate: bool,
         /// The member's timeout runs (GEL-113): "Auszeit aufheben".
         timed_out: bool,
@@ -568,6 +571,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
             presence: common::presence(s.presence_of(d.server, m.user_id)),
             name: m.name.clone(),
             me: own,
+            volume: !own && occupant.is_some_and(|ch| session::in_own_call(app, d.server, ch)),
             place,
             // Only members ranked below oneself (GEL-317): never the
             // owner or oneself.
@@ -670,6 +674,12 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
             }
             if let Some(place) = &data.place {
                 taken = place_row(ui, app, d.member, place, false, first);
+            }
+            if data.volume {
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    volume::control(ui, app.call, d.member);
+                });
             }
             actions(ui, PRIMARY_H, |ui| {
                 let primary = if data.me {

@@ -236,7 +236,8 @@ crate::strings! {
     participant_deafened = "taub" | "deafened";
     participant_muted = "stumm" | "muted";
     participant_own_profile = "Dein Profil" | "Your profile";
-    participant_profile = "Profil und Lautstärke" | "Profile and volume";
+    participant_profile = "Profil" | "Profile";
+    participant_profile_and_volume = "Profil und Lautstärke" | "Profile and volume";
     participant_speaking = "spricht" | "speaking";
 
     channel_draft = "Entwurf" | "Draft";

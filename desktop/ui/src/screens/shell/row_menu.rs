@@ -643,7 +643,7 @@ fn entries(app: &AppCtx, owner: &Owner) -> Vec<Entry> {
             {
                 out.push(item(label, Icon::Eye, Act::Watch));
                 out.push(item(
-                    shell::participant_profile(),
+                    crate::screens::voice::session::profile_label(app, *server, *channel),
                     Icon::Users,
                     Act::Profile,
                 ));

@@ -21,6 +21,23 @@ pub fn joined(call: &CallState) -> Option<(Uuid, Uuid)> {
     Some((call.server?, call.channel?))
 }
 
+/// Whether `channel` on `server` is the room of this device's call, whose
+/// people the profile offers a volume for (web `room.channelId === myRoom`).
+/// A call on another device does not count.
+pub fn in_own_call(app: &AppCtx, server: Uuid, channel: Uuid) -> bool {
+    app.call.with_state(joined) == Some((server, channel))
+}
+
+/// "Profil und Lautstärke" for someone in this device's call, whose profile
+/// has the volume, else "Profil" (GEL-275).
+pub fn profile_label(app: &AppCtx, server: Uuid, channel: Uuid) -> &'static str {
+    if in_own_call(app, server, channel) {
+        gelabber_i18n::shell::participant_profile_and_volume()
+    } else {
+        gelabber_i18n::shell::participant_profile()
+    }
+}
+
 /// The own seat on `server`: the call's, else the gateway's.
 pub fn own_seat(app: &AppCtx, server: Uuid) -> Option<(Uuid, bool, bool)> {
     let call = app

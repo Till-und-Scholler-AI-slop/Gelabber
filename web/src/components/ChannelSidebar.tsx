@@ -1113,6 +1113,16 @@ export function ParticipantRowView({
   const me = useSession((s) => s.user?.id);
   const self = row.member.user_id === me;
   const { member, flags, live } = row;
+  // The profile has the volume only for someone in your own call (GEL-275).
+  const inMyCall = useVoice(
+    (s) =>
+      s.status === "joined" &&
+      s.serverId === server.id &&
+      s.channelId === flags.channelId,
+  );
+  const profileLabel = t(
+    inMyCall ? "participant.profileAndVolume" : "participant.profile",
+  );
   // What a moderator closed for everyone (GEL-145) before the own choice.
   const headsetOff = flags.deafened || flags.modDeafened;
   const state = flags.modDeafened
@@ -1154,7 +1164,7 @@ export function ParticipantRowView({
     <button
       type="button"
       className={`sidebar-participant${speaking ? " is-speaking" : ""}`}
-      title={t(self ? "participant.ownProfile" : "participant.profile")}
+      title={self ? t("participant.ownProfile") : profileLabel}
       tabIndex={roving.tabIndex(0)}
       aria-describedby={hintId}
       onClick={openProfile}
@@ -1265,7 +1275,7 @@ export function ParticipantRowView({
             },
             {
               kind: "item",
-              label: t("participant.profile"),
+              label: profileLabel,
               icon: "users",
               onSelect: openProfile,
             },
