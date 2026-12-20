@@ -2027,8 +2027,10 @@ fn feedback_entries_status_and_bodies() {
         status,
         FeedbackStatus {
             enabled: true,
-            unread: 1
-        }
+            unread: 1,
+            diagnostics: false
+        },
+        "a v0.24 server"
     );
     assert_eq!(FeedbackStatus::OFF, FeedbackStatus::default());
 
@@ -2089,10 +2091,11 @@ fn feedback_entries_status_and_bodies() {
         text: "Mehr Themes".into(),
         image: Some(staged.image),
         context: context.clone(),
+        diagnostics: Some(json!({"samples": []})),
     };
     assert_eq!(
         serde_json::to_value(&with_image).unwrap(),
-        json!({"kind": "idea", "text": "Mehr Themes",
+        json!({"kind": "idea", "text": "Mehr Themes", "diagnostics": {"samples": []},
             "image": "00000000-0000-0000-0000-000000000005",
             "context": {"client": "desktop", "os": "windows", "app_version": "0.10.0",
                 "locale": "en", "page": "/settings/appearance"}})
@@ -2102,9 +2105,11 @@ fn feedback_entries_status_and_bodies() {
         text: "Toll".into(),
         image: None,
         context,
+        diagnostics: None,
     };
     let body = serde_json::to_value(&without).unwrap();
     assert!(body.get("image").is_none(), "{body}");
+    assert!(body.get("diagnostics").is_none(), "{body}");
     assert_eq!(body["kind"], "praise");
 }
 

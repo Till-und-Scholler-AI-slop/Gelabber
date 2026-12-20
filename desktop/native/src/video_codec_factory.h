@@ -14,6 +14,10 @@ namespace gelabber
 {
 	std::unique_ptr<webrtc::VideoEncoderFactory> CreateVideoEncoderFactory();
 	std::unique_ptr<webrtc::VideoDecoderFactory> CreateVideoDecoderFactory();
+
+	// Whether the encoders created from now on, by every encoder factory,
+	// leave out the hardware ones.
+	void SetSoftwareVideoEncoding(bool on);
 } // namespace gelabber
 
 #endif

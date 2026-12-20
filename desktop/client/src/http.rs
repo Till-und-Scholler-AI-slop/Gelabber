@@ -1452,6 +1452,18 @@ fn measure(body: &serde_json::Value) -> Option<Measure> {
     (measure != Measure::default()).then_some(measure)
 }
 
+/// Why a WebSocket did not open, for the log: the kind alone, as the error
+/// may name the server or its address.
+pub fn ws_failure(error: &tokio_tungstenite::tungstenite::Error) -> String {
+    use tokio_tungstenite::tungstenite::Error;
+    match error {
+        Error::Http(response) => format!("HTTP {}", response.status().as_u16()), // i18n-ok
+        Error::Io(error) => error.kind().to_string(),
+        Error::Tls(_) => "TLS".into(), // i18n-ok
+        _ => "protocol".into(),        // i18n-ok
+    }
+}
+
 /// TLS for `/ws` and `/media/ws`, verified like REST (reqwest's
 /// `rustls-platform-verifier`): a private CA in the OS store works for both.
 pub fn ws_connector() -> Result<tokio_tungstenite::Connector, String> {

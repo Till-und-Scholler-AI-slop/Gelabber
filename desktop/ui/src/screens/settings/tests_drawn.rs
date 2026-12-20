@@ -910,6 +910,96 @@ fn the_custom_video_limit_says_which_values_it_takes() {
     });
 }
 
+#[test]
+fn the_video_settings_choose_how_video_is_encoded() {
+    use egui::accesskit::Role;
+    use gelabber_call::logic::{HardwareVideo, PreferredCodec};
+    with_config("video-trouble", || {
+        let (mut h, _world, _client, call) = harness("/settings/video", settings_page("video"));
+        h.run_steps(3);
+        const SOFTWARE: &str = "Video nur in Software kodieren";
+        assert!(h.query_by_role_and_label(Role::Switch, SOFTWARE).is_none());
+        h.get_by_role_and_label(Role::Button, "Fehlerbehebung")
+            .click_accesskit();
+        h.run_steps(4);
+        h.get_by_role_and_label(Role::Switch, SOFTWARE)
+            .click_accesskit();
+        h.run_steps(3);
+        assert!(super::prefs::get(&h.ctx).video.software);
+
+        let encoders = |h264_software| HardwareVideo {
+            h264: true,
+            h264_software,
+            ..HardwareVideo::default()
+        };
+        let state = |h264_software, room: &str| {
+            let mut state = gelabber_call::CallState {
+                channel: Some(uuid::Uuid::from_u128(1)),
+                ..Default::default()
+            };
+            state.devices.encoders = Some(encoders(h264_software));
+            call.set_state(state);
+            call.set_video_caps(gelabber_call::diagnostics::VideoCaps {
+                room_codecs: Some(vec![room.to_owned()]),
+                ..Default::default()
+            });
+        };
+        let note = "H.264 ist in diesem Anruf nicht möglich. Gelabber wählt den Codec automatisch.";
+        super::prefs::update(&h.ctx, |p| p.video.preferred = PreferredCodec::H264);
+        state(false, "video/vp9");
+        h.run_steps(3);
+        assert!(painted(&h, "Automatisch"));
+        assert!(!painted(&h, "H.264"), "neither offered nor noted");
+        state(true, "video/vp9");
+        h.run_steps(3);
+        assert!(painted(&h, note));
+        state(true, "video/h264");
+        h.run_steps(3);
+        assert!(painted(&h, "H.264"));
+        assert!(!painted(&h, note));
+    });
+}
+
+#[test]
+fn resetting_audio_and_video_asks_first() {
+    use egui::accesskit::Role;
+    with_config("media-reset", || {
+        let (mut h, world, _client, _call) = harness("/settings/audio", settings_page("audio"));
+        super::prefs::update(&h.ctx, |p| {
+            p.input_gain = 1.5;
+            p.video.software = true;
+            p.audio_input_id = "mic".into();
+        });
+        h.run_steps(3);
+        h.get_by_role_and_label(Role::Button, "Fehlerbehebung")
+            .click_accesskit();
+        h.run_steps(4);
+        assert!(!painted(&h, "Bevorzugter Codec"));
+        let ask = |h: &mut H| {
+            h.get_by_role_and_label(Role::Button, "Auf Standard zurücksetzen")
+                .click_accesskit();
+            h.run_steps(3);
+            let question = super::controls::question_for_test(&h.ctx).expect("a question");
+            assert_eq!(question.title, "Audio und Video zurücksetzen?");
+            assert_eq!(super::prefs::get(&h.ctx).input_gain, 1.5);
+        };
+        ask(&mut h);
+        super::controls::answer_for_test(&h.ctx, "media-reset", false);
+        h.run_steps(3);
+        assert_eq!(super::prefs::get(&h.ctx).input_gain, 1.5);
+        ask(&mut h);
+        super::controls::answer_for_test(&h.ctx, "media-reset", true);
+        h.run_steps(3);
+        let p = super::prefs::get(&h.ctx);
+        assert_eq!((p.input_gain, p.video.software), (1.0, false));
+        assert_eq!(p.audio_input_id, "mic");
+        assert_eq!(
+            world.borrow().toasts.texts(),
+            ["Audio- und Videoeinstellungen zurückgesetzt."]
+        );
+    });
+}
+
 /// GEL-109: only new values must fall in the range. A limit stored before
 /// it keeps applying, and the field showing it, left untouched, is no error.
 #[test]

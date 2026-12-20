@@ -128,6 +128,7 @@ unsafe extern "C" {
     pub fn gm_last_error() -> *const c_char;
     pub fn gm_string_free(s: *mut c_char);
     pub fn gm_set_log_level(level: c_int);
+    pub fn gm_set_software_video_encoding(on: c_int);
     pub fn gm_set_strong_filter(filter: *const gm_strong_filter);
     pub fn gm_set_background_filter(filter: *const gm_background_filter);
     pub fn gm_video_codecs() -> *mut c_char;

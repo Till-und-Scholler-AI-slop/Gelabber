@@ -706,6 +706,11 @@ void gm_set_log_level(int level)
 	mediasoupclient::Logger::SetDefaultHandler();
 }
 
+void gm_set_software_video_encoding(int on)
+{
+	gelabber::SetSoftwareVideoEncoding(on != 0);
+}
+
 gm_engine* gm_engine_new(const char* optionsJson)
 {
 	return guarded<gm_engine*>(nullptr, [&]() -> gm_engine* {
@@ -1410,10 +1415,12 @@ char* gm_video_codecs(void)
 		json out = { { "h264", nullptr }, { "av1", nullptr } };
 		const auto entry = [](const std::string& encoder,
 		                      bool hardwareEncoder,
+		                      const std::string& softwareEncoder,
 		                      const std::string& decoder,
 		                      bool hardwareDecoder) {
 			return json{ { "encoder", encoder.empty() ? json(nullptr) : json(encoder) },
 				         { "hardwareEncoder", hardwareEncoder },
+				         { "softwareEncoder", softwareEncoder.empty() ? json(nullptr) : json(softwareEncoder) },
 				         { "decoder", decoder.empty() ? json(nullptr) : json(decoder) },
 				         { "hardwareDecoder", hardwareDecoder } };
 		};
@@ -1425,10 +1432,19 @@ char* gm_video_codecs(void)
 			const auto encoder = gelabber::FindGstEncoder(codec);
 			const auto decoder = gelabber::FindGstDecoder(codec);
 			out[key]           = entry(
-			  encoder, gelabber::IsHardwareEncoder(encoder), decoder, gelabber::IsHardwareDecoder(decoder));
+			  encoder,
+			  gelabber::IsHardwareEncoder(encoder),
+			  gelabber::FindGstSoftwareEncoder(codec),
+			  decoder,
+			  gelabber::IsHardwareDecoder(decoder));
 #elif defined(WEBRTC_WIN)
 			const auto& codecs = gelabber::FindMfCodecs(codec);
-			out[key] = entry(codecs.encoder, codecs.hardwareEncoder, codecs.decoder, codecs.hardwareDecoder);
+			out[key]           = entry(
+			  codecs.encoder,
+			  codecs.hardwareEncoder,
+			  codecs.softwareEncoder,
+			  codecs.decoder,
+			  codecs.hardwareDecoder);
 #else
 			(void)key;
 			(void)entry;

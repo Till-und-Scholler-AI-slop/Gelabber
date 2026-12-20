@@ -8,7 +8,7 @@ use egui::{Color32, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 use gelabber_call::diagnostics::{self as diag, Diagnostics, FlowGroup};
 use gelabber_call::logic::{NoiseFilterUsed, StrongFilterState};
 use gelabber_call::{CallState, CallStatus, Connection, MicStatus, NoiseFilterLevels, logic};
-use gelabber_i18n::diagnostics as texts;
+use gelabber_i18n::{diagnostics as texts, settings};
 
 use crate::app::AppCtx;
 use crate::text::{self, Block, TextStyle};
@@ -763,6 +763,38 @@ fn disclosure_id() -> egui::Id {
     egui::Id::unique("gelabber-voice-diagnostics-debug")
 }
 
+/// What "Diagnose herunterladen" saves, and what goes along with feedback.
+pub fn export(
+    app: &AppCtx,
+    p: &crate::screens::settings::prefs::Prefs,
+    at: &str,
+) -> serde_json::Value {
+    let state = app.call.state();
+    let in_call = state.channel.is_some() && state.mic == MicStatus::Live;
+    let mode = p.processing_mode.as_str();
+    let processing = serde_json::json!({
+        "requested": mode,
+        "actual": effective_mode(mode, state.noise_filter),
+        "message": processing_message(&state, mode, &p.audio_input_id),
+        "sampleRate": in_call.then_some(48_000),
+        "channels": in_call.then_some(if mode == "original" { 2 } else { 1 }),
+        "inputGain": p.input_gain,
+        // GEL-28, like the web's `effectiveProcessing.strong`.
+        "strong": state.noise_filter.filter(|_| in_call && mode == "strong").map(|f| serde_json::json!({
+            "state": strong_state_name(f.strong),
+            "msPerBlock": f.ms_per_block,
+            "maxMs": f.max_ms,
+        })),
+    });
+    diag::export(
+        &app.call.diagnostics(),
+        &app.call.settings(),
+        &processing,
+        env!("CARGO_PKG_VERSION"),
+        at,
+    )
+}
+
 /// The "Diagnose" tab (`VoiceDiagnostics`) over `width`.
 pub fn tab(ui: &mut Ui, app: &mut AppCtx, width: f32) {
     let theme = Theme::of(ui.ctx());
@@ -933,27 +965,7 @@ pub fn tab(ui: &mut Ui, app: &mut AppCtx, width: f32) {
         .on_hover_text(texts::ui_download_title());
     if response.clicked() {
         let at = diag::now_iso();
-        let processing = serde_json::json!({
-            "requested": mode,
-            "actual": effective_mode(mode, state.noise_filter),
-            "message": processing_message(&state, mode, &p.audio_input_id),
-            "sampleRate": in_call.then_some(48_000),
-            "channels": in_call.then_some(if mode == "original" { 2 } else { 1 }),
-            "inputGain": p.input_gain,
-            // GEL-28, like the web's `effectiveProcessing.strong`.
-            "strong": state.noise_filter.filter(|_| in_call && mode == "strong").map(|f| serde_json::json!({
-                "state": strong_state_name(f.strong),
-                "msPerBlock": f.ms_per_block,
-                "maxMs": f.max_ms,
-            })),
-        });
-        let payload = diag::export(
-            &data,
-            &app.call.settings(),
-            &processing,
-            env!("CARGO_PKG_VERSION"),
-            &at,
-        );
+        let payload = export(app, &p, &at);
         let bytes = serde_json::to_vec_pretty(&payload).unwrap_or_default();
         crate::screens::settings::controls::save_file(
             ui.ctx(),
@@ -1256,9 +1268,19 @@ fn clock(iso: &str) -> String {
     iso.get(11..19).unwrap_or(iso).to_owned()
 }
 
+fn encoder_line(flow: &diag::Flow) -> Option<String> {
+    let line = texts::line_encoder(flow.encoder.as_deref()?);
+    Some(match flow.encoder_hardware {
+        Some(true) => format!("{line} · {}", texts::line_hardware()),
+        Some(false) => format!("{line} · {}", texts::line_software()),
+        None => line,
+    })
+}
+
 fn debug_body(ui: &mut Ui, state: &CallState, data: &Diagnostics, width: f32) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
+    let choice = crate::screens::settings::prefs::get(ui.ctx()).video;
     if let Some(video) = &data.video {
         h4(ui, texts::debug_video(), width);
         let codecs = video.room_codecs.as_ref().map_or("–".to_owned(), |list| {
@@ -1285,6 +1307,16 @@ fn debug_body(ui: &mut Ui, state: &CallState, data: &Diagnostics, width: f32) {
                 false,
             ),
             (texts::debug_av1_receive(), yes_no(video.decodes_av1), false),
+            (
+                settings::media_trouble_software(),
+                yes_no(choice.software),
+                false,
+            ),
+            (
+                settings::media_trouble_codec(),
+                crate::screens::settings::media::codec_name(choice.preferred).into(),
+                false,
+            ),
             (
                 texts::debug_desktop_app(),
                 format!("v{}", env!("CARGO_PKG_VERSION")),
@@ -1388,6 +1420,10 @@ fn debug_body(ui: &mut Ui, state: &CallState, data: &Diagnostics, width: f32) {
                                 .map_or(texts::limit_none(), limit_label)
                         ),
                     ));
+                }
+                if let Some(encoder) = encoder_line(f) {
+                    line.push('\n');
+                    line.push_str(&encoder);
                 }
                 line
             })
@@ -1598,6 +1634,24 @@ mod tests {
         assert_eq!(summary(&Connection::default()), None);
         assert_eq!(ping_tone(320.0), Tone::Weak);
         assert_eq!(loss_tone(0.12), Tone::Bad);
+    }
+
+    #[test]
+    fn a_sent_video_names_its_encoder() {
+        let flow = |encoder: Option<&str>, encoder_hardware| diag::Flow {
+            encoder: encoder.map(str::to_owned),
+            encoder_hardware,
+            ..Default::default()
+        };
+        assert_eq!(encoder_line(&flow(None, None)), None);
+        for (hardware, line) in [
+            (Some(false), "Encoder: x264enc · Software"),
+            (Some(true), "Encoder: x264enc · Hardware"),
+            (None, "Encoder: x264enc"),
+        ] {
+            let shown = encoder_line(&flow(Some("x264enc"), hardware));
+            assert_eq!(shown.as_deref(), Some(line));
+        }
     }
 
     #[test]

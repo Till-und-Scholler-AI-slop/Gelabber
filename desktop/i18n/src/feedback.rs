@@ -36,12 +36,19 @@ crate::strings! {
     image_too_large = "Das Bild ist größer als 5 MB." | "The image is larger than 5 MB.";
     image_invalid = "Das Bild ließ sich nicht verwenden. Versuch ein anderes."
         | "That image could not be used. Try another one.";
+    diagnostics_label = "Diagnose mitschicken" | "Send diagnostics";
+    diagnostics_hint = "Messwerte deines letzten Anrufs, ohne Adressen und Gerätenamen."
+        | "Measurements from your last call, without addresses and device names.";
+    diagnostics_show = "Inhalt ansehen" | "View content";
+    diagnostics_refused = "Die Diagnose ließ sich nicht mitschicken. Schick dein Feedback ohne sie."
+        | "The diagnostics could not be sent. Send your feedback without them.";
     context_title = "Wird mitgeschickt" | "Sent along";
     context_app = "App" | "App";
     context_system = "System" | "System";
     context_version = "Version" | "Version";
     context_language = "Sprache" | "Language";
     context_page = "Seite" | "Page";
+    context_diagnostics = "Diagnose" | "Diagnostics";
     context_web_app = "Web-App" | "Web app";
     context_unknown_system = "Unbekannt" | "Unknown";
     context_nothing_else = "Sonst nichts: keine Protokolle, keine weiteren Daten."

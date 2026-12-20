@@ -246,6 +246,8 @@ crate::strings! {
         | "no Gelabber bitrate limit";
     line_not_reported = "nicht gemeldet"
         | "not reported";
+    line_hardware = "Hardware" | "Hardware";
+    line_software = "Software" | "Software";
     line_resolution_unknown = "Auflösung unbekannt"
         | "Resolution unknown";
     line_fps_unknown = "FPS unbekannt"
@@ -587,6 +589,14 @@ pub fn line_jitter(jitter: &str) -> String {
     match get() {
         Locale::De => format!("Jitter: {jitter}"),
         Locale::En => format!("Jitter: {jitter}"),
+    }
+}
+
+/// "Encoder: {encoder}".
+pub fn line_encoder(encoder: &str) -> String {
+    match get() {
+        Locale::De => format!("Encoder: {encoder}"),
+        Locale::En => format!("Encoder: {encoder}"),
     }
 }
 

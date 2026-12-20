@@ -14,7 +14,7 @@ use std::sync::{Mutex, OnceLock};
 
 use eframe::egui;
 use gelabber_ui::Launcher;
-use gelabber_ui::platform::{self, Platform, aumid, instance, settings, state, update};
+use gelabber_ui::platform::{self, Platform, aumid, instance, log, settings, state, update};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::prelude::*;
 
@@ -55,7 +55,7 @@ fn note(line: &str) {
 
 /// `tracing` to stderr and to `gelabber.log` in the config directory, and
 /// a panic hook that writes the panic with its backtrace there too.
-fn init_logging() {
+fn init_logging() -> Option<log::Log> {
     let file =
         platform::paths::file("gelabber.log").and_then(|path| match open_log(&path, LOG_MAX) {
             Ok(file) => Some(file),
@@ -72,8 +72,13 @@ fn init_logging() {
     if let Some(file) = file {
         let _ = LOG.set(Mutex::new(file));
     }
+    let dir = platform::paths::config_dir().filter(|_| layer.is_some());
+    let (log, filter) = log::Log::new(
+        dir.clone().unwrap_or_default(),
+        EnvFilter::try_from_default_env().ok(),
+    );
     tracing_subscriber::registry()
-        .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn")))
+        .with(filter)
         .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
         .with(layer)
         .init();
@@ -95,6 +100,7 @@ fn init_logging() {
         }
         default(info);
     }));
+    dir.map(|_| log)
 }
 
 /// The launcher and the desktop around it.
@@ -157,7 +163,7 @@ fn remember(server: &str) {
 }
 
 fn main() -> eframe::Result {
-    init_logging();
+    let log = init_logging();
     // Before any window: taskbar grouping and toasts go by the shortcuts' id.
     if let Err(e) = aumid::set_for_process() {
         note(&format!("gelabber: {e}"));
@@ -206,6 +212,9 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             let mut platform = platform;
             platform.set_window(cc);
+            if let Some(log) = log {
+                log::show(&cc.egui_ctx, log);
+            }
             let prepare = platform.prepare_hook();
             let launcher = Launcher::with_prepare(cc, server, Box::new(remember), Some(prepare));
             Ok(Box::new(Desktop {

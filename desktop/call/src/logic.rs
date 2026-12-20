@@ -31,6 +31,9 @@ pub struct HardwareVideo {
     pub av1: bool,
     pub h264: bool,
     pub vp9_svc: bool,
+    /// The system encodes H.264 in software too; the core has no such
+    /// encoder of its own.
+    pub h264_software: bool,
 }
 
 impl HardwareVideo {
@@ -41,8 +44,77 @@ impl HardwareVideo {
             av1: codecs["av1"]["hardwareEncoder"] == true,
             h264: codecs["h264"]["hardwareEncoder"] == true,
             vp9_svc: true,
+            h264_software: codecs["h264"]["softwareEncoder"].is_string(),
         }
     }
+
+    /// What is left of it for `choice`.
+    pub fn for_choice(self, choice: VideoChoice) -> Self {
+        if choice.software {
+            Self {
+                av1: false,
+                h264: false,
+                ..self
+            }
+        } else {
+            self
+        }
+    }
+
+    /// Whether this device can send `codec`: VP8 and AV1 always, with the
+    /// core's own encoders.
+    pub fn sends(self, codec: PreferredCodec) -> bool {
+        codec != PreferredCodec::H264 || self.h264 || self.h264_software
+    }
+}
+
+/// "Bevorzugter Codec" (GEL-190); the web stores the same values.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PreferredCodec {
+    #[default]
+    Auto,
+    Vp8,
+    H264,
+    Av1,
+}
+
+impl PreferredCodec {
+    pub const ALL: [Self; 4] = [Self::Auto, Self::Vp8, Self::H264, Self::Av1];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Vp8 => "vp8",
+            Self::H264 => "h264",
+            Self::Av1 => "av1",
+        }
+    }
+
+    /// A stored value; an unknown one is "auto".
+    pub fn parse(value: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|c| c.as_str() == value)
+            .unwrap_or_default()
+    }
+
+    pub fn mime(self) -> Option<&'static str> {
+        match self {
+            Self::Auto => None,
+            Self::Vp8 => Some(VP8),
+            Self::H264 => Some(H264),
+            Self::Av1 => Some(AV1),
+        }
+    }
+}
+
+/// How the settings want video encoded; it counts from the next camera or
+/// Live on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VideoChoice {
+    /// "Video nur in Software kodieren".
+    pub software: bool,
+    pub preferred: PreferredCodec,
 }
 
 fn mime(codec: &Value) -> String {
@@ -77,18 +149,23 @@ pub fn publishable_h264(codec: &Value) -> bool {
     mode == Some(1.0) && profile.starts_with("42") && constraints & 0x40 != 0
 }
 
-/// The codec to send video in: the best of `codecs` every receiver decodes
+/// The codec to send video in: the preferred one where every receiver
+/// decodes it and this device sends it, else the best of `codecs` they decode
 /// (`chooseVideoCodec`).
 pub fn choose_video_codec<'a>(
     codecs: &'a [Value],
     allowed: Option<&[String]>,
     hardware: HardwareVideo,
+    choice: VideoChoice,
 ) -> Option<&'a Value> {
+    let hardware = hardware.for_choice(choice);
+    // The device lists H.264 for its hardware encoder too.
+    let no_h264 = choice.software && !hardware.h264_software;
     let find = |m: &str, usable: &dyn Fn(&Value) -> bool| {
         codecs.iter().find(|c| mime(c) == m && usable(c))
     };
     if let Some(allowed) = allowed.filter(|a| !a.is_empty()) {
-        let mut order = Vec::new();
+        let mut order = Vec::from_iter(choice.preferred.mime());
         if hardware.av1 {
             order.push(AV1);
         }
@@ -97,7 +174,7 @@ pub fn choose_video_codec<'a>(
         }
         order.extend([VP8, H264, VP9, AV1]);
         for m in order {
-            if !allowed.iter().any(|a| a == m) {
+            if !allowed.iter().any(|a| a == m) || (m == H264 && no_h264) {
                 continue;
             }
             let usable =
@@ -109,6 +186,7 @@ pub fn choose_video_codec<'a>(
     }
     [VP8, H264, VP9, AV1]
         .into_iter()
+        .filter(|m| *m != H264 || !no_h264)
         .find_map(|m| find(m, &|_| true))
 }
 
@@ -1761,6 +1839,26 @@ pub fn video_key(user: Uuid, kind: Kind) -> u64 {
     (hash & !3) | if kind == Kind::S { 1 } else { 0 }
 }
 
+/// An error of the media core for the log, without the network addresses and
+/// the SDP attributes (candidates, ICE passwords) it may quote.
+pub fn for_log(error: &impl std::fmt::Display) -> String {
+    let private = |word: &str| {
+        let word = word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != ':');
+        word.parse::<std::net::IpAddr>().is_ok()
+            || word.parse::<std::net::SocketAddr>().is_ok()
+            || format!("[{word}").parse::<std::net::SocketAddr>().is_ok()
+            || word.starts_with("a=")
+            || word.starts_with("candidate:")
+            || word.ends_with(".local")
+    };
+    error
+        .to_string()
+        .split_whitespace()
+        .map(|word| if private(word) { "…" } else { word }) // i18n-ok
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1857,7 +1955,7 @@ mod tests {
         let codecs = device_codecs();
         let soft = HardwareVideo::default();
         let pick = |allowed: Option<&[String]>, hardware| {
-            choose_video_codec(&codecs, allowed, hardware).cloned()
+            choose_video_codec(&codecs, allowed, hardware, VideoChoice::default()).cloned()
         };
         let all: Vec<String> = [VP8, H264, VP9, AV1].map(String::from).to_vec();
         assert_eq!(pick(Some(&all), soft).unwrap()["mimeType"], "video/VP8");
@@ -1873,6 +1971,59 @@ mod tests {
             "profile 0 only"
         );
         assert_eq!(pick(None, av1).unwrap()["mimeType"], "video/VP8");
+    }
+
+    #[test]
+    fn codec_follows_the_troubleshooting_settings() {
+        let codecs = device_codecs();
+        let gpu = HardwareVideo::from_codecs(&json!({
+            "h264": { "hardwareEncoder": true, "softwareEncoder": "x264enc" },
+            "av1": { "hardwareEncoder": true, "softwareEncoder": null },
+        }));
+        let gpu_only = HardwareVideo::from_codecs(&json!({
+            "h264": { "hardwareEncoder": true, "softwareEncoder": null },
+        }));
+        let pick = |allowed: &[&str], hardware, software, preferred| {
+            let allowed: Vec<String> = allowed.iter().map(ToString::to_string).collect();
+            let choice = VideoChoice {
+                software,
+                preferred,
+            };
+            mime(choose_video_codec(&codecs, Some(&allowed), hardware, choice).expect("a codec"))
+        };
+        use PreferredCodec::{Auto, Av1, H264 as Avc, Vp8};
+        let all = [VP8, H264, VP9, AV1];
+
+        assert_eq!(pick(&all, gpu, false, Auto), AV1);
+        assert_eq!(pick(&all, gpu, true, Auto), VP8, "as without a GPU");
+
+        assert_eq!(pick(&all, gpu, false, Vp8), VP8);
+        assert_eq!(pick(&all, gpu, true, Avc), H264);
+        assert_eq!(pick(&all, HardwareVideo::default(), false, Av1), AV1);
+
+        assert_eq!(pick(&[VP8, VP9], gpu, false, Avc), VP8, "not in this room");
+        assert_eq!(pick(&[VP8, H264], gpu, false, Av1), H264, "then automatic");
+
+        assert_eq!(pick(&all, gpu_only, false, Avc), H264);
+        assert_eq!(pick(&all, gpu_only, true, Avc), VP8, "no software encoder");
+        assert_eq!(pick(&[H264, AV1], gpu_only, true, Auto), AV1);
+        assert!(
+            !gpu_only
+                .for_choice(VideoChoice {
+                    software: true,
+                    preferred: Auto
+                })
+                .sends(Avc)
+        );
+        assert!(gpu_only.sends(Avc));
+    }
+
+    #[test]
+    fn an_unknown_codec_setting_is_automatic() {
+        for codec in PreferredCodec::ALL {
+            assert_eq!(PreferredCodec::parse(codec.as_str()), codec);
+        }
+        assert_eq!(PreferredCodec::parse("vp9"), PreferredCodec::Auto);
     }
 
     #[test]
@@ -3084,6 +3235,17 @@ mod tests {
         assert_eq!(
             screen_failed(" timeout "),
             "Screen capture could not be started (timeout)."
+        );
+    }
+
+    #[test]
+    fn a_logged_core_error_holds_no_address() {
+        let error = "Failed to parse: \"a=candidate:1 1 udp 2122 192.168.1.7 50000 typ host\" \
+            a=ice-pwd:secret c=IN IP6 fe80::1, 10.0.0.1:443 [2001:db8::1]:443 \
+            candidate:2 (0f1e.local). Invalid m-line 3";
+        assert_eq!(
+            for_log(&error),
+            "Failed to parse: … 1 udp 2122 … 50000 typ host\" … c=IN IP6 … … … … … Invalid m-line 3"
         );
     }
 }

@@ -168,6 +168,14 @@ crate::strings! {
         | "Input field borders don’t stand out enough.";
 }
 
+/// The file manager did not start for `folder`.
+pub fn open_folder_failed(folder: &str) -> String {
+    match get() {
+        Locale::De => format!("Der Ordner ließ sich nicht öffnen: {folder}"),
+        Locale::En => format!("The folder couldn’t be opened: {folder}"),
+    }
+}
+
 /// `submit.cooldown`: a form's submit button while a rate limit lasts.
 pub fn submit_cooldown(seconds: u64) -> String {
     match get() {

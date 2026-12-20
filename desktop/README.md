@@ -447,6 +447,12 @@ and the installed uninstaller (`authenticode.ps1 verify`).
     (`nvav1enc` from GStreamer 1.24, `vaav1enc`, `vaav1lpenc`; with
     `av1parse` from gst-plugins-bad), `GELABBER_AV1_ENCODER=<element>|none`
     (`av1enc` in CI). VP8/VP9 are libvpx's.
+  - "Video nur in Software kodieren" (Settings › Video › Fehlerbehebung)
+    calls `gm_set_software_video_encoding`. Encoders created after it skip
+    the hardware, also one named in a variable above: H264 runs on the
+    software element or Microsoft's software encoder, AV1 on libaom. Without
+    a software H264 encoder (`softwareEncoder` in `gm_video_codecs`) the app
+    sends no H264 then. Running encoders and the decoders stay as they are.
   - Linux decode: through GStreamer. H264: a hardware decoder
     (`nvh264dec`, `vah264dec`, `vaapih264dec`) behind libwebrtc's software
     fallback to a software element (`avdec_h264`, `openh264dec`), else the

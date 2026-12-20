@@ -906,7 +906,7 @@ async fn connect(http: Http) -> Result<Socket, Failure> {
     match tokio::time::timeout(Duration::from_secs(10), connect).await {
         Ok(Ok((socket, _))) => Ok(socket),
         Ok(Err(error)) => {
-            tracing::debug!(%error, "gateway connect failed");
+            tracing::debug!("gateway connect: {}", crate::http::ws_failure(&error));
             let failure = Failure::of(&error);
             if failure == Failure::Unauthenticated {
                 // The session ended (sign-out elsewhere): as a 401 on REST,

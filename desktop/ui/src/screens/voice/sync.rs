@@ -28,6 +28,7 @@ pub fn settings(p: &Prefs) -> CallSettings {
         keep_text_sharp: p.screen_mode == "sharp",
         economy_mode: p.economy_mode,
         video_upload_limit: p.video_upload_limit,
+        video: p.video,
         source_audio_app: p.source_audio_app.clone(),
         share_source_audio: p.source_audio_share != "off",
         call_sounds: p.call_sounds,

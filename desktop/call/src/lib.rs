@@ -125,6 +125,8 @@ pub struct Devices {
     pub input: Option<String>,
     pub output: Option<String>,
     pub camera: Option<String>,
+    /// The video encoders, once looked up.
+    pub encoders: Option<logic::HardwareVideo>,
 }
 
 /// The own camera for this client alone (GEL-170), shown under
@@ -457,6 +459,8 @@ pub struct CallSettings {
     pub economy_mode: bool,
     /// All videos together, bit/s; 0 = no limit.
     pub video_upload_limit: f64,
+    /// Encoder and codec of the next camera or Live.
+    pub video: logic::VideoChoice,
     /// The application whose sound a Live sends; "" = every one but this.
     pub source_audio_app: String,
     /// "Ton mitsenden".
@@ -499,6 +503,7 @@ impl Default for CallSettings {
             keep_text_sharp: false,
             economy_mode: false,
             video_upload_limit: 0.0,
+            video: logic::VideoChoice::default(),
             source_audio_app: String::new(),
             share_source_audio: true,
             call_sounds: true,
@@ -1327,10 +1332,22 @@ impl Call {
         self.inner.diagnostics.lock().clone()
     }
 
+    /// Whether a call left anything to export.
+    pub fn has_diagnostics(&self) -> bool {
+        let diagnostics = self.inner.diagnostics.lock();
+        !diagnostics.samples.is_empty() || !diagnostics.events.is_empty()
+    }
+
     /// Tests: a measurement as the call would take it.
     #[cfg(feature = "testing")]
     pub fn push_sample(&self, sample: diagnostics::Sample) {
         self.inner.diagnostics.lock().push(sample);
+    }
+
+    /// What the running call said of its room's codecs and the encoders.
+    #[cfg(feature = "testing")]
+    pub fn set_video_caps(&self, video: diagnostics::VideoCaps) {
+        self.inner.diagnostics.lock().video = Some(video);
     }
 
     /// The microphone test's state and meters.

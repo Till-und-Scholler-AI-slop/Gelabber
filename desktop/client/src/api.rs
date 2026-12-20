@@ -3408,7 +3408,8 @@ mod tests {
                 http.feedback_status().await.unwrap(),
                 FeedbackStatus {
                     enabled: true,
-                    unread: 2
+                    unread: 2,
+                    diagnostics: false
                 }
             );
             assert_eq!(http.feedback_list(0).await.unwrap().total, 21);
@@ -3429,6 +3430,7 @@ mod tests {
                     locale: "de".into(),
                     page: "/settings".into(),
                 },
+                diagnostics: None,
             };
             assert_eq!(http.create_feedback(&body).await.unwrap().id, id);
             let reply = http.reply_feedback(id, "Firefox.").await.unwrap();

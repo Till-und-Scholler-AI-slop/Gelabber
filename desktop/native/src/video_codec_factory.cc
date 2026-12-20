@@ -32,6 +32,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <memory>
 #include <optional>
@@ -42,6 +43,8 @@ namespace gelabber
 {
 	namespace
 	{
+		std::atomic<bool> softwareOnly{ false };
+
 		std::string Lower(std::string name)
 		{
 			std::transform(
@@ -155,6 +158,11 @@ namespace gelabber
 		// SimulcastEncoderAdapter, which hands a failing hardware encoder over
 		// to the software element. Windows: Media Foundation, for H264 the GPU's
 		// encoder else Microsoft's software one.
+		//
+		// With SetSoftwareVideoEncoding no encoder is created on hardware. The
+		// formats stay the same, as a running call has negotiated them; H264
+		// without a software encoder then gets no encoder, and the app offers
+		// it only where gm_video_codecs names one.
 		class EncoderFactory : public webrtc::VideoEncoderFactory
 		{
 		public:
@@ -204,7 +212,7 @@ namespace gelabber
 				{
 					auto support = software.QueryCodecSupport(format, scalabilityMode);
 					support.is_power_efficient =
-					  support.is_supported && av1Hardware && (!scalabilityMode || *scalabilityMode == "L1T1");
+					  support.is_supported && av1Hardware && !softwareOnly && (!scalabilityMode || *scalabilityMode == "L1T1");
 					return support;
 				}
 				if (name != "h264")
@@ -212,7 +220,7 @@ namespace gelabber
 				CodecSupport support;
 				support.is_supported = !h264.empty() && format.IsCodecInList(h264) &&
 				                       (!scalabilityMode || *scalabilityMode == "L1T1");
-				support.is_power_efficient = support.is_supported && h264Hardware;
+				support.is_power_efficient = support.is_supported && h264Hardware && !softwareOnly;
 				return support;
 			}
 
@@ -225,8 +233,15 @@ namespace gelabber
 					if (h264.empty())
 						return nullptr;
 	#if defined(WEBRTC_WIN)
-					return gelabber::CreateMfEncoder(gelabber::SystemCodec::kH264);
+					return gelabber::CreateMfEncoder(gelabber::SystemCodec::kH264, softwareOnly);
 	#elif defined(WEBRTC_LINUX)
+					// `fallback` is the software element behind a hardware one.
+					if (h264Hardware && softwareOnly)
+					{
+						if (!fallback)
+							return nullptr;
+						return std::make_unique<webrtc::SimulcastEncoderAdapter>(env, fallback.get(), nullptr, format);
+					}
 					return std::make_unique<webrtc::SimulcastEncoderAdapter>(
 					  env, primary.get(), fallback.get(), format);
 	#else
@@ -236,10 +251,10 @@ namespace gelabber
 				auto encoder = software.Create(env, format);
 				if (!encoder)
 					return nullptr;
-				if (name == "av1" && av1System)
+				if (name == "av1" && av1System && !softwareOnly)
 				{
 	#if defined(WEBRTC_WIN)
-					auto system = gelabber::CreateMfEncoder(gelabber::SystemCodec::kAv1);
+					auto system = gelabber::CreateMfEncoder(gelabber::SystemCodec::kAv1, false);
 	#elif defined(WEBRTC_LINUX)
 					auto system = gelabber::CreateGstEncoder(gelabber::SystemCodec::kAv1, av1Element);
 	#else
@@ -367,5 +382,10 @@ namespace gelabber
 	std::unique_ptr<webrtc::VideoDecoderFactory> CreateVideoDecoderFactory()
 	{
 		return std::make_unique<DecoderFactory>();
+	}
+
+	void SetSoftwareVideoEncoding(bool on)
+	{
+		softwareOnly = on;
 	}
 } // namespace gelabber
