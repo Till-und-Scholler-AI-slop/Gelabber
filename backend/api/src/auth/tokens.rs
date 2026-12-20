@@ -1,8 +1,10 @@
 //! Single-use tokens for mailed links (`account_tokens`, migration 0021).
 //!
 //! Same shape as session cookies: 256 random bits as hex in the link, only
-//! the SHA-256 at rest. Issuing a token replaces the account's earlier ones
-//! of the same purpose, so only the newest mail works; using one deletes it.
+//! the SHA-256 at rest. Using one deletes it. A confirmation or reset link
+//! ends the account's earlier ones of its purpose once the relay took its
+//! mail ([`handed_over`]), so a refused mail leaves the link already in the
+//! inbox working (GEL-689). A change link ends them when it is issued.
 //!
 //! [`Purpose::SignIn`] is no mailed link but the ticket between the two
 //! steps of a two-factor sign-in (GEL-258): the password or the provider was
@@ -55,12 +57,6 @@ impl Purpose {
             Self::SignIn => SIGN_IN_TTL,
         }
     }
-
-    /// Whether a new token ends the account's earlier ones. Two devices may
-    /// be between the two steps of a sign-in at once.
-    fn replaces_earlier(self) -> bool {
-        self != Self::SignIn
-    }
 }
 
 /// What a stored token is for: a [`Purpose`], or a move to another address,
@@ -86,16 +82,21 @@ impl Kind<'_> {
         }
     }
 
+    /// Whether a new token ends the account's earlier ones as it is stored.
+    /// An earlier change link may name a mistyped address. A mailed link
+    /// waits for its mail ([`handed_over`]); two devices may be between the
+    /// two steps of a sign-in at once.
     fn replaces_earlier(self) -> bool {
         match self {
-            Self::Plain(purpose) => purpose.replaces_earlier(),
+            Self::Plain(_) => false,
             Self::ChangeEmail { .. } => true,
         }
     }
 }
 
-/// Stores a fresh token for `user_id` and returns the raw value. Earlier
-/// tokens of a mailed purpose go, and with them every expired row.
+/// Stores a fresh token for `user_id` and returns the raw value, and deletes
+/// every expired row. A mailed one is settled with [`handed_over`] or
+/// [`discard`] once its mail was tried.
 pub async fn issue(db: &PgPool, user_id: Uuid, purpose: Purpose) -> Result<String, ApiError> {
     store(db, user_id, Kind::Plain(purpose)).await
 }
@@ -142,6 +143,29 @@ async fn store(db: &PgPool, user_id: Uuid, kind: Kind<'_>) -> Result<String, Api
     .await?;
     tx.commit().await?;
     Ok(raw)
+}
+
+/// The relay took the mail with `raw`: the account's links of its purpose
+/// issued before it end. A link deleted meanwhile ends none.
+pub async fn handed_over(db: &PgPool, raw: &str) -> Result<(), ApiError> {
+    sqlx::query(
+        "DELETE FROM account_tokens old USING account_tokens new \
+         WHERE new.token_hash = $1 AND old.user_id = new.user_id \
+           AND old.purpose = new.purpose AND old.created_at < new.created_at",
+    )
+    .bind(token::hash(raw))
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// The relay refused the mail with `raw`: nobody holds the link.
+pub async fn discard(db: &PgPool, raw: &str) -> Result<(), ApiError> {
+    sqlx::query("DELETE FROM account_tokens WHERE token_hash = $1")
+        .bind(token::hash(raw))
+        .execute(db)
+        .await?;
+    Ok(())
 }
 
 /// The account a live token belongs to, without using it up. Lets a reset

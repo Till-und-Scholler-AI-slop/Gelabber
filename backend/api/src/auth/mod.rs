@@ -605,11 +605,19 @@ fn send_mail(
             Err(err) => Err(err),
         };
         let sent = match mail {
-            Ok((mail, locale)) => mailer
-                .send(&email, &mail, locale)
-                .await
-                .map(|()| mail.kind())
-                .map_err(|err| (mail.kind(), err)),
+            Ok((mail, locale)) => {
+                let sent = mailer.send(&email, &mail, locale).await;
+                if let Mail::ConfirmEmail { token } | Mail::ResetPassword { token } = &mail {
+                    let settled = match sent {
+                        Ok(()) => tokens::handed_over(&state.db, token).await,
+                        Err(_) => tokens::discard(&state.db, token).await,
+                    };
+                    if let Err(err) = settled {
+                        warn!(%user_id, error = ?err, "account mail token not settled");
+                    }
+                }
+                sent.map(|()| mail.kind()).map_err(|err| (mail.kind(), err))
+            }
             Err(err) => Err(err),
         };
         match sent {
