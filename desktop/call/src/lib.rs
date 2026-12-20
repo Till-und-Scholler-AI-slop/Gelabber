@@ -1929,10 +1929,11 @@ mod tests {
         assert!(call.inner.gate_open(), "the delay still runs");
         assert_eq!(call.inner.player.played(), [PttOn, PttOff]);
 
-        let closed: [fn(&mut CallState); 4] = [
+        let closed: [fn(&mut CallState); 5] = [
             |s| s.muted = true,
             |s| s.deafened = true,
             |s| s.moderator_muted = true,
+            |s| s.test_muted = true,
             |s| s.mic = MicStatus::Unavailable,
         ];
         for close in closed {

@@ -2200,6 +2200,14 @@ describe("voice session", () => {
         { op: "sig", t: "m", s: "srv", c: "voice", on: true },
         { op: "sig", t: "m", s: "srv", c: "voice", on: false },
       ]);
+      // A running microphone test keeps the key closed and silent.
+      const heard = cues.length;
+      const endTest = muteForMicrophoneTest();
+      key("keydown");
+      expect(peers[0]?.audio?.enabled).toBe(false);
+      key("keyup");
+      endTest();
+      expect(cues).toHaveLength(heard);
       // Back to voice activity: the microphone sends again.
       useMediaSettings.getState().patch({ voiceInput: "activity" });
       expect(peers[0]?.audio?.enabled).toBe(true);

@@ -584,8 +584,8 @@ function settled(userId: string): boolean {
 
 /** The key's own cue, only where it opens or closes a microphone. */
 function soundPushToTalk(down: boolean): void {
-  const { muted, deafened, modMuted } = useVoice.getState();
-  if (muted || deafened || modMuted) return;
+  const { muted, deafened, modMuted, testMuted } = useVoice.getState();
+  if (muted || deafened || modMuted || testMuted) return;
   if (hasLiveTrack(voice.localStream, "audio"))
     playCallSound(down ? "pttOn" : "pttOff");
 }
