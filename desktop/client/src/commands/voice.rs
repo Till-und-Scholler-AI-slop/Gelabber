@@ -43,6 +43,7 @@ impl Client {
                 });
             }
             let me = this.with_state(|s| s.me().map(|u| u.id));
+            let announced = this.announced_mute(&current);
             this.write(|s| {
                 s.voice_self = VoiceSelf {
                     server: Some(server),
@@ -60,7 +61,7 @@ impl Client {
                         u: Some(me),
                         k: None,
                         on: None,
-                        m: Some(current.muted),
+                        m: Some(announced),
                         d: Some(current.deafened),
                         snap: None,
                         replay: false,
@@ -145,7 +146,7 @@ impl Client {
             x: take_over && t == SigKind::J,
         };
         self.send_frame(sig(SigKind::J, None));
-        if me.muted {
+        if self.announced_mute(&me) {
             self.send_frame(sig(SigKind::M, Some(true)));
         }
         if me.deafened {
@@ -211,30 +212,7 @@ impl Client {
                 s.voice_self.muted = muted;
                 s.voice_self.deafened = deafened;
             });
-            if let (Some(s), Some(c)) = (current.server, current.channel) {
-                if current.muted != muted {
-                    this.send_frame(ClientFrame::Sig {
-                        t: SigKind::M,
-                        s,
-                        c,
-                        k: None,
-                        on: Some(muted),
-                        o: None,
-                        x: false,
-                    });
-                }
-                if current.deafened != deafened {
-                    this.send_frame(ClientFrame::Sig {
-                        t: SigKind::D,
-                        s,
-                        c,
-                        k: None,
-                        on: Some(deafened),
-                        o: None,
-                        x: false,
-                    });
-                }
-            }
+            this.send_flags(&current);
         });
     }
 
@@ -258,28 +236,54 @@ impl Client {
                 s.voice_self.deafened = deafened;
                 s.voice_self.muted = muted;
             });
-            if let (Some(s), Some(c)) = (current.server, current.channel) {
-                if current.muted != muted {
-                    this.send_frame(ClientFrame::Sig {
-                        t: SigKind::M,
-                        s,
-                        c,
-                        k: None,
-                        on: Some(muted),
-                        o: None,
-                        x: false,
-                    });
-                }
-                this.send_frame(ClientFrame::Sig {
-                    t: SigKind::D,
-                    s,
-                    c,
-                    k: None,
-                    on: Some(deafened),
-                    o: None,
-                    x: false,
-                });
+            this.send_flags(&current);
+        });
+    }
+
+    /// The microphone test holds my seat muted for the others, or lets it
+    /// go (GEL-170). My own choice stays as it is, and holds again after.
+    pub fn set_voice_test_muted(&self, on: bool) {
+        self.voice_queue(move |this| {
+            let seat = this.with_state(|s| s.voice_self);
+            let before = this.announced_mute(&seat);
+            this.inner.local.lock().test_muted = on;
+            let after = this.announced_mute(&seat);
+            if before != after {
+                this.send_flag(&seat, SigKind::M, after);
             }
+        });
+    }
+
+    /// The mute the others are told: my choice, or the microphone test's.
+    fn announced_mute(&self, seat: &VoiceSelf) -> bool {
+        seat.muted || self.inner.local.lock().test_muted
+    }
+
+    /// Tells the gateway which of my seat's flags changed since `before`.
+    fn send_flags(&self, before: &VoiceSelf) {
+        let now = self.with_state(|s| s.voice_self);
+        let muted = self.announced_mute(&now);
+        if self.announced_mute(before) != muted {
+            self.send_flag(&now, SigKind::M, muted);
+        }
+        if before.deafened != now.deafened {
+            self.send_flag(&now, SigKind::D, now.deafened);
+        }
+    }
+
+    /// Nothing without a seat.
+    fn send_flag(&self, seat: &VoiceSelf, t: SigKind, on: bool) {
+        let (Some(s), Some(c)) = (seat.server, seat.channel) else {
+            return;
+        };
+        self.send_frame(ClientFrame::Sig {
+            t,
+            s,
+            c,
+            k: None,
+            on: Some(on),
+            o: None,
+            x: false,
         });
     }
 

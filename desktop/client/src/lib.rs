@@ -81,6 +81,8 @@ struct Local {
     /// The focus claim last handed to the gateway (GEL-125).
     claimed: Option<gateway::FocusClaim>,
     muted_before_deafen: bool,
+    /// The microphone test holds my seat muted ([`Client::set_voice_test_muted`]).
+    test_muted: bool,
     /// When the oldest event of a pending unread refresh arrived.
     unread_since: Option<Instant>,
 }

@@ -198,7 +198,7 @@ pub fn occupants(
         if here {
             let own = VoiceOccupant {
                 channel_id: channel,
-                muted: call.muted,
+                muted: call.muted || call.test_muted,
                 deafened: call.deafened,
                 moderator_muted: call.moderator_muted,
                 moderator_deafened: call.moderator_deafened,

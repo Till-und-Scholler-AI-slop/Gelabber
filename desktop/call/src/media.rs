@@ -9,6 +9,7 @@
 //! transport's lock would stay held; a consumer gets its video sink before
 //! it is resumed (`consumerReady`), so its first key frame is not lost.
 
+mod camera_preview;
 mod voice;
 
 use std::collections::{HashMap, HashSet};
@@ -30,6 +31,7 @@ use crate::{
     MicStatus, MicTestPhase, Participant, Sound, VideoKey, VideoRequest,
 };
 
+pub(crate) use camera_preview::set as preview_camera;
 pub(crate) use voice::{EngineMicrophone, opus_decoder};
 
 /// What a sink gets until a tile says how large it draws.
@@ -63,6 +65,7 @@ pub(crate) struct Media {
     /// AV1 decodes smoothly here; asked once (it scans GStreamer).
     av1_decoding: OnceLock<bool>,
     hardware: OnceLock<logic::HardwareVideo>,
+    preview: camera_preview::Preview,
     /// Who has the microphone run without a call.
     monitoring: Mutex<HashSet<MonitorUser>>,
 }
@@ -216,9 +219,7 @@ pub(crate) fn join(
             pre_deafen_muted,
             moderator_muted: moderated.0,
             moderator_deafened: moderated.1,
-            devices: std::mem::take(&mut s.devices),
-            push_to_talk_open: s.push_to_talk_open,
-            ..CallState::default()
+            ..s.without_call()
         }
     });
     // The gateway seat first, in socket order before any media work. One
@@ -274,11 +275,7 @@ pub(crate) fn end(inner: &Arc<Inner>, leave_seat: bool) {
     }
     inner.drop_frames();
     inner.write(|s| {
-        *s = CallState {
-            devices: std::mem::take(&mut s.devices),
-            push_to_talk_open: s.push_to_talk_open,
-            ..CallState::default()
-        }
+        *s = s.without_call();
     });
 }
 
@@ -355,9 +352,18 @@ pub(crate) fn set_deafened(inner: &Arc<Inner>, deafened: bool) {
     session.publish_participants();
 }
 
+/// The microphone test muted the call, or gave its mute back (GEL-170).
+pub(crate) fn own_mute_changed(inner: &Inner) {
+    let Some(session) = inner.media.current() else {
+        return;
+    };
+    apply_local_audio(inner);
+    session.publish_participants();
+}
+
 /// Microphone on or off as mute, deafen and push-to-talk say
 /// (`applyLocalAudio`), and every playback volume.
-pub(crate) fn apply_local_audio(inner: &Arc<Inner>) {
+pub(crate) fn apply_local_audio(inner: &Inner) {
     if let Some(session) = inner.media.current() {
         session.apply_local_audio();
         session.apply_volumes();
@@ -389,7 +395,8 @@ pub(crate) fn set_camera(inner: &Arc<Inner>, on: bool) {
     }
     if on {
         inner.write(|s| s.camera = true);
-        spawn(inner, async move { session.start_camera().await });
+        let opened = camera_preview::take(inner);
+        spawn(inner, async move { session.start_camera(opened).await });
     } else {
         spawn(inner, async move { session.stop_video(Kind::V).await });
     }
@@ -737,7 +744,14 @@ pub(crate) fn start_mic_test(inner: &Arc<Inner>, turn: u64) {
                 select_input(&engine, &chosen)
             };
             Some(input.and_then(|input| {
-                monitor(&inner.media, &engine, MonitorUser::Test, Some(&options))
+                let tape = inner.mic_tape.clone();
+                let sink: core::TestSink =
+                    Box::new(move |input, processed| tape.lock().add(input, processed));
+                engine
+                    .set_test_sink(Some(sink))
+                    .and_then(|()| {
+                        monitor(&inner.media, &engine, MonitorUser::Test, Some(&options))
+                    })
                     .map(|()| (engine, input))
                     .map_err(|e| e.to_string())
             }))
@@ -772,6 +786,9 @@ pub(crate) fn start_mic_test(inner: &Arc<Inner>, turn: u64) {
                 fail(&inner, logic::mic_test_no_levels());
                 return end_mic_test(inner, engine).await;
             };
+            if inner.mic_tape.lock().is_full() {
+                inner.finish_mic_recording();
+            }
             let now = Instant::now();
             let count = levels["blocks"].as_u64();
             if count != blocks {
@@ -823,6 +840,9 @@ pub(crate) fn simulate_media_loss(inner: &Arc<Inner>) -> bool {
 }
 
 pub(crate) fn apply_request(inner: &Arc<Inner>, key: VideoKey, request: VideoRequest) {
+    if key == VideoKey::CAMERA_PREVIEW {
+        return camera_preview::apply_request(inner, request);
+    }
     if let Some(session) = inner.media.current() {
         session.apply_request(key, request);
     }
@@ -877,6 +897,11 @@ pub(crate) fn settings_changed(inner: &Arc<Inner>, previous: &CallSettings, next
             });
         }
         inner.write(|s| s.devices.camera = Some(next.camera.clone()));
+        let camera_changed =
+            previous.camera != next.camera || previous.camera_profile != next.camera_profile;
+        if camera_changed {
+            camera_preview::settings_changed(&inner);
+        }
         let Some(session) = inner.media.current() else {
             return;
         };
@@ -888,10 +913,8 @@ pub(crate) fn settings_changed(inner: &Arc<Inner>, previous: &CallSettings, next
         if recapture {
             session.restart_microphone().await;
         }
-        let camera_changed =
-            previous.camera != next.camera || previous.camera_profile != next.camera_profile;
         if camera_changed && inner.read(|s| s.camera) {
-            session.start_camera().await;
+            session.start_camera(None).await;
         }
         let limits_changed = previous.video_upload_limit != next.video_upload_limit
             || previous.economy_mode != next.economy_mode
@@ -1705,7 +1728,8 @@ impl Session {
         }
     }
 
-    async fn start_camera(self: &Arc<Self>) {
+    /// `opened`: the capture the preview ran, in place of a new one.
+    async fn start_camera(self: &Arc<Self>, opened: Option<core::Source>) {
         let Some(inner) = self.inner() else { return };
         let Some(engine) = self.engine() else { return };
         let settings = inner.settings();
@@ -1715,29 +1739,16 @@ impl Session {
             st.camera_turn += 1;
             st.camera_turn
         };
-        let fake = self.fake || settings.camera == "test-pattern";
+        let fake = self.fake;
         let device = settings.camera.clone();
         let open = || {
             let (engine, device) = (engine.clone(), device.clone());
-            blocking(move || {
-                if fake {
-                    return core::Source::test_pattern(&engine, size.width, size.height, size.fps);
-                }
-                let options = json!({
-                    "width": size.width, "height": size.height, "fps": size.fps, "device": device,
-                });
-                core::Source::camera(&engine, &options).or_else(|e| {
-                    if device.is_empty() {
-                        return Err(e);
-                    }
-                    let fallback = json!({
-                        "width": size.width, "height": size.height, "fps": size.fps, "device": "",
-                    });
-                    core::Source::camera(&engine, &fallback)
-                })
-            })
+            blocking(move || capture_camera(&engine, &device, size, fake))
         };
-        let mut captured = open().await;
+        let mut captured = match opened {
+            Some(source) => Some(Ok(source)),
+            None => open().await,
+        };
         // A running camera may hold the device (V4L2 opens it once): it lets
         // go, and the new capture is tried once more.
         let mut released = None;
@@ -2288,8 +2299,7 @@ impl Session {
         // Read and set as one step: push-to-talk calls this on the UI
         // thread, a replaced microphone on the runtime.
         let _gating = self.gating.lock();
-        // A moderator's mute closes it whatever the person chose (GEL-145).
-        let (muted, deafened) = inner.read(|s| (s.muted || s.moderator_muted, s.deafened));
+        let (muted, deafened) = inner.read(|s| (s.mic_muted(), s.deafened));
         let switches = logic::mic_switches(muted, deafened, inner.gate_open());
         // A microphone being replaced may still be the one sending.
         let mics: Vec<core::Source> = {
@@ -2651,15 +2661,8 @@ impl Session {
                 })
                 .unwrap_or_default()
         });
-        let (own_muted, own_deafened, own_camera, own_live, own_live_audio) = inner.read(|s| {
-            (
-                s.muted || s.moderator_muted,
-                s.deafened,
-                s.camera,
-                s.live,
-                s.live_audio,
-            )
-        });
+        let (own_muted, own_deafened, own_camera, own_live, own_live_audio) =
+            inner.read(|s| (s.mic_muted(), s.deafened, s.camera, s.live, s.live_audio));
         let st = self.st.lock();
         let mut people: Vec<Participant> = Vec::new();
         let mut others: Vec<(Uuid, bool, bool)> =
@@ -2908,10 +2911,8 @@ impl Session {
         inner.write(|s| {
             *s = CallState {
                 status: CallStatus::Failed(message.clone()),
-                devices: std::mem::take(&mut s.devices),
-                push_to_talk_open: s.push_to_talk_open,
                 lost_call: lost,
-                ..CallState::default()
+                ..s.without_call()
             }
         });
         sync_push_to_talk(&inner);
@@ -3003,7 +3004,7 @@ impl Session {
         let Some(inner) = self.inner() else { return };
         let Some(engine) = self.engine() else { return };
         let now = Instant::now();
-        let (muted, deafened) = inner.read(|s| (s.muted || s.moderator_muted, s.deafened));
+        let (muted, deafened) = inner.read(|s| (s.mic_muted(), s.deafened));
         let mut levels: Vec<(Uuid, f64)> = Vec::new();
         // The capture's level in dB (`logic::input_db`), for the notice of a
         // microphone that sends no sound; `None` while nothing measures it.
@@ -3236,6 +3237,26 @@ fn limits(request: VideoRequest) -> core::VideoSinkLimits {
         max_height: request.height,
         max_fps: request.fps,
     }
+}
+
+/// The chosen camera, or the system's when that one does not open; the
+/// test pattern in its place for fake media. Blocking.
+fn capture_camera(
+    engine: &core::Engine,
+    device: &str,
+    size: logic::StreamProfile,
+    fake: bool,
+) -> Result<core::Source, core::Error> {
+    if fake || device == "test-pattern" {
+        return core::Source::test_pattern(engine, size.width, size.height, size.fps);
+    }
+    let open = |device: &str| {
+        let options = json!({
+            "width": size.width, "height": size.height, "fps": size.fps, "device": device,
+        });
+        core::Source::camera(engine, &options)
+    };
+    open(device).or_else(|e| if device.is_empty() { Err(e) } else { open("") })
 }
 
 /// Copies each picture into the call's newest frame of `key`, while
@@ -4011,7 +4032,7 @@ impl Seat {
         let Some(inner) = self.session.upgrade().and_then(|s| s.inner()) else {
             return;
         };
-        let (muted, deafened) = inner.read(|s| (s.muted || s.moderator_muted, s.deafened));
+        let (muted, deafened) = inner.read(|s| (s.mic_muted(), s.deafened));
         let paused = logic::mic_switches(muted, deafened, true).paused;
         self.set_paused(Kind::A, paused).await;
     }

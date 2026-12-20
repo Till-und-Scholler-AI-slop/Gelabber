@@ -5,13 +5,14 @@
 //! native media core reports devices.
 
 use egui::{Color32, Id, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Widget, pos2, vec2};
-use gelabber_call::{Sound, SoundGroup, SoundGroups};
+use gelabber_call::{MicTestUse, Sound, SoundGroup, SoundGroups};
 use gelabber_i18n::{Locale, Text, settings as texts, voice_settings as voice_texts};
 
 use super::controls;
 use super::prefs::{self, Prefs};
 use crate::app::AppCtx;
 use crate::icons::Icon;
+use crate::screens::voice::camera_preview;
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
 use crate::widgets::{Button, Switch, eased};
@@ -215,7 +216,8 @@ fn setting_row(ui: &mut Ui, label: &str, last: bool, content: impl FnOnce(&mut U
     let c = &theme.c;
     let top = ui.cursor().min;
     let width = ui.available_width();
-    controls::paint(ui, pos2(top.x, top.y + 12.0 + 8.0), label, text::UI, c.text);
+    let name = Block::wrapped(ui, label, text::UI, c.text, LABEL_W);
+    name.paint(ui.painter(), pos2(top.x, top.y + 12.0 + 8.0));
     let control = Rect::from_min_size(
         pos2(top.x + LABEL_W + COL_GAP, top.y + 12.0),
         vec2(width - LABEL_W - COL_GAP, f32::INFINITY),
@@ -227,7 +229,7 @@ fn setting_row(ui: &mut Ui, label: &str, last: bool, content: impl FnOnce(&mut U
     );
     child.spacing_mut().item_spacing = egui::Vec2::ZERO;
     content(&mut child);
-    let h = child.min_rect().height().max(25.5);
+    let h = child.min_rect().height().max(8.0 + name.height());
     let bottom = top.y + 12.0 + h + 12.0;
     if !last {
         crate::widgets::rule_h(ui.painter(), c.border, top.x..=top.x + width, bottom);
@@ -588,7 +590,7 @@ fn input_sensitivity(ui: &mut Ui, app: &mut AppCtx, p: &mut Prefs) {
                 if checking {
                     app.call.stop_mic_test();
                 } else {
-                    app.call.start_mic_test();
+                    app.call.start_mic_test(MicTestUse::LevelCheck);
                     crate::screens::voice::dialogs::keep_level_check(ui.ctx());
                 }
             }
@@ -645,7 +647,7 @@ pub fn audio(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             // Next to the microphone, in view when the dialog opens.
             gap(ui);
             if button(ui, texts::media_input_test_microphone(), false, false) {
-                crate::screens::voice::dialogs::open_mic_test(ui.ctx());
+                crate::screens::voice::dialogs::open_mic_test(ui.ctx(), app.call);
             }
         });
         let gain_scale = [pct(0.0), pct(1.0), pct(2.0)];
@@ -1464,6 +1466,15 @@ pub fn video(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             ) {
                 app.call.set_camera_device(chosen(&p.video_input_id));
             }
+        });
+        if app.call.with_state(camera_preview::available) {
+            setting_row(ui, texts::media_camera_preview(), false, |ui| {
+                camera_preview::in_settings(ui, app);
+            });
+        }
+        setting_row(ui, texts::media_camera_ask_first(), false, |ui| {
+            let why = texts::media_camera_ask_first_hint();
+            switch_line(ui, "camera-preview", why, &mut p.camera_preview, false);
         });
         setting_row(ui, texts::media_quality_label(), true, |ui| {
             profile_fields(ui, "camera-stream-profile", &mut p.camera_profile, false);

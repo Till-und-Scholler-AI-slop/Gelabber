@@ -1,21 +1,23 @@
 //! The voice dialogs, drawn once per frame by the shell: "Mikrofon testen"
-//! (voice/MicrophoneTest.tsx, the desktop branch of
-//! voice/native/microphoneTest.ts: meters, no recordings), opened from the
-//! room and the settings, and the questions before a join
-//! (voice/joinChannel.ts): while someone blocked is in the channel
-//! (GEL-155), and while the account sits in a call on another device
-//! (GEL-304). The call's settings are a page: Settings → Audio and Video
-//! (#570, [`crate::screens::settings::open_media`]).
+//! (voice/MicrophoneTest.tsx), opened from the room and the settings, the
+//! own picture before the camera goes on (GEL-170, [`camera_preview`]), and
+//! the questions before a join (voice/joinChannel.ts): while someone blocked
+//! is in the channel (GEL-155), and while the account sits in a call on
+//! another device (GEL-304). The call's settings are a page: Settings →
+//! Audio and Video (#570, [`crate::screens::settings::open_media`]).
 
 use egui::{Color32, Id, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
-use gelabber_call::{MicTest, MicTestPhase};
+use gelabber_call::{Call, CallStatus, MicTest, MicTestPhase, MicTestUse};
 use gelabber_i18n::{common, voice, voice_settings as texts};
 use std::collections::HashSet;
 use uuid::Uuid;
 
+use super::camera_preview;
 use super::session::{self, Join};
 use crate::app::AppCtx;
 use crate::icons::{self, Icon};
+use crate::platform::inhibit;
+use crate::screens::chat::player;
 use crate::screens::settings::{controls, media, prefs};
 use crate::screens::shell::overlays::confirm::{self, Answer};
 use crate::text::{self, Block};
@@ -54,8 +56,12 @@ fn with<R>(ctx: &egui::Context, f: impl FnOnce(&mut Open) -> R) -> R {
     ctx.data_mut(|d| f(d.get_temp_mut_or_default::<Open>(id())))
 }
 
-/// "Mikrofon testen", over whatever is open.
-pub fn open_mic_test(ctx: &egui::Context) {
+/// "Mikrofon testen", over whatever is open. A level check does not go on
+/// as the test: it mutes nobody.
+pub fn open_mic_test(ctx: &egui::Context, call: &Call) {
+    if call.mic_test().phase != MicTestPhase::Idle {
+        call.stop_mic_test();
+    }
     with(ctx, |o| {
         o.mic_test = true;
         o.stopped = false;
@@ -99,7 +105,7 @@ fn level_check(ctx: &egui::Context) -> bool {
 
 /// A voice dialog is open (the room's keys keep off then).
 pub fn open(ctx: &egui::Context) -> bool {
-    with(ctx, |o| o.mic_test || o.join.is_some())
+    with(ctx, |o| o.mic_test || o.join.is_some()) || camera_preview::asking(ctx)
 }
 
 /// The open dialog, and a way to the call's settings asked for this frame.
@@ -108,6 +114,12 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     super::window::show(&ctx, app.call);
     crate::screens::settings::follow_media_link(&ctx, app);
     join_question(&ctx, app);
+    let in_tray = inhibit::is_in_tray(&ctx);
+    camera_preview::show(&ctx, app, in_tray);
+    if in_tray {
+        // Nobody sees in the tray that the test mutes the call.
+        with(&ctx, |o| (o.mic_test, o.stopped) = (false, false));
+    }
     if with(&ctx, |o| o.mic_test) {
         mic_test_dialog(ui, app);
     } else if app.call.mic_test().phase != MicTestPhase::Idle && !level_check(&ctx) {
@@ -203,6 +215,9 @@ fn mic_test_dialog(ui: &mut Ui, app: &mut AppCtx) {
             .flatten()
     };
     let retry = mismatch(&p.processing_mode).is_some_and(|m| m.retry());
+    let in_call = app
+        .call
+        .with_state(|s| matches!(s.status, CallStatus::Connected | CallStatus::Reconnecting));
     let mut action: Option<bool> = None;
     let mut close = false;
     // Opened from the settings, the settings page's form look reaches it.
@@ -217,9 +232,20 @@ fn mic_test_dialog(ui: &mut Ui, app: &mut AppCtx) {
             let (r, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
             icons::paint(ui.painter(), Icon::Mic, r.min, 36.0, c.accent_text);
             ui.add_space(14.0);
-            // The native test only meters: nothing is recorded (no A/B clips).
-            controls::paragraph(ui, texts::mic_test_local_only(), text::BODY, c.muted, width);
+            controls::paragraph(ui, texts::mic_test_local(), text::BODY, c.muted, width);
             ui.add_space(14.0);
+            if in_call {
+                controls::read_paragraph(
+                    ui,
+                    "gelabber-mic-test-muted",
+                    egui::Role::Label,
+                    texts::mic_test_muted_in_call(),
+                    text::BODY,
+                    c.muted,
+                    width,
+                );
+                ui.add_space(14.0);
+            }
             // A microphone that delivers nothing says so under the level it
             // explains, as in a call; the line under the filters keeps
             // saying which one runs (GEL-515).
@@ -354,9 +380,15 @@ fn mic_test_dialog(ui: &mut Ui, app: &mut AppCtx) {
             };
             // A status, as the web's `<p role="status">`: it says which
             // filter runs and how the test goes.
-            let line = controls::paragraph(ui, &message, text::BODY, c.text, width);
-            let status = ui.interact(line, Id::unique("gelabber-mic-test-status"), Sense::hover());
-            crate::widgets::announce(&status, egui::Role::Status, &message);
+            controls::read_paragraph(
+                ui,
+                "gelabber-mic-test-status",
+                egui::Role::Status,
+                &message,
+                text::BODY,
+                c.text,
+                width,
+            );
             if mismatch.is_some_and(|m| m.retry()) {
                 ui.add_space(8.0);
                 let label = common::try_again();
@@ -371,34 +403,61 @@ fn mic_test_dialog(ui: &mut Ui, app: &mut AppCtx) {
                 controls::paragraph(ui, texts::mic_test_clipping(), text::BODY, c.text, width);
             }
             ui.add_space(14.0);
-            let top = ui.cursor().min;
+            // The buttons go on in a second row where they do not fit.
+            let left = ui.cursor().min.x;
+            let mut at = ui.cursor().min;
+            let mut place = |ui: &Ui, label: &str| {
+                let w = Block::single(ui, label, text::UI.weight(600.0), c.text).width() + 34.0;
+                if at.x > left && at.x + w > left + width {
+                    at = pos2(left, at.y + 36.0 + 8.0);
+                }
+                let rect = Rect::from_min_size(at, vec2(w, 36.0));
+                at.x += w + 8.0;
+                rect
+            };
             let primary = if running {
                 texts::mic_test_stop()
             } else {
                 texts::mic_test_start()
             };
-            let pw = Block::single(ui, primary, text::UI.weight(600.0), c.text).width() + 34.0;
-            let start = Rect::from_min_size(top, vec2(pw, 36.0));
             let button = if running {
                 Button::new(primary)
             } else {
                 Button::new(primary).primary()
             };
+            let start = place(ui, primary);
             if ui.put(start, button).clicked() {
                 action = Some(!running);
             }
-            let cw =
-                Block::single(ui, common::close(), text::UI.weight(600.0), c.text).width() + 34.0;
-            let close_rect = Rect::from_min_size(pos2(start.right() + 8.0, top.y), vec2(cw, 36.0));
+            if test.phase == MicTestPhase::Active {
+                let label = if test.recording {
+                    texts::mic_test_stop_recording()
+                } else {
+                    texts::mic_test_start_recording()
+                };
+                let record = place(ui, label);
+                if ui.put(record, Button::new(label)).clicked() {
+                    if test.recording {
+                        app.call.finish_mic_recording();
+                    } else {
+                        app.call.record_mic_test();
+                    }
+                }
+            }
             let ghost = Button::new(common::close()).ghost();
             let ghost = if framed {
                 ghost.text_color(c.accent_text)
             } else {
                 ghost
             };
+            let close_rect = place(ui, common::close());
             if ui.put(close_rect, ghost).clicked() {
                 close = true;
             }
+            recordings(ui, app.call, &test, width);
+            ui.add_space(14.0);
+            let note = texts::mic_test_switch_note();
+            controls::paragraph(ui, note, text::BODY, c.muted, width);
         },
         None,
     );
@@ -410,7 +469,7 @@ fn mic_test_dialog(ui: &mut Ui, app: &mut AppCtx) {
     }
     match action {
         Some(true) => {
-            app.call.start_mic_test();
+            app.call.start_mic_test(MicTestUse::Dialog);
             with(&ctx, |o| o.stopped = false);
         }
         Some(false) => {
@@ -428,6 +487,42 @@ fn mic_test_dialog(ui: &mut Ui, app: &mut AppCtx) {
     }
 }
 
+/// That a recording runs, or the last one before and after the processing,
+/// to play and to delete (`ComparisonClips`).
+fn recordings(ui: &mut Ui, call: &Call, test: &MicTest, width: f32) {
+    let c = Theme::of(ui.ctx()).c;
+    if test.recording {
+        ui.add_space(14.0);
+        controls::read_paragraph(
+            ui,
+            "gelabber-mic-test-recording",
+            egui::Role::Status,
+            texts::mic_test_recording(),
+            text::BODY,
+            c.text,
+            width,
+        );
+    }
+    let Some(clips) = test.clips else { return };
+    for (name, id) in [
+        (texts::mic_test_raw_clip(), clips.input),
+        (texts::mic_test_processed(), clips.processed),
+    ] {
+        ui.add_space(14.0);
+        controls::paragraph(ui, name, text::BODY, c.text, width);
+        ui.add_space(4.0);
+        let (row, _) = ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
+        player::mic_clip(ui, call, row, id, name, clips.length);
+    }
+    ui.add_space(10.0);
+    let label = texts::mic_test_delete_clips();
+    let w = Block::single(ui, label, text::UI.weight(600.0), c.text).width() + 26.0;
+    let delete = Rect::from_min_size(ui.cursor().min, vec2(w, 32.0));
+    if ui.put(delete, Button::new(label).small().ghost()).clicked() {
+        call.delete_mic_clips();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -436,7 +531,8 @@ mod tests {
     fn the_mic_test_opens_by_its_state() {
         let ctx = egui::Context::default();
         assert!(!open(&ctx));
-        open_mic_test(&ctx);
+        let call = Call::new(gelabber_client::Client::new("http://127.0.0.1:9").unwrap());
+        open_mic_test(&ctx, &call);
         assert!(open(&ctx));
         assert!(with(&ctx, |o| o.mic_test));
     }

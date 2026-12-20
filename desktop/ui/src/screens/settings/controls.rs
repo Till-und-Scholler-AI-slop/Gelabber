@@ -42,6 +42,21 @@ pub fn paragraph(ui: &mut Ui, s: &str, style: TextStyle, color: Color32, width: 
     rect
 }
 
+/// [`paragraph`] that screen readers read out, as `role` says.
+pub fn read_paragraph(
+    ui: &mut Ui,
+    id: &'static str,
+    role: egui::Role,
+    s: &str,
+    style: TextStyle,
+    color: Color32,
+    width: f32,
+) {
+    let rect = paragraph(ui, s, style, color, width);
+    let line = ui.interact(rect, Id::unique(id), Sense::hover());
+    crate::widgets::announce(&line, role, s);
+}
+
 /// `.settings-hint`: 12px/1.5 muted.
 pub const HINT: TextStyle = text::META.line_height(1.5);
 

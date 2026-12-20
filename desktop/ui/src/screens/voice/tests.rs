@@ -304,3 +304,8 @@ mod live;
 #[cfg(all(feature = "media", target_os = "linux"))]
 #[path = "tests_no_audio.rs"]
 mod no_audio;
+
+// Before others hear and see one: the microphone test and the camera's
+// preview (GEL-170).
+#[path = "tests_before_air.rs"]
+mod before_air;

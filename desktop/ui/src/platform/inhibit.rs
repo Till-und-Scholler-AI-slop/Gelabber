@@ -117,12 +117,16 @@ pub fn in_tray(ctx: &Context, hidden: bool) {
     ctx.data_mut(|d| d.insert_temp(tray_id(), hidden));
 }
 
+/// Whether the main window is hidden in the tray.
+pub fn is_in_tray(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(tray_id())).unwrap_or(false)
+}
+
 /// Whether this pass's window is on screen. A pass also runs for the main
 /// window in the tray, and for a minimised or covered one whose video
 /// window is on screen.
 fn window_shown(ctx: &Context) -> bool {
-    let in_tray = ctx.viewport_id() == ViewportId::ROOT
-        && ctx.data(|d| d.get_temp::<bool>(tray_id())).unwrap_or(false);
+    let in_tray = ctx.viewport_id() == ViewportId::ROOT && is_in_tray(ctx);
     !in_tray && ctx.input(|i| i.viewport().visible()) != Some(false)
 }
 

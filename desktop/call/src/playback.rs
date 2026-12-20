@@ -285,6 +285,16 @@ impl Player {
         self.0.state.lock().pause();
     }
 
+    /// Lets go of `id`: its sound stops, its bytes and its place go.
+    pub(crate) fn forget(&self, id: Uuid) {
+        let mut state = self.0.state.lock();
+        if state.current.as_ref().is_some_and(|(c, _)| *c == id) {
+            state.run = None;
+            state.current = None;
+        }
+        state.begun.remove(&id);
+    }
+
     /// Stops the sound and forgets where everything stood.
     pub(crate) fn stop(&self) {
         let mut state = self.0.state.lock();

@@ -5,6 +5,7 @@
 //! sends the call's commands.
 
 pub mod call_bar;
+pub mod camera_preview;
 pub mod chat;
 pub mod chips;
 pub mod diagnostics;

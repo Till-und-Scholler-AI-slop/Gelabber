@@ -107,6 +107,9 @@ pub struct Prefs {
     pub audio_input_id: String,
     pub audio_output_id: String,
     pub video_input_id: String,
+    /// "Vorschau vor dem Einschalten" (GEL-170): the camera button shows the
+    /// own picture first.
+    pub camera_preview: bool,
     pub echo_cancellation: bool,
     pub noise_suppression: bool,
     pub auto_gain_control: bool,
@@ -206,6 +209,7 @@ impl Default for Prefs {
             audio_input_id: String::new(),
             audio_output_id: String::new(),
             video_input_id: String::new(),
+            camera_preview: true,
             echo_cancellation: true,
             noise_suppression: true,
             auto_gain_control: true,
@@ -365,6 +369,7 @@ impl Prefs {
             live_float_corner: s("liveFloatCorner", &d.live_float_corner),
             live_float_size: s("liveFloatSize", &d.live_float_size),
             live_float: b("liveFloat", d.live_float),
+            camera_preview: b("cameraPreview", d.camera_preview),
             theme: v
                 .get("theme")
                 .and_then(|t| serde_json::from_value(t.clone()).ok()),
@@ -453,6 +458,7 @@ impl Prefs {
         put("liveFloatCorner", json!(self.live_float_corner));
         put("liveFloatSize", json!(self.live_float_size));
         put("liveFloat", json!(self.live_float));
+        put("cameraPreview", json!(self.camera_preview));
         put("trustedDomains", json!(self.trusted_domains));
         put("signOutUnasked", json!(self.sign_out_unasked));
         put(
@@ -622,6 +628,7 @@ mod tests {
             live_float_corner: "top-left".into(),
             live_float_size: "large".into(),
             live_float: false,
+            camera_preview: false,
             voice_chat_preview: false,
             locale: Some(gelabber_i18n::Locale::En),
             whats_new_seen: Some("0.17.0".into()),
@@ -659,6 +666,7 @@ mod tests {
         assert!(!partial.open_conversation_sound);
         // The floating view floats top right, small, until chosen otherwise.
         assert!(partial.live_float);
+        assert!(partial.camera_preview);
         assert_eq!(partial.live_float_corner, "top-right");
         assert_eq!(partial.live_float_size, "small");
         assert!(partial.voice_chat_preview);

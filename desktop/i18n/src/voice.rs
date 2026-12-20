@@ -54,6 +54,19 @@ crate::strings! {
         | "Turn camera on";
     controls_camera_off = "Kamera ausschalten"
         | "Turn camera off";
+    /// The call bar's microphone while the microphone test mutes the call.
+    controls_test_muted = "Stumm, solange der Mikrofontest läuft"
+        | "Muted while the microphone test runs";
+    camera_preview_title = "Kamera einschalten"
+        | "Turn camera on";
+    camera_preview_hint = "Nur du siehst dieses Bild. Die anderen sehen es, sobald du die Kamera einschaltest."
+        | "Only you can see this picture. The others see it once you turn the camera on.";
+    camera_preview_picture = "Vorschau deiner Kamera"
+        | "Preview of your camera";
+    camera_preview_starting = "Die Kamera startet …"
+        | "The camera is starting…";
+    camera_preview_dont_ask = "Nicht mehr fragen"
+        | "Don’t ask again";
     mic_none = "Kein Mikrofon"
         | "No microphone";
     mic_not_found = "Mikrofon nicht gefunden oder belegt."

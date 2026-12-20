@@ -339,6 +339,42 @@ async fn capture_sink(engine: &Engine) {
     received.iter().for_each(drop);
 }
 
+/// The microphone test's recording: each block before and after the
+/// processing, beside a capture sink, and the gain only in the second.
+async fn test_sink(engine: &Engine) {
+    engine
+        .configure_audio(&json!({"inputGain": 0.0}))
+        .expect("the gain");
+    let (blocks, received) = mpsc::channel();
+    engine
+        .set_test_sink(Some(Box::new(move |raw: &[f32], processed: &[f32]| {
+            let loudest = |block: &[f32]| block.iter().fold(0.0f32, |most, s| most.max(s.abs()));
+            assert_eq!((raw.len(), processed.len()), (480, 480));
+            let _ = blocks.send((loudest(raw), loudest(processed)));
+        })))
+        .unwrap();
+    let received = blocking(move || {
+        let start = Instant::now();
+        loop {
+            let (raw, processed) = received.recv_timeout(Duration::from_secs(5)).unwrap();
+            // The gain takes effect within the first blocks.
+            if raw > 0.001 && processed == 0.0 {
+                break received;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "raw {raw}, processed {processed}"
+            );
+        }
+    })
+    .await;
+    engine.set_test_sink(None).unwrap();
+    received.iter().for_each(drop);
+    engine
+        .configure_audio(&json!({"inputGain": 1.0}))
+        .expect("the gain");
+}
+
 /// The call of the test above, dropped on return.
 async fn voice_modes(server: &Server, mic_id: &str, speakers_id: &str) {
     let engine = Engine::new(Audio::Default).unwrap();
@@ -372,6 +408,7 @@ async fn voice_modes(server: &Server, mic_id: &str, speakers_id: &str) {
         .unwrap();
     levels_when(&engine, "microphone test", |_| true).await;
     capture_sink(&engine).await;
+    test_sink(&engine).await;
 
     let device = Device::new(&engine).unwrap();
     device

@@ -1007,6 +1007,14 @@ int gm_audio_set_capture_sink(gm_engine* engine, gm_capture_fn fn, void* user)
 	});
 }
 
+int gm_audio_set_test_sink(gm_engine* engine, gm_test_fn fn, void* user)
+{
+	return guarded<int>(-1, [&] {
+		engine->capture->SetTestSink(fn, user);
+		return 0;
+	});
+}
+
 gm_opus_encoder* gm_opus_encoder_new(int bitrate)
 {
 	return guarded<gm_opus_encoder*>(nullptr, [&]() -> gm_opus_encoder* {

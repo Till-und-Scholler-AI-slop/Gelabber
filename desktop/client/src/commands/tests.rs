@@ -1653,6 +1653,70 @@ fn muted_while_deafened_stays_muted_after_undeafen() {
     );
 }
 
+/// GEL-170: the microphone test mutes the seat for the others and leaves
+/// the own choice alone. Only a change the others hear is sent: not a test
+/// while muted anyway, nor an undeafen during it. A seat taken meanwhile
+/// is muted too.
+#[test]
+fn a_microphone_test_mutes_the_seat_and_gives_it_back() {
+    let client = Client::new("http://127.0.0.1:1").unwrap();
+    let sent = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let tap = sent.clone();
+    client.set_frame_tap(Some(Arc::new(move |frame: &ClientFrame| {
+        if let ClientFrame::Sig { t, on, .. } = frame {
+            tap.lock().push((*t, *on));
+        }
+    })));
+    // A leave goes through the same queue: once it is sent, so is all that
+    // was asked for before it.
+    let until_left = || {
+        client.voice_leave();
+        let start = std::time::Instant::now();
+        while sent.lock().last().is_none_or(|(t, _)| *t != SigKind::L) {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "{:?}",
+                sent.lock()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::mem::take(&mut *sent.lock())
+    };
+    let (server, channel) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let (join, leave) = ((SigKind::J, None), (SigKind::L, None));
+    let muted = |on| (SigKind::M, Some(on));
+    let deafened = |on| (SigKind::D, Some(on));
+
+    client.voice_join_flags(server, channel, Some((false, false)), false);
+    client.set_voice_test_muted(true);
+    assert_eq!(until_left(), [join, muted(true), leave]);
+    assert!(!client.with_state(|s| s.voice_self.muted), "the own choice");
+    client.voice_join_flags(server, channel, None, false);
+    client.set_voice_test_muted(false);
+    assert_eq!(until_left(), [join, muted(true), muted(false), leave]);
+
+    client.voice_join_flags(server, channel, Some((true, false)), false);
+    client.set_voice_test_muted(true);
+    client.set_voice_test_muted(false);
+    assert_eq!(until_left(), [join, muted(true), leave], "muted anyway");
+
+    client.voice_join_flags(server, channel, Some((false, true)), false);
+    client.set_voice_test_muted(true);
+    client.set_voice_deafened(false);
+    client.set_voice_test_muted(false);
+    assert_eq!(
+        until_left(),
+        [
+            join,
+            muted(true),
+            deafened(true),
+            deafened(false),
+            muted(false),
+            leave
+        ]
+    );
+}
+
 /// GEL-304: "Hierher holen" says `x` on its own join frame only, not on
 /// the join a new socket sends again. A `vm` lets the seat go without
 /// a leave and says where the call is; outside a call it says nothing.
