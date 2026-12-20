@@ -133,6 +133,10 @@ pub struct Prefs {
     pub live_ducking: bool,
     pub live_ducking_strength: DuckingStrength,
     pub live_ducking_own: bool,
+    /// "Vorschaubild zeigen" (GEL-222).
+    pub live_preview: bool,
+    /// "Neue Lives automatisch ansehen" (GEL-222).
+    pub auto_watch_lives: bool,
     /// "Räumlicher Klang" (GEL-194).
     pub spatial_audio: bool,
     /// `enhanced` (Standard), `strong`, `browser` or `original`.
@@ -248,6 +252,8 @@ impl Default for Prefs {
             live_ducking: false,
             live_ducking_strength: DuckingStrength::default(),
             live_ducking_own: false,
+            live_preview: false,
+            auto_watch_lives: false,
             spatial_audio: false,
             processing_mode: "enhanced".into(),
             economy_mode: false,
@@ -332,6 +338,8 @@ impl Prefs {
             live_ducking: d.live_ducking,
             live_ducking_strength: d.live_ducking_strength,
             live_ducking_own: d.live_ducking_own,
+            live_preview: d.live_preview,
+            auto_watch_lives: d.auto_watch_lives,
             processing_mode: d.processing_mode,
             economy_mode: d.economy_mode,
             camera_profile: d.camera_profile,
@@ -390,6 +398,8 @@ impl Prefs {
             live_ducking: b("liveDucking", d.live_ducking),
             live_ducking_strength: DuckingStrength::parse(&s("liveDuckingStrength", "")),
             live_ducking_own: b("liveDuckingOwn", d.live_ducking_own),
+            live_preview: b("livePreview", d.live_preview),
+            auto_watch_lives: b("autoWatchLives", d.auto_watch_lives),
             spatial_audio: b("spatialAudio", d.spatial_audio),
             processing_mode: match s("processingMode", "enhanced").as_str() {
                 "strong" => "strong".into(),
@@ -516,6 +526,8 @@ impl Prefs {
             json!(self.live_ducking_strength.as_str()),
         );
         put("liveDuckingOwn", json!(self.live_ducking_own));
+        put("livePreview", json!(self.live_preview));
+        put("autoWatchLives", json!(self.auto_watch_lives));
         put("spatialAudio", json!(self.spatial_audio));
         put("processingMode", json!(self.processing_mode));
         put("economyMode", json!(self.economy_mode));
@@ -749,6 +761,8 @@ mod tests {
             live_ducking: !d.live_ducking,
             live_ducking_strength: DuckingStrength::Strong,
             live_ducking_own: !d.live_ducking_own,
+            live_preview: !d.live_preview,
+            auto_watch_lives: !d.auto_watch_lives,
             processing_mode: "original".into(),
             economy_mode: !d.economy_mode,
             camera_profile: "low".into(),
@@ -799,6 +813,8 @@ mod tests {
             live_ducking: true,
             live_ducking_strength: DuckingStrength::Light,
             live_ducking_own: true,
+            live_preview: true,
+            auto_watch_lives: true,
             voice_input: "ptt".into(),
             join_muted: true,
             join_deafened: true,

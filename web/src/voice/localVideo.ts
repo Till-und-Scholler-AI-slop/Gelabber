@@ -725,7 +725,10 @@ export async function publishLocal(
     const self = currentUserId();
     if (self) setPub(self, kind, true);
     sendPub(kind, true);
-    if (kind === "s") await publishSound(connection, stream, current);
+    if (kind === "s") {
+      voice.livePreview.announced();
+      await publishSound(connection, stream, current);
+    }
     if (current()) {
       await voice.videoBudget.enqueue(connection);
       await applySendBitrate();

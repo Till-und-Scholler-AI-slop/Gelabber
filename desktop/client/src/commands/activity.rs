@@ -294,7 +294,8 @@ impl Client {
         }
     }
 
-    /// Typing expiry, typing refresh and the idle timer, every 400 ms.
+    /// Typing expiry, typing refresh, the idle timer and old preview
+    /// pictures of Lives, every 400 ms.
     pub(crate) fn start_ticker(&self) {
         let weak = self.weak();
         self.runtime().spawn(async move {
@@ -318,6 +319,9 @@ impl Client {
         });
         if expired {
             self.write(|s| s.prune_typing(now));
+        }
+        if self.with_state(|s| s.live_pictures_old(now)) {
+            self.write(|s| s.drop_old_live_pictures(now));
         }
         let in_call = self.with_state(State::call_keeps_online);
         let system_input = presence::system_last_input();

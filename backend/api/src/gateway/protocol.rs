@@ -431,6 +431,23 @@ impl From<VoiceStatus> for ServerFrame {
     }
 }
 
+/// The preview image of a Live changed (GEL-222): the `lp` frame between API
+/// processes. `n` numbers the new image, without it there is none.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LivePreview {
+    pub s: Uuid,
+    pub c: Uuid,
+    pub u: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub n: Option<u64>,
+}
+
+impl From<LivePreview> for ServerFrame {
+    fn from(LivePreview { s, c, u, n }: LivePreview) -> Self {
+        Self::LivePreview { s, c, u, n }
+    }
+}
+
 /// What a moderator imposed on one member's voice in one server (GEL-145):
 /// muted or deafened for everyone. Stored in `server_voice_mutes`, carried
 /// on the member's voice seats.
@@ -772,6 +789,11 @@ pub enum ServerFrame {
         /// whose socket comes back after an upgrade learns of it (GEL-283).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         v: Option<String>,
+        /// Takes preview images of Lives (GEL-222). Clients offer them only
+        /// where it is set: a v0.25 server has no route for them
+        /// (remove in v0.27).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        lp: bool,
     },
     #[serde(rename = "e")]
     Event {
@@ -1013,6 +1035,18 @@ pub enum ServerFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
     },
+    /// The Live of `u` in voice channel `c` has a new preview image (GEL-222),
+    /// numbered `n`, or without `n` none any more. The image itself is
+    /// fetched from `/api/channels/{c}/live-preview/{u}`. To whoever sees the
+    /// channel; not replayed.
+    #[serde(rename = "lp")]
+    LivePreview {
+        s: Uuid,
+        c: Uuid,
+        u: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        n: Option<u64>,
+    },
     /// With `n` someone rings the account into voice channel `c` of server
     /// `s` (GEL-202): clients show a notice for two minutes. Without it the
     /// account answered on some device, and the others close theirs. Only
@@ -1133,6 +1167,7 @@ impl ServerFrame {
             n,
             ep: None,
             v: Some(crate::SERVER_VERSION.to_owned()),
+            lp: true,
         }
     }
 
@@ -1960,7 +1995,7 @@ mod tests {
         assert_eq!(
             json,
             format!(
-                r#"{{"op":"ok","s":"{}","n":4,"v":"{}"}}"#,
+                r#"{{"op":"ok","s":"{}","n":4,"v":"{}","lp":true}}"#,
                 Uuid::from_u128(1),
                 crate::SERVER_VERSION
             )

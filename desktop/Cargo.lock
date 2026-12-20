@@ -1947,6 +1947,7 @@ dependencies = [
  "gelabber-client",
  "gelabber-i18n",
  "gelabber-media-core",
+ "image",
  "parking_lot 0.13.0",
  "serde",
  "serde_json",

@@ -11,6 +11,7 @@ import {
   useLiveVolumes,
 } from "./liveVolume.ts";
 import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
+import { reportLivePreviews } from "./livePreviewSupport.ts";
 import { VoiceTile } from "./VoiceTile.tsx";
 
 class Sentinel extends EventTarget {
@@ -444,5 +445,30 @@ describe("zooming into a watched Live", () => {
       expect(await prevented).toBe(false);
       expect(scale()).toBe(1);
     }
+  });
+});
+
+describe("the own Live with a preview image (GEL-222)", () => {
+  afterEach(() => {
+    reportLivePreviews(undefined);
+    resetMediaSettingsForTests();
+    stopDrawing();
+  });
+
+  it("says that members see it, while they can", async () => {
+    const notice = () => page.getByText("Vorschau sichtbar für Mitglieder");
+    const stream = pictureStream();
+    useMediaSettings.getState().patch({ livePreview: true });
+    const screen = await render(
+      <VoiceTile stream={stream} label="Mia" own screen />,
+    );
+    expect(notice().query()).toBeNull();
+    reportLivePreviews(true);
+    await expect.element(notice()).toBeVisible();
+    useMediaSettings.getState().patch({ livePreview: false });
+    await expect.element(notice()).not.toBeInTheDocument();
+    useMediaSettings.getState().patch({ livePreview: true });
+    await screen.rerender(<VoiceTile stream={stream} label="Mia" screen />);
+    expect(notice().query()).toBeNull();
   });
 });

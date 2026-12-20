@@ -1715,6 +1715,7 @@ fn live_menu(
     let mut p = prefs::get(&ctx);
     let sound = sound_on(&p.source_audio_share);
     let reason = live_unavailable(can_live, state.live_seat);
+    let previews = app.client.with_state(|s| s.live_previews_offered());
     let shown = Popover::new("live-menu", button.rect)
         .align_end()
         .scrolls()
@@ -1755,8 +1756,12 @@ fn live_menu(
             let top = ui.cursor().min;
             hairline_h(ui.painter(), &theme, top.x..=top.x + 320.0 - 18.0, top.y);
             ui.add_space(1.0 + 4.0);
-            // "Text scharf halten" and "Ton mitsenden" with their switch tracks.
+            // "Text scharf halten", "Vorschaubild zeigen" and "Ton
+            // mitsenden" with their switch tracks.
             sharp_switch(ui, &mut p, 320.0 - 18.0, 27.0);
+            if previews {
+                preview_switch(ui, &mut p, 320.0 - 18.0, 27.0);
+            }
             sound_switch(ui, &mut p, 320.0 - 18.0, 27.0);
             sound_app::entry(ui, app.call, &mut p, false, 320.0 - 18.0, 27.0);
             quality(ui, app.call, &mut p, 320.0 - 18.0, None);
@@ -1815,6 +1820,15 @@ fn sharp_switch(ui: &mut Ui, p: &mut prefs::Prefs, width: f32, indent: f32) {
         indent,
     ) {
         p.screen_mode = if sharp { "smooth" } else { "sharp" }.into();
+    }
+}
+
+/// "Vorschaubild zeigen" (`PreviewSwitch`, GEL-222): whether members see a
+/// picture of the own Live before they join.
+fn preview_switch(ui: &mut Ui, p: &mut prefs::Prefs, width: f32, indent: f32) {
+    let (label, hint) = (texts::live_preview(), texts::live_preview_hint());
+    if switch_entry(ui, label, Some(hint), p.live_preview, width, indent) {
+        p.live_preview = !p.live_preview;
     }
 }
 
@@ -1979,6 +1993,7 @@ fn own_live(
     let mut p = prefs::get(&ctx);
     let before = p.clone();
     let call = app.call.clone();
+    let previews = app.client.with_state(|s| s.live_previews_offered());
     // Not while the first picker is still open.
     let source_runs = call.with_state(|s| {
         s.participants
@@ -1994,6 +2009,9 @@ fn own_live(
             call.switch_live_source();
         }
         sharp_switch(ui, &mut p, width, 0.0);
+        if previews {
+            preview_switch(ui, &mut p, width, 0.0);
+        }
         sound_switch(ui, &mut p, width, 0.0);
         sound_app::entry(ui, &call, &mut p, source_runs, width, 0.0);
         quality(ui, &call, &mut p, width, Some((VideoKey::live(me), count)));

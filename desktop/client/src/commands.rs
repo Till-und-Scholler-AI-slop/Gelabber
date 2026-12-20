@@ -9,6 +9,7 @@ mod bookmarks;
 mod conversations;
 mod directory;
 mod gateway;
+mod live_previews;
 mod mentions;
 mod messages;
 mod operator;
@@ -206,6 +207,8 @@ mod tests;
 mod tests_bookmarks;
 #[cfg(test)]
 mod tests_forwards;
+#[cfg(test)]
+mod tests_live_previews;
 #[cfg(test)]
 mod tests_pins;
 #[cfg(test)]

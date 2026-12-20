@@ -3,7 +3,7 @@
 //! and the cached command connection.
 
 use super::*;
-use crate::gateway::protocol::{UserFrame, VoiceStatus};
+use crate::gateway::protocol::{LivePreview, UserFrame, VoiceStatus};
 
 const SUBSCRIBER_RETRY: Duration = Duration::from_millis(200);
 pub(super) const CATCH_UP_CAPACITY: usize = 128;
@@ -210,6 +210,16 @@ impl ConnTable {
                     self.deliver_voice(s, c, status.into()).await;
                 }
                 Err(_) => warn!(channel, "redis payload is not a voice status"),
+            }
+            return;
+        }
+        if channel.starts_with(LIVE_PREVIEW_PREFIX) {
+            match serde_json::from_str::<LivePreview>(raw) {
+                Ok(preview) => {
+                    let (s, c) = (preview.s, preview.c);
+                    self.deliver_voice(s, c, preview.into()).await;
+                }
+                Err(_) => warn!(channel, "redis payload is not a live preview notice"),
             }
             return;
         }

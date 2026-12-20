@@ -123,6 +123,12 @@ crate::strings! {
         | "Sending no picture right now";
     live_sending_measuring = "Das gesendete Bild wird gemessen …"
         | "Measuring the picture being sent…";
+    live_preview = "Vorschaubild zeigen"
+        | "Show a preview image";
+    live_preview_hint = "Mitglieder des Servers, die dem Kanal beitreten dürfen, sehen ein Bild deines Bildschirms, jede Minute ein neues."
+        | "Members of the server who may join the channel see a picture of your screen, a new one every minute.";
+    live_preview_visible = "Vorschau sichtbar für Mitglieder"
+        | "Preview visible to members";
     live_sound_volume = "Lautstärke"
         | "Volume";
     live_sound_volume_one = "Lautstärke dieses Lives"

@@ -208,7 +208,7 @@ Web mirror: `web/src/ws/protocol.ts:25-44`. Unknown `op` or bad JSON →
 | `h` | `{"op":"h"}` | — | Liveness | `protocol.rs:374-375` |
 | `s` | `{"op":"s","s":"<uuid>"}`<br>`{"op":"s","s":"<uuid>","c":"<uuid>"}`<br>`{"op":"s","s":"<uuid>","c":"<uuid>","n":12,"ep":"<uuid>"}` | `s` server id (for a DM: the DM channel id); `c` channel id (optional, absent = server topic); `n` last applied seq (optional, u64); `ep` epoch of that seq (optional) | Activity | `protocol.rs:376-385`, `conn.rs:345-352,373-466` |
 | `u` | `{"op":"u","s":"<uuid>"}` / `{"op":"u","s":"<uuid>","c":"<uuid>"}` | same topic addressing; no reply | Activity | `protocol.rs:386-391` |
-| `sig` | `{"op":"sig","t":"j","s":"<srv>","c":"<voiceChan>"}`<br>`{"op":"sig","t":"l","s":…,"c":…}`<br>`{"op":"sig","t":"p","s":…,"c":…,"k":"a"}`<br>`{"op":"sig","t":"u","s":…,"c":…,"k":"s"}`<br>`{"op":"sig","t":"m","s":…,"c":…,"on":true}`<br>`{"op":"sig","t":"d","s":…,"c":…,"on":false}`<br>`{"op":"sig","t":"w","s":…,"c":…,"o":"<owner>","k":"s","on":true}`<br>`{"op":"sig","t":"seat","s":…,"c":…,"seat":4}`<br>`{"op":"sig","t":"q","s":…,"c":…,"r":"bw"}` | `t` ∈ `j l p u m d w seat q` (`r` is server-only → `bad_request`); `k` ∈ `a v s sa` required for `p`/`u`; `on` required for `m`/`d`/`w`; `o` (owner of the watched Live) required for `w`, where `k` is `s` or absent; `seat` required for `seat` (v0.25, §5.2.5); `r` ∈ `bw cpu` or absent, only for `q` (v0.26, §5.2.6). `s`,`c`,`t` missing → `bad_request` | Activity | `protocol.rs:392-406`, `signal.rs:34-71` |
+| `sig` | `{"op":"sig","t":"j","s":"<srv>","c":"<voiceChan>"}`<br>`{"op":"sig","t":"l","s":…,"c":…}`<br>`{"op":"sig","t":"p","s":…,"c":…,"k":"a"}`<br>`{"op":"sig","t":"u","s":…,"c":…,"k":"s"}`<br>`{"op":"sig","t":"m","s":…,"c":…,"on":true}`<br>`{"op":"sig","t":"d","s":…,"c":…,"on":false}`<br>`{"op":"sig","t":"w","s":…,"c":…,"o":"<owner>","k":"s","on":true}`<br>`{"op":"sig","t":"seat","s":…,"c":…,"seat":4}`<br>`{"op":"sig","t":"q","s":…,"c":…,"r":"bw"}` | `t` ∈ `j l p u m d w seat q` (`r` is server-only → `bad_request`); `k` ∈ `a v s sa` required for `p`/`u`; `on` required for `m`/`d`/`w`; `o` (owner of the watched Live) required for `w`, where `k` is `s` or absent; `seat` required for `seat` (v0.25, §5.2.5); `r` ∈ `bw cpu` or absent, only for `q` (v0.26, §5.2.7). `s`,`c`,`t` missing → `bad_request` | Activity | `protocol.rs:392-406`, `signal.rs:34-71` |
 | `f` | `{"op":"f","on":true,"c":"<chan>","n":false}` | page/app in front (focused+visible+not idle) → Web Push held back for the account. From v0.15 (GEL-125) `c` names the conversation shown (absent: none) and `n:true` says this client shows system notifications itself (the native app with them on); both feed the account's `nf`, and clients before v0.15 send only `on`. `on:true` **also counts as activity** (resets the idle timer, slides the session); `on:false` does not, and does not flip the socket to `i` | Focus | `protocol.rs:407-410`, `conn.rs:134-143` |
 | `p` | `{"op":"p"}` / `{"op":"p","st":"o"[,"a":<bool>]}` / `{"op":"p","st":"i"[,"a":<bool>]}` | absent `st` or `"o"` = active; `"i"` = this socket goes idle. `a` (v0.25, GEL-198): whether there was input or speech on this device since the last `a` (§5.2.4); clients before v0.25 leave it out, older servers ignore it | Activity / Idle | `protocol.rs:411-416`, `conn.rs:362-365` |
 | `y` | `{"op":"y","s":"<srv-or-dm>","c":"<chan>","on":true}` | typing start/stop; for DMs `s == c == dmId` | Activity | `protocol.rs:417-418`, `conn.rs:366-369,468-510` |
@@ -326,7 +326,7 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | op | Exact JSON shape (omitted keys shown in [brackets]) | Notes | Ref |
 |---|---|---|---|
 | `h` | `{"op":"h"}` | heartbeat, reply `h` | `protocol.rs:434-435,858-861` |
-| `ok` | `{"op":"ok","s":"<uuid>",["c":"<uuid>",]"n":4,["ep":"<uuid>",]["v":"0.15.0"]}` | subscribe ack with head seq. `ep` is always present from the subscribe path. `v` (v0.15, GEL-283) is the server's version, so a socket that comes back after an upgrade learns of it; older servers omit it | `protocol.rs:436-444,550-557` |
+| `ok` | `{"op":"ok","s":"<uuid>",["c":"<uuid>",]"n":4,["ep":"<uuid>",]["v":"0.15.0"][,"lp":true]}` | subscribe ack with head seq. `ep` is always present from the subscribe path. `v` (v0.15, GEL-283) is the server's version, so a socket that comes back after an upgrade learns of it; older servers omit it. `lp` (v0.26, GEL-222): the server takes preview images of Lives (§5.2.6); without it clients offer none | `protocol.rs:436-444,550-557` |
 | `e` | `{"op":"e","t":"c","s":"<uuid>",["c":"<uuid>",]"n":7,["ep":"<uuid>",]["i":"<uuid>",]["d":{…},]["r":123]}` | sequenced event, see §4. Key order on the wire: `op,t,s,c,n,ep,i,d,r` | `protocol.rs:445-460,537-548` |
 | `gap` | `{"op":"gap","s":"<uuid>",["ep":"<uuid>",]["c":"<uuid>"]}` | resume impossible / epoch changed → refetch via REST | `protocol.rs:461-468` |
 | `resync` | `{"op":"resync"}` | resubscribe everything, rediscover lists | `protocol.rs:430-431` |
@@ -337,6 +337,7 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | `y` | `{"op":"y","s":"<srv>","c":"<chan>","u":"<user>","on":true[,"st":1]}` | typing; delivered only to sockets subscribed to channel topic `c`. `st` (v0.23, GEL-81): the typist's style, `1` pulse, `2` still; absent for the default dots, on a stop and from older servers; an unknown value is the default | `protocol.rs:509-511`, `hub/fanout.rs:206-221` |
 | `pin` | `{"op":"pin","s":"<srv-or-dm>","c":"<chan>","m":"<message>","on":true}` | v0.24 (GEL-116): message `m` was pinned in `c`, or with `on: false` its pin was taken away → refetch `GET /api/channels/{c}/pins` if `c` is open. To the subscribers of channel topic `c`, for DMs `s == c`. It has no `n` and is not replayed: refetch also after a gap, a `resync` and a new connection, and when a pinned message is edited or deleted. A sender-only message (GEL-21) sends none. Older clients ignore it | `protocol.rs` (`ServerFrame::Pin`, `LiveFrame::Pin`), `messages/pins.rs` |
 | `vst` | `{"op":"vst","s":"<srv>","c":"<voiceChan>"[,"text":"Raid 🎮"]}` | v0.25 (GEL-162): the status of voice channel `c` is now `text`, without it none. To the sockets that get `c`'s `sig` frames. v0.24 clients ignore the op | `fanout.rs` (`deliver_voice`) |
+| `lp` | `{"op":"lp","s":"<srv>","c":"<voiceChan>","u":"<owner>"[,"n":1766000000000]}` | v0.26 (GEL-222): the Live of `u` in `c` has a new preview image, or without `n` none any more (§5.2.6). To the sockets that get `c`'s `sig` frames; not replayed. Older clients ignore it | `fanout.rs` (`deliver_voice`) |
 | `ns` | `{"op":"ns"}` | notification settings changed on some device, or (v0.21, GEL-203) the default level of one of the account's servers changed → refetch them and the unread rows | `protocol.rs:512-515` |
 | `rd` | `{"op":"rd","d":[ReadSync,…]}` | read positions moved on another device | `protocol.rs:516-534` |
 | `pm` | `{"op":"pm","m":"dnd","u":"2026-11-15T18:30:00Z"}` | the account's manual presence (#590) changed on some device (`PUT /api/me/presence`) or ran out → show `m` (`auto` \| `idle` \| `dnd` \| `invisible`) until `u` (absent: until changed). Servers older than v0.11 never send it; older clients ignore it | `protocol.rs` (`ServerFrame::PresenceMode`, `UserFrame::PresenceMode`), `presence.rs` |
@@ -517,7 +518,7 @@ Client hardening (keep it): the web normalises lists defensively —
 | `sm` | muted for everyone by a moderator (v0.20, GEL-145) | — (→ `bad_request`) | `s, c, u, on` |
 | `sd` | deafened for everyone by a moderator (v0.20, GEL-145) | — (→ `bad_request`) | `s, c, u, on` |
 | `seat` | take a seat of the room view (v0.25, GEL-205) | `s, c, seat` | `s, c, u, seat` |
-| `q` | what limits the own Live (v0.26, GEL-226, §5.2.6) | `s, c, r?` | `s, c, u, r?` |
+| `q` | what limits the own Live (v0.26, GEL-226, §5.2.7) | `s, c, r?` | `s, c, u, r?` |
 
 Track kinds `k` (`protocol.rs:187-222`): `a` microphone, `v` camera, `s` screen
 (= "Live"; several per channel), `sa` screen audio (requires `s` published by
@@ -685,7 +686,32 @@ counted. Out of range, or not in `c`: `bad_request`.
 for someone without one. A v0.24 server sends none: the client then hides
 "Raum" (remove in v0.26). v0.24 clients ignore the field and the kind.
 
-### 5.2.6 What limits a Live (v0.26, GEL-226)
+### 5.2.6 Preview images of Lives (v0.26, GEL-222)
+
+Whoever is live may send a still picture of their screen, which the members
+who may join the channel see without joining. `/api/channels/{id}/live-preview`:
+
+| Call | Answer |
+|---|---|
+| `PUT` with the JPEG as the body | `204`. At most 640×640 pixels (`400`) and 100 KiB (`413`), checked on the bytes; `403` without a running Live of the caller in the channel; `429` with `retry_after` less than ten seconds after their last one |
+| `DELETE` | the caller's own picture goes: `204`, also without one |
+| `GET …/{user}` | `200 image/jpeg`, `cache-control: private, no-store`. It needs what joining needs, channel access and `join_voice`, on every request; everyone else, and a Live without a picture, gets `404` |
+
+Redis keeps the newest picture only (`gb:voice:preview:{c}:{u}`), for 120 s
+after it came. It goes at once with the Live: ended, the call left, the
+connection lost or `go_live` taken away. A new Live starts without one.
+
+`lp` says that there is a new picture (`n`, higher each time) or, after a
+`DELETE`, none. It is not sent when a Live ends (`sig` `u` or `l` says so) or
+a picture runs out, and not replayed: a client asks for the picture when it is
+about to show one, again on each `lp` while it shows it, and shows none older
+than 120 s.
+
+The sender sends a picture when the Live starts, then every 60 s, and at once
+after its source was switched. Only where `ok` has `lp`: a v0.25 server has no
+such route (remove in v0.27).
+
+### 5.2.7 What limits a Live (v0.26, GEL-226)
 
 `{"op":"sig","t":"q","s","c","r":"bw"}` says what makes the sender's Live
 stutter: `bw` their upload, `cpu` their device, no `r` nothing any more. It
@@ -709,7 +735,7 @@ kind.
 
 | Frame | Store update |
 |---|---|
-| `t:"r"` | replace `byServer[s]` with `{u → {channelId:c, muted:m===true, deafened:d===true}}`; replace `live[s]` with `{c → {u → {s:true}}}` for entries with `s:true`, inserted in `ls` order (without `ls` last, ties by user id) so Lives keep the order they began in |
+| `t:"r"` | replace `byServer[s]` with `{u → {channelId:c, muted:m===true, deafened:d===true}}`; replace `live[s]` with `{c → {u → {s:true, since:ls}}}` for entries with `s:true`, inserted in `ls` order (without `ls` last, ties by user id) so Lives keep the order they began in. `since` tells a Live from the same person's next one (GEL-222); a `p` does not say it, the `r` that follows within a second does |
 | `t:"j"` | `byServer[s][u] = {channelId:c, muted: m ?? prev ?? false, deafened: d ?? prev ?? false}` |
 | `t:"l"` | if user is shown in another channel than `c`: only drop their live entry in `c`; else delete `byServer[s][u]` and their live entries in `c` and their old channel |
 | `t:"m"` | patch `muted = on===true` (only if user present) |

@@ -56,6 +56,13 @@ impl State {
                 live.entry(entry.c).or_default().push(entry.u);
             }
             self.live.insert(server, live);
+            let began = snap
+                .iter()
+                .filter(|e| e.s)
+                .filter_map(|e| Some(((e.c, e.u), e.ls?)))
+                .collect();
+            let before = self.live_since.insert(server, began).unwrap_or_default();
+            self.lives_told(server, &before);
             // The snapshot carries no watches: keep those of people still
             // in a call.
             if let Some(watches) = self.watches.get_mut(&server) {
@@ -70,6 +77,10 @@ impl State {
         let (Some(channel), Some(user)) = (sig.c, sig.u) else {
             return;
         };
+        let screen_off = sig.t == SigKind::U && sig.k == Some(TrackKind::S);
+        if sig.t == SigKind::L || screen_off {
+            self.live_ended((server, channel, user));
+        }
         let roster = self.voice.entry(server).or_default();
         match sig.t {
             SigKind::J => {
@@ -472,6 +483,12 @@ impl State {
         let more = lines.len().saturating_sub(RAIL_CALLS_MAX);
         lines.truncate(RAIL_CALLS_MAX);
         (lines, more)
+    }
+
+    /// When the Live of `user` in `channel` began, on the server's clock
+    /// (ms); none until a roster told it.
+    pub fn live_since(&self, server: Uuid, channel: Uuid, user: Uuid) -> Option<u64> {
+        self.live_since.get(&server)?.get(&(channel, user)).copied()
     }
 
     pub fn is_live(&self, server: Uuid, channel: Uuid, user: Uuid) -> bool {

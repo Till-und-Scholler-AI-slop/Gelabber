@@ -107,6 +107,7 @@ import {
 } from "../voice/roster.ts";
 import { canJoinVoice, joinCall } from "../voice/joinChannel.ts";
 import { useVoice } from "../voice/session.ts";
+import { useLivePreview } from "../voice/useLivePreview.ts";
 import { useLiveWatchers } from "../voice/useLiveWatchers.ts";
 import { currentCall, joinToWatch } from "../voice/watchLive.ts";
 import { usePictureWakeLock } from "../voice/wakeLock.ts";
@@ -375,7 +376,7 @@ function CallRow({
 type Live = { channelId: string; userId: string };
 
 /** Everyone in the server live with a screen, in the order they went live. */
-function Streams({ server }: { server: ServerDetail }) {
+export function Streams({ server }: { server: ServerDetail }) {
   const t = useT(servers);
   const lives = useVoiceRoster((s) => s.live[server.id] ?? EMPTY_LIVE);
   const known = new Set(server.channels.map((c) => c.id));
@@ -410,7 +411,8 @@ function StreamCard({ server, live }: { server: ServerDetail; live: Live }) {
   const name = member?.name ?? "";
   const channel = server.channels.find((c) => c.id === live.channelId);
   // The picture only where the call already has it: my own screen, or a
-  // Live I watch in the call I am in. Outside, the avatar stands in.
+  // Live I watch in the call I am in. Outside, its preview image or the
+  // avatar stands in.
   const stream = useVoice((s) =>
     s.status === "joined" &&
     s.serverId === server.id &&
@@ -420,6 +422,7 @@ function StreamCard({ server, live }: { server: ServerDetail; live: Live }) {
         : (s.remote[live.userId]?.s ?? null)
       : null,
   );
+  const preview = useLivePreview(server, stream ? null : live);
   const here = useVoice(
     (s) =>
       s.status === "joined" &&
@@ -458,6 +461,8 @@ function StreamCard({ server, live }: { server: ServerDetail; live: Live }) {
       <span className="overview-stream__picture">
         {stream ? (
           <StreamVideo stream={stream} own={own} />
+        ) : preview ? (
+          <img src={preview} alt="" />
         ) : (
           <span className="overview-stream__stand-in">
             <Avatar

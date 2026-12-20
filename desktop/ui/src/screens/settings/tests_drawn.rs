@@ -912,6 +912,29 @@ fn lowering_the_lives_is_switched_on_under_the_output() {
     });
 }
 
+/// GEL-222: new Lives wait for a click until someone asks for them; the
+/// call follows the switch.
+#[test]
+fn watching_new_lives_is_switched_on_under_the_lives() {
+    with_config("auto-watch", || {
+        let (mut h, _world, _client, _call) = harness("/settings/video", settings_page("video"));
+        h.set_size(vec2(1280.0, 3200.0));
+        h.run_steps(4);
+        let follows = |h: &H| {
+            let prefs = super::prefs::get(&h.ctx);
+            crate::screens::voice::sync::settings(&prefs).auto_watch_lives
+        };
+        assert!(!follows(&h));
+        h.get_by_role_and_label(
+            egui::accesskit::Role::Switch,
+            "Neue Lives automatisch ansehen",
+        )
+        .click();
+        h.run_steps(4);
+        assert!(follows(&h));
+    });
+}
+
 /// GEL-194: "Räumlicher Klang" is off until someone asks for it; the call
 /// follows it.
 #[test]

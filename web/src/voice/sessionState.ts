@@ -3,6 +3,7 @@
 // announcements, the microphone's mute state and the send bitrates.
 
 import type { MicProcessor } from "./audioProcessing.ts";
+import { AutoWatch } from "./autoWatch.ts";
 import { releaseBackground } from "./background.ts";
 import { prioritizeSender } from "./mediaPriority.ts";
 import { useSession } from "../auth/store.ts";
@@ -19,6 +20,8 @@ import {
   type OpenMedia,
 } from "./media.ts";
 import { MediaPeer, MediaRetry } from "./mediaPeer.ts";
+import type { LeftCall } from "./leftCall.ts";
+import { LivePreviewSender } from "./livePreviewSender.ts";
 import { ReceivedAudio } from "./receivedAudio.ts";
 import { VideoLimits } from "./videoLimits.ts";
 import type {
@@ -205,11 +208,17 @@ export type VoiceSession = {
    * while its picture still arrived. A seat that comes back keeps the
    * watch; a picture that ends first ends the Live and the watch. */
   watchedAway: Set<string>;
+  /** The Lives watched without a click (GEL-222). */
+  autoWatch: AutoWatch;
+  /** The call left last, until the sign-out. */
+  leftCall: LeftCall | null;
   /** Who watches the own Live. Kept over a reconnect, so whoever still
    * watches then is no new viewer. */
   viewers: LiveViewers;
   /** GEL-226: what the call last heard of the own Live's limit, and when. */
   sentLimit: { limit: LiveLimit | null; at: number };
+  /** The own Live's preview image for those who have not joined (GEL-222). */
+  livePreview: LivePreviewSender;
 };
 
 /** The epochs an answer is held to. They only ever move on, also across a
@@ -298,8 +307,15 @@ export function createVoiceSession(previous?: VoiceSession): VoiceSession {
     }),
     receivedVideo: new Map(),
     watchedAway: new Set(),
+    autoWatch: new AutoWatch(),
+    leftCall: null,
     viewers: new LiveViewers(),
     sentLimit: { limit: null, at: -Infinity },
+    livePreview: new LivePreviewSender((error) =>
+      logVoice("warn", "live-preview", {
+        detail: error instanceof Error ? error.message : String(error),
+      }),
+    ),
   };
   if (previous) for (const key of VOICE_EPOCHS) session[key] = previous[key];
   return session;

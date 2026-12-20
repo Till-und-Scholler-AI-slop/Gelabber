@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { CallEntry } from "../ws/protocol.ts";
+import type { CallEntry, SigEvent } from "../ws/protocol.ts";
 import {
   EMPTY_LIVE,
   EMPTY_OCCUPANCY,
@@ -87,6 +87,19 @@ describe("voice roster", () => {
       "u2",
       "u3",
     ]);
+  });
+
+  it("knows since when someone is live from the snapshot on (GEL-222)", () => {
+    const since = () =>
+      useVoiceRoster.getState().live.s1?.voice?.u1?.since ?? null;
+    const start = { op: "sig", t: "p", s: "s1", c: "voice", u: "u1", k: "s" };
+    applyVoiceSig(start as SigEvent);
+    expect(since()).toBeNull();
+    applyVoiceSnap("s1", [{ u: "u1", c: "voice", s: true, ls: 1_000 }]);
+    expect(since()).toBe(1_000);
+    applyVoiceSig({ ...start, t: "u" } as SigEvent);
+    applyVoiceSig(start as SigEvent);
+    expect(since()).toBeNull();
   });
 
   it("keeps the order people went live in through a snapshot", () => {

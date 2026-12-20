@@ -168,3 +168,18 @@ describe("spatial audio (GEL-194)", () => {
     await expect.element(page.getByText(reason)).toBeVisible();
   });
 });
+
+describe("watching new Lives automatically (GEL-222)", () => {
+  afterEach(resetMediaSettingsForTests);
+
+  it("is off until it is switched on", async () => {
+    await render(<MediaSettingsForm section="video" />);
+    const watch = page.getByRole("switch", {
+      name: "Neue Lives automatisch ansehen",
+    });
+    await expect.element(watch).not.toBeChecked();
+    await watch.click();
+    await expect.element(watch).toBeChecked();
+    expect(useMediaSettings.getState().autoWatchLives).toBe(true);
+  });
+});

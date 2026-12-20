@@ -277,6 +277,9 @@ crate::strings! {
     media_live_quality_hint = "Höhere Werte brauchen mehr Rechenleistung und Upload. Die erreichbare Qualität hängt von Quelle, Gerät und Verbindung ab."
         | "Higher values need more processing power and upload. The quality you get depends on source, device and connection.";
     media_live_quality_waits = "Gilt ab dem nächsten Live." | "Applies from your next Live.";
+    media_live_auto_watch = "Neue Lives automatisch ansehen" | "Watch new Lives automatically";
+    media_live_auto_watch_hint = "Startet im Anruf jemand ein Live, siehst du es sofort, höchstens vier zugleich. Laufende Lives und der Ton bleiben, wie sie sind."
+        | "When someone in the call starts a Live, you see it at once, four at most. Lives already running and the sound stay as they are.";
     media_live_keep_sharp = "Text scharf halten" | "Keep text sharp";
     media_live_keep_sharp_on = "Bei schwacher Verbindung sinkt zuerst die Bildrate, die Auflösung bleibt. Gut für Office und Terminal. Gilt sofort, auch im laufenden Live."
         | "On a weak connection the frame rate drops first and the resolution stays. Good for office work and terminals. Applies at once, also during a Live.";

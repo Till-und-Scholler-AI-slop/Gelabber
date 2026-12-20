@@ -8,8 +8,9 @@ import {
   type SocketLike,
   TOO_MANY_CONNECTIONS,
 } from "./client.ts";
-import type { ChatEvent } from "./protocol.ts";
+import type { ChatEvent, LivePreviewFrame } from "./protocol.ts";
 import { useServerVersion } from "../serverVersion.ts";
+import { useLivePreviewSupport } from "../voice/livePreviewSupport.ts";
 
 class FakeSocket implements SocketLike {
   sent: string[] = [];
@@ -1155,6 +1156,28 @@ describe("epoch-aware transport", () => {
         ep: "new",
         n: 1,
       });
+    } finally {
+      gateway.stop();
+    }
+  });
+  it("says whether the server takes preview images of Lives, and passes on new ones (GEL-222)", () => {
+    const { gateway, events, frame } = setup();
+    const supported = () => useLivePreviewSupport.getState().supported;
+    const previews: LivePreviewFrame[] = [];
+    gateway.onLivePreview((preview) => previews.push(preview));
+    try {
+      frame({ op: "ok", s: "s", c: "c", n: 1, lp: true });
+      expect(supported()).toBe(true);
+      frame({ op: "lp", s: "s", c: "lounge", u: "ada", n: 5 });
+      frame({ op: "lp", s: "s", c: "lounge", u: "ada" });
+      expect(previews).toEqual([
+        { op: "lp", s: "s", c: "lounge", u: "ada", n: 5 },
+        { op: "lp", s: "s", c: "lounge", u: "ada" },
+      ]);
+      expect(events).toEqual([]);
+      // A v0.25 server, as after a rollback (remove in v0.27).
+      frame({ op: "ok", s: "s", c: "c", n: 1 });
+      expect(supported()).toBe(false);
     } finally {
       gateway.stop();
     }

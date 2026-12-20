@@ -54,6 +54,7 @@ import type {
 import { switchLiveSource } from "./liveSource.ts";
 import type { TrackKind } from "../ws/protocol.ts";
 import { resetSessionForTests, useSession } from "../auth/session.ts";
+import { releaseUserScope } from "../auth/release.ts";
 import { scopeGeneration } from "../auth/scope.ts";
 import { queryClient, setQueryScope } from "../queryClient.ts";
 import { serverKeys } from "../servers/queries.ts";
@@ -80,7 +81,13 @@ import { REJOIN_WINDOW_MS } from "./callIntent.ts";
 import { applyLocalAudio } from "./sessionState.ts";
 import { IDLE_VOICE } from "./voiceStore.ts";
 import { useToasts } from "../components/toasts.ts";
-import { resetVoiceRoster, useVoiceRoster, voiceOf } from "./roster.ts";
+import {
+  applyVoiceSig,
+  resetVoiceRoster,
+  useVoiceRoster,
+  voiceOf,
+} from "./roster.ts";
+import { reportLivePreviews } from "./livePreviewSupport.ts";
 import {
   resetMediaSettingsForTests,
   useMediaSettings,
@@ -93,6 +100,11 @@ vi.mock("./callSounds.ts", () => ({
   unlockCallSounds: vi.fn(),
   stopCallSounds: vi.fn(),
   setCallSoundsDeafened: vi.fn(),
+}));
+
+// There is no picture to take here (livePreviewImage.browser.test.ts).
+vi.mock("./livePreviewImage.ts", () => ({
+  livePreviewImage: async () => new Blob(["picture"]),
 }));
 
 type MutableSender = Omit<MediaSender, "track"> & {
@@ -7183,5 +7195,300 @@ describe("GEL-170: checking the microphone and the camera before others do", () 
     turnCameraOn(late);
     expect(streamStopped(late)).toBe(true);
     expect(useVoice.getState().camera).toBe(false);
+  });
+});
+
+describe("the Lives of a call (GEL-222)", () => {
+  const ROOM = { op: "sig" as const, s: "srv", c: "voice" };
+
+  afterEach(() => {
+    resetVoiceForTests();
+    resetVoiceRoster();
+    resetMediaSettingsForTests();
+    reportLivePreviews(undefined);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  /** In the lounge with the media up; every frame reaches the roster too,
+   * as in the app. */
+  async function inLounge(options: Parameters<typeof install>[0] = {}) {
+    const f = install(options);
+    const emit = (event: SigEvent) => {
+      applyVoiceSig(event);
+      f.emitSig(event);
+    };
+    const join = async (channelId = "voice", watch?: string[]) => {
+      joinVoice({ serverId: "srv", channelId, channelName: "Lounge", watch });
+      emit({ ...ROOM, c: channelId, t: "j", u: "u-self" });
+      await until(() =>
+        expect(useVoice.getState().sourceWatchSupported).toBe(true),
+      );
+    };
+    const starts = (owner: string, replay = false) => {
+      emit({ ...ROOM, t: "j", u: owner, replay });
+      emit({ ...ROOM, t: "p", u: owner, k: "s", replay });
+    };
+    const ends = (owner: string) => emit({ ...ROOM, t: "u", u: owner, k: "s" });
+    const leaves = (owner: string) => emit({ ...ROOM, t: "l", u: owner });
+    /** The server's roster: who is live in the lounge, since when. */
+    const lives = (since: Record<string, number>) =>
+      emit({
+        op: "sig",
+        t: "r",
+        s: "srv",
+        snap: Object.entries(since).map(([u, ls]) => ({
+          u,
+          c: "voice",
+          s: true,
+          ls,
+        })),
+      });
+    return { ...f, emit, join, starts, ends, leaves, lives };
+  }
+
+  const watched = () =>
+    Object.entries(useVoice.getState().sourceSubscriptions)
+      .filter(([, kinds]) => kinds.s)
+      .map(([owner]) => owner);
+
+  describe("watched automatically", () => {
+    const choose = (autoWatchLives: boolean) =>
+      useMediaSettings.getState().patch({ autoWatchLives });
+
+    it("a Live that starts in the call is watched as after a click", async () => {
+      choose(true);
+      const f = await inLounge();
+      await f.join();
+      f.sent.length = 0;
+      f.mediaSent.length = 0;
+      f.starts("ada");
+      expect(watched()).toEqual(["ada"]);
+      expect(f.sent).toEqual([{ ...ROOM, t: "w", o: "ada", k: "s", on: true }]);
+      expect(f.mediaSent).toMatchObject([
+        { op: "w", u: "ada", k: "s", on: true },
+      ]);
+    });
+
+    it("not without the setting", async () => {
+      const f = await inLounge();
+      await f.join();
+      f.starts("ada");
+      expect(watched()).toEqual([]);
+    });
+
+    it("not one that ran before, at the join or after a reconnect", async () => {
+      choose(true);
+      const f = await inLounge();
+      f.lives({ ada: 1 });
+      joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+      f.starts("ada", true);
+      f.emit({ ...ROOM, t: "j", u: "u-self" });
+      f.emitReady();
+      // The room again, as a server tells it that marks no replay.
+      f.starts("ada");
+      f.emit({ ...ROOM, t: "j", u: "u-self" });
+      f.emit({ ...ROOM, t: "p", u: "ada", k: "s" });
+      expect(watched()).toEqual([]);
+    });
+
+    it("not the own one", async () => {
+      choose(true);
+      const f = await inLounge();
+      await f.join();
+      f.emit({ ...ROOM, t: "p", u: "u-self", k: "s" });
+      expect(watched()).toEqual([]);
+    });
+
+    it("stays stopped until that Live ends", async () => {
+      choose(true);
+      const f = await inLounge();
+      await f.join();
+      f.starts("ada");
+      toggleSourceWatch("ada", "s");
+      f.emit({ ...ROOM, t: "p", u: "ada", k: "s" });
+      expect(watched()).toEqual([]);
+      // Ada's connection drops and comes back: the same Live.
+      f.leaves("ada");
+      await vi.advanceTimersByTimeAsync(9_000);
+      f.starts("ada");
+      expect(watched()).toEqual([]);
+      f.ends("ada");
+      f.starts("ada");
+      expect(watched()).toEqual(["ada"]);
+      toggleSourceWatch("ada", "s");
+      f.leaves("ada");
+      await vi.advanceTimersByTimeAsync(10_000);
+      f.starts("ada");
+      expect(watched()).toEqual(["ada"]);
+    });
+
+    it("at most four at once; one stopped or ended makes room", async () => {
+      choose(true);
+      const f = await inLounge();
+      await f.join();
+      for (const owner of ["a", "b", "c", "d", "e"]) f.starts(owner);
+      expect(watched()).toEqual(["a", "b", "c", "d"]);
+      // Chosen by hand: beside the four.
+      toggleSourceWatch("e", "s");
+      toggleSourceWatch("a", "s");
+      f.starts("f");
+      expect(watched()).toEqual(["b", "c", "d", "e", "f"]);
+      f.starts("g");
+      f.ends("b");
+      f.starts("h");
+      expect(watched()).toEqual(["c", "d", "e", "f", "h"]);
+    });
+  });
+
+  describe("after joining again", () => {
+    it("the same Lives are watched, beside the ones the join asks for", async () => {
+      const f = await inLounge();
+      await f.join();
+      for (const owner of ["ada", "bob", "cem"]) f.starts(owner);
+      f.lives({ ada: 1_000, bob: 2_000, cem: 3_000 });
+      toggleSourceWatch("ada", "s");
+      toggleSourceWatch("bob", "s");
+      leaveVoice();
+      // Bob ended and started another one meanwhile.
+      f.lives({ ada: 1_000, bob: 2_500, cem: 3_000 });
+      joinVoice({
+        serverId: "srv",
+        channelId: "voice",
+        channelName: "Lounge",
+        watch: ["cem"],
+      });
+      expect(watched().sort()).toEqual(["ada", "cem"]);
+    });
+
+    it("a Live whose start is not known asks again", async () => {
+      const f = await inLounge();
+      await f.join();
+      f.starts("ada");
+      toggleSourceWatch("ada", "s");
+      leaveVoice();
+      joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+      expect(watched()).toEqual([]);
+      f.lives({ ada: 1_000 });
+      joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+      expect(watched()).toEqual([]);
+    });
+
+    it("a call in another channel in between takes its place", async () => {
+      const f = await inLounge();
+      await f.join();
+      f.starts("ada");
+      f.lives({ ada: 1_000 });
+      toggleSourceWatch("ada", "s");
+      await f.join("other");
+      expect(watched()).toEqual([]);
+      await f.join();
+      expect(watched()).toEqual([]);
+    });
+
+    it("also after a moderator, another device or a failure ended the call", async () => {
+      const f = await inLounge();
+      f.lives({ ada: 1_000 });
+      const watchAda = async () => {
+        await f.join();
+        f.starts("ada", true);
+        f.lives({ ada: 1_000 });
+        if (!watched().includes("ada")) toggleSourceWatch("ada", "s");
+      };
+      const back = () => {
+        joinVoice({
+          serverId: "srv",
+          channelId: "voice",
+          channelName: "Lounge",
+        });
+        expect(watched()).toEqual(["ada"]);
+      };
+      await watchAda();
+      f.emitAccount({ op: "vr", s: "srv", c: "voice" });
+      expect(useVoice.getState().status).toBe("idle");
+      back();
+      await watchAda();
+      f.emitAccount({ op: "vm", s: "srv", c: "voice" });
+      expect(useVoice.getState().status).toBe("idle");
+      back();
+      await watchAda();
+      f.emitMedia({ op: "err", e: "update_required" } as MediaServerFrame);
+      expect(useVoice.getState().status).toBe("idle");
+      back();
+    });
+
+    it("they take none of the four places", async () => {
+      useMediaSettings.getState().patch({ autoWatchLives: true });
+      const f = await inLounge();
+      await f.join();
+      f.starts("ada");
+      f.lives({ ada: 1_000 });
+      leaveVoice();
+      joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+      f.starts("ada", true);
+      f.emit({ ...ROOM, t: "j", u: "u-self" });
+      for (const owner of ["a", "b", "c", "d", "e"]) f.starts(owner);
+      expect(watched()).toEqual(["ada", "a", "b", "c", "d"]);
+    });
+
+    it("none after signing out", async () => {
+      const f = await inLounge();
+      await f.join();
+      f.starts("ada");
+      f.lives({ ada: 1_000 });
+      toggleSourceWatch("ada", "s");
+      releaseUserScope(null);
+      f.lives({ ada: 1_000 });
+      joinVoice({ serverId: "srv", channelId: "voice", channelName: "Lounge" });
+      expect(watched()).toEqual([]);
+    });
+  });
+
+  describe("the preview image of the own one", () => {
+    /** What reached the server, over the gateway and the API, in order. */
+    async function live() {
+      const order: string[] = [];
+      vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+        order.push(`${init.method} ${url}`);
+        return new Response(null, { status: 204 });
+      });
+      reportLivePreviews(true);
+      useMediaSettings.getState().patch({ livePreview: true });
+      const f = await inLounge();
+      await f.join();
+      f.sent.push = (...frames) => {
+        for (const frame of frames)
+          if (frame.op === "sig" && frame.k === "s")
+            order.push(`${frame.t} ${frame.k}`);
+        return frames.length;
+      };
+      toggleShare();
+      await until(() => expect(order).toHaveLength(2));
+      return { ...f, order };
+    }
+    const PUT = "PUT /api/channels/voice/live-preview";
+
+    it("goes out once the gateway was told of the Live", async () => {
+      const { order } = await live();
+      expect(order).toEqual(["p s", PUT]);
+    });
+
+    it("goes out again once the gateway was told again after a reconnect", async () => {
+      const { order, emitReady, emit } = await live();
+      emitReady();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(order).toEqual(["p s", PUT]);
+      emit({ ...ROOM, t: "j", u: "u-self" });
+      await until(() => expect(order).toHaveLength(4));
+      expect(order).toEqual(["p s", PUT, "p s", PUT]);
+    });
+
+    it("ends with the call", async () => {
+      const { order } = await live();
+      leaveVoice();
+      const before = order.length;
+      await vi.advanceTimersByTimeAsync(130_000);
+      expect(order).toHaveLength(before);
+    });
   });
 });
