@@ -35,6 +35,8 @@ crate::strings! {
     area_video_label = "Video" | "Video";
     area_video_description = "Kamera, Live gehen und Bildqualität."
         | "Camera, Go Live and picture quality.";
+    area_shortcuts_label = "Tastenkürzel" | "Shortcuts";
+    area_shortcuts_description = "Tasten für Aktionen im Anruf." | "Keys for actions in a call.";
     area_notifications_label = "Benachrichtigungen" | "Notifications";
     area_notifications_description = "Hinweise auf neue Nachrichten." | "Alerts for new messages.";
     area_privacy_label = "Datenschutz" | "Privacy";
@@ -344,10 +346,8 @@ crate::strings! {
         | "Your microphone sends only while you hold the key.";
     media_ptt_only = "In diesem Server gilt nur Push-to-Talk. Deine Wahl gilt wieder in Servern, die Sprachaktivierung erlauben."
         | "Only push-to-talk works in this server. Your choice applies again in servers that allow voice activity.";
-    media_ptt_key = "Taste" | "Key";
     media_ptt_recording = "Taste oder Maustaste drücken … (Esc bricht ab)"
         | "Press a key or mouse button… (Esc cancels)";
-    media_ptt_set_key = "Taste festlegen" | "Set key";
     media_ptt_no_key_hint = "Ohne Taste bleibt dein Mikrofon in Anrufen stumm."
         | "Without a key, your microphone stays muted in calls.";
     media_ptt_release_delay = "Nachlaufzeit" | "Release delay";
@@ -374,11 +374,39 @@ crate::strings! {
         | "With the noise filter off the microphone stays unprocessed. The threshold is off then.";
     /// The key's place in the Hyprland bind line: `bind = , <Taste>, …`.
     media_ptt_hyprland_key = "Taste" | "key";
-    media_ptt_global_in_call = "Während eines Anrufs hört die App die Taste auch, wenn ein anderes Fenster vorne ist."
-        | "In a call, the app hears the key even when another window is in front.";
     media_ptt_global_setting_up = "Die globale Taste wird eingerichtet …" | "Setting up the global key…";
-    media_ptt_global_active_windows = "Global aktiv, auch wenn ein anderes Fenster vorne ist."
-        | "Active globally, even when another window is in front.";
+
+    // Settings › Tastenkürzel (GEL-256): one row per call action.
+    shortcuts_push_to_talk = "Push-to-Talk" | "Push to talk";
+    shortcuts_mute = "Stummschalten" | "Mute";
+    shortcuts_deafen = "Taub schalten" | "Deafen";
+    shortcuts_camera = "Kamera" | "Camera";
+    shortcuts_live = "Live gehen oder beenden" | "Go live or end Live";
+    shortcuts_leave = "Anruf verlassen" | "Leave call";
+    shortcuts_voice_input = "Sprachübertragung wechseln" | "Switch voice input";
+    shortcuts_assign = "Belegen" | "Assign";
+    shortcuts_clear = "Leeren" | "Clear";
+    shortcuts_none = "Keine Taste" | "No key";
+    shortcuts_move = "Verschieben" | "Move";
+    shortcuts_intro = "Die Tasten wirken nur während eines Anrufs. Was du selbst belegst, wirkt auch, wenn ein anderes Programm vorne ist."
+        | "The keys only work during a call. Keys you assign yourself also work while another program is in front.";
+    shortcuts_window_only = "Nur im Fenster" | "Only in the window";
+    shortcuts_everywhere = "Überall, auch in anderen Programmen"
+        | "Everywhere, also in other programs";
+    shortcuts_refused_altgr = "Kombinationen mit Alt Gr schreiben Zeichen und lassen sich nicht belegen."
+        | "Combinations with AltGr type characters and cannot be assigned.";
+    shortcuts_refused_modifier = "Nimm Strg, Alt oder Super dazu oder eine Taste, die nichts schreibt (F1 bis F24, Maustaste 4 oder 5). Sonst löst schon das Schreiben einer Nachricht sie aus."
+        | "Add Ctrl, Alt or Super, or use a key that types nothing (F1 to F24, mouse button 4 or 5). Otherwise writing a message would trigger it.";
+    shortcuts_fixed_overview = "Tastenkürzel-Übersicht" | "Shortcut overview";
+    shortcuts_fixed_text_size = "Textgröße" | "Text size";
+    shortcuts_fixed_copy = "Kopieren" | "Copy";
+    shortcuts_fixed_paste = "Einfügen" | "Paste";
+    shortcuts_fixed_cut = "Ausschneiden" | "Cut";
+    shortcuts_fixed_undo = "Rückgängig" | "Undo";
+    shortcuts_fixed_back = "Zurück oder vor" | "Back or forward";
+    /// Audio's way to the push-to-talk key, which moved to Tastenkürzel.
+    shortcuts_audio_link = "Die Taste für Push-to-Talk legst du unter Tastenkürzel fest"
+        | "You set the push-to-talk key under Shortcuts";
 
     // The desktop app's "App" area.
     app_updates_title = "Updates" | "Updates";
@@ -829,29 +857,43 @@ pub fn media_ptt_global_linux(bind: &str) -> String {
     }
 }
 
-/// "Global aktiv: {trigger}."
-pub fn media_ptt_global_active_trigger(trigger: &str) -> String {
+/// The recorded key is one that cannot be assigned: "{key} lässt sich nicht belegen.".
+pub fn shortcuts_refused_reserved(key: &str) -> String {
     match get() {
-        Locale::De => format!("Global aktiv: {trigger}."),
-        Locale::En => format!("Active globally: {trigger}."),
+        Locale::De => format!("{key} lässt sich nicht belegen."),
+        Locale::En => format!("{key} cannot be assigned."),
     }
 }
 
-/// "Global aktiv." followed by the Linux note.
-pub fn media_ptt_global_active(linux: &str) -> String {
+/// The recorded keys do something fixed in Gelabber.
+pub fn shortcuts_refused_fixed(keys: &str, function: &str) -> String {
     match get() {
-        Locale::De => format!("Global aktiv. {linux}"),
-        Locale::En => format!("Active globally. {linux}"),
+        Locale::De => format!("{keys} gehört in Gelabber schon zu „{function}“."),
+        Locale::En => format!("{keys} already does “{function}” in Gelabber."),
     }
 }
 
-/// The key only works in the foreground: why.
-pub fn media_ptt_global_failed(reason: &str) -> String {
+/// The question before the keys move from another call action.
+pub fn shortcuts_taken(keys: &str, action: &str) -> String {
     match get() {
-        Locale::De => {
-            format!("Die Taste wirkt nur, solange Gelabber im Vordergrund ist: {reason}")
-        }
-        Locale::En => format!("The key only works while Gelabber is in the foreground: {reason}"),
+        Locale::De => format!("{keys} gehört schon zu „{action}“. Hierher verschieben?"),
+        Locale::En => format!("{keys} already belongs to “{action}”. Move it here?"),
+    }
+}
+
+/// The key the desktop (Linux) reports for a global shortcut.
+pub fn shortcuts_desktop_key(trigger: &str) -> String {
+    match get() {
+        Locale::De => format!("Der Desktop meldet: {trigger}"),
+        Locale::En => format!("The desktop reports: {trigger}"),
+    }
+}
+
+/// No global shortcuts here (no portal, hook refused), and why.
+pub fn shortcuts_window_only_note(reason: &str) -> String {
+    match get() {
+        Locale::De => format!("Tastenkürzel wirken hier nur im Fenster: {reason}"),
+        Locale::En => format!("Shortcuts only work in the window here: {reason}"),
     }
 }
 

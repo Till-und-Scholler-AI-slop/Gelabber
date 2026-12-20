@@ -1,7 +1,8 @@
-//! Linux: the key through the GlobalShortcuts portal of xdg-desktop-portal
+//! Linux: the keys through the GlobalShortcuts portal of xdg-desktop-portal
 //! (KDE, GNOME 48+, Hyprland), as the Tauri app's ptt/portal.rs did it,
-//! through zbus. One shortcut, `push-to-talk`, in a portal session on a
-//! connection of its own; the portal ends the session with the connection.
+//! through zbus. Every shortcut (`push-to-talk`, `mute`, …) in one portal
+//! session on a connection of its own, so a desktop asks at most once per
+//! change; the portal ends the session with the connection.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -14,7 +15,8 @@ use zbus::message::Type;
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 use zbus::{MatchRule, Message};
 
-use super::{Binding, Event, Report};
+use super::{Event, Report, Running};
+use crate::platform::call_control::CallAction;
 
 const DESKTOP: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
@@ -23,7 +25,6 @@ const REQUEST: &str = "org.freedesktop.portal.Request";
 const SESSION: &str = "org.freedesktop.portal.Session";
 /// Names an app that runs outside a sandbox (xdg-desktop-portal 1.19+).
 const REGISTRY: &str = "org.freedesktop.host.portal.Registry";
-const SHORTCUT: &str = "push-to-talk";
 /// The signal the binding sends itself to end its wait.
 const STOP_PATH: &str = "/io/gelabber/ptt";
 const STOP_IFACE: &str = "io.gelabber.Ptt";
@@ -36,7 +37,15 @@ pub struct Session {
     conn: Arc<Mutex<Option<Connection>>>,
 }
 
-impl Binding for Session {}
+impl Running for Session {}
+
+/// One shortcut to bind: its action (whose `portal_id` names it) and the
+/// trigger suggested to the desktop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shortcut {
+    pub action: CallAction,
+    pub preferred: Option<String>,
+}
 
 impl Drop for Session {
     fn drop(&mut self) {
@@ -54,16 +63,12 @@ fn wake(conn: &Connection) {
     }
 }
 
-pub fn start(trigger: Option<&'static str>, report: Report) -> Session {
-    start_on(None, trigger, report)
+pub fn start(shortcuts: Vec<Shortcut>, report: Report) -> Session {
+    start_on(None, shortcuts, report)
 }
 
 /// `bus`: a bus address for tests; the user's session bus when `None`.
-pub(super) fn start_on(
-    bus: Option<String>,
-    trigger: Option<&'static str>,
-    report: Report,
-) -> Session {
+pub(super) fn start_on(bus: Option<String>, shortcuts: Vec<Shortcut>, report: Report) -> Session {
     let stop = Arc::new(AtomicBool::new(false));
     let conn: Arc<Mutex<Option<Connection>>> = Arc::default();
     let session = Session {
@@ -74,10 +79,10 @@ pub(super) fn start_on(
     let spawned = std::thread::Builder::new()
         .name("gelabber-ptt-portal".into())
         .spawn(move || {
-            if let Err(reason) = run(bus, &conn, &stop, trigger, &report)
+            if let Err(reason) = run(bus, &conn, &stop, &shortcuts, &report)
                 && !stop.load(Ordering::SeqCst)
             {
-                tracing::info!("push-to-talk: {reason}");
+                tracing::info!("global shortcuts: {reason}");
                 report(Event::Failed { reason });
             }
         });
@@ -102,32 +107,39 @@ fn text_of(value: &Value<'_>) -> Option<String> {
     }
 }
 
-/// The trigger as the desktop describes it, from a list of shortcuts
-/// (`a(sa{sv})`).
-fn described(list: &Value<'_>) -> Option<String> {
+/// The action whose shortcut the portal names `id`.
+fn action_of(id: &str) -> Option<CallAction> {
+    CallAction::ALL.into_iter().find(|a| a.portal_id() == id)
+}
+
+/// Each shortcut's trigger as the desktop describes it, from a list of
+/// shortcuts (`a(sa{sv})`).
+fn described(list: &Value<'_>) -> Vec<(CallAction, String)> {
     let Value::Array(items) = list else {
         return match list {
             Value::Value(inner) => described(inner),
-            _ => None,
+            _ => Vec::new(),
         };
     };
-    items.iter().find_map(|item| {
-        let Value::Structure(s) = item else {
-            return None;
-        };
-        let [id, about] = s.fields() else { return None };
-        if text_of(id).as_deref() != Some(SHORTCUT) {
-            return None;
-        }
-        let Value::Dict(about) = about else {
-            return None;
-        };
-        about
-            .iter()
-            .find(|(k, _)| text_of(k).as_deref() == Some("trigger_description"))
-            .and_then(|(_, v)| text_of(v))
-            .filter(|d| !d.trim().is_empty())
-    })
+    items
+        .iter()
+        .filter_map(|item| {
+            let Value::Structure(s) = item else {
+                return None;
+            };
+            let [id, about] = s.fields() else { return None };
+            let action = action_of(&text_of(id)?)?;
+            let Value::Dict(about) = about else {
+                return None;
+            };
+            about
+                .iter()
+                .find(|(k, _)| text_of(k).as_deref() == Some("trigger_description"))
+                .and_then(|(_, v)| text_of(v))
+                .filter(|d| !d.trim().is_empty())
+                .map(|d| (action, d))
+        })
+        .collect()
 }
 
 struct Portal<'a> {
@@ -217,7 +229,7 @@ fn run(
     bus: Option<String>,
     shared: &Mutex<Option<Connection>>,
     stop: &AtomicBool,
-    trigger: Option<&'static str>,
+    shortcuts: &[Shortcut],
     report: &Report,
 ) -> Result<(), String> {
     let builder = match &bus {
@@ -284,28 +296,35 @@ fn run(
         .map_err(err)?
         .into_owned();
 
-    let mut about = options(&[(
-        "description",
-        Value::from(gelabber_i18n::settings::media_ptt_ptt()),
-    )]);
-    if let Some(trigger) = trigger
-        && let Ok(v) = OwnedValue::try_from(Value::from(trigger))
-    {
-        about.insert("preferred_trigger".into(), v);
-    }
+    let list: Vec<(&str, Options)> = shortcuts
+        .iter()
+        .map(|shortcut| {
+            let mut about = options(&[("description", Value::from(shortcut.action.label()))]);
+            if let Some(trigger) = &shortcut.preferred
+                && let Ok(v) = OwnedValue::try_from(Value::from(trigger.as_str()))
+            {
+                about.insert("preferred_trigger".into(), v);
+            }
+            (shortcut.action.portal_id(), about)
+        })
+        .collect();
     let bound = portal.request("BindShortcuts", |token| {
         (
             session_path.clone(),
-            vec![(SHORTCUT, about)],
+            list,
             // No parent window: a portal dialog cannot be tied to it here.
             "",
             options(&[("handle_token", Value::from(token))]),
         )
     });
-    let mut held = false;
+    // The actions whose key is down.
+    let mut held: Vec<CallAction> = Vec::new();
     let outcome = bound.map(|results| {
         report(Event::Bound {
-            trigger: results.get("shortcuts").and_then(|v| described(v)),
+            triggers: results
+                .get("shortcuts")
+                .map(|v| described(v))
+                .unwrap_or_default(),
         });
         while let Some(m) = portal.next() {
             let header = m.header();
@@ -325,25 +344,36 @@ fn run(
             }
             match member.as_str() {
                 "Activated" | "Deactivated" => {
-                    if fields.get(1).and_then(text_of).as_deref() != Some(SHORTCUT) {
+                    let Some(action) = fields
+                        .get(1)
+                        .and_then(text_of)
+                        .and_then(|id| action_of(&id))
+                        .filter(|a| shortcuts.iter().any(|s| s.action == *a))
+                    else {
                         continue;
-                    }
+                    };
                     let down = member == "Activated";
-                    if down != held {
-                        held = down;
-                        report(if down { Event::Press } else { Event::Release });
+                    // A held key's repeats change nothing.
+                    if down != held.contains(&action) {
+                        if down {
+                            held.push(action);
+                            report(Event::Press(action));
+                        } else {
+                            held.retain(|a| *a != action);
+                            report(Event::Release(action));
+                        }
                     }
                 }
-                // The user bound another key in the desktop's settings.
+                // The user bound other keys in the desktop's settings.
                 "ShortcutsChanged" => report(Event::Bound {
-                    trigger: fields.get(1).and_then(described),
+                    triggers: fields.get(1).map(described).unwrap_or_default(),
                 }),
                 _ => {}
             }
         }
     });
-    if held {
-        report(Event::Release);
+    for action in held {
+        report(Event::Release(action));
     }
     let _ = portal.call(&session, SESSION, "Close", &());
     outcome
@@ -411,17 +441,32 @@ mod tests {
         ) -> zbus::zvariant::OwnedObjectPath {
             let sender = header.sender().unwrap().to_string();
             let token = String::try_from(options["handle_token"].try_clone().unwrap()).unwrap();
-            let preferred = shortcuts[0]
-                .1
-                .get("preferred_trigger")
-                .and_then(|v| String::try_from(v.try_clone().unwrap()).ok());
+            let asked: Vec<String> = shortcuts
+                .iter()
+                .map(|(id, about)| {
+                    let preferred = about
+                        .get("preferred_trigger")
+                        .and_then(|v| String::try_from(v.try_clone().unwrap()).ok());
+                    format!("{id} {preferred:?}")
+                })
+                .collect();
             self.log
                 .lock()
-                .send(format!("bind {} {:?}", shortcuts[0].0, preferred))
+                .send(format!("bind {}", asked.join(", ")))
                 .unwrap();
             let path = request_path(&sender, &token);
-            let about = HashMap::from([("trigger_description", Value::from("F13"))]);
-            let results = HashMap::from([("shortcuts", Value::from(vec![(SHORTCUT, about)]))]);
+            // The desktop names each key; Hyprland names none.
+            let described: Vec<(String, HashMap<&str, Value>)> = shortcuts
+                .iter()
+                .map(|(id, _)| {
+                    let key = format!("{id} key");
+                    (
+                        id.clone(),
+                        HashMap::from([("trigger_description", Value::from(key))]),
+                    )
+                })
+                .collect();
+            let results = HashMap::from([("shortcuts", Value::from(described))]);
             conn.emit_signal(
                 Some(sender.as_str()),
                 path.as_str(),
@@ -431,12 +476,20 @@ mod tests {
             )
             .await
             .unwrap();
-            // Press, a second press (no change) and release.
+            // Push-to-talk pressed, a second press (no change), mute
+            // pressed and both released; then a shortcut that is not ours.
             let emitter = SignalEmitter::new(conn, PATH).unwrap();
-            for member in ["Activated", "Activated", "Deactivated"] {
+            for (member, id) in [
+                ("Activated", "push-to-talk"),
+                ("Activated", "push-to-talk"),
+                ("Activated", "mute"),
+                ("Deactivated", "push-to-talk"),
+                ("Deactivated", "mute"),
+                ("Activated", "camera"),
+            ] {
                 let none = HashMap::<String, Value>::new();
                 emitter
-                    .emit(SHORTCUTS, member, &(session.clone(), SHORTCUT, 1u64, none))
+                    .emit(SHORTCUTS, member, &(session.clone(), id, 1u64, none))
                     .await
                     .unwrap();
             }
@@ -456,7 +509,7 @@ mod tests {
     }
 
     #[test]
-    fn binds_reports_press_and_release_and_closes_the_session() {
+    fn binds_every_key_in_one_session_reports_each_and_closes_it() {
         let Some((_daemon, address)) = private_bus("portal") else {
             return gelabber_testing::missing("dbus-daemon");
         };
@@ -485,20 +538,43 @@ mod tests {
         let events = Mutex::new(events);
         let session = start_on(
             Some(address),
-            Some("F13"),
+            vec![
+                Shortcut {
+                    action: CallAction::PushToTalk,
+                    preferred: Some("F13".into()),
+                },
+                Shortcut {
+                    action: CallAction::Mute,
+                    preferred: Some("CTRL+SHIFT+m".into()),
+                },
+                Shortcut {
+                    action: CallAction::Leave,
+                    preferred: None,
+                },
+            ],
             Arc::new(move |e| {
                 let _ = events.lock().send(e);
             }),
         );
-        assert_eq!(logged.recv().unwrap(), "bind push-to-talk Some(\"F13\")");
+        // One session, one BindShortcuts with every key.
+        assert_eq!(
+            logged.recv().unwrap(),
+            "bind push-to-talk Some(\"F13\"), mute Some(\"CTRL+SHIFT+m\"), leave None"
+        );
         assert_eq!(
             got.recv().unwrap(),
             Event::Bound {
-                trigger: Some("F13".into())
+                triggers: vec![
+                    (CallAction::PushToTalk, "push-to-talk key".into()),
+                    (CallAction::Mute, "mute key".into()),
+                    (CallAction::Leave, "leave key".into()),
+                ]
             }
         );
-        assert_eq!(got.recv().unwrap(), Event::Press);
-        assert_eq!(got.recv().unwrap(), Event::Release);
+        assert_eq!(got.recv().unwrap(), Event::Press(CallAction::PushToTalk));
+        assert_eq!(got.recv().unwrap(), Event::Press(CallAction::Mute));
+        assert_eq!(got.recv().unwrap(), Event::Release(CallAction::PushToTalk));
+        assert_eq!(got.recv().unwrap(), Event::Release(CallAction::Mute));
         drop(session);
         assert_eq!(logged.recv().unwrap(), "close");
         assert!(got.recv_timeout(Duration::from_millis(300)).is_err());
@@ -513,7 +589,10 @@ mod tests {
         let events = Mutex::new(events);
         let _session = start_on(
             Some(address),
-            None,
+            vec![Shortcut {
+                action: CallAction::PushToTalk,
+                preferred: None,
+            }],
             Arc::new(move |e| {
                 let _ = events.lock().send(e);
             }),

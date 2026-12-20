@@ -180,15 +180,21 @@ without notifications; the settings page then shows the browser texts.
   at least 480×360 (as the Tauri window), dark title bar through the window
   theme, size and position restored.
 
-## Push-to-talk (`ptt/`)
+## Global shortcuts (`ptt/`)
 
-While a call runs, the voice input is "ptt" and a key is set, the key is
-bound globally and its presses go to `Call::push_to_talk(pressed)`.
-`platform::ptt_status(ctx)` says whether the global key works
-(`Bound { trigger }`) or why not (`Failed { reason }`); voice code that
-wants its own binding can use `platform::ptt::bind(key, report)`. Linux uses
-the GlobalShortcuts portal (KDE, GNOME 48+, Hyprland:
-`bind = , F13, global, gelabber:push-to-talk`), Windows a low-level hook.
+While a call runs, the keys the user assigned in Settings › Tastenkürzel
+(GEL-256), and push-to-talk's while the voice input is "ptt", are bound
+globally through `platform::ptt::bind(&[Wanted], report)`. Their presses and
+releases go to `call_control::run`, which the tray uses too, so they work
+while the window is hidden. The default keys (Strg+Umschalt+M, D, L) stay
+in the window. `platform::global_shortcuts(ctx)` says which actions are
+bound (`Bound { triggers }`, with each key as the desktop names it) or why
+not (`Failed { reason }`); while an action is bound globally the window
+leaves its key alone, so one press does not count twice. Linux uses one
+GlobalShortcuts portal session (KDE, GNOME 48+, Hyprland:
+`bind = , F13, global, gelabber:push-to-talk`; the other ids are `mute`,
+`deafen`, `camera`, `live`, `leave`, `voice-input`), Windows one low-level
+hook thread.
 
 ## Screen kept on (`inhibit.rs`)
 

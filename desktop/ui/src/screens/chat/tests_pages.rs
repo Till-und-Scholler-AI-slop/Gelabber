@@ -1570,8 +1570,7 @@ fn in_a_call_the_push_to_talk_key_talks_instead_of_typing() {
     wait_for_label(&mut harness, "Nachricht an #allgemein");
     crate::screens::settings::prefs::update(&harness.ctx, |p| {
         p.voice_input = "ptt".into();
-        p.ptt_key = "KeyV".into();
-        p.ptt_key_label = "V".into();
+        p.set_ptt_key("KeyV", "V");
     });
     let call = harness.state_mut().app().expect("app").call().clone();
     let in_call = |muted: bool| gelabber_call::CallState {

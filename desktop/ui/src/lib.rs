@@ -15,6 +15,7 @@ pub mod rules;
 pub mod screens;
 pub mod selection;
 pub mod setup;
+pub mod shortcuts;
 pub mod style;
 pub mod task;
 pub mod text;

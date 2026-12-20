@@ -148,7 +148,7 @@ fn without_a_microphone_the_bar_says_why_and_retries() {
 fn push_to_talk_on(ctx: &egui::Context, call: &Call) {
     prefs::update(ctx, |p| {
         p.voice_input = "ptt".into();
-        p.ptt_key = "KeyA".into();
+        p.set_ptt_key("KeyA", "");
     });
     call.set_settings(crate::screens::voice::sync::settings(&prefs::get(ctx)));
 }
@@ -186,8 +186,7 @@ fn key_event(logical: egui::Key, physical: Option<egui::Key>, pressed: bool) -> 
 pub(super) fn push_to_talk_key(ctx: &egui::Context, call: &Call, code: &str, label: &str) {
     prefs::update(ctx, |p| {
         p.voice_input = "ptt".into();
-        p.ptt_key = code.into();
-        p.ptt_key_label = label.into();
+        p.set_ptt_key(code, label);
     });
     call.set_settings(crate::screens::voice::sync::settings(&prefs::get(ctx)));
 }
@@ -224,6 +223,103 @@ fn the_window_holds_push_to_talk_on_the_key_that_was_recorded() {
     h.event(egui::Event::WindowFocused(false));
     h.run_steps(2);
     assert!(!call.push_to_talk_held(), "the focus went with the key");
+}
+
+/// GEL-256: push-to-talk on Strg+A holds only with Strg, and lets go as A
+/// comes up, while Strg is still held.
+#[test]
+fn a_push_to_talk_combination_lets_go_with_its_main_key() {
+    use crate::shortcuts::{Binding, CallAction, Shortcut};
+    use egui::{Key, Modifiers};
+    let _config = crate::platform::paths::testing::TempConfig::new("ptt-combination");
+    let (client, call) = offline();
+    call.set_state(in_sofa(MicStatus::Live));
+    let mut h = harness(client, call.clone(), bar);
+    prefs::update(&h.ctx, |p| {
+        p.voice_input = "ptt".into();
+        p.shortcuts.assign(
+            CallAction::PushToTalk,
+            Shortcut::new(Binding::parse("Control+KeyA").unwrap(), "A"),
+        );
+    });
+    call.set_settings(crate::screens::voice::sync::settings(&prefs::get(&h.ctx)));
+    h.run_steps(2);
+    let a = |pressed, modifiers| egui::Event::Key {
+        key: Key::A,
+        physical_key: Some(Key::A),
+        pressed,
+        repeat: false,
+        modifiers,
+    };
+    h.event(a(true, Modifiers::NONE));
+    h.run_steps(2);
+    assert!(!call.push_to_talk_held(), "A alone is not the key");
+    h.event(a(false, Modifiers::NONE));
+    h.run_steps(2);
+    h.event(a(true, Modifiers::CTRL));
+    h.run_steps(2);
+    assert!(call.push_to_talk_held(), "Strg+A holds");
+    h.event(a(false, Modifiers::CTRL));
+    h.run_steps(2);
+    assert!(!call.push_to_talk_held(), "A up, Strg still down: let go");
+}
+
+/// GEL-256: a key the user assigned works in the window, a cleared
+/// default does nothing, and a key the global binding has is left to it,
+/// so one press does not count twice.
+#[test]
+fn assigned_keys_work_in_the_window_unless_bound_globally() {
+    use crate::platform::{GlobalShortcuts, GlobalStatus, show_global_shortcuts};
+    use crate::shortcuts::{Binding, CallAction, Shortcut, default_shortcut};
+    use egui::Key;
+    let _config = crate::platform::paths::testing::TempConfig::new("window-call-keys");
+    let (client, call) = offline();
+    call.set_state(in_sofa(MicStatus::Live));
+    let mut h = harness(client, call.clone(), bar);
+    prefs::update(&h.ctx, |p| {
+        p.shortcuts
+            .assign(CallAction::Leave, Shortcut::new(Binding::key("F13"), "F13"));
+        p.shortcuts.clear(CallAction::Mute);
+    });
+    h.run_steps(2);
+    let press = |h: &mut H, key: Key, modifiers: egui::Modifiers| {
+        for pressed in [true, false] {
+            h.event(egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed,
+                repeat: false,
+                modifiers,
+            });
+            h.run_steps(2);
+        }
+    };
+    press(&mut h, Key::F13, egui::Modifiers::NONE);
+    assert_eq!(call.leaves(), 1);
+    // Mute's default, cleared.
+    let mute = default_shortcut(CallAction::Mute).unwrap();
+    let ctrl_shift = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+    assert!(mute.binding.mods == crate::shortcuts::Mods::of(ctrl_shift, false));
+    press(&mut h, Key::M, ctrl_shift);
+    assert!(call.mute_presses().is_empty());
+    // Deafen's default works in the window.
+    press(&mut h, Key::D, ctrl_shift);
+    assert_eq!(call.deafen_presses(), [true]);
+    show_global_shortcuts(
+        &h.ctx,
+        Some(GlobalShortcuts {
+            actions: vec![CallAction::Leave],
+            status: Some(GlobalStatus::Bound {
+                triggers: Vec::new(),
+            }),
+        }),
+    );
+    press(&mut h, Key::F13, egui::Modifiers::NONE);
+    assert_eq!(
+        call.leaves(),
+        1,
+        "the global binding's press, not the window's"
+    );
 }
 
 /// A place key released while the microphone failed does not keep it open
