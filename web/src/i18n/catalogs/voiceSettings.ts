@@ -77,6 +77,11 @@ export const voiceSettings = defineCatalog(
       "Auto-Gain des Browsers. Gleicht leise und laute Mikrofone auf einen hörbaren Pegel an.",
     "camera.title": "Kamera",
     "camera.device": "Gerät",
+    "camera.preview": "Vorschau",
+    "camera.previewHint": "Nur du siehst dieses Bild.",
+    "camera.askFirst": "Vorschau vor dem Einschalten",
+    "camera.askFirstHint":
+      "Die Kamerataste zeigt dir zuerst dein Bild. Die anderen sehen es erst, wenn du bestätigst.",
     "devices.revealMicFailed":
       "Der Browser gibt die Gerätenamen ohne Mikrofonzugriff nicht heraus.",
     "devices.revealMicHint":
@@ -180,6 +185,8 @@ export const voiceSettings = defineCatalog(
       "Test beendet. Mikrofon und Aufnahmen wurden freigegeben.",
     "micTest.local":
       "Der Test läuft lokal, ohne Übertragung. Aufnahmen dauern höchstens acht Sekunden und werden beim Schließen gelöscht.",
+    "micTest.mutedInCall":
+      "Solange der Test läuft, bist du im Anruf stummgeschaltet.",
     "micTest.inputLevel": "Eingangspegel",
     "micTest.processed": "Nach dem Rauschfilter",
     "micTest.processing": "Rauschfilter",
@@ -335,6 +342,11 @@ export const voiceSettings = defineCatalog(
       "The browser’s auto gain. Brings quiet and loud microphones to an audible level.",
     "camera.title": "Camera",
     "camera.device": "Device",
+    "camera.preview": "Preview",
+    "camera.previewHint": "Only you can see this picture.",
+    "camera.askFirst": "Preview before turning on",
+    "camera.askFirstHint":
+      "The camera button shows you your picture first. The others see it only once you confirm.",
     "devices.revealMicFailed":
       "Your browser won’t share device names without microphone access.",
     "devices.revealMicHint":
@@ -437,6 +449,7 @@ export const voiceSettings = defineCatalog(
       "Test ended. Microphone and recordings have been released.",
     "micTest.local":
       "The test runs locally and sends nothing. Recordings last eight seconds at most and are deleted when you close it.",
+    "micTest.mutedInCall": "While the test runs, you are muted in the call.",
     "micTest.inputLevel": "Input level",
     "micTest.processed": "After the noise filter",
     "micTest.processing": "Noise filter",

@@ -34,7 +34,7 @@ import {
 } from "./settings.ts";
 import { pushToTalkOpen } from "./pushToTalk.ts";
 import type { VoicePolicy } from "./voicePolicy.ts";
-import { useVoice, type VoiceMic } from "./voiceStore.ts";
+import { showsMuted, useVoice, type VoiceMic } from "./voiceStore.ts";
 import { LiveViewers } from "./watchers.ts";
 
 export type RtpSender = MediaSender;
@@ -87,6 +87,9 @@ export type VoiceSession = {
   /** Remember a deliberate mute while temporarily deafened, also across
    * room switches. */
   preDeafenMuted: boolean;
+  /** Microphone tests running, also outside a call: a call joined meanwhile
+   * starts closed (GEL-170). */
+  microphoneTests: number;
   /** The page looked for a call to resume after a reload (GEL-290). */
   resumeChecked: boolean;
   soundOnJoin: boolean;
@@ -210,6 +213,7 @@ export function createVoiceSession(previous?: VoiceSession): VoiceSession {
     unsubscribeVoicePolicy: null,
     policy: null,
     preDeafenMuted: false,
+    microphoneTests: 0,
     resumeChecked: false,
     soundOnJoin: false,
     streamReported: false,
@@ -394,7 +398,7 @@ export function syncMicState(): void {
 
 export function applyLocalAudio(): void {
   const state = useVoice.getState();
-  const micOff = state.muted || state.deafened || state.modMuted;
+  const micOff = showsMuted(state) || state.deafened || state.modMuted;
   // Push-to-talk with its key up silences the track only: the producer
   // stays resumed, so pressing the key needs no round trip to the server.
   const silent = micOff || !pushToTalkOpen();

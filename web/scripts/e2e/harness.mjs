@@ -1008,6 +1008,20 @@ export async function click(actor, name) {
     await joinVoiceRoom(actor);
     return;
   }
+  if (name === "Kamera") {
+    // On air only once the preview is confirmed; off needs no question.
+    const control = actor.page
+      .getByRole("button", { name, exact: true })
+      .first();
+    const on = (await control.getAttribute("aria-pressed")) === "true";
+    await control.click();
+    if (!on)
+      await actor.page
+        .getByRole("dialog")
+        .getByRole("button", { name: "Kamera einschalten", exact: true })
+        .click();
+    return;
+  }
   if (LIVE_ENTRIES.has(name)) {
     const control = actor.page
       .getByRole("button", { name: "Live gehen", exact: true })

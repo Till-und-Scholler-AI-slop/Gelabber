@@ -590,6 +590,7 @@ describe("every setting on its own", () => {
     sourceAudioVolume: 0.5,
     sourceAudioMuted: true,
     liveFloat: false,
+    cameraPreview: false,
     quality: "high",
     processingMode: "browser",
     economyMode: true,

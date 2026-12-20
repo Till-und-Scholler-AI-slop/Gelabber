@@ -30,6 +30,7 @@ import {
   type VoiceFlags,
 } from "../voice/roster.ts";
 import { useVoice } from "../voice/session.ts";
+import { showsMuted } from "../voice/voiceStore.ts";
 import {
   presenceOf,
   usePresenceStore,
@@ -105,7 +106,7 @@ export function MemberPanel({
       status: state.status,
       serverId: state.serverId,
       channelId: state.channelId,
-      muted: state.muted,
+      muted: showsMuted(state),
       deafened: state.deafened,
     })),
   );

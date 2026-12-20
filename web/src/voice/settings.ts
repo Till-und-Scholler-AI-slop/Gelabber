@@ -186,6 +186,8 @@ export type MediaSettings = {
   sourceAudioMuted: boolean;
   /** A watched Live stays in a small view off the call's page (GEL-147). */
   liveFloat: boolean;
+  /** The camera button shows the picture to the user first (GEL-170). */
+  cameraPreview: boolean;
   quality: AudioQuality;
   processingMode: AudioProcessingMode;
   /** Explicit bandwidth-saving option; false means no application audio/video cap. */
@@ -266,6 +268,7 @@ export const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   sourceAudioVolume: 1,
   sourceAudioMuted: false,
   liveFloat: true,
+  cameraPreview: true,
   quality: "normal",
   processingMode: "enhanced",
   economyMode: false,
@@ -447,6 +450,7 @@ function snapshot(state: MediaSettingsState): MediaSettings {
     sourceAudioVolume: state.sourceAudioVolume,
     sourceAudioMuted: state.sourceAudioMuted,
     liveFloat: state.liveFloat,
+    cameraPreview: state.cameraPreview,
     quality: state.quality,
     processingMode: state.processingMode,
     economyMode: state.economyMode,
@@ -528,6 +532,7 @@ export const useMediaSettings = create<MediaSettingsState>()(
               : prev.sourceAudioVolume,
           sourceAudioMuted: partial.sourceAudioMuted ?? prev.sourceAudioMuted,
           liveFloat: partial.liveFloat ?? prev.liveFloat,
+          cameraPreview: partial.cameraPreview ?? prev.cameraPreview,
           quality:
             partial.quality !== undefined
               ? asQuality(partial.quality)
@@ -686,6 +691,7 @@ export const useMediaSettings = create<MediaSettingsState>()(
           sourceAudioVolume: clampPlaybackVolume(stored.sourceAudioVolume ?? 1),
           sourceAudioMuted: stored.sourceAudioMuted === true,
           liveFloat: flag(stored.liveFloat, current.liveFloat),
+          cameraPreview: flag(stored.cameraPreview, current.cameraPreview),
           voiceInput: asVoiceInputMode(stored.voiceInput),
           pttKey: typeof stored.pttKey === "string" ? stored.pttKey : "",
           pttKeyLabel: keptKeyLabel(stored.pttKeyLabel),

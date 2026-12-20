@@ -24,6 +24,7 @@ import { useOperatorBridge } from "../operator/queries.ts";
 import { useOperatorInboxBridge } from "../operatorMessages/queries.ts";
 import { useReactionNoticeBridge } from "../messages/reactionNotices.ts";
 import { FeedbackDialog } from "../feedback/FeedbackDialog.tsx";
+import { CameraPreviewHost } from "../voice/CameraPreview.tsx";
 import { FloatingLiveHost } from "../voice/FloatingLiveHost.tsx";
 import { useVoice } from "../voice/session.ts";
 import { hasActiveMedia } from "../voice/voiceStore.ts";
@@ -188,6 +189,7 @@ export function AppShell() {
       ) : null}
       {user ? <FloatingLiveHost shownChannel={shownChannel} /> : null}
       {user ? <VoiceSessionControls /> : null}
+      {user ? <CameraPreviewHost /> : null}
     </div>
   );
 }

@@ -34,6 +34,13 @@ export const voice = defineCatalog(
     "controls.cameraOn": "Kamera einschalten",
     "controls.cameraOff": "Kamera ausschalten",
     "controls.speakNotAllowed": "Du darfst in diesem Server nicht sprechen.",
+    "controls.testMuted": "Stumm, solange der Mikrofontest läuft",
+    "cameraPreview.title": "Kamera einschalten",
+    "cameraPreview.hint":
+      "Nur du siehst dieses Bild. Die anderen sehen es, sobald du die Kamera einschaltest.",
+    "cameraPreview.picture": "Vorschau deiner Kamera",
+    "cameraPreview.starting": "Die Kamera startet …",
+    "cameraPreview.dontAsk": "Nicht mehr fragen",
     "mic.none": "Kein Mikrofon",
     "mic.notFound": "Mikrofon nicht gefunden oder belegt.",
     "mic.blocked":
@@ -265,6 +272,8 @@ export const voice = defineCatalog(
     "video.cameraSwitchFailed":
       "Kamerawechsel fehlgeschlagen; bisherige Kamera bleibt aktiv",
     "video.cameraUnavailable": "Die Kamera ist nicht verfügbar.",
+    "video.cameraBlocked":
+      "Der Browser blockiert die Kamera. Erlaube den Zugriff in den Website-Einstellungen.",
     "video.screenFailed":
       "Die Bildschirmaufnahme konnte nicht gestartet werden.",
     "video.rejoinToGoLive": "Betritt den Sprachkanal neu, um live zu gehen.",
@@ -342,6 +351,13 @@ export const voice = defineCatalog(
     "controls.cameraOn": "Turn camera on",
     "controls.cameraOff": "Turn camera off",
     "controls.speakNotAllowed": "You can’t speak on this server.",
+    "controls.testMuted": "Muted while the microphone test runs",
+    "cameraPreview.title": "Turn camera on",
+    "cameraPreview.hint":
+      "Only you can see this picture. The others see it once you turn the camera on.",
+    "cameraPreview.picture": "Preview of your camera",
+    "cameraPreview.starting": "The camera is starting…",
+    "cameraPreview.dontAsk": "Don’t ask again",
     "mic.none": "No microphone",
     "mic.notFound": "Microphone not found or in use.",
     "mic.blocked":
@@ -567,6 +583,8 @@ export const voice = defineCatalog(
     "video.cameraSwitchFailed":
       "Couldn’t switch camera; the previous one stays on",
     "video.cameraUnavailable": "The camera isn’t available.",
+    "video.cameraBlocked":
+      "Your browser is blocking the camera. Allow access in the site settings.",
     "video.screenFailed": "Screen capture could not be started.",
     "video.rejoinToGoLive": "Rejoin the voice channel to go live.",
     "mic.processorFallback":

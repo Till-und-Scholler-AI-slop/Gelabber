@@ -43,6 +43,7 @@ vi.mock("./microphoneComparison.ts", () => ({
 
 const { MicrophoneTest } = await import("./MicrophoneTest.tsx");
 const { useMediaSettings } = await import("./settings.ts");
+const { IDLE_VOICE, useVoice } = await import("./voiceStore.ts");
 
 const SILENT =
   "Dein Mikrofon sendet keinen Ton. Prüfe das Gerät oder wähle ein anderes.";
@@ -128,6 +129,35 @@ describe("the microphone test", () => {
     } finally {
       list.mockRestore();
       useMediaSettings.getState().patch({ audioInputId: "" });
+    }
+  });
+
+  // GEL-170: the others heard every word of a test during a call.
+  it("mutes the user in the call while it runs, across a change of the filter", async () => {
+    useVoice.setState({ status: "joined", serverId: "s", channelId: "c" });
+    const seen: boolean[] = [];
+    const watch = useVoice.subscribe((next, prev) => {
+      if (next.testMuted !== prev.testMuted) seen.push(next.testMuted);
+    });
+    try {
+      const dialog = await render(<MicrophoneTest onClose={() => {}} />);
+      await expect
+        .element(page.getByText(/bist du im Anruf stummgeschaltet/))
+        .toBeVisible();
+      expect(seen).toEqual([]);
+      await userEvent.click(page.getByRole("button", { name: "Test starten" }));
+      await expect.poll(() => seen).toEqual([true]);
+      await userEvent.click(page.getByRole("radio", { name: /^Standard/ }));
+      await userEvent.click(page.getByRole("button", { name: "Test beenden" }));
+      await expect.poll(() => seen).toEqual([true, false]);
+      await userEvent.click(page.getByRole("button", { name: "Test starten" }));
+      await expect.poll(() => seen).toEqual([true, false, true]);
+      await dialog.unmount();
+      expect(seen).toEqual([true, false, true, false]);
+    } finally {
+      watch();
+      useVoice.setState({ ...IDLE_VOICE });
+      useMediaSettings.getState().patch({ processingMode: "enhanced" });
     }
   });
 });
