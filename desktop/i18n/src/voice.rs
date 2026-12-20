@@ -137,6 +137,14 @@ crate::strings! {
     /// The same, and the other device stays in the call too.
     call_join_as_well = "Zusätzlich beitreten"
         | "Join as well";
+    /// The question before a join while someone the user blocks is in the
+    /// channel (GEL-155). It names no one.
+    call_blocked_inside = "Eine Person, die du blockiert hast, ist in diesem Kanal."
+        | "Someone you blocked is in this channel.";
+    call_blocked_inside_hint = "Ihr werdet euch gegenseitig hören."
+        | "You will hear each other.";
+    call_join_anyway = "Trotzdem beitreten"
+        | "Join anyway";
     /// On the device the call was taken from (GEL-304).
     call_moved_away = "Der Anruf läuft jetzt auf einem anderen Gerät."
         | "The call is now on another device.";

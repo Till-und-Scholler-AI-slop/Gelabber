@@ -107,6 +107,7 @@ crate::strings! {
     row_menu_edit_category = "Kategorie bearbeiten" | "Edit category";
     row_menu_edit_channel = "Kanal bearbeiten" | "Edit channel";
     row_menu_join = "Beitreten" | "Join";
+    row_menu_open_channel = "Kanal öffnen" | "Open channel";
 
     /// The inbox (GEL-221): the account's mentions and its unread
     /// conversations across servers and DMs.

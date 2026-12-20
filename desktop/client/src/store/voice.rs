@@ -191,6 +191,16 @@ impl State {
         out
     }
 
+    /// Whether someone the user blocks is in the voice channel (GEL-155,
+    /// the web's `blockedInside`); false until the blocks are read.
+    pub fn blocked_inside(&self, server: Uuid, channel: Uuid) -> bool {
+        self.voice.get(&server).is_some_and(|seats| {
+            seats
+                .iter()
+                .any(|(user, seat)| seat.channel_id == channel && self.blocks_user(*user))
+        })
+    }
+
     /// Where the account sits in a voice channel on another device
     /// (GEL-304, the web's `seatElsewhere`): its own seat in the roster of
     /// any server, in a channel other than `here`, the one this device's

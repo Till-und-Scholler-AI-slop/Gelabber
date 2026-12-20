@@ -1106,6 +1106,34 @@ fn presence_snapshot_and_updates() {
     assert_eq!(s.presence_of(id(9), id(1)), PresenceStatus::Offline);
 }
 
+/// GEL-155: a join asks first where someone the user blocks is in that
+/// very channel, once the blocks are read.
+#[test]
+fn someone_blocked_is_inside_their_own_channel_only() {
+    let (home, club, sofa, kino, max, ada) = (id(1), id(2), id(3), id(4), id(7), id(8));
+    let seat = |channel_id| VoiceOccupant {
+        channel_id,
+        muted: false,
+        deafened: false,
+        moderator_muted: false,
+        moderator_deafened: false,
+    };
+    let mut s = State::default();
+    s.voice
+        .insert(home, [(max, seat(sofa)), (ada, seat(kino))].into());
+    assert!(!s.blocked_inside(home, sofa), "the blocks are not read yet");
+    s.blocks = Some(
+        serde_json::from_value(serde_json::json!([{
+            "id": max, "name": "Max", "avatar_url": null,
+            "created_at": "2026-10-01T00:00:00Z",
+        }]))
+        .unwrap(),
+    );
+    assert!(s.blocked_inside(home, sofa));
+    assert!(!s.blocked_inside(home, kino), "only Ada is there");
+    assert!(!s.blocked_inside(club, sofa), "another server");
+}
+
 /// GEL-304: the account's own seat in a roster is a call on another
 /// device, unless it is the channel this device's call is in; others'
 /// seats are not, and signed out there is none.
