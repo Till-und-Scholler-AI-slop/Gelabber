@@ -22,6 +22,8 @@ pub const MEMBERS_MAX: usize = 50;
 pub const ACCESS_MEMBERS_MAX: usize = 200;
 /// The highest user limit of a voice channel (GEL-158).
 pub const USER_LIMIT_MAX: i64 = 99;
+/// The longest status of a voice channel, in characters (GEL-162).
+pub const VOICE_STATUS_MAX: usize = 100;
 /// Names of the two fixed roles, in German and English. A custom role may
 /// not take one (compared ignoring case).
 pub const RESERVED_ROLE_NAMES: [&str; 4] = ["Alle Mitglieder", "All members", "Inhaber", "Owner"];
@@ -134,6 +136,18 @@ pub fn user_limit(
         errors.insert("user_limit", "invalid");
     }
     limit
+}
+
+/// A voice channel's status (GEL-162), trimmed: one line of at most
+/// [`VOICE_STATUS_MAX`] characters, `Some(None)` for a blank one. Outer
+/// `None` = invalid.
+pub fn voice_status(raw: &str) -> Option<Option<String>> {
+    let value = raw.trim();
+    let breaks = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+    if value.chars().count() > VOICE_STATUS_MAX || value.chars().any(breaks) {
+        return None;
+    }
+    Some((!value.is_empty()).then(|| value.to_owned()))
 }
 
 /// A voice channel's audio quality by name (GEL-158); `None` = absent.

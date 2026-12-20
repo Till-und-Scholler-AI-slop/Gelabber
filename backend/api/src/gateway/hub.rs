@@ -17,8 +17,8 @@ use uuid::Uuid;
 
 use super::leases::SeatExit;
 use super::protocol::{
-    CatchUp, Event, EventDraft, LiveTopic, Moderated, REDIS_PREFIX, ServerFrame, SigEvent, Topic,
-    TrackKind, VoiceEntry, plan_catch_up,
+    CatchUp, Event, EventDraft, LiveTopic, Moderated, REDIS_PREFIX, Roster, ServerFrame, SigEvent,
+    Topic, TrackKind, VoiceEntry, plan_catch_up,
 };
 use crate::auth::session::EndReason;
 use crate::error::ApiError;
@@ -128,7 +128,7 @@ pub(super) struct Socket {
     /// DM ids in `servers` (a DM topic is `s == c`). They keep presence and
     /// signaling fan-out, but have no voice roster to refresh.
     pub(super) dms: HashSet<Uuid>,
-    pub(super) voice_rosters: HashMap<Uuid, Vec<VoiceEntry>>,
+    pub(super) voice_rosters: HashMap<Uuid, Roster>,
     /// Channels this socket started typing in (`server`, `channel`).
     typing: HashSet<(Uuid, Uuid)>,
     pub(super) topics: HashSet<Topic>,
@@ -165,6 +165,15 @@ impl Socket {
         if self.tx.try_send(frame).is_err() {
             self.overflowed();
         }
+    }
+
+    /// Whether a voice frame of `server`, or of its channel `channel`, is
+    /// for this socket: it follows the server or sits in the channel.
+    fn hears_voice(&self, server: Uuid, channel: Option<Uuid>) -> bool {
+        self.servers.contains(&server)
+            || channel
+                .and_then(|id| self.rooms.get(&id))
+                .is_some_and(|seat| seat.server_id == server)
     }
 
     /// Ends the socket for an overflow, unless it is ending already.
@@ -823,15 +832,8 @@ impl Gateway {
             ServerFrame::Event { s, c, .. } | ServerFrame::Gap { s, c, .. } => {
                 socket.topics.contains(&Topic::of(*s, *c))
             }
-            ServerFrame::Sig { s, c, .. } => {
-                socket.servers.contains(s)
-                    || c.is_some_and(|cid| {
-                        socket
-                            .rooms
-                            .get(&cid)
-                            .is_some_and(|seat| seat.server_id == *s)
-                    })
-            }
+            ServerFrame::Sig { s, c, .. } => socket.hears_voice(*s, *c),
+            ServerFrame::VoiceStatus { s, c, .. } => socket.hears_voice(*s, Some(*c)),
             ServerFrame::Presence { s, .. } => socket.servers.contains(s),
             ServerFrame::Typing { c, .. } | ServerFrame::Pin { c, .. } => {
                 socket.topics.contains(&Topic::Channel(*c))
@@ -1341,6 +1343,25 @@ impl Gateway {
         self.voice.voice_snapshot(server_id).await
     }
 
+    /// [`Self::voice_snapshot`] with the channels' calls (GEL-162).
+    pub async fn voice_roster(&self, server_id: Uuid) -> Result<Roster, ApiError> {
+        self.voice.roster(server_id).await
+    }
+
+    /// See [`VoiceRoster::set_voice_status`].
+    pub async fn set_voice_status(
+        &self,
+        user_id: Uuid,
+        server_id: Uuid,
+        channel_id: Uuid,
+        text: Option<String>,
+        clears: bool,
+    ) -> Result<super::leases::StatusChange, ApiError> {
+        self.voice
+            .set_voice_status(user_id, server_id, channel_id, text, clears)
+            .await
+    }
+
     pub async fn set_voice_pub(
         &self,
         id: ConnId,
@@ -1477,6 +1498,14 @@ pub fn voice_redis_channel(channel_id: Uuid) -> String {
     format!("{REDIS_PREFIX}v:{channel_id}")
 }
 
+/// The `vst` frames of a voice channel (GEL-162). Not on
+/// [`voice_redis_channel`], where every message is a [`SigEvent`].
+pub(super) const VOICE_STATUS_PREFIX: &str = "gb:vst:";
+
+pub(super) fn voice_status_channel(channel_id: Uuid) -> String {
+    format!("{VOICE_STATUS_PREFIX}{channel_id}")
+}
+
 #[cfg(test)]
 mod resilience_tests {
     use super::fanout::CATCH_UP_CAPACITY;
@@ -1562,7 +1591,7 @@ mod resilience_tests {
         let bind = |id| async move {
             if let Some(socket) = g.connections.inner.sockets.write().await.get_mut(&id) {
                 socket.access.insert(s, (chrono::Utc::now(), 0));
-                socket.voice_rosters.insert(s, Vec::new());
+                socket.voice_rosters.insert(s, Roster::default());
             }
         };
         bind(id).await;

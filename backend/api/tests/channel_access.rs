@@ -872,13 +872,28 @@ async fn the_voice_roster_leaves_out_hidden_rooms(pool: PgPool) {
     assert!(seated(&snap, ada.user_id()), "{snap}");
     assert!(!seated(&snap, cara.user_id()), "{snap}");
 
-    // Neither a roster pass nor Cara's signaling tell Bob about her.
+    let call_in = |frame: &Value, room: Uuid| {
+        let calls = frame["calls"].as_array().unwrap();
+        calls.iter().any(|call| call["c"] == json!(room))
+    };
+    assert!(call_in(&snap, lobby) && !call_in(&snap, hidden), "{snap}");
+
+    // Neither a roster pass nor Cara's signaling tell Bob about her, nor
+    // does the status she sets there (GEL-162).
     let cara_id = cara.user_id().to_owned();
+    send(
+        &mut cara_seat,
+        json!({"op": "vst", "s": sid, "c": hidden, "text": "Geheim"}),
+    )
+    .await;
+    until(&mut cara_seat, |f| f["op"] == "vst").await;
     state.gateway.refresh_rosters().await;
     let before = before_marker(&mut ws, &mut ada_seat, ada.user_id(), sid, lobby, true).await;
     assert!(
-        !before.iter().any(|f| f["op"] == "sig"
-            && (f["u"] == cara_id.as_str() || (f["t"] == "r" && seated(f, &cara_id)))),
+        !before.iter().any(|f| f["op"] == "vst"
+            || f["op"] == "sig"
+                && (f["u"] == cara_id.as_str()
+                    || (f["t"] == "r" && (seated(f, &cara_id) || call_in(f, hidden))))),
         "hidden seat leaked: {before:?}"
     );
 

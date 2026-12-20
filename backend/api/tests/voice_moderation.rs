@@ -18,13 +18,13 @@ use common::{Client, redis_url};
 
 /// The owner Ada with the members Bob and Cara, and the server's voice
 /// channel "Lounge" and text channel.
-struct Team {
-    ada: Client,
-    bob: Client,
-    cara: Client,
-    sid: Uuid,
-    lounge: Uuid,
-    text: Uuid,
+pub(crate) struct Team {
+    pub ada: Client,
+    pub bob: Client,
+    pub cara: Client,
+    pub sid: Uuid,
+    pub lounge: Uuid,
+    pub text: Uuid,
 }
 
 async fn register(pool: &PgPool, name: &str) -> Client {
@@ -41,7 +41,7 @@ fn id(value: &Value) -> Uuid {
     value.as_str().unwrap().parse().unwrap()
 }
 
-async fn voice_channel(ada: &mut Client, sid: Uuid, body: Value) -> Uuid {
+pub(crate) async fn voice_channel(ada: &mut Client, sid: Uuid, body: Value) -> Uuid {
     let res = ada
         .send(
             Method::POST,
@@ -53,7 +53,7 @@ async fn voice_channel(ada: &mut Client, sid: Uuid, body: Value) -> Uuid {
     id(&res.body["id"])
 }
 
-async fn team(pool: &PgPool) -> Team {
+pub(crate) async fn team(pool: &PgPool) -> Team {
     let mut ada = register(pool, "ada").await;
     let mut bob = register(pool, "bob").await;
     let mut cara = register(pool, "cara").await;
@@ -91,7 +91,7 @@ async fn team(pool: &PgPool) -> Team {
 
 /// Sends a join and waits for the socket's own join event, which comes
 /// after the frames the join answers the socket with.
-async fn join(ws: &mut Ws, client: &Client, sid: Uuid, room: Uuid) -> Value {
+pub(crate) async fn join(ws: &mut Ws, client: &Client, sid: Uuid, room: Uuid) -> Value {
     send(ws, json!({"op": "sig", "t": "j", "s": sid, "c": room})).await;
     until(ws, |f| {
         f["op"] == "sig" && f["t"] == "j" && f["u"] == client.user_id() && f["c"] == json!(room)
@@ -99,7 +99,7 @@ async fn join(ws: &mut Ws, client: &Client, sid: Uuid, room: Uuid) -> Value {
     .await
 }
 
-async fn seated(addr: SocketAddr, client: &Client, sid: Uuid, room: Uuid) -> Ws {
+pub(crate) async fn seated(addr: SocketAddr, client: &Client, sid: Uuid, room: Uuid) -> Ws {
     let mut ws = connect(addr, client).await;
     join(&mut ws, client, sid, room).await;
     ws

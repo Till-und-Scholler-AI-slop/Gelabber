@@ -83,6 +83,7 @@ mod two_factor;
 mod upgrade;
 mod usernames;
 mod voice_aggregate;
+mod voice_calls;
 mod voice_chat;
 mod voice_moderation;
 mod workers;

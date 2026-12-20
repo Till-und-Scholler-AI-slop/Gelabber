@@ -2,7 +2,10 @@
 //! index expiry use Redis `TIME`, never an API process's clock, and a seat's
 //! owner never comes from fields the client signals.
 use super::hub::{ConnId, Gateway, VoiceRoster, VoiceSeat, redis_err};
-use super::protocol::{Moderated, ModeratorFlag, ServerFrame, SigEvent, TrackKind, VoiceEntry};
+use super::protocol::{
+    CallEntry, Moderated, ModeratorFlag, Roster, ServerFrame, SigEvent, TrackKind, VoiceEntry,
+    VoiceStatus,
+};
 use crate::error::ApiError;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -64,6 +67,21 @@ pub struct VoiceJoin {
     pub opened: bool,
 }
 
+/// How many new statuses a voice channel takes per [`STATUS_WINDOW_MS`]
+/// (GEL-162).
+pub const STATUS_CHANGES: u32 = 5;
+const STATUS_WINDOW_MS: u64 = 60_000;
+
+/// What became of a change of a channel's status (GEL-162).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusChange {
+    Done,
+    /// Not in the channel, nor someone who may clear it from outside.
+    Outside,
+    /// More than [`STATUS_CHANGES`].
+    Limited,
+}
+
 pub(super) enum SeatExit {
     Leave,
     Disconnect,
@@ -71,6 +89,23 @@ pub(super) enum SeatExit {
 
 // All indexes are leases too. Reads atomically prune expired/missing seats;
 // no unbounded counter can survive an API crash or a partial join.
+
+/// The Lua function `occupied` (GEL-162): whether anyone holds a seat in the
+/// channel whose index is `room`.
+macro_rules! occupied {
+    () => {
+        r#"
+local function occupied(room)
+  local now = redis.call('TIME')
+  local ms = tonumber(now[1])*1000 + math.floor(tonumber(now[2])/1000)
+  for _, key in ipairs(redis.call('ZRANGEBYSCORE', room, '('..ms, '+inf')) do
+    if redis.call('EXISTS', key) == 1 then return true end
+  end
+  return false
+end
+"#
+    };
+}
 
 /// The Lua function `room_for` (GEL-158): whether `u` fits into a channel
 /// that takes `limit` people (0 for no limit). A person counts once, however
@@ -105,11 +140,20 @@ const HAS_ROOM: &str = concat!(
     "return room_for(ARGV[1], tonumber(ARGV[2]), KEYS[1], KEYS[2]) and 1 or 0"
 );
 // Checks the user limit and takes the seat in one Redis turn: two people
-// never take the last place.
+// never take the last place. A new seat (ARGV[5]) in an empty channel begins
+// a call (KEYS[5], GEL-162), unless it is taken by someone whose connection
+// dropped, whom the channel still holds a place for: their call goes on.
 const WRITE_SEAT: &str = concat!(
     room_for!(),
+    occupied!(),
     r#"
 if not room_for(ARGV[3], tonumber(ARGV[4]), KEYS[2], KEYS[4]) then return 0 end
+if ARGV[5] == '1' and not occupied(KEYS[2]) then
+  local held = redis.call('ZSCORE', KEYS[4], ARGV[3])
+  if not held or tonumber(held) <= ms then redis.call('DEL', KEYS[5]) end
+  redis.call('HSETNX', KEYS[5], 'since', string.format('%.0f', ms))
+end
+redis.call('PEXPIRE', KEYS[5], tonumber(ARGV[2])*2)
 redis.call('ZREM', KEYS[4], ARGV[3])
 local expires = ms + tonumber(ARGV[2])
 redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
@@ -142,11 +186,67 @@ redis.call('ZADD', KEYS[1], ms + tonumber(ARGV[2]), ARGV[1])
 redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[2])*2)
 return 1
 "#;
-const DROP_SEAT: &str = r#"
+// The last one to leave (ARGV[1]) ends the call (KEYS[4], GEL-162). One that
+// only dropped out may come back to it: it runs out with the place held for
+// them.
+const DROP_SEAT: &str = concat!(
+    occupied!(),
+    r#"
 redis.call('DEL', KEYS[1])
 redis.call('ZREM', KEYS[2], KEYS[1])
 redis.call('ZREM', KEYS[3], KEYS[1])
+if ARGV[1] == '1' and not occupied(KEYS[2]) then redis.call('DEL', KEYS[4]) end
 return 1
+"#
+);
+// A server's seats with the calls of their channels (GEL-162), from one
+// Redis turn. KEYS[2] is the prefix of the calls' keys.
+const READ_ROSTER: &str = r#"
+local now = redis.call('TIME')
+local ms = tonumber(now[1])*1000 + math.floor(tonumber(now[2])/1000)
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ms)
+local rows, calls, seen = {}, {}, {}
+for _, key in ipairs(redis.call('ZRANGE', KEYS[1], 0, -1)) do
+  local raw = redis.call('GET', key)
+  if raw then
+    table.insert(rows, raw)
+    local c = cjson.decode(raw).c
+    if not seen[c] then
+      seen[c] = true
+      local call = redis.call('HMGET', KEYS[2]..c, 'since', 'status')
+      if call[1] or call[2] then table.insert(calls, {c, call[1] or '', call[2] or ''}) end
+    end
+  else redis.call('ZREM', KEYS[1], key) end
+end
+return {rows, calls}
+"#;
+// Sets the status (ARGV[2], empty for none) of the call in a channel
+// (GEL-162). Whoever sits there (ARGV[1]) may; ARGV[3] is 1 for someone who
+// may clear it from outside. At most ARGV[4] new texts in ARGV[5] ms;
+// clearing is free, so a status never outlasts the limit. The frame
+// (ARGV[7]) goes out in the same turn, so frames keep the changes' order.
+const SET_STATUS: &str = r#"
+local now = redis.call('TIME')
+local ms = tonumber(now[1])*1000 + math.floor(tonumber(now[2])/1000)
+local inside = false
+for _, key in ipairs(redis.call('ZRANGEBYSCORE', KEYS[1], '('..ms, '+inf')) do
+  local raw = redis.call('GET', key)
+  if raw and cjson.decode(raw).u == ARGV[1] then inside = true end
+end
+if not inside and (ARGV[3] ~= '1' or ARGV[2] ~= '') then return 'outside' end
+if (redis.call('HGET', KEYS[2], 'status') or '') == ARGV[2] then return 'ok' end
+if ARGV[2] == '' then
+  redis.call('HDEL', KEYS[2], 'status')
+else
+  local changes = tonumber(redis.call('GET', KEYS[3]) or '0')
+  if changes >= tonumber(ARGV[4]) then return 'limited' end
+  redis.call('INCR', KEYS[3])
+  if changes == 0 then redis.call('PEXPIRE', KEYS[3], ARGV[5]) end
+  redis.call('HSET', KEYS[2], 'status', ARGV[2])
+  redis.call('PEXPIRE', KEYS[2], tonumber(ARGV[6])*2)
+end
+redis.call('PUBLISH', KEYS[4], ARGV[7])
+return 'ok'
 "#;
 // Read aggregate and publish in one Redis turn. A concurrent tab cannot make
 // a delta stale between the aggregate read and Pub/Sub publication.
@@ -259,8 +359,22 @@ fn room_key(c: Uuid) -> String {
 fn held_key(c: Uuid) -> String {
     format!("gb:voice:held:{c}")
 }
+/// A channel's call (GEL-162), a hash of `since` (ms, Redis `TIME`) and
+/// `status`. It lives as long as a seat in the channel is refreshed.
+const CALL_PREFIX: &str = "gb:voice:call:";
+fn call_key(c: Uuid) -> String {
+    format!("{CALL_PREFIX}{c}")
+}
 fn server_key(s: Uuid) -> String {
     format!("gb:voice:server:{s}")
+}
+fn decode_seats(rows: Vec<String>) -> Result<Vec<SeatRecord>, ApiError> {
+    rows.into_iter()
+        .map(|raw| {
+            serde_json::from_str(&raw)
+                .map_err(|err| ApiError::Internal(format!("voice lease: {err}")))
+        })
+        .collect()
 }
 fn encode<T: Serialize>(value: &T) -> Result<String, ApiError> {
     serde_json::to_string(value).map_err(|err| ApiError::Internal(format!("voice state: {err}")))
@@ -300,16 +414,18 @@ impl VoiceRoster {
         c: Uuid,
         seat: &VoiceSeat,
     ) -> Result<(), ApiError> {
-        self.take_seat(u, c, seat, None).await
+        self.take_seat(u, c, seat, None, false).await
     }
     /// [`ApiError::ChannelFull`], and no seat, when `limit` other people are
-    /// in the channel (GEL-158).
+    /// in the channel (GEL-158). `fresh`: the socket sits down, rather than
+    /// renewing its seat; in an empty channel a call begins (GEL-162).
     async fn take_seat(
         &self,
         u: Uuid,
         c: Uuid,
         seat: &VoiceSeat,
         limit: Option<i16>,
+        fresh: bool,
     ) -> Result<(), ApiError> {
         let raw = encode(&SeatRecord {
             id: seat.id,
@@ -335,10 +451,12 @@ impl VoiceRoster {
                         .key(room_key(c))
                         .key(server_key(seat.server_id))
                         .key(held_key(c))
+                        .key(call_key(c))
                         .arg(raw)
                         .arg(lease)
                         .arg(u.to_string())
                         .arg(limit.unwrap_or(0))
+                        .arg(i32::from(fresh))
                         .invoke_async::<bool>(&mut conn)
                         .await
                 }
@@ -395,12 +513,7 @@ impl VoiceRoster {
             })
             .await
             .map_err(redis_err)?;
-        rows.into_iter()
-            .map(|raw| {
-                serde_json::from_str(&raw)
-                    .map_err(|err| ApiError::Internal(format!("voice lease: {err}")))
-            })
-            .collect()
+        decode_seats(rows)
     }
     /// Returns true only when a disconnected seat needs a check after
     /// the reconnect grace. Redis also sees publications on other gateways.
@@ -484,7 +597,7 @@ impl VoiceRoster {
         // Before the old seat goes: a full channel leaves the call as it is.
         // The limit is for a new seat, not for one this socket keeps.
         let limit = limit.filter(|_| fresh);
-        if let Err(err) = self.take_seat(u, c, &seat, limit).await {
+        if let Err(err) = self.take_seat(u, c, &seat, limit, fresh).await {
             if let Some(socket) = self.connections.inner.sockets.write().await.get_mut(&id) {
                 socket.rooms.remove(&c);
             }
@@ -643,12 +756,15 @@ impl VoiceRoster {
         if matches!(exit, SeatExit::Disconnect) {
             self.hold_place(u, c).await?;
         }
+        let left = i32::from(matches!(exit, SeatExit::Leave));
         self.connections
             .with_conn(|mut conn| async move {
                 redis::Script::new(DROP_SEAT)
                     .key(seat_key(seat.id))
                     .key(room_key(c))
                     .key(server_key(seat.server_id))
+                    .key(call_key(c))
+                    .arg(left)
                     .invoke_async::<i32>(&mut conn)
                     .await
             })
@@ -948,8 +1064,81 @@ impl VoiceRoster {
             }
         }
     }
+    /// Sets or clears the status of the call in channel `c` (GEL-162) for
+    /// `u`, who holds a seat there on any process, or with `clears` may take
+    /// the status away from outside.
+    pub async fn set_voice_status(
+        &self,
+        u: Uuid,
+        s: Uuid,
+        c: Uuid,
+        text: Option<String>,
+        clears: bool,
+    ) -> Result<StatusChange, ApiError> {
+        let lease = self.lease_ms();
+        let frame = encode(&VoiceStatus {
+            s,
+            c,
+            text: text.clone(),
+        })?;
+        let text = text.unwrap_or_default();
+        let change: String = self
+            .connections
+            .with_conn(|mut conn| {
+                let (text, frame) = (text.clone(), frame.clone());
+                async move {
+                    redis::Script::new(SET_STATUS)
+                        .key(room_key(c))
+                        .key(call_key(c))
+                        .key(format!("gb:voice:status_changes:{c}"))
+                        .key(super::hub::voice_status_channel(c))
+                        .arg(u.to_string())
+                        .arg(text)
+                        .arg(i32::from(clears))
+                        .arg(STATUS_CHANGES)
+                        .arg(STATUS_WINDOW_MS)
+                        .arg(lease)
+                        .arg(frame)
+                        .invoke_async(&mut conn)
+                        .await
+                }
+            })
+            .await
+            .map_err(redis_err)?;
+        Ok(match change.as_str() {
+            "outside" => StatusChange::Outside,
+            "limited" => StatusChange::Limited,
+            _ => StatusChange::Done,
+        })
+    }
     pub async fn voice_snapshot(&self, s: Uuid) -> Result<Vec<VoiceEntry>, ApiError> {
-        let rows = self.records(server_key(s)).await?;
+        Ok(self.roster(s).await?.seats)
+    }
+    /// Who sits in the voice channels of server `s`, and their calls.
+    pub async fn roster(&self, s: Uuid) -> Result<Roster, ApiError> {
+        let (rows, calls): (Vec<String>, Vec<(String, String, String)>) = self
+            .connections
+            .with_conn(|mut conn| async move {
+                redis::Script::new(READ_ROSTER)
+                    .key(server_key(s))
+                    .key(CALL_PREFIX)
+                    .invoke_async(&mut conn)
+                    .await
+            })
+            .await
+            .map_err(redis_err)?;
+        let rows = decode_seats(rows)?;
+        let mut calls: Vec<CallEntry> = calls
+            .into_iter()
+            .filter_map(|(c, since, status)| {
+                Some(CallEntry {
+                    c: c.parse().ok()?,
+                    since: since.parse().ok(),
+                    status: Some(status).filter(|text| !text.is_empty()),
+                })
+            })
+            .collect();
+        calls.sort_by_key(|call| call.c);
         // Each person's seats in one channel together.
         let mut groups: HashMap<(Uuid, Uuid), VoiceEntry> = HashMap::new();
         for row in rows {
@@ -994,7 +1183,7 @@ impl VoiceRoster {
         let mut rows: Vec<_> = users.into_values().collect();
         // Older clients take the Lives' order from the rows.
         rows.sort_by_key(|row| live_rank(row.ls, row.s, row.u));
-        Ok(rows)
+        Ok(Roster { seats: rows, calls })
     }
     pub async fn refresh(&self, id: ConnId) -> Result<(), ApiError> {
         // Most sockets hold no seat; they skip the process-wide mutex. A join
@@ -1103,13 +1292,11 @@ impl VoiceRoster {
         if servers.is_empty() {
             return;
         }
-        let snapshots: Vec<(Uuid, Vec<VoiceEntry>)> = futures_util::stream::iter(servers)
+        let snapshots: Vec<(Uuid, Roster)> = futures_util::stream::iter(servers)
             .map(|server| async move {
-                let snapshot = tokio::time::timeout(
-                    std::time::Duration::from_secs(1),
-                    self.voice_snapshot(server),
-                )
-                .await;
+                let snapshot =
+                    tokio::time::timeout(std::time::Duration::from_secs(1), self.roster(server))
+                        .await;
                 match snapshot {
                     Ok(Ok(snapshot)) => Some((server, snapshot)),
                     Ok(Err(err)) => {
