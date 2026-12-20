@@ -93,6 +93,55 @@ fn swatch(ui: &Ui, rect: Rect, colors: &BaseColors, radius: egui::CornerRadius, 
     }
 }
 
+/// Under this a third of the group leaves a card's text no room.
+const CARD_MIN: f32 = 150.0;
+
+/// The cards' grid in a group `width` wide: three columns 12 apart, as the
+/// web's, or where a third is too narrow one card per row as wide as the
+/// group (a narrow window at a large text size, GEL-259).
+#[derive(Clone, Copy)]
+struct Cards {
+    w: f32,
+    per_row: usize,
+}
+
+impl Cards {
+    const GAP: f32 = 12.0;
+
+    fn new(width: f32) -> Self {
+        let third = (width - 2.0 * Self::GAP) / 3.0;
+        if third >= CARD_MIN {
+            Self {
+                w: third,
+                per_row: 3,
+            }
+        } else {
+            Self {
+                w: width,
+                per_row: 1,
+            }
+        }
+    }
+
+    /// Card `i`, `h` high, of a grid whose top left is `top`.
+    fn rect(self, top: egui::Pos2, i: usize, h: f32) -> Rect {
+        let (row, col) = (i / self.per_row, i % self.per_row);
+        Rect::from_min_size(
+            pos2(
+                top.x + col as f32 * (self.w + Self::GAP),
+                top.y + row as f32 * (h + Self::GAP),
+            ),
+            vec2(self.w, h),
+        )
+    }
+
+    /// The height of `n` cards `h` high.
+    fn height(self, n: usize, h: f32) -> f32 {
+        let rows = n.div_ceil(self.per_row) as f32;
+        rows * h + (rows - 1.0).max(0.0) * Self::GAP
+    }
+}
+
 pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     let theme = Theme::of(ui.ctx());
     let c = &theme.c;
@@ -110,10 +159,8 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
     // radios. Not while a choice saves: that would drop the keyboard focus
     // that just picked it, and the click waits for the save instead.
     let unavailable = !sync.ready && !sync.saving;
-    let gap = 12.0;
-    let width = ui.available_width().min(640.0);
-    let card_w = (width - 2.0 * gap) / 3.0;
-    language_section(ui, app, s, card_w);
+    let cards = Cards::new(ui.available_width().min(640.0));
+    language_section(ui, app, s, cards);
     controls::group_legend(ui, texts::appearance_color_scheme(), Some(Scope::Account));
     ui.add_space(4.0);
     let top = ui.cursor().min;
@@ -133,10 +180,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             _ if *id == "system" => source.hint(),
             _ => hint().to_owned(),
         };
-        let rect = Rect::from_min_size(
-            pos2(top.x + i as f32 * (card_w + gap), top.y),
-            vec2(card_w, card_h),
-        );
+        let rect = cards.rect(top, i, card_h);
         let wid = Id::unique(("gelabber-mode", *id));
         let checked = active == *id;
         // Radios of one name: the checked one is the group's Tab stop
@@ -203,7 +247,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
         }
         let sw = Rect::from_min_size(
             pos2(rect.left() + 13.0, rect.top() + 11.0),
-            vec2(card_w - 26.0, 56.0),
+            vec2(rect.width() - 26.0, 56.0),
         );
         let r = theme.radius.sm.round() as u8;
         if *id == "system" && desktop {
@@ -279,7 +323,10 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, s: &mut State) {
             s.waiting = true;
         }
     }
-    ui.allocate_exact_size(vec2(ui.available_width(), card_h), Sense::hover());
+    ui.allocate_exact_size(
+        vec2(ui.available_width(), cards.height(MODES.len(), card_h)),
+        Sense::hover(),
+    );
     if let Some(error) = sync.error.as_deref().filter(|_| !sync.ready) {
         ui.add_space(6.0);
         let w = ui.available_width();
@@ -480,7 +527,7 @@ fn settle_on(
 /// below when that differs. A choice shows at once and is saved with the
 /// account; a failed save goes back to the saved language
 /// ([`settle_language`]).
-fn language_section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, card_w: f32) {
+fn language_section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, cards: Cards) {
     let Some((_, confirmed)) = crate::app::account_locale(app.session, app.client) else {
         return;
     };
@@ -507,7 +554,7 @@ fn language_section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, card_w: f32) {
     let legend = ui.cursor().min;
     controls::group_legend(ui, language::section_title(), Some(Scope::Account));
     // The fieldset's legend names the group for screen readers.
-    let title = Rect::from_min_size(legend, vec2(card_w, 20.8));
+    let title = Rect::from_min_size(legend, vec2(cards.w, 20.8));
     ui.interact(
         title,
         Id::unique("gelabber-language-legend"),
@@ -519,16 +566,12 @@ fn language_section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, card_w: f32) {
     // RadioCard: 1px border and 12px padding around the taller option, a
     // label with its name below (`gap: 2px`); the grid row gives both cards
     // that height.
-    let gap = 12.0;
     let card_h = 2.0 * 13.0 + text::UI.line_px() + 2.0 + text::META.line_px();
     let current = gelabber_i18n::get();
     let mut chosen = None;
     let mut arrowed = None;
     for (i, locale) in Locale::ALL.iter().copied().enumerate() {
-        let rect = Rect::from_min_size(
-            pos2(top.x + i as f32 * (card_w + gap), top.y),
-            vec2(card_w, card_h),
-        );
+        let rect = cards.rect(top, i, card_h);
         let wid = Id::unique(("gelabber-language", locale.as_str()));
         let checked = current == locale;
         // One Tab stop for the group, the checked radio; the arrows choose.
@@ -610,7 +653,13 @@ fn language_section(ui: &mut Ui, app: &mut AppCtx, s: &mut State, card_w: f32) {
             chosen = Some(next);
         }
     }
-    ui.allocate_exact_size(vec2(ui.available_width(), card_h), Sense::hover());
+    ui.allocate_exact_size(
+        vec2(
+            ui.available_width(),
+            cards.height(Locale::ALL.len(), card_h),
+        ),
+        Sense::hover(),
+    );
     // Not held back while a choice saves: the newest choice is the one kept.
     if let Some(next) = chosen {
         choose_language(ui.ctx(), app.client, next);

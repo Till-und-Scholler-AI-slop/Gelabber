@@ -4,6 +4,10 @@
 //! The channel list folds away and both sidebars take the width the user
 //! dragged them to (GEL-34, components/sidebarLayout.ts): kept in the
 //! context, stored across restarts by the platform (`native-state.json`).
+//! A narrow window (as drawn: points at the text size) has no room for
+//! them beside the page, as the web's drawers (GEL-259): there their
+//! buttons open them for now, one at a time, and the stored choice comes
+//! back once the window is wider.
 
 use egui::{Context, Id, Rect, pos2};
 use serde::{Deserialize, Serialize};
@@ -15,6 +19,12 @@ pub const HEADER_HEIGHT: f32 = 52.0;
 /// The narrowest and widest a sidebar gets (`WIDTH_MIN`, `WIDTH_MAX`).
 pub const WIDTH_MIN: f32 = 200.0;
 pub const WIDTH_MAX: f32 = 360.0;
+/// Up to this width the channel list is folded (sidebarLayout.ts
+/// `NAVIGATION_BREAKPOINT`); the rail stays.
+pub const NAVIGATION_BREAKPOINT: f32 = 800.0;
+/// Up to this width the member list is no column beside the page
+/// (`MEMBERS_BREAKPOINT`); it opens over the page's right end.
+pub const MEMBERS_BREAKPOINT: f32 = 1130.0;
 /// A drag this far below the minimum folds the sidebar away.
 pub const COLLAPSE_BELOW: f32 = WIDTH_MIN - 60.0;
 /// The page between the sidebars keeps at least this much.
@@ -229,11 +239,80 @@ pub fn set_width(ctx: &Context, side: Side, width: Option<f32>) {
     set_sidebars(ctx, s);
 }
 
+/// A side column a narrow window shows for now (the web's drawers): not
+/// stored, and one at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Drawer {
+    Channels,
+    Members,
+}
+
+fn drawer_id() -> Id {
+    Id::unique("gelabber-sidebar-drawer")
+}
+
+fn drawer(ctx: &Context) -> Option<Drawer> {
+    ctx.data(|d| d.get_temp(drawer_id()))
+}
+
+fn set_drawer(ctx: &Context, drawer: Option<Drawer>) {
+    ctx.data_mut(|d| match drawer {
+        Some(drawer) => {
+            d.insert_temp(drawer_id(), drawer);
+        }
+        None => d.remove::<Drawer>(drawer_id()),
+    });
+}
+
+/// The page went elsewhere, or the window got room for the open column:
+/// what was open for now closes.
+pub fn close_drawer(ctx: &Context) {
+    set_drawer(ctx, None);
+}
+
+/// Closes a drawer whose column the window now has room for, so a window
+/// narrowed again starts without it.
+pub fn settle_drawer(ctx: &Context) {
+    let width = ctx.content_rect().width();
+    let roomy = match drawer(ctx) {
+        Some(Drawer::Channels) => !channels_narrow(width),
+        Some(Drawer::Members) => members_beside(width),
+        None => false,
+    };
+    if roomy {
+        close_drawer(ctx);
+    }
+}
+
+/// Whether a window `width` wide folds the channel list.
+pub fn channels_narrow(width: f32) -> bool {
+    width <= NAVIGATION_BREAKPOINT
+}
+
+/// Whether a window `width` wide has the member list beside the page.
+pub fn members_beside(width: f32) -> bool {
+    width > MEMBERS_BREAKPOINT
+}
+
+/// Whether the channel list is folded away now: the user's choice, or in
+/// a narrow window unless its button opened it for now.
 pub fn collapsed(ctx: &Context) -> bool {
+    if channels_narrow(ctx.content_rect().width()) {
+        return drawer(ctx) != Some(Drawer::Channels);
+    }
     sidebars(ctx).collapsed
 }
 
+/// Folds or opens the channel list; in a narrow window for now only.
 pub fn set_collapsed(ctx: &Context, collapsed: bool) {
+    if channels_narrow(ctx.content_rect().width()) {
+        if !collapsed {
+            set_drawer(ctx, Some(Drawer::Channels));
+        } else if drawer(ctx) == Some(Drawer::Channels) {
+            close_drawer(ctx);
+        }
+        return;
+    }
     let mut s = sidebars(ctx);
     s.collapsed = collapsed;
     set_sidebars(ctx, s);
@@ -242,7 +321,7 @@ pub fn set_collapsed(ctx: &Context, collapsed: bool) {
 /// The widths the columns get in a window `viewport` wide (`fitWidths`):
 /// the chosen ones, unless the page would drop under PAGE_MIN. Then the
 /// member list gives way first, then the channel list, each down to
-/// WIDTH_MIN. The app has no drawers: every column stays beside the page.
+/// WIDTH_MIN. [`columns`] leaves out what a narrow window folds.
 pub fn fit(viewport: f32, sidebars: Sidebars, members_shown: bool) -> (f32, f32) {
     let sidebar = sidebars.sidebar.unwrap_or(SIDEBAR_WIDTH);
     let members = sidebars.members.unwrap_or(MEMBERS_WIDTH);
@@ -276,36 +355,49 @@ pub struct Columns {
     /// The sidebar's width as its edge reports it (folded: the one it
     /// comes back with).
     pub sidebar_open: f32,
+    /// The channel list lies over the page, opened for now in a narrow
+    /// window: the page keeps its folded width under it.
+    pub over: bool,
 }
 
 impl Columns {
-    /// Where the page starts: after the rail and the channel list.
+    /// Where the page shows: after the rail and the channel list.
     pub fn page_left(&self, screen: Rect) -> f32 {
         screen.left() + RAIL_WIDTH + self.sidebar
     }
 }
 
-/// The columns in `screen`, with or without a member list beside the page.
+/// The columns in `screen`, with or without a member list beside the page
+/// (none in a narrow window).
 pub fn columns(ctx: &Context, screen: Rect, members_shown: bool) -> Columns {
-    let s = sidebars(ctx);
+    let s = Sidebars {
+        collapsed: collapsed(ctx),
+        ..sidebars(ctx)
+    };
+    let members_shown = members_shown && members_beside(screen.width());
     let (sidebar, members) = fit(screen.width(), s, members_shown);
     Columns {
         sidebar: if s.collapsed { 0.0 } else { sidebar },
         members,
         sidebar_open: sidebar,
+        over: !s.collapsed && channels_narrow(screen.width()),
     }
 }
 
 /// The page column between the sidebar and the member panel; none wide in
-/// a window narrower than the columns beside it (the smallest window at a
-/// large text size).
+/// a window narrower than the columns beside it. Under a channel list that
+/// lies over it, it starts at the rail.
 pub fn page_rect(screen: Rect, columns: Columns, members: bool) -> Rect {
     let right = if members {
         screen.right() - columns.members
     } else {
         screen.right()
     };
-    let left = columns.page_left(screen);
+    let left = if columns.over {
+        screen.left() + RAIL_WIDTH
+    } else {
+        columns.page_left(screen)
+    };
     Rect::from_min_max(
         pos2(left, screen.top()),
         pos2(right.max(left), screen.bottom()),
@@ -370,8 +462,12 @@ fn kept_id() -> Id {
 /// Whether the member panel is open (the header's members button). Next
 /// to pictures it starts closed until chosen there. A voice channel's open
 /// chat folds it away where only its room lets the chat stand beside the
-/// stage, until its button shows it again; neither is remembered.
+/// stage, until its button shows it again; neither is remembered. A narrow
+/// window shows it only while its button opened it there.
 pub fn members_visible(ctx: &Context) -> bool {
+    if !members_beside(ctx.content_rect().width()) {
+        return drawer(ctx) == Some(Drawer::Members);
+    }
     let folded = ctx.data(|d| {
         d.get_temp::<bool>(chat_room_id()).unwrap_or(false)
             && !d.get_temp::<bool>(kept_id()).unwrap_or(false)
@@ -405,8 +501,14 @@ pub fn set_members_visible(ctx: &Context, visible: bool) {
 
 /// The member list's button (`toggleMemberPanel`). Over the chat that
 /// folded it, or back to the chat: not remembered. Shown from the user's
-/// own choice, it stays shown over the chat too.
+/// own choice, it stays shown over the chat too. In a narrow window it
+/// opens or closes the list for now.
 pub fn toggle_members(ctx: &Context) {
+    if !members_beside(ctx.content_rect().width()) {
+        let open = drawer(ctx) == Some(Drawer::Members);
+        set_drawer(ctx, (!open).then_some(Drawer::Members));
+        return;
+    }
     let room = ctx.data(|d| d.get_temp::<bool>(chat_room_id()).unwrap_or(false));
     if room {
         let kept = ctx.data(|d| d.get_temp::<bool>(kept_id()).unwrap_or(false));
@@ -487,6 +589,7 @@ mod tests {
             sidebar,
             members,
             sidebar_open: sidebar,
+            over: false,
         };
         let page = page_rect(screen, columns, true);
         assert_eq!(page.left(), RAIL_WIDTH + WIDTH_MIN);

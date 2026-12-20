@@ -221,19 +221,29 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
             );
             // The hint: body gap 20 + margin-top 12.
             ui.add_space(32.0);
-            ui.horizontal(|ui| {
-                text::label(ui, shell::switcher_hint(), text::META, theme.c.muted);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    everything = ui
-                        .add(
-                            Button::new(shell::mark_everything_read())
-                                .small()
-                                .ghost()
-                                .disabled(!unread),
-                        )
-                        .clicked();
+            let button = || {
+                Button::new(shell::mark_everything_read())
+                    .small()
+                    .ghost()
+                    .disabled(!unread)
+            };
+            let (hint, muted) = (shell::switcher_hint(), theme.c.muted);
+            let beside = text::Block::single(ui, hint, text::META, muted).width()
+                + 12.0
+                + button().natural_width(ui);
+            if beside <= ui.available_width() {
+                ui.horizontal(|ui| {
+                    text::label(ui, hint, text::META, muted);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        everything = ui.add(button()).clicked();
+                    });
                 });
-            });
+            } else {
+                // A narrow window: the button under the hint, not over it.
+                text::label(ui, hint, text::META, muted);
+                ui.add_space(8.0);
+                everything = ui.add(button()).clicked();
+            }
         },
         None,
     );

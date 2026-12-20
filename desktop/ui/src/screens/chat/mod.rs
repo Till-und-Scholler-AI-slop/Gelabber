@@ -886,9 +886,13 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     // `.lr-toast-space` between the typing bar and the composer.
     let toasts = crate::toasts::space(ui.ctx());
     let room = toasts + toasts.min(12.0);
+    // A window too low for the list leaves it none high, not less.
     let list_rect = Rect::from_min_max(
         pos2(page.left(), top),
-        pos2(page.right(), page.bottom() - composer_h - room - TYPING_BAR),
+        pos2(
+            page.right(),
+            (page.bottom() - composer_h - room - TYPING_BAR).max(top),
+        ),
     );
     let typing_rect = Rect::from_min_size(
         pos2(page.left(), list_rect.bottom()),
