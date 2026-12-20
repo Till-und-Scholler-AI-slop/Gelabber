@@ -2657,6 +2657,27 @@
       ]
     },
     {
+      "name": "voice-room",
+      "path": "/s/{home}/c/{Sofa}",
+      "user": "lena",
+      "call": "Sofa jonas,mira:muted,tom",
+      "media": true,
+      "actions": [
+        {
+          "click": "Beitreten"
+        },
+        {
+          "wait": 3000
+        },
+        {
+          "clicktext": "Raum"
+        },
+        {
+          "wait": 500
+        }
+      ]
+    },
+    {
       "name": "voice-watching-live",
       "path": "/s/{home}/c/{Sofa}",
       "user": "lena",
