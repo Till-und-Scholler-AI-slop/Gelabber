@@ -718,20 +718,21 @@ fn list(folder: &Path) -> std::io::Result<Vec<Entry>> {
     Ok(entries)
 }
 
-/// Hidden: a leading dot on Unix, the hidden attribute on Windows.
+/// Hidden: a leading dot (also on Windows, where a home folder holds
+/// `.ssh` and `.cargo`), and on Windows the hidden attribute.
 fn hidden(name: &str, meta: &std::fs::Metadata) -> bool {
     #[cfg(windows)]
-    {
+    let attribute = {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
-        let _ = name;
         meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0
-    }
+    };
     #[cfg(not(windows))]
-    {
+    let attribute = {
         let _ = meta;
-        name.starts_with('.')
-    }
+        false
+    };
+    attribute || name.starts_with('.')
 }
 
 /// Where the window's picker starts.
@@ -1409,6 +1410,17 @@ mod tests {
         std::fs::write(dir.join("zettel.txt"), vec![b'x'; 3000]).unwrap();
         std::fs::write(dir.join("Bericht.pdf"), b"pdf").unwrap();
         std::fs::write(dir.join(".versteckt"), b"geheim").unwrap();
+        // Windows hides by an attribute too.
+        #[cfg(windows)]
+        {
+            std::fs::write(dir.join("privat.txt"), b"geheim").unwrap();
+            let marked = std::process::Command::new("attrib")
+                .arg("+h")
+                .arg(dir.join("privat.txt"))
+                .status()
+                .unwrap();
+            assert!(marked.success(), "{marked}");
+        }
         let slot: Picked = Arc::default();
         let shared = slot.clone();
         let mut asked = false;
@@ -1441,6 +1453,8 @@ mod tests {
         let tops: Vec<f32> = order.iter().map(|l| top(&harness, l)).collect();
         assert!(tops.is_sorted(), "{order:?} at {tops:?}");
         assert!(harness.query_by_label(".versteckt").is_none());
+        #[cfg(windows)]
+        assert!(harness.query_by_label("privat.txt").is_none());
         assert!(
             harness
                 .output()

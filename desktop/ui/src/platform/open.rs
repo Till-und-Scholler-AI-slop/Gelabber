@@ -367,6 +367,20 @@ fn cannot_open(ctx: &egui::Context, url: &str, e: &str) {
 pub(crate) mod testing {
     use std::cell::RefCell;
 
+    /// `rest` ("Downloads/bericht.pdf") in a made-up home folder, as an
+    /// absolute path of this system: `/home/lena`, on Windows
+    /// `C:\Users\lena`.
+    pub fn lena(rest: &str) -> std::path::PathBuf {
+        let home = if cfg!(windows) {
+            r"C:\Users\lena"
+        } else {
+            "/home/lena"
+        };
+        rest.split('/')
+            .filter(|part| !part.is_empty())
+            .fold(std::path::PathBuf::from(home), |path, part| path.join(part))
+    }
+
     /// The URLs kept, and whether the system is to refuse them.
     #[derive(Default)]
     struct Kept {
@@ -696,21 +710,27 @@ mod tests {
     #[test]
     fn a_file_opens_as_one_argument_or_says_it_did_not() {
         let ctx = copying();
+        let shown = |path: &Path| path.display().to_string();
+        let (report, report_shown) = (
+            testing::lena("Bericht & Co.pdf"),
+            testing::lena("bericht.pdf"),
+        );
         let opened = testing::Recording::start();
-        open_file(&ctx, Path::new("/home/lena/Bericht & Co.pdf"));
-        open_file(&ctx, Path::new("/home/lena/setup.exe"));
+        open_file(&ctx, &report);
+        open_file(&ctx, &testing::lena("setup.exe"));
         open_file(&ctx, Path::new("bericht.pdf"));
-        assert_eq!(opened.opened(), ["/home/lena/Bericht & Co.pdf"]);
+        assert_eq!(opened.opened(), [shown(&report)]);
         assert!(crate::platform::files::take_notices(&ctx).is_empty());
         drop(opened);
         let opened = testing::Recording::failing();
-        open_file(&ctx, Path::new("/home/lena/bericht.pdf"));
-        assert_eq!(opened.opened(), ["/home/lena/bericht.pdf"]);
+        open_file(&ctx, &report_shown);
+        assert_eq!(opened.opened(), [shown(&report_shown)]);
         assert_eq!(
             crate::platform::files::take_notices(&ctx),
-            [Notice::Failed(
-                "Die Datei ließ sich nicht öffnen: /home/lena/bericht.pdf".to_owned()
-            )]
+            [Notice::Failed(format!(
+                "Die Datei ließ sich nicht öffnen: {}",
+                shown(&report_shown)
+            ))]
         );
     }
 
@@ -719,21 +739,21 @@ mod tests {
     #[test]
     fn a_file_is_shown_in_its_folder_or_the_folder_opens() {
         let ctx = copying();
+        let (file, home) = (testing::lena("bericht.pdf"), testing::lena(""));
+        let show = format!("show {}", file.display());
         let opened = testing::Recording::start();
-        show_in_folder(&ctx, Path::new("/home/lena/bericht.pdf"));
-        assert_eq!(opened.opened(), ["show /home/lena/bericht.pdf"]);
+        show_in_folder(&ctx, &file);
+        assert_eq!(opened.opened(), std::slice::from_ref(&show));
         drop(opened);
         let opened = testing::Recording::failing();
-        show_in_folder(&ctx, Path::new("/home/lena/bericht.pdf"));
-        assert_eq!(
-            opened.opened(),
-            ["show /home/lena/bericht.pdf", "/home/lena"]
-        );
+        show_in_folder(&ctx, &file);
+        assert_eq!(opened.opened(), [show, home.display().to_string()]);
         assert_eq!(
             crate::platform::files::take_notices(&ctx),
-            [Notice::Failed(
-                "Der Ordner ließ sich nicht öffnen: /home/lena".to_owned()
-            )]
+            [Notice::Failed(format!(
+                "Der Ordner ließ sich nicht öffnen: {}",
+                home.display()
+            ))]
         );
     }
 

@@ -770,25 +770,20 @@ mod tests {
         let opened = crate::platform::open_testing::Recording::start();
         let toasts = std::cell::RefCell::new(Toasts::default());
         let mut harness = queued(&toasts);
-        let path = std::path::Path::new("/home/lena/Downloads/bericht.pdf");
-        notice(&harness.ctx, Notice::Saved(path.to_owned()));
+        let path = crate::platform::open_testing::lena("Downloads/bericht.pdf");
+        let shown = path.display().to_string();
+        notice(&harness.ctx, Notice::Saved(path.clone()));
         harness.run_steps(2);
-        harness.get_by_label("Gespeichert unter /home/lena/Downloads/bericht.pdf.");
+        harness.get_by_label(&format!("Gespeichert unter {shown}."));
         harness.get_by_label("Öffnen").click();
         harness.run_steps(2);
-        assert_eq!(opened.opened(), ["/home/lena/Downloads/bericht.pdf"]);
+        assert_eq!(opened.opened(), std::slice::from_ref(&shown));
         assert!(toasts.borrow().texts().is_empty());
-        notice(&harness.ctx, Notice::Saved(path.to_owned()));
+        notice(&harness.ctx, Notice::Saved(path));
         harness.run_steps(2);
         harness.get_by_label("Ordner öffnen").click();
         harness.run_steps(2);
-        assert_eq!(
-            opened.opened(),
-            [
-                "/home/lena/Downloads/bericht.pdf",
-                "show /home/lena/Downloads/bericht.pdf"
-            ]
-        );
+        assert_eq!(opened.opened(), [shown.clone(), format!("show {shown}")]);
         assert!(toasts.borrow().texts().is_empty());
     }
 
@@ -801,7 +796,7 @@ mod tests {
         let toasts = std::cell::RefCell::new(Toasts::default());
         let mut harness = queued(&toasts);
         for name in ["setup.exe", "install.sh", "spiel.desktop"] {
-            let path = std::path::Path::new("/home/lena/Downloads").join(name);
+            let path = crate::platform::open_testing::lena("Downloads").join(name);
             notice(&harness.ctx, Notice::Saved(path));
         }
         harness.run_steps(2);
