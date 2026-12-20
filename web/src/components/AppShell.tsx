@@ -26,6 +26,7 @@ import { useReactionNoticeBridge } from "../messages/reactionNotices.ts";
 import { FeedbackDialog } from "../feedback/FeedbackDialog.tsx";
 import { CameraPreviewHost } from "../voice/CameraPreview.tsx";
 import { FloatingLiveHost } from "../voice/FloatingLiveHost.tsx";
+import { PopoutHost } from "../voice/PopoutHost.tsx";
 import { useVoice } from "../voice/session.ts";
 import { hasActiveMedia } from "../voice/voiceStore.ts";
 import { useLiveNotices } from "../voice/useLiveNotices.ts";
@@ -190,6 +191,7 @@ export function AppShell() {
         <UsernamePrompt key={`username-${user.id}`} user={user} />
       ) : null}
       {user ? <FloatingLiveHost shownChannel={shownChannel} /> : null}
+      {user ? <PopoutHost /> : null}
       {user ? <VoiceSessionControls /> : null}
       {user ? <CameraPreviewHost /> : null}
     </div>

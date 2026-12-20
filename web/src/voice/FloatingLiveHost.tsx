@@ -1,8 +1,9 @@
 // Whether the floating view shows (GEL-147), decided in the shell: in a
 // call, with a Live of someone else that plays here, on any page but the
-// call's, unless the viewer hid it for that Live or turned it off in the
-// voice settings. The view itself loads with the voice room's tiles. A Live
-// that ends in the view says so in a quiet toast.
+// call's, unless the viewer hid it for that Live, turned it off in the
+// voice settings or has that Live in a window of its own (popout.ts). The
+// view itself loads with the voice room's tiles. A Live that ends in the
+// view says so in a quiet toast.
 
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useSyncExternalStore } from "react";
@@ -21,6 +22,7 @@ import {
   useFloatingLive,
 } from "./floatingLive.ts";
 import { FloatingLivePart } from "./floatingLivePart.ts";
+import { isPoppedOut, usePopout } from "./popout.ts";
 import { EMPTY_LIVE_PEOPLE, useVoiceRoster } from "./roster.ts";
 import { useMediaSettings } from "./settings.ts";
 import { choicesFor, useStageChoices } from "./stageView.ts";
@@ -69,12 +71,16 @@ export function FloatingLiveHost({
   const hidden = useFloatingLive((state) => state.hidden);
   const chosen = useFloatingLive((state) => state.chosen);
   const enabled = useMediaSettings((state) => state.liveFloat);
+  const popout = usePopout((state) => state.open);
   const narrow = useNarrow();
   const { data: server } = useServer(call?.serverId);
 
   const onCallPage = call !== null && shownChannel === call.channelId;
   const lives = floatingLives(voice, user?.id, Object.keys(livePeople));
-  const live = floatingLiveOf(lives, pinned, chosen);
+  const here = lives.filter(
+    ({ owner }) => !isPoppedOut(popout, { userId: owner, kind: "s" }),
+  );
+  const live = floatingLiveOf(here, pinned, chosen);
   // "Ausblenden" lasts until that Live ends; a choice made in the view
   // until the chosen Live ends. Both go with the call.
   const hiddenOver =
@@ -104,7 +110,7 @@ export function FloatingLiveHost({
   if (!call || !shown) return null;
   const name = nameOf(shown.owner);
   const step = (by: 1 | -1) =>
-    chooseFloatingLive(steppedLive(lives, shown.owner, by));
+    chooseFloatingLive(steppedLive(here, shown.owner, by));
   return (
     <FloatingLivePart.Component
       live={shown}
@@ -117,8 +123,8 @@ export function FloatingLiveHost({
         (voice.channelName || null)
       }
       position={{
-        index: lives.indexOf(shown) + 1,
-        total: lives.length,
+        index: here.indexOf(shown) + 1,
+        total: here.length,
       }}
       docked={narrow}
       onStep={step}

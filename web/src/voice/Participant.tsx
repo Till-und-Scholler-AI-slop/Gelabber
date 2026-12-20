@@ -205,6 +205,7 @@ export function Participant({
           stream={camera.stream}
           label={camera.name}
           own={self}
+          picture={self ? undefined : { userId: id, kind: "v" }}
           mirror={camera.mirror ?? false}
           speaking={camera.speaking ?? false}
           caption={false}
