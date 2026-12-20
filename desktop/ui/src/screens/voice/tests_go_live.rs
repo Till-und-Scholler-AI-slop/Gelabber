@@ -63,12 +63,10 @@ fn the_shortcut_opens_the_live_menu_and_ends_the_live() {
     assert_eq!(focused(&h).as_deref(), Some(GO_LIVE));
     assert_eq!(call.live_starts(), 0, "no picker before the menu's entry");
 
-    // Live: the same keys end it, and the menu is not open afterwards.
     let mut live = in_sofa(MicStatus::Live);
     live.live = true;
     call.set_state(live);
     h.run_steps(4);
-    // Still held, the system repeats the press.
     live_keys(&h, true);
     h.run_steps(4);
     assert_eq!(call.live_stops(), 0, "a held key counts once");
@@ -171,7 +169,6 @@ fn a_seat_older_than_the_right_is_renewed_from_the_menu() {
     h.run_steps(4);
     assert_eq!(call.live_starts(), 0);
 
-    // The new seat is in: the menu still stands and goes live.
     call.set_state(in_sofa(MicStatus::Live));
     h.run_steps(4);
     entry(&h, GO_LIVE).click();
@@ -321,7 +318,6 @@ fn who_is_not_live_or_out_of_reach_has_nothing_to_watch() {
         let (mut h, _call) = open(&api, JONAS, live);
         hover_person(&mut h);
         assert_eq!(watch_buttons(&h), 0, "{case}");
-        // A right click opens the profile, as before.
         let at = person_row(&h).expect("the row").center();
         secondary_click(&mut h, at);
         let place = if live {
@@ -370,7 +366,6 @@ fn the_menu_of_who_is_live_watches_or_opens_the_profile() {
     wait_for_path(&mut h, &channel_page(LOUNGE));
     assert_eq!(call.last_join(), Some((id(HOME), id(LOUNGE), true)));
 
-    // The menu does not outlast the Live.
     h.state_mut()
         .app()
         .expect("the app")

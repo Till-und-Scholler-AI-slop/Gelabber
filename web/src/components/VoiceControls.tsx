@@ -715,7 +715,6 @@ export function LiveMenuItems({
           label={t("live.rejoin")}
           hint={t("live.rejoinHint")}
           onSelect={() => {
-            // This entry goes; the one it makes possible takes the focus.
             goLive.current?.focus();
             renewLiveSeat();
           }}

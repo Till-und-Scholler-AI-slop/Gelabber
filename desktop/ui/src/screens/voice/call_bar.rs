@@ -1729,7 +1729,6 @@ fn live_menu(
                     false,
                 )
             {
-                // This entry goes; the one it makes possible takes the focus.
                 go_live.request_focus();
                 app.call.renew_live_seat();
             }

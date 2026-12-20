@@ -194,7 +194,6 @@ describe("someone live in the channel list (GEL-234)", () => {
     await row(options);
     await userEvent.hover(person());
     expect(watch().query()).toBeNull();
-    // A right click opens the profile, as before.
     await userEvent.click(person(), { button: "right" });
     expect(onOpenProfile).toHaveBeenCalledOnce();
     expect(page.getByRole("menu").query()).toBeNull();

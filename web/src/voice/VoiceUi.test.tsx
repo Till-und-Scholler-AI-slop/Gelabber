@@ -819,7 +819,6 @@ describe("active media UI", () => {
     expect(entry(menu(), "Neu beitreten")).toContain(
       "Der Ton setzt dabei kurz aus.",
     );
-    // Without the right a new seat changes nothing.
     expect(entry(menu(false), "Neu beitreten")).toBeNull();
     expect(entry(menu(false), "Live gehen")).toContain(
       "In diesem Server darfst du nicht live gehen.",

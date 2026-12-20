@@ -1132,7 +1132,6 @@ export function ParticipantRowView({
     live,
   });
   const menu = useRowMenu();
-  // A menu does not outlast the Live it was opened for.
   if (!offer && menu.open) menu.close();
   const roving = useRovingRow(true, stop, true);
   const openProfile = () => onOpenProfile(member.user_id);

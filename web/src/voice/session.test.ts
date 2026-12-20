@@ -6549,7 +6549,6 @@ describe("the right to go live (GEL-234)", () => {
     toggleShare();
     expect(useVoice.getState().sharing).toBe(false);
 
-    // The right comes: the seat stays as it is until the user asks.
     allow(...MEMBER, "go_live");
     await vi.advanceTimersByTimeAsync(QUIET_MS);
     expect(f.ticketCalls()).toBe(1);
@@ -6569,7 +6568,6 @@ describe("the right to go live (GEL-234)", () => {
     expect(useVoice.getState().sourceSubscriptions).toEqual({
       "u-bob": { s: true },
     });
-    // The same microphone, without asking for it again.
     await until(() => expect(f.peers[1]?.sender("a")).toBeTruthy());
     expect(f.getUserMediaCalls()).toBe(1);
 

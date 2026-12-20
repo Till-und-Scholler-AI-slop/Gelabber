@@ -1208,15 +1208,12 @@ fn person_row(
         super::overlays::open_member(ui.ctx(), server, user);
     }
     let painter = ui.painter().clone();
-    // Over the row's button the row stays lit.
     let menu_open = offer.is_some() && row_menu::is_open_for(ui.ctx(), user);
     let lit = ui.rect_contains_pointer(row) || menu_open;
     if lit {
         common::fill(&painter, row, theme.radius.md, c.hover);
     }
     let under = if lit { c.hover } else { c.panel };
-    // "Zuschauen" at the row's end, as a channel row's actions: on hover
-    // and while the row has the focus.
     let watch = offer.filter(|_| lit || focus_within).map(|label| {
         let at = Rect::from_center_size(
             pos2(row.right() - 3.0 - 13.0, row.center().y),

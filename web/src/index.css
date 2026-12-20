@@ -2639,7 +2639,6 @@ html[data-reduced-motion="true"] *::after {
   .channel-row:is(:hover, :focus-within, .is-menu-open) > .channel-row-link {
     padding-right: calc(var(--row-actions, 0) * 26px + 10px);
   }
-  /* The same for "Zuschauen" beside a person who is live. */
   .sidebar-participant-row.has-watch:is(:hover, :focus-within, .is-menu-open)
     > .sidebar-participant {
     padding-right: 36px;
