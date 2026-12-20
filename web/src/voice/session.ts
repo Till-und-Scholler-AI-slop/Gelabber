@@ -343,7 +343,8 @@ function onAccount(frame: AccountFrame): void {
 
 /**
  * A moderator took this device's seat (GEL-145), or the server moved an
- * idle member to its AFK channel (GEL-198). The gateway dropped it already, so the call ends here without a leave, and says so. Moved (`to`),
+ * idle member to its AFK channel (GEL-198). The gateway dropped the seat
+ * already, so the call ends here without a leave, and says so. Moved (`to`),
  * the call goes on in that channel at once, with the user's own microphone
  * and headset; disconnected, the user may join again.
  */

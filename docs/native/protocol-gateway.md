@@ -67,7 +67,7 @@ Server (env-configurable, defaults shown) — `backend/api/src/config.rs:20-25,8
 |---|---|---|---|---|
 | `ws_heartbeat` | `API_WS_HEARTBEAT_MS` | 15 000 ms | server sends `{"op":"h"}` every tick (first tick skipped, so first `h` at t+15 s) | `conn.rs:70-74,170-191` |
 | `ws_dead` | `API_WS_DEAD_MS` | 30 000 ms | server closes when nothing (text/ping/pong/binary) arrived for ≥ 30 s, checked on each heartbeat tick | `conn.rs:177-180` |
-| `ws_idle` | `API_WS_IDLE_MS` | 300 000 ms | without an *activity* frame for 5 min the server marks this socket idle (`i`); never while the socket holds a voice seat that is not deafened, and the 5 min start when it leaves or deafens (#566) | `conn.rs` `idle_timer` |
+| `ws_idle` | `API_WS_IDLE_MS` | 300 000 ms | without an *activity* frame for 5 min the server marks this socket idle (`i`); never while the socket holds a voice seat that is not deafened, and the 5 min start when it leaves or deafens (#566); a seat in the server's AFK channel (§5.2.4) does not count | `conn.rs` `idle_timer` |
 | presence TTL | `API_WS_PRESENCE_TTL_MS` | 45 000 ms | Redis TTL of presence keys, refreshed by heartbeats | `config.rs:86`, `live.rs:241-248` |
 | typing TTL | `API_WS_TYPING_TTL_MS` | 6 000 ms | Redis TTL of a typing key. **The server sends no `on:false` at expiry** — the client must time out | `live.rs:441-485` |
 | replay buffer | `API_WS_REPLAY` | 256 events per topic | bounded Redis list for resume | `config.rs:84`, `event_log.rs:78` |
@@ -210,7 +210,7 @@ Web mirror: `web/src/ws/protocol.ts:25-44`. Unknown `op` or bad JSON →
 | `u` | `{"op":"u","s":"<uuid>"}` / `{"op":"u","s":"<uuid>","c":"<uuid>"}` | same topic addressing; no reply | Activity | `protocol.rs:386-391` |
 | `sig` | `{"op":"sig","t":"j","s":"<srv>","c":"<voiceChan>"}`<br>`{"op":"sig","t":"l","s":…,"c":…}`<br>`{"op":"sig","t":"p","s":…,"c":…,"k":"a"}`<br>`{"op":"sig","t":"u","s":…,"c":…,"k":"s"}`<br>`{"op":"sig","t":"m","s":…,"c":…,"on":true}`<br>`{"op":"sig","t":"d","s":…,"c":…,"on":false}`<br>`{"op":"sig","t":"w","s":…,"c":…,"o":"<owner>","k":"s","on":true}` | `t` ∈ `j l p u m d w` (`r` is server-only → `bad_request`); `k` ∈ `a v s sa` required for `p`/`u`; `on` required for `m`/`d`/`w`; `o` (owner of the watched Live) required for `w`, where `k` is `s` or absent. `s`,`c`,`t` missing → `bad_request` | Activity | `protocol.rs:392-406`, `signal.rs:34-71` |
 | `f` | `{"op":"f","on":true,"c":"<chan>","n":false}` | page/app in front (focused+visible+not idle) → Web Push held back for the account. From v0.15 (GEL-125) `c` names the conversation shown (absent: none) and `n:true` says this client shows system notifications itself (the native app with them on); both feed the account's `nf`, and clients before v0.15 send only `on`. `on:true` **also counts as activity** (resets the idle timer, slides the session); `on:false` does not, and does not flip the socket to `i` | Focus | `protocol.rs:407-410`, `conn.rs:134-143` |
-| `p` | `{"op":"p"}` / `{"op":"p","st":"o"}` / `{"op":"p","st":"i"}` | absent `st` or `"o"` = active; `"i"` = this socket goes idle | Activity / Idle | `protocol.rs:411-416`, `conn.rs:362-365` |
+| `p` | `{"op":"p"}` / `{"op":"p","st":"o"[,"a":<bool>]}` / `{"op":"p","st":"i"[,"a":<bool>]}` | absent `st` or `"o"` = active; `"i"` = this socket goes idle. `a` (v0.25, GEL-198): whether there was input or speech on this device since the last `a` (§5.2.4); clients before v0.25 leave it out, older servers ignore it | Activity / Idle | `protocol.rs:411-416`, `conn.rs:362-365` |
 | `y` | `{"op":"y","s":"<srv-or-dm>","c":"<chan>","on":true}` | typing start/stop; for DMs `s == c == dmId` | Activity | `protocol.rs:417-418`, `conn.rs:366-369,468-510` |
 | `vst` | `{"op":"vst","s":"<srv>","c":"<voiceChan>","text":"Raid 🎮"}` | v0.25 (GEL-162): the status of a voice channel, one line of at most 100 characters; without `text`, or with a blank one, it is cleared. Not to a v0.24 server, whose `r` snapshot has no `calls`. See §5.2.2 | Activity | `signal.rs` (`set_status`) |
 
@@ -351,7 +351,7 @@ these ops and drops anything else (`web/src/ws/protocol.ts:139-167`).
 | `sc` | `{"op":"sc"}` | v0.23 (GEL-96): this account's scheduled messages changed (one was added, edited, deleted, sent or failed) → refetch `GET /api/me/scheduled`. Older clients ignore it | `protocol.rs` (`ServerFrame::Scheduled`, `UserFrame::Scheduled`), `messages/scheduled.rs` |
 | `bm` | `{"op":"bm"[,"n":{"id":"<uuid>","message":"<message>","channel":"<chan>"[,"server":"<srv>"][,"voice_chat":true],"from":Author,"excerpt":"…","at":ts}]}` | v0.24 (GEL-120): this account's saved messages changed → refetch `GET /api/me/bookmarks/marks`, and the list if it is open. With `n` a reminder is due: announce it as a direct message, also for the conversation in front; a click opens the message. `from` wrote the message, `excerpt` is in the account's language, `voice_chat` says that the channel is a voice channel. Each notice is sent once and not replayed: a client that missed it finds the bookmark `due`. Older clients ignore it | `protocol.rs` (`ServerFrame::Bookmarks`, `UserFrame::Bookmarks`), `messages/bookmarks.rs` |
 | `nf` | `{"op":"nf","front":["<chan>"],"native":true}` | v0.15 (GEL-125): who announces this account's messages. `front`: the conversations its clients show in front (from their `f` with `c`), `native`: a client with `n:true` is connected. Sent to every socket of the account when that changes, and to a socket right after it connects while either is set; a socket that hears none has the empty state. A client shows no system notification for a conversation in `front`, and a browser tab none while `native` is true: the native app announces | `protocol.rs` (`ServerFrame::Notifiers`, `UserFrame::Notifiers`), `live.rs` (`set_notifier`, `publish_notifiers`), `conn.rs` |
-| `vr` | `{"op":"vr","s":"<srv>","c":"<chan>"[,"to":"<chan>"]}` | v0.20 (GEL-145): a moderator took this socket's seat in `c`; the server dropped it already. Without `to`: disconnected → end the call without `l`, notice "A moderator disconnected you from {channel}". With `to`: moved → end the call without `l` and send `j` for `to` at once, keeping the own mute and deafen. Only to the sockets that held the seat. Older clients ignore it | `protocol.rs` (`ServerFrame::VoiceRemoved`), `hub/fanout.rs`, `servers/voice_moderation.rs` |
+| `vr` | `{"op":"vr","s":"<srv>","c":"<chan>"[,"to":"<chan>"][,"r":"afk"]}` | v0.20 (GEL-145): a moderator took this socket's seat in `c`; the server dropped it already. Without `to`: disconnected → end the call without `l`, notice "A moderator disconnected you from {channel}". With `to`: moved → end the call without `l` and send `j` for `to` at once, keeping the own mute and deafen. With `r` `"afk"` (v0.25, GEL-198) the server moved the user for inactivity (§5.2.4): the notice is "You were moved to {channel} for inactivity." and the client is idle at once; a v0.24 client shows the moderator's notice. Only to the sockets that held the seat. Older clients ignore it | `protocol.rs` (`ServerFrame::VoiceRemoved`), `hub/fanout.rs`, `servers/voice_moderation.rs` |
 | `rg` | `{"op":"rg","s":"<srv>","c":"<chan>"[,"n":{"id":"<uuid>","at":ts,"u":{"id","name","avatar_url"}[,"q":true]}]}` | v0.25 (GEL-202): `u` rings this account into the voice channel `c` (§5.2.3): show the notice for two minutes. `q`: no sound and no system notification. `id` and `at` are those of its push. Without `n` the ring was answered on some device: take its notice down. Older clients ignore it | `protocol.rs` (`ServerFrame::Ring`, `UserFrame::Ring`), `servers/ring.rs` |
 
 `ns`, `rd`, `lc`, `pm`, `jn`, `jq`, `fl`, `rh`, `fr`, `mr`, `bl`, `sc`, `bm`, `nf`, `rg`, `dm`, `resync` go to every socket of the account regardless of subscriptions (`hub.rs:659-665`, `hub/fanout.rs:123-161`). `jn` and `jq` are best effort: they are not replayed, `n` is read after the change commits (two quick changes can both carry the final count), and a client that missed one catches up on its next REST read. Servers older than v0.10 never send them; `fr`, `mr` and `bl` are best effort the same way and come from v0.11 on. `fl` and `rh` (v0.20) are best effort the same way: `fl` carries the count read after the commit, and a missed `rh` shows up in `GET /api/report-notices`.
@@ -529,7 +529,7 @@ the same seat; unpublishing `s` also removes `sa`).
 | Client sends | Checks | Server emits | Ref |
 |---|---|---|---|
 | `j` | member of `s` with `JoinVoice`; `c` is a voice channel of `s` | (a) to **this socket only**, before anything else: for each other occupant `{"op":"sig","t":"j","s","c","u":<other>[,"m":true][,"d":true]}` followed by one `{"op":"sig","t":"p",…,"k":<kind>}` per published kind and one `{"op":"sig","t":"w",…,"w":[…]}` with the owners they watch (also `[]`), all with `"replay":true`; (b) to everyone in the server audience **and** this socket: `{"op":"sig","t":"j","s","c","u":<me>,"m":<bool>,"d":<bool>}` (explicit booleans; aggregated over all of the user's seats in that channel) | `signal.rs:73-92`, `leases.rs:216-294`, `leases.rs:64-98` |
-| `j` to a channel with a `user_limit` (v0.25, GEL-158) | fewer people in `c` than the limit, or the user is in `c` already on any device, or they hold `moderate_members` (administrators and the owner do) | as above; otherwise `forbidden` with `r: "channel_full"`, and a seat elsewhere stays. The count and the seat are one Redis step. A person counts once on however many devices. A lost socket and a moderator's move into `c` hold the person's place for one seat lease (5 s). Lowering the limit removes nobody | `leases.rs` (`take_seat`, `hold_place`) |
+| `j` to a channel with a `user_limit` (v0.25, GEL-158) | fewer people in `c` than the limit, or the user is in `c` already on any device, or they hold `moderate_members` (administrators and the owner do) | as above; otherwise `forbidden` with `r: "channel_full"`, and a seat elsewhere stays. The count and the seat are one Redis step. A person counts once on however many devices. A lost socket and a moderator's move into `c` hold the person's place for one seat lease (5 s). Lowering the limit removes nobody. The limit does not apply to the AFK channel (§5.2.4) | `leases.rs` (`take_seat`, `hold_place`) |
 | `j` while seated elsewhere on the same socket | — | old seat is dropped first (other channel gets `l` or flag/pub deltas) | `leases.rs:224-240` |
 | `l` | still `JoinVoice` member and `c` still a voice channel of `s` (else `forbidden`/`not_found`/`bad_request` with `s`,`c`); seat exists in that room on this socket, else `bad_request` | `l` if the user has no seat left in `c`; otherwise `m`, `d` and `u` deltas for kinds no other seat still publishes, then the recomputed `w` set | `signal.rs:94-104`, `leases.rs:83-86` |
 | `p` | seat in room; `s`/`sa` need `go_live`, `a` needs `speak`, the room's "who speaks" list (v0.19, GEL-92) and no moderator's mute (§5.2.1), `v` needs `camera` (v0.19, GEL-84) (`forbidden`); `sa` needs `s` (`bad_request`) | `p` (only if now published) | `signal.rs:131-162`, `leases.rs:403-464` |
@@ -635,6 +635,33 @@ nothing.
 A server without rings (v0.24) leaves `audio_quality` out of its voice
 channels: the client hides "Leute holen" there (remove in v0.26).
 
+### 5.2.4 The AFK channel (v0.25, GEL-198)
+
+A server may have an AFK channel (`afk_channel_id`) and a time
+(`afk_timeout_s`; `PATCH /api/servers/{id}`, protocol-rest-auth §4.1).
+`backend/api/src/servers/afk.rs` looks every 15 s for members in the server's
+other voice channels who had no input and did not speak for that long, and
+moves them there like a moderator's move, with `r: "afk"` on the `vr`.
+
+- **Who is idle.** The clients report it in `a` of their `p` frames. A report
+  from any device of the account counts. The time starts again with a join.
+  A seat held by a client that never sends `a` (v0.24) keeps its user where
+  they are, and a `p` without `a` that is not `i` counts as input. `sig`
+  frames of a client that sends `a` do not count as activity, because a
+  client also sends them without its user.
+- **Who stays.** Whoever is live or has the camera on, and whoever may not
+  join the AFK channel. Watching a Live does not count.
+- **In the AFK channel** nobody speaks, the owner and moderators included: the
+  ticket's `a` is false, `sig p k:"a"` answers `forbidden`, the seat stays
+  muted, and `m` with `on:false` changes nothing. This is not a moderator's
+  mute (`sm`) and ends with the seat. The channel has no user limit, does not
+  keep anyone online, and sends no "call started" push.
+- Nobody is moved back. The moves are not in the audit log; the setting is.
+- Each API process looks at the seats of its own sockets. A Redis claim
+  (`gb:voice:afk:<server>:<user>`, 10 s) lets one of them move the person.
+- Choosing another AFK channel ends the open media peers in it and in the one
+  before. Deleting the channel clears the setting.
+
 ### 5.3 Client-side roster (server-wide occupancy)
 
 `web/src/voice/roster.ts:218-268`, wired in `web/src/ws/useLive.ts:20-46` (file line numbers):
@@ -703,14 +730,14 @@ Client (`web/src/ws/idlePresence.ts`, `web/src/ws/useLive.ts`; native:
 | activity events | `pointerdown`, `keydown`, `mousemove` (not visibility) |
 
 - On sign-in and on each activity event: if idle → send `{"op":"p","st":"o"}`; else send it at most every 10 s. Re-arm a timer that sends `{"op":"p","st":"i"}` once: 5 min in the native app, 15 min in the web (GEL-105; a browser tab cannot see input in other programs).
-- In a voice channel and not deafened (#566): never send `i`; send `{"op":"p","st":"o"}` at once if idle, then every 60 s. Leaving or deafening re-arms the timer from that moment.
+- In a voice channel other than the AFK channel and not deafened (#566): never send `i`; send `{"op":"p","st":"o"}` at once if idle, then every 60 s, and within 10 s after input or speech (GEL-198). Leaving or deafening re-arms the timer from that moment.
 - Native app only: input anywhere on the computer counts as activity (system idle time read every 30 s: Windows `GetLastInputInfo`, Wayland `ext-idle-notify-v1`, X11 MIT-SCREEN-SAVER, GNOME `org.gnome.Mutter.IdleMonitor`; without one, window input only). `f` (in front) still follows window input alone.
 - Web only (GEL-105): input in one tab counts for every tab of the account in that browser (`BroadcastChannel` `gelabber:input:<user>`, at most one message per 10 s; `web/src/ws/inputShare.ts`). A tab that hears another tab's input re-arms its timer and sends `o` only if it was idle. While online without own input the web repeats `o` every 60 s, so the server's own 5 min timer (`API_WS_IDLE_MS`) does not mark the socket idle first.
 - Web only, opt-in (Settings → Benachrichtigungen → Abwesend; `web/src/presence/systemIdle.ts`): where the browser has `IdleDetector` and the user allowed it on a click, its `userState` decides instead of the timer: `idle` (5 min threshold) sends `i`, `active` sends `o` if idle. Without the permission it falls back to the 15 min timer.
 - Store `byServer[s][u] = st`; `x` deletes the key. Snapshot replaces the server's map (dropping `x`). Unknown user ⇒ `x`.
 - Member list groups (`live.ts:157-177`): order `o` "Online" (with `d`), `i` "Abwesend", `x` "Offline"; each sorted by `name.localeCompare(b, "de")`; empty groups hidden.
-- Wire form: `sendPresence("o")` sends `{"op":"p","st":"o"}`, `sendPresence("i")` sends `{"op":"p","st":"i"}` (`client.ts:292-294`); frames while the socket is closed are dropped.
-- Reconnect quirk (copy it): nothing re-sends `p` on reconnect. A new socket becomes `o` on the server with its first subscribe (`announce_server` writes `Online`, `live.rs:287-293`), so a client that was idle when the socket dropped shows as `o` until its next own `i` (5 min later, or never if no input arrives: the idle timer already fired). The native client may re-send `{"op":"p","st":"i"}` after `open` while locally idle; the web does not.
+- Wire form: `sendPresence("o", true)` sends `{"op":"p","st":"o","a":true}` (`client.ts`). Frames while the socket is closed are dropped; input they would have reported goes out as `a` with the next frame.
+- On every open the clients first send `p` with their present `st` and `a` (GEL-198), before subscribing and before joining the call again. A new socket becomes `o` on the server with its first subscribe (`announce_server`), so a client that is idle says so. Web clients before v0.25 send nothing and show as `o` until their next own `i`.
 
 ### 6.2 Typing
 

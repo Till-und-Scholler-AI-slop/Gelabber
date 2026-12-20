@@ -1276,7 +1276,6 @@ async fn names_changed(
     Ok(changes.field(field, old, new))
 }
 
-/// A category's name for the audit log; `None` for no category.
 /// A channel's name for the audit log.
 pub(super) async fn channel_name(
     db: &mut PgConnection,
@@ -1293,6 +1292,7 @@ pub(super) async fn channel_name(
     )
 }
 
+/// A category's name for the audit log; `None` for no category.
 async fn category_name(
     db: &mut PgConnection,
     category_id: Option<Uuid>,
