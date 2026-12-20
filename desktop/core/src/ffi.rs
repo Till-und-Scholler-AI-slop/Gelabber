@@ -263,6 +263,7 @@ unsafe extern "C" {
     pub fn gm_consumer_pause(consumer: *mut gm_consumer, paused: c_int) -> c_int;
     pub fn gm_consumer_set_volume(consumer: *mut gm_consumer, volume: f64) -> c_int;
     pub fn gm_consumer_set_pan(consumer: *mut gm_consumer, pan: f64) -> c_int;
+    pub fn gm_consumer_set_fade(consumer: *mut gm_consumer, gain: f64) -> c_int;
     pub fn gm_consumer_stats(consumer: *mut gm_consumer) -> *mut c_char;
     pub fn gm_consumer_set_video_sink(
         consumer: *mut gm_consumer,

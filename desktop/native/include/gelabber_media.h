@@ -403,6 +403,10 @@ GM_API int gm_consumer_set_volume(gm_consumer* consumer, double volume);
  * quieter; a new place is reached over 200 ms. Nothing changes on an output
  * with one channel. */
 GM_API int gm_consumer_set_pan(gm_consumer* consumer, double pan);
+/* Turns an audio consumer down on top of its volume, 0..1 (1 = not at all, as
+ * at first), without touching the others: unlike a volume above 1 it never
+ * moves the gain after the mix. Reached over 10 ms. */
+GM_API int gm_consumer_set_fade(gm_consumer* consumer, double gain);
 /* A video frame in I420, valid only during the sink call. rotation is 0, 90,
  * 180 or 270 degrees clockwise to apply for display. source_width and
  * source_height are the size of the picture before the sink's limits scaled

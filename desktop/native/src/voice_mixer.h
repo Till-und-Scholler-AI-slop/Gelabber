@@ -1,11 +1,12 @@
 // libwebrtc's mixer with a place between left and right for each voice
-// ("Räumlicher Klang", GEL-194). It plays the sources handed to it, each
-// behind a pan of its own. Here and not after the mix: the mix is what the
+// ("Räumlicher Klang", GEL-194) and a fade for each stream (GEL-215). It
+// plays the sources handed to it, each behind a pan and a fade of its own. Here and not after the mix: the mix is what the
 // echo canceller takes as its reference, so it knows the voices as the
 // speakers play them.
 #ifndef GELABBER_VOICE_MIXER_H
 #define GELABBER_VOICE_MIXER_H
 
+#include "voice_fade.h"
 #include "voice_pan.h"
 
 #include <api/audio/audio_frame.h>
@@ -41,6 +42,22 @@ namespace gelabber
 					voice->pan.Set(pan);
 		}
 
+		// How far the received stream `ssrc` is turned down, 0 to 1, also one
+		// that starts later; 1 is as it is, where every stream is at first.
+		void SetFade(uint32_t ssrc, double gain)
+		{
+			if (ssrc == 0)
+				return;
+			std::lock_guard lock(mutex);
+			if (gain == 1.0)
+				fades.erase(ssrc);
+			else
+				fades[ssrc] = gain;
+			for (auto& [source, voice] : voices)
+				if (static_cast<uint32_t>(source->Ssrc()) == ssrc)
+					voice->fade.Set(gain);
+		}
+
 		bool AddSource(Source* source) override
 		{
 			std::lock_guard lock(mutex);
@@ -51,6 +68,9 @@ namespace gelabber
 			if (const auto known = pans.find(static_cast<uint32_t>(source->Ssrc())); known != pans.end())
 				voice.pan.Set(known->second);
 			voice.pan.Settle();
+			if (const auto known = fades.find(static_cast<uint32_t>(source->Ssrc())); known != fades.end())
+				voice.fade.Set(known->second);
+			voice.fade.Settle();
 			return mixer->AddSource(&voice);
 		}
 
@@ -84,6 +104,10 @@ namespace gelabber
 				const auto info = source->GetAudioFrameWithInfo(rate, frame);
 				const size_t channels = frame->num_channels();
 				if (info != AudioFrameInfo::kNormal || frame->muted())
+					fade.Settle();
+				else if (!fade.Full())
+					fade.Apply(frame->mutable_data(), channels, frame->samples_per_channel());
+				if (info != AudioFrameInfo::kNormal || frame->muted())
 					pan.Settle();
 				// One speaker has no sides, and the mixer spreads no two
 				// channels over more.
@@ -109,6 +133,7 @@ namespace gelabber
 			Source* const source;
 			const VoiceMixer& owner;
 			VoicePan pan;
+			VoiceFade fade;
 		};
 
 		const webrtc::scoped_refptr<webrtc::AudioMixer> mixer{ webrtc::AudioMixerImpl::Create() };
@@ -118,6 +143,7 @@ namespace gelabber
 		std::mutex mutex;
 		std::map<Source*, std::unique_ptr<Voice>> voices;
 		std::map<uint32_t, double> pans;
+		std::map<uint32_t, double> fades;
 	};
 } // namespace gelabber
 

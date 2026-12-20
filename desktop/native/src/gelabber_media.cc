@@ -1877,6 +1877,7 @@ void gm_consumer_free(gm_consumer* consumer)
 		if (!inner->IsClosed())
 			inner->Close();
 		consumer->engine->mixer->SetPan(consumer->ssrc, 0.0);
+		consumer->engine->mixer->SetFade(consumer->ssrc, 1.0);
 		return 0;
 	});
 }
@@ -1993,6 +1994,18 @@ int gm_consumer_set_pan(gm_consumer* consumer, double pan)
 		if (!std::isfinite(pan))
 			throw std::invalid_argument("pan must be a number");
 		consumer->engine->mixer->SetPan(consumer->ssrc, std::clamp(pan, -1.0, 1.0));
+		return 0;
+	});
+}
+
+int gm_consumer_set_fade(gm_consumer* consumer, double gain)
+{
+	return guarded<int>(-1, [&] {
+		if (!consumer->audio)
+			throw std::invalid_argument("a fade needs an audio consumer");
+		if (!std::isfinite(gain))
+			throw std::invalid_argument("gain must be a number");
+		consumer->engine->mixer->SetFade(consumer->ssrc, std::clamp(gain, 0.0, 1.0));
 		return 0;
 	});
 }

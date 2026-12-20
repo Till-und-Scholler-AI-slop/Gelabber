@@ -1147,6 +1147,13 @@ impl Consumer {
         check(unsafe { ffi::gm_consumer_set_pan(self.ptr.as_ptr(), pan) })
     }
 
+    /// Turns an audio consumer down on top of its volume, 0..1 and 1 at
+    /// first, without touching what else plays; reached over 10 ms.
+    pub fn set_fade(&self, gain: f64) -> Result<()> {
+        // SAFETY: live consumer.
+        check(unsafe { ffi::gm_consumer_set_fade(self.ptr.as_ptr(), gain) })
+    }
+
     /// Hands each decoded frame of a video consumer to `sink` (on a decoder
     /// thread); `None` removes it. The previous sink is not called again
     /// once this returns.
