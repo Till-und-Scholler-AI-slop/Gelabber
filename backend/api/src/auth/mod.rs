@@ -348,30 +348,19 @@ pub struct SessionResponse {
     pub operator: bool,
     /// [`crate::SERVER_VERSION`]: each client compares it with its own.
     pub server_version: &'static str,
-    /// Always `true`: v0.23 clients offer polls (GEL-90) only where they read
-    /// it. remove in v0.25.
-    pub polls: bool,
-    /// Always `true`: the desktop app offers to remove an attachment from a
-    /// message (GEL-108) only where it reads it, since a v0.23 server ignores
-    /// `remove_attachment_ids`. remove in v0.25.
+    /// Always `true`, as the five after it: the v0.24 desktop app offers
+    /// what each names only where it reads `true`. Here to remove an
+    /// attachment from a message (GEL-108). remove in v0.26.
     pub attachment_removal: bool,
-    /// Always `true`: the desktop app offers to mark an attachment as a
-    /// spoiler (GEL-112) only where it reads it, since a v0.23 server ignores
-    /// `attachment_spoilers` and would show the file openly. remove in v0.25.
+    /// To mark an attachment as a spoiler (GEL-112). remove in v0.26.
     pub attachment_spoilers: bool,
-    /// Always `true`: the desktop app offers pinned messages (GEL-116) only
-    /// where it reads it, since a v0.23 server has none. remove in v0.25.
+    /// Pinned messages (GEL-116). remove in v0.26.
     pub pins: bool,
-    /// Always `true`: the desktop app offers to forward a message (GEL-151)
-    /// only where it reads it, since a v0.23 server knows no `forward_of`.
-    /// remove in v0.25.
+    /// To forward a message (GEL-151). remove in v0.26.
     pub message_forwards: bool,
-    /// Always `true`: the desktop app offers saved messages (GEL-120) only
-    /// where it reads it, since a v0.23 server has none. remove in v0.25.
+    /// Saved messages (GEL-120). remove in v0.26.
     pub bookmarks: bool,
-    /// Lists what a conversation shares (GEL-148); the desktop app offers
-    /// "Details" only with it, as v0.23 servers have no such routes. Remove
-    /// in v0.25.
+    /// "Details", what a conversation shares (GEL-148). remove in v0.26.
     pub shared_lists: bool,
 }
 
@@ -883,7 +872,6 @@ async fn signed_in_parts(
         csrf_token,
         operator,
         server_version: crate::SERVER_VERSION,
-        polls: true,
         attachment_removal: true,
         attachment_spoilers: true,
         pins: true,
@@ -1276,7 +1264,6 @@ async fn current_session(
         csrf_token,
         operator,
         server_version: crate::SERVER_VERSION,
-        polls: true,
         attachment_removal: true,
         attachment_spoilers: true,
         pins: true,
