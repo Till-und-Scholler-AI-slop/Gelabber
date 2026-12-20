@@ -85,6 +85,8 @@ crate::strings! {
         | "Go Live";
     live_end = "Live beenden"
         | "End Live";
+    live_switch_source = "Quelle wechseln"
+        | "Switch source";
     live_you_are_live = "Du bist live"
         | "You’re live";
     live_hint = "Sehen alle im Sprachkanal"

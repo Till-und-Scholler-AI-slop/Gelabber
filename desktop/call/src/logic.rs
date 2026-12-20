@@ -735,9 +735,21 @@ pub fn layer_frame_rates(scales: &[f64], fps: u32, mode: Option<ScreenMode>) -> 
         .collect()
 }
 
+/// The layers' `scaleResolutionDownBy` that bring a screen of `width` x
+/// `height` within `profile`, never enlarged. A browser captures within the
+/// profile; the desktop captures what was picked at its own size.
+fn fit_layers(scales: &[f64], profile: StreamProfile, width: u32, height: u32) -> Vec<f64> {
+    let fit = (f64::from(width) / f64::from(profile.width))
+        .max(f64::from(height) / f64::from(profile.height))
+        .max(1.0);
+    // The running layers may already carry an earlier profile's fit.
+    let top = scales.iter().copied().fold(f64::INFINITY, f64::min);
+    scales.iter().map(|s| (s / top).round() * fit).collect()
+}
+
 /// The sender parameters for a video producer: bitrate and rate per
 /// layer, low priority (audio goes first, `prioritizeSender`). A Live
-/// (`mode`) also gets its content hint and degradation preference.
+/// (`mode`) also gets its size, content hint and degradation preference.
 pub fn video_parameters(
     current: &Value,
     profile: StreamProfile,
@@ -757,6 +769,10 @@ pub fn video_parameters(
     } else {
         (profile.width, profile.height)
     };
+    let scales = match mode {
+        Some(_) => fit_layers(&scales, profile, w, h),
+        None => scales,
+    };
     let rates = layer_frame_rates(&scales, fps, mode);
     let rates_f: Vec<f64> = rates.iter().map(|r| f64::from(*r)).collect();
     let weights = layer_bitrate_weights(&scales, mode);
@@ -770,10 +786,14 @@ pub fn video_parameters(
     );
     let encodings: Vec<Value> = encodings
         .iter()
+        .zip(scales)
         .zip(bitrates)
         .zip(rates)
-        .map(|((e, bitrate), rate)| {
+        .map(|(((e, scale), bitrate), rate)| {
             let mut e = e.clone();
+            if mode.is_some() {
+                e["scaleResolutionDownBy"] = scale.into();
+            }
             e["maxBitrate"] = bitrate.into();
             e["maxFramerate"] = rate.into();
             e["priority"] = "low".into();
@@ -1911,6 +1931,11 @@ pub fn screen_failed(reason: &str) -> String {
     }
 }
 
+/// Another source did not start: the Live goes on with the one it has.
+pub fn source_switch_failed() -> &'static str {
+    texts::source_switch_failed()
+}
+
 /// A stable picture key per person and kind, so a tile keeps its key
 /// across reconnects.
 pub fn video_key(user: Uuid, kind: Kind) -> u64 {
@@ -2279,6 +2304,46 @@ mod tests {
         let audio = audio_parameters(&json!({"encodings": [{}]}), 64_000);
         assert_eq!(audio["encodings"][0]["priority"], "high");
         assert_eq!(audio["encodings"][0]["maxBitrate"], 64_000);
+    }
+
+    #[test]
+    fn a_live_is_sent_within_its_profile_at_any_time() {
+        let sizes = |parameters: &Value| -> Vec<f64> {
+            parameters["encodings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| 2880.0 / e["scaleResolutionDownBy"].as_f64().unwrap())
+                .collect()
+        };
+        let mode = Some(ScreenMode::Smooth);
+        let mut current = json!({ "encodings": [
+            { "scaleResolutionDownBy": 4 }, { "scaleResolutionDownBy": 1 },
+        ]});
+        // From profile to profile, each time from what the sender has now.
+        for (profile, widths, bitrate) in [
+            ("1080p30", [480.0, 1920.0], 6_220_800),
+            ("720p60", [320.0, 1280.0], 5_529_600),
+            ("1440p30", [640.0, 2560.0], 11_059_200),
+            // Never larger than what is captured.
+            ("2160p30", [720.0, 2880.0], 13_996_800),
+            ("1080p30", [480.0, 1920.0], 6_220_800),
+        ] {
+            current = video_parameters(&current, stream_profile(profile), 2880, 1620, None, mode);
+            for (size, wanted) in sizes(&current).iter().zip(widths) {
+                assert!((size - wanted).abs() < 0.01, "{profile}: {current}");
+            }
+            assert_eq!(current["encodings"][1]["maxBitrate"], bitrate, "{profile}");
+        }
+        // A screen on its side fits by its height.
+        let portrait =
+            video_parameters(&current, stream_profile("1080p30"), 1080, 1920, None, mode);
+        let scale = portrait["encodings"][1]["scaleResolutionDownBy"].as_f64();
+        assert!((scale.unwrap() - 1920.0 / 1080.0).abs() < 0.001);
+        // The only stream of a codec without layers has no factor yet.
+        let single = json!({ "encodings": [{ "active": true }] });
+        let single = video_parameters(&single, stream_profile("1080p30"), 3840, 2160, None, mode);
+        assert_eq!(single["encodings"][0]["scaleResolutionDownBy"], 2.0);
     }
 
     #[test]

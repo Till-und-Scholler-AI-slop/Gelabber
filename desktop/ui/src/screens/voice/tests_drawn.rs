@@ -2176,6 +2176,38 @@ fn the_own_live_button_lists_who_watches() {
     assert!(h.query_by_label("Dein Live in Sofa").is_none());
 }
 
+/// GEL-212: a running Live's list offers another source and closes with the
+/// press; while the first picker is still open there is none to replace.
+#[test]
+fn the_own_live_button_switches_the_source() {
+    use crate::screens::voice::session;
+    let mut state = super::joined();
+    state.live = true;
+    let mut s = super::state();
+    s.live.insert(SERVER, [(SOFA, vec![LENA])].into());
+    let room = session::build(&s, &state, SERVER, SOFA).expect("room");
+    let (client, call) = offline();
+    call.set_state(state.clone());
+    let mut h = harness(client, call.clone(), bar);
+    h.ctx
+        .data_mut(|d| d.insert_temp(call_bar::test_room_id(), room));
+    h.run_steps(4);
+    h.get_by_label("Live gehen").click();
+    h.run_steps(4);
+    h.get_by_label("Dein Live in Sofa");
+    assert!(h.query_by_label("Quelle wechseln").is_none());
+
+    let own = state.participants.iter_mut().find(|p| p.user == LENA);
+    own.expect("the own tile").live = Some(VideoKey::live(LENA));
+    call.set_state(state);
+    h.run_steps(2);
+    h.get_by_label("Quelle wechseln").click();
+    h.run_steps(4);
+    assert_eq!(call.source_switches(), 1);
+    assert!(call.state().live, "the Live goes on");
+    assert!(h.query_by_label("Dein Live in Sofa").is_none(), "closed");
+}
+
 /// GEL-32: a watched Live's gear opens a menu with "Bildqualität", the three
 /// choices, the current one checked; a choice comes back once and closes it.
 #[test]
