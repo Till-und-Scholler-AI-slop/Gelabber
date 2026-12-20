@@ -247,6 +247,7 @@ pub(crate) fn join(
     inner.drop_frames();
     inner.set_sounds_deafened(deafened);
     if !same {
+        inner.place_voices(&[], &HashMap::new());
         inner.diagnostics().clear();
     }
     inner.write(|s| {
@@ -316,6 +317,7 @@ pub(crate) fn end(inner: &Arc<Inner>, leave_seat: bool) {
         inner.client().voice_leave();
     }
     inner.drop_frames();
+    inner.place_voices(&[], &HashMap::new());
     inner.write(|s| {
         *s = s.without_call();
     });
@@ -421,6 +423,20 @@ pub(crate) fn follow_hidden_cameras(inner: &Arc<Inner>) {
 pub(crate) fn apply_volumes(inner: &Arc<Inner>) {
     if let Some(session) = inner.media.current() {
         session.apply_volumes();
+    }
+}
+
+/// Whether the gateway is still saying who is in the room.
+pub(crate) fn awaiting_join(inner: &Inner) -> bool {
+    inner
+        .media
+        .current()
+        .is_some_and(|session| session.st.lock().awaiting_join)
+}
+
+pub(crate) fn apply_places(inner: &Inner) {
+    if let Some(session) = inner.media.current() {
+        session.apply_places();
     }
 }
 
@@ -914,12 +930,16 @@ pub(crate) fn settings_changed(inner: &Arc<Inner>, previous: &CallSettings, next
         if previous.input != next.input
             || previous.output != next.output
             || previous.input_gain != next.input_gain
+            || previous.spatial_audio != next.spatial_audio
             || previous.gate_options() != next.gate_options()
         {
             let mut options = json!({
                 "inputGain": next.input_gain.clamp(0.0, 2.0),
                 "gate": next.gate_options(),
             });
+            if previous.spatial_audio != next.spatial_audio {
+                options["spatial"] = next.spatial_audio.into();
+            }
             if previous.output != next.output {
                 options["output"] = next.output.clone().into();
             }
@@ -964,6 +984,7 @@ pub(crate) fn settings_changed(inner: &Arc<Inner>, previous: &CallSettings, next
             return;
         };
         session.apply_volumes();
+        session.apply_places();
         let recapture = previous.processing_mode != next.processing_mode
             || previous.echo_cancellation != next.echo_cancellation
             || previous.noise_suppression != next.noise_suppression
@@ -1232,11 +1253,15 @@ impl Session {
         // The output chosen in the settings; the microphone picks its input
         // as it starts.
         let settings = inner.settings();
+        let mut options = json!({});
+        if settings.spatial_audio {
+            options["spatial"] = true.into();
+        }
         if !self.fake && !settings.output.is_empty() {
-            let options = json!({
-                "output": settings.output,
-                "inputGain": settings.input_gain.clamp(0.0, 2.0),
-            });
+            options["output"] = settings.output.clone().into();
+            options["inputGain"] = settings.input_gain.clamp(0.0, 2.0).into();
+        }
+        if options != json!({}) {
             let engine = engine.clone();
             let _ = blocking(move || engine.configure_audio(&options)).await;
         }
@@ -2457,6 +2482,24 @@ impl Session {
         }
     }
 
+    fn apply_places(&self) {
+        let Some(inner) = self.inner() else { return };
+        let Some(seat) = self.seat() else { return };
+        let settings = inner.settings();
+        // One hold of `consumers`, as in `apply_volumes`: the places read
+        // last are the ones the core keeps.
+        let consumers = seat.consumers.lock();
+        for r in consumers.values() {
+            r.place(&inner, &settings);
+        }
+    }
+
+    /// The room's other people, as the gateway said them.
+    fn others(&self) -> Vec<Uuid> {
+        let st = self.st.lock();
+        st.pubs.keys().filter(|u| **u != self.me).copied().collect()
+    }
+
     /// Drops what this client receives of `user` in `kinds`.
     fn drop_received(&self, user: Uuid, kinds: &[Kind]) {
         let Some(seat) = self.seat() else { return };
@@ -2554,6 +2597,7 @@ impl Session {
                     // The room's replay came first: a watch that ended is
                     // not announced again.
                     self.settle_watches();
+                    inner.keep_places(&self.others());
                 }
                 if confirmed.1 {
                     self.reannounce();
@@ -2566,11 +2610,19 @@ impl Session {
                 if mine {
                     return;
                 }
-                let (was, watched) = {
+                let (was, watched, replayed) = {
                     let mut st = self.st.lock();
                     st.peers.remove(&user);
-                    (st.pubs.remove(&user).is_some(), st.watching.contains(&user))
+                    (
+                        st.pubs.remove(&user).is_some(),
+                        st.watching.contains(&user),
+                        st.awaiting_join,
+                    )
                 };
+                // While the room is said again, the own `j` settles it.
+                if !replayed {
+                    inner.keep_places(&self.others());
+                }
                 // First: the leave's own cue replaces it, where that one
                 // plays.
                 self.note_viewer(&inner, user, false, false);
@@ -3558,7 +3610,23 @@ fn received_volume(
     }
 }
 
+/// Where a voice plays. A Live's sound is stereo of its own and stays in
+/// the centre.
+fn received_pan(k: Kind, owner: Uuid, inner: &Inner, settings: &CallSettings) -> f64 {
+    if k != Kind::A || !settings.spatial_audio {
+        return 0.0;
+    }
+    inner.places.lock().get(&owner).copied().unwrap_or(0.0)
+}
+
 impl Received {
+    fn place(&self, inner: &Inner, settings: &CallSettings) {
+        if self.kind == "audio" {
+            let pan = received_pan(self.k, self.owner, inner, settings);
+            let _ = self.consumer.lock().set_pan(pan);
+        }
+    }
+
     fn key(&self) -> Option<VideoKey> {
         received_key(self.k, self.owner)
     }
@@ -4513,7 +4581,11 @@ impl Seat {
             std::thread::spawn(move || drop(received));
             return;
         }
-        self.consumers.lock().insert(id.clone(), received);
+        {
+            let mut consumers = self.consumers.lock();
+            received.place(&inner, &inner.settings());
+            consumers.insert(id.clone(), received);
+        }
         let ready = self
             .sock
             .request(
@@ -5212,6 +5284,62 @@ mod tests {
             call.take_notices(),
             ["Du hast in diesem Server eine Auszeit."]
         );
+    }
+
+    /// GEL-194: off, every voice is in the centre, as before; on, a voice
+    /// plays from its place and a Live's sound never does.
+    #[test]
+    fn only_a_voice_has_a_place_and_only_while_spatial_audio_is_on() {
+        let call = offline();
+        let (ada, bea) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        call.place_voices(&[ada, bea], &HashMap::from([(ada, -0.54), (bea, 0.54)]));
+        let off = CallSettings::default();
+        let on = CallSettings {
+            spatial_audio: true,
+            ..CallSettings::default()
+        };
+        let pan = |k, settings| received_pan(k, ada, &call.inner, settings);
+        assert_eq!(pan(Kind::A, &off), 0.0);
+        assert_eq!(pan(Kind::A, &on), -0.54);
+        assert_eq!(pan(Kind::Sa, &on), 0.0);
+        let cem = Uuid::from_u128(3);
+        assert_eq!(received_pan(Kind::A, cem, &call.inner, &on), 0.0);
+    }
+
+    /// GEL-194: a closed stage says no places; they last until their people
+    /// leave, over a reconnect of the gateway, and end with the call.
+    #[test]
+    fn places_last_until_their_people_or_the_call_go() {
+        let call = offline();
+        let session = session(&call);
+        let say = |kind, user| session.on_sig(&sig(&session, kind, user, None));
+        let [ada, bea, cem] = [1, 2, 3].map(Uuid::from_u128);
+        let places = HashMap::from([(ada, -0.54), (bea, 0.3), (cem, 0.54)]);
+        for user in [ada, bea, cem] {
+            say(SigKind::J, user);
+        }
+        call.place_voices(&[ada, bea, cem], &places);
+        assert_eq!(call.voice_places(), places);
+
+        // Cem is gone when the gateway is back.
+        session.on_ready();
+        call.place_voices(&[], &HashMap::new());
+        say(SigKind::J, ada);
+        say(SigKind::J, bea);
+        assert_eq!(call.voice_places(), places, "the room is not said yet");
+        say(SigKind::J, session.me);
+        assert_eq!(
+            call.voice_places(),
+            HashMap::from([(ada, -0.54), (bea, 0.3)])
+        );
+
+        // A single other person plays from the centre.
+        say(SigKind::L, bea);
+        assert_eq!(call.voice_places(), HashMap::new());
+        say(SigKind::J, bea);
+        call.place_voices(&[ada, bea], &places);
+        call.leave();
+        assert_eq!(call.voice_places(), HashMap::new());
     }
 
     /// GEL-158: the channel filled up while the join was on its way.

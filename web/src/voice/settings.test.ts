@@ -602,6 +602,7 @@ describe("every setting on its own", () => {
     sourceAudioApp: "player",
     sourceAudioVolume: 0.5,
     sourceAudioMuted: true,
+    spatialAudio: true,
     liveFloat: false,
     cameraBackground: "sea",
     cameraPreview: false,

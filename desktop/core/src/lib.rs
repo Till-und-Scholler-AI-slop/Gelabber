@@ -209,7 +209,8 @@ impl Engine {
     }
 
     /// Live audio settings, each optional:
-    /// `{"input"?: id, "output"?: id, "inputGain"?: 0..2}`.
+    /// `{"input"?: id, "output"?: id, "inputGain"?: 0..2, "spatial"?: bool}`,
+    /// the last for voices with a [`Consumer::set_pan`].
     pub fn configure_audio(&self, options: &Value) -> Result<()> {
         let options = json_arg(options)?;
         // SAFETY: live engine, NUL-terminated JSON.
@@ -1137,6 +1138,13 @@ impl Consumer {
     pub fn set_volume(&self, volume: f64) -> Result<()> {
         // SAFETY: live consumer.
         check(unsafe { ffi::gm_consumer_set_volume(self.ptr.as_ptr(), volume) })
+    }
+
+    /// Where an audio consumer plays between left (-1) and right (1), 0 at
+    /// first; it glides there over 200 ms.
+    pub fn set_pan(&self, pan: f64) -> Result<()> {
+        // SAFETY: live consumer.
+        check(unsafe { ffi::gm_consumer_set_pan(self.ptr.as_ptr(), pan) })
     }
 
     /// Hands each decoded frame of a video consumer to `sink` (on a decoder

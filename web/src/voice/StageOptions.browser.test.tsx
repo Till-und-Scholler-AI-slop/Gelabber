@@ -62,6 +62,7 @@ vi.mock("@tanstack/react-router", async (original) => ({
 import { resetMediaSettingsForTests, useMediaSettings } from "./settings.ts";
 import { useStageChoices } from "./stageView.ts";
 import { resetUserVolumesForTests } from "./userVolume.ts";
+import { keepVoicePlaces, useVoicePlaces } from "./voicePlaces.ts";
 import { VoiceRoom } from "./VoiceRoom.tsx";
 
 const server = {
@@ -149,6 +150,7 @@ afterEach(async () => {
   if (document.fullscreenElement) await document.exitFullscreen();
   resetMediaSettingsForTests();
   resetUserVolumesForTests();
+  keepVoicePlaces([]);
 });
 
 describe("the stage as each person wants it", () => {
@@ -288,5 +290,29 @@ describe("the stage as each person wants it", () => {
       screen.getByRole("menuitem", { name: "Bühne im Vollbild" }).query(),
     ).toBeNull();
     enabled.mockRestore();
+  });
+
+  // GEL-194. On the stage Mia beside Ben, and Kim in the row "Ohne Kamera".
+  it("places each voice by its tile, and keeps the places while the page is closed", async () => {
+    const pans = () => useVoicePlaces.getState().pans;
+    useMediaSettings.getState().patch({ hideOwnPicture: true });
+    const screen = await render(ui());
+    await expect.poll(() => pans().mia).toBeLessThan(-0.1);
+    expect(pans().ben).toBeCloseTo(-pans().mia!, 1);
+    expect(Object.keys(pans())).toEqual(["mia", "ben"]);
+
+    // Ben in front, and the others in the row under him, Kim too.
+    useStageChoices.setState({
+      call: "s1/sofa",
+      view: "fokus",
+      pinned: "ben-v",
+    });
+    await expect.poll(() => pans().kim).toBeGreaterThan(0.05);
+    expect(pans().ben).toBeUndefined();
+    expect(pans().mia).toBeCloseTo(-pans().kim!, 1);
+
+    const last = pans();
+    await screen.unmount();
+    expect(pans()).toEqual(last);
   });
 });

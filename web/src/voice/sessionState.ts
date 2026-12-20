@@ -76,6 +76,7 @@ export type VoiceSession = {
   /** The gateway, settings, volume and device listeners are attached. */
   bound: boolean;
   unsubscribeUserVolumes: (() => void) | null;
+  unsubscribeVoicePlaces: (() => void) | null;
   unsubscribePushToTalk: (() => void) | null;
   /** The chosen filter asked to try again (GEL-28, GEL-233): capture once
    * more. */
@@ -214,6 +215,7 @@ export function createVoiceSession(previous?: VoiceSession): VoiceSession {
     deps: null,
     bound: false,
     unsubscribeUserVolumes: null,
+    unsubscribeVoicePlaces: null,
     unsubscribePushToTalk: null,
     unsubscribeFilterRetry: null,
     unsubscribeVoicePolicy: null,

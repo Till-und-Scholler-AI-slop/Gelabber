@@ -41,7 +41,7 @@
 extern "C" {
 #endif
 
-#define GM_ABI_VERSION 14
+#define GM_ABI_VERSION 15
 
 typedef struct gm_engine gm_engine;
 typedef struct gm_device gm_device;
@@ -155,7 +155,10 @@ GM_API void gm_engine_free(gm_engine* engine);
 GM_API char* gm_audio_devices(gm_engine* engine);
 /* Live audio settings; every key is optional:
  * {"input"?: "<id>", "output"?: "<id>", "inputGain"?: 0..2,
- *  "gate"?: {"mode": "off|auto|manual", "thresholdDb": -80..0}}.
+ *  "gate"?: {"mode": "off|auto|manual", "thresholdDb": -80..0},
+ *  "spatial"?: bool}.
+ * "spatial" (off at first) is for voices with a pan (gm_consumer_set_pan):
+ * the echo canceller then knows both sides of the output.
  * Switching a device restarts capture/playout if it runs. */
 GM_API int gm_audio_configure(gm_engine* engine, const char* options_json);
 /* Microphone test: with options ({"processingMode","inputGain","gate"} as for
@@ -395,6 +398,11 @@ GM_API int gm_consumer_pause(gm_consumer* consumer, int paused);
  * applies to the whole playout after the mix, through a limiter (see
  * gm_audio_levels), so a loud speaker is limited instead of clipped. */
 GM_API int gm_consumer_set_volume(gm_consumer* consumer, double volume);
+/* Where an audio consumer plays between left (-1) and right (1); 0, the centre,
+ * at first. The nearer side keeps the consumer's volume and the other one is
+ * quieter; a new place is reached over 200 ms. Nothing changes on an output
+ * with one channel. */
+GM_API int gm_consumer_set_pan(gm_consumer* consumer, double pan);
 /* A video frame in I420, valid only during the sink call. rotation is 0, 90,
  * 180 or 270 degrees clockwise to apply for display. source_width and
  * source_height are the size of the picture before the sink's limits scaled

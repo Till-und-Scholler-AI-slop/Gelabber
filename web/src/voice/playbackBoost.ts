@@ -1,8 +1,9 @@
-// Playback above 100 %. An audio element's volume stops at 1, so a boosted
-// element keeps playing its stream, muted (Chromium feeds remote WebRTC audio
-// to Web Audio only while an element plays it), and its tracks run through
-// one shared graph instead:
-//   track sources -> gain per element -> limiter -> output element.
+// Playback above 100 %, and voices with a place between left and right
+// (GEL-194). An audio element can do neither, so a boosted element keeps
+// playing its stream, muted (Chromium feeds remote WebRTC audio to Web Audio
+// only while an element plays it), and its tracks run through one shared graph
+// instead:
+//   track sources -> gain per element (-> place) -> limiter -> output element.
 // The output element keeps output-device selection and autoplay handling on
 // the element path the session already uses.
 
@@ -15,8 +16,18 @@ const LIMIT_RATIO = 20;
 const MAKEUP_TRIM =
   10 ** ((0.6 * LIMIT_THRESHOLD_DB * (1 - 1 / LIMIT_RATIO)) / 20);
 
+/** A voice is 95 % of the way to a new place after 200 ms. */
+const PAN_TIME_CONSTANT = 0.2 / 3;
+
+type Place = {
+  input: ChannelSplitterNode;
+  left: GainNode;
+  right: GainNode;
+  output: ChannelMergerNode;
+};
 type Boost = {
   gain: GainNode;
+  place: Place | null;
   sources: Map<MediaStreamTrack, MediaStreamAudioSourceNode>;
 };
 type Graph = {
@@ -82,12 +93,68 @@ function closeGraph(): void {
   void shared.ctx.close().catch(() => {});
 }
 
+/** What each side plays of a voice at `pan` (-1 left, 1 right): equal power,
+ * with the nearer side at 1, so that no place is louder than the centre and
+ * the sides can never clip. The desktop app's `PanGains` (voice_pan.h). */
+export function panGains(pan: number): { left: number; right: number } {
+  const angle = ((pan + 1) * Math.PI) / 4;
+  const left = Math.cos(angle);
+  const right = Math.sin(angle);
+  const nearer = Math.max(left, right);
+  return { left: left / nearer, right: right / nearer };
+}
+
+/** Puts `entry` at `pan`: at once where it was not placed before, else
+ * gliding there. Null takes it out of the placement again. */
+function place(entry: Boost, shared: Graph, pan: number | null): void {
+  if (pan === null) {
+    if (!entry.place) return;
+    entry.gain.disconnect();
+    entry.place.output.disconnect();
+    entry.place = null;
+    entry.gain.connect(shared.limiter);
+    return;
+  }
+  const { left, right } = panGains(pan);
+  const placed = entry.place;
+  if (placed) {
+    const now = shared.ctx.currentTime;
+    placed.left.gain.setTargetAtTime(left, now, PAN_TIME_CONSTANT);
+    placed.right.gain.setTargetAtTime(right, now, PAN_TIME_CONSTANT);
+    return;
+  }
+  const { ctx } = shared;
+  const next: Place = {
+    input: ctx.createChannelSplitter(2),
+    left: ctx.createGain(),
+    right: ctx.createGain(),
+    output: ctx.createChannelMerger(2),
+  };
+  next.left.gain.value = left;
+  next.right.gain.value = right;
+  next.input.connect(next.left, 0);
+  next.input.connect(next.right, 1);
+  next.left.connect(next.output, 0, 0);
+  next.right.connect(next.output, 0, 1);
+  next.output.connect(shared.limiter);
+  entry.gain.disconnect();
+  // Two channels also for a mono voice: the splitter leaves one out.
+  entry.gain.channelCount = 2;
+  entry.gain.channelCountMode = "explicit";
+  entry.gain.connect(next.input);
+  entry.place = next;
+}
+
 /**
- * Plays `el` at `gain` (above 1) through the shared graph and follows its
- * current audio tracks. False when this browser cannot: the caller then
- * stays on the element at 100 %.
+ * Plays `el` at `gain` through the shared graph, with a `pan` from its
+ * place, and follows its current audio tracks. False when this browser
+ * cannot: the caller then stays on the element at up to 100 %.
  */
-export function boost(el: HTMLAudioElement, gain: number): boolean {
+export function boost(
+  el: HTMLAudioElement,
+  gain: number,
+  pan: number | null = null,
+): boolean {
   const stream = el.srcObject as MediaStream | null;
   if (!stream || typeof stream.getAudioTracks !== "function") {
     releaseBoost(el);
@@ -98,10 +165,14 @@ export function boost(el: HTMLAudioElement, gain: number): boolean {
   let entry = boosts.get(el);
   if (!entry) {
     const node = shared.ctx.createGain();
+    // A placed voice can be below 100 %, which the glide up from 100 % would
+    // start too loud.
+    if (pan !== null) node.gain.value = gain;
     node.connect(shared.limiter);
-    entry = { gain: node, sources: new Map() };
+    entry = { gain: node, place: null, sources: new Map() };
     boosts.set(el, entry);
   }
+  place(entry, shared, pan);
   entry.gain.gain.setTargetAtTime(gain, shared.ctx.currentTime, 0.015);
   const tracks = stream
     .getAudioTracks()
@@ -136,6 +207,7 @@ export function releaseBoost(el: HTMLAudioElement): boolean {
   boosts.delete(el);
   for (const node of entry.sources.values()) node.disconnect();
   entry.gain.disconnect();
+  entry.place?.output.disconnect();
   if (boosts.size === 0) idleGraph();
   return true;
 }

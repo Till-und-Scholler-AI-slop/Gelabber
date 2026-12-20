@@ -128,6 +128,8 @@ pub struct Prefs {
     pub source_audio_app: String,
     pub source_audio_volume: f64,
     pub source_audio_muted: bool,
+    /// "Räumlicher Klang" (GEL-194).
+    pub spatial_audio: bool,
     /// `enhanced` (Standard), `strong`, `browser` or `original`.
     pub processing_mode: String,
     pub economy_mode: bool,
@@ -236,6 +238,7 @@ impl Default for Prefs {
             source_audio_app: String::new(),
             source_audio_volume: 1.0,
             source_audio_muted: false,
+            spatial_audio: false,
             processing_mode: "enhanced".into(),
             economy_mode: false,
             camera_profile: "balanced".into(),
@@ -329,6 +332,7 @@ impl Prefs {
             gate_auto: d.gate_auto,
             gate_threshold_db: d.gate_threshold_db,
             live_float: d.live_float,
+            spatial_audio: d.spatial_audio,
             ..self.clone()
         };
     }
@@ -369,6 +373,7 @@ impl Prefs {
             source_audio_app: s("sourceAudioApp", ""),
             source_audio_volume: n("sourceAudioVolume", d.source_audio_volume).clamp(0.0, 4.0),
             source_audio_muted: b("sourceAudioMuted", d.source_audio_muted),
+            spatial_audio: b("spatialAudio", d.spatial_audio),
             processing_mode: match s("processingMode", "enhanced").as_str() {
                 "strong" => "strong".into(),
                 "browser" => "browser".into(),
@@ -487,6 +492,7 @@ impl Prefs {
         put("sourceAudioApp", json!(self.source_audio_app));
         put("sourceAudioVolume", json!(self.source_audio_volume));
         put("sourceAudioMuted", json!(self.source_audio_muted));
+        put("spatialAudio", json!(self.spatial_audio));
         put("processingMode", json!(self.processing_mode));
         put("economyMode", json!(self.economy_mode));
         put("cameraProfile", json!(self.camera_profile));
@@ -735,6 +741,7 @@ mod tests {
             gate_auto: !d.gate_auto,
             gate_threshold_db: d.gate_threshold_db + 5.0,
             live_float: !d.live_float,
+            spatial_audio: !d.spatial_audio,
             ..kept.clone()
         };
         p.reset_audio_video();
@@ -759,6 +766,7 @@ mod tests {
             ui_scale: UiScale::Large,
             participant_names: true,
             input_gain: 1.5,
+            spatial_audio: true,
             voice_input: "ptt".into(),
             join_muted: true,
             join_deafened: true,
@@ -803,8 +811,8 @@ mod tests {
         assert_eq!(partial.voice_input, "activity");
         assert!(partial.message_toasts);
         assert!(!partial.participant_names);
-        // Off until someone asks for it (GEL-201).
-        assert!(!partial.open_conversation_sound);
+        // Off until someone asks for them (GEL-201, GEL-194).
+        assert!(!partial.open_conversation_sound && !partial.spatial_audio);
         // The floating view floats top right, small, until chosen otherwise.
         assert!(partial.live_float);
         assert!(partial.camera_preview);

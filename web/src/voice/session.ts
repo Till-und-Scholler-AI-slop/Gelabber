@@ -55,6 +55,7 @@ import {
 import { MediaPeer } from "./mediaPeer.ts";
 import { resetPlaybackBoostForTests } from "./playbackBoost.ts";
 import { hiddenCameras, useUserVolumes } from "./userVolume.ts";
+import { keepVoicePlaces, useVoicePlaces } from "./voicePlaces.ts";
 import {
   createMediaConnection,
   preloadMediaSdk,
@@ -267,6 +268,10 @@ function ensureBound(): void {
     voice.receivedAudio.applyUserVolumes();
     followHiddenCameras(hiddenCameras(next.users), hiddenCameras(prev.users));
   });
+  voice.unsubscribeVoicePlaces?.();
+  voice.unsubscribeVoicePlaces = useVoicePlaces.subscribe(() =>
+    voice.receivedAudio.applyUserVolumes(),
+  );
   onPushToTalkGate(applyLocalAudio);
   onPushToTalkKey(soundPushToTalk);
   voice.unsubscribePushToTalk?.();
@@ -623,6 +628,11 @@ function noteViewer(userId: string, watches: boolean, replay = false): void {
   if (cue) playCallSound(cue);
 }
 
+function othersIn(participants: Record<string, VoiceParticipant>): string[] {
+  const self = currentUserId();
+  return Object.keys(participants).filter((id) => id !== self);
+}
+
 function onSig(event: SigEvent): void {
   const state = useVoice.getState();
   const inRoom =
@@ -656,6 +666,7 @@ function onSig(event: SigEvent): void {
         // The room's replay comes before this own `j`. Settled while the
         // join is still awaited, so a watch that ended is not announced.
         settleWatches(state.participants);
+        keepVoicePlaces(othersIn(state.participants));
         voice.awaitingJoin = null;
         if (voice.soundOnJoin) {
           voice.soundOnJoin = false;
@@ -685,6 +696,9 @@ function onSig(event: SigEvent): void {
         const next = { ...state.participants };
         delete next[userId];
         useVoice.setState({ participants: next });
+        // While the room is replayed after a reconnect, the own `j` settles
+        // it once for everyone.
+        if (!voice.awaitingJoin) keepVoicePlaces(othersIn(next));
         // Gateway absence is not the end of the media track. The tile
         // stays until the receiver track or this peer connection ends.
         // A watched Live without its picture ended with the leave; one
@@ -1995,6 +2009,7 @@ export function resetVoiceForTests(): void {
   useVoice.setState({ ...IDLE_VOICE });
   onMediaSettingsChange(null);
   previous.unsubscribeUserVolumes?.();
+  previous.unsubscribeVoicePlaces?.();
   previous.unsubscribePushToTalk?.();
   previous.unsubscribeFilterRetry?.();
   previous.unsubscribeVoicePolicy?.();

@@ -200,6 +200,8 @@ export type MediaSettings = {
   /** Screen/Live audio, 0–2 like `outputVolume`. */
   sourceAudioVolume: number;
   sourceAudioMuted: boolean;
+  /** Each voice plays from its place on the stage (GEL-194). */
+  spatialAudio: boolean;
   /** A watched Live stays in a small view off the call's page (GEL-147). */
   liveFloat: boolean;
   /** The camera button shows the picture to the user first (GEL-170). */
@@ -291,6 +293,7 @@ export const DEFAULT_MEDIA_SETTINGS: MediaSettings = {
   sourceAudioApp: "",
   sourceAudioVolume: 1,
   sourceAudioMuted: false,
+  spatialAudio: false,
   liveFloat: true,
   cameraPreview: true,
   cameraBackground: "off",
@@ -478,6 +481,7 @@ function snapshot(state: MediaSettingsState): MediaSettings {
     sourceAudioApp: state.sourceAudioApp,
     sourceAudioVolume: state.sourceAudioVolume,
     sourceAudioMuted: state.sourceAudioMuted,
+    spatialAudio: state.spatialAudio,
     liveFloat: state.liveFloat,
     cameraPreview: state.cameraPreview,
     cameraBackground: state.cameraBackground,
@@ -565,6 +569,7 @@ export const useMediaSettings = create<MediaSettingsState>()(
               ? clampPlaybackVolume(partial.sourceAudioVolume)
               : prev.sourceAudioVolume,
           sourceAudioMuted: partial.sourceAudioMuted ?? prev.sourceAudioMuted,
+          spatialAudio: partial.spatialAudio ?? prev.spatialAudio,
           liveFloat: partial.liveFloat ?? prev.liveFloat,
           cameraPreview: partial.cameraPreview ?? prev.cameraPreview,
           cameraBackground: partial.cameraBackground ?? prev.cameraBackground,
@@ -731,6 +736,7 @@ export const useMediaSettings = create<MediaSettingsState>()(
           outputVolume: clampPlaybackVolume(stored.outputVolume ?? 1),
           sourceAudioVolume: clampPlaybackVolume(stored.sourceAudioVolume ?? 1),
           sourceAudioMuted: stored.sourceAudioMuted === true,
+          spatialAudio: stored.spatialAudio === true,
           liveFloat: flag(stored.liveFloat, current.liveFloat),
           cameraPreview: flag(stored.cameraPreview, current.cameraPreview),
           cameraBackground: asCameraBackground(stored.cameraBackground),
@@ -817,6 +823,7 @@ const RESET: Record<keyof MediaSettings, boolean> = {
   sourceAudioVolume: true,
   sourceAudioMuted: true,
   liveFloat: true,
+  spatialAudio: true,
   quality: true,
   processingMode: true,
   economyMode: true,

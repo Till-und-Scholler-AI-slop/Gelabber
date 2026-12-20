@@ -1237,6 +1237,20 @@ pub fn voice_volume(output: f64, user: f64, locally_muted: bool, deafened: bool)
     (clamp_playback_volume(output) * clamp_playback_volume(user)).min(MAX_PLAYBACK_VOLUME)
 }
 
+/// Where the voices of `others` play (`placeVoices`): `places` without the
+/// centre. A single other person has no one to be told apart from and plays
+/// from there too.
+pub fn voice_places(others: &[Uuid], places: &HashMap<Uuid, f64>) -> HashMap<Uuid, f64> {
+    if others.len() < 2 {
+        return HashMap::new();
+    }
+    others
+        .iter()
+        .filter_map(|user| Some((*user, *places.get(user)?)))
+        .filter(|(_, pan)| *pan != 0.0)
+        .collect()
+}
+
 /// The cameras one seat asked the media server to leave out (GEL-180). A
 /// server that cannot says nothing of it in its `j` answer and is never
 /// asked: the stage alone hides them there (v0.24; remove in v0.26).
@@ -2714,6 +2728,18 @@ mod tests {
         assert_eq!(voice_volume(1.0, 1.0, false, true), 0.0);
         assert_eq!(stream_volume(0.5, false, false), 0.5);
         assert_eq!(stream_volume(0.5, true, false), 0.0);
+    }
+
+    #[test]
+    fn voices_have_places_from_two_other_people_on() {
+        let (ada, bea, cem) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        let places = HashMap::from([(ada, -0.54), (bea, 0.0), (cem, 0.54)]);
+        assert_eq!(
+            voice_places(&[ada, bea], &places),
+            HashMap::from([(ada, -0.54)]),
+            "no place for who is in the centre or not in the call"
+        );
+        assert_eq!(voice_places(&[ada], &places), HashMap::new());
     }
 
     #[test]
