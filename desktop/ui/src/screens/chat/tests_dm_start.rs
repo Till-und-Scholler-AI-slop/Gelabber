@@ -181,8 +181,9 @@ fn a_double_click_on_wave_sends_one_wave() {
     let api = api(dm(json!({})), &kept, || friends(None), no_more);
     let mut h = launcher(&api, &format!("/d/{DM}"));
     wait_for(&mut h, "the greeting", |h| button(h, WAVE));
-    // No friendship yet.
-    assert!(button(&h, "Freund hinzufügen"));
+    // No friendship yet, once the friend list is there (`Relation::Unknown`
+    // before it, which may come after the DM's empty history).
+    wait_for(&mut h, "the relation", |h| button(h, "Freund hinzufügen"));
     wait_until_idle(&mut h);
     let at = h.get_by_role_and_label(Role::Button, WAVE).rect().center();
     press_at(&mut h, at);
