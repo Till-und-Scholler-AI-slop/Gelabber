@@ -380,9 +380,11 @@ const AUDIO_KINDS: &[&str] = &[
     "mp3", "m4a", "aac", "ogg", "oga", "opus", "wav", "flac", "weba", "mka", "aif", "aiff", "wma",
 ];
 
-/// Whether the name of `att` ends in one of `kinds`.
+/// Whether the name `att` is saved under ends in one of `kinds`: the
+/// system opens the saved file by that name, and cleaning it can drop the
+/// extension the server's name has ("..mp4" is saved as "mp4").
 fn named_as(att: &Attachment, kinds: &[&str]) -> bool {
-    std::path::Path::new(&att.filename)
+    std::path::Path::new(&safe_file_name(&att.filename))
         .extension()
         .is_some_and(|kind| kinds.contains(&kind.to_string_lossy().to_ascii_lowercase().as_str()))
 }
@@ -3054,6 +3056,21 @@ impl MediaCard {
 mod tests {
     use super::*;
     use egui_kittest::kittest::Queryable as _;
+
+    /// "Öffnen" goes by the name the file is saved under: a name that
+    /// loses its extension there is no video and no audio.
+    #[test]
+    fn a_name_saved_without_its_extension_is_no_video() {
+        for (name, kind) in [("..mp4", "video/mp4"), (".mp3", "audio/mpeg")] {
+            let att = attachment(1, name, kind);
+            assert!(
+                !named_as(&att, VIDEO_KINDS) && !named_as(&att, AUDIO_KINDS),
+                "{name}"
+            );
+        }
+        assert!(is_video(&attachment(1, "Urlaub.mp4", "video/mp4")));
+        assert!(is_video(&attachment(1, "..Urlaub.mp4", "video/mp4")));
+    }
 
     fn attachment(id: u128, name: &str, content_type: &str) -> Attachment {
         Attachment {
