@@ -503,6 +503,8 @@ pub struct State {
     /// that keeps none.
     pub gif_favourites: Option<GifFavourites>,
     pub profiles: HashMap<Uuid, PublicProfile>,
+    /// Whose profile changed after its last read began.
+    pub(crate) profiles_outdated: HashSet<Uuid>,
     /// server (or DM id) → user → status; absent = offline.
     pub presence: HashMap<Uuid, HashMap<Uuid, PresenceStatus>>,
     /// channel → user → their typing.
@@ -1218,10 +1220,10 @@ impl State {
     /// Someone's new profile (`k: "m"` from each of their servers, `pf`
     /// from a DM, GEL-278) in every copy of it held here: member rows
     /// (role and join date stay), message and reply authors, DM peers,
-    /// group members and friends, with their name style (GEL-82). The
-    /// full card is read again when next opened: its bio, banner
-    /// and pronouns are not in the update. Taking the same update twice
-    /// changes nothing.
+    /// group members and friends, with their name style (GEL-82), and the
+    /// loaded card. Its bio, banner, pronouns and what both share are not
+    /// in the update: `Client::reread_profile` follows. Taking the same
+    /// update twice changes nothing.
     pub fn apply_profile(&mut self, profile: &ProfileUpdate) {
         let user = profile.user_id;
         if let Some(list) = &mut self.friends {
@@ -1291,7 +1293,17 @@ impl State {
                 }
             }
         }
-        self.profiles.remove(&user);
+        if let Some(card) = self.profiles.get_mut(&user) {
+            card.name.clone_from(&profile.name);
+            card.username.clone_from(&profile.username);
+            card.avatar_url.clone_from(&profile.avatar_url);
+            card.status_text.clone_from(&profile.status_text);
+            card.status_emoji.clone_from(&profile.status_emoji);
+            card.accent_color.clone_from(&profile.accent_color);
+            card.avatar_decoration
+                .clone_from(&profile.avatar_decoration);
+            card.style = profile.style;
+        }
     }
 
     /// A member's account was deleted (`k: "x"`): their messages leave the

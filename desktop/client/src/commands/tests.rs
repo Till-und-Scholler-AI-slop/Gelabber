@@ -1439,6 +1439,86 @@ fn my_status_follows_another_device_with_its_end() {
     assert_eq!(shown(), None);
 }
 
+/// GEL-102: a change while a profile is being read drops the answer from
+/// before it, and the profile is read once more: for a change from a DM
+/// (`pf`) and from a shared server (`k: "m"`).
+#[test]
+fn a_profile_changed_while_it_is_read_is_read_again() {
+    let change = serde_json::json!({
+        "user_id": Uuid::from_u128(2), "name": "Jonas", "username": "jonas", "avatar_url": null,
+        "status_text": null, "status_emoji": null, "accent_color": null,
+        "avatar_decoration": null,
+    });
+    let from_dm = serde_json::json!({"op": "pf", "p": change});
+    rereads_after(GatewayEvent::Frame(
+        serde_json::from_value(from_dm).unwrap(),
+    ));
+    rereads_after(GatewayEvent::Event(EventFrame {
+        s: Uuid::from_u128(1),
+        c: None,
+        ep: None,
+        n: 1,
+        t: EventKind::E,
+        i: Some(Uuid::from_u128(2)),
+        d: Some(serde_json::json!({"k": "m", "profile": change})),
+        r: None,
+    }));
+}
+
+fn rereads_after(changed: GatewayEvent) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = Client::new(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    signed_in(&client, Uuid::from_u128(5));
+    let jonas = Uuid::from_u128(2);
+    let (asked, reads) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut buf = [0u8; 8192];
+            let n = stream.read(&mut buf).unwrap();
+            if String::from_utf8_lossy(&buf[..n]).starts_with("GET /api/users/") {
+                asked.send(stream).unwrap();
+            } else {
+                stream
+                    .write_all(
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    .unwrap();
+            }
+        }
+    });
+    let next = || reads.recv_timeout(Duration::from_secs(10)).unwrap();
+    let answer = |mut stream: std::net::TcpStream, bio: Option<&str>| {
+        let body = serde_json::json!({
+            "id": jonas, "name": "Jonas", "username": "jonas", "deactivated": false,
+            "avatar_url": null, "created_at": "2026-10-01T00:00:00Z", "bio": bio,
+            "pronouns": null, "status_text": null, "accent_color": null, "banner_color": null,
+            "banner_url": null, "avatar_decoration": null,
+        })
+        .to_string();
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all((head + &body).as_bytes()).unwrap();
+    };
+
+    client.load_profile(jonas);
+    let first = next();
+    client.on_gateway(changed);
+    answer(first, Some("Baut Brücken aus Holz."));
+    let second = next();
+    assert!(client.with_state(|s| s.profiles.is_empty()));
+    answer(second, None);
+    let done = Instant::now() + Duration::from_secs(10);
+    while client.with_state(|s| s.profiles.is_empty()) {
+        assert!(Instant::now() < done, "the second answer");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(client.with_state(|s| s.profiles[&jonas].bio.clone()), None);
+}
+
 /// GEL-111: a status set on another device while this one was offline
 /// arrives with the next connection.
 #[test]

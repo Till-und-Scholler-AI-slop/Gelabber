@@ -158,6 +158,13 @@ impl Client {
                         gelabber_i18n::servers::channel_deleted().into(),
                     ));
                 }
+                if event.c.is_none()
+                    && event.t == EventKind::E
+                    && event.kind() == Some("m")
+                    && let Some(profile) = event.profile()
+                {
+                    self.reread_profile(profile.user_id);
+                }
                 // Ownership moved (`k: "o"`): the caller's role and rights
                 // may have too.
                 if event.c.is_none() && event.t == EventKind::E && event.kind() == Some("o") {
@@ -330,12 +337,15 @@ impl Client {
             ServerFrame::Notifiers { front, native } => {
                 self.write(|s| s.notifiers = Notifiers { front, native });
             }
-            ServerFrame::Profile { p, u } => self.write(|s| {
-                s.apply_profile(&p);
-                if let Some(until) = u {
-                    s.apply_own_status(&p, until);
-                }
-            }),
+            ServerFrame::Profile { p, u } => {
+                self.write(|s| {
+                    s.apply_profile(&p);
+                    if let Some(until) = u {
+                        s.apply_own_status(&p, until);
+                    }
+                });
+                self.reread_profile(p.user_id);
+            }
             ServerFrame::OperatorNotice => self.load_notice(),
             ServerFrame::OperatorMessages { m } => self.operator_messages_changed(m),
             ServerFrame::OperatorCounts => self.write(|s| s.operator_changes += 1),
