@@ -154,6 +154,10 @@ crate::strings! {
     profile_saving = "Speichern…" | "Saving…";
     profile_picture = "Profilbild" | "Profile picture";
     profile_picture_saved = "Profilbild gespeichert." | "Profile picture saved.";
+    /// The earlier uploads under the picture (GEL-332).
+    profile_recent = "Frühere Bilder" | "Earlier pictures";
+    profile_recent_hint = "Nur du siehst diese Bilder." | "Only you can see these pictures.";
+    profile_recent_not_removed = "Bild nicht entfernt." | "Picture not removed.";
     /// The avatar URL field's placeholder.
     profile_avatar_url_placeholder = "https://…" | "https://…";
     /// A picked or dropped picture that is too large (web auth avatarImage).
@@ -623,6 +627,22 @@ pub fn media_trouble_codec_not_possible(codec: &str) -> String {
 
 /// `uploadQuota.used`: today's uploads, the daily limit and the local clock
 /// time it resets at.
+/// "Früheres Bild {n} verwenden", an earlier picture's accessible name.
+pub fn profile_recent_use(n: usize) -> String {
+    match get() {
+        Locale::De => format!("Früheres Bild {n} verwenden"),
+        Locale::En => format!("Use earlier picture {n}"),
+    }
+}
+
+/// "Früheres Bild {n} entfernen", its "Entfernen" button's accessible name.
+pub fn profile_recent_remove(n: usize) -> String {
+    match get() {
+        Locale::De => format!("Früheres Bild {n} entfernen"),
+        Locale::En => format!("Remove earlier picture {n}"),
+    }
+}
+
 pub fn upload_quota_used(used: &str, limit: &str, time: &str) -> String {
     match get() {
         Locale::De => {

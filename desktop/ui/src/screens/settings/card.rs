@@ -14,6 +14,7 @@ use super::controls::{self, ImageEvent, ImageFlow};
 use super::profile::{
     avatar_field_after_removal, is_uploaded_avatar, uploaded, validate_avatar_url,
 };
+use super::recent_avatars::{self, Pick};
 use super::{adopt_user, op_pending, settled};
 use crate::app::AppCtx;
 use crate::icons::Icon;
@@ -93,6 +94,8 @@ const ABOUT_HEAD: TextStyle = TextStyle::new(11.0, 650.0, 1.5).tracking(0.6 / 11
 const ABOUT: TextStyle = TextStyle::new(14.0, 400.0, 1.45);
 
 pub struct PaintedCard {
+    /// The avatar's circle.
+    pub avatar: Rect,
     /// The line "@lena" under the name.
     pub username: Option<Rect>,
     /// The line "Deaktiviert", for a deactivated account.
@@ -339,6 +342,7 @@ impl LaidCard<'_> {
             };
         }
         PaintedCard {
+            avatar: av,
             username,
             deactivated,
             bio,
@@ -624,9 +628,14 @@ pub struct CardState {
     avatar_saved: bool,
     banner_saved: bool,
     errors: FormErrors,
-    /// Which write runs: `save`, `avatar-upload`, `avatar-remove`,
-    /// `banner-upload` or `banner-remove`.
+    /// Which write runs: `save`, `avatar-upload`, `avatar-recent`,
+    /// `avatar-remove`, `banner-upload` or `banner-remove`.
     running: Option<&'static str>,
+    /// The earlier picture `avatar-recent` makes the current one.
+    choosing: Option<uuid::Uuid>,
+    /// The picture the earlier ones were last read for: they change
+    /// whenever it does (GEL-332).
+    recent_for: Option<Option<String>>,
     /// The picture a running removal takes away.
     removing_avatar: String,
     /// The picked or dropped image on its way through the crop dialog;
@@ -672,7 +681,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
     // Settled writes. An upload's answer is in the client's session, for
     // every view of it.
     let op = match s.running {
-        Some("avatar-upload") => Some("avatar"),
+        Some("avatar-upload" | "avatar-recent") => Some("avatar"),
         Some("banner-upload") => Some("banner"),
         Some(_) => Some("profile"),
         None => None,
@@ -682,6 +691,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         && let Some(result) = settled(app, op)
     {
         let which = s.running.take();
+        s.choosing = None;
         match result {
             Ok(()) => {
                 if let Some(updated) = app.client.with_state(|st| st.me().cloned()) {
@@ -691,7 +701,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
                             form = Form::of(&updated);
                             s.saved = true;
                         }
-                        Some("avatar-upload") => {
+                        Some("avatar-upload" | "avatar-recent") => {
                             form.avatar_url = updated.avatar_url.clone().unwrap_or_default();
                             s.avatar_saved = true;
                             s.errors.clear_field("avatar_url");
@@ -710,7 +720,13 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
                     s.settled_url = Some(form.avatar_url.trim().to_owned());
                 }
             }
-            Err(e) => s.errors.from_failure(&Failure::from_api(&e), &ORDER),
+            Err(e) => {
+                // One removed on another device meanwhile.
+                if which == Some("avatar-recent") {
+                    app.client.load_recent_avatars();
+                }
+                s.errors.from_failure(&Failure::from_api(&e), &ORDER);
+            }
         }
     }
     if let Some((image, flow)) = s.image.take() {
@@ -762,6 +778,14 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         || op_pending(app, "profile")
         || op_pending(app, "avatar")
         || op_pending(app, "banner");
+    if s.recent_for.as_ref() != Some(&user.avatar_url) {
+        s.recent_for = Some(user.avatar_url.clone());
+        app.client.load_recent_avatars();
+    }
+    let recent = app
+        .client
+        .with_state(|st| st.recent_avatars.clone())
+        .unwrap_or_default();
     let patch = form.patch(&user);
     let dirty = !is_empty_patch(&patch);
     let bio_max = bio_max(app.client.http().server_version().as_deref());
@@ -880,6 +904,23 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
             }
         });
         ui.add_space(20.0);
+        if !recent.is_empty() {
+            let busy = busy || op_pending(app, "recent_avatar_remove");
+            let pick =
+                recent_avatars::section(ui, app, &recent, &preview_name, busy, s.choosing, form_w);
+            match pick {
+                Some(Pick::Use(file)) => {
+                    s.avatar_saved = false;
+                    s.errors.clear_field("avatar_url");
+                    s.running = Some("avatar-recent");
+                    s.choosing = Some(file);
+                    app.client.use_recent_avatar(file);
+                }
+                Some(Pick::Remove(file)) => app.client.remove_recent_avatar(file),
+                None => {}
+            }
+            ui.add_space(20.0);
+        }
         let uploaded = is_uploaded_avatar(&form.avatar_url);
         let hint = if uploaded {
             texts::profile_avatar_url_replaces_upload()
@@ -1830,6 +1871,164 @@ mod tests {
         wait_for(&mut harness, "typed behind it", |h| {
             area_text(h, "Über mich") == "Hallo 😀!Welt"
         });
+    }
+
+    const NOW: &str = "0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d";
+    const EARLIER: [&str; 2] = [
+        "1b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d",
+        "2b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d",
+    ];
+
+    fn avatar_url(file: &str) -> String {
+        format!("/api/avatars/{}/{file}", crate::app::testkit::LENA)
+    }
+
+    /// Lena's picture is `NOW`, with `EARLIER` before it, newest first, as
+    /// the GEL-332 routes keep them; `None` serves a v0.28 server, which
+    /// has none of the routes (404).
+    fn recent_api(earlier: Option<&[&str]>) -> FakeApi {
+        let user = Arc::new(Mutex::new(lena()));
+        user.lock()["avatar_url"] = avatar_url(NOW).into();
+        let list: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(
+            earlier
+                .unwrap_or_default()
+                .iter()
+                .map(|f| f.to_string())
+                .collect(),
+        ));
+        let served = earlier.is_some();
+        FakeApi::start(true, move |method, path, _| {
+            let recent = |list: &[String]| {
+                Reply::json(serde_json::Value::Array(
+                    list.iter()
+                        .map(|f| {
+                            serde_json::json!({
+                                "file": f, "url": avatar_url(f),
+                                "replaced_at": "2026-12-01T10:00:00Z"
+                            })
+                        })
+                        .collect(),
+                ))
+            };
+            match (method, path) {
+                ("GET", "/auth/session") => Some(Reply::json(serde_json::json!({
+                    "user": user.lock().clone(), "csrf_token": "csrf", "operator": false
+                }))),
+                ("GET", "/me") => Some(Reply::json(user.lock().clone())),
+                _ if !served => None,
+                ("GET", "/me/avatars") => Some(recent(&list.lock())),
+                ("PUT", p) => {
+                    let file = p.strip_prefix("/me/avatar/")?;
+                    let mut list = list.lock();
+                    let at = list.iter().position(|f| f == file)?;
+                    list.remove(at);
+                    let mut current = user.lock();
+                    let before = current["avatar_url"]
+                        .as_str()?
+                        .rsplit('/')
+                        .next()?
+                        .to_owned();
+                    list.insert(0, before);
+                    current["avatar_url"] = avatar_url(file).into();
+                    Some(Reply::json(current.clone()))
+                }
+                ("DELETE", p) => {
+                    let file = p.strip_prefix("/me/avatars/")?;
+                    list.lock().retain(|f| f != file);
+                    Some(Reply::status(204, serde_json::Value::Null))
+                }
+                _ => None,
+            }
+        })
+    }
+
+    const RECENT: &str = "Frühere Bilder";
+    const ONLY_YOU: &str = "Nur du siehst diese Bilder.";
+
+    /// GEL-332: the earlier pictures show under the picture with the line
+    /// that only Lena sees them; a v0.28 server keeps none and the page
+    /// shows neither.
+    #[test]
+    fn earlier_pictures_show_where_the_server_keeps_them() {
+        for (earlier, shown) in [(Some(&EARLIER[..]), true), (None, false)] {
+            let _config = TempConfig::new("recent-avatars-shown");
+            let api = recent_api(earlier);
+            let mut harness = launcher(&api, "/settings/profile");
+            wait_for(&mut harness, "the page", |h| {
+                h.query_by_label("Bild hochladen").is_some()
+            });
+            crate::app::testkit::wait_until_idle(&mut harness);
+            assert!(api.saw("GET /me/avatars"));
+            for label in [
+                RECENT,
+                ONLY_YOU,
+                "Früheres Bild 1 verwenden",
+                "Früheres Bild 2 verwenden",
+                "Früheres Bild 2 entfernen",
+            ] {
+                assert_eq!(harness.query_by_label(label).is_some(), shown, "{label}");
+            }
+            assert!(
+                harness
+                    .query_by_label("Früheres Bild 3 verwenden")
+                    .is_none()
+            );
+        }
+    }
+
+    /// GEL-332: a click on an earlier picture makes it the current one
+    /// again, and the one it replaced joins the earlier ones.
+    #[test]
+    fn an_earlier_picture_becomes_the_current_one() {
+        let _config = TempConfig::new("recent-avatars-use");
+        let api = recent_api(Some(&EARLIER));
+        let client = gelabber_client::Client::new(&api.origin).expect("client");
+        let watched = client.clone();
+        let mut harness = crate::app::testkit::launcher_with(&api, client, "/settings/profile");
+        wait_for(&mut harness, "the earlier pictures", |h| {
+            h.query_by_label("Früheres Bild 2 verwenden").is_some()
+        });
+        click(&mut harness, "Früheres Bild 2 verwenden");
+        wait_for_text(&mut harness, "Profilbild gespeichert.");
+        assert!(api.saw(&format!("PUT /me/avatar/{}", EARLIER[1])));
+        let current = watched.with_state(|s| s.me().and_then(|u| u.avatar_url.clone()));
+        assert_eq!(current, Some(avatar_url(EARLIER[1])));
+        let listed = || {
+            watched.with_state(|s| {
+                s.recent_avatars
+                    .iter()
+                    .flatten()
+                    .map(|a| a.file.to_string())
+                    .collect::<Vec<_>>()
+            })
+        };
+        wait_for(&mut harness, "the list read again", |_| {
+            listed() == [NOW, EARLIER[0]]
+        });
+    }
+
+    /// GEL-332: "Entfernen" deletes an earlier picture at once and it
+    /// leaves the list; the current picture stays.
+    #[test]
+    fn removing_an_earlier_picture_drops_it() {
+        let _config = TempConfig::new("recent-avatars-remove");
+        let api = recent_api(Some(&EARLIER));
+        let mut harness = launcher(&api, "/settings/profile");
+        wait_for(&mut harness, "the earlier pictures", |h| {
+            h.query_by_label("Früheres Bild 2 entfernen").is_some()
+        });
+        click(&mut harness, "Früheres Bild 1 entfernen");
+        wait_for(&mut harness, "one earlier picture left", |h| {
+            h.query_by_label("Früheres Bild 2 entfernen").is_none()
+        });
+        assert!(api.saw(&format!("DELETE /me/avatars/{}", EARLIER[0])));
+        assert!(
+            harness
+                .query_by_label("Früheres Bild 1 entfernen")
+                .is_some()
+        );
+        assert!(!api.saw(&format!("DELETE /me/avatars/{}", EARLIER[1])));
+        assert!(!api.saw("PATCH /me"));
     }
 
     /// "Profilkarte" became part of "Profil" (GEL-101): its old address

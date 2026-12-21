@@ -550,6 +550,29 @@ impl Http {
             .await
     }
 
+    /// `GET /api/me/avatars` (GEL-332). A v0.28 server has no such route
+    /// and keeps none: its 404 is an empty list (remove in v0.30).
+    pub async fn recent_avatars(&self) -> Result<Vec<RecentAvatar>> {
+        match self.get("/me/avatars").await {
+            Err(error) if error.status() == Some(404) => Ok(Vec::new()),
+            other => other,
+        }
+    }
+
+    /// `PUT /api/me/avatar/{file}`: a recent upload becomes the picture
+    /// again, and the one it replaces joins the recent ones.
+    pub async fn use_recent_avatar(&self, file: Uuid) -> Result<User> {
+        self.send_empty(Method::PUT, &format!("/me/avatar/{file}"))
+            .await
+    }
+
+    /// `DELETE /api/me/avatars/{file}` (`204`): the recent upload is
+    /// deleted for good.
+    pub async fn remove_recent_avatar(&self, file: Uuid) -> Result<()> {
+        self.send_empty(Method::DELETE, &format!("/me/avatars/{file}"))
+            .await
+    }
+
     /// Raw PNG/JPEG/WebP, at most 960×320 and 1 MiB.
     pub async fn upload_banner(&self, content_type: &str, data: Vec<u8>) -> Result<User> {
         self.send_bytes(Method::PUT, "/me/banner", content_type, data)

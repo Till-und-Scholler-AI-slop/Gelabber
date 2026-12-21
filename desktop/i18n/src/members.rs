@@ -29,6 +29,8 @@ crate::strings! {
     profile_opening = "Unterhaltung wird geöffnet…" | "Opening conversation…";
     profile_report = "Melden" | "Report";
     profile_copy_username = "Benutzernamen kopieren" | "Copy username";
+    /// An uploaded picture on a profile card, which opens it large (GEL-332).
+    profile_enlarge_picture = "Profilbild vergrößern" | "Enlarge profile picture";
 
     moderation_title = "Moderation" | "Moderation";
     moderation_kick = "Vom Server entfernen" | "Remove from server";

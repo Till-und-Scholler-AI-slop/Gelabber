@@ -21,6 +21,7 @@ use crate::icons::{self, Icon};
 use crate::screens::layout;
 use crate::screens::server_settings::roles::{self, Roles};
 use crate::screens::settings::card::{CardPerson, lay_card};
+use crate::screens::settings::profile::is_uploaded_avatar;
 use crate::screens::shell::{common, member_messages};
 use crate::screens::voice::entry::{self, Entry};
 use crate::screens::voice::{hint, session, volume};
@@ -138,6 +139,7 @@ fn card(
     if let Some(click) = painted.bio {
         click.apply(&ui.ctx().clone(), app, revealed);
     }
+    enlarge_avatar(ui, painted.avatar, person);
     if let Some(line) = painted.deactivated {
         let read = ui.interact(line, ui.scope_id().with("card-deactivated"), Sense::hover());
         crate::widgets::announce(&read, egui::Role::Label, members::deactivated());
@@ -165,6 +167,35 @@ fn card(
 }
 
 const COPY: f32 = 24.0;
+
+/// An uploaded picture on the card opens large in the image viewer
+/// (GEL-332); initials and a linked picture are not buttons.
+fn enlarge_avatar(ui: &mut Ui, rect: Rect, person: &CardPerson) {
+    let Some(url) = person
+        .avatar_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|url| is_uploaded_avatar(url))
+    else {
+        return;
+    };
+    let open = ui.interact(rect, ui.scope_id().with("card-avatar"), Sense::click());
+    crate::widgets::announce(
+        &open,
+        egui::Role::Button,
+        members::profile_enlarge_picture(),
+    );
+    if open.has_focus() && crate::widgets::keyboard_focus(ui.ctx()) {
+        let theme = Theme::of(ui.ctx());
+        crate::widgets::focus_ring(ui.painter(), rect, rect.width() / 2.0, &theme);
+    }
+    if open.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ZoomIn);
+    }
+    if open.clicked() {
+        super::open_avatar(ui.ctx(), url, &person.name);
+    }
+}
 
 const PRIMARY: TextStyle = TextStyle::new(14.0, 650.0, 1.5);
 
@@ -1403,6 +1434,55 @@ mod tests {
                     .query_by_role_and_label(Role::Label, "Deaktiviert")
                     .is_some(),
                 deactivated
+            );
+        }
+    }
+
+    /// GEL-332: an uploaded picture on the card opens large in the image
+    /// viewer, and Esc closes only the viewer. Initials and a linked
+    /// picture are no button.
+    #[test]
+    fn an_uploaded_picture_opens_large_and_others_do_not() {
+        use crate::app::testkit::{click_role, wait_for_label};
+        let uploaded = format!("/api/avatars/{JONAS}/0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d");
+        for (avatar, opens) in [
+            (Some(uploaded.as_str()), true),
+            (Some("https://cdn.example/jonas.png"), false),
+            (None, false),
+        ] {
+            let _config = TempConfig::new("member-profile-avatar");
+            let base = jonas_route(false, Log::default());
+            let served = avatar.map(str::to_owned);
+            let api = FakeApi::start(true, move |method, path, body| {
+                let mut reply = base(method, path, body)?;
+                if path == format!("/users/{JONAS}") {
+                    reply.body["avatar_url"] = served.clone().into();
+                }
+                Some(reply)
+            });
+            let mut harness = launcher(&api, &format!("/s/{HOME}"));
+            let ctx = harness.ctx.clone();
+            wait_until_idle(&mut harness);
+            super::super::open_member(&ctx, HOME.parse().unwrap(), JONAS.parse().unwrap());
+            wait_for(&mut harness, "his account's date", |h| {
+                dd_of(h, "Konto erstellt").is_some()
+            });
+            wait_until_idle(&mut harness);
+            let button = harness.query_by_role_and_label(Role::Button, "Profilbild vergrößern");
+            assert_eq!(button.is_some(), opens, "{avatar:?}");
+            if !opens {
+                continue;
+            }
+            click_role(&mut harness, Role::Button, "Profilbild vergrößern");
+            wait_for_label(&mut harness, "Bild kopieren");
+            harness.key_press(egui::Key::Escape);
+            wait_for(&mut harness, "the viewer closed", |h| {
+                h.query_by_label("Bild kopieren").is_none()
+            });
+            wait_until_idle(&mut harness);
+            assert!(
+                dd_of(&harness, "Konto erstellt").is_some(),
+                "the profile stays open"
             );
         }
     }

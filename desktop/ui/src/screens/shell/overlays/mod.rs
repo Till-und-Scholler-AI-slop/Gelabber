@@ -29,6 +29,7 @@ use uuid::Uuid;
 
 use crate::app::AppCtx;
 use crate::route::Route;
+use crate::screens::chat::attachments::Lightbox;
 use crate::screens::chat::{self, ChatRequest};
 
 pub use confirm::{ConfirmAction, Question, open_link};
@@ -55,6 +56,8 @@ struct OverlayState {
     account: Option<Uuid>,
     overlay: Option<Overlay>,
     question: Option<Question>,
+    /// A profile's picture shown large over everything (GEL-332).
+    avatar: Option<Lightbox>,
     toasts: message_toasts::MessageToasts,
     /// The route the open dialogs belong to.
     route: Option<Route>,
@@ -242,6 +245,13 @@ pub fn ask(ctx: &egui::Context, question: Question) {
     ctx.request_repaint();
 }
 
+/// Shows the uploaded picture at `url` large, as the chat's image viewer
+/// does, over the profile it was clicked in (GEL-332).
+pub fn open_avatar(ctx: &egui::Context, url: &str, name: &str) {
+    shared(ctx).lock().avatar = Some(Lightbox::single(url.to_owned(), name.to_owned()));
+    ctx.request_repaint();
+}
+
 /// Whether an overlay or a question is open (the shell pauses its
 /// shortcuts meanwhile).
 pub fn is_open(ctx: &egui::Context) -> bool {
@@ -354,10 +364,13 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
     let state = shared(&ctx);
     message_toasts::collect(&ctx, app, &mut state.lock().toasts);
 
-    let (mut overlay, mut question) = {
+    let (mut overlay, mut question, mut avatar) = {
         let mut s = state.lock();
-        (s.overlay.take(), s.question.take())
+        (s.overlay.take(), s.question.take(), s.avatar.take())
     };
+    // The picture over a profile takes Esc; the dialog under it stays.
+    let avatar_escape =
+        avatar.is_some() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
     // The question on top gets Esc and Enter; the overlay under it none.
     let escape =
         question.is_some() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
@@ -379,7 +392,15 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx) {
         Some(q) => confirm::show(ui, app, q, escape),
         None => false,
     };
+    if avatar_escape {
+        avatar = None;
+    } else {
+        chat::attachments::show_lightbox(&ctx, app, &mut avatar);
+    }
     let mut s = state.lock();
+    if s.avatar.is_none() {
+        s.avatar = avatar;
+    }
     if keep && s.overlay.is_none() {
         s.overlay = overlay;
     }

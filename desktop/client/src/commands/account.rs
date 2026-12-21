@@ -59,6 +59,48 @@ impl Client {
         );
     }
 
+    /// The account's earlier pictures (GEL-332). Op key `recent_avatars`.
+    pub fn load_recent_avatars(&self) {
+        let http = self.http().clone();
+        self.run(
+            "recent_avatars",
+            async move { http.recent_avatars().await },
+            |s, list| s.recent_avatars = Some(list),
+        );
+    }
+
+    /// An earlier picture becomes the account's again; the answer
+    /// replaces the session user, as an upload's does. Op key `avatar`.
+    pub fn use_recent_avatar(&self, file: Uuid) {
+        let http = self.http().clone();
+        self.run(
+            "avatar",
+            async move { http.use_recent_avatar(file).await },
+            |s, user| s.session = Session::Authenticated(Box::new(user)),
+        );
+    }
+
+    /// Deletes an earlier picture and drops it from the list; one gone
+    /// already (another device removed it) is dropped too. Op key
+    /// `recent_avatar_remove`, whose failure is a toast.
+    pub fn remove_recent_avatar(&self, file: Uuid) {
+        let http = self.http().clone();
+        self.run(
+            "recent_avatar_remove",
+            async move {
+                match http.remove_recent_avatar(file).await {
+                    Err(error) if error.status() == Some(404) => Ok(()),
+                    other => other,
+                }
+            },
+            move |s, ()| {
+                if let Some(list) = &mut s.recent_avatars {
+                    list.retain(|a| a.file != file);
+                }
+            },
+        );
+    }
+
     /// Op key `banner`.
     pub fn upload_banner(&self, content_type: &str, data: Vec<u8>) {
         let http = self.http().clone();

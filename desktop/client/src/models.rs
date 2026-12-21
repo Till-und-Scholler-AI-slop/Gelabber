@@ -3874,6 +3874,17 @@ impl ExportStatus {
     }
 }
 
+/// An upload the account's picture had before (GEL-332), from
+/// `GET /api/me/avatars`: newest first, at most six. Only its owner can
+/// load `url`; `file` names it for `PUT /api/me/avatar/{file}` and
+/// `DELETE /api/me/avatars/{file}`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RecentAvatar {
+    pub file: Uuid,
+    pub url: String,
+    pub replaced_at: Timestamp,
+}
+
 /// `GET /api/me/upload-quota` (GEL-227): the bytes uploaded on this UTC
 /// day (reserved and stored, deleted files included), the daily limit
 /// (`None`: no limit) and the next UTC midnight, when it starts again.

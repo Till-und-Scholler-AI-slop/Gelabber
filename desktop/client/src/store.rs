@@ -39,7 +39,7 @@ pub use shared::{SharedList, SharedRead};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use gelabber_i18n::{chat, dms, friends, polls, servers, shell};
+use gelabber_i18n::{chat, dms, friends, polls, servers, settings, shell};
 use uuid::Uuid;
 
 use crate::gateway::GatewayStatus;
@@ -164,6 +164,7 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "read" | "read_all" => shell::row_menu_not_marked_read(),
         "unread" | "read_restore" => chat::pane_read_not_saved(),
         "presence_mode" => shell::presence_mode_not_saved(),
+        "recent_avatar_remove" => settings::profile_recent_not_removed(),
         _ => return None,
     })
 }
@@ -572,6 +573,9 @@ pub struct State {
     /// Today's uploads against the daily limit (`load_upload_quota`);
     /// `None` until read.
     pub upload_quota: Option<UploadQuota>,
+    /// The pictures the account had before (`load_recent_avatars`,
+    /// GEL-332); `None` until read.
+    pub recent_avatars: Option<Vec<RecentAvatar>>,
     /// The servers a refused deletion named (`409 owns_servers`).
     pub owned_servers: Option<Vec<OwnedServer>>,
     /// The account was deleted or deactivated from here ("Dein Konto wurde
