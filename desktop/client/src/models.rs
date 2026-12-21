@@ -67,6 +67,17 @@ where
     Ok(Option::<serde_json::Value>::deserialize(de)?.and_then(|v| serde_json::from_value(v).ok()))
 }
 
+/// A key that is there: `Some`, its value read leniently (a value this
+/// client does not know reads as `null`). A missing key stays `None`
+/// through `#[serde(default)]`.
+fn present<'de, D, T>(de: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    lenient_opt(de).map(Some)
+}
+
 /// A value this client cannot read is the type's default.
 fn lenient_default<'de, D, T>(de: D) -> Result<T, D::Error>
 where
@@ -125,6 +136,18 @@ pub struct User {
     pub bio: Option<String>,
     pub pronouns: Option<String>,
     pub status_text: Option<String>,
+    /// The emoji in front of the status text (GEL-111).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_emoji: Option<String>,
+    /// When the status ends (GEL-111): `Some(None)` never. `None`: the
+    /// server does not send the key, a v0.28 server, which knows neither
+    /// the emoji nor the end (remove in v0.30).
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub status_until: Option<Option<Timestamp>>,
     pub accent_color: Option<String>,
     pub banner_color: Option<String>,
     pub banner_url: Option<String>,
@@ -136,6 +159,21 @@ pub struct User {
 }
 
 impl User {
+    /// The server takes a status emoji and an end (GEL-111); a v0.28 one
+    /// does not (remove in v0.30).
+    pub fn status_extras(&self) -> bool {
+        self.status_until.is_some()
+    }
+
+    /// The status line as others see it at `now` ([`status_line`]): none
+    /// once its end passed, before the server's sweep says so.
+    pub fn status_at(&self, now: Timestamp) -> Option<String> {
+        if self.status_until.flatten().is_some_and(|end| end <= now) {
+            return None;
+        }
+        status_line(self.status_emoji.as_deref(), self.status_text.as_deref())
+    }
+
     /// The generated username of an account whose owner has not picked one
     /// yet (GEL-269).
     pub fn username_to_pick(&self) -> Option<&str> {
@@ -181,6 +219,9 @@ pub struct PublicProfile {
     pub bio: Option<String>,
     pub pronouns: Option<String>,
     pub status_text: Option<String>,
+    /// As [`User::status_emoji`]; none from a v0.28 server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_emoji: Option<String>,
     pub accent_color: Option<String>,
     pub banner_color: Option<String>,
     pub banner_url: Option<String>,
@@ -254,6 +295,18 @@ pub struct ProfilePatch {
     pub pronouns: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status_text: Option<String>,
+    /// With `status_text` and `status_until`: a v0.29 server replaces all
+    /// three when the body has one of them (GEL-111), so they go together.
+    /// `""` clears it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status_emoji: Option<String>,
+    /// `Some(None)`: the status does not end.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub status_until: Option<Option<Timestamp>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accent_color: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1372,6 +1425,9 @@ pub struct Member {
     pub avatar_url: Option<String>,
     pub joined_at: Timestamp,
     pub status_text: Option<String>,
+    /// As [`User::status_emoji`]; none from a v0.28 server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_emoji: Option<String>,
     pub accent_color: Option<String>,
     pub avatar_decoration: Option<String>,
     #[serde(flatten)]
@@ -2228,6 +2284,9 @@ pub struct Friend {
     /// absent when they set none, and from a server before v0.28.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_text: Option<String>,
+    /// As [`User::status_emoji`]; none from a v0.28 server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_emoji: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2298,6 +2357,9 @@ pub struct Peer {
     /// server (remove in v0.29).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_text: Option<String>,
+    /// As [`User::status_emoji`], absent when the status text is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_emoji: Option<String>,
 }
 
 impl Peer {
@@ -2328,10 +2390,26 @@ pub struct ProfileUpdate {
     pub username: String,
     pub avatar_url: Option<String>,
     pub status_text: Option<String>,
+    /// As [`User::status_emoji`]; none from a v0.28 server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_emoji: Option<String>,
     pub accent_color: Option<String>,
     pub avatar_decoration: Option<String>,
     #[serde(flatten)]
     pub style: PersonStyle,
+}
+
+/// What a status shows (GEL-111): the emoji in front of the text, either
+/// alone; none when both are empty.
+pub fn status_line(emoji: Option<&str>, text: Option<&str>) -> Option<String> {
+    fn part(s: Option<&str>) -> Option<&str> {
+        s.map(str::trim).filter(|s| !s.is_empty())
+    }
+    match (part(emoji), part(text)) {
+        (Some(emoji), Some(text)) => Some(format!("{emoji} {text}")),
+        (Some(one), None) | (None, Some(one)) => Some(one.to_owned()),
+        (None, None) => None,
+    }
 }
 
 // ----------------------------------------------------------------- messages
@@ -5511,6 +5589,109 @@ mod tests {
         assert_eq!(channel.channel_name.as_deref(), Some("allgemein"));
         let dm = origin(serde_json::json!({"channel_id": id, "message_id": id}));
         assert_eq!((dm.server_id, dm.channel_name), (None, None));
+    }
+
+    /// GEL-111: a v0.29 server always sends `status_until` in
+    /// `GET /api/me` (null without an end); a v0.28 one does not, and the
+    /// app then offers neither the emoji nor the end.
+    #[test]
+    fn status_until_tells_a_server_that_knows_the_status_extras() {
+        let me = |extra: serde_json::Value| -> User {
+            let mut user: serde_json::Value =
+                serde_json::from_str(include_str!("../tests/fixtures/me.json")).unwrap();
+            user.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value(user).unwrap()
+        };
+        let old = me(serde_json::json!({"status_text": "Bin im Urlaub"}));
+        assert!(!old.status_extras());
+        assert_eq!(
+            (old.status_emoji.as_deref(), old.status_until),
+            (None, None)
+        );
+
+        let endless = me(serde_json::json!({"status_text": "x", "status_emoji": "🌴",
+                                            "status_until": null}));
+        assert!(endless.status_extras());
+        assert_eq!(endless.status_until, Some(None));
+        // Kept as it came, so a stored account reads the same again.
+        let again: User = serde_json::from_value(serde_json::to_value(&endless).unwrap()).unwrap();
+        assert_eq!(again, endless);
+
+        let end: Timestamp = "2026-12-21T23:00:00Z".parse().unwrap();
+        let ending = me(
+            serde_json::json!({"status_text": "Bin im Urlaub", "status_emoji": "🌴",
+                                           "status_until": "2026-12-21T23:00:00Z"}),
+        );
+        assert_eq!(ending.status_until, Some(Some(end)));
+        let before = end - chrono::Duration::seconds(1);
+        assert_eq!(
+            ending.status_at(before).as_deref(),
+            Some("🌴 Bin im Urlaub")
+        );
+        assert_eq!(ending.status_at(end), None, "ended");
+    }
+
+    /// GEL-111: the status goes as one unit with its emoji and end, `null`
+    /// for no end; a patch without it leaves the status alone.
+    #[test]
+    fn a_profile_patch_sends_the_status_as_one_unit() {
+        let end: Timestamp = "2026-12-21T23:00:00Z".parse().unwrap();
+        let status = |until| ProfilePatch {
+            status_text: Some("Bin im Urlaub".into()),
+            status_emoji: Some("🌴".into()),
+            status_until: Some(until),
+            ..ProfilePatch::default()
+        };
+        assert_eq!(
+            serde_json::to_value(status(Some(end))).unwrap(),
+            serde_json::json!({"status_text": "Bin im Urlaub", "status_emoji": "🌴",
+                               "status_until": "2026-12-21T23:00:00Z"})
+        );
+        assert_eq!(
+            serde_json::to_value(status(None)).unwrap(),
+            serde_json::json!({"status_text": "Bin im Urlaub", "status_emoji": "🌴",
+                               "status_until": null})
+        );
+        let name = ProfilePatch {
+            name: Some("Lena".into()),
+            ..ProfilePatch::default()
+        };
+        assert_eq!(
+            serde_json::to_value(name).unwrap(),
+            serde_json::json!({"name": "Lena"})
+        );
+    }
+
+    /// GEL-111: the emoji stands in front of the text, either may be
+    /// alone, blanks count as nothing.
+    #[test]
+    fn a_status_line_puts_the_emoji_first() {
+        assert_eq!(
+            status_line(Some("🌴"), Some("Bin im Urlaub")).as_deref(),
+            Some("🌴 Bin im Urlaub")
+        );
+        assert_eq!(status_line(Some("🌴"), None).as_deref(), Some("🌴"));
+        assert_eq!(status_line(Some(" "), Some("da")).as_deref(), Some("da"));
+        assert_eq!(status_line(None, Some("  ")), None);
+    }
+
+    /// GEL-111: a friend and a DM peer carry the emoji beside the text,
+    /// none from a v0.28 server.
+    #[test]
+    fn friends_and_peers_carry_the_status_emoji() {
+        let friend: Friend = serde_json::from_value(serde_json::json!({
+            "user": {"id": Uuid::nil(), "name": "Jonas", "username": "jonas"},
+            "since": "2026-01-01T00:00:00Z", "status_text": "Urlaub", "status_emoji": "🌴"
+        }))
+        .unwrap();
+        assert_eq!(friend.status_emoji.as_deref(), Some("🌴"));
+        let peer: Peer = serde_json::from_value(serde_json::json!({
+            "id": Uuid::nil(), "name": "Jonas", "avatar_url": null, "status_text": "Urlaub"
+        }))
+        .unwrap();
+        assert_eq!(peer.status_emoji, None);
     }
 
     /// GEL-349: a server without emoji of its own, and one with.

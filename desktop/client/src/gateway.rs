@@ -1210,6 +1210,8 @@ mod tests {
                     username: "ada".into(),
                     avatar_url: None,
                     status_text: Some("da".into()),
+                    // A v0.28 server sends no emoji.
+                    status_emoji: None,
                     accent_color: Some("#aabbcc".into()),
                     avatar_decoration: None,
                     style: Default::default(),
