@@ -893,6 +893,8 @@ mod tests {
             server_id: Uuid::nil(),
             name: name.into(),
             color: gelabber_client::RoleColor::Blue,
+            color2: None,
+            icon: None,
             permissions: Vec::new(),
             position,
             hoist: false,

@@ -703,6 +703,8 @@ mod tests {
             server_id: Uuid::nil(),
             name: name.into(),
             color,
+            color2: None,
+            icon: None,
             permissions: Vec::new(),
             position,
             hoist: false,

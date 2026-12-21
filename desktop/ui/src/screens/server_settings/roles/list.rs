@@ -173,6 +173,8 @@ pub(super) fn side_list(
             NewRole {
                 name,
                 color,
+                color2: None,
+                icon: None,
                 permissions: Some(Vec::new()),
             },
         );

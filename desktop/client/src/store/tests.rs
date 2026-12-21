@@ -1772,6 +1772,7 @@ fn the_rail_shows_unread_dms_newest_first() {
             id: id(channel + 100),
             name: format!("peer {channel}"),
             avatar_url: None,
+            style: Default::default(),
             deleted: false,
             status_text: None,
         },
