@@ -31,7 +31,8 @@
 //! `docs/native/protocol-rest-auth.md`), and of that what the request chose
 //! ([`ExportOptions`], GEL-331). `README.txt` says which parts those are:
 //!
-//! - **account:** `account.json`, `profile/` images, their feedback with the
+//! - **account:** `account.json`, `profile/` images (recent avatars in
+//!   `profile/recent-avatars/`, GEL-332), their feedback with the
 //!   diagnostics sent along and the replies to it in `feedback.json`, and
 //!   the official messages the operators sent them in
 //!   `operator_messages.json` (GEL-191);
@@ -73,7 +74,7 @@ use zip::CompressionMethod;
 use zip::write::SimpleFileOptions;
 
 use crate::attachments::voice::{Voice, VoiceColumns};
-use crate::avatars::ImageKind;
+use crate::avatars::{self, ImageKind};
 use crate::error::ApiError;
 use crate::i18n::{self, Locale};
 use crate::mail::Mail;
@@ -934,6 +935,8 @@ impl Archive {
             )
             .fetch_all(&db),
         )?;
+        // The avatars the person replaced and kept (GEL-332).
+        let recent_avatars = self.wait(avatars::recent::newest_first(&db, user_id))?;
         // The names the person gave friends, for themselves (GEL-313).
         let nicknames: Vec<NicknameRow> = self.wait(
             sqlx::query_as(
@@ -986,6 +989,12 @@ impl Archive {
                 "friends": friends,
                 "friend_requests": {"incoming": incoming, "outgoing": outgoing},
                 "nicknames": nicknames,
+                "recent_avatars": recent_avatars
+                    .iter()
+                    .map(|(recent, replaced_at)| {
+                        json!({"file": recent.file, "replaced_at": replaced_at})
+                    })
+                    .collect::<Vec<_>>(),
             }),
         )?;
 
@@ -998,15 +1007,28 @@ impl Archive {
             let Some(key) = url.and_then(|url| kind.owned_object_key(user_id, &url)) else {
                 continue;
             };
-            let (content_type, bytes) = match self.handle.block_on(self.store.fetch(&key)) {
-                Ok(object) => object,
-                Err(StoreError::NotFound) => continue,
-                Err(err) => return Err(internal("read profile image", err)),
-            };
-            let extension = image_extension(&content_type);
-            self.bytes(&format!("profile/{name}.{extension}"), &bytes)?;
+            self.profile_image(&key, &format!("profile/{name}"))?;
+        }
+        for (recent, _) in recent_avatars {
+            for key in recent.object_keys() {
+                // Named after the key's last part, `{file}` for the picture.
+                let name = key.rsplit_once('/').map_or(key.as_str(), |(_, name)| name);
+                self.profile_image(&key, &format!("profile/recent-avatars/{name}"))?;
+            }
         }
         Ok(())
+    }
+
+    /// The profile image at `key` as `{name}.{extension}`; one deleted
+    /// meanwhile is left out.
+    fn profile_image(&mut self, key: &str, name: &str) -> Result<(), ApiError> {
+        let (content_type, bytes) = match self.handle.block_on(self.store.fetch(key)) {
+            Ok(object) => object,
+            Err(StoreError::NotFound) => return Ok(()),
+            Err(err) => return Err(internal("read profile image", err)),
+        };
+        let extension = image_extension(&content_type);
+        self.bytes(&format!("{name}.{extension}"), &bytes)
     }
 
     /// Every channel the person wrote in, and every group they are a member

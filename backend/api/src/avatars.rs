@@ -5,9 +5,10 @@
 //! `/api/avatars/{user}/{file}` or `/api/banners/{user}/{file}`; each
 //! upload gets a new file name, so a URL never changes its content.
 //!
-//! Who may download: any signed-in account may load an avatar, as with
-//! names, because avatars travel with message authors, ban lists and other
-//! places that outlive a shared server. A banner appears only on the
+//! Who may download: any signed-in account may load someone's current
+//! avatar, as with names, because avatars travel with message authors, ban
+//! lists and other places that outlive a shared server. A replaced avatar
+//! ([`recent`], GEL-332) is its owner's alone. A banner appears only on the
 //! profile card, so it follows the card's rule (`user::card_visible`).
 //! Both are checked for their declared pixel size on upload and again on
 //! download (`image_size`), so no viewer decodes an oversized image.
@@ -19,6 +20,7 @@ use axum::http::HeaderValue;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, put};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::auth::session::{CurrentUser, PassiveUser};
@@ -28,6 +30,10 @@ use crate::error::ApiError;
 use crate::limits;
 use crate::state::AppState;
 use crate::storage::StoreError;
+
+pub mod recent;
+
+use recent::RecentAvatar;
 
 /// The web client sends 256×256 WebP, JPEG or PNG, far below this.
 pub const MAX_BYTES: usize = 512 * 1024;
@@ -116,6 +122,7 @@ pub fn router() -> Router<AppState> {
     let avatars = Router::new()
         .route("/api/me/avatar", put(upload_avatar))
         .route("/api/avatars/{user}/{file}", get(download_avatar))
+        .merge(recent::router())
         .layer(DefaultBodyLimit::max(MAX_BYTES));
     let banners = Router::new()
         .route("/api/me/banner", put(upload_banner))
@@ -210,7 +217,7 @@ async fn upload(
         .await
         .map_err(store_internal)?;
     let patch = kind.patch(kind.url_for(current.id, file));
-    match save_profile(&state, current.id, &patch, Some(&key)).await? {
+    match save_profile(&state, current.id, &patch, NewImage::Upload(&key)).await? {
         Some(updated) => Ok(Json(updated)),
         None => Err(ApiError::Unauthenticated),
     }
@@ -220,24 +227,38 @@ async fn upload(
 /// the cleanup worker treats it as abandoned.
 pub(crate) const PENDING_SECS: f64 = 600.0;
 
-/// Updates the profile and deletes the upload that this update really
+/// Where a profile update's new image comes from.
+#[derive(Debug, Clone, Copy)]
+pub enum NewImage<'a> {
+    /// The profile form: a link, clearing, or no new image at all.
+    Form,
+    /// A new upload at this object key.
+    Upload(&'a str),
+    /// A recent avatar made current again; it must still be in the list.
+    Recent(RecentAvatar),
+}
+
+/// Updates the profile and moves on the uploads that this update really
 /// replaced (as returned by the locked `UPDATE`, not as read at request
 /// start), so overlapping writes never delete the object that stays.
-/// `uploaded` is the new object's key: its pending cleanup is withdrawn in
-/// the same transaction that points the profile at it. Deletion of the
-/// replaced object is recorded in `storage_cleanup` before commit, so a
-/// failed or interrupted delete is retried by the cleanup worker.
+/// A replaced avatar becomes a recent one, unless the avatar was cleared;
+/// a cleared avatar, a replaced banner and what the recent list pushes out
+/// are deleted. Deletion is recorded in `storage_cleanup` before commit, so
+/// a failed or interrupted delete is retried by the cleanup worker.
+/// A [`NewImage::Upload`]'s pending cleanup is withdrawn in the same
+/// transaction that points the profile at it; a [`NewImage::Recent`] that
+/// is no longer in the list is `NotFound`, and nothing changes.
 /// Another user's path is never touched. After the commit, the person's
 /// servers and DM peers learn of the change ([`crate::profile::publish_changed`]).
 pub async fn save_profile(
     state: &AppState,
     user_id: Uuid,
     patch: &ProfilePatch,
-    uploaded: Option<&str>,
+    new: NewImage<'_>,
 ) -> Result<Option<User>, ApiError> {
     let staged = async {
         let mut tx = state.db.begin().await?;
-        if let Some(key) = uploaded {
+        if let NewImage::Upload(key) = new {
             // `attempts = 0`: the worker has not started deleting it. The
             // claim statement in `attachments::cleanup::delete_pending`
             // increments `attempts` and nothing ever resets it, so a row
@@ -257,31 +278,38 @@ pub async fn save_profile(
         } else if patch.keep_username {
             username::keep(&mut tx, user_id).await?;
         }
+        // Under the row lock the `UPDATE` takes, before the list's rows.
         let Some(row) = user::update_profile(&mut *tx, user_id, patch).await? else {
             return Ok(None);
         };
+        if let NewImage::Recent(recent) = new
+            && !recent::take(&mut tx, recent).await?
+        {
+            return Err(ApiError::NotFound);
+        }
         let mut replaced = Vec::new();
         for kind in ImageKind::ALL {
             let (previous, current) = match kind {
                 ImageKind::Avatar => (&row.previous_avatar_url, &row.user.avatar_url),
                 ImageKind::Banner => (&row.previous_banner_url, &row.user.card.banner_url),
             };
-            let key = previous
+            let Some((_, file)) = previous
                 .as_deref()
                 .filter(|previous| current.as_deref() != Some(*previous))
                 .and_then(|previous| kind.parse(previous))
                 .filter(|(owner, _)| *owner == user_id)
-                .map(|(owner, file)| kind.object_key(owner, file));
-            if let Some(key) = key {
-                sqlx::query(
-                    "INSERT INTO storage_cleanup (object_key, retain_until) VALUES ($1, now()) \
-                     ON CONFLICT (object_key) DO UPDATE SET next_attempt=now()",
-                )
-                .bind(&key)
-                .execute(&mut *tx)
-                .await?;
-                replaced.push(key);
+            else {
+                continue;
+            };
+            if kind == ImageKind::Avatar && current.is_some() {
+                let pushed = recent::keep(&mut tx, RecentAvatar { user_id, file }).await?;
+                replaced.extend(pushed.into_iter().flat_map(RecentAvatar::object_keys));
+            } else {
+                replaced.push(kind.object_key(user_id, file));
             }
+        }
+        for key in &replaced {
+            queue_cleanup(&mut tx, key).await?;
         }
         Ok(Some((tx, row.user, replaced)))
     }
@@ -290,7 +318,7 @@ pub async fn save_profile(
         Ok(Some(staged)) => staged,
         // Rolled back: the profile does not point at the new object.
         Ok(None) | Err(_) => {
-            if let Some(key) = uploaded {
+            if let NewImage::Upload(key) = new {
                 discard(state, key).await;
             }
             return staged.map(|_| None);
@@ -304,6 +332,19 @@ pub async fn save_profile(
     }
     crate::profile::publish_changed(state, &updated).await;
     Ok(Some(updated))
+}
+
+/// Records that `key` is to be deleted, at once. Call [`discard`] after
+/// the commit; the cleanup worker retries what that misses.
+pub(crate) async fn queue_cleanup(conn: &mut PgConnection, key: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO storage_cleanup (object_key, retain_until) VALUES ($1, now()) \
+         ON CONFLICT (object_key) DO UPDATE SET next_attempt = now()",
+    )
+    .bind(key)
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// Best-effort immediate delete; the `storage_cleanup` row recorded
@@ -352,11 +393,27 @@ async fn download(
     let (Ok(user), Ok(file)) = (Uuid::parse_str(&user), Uuid::parse_str(&file)) else {
         return Err(ApiError::NotFound);
     };
-    if kind == ImageKind::Banner && !user::card_visible(&state.db, viewer.id, user).await? {
+    let visible = match kind {
+        ImageKind::Avatar => viewer.id == user || is_current_avatar(&state, user, file).await?,
+        ImageKind::Banner => user::card_visible(&state.db, viewer.id, user).await?,
+    };
+    if !visible {
         return Err(ApiError::NotFound);
     }
     let (width, height) = kind.max_size();
     stored_image(&state, &kind.object_key(user, file), width, height).await
+}
+
+/// Whether `file` is `user`'s avatar now, not a recent one or an upload in
+/// progress.
+async fn is_current_avatar(state: &AppState, user: Uuid, file: Uuid) -> Result<bool, ApiError> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND avatar_url = $2)")
+            .bind(user)
+            .bind(ImageKind::Avatar.url_for(user, file))
+            .fetch_one(&state.db)
+            .await?,
+    )
 }
 
 /// Serves the image at `key`, whose bytes never change, unless it is larger

@@ -54,6 +54,13 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   friend. Only they see it; the friend is not told. The server stores it
   until the person removes it, also after the friendship ends, and deletes
   it when either of the two accounts is deleted.
+- **Earlier profile pictures:** when a person replaces a profile picture
+  they uploaded, the server keeps the old one so they can switch back. It
+  keeps up to 6 earlier pictures; a newer one pushes out the oldest, which
+  is deleted. Only the person sees them. They stay until the person removes
+  them, newer ones push them out, or the account is deleted. Removing the
+  current picture deletes it at once, and a picture given as a link is
+  never kept. The data export contains them.
 - **Who may send requests:** a person chooses whether members of shared
   servers may send them message requests and who may send them friend
   requests. The server stores both choices with the account until it is

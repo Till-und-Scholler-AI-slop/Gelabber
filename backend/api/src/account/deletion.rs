@@ -25,14 +25,14 @@
 //!    a line: the members are told (`op: "group"`), and the last member to
 //!    go deletes the group with its messages;
 //! 3. uploads not bound to a message;
-//! 4. last, the avatar and banner objects (queued in `storage_cleanup`), the
-//!    images of the person's feedback (unset, so the `feedback_image_cleanup`
-//!    trigger queues them), the upload ledger, and every row that refers to
-//!    the account ([`references`]): what the database would remove with the
-//!    row is deleted (sessions, reactions, read state, settings, themes,
-//!    identities, two-factor secrets, devices, bans of the person …) and
-//!    what it would unlink is set `NULL` (`banned_by` of the bans they
-//!    issued, their feedback's `user_id`, `author_id` and `done_by` …).
+//! 4. last, the avatar, recent avatar and banner objects (queued in
+//!    `storage_cleanup`), the images of the person's feedback (unset, so the
+//!    `feedback_image_cleanup` trigger queues them), the upload ledger, and
+//!    every row that refers to the account ([`references`]): what the database
+//!    would remove with the row is deleted (sessions, reactions, read state,
+//!    settings, themes, identities, two-factor secrets, devices, bans of the
+//!    person …) and what it would unlink is set `NULL` (`banned_by` of the bans
+//!    they issued, their feedback's `user_id`, `author_id` and `done_by` …).
 //!    The row itself stays as a tombstone, so the messages and DMs that
 //!    stay keep an author: every column but the id and dates goes back to
 //!    its default, the address and username become the id, which neither
@@ -55,7 +55,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::auth::{passkeys, session, two_factor};
-use crate::avatars::ImageKind;
+use crate::avatars::{self, ImageKind};
 use crate::directory;
 use crate::error::{ApiError, OwnedServer};
 use crate::gateway::protocol::UserFrame;
@@ -628,13 +628,13 @@ pub async fn purge(state: &AppState, user_id: Uuid) -> Result<bool, ApiError> {
         let Some(key) = url.and_then(|url| kind.owned_object_key(user_id, &url)) else {
             continue;
         };
-        sqlx::query(
-            "INSERT INTO storage_cleanup (object_key, retain_until) VALUES ($1, now()) \
-             ON CONFLICT (object_key) DO UPDATE SET next_attempt = now()",
-        )
-        .bind(key)
-        .execute(&mut *tx)
-        .await?;
+        avatars::queue_cleanup(&mut tx, &key).await?;
+    }
+    // Recent avatars (GEL-332); their rows go with the references below.
+    for (recent, _) in avatars::recent::newest_first(&mut *tx, user_id).await? {
+        for key in recent.object_keys() {
+            avatars::queue_cleanup(&mut tx, &key).await?;
+        }
     }
     // Feedback images and diagnostics go with the account; the entries stay.
     // Staged images under `feedback/{user}/` already have their pending

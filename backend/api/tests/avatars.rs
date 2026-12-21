@@ -1,5 +1,6 @@
-//! Uploaded avatars (#208): stored and served by the API, replaced objects
-//! deleted, foreign upload paths refused on `PATCH /api/me`.
+//! Uploaded avatars (#208): stored and served by the API, replaced ones
+//! kept as recent avatars for their owner (GEL-332), cleared and pushed-out
+//! objects deleted, foreign upload paths refused on `PATCH /api/me`.
 
 use crate::common;
 
@@ -9,6 +10,7 @@ use sqlx::PgPool;
 
 use common::Client;
 use gelabber_api::AppState;
+use gelabber_api::avatars::NewImage;
 
 /// A 64×64 PNG header (signature + IHDR): enough for the API's size check.
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x40\0\0\0\x40\x08\x06\0\0\0\0\0\0\0";
@@ -75,10 +77,14 @@ async fn upload_serves_bytes_and_replaces_the_old_object(pool: PgPool) {
     let second_url = second["avatar_url"].as_str().unwrap().to_owned();
     assert_ne!(second_url, first_url);
     let (status, _, _) = ada.send_raw(Method::GET, &first_url, None).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "replaced avatar is deleted");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a replaced avatar stays a recent one"
+    );
 
     // A stale form (other tab) echoing the earlier upload must neither
-    // point at the deleted object nor delete the current one.
+    // point at the recent one nor move the current one.
     let res = ada
         .send(
             Method::PATCH,
@@ -92,7 +98,7 @@ async fn upload_serves_bytes_and_replaces_the_old_object(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(bytes, WEBP);
 
-    // Switching to an external URL deletes the upload as well.
+    // Switching to an external URL keeps the upload as a recent one too.
     let res = ada
         .send(
             Method::PATCH,
@@ -101,8 +107,7 @@ async fn upload_serves_bytes_and_replaces_the_old_object(pool: PgPool) {
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.body);
-    let (status, _, _) = ada.send_raw(Method::GET, &second_url, None).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(recent_urls(&mut ada).await, [second_url, first_url]);
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -151,6 +156,31 @@ async fn refuses_non_images_strangers_and_foreign_paths(pool: PgPool) {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// `GET /api/me/avatars`, newest first.
+async fn recent_urls(client: &mut Client) -> Vec<String> {
+    let res = client.send(Method::GET, "/api/me/avatars", None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    res.body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["url"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+async fn upload_avatar(client: &mut Client) -> String {
+    let (status, body) = client
+        .send_bytes(Method::PUT, "/api/me/avatar", "image/png", PNG.to_vec())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["avatar_url"].as_str().unwrap().to_owned()
+}
+
+/// The `{file}` of an avatar URL.
+fn file_of(url: &str) -> &str {
+    url.rsplit_once('/').unwrap().1
+}
+
 async fn cleanup_rows(pool: &PgPool) -> Vec<String> {
     sqlx::query_scalar("SELECT object_key FROM storage_cleanup ORDER BY object_key")
         .fetch_all(pool)
@@ -184,6 +214,166 @@ async fn clearing_an_uploaded_avatar_deletes_it(pool: PgPool) {
     let (status, _, _) = ada.send_raw(Method::GET, &url, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(cleanup_rows(&pool).await.is_empty());
+    assert!(
+        recent_urls(&mut ada).await.is_empty(),
+        "a cleared avatar is not kept"
+    );
+}
+
+/// Each replaced upload goes first in the list; the seventh earlier one is
+/// pushed out and its object deleted.
+#[sqlx::test(migrations = "./migrations")]
+async fn replacing_keeps_six_earlier_avatars_newest_first(pool: PgPool) {
+    let state = state(pool.clone());
+    let mut ada = signed_in(&state, "ada@example.com").await;
+    let mut uploads = Vec::new();
+    for _ in 0..8 {
+        uploads.push(upload_avatar(&mut ada).await);
+    }
+
+    let res = ada.send(Method::GET, "/api/me/avatars", None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let first = &res.body[0];
+    assert_eq!(first["file"], file_of(&uploads[6]));
+    assert_eq!(first["url"], uploads[6].as_str());
+    assert!(
+        chrono::DateTime::parse_from_rfc3339(first["replaced_at"].as_str().unwrap()).is_ok(),
+        "{first}"
+    );
+    let newest_first: Vec<String> = uploads[1..7].iter().rev().cloned().collect();
+    assert_eq!(recent_urls(&mut ada).await, newest_first);
+    for url in &newest_first {
+        let (status, _, _) = ada.send_raw(Method::GET, url, None).await;
+        assert_eq!(status, StatusCode::OK, "{url}");
+    }
+    assert!(
+        state.store.head(&key_of(&uploads[0])).await.is_err(),
+        "the pushed-out avatar is deleted"
+    );
+    assert!(cleanup_rows(&pool).await.is_empty());
+}
+
+/// Choosing a recent avatar makes it current and puts the current one in
+/// its place; it stores nothing, so the upload quota stays as it was.
+#[sqlx::test(migrations = "./migrations")]
+async fn switching_back_swaps_without_using_the_quota(pool: PgPool) {
+    let state = state(pool.clone());
+    let mut ada = signed_in(&state, "ada@example.com").await;
+    let a = upload_avatar(&mut ada).await;
+    let b = upload_avatar(&mut ada).await;
+    let used = || async {
+        sqlx::query_scalar::<_, i64>("SELECT sum(consumed)::bigint FROM upload_daily_usage")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let before = used().await;
+
+    let res = ada
+        .send(
+            Method::PUT,
+            &format!("/api/me/avatar/{}", file_of(&a)),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["avatar_url"], a.as_str());
+    let res = ada.send(Method::GET, "/api/me", None).await;
+    assert_eq!(res.body["avatar_url"], a.as_str());
+    assert_eq!(recent_urls(&mut ada).await, std::slice::from_ref(&b));
+    assert_eq!(used().await, before);
+    for url in [&a, &b] {
+        let (status, _, _) = ada.send_raw(Method::GET, url, None).await;
+        assert_eq!(status, StatusCode::OK, "{url}");
+    }
+    assert!(cleanup_rows(&pool).await.is_empty());
+
+    // The current one is not in the list.
+    let res = ada
+        .send(
+            Method::PUT,
+            &format!("/api/me/avatar/{}", file_of(&a)),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    let res = ada
+        .send(Method::PUT, "/api/me/avatar/not-a-uuid", None)
+        .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn removing_a_recent_avatar_deletes_it(pool: PgPool) {
+    let state = state(pool.clone());
+    let mut ada = signed_in(&state, "ada@example.com").await;
+    let a = upload_avatar(&mut ada).await;
+    let b = upload_avatar(&mut ada).await;
+    let path = format!("/api/me/avatars/{}", file_of(&a));
+
+    let res = ada.send(Method::DELETE, &path, None).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    assert!(recent_urls(&mut ada).await.is_empty());
+    assert!(
+        state.store.head(&key_of(&a)).await.is_err(),
+        "object deleted"
+    );
+    assert!(cleanup_rows(&pool).await.is_empty());
+    let res = ada.send(Method::DELETE, &path, None).await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    let res = ada
+        .send(
+            Method::PUT,
+            &format!("/api/me/avatar/{}", file_of(&a)),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+
+    // The current one is not in the list either.
+    let res = ada
+        .send(
+            Method::DELETE,
+            &format!("/api/me/avatars/{}", file_of(&b)),
+            None,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    let (status, _, _) = ada.send_raw(Method::GET, &b, None).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// Another account sees only the current avatar and can neither choose nor
+/// remove someone else's recent one.
+#[sqlx::test(migrations = "./migrations")]
+async fn only_the_owner_reaches_recent_avatars(pool: PgPool) {
+    let state = state(pool);
+    let mut ada = signed_in(&state, "ada@example.com").await;
+    let earlier = upload_avatar(&mut ada).await;
+    let current = upload_avatar(&mut ada).await;
+    let mut bob = signed_in(&state, "bob@example.com").await;
+    upload_avatar(&mut bob).await;
+
+    let (status, _, _) = bob.send_raw(Method::GET, &current, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, _) = bob.send_raw(Method::GET, &earlier, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a recent avatar is private");
+    let (status, _, bytes) = ada.send_raw(Method::GET, &earlier, None).await;
+    assert_eq!(status, StatusCode::OK, "its owner loads it");
+    assert_eq!(bytes, PNG);
+
+    let file = file_of(&earlier);
+    let res = bob
+        .send(Method::PUT, &format!("/api/me/avatar/{file}"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    let res = bob
+        .send(Method::DELETE, &format!("/api/me/avatars/{file}"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.body);
+    assert!(recent_urls(&mut bob).await.is_empty());
+    assert_eq!(recent_urls(&mut ada).await, std::slice::from_ref(&earlier));
+    assert!(state.store.head(&key_of(&earlier)).await.is_ok());
 }
 
 /// A request that dies after the PUT (client abort, crash) leaves its
@@ -233,7 +423,7 @@ async fn abandoned_upload_is_removed_by_the_cleanup_worker(pool: PgPool) {
         ..Default::default()
     };
     assert!(
-        gelabber_api::avatars::save_profile(&state, id, &patch, Some(&key))
+        gelabber_api::avatars::save_profile(&state, id, &patch, NewImage::Upload(&key))
             .await
             .is_err()
     );
@@ -279,7 +469,7 @@ async fn concurrent_write_reads_its_predecessor_under_the_row_lock(pool: PgPool)
             avatar_url: Some(None),
             ..Default::default()
         };
-        gelabber_api::avatars::save_profile(&writer, id, &patch, None).await
+        gelabber_api::avatars::save_profile(&writer, id, &patch, NewImage::Form).await
     });
     common::lock_waiters(&pool, 1, || clearing.is_finished()).await;
     other.commit().await.unwrap();
@@ -325,7 +515,7 @@ async fn concurrent_banner_write_reads_its_predecessor_under_the_row_lock(pool: 
             banner_url: Some(None),
             ..Default::default()
         };
-        gelabber_api::avatars::save_profile(&writer, id, &patch, None).await
+        gelabber_api::avatars::save_profile(&writer, id, &patch, NewImage::Form).await
     });
     common::lock_waiters(&pool, 1, || clearing.is_finished()).await;
     other.commit().await.unwrap();
@@ -361,7 +551,7 @@ async fn profile_write_does_not_wait_for_foreign_key_share_locks(pool: PgPool) {
     };
     let updated = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        gelabber_api::avatars::save_profile(&state, id, &patch, None),
+        gelabber_api::avatars::save_profile(&state, id, &patch, NewImage::Form),
     )
     .await
     .expect("profile write blocked behind a key-share lock")
@@ -411,7 +601,7 @@ async fn late_save_is_refused_once_the_worker_claimed_the_upload(pool: PgPool) {
         ..Default::default()
     };
     assert!(
-        gelabber_api::avatars::save_profile(&state, id, &patch, Some(&key))
+        gelabber_api::avatars::save_profile(&state, id, &patch, NewImage::Upload(&key))
             .await
             .is_err(),
         "a claimed upload is not the profile's to keep"
@@ -527,6 +717,7 @@ async fn real_minio_avatar_upload_fetch_and_replace(pool: PgPool) {
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(bytes, WEBP);
-    let (status, _, _) = ada.send_raw(Method::GET, &first_url, None).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, bytes) = ada.send_raw(Method::GET, &first_url, None).await;
+    assert_eq!(status, StatusCode::OK, "kept as a recent avatar");
+    assert_eq!(bytes, PNG);
 }
