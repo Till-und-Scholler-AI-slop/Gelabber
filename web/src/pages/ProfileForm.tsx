@@ -23,7 +23,6 @@ import {
   AVATAR_DECORATIONS,
   BIO_MAX,
   PRONOUNS_MAX,
-  STATUS_TEXT_MAX,
   avatarFieldAfterRemoval,
   fieldMessage,
   profileFieldsOf,
@@ -60,6 +59,7 @@ import { ImageCropDialog } from "../components/ImageCropDialog.tsx";
 import { Modal } from "../components/Modal.tsx";
 import { ProfileCardView } from "../components/ProfileCard.tsx";
 import { PaletteSwatches } from "../components/PaletteSwatches.tsx";
+import { StatusEditor } from "../components/StatusEditor.tsx";
 import { DECORATION_LABEL } from "../components/profileStyle.ts";
 import { EmojiPickerLoader } from "../components/ReactionBar.tsx";
 import {
@@ -92,6 +92,8 @@ import { useImageDrop } from "./imageDrop.ts";
 
 /** "Farbe des Namens": none, then the palette (GEL-82). */
 const NAME_COLORS = ["none", ...PALETTE_COLORS] as const;
+/** The API's names for the status's parts, which share one editor. */
+const STATUS_FIELDS = ["status_text", "status_emoji", "status_until"] as const;
 
 /** What a color picker shows while no color is set. */
 const PICKER_DEFAULT = "#7c6cf2";
@@ -485,6 +487,8 @@ export function ProfileForm({ user }: { user: User }) {
           preview
           person={{
             ...form,
+            status_text: form.status.text,
+            status_emoji: form.status.emoji || null,
             avatar_decoration: form.avatar_decoration || null,
             name_font: form.name_font || null,
             name_color: form.name_color || null,
@@ -846,15 +850,21 @@ export function ProfileForm({ user }: { user: User }) {
           onChange={(event) => edit("pronouns", event.target.value)}
           error={errors.fields.pronouns}
         />
-        <Field
+        <StatusEditor
           id="status_text"
           label={t("card.status")}
-          type="text"
-          maxLength={STATUS_TEXT_MAX}
-          value={form.status_text}
-          onChange={(event) => edit("status_text", event.target.value)}
-          error={errors.fields.status_text}
           hint={t("card.status.hint")}
+          value={form.status}
+          onChange={(status) => {
+            edit("status", status);
+            for (const field of STATUS_FIELDS) clearField(field);
+          }}
+          savedUntil={user.status_until}
+          errors={{
+            status_text: errors.fields.status_text,
+            status_emoji: errors.fields.status_emoji,
+            status_until: errors.fields.status_until,
+          }}
         />
         <div className="ui-form-field">
           <label htmlFor="bio" className="ui-label">

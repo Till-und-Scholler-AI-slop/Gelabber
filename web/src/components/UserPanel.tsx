@@ -1,10 +1,11 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState, type FormEvent } from "react";
 
+import { ApiError } from "../api/client.ts";
 import {
-  STATUS_TEXT_MAX,
   cardFormOf,
   fieldMessage,
+  fieldMessages,
   validateCardForm,
 } from "../auth/rules.ts";
 import {
@@ -34,12 +35,12 @@ import { AccountSwitcher } from "./AccountSwitcher.tsx";
 import { logOut, logOutAll } from "./logout.tsx";
 import { PresenceAvatar } from "./PresenceAvatar.tsx";
 import { PresenceModeMenu } from "./PresenceModeMenu.tsx";
+import { StatusEditor, type StatusErrors } from "./StatusEditor.tsx";
 import { Button } from "./ui/Button.tsx";
 import { InlineStatus } from "./ui/InlineStatus.tsx";
-import { Input } from "./ui/Input.tsx";
 import { Popover } from "./ui/Popover.tsx";
 import { useInlineStatus } from "./ui/useInlineStatus.ts";
-import { statusLine } from "../profile/status.ts";
+import { statusDraftOf, statusLine, statusPatch } from "../profile/status.ts";
 import { ownPresence, panelSubtitle, presenceLine } from "./userPresence.ts";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
@@ -348,7 +349,7 @@ export function AccountMenu({
   );
 }
 
-/** The popover's top: who you are right now, and the status text to edit. */
+/** The popover's top: who you are right now, and the status to edit. */
 function StatusCard({
   user,
   presence,
@@ -360,38 +361,38 @@ function StatusCard({
 }) {
   const t = useT(shell);
   const tc = useT(common);
-  const [text, setText] = useState(user.status_text ?? "");
-  const [error, setError] = useState<string | null>(null);
+  const [draft, setDraft] = useState(() => statusDraftOf(user));
+  const [errors, setErrors] = useState<StatusErrors>({});
   const [saving, setSaving] = useState(false);
   const status = useInlineStatus();
   const busy = useProfileWrites((state) => state.pending > 0);
-  const changed = text.trim() !== (user.status_text ?? "");
+  const changed = Object.keys(statusPatch(draft, user)).length > 0;
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!changed) return;
     const code = validateCardForm({
       ...cardFormOf(user),
-      status_text: text,
+      status: draft,
     }).status_text;
     if (code) {
-      setError(fieldMessage("status_text", code));
+      setErrors({ status_text: fieldMessage("status_text", code) });
       return;
     }
     // One profile write at a time, like the profile forms.
     const release = claimProfileWrite();
     if (!release) return;
-    setError(null);
+    setErrors({});
     setSaving(true);
     try {
-      const updated = await updateProfile({ status_text: text.trim() });
-      setText(updated.status_text ?? "");
+      // "Heute" and the lengths count from now, not from opening the menu.
+      const updated = await updateProfile(statusPatch(draft, user));
+      setDraft(statusDraftOf(updated));
       status.show({ tone: "success", message: tc("saved") });
-    } catch {
-      status.show({
-        tone: "error",
-        message: tc("notSaved"),
-      });
+    } catch (error) {
+      if (error instanceof ApiError && Object.keys(error.fields).length > 0)
+        setErrors(fieldMessages(error.fields));
+      else status.show({ tone: "error", message: tc("notSaved") });
     } finally {
       release();
       setSaving(false);
@@ -416,36 +417,28 @@ function StatusCard({
         </span>
       </div>
       <form className="user-status-card__form" onSubmit={onSubmit} noValidate>
-        <label htmlFor="user-status-text" className="ui-label">
-          {t("userPanel.status")}
-        </label>
-        <div className="user-status-card__row">
-          <Input
-            id="user-status-text"
-            value={text}
-            maxLength={STATUS_TEXT_MAX}
-            invalid={Boolean(error)}
-            aria-describedby={error ? "user-status-text-error" : undefined}
-            onChange={(event) => {
-              setText(event.target.value);
-              setError(null);
-            }}
-          />
-          <Button
-            type="submit"
-            size="sm"
-            disabled={!changed || (busy && !saving)}
-            pending={saving}
-            pendingLabel={t("userPanel.saving")}
-          >
-            {tc("save")}
-          </Button>
-        </div>
-        {error ? (
-          <p id="user-status-text-error" className="ui-field-error">
-            {error}
-          </p>
-        ) : null}
+        <StatusEditor
+          id="user-status-text"
+          label={t("userPanel.status")}
+          value={draft}
+          onChange={(next) => {
+            setDraft(next);
+            setErrors({});
+          }}
+          savedUntil={user.status_until}
+          errors={errors}
+          action={
+            <Button
+              type="submit"
+              size="sm"
+              disabled={!changed || (busy && !saving)}
+              pending={saving}
+              pendingLabel={t("userPanel.saving")}
+            >
+              {tc("save")}
+            </Button>
+          }
+        />
         <InlineStatus status={status.status} />
       </form>
     </div>

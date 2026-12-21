@@ -147,6 +147,8 @@ export const auth = defineCatalog(
     "fieldLabel.bio": "Über mich",
     "fieldLabel.pronouns": "Pronomen",
     "fieldLabel.statusText": "Statustext",
+    "fieldLabel.statusEmoji": "Status-Emoji",
+    "fieldLabel.statusUntil": "Ende des Status",
     "fieldLabel.accentColor": "Akzentfarbe",
     "fieldLabel.bannerColor": "Bannerfarbe",
     "fieldLabel.bannerUrl": "Banner",
@@ -270,6 +272,9 @@ export const auth = defineCatalog(
       "Ein Wort enthält Zeichen, die nicht erlaubt sind.",
     // The end of an operator measure (GEL-176).
     "fieldError.untilInvalid": "Kein gültiger Zeitpunkt.",
+    "fieldError.statusEmojiInvalid": "Wähle ein Emoji aus der Liste.",
+    "fieldError.statusUntilInvalid":
+      "Der Status muss in den nächsten 7 Tagen enden.",
     "fieldError.untilPast": "Das Ende muss in der Zukunft liegen.",
     "fieldError.nameReserved":
       "Namen, die auf „(Operator)“ enden, sind den Betreibern vorbehalten.",
@@ -667,6 +672,8 @@ export const auth = defineCatalog(
     "fieldLabel.bio": "About me",
     "fieldLabel.pronouns": "Pronouns",
     "fieldLabel.statusText": "Status text",
+    "fieldLabel.statusEmoji": "Status emoji",
+    "fieldLabel.statusUntil": "Status end",
     "fieldLabel.accentColor": "Accent colour",
     "fieldLabel.bannerColor": "Banner colour",
     "fieldLabel.bannerUrl": "Banner",
@@ -782,6 +789,8 @@ export const auth = defineCatalog(
     "fieldError.wordTooLong": "A word can have at most 32 characters.",
     "fieldError.wordInvalid": "A word contains characters that aren’t allowed.",
     "fieldError.untilInvalid": "Not a valid time.",
+    "fieldError.statusEmojiInvalid": "Choose an emoji from the list.",
+    "fieldError.statusUntilInvalid": "The status must end within the next 7 days.",
     "fieldError.untilPast": "The end has to be in the future.",
     "fieldError.nameReserved":
       "Names ending in “(Operator)” are reserved for the operators.",

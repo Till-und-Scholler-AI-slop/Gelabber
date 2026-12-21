@@ -1854,11 +1854,45 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   flex-direction: column;
   gap: 6px;
 }
-.user-status-card__row {
+/* The status editor (GEL-111), here and in Settings › Profil: the emoji
+   button before the text, "Clear after" below with an action beside it. */
+.status-editor {
   display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.status-editor__text,
+.status-editor__end {
+  display: flex;
+  align-items: center;
   gap: 8px;
 }
-.user-status-card__row .ui-field {
+.status-editor__text .ui-field {
+  flex: 1;
+}
+.status-editor__emoji {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--lr-control-md);
+  height: var(--lr-control-md);
+  border: 1px solid var(--lr-border-strong);
+  border-radius: var(--lr-radius-sm);
+  color: var(--lr-muted);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+.status-editor__emoji:hover {
+  background: var(--lr-hover);
+  color: var(--lr-text);
+}
+.status-editor__end > .ui-label {
+  flex-shrink: 0;
+  margin: 0;
+}
+.status-editor__end > .ui-select {
   flex: 1;
   min-width: 0;
 }

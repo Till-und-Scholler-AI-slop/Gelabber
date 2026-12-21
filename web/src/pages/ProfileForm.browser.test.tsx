@@ -295,6 +295,38 @@ describe("profile settings", () => {
       .toEqual({ name_font: "", name_color: "fuchsia" });
   });
 
+  // GEL-111: the same status editor as the account menu.
+  it("saves the status with its emoji and end, and says at the end what the server refused", async () => {
+    const { preview, form } = await renderForm(ADA);
+    await userEvent.fill(
+      form.getByRole("textbox", { name: "Statustext" }),
+      "Im Urlaub",
+    );
+    await userEvent.click(form.getByRole("button", { name: "Emoji wählen" }));
+    await userEvent.click(
+      page
+        .getByRole("dialog", { name: "Emoji für deinen Status" })
+        .getByRole("button", { name: "grinsendes Gesicht", exact: true }),
+    );
+    await expect.element(preview.getByText("😀 Im Urlaub")).toBeVisible();
+    await userEvent.selectOptions(
+      form.getByRole("combobox", { name: "Löschen nach" }),
+      "Nicht löschen",
+    );
+    session.refusal = new ApiError("validation_failed", 422, "", {
+      status_until: "invalid",
+    });
+    await userEvent.click(form.getByRole("button", { name: "Speichern" }));
+    await expect
+      .element(form.getByRole("combobox", { name: "Löschen nach" }))
+      .toHaveAccessibleDescription(
+        "Der Status muss in den nächsten 7 Tagen enden.",
+      );
+    expect(session.patches).toEqual([
+      { status_text: "Im Urlaub", status_emoji: "😀", status_until: null },
+    ]);
+  });
+
   // GEL-191: only the operators' conversation is called "… (Operator)".
   it("says why a name ending in (Operator) is refused", async () => {
     session.refusal = new ApiError("validation_failed", 422, "", {
