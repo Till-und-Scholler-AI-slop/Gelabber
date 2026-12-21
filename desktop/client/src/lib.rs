@@ -4,6 +4,7 @@
 //! (`commands.rs`), which run on the client's own tokio runtime.
 
 pub mod api;
+pub mod badges;
 mod blocks;
 mod commands;
 pub mod device_sign_in;

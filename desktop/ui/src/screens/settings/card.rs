@@ -7,10 +7,12 @@ use std::collections::HashSet;
 use egui::{
     Color32, Id, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
 };
+use gelabber_client::badges::{Badge, BadgeFacts};
 use gelabber_client::{NameFont, ProfilePatch, RoleColor, User};
 use gelabber_i18n::{auth, common, settings as texts};
 use uuid::Uuid;
 
+use super::badges;
 use super::controls::{self, ImageEvent, ImageFlow};
 use super::profile::{
     avatar_field_after_removal, is_uploaded_avatar, uploaded, validate_avatar_url,
@@ -95,6 +97,8 @@ pub struct CardPerson {
     /// How the title is drawn (GEL-82): inside a server with the member's
     /// roles, else the person's own style.
     pub name_style: gelabber_client::NameStyle,
+    /// The row under the name and its lines (GEL-106).
+    pub badges: Vec<Badge>,
 }
 
 const NAME: TextStyle = TextStyle::new(22.0, 650.0, 1.5);
@@ -146,7 +150,9 @@ pub struct LaidCard<'a> {
     styled: crate::name::Name,
     /// The lines under the name, each with its top below the name's.
     lines: Vec<(Block, f32)>,
-    /// The name and its lines.
+    /// The badges' top below the name's.
+    badges_top: f32,
+    /// The name, its lines and the badges.
     head_h: f32,
     username: Option<Rect>,
     deactivated: Option<Rect>,
@@ -208,6 +214,10 @@ pub fn lay_card<'a>(
         h = top + b.height();
         lines.push((b, top));
     }
+    let badges_top = h + 8.0;
+    if !person.badges.is_empty() {
+        h = badges_top + badges::SIZE;
+    }
     let status = nonempty(&person.status)
         .map(|t| Block::wrapped(ui, &t, STATUS, c.text, inner_w - 3.0 - 20.0));
     // A profile is no server: spoilers show at once only for "always".
@@ -226,6 +236,7 @@ pub fn lay_card<'a>(
         name,
         styled,
         lines,
+        badges_top,
         head_h: h,
         username,
         deactivated,
@@ -246,6 +257,7 @@ impl LaidCard<'_> {
             name,
             styled,
             lines,
+            badges_top,
             head_h,
             username,
             deactivated,
@@ -333,6 +345,7 @@ impl LaidCard<'_> {
         for (b, dy) in &lines {
             b.paint(&painter, pos2(x, y + dy));
         }
+        badges::row(ui, &person.badges, pos2(x, y + badges_top));
         y += head_h;
         if let Some(b) = status {
             y += 12.0;
@@ -713,6 +726,8 @@ pub struct CardState {
     /// The picture the earlier ones were last read for: they change
     /// whenever it does (GEL-332).
     recent_for: Option<Option<String>>,
+    /// The own profile was asked for, for the preview's badges.
+    profile_requested: bool,
     /// The picture a running removal takes away.
     removing_avatar: String,
     /// The picked or dropped image on its way through the crop dialog;
@@ -876,6 +891,10 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         .client
         .with_state(|st| st.recent_avatars.clone())
         .unwrap_or_default();
+    // Whether an operator shows their badge only their profile says.
+    if app.session.operator() && !std::mem::replace(&mut s.profile_requested, true) {
+        app.client.load_profile(user.id);
+    }
     let saved_form = Form::of(&user);
     if let Some(loaded) = &s.loaded {
         form.follow(loaded, &saved_form);
@@ -1486,6 +1505,16 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         deactivated: false,
         nickname: None,
         name_style: gelabber_client::NameStyle::personal(form.style),
+        badges: BadgeFacts {
+            created_at: Some(user.created_at),
+            operator: app.client.with_state(|st| {
+                st.profiles
+                    .get(&user.id)
+                    .is_some_and(|p| p.operator == Some(true))
+            }),
+            ..BadgeFacts::default()
+        }
+        .badges(app.client.http().server_now()),
     };
     let x = top.x + form_w + 40.0;
     let card = lay_card(ui, 320.0, &person, None, &s.revealed);
@@ -1499,6 +1528,8 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         click.apply(&ui.ctx().clone(), app, &mut s.revealed);
     }
     s.form = Some(form);
+    ui.add_space(16.0);
+    badges::overview(ui);
 }
 
 /// "oder Bild hierher ziehen", muted, under the upload buttons.
@@ -2302,6 +2333,75 @@ mod tests {
         wait_for(&mut harness, "typed behind it", |h| {
             area_text(h, "Über mich") == "Hallo 😀!Welt"
         });
+    }
+
+    /// GEL-106: the overview names every badge, and the preview shows the
+    /// person's own, an operator's once their profile says so.
+    #[test]
+    fn the_page_lists_every_badge_and_previews_the_own_ones() {
+        use egui::accesskit::Role;
+        for operator in [true, false] {
+            let _config = TempConfig::new("profile-badges");
+            let (route, _) = profile_route(serde_json::json!({
+                "created_at": "2024-03-04T12:00:00Z"
+            }));
+            let own = format!("/users/{}", crate::app::testkit::LENA);
+            let api = FakeApi::start(true, move |method, path, body| {
+                if path == own {
+                    let mut profile = lena();
+                    profile["operator"] = true.into();
+                    profile["deactivated"] = false.into();
+                    return Some(Reply::json(profile));
+                }
+                let mut reply = route(method, path, body)?;
+                if path == "/auth/session" {
+                    reply.body["operator"] = operator.into();
+                }
+                Some(reply)
+            });
+            let mut harness = launcher(&api, "/settings/profile");
+            harness.set_size(egui::vec2(1280.0, 2400.0));
+            wait_for(&mut harness, "the preview's age", |h| {
+                h.query_by_role_and_label(
+                    Role::Image,
+                    "2 Jahre dabei: Das Konto ist mindestens 2 Jahre alt.",
+                )
+                .is_some()
+            });
+            crate::app::testkit::wait_until_idle(&mut harness);
+            assert_eq!(
+                harness
+                    .query_by_role_and_label(Role::Image, "Betreiber: Betreibt diese Instanz.")
+                    .is_some(),
+                operator
+            );
+            harness.get_by_role_and_label(Role::Heading, "Abzeichen");
+            for (name, how) in [
+                (
+                    "Betreiber",
+                    "Für Betreiber dieser Instanz, die es unter „Betrieb“ einschalten.",
+                ),
+                (
+                    "Server-Inhaber",
+                    "Für den Inhaber eines Servers, in Profilen, die dort geöffnet werden.",
+                ),
+                (
+                    "1 Jahr dabei",
+                    "Für Konten, die mindestens 1 Jahr alt sind.",
+                ),
+                (
+                    "2 Jahre dabei",
+                    "Für Konten, die mindestens 2 Jahre alt sind.",
+                ),
+                (
+                    "5 Jahre dabei",
+                    "Für Konten, die mindestens 5 Jahre alt sind.",
+                ),
+            ] {
+                harness.get_by_role_and_label(Role::Label, name);
+                harness.get_by_role_and_label(Role::Label, how);
+            }
+        }
     }
 
     const NOW: &str = "0b7c5f0e-8a0e-4c11-9f43-3f1d1b2a4c5d";

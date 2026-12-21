@@ -230,6 +230,10 @@ pub struct PublicProfile {
     pub style: PersonStyle,
     /// The account is deactivated (GEL-287).
     pub deactivated: bool,
+    /// An instance operator who shows it (GEL-106). `None` from a v0.28
+    /// server (remove in v0.30).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator: Option<bool>,
     /// The viewer may start a direct message with them (GEL-320). `None`
     /// from a v0.27 server, which offers it as before (remove in v0.29).
     #[serde(default, skip_serializing_if = "Option::is_none")]
