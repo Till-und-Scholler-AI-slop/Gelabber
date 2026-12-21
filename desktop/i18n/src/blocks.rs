@@ -1,6 +1,6 @@
 //! Blocking people (#565, web/src/i18n/catalogs/blocks.ts): the button and
 //! its question and its toast, the "Blockiert" settings area, a blocked
-//! DM's composer and folded messages on servers.
+//! DM's composer and folded messages and reply quotes on servers.
 
 use crate::{Locale, get, plural};
 
@@ -16,6 +16,7 @@ crate::strings! {
     area_empty = "Du blockierst niemanden." | "You don’t block anyone.";
     area_load_failed = "Die Liste konnte nicht geladen werden." | "Couldn’t load the list.";
     folded_show = "Anzeigen" | "Show";
+    reply_folded = "Antwort auf eine blockierte Nachricht" | "Reply to a blocked message";
 }
 
 /// "{name} blockieren?"

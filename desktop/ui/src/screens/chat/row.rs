@@ -155,6 +155,9 @@ pub struct RowCx<'a> {
     pub continued: bool,
     pub mine: bool,
     pub mentioned: bool,
+    /// The reply quotes someone the user blocks: "Antwort auf eine
+    /// blockierte Nachricht" until "Anzeigen" (server channels, GEL-316).
+    pub reply_folded: bool,
     pub send: Option<SendState>,
     pub can_send: bool,
     /// Add reactions (GEL-329); taking one's own away needs no flag.
@@ -253,6 +256,8 @@ pub enum RowAction {
     /// (GEL-149).
     Reactions(Uuid, String, Rect),
     JumpTo(Uuid),
+    /// "Anzeigen" on the folded reply quote of this message (GEL-316).
+    ShowReply(Uuid),
     /// The address a forwarded message was copied from.
     Original(String),
     Content(Uuid, ContentAction),
@@ -288,7 +293,10 @@ struct Head {
 }
 
 struct ReplyLine {
-    deleted: bool,
+    /// A click jumps to the original: not when it is deleted or folded.
+    jumps: bool,
+    /// "Anzeigen" follows: the quote of someone the user blocks, folded.
+    folded: bool,
     author: Option<Block>,
     excerpt: Block,
     clip: bool,
@@ -474,9 +482,20 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
             if deleted {
                 let style = REPLY.italic();
                 ReplyLine {
-                    deleted,
+                    jumps: false,
+                    folded: false,
                     author: None,
                     excerpt: Block::single(ui, texts::row_reply_deleted(), style, c.muted),
+                    clip: false,
+                    target: r.id,
+                }
+            } else if cx.reply_folded {
+                let note = format!("{} · ", gelabber_i18n::blocks::reply_folded());
+                ReplyLine {
+                    jumps: false,
+                    folded: true,
+                    author: None,
+                    excerpt: Block::single(ui, &note, REPLY, c.muted),
                     clip: false,
                     target: r.id,
                 }
@@ -510,7 +529,8 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
                 job.wrap.max_rows = 1;
                 job.wrap.break_anywhere = true;
                 ReplyLine {
-                    deleted,
+                    jumps: true,
+                    folded: false,
                     author: Some(author_block),
                     excerpt: Block::new(ui, job, REPLY),
                     clip: r.excerpt.is_some() && (r.has_attachment || r.has_gif),
@@ -1168,8 +1188,9 @@ pub fn paint(
         let mut y = top;
         if let Some(reply) = &head.reply {
             let line = Rect::from_min_size(pos2(x, y), vec2(column, 20.0));
-            let response =
-                (!reply.deleted).then(|| ui.interact(line, id.with("reply"), Sense::click()));
+            let response = reply
+                .jumps
+                .then(|| ui.interact(line, id.with("reply"), Sense::click()));
             let hot = response.as_ref().is_some_and(|r| r.hovered());
             icons::paint(ui.painter(), Icon::Reply, pos2(x, y + 3.5), 13.0, c.muted);
             let mut tx = x + 13.0 + 6.0;
@@ -1195,6 +1216,21 @@ pub fn paint(
                 }
                 if response.clicked() {
                     actions.push(RowAction::JumpTo(reply.target));
+                }
+            }
+            if reply.folded {
+                let note = Rect::from_min_size(pos2(tx, y), reply.excerpt.size());
+                let read = ui.interact(note, id.with("reply-folded"), Sense::hover());
+                let said = gelabber_i18n::blocks::reply_folded();
+                crate::widgets::announce(&read, egui::Role::Label, said);
+                let label = gelabber_i18n::blocks::folded_show();
+                let link = Block::single(ui, label, REPLY, c.accent_text);
+                let at = Rect::from_min_size(note.right_top(), link.size());
+                let show = crate::widgets::Link::new(label)
+                    .style(REPLY)
+                    .color(c.accent_text);
+                if ui.put(at, show).clicked() {
+                    actions.push(RowAction::ShowReply(msg.id));
                 }
             }
             y += 22.0;
@@ -1860,6 +1896,7 @@ mod tests {
             continued: false,
             mine: true,
             mentioned: false,
+            reply_folded: false,
             send: None,
             can_send: true,
             can_react: true,
@@ -1949,6 +1986,7 @@ mod tests {
                 continued: false,
                 mine: true,
                 mentioned: false,
+                reply_folded: false,
                 send: None,
                 can_send: true,
                 can_react: true,
@@ -2219,6 +2257,7 @@ mod tests {
                     continued: false,
                     mine: true,
                     mentioned: false,
+                    reply_folded: false,
                     send: None,
                     can_send: true,
                     can_react: true,
@@ -2331,6 +2370,7 @@ mod tests {
                         continued: false,
                         mine: true,
                         mentioned: false,
+                        reply_folded: false,
                         send: None,
                         can_send: true,
                         can_react: true,
@@ -2685,6 +2725,7 @@ mod tests {
                     continued: false,
                     mine: true,
                     mentioned: false,
+                    reply_folded: false,
                     send: None,
                     can_send: true,
                     can_react: true,
@@ -3013,6 +3054,7 @@ mod tests {
                         continued: false,
                         mine: true,
                         mentioned: false,
+                        reply_folded: false,
                         send: Some(send.clone()),
                         can_send: true,
                         can_react: true,
