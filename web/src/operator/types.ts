@@ -267,6 +267,8 @@ export type AccountReportSnapshot = {
   bio: string | null;
   pronouns: string | null;
   status_text: string | null;
+  /** Absent in reports from before v0.29. */
+  status_emoji?: string | null;
 };
 
 export type ReportPage = Page & { reports: Report[] };

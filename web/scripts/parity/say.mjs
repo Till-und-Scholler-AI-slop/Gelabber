@@ -12,6 +12,7 @@
 //   node scripts/parity/say.mjs oidc-pending   → the token of a first Google sign-in's name step
 //   node scripts/parity/say.mjs oidc-link <user> [nopassword]  (Google connected; reset.mjs undoes it)
 //   node scripts/parity/say.mjs export <user> ready   (a ready data export; reset.mjs undoes it)
+//   node scripts/parity/say.mjs friends <user> <user,…>   (friends since 1.11.2026; reset.mjs undoes it)
 //   node scripts/parity/say.mjs emoji <user> <server-key> <name>   (files/<name>.png becomes
 //                                                  the server's own emoji; reset.mjs undoes it)
 // <channel-key> is "dm" or a channel name of fixture.json; "{lena}" (any
@@ -90,6 +91,29 @@ insert into account_exports (user_id, state, requested_at, attempts, finished_at
 values ('${owner.id}', 'ready', now() - interval '2 days', 1, now() - interval '2 days',
         '2036-11-18 12:00:00+00', 'exports/${owner.id}/parity.zip', 48234496);
 `,
+    stdio: ["pipe", "inherit", "inherit"],
+  });
+  process.exit(0);
+}
+
+// Friendships, written straight into the database with a fixed date: the
+// fixture has none, and asking and accepting would leave notices behind.
+if (command === "friends") {
+  const one = fixture.users[who];
+  const others = (target ?? "").split(",").map((name) => fixture.users[name]);
+  if (!one || others.length === 0 || others.some((other) => !other) || words.length)
+    throw new Error("usage: say.mjs friends <user> <user,…>");
+  const rows = others.map((other) => {
+    const [low, high] = [one.id, other.id].sort();
+    for (const id of [low, high])
+      if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error(`not a uuid: ${id}`);
+    return `('${low}', '${high}', '2026-11-01 12:00:00+00')`;
+  });
+  const psql = (process.env.GELABBER_PARITY_PSQL ??
+    "docker exec -i gnative-pg psql -q -U gelabber -d gelabber -v ON_ERROR_STOP=1").split(" ");
+  execFileSync(psql[0], psql.slice(1), {
+    input: `insert into friendships (user_low, user_high, created_at) values ${rows.join(", ")}
+on conflict do nothing;`,
     stdio: ["pipe", "inherit", "inherit"],
   });
   process.exit(0);

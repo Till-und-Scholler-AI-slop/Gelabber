@@ -890,6 +890,7 @@ impl State {
                             style: m.style,
                             deleted: m.deleted,
                             status_text: None,
+                            status_emoji: None,
                         });
                     }
                 }
@@ -1201,21 +1202,41 @@ impl State {
         None
     }
 
+    /// My own status after an edit on any device, or its end (GEL-111):
+    /// text, emoji and end together, which only `pf` to my own sockets
+    /// carries.
+    pub(crate) fn apply_own_status(&mut self, profile: &ProfileUpdate, until: Option<Timestamp>) {
+        if let Session::Authenticated(me) = &mut self.session
+            && me.id == profile.user_id
+        {
+            me.status_text.clone_from(&profile.status_text);
+            me.status_emoji.clone_from(&profile.status_emoji);
+            me.status_until = Some(until);
+        }
+    }
+
     /// Someone's new profile (`k: "m"` from each of their servers, `pf`
     /// from a DM, GEL-278) in every copy of it held here: member rows
     /// (role and join date stay), message and reply authors, DM peers,
     /// group members and friends, with their name style (GEL-82). The
-    /// full card is read again when next opened: its bio, banner and
-    /// pronouns are not in the update. Taking the same update twice
+    /// full card is read again when next opened: its bio, banner
+    /// and pronouns are not in the update. Taking the same update twice
     /// changes nothing.
     pub fn apply_profile(&mut self, profile: &ProfileUpdate) {
         let user = profile.user_id;
+        if let Some(list) = &mut self.friends {
+            for friend in list.friends.iter_mut().filter(|f| f.user.id == user) {
+                friend.status_text.clone_from(&profile.status_text);
+                friend.status_emoji.clone_from(&profile.status_emoji);
+            }
+        }
         for detail in self.server_details.values_mut() {
             for member in detail.members.iter_mut().filter(|m| m.user_id == user) {
                 member.name.clone_from(&profile.name);
                 member.username.clone_from(&profile.username);
                 member.avatar_url.clone_from(&profile.avatar_url);
                 member.status_text.clone_from(&profile.status_text);
+                member.status_emoji.clone_from(&profile.status_emoji);
                 member.accent_color.clone_from(&profile.accent_color);
                 member
                     .avatar_decoration
@@ -1236,6 +1257,8 @@ impl State {
                 }
             }
         }
+        // The list hides the status of someone I block (GEL-279).
+        let blocked = self.blocks_user(user);
         let requests = self.dm_requests.iter_mut().flatten();
         let listed = self.dms.iter_mut().filter_map(|d| match d {
             Conversation::Dm(dm) => Some(dm),
@@ -1253,6 +1276,10 @@ impl State {
                 dm.peer.name.clone_from(&profile.name);
                 dm.peer.avatar_url.clone_from(&profile.avatar_url);
                 dm.peer.style = profile.style;
+                if !dm.peer.deleted && !blocked {
+                    dm.peer.status_text.clone_from(&profile.status_text);
+                    dm.peer.status_emoji.clone_from(&profile.status_emoji);
+                }
             }
         }
         if let Some(list) = &mut self.friends {

@@ -84,6 +84,12 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   their account together with their messages. It goes when the copy itself
   is deleted, for example with the messages of the person who forwarded it.
   Your privacy text should say so.
+- **Status:** a person can show a short status text, one emoji in front
+  of it, or both, and choose when the status ends. The server stores the
+  text, the emoji and the end with the account. When the end passes, nobody
+  sees the status any more, and the server deletes all three within about
+  15 seconds. They also go when the person changes or clears the status, or
+  deletes the account.
 - **Activity:** to find idle members of a voice channel, the apps tell the
   server whether the person has used the device or spoken, only as yes or
   no. In the desktop app, and in browsers with system idle detection on,

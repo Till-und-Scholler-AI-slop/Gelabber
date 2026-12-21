@@ -19,6 +19,8 @@ export type Friend = {
   /** What the friend says of themselves (GEL-285), whatever the presence;
    * absent when they set none, and from servers before v0.28. */
   status_text?: string;
+  /** The emoji before it (GEL-111). */
+  status_emoji?: string | null;
 };
 
 export type FriendRequest = {

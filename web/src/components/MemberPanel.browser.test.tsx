@@ -97,6 +97,56 @@ it("says a member's username on hover (GEL-269)", async () => {
     .toHaveAttribute("title", "Profil von Ada, Inhaber · @ada");
 });
 
+// GEL-111: a row's dot shows the member's own presence, not the group's,
+// and each presence has a shape of its own.
+describe("member list presence dots", () => {
+  const dotOf = (name: string) =>
+    panel()
+      .element()
+      .querySelector<HTMLElement>(
+        `[aria-label^="Profil von ${name}"] .gel-presence-dot`,
+      )!;
+
+  it("shows do not disturb inside Online, and away, offline as such", async () => {
+    applyPresence(SERVER, "Ada", "o");
+    applyPresence(SERVER, "Bob", "d");
+    applyPresence(SERVER, "Cy", "i");
+    await show([member("Ada"), member("Bob"), member("Cy"), member("Dee")], []);
+    await expect
+      .element(page.getByRole("button", { name: "Profil von Dee" }))
+      .toBeVisible();
+    expect(headings()).toEqual(["Online — 2", "Abwesend — 1", "Offline — 1"]);
+    expect(
+      ["Ada", "Bob", "Cy", "Dee"].map((name) => dotOf(name).title),
+    ).toEqual(["Online", "Nicht stören", "Abwesend", "Offline"]);
+    expect(dotOf("Bob")).toHaveClass("gel-presence-d");
+    expect(dotOf("Cy")).toHaveClass("gel-presence-i");
+    expect(dotOf("Dee")).toHaveClass("gel-presence-x");
+  });
+
+  it("draws every presence in a shape of its own; invisible as offline", async () => {
+    applyDefinition(BUILTIN_THEMES[0]!, false, { remember: false });
+    await render(
+      <div>
+        {(["o", "i", "d", "x", "v"] as const).map((status) => (
+          <span
+            key={status}
+            data-status={status}
+            className={`gel-presence-dot gel-presence-${status}`}
+          />
+        ))}
+      </div>,
+    );
+    const shape = (status: string) =>
+      getComputedStyle(document.querySelector(`[data-status="${status}"]`)!)
+        .backgroundImage;
+    const shapes = ["o", "i", "d", "x"].map(shape);
+    expect(new Set(shapes).size).toBe(4);
+    expect(shape("o")).toBe("none");
+    expect(shape("v")).toBe(shape("x"));
+  });
+});
+
 describe("member list roles", () => {
   it("lists online members under their highest role shown apart, by rank", async () => {
     for (const [id, status] of [

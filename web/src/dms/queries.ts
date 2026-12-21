@@ -172,7 +172,8 @@ export function countRequestSend(
 }
 
 /** The DM with `profile`'s person, in the list and opened, shows their
- * name and picture (GEL-278). */
+ * name and picture (GEL-278), and in a 1:1 DM they are not blocked in
+ * their status (GEL-111), gone once it ended. */
 export function applyPeerProfile(
   client: QueryClient,
   userId: string,
@@ -195,7 +196,16 @@ export function applyPeerProfile(
       : person;
   const patched = (dm: Conversation): Conversation =>
     dm.kind === "dm"
-      ? { ...dm, peer: named(dm.peer) }
+      ? {
+          ...dm,
+          peer: dm.blocked
+            ? named(dm.peer)
+            : {
+                ...named(dm.peer),
+                status_text: profile.status_text ?? undefined,
+                status_emoji: profile.status_emoji,
+              },
+        }
       : { ...dm, members: dm.members.map(named) };
   const list = dmKeys.list(userId, generation);
   const rows = client.getQueryData<Conversation[]>(list);

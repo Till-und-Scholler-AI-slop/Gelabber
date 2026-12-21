@@ -132,6 +132,7 @@ export type Channel = {
 export type Member = Pick<
   ProfileCard,
   | "status_text"
+  | "status_emoji"
   | "accent_color"
   | "avatar_decoration"
   | "name_font"

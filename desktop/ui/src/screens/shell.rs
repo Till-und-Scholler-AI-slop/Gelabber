@@ -33,6 +33,7 @@ mod rail;
 pub(crate) mod row_menu;
 pub(crate) mod server_profile;
 mod state;
+pub(crate) mod status_editor;
 #[cfg(test)]
 mod tests_groups;
 #[cfg(test)]

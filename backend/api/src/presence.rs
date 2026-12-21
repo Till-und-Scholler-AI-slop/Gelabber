@@ -14,7 +14,8 @@
 //!
 //! A mode that runs out is automatic again at once for every reader (the
 //! record is read with its end, the Redis copy expires with it); the sweep
-//! here then clears the record and announces it.
+//! here then clears the record and announces it. The same worker clears
+//! status texts whose end passed (GEL-111, `profile::sweep_statuses`).
 
 use std::time::Duration;
 
@@ -46,8 +47,9 @@ macro_rules! dnd_active {
 /// How often modes that ran out are cleared and announced.
 pub(crate) const SWEEP_EVERY: Duration = Duration::from_secs(15);
 
-/// Modes cleared per sweep step; the next step takes the rest.
-const SWEEP_BATCH: i64 = 200;
+/// Modes, and statuses (`profile::sweep_statuses`), cleared per sweep step;
+/// the next step takes the rest.
+pub(crate) const SWEEP_BATCH: i64 = 200;
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/api/me/presence", get(get_mode).put(put_mode))
@@ -318,21 +320,31 @@ pub fn start(state: AppState) {
             if state.db.is_closed() {
                 break;
             }
-            loop {
-                match sweep(&state).await {
-                    Ok(n) if n as i64 >= SWEEP_BATCH => continue,
-                    Ok(_) => {
-                        state.worker_passes.finished(Worker::PresenceModes);
-                        break;
-                    }
-                    Err(error) => {
-                        tracing::warn!(error = error.code(), "presence mode sweep failed");
-                        break;
-                    }
-                }
+            let modes = drain(&state, sweep, "presence mode").await;
+            let statuses = drain(&state, crate::profile::sweep_statuses, "status").await;
+            if modes && statuses {
+                state.worker_passes.finished(Worker::PresenceModes);
             }
         }
     });
+}
+
+/// Runs `sweep` until a step leaves less than a batch; `false` when one
+/// failed.
+async fn drain<'a, F>(state: &'a AppState, sweep: impl Fn(&'a AppState) -> F, what: &str) -> bool
+where
+    F: std::future::Future<Output = Result<usize, ApiError>>,
+{
+    loop {
+        match sweep(state).await {
+            Ok(n) if n as i64 >= SWEEP_BATCH => continue,
+            Ok(_) => return true,
+            Err(error) => {
+                tracing::warn!(error = error.code(), "{what} sweep failed");
+                return false;
+            }
+        }
+    }
 }
 
 #[cfg(test)]

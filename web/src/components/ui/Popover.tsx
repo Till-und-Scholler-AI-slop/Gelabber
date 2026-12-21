@@ -168,6 +168,10 @@ function AnchoredPopover({
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      // A dialog opened from the panel, such as the status's emoji picker,
+      // closes on its own Esc and leaves the panel open.
+      const dialog = (event.target as Element).closest?.("dialog");
+      if (dialog && element.contains(dialog)) return;
       // Handled here: an enclosing dialog must not close on the same Esc.
       event.preventDefault();
       event.stopPropagation();

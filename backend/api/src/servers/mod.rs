@@ -440,8 +440,10 @@ fn visible_to(
 /// The member list's columns, for every member of server `$1`.
 macro_rules! member_rows {
     () => {
-        "SELECT m.user_id, u.name, u.username, u.avatar_url, m.nickname, m.joined_at, \
-             u.status_text, u.accent_color, \
+        concat!(
+            "SELECT m.user_id, u.name, u.username, u.avatar_url, m.nickname, m.joined_at, ",
+            $crate::status_columns!(),
+            ", u.accent_color, \
              u.avatar_decoration, u.name_font, u.name_color, \
              ARRAY(SELECT mr.role_id FROM server_member_roles mr \
                      JOIN server_roles r ON r.id = mr.role_id \
@@ -453,6 +455,7 @@ macro_rules! member_rows {
              u.deactivated_at IS NOT NULL AS deactivated \
          FROM server_members m JOIN users u ON u.id = m.user_id \
          WHERE m.server_id = $1"
+        )
     };
 }
 

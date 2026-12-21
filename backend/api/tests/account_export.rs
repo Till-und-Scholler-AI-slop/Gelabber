@@ -198,6 +198,19 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     Authenticator::turn_on(&mut ada, PASSWORD).await;
     let mut bob = signed_up(&state, "bob@example.com", "Bob").await;
     let ada_id = uuid(ada.user_id());
+    // A status with its emoji and end (GEL-111).
+    let status_until = DateTime::from_timestamp(Utc::now().timestamp() + 3600, 0).unwrap();
+    let res = ada
+        .send(
+            Method::PATCH,
+            "/api/me",
+            Some(json!({
+                "status_text": "Im Zug", "status_emoji": "🚆",
+                "status_until": status_until.to_rfc3339(),
+            })),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
     sqlx::query(
         "INSERT INTO user_passkeys (id, user_id, credential_id, name, credential) \
          VALUES (gen_random_uuid(), $1, '\\x01', 'MacBook', '{\"cred\": \"secret\"}')",
@@ -460,6 +473,10 @@ async fn the_archive_holds_what_the_person_wrote_and_nothing_of_others(pool: PgP
     assert_eq!(account["message_requests"], false, "{account}");
     assert_eq!(account["friend_requests_from"], "code", "{account}");
     assert_eq!(account["typing_style"], "dots");
+    assert_eq!(account["status_text"], "Im Zug", "{account}");
+    assert_eq!(account["status_emoji"], "🚆", "{account}");
+    let until: DateTime<Utc> = account["status_until"].as_str().unwrap().parse().unwrap();
+    assert_eq!(until, status_until);
     assert_eq!(account["servers"].as_array().unwrap().len(), 1);
     assert_eq!(account["servers"][0]["id"], server_id.as_str());
     assert_eq!(account["servers"][0]["owner"], false);

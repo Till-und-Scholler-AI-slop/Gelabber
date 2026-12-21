@@ -26,6 +26,7 @@ use crate::screens::chat::content::{self, ContentAction, Laid};
 use crate::screens::chat::emoji::{self, PickerEvent};
 use crate::screens::chat::emoji_usage;
 use crate::screens::chat::own_emoji::OwnEmoji;
+use crate::screens::shell::status_editor::{StatusDraft, StatusEditor};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, control, corner, hex, mix};
 use crate::username;
@@ -80,7 +81,9 @@ pub struct CardPerson {
     pub banner_color: Option<String>,
     pub accent_color: Option<String>,
     pub pronouns: Option<String>,
-    pub status_text: Option<String>,
+    /// The status line, its emoji in front (GEL-111,
+    /// [`gelabber_client::status_line`]).
+    pub status: Option<String>,
     pub bio: Option<String>,
     pub avatar_decoration: Option<String>,
     /// Deactivated by its owner (GEL-287): said in place of the presence.
@@ -205,7 +208,7 @@ pub fn lay_card<'a>(
         h = top + b.height();
         lines.push((b, top));
     }
-    let status = nonempty(&person.status_text)
+    let status = nonempty(&person.status)
         .map(|t| Block::wrapped(ui, &t, STATUS, c.text, inner_w - 3.0 - 20.0));
     // A profile is no server: spoilers show at once only for "always".
     let spoilers_shown = super::prefs::get(ui.ctx()).spoilers.shown(false);
@@ -500,7 +503,8 @@ struct Form {
     avatar_url: String,
     bio: String,
     pronouns: String,
-    status_text: String,
+    /// The status with its emoji and end (GEL-111).
+    status: StatusDraft,
     accent_color: String,
     banner_color: String,
     avatar_decoration: String,
@@ -516,12 +520,46 @@ impl Form {
             avatar_url: u.avatar_url.clone().unwrap_or_default(),
             bio: u.bio.clone().unwrap_or_default(),
             pronouns: u.pronouns.clone().unwrap_or_default(),
-            status_text: u.status_text.clone().unwrap_or_default(),
+            status: StatusDraft::of(u),
             accent_color: u.accent_color.clone().unwrap_or_default(),
             banner_color: u.banner_color.clone().unwrap_or_default(),
             avatar_decoration: u.avatar_decoration.clone().unwrap_or_default(),
             style: u.style,
         }
+    }
+
+    /// Takes over what the account changed from `loaded`, as last shown, to
+    /// `saved`, in every field not edited here: a change made elsewhere or
+    /// the end of the status is no edit to save (GEL-111).
+    fn follow(&mut self, loaded: &Self, saved: &Self) {
+        fn field<T: PartialEq + Clone>(shown: &mut T, loaded: &T, saved: &T) {
+            if shown == loaded {
+                shown.clone_from(saved);
+            }
+        }
+        field(&mut self.name, &loaded.name, &saved.name);
+        field(&mut self.username, &loaded.username, &saved.username);
+        field(&mut self.avatar_url, &loaded.avatar_url, &saved.avatar_url);
+        field(&mut self.bio, &loaded.bio, &saved.bio);
+        field(&mut self.pronouns, &loaded.pronouns, &saved.pronouns);
+        self.status
+            .follow(&loaded.status, &saved.status, chrono::Local::now());
+        field(
+            &mut self.accent_color,
+            &loaded.accent_color,
+            &saved.accent_color,
+        );
+        field(
+            &mut self.banner_color,
+            &loaded.banner_color,
+            &saved.banner_color,
+        );
+        field(
+            &mut self.avatar_decoration,
+            &loaded.avatar_decoration,
+            &saved.avatar_decoration,
+        );
+        field(&mut self.style, &loaded.style, &saved.style);
     }
 
     /// `profilePatch`: only the fields that differ, normalised. An
@@ -533,13 +571,12 @@ impl Form {
             |v: String, old: &Option<String>| (v != old.clone().unwrap_or_default()).then_some(v);
         let name = self.name.trim().to_owned();
         let username = username::normalise(&self.username);
-        ProfilePatch {
+        let mut patch = ProfilePatch {
             name: (name != saved.name).then_some(name),
             username: (username != saved.username).then_some(username),
             avatar_url: differ(self.avatar_url.trim().to_owned(), &saved.avatar_url),
             bio: differ(norm(&self.bio), &saved.bio),
             pronouns: differ(norm(&self.pronouns), &saved.pronouns),
-            status_text: differ(norm(&self.status_text), &saved.status_text),
             accent_color: differ(lower(&self.accent_color), &saved.accent_color),
             banner_color: differ(lower(&self.banner_color), &saved.banner_color),
             avatar_decoration: differ(norm(&self.avatar_decoration), &saved.avatar_decoration),
@@ -549,7 +586,9 @@ impl Form {
             name_color: (self.style.name_color != saved.style.name_color)
                 .then(|| self.style.name_color.map_or("", RoleColor::name).to_owned()),
             ..ProfilePatch::default()
-        }
+        };
+        self.status.apply(saved, chrono::Local::now(), &mut patch);
+        patch
     }
 
     fn validate(&self, bio_max: usize) -> Vec<(&'static str, String)> {
@@ -575,7 +614,7 @@ impl Form {
             ("pronouns", text(&self.pronouns, PRONOUNS_MAX, false)),
             (
                 "status_text",
-                text(&self.status_text, STATUS_TEXT_MAX, false),
+                text(&self.status.text, STATUS_TEXT_MAX, false),
             ),
             ("accent_color", color_code(&self.accent_color)),
             ("banner_color", color_code(&self.banner_color)),
@@ -658,6 +697,8 @@ impl Image {
 #[derive(Default)]
 pub struct CardState {
     form: Option<Form>,
+    /// The saved account as the form last showed it ([`Form::follow`]).
+    loaded: Option<Form>,
     /// Read by the navigation guard.
     pub dirty: bool,
     saved: bool,
@@ -835,6 +876,11 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         .client
         .with_state(|st| st.recent_avatars.clone())
         .unwrap_or_default();
+    let saved_form = Form::of(&user);
+    if let Some(loaded) = &s.loaded {
+        form.follow(loaded, &saved_form);
+    }
+    s.loaded = Some(saved_form);
     let patch = form.patch(&user);
     let dirty = !is_empty_patch(&patch);
     let bio_max = bio_max(app.client.http().server_version().as_deref());
@@ -1253,15 +1299,18 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         }
         save_clicked |= pronouns.submitted;
         ui.add_space(20.0);
-        let status = TextField::new("status_text", &mut form.status_text)
-            .label(texts::card_status())
-            .char_limit(STATUS_TEXT_MAX)
-            .error(s.errors.field("status_text"))
+        // The status is one unit: an error of its emoji or end shows here.
+        const STATUS_FIELDS: [&str; 3] = ["status_text", "status_emoji", "status_until"];
+        let error = STATUS_FIELDS.iter().find_map(|f| s.errors.field(f));
+        let status = StatusEditor::new("status_text", texts::card_status(), user.status_extras())
             .hint(Some(texts::card_status_hint()))
-            .show(ui);
-        if status.response.changed() {
+            .error(error)
+            .show(ui, user.id, app.images, &mut form.status);
+        if status.changed {
             s.saved = false;
-            s.errors.clear_field("status_text");
+            for field in STATUS_FIELDS {
+                s.errors.clear_field(field);
+            }
         }
         save_clicked |= status.submitted;
         ui.add_space(20.0);
@@ -1428,7 +1477,10 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         banner_color: Some(form.banner_color.clone()).filter(|v| !v.is_empty()),
         accent_color: Some(form.accent_color.clone()).filter(|v| !v.is_empty()),
         pronouns: Some(form.pronouns.clone()),
-        status_text: Some(form.status_text.clone()),
+        status: gelabber_client::status_line(
+            user.status_extras().then_some(form.status.emoji.as_str()),
+            Some(form.status.text.as_str()),
+        ),
         bio: Some(form.bio.clone()),
         avatar_decoration: Some(form.avatar_decoration.clone()).filter(|v| !v.is_empty()),
         deactivated: false,
@@ -2023,13 +2075,25 @@ mod tests {
     /// The PATCHes the page sent, and the API answering them as Lena with
     /// `start` applied; each one is applied on top.
     fn profile_api(start: serde_json::Value) -> (FakeApi, Arc<Mutex<Vec<serde_json::Value>>>) {
+        let (route, patches) = profile_route(start);
+        (FakeApi::start(true, route), patches)
+    }
+
+    /// The answers of [`profile_api`], and the PATCHes it got.
+    #[allow(clippy::type_complexity)]
+    fn profile_route(
+        start: serde_json::Value,
+    ) -> (
+        impl Fn(&str, &str, &str) -> Option<Reply> + Send + Sync + 'static,
+        Arc<Mutex<Vec<serde_json::Value>>>,
+    ) {
         let patches: Arc<Mutex<Vec<serde_json::Value>>> = Arc::default();
         let user = Arc::new(Mutex::new(lena()));
         for (key, value) in start.as_object().expect("fields") {
             user.lock()[key] = value.clone();
         }
         let kept = patches.clone();
-        let api = FakeApi::start(true, move |method, path, body| match (method, path) {
+        let route = move |method: &str, path: &str, body: &str| match (method, path) {
             ("GET", "/auth/session") => Some(Reply::json(serde_json::json!({
                 "user": user.lock().clone(), "csrf_token": "csrf", "operator": false
             }))),
@@ -2047,8 +2111,8 @@ mod tests {
                 Some(Reply::json(current.clone()))
             }
             _ => None,
-        });
-        (api, patches)
+        };
+        (route, patches)
     }
 
     /// A card with `bio` as "About me", 320 wide at (10, 10), as the
@@ -2593,6 +2657,99 @@ mod tests {
         assert_eq!(value(&harness, AVATAR_LINK), "");
         assert_eq!(path(&mut harness), "/settings/profile");
         assert!(patches.lock().is_empty(), "nothing was saved");
+    }
+
+    /// GEL-111: the status goes as one unit with its emoji (none here) and
+    /// the end picked under "Löschen nach", an hour from now.
+    #[test]
+    fn the_status_saves_with_the_end_picked() {
+        use egui::accesskit::Role;
+        let _config = TempConfig::new("profile-status-end");
+        let (api, patches) = profile_api(serde_json::json!({"status_until": null}));
+        let mut harness = launcher(&api, "/settings/profile");
+        wait_for(&mut harness, "the page", |h| {
+            h.query_by_label("Statustext").is_some()
+        });
+        harness.get_by_role_and_label(Role::Button, "Status-Emoji wählen");
+        type_into(&mut harness, "Statustext", "Im Zug");
+        harness
+            .get_by_role_and_label(Role::ComboBox, "Löschen nach")
+            .scroll_to_me();
+        crate::app::testkit::wait_until_idle(&mut harness);
+        crate::app::testkit::click_role(&mut harness, Role::ComboBox, "Löschen nach");
+        crate::app::testkit::click_role(&mut harness, Role::ListBoxOption, "1 Stunde");
+        click(&mut harness, "Speichern");
+        let before = chrono::Utc::now();
+        wait_for_text(&mut harness, "Gespeichert.");
+        let after = chrono::Utc::now();
+        let sent = patches.lock()[0].clone();
+        assert_eq!(sent["status_text"], "Im Zug");
+        assert_eq!(sent["status_emoji"], "");
+        let until: chrono::DateTime<chrono::Utc> =
+            serde_json::from_value(sent["status_until"].clone()).expect("an end");
+        let hour = chrono::Duration::hours(1);
+        assert!(
+            until >= before - chrono::Duration::seconds(5) + hour && until <= after + hour,
+            "{until}"
+        );
+    }
+
+    /// GEL-111: a status that ends while the page is open is no edit: no
+    /// save bar comes up, and saving the pronouns sends the pronouns alone.
+    #[test]
+    fn a_status_that_ends_while_the_page_is_open_is_not_sent() {
+        let _config = TempConfig::new("profile-status-ends");
+        let until = chrono::Utc::now() + chrono::Duration::hours(30);
+        let (route, patches) = profile_route(serde_json::json!({
+            "status_text": "Im Zug", "status_emoji": "🚆", "status_until": until,
+        }));
+        let api = FakeApi::with_gateway(true, route);
+        let mut harness = launcher(&api, "/settings/profile");
+        wait_for(&mut harness, "the status", |h| {
+            h.query_by_label("Statustext").is_some() && value(h, "Statustext") == "Im Zug"
+        });
+        let me = lena();
+        api.gateway
+            .push(serde_json::json!({"op": "pf", "u": null, "p": {
+                "user_id": me["id"], "name": "Lena", "username": "lena", "avatar_url": null,
+                "status_text": null, "status_emoji": null, "accent_color": null,
+                "avatar_decoration": null
+            }}));
+        wait_for(&mut harness, "the ended status to go", |h| {
+            value(h, "Statustext").is_empty()
+        });
+        assert!(harness.query_by_label("Speichern").is_none(), "no save bar");
+        type_into(&mut harness, "Pronomen", "sie/ihr");
+        wait_for(&mut harness, "the save bar", |h| {
+            h.query_by_label("Speichern").is_some()
+        });
+        click(&mut harness, "Speichern");
+        wait_for_text(&mut harness, "Gespeichert.");
+        assert_eq!(
+            *patches.lock(),
+            vec![serde_json::json!({"pronouns": "sie/ihr"})]
+        );
+    }
+
+    /// GEL-111: from a v0.28 server (no `status_until`) the page shows no
+    /// emoji button and no end, and sends the text alone (remove in v0.30).
+    #[test]
+    fn a_v028_server_gets_the_status_text_alone() {
+        let _config = TempConfig::new("profile-status-v028");
+        let (api, patches) = profile_api(serde_json::json!({}));
+        let mut harness = launcher(&api, "/settings/profile");
+        wait_for(&mut harness, "the page", |h| {
+            h.query_by_label("Statustext").is_some()
+        });
+        assert!(harness.query_by_label("Status-Emoji wählen").is_none());
+        assert!(harness.query_by_label("Löschen nach").is_none());
+        type_into(&mut harness, "Statustext", "Im Zug");
+        click(&mut harness, "Speichern");
+        wait_for_text(&mut harness, "Gespeichert.");
+        assert_eq!(
+            *patches.lock(),
+            vec![serde_json::json!({"status_text": "Im Zug"})]
+        );
     }
 
     /// GEL-269: the username goes along only when it changed, as the server

@@ -12,6 +12,54 @@ use crate::operator::measure::Measure;
 
 use super::{username, validate};
 
+/// SQL: the status of user `u` has not ended (GEL-111). An ended status
+/// reads as unset everywhere at once; the presence worker's sweep
+/// (`crate::profile::sweep_statuses`) clears it later and announces that.
+#[macro_export]
+macro_rules! status_live {
+    () => {
+        "(u.status_until IS NULL OR u.status_until > now())"
+    };
+}
+
+/// SQL: `status_text` and `status_emoji` of user `u`, both NULL once the
+/// status ended ([`status_live!`]). Every query that reads them selects
+/// them through this, the columns named with `$prefix` if one is given.
+#[macro_export]
+macro_rules! status_columns {
+    () => {
+        $crate::status_columns!("")
+    };
+    ($prefix:literal) => {
+        concat!(
+            "CASE WHEN ",
+            $crate::status_live!(),
+            " THEN u.status_text END AS ",
+            $prefix,
+            "status_text, CASE WHEN ",
+            $crate::status_live!(),
+            " THEN u.status_emoji END AS ",
+            $prefix,
+            "status_emoji"
+        )
+    };
+}
+
+/// SQL: the columns of [`User`] for user `u`.
+#[macro_export]
+macro_rules! user_columns {
+    () => {
+        concat!(
+            "u.id, u.email, u.name, u.username, u.username_chosen, u.avatar_url, u.created_at, \
+             u.bio, u.pronouns, ",
+            $crate::status_columns!(),
+            ", u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, u.name_font, \
+             u.name_color, u.locale, \
+             CASE WHEN u.status_until > now() THEN u.status_until END AS status_until"
+        )
+    };
+}
+
 /// What the API returns about an account. Never carries the password hash.
 #[derive(Debug, Clone, Serialize, FromRow, PartialEq, Eq)]
 pub struct User {
@@ -27,6 +75,10 @@ pub struct User {
     #[sqlx(flatten)]
     #[serde(flatten)]
     pub card: ProfileCard,
+    /// When the status ends (GEL-111); `None` when it never does or there
+    /// is none. Private to the account: others only see the status while
+    /// it lasts.
+    pub status_until: Option<DateTime<Utc>>,
     /// The account's language (migration 0030). Private to the account:
     /// [`PublicProfile`] and member lists do not carry it.
     pub locale: Locale,
@@ -39,6 +91,8 @@ pub struct ProfileCard {
     pub bio: Option<String>,
     pub pronouns: Option<String>,
     pub status_text: Option<String>,
+    /// One standard Unicode emoji in front of the status text (GEL-111).
+    pub status_emoji: Option<String>,
     /// `#rrggbb`, lower-case.
     pub accent_color: Option<String>,
     /// `#rrggbb`, lower-case; shown when there is no banner image.
@@ -54,9 +108,8 @@ pub struct ProfileCard {
 
 impl ProfileCard {
     /// The card as someone its owner blocks reads it (GEL-316): without
-    /// the about text, pronouns, status text, banner and colours. The
-    /// avatar decoration and the name style stay, like the name and the
-    /// picture.
+    /// the about text, pronouns, status, banner and colours. The avatar
+    /// decoration and the name style stay, like the name and the picture.
     pub fn reduced(self) -> Self {
         Self {
             avatar_decoration: self.avatar_decoration,
@@ -87,6 +140,7 @@ pub struct ProfileSummary {
     pub username: String,
     pub avatar_url: Option<String>,
     pub status_text: Option<String>,
+    pub status_emoji: Option<String>,
     pub accent_color: Option<String>,
     pub avatar_decoration: Option<String>,
     #[sqlx(flatten)]
@@ -100,6 +154,7 @@ impl ProfileSummary {
     pub fn reduced(self) -> Self {
         Self {
             status_text: None,
+            status_emoji: None,
             accent_color: None,
             ..self
         }
@@ -114,6 +169,7 @@ impl From<&User> for ProfileSummary {
             username: user.username.clone(),
             avatar_url: user.avatar_url.clone(),
             status_text: user.card.status_text.clone(),
+            status_emoji: user.card.status_emoji.clone(),
             accent_color: user.card.accent_color.clone(),
             avatar_decoration: user.card.avatar_decoration.clone(),
             name_style: user.card.name_style.clone(),
@@ -173,8 +229,9 @@ pub async fn public_profile(
         blocks_viewer: bool,
     }
     let row = sqlx::query_as::<_, Row>(concat!(
-        "SELECT u.id, u.name, u.username, u.avatar_url, u.created_at, u.bio, u.pronouns, \
-                u.status_text, u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, u.name_font, u.name_color, \
+        "SELECT u.id, u.name, u.username, u.avatar_url, u.created_at, u.bio, u.pronouns, ",
+        crate::status_columns!(),
+        ", u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, u.name_font, u.name_color, \
                 u.deactivated_at IS NOT NULL AS deactivated, \
                 EXISTS (SELECT 1 FROM user_blocks b \
                         WHERE b.blocker_id = u.id AND b.blocked_id = $1) AS blocks_viewer \
@@ -267,12 +324,12 @@ pub async fn insert_in(
     locale: Locale,
 ) -> Result<User, ApiError> {
     username::claim(conn, username, None).await?;
-    sqlx::query_as::<_, User>(
-        "INSERT INTO users (email, name, password_hash, locale, username, username_chosen) \
+    sqlx::query_as::<_, User>(concat!(
+        "INSERT INTO users AS u (email, name, password_hash, locale, username, username_chosen) \
          VALUES ($1, $2, $3, $4, $5, true) \
-         RETURNING id, email, name, username, username_chosen, avatar_url, created_at, bio, pronouns, status_text, \
-             accent_color, banner_color, banner_url, avatar_decoration, name_font, name_color, locale",
-    )
+         RETURNING ",
+        crate::user_columns!()
+    ))
     .bind(email)
     .bind(name)
     .bind(password_hash)
@@ -295,13 +352,13 @@ pub async fn insert_oidc(
     locale: Locale,
 ) -> Result<User, ApiError> {
     username::claim(conn, username, None).await?;
-    sqlx::query_as::<_, User>(
-        "INSERT INTO users (email, name, password_hash, email_verified_at, \
+    sqlx::query_as::<_, User>(concat!(
+        "INSERT INTO users AS u (email, name, password_hash, email_verified_at, \
              registration_pending, locale, username, username_chosen) \
          VALUES ($1, $2, NULL, now(), false, $3, $4, true) \
-         RETURNING id, email, name, username, username_chosen, avatar_url, created_at, bio, pronouns, status_text, \
-             accent_color, banner_color, banner_url, avatar_decoration, name_font, name_color, locale",
-    )
+         RETURNING ",
+        crate::user_columns!()
+    ))
     .bind(email)
     .bind(name)
     .bind(locale)
@@ -556,12 +613,11 @@ pub async fn set_email(
 
 /// `None` for an unknown id and for an account under deletion.
 pub async fn by_id(db: &PgPool, id: Uuid) -> Result<Option<User>, ApiError> {
-    Ok(sqlx::query_as::<_, User>(
-        "SELECT id, email, name, username, username_chosen, avatar_url, created_at, bio, \
-             pronouns, status_text, accent_color, banner_color, banner_url, avatar_decoration, name_font, name_color, \
-             locale \
-         FROM users WHERE id = $1 AND deleted_at IS NULL",
-    )
+    Ok(sqlx::query_as::<_, User>(concat!(
+        "SELECT ",
+        crate::user_columns!(),
+        " FROM users u WHERE u.id = $1 AND u.deleted_at IS NULL"
+    ))
     .bind(id)
     .fetch_optional(db)
     .await?)
@@ -579,13 +635,23 @@ pub struct ProfilePatch {
     pub avatar_url: Option<Option<String>>,
     pub bio: Option<Option<String>>,
     pub pronouns: Option<Option<String>>,
-    pub status_text: Option<Option<String>>,
+    /// Replaces text, emoji and end together (GEL-111).
+    pub status: Option<Status>,
     pub accent_color: Option<Option<String>>,
     pub banner_color: Option<Option<String>>,
     pub banner_url: Option<Option<String>>,
     pub avatar_decoration: Option<Option<String>>,
     pub name_font: Option<Option<String>>,
     pub name_color: Option<Option<String>>,
+}
+
+/// The status as one unit (GEL-111): its text, its emoji and when it ends.
+/// [`validate::status`] makes one; without text and emoji it has no end.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Status {
+    pub text: Option<String>,
+    pub emoji: Option<String>,
+    pub until: Option<DateTime<Utc>>,
 }
 
 /// The updated row and the uploads this update really replaced.
@@ -611,7 +677,6 @@ pub async fn update_profile(
         &patch.avatar_url,
         &patch.bio,
         &patch.pronouns,
-        &patch.status_text,
         &patch.accent_color,
         &patch.banner_color,
         &patch.banner_url,
@@ -619,32 +684,39 @@ pub async fn update_profile(
         &patch.name_font,
         &patch.name_color,
     ];
-    let mut query = sqlx::query_as::<_, ProfileUpdate>(
+    let mut query = sqlx::query_as::<_, ProfileUpdate>(concat!(
         "UPDATE users u \
          SET name = COALESCE($2, u.name), \
              avatar_url = CASE WHEN $3 THEN $4 ELSE u.avatar_url END, \
              bio = CASE WHEN $5 THEN $6 ELSE u.bio END, \
              pronouns = CASE WHEN $7 THEN $8 ELSE u.pronouns END, \
-             status_text = CASE WHEN $9 THEN $10 ELSE u.status_text END, \
-             accent_color = CASE WHEN $11 THEN $12 ELSE u.accent_color END, \
-             banner_color = CASE WHEN $13 THEN $14 ELSE u.banner_color END, \
-             banner_url = CASE WHEN $15 THEN $16 ELSE u.banner_url END, \
-             avatar_decoration = CASE WHEN $17 THEN $18 ELSE u.avatar_decoration END, \
-             name_font = CASE WHEN $19 THEN $20 ELSE u.name_font END, \
-             name_color = CASE WHEN $21 THEN $22 ELSE u.name_color END, \
+             accent_color = CASE WHEN $9 THEN $10 ELSE u.accent_color END, \
+             banner_color = CASE WHEN $11 THEN $12 ELSE u.banner_color END, \
+             banner_url = CASE WHEN $13 THEN $14 ELSE u.banner_url END, \
+             avatar_decoration = CASE WHEN $15 THEN $16 ELSE u.avatar_decoration END, \
+             name_font = CASE WHEN $17 THEN $18 ELSE u.name_font END, \
+             name_color = CASE WHEN $19 THEN $20 ELSE u.name_color END, \
+             status_text = CASE WHEN $21 THEN $22 ELSE u.status_text END, \
+             status_emoji = CASE WHEN $21 THEN $23 ELSE u.status_emoji END, \
+             status_until = CASE WHEN $21 THEN $24 ELSE u.status_until END, \
              updated_at = now() \
          FROM (SELECT id, avatar_url, banner_url FROM users WHERE id = $1 FOR NO KEY UPDATE) prev \
          WHERE u.id = prev.id \
-         RETURNING u.id, u.email, u.name, u.username, u.username_chosen, u.avatar_url, \
-             u.created_at, u.bio, u.pronouns, \
-             u.status_text, u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, u.name_font, u.name_color, \
-             u.locale, prev.avatar_url AS previous_avatar_url, prev.banner_url AS previous_banner_url",
-    )
+         RETURNING ",
+        crate::user_columns!(),
+        ", prev.avatar_url AS previous_avatar_url, prev.banner_url AS previous_banner_url"
+    ))
     .bind(id)
     .bind(patch.name.as_deref());
     for field in optional {
         query = query.bind(field.is_some()).bind(field.clone().flatten());
     }
+    let status = patch.status.clone().unwrap_or_default();
+    query = query
+        .bind(patch.status.is_some())
+        .bind(status.text)
+        .bind(status.emoji)
+        .bind(status.until);
     Ok(query.fetch_optional(db).await?)
 }
 

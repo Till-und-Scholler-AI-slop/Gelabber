@@ -51,6 +51,7 @@ import { nameStyle } from "../people/nameStyle.ts";
 import { ActiveCalls } from "./ActiveCalls.tsx";
 import { friendLinkPath, type FriendCode } from "./code.ts";
 import { FriendCodeCard } from "./FriendCodeCard.tsx";
+import { statusLine } from "../profile/status.ts";
 import { defaultTab, friendsShown } from "./list.ts";
 import {
   confirmRemoveFriend,
@@ -317,10 +318,10 @@ function FriendRow({
                 : t("status.idle")}
           </>
         ) : null}
-        {friend.status_text ? (
+        {statusLine(friend) ? (
           <>
             {" · "}
-            {friend.status_text}
+            {statusLine(friend)}
           </>
         ) : null}
         {place ? (

@@ -2541,6 +2541,20 @@
       ]
     },
     {
+      "name": "member-list-presence",
+      "path": "/s/{home}",
+      "user": "lena",
+      "call": "Sofa tom:online,mira:online:dnd,jonas:online:away"
+    },
+    {
+      "name": "friend-list-presence",
+      "path": "/d/friends",
+      "user": "lena",
+      "before": "friends lena tom,mira,jonas,ada",
+      "call": "Sofa tom:online,mira:online:dnd,jonas:online:away",
+      "actions": [{ "clicktext": "Alle" }, { "wait": 300 }]
+    },
+    {
       "name": "voice-focus-en",
       "path": "/s/{home}/c/{Sofa}",
       "user": "lena",

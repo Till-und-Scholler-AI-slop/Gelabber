@@ -88,6 +88,8 @@ pub struct Friend {
     /// The friend's own status text (`PATCH /api/me`); absent when unset.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status_text: Option<String>,
+    /// The emoji in front of it (GEL-111); `null` when unset.
+    pub status_emoji: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -111,6 +113,8 @@ struct Row {
     /// Selected for friends only; requests leave it out.
     #[sqlx(default)]
     status_text: Option<String>,
+    #[sqlx(default)]
+    status_emoji: Option<String>,
 }
 
 impl From<&User> for Person {
@@ -130,14 +134,15 @@ async fn list(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
 ) -> Result<Json<FriendList>, ApiError> {
-    let friends = sqlx::query_as::<_, Row>(
-        "SELECT u.id, u.name, u.username, u.avatar_url, u.name_font, u.name_color, \
-                u.status_text, f.created_at AS at \
+    let friends = sqlx::query_as::<_, Row>(concat!(
+        "SELECT u.id, u.name, u.username, u.avatar_url, u.name_font, u.name_color, ",
+        crate::status_columns!(),
+        ", f.created_at AS at \
          FROM friendships f \
          JOIN users u ON u.id = CASE WHEN f.user_low = $1 THEN f.user_high ELSE f.user_low END \
          WHERE (f.user_low = $1 OR f.user_high = $1) AND u.deleted_at IS NULL \
-         ORDER BY lower(u.name), u.id",
-    )
+         ORDER BY lower(u.name), u.id"
+    ))
     .bind(user.id)
     .fetch_all(&state.db)
     .await?;
@@ -184,6 +189,7 @@ async fn list(
                 user: row.user,
                 since: row.at,
                 status_text: row.status_text,
+                status_emoji: row.status_emoji,
             })
             .collect(),
         incoming: requests(incoming),

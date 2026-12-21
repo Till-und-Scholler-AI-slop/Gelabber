@@ -89,20 +89,28 @@ describe("profile card rules (mirror of backend/api/src/auth/validate.rs)", () =
       accent_color: "#00aa88",
       avatar_decoration: "ring" as const,
     };
-    const form = cardFormOf(saved);
-    expect(profileCardPatch(form, saved)).toEqual({});
+    const now = new Date(2026, 11, 21, 15, 0);
+    const form = cardFormOf(saved, now);
+    expect(profileCardPatch(form, saved, now)).toEqual({});
     expect(
       profileCardPatch(
         {
           ...form,
           pronouns: " sie/ihr ",
           accent_color: "#00AA88",
-          status_text: " Da ",
+          status: { ...form.status, text: " Da " },
           avatar_decoration: "",
         },
         saved,
+        now,
       ),
-    ).toEqual({ status_text: "Da", avatar_decoration: "" });
+    ).toEqual({
+      // The status is sent whole, ending today by default (GEL-111).
+      status_text: "Da",
+      status_emoji: "",
+      status_until: new Date(2026, 11, 22).toISOString(),
+      avatar_decoration: "",
+    });
     expect(profileCardPatch({ ...form, bio: "" }, saved)).toEqual({ bio: "" });
   });
 

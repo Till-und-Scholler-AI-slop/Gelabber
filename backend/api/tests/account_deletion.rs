@@ -759,8 +759,10 @@ async fn the_peer_keeps_a_dm_with_their_own_messages(pool: PgPool) {
     assert_eq!(list.status, StatusCode::OK);
     assert_eq!(
         list.body[0]["peer"],
-        json!({ "id": ada_id, "name": "", "avatar_url": null, "deleted": true,
-                "name_font": null, "name_color": null }),
+        json!({
+            "id": ada_id, "name": "", "avatar_url": null, "deleted": true, "status_emoji": null,
+            "name_font": null, "name_color": null,
+        }),
         "{}",
         list.body
     );

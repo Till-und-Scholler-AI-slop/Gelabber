@@ -9,6 +9,7 @@ import {
   PASSWORD_MAX,
   apiErrorMessage,
   avatarFieldAfterRemoval,
+  editedProfileFields,
   errorMessage,
   fieldMessage,
   fieldMessages,
@@ -23,6 +24,7 @@ import {
   validateName,
   validateNewEmail,
   validatePassword,
+  withProfileEdit,
 } from "./rules.ts";
 
 describe("validation rules (mirror of backend/api/src/auth/validate.rs)", () => {
@@ -193,6 +195,40 @@ describe("profilePatch", () => {
   it("leaves an unchanged avatar out, so a stale form cannot undo an upload", () => {
     const form = { ...profileFieldsOf(saved), name: "Grace" };
     expect(profilePatch(form, saved)).toEqual({ name: "Grace" });
+  });
+
+  // GEL-111: at 18:30 the status set until 18:00 is over, whether or not
+  // the server has taken it off the account yet.
+  it("sends no status that ended while the form was open", () => {
+    const evening = new Date(2026, 11, 21, 18, 30);
+    const until = new Date(2026, 11, 21, 18, 0).toISOString();
+    const train = { ...saved, status_text: "Im Zug", status_emoji: "🚆" };
+    for (const now of [
+      { ...train, status_until: until },
+      { ...saved, status_text: null, status_emoji: null, status_until: null },
+    ]) {
+      const form = editedProfileFields(now, { bio: "Hallo" }, evening);
+      expect(form.status).toEqual({ text: "", emoji: "", end: "today" });
+      expect(profilePatch(form, now, evening)).toEqual({ bio: "Hallo" });
+    }
+  });
+
+  it("ends an edited status today once the end it kept has passed", () => {
+    const evening = new Date(2026, 11, 21, 18, 30);
+    const status = { text: "Im Bus", emoji: "🚌", end: "kept" } as const;
+    const form = editedProfileFields(saved, { status }, evening);
+    expect(form.status.end).toBe("today");
+    expect(profilePatch(form, saved, evening)).toEqual({
+      status_text: "Im Bus",
+      status_emoji: "🚌",
+      status_until: new Date(2026, 11, 22).toISOString(),
+    });
+  });
+
+  it("forgets an edit that was put back", () => {
+    const typed = withProfileEdit({}, "name", "Ada L", saved);
+    expect(typed).toEqual({ name: "Ada L" });
+    expect(withProfileEdit(typed, "name", "Ada", saved)).toEqual({});
   });
 
   it("sends name, link and card fields together, trimmed", () => {

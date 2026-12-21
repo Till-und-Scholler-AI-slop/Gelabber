@@ -14,8 +14,9 @@ pub enum MemberHeading<'a> {
     Presence(PresenceStatus),
 }
 
-/// A group of the member list: its members, each with their presence,
-/// which a role's group does not tell.
+/// A group of the member list: its members, each with their own presence,
+/// which the group does not tell: a role's group holds every presence, and
+/// Online holds do not disturb too (GEL-111).
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemberGroup<'a> {
     pub heading: MemberHeading<'a>,
@@ -94,13 +95,14 @@ impl State {
             )
             .collect();
         for member in &detail.members {
-            let status = group_of(self.presence_of(server, member.user_id));
+            let presence = self.presence_of(server, member.user_id);
+            let status = group_of(presence);
             let role = (status != PresenceStatus::Offline)
                 .then(|| group_role(member, detail))
                 .flatten();
             let heading = role.map_or(MemberHeading::Presence(status), MemberHeading::Role);
             if let Some(group) = groups.iter_mut().find(|g| g.heading == heading) {
-                group.members.push((member, status));
+                group.members.push((member, presence));
             }
         }
         groups.retain(|g| !g.members.is_empty());

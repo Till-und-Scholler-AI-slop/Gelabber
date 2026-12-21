@@ -1005,9 +1005,18 @@ pub enum ServerFrame {
     Notifiers { front: Vec<Uuid>, native: bool },
     /// A DM peer's profile changed (GEL-278): clients patch the DM list,
     /// message authors and member rows of that user. Only to the sockets of
-    /// accounts that share a DM with them.
+    /// accounts that share a DM with them, and to that user's own, which
+    /// alone get `u`, when the status ends (GEL-111; `null`: never).
     #[serde(rename = "pf")]
-    Profile { p: ProfileSummary },
+    Profile {
+        p: ProfileSummary,
+        #[serde(
+            default,
+            deserialize_with = "crate::profile::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        u: Option<Option<DateTime<Utc>>>,
+    },
     /// The operators' notice changed (GEL-308): fetch `/api/notice` again.
     /// To every socket of every account.
     #[serde(rename = "nt")]
@@ -1103,7 +1112,7 @@ impl BlockChange {
             .iter()
             .map(|s| ServerFrame::presence(*s, self.u, self.st))
             .collect();
-        frames.push(ServerFrame::Profile { p: self.p });
+        frames.push(ServerFrame::Profile { p: self.p, u: None });
         frames
     }
 }
@@ -1492,8 +1501,8 @@ impl ServerFrame {
                     snap: Some(snap),
                 }
             }
-            Self::Profile { p } if blockers.contains(&p.user_id) => {
-                Self::Profile { p: p.reduced() }
+            Self::Profile { p, u } if blockers.contains(&p.user_id) => {
+                Self::Profile { p: p.reduced(), u }
             }
             Self::Event {
                 t,
@@ -1721,7 +1730,15 @@ pub enum UserFrame {
     #[serde(rename = "nf")]
     Notifiers { front: Vec<Uuid>, native: bool },
     #[serde(rename = "pf")]
-    Profile { p: ProfileSummary },
+    Profile {
+        p: ProfileSummary,
+        #[serde(
+            default,
+            deserialize_with = "crate::profile::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        u: Option<Option<DateTime<Utc>>>,
+    },
     /// A take-over's notice. `n` is its stamp (Redis `TIME`, µs): a socket
     /// whose seat took the call over at `n` or later keeps it. It stays
     /// between API processes; sockets get [`ServerFrame::VoiceMoved`].
@@ -1784,7 +1801,7 @@ impl UserFrame {
             UserFrame::OperatorCounts => ServerFrame::OperatorCounts,
             UserFrame::OperatorMessage { m } => ServerFrame::OperatorMessage { m },
             UserFrame::Notifiers { front, native } => ServerFrame::Notifiers { front, native },
-            UserFrame::Profile { p } => ServerFrame::Profile { p },
+            UserFrame::Profile { p, u } => ServerFrame::Profile { p, u },
             UserFrame::VoiceMoved { s, c, .. } => ServerFrame::VoiceMoved { s, c },
             UserFrame::VoiceRemoved { s, c, to, r } => ServerFrame::VoiceRemoved { s, c, to, r },
             UserFrame::Reaction(notice) => ServerFrame::Reaction(notice),
@@ -1998,6 +2015,7 @@ mod tests {
             username: "ada".into(),
             avatar_url: Some("/a.png".into()),
             status_text: Some("Im Urlaub".into()),
+            status_emoji: Some("🌴".into()),
             accent_color: Some("#3366ff".into()),
             avatar_decoration: Some("rainbow".into()),
             name_style: crate::auth::user::NameStyle {
@@ -2008,7 +2026,8 @@ mod tests {
         let reduced = |user: Uuid| {
             serde_json::json!({
                 "user_id": user, "name": "Ada", "username": "ada", "avatar_url": "/a.png",
-                "status_text": null, "accent_color": null, "avatar_decoration": "rainbow",
+                "status_text": null, "status_emoji": null, "accent_color": null,
+                "avatar_decoration": "rainbow",
                 "name_font": "italic", "name_color": "teal",
             })
         };
@@ -2043,12 +2062,16 @@ mod tests {
         );
         assert_eq!(
             read(ServerFrame::Profile {
-                p: summary(blocker)
+                p: summary(blocker),
+                u: None,
             })["p"],
             reduced(blocker)
         );
         assert_eq!(
-            read(ServerFrame::Profile { p: summary(other) })["p"],
+            read(ServerFrame::Profile {
+                p: summary(other),
+                u: None
+            })["p"],
             serde_json::to_value(summary(other)).unwrap()
         );
         let changed =
@@ -2059,6 +2082,7 @@ mod tests {
             read(changed(other))["d"]["profile"]["status_text"],
             "Im Urlaub"
         );
+        assert_eq!(read(changed(other))["d"]["profile"]["status_emoji"], "🌴");
         let joined = |u| {
             let mut member = serde_json::to_value(summary(u)).unwrap();
             member["nickname"] = "Adi".into();
@@ -2698,7 +2722,8 @@ mod tests {
     }
 
     /// A DM peer's profile survives Redis and reaches the socket as `pf`,
-    /// with every field present (`null` when unset).
+    /// with every field present (`null` when unset); the account's own has
+    /// the status's end too, `null` for never.
     #[test]
     fn profile_frame_wire_format() {
         let p = crate::auth::user::ProfileSummary {
@@ -2707,6 +2732,7 @@ mod tests {
             username: "ada".into(),
             avatar_url: None,
             status_text: Some("Im Urlaub".into()),
+            status_emoji: Some("🌴".into()),
             accent_color: Some("#3366ff".into()),
             avatar_decoration: None,
             name_style: crate::auth::user::NameStyle {
@@ -2714,15 +2740,23 @@ mod tests {
                 name_color: Some("violet".into()),
             },
         };
-        let frame = super::UserFrame::Profile { p };
-        let wire = r##"{"op":"pf","p":{"user_id":"00000000-0000-0000-0000-000000000001","name":"Ada","username":"ada","avatar_url":null,"status_text":"Im Urlaub","accent_color":"#3366ff","avatar_decoration":null,"name_font":null,"name_color":"violet"}}"##;
-        let raw = serde_json::to_string(&frame).unwrap();
-        assert_eq!(raw, wire);
-        assert_eq!(
-            serde_json::from_str::<super::UserFrame>(&raw).unwrap(),
-            frame
-        );
-        assert_eq!(frame.for_sockets().unwrap().to_json().unwrap(), wire);
+        let end = DateTime::parse_from_rfc3339("2026-12-21T23:00:00Z").unwrap();
+        let peer = r##"{"op":"pf","p":{"user_id":"00000000-0000-0000-0000-000000000001","name":"Ada","username":"ada","avatar_url":null,"status_text":"Im Urlaub","status_emoji":"🌴","accent_color":"#3366ff","avatar_decoration":null,"name_font":null,"name_color":"violet"}}"##;
+        for (u, extra) in [
+            (None, ""),
+            (Some(None), r#","u":null"#),
+            (Some(Some(end.to_utc())), r#","u":"2026-12-21T23:00:00Z""#),
+        ] {
+            let wire = format!("{}{extra}}}", peer.strip_suffix('}').unwrap());
+            let frame = super::UserFrame::Profile { p: p.clone(), u };
+            let raw = serde_json::to_string(&frame).unwrap();
+            assert_eq!(raw, wire);
+            assert_eq!(
+                serde_json::from_str::<super::UserFrame>(&raw).unwrap(),
+                frame
+            );
+            assert_eq!(frame.for_sockets().unwrap().to_json().unwrap(), wire);
+        }
     }
 
     /// A changed notice survives Redis and reaches every socket as `nt`,

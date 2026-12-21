@@ -98,9 +98,12 @@ pub(crate) fn second_line(
         Conversation::Dm(dm) => dm,
         Conversation::Group(group) => return SecondLine::Members(group.members.len()),
     };
-    match dm.peer.status_text.as_deref().map(str::trim) {
-        Some(status) if !status.is_empty() => SecondLine::Status(status.to_owned()),
-        _ => SecondLine::None,
+    match gelabber_client::status_line(
+        dm.peer.status_emoji.as_deref(),
+        dm.peer.status_text.as_deref(),
+    ) {
+        Some(status) => SecondLine::Status(status),
+        None => SecondLine::None,
     }
 }
 
@@ -781,6 +784,45 @@ mod tests {
         assert_eq!(line_of(&empty, true), SecondLine::None);
         assert_eq!(line_of(&jonas_dm(None, None), true), SecondLine::None);
         assert_eq!(SecondLine::None.shown(), None);
+    }
+
+    /// GEL-111: a row's status has its emoji in front, the emoji alone
+    /// too, and goes when the person's status ends (their profile change).
+    #[test]
+    fn a_rows_status_shows_its_emoji_until_it_ends() {
+        const MARA: &str = "00000000-0000-4000-8000-00000000007d";
+        const WITH_JONAS: &str = "00000000-0000-4000-8000-0000000000d1";
+        const WITH_MARA: &str = "00000000-0000-4000-8000-0000000000d2";
+        let _locale = gelabber_i18n::on_this_thread(gelabber_i18n::Locale::De);
+        let _config = TempConfig::new("dm-status-emoji");
+        let api = FakeApi::with_gateway(true, move |method, path, _| match (method, path) {
+            ("GET", "/dms") => Some(Reply::json(json!([
+                {"id": WITH_JONAS, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                 "peer": {"id": JONAS, "name": "Jonas", "avatar_url": null,
+                          "status_text": "im Urlaub", "status_emoji": "🌴"}},
+                {"id": WITH_MARA, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+                 "peer": {"id": MARA, "name": "Mara", "avatar_url": null,
+                          "status_emoji": "🎧"}},
+            ]))),
+            _ => workspace(method, path),
+        });
+        let mut h = launcher(&api, "/d");
+        wait_for_label(&mut h, "🌴 im Urlaub");
+        wait_for_label(&mut h, "🎧");
+        wait_for(&mut h, "the conversations' topics", |_| {
+            [WITH_JONAS, WITH_MARA]
+                .iter()
+                .all(|id| api.gateway.subscribed(id, Some(id)))
+        });
+        api.gateway.push(json!({"op": "pf", "p": {
+            "user_id": JONAS, "name": "Jonas", "username": "jonas", "avatar_url": null,
+            "status_text": null, "status_emoji": null, "accent_color": null,
+            "avatar_decoration": null
+        }}));
+        wait_for(&mut h, "the ended status to go", |h| {
+            h.query_by_label("🌴 im Urlaub").is_none()
+        });
+        h.get_by_label("🎧");
     }
 
     /// GEL-279: every row is as high as before, with a second line or

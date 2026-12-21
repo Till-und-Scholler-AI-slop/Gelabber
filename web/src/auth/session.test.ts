@@ -46,6 +46,7 @@ import {
   signInWithCode,
   signInWithPasskey,
   startOidc,
+  rereadAccount,
   updateProfile,
   uploadAvatar,
   useProfileWrites,
@@ -138,6 +139,28 @@ describe("session store", () => {
     expect(useSession.getState().operator).toBe(true);
     await logout();
     expect(useSession.getState().operator).toBe(false);
+  });
+
+  // GEL-111
+  it("reads the account again, but never over a change made meanwhile", async () => {
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    fakeApi({
+      "GET /api/auth/session": () => json(200, { user: ada, csrf_token: "c1" }),
+      "GET /api/me": async () => {
+        await held;
+        return json(200, { ...ada, name: "Ada alt" });
+      },
+      "PATCH /api/me": () => json(200, { ...ada, name: "Ada neu" }),
+    });
+    await ensureSession();
+    const reread = rereadAccount();
+    await updateProfile({ name: "Ada neu" });
+    answer();
+    await reread;
+    expect(useSession.getState().user?.name).toBe("Ada neu");
+    await rereadAccount();
+    expect(useSession.getState().user?.name).toBe("Ada alt");
   });
 
   it("knows no operator when the session does not say so", async () => {

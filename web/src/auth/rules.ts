@@ -23,6 +23,12 @@ import type { AttachmentLimits } from "../messages/rules.ts";
 import { nameFont } from "../people/nameStyle.ts";
 import { paletteColor } from "../servers/roles.ts";
 import type { PaletteColor } from "../servers/types.ts";
+import {
+  openStatusDraft,
+  statusDraftOf,
+  statusPatch,
+  type StatusDraft,
+} from "../profile/status.ts";
 import { holdSentence } from "../servers/timeout.ts";
 import { PasskeyPromptError } from "./passkeys.ts";
 import { normaliseUsername, validateUsername } from "./username.ts";
@@ -195,11 +201,12 @@ export function safeColor(value: string | null | undefined): string | null {
   return value != null && /^#[0-9a-f]{6}$/i.test(value) ? value : null;
 }
 
-/** The editable card fields as form strings ("" = unset). */
+/** The editable card fields as form strings ("" = unset), and the status,
+ * whose text, emoji and end are saved together (GEL-111). */
 export type CardForm = {
   bio: string;
   pronouns: string;
-  status_text: string;
+  status: StatusDraft;
   accent_color: string;
   banner_color: string;
   avatar_decoration: AvatarDecoration | "";
@@ -207,10 +214,12 @@ export type CardForm = {
   name_color: PaletteColor | "";
 };
 
+/** A saved card; your own has the status's end. */
+type SavedCard = ProfileCard & { status_until?: string | null };
+
 const CARD_FIELDS = [
   "bio",
   "pronouns",
-  "status_text",
   "accent_color",
   "banner_color",
   "avatar_decoration",
@@ -218,11 +227,14 @@ const CARD_FIELDS = [
   "name_color",
 ] as const;
 
-export function cardFormOf(card: ProfileCard): CardForm {
+/** The card's fields a check can refuse, by the API's names. */
+type CardField = (typeof CARD_FIELDS)[number] | "status_text";
+
+export function cardFormOf(card: SavedCard, now = new Date()): CardForm {
   return {
     bio: card.bio ?? "",
     pronouns: card.pronouns ?? "",
-    status_text: card.status_text ?? "",
+    status: statusDraftOf(card, now),
     accent_color: card.accent_color ?? "",
     banner_color: card.banner_color ?? "",
     avatar_decoration: card.avatar_decoration ?? "",
@@ -231,7 +243,10 @@ export function cardFormOf(card: ProfileCard): CardForm {
   };
 }
 
-function normalisedCardValue(field: keyof CardForm, raw: string): string {
+function normalisedCardValue(
+  field: (typeof CARD_FIELDS)[number],
+  raw: string,
+): string {
   const value = raw.replace(/\r\n/g, "\n").trim();
   return field === "accent_color" || field === "banner_color"
     ? value.toLowerCase()
@@ -240,14 +255,14 @@ function normalisedCardValue(field: keyof CardForm, raw: string): string {
 
 /**
  * The card fields that differ from the saved profile, as the API stores
- * them. Unchanged fields stay out of the PATCH, so a form loaded earlier
- * does not undo a change made since in another tab.
+ * them. Unchanged fields stay out of the PATCH.
  */
 export function profileCardPatch(
   form: CardForm,
-  saved: ProfileCard,
+  saved: SavedCard,
+  now = new Date(),
 ): ProfilePatch {
-  const patch: ProfilePatch = {};
+  const patch: ProfilePatch = statusPatch(form.status, saved, now);
   for (const field of CARD_FIELDS) {
     const value = normalisedCardValue(field, form[field]);
     if (value !== (saved[field] ?? "")) {
@@ -267,22 +282,71 @@ export type ProfileFields = CardForm & {
   avatar_url: string;
 };
 
-export function profileFieldsOf(user: User): ProfileFields {
+export function profileFieldsOf(user: User, now = new Date()): ProfileFields {
   return {
-    ...cardFormOf(user),
+    ...cardFormOf(user, now),
     name: user.name,
     username: user.username,
     avatar_url: user.avatar_url ?? "",
   };
 }
 
+/** The fields edited on the profile page since it opened or last saved. */
+export type ProfileEdits = Partial<ProfileFields>;
+
+/** `edits` with nothing edited in `field`. */
+export function withoutProfileEdit(
+  edits: ProfileEdits,
+  field: keyof ProfileFields,
+): ProfileEdits {
+  const others = { ...edits };
+  delete others[field];
+  return others;
+}
+
+/** `edits` with `value` in `field`; one put back to what is saved is no
+ * edit any more. */
+export function withProfileEdit<K extends keyof ProfileFields>(
+  edits: ProfileEdits,
+  field: K,
+  value: ProfileFields[K],
+  saved: User,
+  now = new Date(),
+): ProfileEdits {
+  const unchanged =
+    JSON.stringify(value) ===
+    JSON.stringify(profileFieldsOf(saved, now)[field]);
+  return unchanged
+    ? withoutProfileEdit(edits, field)
+    : { ...edits, [field]: value };
+}
+
 /**
- * The fields of the profile page that differ from the saved profile.
- * Unchanged fields stay out, so a form loaded earlier does not undo a
- * change made since in another tab (#218 review), an upload included.
+ * The profile page's fields: the edits over the saved profile as it is
+ * now. A field nobody edited follows a change made elsewhere, or the end
+ * of the status, instead of undoing it with the next save (#218 review,
+ * GEL-111).
  */
-export function profilePatch(form: ProfileFields, saved: User): ProfilePatch {
-  const patch = profileCardPatch(form, saved);
+export function editedProfileFields(
+  saved: User,
+  edits: ProfileEdits,
+  now = new Date(),
+): ProfileFields {
+  return {
+    ...profileFieldsOf(saved, now),
+    ...edits,
+    status: openStatusDraft(edits.status, saved, now),
+  };
+}
+
+/** The fields of the profile page that differ from the saved profile, an
+ * upload included. Unchanged fields stay out. */
+export function profilePatch(
+  form: ProfileFields,
+  saved: User,
+  now = new Date(),
+): ProfilePatch {
+  const patch = profileCardPatch(form, saved, now);
   const name = form.name.trim();
   if (name !== saved.name) patch.name = name;
   const username = normaliseUsername(form.username);
@@ -295,9 +359,10 @@ export function profilePatch(form: ProfileFields, saved: User): ProfilePatch {
 /** Field codes for the profile page; empty when everything is acceptable. */
 export function validateProfileFields(
   form: ProfileFields,
-): Partial<Record<keyof ProfileFields, FieldCode>> {
-  const codes: Partial<Record<keyof ProfileFields, FieldCode>> =
-    validateCardForm(form);
+): Partial<Record<CardField | "name" | "username" | "avatar_url", FieldCode>> {
+  const codes: Partial<
+    Record<CardField | "name" | "username" | "avatar_url", FieldCode>
+  > = validateCardForm(form);
   const name = validateName(form.name);
   if (name) codes.name = name;
   const username = validateUsername(form.username);
@@ -310,12 +375,12 @@ export function validateProfileFields(
 /** Field codes for the card form; empty when everything is acceptable. */
 export function validateCardForm(
   form: CardForm,
-): Partial<Record<keyof CardForm, FieldCode>> {
-  const codes: Partial<Record<keyof CardForm, FieldCode>> = {};
-  const checks: [keyof CardForm, FieldCode | null][] = [
+): Partial<Record<CardField, FieldCode>> {
+  const codes: Partial<Record<CardField, FieldCode>> = {};
+  const checks: [CardField, FieldCode | null][] = [
     ["bio", validateBio(form.bio)],
     ["pronouns", validatePronouns(form.pronouns)],
-    ["status_text", validateStatusText(form.status_text)],
+    ["status_text", validateStatusText(form.status.text)],
     ["accent_color", validateColor(form.accent_color)],
     ["banner_color", validateColor(form.banner_color)],
   ];
@@ -343,6 +408,8 @@ type FieldName =
   | "bio"
   | "pronouns"
   | "status_text"
+  | "status_emoji"
+  | "status_until"
   | "accent_color"
   | "banner_color"
   | "banner_url"
@@ -395,6 +462,8 @@ const FIELD_LABEL: Record<FieldName, LabelKey> = {
   bio: "fieldLabel.bio",
   pronouns: "fieldLabel.pronouns",
   status_text: "fieldLabel.statusText",
+  status_emoji: "fieldLabel.statusEmoji",
+  status_until: "fieldLabel.statusUntil",
   accent_color: "fieldLabel.accentColor",
   banner_color: "fieldLabel.bannerColor",
   banner_url: "fieldLabel.bannerUrl",
@@ -627,6 +696,10 @@ export function fieldMessage(
           return translate(auth, "fieldError.wordInvalid");
         case "until":
           return translate(auth, "fieldError.untilInvalid");
+        case "status_emoji":
+          return translate(auth, "fieldError.statusEmojiInvalid");
+        case "status_until":
+          return translate(auth, "fieldError.statusUntilInvalid");
         default:
           return labelled(field, "fieldError.invalid");
       }

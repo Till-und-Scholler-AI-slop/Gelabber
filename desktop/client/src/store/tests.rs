@@ -1775,6 +1775,7 @@ fn the_rail_shows_unread_dms_newest_first() {
             style: Default::default(),
             deleted: false,
             status_text: None,
+            status_emoji: None,
         },
         request: None,
         blocked: false,
@@ -2117,6 +2118,63 @@ fn a_leave_drops_the_member_and_is_no_removal() {
     assert!(s.server_details.contains_key(&id(1)));
 }
 
+/// GEL-111: a profile change brings the status emoji to the member row,
+/// the DM with them (not while I block them) and the friend list.
+#[test]
+fn a_profile_change_carries_the_status_emoji() {
+    let mut s = workspace();
+    let (jonas, kai) = (id(1), id(3));
+    let dm = |n: u128, peer: Uuid, name: &str| -> DirectMessage {
+        serde_json::from_value(serde_json::json!({
+            "id": id(n), "kind": "dm", "created_at": "2026-10-01T00:00:00Z",
+            "peer": {"id": peer, "name": name, "avatar_url": null},
+        }))
+        .unwrap()
+    };
+    s.dms = vec![dm(200, jonas, "Jonas").into(), dm(201, kai, "Kai").into()];
+    s.blocks = Some(
+        serde_json::from_value(serde_json::json!([
+            {"id": kai, "name": "Kai", "avatar_url": null, "created_at": "2026-01-01T00:00:00Z"}
+        ]))
+        .unwrap(),
+    );
+    s.friends = Some(
+        serde_json::from_value(serde_json::json!({"friends": [
+            {"user": {"id": jonas, "name": "Jonas", "username": "jonas"},
+             "since": "2026-01-01T00:00:00Z", "status": "o"}
+        ]}))
+        .unwrap(),
+    );
+    let profile = |user: Uuid, name: &str, text: Option<&str>, emoji: Option<&str>| ProfileUpdate {
+        user_id: user,
+        name: name.into(),
+        username: name.to_lowercase(),
+        avatar_url: None,
+        status_text: text.map(Into::into),
+        status_emoji: emoji.map(Into::into),
+        accent_color: None,
+        avatar_decoration: None,
+        style: Default::default(),
+    };
+    s.apply_profile(&profile(jonas, "Jonas", Some("Urlaub"), Some("🌴")));
+    s.apply_profile(&profile(kai, "Kai", Some("Urlaub"), Some("🌴")));
+    let members = &s.server_details[&id(1)].members;
+    assert_eq!(members[0].status_emoji.as_deref(), Some("🌴"));
+    assert_eq!(members[1].status_emoji.as_deref(), Some("🌴"));
+    let peer = &s.dm(id(200)).unwrap().peer;
+    assert_eq!(
+        (peer.status_text.as_deref(), peer.status_emoji.as_deref()),
+        (Some("Urlaub"), Some("🌴"))
+    );
+    let blocked = &s.dm(id(201)).unwrap().peer;
+    assert_eq!(
+        (&blocked.status_text, &blocked.status_emoji),
+        (&None, &None)
+    );
+    let friend = &s.friends.as_ref().unwrap().friends[0];
+    assert_eq!(friend.status_emoji.as_deref(), Some("🌴"));
+}
+
 /// `k: "m"` (GEL-278): a member's new profile reaches their member row
 /// (role, roles and join date kept), their messages and the replies
 /// quoting them, the DM with them, and their full card is read again.
@@ -2366,7 +2424,11 @@ fn member_groups_list_online_members_under_their_role_shown_apart() {
             ),
             (
                 "Online".to_owned(),
-                vec![("Cy".to_owned(), online), ("Eve".to_owned(), online)]
+                vec![
+                    ("Cy".to_owned(), online),
+                    // Do not disturb is listed under Online, with its own dot.
+                    ("Eve".to_owned(), PresenceStatus::Dnd)
+                ]
             ),
             (
                 "Offline".to_owned(),

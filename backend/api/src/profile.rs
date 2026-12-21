@@ -7,7 +7,8 @@ use axum::Router;
 use axum::extract::State;
 use axum::response::Json;
 use axum::routing::{get, put};
-use serde::{Deserialize, Serialize};
+use chrono::Utc;
+use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
 
 use crate::auth::session::CurrentUser;
@@ -29,7 +30,10 @@ pub fn router() -> Router<AppState> {
 }
 
 /// Fields are optional; a missing field is left untouched. An empty string
-/// clears an optional field (`avatar_url: ""` clears the avatar).
+/// clears an optional field (`avatar_url: ""` clears the avatar). The
+/// status is one unit (GEL-111): a body with any of `status_text`,
+/// `status_emoji` and `status_until` replaces all three
+/// ([`validate::status`]).
 #[derive(Debug, Default, Deserialize)]
 pub struct UpdateMeBody {
     pub name: Option<String>,
@@ -40,6 +44,11 @@ pub struct UpdateMeBody {
     pub bio: Option<String>,
     pub pronouns: Option<String>,
     pub status_text: Option<String>,
+    /// One standard Unicode emoji; `""` clears it.
+    pub status_emoji: Option<String>,
+    /// RFC 3339; `null` is "never". `Some(None)` is a `null` sent.
+    #[serde(default, deserialize_with = "present")]
+    pub status_until: Option<Option<String>>,
     pub accent_color: Option<String>,
     pub banner_color: Option<String>,
     /// Only `""` (remove) or the current value: banners are set by
@@ -48,6 +57,15 @@ pub struct UpdateMeBody {
     pub avatar_decoration: Option<String>,
     pub name_font: Option<String>,
     pub name_color: Option<String>,
+}
+
+/// A field sent, `null` included: `Some(None)` for `null`.
+pub(crate) fn present<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
 }
 
 async fn me(CurrentUser(user): CurrentUser) -> Json<User> {
@@ -60,6 +78,19 @@ async fn update_me(
     Body(body): Body<UpdateMeBody>,
 ) -> Result<Json<User>, ApiError> {
     let mut errors = FieldErrors::new();
+    let status_sent =
+        body.status_text.is_some() || body.status_emoji.is_some() || body.status_until.is_some();
+    let status = status_sent
+        .then(|| {
+            validate::status(
+                body.status_text.as_deref(),
+                body.status_emoji.as_deref(),
+                body.status_until.flatten().as_deref(),
+                Utc::now(),
+                &mut errors,
+            )
+        })
+        .flatten();
     let mut patch = ProfilePatch {
         name: body
             .name
@@ -75,9 +106,7 @@ async fn update_me(
         pronouns: body
             .pronouns
             .and_then(|raw| validate::pronouns(&raw, &mut errors)),
-        status_text: body
-            .status_text
-            .and_then(|raw| validate::status_text(&raw, &mut errors)),
+        status,
         accent_color: body
             .accent_color
             .and_then(|raw| validate::color("accent_color", &raw, &mut errors)),
@@ -217,8 +246,9 @@ async fn put_locale(
 /// After a committed profile change (GEL-278): the server event
 /// `{"k": "m", "profile": …, "nickname": …}` once in every server the
 /// person is a member of, with their nickname there (GEL-91), and the user
-/// frame `pf` to everyone who shares a DM with them. Best effort: a client
-/// that misses it catches up with its next refetch.
+/// frame `pf` to everyone who shares a DM with them and, with the status's
+/// end, to the person's own sockets (GEL-111). Best effort: a client that
+/// misses it catches up with its next refetch.
 pub(crate) async fn publish_changed(state: &AppState, user: &User) {
     let profile = ProfileSummary::from(user);
     let servers: Vec<(Uuid, Option<String>)> =
@@ -253,10 +283,52 @@ pub(crate) async fn publish_changed(state: &AppState, user: &User) {
             Vec::new()
         }
     };
-    let frame = UserFrame::Profile { p: profile };
+    let own = UserFrame::Profile {
+        p: profile.clone(),
+        u: Some(user.status_until),
+    };
+    if let Err(err) = state.gateway.publish_user(user.id, &own).await {
+        tracing::warn!(
+            error = err.code(),
+            "profile change not announced to its owner"
+        );
+    }
+    let frame = UserFrame::Profile {
+        p: profile,
+        u: None,
+    };
     for peer in peers {
         if let Err(err) = state.gateway.publish_user(peer, &frame).await {
             tracing::warn!(error = err.code(), "profile change frame not published");
         }
     }
+}
+
+/// Clears statuses whose end passed (GEL-111), a batch at a time, and
+/// announces each like an edit ([`publish_changed`]). They read as unset
+/// since their end already; this
+/// tells the open clients. A row locked by a change is skipped, and the end
+/// is checked again as the row is written, so a status set again at that
+/// moment stays. The rows stay locked until announced, so a change right
+/// after is announced after this. With several API processes each is
+/// cleared, and announced, once.
+pub async fn sweep_statuses(state: &AppState) -> Result<usize, ApiError> {
+    let mut tx = state.db.begin().await?;
+    let ended: Vec<User> = sqlx::query_as(concat!(
+        "WITH due AS ( \
+             SELECT id FROM users WHERE status_until <= now() \
+             ORDER BY status_until LIMIT $1 FOR NO KEY UPDATE SKIP LOCKED) \
+         UPDATE users u SET status_text = NULL, status_emoji = NULL, status_until = NULL \
+         FROM due WHERE u.id = due.id AND u.status_until <= now() \
+         RETURNING ",
+        crate::user_columns!()
+    ))
+    .bind(crate::presence::SWEEP_BATCH)
+    .fetch_all(&mut *tx)
+    .await?;
+    for user in &ended {
+        publish_changed(state, user).await;
+    }
+    tx.commit().await?;
+    Ok(ended.len())
 }

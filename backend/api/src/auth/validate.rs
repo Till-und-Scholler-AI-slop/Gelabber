@@ -5,6 +5,9 @@
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
+use chrono::{DateTime, Utc};
+
+use crate::auth::user::Status;
 use crate::error::{ApiError, FieldErrors};
 
 pub const PASSWORD_MIN: usize = 8;
@@ -17,6 +20,9 @@ pub const AVATAR_URL_MAX: usize = 2048;
 pub const BIO_MAX: usize = 300;
 pub const PRONOUNS_MAX: usize = 40;
 pub const STATUS_TEXT_MAX: usize = 80;
+/// How far ahead a status may end. The longest end the clients offer is
+/// three days; a week leaves room for any clock and time zone.
+pub const STATUS_UNTIL_MAX: chrono::TimeDelta = chrono::TimeDelta::days(7);
 /// Drawn by the client in CSS; no images, nothing to upload. The database
 /// check `users_avatar_decoration_known` (migration 0013) lists the same
 /// names, so a new one needs a migration as well.
@@ -331,6 +337,61 @@ pub fn pronouns(raw: &str, errors: &mut FieldErrors) -> Option<Option<String>> {
 
 pub fn status_text(raw: &str, errors: &mut FieldErrors) -> Option<Option<String>> {
     optional_text("status_text", raw, STATUS_TEXT_MAX, false, errors)
+}
+
+/// The status of `PATCH /api/me` as one unit (GEL-111): a missing field
+/// counts as empty, so a body with only `status_text` clears the emoji and
+/// the end. Without text and emoji the status has no end either, and the end
+/// sent is not looked at.
+pub fn status(
+    text: Option<&str>,
+    emoji: Option<&str>,
+    until: Option<&str>,
+    now: DateTime<Utc>,
+    errors: &mut FieldErrors,
+) -> Option<Status> {
+    let text = status_text(text.unwrap_or_default(), errors);
+    let emoji = status_emoji(emoji.unwrap_or_default(), errors);
+    if text == Some(None) && emoji == Some(None) {
+        return Some(Status::default());
+    }
+    let until = match until {
+        Some(raw) => status_until(raw, now, errors).map(Some),
+        None => Some(None),
+    };
+    Some(Status {
+        text: text?,
+        emoji: emoji?,
+        until: until?,
+    })
+}
+
+/// One standard Unicode emoji, stored in the form reactions use; empty
+/// clears.
+fn status_emoji(raw: &str, errors: &mut FieldErrors) -> Option<Option<String>> {
+    let value = raw.trim();
+    if value.is_empty() {
+        return Some(None);
+    }
+    match crate::messages::reactions::canonical(value) {
+        Some(emoji) => Some(Some(emoji.to_owned())),
+        None => {
+            errors.insert("status_emoji", "invalid");
+            None
+        }
+    }
+}
+
+/// An RFC 3339 time after `now` and at most [`STATUS_UNTIL_MAX`] later.
+fn status_until(raw: &str, now: DateTime<Utc>, errors: &mut FieldErrors) -> Option<DateTime<Utc>> {
+    let until = DateTime::parse_from_rfc3339(raw.trim())
+        .ok()
+        .map(|until| until.to_utc())
+        .filter(|until| *until > now && *until <= now + STATUS_UNTIL_MAX);
+    if until.is_none() {
+        errors.insert("status_until", "invalid");
+    }
+    until
 }
 
 /// `#rrggbb` in any case, stored lower-case; empty clears. No names, no
@@ -727,6 +788,96 @@ mod tests {
                 .get("status_text"),
             Some(&"too_long")
         );
+    }
+
+    #[test]
+    fn the_status_is_one_unit() {
+        let now = Utc::now();
+        let later = now + chrono::TimeDelta::hours(1);
+        let status_of =
+            |text, emoji, until: Option<&str>| run(|e| status(text, emoji, until, now, e));
+
+        let (value, errors) = status_of(Some(" Im Zug "), Some("❤"), Some(&later.to_rfc3339()));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(
+            value,
+            Some(Status {
+                text: Some("Im Zug".into()),
+                // Stored in the form reactions use.
+                emoji: Some("❤️".into()),
+                until: Some(later),
+            })
+        );
+        // An emoji without text, and a status that never ends.
+        assert_eq!(
+            status_of(None, Some("🌴"), None).0,
+            Some(Status {
+                emoji: Some("🌴".into()),
+                ..Status::default()
+            })
+        );
+        // A body with only the text (a v0.28 client) clears emoji and end.
+        assert_eq!(
+            status_of(Some("Im Zug"), None, None).0,
+            Some(Status {
+                text: Some("Im Zug".into()),
+                ..Status::default()
+            })
+        );
+        // Without text and emoji there is no end, whatever was sent.
+        for until in [None, Some("morgen"), Some(&*later.to_rfc3339())] {
+            let (value, errors) = status_of(Some(" "), Some(""), until);
+            assert_eq!(value, Some(Status::default()), "{until:?}");
+            assert!(errors.is_empty(), "{errors:?}");
+        }
+    }
+
+    #[test]
+    fn the_status_emoji_is_one_standard_emoji() {
+        let now = Utc::now();
+        for fine in ["👍🏽", "👩‍💻", "🇩🇪"] {
+            let (value, errors) = run(|e| status(None, Some(fine), None, now, e));
+            assert_eq!(value.unwrap().emoji.as_deref(), Some(fine));
+            assert!(errors.is_empty(), "{fine:?}");
+        }
+        for bad in [
+            "x",
+            "😀😀",
+            ":party:",
+            "<:party:0190f7a2-0000-7000-8000-00000000000a>",
+        ] {
+            let (value, errors) = run(|e| status(Some("Hallo"), Some(bad), None, now, e));
+            assert!(value.is_none(), "{bad:?}");
+            assert_eq!(errors.get("status_emoji"), Some(&"invalid"), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_status_ends_within_a_week() {
+        let now = Utc::now();
+        let end = |until: chrono::DateTime<Utc>| until.to_rfc3339();
+        let at = |raw: &str| run(|e| status(Some("Weg"), None, Some(raw), now, e));
+        let week = now + STATUS_UNTIL_MAX;
+        assert_eq!(at(&end(week)).0.unwrap().until, Some(week));
+        // Another offset is the same time.
+        let local = week.with_timezone(&chrono::FixedOffset::east_opt(3600).unwrap());
+        assert_eq!(at(&local.to_rfc3339()).0.unwrap().until, Some(week));
+        for raw in [
+            end(now),
+            end(now - chrono::TimeDelta::minutes(1)),
+            end(week + chrono::TimeDelta::seconds(1)),
+            "morgen".to_owned(),
+            "2026-12-24".to_owned(),
+        ] {
+            let (value, errors) = at(&raw);
+            assert!(value.is_none(), "{raw}");
+            assert_eq!(errors.get("status_until"), Some(&"invalid"), "{raw}");
+        }
+        // Every field's error at once.
+        let (_, errors) = run(|e| status(Some("a\nb"), Some("x"), Some("morgen"), now, e));
+        for field in ["status_text", "status_emoji", "status_until"] {
+            assert_eq!(errors.get(field), Some(&"invalid"), "{field}");
+        }
     }
 
     #[test]

@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
@@ -24,11 +24,25 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 vi.mock("../feedback/queries.ts", () => ({
   useFeedbackStatus: () => ({ data: undefined }),
 }));
-const account = vi.hoisted(() => ({ logout: vi.fn(async () => undefined) }));
-vi.mock("../auth/session.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../auth/session.ts")>()),
-  logout: account.logout,
+const account = vi.hoisted(() => ({
+  logout: vi.fn(async () => undefined),
+  patches: [] as ProfilePatch[],
 }));
+vi.mock("../auth/session.ts", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../auth/session.ts")>();
+  const { useSession } = await import("../auth/store.ts");
+  return {
+    ...original,
+    logout: account.logout,
+    // The server takes the status as it is sent.
+    updateProfile: async (patch: ProfilePatch) => {
+      account.patches.push(patch);
+      const user = { ...useSession.getState().user!, ...patch } as User;
+      useSession.setState({ user });
+      return user;
+    },
+  };
+});
 // The server refuses every mode change.
 vi.mock("../presence/mode.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../presence/mode.ts")>()),
@@ -36,6 +50,7 @@ vi.mock("../presence/mode.ts", async (importOriginal) => ({
 }));
 
 import { useSession } from "../auth/store.ts";
+import type { ProfilePatch, User } from "../auth/types.ts";
 import { resetPresenceMode, usePresenceMode } from "../presence/mode.ts";
 import { closeAccountMenu } from "./accountMenu.ts";
 import { useConfirm } from "./confirm.ts";
@@ -96,6 +111,7 @@ afterEach(() => {
   resetPresenceMode();
   resetEditDrafts();
   account.logout.mockClear();
+  account.patches = [];
   localStorage.clear();
 });
 
@@ -223,5 +239,104 @@ describe("the presence modes", () => {
     await expect
       .poll(() => useToasts.getState().toasts.map((toast) => toast.message))
       .toEqual(["Anwesenheit nicht geändert. Server nicht erreichbar."]);
+  });
+});
+
+// GEL-111: the status has an emoji and an end, set in the account menu.
+describe("the status card", () => {
+  const picker = page.getByRole("dialog", { name: "Emoji für deinen Status" });
+
+  it("saves text, emoji and end together, ending today unless changed", async () => {
+    await render(<Sidebar loaded={true} />);
+    await profile().click();
+    const end = page.getByRole("combobox", { name: "Löschen nach" });
+    await expect.element(end).toHaveDisplayValue("Heute");
+    expect(
+      [...end.element().querySelectorAll("option")].map((o) => o.textContent),
+    ).toEqual([
+      "Heute",
+      "15 Minuten",
+      "1 Stunde",
+      "3 Stunden",
+      "8 Stunden",
+      "24 Stunden",
+      "3 Tage",
+      "Nicht löschen",
+    ]);
+    await userEvent.fill(
+      page.getByRole("textbox", { name: "Statustext" }),
+      "Im Zug",
+    );
+    await userEvent.click(page.getByRole("button", { name: "Emoji wählen" }));
+    await expect
+      .element(page.getByRole("searchbox", { name: "Emoji suchen" }))
+      .toBeVisible();
+    await userEvent.click(
+      picker.getByRole("button", { name: "grinsendes Gesicht", exact: true }),
+    );
+    await expect.element(picker).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: "Emoji ändern: 😀" }))
+      .toBeVisible();
+    const before = new Date();
+    await userEvent.click(page.getByRole("button", { name: "Speichern" }));
+    await expect.element(page.getByText("Gespeichert.")).toBeVisible();
+    const midnight = new Date(before);
+    midnight.setHours(24, 0, 0, 0);
+    expect(account.patches).toEqual([
+      {
+        status_text: "Im Zug",
+        status_emoji: "😀",
+        status_until: midnight.toISOString(),
+      },
+    ]);
+    await expect
+      .poll(() => profile().element().textContent)
+      .toContain("Online · 😀 Im Zug");
+    // Saved to end tonight, it still says so.
+    await expect.element(end).toHaveDisplayValue("Heute");
+    await expect
+      .element(page.getByRole("button", { name: "Speichern" }))
+      .toBeDisabled();
+  });
+
+  it("has nothing to save once the saved status ends while it is open", async () => {
+    const user = useSession.getState().user!;
+    useSession.setState({
+      user: {
+        ...user,
+        status_text: "Im Zug",
+        status_emoji: "🚆",
+        status_until: new Date(Date.now() + 90 * 60_000).toISOString(),
+      },
+    });
+    await render(<Sidebar loaded={true} />);
+    await profile().click();
+    const text = page.getByRole("textbox", { name: "Statustext" });
+    await expect.element(text).toHaveValue("Im Zug");
+    useSession.setState({
+      user: {
+        ...user,
+        status_text: null,
+        status_emoji: null,
+        status_until: null,
+      },
+    });
+    await expect.element(text).toHaveValue("");
+    await expect
+      .element(page.getByRole("button", { name: "Speichern" }))
+      .toBeDisabled();
+  });
+
+  it("closes the emoji picker on Esc and keeps the menu open", async () => {
+    await render(<Sidebar loaded={true} />);
+    await profile().click();
+    await userEvent.click(page.getByRole("button", { name: "Emoji wählen" }));
+    await expect
+      .element(page.getByRole("searchbox", { name: "Emoji suchen" }))
+      .toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(picker).not.toBeInTheDocument();
+    await expect.element(signOut()).toBeVisible();
   });
 });

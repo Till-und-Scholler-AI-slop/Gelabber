@@ -10,9 +10,12 @@ import {
   text,
   textOrNull,
 } from "../api/shapes.ts";
+import { useProfileWrites } from "../auth/session.ts";
+import { useSession } from "../auth/store.ts";
 import type { AvatarDecoration, NameFont } from "../auth/types.ts";
 import { isDecoration } from "../components/profileStyle.ts";
 import { applyPeerProfile } from "../dms/queries.ts";
+import { applyFriendProfile } from "../friends/queries.ts";
 import { applyAuthorProfile } from "../messages/queries.ts";
 import { nameFont } from "../people/nameStyle.ts";
 import { paletteColor } from "../servers/roles.ts";
@@ -27,6 +30,7 @@ export type ProfileChange = {
   username: string;
   avatar_url: string | null;
   status_text: string | null;
+  status_emoji: string | null;
   accent_color: string | null;
   avatar_decoration: AvatarDecoration | null;
   /** Absent from a v0.28 server: none (remove in v0.30). */
@@ -46,6 +50,7 @@ export function parseProfileChange(raw: unknown): ProfileChange | null {
     !text(raw.username) ||
     !textOrNull(raw.avatar_url) ||
     !textOrNull(raw.status_text) ||
+    !absentOr(raw.status_emoji, textOrNull) ||
     !textOrNull(raw.accent_color) ||
     !textOrNull(raw.avatar_decoration) ||
     !absentOr(raw.name_font, textOrNull) ||
@@ -60,6 +65,7 @@ export function parseProfileChange(raw: unknown): ProfileChange | null {
     username: raw.username,
     avatar_url: raw.avatar_url as string | null,
     status_text: raw.status_text as string | null,
+    status_emoji: (raw.status_emoji as string | null | undefined) ?? null,
     accent_color: raw.accent_color as string | null,
     avatar_decoration: isDecoration(raw.avatar_decoration)
       ? raw.avatar_decoration
@@ -71,8 +77,9 @@ export function parseProfileChange(raw: unknown): ProfileChange | null {
 
 /**
  * Shows `profile` wherever it is cached: the person's member rows, their
- * messages and replies, the DM with them. The same profile comes from every
- * shared server and from `pf`; applying it again changes nothing. Their
+ * messages and replies, the DM with them and their row in the friend list.
+ * The same profile comes from every shared server and from `pf`; applying
+ * it again changes nothing. Their
  * full card holds more than the frame carries; it is read again, and so is
  * whether a server's blocked words flag their new name (GEL-154).
  */
@@ -85,11 +92,51 @@ export function applyProfileChanged(
   applyMemberProfile(client, userId, generation, profile);
   applyAuthorProfile(client, userId, generation, profile);
   applyPeerProfile(client, userId, generation, profile);
+  applyFriendProfile(client, userId, generation, profile);
   void client.invalidateQueries({
     queryKey: profileKeys.detail(userId, generation, profile.user_id),
     exact: true,
   });
   void client.invalidateQueries({
     queryKey: serverKeys.safety(userId, generation),
+  });
+}
+
+/** Shows the profile an account frame `pf` carries: to your own sockets it
+ * brings the end of your status too. */
+export function applyProfileFrame(
+  client: QueryClient,
+  userId: string,
+  generation: number,
+  frame: { p: unknown; u?: unknown },
+): void {
+  const profile = parseProfileChange(frame.p);
+  if (!profile) return;
+  applyProfileChanged(client, userId, generation, profile);
+  if (frame.u === null || text(frame.u)) applyOwnProfile(profile, frame.u);
+}
+
+/** Your own account after an edit on any device or the end of its status
+ * (GEL-111): only `pf` to your own sockets carries `until`, when the status
+ * ends, so the server events leave the account alone. While this tab writes
+ * the profile, the write's answer wins. */
+function applyOwnProfile(profile: ProfileChange, until: string | null): void {
+  const user = useSession.getState().user;
+  if (user?.id !== profile.user_id || useProfileWrites.getState().pending > 0)
+    return;
+  useSession.setState({
+    user: {
+      ...user,
+      name: profile.name,
+      username: profile.username,
+      avatar_url: profile.avatar_url,
+      status_text: profile.status_text,
+      status_emoji: profile.status_emoji,
+      accent_color: profile.accent_color,
+      avatar_decoration: profile.avatar_decoration,
+      name_font: profile.name_font,
+      name_color: profile.name_color,
+      status_until: until,
+    },
   });
 }
