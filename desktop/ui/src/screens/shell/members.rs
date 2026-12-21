@@ -408,7 +408,7 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                     let styled = crate::name::Name::new(
                         ui,
                         &if offline {
-                            e.style.clone().uncoloured()
+                            e.style.clone().offline()
                         } else {
                             e.style.clone()
                         },
@@ -623,30 +623,37 @@ mod tests {
     #[test]
     fn a_role_icon_reads_as_its_role() {
         use crate::app::testkit::{
-            FakeApi, HOME, MODERATION, STAMMGAESTE, launcher, wait_for_label, workspace,
+            EPOCH, FakeApi, HOME, LENA, MODERATION, STAMMGAESTE, launcher, wait_for_label,
+            workspace,
         };
         use egui_kittest::kittest::Queryable;
         let _config = crate::platform::paths::testing::TempConfig::new("members-role-icon");
-        let api = FakeApi::start(true, |method, path, _| {
+        let api = FakeApi::with_gateway(true, |method, path, _| {
             let mut reply = workspace(method, path)?;
             if (method, path) == ("GET", &format!("/servers/{HOME}")) {
                 reply.body["roles"][0]["icon"] = "🛡️".into();
                 reply.body["roles"][1]["icon"] = "⭐".into();
                 reply.body["roles"][1]["color2"] = "teal".into();
                 let members = reply.body["members"].as_array_mut()?;
+                members[0]["role_ids"] = serde_json::json!([STAMMGAESTE, MODERATION]);
+                // Offline: a plain name, no icon.
                 members.push(serde_json::json!({
                     "user_id": "00000000-0000-4000-8000-000000000038", "name": "Jonas",
                     "username": "jonas", "deactivated": false, "avatar_url": null,
                     "joined_at": "2026-01-01T00:00:00Z", "status_text": null,
                     "accent_color": null, "avatar_decoration": null, "role": "member",
-                    "role_ids": [STAMMGAESTE, MODERATION], "name_font": "italic"
+                    "role_ids": [MODERATION], "name_font": "italic"
                 }));
             }
             Some(reply)
         });
+        api.gateway.push(serde_json::json!({
+            "op": "p", "s": HOME, "ep": EPOCH, "snap": [{"u": LENA, "st": "o"}]
+        }));
         let mut harness = launcher(&api, &format!("/s/{HOME}"));
         wait_for_label(&mut harness, "Profil von Jonas");
-        // Moderation ranks above Stammgäste: its icon, not both.
+        // Lena is online: Moderation ranks above Stammgäste, so its icon,
+        // not both. Jonas is offline: none.
         wait_for_label(&mut harness, "Moderation");
         assert!(harness.query_by_label("Stammgäste").is_none());
         assert_eq!(harness.query_all_by_label("Moderation").count(), 1);

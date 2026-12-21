@@ -71,11 +71,12 @@ impl NameStyle {
         }
     }
 
-    /// Without colour (an offline member in the member list); the font and
-    /// the icon stay.
-    pub fn uncoloured(self) -> Self {
+    /// An offline member in the member list: a plain name in its own
+    /// font, without colour and icon, as on the web.
+    pub fn offline(self) -> Self {
         Self {
             paint: NamePaint::Plain,
+            icon: None,
             ..self
         }
     }
@@ -194,10 +195,10 @@ mod tests {
         let s = NameStyle::personal(person);
         assert_eq!(s.paint, NamePaint::Own(RoleColor::Teal));
         assert_eq!(s.font, Some(NameFont::Bold));
-        let offline = style(json!({"name_font": "light"}), &[MODS, PLAIN]).uncoloured();
+        let offline = style(json!({"name_font": "light"}), &[MODS, PLAIN]).offline();
         assert_eq!(offline.paint, NamePaint::Plain);
         assert_eq!(offline.font, Some(NameFont::Light));
-        assert!(offline.icon.is_some());
+        assert!(offline.icon.is_none());
     }
 
     /// A v0.28 server sends neither the person's style nor `color2` and
