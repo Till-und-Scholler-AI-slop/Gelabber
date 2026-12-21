@@ -36,6 +36,7 @@ mod forwarding;
 mod friends;
 mod gateway;
 mod gifs;
+mod groups;
 mod http;
 mod inbox;
 mod limits;

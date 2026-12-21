@@ -639,6 +639,8 @@ struct ChannelRow {
     server_name: Option<String>,
     peer_id: Option<Uuid>,
     peer_name: Option<String>,
+    /// A group's members while the person is one of them (GEL-311).
+    members: Option<sqlx::types::Json<serde_json::Value>>,
 }
 
 #[derive(FromRow)]
@@ -1030,7 +1032,16 @@ impl Archive {
             let channel: Option<ChannelRow> = self.wait(
                 sqlx::query_as(
                     "SELECT c.id, c.name, c.kind, s.id AS server_id, s.name AS server_name, \
-                            peer.id AS peer_id, peer.name AS peer_name \
+                            peer.id AS peer_id, peer.name AS peer_name, \
+                            CASE WHEN c.kind = 'group' AND EXISTS ( \
+                                     SELECT 1 FROM channel_members me \
+                                     WHERE me.channel_id = c.id AND me.user_id = $2) \
+                                 THEN (SELECT jsonb_agg(jsonb_build_object( \
+                                                  'id', u.id, 'name', u.name, \
+                                                  'joined_at', g.joined_at) \
+                                              ORDER BY g.joined_at, u.id) \
+                                       FROM channel_members g JOIN users u ON u.id = g.user_id \
+                                       WHERE g.channel_id = c.id) END AS members \
                      FROM channels c \
                      LEFT JOIN servers s ON s.id = c.server_id \
                      LEFT JOIN LATERAL ( \
@@ -1059,14 +1070,27 @@ impl Archive {
                 Some(server_id) => format!("messages/servers/{server_id}/{}.json", channel.id),
                 None => format!("messages/dms/{}.json", channel.id),
             };
+            let mut about = json!({
+                "id": channel.id,
+                "name": channel.name,
+                "kind": channel.kind,
+                "server": server,
+                "peer": peer,
+            });
+            // A group names its members (GEL-311), and only to a member:
+            // who left it learns neither its name nor its members now.
+            if channel.kind == "group" {
+                about["name"] = json!(
+                    channel
+                        .members
+                        .as_ref()
+                        .map(|_| channel.name.as_str())
+                        .filter(|name| !name.is_empty())
+                );
+                about["members"] = channel.members.map_or(json!([]), |members| members.0);
+            }
             let file = ChannelFile {
-                channel: json!({
-                    "id": channel.id,
-                    "name": channel.name,
-                    "kind": channel.kind,
-                    "server": server,
-                    "peer": peer,
-                }),
+                channel: about,
                 messages: MessagePages {
                     db: self.db.clone(),
                     handle: self.handle.clone(),
@@ -1127,9 +1151,12 @@ impl Archive {
     /// it.
     fn scheduled_messages(&mut self) -> Result<(), ApiError> {
         let db = self.db.clone();
-        let scheduled =
-            self.handle
-                .block_on(crate::messages::scheduled::load(&db, self.user_id, None))?;
+        let scheduled = self.handle.block_on(crate::messages::scheduled::load(
+            &db,
+            self.user_id,
+            None,
+            true,
+        ))?;
         let mut copied = HashSet::new();
         if self.options.files {
             let files: Vec<StoredFile> = self.wait(
@@ -1245,14 +1272,14 @@ impl Archive {
         self.json("pins.json", &json!({ "pins": pins, "views": views }))
     }
 
-    /// `dm_list.json`, only if there is any: the DMs the person pinned or
-    /// closed in their list, newest first.
+    /// `dm_list.json`, only if there is any: the DMs and groups the person
+    /// pinned or closed in their list, newest first.
     fn dm_list(&mut self) -> Result<(), ApiError> {
         let db = self.db.clone();
         let rows: Vec<DmListRow> = self.wait(
             sqlx::query_as(
                 "SELECT m.channel_id, m.pinned_at, m.closed_at FROM channel_members m \
-                 JOIN channels c ON c.id = m.channel_id AND c.kind = 'dm' \
+                 JOIN channels c ON c.id = m.channel_id AND c.kind IN ('dm', 'group') \
                  WHERE m.user_id = $1 AND (m.pinned_at IS NOT NULL OR m.closed_at IS NOT NULL) \
                  ORDER BY GREATEST(m.pinned_at, m.closed_at) DESC, m.channel_id",
             )

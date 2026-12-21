@@ -207,6 +207,8 @@ enum Act {
     /// schließen" (GEL-282).
     PinDm(bool),
     CloseDm,
+    /// A group's "Gruppe verlassen" (GEL-311), after a question.
+    LeaveGroup,
     /// The person menu's (GEL-313).
     Person(person_menu::Act),
 }
@@ -669,7 +671,7 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
                 && app.client.arranges_dms()
                 && let Some(dm) = app
                     .client
-                    .with_state(|s| s.dms.iter().find(|d| d.id == *id).cloned())
+                    .with_state(|s| s.dms.iter().find(|d| d.id() == *id).cloned())
             {
                 out.extend(dm_entries(&dm));
             }
@@ -740,15 +742,30 @@ fn entries(ctx: &egui::Context, app: &AppCtx, owner: &Owner) -> Vec<Entry> {
 
 /// A conversation row's own entries (GEL-282): "Anheften" or "Lösen" by
 /// its pin, and "Unterhaltung schließen" but for a message request, which
-/// its recipient declines instead.
-fn dm_entries(dm: &gelabber_client::DirectMessage) -> Vec<Entry> {
-    let pin = match dm.pinned_at {
+/// its recipient declines instead. A group is never closed, only left
+/// (GEL-311).
+fn dm_entries(conversation: &gelabber_client::Conversation) -> Vec<Entry> {
+    use gelabber_client::Conversation;
+    let pin = match conversation.pinned_at() {
         Some(_) => item(dms::row_unpin(), Icon::Pin, Act::PinDm(false)),
         None => item(dms::row_pin(), Icon::Pin, Act::PinDm(true)),
     };
     let mut out = vec![Entry::Leaf(Leaf::Separator), pin];
-    if dm.request.is_none() {
-        out.push(item(dms::row_close(), Icon::Close, Act::CloseDm));
+    match conversation {
+        Conversation::Dm(dm) if dm.request.is_none() => {
+            out.push(item(dms::row_close(), Icon::Close, Act::CloseDm));
+        }
+        Conversation::Dm(_) => {}
+        Conversation::Group(_) => {
+            out.push(Entry::Leaf(Leaf::Item {
+                label: dms::group_leave().to_owned(),
+                icon: Some(Icon::ArrowRight),
+                hint: None,
+                danger: true,
+                disabled: false,
+                act: Act::LeaveGroup,
+            }));
+        }
     }
     out
 }
@@ -1221,6 +1238,9 @@ fn run(ctx: &egui::Context, app: &mut AppCtx, owner: &Owner, act: Act) {
                 app.nav.replace("/d");
             }
             app.client.close_dm(*id, dms::row_closed().to_owned());
+        }
+        (Owner::Dm(id, name), Act::LeaveGroup) => {
+            overlays::ask(ctx, overlays::confirm::Question::leave_group(*id, name));
         }
         (Owner::Person(person), Act::Person(act)) => person_menu::run(ctx, app, person, act),
         (Owner::Dm(dm, _) | Owner::RailDm(dm, _), Act::Person(act)) => {

@@ -306,6 +306,7 @@ crate::strings! {
     /// A conversation of a kind this client does not know.
     schedule_conversation = "Unterhaltung" | "Conversation";
     schedule_gone_dm = "Gelöschte Unterhaltung" | "Deleted conversation";
+    schedule_group = "Gruppe" | "Group";
     schedule_send_now = "Jetzt senden" | "Send now";
     schedule_reschedule = "Verschieben" | "Reschedule";
     schedule_delete_title = "Geplante Nachricht löschen?" | "Delete scheduled message?";

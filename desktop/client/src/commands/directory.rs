@@ -1,6 +1,6 @@
 use crate::Client;
 use crate::http::ApiError;
-use crate::models::{DirectMessage, Server};
+use crate::models::{Conversation, Server};
 use crate::store::{OpState, State, View};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -59,7 +59,7 @@ impl Client {
 
     /// `GET /api/dms` with the read's number, for [`State::show_dms`]; see
     /// [`Self::read_servers`].
-    pub(crate) async fn read_dms(&self) -> Result<(u64, Vec<DirectMessage>), ApiError> {
+    pub(crate) async fn read_dms(&self) -> Result<(u64, Vec<Conversation>), ApiError> {
         let read = self.write(|s| {
             s.dm_list_reads_sent += 1;
             s.dm_list_reads_sent

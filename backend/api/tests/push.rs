@@ -3991,3 +3991,71 @@ async fn ignoring_crowds_pushes_only_personal_mentions(pool: PgPool) {
     assert_eq!(payload["title"], "Ada · #zwei · Chat");
     assert_eq!(payload["body"], "@everyone Kuchen");
 }
+
+/// GEL-311: a message in a group pushes every other member who has not
+/// muted it; the group's own lines (renamed, added) push nobody.
+#[sqlx::test]
+async fn a_group_message_pushes_every_other_member_but_one_who_muted_it(pool: PgPool) {
+    let World {
+        state,
+        mut a,
+        mut b,
+        mut hits,
+        service,
+        ..
+    } = setup(pool).await;
+    let mut c = user(&state, "c@test.example", "Cara").await;
+    let mut d = user(&state, "d@test.example", "Dan").await;
+    a.befriend(c.user_id()).await;
+    a.befriend(d.user_id()).await;
+    for (client, path) in [
+        (&mut a, "sub/ada"),
+        (&mut b, "sub/bob"),
+        (&mut c, "sub/cara"),
+        (&mut d, "sub/dan"),
+    ] {
+        subscribe(client, &Browser::new(&service, path)).await;
+    }
+    let knows = |builder: &mut axum::http::request::Builder| {
+        builder
+            .headers_mut()
+            .unwrap()
+            .insert("x-gelabber-knows", "groups".parse().unwrap());
+    };
+    let users = json!({ "user_ids": [b.user_id(), c.user_id()] });
+    let created = a
+        .send_with(Method::POST, "/api/dms/groups", Some(users), knows)
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let group = created.body["id"].as_str().unwrap().to_owned();
+    let renamed = a
+        .send_with(
+            Method::PATCH,
+            &format!("/api/dms/{group}"),
+            Some(json!({ "name": "Kino" })),
+            knows,
+        )
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+    let added = a
+        .send_with(
+            Method::POST,
+            &format!("/api/dms/{group}/members"),
+            Some(json!({ "user_ids": [d.user_id()] })),
+            knows,
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::OK, "{}", added.body);
+    assert!(pushed_to(&state, &mut hits).await.is_empty());
+
+    let muted = c
+        .send(
+            Method::PUT,
+            &format!("/api/channels/{group}/notification-settings"),
+            Some(json!({ "muted": true })),
+        )
+        .await;
+    assert_eq!(muted.status, StatusCode::OK, "{}", muted.body);
+    post(&mut b, &group, "Heute um acht?").await;
+    assert_eq!(pushed_to(&state, &mut hits).await, ["sub/ada", "sub/dan"]);
+}

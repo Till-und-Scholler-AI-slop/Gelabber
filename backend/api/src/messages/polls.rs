@@ -412,7 +412,7 @@ async fn end(
     if initial.author.id != user.id {
         match &access {
             MessagingChannel::Server { .. } => access.require_manage_messages()?,
-            MessagingChannel::Dm { .. } => {
+            MessagingChannel::Dm { .. } | MessagingChannel::Group { .. } => {
                 return Err(ApiError::Forbidden("You can only end your own polls."));
             }
         }

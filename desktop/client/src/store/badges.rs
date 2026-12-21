@@ -1,5 +1,5 @@
 use super::{State, dm_recency_order};
-use crate::models::{Badge, DirectMessage, ReadState, ReadSync, Timestamp};
+use crate::models::{Badge, Conversation, ReadState, ReadSync, Timestamp};
 use uuid::Uuid;
 
 impl State {
@@ -55,12 +55,12 @@ impl State {
     /// to "nothing", the one being read and a muted one without a mention
     /// have none; an incoming message request is not listed until
     /// accepted.
-    pub fn rail_dms(&self, now: Timestamp, max: usize) -> Vec<(&DirectMessage, i64)> {
-        let mut unread: Vec<(&DirectMessage, i64, Option<i64>)> = self
+    pub fn rail_dms(&self, now: Timestamp, max: usize) -> Vec<(&Conversation, i64)> {
+        let mut unread: Vec<(&Conversation, i64, Option<i64>)> = self
             .dms
             .iter()
             .filter_map(|dm| {
-                let row = self.read.get(&dm.id).filter(|r| r.server_id.is_none())?;
+                let row = self.read.get(&dm.id()).filter(|r| r.server_id.is_none())?;
                 let count = row.badge(self.view.channel, now).count;
                 (count > 0).then_some((dm, count, row.latest_order))
             })

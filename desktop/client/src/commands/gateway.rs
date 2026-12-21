@@ -301,6 +301,7 @@ impl Client {
                 }
             }
             ServerFrame::Dm { .. } => self.schedule_recovery(false),
+            ServerFrame::Group { c } => self.group_changed(c),
             ServerFrame::Locale { l } => self.write(|s| record_locale(s, l)),
             ServerFrame::PresenceMode { m, u } => self.write(|s| {
                 s.presence_mode = ModeState { mode: m, until: u };

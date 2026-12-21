@@ -297,6 +297,31 @@ describe("api client", () => {
     },
   );
 
+  // GEL-311: without the header the server leaves groups out of every
+  // answer, so a v0.27 client never sees one.
+  it("says on every request, reads and writes, that it knows groups", async () => {
+    const calls = install(() => jsonResponse(200, {}));
+    await api("/dms");
+    await api("/dms/groups", { method: "POST", body: { user_ids: [] } });
+    expect(calls.map((call) => header(call, "X-Gelabber-Knows"))).toEqual([
+      "groups",
+      "groups",
+    ]);
+  });
+
+  it("keeps a refused group member's sentence as the server says it (GEL-311)", async () => {
+    install(() =>
+      jsonResponse(403, {
+        error: "group_member_refused",
+        message: "Anna kann nicht hinzugefügt werden.",
+      }),
+    );
+    await expect(api("/dms/groups", { method: "POST" })).rejects.toMatchObject({
+      code: "group_member_refused",
+      message: "Anna kann nicht hinzugefügt werden.",
+    });
+  });
+
   it("keeps peer_deleted, so a DM to a deleted account says why (GEL-291)", async () => {
     install(() =>
       jsonResponse(409, {

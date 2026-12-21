@@ -38,6 +38,13 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   or closes in their list, the server stores when they did, until they undo
   it, a new message reopens it or the conversation or account is deleted.
   The other person does not see it.
+- **Groups:** a group conversation has up to 10 members, added by a member
+  who is their friend. The server stores who is in it and since when, its
+  name, and who renamed it, added someone or left it, as lines in the
+  conversation. Every current member sees the members and reads the
+  messages written since they joined, also after being added again; who
+  left reads nothing more. Deleting the account leaves its groups, and the
+  last member to leave deletes the group with its messages and files.
 - **Saved messages and reminders:** for each message a person saves for
   themselves, the server stores which one it is, when they saved it and the
   time of a reminder if they set one. It stores no copy of the message. The

@@ -35,6 +35,43 @@ export type DirectMessage = {
   closed_at?: string;
 };
 
+/** A member of a group conversation (GEL-311), the viewer included. */
+export type GroupMember = {
+  id: string;
+  /** Empty for a deleted account. */
+  name: string;
+  avatar_url: string | null;
+  /** When they were (last) added: they read what was written from then on. */
+  joined_at: string;
+  /** The account was deleted. Absent otherwise. */
+  deleted?: boolean;
+};
+
+/** A conversation of up to ten friends without a server (GEL-311). */
+export type Group = {
+  id: string;
+  kind: "group";
+  created_at: string;
+  /** Absent while it has none: then it shows its members' names. */
+  name?: string;
+  /** The current members, the viewer included, by when they joined. */
+  members: GroupMember[];
+  /** As for a DM. */
+  last_message?: LastMessage;
+  /** As for a DM: a group can be pinned but not closed, only left. */
+  pinned_at?: string;
+};
+
+/** A row of the DM list: a 1:1 DM or a group, told apart by `kind`. */
+export type Conversation = DirectMessage | Group;
+
+/** Members a group may have, the creator included: `MAX_MEMBERS` on the
+ *  server. Creating one picks two to nine others. */
+export const GROUP_MEMBER_LIMIT = 10;
+
+/** Characters a group's name may have, as the server counts them. */
+export const GROUP_NAME_MAX = 50;
+
 /** A server both people are on, as a message request names it. */
 export type SharedServer = { id: string; name: string };
 

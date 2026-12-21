@@ -29,7 +29,9 @@ import { lastDmStillListed } from "../dms/open.ts";
 import { prefetchDms, useDms } from "../dms/queries.ts";
 import { usePendingRequestCount } from "../friends/queries.ts";
 import { focusAfterLeave, railDms, type RailDm } from "../dms/railDms.ts";
-import type { DirectMessage } from "../dms/types.ts";
+import { useConversationName } from "../dms/group.ts";
+import type { Conversation } from "../dms/types.ts";
+import { GroupAvatar } from "./GroupAvatar.tsx";
 import { badgeSeen } from "../messages/badgeEntrance.ts";
 import { useMuteClock } from "../messages/notificationSettings.ts";
 import { useReadState, useReadingChannel } from "../messages/readState.ts";
@@ -81,7 +83,6 @@ import { inModalDialog, tooltipEscape } from "./ui/tooltipState.ts";
 import { useT } from "../i18n/catalog.ts";
 import { shell } from "../i18n/catalogs/shell.ts";
 import { voice } from "../i18n/catalogs/voice.ts";
-import { personName } from "./personName.ts";
 
 const ROW_PX = 60;
 /** A server tile, in the middle of its row. */
@@ -463,7 +464,7 @@ function UnreadDmTile({
   onTip,
   onTipEnd,
 }: {
-  dm: DirectMessage;
+  dm: Conversation;
   count: number;
   onTip: (element: HTMLElement, name: string, keyboard: boolean) => void;
   onTipEnd: () => void;
@@ -473,7 +474,8 @@ function UnreadDmTile({
   // the tooltip's place; the tooltip also ends when the finger leaves.
   const menu = useRowMenu(onTipEnd);
   const { onPointerLeave: endHold, ...trigger } = menu.trigger;
-  const name = personName(dm.peer);
+  const name = useConversationName()(dm);
+  const viewer = useUserId();
   return (
     <>
       {/* A conversation is where the drawer leads, as a DM row: it closes
@@ -504,7 +506,11 @@ function UnreadDmTile({
         className="server-tile server-dm-tile is-unread"
         {...trigger}
       >
-        <Avatar name={dm.peer.name} url={dm.peer.avatar_url} decorative />
+        {dm.kind === "dm" ? (
+          <Avatar name={dm.peer.name} url={dm.peer.avatar_url} decorative />
+        ) : (
+          <GroupAvatar group={dm} viewer={viewer} />
+        )}
         {/* The link's name says the count; the badge only shows it. */}
         <span aria-hidden="true">
           <UnreadBadge channelId={dm.id} rail showDot={false} />

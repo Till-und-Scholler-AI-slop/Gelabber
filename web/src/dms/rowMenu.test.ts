@@ -15,8 +15,8 @@ const choose = (entries: MenuEntry[], label: string) => {
 
 describe("a conversation's own row menu entries", () => {
   it("pins one that is not pinned, and closes it", () => {
-    const actions = { pin: vi.fn(), close: vi.fn() };
-    const entries = dmEntries({}, actions);
+    const actions = { pin: vi.fn(), close: vi.fn(), leave: vi.fn() };
+    const entries = dmEntries({ kind: "dm" }, actions);
     expect(labels(entries)).toEqual(["Anheften", "Unterhaltung schließen"]);
     choose(entries, "Anheften");
     expect(actions.pin).toHaveBeenCalledWith(true);
@@ -25,8 +25,11 @@ describe("a conversation's own row menu entries", () => {
   });
 
   it("lets a pinned one go", () => {
-    const actions = { pin: vi.fn(), close: vi.fn() };
-    const entries = dmEntries({ pinned_at: "2026-12-21T06:00:00Z" }, actions);
+    const actions = { pin: vi.fn(), close: vi.fn(), leave: vi.fn() };
+    const entries = dmEntries(
+      { kind: "dm", pinned_at: "2026-12-21T06:00:00Z" },
+      actions,
+    );
     expect(labels(entries)).toEqual(["Lösen", "Unterhaltung schließen"]);
     choose(entries, "Lösen");
     expect(actions.pin).toHaveBeenCalledWith(false);
@@ -34,9 +37,18 @@ describe("a conversation's own row menu entries", () => {
 
   it("does not close a message request", () => {
     const entries = dmEntries(
-      { request: { incoming: false, remaining: 2 } },
-      { pin: vi.fn(), close: vi.fn() },
+      { kind: "dm", request: { incoming: false, remaining: 2 } },
+      { pin: vi.fn(), close: vi.fn(), leave: vi.fn() },
     );
     expect(labels(entries)).toEqual(["Anheften"]);
+  });
+
+  it("leaves a group instead of closing it, after pin (GEL-311)", () => {
+    const actions = { pin: vi.fn(), close: vi.fn(), leave: vi.fn() };
+    const entries = dmEntries({ kind: "group" }, actions);
+    expect(labels(entries)).toEqual(["Anheften", "Gruppe verlassen"]);
+    choose(entries, "Gruppe verlassen");
+    expect(actions.leave).toHaveBeenCalledOnce();
+    expect(actions.close).not.toHaveBeenCalled();
   });
 });

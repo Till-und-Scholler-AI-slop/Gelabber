@@ -65,6 +65,8 @@ pub enum Start {
         avatar: Option<String>,
         note: DmNote,
     },
+    /// A group of friends (GEL-311), by what it is called.
+    Group { name: String },
 }
 
 /// A line under the start's first one, as "Dieser Kanal ist für …"
@@ -181,6 +183,11 @@ impl Start {
                     .collect(),
                 greet: note.greet.then(|| note.busy(DmAction::Wave)),
             },
+            Start::Group { .. } => Below {
+                lines: Vec::new(),
+                actions: Vec::new(),
+                greet: None,
+            },
         }
     }
 
@@ -189,7 +196,7 @@ impl Start {
     fn height(&self, ui: &Ui, width: f32) -> f32 {
         let lines = 25.0 + 4.0 + 17.55;
         let head = match self {
-            Start::Channel { .. } => 24.0,
+            Start::Channel { .. } | Start::Group { .. } => 24.0,
             Start::Dm { .. } => 24.0 + 64.0 + 8.0 + 4.0,
         };
         head + lines + self.below().height(ui, width) + 8.0
@@ -404,7 +411,7 @@ pub struct ListInput<'a> {
     pub client: &'a gelabber_client::Client,
     pub invites: &'a super::invite_card::Invites,
     /// Fold runs of messages by people the user blocks (server channels,
-    /// #565).
+    /// #565, and groups, GEL-311).
     pub fold: bool,
     /// The bar's quick reactions (GEL-177).
     pub quick: &'a [String],
@@ -1753,6 +1760,11 @@ fn paint_start(ui: &mut Ui, at: egui::Pos2, width: f32, input: &ListInput) -> Op
             y += 64.0 + 8.0 + 4.0;
             Block::single(ui, name, text::TITLE, c.text).paint(ui.painter(), pos2(x, y));
             texts::list_start_of_dm()
+        }
+        Start::Group { name } => {
+            icons::paint(ui.painter(), Icon::Users, pos2(x, y + 2.5), 20.0, c.muted);
+            Block::single(ui, name, text::TITLE, c.text).paint(ui.painter(), pos2(x + 26.0, y));
+            gelabber_i18n::dms::group_start()
         }
     };
     y += 25.0 + 4.0;

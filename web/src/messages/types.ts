@@ -419,13 +419,13 @@ export type MessagePage = {
 
 /** One of the account's recent mentions (`GET /api/me/mentions`, GEL-221),
  * with where it was: the server and channel names as the server knows
- * them; a direct message has neither. */
+ * them; a direct message and a group (GEL-311) have neither. */
 export type Mention = {
   message: Message;
   server_id: string | null;
   server_name: string | null;
   channel_name: string | null;
-  channel_kind: "text" | "voice" | "dm";
+  channel_kind: "text" | "voice" | "dm" | "group";
 };
 
 /** A page of mentions, newest first. `next`: the `before` of the page

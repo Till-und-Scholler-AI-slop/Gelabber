@@ -93,8 +93,9 @@ pub fn kind(raw: Option<&str>, errors: &mut FieldErrors) -> Option<ChannelKind> 
     match raw {
         None => Some(ChannelKind::Text),
         Some(raw) => match ChannelKind::from_name(raw) {
-            // DMs are opened via `/api/dms`, not as a server channel kind.
-            Some(kind) if kind != ChannelKind::Dm => Some(kind),
+            // DMs and groups are opened via `/api/dms`, not as a server
+            // channel kind.
+            Some(kind) if !kind.is_conversation() => Some(kind),
             Some(_) | None => {
                 errors.insert("kind", "invalid");
                 None
@@ -397,6 +398,10 @@ mod tests {
             Some(&"invalid")
         );
         assert_eq!(run(|e| kind(Some("dm"), e)).1.get("kind"), Some(&"invalid"));
+        assert_eq!(
+            run(|e| kind(Some("group"), e)).1.get("kind"),
+            Some(&"invalid")
+        );
     }
 
     #[test]

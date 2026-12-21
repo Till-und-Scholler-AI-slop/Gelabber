@@ -520,6 +520,8 @@ struct Conversation {
     /// The server's own emoji (GEL-349); none in a DM.
     emoji: Vec<ServerEmoji>,
     peer: Option<DmPeer>,
+    /// A group of friends (GEL-311), for the header.
+    group: Option<GroupHead>,
     muted: bool,
     /// Who the `@…` suggestions offer: `members`, or in a channel limited
     /// to roles only who can read it, and the roles this account mentions
@@ -535,6 +537,20 @@ struct Conversation {
     /// The chat of a voice channel (GEL-211), and whether it stands beside
     /// the stage (`true`) or in its place.
     voice_chat: Option<bool>,
+}
+
+impl Conversation {
+    /// Messages of people the user blocks fold: in a server's channels and
+    /// in a group (GEL-311), not in a DM, which a block closes.
+    fn folds_blocked(&self) -> bool {
+        self.server.is_some() || self.group.is_some()
+    }
+}
+
+/// A group's faces in the header (GEL-311): two of its other members.
+struct GroupHead {
+    faces: Vec<(String, Option<String>)>,
+    count: usize,
 }
 
 /// The other person of a DM, for the header.
@@ -689,14 +705,19 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
     let pins_open = matches!(panel, Some(Panel::Pins(_)));
     let details_open = matches!(panel, Some(Panel::Details(_)));
     details::settle(client, channel, details_open);
-    let title = match &conv.peer {
-        Some(peer) => header::Title::Dm {
+    let title = match (&conv.peer, &conv.group) {
+        (Some(peer), _) => header::Title::Dm {
             name: &peer.name,
             avatar: peer.avatar.as_deref(),
             presence: peer.presence,
             deleted: peer.deleted,
         },
-        None => match conv.voice_chat {
+        (None, Some(group)) => header::Title::Group {
+            name: &conv.title,
+            faces: &group.faces,
+            count: group.count,
+        },
+        (None, None) => match conv.voice_chat {
             Some(column) => header::Title::VoiceChat {
                 name: &conv.title,
                 column,
@@ -764,7 +785,10 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             },
         });
     }
-    if head.peer_clicked
+    if head.peer_clicked && conv.group.is_some() {
+        let name = client.with_state(|s| s.group(channel).and_then(|g| g.name.clone()));
+        crate::screens::shell::groups::open(ui.ctx(), channel, name);
+    } else if head.peer_clicked
         && let Some(peer) = conv.members.first()
     {
         chat.requests.push(ChatRequest::Profile { user: peer.id });
@@ -968,7 +992,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             channels: &channels,
             images: app.images,
             now,
-            fold: conv.server.is_some(),
+            fold: conv.folds_blocked(),
             can_pin: conv.can_pin,
             spoilers_shown: prefs::get(ui.ctx()).spoilers.shown(conv.can_moderate),
         };
@@ -1018,7 +1042,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             http: client.http(),
             client,
             invites: &chat.invites,
-            fold: conv.server.is_some(),
+            fold: conv.folds_blocked(),
             // A context's rows have no bar.
             quick: &[],
             shift: false,
@@ -1047,14 +1071,16 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         let place = search::Place {
             channel,
             all: (!conv.preview).then(|| conv.server.map_or(SearchScope::Dms, SearchScope::Server)),
-            fold: conv.server.is_some(),
+            fold: conv.folds_blocked(),
             spoilers_shown: prefs::get(ui.ctx()).spoilers.shown(conv.can_moderate),
         };
         let names = match conv.server {
             Some(_) => names.clone(),
             None => client.with_state(|s| {
-                let peers = s.dms.iter().map(|dm| &dm.peer);
-                let peers = peers.map(|p| Member::person(p.id, p.shown_name().to_owned()));
+                let peers = s.conversation_peers();
+                let peers = peers
+                    .iter()
+                    .map(|p| Member::person(p.id, p.shown_name().to_owned()));
                 let mut all = mentions::names(&peers.collect::<Vec<_>>());
                 all.extend(names.clone());
                 all
@@ -1122,7 +1148,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             http: client.http(),
             client,
             invites: &chat.invites,
-            fold: conv.server.is_some(),
+            fold: conv.folds_blocked(),
             quick: &quick,
             shift,
             members: &conv.members,
@@ -1540,12 +1566,13 @@ fn search_people(client: &Client, conv: &Conversation) -> Vec<Member> {
         return here.collect();
     }
     client.with_state(|s| {
-        let peers = s.dms.iter().map(|dm| &dm.peer);
-        let me = here.filter(|m| !s.dms.iter().any(|dm| dm.peer.id == m.id));
-        let peers = peers.filter(|peer| !peer.deleted).map(|peer| {
-            Member::person(peer.id, peer.name.clone()).with_face(mentions::Face {
+        let peers = s.conversation_peers();
+        let known: Vec<Uuid> = peers.iter().map(|p| p.id).collect();
+        let me = here.filter(|m| !known.contains(&m.id));
+        let peers = peers.into_iter().filter(|peer| !peer.deleted).map(|peer| {
+            Member::person(peer.id, peer.name).with_face(mentions::Face {
                 username: None,
-                avatar: peer.avatar_url.clone(),
+                avatar: peer.avatar_url,
                 nickname: None,
             })
         });

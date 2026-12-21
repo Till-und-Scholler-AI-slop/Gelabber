@@ -11,15 +11,18 @@ import { useUserId } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { lastMessageTime, rowPreview } from "../dms/preview.ts";
 import { useCloseDm, usePinDm } from "../dms/queries.ts";
+import { useConversationName } from "../dms/group.ts";
+import { useLeaveGroup } from "../dms/groupQueries.ts";
 import { dmEntries } from "../dms/rowMenu.ts";
 import type { MenuEntry } from "./rowMenuEntries.ts";
-import type { DirectMessage } from "../dms/types.ts";
+import type { Conversation, DirectMessage } from "../dms/types.ts";
 import { useInterfacePreferences } from "../interface/preferences.ts";
 import { useHasDraft } from "../messages/drafts.ts";
 import { formatTyping, presenceOf, usePresenceStore } from "../ws/live.ts";
 import { MoreIcon, PencilIcon, PinIcon, PlusIcon } from "./Icons.tsx";
 import { NewMessageDialog } from "./NewMessageDialog.tsx";
 import { PresenceAvatar } from "./PresenceAvatar.tsx";
+import { GroupAvatar } from "./GroupAvatar.tsx";
 import { TypingDots } from "./TypingDots.tsx";
 import { UserPanel } from "./UserPanel.tsx";
 import { useNavigationDrawer } from "./navigationDrawer.ts";
@@ -61,7 +64,7 @@ export function DmSidebar({
   dms,
   activeChannelId,
 }: {
-  dms: DirectMessage[];
+  dms: Conversation[];
   activeChannelId: string | undefined;
 }) {
   const t = useT(dmsCatalog);
@@ -162,7 +165,7 @@ function DmList({
   dms,
   activeChannelId,
 }: {
-  dms: DirectMessage[];
+  dms: Conversation[];
   activeChannelId: string | undefined;
 }) {
   const t = useT(dmsCatalog);
@@ -220,22 +223,52 @@ function DmList({
   );
 }
 
-/** Small dots while the other person types (GEL-81). */
-function DmRowTyping({ dm }: { dm: DirectMessage }) {
+/** Small dots while the other person types (GEL-81), or members of a
+ *  group. */
+function DmRowTyping({ dm }: { dm: Conversation }) {
   const { ids, style } = useTypists(dm.id);
-  const name = useDisplayName()(dm.peer);
+  const nameOf = useDisplayName();
   if (ids.length === 0) return null;
+  const people = dm.kind === "dm" ? [dm.peer] : dm.members;
+  const names = ids.flatMap((id) => {
+    const person = people.find((one) => one.id === id);
+    return person ? [nameOf(person)] : [];
+  });
   return (
     <span className="dm-row-typing">
       <TypingDots style={style} />
-      <span className="sr-only">{formatTyping([name])}</span>
+      <span className="sr-only">{formatTyping(names)}</span>
     </span>
+  );
+}
+
+/** The peer with their presence, or a group's stacked members and count
+ *  (GEL-311). */
+function DmRowAvatar({ dm }: { dm: Conversation }) {
+  const viewer = useUserId();
+  return dm.kind === "dm" ? (
+    <PeerAvatar dm={dm} />
+  ) : (
+    <GroupAvatar group={dm} viewer={viewer} />
+  );
+}
+
+function PeerAvatar({ dm }: { dm: DirectMessage }) {
+  const status = usePresenceStore((state) =>
+    presenceOf(state.byServer, dm.id, dm.peer.id),
+  );
+  return (
+    <PresenceAvatar
+      name={dm.peer.name}
+      url={dm.peer.avatar_url}
+      status={status}
+    />
   );
 }
 
 /** The row's text: the name with the time of the last message, and below
  *  it the start of that message or the peer's status (GEL-279). */
-function DmRowText({ dm, name }: { dm: DirectMessage; name: string }) {
+function DmRowText({ dm, name }: { dm: Conversation; name: string }) {
   const t = useT(dmsCatalog);
   const userId = useUserId();
   const viewerName = useSession((state) => state.user?.name) ?? "";
@@ -278,15 +311,12 @@ export function DmRow({
   active,
   tabStop = true,
 }: {
-  dm: DirectMessage;
+  dm: Conversation;
   active: boolean;
   /** In a list with one Tab stop: whether it is this row's. */
   tabStop?: boolean;
 }) {
   const ts = useT(shell);
-  const status = usePresenceStore((state) =>
-    presenceOf(state.byServer, dm.id, dm.peer.id),
-  );
   const mute = useChannelMute(dm.id);
   // A conversation has no level of its own.
   const bell = useRowBell(rowBell(mute, null));
@@ -297,11 +327,13 @@ export function DmRow({
   const menu = useRowMenu();
   const pin = usePinDm();
   const close = useCloseDm();
+  const leave = useLeaveGroup();
   const navigate = useNavigate();
   const roving = useRovingRow(true, tabStop, true);
   const coarse = useMediaQuery("(pointer: coarse)");
-  // The viewer's nickname for the peer, if any (GEL-313).
-  const name = useDisplayName()(dm.peer);
+  // The viewer's nickname for the peer, if any (GEL-313), or the group's
+  // name (GEL-311).
+  const name = useConversationName()(dm);
   const [profile, setProfile] = useState(false);
   const label = ts("channel.actionsLabel", { name });
   return (
@@ -326,11 +358,7 @@ export function DmRow({
         {...bell.focus}
         {...ROW_ITEM}
       >
-        <PresenceAvatar
-          name={dm.peer.name}
-          url={dm.peer.avatar_url}
-          status={status}
-        />
+        <DmRowAvatar dm={dm} />
         <DmRowText dm={dm} name={name} />
         <DmRowTyping dm={dm} />
         {draft ? (
@@ -361,15 +389,20 @@ export function DmRow({
           onClose={menu.close}
           own={dmEntries(dm, {
             pin: (on) => pin.mutate({ id: dm.id, pin: on }),
-            close: () =>
+            close: () => {
+              if (dm.kind !== "dm") return;
               void close(dm).then(() => {
                 if (active) void navigate({ to: "/d" });
-              }),
+              });
+            },
+            leave: () => {
+              if (dm.kind === "group") void leave(dm, active);
+            },
           })}
           onProfile={() => setProfile(true)}
         />
       ) : null}
-      {profile && !dm.peer.deleted ? (
+      {profile && dm.kind === "dm" && !dm.peer.deleted ? (
         <UserProfileDialog
           userId={dm.peer.id}
           known={dm.peer}
@@ -382,8 +415,29 @@ export function DmRow({
 }
 
 /** A conversation's menu: its notifications, its own entries (GEL-282),
- * then the peer's person menu (GEL-313). */
-function DmRowMenu({
+ * then the peer's person menu (GEL-313); a group has no person menu. */
+function DmRowMenu(props: {
+  dm: Conversation;
+  name: string;
+  anchor: RefObject<HTMLElement | null>;
+  onClose: () => void;
+  own: MenuEntry[];
+  onProfile: () => void;
+}) {
+  const { dm } = props;
+  return dm.kind === "dm" ? (
+    <PeerRowMenu {...props} dm={dm} />
+  ) : (
+    <NotificationRowMenu
+      target={{ scope: "channel", id: dm.id, name: props.name, dm: true }}
+      anchor={props.anchor}
+      onClose={props.onClose}
+      extra={props.own}
+    />
+  );
+}
+
+function PeerRowMenu({
   dm,
   name,
   anchor,
@@ -408,9 +462,7 @@ function DmRowMenu({
       anchor={anchor}
       onClose={onClose}
       extra={
-        person.length > 0
-          ? [...own, { kind: "separator" }, ...person]
-          : own
+        person.length > 0 ? [...own, { kind: "separator" }, ...person] : own
       }
     />
   );

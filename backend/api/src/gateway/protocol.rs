@@ -774,6 +774,12 @@ pub enum ServerFrame {
     Resync,
     #[serde(rename = "dm")]
     Dm { c: Uuid },
+    /// Group `c` changed for the account (GEL-311): created, renamed,
+    /// someone added or gone, or the account left it. The client reads the
+    /// group again, and a `404` tells it that it is no longer a member.
+    /// Only for a socket that said `knows=groups` (`crate::knows`).
+    #[serde(rename = "group")]
+    Group { c: Uuid },
     #[serde(rename = "h")]
     Heartbeat,
     #[serde(rename = "ok")]

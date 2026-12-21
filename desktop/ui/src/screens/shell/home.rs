@@ -18,7 +18,10 @@ pub fn redirect(ui: &Ui, app: &mut AppCtx) -> bool {
             s.servers_loaded,
             s.servers.iter().map(|v| v.id).collect::<Vec<_>>(),
             s.dms_loaded || matches!(s.op("bootstrap"), Some(gelabber_client::OpState::Failed(_))),
-            s.dms.iter().map(|d| d.id).collect::<Vec<_>>(),
+            s.dms
+                .iter()
+                .map(gelabber_client::Conversation::id)
+                .collect::<Vec<_>>(),
             s.me().map(|m| m.id),
         )
     });

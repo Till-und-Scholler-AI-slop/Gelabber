@@ -21,6 +21,7 @@ import {
   resumeFrame,
   topicKey,
 } from "./protocol.ts";
+import { KNOWS } from "../api/client.ts";
 import { reportServerVersion } from "../serverVersion.ts";
 
 /**
@@ -73,12 +74,16 @@ const DEFAULT_DEAD_MS = 30_000;
 const DEFAULT_RETRY_MS = 200;
 const DEFAULT_MAX_RETRY_MS = 2_000;
 
+/** The gateway's address. `knows` says what the API's `X-Gelabber-Knows`
+ * header says (api/client.ts `KNOWS`): without `groups` no frame about a
+ * group conversation reaches the socket. */
 export function gatewayUrl(): string {
+  const query = `?knows=${encodeURIComponent(KNOWS)}`;
   if (typeof location === "undefined") {
-    return "/ws";
+    return `/ws${query}`;
   }
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  return `${proto}://${location.host}/ws`;
+  return `${proto}://${location.host}/ws${query}`;
 }
 
 export type GapNotice = Topic;
@@ -758,6 +763,7 @@ export class Gateway {
           listener(frame.c);
         }
         return;
+      case "group":
       case "ns":
       case "rd":
       case "lc":

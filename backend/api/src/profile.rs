@@ -239,7 +239,7 @@ pub(crate) async fn publish_changed(state: &AppState, user: &User) {
     }
     let peers: Vec<Uuid> = match sqlx::query_scalar(
         "SELECT DISTINCT peer.user_id FROM channel_members me \
-         JOIN channels c ON c.id = me.channel_id AND c.kind = 'dm' \
+         JOIN channels c ON c.id = me.channel_id AND c.kind IN ('dm', 'group') \
          JOIN channel_members peer ON peer.channel_id = me.channel_id AND peer.user_id <> me.user_id \
          WHERE me.user_id = $1",
     )

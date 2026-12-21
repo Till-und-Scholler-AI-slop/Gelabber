@@ -133,6 +133,8 @@ export const auth = defineCatalog(
       "Dieser Server nimmt gerade keine neuen Mitglieder auf.",
     "error.dmsPaused":
       "Neue Direktnachrichten sind auf einem Server, den ihr teilt, gerade pausiert.",
+    "error.groupFull": "Die Gruppe ist voll: höchstens 10 Mitglieder.",
+    "error.groupMemberRefused": "Diese Person kann nicht hinzugefügt werden.",
 
     // Field names inside field messages (auth/rules.ts `FIELD_LABEL`).
     "fieldLabel.email": "E-Mail-Adresse",
@@ -648,6 +650,8 @@ export const auth = defineCatalog(
     "error.joinsPaused": "This server is not accepting new members right now.",
     "error.dmsPaused":
       "New direct messages are paused right now in a server you share.",
+    "error.groupFull": "The group is full: at most 10 members.",
+    "error.groupMemberRefused": "This person can’t be added.",
 
     "fieldLabel.email": "Email address",
     "fieldLabel.password": "Password",

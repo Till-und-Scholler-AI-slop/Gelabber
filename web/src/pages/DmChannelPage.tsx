@@ -7,7 +7,6 @@ import { useEffect, useMemo, useState } from "react";
 import { useUserId } from "../auth/scope.ts";
 import { useSession } from "../auth/session.ts";
 import { useGonePlace } from "../components/gonePlace.ts";
-import { personName } from "../components/personName.ts";
 import { useDisplayName } from "../people/nicknames.ts";
 import { PanePersonPlace, type PanePlace } from "../people/panePlace.ts";
 import { usePersonMenu } from "../people/usePersonMenu.tsx";
@@ -24,7 +23,9 @@ import { useLastDm } from "../dms/lastDm.ts";
 import { isGoneError } from "../dms/open.ts";
 import { DmStart } from "../dms/DmStart.tsx";
 import { forgetDm, useDm, useDms, useReopenClosedDm } from "../dms/queries.ts";
-import type { DirectMessage } from "../dms/types.ts";
+import type { Conversation, DirectMessage } from "../dms/types.ts";
+import { useDmsWideSearch } from "../dms/wideSearch.ts";
+import { GroupChat } from "./GroupChat.tsx";
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
 import { useTypingInput } from "../ws/useLive.ts";
 import { notify } from "../components/toasts.ts";
@@ -35,9 +36,8 @@ import { translate, useT } from "../i18n/catalog.ts";
 import { dms as dmsCatalog } from "../i18n/catalogs/dms.ts";
 import { friends as friendsCatalog } from "../i18n/catalogs/friends.ts";
 import { conversationPath } from "../messages/appLinks.ts";
-import type { WideSearch } from "../messages/MessageSearch.tsx";
 
-const NO_DMS: readonly DirectMessage[] = [];
+const NO_DMS: readonly Conversation[] = [];
 const DM_PLACE: PanePlace = { surface: "dm", server: null, mentionIn: null };
 
 export function DmChannelPage() {
@@ -66,19 +66,26 @@ export function DmChannelPage() {
   }, [dm, remember, userId]);
   useReopenClosedDm(dm);
 
+  const wasGroup = shown?.kind === "group";
   useEffect(() => {
     if (gone !== "lost") return;
     // Same as a vanished server: drop the list row + last-DM, leave, then
     // drop the detail so this still-mounted query does not refetch.
     if (!userId) return;
-    // Say why the conversation closed: its peer deleted their account (#519).
-    notify(translate(dmsCatalog, "conversation.gone"));
+    // Say why the conversation closed: its peer deleted their account
+    // (#519), or the viewer left the group (GEL-311).
+    notify(
+      translate(
+        dmsCatalog,
+        wasGroup ? "conversation.groupGone" : "conversation.gone",
+      ),
+    );
     forgetDm(client, userId, channelId, { keepDetail: true });
     forgetLast(userId, channelId);
     void navigate({ to: "/d", replace: true }).then(() =>
       forgetDm(client, userId, channelId),
     );
-  }, [gone, client, channelId, forgetLast, navigate, userId]);
+  }, [gone, wasGroup, client, channelId, forgetLast, navigate, userId]);
 
   // A link to a conversation the viewer is not part of.
   if (gone === "noAccess") return <NoAccess />;
@@ -97,7 +104,11 @@ export function DmChannelPage() {
   }
   if (!shown) return <MainSkeleton kind="chat" />;
 
-  return <DmChat dm={shown} dms={dms ?? NO_DMS} />;
+  return shown.kind === "group" ? (
+    <GroupChat group={shown} dms={dms ?? NO_DMS} />
+  ) : (
+    <DmChat dm={shown} dms={dms ?? NO_DMS} />
+  );
 }
 
 function DmChat({
@@ -105,7 +116,7 @@ function DmChat({
   dms,
 }: {
   dm: DirectMessage;
-  dms: readonly DirectMessage[];
+  dms: readonly Conversation[];
 }) {
   const t = useT(dmsCatalog);
   const tf = useT(friendsCatalog);
@@ -157,29 +168,7 @@ function DmChat({
     ],
     [gone, dm.peer.id, dm.peer.name, dm.peer.avatar_url, me],
   );
-  const navigate = useNavigate();
-  const wideSearch: WideSearch = {
-    scope: { in: "dms" },
-    place: (message) =>
-      `@${personName(
-        dms.find((row) => row.id === message.channel_id)?.peer ??
-          message.author,
-      )}`,
-    open: (message) =>
-      void navigate({
-        to: "/d/$channelId",
-        params: { channelId: message.channel_id },
-        search: { m: message.id },
-      }),
-    members: [
-      ...mentionable,
-      ...dms.flatMap(({ peer }) =>
-        peer.deleted || peer.id === dm.peer.id
-          ? []
-          : [{ id: peer.id, name: peer.name, avatar_url: peer.avatar_url }],
-      ),
-    ],
-  };
+  const wideSearch = useDmsWideSearch(dms, mentionable);
   const avatar = (
     <PresenceAvatar
       name={dm.peer.name}

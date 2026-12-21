@@ -49,7 +49,9 @@ pub struct Origin {
 }
 
 /// SQL condition: the reader bound at `$n` sees channel `c` of server `s`
-/// (NULL for a direct message). Nobody does for a NULL reader.
+/// (NULL for a direct message or a group); in a group only when they read
+/// the original of forward `m`, written since they joined. Nobody does for a
+/// NULL reader.
 macro_rules! sees_origin {
     ($n:literal) => {
         concat!(
@@ -57,7 +59,7 @@ macro_rules! sees_origin {
                   THEN EXISTS (SELECT 1 FROM channel_members cm \
                                WHERE cm.channel_id = c.id AND cm.user_id = $",
             $n,
-            ") \
+            " AND (c.kind <> 'group' OR m.forward_created_at >= cm.joined_at)) \
                   ELSE s.blocked_at IS NULL \
                        AND EXISTS (SELECT 1 FROM server_members sm \
                                    WHERE sm.server_id = c.server_id AND sm.user_id = $",
@@ -172,7 +174,7 @@ pub(super) async fn source(
         MessagingChannel::Dm { .. } => {
             blocks::in_dm(db, message.channel_id, user).await? == Block::Theirs
         }
-        MessagingChannel::Server { .. } => false,
+        MessagingChannel::Server { .. } | MessagingChannel::Group { .. } => false,
     };
     if message.poll.is_some() || message.system.is_some() || message.sender_only || blocked {
         return Err(refused("not_forwardable"));

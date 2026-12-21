@@ -336,6 +336,10 @@ crate::strings! {
     error_user_deactivated = "Dieses Konto ist deaktiviert." | "This account is deactivated.";
     /// Writing into the DM of a deleted account (GEL-291).
     error_peer_deleted = "Dieses Konto wurde gelöscht." | "This account was deleted.";
+    /// The server names whom in its own message (GEL-311); this is for
+    /// an answer without one.
+    error_group_member_refused = "Jemand kann nicht hinzugefügt werden." | "Someone can't be added.";
+    error_group_full = "Eine Gruppe hat höchstens zehn Mitglieder." | "A group has ten members at most.";
     error_server_blocked = "Dieser Server wurde vom Betreiber gesperrt."
         | "This server has been blocked by the operator.";
     /// A write, reaction or voice join during one's own timeout (GEL-113)

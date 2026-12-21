@@ -2,7 +2,9 @@
 //!
 //! A DM is a `channels` row (`kind = 'dm'`) with exactly two
 //! `channel_members`. Message history, send, edit, delete and the WS
-//! topic are the same paths as a text channel. No group DM.
+//! topic are the same paths as a text channel. A group of friends
+//! ([`group`], GEL-311) is listed among the DMs, for a client that knows
+//! groups (`crate::knows`).
 //!
 //! Who may open one is the relation (#563): friends open an ordinary DM,
 //! people who share a server a message request ([`request`]), anyone else
@@ -41,7 +43,7 @@ use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection, PgExecutor, PgPool, Postgres, Transaction};
@@ -54,6 +56,7 @@ use crate::blocks::Block;
 use crate::error::{ApiError, FieldErrors};
 use crate::gateway::protocol::{RequestEvent, RequestNotice, UserFrame};
 use crate::json::Body;
+use crate::knows::Knows;
 use crate::messages::replies;
 use crate::path::Id;
 use crate::servers::channel::{Channel, ChannelKind};
@@ -65,11 +68,49 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/dms", get(list_dms).post(open_dm))
         .route("/api/dms/requests", get(list_requests))
-        .route("/api/dms/{id}", get(get_dm))
+        .route("/api/dms/groups", post(group::create))
+        .route("/api/dms/{id}", get(get_dm).patch(group::rename))
         .route("/api/dms/{id}/accept", post(accept_request))
         .route("/api/dms/{id}/decline", post(decline_request))
         .route("/api/dms/{id}/pin", put(pin_dm).delete(unpin_dm))
         .route("/api/dms/{id}/close", post(close_dm))
+        .route("/api/dms/{id}/members", post(group::add))
+        .route("/api/dms/{id}/members/me", delete(group::leave))
+}
+
+/// An entry of the caller's list: a DM or, for a client that knows them,
+/// a group. Each says which by its `kind`.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum Conversation {
+    Dm(DirectMessage),
+    Group(group::Group),
+}
+
+impl Conversation {
+    fn id(&self) -> Uuid {
+        match self {
+            Self::Dm(dm) => dm.id,
+            Self::Group(group) => group.id,
+        }
+    }
+
+    fn pinned_at(&self) -> Option<DateTime<Utc>> {
+        match self {
+            Self::Dm(dm) => dm.pinned_at,
+            Self::Group(group) => group.pinned_at,
+        }
+    }
+
+    /// When something last happened in it: its newest message, else when
+    /// it began.
+    fn active_at(&self) -> DateTime<Utc> {
+        let (last, created_at) = match self {
+            Self::Dm(dm) => (&dm.last_message, dm.created_at),
+            Self::Group(group) => (&group.last_message, group.created_at),
+        };
+        last.as_ref().map_or(created_at, |last| last.created_at)
+    }
 }
 
 /// Public DM as one of the two participants sees it. `peer` is the other
@@ -324,10 +365,14 @@ macro_rules! last_message {
 /// One message of DM `c` that the caller `me` reads, as `last`: the newest
 /// (`"DESC"`) or the oldest (`"ASC"`). Not one the peer keeps for
 /// themselves (#619), and their own text of an edit they kept for
-/// themselves (GEL-21). The index on `(channel_id, created_at DESC, id
-/// DESC)` finds it from either end.
+/// themselves (GEL-21). `$also` narrows which messages count, such as
+/// those of a group since the caller joined. The index on `(channel_id,
+/// created_at DESC, id DESC)` finds it from either end.
 macro_rules! message_lateral {
     ($order:literal) => {
+        message_lateral!($order, "")
+    };
+    ($order:literal, $also:literal) => {
         concat!(
             " LEFT JOIN LATERAL (\
             SELECT m.id, m.author_id, m.created_at, \
@@ -345,8 +390,9 @@ macro_rules! message_lateral {
                    EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id) AS has_file, \
                    m.forward_message_id IS NOT NULL AS is_forward \
             FROM messages m \
-            WHERE m.channel_id = c.id AND (NOT m.sender_only OR m.author_id = me.user_id) \
-            ORDER BY m.created_at ",
+            WHERE m.channel_id = c.id AND (NOT m.sender_only OR m.author_id = me.user_id)",
+            $also,
+            " ORDER BY m.created_at ",
             $order,
             ", m.id ",
             $order,
@@ -356,25 +402,65 @@ macro_rules! message_lateral {
     };
 }
 
+// After the SQL macros above, which it uses.
+pub mod group;
+
 #[derive(Debug, Deserialize)]
 pub struct OpenDmBody {
     #[serde(default)]
     pub user_id: String,
 }
 
+/// `GET /api/dms`: pinned ones first, the most recently pinned first, then
+/// by their newest message, else when they began.
 async fn list_dms(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
-) -> Result<Json<Vec<DirectMessage>>, ApiError> {
-    Ok(Json(load_list(&state.db, user.id).await?))
+    knows: Knows,
+) -> Result<Json<Vec<Conversation>>, ApiError> {
+    let mut list: Vec<Conversation> = load_list(&state.db, user.id)
+        .await?
+        .into_iter()
+        .map(Conversation::Dm)
+        .collect();
+    if knows.groups {
+        let groups = group::load(&state.db, user.id, None).await?;
+        list.extend(groups.into_iter().map(Conversation::Group));
+    }
+    list.sort_by(|a, b| {
+        b.pinned_at()
+            .cmp(&a.pinned_at())
+            .then_with(|| b.active_at().cmp(&a.active_at()))
+            .then_with(|| a.id().cmp(&b.id()))
+    });
+    Ok(Json(list))
 }
 
 async fn get_dm(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    knows: Knows,
     Id(channel_id): Id,
-) -> Result<Json<DirectMessage>, ApiError> {
-    Ok(Json(load_one(&state.db, channel_id, user.id).await?))
+) -> Result<Json<Conversation>, ApiError> {
+    Ok(Json(
+        load_conversation(&state.db, channel_id, user.id, knows).await?,
+    ))
+}
+
+/// DM or group `channel_id` as the caller sees it; a group only for a
+/// client that knows groups.
+async fn load_conversation(
+    db: &PgPool,
+    channel_id: Uuid,
+    user_id: Uuid,
+    knows: Knows,
+) -> Result<Conversation, ApiError> {
+    match load_one(db, channel_id, user_id).await {
+        Err(ApiError::NotFound) if knows.groups => Ok(Conversation::Group(
+            group::load_one(db, channel_id, user_id).await?,
+        )),
+        dm => dm.map(Conversation::Dm),
+    }
 }
 
 /// `POST /api/dms`: the DM with `user_id`, opened if need be. An existing
@@ -661,33 +747,36 @@ pub(crate) async fn accept_between(
     Ok(true)
 }
 
-/// `PUT /api/dms/{id}/pin`: the DM leads the caller's list (GEL-282). A DM
-/// pinned already keeps its place.
+/// `PUT /api/dms/{id}/pin`: the DM or group leads the caller's list
+/// (GEL-282). One pinned already keeps its place.
 async fn pin_dm(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    knows: Knows,
     Id(channel_id): Id,
-) -> Result<Json<DirectMessage>, ApiError> {
-    set_pinned(&state, channel_id, user.id, true).await
+) -> Result<Json<Conversation>, ApiError> {
+    set_pinned(&state, channel_id, user.id, knows, true).await
 }
 
-/// `DELETE /api/dms/{id}/pin`: the DM goes back among the others.
+/// `DELETE /api/dms/{id}/pin`: the DM or group goes back among the others.
 async fn unpin_dm(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    knows: Knows,
     Id(channel_id): Id,
-) -> Result<Json<DirectMessage>, ApiError> {
-    set_pinned(&state, channel_id, user.id, false).await
+) -> Result<Json<Conversation>, ApiError> {
+    set_pinned(&state, channel_id, user.id, knows, false).await
 }
 
 async fn set_pinned(
     state: &AppState,
     channel_id: Uuid,
     user_id: Uuid,
+    knows: Knows,
     pinned: bool,
-) -> Result<Json<DirectMessage>, ApiError> {
+) -> Result<Json<Conversation>, ApiError> {
     let mut tx = state.db.begin().await?;
-    lock_listed(&mut tx, channel_id, user_id).await?;
+    let listed = lock_listed(&mut tx, channel_id, user_id, knows).await?;
     // Past every other pin of the caller's, so a clock that stepped back
     // still puts the newest pin first.
     let changed = sqlx::query(
@@ -704,30 +793,37 @@ async fn set_pinned(
     .rows_affected()
         > 0;
     if changed {
-        crate::gateway::delivery::enqueue_dm(&mut tx, user_id, channel_id).await?;
+        listed.announce(&mut tx, user_id, channel_id).await?;
     }
     tx.commit().await?;
     if changed {
         crate::gateway::delivery::wake(state);
         info!(channel_id = %channel_id, user_id = %user_id, pinned, "dm pin changed");
     }
-    Ok(Json(load_one(&state.db, channel_id, user_id).await?))
+    Ok(Json(
+        load_conversation(&state.db, channel_id, user_id, knows).await?,
+    ))
 }
 
 /// `POST /api/dms/{id}/close`: the DM leaves the caller's list, read up to
 /// its newest message so no badge counts what is not listed (GEL-282). The
 /// history, the pin and the mute stay; the peer sees nothing. A message
 /// request cannot be closed (`409 message_request_open`): its recipient
-/// declines it.
+/// declines it, and a group neither (`409 group_not_closable`): it is left.
 async fn close_dm(
     State(state): State<AppState>,
     session: CurrentSession,
+    knows: Knows,
     Id(channel_id): Id,
 ) -> Result<StatusCode, ApiError> {
     let user_id = session.user.id;
     let mut tx = state.db.begin().await?;
-    if lock_listed(&mut tx, channel_id, user_id).await?.is_some() {
-        return Err(ApiError::MessageRequestOpen);
+    match lock_listed(&mut tx, channel_id, user_id, knows).await? {
+        Listed::Group => return Err(ApiError::GroupNotClosable),
+        Listed::Dm {
+            request_by: Some(_),
+        } => return Err(ApiError::MessageRequestOpen),
+        Listed::Dm { request_by: None } => {}
     }
     let changed = sqlx::query(
         "UPDATE channel_members SET closed_at = now() \
@@ -752,28 +848,56 @@ async fn close_dm(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Takes the channel lock of DM `channel_id` in the caller's list and
-/// returns who started it while it is a request. `404` for a DM the caller
-/// is not in and for a request sent to them, which is not in their list.
+/// An entry of the caller's list, locked ([`lock_listed`]).
+enum Listed {
+    /// `request_by`: who started it while it is a message request.
+    Dm {
+        request_by: Option<Uuid>,
+    },
+    Group,
+}
+
+impl Listed {
+    /// Tells the caller's sockets that the entry changed: `dm` or `group`.
+    async fn announce(
+        &self,
+        tx: &mut PgConnection,
+        user_id: Uuid,
+        channel_id: Uuid,
+    ) -> Result<(), ApiError> {
+        match self {
+            Self::Dm { .. } => crate::gateway::delivery::enqueue_dm(tx, user_id, channel_id).await,
+            Self::Group => crate::gateway::delivery::enqueue_group(tx, user_id, channel_id).await,
+        }
+    }
+}
+
+/// Takes the channel lock of DM `channel_id` in the caller's list, or of a
+/// group they are in for a client that knows groups. `404` for one the
+/// caller is not in and for a request sent to them, which is not in their
+/// list.
 async fn lock_listed(
     tx: &mut Transaction<'_, Postgres>,
     channel_id: Uuid,
     user_id: Uuid,
-) -> Result<Option<Uuid>, ApiError> {
+    knows: Knows,
+) -> Result<Listed, ApiError> {
     crate::gateway::delivery::lock_channel(&mut *tx, channel_id).await?;
-    let request_by: Option<Option<Uuid>> = sqlx::query_scalar(
-        "SELECT c.dm_request_by FROM channels c \
+    let found: Option<(bool, Option<Uuid>)> = sqlx::query_as(
+        "SELECT c.kind = 'group', c.dm_request_by FROM channels c \
          JOIN channel_members me ON me.channel_id = c.id AND me.user_id = $2 \
-         WHERE c.id = $1 AND c.kind = 'dm' FOR UPDATE OF me",
+         WHERE c.id = $1 AND (c.kind = 'dm' OR (c.kind = 'group' AND $3)) FOR UPDATE OF me",
     )
     .bind(channel_id)
     .bind(user_id)
+    .bind(knows.groups)
     .fetch_optional(&mut **tx)
     .await?;
-    match request_by {
+    match found {
         None => Err(ApiError::NotFound),
-        Some(Some(by)) if by != user_id => Err(ApiError::NotFound),
-        Some(by) => Ok(by),
+        Some((true, _)) => Ok(Listed::Group),
+        Some((_, Some(by))) if by != user_id => Err(ApiError::NotFound),
+        Some((_, request_by)) => Ok(Listed::Dm { request_by }),
     }
 }
 

@@ -1,6 +1,6 @@
 //! `GET /api/me/mentions` (GEL-221): the inbox of the messages of the last
-//! 30 days that mention the caller, across all their servers and DMs,
-//! newest first.
+//! 30 days that mention the caller, across all their servers, DMs and
+//! groups, newest first.
 //!
 //! A message counts as it does for the unread mention count
 //! ([`super::workflows::UNREAD`]): it mentions the caller by name, role,
@@ -16,6 +16,7 @@ use axum::Router;
 use axum::extract::{Query, State};
 use axum::response::Json;
 use axum::routing::get;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
@@ -24,6 +25,7 @@ use super::replies::Reader;
 use super::{Message, MessageRow, replies, validate};
 use crate::auth::session::CurrentUser;
 use crate::error::{ApiError, FieldErrors};
+use crate::knows::Knows;
 use crate::previews;
 use crate::servers::channel::ChannelKind;
 use crate::servers::membership;
@@ -38,7 +40,7 @@ pub(super) fn router() -> Router<AppState> {
 }
 
 /// Where a mention was written: `server_*` and `channel_name` are none for
-/// a DM.
+/// a DM; a group has the name it has, if any.
 #[derive(Debug, Serialize, FromRow)]
 struct Place {
     server_id: Option<Uuid>,
@@ -46,6 +48,10 @@ struct Place {
     channel_name: Option<String>,
     #[sqlx(try_from = "String")]
     channel_kind: ChannelKind,
+    /// When the caller joined the group: quotes of anything older stay
+    /// unavailable. None elsewhere.
+    #[serde(skip)]
+    joined_group_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, FromRow)]
@@ -102,15 +108,20 @@ macro_rules! listed {
 const MENTIONS: &str = concat!(
     "WITH visible AS (
     SELECT c.id AS channel_id, c.server_id, s.name AS server_name, c.name AS channel_name,
-      c.kind AS channel_kind, sm.joined_at, ns.suppress_everyone IS TRUE AS suppress_everyone
+      c.kind AS channel_kind, sm.joined_at, ns.suppress_everyone IS TRUE AS suppress_everyone,
+      NULL::timestamptz AS joined_group_at
     FROM channels c JOIN server_members sm ON sm.server_id=c.server_id AND sm.user_id=$1
     JOIN servers s ON s.id=c.server_id AND s.blocked_at IS NULL
     LEFT JOIN notification_settings ns ON ns.user_id=$1 AND ns.scope_kind='server' AND ns.scope_id=c.server_id
     WHERE c.kind IN ('text','voice') AND channel_visible_to(c.id, $1)
     UNION ALL
-    SELECT c.id, NULL, NULL, NULL, c.kind, cm.joined_at, false
+    SELECT c.id, NULL, NULL, CASE WHEN c.kind='group' THEN NULLIF(c.name, '') END, c.kind,
+      cm.joined_at, false, CASE WHEN c.kind='group' THEN cm.joined_at END
     FROM channels c JOIN channel_members cm ON cm.channel_id=c.id AND cm.user_id=$1
-    WHERE c.kind='dm' AND (c.dm_request_by IS NULL OR c.dm_request_by=$1)
+    -- A group only for a client that knows groups ($4, GEL-311; remove in
+    -- v0.29).
+    WHERE (c.kind='dm' AND (c.dm_request_by IS NULL OR c.dm_request_by=$1))
+       OR (c.kind='group' AND $4)
 ), hits AS (
     (SELECT m.id, m.channel_id, m.created_order FROM messages m
       JOIN visible v ON v.channel_id=m.channel_id
@@ -131,7 +142,7 @@ const MENTIONS: &str = concat!(
       WHERE NOT v.suppress_everyone)
 ) SELECT ",
     message_columns!("1"),
-    ", v.server_id, v.server_name, v.channel_name, v.channel_kind
+    ", v.server_id, v.server_name, v.channel_name, v.channel_kind, v.joined_group_at
   FROM hits h JOIN messages m ON m.id=h.id JOIN users u ON u.id=m.author_id
   JOIN visible v ON v.channel_id=h.channel_id
   ORDER BY h.created_order DESC LIMIT $3"
@@ -140,6 +151,7 @@ const MENTIONS: &str = concat!(
 async fn mentions(
     State(state): State<AppState>,
     CurrentUser(user): CurrentUser,
+    knows: Knows,
     Query(params): Query<Params>,
 ) -> Result<Json<MentionPage>, ApiError> {
     let mut errors = FieldErrors::new();
@@ -169,6 +181,7 @@ async fn mentions(
         .bind(user.id)
         .bind(before)
         .bind(limit + 1)
+        .bind(knows.groups)
         .fetch_all(&state.db)
         .await?;
     let has_more = rows.len() as i64 > limit;
@@ -181,7 +194,7 @@ async fn mentions(
     crate::attachments::for_messages(&state.db, &mut messages).await?;
     previews::for_messages(&state.db, &mut messages).await?;
     // A quote reads as the channel's history shows it, whose start differs
-    // by server (GEL-607); a DM shows its whole history.
+    // by server (GEL-607) and by group; a DM shows its whole history.
     replies::for_messages(&state.db, &mut messages, None).await?;
     let mut servers: Vec<Uuid> = places.iter().filter_map(|p| p.server_id).collect();
     servers.sort_unstable();
@@ -198,9 +211,11 @@ async fn mentions(
             if let Some(reply) = &mut message.reply {
                 reply.read_by(Reader {
                     id: user.id,
-                    from: place
-                        .server_id
-                        .and_then(|s| from.get(&s).copied().flatten()),
+                    from: place.joined_group_at.or_else(|| {
+                        place
+                            .server_id
+                            .and_then(|s| from.get(&s).copied().flatten())
+                    }),
                 });
             }
             Mention { message, place }

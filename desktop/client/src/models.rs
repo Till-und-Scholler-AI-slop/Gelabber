@@ -1230,6 +1230,8 @@ pub enum ChannelKind {
     Text,
     Voice,
     Dm,
+    /// A conversation of up to ten friends without a server (GEL-311).
+    Group,
 }
 
 /// Why a `forbidden` keeps someone out of a voice channel (GEL-158): `reason`
@@ -1825,6 +1827,182 @@ pub struct DirectMessage {
     pub shared_server_count: Option<usize>,
 }
 
+/// The most members a group has (GEL-311), its creator included.
+pub const GROUP_MAX_MEMBERS: usize = 10;
+
+/// The longest group name, in characters (GEL-311).
+pub const GROUP_NAME_MAX: usize = 50;
+
+/// A conversation of friends without a server (GEL-311): `GET /api/dms`
+/// lists it with `"kind": "group"` among the DMs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Group {
+    /// The channel id, as for a DM.
+    pub id: Uuid,
+    pub created_at: Timestamp,
+    /// Absent while unset: [`Group::label`] names the members then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The current members, the user included, by when they joined.
+    pub members: Vec<GroupMember>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_message: Option<LastMessage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_at: Option<Timestamp>,
+}
+
+/// One of a [`Group`]'s members.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GroupMember {
+    pub id: Uuid,
+    pub name: String,
+    pub avatar_url: Option<String>,
+    pub joined_at: Timestamp,
+    /// A deleted account (GEL-291): see [`deleted_name`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
+}
+
+impl GroupMember {
+    pub fn shown_name(&self) -> &str {
+        deleted_name(&self.name, self.deleted)
+    }
+}
+
+impl Group {
+    /// The members other than `me`.
+    pub fn others(&self, me: Uuid) -> impl Iterator<Item = &GroupMember> {
+        self.members.iter().filter(move |m| m.id != me)
+    }
+
+    /// What the group is called: its name, else up to three other
+    /// members' names (by `name`, which may put a nickname first) and
+    /// "+n" for the rest ("Anna, Ben, Cem +2"); "Nur du" once the others
+    /// have left.
+    pub fn label<'a>(&'a self, me: Uuid, name: impl Fn(&'a GroupMember) -> &'a str) -> String {
+        if let Some(own) = self.name.as_deref().filter(|n| !n.is_empty()) {
+            return own.to_owned();
+        }
+        let others: Vec<&GroupMember> = self.others(me).collect();
+        if others.is_empty() {
+            return gelabber_i18n::dms::group_alone().to_owned();
+        }
+        let mut label = others
+            .iter()
+            .take(3)
+            .map(|m| name(m))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if others.len() > 3 {
+            label.push_str(&format!(" +{}", others.len() - 3));
+        }
+        label
+    }
+}
+
+/// An entry of the DM list (GEL-311): a DM with one person or a group.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Conversation {
+    Dm(DirectMessage),
+    Group(Group),
+}
+
+impl Conversation {
+    pub fn id(&self) -> Uuid {
+        match self {
+            Self::Dm(dm) => dm.id,
+            Self::Group(group) => group.id,
+        }
+    }
+
+    pub fn created_at(&self) -> Timestamp {
+        match self {
+            Self::Dm(dm) => dm.created_at,
+            Self::Group(group) => group.created_at,
+        }
+    }
+
+    pub fn last_message(&self) -> Option<&LastMessage> {
+        match self {
+            Self::Dm(dm) => dm.last_message.as_ref(),
+            Self::Group(group) => group.last_message.as_ref(),
+        }
+    }
+
+    pub fn last_message_mut(&mut self) -> &mut Option<LastMessage> {
+        match self {
+            Self::Dm(dm) => &mut dm.last_message,
+            Self::Group(group) => &mut group.last_message,
+        }
+    }
+
+    pub fn pinned_at(&self) -> Option<Timestamp> {
+        match self {
+            Self::Dm(dm) => dm.pinned_at,
+            Self::Group(group) => group.pinned_at,
+        }
+    }
+
+    pub fn as_dm(&self) -> Option<&DirectMessage> {
+        match self {
+            Self::Dm(dm) => Some(dm),
+            Self::Group(_) => None,
+        }
+    }
+
+    pub fn as_group(&self) -> Option<&Group> {
+        match self {
+            Self::Dm(_) => None,
+            Self::Group(group) => Some(group),
+        }
+    }
+
+    /// The DM's peer is `user`.
+    pub fn is_dm_with(&self, user: Uuid) -> bool {
+        self.as_dm().is_some_and(|dm| dm.peer.id == user)
+    }
+}
+
+impl From<DirectMessage> for Conversation {
+    fn from(dm: DirectMessage) -> Self {
+        Self::Dm(dm)
+    }
+}
+
+impl From<Group> for Conversation {
+    fn from(group: Group) -> Self {
+        Self::Group(group)
+    }
+}
+
+/// By `kind`; a kind this app does not know fails, which [`Lenient`] skips
+/// in a list.
+impl<'de> Deserialize<'de> for Conversation {
+    fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let value = serde_json::Value::deserialize(de)?;
+        match value.get("kind").and_then(|k| k.as_str()) {
+            Some("dm") => DirectMessage::deserialize(value).map(Self::Dm),
+            Some("group") => Group::deserialize(value).map(Self::Group),
+            kind => Err(Error::custom(format!("kind {kind:?}"))),
+        }
+        .map_err(Error::custom)
+    }
+}
+
+impl Serialize for Conversation {
+    fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Dm(dm) => dm.serialize(ser),
+            Self::Group(group) => {
+                let mut value = serde_json::to_value(group).map_err(serde::ser::Error::custom)?;
+                value["kind"] = serde_json::Value::from("group");
+                value.serialize(ser)
+            }
+        }
+    }
+}
+
 /// A server both people of a message request are on (GEL-318).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SharedServer {
@@ -2345,6 +2523,63 @@ impl SystemMessage {
         let winners = winners.into_iter().flatten().filter_map(|w| w.as_str());
         Some((question, winners.collect()))
     }
+
+    /// The lines of a group (GEL-311): renamed, people added, someone
+    /// left. `None` for another kind, or one whose `params` do not read.
+    pub fn group_line(&self) -> Option<GroupLine> {
+        #[derive(Deserialize)]
+        struct Renamed {
+            by: Named,
+            name: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct Added {
+            by: Named,
+            users: Vec<Named>,
+        }
+        #[derive(Deserialize)]
+        struct Left {
+            user: Named,
+        }
+        let params = self.params.clone();
+        match self.kind.as_str() {
+            "group_renamed" => {
+                serde_json::from_value(params)
+                    .ok()
+                    .map(|r: Renamed| GroupLine::Renamed {
+                        by: r.by,
+                        name: r.name.filter(|n| !n.is_empty()),
+                    })
+            }
+            "group_added" => serde_json::from_value(params)
+                .ok()
+                .map(|a: Added| GroupLine::Added {
+                    by: a.by,
+                    users: a.users,
+                }),
+            "group_left" => serde_json::from_value(params)
+                .ok()
+                .map(|l: Left| GroupLine::Left { user: l.user }),
+            _ => None,
+        }
+    }
+}
+
+/// What a group's line of the server's tells (GEL-311).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GroupLine {
+    /// `name` `None`: the name was removed.
+    Renamed {
+        by: Named,
+        name: Option<String>,
+    },
+    Added {
+        by: Named,
+        users: Vec<Named>,
+    },
+    Left {
+        user: Named,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -2811,6 +3046,13 @@ pub enum ScheduledTarget {
     Dm {
         /// `None` once the DM is gone.
         peer: Option<Author>,
+    },
+    /// A group (GEL-311). `name` is absent while it has none and once the
+    /// author is no longer a member; a group that is gone reads as a `Dm`
+    /// without a peer.
+    Group {
+        #[serde(default)]
+        name: Option<String>,
     },
     /// A kind this client does not know.
     #[default]
@@ -4503,6 +4745,10 @@ pub enum ServerFrame {
     Resync,
     #[serde(rename = "dm")]
     Dm { c: Uuid },
+    /// The group `c` was created, renamed, joined or left (GEL-311): the
+    /// user reads it again; gone, the user is no longer a member.
+    #[serde(rename = "group")]
+    Group { c: Uuid },
     #[serde(rename = "sig")]
     Sig(SigFrame),
     #[serde(rename = "err")]
@@ -5219,5 +5465,76 @@ mod tests {
             .remove("status_text");
         let dm: DirectMessage = serde_json::from_value(without.clone()).unwrap();
         assert_eq!((dm.last_message, dm.peer.status_text), (None, None));
+    }
+
+    fn member(n: u128, name: &str) -> serde_json::Value {
+        serde_json::json!({"id": Uuid::from_u128(n), "name": name, "avatar_url": null,
+                           "joined_at": "2026-12-01T00:00:00Z"})
+    }
+
+    fn group(name: Option<&str>, members: Vec<serde_json::Value>) -> serde_json::Value {
+        let mut group = serde_json::json!({
+            "id": Uuid::from_u128(0x61), "kind": "group",
+            "created_at": "2026-12-01T00:00:00Z", "members": members,
+        });
+        if let Some(name) = name {
+            group["name"] = name.into();
+        }
+        group
+    }
+
+    /// GEL-311: the DM list holds DMs and groups; an entry of a kind this
+    /// app does not know is left out, not the whole list.
+    #[test]
+    fn the_dm_list_reads_dms_and_groups_and_skips_unknown_kinds() {
+        let dm = serde_json::json!({
+            "id": Uuid::from_u128(0x60), "kind": "dm", "created_at": "2026-12-01T00:00:00Z",
+            "peer": {"id": Uuid::from_u128(2), "name": "Anna", "avatar_url": null},
+        });
+        let wander = group(
+            Some("Wanderfreunde"),
+            vec![member(1, "Ich"), member(2, "Anna"), member(3, "Ben")],
+        );
+        let unknown = serde_json::json!({
+            "id": Uuid::from_u128(0x62), "kind": "circle", "created_at": "2026-12-01T00:00:00Z",
+            "members": [],
+        });
+        let list = serde_json::json!([dm, unknown, wander]);
+        let Lenient(read): Lenient<Conversation> = serde_json::from_value(list).unwrap();
+        assert_eq!(read.len(), 2);
+        assert!(read[0].is_dm_with(Uuid::from_u128(2)));
+        let group = read[1].as_group().unwrap();
+        assert_eq!(group.name.as_deref(), Some("Wanderfreunde"));
+        assert_eq!(group.members.len(), 3);
+        // Written back as read.
+        assert_eq!(serde_json::to_value(&read[0]).unwrap(), dm);
+        assert_eq!(serde_json::to_value(&read[1]).unwrap(), wander);
+    }
+
+    /// GEL-311: a group without a name shows up to three other members
+    /// and "+n" for the rest; its own name wins.
+    #[test]
+    fn a_group_without_a_name_shows_three_others_and_the_rest_as_a_count() {
+        let me = Uuid::from_u128(1);
+        let names = ["Ich", "Anna", "Ben", "Cem", "Dana", "Emil"];
+        let members = |n: usize| {
+            (0..n)
+                .map(|i| member(i as u128 + 1, names[i]))
+                .collect::<Vec<_>>()
+        };
+        let label = |value: serde_json::Value| {
+            let group: Group = serde_json::from_value(value).unwrap();
+            group.label(me, |m| m.name.as_str())
+        };
+        assert_eq!(label(group(None, members(1))), "Nur du");
+        assert_eq!(label(group(None, members(3))), "Anna, Ben");
+        assert_eq!(label(group(None, members(4))), "Anna, Ben, Cem");
+        assert_eq!(label(group(None, members(6))), "Anna, Ben, Cem +2");
+        assert_eq!(
+            label(group(Some("Wanderfreunde"), members(6))),
+            "Wanderfreunde"
+        );
+        // An empty name is none.
+        assert_eq!(label(group(Some(""), members(3))), "Anna, Ben");
     }
 }

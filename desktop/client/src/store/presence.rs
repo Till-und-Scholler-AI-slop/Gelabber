@@ -171,6 +171,12 @@ impl State {
         {
             return Some(dm.peer.name.clone());
         }
+        if let Some(member) = self
+            .group(channel)
+            .and_then(|g| g.members.iter().find(|m| m.id == user))
+        {
+            return Some(member.name.clone());
+        }
         let server = self.channel(channel).and_then(|c| c.server_id);
         server
             .and_then(|s| self.server_details.get(&s))

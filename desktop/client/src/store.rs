@@ -153,6 +153,8 @@ pub fn failure_text(op: &str) -> Option<&'static str> {
         "dm_pin" => dms::row_not_pinned(),
         "dm_unpin" => dms::row_not_unpinned(),
         "dm_close" => dms::row_not_closed(),
+        // Creating, renaming and adding fail in their dialogs.
+        "group_leave" => dms::group_not_left(),
         "friend_send" => friends::send_failed(),
         "friend_accept" | "friend_decline" | "friend_withdraw" | "friend_remove" | "dm_accept"
         | "dm_decline" => friends::action_failed(),
@@ -433,8 +435,12 @@ pub struct State {
     pub servers: Vec<Server>,
     pub servers_loaded: bool,
     pub server_details: HashMap<Uuid, ServerDetail>,
-    pub dms: Vec<DirectMessage>,
+    /// DMs and groups (GEL-311), as [`dm_list_order`] has them.
+    pub dms: Vec<Conversation>,
     pub dms_loaded: bool,
+    /// The group "Neue Nachricht" created last (GEL-311), for it to open;
+    /// the dialog takes it.
+    pub created_group: Option<Uuid>,
     /// Friends and friend requests (#563); `None` until read.
     pub friends: Option<FriendList>,
     /// Incoming message requests (#563), newest first; `None` until read.
@@ -832,10 +838,108 @@ impl State {
     /// A listed DM, or an incoming message request (#563), which stays out
     /// of the list until accepted.
     pub fn dm(&self, id: Uuid) -> Option<&DirectMessage> {
-        self.dms.iter().find(|d| d.id == id).or_else(|| {
-            self.dm_requests
-                .as_ref()
-                .and_then(|list| list.iter().find(|d| d.id == id))
+        self.dms
+            .iter()
+            .filter_map(Conversation::as_dm)
+            .find(|d| d.id == id)
+            .or_else(|| {
+                self.dm_requests
+                    .as_ref()
+                    .and_then(|list| list.iter().find(|d| d.id == id))
+            })
+    }
+
+    /// A listed group (GEL-311).
+    pub fn group(&self, id: Uuid) -> Option<&Group> {
+        self.dms
+            .iter()
+            .filter_map(Conversation::as_group)
+            .find(|g| g.id == id)
+    }
+
+    /// A DM, a message request or a group: a conversation outside servers.
+    pub fn is_conversation(&self, id: Uuid) -> bool {
+        self.dm(id).is_some() || self.group(id).is_some()
+    }
+
+    /// Everyone the user writes with outside servers, each once and the
+    /// user left out: the peers of DMs and the other members of groups
+    /// (GEL-311).
+    pub fn conversation_peers(&self) -> Vec<Peer> {
+        let me = self.me().map(|u| u.id);
+        let mut out: Vec<Peer> = Vec::new();
+        let mut add = |peer: Peer| {
+            if Some(peer.id) != me && !out.iter().any(|p| p.id == peer.id) {
+                out.push(peer);
+            }
+        };
+        for conversation in &self.dms {
+            match conversation {
+                Conversation::Dm(dm) => add(dm.peer.clone()),
+                Conversation::Group(group) => {
+                    for m in &group.members {
+                        add(Peer {
+                            id: m.id,
+                            name: m.name.clone(),
+                            avatar_url: m.avatar_url.clone(),
+                            deleted: m.deleted,
+                            status_text: None,
+                        });
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The people of the DM, message request or group `id`, the user
+    /// among a group's members, by id: whose mentions read as names.
+    pub fn conversation_people(&self, id: Uuid) -> Option<Vec<(Uuid, String)>> {
+        if let Some(dm) = self.dm(id) {
+            return Some(vec![(dm.peer.id, dm.peer.shown_name().to_owned())]);
+        }
+        let group = self.group(id)?;
+        Some(
+            group
+                .members
+                .iter()
+                .map(|m| (m.id, m.shown_name().to_owned()))
+                .collect(),
+        )
+    }
+
+    /// How the DM, message request or group `id` shows in a list: a DM as
+    /// its peer (the user's nickname first), a group as
+    /// [`Self::group_label`] with its first other member's picture.
+    pub fn conversation_face(&self, id: Uuid) -> Option<(String, Option<String>)> {
+        if let Some(dm) = self.dm(id) {
+            let name = self.display_name(dm.peer.id, dm.peer.shown_name());
+            return Some((name.to_owned(), dm.peer.avatar_url.clone()));
+        }
+        let group = self.group(id)?;
+        let me = self.me().map(|u| u.id).unwrap_or_default();
+        let avatar = group.others(me).next().and_then(|m| m.avatar_url.clone());
+        Some((self.group_label(group), avatar))
+    }
+
+    /// The listed DM with `user`.
+    pub fn dm_with(&self, user: Uuid) -> Option<&DirectMessage> {
+        self.dms
+            .iter()
+            .filter_map(Conversation::as_dm)
+            .find(|d| d.peer.id == user)
+    }
+
+    /// What a group is called for the user: its name, else its other
+    /// members as the user names them ([`Group::label`]).
+    pub fn group_label(&self, group: &Group) -> String {
+        let me = self.me().map(|u| u.id).unwrap_or_default();
+        group.label(me, |m| {
+            if m.deleted {
+                m.shown_name()
+            } else {
+                self.display_name(m.id, &m.name)
+            }
         })
     }
 
@@ -846,8 +950,10 @@ impl State {
         if let Some(request) = self
             .dms
             .iter_mut()
-            .find(|d| d.id == channel)
-            .and_then(|d| d.request.as_mut())
+            .find_map(|d| match d {
+                Conversation::Dm(dm) if dm.id == channel => dm.request.as_mut(),
+                _ => None,
+            })
             .filter(|r| !r.incoming)
         {
             request.remaining = (request.remaining - 1).max(0);
@@ -1120,7 +1226,17 @@ impl State {
             }
         }
         let requests = self.dm_requests.iter_mut().flatten();
-        for dm in self.dms.iter_mut().chain(requests) {
+        let listed = self.dms.iter_mut().filter_map(|d| match d {
+            Conversation::Dm(dm) => Some(dm),
+            Conversation::Group(group) => {
+                for member in group.members.iter_mut().filter(|m| m.id == user) {
+                    member.name.clone_from(&profile.name);
+                    member.avatar_url.clone_from(&profile.avatar_url);
+                }
+                None
+            }
+        });
+        for dm in listed.chain(requests) {
             if dm.peer.id == user {
                 dm.peer.name.clone_from(&profile.name);
                 dm.peer.avatar_url.clone_from(&profile.avatar_url);
@@ -1178,7 +1294,7 @@ impl State {
     /// The answer to the DM list's read number `read`
     /// (`Client::read_dms`). Dropped when a later read's answer is already
     /// shown.
-    pub(crate) fn show_dms(&mut self, read: u64, list: Vec<DirectMessage>) {
+    pub(crate) fn show_dms(&mut self, read: u64, list: Vec<Conversation>) {
         if read <= self.dm_list_read_written {
             return;
         }
@@ -1292,7 +1408,7 @@ impl State {
             }
         }
         for dm in &self.dms {
-            topics.push(Topic::dm(dm.id));
+            topics.push(Topic::dm(dm.id()));
         }
         if let (Some(server), Some(channel)) = (self.voice_self.server, self.voice_self.channel) {
             topics.push(Topic::server(server));

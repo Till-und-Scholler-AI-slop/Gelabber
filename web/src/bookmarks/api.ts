@@ -18,11 +18,12 @@ export type Mark = {
 /** A saved message as the account reads it now, and where it is. */
 export type Saved = {
   message: Message;
-  /** With both names `null` for a direct message. */
+  /** With both names `null` for a direct message and a group. */
   server_id: string | null;
   server_name: string | null;
   channel_name: string | null;
-  channel_kind: "text" | "voice" | "dm";
+  /** A group's `channel_name` is its name, empty while it has none. */
+  channel_kind: "text" | "voice" | "dm" | "group";
   /** The other person of a direct message. */
   peer: MessageAuthor | null;
 };
@@ -51,7 +52,7 @@ const isSaved = (value: unknown): boolean =>
   record(value) &&
   isMessage(value.message) &&
   isPeer(value.peer) &&
-  (value.channel_kind === "dm"
+  (value.channel_kind === "dm" || value.channel_kind === "group"
     ? value.server_id === null
     : (value.channel_kind === "text" || value.channel_kind === "voice") &&
       text(value.server_id) &&

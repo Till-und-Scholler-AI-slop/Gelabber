@@ -19,7 +19,7 @@ impl Client {
 
     async fn mark_read_now(&self, channel: Uuid) {
         // A voice channel has a chat to read too (GEL-211).
-        let known = self.with_state(|s| s.dm(channel).is_some() || s.channel(channel).is_some());
+        let known = self.with_state(|s| s.is_conversation(channel) || s.channel(channel).is_some());
         if !known {
             return;
         }
@@ -175,7 +175,10 @@ impl Client {
     /// a failure puts it back and is a toast (op key `dm_close:<id>`).
     pub fn close_dm(&self, dm: Uuid, text: String) {
         let epoch = self.epoch();
-        let Some(Some(closed)) = self.write_in(epoch, |s| s.take_dm(dm)) else {
+        // A group is left, never closed (GEL-311).
+        let Some(Some(closed)) = self.write_in(epoch, |s| {
+            s.dm(dm).is_some().then(|| s.take_dm(dm)).flatten()
+        }) else {
             return;
         };
         let this = self.clone();
@@ -183,10 +186,12 @@ impl Client {
             let http = this.http().clone();
             let key = format!("dm_close:{dm}");
             if this.op_in(epoch, &key, http.close_dm(dm)).await.is_some() {
-                let undo = Undo::ClosedDm {
-                    peer: closed.peer.id,
-                };
-                this.notify(Notice::Undoable { text, undo });
+                if let Some(closed) = closed.as_dm() {
+                    let undo = Undo::ClosedDm {
+                        peer: closed.peer.id,
+                    };
+                    this.notify(Notice::Undoable { text, undo });
+                }
             } else {
                 this.write_in(epoch, |s| s.put_dm(closed));
             }
@@ -227,7 +232,7 @@ impl Client {
             return;
         }
         let server = self.with_state(|s| {
-            if s.dm(channel).is_some() {
+            if s.is_conversation(channel) {
                 Some(channel)
             } else {
                 s.channel(channel).and_then(|c| c.server_id)

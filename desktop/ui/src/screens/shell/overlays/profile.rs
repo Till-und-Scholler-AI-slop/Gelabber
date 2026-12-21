@@ -652,7 +652,7 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
                         Some(OpState::Pending)
                     )
                 }),
-            dm: s.dms.iter().find(|x| x.peer.id == m.user_id).map(|x| x.id),
+            dm: s.dm_with(m.user_id).map(|x| x.id),
             // A v0.27 server does not say: offered (remove in v0.29).
             can_message: s.profiles.get(&m.user_id).and_then(|p| p.can_message) != Some(false),
         })
@@ -967,7 +967,7 @@ pub fn user_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut UserDialog) -> bool {
                 .iter()
                 .find(|f| f.user.id == d.user)
         };
-        let (known, status) = match s.dms.iter().find(|x| x.peer.id == d.user) {
+        let (known, status) = match s.dm_with(d.user) {
             Some(dm) => (
                 CardPerson {
                     name: dm.peer.name.clone(),

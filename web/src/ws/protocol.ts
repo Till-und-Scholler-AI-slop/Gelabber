@@ -192,6 +192,13 @@ export type PinFrame = {
 /** Frames for every socket of the account, whatever it subscribed to. */
 export type AccountFrame =
   | {
+      /** Group conversation `c` was created, renamed, or someone joined or
+       * left it (GEL-311): read it again; a 404 means the account is no
+       * longer a member. Only a socket that said `knows=groups` gets it. */
+      op: "group";
+      c: string;
+    }
+  | {
       /** Notification settings changed on some device: fetch them again. */
       op: "ns";
     }
@@ -418,6 +425,7 @@ export function decode(raw: string): ServerFrame | null {
     op === "lp" ||
     op === "resync" ||
     op === "dm" ||
+    op === "group" ||
     op === "ns" ||
     op === "rd" ||
     op === "lc" ||

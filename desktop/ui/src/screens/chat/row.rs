@@ -490,7 +490,7 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
     };
     let head = msg.system.is_none() && (!cx.continued || cx.edit.is_some());
     if msg.system.is_some() {
-        let line = system::Line::layout(ui, msg, &when, column);
+        let line = system::Line::layout(ui, msg, cx.names, &when, column);
         stack.add(0.0, line.height(), 0.0);
         out.system = Some(line);
     } else if head {
@@ -1005,7 +1005,7 @@ pub fn spoken(cx: &RowCx, layout: &RowLayout) -> (String, String) {
         None => time::format_when(cx.msg.created_at, cx.now),
     };
     if let Some(line) = &layout.system {
-        return (line.spoken(cx.msg, &when), String::new());
+        return (line.spoken(&when), String::new());
     }
     let who = cx.author_shown().to_owned();
     let mut text = if cx.poll.is_some() {
