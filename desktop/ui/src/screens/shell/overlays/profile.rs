@@ -972,9 +972,10 @@ pub fn user_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut UserDialog) -> bool {
             },
         };
         let person = card_of(s, d.user, known);
-        Some((person, common::presence(status), s.person_call(d.user)))
+        let own = s.me().is_some_and(|me| me.id == d.user);
+        Some((person, common::presence(status), s.person_call(d.user), own))
     });
-    let Some((person, presence, place)) = data else {
+    let Some((person, presence, place, own)) = data else {
         // Kept open while the profile loads.
         let key = format!("profile:{}", d.user);
         return matches!(
@@ -995,9 +996,12 @@ pub fn user_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut UserDialog) -> bool {
                 taken = place_row(ui, app, d.user, place, true, first);
             }
             actions(ui, 36.0, |ui| {
-                friend_button(ui, app, d.user, &person.name, 36.0);
-                block_button(ui, app, d.user, &person.name, 36.0);
-                report_button(ui, d.user, &person.name, 36.0);
+                // My own card has nothing to do to myself.
+                if !own {
+                    friend_button(ui, app, d.user, &person.name, 36.0);
+                    block_button(ui, app, d.user, &person.name, 36.0);
+                    report_button(ui, d.user, &person.name, 36.0);
+                }
                 let close = close_button(ui, 36.0);
                 if first && place.is_none() {
                     close.request_focus();

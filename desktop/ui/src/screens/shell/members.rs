@@ -175,14 +175,16 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, channel: Op
                             .live
                             .get(&server)
                             .is_some_and(|l| l.values().any(|users| users.contains(&m.user_id)));
+                        // My own row has my name as I last set it.
+                        let name = own.map_or_else(|| m.name.clone(), |u| u.name.clone());
                         Entry {
                             id: m.user_id,
                             presence,
                             role: gelabber_client::rank::color_role(m, detail).map(|r| r.color),
                             owner: m.user_id == detail.server.owner_id
                                 || m.role == gelabber_client::Role::Owner,
-                            name: own.map_or_else(|| m.name.clone(), |u| u.name.clone()),
-                            shown: s.display_name(m.user_id, &m.name).to_owned(),
+                            name: name.clone(),
+                            shown: s.display_name(m.user_id, &name).to_owned(),
                             username: own
                                 .map_or_else(|| m.username.clone(), |u| u.username.clone()),
                             avatar: own

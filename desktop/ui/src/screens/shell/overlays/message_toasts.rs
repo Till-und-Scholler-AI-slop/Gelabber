@@ -446,6 +446,10 @@ pub fn collect(ctx: &egui::Context, app: &mut AppCtx, toasts: &mut MessageToasts
                         ctx,
                         chat_panel::Preview {
                             channel: incoming.channel,
+                            account: match &incoming.source {
+                                Source::Message(account) => account.clone(),
+                                _ => incoming.author.clone(),
+                            },
                             author: incoming.author,
                             avatar: incoming.avatar,
                             text: incoming.preview,

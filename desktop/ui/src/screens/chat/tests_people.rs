@@ -298,3 +298,93 @@ fn a_nickname_is_set_from_the_person_menu() {
         Some(r#"{"nickname":"Jojo"}"#)
     );
 }
+
+const DM: &str = "00000000-0000-4000-8000-0000000000d7";
+
+/// A conversation with Jonas holding Lena's `content`; `deleted` marks
+/// his account as gone, which leaves no name.
+fn dm_api(content: &'static str, deleted: bool) -> FakeApi {
+    FakeApi::start(true, move |method, path, _| {
+        let dm = json!({
+            "id": DM, "kind": "dm", "created_at": "2026-01-01T00:00:00Z",
+            "peer": {
+                "id": JONAS, "name": if deleted { "" } else { "Jonas" },
+                "avatar_url": null, "deleted": deleted
+            }
+        });
+        match (method, path) {
+            ("GET", "/dms") => Some(Reply::json(json!([dm]))),
+            ("GET", p) if p == format!("/dms/{DM}") => Some(Reply::json(dm)),
+            ("GET", p) if p == format!("/channels/{DM}/messages") => {
+                let mut mine = message(MINE, LENA, "Lena", content, 2);
+                mine["channel_id"] = json!(DM);
+                Some(Reply::json(json!({"messages": [mine], "has_more": false})))
+            }
+            ("GET", p) if p == format!("/users/{LENA}") => Some(Reply::json(json!({
+                "id": LENA, "name": "Lena", "username": "lena", "deactivated": false,
+                "avatar_url": null,
+                "created_at": "2025-03-04T12:00:00Z", "bio": null, "pronouns": null,
+                "status_text": null, "accent_color": null, "banner_color": null,
+                "banner_url": null, "avatar_decoration": null
+            }))),
+            ("GET", "/users/me/blocks") => Some(Reply::json(json!([]))),
+            ("GET", "/friends") => Some(Reply::json(
+                json!({"friends": [], "incoming": [], "outgoing": []}),
+            )),
+            ("GET", "/me/nicknames") => Some(Reply::json(json!([]))),
+            _ => workspace(method, path),
+        }
+    })
+}
+
+/// Lena's own name in a DM opens her own profile, which offers nothing
+/// to do to herself: no friendship, no block, no report.
+#[test]
+fn my_own_name_in_a_dm_opens_my_profile_without_actions() {
+    let _config = TempConfig::new("people-own-dm");
+    let api = dm_api("Bis morgen.", false);
+    let mut harness = launcher(&api, &format!("/d/{DM}"));
+    wait_for_label(&mut harness, "Bis morgen.");
+    wait_until_idle(&mut harness);
+    // The conversation's header may offer some of them for Jonas.
+    let count = |h: &egui_kittest::Harness<'_, Launcher>, action: &str| {
+        h.query_all_by_role_and_label(Role::Button, action).count()
+    };
+    let actions = ["Freund hinzufügen", "Blockieren", "Melden"];
+    let before = actions.map(|action| count(&harness, action));
+    harness.get_by_role_and_label(Role::Link, "Lena").click();
+    wait_for_label(&mut harness, "Profil von Lena");
+    wait_until_idle(&mut harness);
+    for (action, before) in actions.iter().zip(before) {
+        assert_eq!(
+            count(&harness, action),
+            before,
+            "{action} on my own profile"
+        );
+    }
+}
+
+/// Jonas deleted his account: a mention of him opens neither a profile
+/// nor a person menu.
+#[test]
+fn a_mention_of_a_deleted_account_opens_nothing() {
+    let _config = TempConfig::new("people-deleted-mention");
+    let api = dm_api(
+        concat!("Wo ist <@", "00000000-0000-4000-8000-00000000007c", ">?"),
+        true,
+    );
+    let mut harness = launcher(&api, &format!("/d/{DM}"));
+    let mention = "@Gelöschtes Konto";
+    wait_for_label(&mut harness, mention);
+    wait_until_idle(&mut harness);
+    harness.get_by_label(mention).click_secondary();
+    harness.run_steps(4);
+    assert!(
+        menu_items(&harness).is_empty(),
+        "{:?}",
+        menu_items(&harness)
+    );
+    harness.get_by_label(mention).click();
+    harness.run_steps(4);
+    assert!(harness.query_by_label_contains("Profil von").is_none());
+}
