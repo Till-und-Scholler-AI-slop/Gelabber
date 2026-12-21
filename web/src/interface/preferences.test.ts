@@ -57,6 +57,13 @@ describe("interface preferences", () => {
     );
   });
 
+  it("shows message previews in the DM list until switched off (GEL-279)", () => {
+    expect(parsePreferences(null).dmPreview).toBe(true);
+    expect(parsePreferences({ compactRooms: true }).dmPreview).toBe(true);
+    expect(parsePreferences({ dmPreview: "no" }).dmPreview).toBe(true);
+    expect(parsePreferences({ dmPreview: false }).dmPreview).toBe(false);
+  });
+
   it("offers text sizes from 75 to 200 %, smallest first (GEL-259)", () => {
     expect(UI_SCALES.map((step) => step.factor)).toEqual([
       0.75, 0.9, 1, 1.125, 1.25, 1.5, 1.75, 2,

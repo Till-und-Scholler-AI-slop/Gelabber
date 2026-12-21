@@ -78,6 +78,9 @@ export const settings = defineCatalog(
     "appearance.participantNames": "Teilnehmernamen immer anzeigen",
     "appearance.participantNamesHint":
       "Sonst zeigt die Kanalliste ab 9 Personen in einem Sprachkanal nur ihre Avatare.",
+    "appearance.dmPreview": "Nachrichtenvorschau in der DM-Liste",
+    "appearance.dmPreviewHint":
+      "Zeigt unter jedem Namen den Anfang der letzten Nachricht, sonst den Status.",
     "appearance.reducedMotion": "Bewegung reduzieren",
     "appearance.reducedMotionHint":
       "Berücksichtigt auch die Einstellung deines Geräts.",
@@ -401,6 +404,9 @@ export const settings = defineCatalog(
     "appearance.participantNames": "Always show participant names",
     "appearance.participantNamesHint":
       "Otherwise the channel list shows only avatars once a voice channel has 9 people.",
+    "appearance.dmPreview": "Message preview in the DM list",
+    "appearance.dmPreviewHint":
+      "Shows the start of the last message below each name, otherwise the status.",
     "appearance.reducedMotion": "Reduce motion",
     "appearance.reducedMotionHint": "Also follows your device’s setting.",
 

@@ -8,7 +8,10 @@ import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { useUserId } from "../auth/scope.ts";
+import { useSession } from "../auth/session.ts";
+import { lastMessageTime, rowPreview } from "../dms/preview.ts";
 import type { DirectMessage } from "../dms/types.ts";
+import { useInterfacePreferences } from "../interface/preferences.ts";
 import { useHasDraft } from "../messages/drafts.ts";
 import { formatTyping, presenceOf, usePresenceStore } from "../ws/live.ts";
 import { MoreIcon, PencilIcon, PlusIcon } from "./Icons.tsx";
@@ -33,6 +36,7 @@ import {
   moveWithinList,
   useRovingRow,
 } from "./rowKeys.ts";
+import { formatFull } from "./messageTime.ts";
 import { useMediaQuery } from "./useMediaQuery.ts";
 import { useTypists } from "./useTypists.ts";
 import { Button } from "./ui/Button.tsx";
@@ -223,6 +227,40 @@ function DmRowTyping({ dm }: { dm: DirectMessage }) {
   );
 }
 
+/** The row's text: the name with the time of the last message, and below
+ *  it the start of that message or the peer's status (GEL-279). */
+function DmRowText({ dm, name }: { dm: DirectMessage; name: string }) {
+  const t = useT(dmsCatalog);
+  const userId = useUserId();
+  const viewerName = useSession((state) => state.user?.name) ?? "";
+  const showMessages = useInterfacePreferences((state) => state.dmPreview);
+  const preview = rowPreview(
+    dm,
+    { id: userId, name: viewerName },
+    showMessages,
+  );
+  const at = dm.last_message?.created_at;
+  return (
+    <span className="dm-row-text">
+      <span className="dm-row-heading">
+        <span className="dm-row-name">{name}</span>
+        {at ? (
+          <time className="dm-row-time" dateTime={at} title={formatFull(at)}>
+            {lastMessageTime(at)}
+          </time>
+        ) : null}
+      </span>
+      {preview.kind === "none" ? null : (
+        <span className="dm-row-preview">
+          {preview.kind === "message" && preview.own
+            ? t("preview.own", { text: preview.text })
+            : preview.text}
+        </span>
+      )}
+    </span>
+  );
+}
+
 export function DmRow({
   dm,
   active,
@@ -276,7 +314,7 @@ export function DmRow({
           url={dm.peer.avatar_url}
           status={status}
         />
-        <span className="dm-row-name">{name}</span>
+        <DmRowText dm={dm} name={name} />
         <DmRowTyping dm={dm} />
         {draft ? (
           <span className="channel-row-draft" title={ts("channel.draft")}>

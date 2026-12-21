@@ -199,6 +199,16 @@ function plainExcerpt(content: string): string {
   return cut === line ? line : `${cut}…`;
 }
 
+/** `message` on one line, as the server excerpts it for a reply and the
+ *  DM list. */
+export function lineExcerpt(
+  message: Pick<Message, "content" | "poll" | "system">,
+): string {
+  return (message.poll || message.system ? plainExcerpt : replyExcerpt)(
+    message.content,
+  );
+}
+
 /** The preview of a message that is there: its author is known. */
 export type AnsweredMessage = Reply & Required<Pick<Reply, "author">>;
 
@@ -210,9 +220,7 @@ export function replyTo(original: Message): AnsweredMessage {
     author: original.author.deleted
       ? { id: original.author.id, name: original.author.name, deleted: true }
       : { id: original.author.id, name: original.author.name },
-    excerpt: (original.poll || original.system ? plainExcerpt : replyExcerpt)(
-      original.content,
-    ),
+    excerpt: lineExcerpt(original),
     has_attachment: original.attachments.length > 0,
     voice_ms: original.attachments[0]?.voice?.duration_ms,
     has_gif: Boolean(original.gif),

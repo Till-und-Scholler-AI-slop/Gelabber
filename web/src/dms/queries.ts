@@ -21,8 +21,10 @@ import {
   useUserId,
 } from "../auth/scope.ts";
 import { notifyError } from "../components/toasts.ts";
+import type { Message } from "../messages/types.ts";
 import type { ProfileChange } from "../profile/changes.ts";
 import * as remote from "./api.ts";
+import { lastMessageOf } from "./preview.ts";
 import type { DirectMessage } from "./types.ts";
 import { translate } from "../i18n/catalog.ts";
 import { dms } from "../i18n/catalogs/dms.ts";
@@ -167,6 +169,75 @@ export function applyPeerProfile(
     const dm = query.state.data as DirectMessage | undefined;
     if (dm && theirs(dm)) client.setQueryData(query.queryKey, patched(dm));
   }
+}
+
+/**
+ * A message `channelId` got, as this viewer received it (GEL-279): its row
+ * in the list shows it and moves to the top, as the server orders the list
+ * by the last message. One older than the row's last message changes
+ * nothing.
+ */
+export function applyDmMessageCreated(
+  client: QueryClient,
+  userId: string,
+  generation: number,
+  channelId: string,
+  message: Message,
+): void {
+  const list = dmKeys.list(userId, generation);
+  const rows = client.getQueryData<DirectMessage[]>(list);
+  const row = rows?.find((dm) => dm.id === channelId);
+  if (!rows || !row) return;
+  const last = row.last_message;
+  if (
+    last &&
+    last.id !== message.id &&
+    Date.parse(last.created_at) > Date.parse(message.created_at)
+  )
+    return;
+  client.setQueryData<DirectMessage[]>(list, [
+    { ...row, last_message: lastMessageOf(message) },
+    ...rows.filter((dm) => dm !== row),
+  ]);
+}
+
+/** An edit of the row's last message shows in the list (GEL-279). */
+export function applyDmMessageEdited(
+  client: QueryClient,
+  userId: string,
+  generation: number,
+  channelId: string,
+  message: Message,
+): void {
+  const list = dmKeys.list(userId, generation);
+  const rows = client.getQueryData<DirectMessage[]>(list);
+  const row = rows?.find((dm) => dm.id === channelId);
+  const last = row?.last_message;
+  if (!rows || !last || last.id !== message.id) return;
+  const { excerpt, kind } = lastMessageOf(message);
+  client.setQueryData<DirectMessage[]>(
+    list,
+    rows.map((dm) =>
+      dm === row ? { ...dm, last_message: { ...last, excerpt, kind } } : dm,
+    ),
+  );
+}
+
+/** The row's last message was deleted: only the server knows the one
+ *  before it, so the list is read again (GEL-279). */
+export function applyDmMessageDeleted(
+  client: QueryClient,
+  userId: string,
+  generation: number,
+  channelId: string,
+  messageId: string,
+): void {
+  const list = dmKeys.list(userId, generation);
+  const row = client
+    .getQueryData<DirectMessage[]>(list)
+    ?.find((dm) => dm.id === channelId);
+  if (row?.last_message?.id === messageId)
+    void client.invalidateQueries({ queryKey: list, exact: true });
 }
 
 export function findCachedDm(
