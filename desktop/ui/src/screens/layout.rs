@@ -82,6 +82,9 @@ pub struct Sidebars {
     /// That chat is open, on every voice channel.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub chat_open: bool,
+    /// The peer's profile is a column beside every DM (GEL-324).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dm_profile: bool,
 }
 
 impl Sidebars {
@@ -97,6 +100,7 @@ impl Sidebars {
                 .filter(|w| w.is_finite())
                 .map(|w| clamp_chat(w, CHAT_MAX)),
             chat_open: self.chat_open,
+            dm_profile: self.dm_profile,
         }
     }
 }
@@ -245,6 +249,8 @@ pub fn set_width(ctx: &Context, side: Side, width: Option<f32>) {
 enum Drawer {
     Channels,
     Members,
+    /// A DM's profile (GEL-324).
+    Profile,
 }
 
 fn drawer_id() -> Id {
@@ -277,6 +283,8 @@ pub fn settle_drawer(ctx: &Context) {
     let roomy = match drawer(ctx) {
         Some(Drawer::Channels) => !channels_narrow(width),
         Some(Drawer::Members) => members_beside(width),
+        // Up to NAVIGATION_BREAKPOINT its toggle is gone.
+        Some(Drawer::Profile) => members_beside(width) || channels_narrow(width),
         None => false,
     };
     if roomy {
@@ -527,6 +535,28 @@ pub fn toggle_members(ctx: &Context) {
     set_members_visible(ctx, !members_chosen(ctx));
 }
 
+/// Whether a DM shows its peer's profile (GEL-324): beside the page from
+/// the stored choice, in a window without room for the column only while
+/// its toggle opened it there.
+pub fn profile_visible(ctx: &Context) -> bool {
+    if !members_beside(ctx.content_rect().width()) {
+        return drawer(ctx) == Some(Drawer::Profile);
+    }
+    sidebars(ctx).dm_profile
+}
+
+/// The profile's toggle: the stored choice, in a narrow window for now.
+pub fn toggle_profile(ctx: &Context) {
+    if !members_beside(ctx.content_rect().width()) {
+        let open = drawer(ctx) == Some(Drawer::Profile);
+        set_drawer(ctx, (!open).then_some(Drawer::Profile));
+        return;
+    }
+    let mut s = sidebars(ctx);
+    s.dm_profile = !s.dm_profile;
+    set_sidebars(ctx, s);
+}
+
 /// The voice chat says whether its open column needs the list's room
 /// (`setMemberPanelChatRoom`). A change starts over without the user's
 /// "show it anyway".
@@ -638,6 +668,7 @@ mod tests {
             collapsed: true,
             chat: Some(9000.0),
             chat_open: true,
+            dm_profile: true,
         }
         .sane();
         assert_eq!(s.sidebar, None);
@@ -645,6 +676,7 @@ mod tests {
         assert!(s.collapsed);
         assert_eq!(s.chat, Some(CHAT_MAX));
         assert!(s.chat_open);
+        assert!(s.dm_profile);
     }
 
     #[test]
