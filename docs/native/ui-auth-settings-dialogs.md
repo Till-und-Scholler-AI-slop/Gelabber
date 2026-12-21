@@ -380,7 +380,7 @@ Dead invite (not_found/invite_invalid/banned): h1 **"Einladung nicht nutzbar"** 
 
 ### 3.9 Validation and error copy (`auth/rules.ts:314-422`, `auth/useFormErrors.ts`)
 
-Field limits (`auth/rules.ts:8-15`): password 8–128 chars; name ≤64 (trimmed, no control chars); username 2–32 (protocol-rest-auth §3.1a); email ≤254, one `@`, domain with an inner dot; avatar URL ≤2048 `https://…`; bio ≤190; pronouns ≤40; status ≤80; server/category/channel name ≤100 (`servers/rules.ts`).
+Field limits (`auth/rules.ts:8-15`): password 8–128 chars; name ≤64 (trimmed, no control chars); username 2–32 (protocol-rest-auth §3.1a); email ≤254, one `@`, domain with an inner dot; avatar URL ≤2048 `https://…`; bio ≤300; pronouns ≤40; status ≤80; server/category/channel name ≤100 (`servers/rules.ts`).
 
 `fieldMessage(field, code)` — label table: email "E-Mail-Adresse", password "Passwort", current_password "Aktuelles Passwort", name "Name", avatar_url "Avatar-URL", bio "Über mich", pronouns "Pronomen", status_text "Statustext", accent_color "Akzentfarbe", banner_color "Bannerfarbe", banner_url "Banner", avatar_decoration "Avatar-Rahmen", kind "Kanaltyp", category_id "Kategorie", member_permissions "Rechte", max_uses "Wie oft nutzbar", expires_in_hours "Läuft ab nach", expires_in_days "Gültig", content/message/text "Nachricht", details "Details", reason "Grund", description "Beschreibung", language "Sprache", note "Notiz", filename "Dateiname", content_type "Dateityp", size "Datei", attachment_ids "Anhang", gif "GIF", q "Suche", token "Link". Fields no form shows get a sentence without a label: before/after/limit/offset/filter → "Diese Liste konnte nicht geladen werden."; user_id → "Diese Person wurde nicht gefunden."; any other field → "Die Anfrage war ungültig." (`auth/rules.ts:280-311`).
 
@@ -609,7 +609,7 @@ Form (`.settings-form`, gap 20). One rule for images: uploading or removing the 
 6. fieldset **"Avatar-Rahmen"**: grid `repeat(auto-fill, minmax(76px,1fr))` gap 8; option: column centre gap 8, padding 12/6/8, border 1 border, radius 7, 12px; avatar md 36 with the decoration; label **"Keiner"**, **"Ring"**, **"Leuchten"**, **"Regenbogen"**, **"Sterne"**; hover bg hover; checked border accent + 1px accent ring.
 7. Field **"Pronomen"** (max 40, placeholder "z. B. sie/ihr").
 8. Field **"Status"** (max 80, hint "Steht in der Mitgliederliste unter deinem Namen.").
-9. **"Über mich"** textarea, `rows=4` → **100px** tall (4×21 + 14 padding + 2 border, above the 88 min), vertical resize; then optional field error, then counter "{n} / 190 Zeichen" (12px/1.4 muted; danger colour when over) (`ProfileForm.tsx`).
+9. **"Über mich"** textarea, `rows=4` → **100px** tall (4×21 + 14 padding + 2 border, above the 88 min), vertical resize; then optional field error, then counter "{n} / 300 Zeichen" (190 against a v0.28 server) (12px/1.4 muted; danger colour when over) (`ProfileForm.tsx`).
 10. FormError.
 11. Save bar: when dirty becomes sticky bottom 12, padding 10/12/10/16, border, radius 10, bg elevated, shadow-2, flex wrap gap 8/12: text **"Ungespeicherte Änderungen"** (500 13px, flex 1) + ghost **"Verwerfen"** + primary **"Speichern"** (pending "Speichern…"); InlineStatus "Gespeichert." after save.
 Leaving the area while dirty → confirm (§2.2).
@@ -753,7 +753,7 @@ Load failure: LoadError "Die Servereinstellungen konnten nicht geladen werden.".
 | username | v0.22: "@lena" muted under the name, then a copy icon button **"Benutzernamen kopieren"** (copies without the `@`); no button in the settings preview |
 | pronouns / presence | 13px muted, margin-top 2 ("Online", "Abwesend", "Offline") |
 | status | padding 8/10, border-left 3px profile accent, radius 8, bg surface, 14px |
-| Über mich | h4 650 11px uppercase ls .6px muted mb 4 **"ÜBER MICH"**; p 14px/1.45, keeps line breaks |
+| Über mich | h4 650 11px uppercase ls .6px muted mb 4 **"ÜBER MICH"**; p 14px/1.45, keeps line breaks; inline Markdown only (bold, italic, underline, strike, code, spoilers, links), everything else as typed (GEL-87) |
 
 ### 8.2 UserProfileDialog (DM peer) (`components/UserProfileDialog.tsx:11-36`)
 
