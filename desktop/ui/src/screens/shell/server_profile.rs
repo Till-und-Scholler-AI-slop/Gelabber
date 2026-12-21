@@ -727,7 +727,10 @@ mod tests {
             assert_eq!(member(&mut h).avatar_url, None);
 
             click(&mut h, &reset);
-            wait_for(&mut h, "the account's again", |h| !enabled(h, &reset));
+            // Off alone is also the write still under way.
+            wait_for(&mut h, "the account's again", |h| {
+                !enabled(h, &reset) && h.query_by_label("Gespeichert.").is_some()
+            });
             assert_eq!(writes.lock()[1].0, format!("DELETE me/{}", picture.name()));
             assert_eq!(member(&mut h).server_avatar_url, None);
         }
