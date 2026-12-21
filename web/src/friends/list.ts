@@ -14,17 +14,20 @@ export function defaultTab(friends: readonly Friend[]): "online" | "all" {
 }
 
 /** The friends a tab lists whose name or username holds `query`, in any
- * case; an empty query holds everyone. */
+ * case; an empty query holds everyone. A leading `@` searches usernames
+ * only, as the rows write them; the desktop app does the same. */
 export function friendsShown(
   friends: readonly Friend[],
   tab: "online" | "all",
   query: string,
 ): Friend[] {
-  const needle = query.trim().replace(/^@/, "").toLocaleLowerCase();
+  const typed = query.trim().toLocaleLowerCase();
+  const byUsername = typed.startsWith("@");
+  const needle = byUsername ? typed.slice(1) : typed;
   return friends.filter(
     (friend) =>
       (tab === "all" || isOnline(friend)) &&
-      (friend.user.name.toLocaleLowerCase().includes(needle) ||
+      ((!byUsername && friend.user.name.toLocaleLowerCase().includes(needle)) ||
         friend.user.username.toLocaleLowerCase().includes(needle)),
   );
 }

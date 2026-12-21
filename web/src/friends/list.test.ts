@@ -57,6 +57,11 @@ describe("searching the friend list", () => {
     expect(names(friendsShown(all, "all", "zoe"))).toEqual([]);
   });
 
+  it("searches only usernames after an @", () => {
+    // "Kai Lenz" holds "len" in his name, not in his username.
+    expect(names(friendsShown([lena, kai], "all", "@len"))).toEqual(["lena"]);
+  });
+
   it("searches only the open tab", () => {
     expect(names(friendsShown([lena, kai], "online", "len"))).toEqual(["lena"]);
   });
