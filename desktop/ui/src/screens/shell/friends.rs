@@ -302,6 +302,9 @@ fn empty(ui: &mut Ui, message: &str, width: f32) {
 pub(crate) struct RowPerson<'a> {
     pub id: Uuid,
     pub name: &'a str,
+    /// The name's font and colour (GEL-82); plain for a request to write
+    /// and someone blocked.
+    pub style: gelabber_client::PersonStyle,
     pub avatar_url: Option<&'a str>,
     /// The line under the name ("@lena · Online").
     pub under: Option<&'a str>,
@@ -334,6 +337,7 @@ fn request_person_row(
     let person = RowPerson {
         id: person.id,
         name: &person.name,
+        style: person.style,
         avatar_url: person.avatar_url.as_deref(),
         under: Some(&under),
         note: None,
@@ -404,10 +408,10 @@ pub(crate) fn person_row(
         right = at.left() - 8.0;
     }
     let left = avatar.right() + 12.0;
-    let name = line(
+    let styled = gelabber_client::NameStyle::personal(person.style);
+    let name = crate::name::Name::new(ui, &styled, text::BODY.weight(600.0)).line(
         ui,
         person.name,
-        text::BODY.weight(600.0),
         c.text,
         right - left,
     );
@@ -488,6 +492,7 @@ fn friend_rows(
         let person = RowPerson {
             id: friend.user.id,
             name: &friend.user.name,
+            style: friend.user.style,
             avatar_url: friend.user.avatar_url.as_deref(),
             under: Some(&under),
             note: None,
@@ -837,6 +842,7 @@ fn request_row(ui: &mut Ui, app: &mut AppCtx, dm: &DirectMessage, width: f32) {
     let person = RowPerson {
         id: dm.peer.id,
         name: dm.peer.shown_name(),
+        style: Default::default(),
         avatar_url: dm.peer.avatar_url.as_deref(),
         under: text.as_deref().or(meta.as_deref()),
         note: text.as_ref().and(meta.as_deref()),

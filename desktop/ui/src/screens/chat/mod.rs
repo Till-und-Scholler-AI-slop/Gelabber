@@ -587,6 +587,35 @@ fn show_latest(
 }
 
 /// Whether the close button of a voice channel's chat was pressed.
+/// How the authors' names are drawn, by user id (GEL-82): in a server
+/// channel with the member's roles (GEL-321), in a DM or a group each
+/// person's own style.
+fn author_styles(
+    s: &gelabber_client::State,
+    server: Option<Uuid>,
+    channel: Uuid,
+) -> HashMap<Uuid, gelabber_client::NameStyle> {
+    use gelabber_client::NameStyle;
+    if let Some(server) = server {
+        let Some(detail) = s.detail(server) else {
+            return HashMap::new();
+        };
+        return detail
+            .members
+            .iter()
+            .map(|m| (m.user_id, NameStyle::member(m, detail)))
+            .collect();
+    }
+    let peer = s.dm(channel).map(|dm| (dm.peer.id, dm.peer.style));
+    let group = s.group(channel).into_iter().flat_map(|g| &g.members);
+    let me = s.me().map(|u| (u.id, u.style));
+    peer.into_iter()
+        .chain(group.map(|m| (m.id, m.style)))
+        .chain(me)
+        .map(|(id, style)| (id, NameStyle::personal(style)))
+        .collect()
+}
+
 fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;
@@ -660,26 +689,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         .server
         .and_then(|server| client.with_state(|s| s.detail(server).map(content::role_tags)))
         .unwrap_or_default();
-    // Author names take the colour of their highest role that has one in a
-    // server channel (GEL-321, GEL-323); a DM has none.
-    let author_roles: HashMap<Uuid, gelabber_client::RoleColor> = conv
-        .server
-        .and_then(|server| {
-            client.with_state(|s| {
-                let detail = s.detail(server)?;
-                Some(
-                    detail
-                        .members
-                        .iter()
-                        .filter_map(|m| {
-                            gelabber_client::rank::color_role(m, detail)
-                                .map(|r| (m.user_id, r.color))
-                        })
-                        .collect(),
-                )
-            })
-        })
-        .unwrap_or_default();
+    let author_styles = client.with_state(|s| author_styles(s, conv.server, channel));
     let gifs =
         composer::Gifs::from_enabled(client.with_state(|s| s.gifs.as_ref().map(|g| g.enabled)));
     let unsent = client.with_state(|s| {
@@ -1069,7 +1079,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             shift: false,
             members: &conv.members,
             mentionable: &conv.mentionable,
-            author_roles: &author_roles,
+            author_styles: &author_styles,
             keywords: conv.server.is_some() && conv.can_everyone,
             pad_x,
         };
@@ -1174,7 +1184,7 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
             shift,
             members: &conv.members,
             mentionable: &conv.mentionable,
-            author_roles: &author_roles,
+            author_styles: &author_styles,
             keywords: conv.server.is_some() && conv.can_everyone,
             pad_x,
         };

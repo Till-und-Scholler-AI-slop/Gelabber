@@ -511,6 +511,7 @@ fn person(id: uuid::Uuid, name: &str, me: bool) -> Person {
         id,
         name: name.into(),
         account: name.into(),
+        name_style: Default::default(),
         avatar: None,
         me,
         member: true,

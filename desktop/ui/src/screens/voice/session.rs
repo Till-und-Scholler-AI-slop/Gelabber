@@ -261,6 +261,8 @@ pub struct Person {
     pub name: String,
     /// The member's name, the own account's, or "Mitglied".
     pub account: String,
+    /// How the name is drawn: the member's roles and font (GEL-82).
+    pub name_style: gelabber_client::NameStyle,
     pub avatar: Option<String>,
     pub me: bool,
     /// A member record exists: the profile and "…" are offered.
@@ -554,10 +556,18 @@ pub fn build(s: &State, call: &CallState, server: Uuid, channel: Uuid) -> Option
             flags.muted || flags.moderator_muted,
             flags.deafened,
         );
+        let name_style = match member {
+            Some(m) => gelabber_client::NameStyle::member(m, detail),
+            None => me_user
+                .filter(|_| own)
+                .map(|u| gelabber_client::NameStyle::personal(u.style))
+                .unwrap_or_default(),
+        };
         room.occupants.push(Person {
             id,
             name: shown_name.clone(),
             account: name,
+            name_style,
             avatar,
             me: own,
             member: member.is_some(),
@@ -699,6 +709,7 @@ mod tests {
             id: Uuid::nil(),
             name: "Mia".into(),
             account: "Mia".into(),
+            name_style: Default::default(),
             avatar: None,
             me: false,
             member: true,

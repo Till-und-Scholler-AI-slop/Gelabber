@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use gelabber_client::{Attachment, FileEdit, Forward, Message, Poll, RoleColor};
+use gelabber_client::{Attachment, FileEdit, Forward, Message, Poll};
 use gelabber_i18n::{chat as texts, common, polls};
 use uuid::Uuid;
 
@@ -215,9 +215,8 @@ pub struct RowCx<'a> {
     pub pad_x: f32,
     /// The cards of the invite links of this instance in the text.
     pub invites: Vec<super::invite_card::Card>,
-    /// The colour of the author's highest role, in a server channel
-    /// (GEL-321); `None` in a DM or without roles.
-    pub author_role: Option<RoleColor>,
+    /// How the author's name is drawn (GEL-82); `None`: plain.
+    pub author_style: Option<&'a gelabber_client::NameStyle>,
     /// The account saved it for later (GEL-120).
     pub saved: bool,
     /// The author as the reader sees them
@@ -312,8 +311,8 @@ pub enum RowAction {
 
 struct Head {
     name: Block,
-    /// The role's dot after a name the theme cannot colour (GEL-321).
-    dot: Option<RoleColor>,
+    /// The author's style: the role's dot and icon after the name.
+    styled: crate::name::Name,
     time: Block,
     status: Option<Block>,
     reply: Option<ReplyLine>,
@@ -574,12 +573,11 @@ pub fn layout(ui: &Ui, cx: &RowCx, width: f32) -> RowLayout {
             ForwardLine::layout(ui, forward, cx.now, column)
         });
         let status = cx.send.as_ref().map(|s| status_block(ui, s, c));
-        // The author's role colour where the theme reads it, else the
-        // text colour and the role's dot (GEL-321).
-        let role_name = cx.author_role.and_then(|r| theme.role_name(r));
+        let styled =
+            crate::name::Name::new(ui, cx.author_style.unwrap_or(&Default::default()), NAME);
         out.head = Some(Head {
-            name: Block::single(ui, cx.author_shown(), NAME, role_name.unwrap_or(c.text)),
-            dot: cx.author_role.filter(|_| role_name.is_none()),
+            name: styled.single(ui, cx.author_shown(), c.text),
+            styled,
             time: Block::single(ui, &when, TIME, c.muted),
             status,
             reply,
@@ -1271,13 +1269,11 @@ pub fn paint(
             let name = Rect::from_min_size(pos2(x, y), head.name.size());
             actions.extend(author_links(ui, cx, id, avatar, name));
         }
-        let mut tx = x + head.name.width() + 8.0;
-        if let Some(color) = head.dot {
-            // `.role-name__dot`: 6px after the name, 8px, then the row's gap.
-            let center = pos2(x + head.name.width() + 6.0 + 4.0, y + NAME.line_px() / 2.0);
-            crate::screens::shell::common::role_name_dot(ui.painter(), &theme, center, color);
-            tx += 6.0 + 8.0;
-        }
+        let name_end = x + head.name.width();
+        let marks = head
+            .styled
+            .paint_marks(ui, id, name_end, y + NAME.line_px() / 2.0);
+        let tx = name_end + marks + 8.0;
         match (&head.status, &cx.send) {
             (Some(status), Some(SendState::Sending { visible, .. })) => {
                 if *visible {
@@ -2003,7 +1999,7 @@ mod tests {
             shift: false,
             pad_x: PAD_X,
             invites: Vec::new(),
-            author_role: None,
+            author_style: None,
             saved: false,
             author: None,
             reply_author: None,
@@ -2095,7 +2091,7 @@ mod tests {
                 shift: false,
                 pad_x: PAD_X,
                 invites: Vec::new(),
-                author_role: None,
+                author_style: None,
                 saved: false,
                 author: None,
                 reply_author: None,
@@ -2368,7 +2364,7 @@ mod tests {
                     shift: false,
                     pad_x: PAD_X,
                     invites: Vec::new(),
-                    author_role: None,
+                    author_style: None,
                     saved: false,
                     author: None,
                     reply_author: None,
@@ -2490,7 +2486,7 @@ mod tests {
                         star: None,
                         uploads: None,
                         actions: true,
-                        author_role: None,
+                        author_style: None,
                         saved: false,
                         author: None,
                         reply_author: None,
@@ -2840,7 +2836,7 @@ mod tests {
                     star: None,
                     uploads: None,
                     actions: true,
-                    author_role: None,
+                    author_style: None,
                     saved: false,
                     author: None,
                     reply_author: None,
@@ -3171,7 +3167,7 @@ mod tests {
                         shift: false,
                         pad_x: PAD_X,
                         invites: Vec::new(),
-                        author_role: None,
+                        author_style: None,
                         saved: false,
                         author: None,
                         reply_author: None,

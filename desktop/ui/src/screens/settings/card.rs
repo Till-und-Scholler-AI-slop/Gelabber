@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use egui::{
     Color32, Id, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
 };
-use gelabber_client::{ProfilePatch, User};
+use gelabber_client::{NameFont, ProfilePatch, RoleColor, User};
 use gelabber_i18n::{auth, common, settings as texts};
 use uuid::Uuid;
 
@@ -89,6 +89,9 @@ pub struct CardPerson {
     /// for them (GEL-313), inside a server their nickname there (GEL-91).
     /// The card's title, with the account's name beneath it.
     pub nickname: Option<String>,
+    /// How the title is drawn (GEL-82): inside a server with the member's
+    /// roles, else the person's own style.
+    pub name_style: gelabber_client::NameStyle,
 }
 
 const NAME: TextStyle = TextStyle::new(22.0, 650.0, 1.5);
@@ -136,6 +139,8 @@ pub struct LaidCard<'a> {
     width: f32,
     pub height: f32,
     name: Block,
+    /// The role's dot and icon after the name's last line.
+    styled: crate::name::Name,
     /// The lines under the name, each with its top below the name's.
     lines: Vec<(Block, f32)>,
     /// The name and its lines.
@@ -159,7 +164,8 @@ pub fn lay_card<'a>(
     let c = &theme.c;
     let inner_w = width - 2.0 - 36.0;
     let title = person.nickname.as_deref().unwrap_or(&person.name);
-    let name = Block::wrapped(ui, title, NAME, c.text, inner_w);
+    let styled = crate::name::Name::new(ui, &person.name_style, NAME);
+    let name = styled.wrapped(ui, title, c.text, inner_w - styled.marks_width());
     let mut lines: Vec<(Block, f32)> = Vec::new();
     let mut h = name.height();
     if person.nickname.is_some() {
@@ -215,6 +221,7 @@ pub fn lay_card<'a>(
         width,
         height: 1.0 + 96.0 + 46.0 + h + status_h + about_h + 18.0 + 1.0,
         name,
+        styled,
         lines,
         head_h: h,
         username,
@@ -234,6 +241,7 @@ impl LaidCard<'_> {
             width,
             height,
             name,
+            styled,
             lines,
             head_h,
             username,
@@ -315,6 +323,9 @@ impl LaidCard<'_> {
         let username = username.map(|line| line.translate(vec2(x, y)));
         let deactivated = deactivated.map(|line| line.translate(vec2(x, y)));
         name.paint(&painter, pos2(x, y));
+        let last = name.galley.rows.last().map_or(0.0, |r| r.size.x);
+        let mid = y + (name.rows() as f32 - 0.5) * NAME.line_px();
+        styled.paint_marks(ui, ui.scope_id().with("card-name"), x + last, mid);
         for (b, dy) in &lines {
             b.paint(&painter, pos2(x, y + dy));
         }
@@ -489,6 +500,8 @@ struct Form {
     accent_color: String,
     banner_color: String,
     avatar_decoration: String,
+    /// "Schrift des Namens" and "Farbe des Namens" (GEL-82).
+    style: gelabber_client::PersonStyle,
 }
 
 impl Form {
@@ -503,6 +516,7 @@ impl Form {
             accent_color: u.accent_color.clone().unwrap_or_default(),
             banner_color: u.banner_color.clone().unwrap_or_default(),
             avatar_decoration: u.avatar_decoration.clone().unwrap_or_default(),
+            style: u.style,
         }
     }
 
@@ -525,6 +539,11 @@ impl Form {
             accent_color: differ(lower(&self.accent_color), &saved.accent_color),
             banner_color: differ(lower(&self.banner_color), &saved.banner_color),
             avatar_decoration: differ(norm(&self.avatar_decoration), &saved.avatar_decoration),
+            // `""` clears.
+            name_font: (self.style.name_font != saved.style.name_font)
+                .then(|| self.style.name_font.map_or("", NameFont::name).to_owned()),
+            name_color: (self.style.name_color != saved.style.name_color)
+                .then(|| self.style.name_color.map_or("", RoleColor::name).to_owned()),
             ..ProfilePatch::default()
         }
     }
@@ -1389,6 +1408,7 @@ pub fn area(ui: &mut Ui, app: &mut AppCtx, user: &User, s: &mut CardState, viewp
         avatar_decoration: Some(form.avatar_decoration.clone()).filter(|v| !v.is_empty()),
         deactivated: false,
         nickname: None,
+        name_style: gelabber_client::NameStyle::personal(form.style),
     };
     let x = top.x + form_w + 40.0;
     let card = lay_card(ui, 320.0, &person, None, &s.revealed);

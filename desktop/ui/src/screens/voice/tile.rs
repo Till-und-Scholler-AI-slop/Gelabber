@@ -880,7 +880,8 @@ fn strip_text(
     let c = theme.c;
     let x = avatar.right() + 10.0;
     let max = (rect.right() - 14.0 - x).max(1.0);
-    let style = text::META.weight(600.0);
+    let styled = crate::name::Name::new(ui, &p.name_style, text::META.weight(600.0));
+    let style = styled.text_style();
     let name = if p.me {
         text::Rich::new(style)
             .push(&p.name, style, c.text.gamma_multiply(opacity))
@@ -891,7 +892,7 @@ fn strip_text(
             )
             .layout(ui)
     } else {
-        line(ui, &p.name, style, c.text.gamma_multiply(opacity), max)
+        styled.line(ui, &p.name, c.text.gamma_multiply(opacity), max)
     };
     let (icon, words, color) = if p.live {
         (
@@ -976,7 +977,8 @@ pub fn seat_row(ui: &mut Ui, app: &mut AppCtx, rect: Rect, server: Uuid, p: &Per
         p.name.clone()
     };
     let text_w = (marks_x - 12.0 - x).max(0.0);
-    let name = line(ui, &name, text::UI.weight(600.0), c.text, text_w);
+    let name = crate::name::Name::new(ui, &p.name_style, text::UI.weight(600.0))
+        .line(ui, &name, c.text, text_w);
     let color = if p.speaking { c.online_text } else { c.muted };
     let state = p.status();
     let status = line(ui, &state, text::META, color, text_w);
@@ -1065,7 +1067,8 @@ pub fn person_tile(
         (false, false) => 16.0,
     };
     let name_style = TextStyle::new(name_size, 600.0, 1.3);
-    let name = line(ui, &name_text, name_style, c.text, text_w);
+    let name =
+        crate::name::Name::new(ui, &p.name_style, name_style).line(ui, &name_text, c.text, text_w);
     let status = (!small).then(|| {
         let color = if p.speaking { c.online_text } else { c.muted };
         line(

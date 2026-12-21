@@ -423,9 +423,8 @@ pub struct ListInput<'a> {
     pub members: &'a [Member],
     /// Who the editor's `@…` suggestions offer, as the composer's.
     pub mentionable: &'a [Member],
-    /// The colour of each author's highest role, by user id: a server
-    /// channel's (GEL-321), empty in a DM.
-    pub author_roles: &'a HashMap<Uuid, gelabber_client::RoleColor>,
+    /// How each author's name is drawn, by user id (GEL-82).
+    pub author_styles: &'a HashMap<Uuid, gelabber_client::NameStyle>,
     pub keywords: bool,
     /// The rows' and the history start's inline padding (`row::PAD_X`, or
     /// `row::PAD_X_COLUMN` in a voice chat beside the stage).
@@ -766,7 +765,7 @@ fn make_cx<'a>(item: &'a Item<'a>, input: &'a ListInput<'a>, snap: &'a Snap) -> 
         } else {
             Vec::new()
         },
-        author_role: input.author_roles.get(&m.author.id).copied(),
+        author_style: input.author_styles.get(&m.author.id),
         saved: input.state.bookmark(m.id).is_some(),
         author: Some(input.state.shown(
             server,

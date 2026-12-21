@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use chrono::{Datelike, Timelike};
 use egui::{Rect, Sense, Ui, Vec2, pos2};
 use gelabber_client::store::PersonCall;
-use gelabber_client::{OpState, Permission, Role, RoleColor};
+use gelabber_client::{NameStyle, OpState, Permission, Role, RoleColor};
 use gelabber_i18n::{intl, members};
 use uuid::Uuid;
 
@@ -100,6 +100,7 @@ fn card_of(s: &gelabber_client::State, user: Uuid, known: CardPerson) -> CardPer
             avatar_decoration: me.avatar_decoration.clone(),
             deactivated: false,
             nickname: None,
+            name_style: NameStyle::personal(me.style),
         };
     }
     // The viewer's nickname as the title (GEL-313).
@@ -125,6 +126,7 @@ fn card_of(s: &gelabber_client::State, user: Uuid, known: CardPerson) -> CardPer
         avatar_decoration: p.avatar_decoration.clone(),
         deactivated: p.deactivated,
         nickname,
+        name_style: NameStyle::personal(p.style),
     }
 }
 
@@ -678,6 +680,8 @@ pub fn member_dialog(ui: &mut Ui, app: &mut AppCtx, d: &mut MemberDialog) -> boo
         // (GEL-91), the account's beneath it.
         let shown = s.shown(Some(d.server), m.user_id, &person.name, None).name;
         person.nickname = (shown != person.name).then(|| shown.to_owned());
+        // Inside the server the member's roles colour it (GEL-82).
+        person.name_style = NameStyle::member(m, &detail);
         Some(Data {
             server_name: detail.server.name.clone(),
             role: m.role,
@@ -1070,6 +1074,7 @@ impl UserBody {
                 CardPerson {
                     name: dm.peer.name.clone(),
                     avatar_url: dm.peer.avatar_url.clone(),
+                    name_style: NameStyle::personal(dm.peer.style),
                     ..CardPerson::default()
                 },
                 s.presence_of(dm.id, user),
@@ -1079,6 +1084,7 @@ impl UserBody {
                     CardPerson {
                         name: friend.user.name.clone(),
                         avatar_url: friend.user.avatar_url.clone(),
+                        name_style: NameStyle::personal(friend.user.style),
                         ..CardPerson::default()
                     },
                     friend
