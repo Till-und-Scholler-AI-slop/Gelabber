@@ -55,7 +55,9 @@ struct EmojiEntry {
     emoji: String,
 }
 
-fn canonical(value: &str) -> Option<&'static str> {
+/// The fully-qualified form of `value` when it is exactly one standard
+/// emoji (Unicode 18), with or without its variation selectors.
+pub(crate) fn canonical(value: &str) -> Option<&'static str> {
     static EMOJI: OnceLock<HashMap<String, String>> = OnceLock::new();
     if value.len() > 128 {
         return None;

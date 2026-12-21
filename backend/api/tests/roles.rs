@@ -2060,6 +2060,225 @@ async fn a_role_takes_any_of_twelve_colours_or_none(pool: PgPool) {
     }
 }
 
+async fn patch_role(client: &mut Client, role: &str, body: Value) -> common::Response {
+    client
+        .send(Method::PATCH, &format!("/api/roles/{role}"), Some(body))
+        .await
+}
+
+/// GEL-82: a second palette colour draws the role's names as a gradient.
+#[sqlx::test]
+async fn a_role_draws_a_gradient_of_two_different_palette_colours(pool: PgPool) {
+    let (mut owner, mut member, server) = owner_and_member(&pool).await;
+    let sid = uuid(&server["id"]);
+    let res = create_role(
+        &mut owner,
+        sid,
+        json!({ "name": "Mods", "color": "blue", "color2": "violet" }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(res.body["color2"], "violet");
+    let mods = res.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(role_row(&mut member, sid, &mods).await["color2"], "violet");
+    for body in [
+        json!({ "name": "Einfarbig", "color": "blue" }),
+        json!({ "name": "Leer", "color": "blue", "color2": "" }),
+    ] {
+        let res = create_role(&mut owner, sid, body).await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+        assert_eq!(res.body["color2"], Value::Null, "{}", res.body);
+    }
+    for (color, color2) in [
+        ("blue", "blue"),
+        ("none", "violet"),
+        ("blue", "none"),
+        ("blue", "orange"),
+        ("blue", "Violet"),
+    ] {
+        let res = create_role(
+            &mut owner,
+            sid,
+            json!({ "name": "Neu", "color": color, "color2": color2 }),
+        )
+        .await;
+        assert_eq!(field(&res, "color2"), "invalid", "{color} {color2}");
+    }
+
+    // Absent keeps it, `""` clears it, a value sets it.
+    let res = patch_role(&mut owner, &mods, json!({ "name": "Moderation" })).await;
+    assert_eq!(res.body["color2"], "violet", "{}", res.body);
+    let res = patch_role(&mut owner, &mods, json!({ "color2": "" })).await;
+    assert_eq!(res.body["color2"], Value::Null, "{}", res.body);
+    let res = patch_role(&mut owner, &mods, json!({ "color2": "teal" })).await;
+    assert_eq!(res.body["color2"], "teal", "{}", res.body);
+    let res = patch_role(
+        &mut owner,
+        &mods,
+        json!({ "color": "red", "color2": "lime" }),
+    )
+    .await;
+    assert_eq!(
+        (&res.body["color"], &res.body["color2"]),
+        (&json!("red"), &json!("lime"))
+    );
+    for body in [
+        json!({ "color2": "red" }),
+        json!({ "color2": "pink", "color": "pink" }),
+        json!({ "color2": "pink", "color": "none" }),
+        json!({ "color2": "none" }),
+    ] {
+        let res = patch_role(&mut owner, &mods, body.clone()).await;
+        assert_eq!(field(&res, "color2"), "invalid", "{body}");
+    }
+    let row = role_row(&mut member, sid, &mods).await;
+    assert_eq!(
+        (&row["color"], &row["color2"]),
+        (&json!("red"), &json!("lime"))
+    );
+
+    // A v0.28 client sends `color` alone: a gradient that still fits stays,
+    // one the new colour breaks goes instead of failing the edit.
+    let res = patch_role(&mut owner, &mods, json!({ "color": "amber" })).await;
+    assert_eq!(
+        (&res.body["color"], &res.body["color2"]),
+        (&json!("amber"), &json!("lime"))
+    );
+    let res = patch_role(&mut owner, &mods, json!({ "color": "lime" })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(
+        (&res.body["color"], &res.body["color2"]),
+        (&json!("lime"), &Value::Null)
+    );
+    let res = patch_role(&mut owner, &mods, json!({ "color2": "teal" })).await;
+    assert_eq!(res.body["color2"], "teal", "{}", res.body);
+    let res = patch_role(&mut owner, &mods, json!({ "color": "none" })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(
+        (&res.body["color"], &res.body["color2"]),
+        (&json!("none"), &Value::Null)
+    );
+    let row = role_row(&mut member, sid, &mods).await;
+    assert_eq!(
+        (&row["color"], &row["color2"]),
+        (&json!("none"), &Value::Null)
+    );
+}
+
+/// GEL-82: a role's icon is one standard emoji, stored as a reaction is.
+#[sqlx::test]
+async fn a_role_has_one_standard_emoji_as_its_icon(pool: PgPool) {
+    let (mut owner, mut member, server) = owner_and_member(&pool).await;
+    let sid = uuid(&server["id"]);
+    let res = create_role(
+        &mut owner,
+        sid,
+        json!({ "name": "Herz", "color": "red", "icon": "❤" }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(res.body["icon"], "❤️", "the fully-qualified form");
+    let heart = res.body["id"].as_str().unwrap().to_owned();
+    for body in [
+        json!({ "name": "Ohne", "color": "red" }),
+        json!({ "name": "Leer", "color": "red", "icon": "" }),
+    ] {
+        let res = create_role(&mut owner, sid, body).await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+        assert_eq!(res.body["icon"], Value::Null, "{}", res.body);
+    }
+
+    let res = patch_role(&mut owner, &heart, json!({ "icon": "👩‍💻" })).await;
+    assert_eq!(res.body["icon"], "👩‍💻", "{}", res.body);
+    let res = patch_role(&mut owner, &heart, json!({ "color": "blue" })).await;
+    assert_eq!(res.body["icon"], "👩‍💻", "absent keeps it: {}", res.body);
+    assert_eq!(role_row(&mut member, sid, &heart).await["icon"], "👩‍💻");
+
+    let server_emoji = format!("<:party:{}>", Uuid::new_v4());
+    for raw in ["x", "🛡️🛡️", ":shield:", server_emoji.as_str(), "🛡️ x"] {
+        let res = create_role(
+            &mut owner,
+            sid,
+            json!({ "name": "Neu", "color": "red", "icon": raw }),
+        )
+        .await;
+        assert_eq!(field(&res, "icon"), "invalid", "{raw}");
+        let res = patch_role(&mut owner, &heart, json!({ "icon": raw })).await;
+        assert_eq!(field(&res, "icon"), "invalid", "{raw}");
+    }
+
+    let res = patch_role(&mut owner, &heart, json!({ "icon": "" })).await;
+    assert_eq!(res.body["icon"], Value::Null, "{}", res.body);
+    assert_eq!(
+        role_row(&mut member, sid, &heart).await["icon"],
+        Value::Null
+    );
+}
+
+/// Whoever may edit a role may set its gradient and icon (GEL-82); a role
+/// above their own stays as it is.
+#[sqlx::test]
+async fn gradient_and_icon_follow_the_rank(pool: PgPool) {
+    let Ranked {
+        mut bob,
+        mut cara,
+        sid,
+        lead,
+        regulars,
+        ..
+    } = ranked(&pool).await;
+    let style = json!({ "color2": "violet", "icon": "🛡️" });
+    let res = patch_role(&mut bob, &regulars, style.clone()).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(
+        (&res.body["color2"], &res.body["icon"]),
+        (&json!("violet"), &json!("🛡️"))
+    );
+    let res = patch_role(&mut bob, &lead, style).await;
+    refused(&res, "role_hierarchy");
+    let row = role_row(&mut cara, sid, &lead).await;
+    assert_eq!((&row["color2"], &row["icon"]), (&Value::Null, &Value::Null));
+}
+
+/// `role.update` records the second colour and the icon (GEL-82), also when
+/// a new first colour drops the gradient.
+#[sqlx::test]
+async fn gradient_and_icon_changes_reach_the_audit_log(pool: PgPool) {
+    let (mut owner, _member, server) = owner_and_member(&pool).await;
+    let sid = uuid(&server["id"]);
+    let res = create_role(
+        &mut owner,
+        sid,
+        json!({ "name": "Mods", "color": "blue", "color2": "violet", "icon": "🛡️" }),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let mods = res.body["id"].as_str().unwrap().to_owned();
+    let res = patch_role(&mut owner, &mods, json!({ "color2": "teal", "icon": "" })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = patch_role(&mut owner, &mods, json!({ "icon": "❤" })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let res = patch_role(&mut owner, &mods, json!({ "color": "none" })).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+
+    let log = crate::server_audit::entries(&mut owner, &sid.to_string(), "role").await;
+    let changes: Vec<&Value> = log.iter().map(|entry| &entry["changes"]).collect();
+    assert_eq!(
+        changes[..3],
+        [
+            &json!({
+                "color": { "old": "blue", "new": null },
+                "color2": { "old": "teal", "new": null },
+            }),
+            &json!({ "icon": { "old": "", "new": "❤️" } }),
+            &json!({
+                "color2": { "old": "violet", "new": "teal" },
+                "icon": { "old": "🛡️", "new": "" },
+            }),
+        ]
+    );
+}
+
 async fn duplicate(client: &mut Client, role: &str, name: &str) -> common::Response {
     client
         .send(
@@ -2101,6 +2320,8 @@ async fn a_copy_takes_colour_flags_hoist_mentionable_and_channel_access_but_no_m
         json!({
             "name": "Moderation",
             "color": "teal",
+            "color2": "indigo",
+            "icon": "🛡️",
             "permissions": ["moderate_members", "manage_messages"],
             "hoist": true,
             "mentionable": true
@@ -2146,6 +2367,8 @@ async fn a_copy_takes_colour_flags_hoist_mentionable_and_channel_access_but_no_m
     assert_eq!(copy["server_id"], source["server_id"]);
     assert_eq!(copy["name"], "Moderation (Kopie)");
     assert_eq!(copy["color"], "teal");
+    assert_eq!(copy["color2"], "indigo");
+    assert_eq!(copy["icon"], "🛡️");
     assert_eq!(
         copy["permissions"],
         json!(["moderate_members", "manage_messages"])

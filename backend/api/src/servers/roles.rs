@@ -13,8 +13,14 @@
 //! transaction rolls back). Each route checks `404`, `forbidden`, the body
 //! (`422`), then the hierarchy, then the flags.
 //!
-//! A copy of a role (GEL-323) takes its colour, flags, `hoist`, `mentionable`
-//! and channel access, not its members, and ranks directly below it.
+//! A role may have a second colour, drawn as a gradient with the first, and
+//! an icon, one standard emoji (GEL-82). A body that changes `color` without
+//! naming `color2`, as a v0.28 client sends, drops a second colour that no
+//! longer goes with the new one instead of failing.
+//!
+//! A copy of a role (GEL-323) takes its colours, icon, flags, `hoist`,
+//! `mentionable` and channel access, not its members, and ranks directly
+//! below it.
 //!
 //! A member's roles are set whole, one member at a time; a role's members
 //! change in bulk (GEL-88), up to [`validate::MEMBERS_MAX`] added or removed per
@@ -64,7 +70,8 @@ pub fn router() -> Router<AppState> {
 /// The select list that builds a [`Role`] from `server_roles`.
 macro_rules! role_columns {
     () => {
-        "id, server_id, name, color, permissions, position, hoist, mentionable, created_at"
+        "id, server_id, name, color, color2, icon, permissions, position, hoist, mentionable, \
+         created_at"
     };
 }
 
@@ -74,8 +81,13 @@ pub struct Role {
     pub id: Uuid,
     pub server_id: Uuid,
     pub name: String,
-    /// One of [`validate::ROLE_COLORS`]; `none` is a role without colour.
+    /// One of [`validate::PALETTE`], or [`validate::NO_COLOR`].
     pub color: String,
+    /// The gradient's second colour (GEL-82): one of [`validate::PALETTE`]
+    /// other than `color`; never on a role without colour.
+    pub color2: Option<String>,
+    /// One standard emoji, canonical (GEL-82).
+    pub icon: Option<String>,
     #[sqlx(try_from = "i32")]
     pub permissions: Permissions,
     pub position: i32,
@@ -93,6 +105,10 @@ pub struct CreateRoleBody {
     #[serde(default)]
     pub name: String,
     pub color: Option<String>,
+    /// Missing or `""`: no gradient.
+    pub color2: Option<String>,
+    /// Missing or `""`: no icon.
+    pub icon: Option<String>,
     pub permissions: Option<Vec<String>>,
     pub hoist: Option<bool>,
     pub mentionable: Option<bool>,
@@ -102,6 +118,10 @@ pub struct CreateRoleBody {
 pub struct UpdateRoleBody {
     pub name: Option<String>,
     pub color: Option<String>,
+    /// Missing keeps the second colour, `""` removes it.
+    pub color2: Option<String>,
+    /// Missing keeps the icon, `""` removes it.
+    pub icon: Option<String>,
     /// Full replacement of the role's flag set, as names.
     pub permissions: Option<Vec<String>>,
     pub hoist: Option<bool>,
@@ -217,6 +237,19 @@ async fn create_role(
     let mut errors = FieldErrors::new();
     let name = validate::role_name(&body.name, &mut errors);
     let color = validate::role_color(body.color.as_deref(), &mut errors);
+    let color2 = body
+        .color2
+        .as_deref()
+        .map_or(Some(None), |raw| validate::role_color2(raw, &mut errors));
+    if let (Some(color), Some(Some(color2))) = (color, color2)
+        && !validate::gradient_fits(color, color2)
+    {
+        errors.insert("color2", "invalid");
+    }
+    let icon = body
+        .icon
+        .as_deref()
+        .map_or(Some(None), |raw| validate::role_icon(raw, &mut errors));
     let permissions = match &body.permissions {
         None => Some(Permissions::NONE),
         Some(names) => validate::permissions(names, "permissions", &mut errors),
@@ -226,16 +259,19 @@ async fn create_role(
     }
     check_room(&mut tx, server_id, &mut errors).await?;
     validate::finish(errors)?;
-    let (name, color, permissions) = (
+    let (name, color, color2, icon, permissions) = (
         name.expect("validated"),
         color.expect("validated"),
+        color2.expect("validated"),
+        icon.expect("validated"),
         permissions.expect("validated"),
     );
     member.require_may_change(Permissions::NONE, permissions)?;
 
     let role = sqlx::query_as::<_, Role>(concat!(
-        "INSERT INTO server_roles (server_id, name, color, permissions, hoist, mentionable, position) \
-         VALUES ($1, $2, $3, $4, $5, $6, \
+        "INSERT INTO server_roles \
+             (server_id, name, color, color2, icon, permissions, hoist, mentionable, position) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, \
                  (SELECT COALESCE(max(position) + 1, 0) FROM server_roles WHERE server_id = $1)) \
          RETURNING ",
         role_columns!()
@@ -243,6 +279,8 @@ async fn create_role(
     .bind(server_id)
     .bind(&name)
     .bind(color)
+    .bind(color2)
+    .bind(icon)
     .bind(permissions.bits())
     .bind(body.hoist.unwrap_or(false))
     .bind(body.mentionable.unwrap_or(false))
@@ -302,12 +340,32 @@ async fn update_role(
     let color = body
         .color
         .and_then(|raw| validate::role_color(Some(&raw), &mut errors));
+    let color2 = body
+        .color2
+        .and_then(|raw| validate::role_color2(&raw, &mut errors));
+    let icon = body
+        .icon
+        .and_then(|raw| validate::role_icon(&raw, &mut errors));
     let permissions = body
         .permissions
         .and_then(|names| validate::permissions(&names, "permissions", &mut errors));
     if let Some(name) = &name {
         check_name_free(&mut tx, server_id, name, Some(role_id), &mut errors).await?;
     }
+    let new_color = color.unwrap_or(current.color.as_str());
+    if let Some(Some(color2)) = color2
+        && !validate::gradient_fits(new_color, color2)
+    {
+        errors.insert("color2", "invalid");
+    }
+    // A v0.28 client changes the colour without knowing the gradient.
+    let color2 = color2.or_else(|| {
+        current
+            .color2
+            .as_deref()
+            .is_some_and(|color2| !validate::gradient_fits(new_color, color2))
+            .then_some(None)
+    });
     validate::finish(errors)?;
     member.require_outranks_role(current.position)?;
     if let Some(flags) = permissions {
@@ -316,6 +374,8 @@ async fn update_role(
     let (hoist, mentionable) = (body.hoist, body.mentionable);
     if name.is_none()
         && color.is_none()
+        && color2.is_none()
+        && icon.is_none()
         && permissions.is_none()
         && hoist.is_none()
         && mentionable.is_none()
@@ -336,6 +396,8 @@ async fn update_role(
              permissions = COALESCE($4, permissions), \
              hoist = COALESCE($5, hoist), \
              mentionable = COALESCE($6, mentionable), \
+             color2 = CASE WHEN $7 THEN $8 ELSE color2 END, \
+             icon = CASE WHEN $9 THEN $10 ELSE icon END, \
              updated_at = now() \
          WHERE id = $1 \
          RETURNING ",
@@ -347,6 +409,10 @@ async fn update_role(
     .bind(permissions.map(Permissions::bits))
     .bind(hoist)
     .bind(mentionable)
+    .bind(color2.is_some())
+    .bind(color2.flatten())
+    .bind(icon.is_some())
+    .bind(icon.flatten())
     .fetch_one(&mut *tx)
     .await?;
     if let Some(before) = &before {
@@ -360,6 +426,12 @@ async fn update_role(
             "color",
             audit_color(&current.color),
             audit_color(&role.color),
+        )
+        .field("color2", current.color2.as_deref(), role.color2.as_deref())
+        .field(
+            "icon",
+            current.icon.as_deref().unwrap_or_default(),
+            role.icon.as_deref().unwrap_or_default(),
         )
         .field("permissions", current.permissions, role.permissions)
         .field("hoist", current.hoist, role.hoist)
@@ -418,14 +490,17 @@ async fn duplicate_role(
     .execute(&mut *tx)
     .await?;
     let role = sqlx::query_as::<_, Role>(concat!(
-        "INSERT INTO server_roles (server_id, name, color, permissions, hoist, mentionable, position) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7) \
+        "INSERT INTO server_roles \
+             (server_id, name, color, color2, icon, permissions, hoist, mentionable, position) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
          RETURNING ",
         role_columns!()
     ))
     .bind(server_id)
     .bind(&name)
     .bind(&source.color)
+    .bind(&source.color2)
+    .bind(&source.icon)
     .bind(source.permissions.bits())
     .bind(source.hoist)
     .bind(source.mentionable)
