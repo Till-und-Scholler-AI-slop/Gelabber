@@ -35,11 +35,12 @@ use crate::initials::{tile_initials, tile_tone};
 use crate::rules::{Failure, FormErrors, failure_message, field_message};
 use crate::screens::auth::form_error;
 use crate::screens::settings::close;
-use crate::screens::settings::controls::{self, Confirm, Picked, Status};
+use crate::screens::settings::controls::{self, Confirm, ImageEvent, ImageFlow, Status};
 use crate::screens::settings::ensure_workspace;
 use crate::task::{Pending, poll};
 use crate::text::{self, Block, TextStyle};
 use crate::theme::{Theme, corner};
+use crate::widgets::crop::CropTarget;
 use crate::widgets::{Avatar, Button, ButtonVariant, Presence, TextField, eased};
 
 /// `PERMISSIONS` of servers/permissions.ts, in canonical order.
@@ -222,9 +223,8 @@ struct State {
     icon_status: Status,
     icon: Load<gelabber_client::Server>,
     icon_removing: bool,
-    picking: Option<Picked>,
-    /// The picked icon, read and cropped off the UI thread.
-    preparing: Option<controls::Prepared>,
+    /// The picked icon on its way through the crop dialog.
+    image: Option<ImageFlow>,
     /// Emoji: adding, renaming and deleting the server's own.
     emoji: emoji::Emoji,
     /// The Rollen editor, the member rows' chips and pickers.
@@ -1124,34 +1124,25 @@ fn icon_tile(ui: &mut Ui, app: &AppCtx, detail: &ServerDetail) {
 
 fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) {
     let id = detail.server.id;
-    if let Some(slot) = &s.picking {
-        let done = slot.lock().take();
-        if let Some(file) = done {
-            s.picking = None;
-            if let Some((bytes, _)) = file {
+    if let Some(flow) = s.image.take() {
+        let (next, event) = flow.step(ui.ctx());
+        s.image = next;
+        match event {
+            None => {}
+            Some(ImageEvent::Applied) => {
                 s.icon_removing = false;
                 s.icon_status.clear();
-                s.preparing = Some(controls::prepare(
-                    ui.ctx(),
-                    controls::ImageFile::Bytes(bytes),
-                    256,
-                    256,
-                ));
             }
-        }
-    }
-    if let Some(prepared) = poll(&mut s.preparing) {
-        match prepared {
-            Ok((data, kind)) => {
+            Some(ImageEvent::Ready(data, kind)) => {
                 let http = app.client.http().clone();
                 s.icon = Some(Pending::spawn(app.client, async move {
                     http.upload_server_icon(id, kind, data).await
                 }));
             }
-            Err(m) => s.icon_status.error(ui, m),
+            Some(ImageEvent::Failed(m)) => s.icon_status.error(ui, m),
         }
     }
-    let busy = s.icon.is_some() || s.preparing.is_some();
+    let busy = s.icon.is_some() || s.image.as_ref().is_some_and(ImageFlow::preparing);
     controls::row(ui, 16.0, 64.0, |ui| {
         icon_tile(ui, app, detail);
         ui.spacing_mut().item_spacing.x = 8.0;
@@ -1164,12 +1155,12 @@ fn general(ui: &mut Ui, app: &mut AppCtx, s: &mut State, detail: &ServerDetail) 
             )
             .clicked()
             && !busy
-            && s.picking.is_none()
+            && s.image.is_none()
         {
-            s.picking = Some(controls::pick_file(
+            s.image = Some(ImageFlow::pick(
                 ui.ctx(),
                 texts::icon_pick_label(),
-                &controls::IMAGE_FILTER,
+                CropTarget::SERVER_IMAGE,
             ));
         }
         if detail.server.icon_url.is_some()
@@ -3505,6 +3496,65 @@ mod tests {
                 "wait_minutes": null, "min_account_age_days": null
             })
         );
+    }
+
+    /// GEL-328: a server image picked in the chooser opens the crop
+    /// dialog first; "Anwenden" uploads it at 256×256.
+    #[test]
+    fn a_picked_server_image_uploads_once_cropped() {
+        use crate::app::testkit::{FakeApi, HOME, Reply, launcher, raw_body, wait_for, workspace};
+        use crate::platform::files::{Choosers, set_choosers};
+        use egui_kittest::kittest::Queryable;
+        let config = crate::platform::paths::testing::TempConfig::new("server-image-crop");
+        let file = config.dir.join("icon.png");
+        image::RgbaImage::from_pixel(300, 200, image::Rgba([200, 120, 40, 255]))
+            .save(&file)
+            .expect("png");
+        let uploads: std::sync::Arc<parking_lot::Mutex<Vec<Vec<u8>>>> = Default::default();
+        let kept = uploads.clone();
+        let api = FakeApi::start(true, move |method, path, _| {
+            if (method, path) == ("PUT", format!("/servers/{HOME}/icon").as_str()) {
+                kept.lock().push(raw_body());
+                let mut server = workspace("GET", "/servers")?.body[0].clone();
+                server["icon_url"] = "/api/server-icons/neu.jpg".into();
+                return Some(Reply::json(server));
+            }
+            workspace(method, path)
+        });
+        let mut harness = launcher(&api, &format!("/s/{HOME}/settings"));
+        // No chooser here: the window's own path field asks.
+        set_choosers(
+            &harness.ctx,
+            Choosers {
+                bus: None,
+                portal: false,
+                native: false,
+                osascript: "gelabber-test-no-osascript".into(),
+                zenity: "gelabber-test-no-zenity".into(),
+                kdialog: "gelabber-test-no-kdialog".into(),
+                downloads: None,
+                start: Some(config.dir.clone()),
+            },
+        );
+        click(&mut harness, "Bild hochladen");
+        wait_for(&mut harness, "the path field", |h| {
+            h.query_by_label("Dateipfad").is_some()
+        });
+        crate::screens::auth::tests::type_into(
+            &mut harness,
+            "Dateipfad",
+            &file.display().to_string(),
+        );
+        harness.key_press(egui::Key::Enter);
+        wait_for(&mut harness, "the crop dialog", |h| {
+            h.query_by_label("Bild zuschneiden").is_some()
+        });
+        crate::app::testkit::wait_until_idle(&mut harness);
+        assert!(uploads.lock().is_empty());
+        click(&mut harness, "Anwenden");
+        wait_for(&mut harness, "the upload", |_| !uploads.lock().is_empty());
+        let picture = image::load_from_memory(&uploads.lock()[0]).expect("an image");
+        assert_eq!((picture.width(), picture.height()), (256, 256));
     }
 
     /// GEL-203: Allgemein holds the server's default notification level,

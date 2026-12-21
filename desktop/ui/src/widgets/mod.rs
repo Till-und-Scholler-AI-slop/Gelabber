@@ -5,6 +5,7 @@
 pub mod avatar;
 pub mod badge;
 pub mod button;
+pub mod crop;
 pub mod external;
 pub mod field;
 #[cfg(test)]

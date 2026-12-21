@@ -4,6 +4,11 @@
 
 crate::strings! {
     cancel = "Abbrechen" | "Cancel";
+    /// The crop step before a picture, banner or server image uploads
+    /// (GEL-328).
+    crop_title = "Bild zuschneiden" | "Crop image";
+    crop_zoom = "Zoom" | "Zoom";
+    crop_apply = "Anwenden" | "Apply";
     save = "Speichern" | "Save";
     close = "Schließen" | "Close";
     delete = "Löschen" | "Delete";
