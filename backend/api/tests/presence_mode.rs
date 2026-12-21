@@ -859,6 +859,55 @@ async fn an_invisible_member_is_shown_only_while_named(pool: PgPool) {
     assert_eq!(edited["mentions"], json!([bob]));
 }
 
+/// A member who blocks the author is offline to them (GEL-316), so `@here`
+/// treats them as invisible (GEL-708): only they learn it reached them,
+/// the author and everyone else see the members shown online.
+#[sqlx::test]
+async fn here_does_not_show_the_blocker_to_the_blocked(pool: PgPool) {
+    let World {
+        mut owner,
+        mut member,
+        server,
+        channel,
+    } = setup(pool.clone()).await;
+    let ada = owner.user_id().to_owned();
+    let bob = member.user_id().to_owned();
+    let mut cem = join(&pool, &mut owner, server).await;
+    let cem_id = cem.user_id().to_owned();
+    let addr = serve(pool).await;
+    let mut ada_ws = connect(addr, &owner).await;
+    follow(&mut ada_ws, server, channel).await;
+    let mut bob_ws = connect(addr, &member).await;
+    follow(&mut bob_ws, server, channel).await;
+    let mut cem_ws = connect(addr, &cem).await;
+    follow(&mut cem_ws, server, channel).await;
+    until_skipping(&mut ada_ws, |f| presence_of(&bob)(f) && f["st"] == "o").await;
+    until_skipping(&mut ada_ws, |f| presence_of(&cem_id)(f) && f["st"] == "o").await;
+    let res = member
+        .send(Method::PUT, &format!("/api/users/me/blocks/{ada}"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+    until_skipping(&mut ada_ws, |f| presence_of(&bob)(f) && f["st"] == "x").await;
+
+    let shown = json!([cem_id]);
+    let mut own = vec![bob.clone(), cem_id.clone()];
+    own.sort();
+    let own = json!(own);
+    let sent = post(&mut owner, channel, "@here jemand da?").await;
+    assert_eq!(sent["mentions"], shown, "Ada learns Bob is online: {sent}");
+    let id = sent["id"].as_str().unwrap().to_owned();
+    for (ws, expected) in [
+        (&mut ada_ws, &shown),
+        (&mut cem_ws, &shown),
+        (&mut bob_ws, &own),
+    ] {
+        let d = heard(ws, "c", &id).await;
+        assert_eq!(&d["mentions"], expected, "{d}");
+    }
+    assert_eq!(listed_mentions(&mut owner, channel, &id).await, shown);
+    assert_eq!(listed_mentions(&mut cem, channel, &id).await, shown);
+}
+
 /// A member whose client shows another server is online on this one too
 /// (GEL-164).
 #[sqlx::test]
