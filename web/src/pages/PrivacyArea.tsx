@@ -1,6 +1,7 @@
 // Einstellungen → Datenschutz: who may send the account message and friend
-// requests, kept in the account (GEL-320), and the domains whose links open
-// without asking, on this device (GEL-161).
+// requests (GEL-320) and who sees its whole profile card (GEL-102), kept in
+// the account, and the domains whose links open without asking, on this
+// device (GEL-161).
 
 import { useId } from "react";
 
@@ -68,6 +69,16 @@ function RequestPrivacy() {
           ))}
         </Select>
       </div>
+      <Switch
+        className="settings-row"
+        label={t("privacy.card.friendsOnly")}
+        description={t("privacy.card.friendsOnlyHint")}
+        checked={data?.card_friends_only ?? false}
+        disabled={!data}
+        onChange={(event) =>
+          change.mutate({ card_friends_only: event.target.checked })
+        }
+      />
       {change.isError && (
         <p role="alert" className="ui-field-error">
           {t("privacy.requests.failed")}

@@ -403,7 +403,8 @@ async fn report_account(
 ) -> Result<(StatusCode, Json<Filed>), ApiError> {
     let profile = public_profile(&state.db, user.id, account_id)
         .await?
-        .ok_or(ApiError::NotFound)?;
+        .ok_or(ApiError::NotFound)?
+        .profile;
     rate_limit(&state, user.id)?;
     if account_id == user.id {
         return Err(reported_self());

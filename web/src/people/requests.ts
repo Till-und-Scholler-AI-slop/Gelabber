@@ -4,6 +4,7 @@
 
 import { create } from "zustand";
 
+import type { FriendPerson } from "../friends/types.ts";
 import type { Member, ServerDetail } from "../servers/types.ts";
 
 /** Whose nickname is being set: `NicknameHost` asks for it. */
@@ -22,6 +23,17 @@ export const askNickname = (target: NicknameTarget) =>
   useNicknameTarget.setState({ target });
 
 export const closeNickname = () => useNicknameTarget.setState({ target: null });
+
+/** Whose profile `ProfileHost` shows: a friend picked in another profile,
+ * which closes as it is left (GEL-102). */
+export const useProfileTarget = create<{ target: FriendPerson | null }>(() => ({
+  target: null,
+}));
+
+export const openProfile = (target: FriendPerson) =>
+  useProfileTarget.setState({ target });
+
+export const closeProfile = () => useProfileTarget.setState({ target: null });
 
 /** A moderator's action on a member that asks first: `ModerationHost`
  * asks the member profile's questions. */

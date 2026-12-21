@@ -2255,8 +2255,14 @@ fn a_changed_profile_reaches_every_copy_of_the_person() {
     );
     assert_eq!(s.dm(id(201)).unwrap().peer.name, "Kai");
     assert_eq!(s.dm(id(202)).unwrap().peer.name, "Jonas B.");
-    assert!(!s.profiles.contains_key(&jonas));
-    assert!(s.profiles.contains_key(&kai));
+    let card = &s.profiles[&jonas];
+    assert_eq!(card.name, "Jonas B.");
+    assert_eq!(card.username, "jonas.b");
+    assert_eq!(card.avatar_url.as_deref(), Some("/a/jonas.png"));
+    assert_eq!(card.status_text.as_deref(), Some("unterwegs"));
+    assert_eq!(card.accent_color.as_deref(), Some("#336699"));
+    assert_eq!(card.avatar_decoration.as_deref(), Some("sterne"));
+    assert_eq!(s.profiles[&kai].name, "Kai");
 
     // The same update from another server or from `pf`.
     let before = (

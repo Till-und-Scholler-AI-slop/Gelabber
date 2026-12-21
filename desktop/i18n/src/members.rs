@@ -23,6 +23,10 @@ crate::strings! {
     profile_since = "Dabei seit" | "Member since";
     profile_roles = "Rollen" | "Roles";
     profile_created = "Konto erstellt" | "Account created";
+    /// What the viewer and the person share (GEL-102).
+    profile_friends_since = "Befreundet seit" | "Friends since";
+    profile_mutual_servers = "Gemeinsame Server" | "Mutual servers";
+    profile_mutual_friends = "Gemeinsame Freunde" | "Mutual friends";
     profile_edit_roles = "Rollen bearbeiten" | "Edit roles";
     profile_edit = "Profil bearbeiten" | "Edit profile";
     profile_message = "Nachricht senden" | "Send message";
@@ -118,6 +122,14 @@ pub fn profile_messages(name: &str) -> String {
     match get() {
         Locale::De => format!("Nachrichten von {name}"),
         Locale::En => format!("Messages by {name}"),
+    }
+}
+
+/// How many shared servers or friends a profile leaves out (GEL-102).
+pub fn profile_mutual_more(count: u64) -> String {
+    match get() {
+        Locale::De => format!("und {count} weitere"),
+        Locale::En => format!("and {count} more"),
     }
 }
 

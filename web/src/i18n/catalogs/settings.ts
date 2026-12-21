@@ -45,7 +45,7 @@ export const settings = defineCatalog(
       "Hinweise auf neue Nachrichten und wann du als abwesend giltst.",
     "area.privacy.label": "Datenschutz",
     "area.privacy.description":
-      "Wer dir Anfragen schicken darf und welchen Domains du vertraust.",
+      "Wer dir Anfragen schicken darf, wer dein ganzes Profil sieht und welchen Domains du vertraust.",
     "area.advanced.label": "Erweitert",
     "area.advanced.description": "Konto-ID für Support-Anfragen.",
     "area.app.label": "App",
@@ -349,7 +349,7 @@ export const settings = defineCatalog(
     "about.licences.hint":
       "Lizenztexte der mitgelieferten Schriften, Emoji-Daten und Audiofilter.",
 
-    "privacy.requests.title": "Nachrichten- und Freundschaftsanfragen",
+    "privacy.requests.title": "Anfragen und Profil",
     "privacy.requests.messages":
       "Nachrichtenanfragen von Mitgliedern gemeinsamer Server",
     "privacy.requests.messagesHint":
@@ -361,6 +361,9 @@ export const settings = defineCatalog(
     "privacy.requests.friends.servers": "Mitgliedern gemeinsamer Server",
     "privacy.requests.friends.code": "Nur mit meinem Freundescode",
     "privacy.requests.friends.none": "Niemandem",
+    "privacy.card.friendsOnly": "Vollständige Profilkarte nur Freunden zeigen",
+    "privacy.card.friendsOnlyHint":
+      "Alle anderen sehen weiter deinen Namen, dein Bild, ob du online bist, deine Rollen und seit wann es dein Konto gibt. Status, Pronomen, „Über mich“, Banner, Akzentfarbe und gemeinsame Server und Freunde sehen sie nicht.",
     "privacy.requests.failed":
       "Die Einstellung konnte nicht gespeichert werden. Versuche es erneut.",
 
@@ -409,7 +412,7 @@ export const settings = defineCatalog(
       "Alerts for new messages and when you count as away.",
     "area.privacy.label": "Privacy",
     "area.privacy.description":
-      "Who may send you requests and which domains you trust.",
+      "Who may send you requests, who sees your full profile and which domains you trust.",
     "area.advanced.label": "Advanced",
     "area.advanced.description": "Account ID for support requests.",
     "area.app.label": "App",
@@ -702,7 +705,7 @@ export const settings = defineCatalog(
     "about.licences.hint":
       "Licence texts of the bundled fonts, emoji data and audio filters.",
 
-    "privacy.requests.title": "Message and friend requests",
+    "privacy.requests.title": "Requests and profile",
     "privacy.requests.messages":
       "Message requests from members of shared servers",
     "privacy.requests.messagesHint":
@@ -714,6 +717,9 @@ export const settings = defineCatalog(
     "privacy.requests.friends.servers": "Members of shared servers",
     "privacy.requests.friends.code": "Only with my friend code",
     "privacy.requests.friends.none": "Nobody",
+    "privacy.card.friendsOnly": "Show my full profile card only to friends",
+    "privacy.card.friendsOnlyHint":
+      "Everyone else still sees your name, your picture, whether you are online, your roles and when your account was created. They do not see your status, pronouns, “About me”, banner, accent colour or the servers and friends you share.",
     "privacy.requests.failed": "The setting could not be saved. Try again.",
 
     "privacy.trusted.title": "Trusted domains",

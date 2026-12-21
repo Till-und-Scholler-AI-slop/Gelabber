@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -25,6 +26,11 @@ vi.mock("../auth/store.ts", async (importOriginal) => {
   );
   return { ...real, useSession };
 });
+
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  Link: ({ children }: { children: ReactNode }) => <a href="#">{children}</a>,
+}));
 
 const PEER = "22222222-2222-4222-8222-222222222222";
 const OTHER = "33333333-3333-4333-8333-333333333333";
@@ -202,5 +208,65 @@ describe("DM peer profile dialog", () => {
     expect(html).toContain("er/ihm");
     expect(html).toContain("Unterwegs");
     expect(html).toContain("Baut Brücken.");
+  });
+
+  describe("what the two share", () => {
+    const facts = (html: string) =>
+      Object.fromEntries(
+        [...html.matchAll(/<dt>([^<]*)<\/dt><dd>([^<]*)<\/dd>/g)].map(
+          (match) => [match[1], match[2]],
+        ),
+      );
+    const section = (html: string, title: string) =>
+      html
+        .match(
+          new RegExp(`<section[^>]*><h4>${title}</h4>(.*?)</section>`),
+        )?.[1]
+        ?.replace(/(<[^>]+>)+/g, " ")
+        .trim();
+    const shared = card(PEER, {
+      friends_since: "2026-11-05T12:00:00Z",
+      mutual_servers: {
+        items: [
+          { id: "s1", name: "Wohnzimmer", icon_url: "/api/icons/s1.webp" },
+        ],
+        more: 0,
+      },
+      mutual_friends: {
+        items: [
+          { id: OTHER, name: "Cara", username: "cara", avatar_url: null },
+        ],
+        more: 3,
+      },
+    });
+
+    it.each([false, true])(
+      "shows the dates and both lists (column: %s)",
+      (column) => {
+        const html = render(shared, [], column);
+        expect(facts(html)).toEqual({
+          "Konto erstellt": "01.10.2026",
+          "Befreundet seit": "05.11.2026",
+        });
+        expect(section(html, "Gemeinsame Server")).toBe("Wohnzimmer");
+        expect(html).toContain('src="/api/icons/s1.webp"');
+        expect(section(html, "Gemeinsame Freunde")).toMatch(
+          /Cara und 3 weitere$/,
+        );
+      },
+    );
+
+    it("leaves out what there is nothing to say about", () => {
+      const nothing = card(PEER, {
+        friends_since: null,
+        mutual_servers: { items: [], more: 0 },
+        mutual_friends: { items: [], more: 0 },
+      });
+      // A v0.28 server sends none of the three (remove in v0.30).
+      for (const html of [render(nothing), render(card(PEER, {}))]) {
+        expect(facts(html)).toEqual({ "Konto erstellt": "01.10.2026" });
+        expect(html).not.toContain("Gemeinsame");
+      }
+    });
   });
 });

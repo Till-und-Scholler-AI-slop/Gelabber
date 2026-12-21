@@ -12,7 +12,7 @@
 //! avatar, as with names, because avatars travel with message authors, ban
 //! lists and other places that outlive a shared server. A replaced avatar
 //! ([`recent`], GEL-332) is its owner's alone. A banner appears only on the
-//! profile card, so it follows the card's rule (`user::card_visible`).
+//! profile card, so it follows the card's rule (`user::whole_card_visible`).
 //! Both are checked for their declared pixel size on upload and again on
 //! download (`image_size`), so no viewer decodes an oversized image.
 
@@ -515,7 +515,7 @@ async fn download(
     };
     let visible = match kind {
         ImageKind::Avatar => avatar_visible(&state, &viewer, user, file).await?,
-        ImageKind::Banner => user::card_visible(&state.db, viewer.id, user).await?,
+        ImageKind::Banner => user::whole_card_visible(&state.db, viewer.id, user).await?,
     };
     if !visible {
         return Err(ApiError::NotFound);

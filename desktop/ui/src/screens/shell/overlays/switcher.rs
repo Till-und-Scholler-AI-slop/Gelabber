@@ -271,25 +271,27 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
     !output.close_requested
 }
 
-/// Opens a pick: a server goes to the channel last open there, unless
-/// someone is in its voice rooms (`railChannel`).
 fn go(ui: &Ui, app: &mut AppCtx, target: Target) {
     match target {
         Target::Dm(c) => app.nav.navigate(&format!("/d/{c}")),
         Target::Channel(s, c) => app.nav.navigate(&format!("/s/{s}/c/{c}")),
-        Target::Server(server) => {
-            let user = app.client.with_state(|s| s.me().map(|m| m.id));
-            let in_voice = app
-                .client
-                .with_state(|s| s.voice.get(&server).is_some_and(|r| !r.is_empty()));
-            let last = (!in_voice)
-                .then(|| state::memory(ui.ctx(), user).channels.get(&server).copied())
-                .flatten();
-            match last {
-                Some(c) => app.nav.navigate(&format!("/s/{server}/c/{c}")),
-                None => app.nav.navigate(&format!("/s/{server}")),
-            }
-        }
+        Target::Server(server) => open_server(ui.ctx(), app, server),
+    }
+}
+
+/// Opens `server` at the channel last open there, or at its overview while
+/// someone is in its voice rooms (`railChannel`).
+pub(super) fn open_server(ctx: &egui::Context, app: &mut AppCtx, server: Uuid) {
+    let user = app.client.with_state(|s| s.me().map(|m| m.id));
+    let in_voice = app
+        .client
+        .with_state(|s| s.voice.get(&server).is_some_and(|r| !r.is_empty()));
+    let last = (!in_voice)
+        .then(|| state::memory(ctx, user).channels.get(&server).copied())
+        .flatten();
+    match last {
+        Some(c) => app.nav.navigate(&format!("/s/{server}/c/{c}")),
+        None => app.nav.navigate(&format!("/s/{server}")),
     }
 }
 

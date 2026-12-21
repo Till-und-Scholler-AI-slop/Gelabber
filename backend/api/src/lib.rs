@@ -1,3 +1,5 @@
+// The account export is one `json!` of more fields than the default allows.
+#![recursion_limit = "256"]
 pub mod account;
 pub mod attachments;
 pub mod auth;
@@ -25,6 +27,7 @@ pub mod media;
 pub mod messages;
 pub mod metrics;
 mod migrations;
+pub mod mutual;
 pub mod nicknames;
 pub mod notifications;
 pub mod operator;

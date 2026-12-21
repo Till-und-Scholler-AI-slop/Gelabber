@@ -76,6 +76,15 @@ writes their own. `.gitignore` keeps `*.html` in this folder out of commits.
   requests. The server stores both choices with the account until it is
   deleted. Others are not shown the choice; they only no longer get the
   button to send such a request.
+- **What a profile shows:** a person's profile shows when the account was
+  created. To people who may see the whole profile it also shows which
+  servers and which friends the two of them share, and since when they are
+  friends. It never names a server the viewer is not in or someone who is
+  not the viewer's friend. A person can limit this under Settings › Privacy
+  with "Show my full profile card only to friends": everyone else then sees
+  no shared servers or friends, and no status, pronouns, "About me", banner
+  or accent colour. The server stores this choice with the account until it
+  is deleted, and the data export contains it.
 - **Forwarded messages:** forwarding a message makes a copy (text, GIF and
   files) that belongs to the person who forwards it. The copy does not name
   the original's author, but the server stores with it which message it came

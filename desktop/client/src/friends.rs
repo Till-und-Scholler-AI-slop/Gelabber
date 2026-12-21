@@ -45,7 +45,7 @@ impl Client {
         });
         let loaded: Vec<Uuid> = self.with_state(|s| s.profiles.keys().copied().collect());
         for user in loaded {
-            self.load_profile(user);
+            self.reread_profile(user);
         }
     }
 

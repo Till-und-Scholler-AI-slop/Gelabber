@@ -216,7 +216,7 @@ pub struct Peer {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
     /// The peer's status text (GEL-279), not for someone the caller blocks
-    /// nor for someone who blocks the caller (GEL-316).
+    /// nor when the caller reads the reduced card (`card_whole!`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status_text: Option<String>,
     #[sqlx(flatten)]
@@ -243,8 +243,7 @@ struct DmRow {
     /// Messages sent into the request, deleted ones too.
     request_sent: i16,
     blocked: bool,
-    /// The peer blocks the caller (GEL-316).
-    blocked_by: bool,
+    card_whole: bool,
     pinned_at: Option<DateTime<Utc>>,
     closed_at: Option<DateTime<Utc>>,
     #[sqlx(flatten)]
@@ -321,11 +320,11 @@ impl From<DmRow> for DirectMessage {
                 deleted: row.peer_deleted,
                 status_text: row
                     .peer_status_text
-                    .filter(|_| !row.blocked && !row.blocked_by),
+                    .filter(|_| !row.blocked && row.card_whole),
                 name_style: row.peer_name_style,
                 status_emoji: row
                     .peer_status_emoji
-                    .filter(|_| !row.blocked && !row.blocked_by),
+                    .filter(|_| !row.blocked && row.card_whole),
             },
             blocked: row.blocked,
             last_message: row.last.into_message(),
@@ -348,9 +347,9 @@ macro_rules! dm_columns {
             ", u.name_font, u.name_color, \
                 c.dm_request_by AS request_by, c.dm_request_sent AS request_sent, \
                 EXISTS (SELECT 1 FROM user_blocks b \
-                        WHERE b.blocker_id = me.user_id AND b.blocked_id = p.user_id) AS blocked, \
-                EXISTS (SELECT 1 FROM user_blocks b \
-                        WHERE b.blocker_id = p.user_id AND b.blocked_id = me.user_id) AS blocked_by, \
+                        WHERE b.blocker_id = me.user_id AND b.blocked_id = p.user_id) AS blocked, ",
+            crate::card_whole!("me.user_id"),
+            " AS card_whole, \
                 me.pinned_at, me.closed_at, ",
             last_columns!()
         )
@@ -1143,33 +1142,11 @@ async fn open_or_create(
     if !request {
         crate::gateway::delivery::enqueue_dm(&mut tx, peer.id, channel.id).await?;
     }
+    let opened = find_by_pair(&mut *tx, user_id, &key)
+        .await?
+        .ok_or_else(|| ApiError::Internal("the opened DM is not there".into()))?;
     tx.commit().await?;
-
-    Ok((
-        DirectMessage {
-            id: channel.id,
-            kind: ChannelKind::Dm,
-            created_at: channel.created_at,
-            peer: Peer {
-                id: peer.id,
-                name: peer.name.clone(),
-                avatar_url: peer.avatar_url.clone(),
-                deleted: false,
-                status_text: peer.card.status_text.clone(),
-                name_style: peer.card.name_style.clone(),
-                status_emoji: peer.card.status_emoji.clone(),
-            },
-            request: request.then_some(DmRequest {
-                incoming: false,
-                remaining: request::MAX_MESSAGES,
-            }),
-            blocked: false,
-            last_message: None,
-            pinned_at: None,
-            closed_at: None,
-        },
-        true,
-    ))
+    Ok((opened, true))
 }
 
 /// A request opened but not written into yet (the web's "Neue Nachricht"

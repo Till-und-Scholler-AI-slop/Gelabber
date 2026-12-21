@@ -1,5 +1,7 @@
 //! `users` table access and the public `User` shape.
 
+use std::collections::HashSet;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgConnection, PgPool};
@@ -41,6 +43,33 @@ macro_rules! status_columns {
             " THEN u.status_emoji END AS ",
             $prefix,
             "status_emoji"
+        )
+    };
+}
+
+/// SQL: the viewer reads user `u`'s card whole, not
+/// [`reduced`](crate::auth::user::ProfileCard::reduced): it is their own, or
+/// `u` does not block them (GEL-316) and shows the card to everyone who may
+/// see it or, with `card_friends_only` (GEL-102), is their friend. `$viewer`
+/// is the SQL of the viewer's id. The one rule for every answer and frame
+/// that carries card fields; who may see a card at all is
+/// `card_visible_to_viewer`.
+#[macro_export]
+macro_rules! card_whole {
+    ($viewer:literal) => {
+        concat!(
+            "(u.id = ",
+            $viewer,
+            " OR (NOT EXISTS (SELECT 1 FROM user_blocks b \
+                              WHERE b.blocker_id = u.id AND b.blocked_id = ",
+            $viewer,
+            ") AND (NOT u.card_friends_only \
+                    OR EXISTS (SELECT 1 FROM friendships f \
+                               WHERE f.user_low = LEAST(",
+            $viewer,
+            ", u.id) AND f.user_high = GREATEST(",
+            $viewer,
+            ", u.id)))))"
         )
     };
 }
@@ -107,9 +136,12 @@ pub struct ProfileCard {
 }
 
 impl ProfileCard {
-    /// The card as someone its owner blocks reads it (GEL-316): without
-    /// the about text, pronouns, status, banner and colours. The avatar
-    /// decoration and the name style stay, like the name and the picture.
+    /// The card as someone reads it to whom it does not show whole
+    /// ([`card_whole!`](crate::card_whole)): its owner blocks them (GEL-316)
+    /// or shows it only to friends (GEL-102). It is without the about text,
+    /// pronouns, status, banner and colours. The avatar decoration and the
+    /// name style stay, like the name and the picture. The fields kept are
+    /// named here, so a new one is hidden until it is added.
     pub fn reduced(self) -> Self {
         Self {
             avatar_decoration: self.avatar_decoration,
@@ -149,8 +181,8 @@ pub struct ProfileSummary {
 }
 
 impl ProfileSummary {
-    /// The summary as someone its owner blocks reads it: the fields
-    /// [`ProfileCard::reduced`] clears are empty.
+    /// The summary for the readers of [`ProfileCard::reduced`]: the fields
+    /// it clears are empty.
     pub fn reduced(self) -> Self {
         Self {
             status_text: None,
@@ -213,28 +245,31 @@ macro_rules! card_visible_to_viewer {
     };
 }
 
+/// Someone's profile as one viewer reads it.
+#[derive(Debug, FromRow)]
+pub struct SeenProfile {
+    #[sqlx(flatten)]
+    pub profile: PublicProfile,
+    /// `false`: `profile.card` is reduced for this viewer.
+    pub whole: bool,
+}
+
 /// `PublicProfile` of `target` if `viewer` may see it: themselves, someone
 /// sharing a server, the peer of a DM, or a friend (#563). Otherwise `None`, so a stranger's
-/// id is indistinguishable from a missing one. Someone `target` blocks reads
-/// the reduced card ([`ProfileCard::reduced`], GEL-316).
+/// id is indistinguishable from a missing one. Whoever [`card_whole!`]
+/// leaves out reads the reduced card ([`ProfileCard::reduced`]).
 pub async fn public_profile(
     db: &PgPool,
     viewer: Uuid,
     target: Uuid,
-) -> Result<Option<PublicProfile>, ApiError> {
-    #[derive(FromRow)]
-    struct Row {
-        #[sqlx(flatten)]
-        profile: PublicProfile,
-        blocks_viewer: bool,
-    }
-    let row = sqlx::query_as::<_, Row>(concat!(
+) -> Result<Option<SeenProfile>, ApiError> {
+    let seen = sqlx::query_as::<_, SeenProfile>(concat!(
         "SELECT u.id, u.name, u.username, u.avatar_url, u.created_at, u.bio, u.pronouns, ",
         crate::status_columns!(),
         ", u.accent_color, u.banner_color, u.banner_url, u.avatar_decoration, u.name_font, u.name_color, \
-                u.deactivated_at IS NOT NULL AS deactivated, \
-                EXISTS (SELECT 1 FROM user_blocks b \
-                        WHERE b.blocker_id = u.id AND b.blocked_id = $1) AS blocks_viewer \
+                u.deactivated_at IS NOT NULL AS deactivated, ",
+        crate::card_whole!("$1"),
+        " AS whole \
          FROM users u WHERE u.id = $2 AND u.deleted_at IS NULL AND ",
         card_visible_to_viewer!()
     ))
@@ -242,23 +277,18 @@ pub async fn public_profile(
     .bind(target)
     .fetch_optional(db)
     .await?;
-    Ok(row.map(
-        |Row {
-             mut profile,
-             blocks_viewer,
-         }| {
-            if blocks_viewer {
-                profile.card = profile.card.reduced();
-            }
-            profile
-        },
-    ))
+    Ok(seen.map(|mut seen| {
+        if !seen.whole {
+            seen.profile.card = seen.profile.card.reduced();
+        }
+        seen
+    }))
 }
 
-/// Whether `viewer` may see `target`'s full profile card: by the rule of
-/// [`public_profile`], and `target` does not block them. Gates banner
-/// downloads, which only the card shows.
-pub async fn card_visible(db: &PgPool, viewer: Uuid, target: Uuid) -> Result<bool, ApiError> {
+/// Whether `viewer` may ask `target` to be friends from their profile: by
+/// the rule of [`public_profile`], and `target` does not block them. A card
+/// for friends only (GEL-102) still takes requests.
+pub async fn reachable(db: &PgPool, viewer: Uuid, target: Uuid) -> Result<bool, ApiError> {
     Ok(sqlx::query_scalar::<_, bool>(concat!(
         "SELECT EXISTS (SELECT 1 FROM users u WHERE u.id = $2 AND u.deleted_at IS NULL \
              AND NOT EXISTS (SELECT 1 FROM user_blocks b \
@@ -270,6 +300,43 @@ pub async fn card_visible(db: &PgPool, viewer: Uuid, target: Uuid) -> Result<boo
     .bind(target)
     .fetch_one(db)
     .await?)
+}
+
+/// Whether `viewer` reads `target`'s card whole. Gates banner downloads,
+/// which only the whole card shows.
+pub async fn whole_card_visible(db: &PgPool, viewer: Uuid, target: Uuid) -> Result<bool, ApiError> {
+    Ok(sqlx::query_scalar::<_, bool>(concat!(
+        "SELECT EXISTS (SELECT 1 FROM users u WHERE u.id = $2 AND u.deleted_at IS NULL AND ",
+        crate::card_whole!("$1"),
+        " AND ",
+        card_visible_to_viewer!(),
+        ")"
+    ))
+    .bind(viewer)
+    .bind(target)
+    .fetch_one(db)
+    .await?)
+}
+
+/// Those of `owners` whose card `viewer` reads whole. Everyone else's is to
+/// be reduced, someone unknown included.
+pub async fn whole_cards(
+    db: &mut PgConnection,
+    viewer: Uuid,
+    owners: &[Uuid],
+) -> Result<HashSet<Uuid>, ApiError> {
+    if owners.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let whole: Vec<Uuid> = sqlx::query_scalar(concat!(
+        "SELECT u.id FROM users u WHERE u.id = ANY($2) AND ",
+        crate::card_whole!("$1")
+    ))
+    .bind(viewer)
+    .bind(owners)
+    .fetch_all(db)
+    .await?;
+    Ok(whole.into_iter().collect())
 }
 
 /// Internal row used only by login and password changes.
