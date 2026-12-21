@@ -251,8 +251,9 @@ export function MessagePane({
   notify?: NotificationTarget;
   /** A DM's other person, shown where its history begins. */
   peer?: { name: string; avatar_url: string | null; deleted?: boolean };
-  /** Under the line where a server channel's history begins (GEL-103):
-   * whom it is for and the next step; `empty` while it has no messages. */
+  /** Under the line where the history begins: a server channel's audience
+   * and next step (GEL-103), a DM's relation and actions (GEL-289);
+   * `empty` while it has no messages. */
   start?: (empty: boolean) => ReactNode;
   /** What the search covers beyond this conversation (GEL-137); without it
    * the search stays in the conversation. */
@@ -1619,7 +1620,7 @@ function HistoryStart({
   voice: boolean;
   channelName: string;
   peer?: { name: string; avatar_url: string | null; deleted?: boolean };
-  /** A server channel's own lines, under the start line. */
+  /** The conversation's own lines, under the start line. */
   children?: ReactNode;
 }) {
   const t = useT(chat);
@@ -1631,6 +1632,7 @@ function HistoryStart({
         ) : null}
         <h2>{peer ? personName(peer) : channelName}</h2>
         <p>{t("list.startOfDm")}</p>
+        {children}
       </div>
     );
   return (

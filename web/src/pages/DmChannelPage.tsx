@@ -19,6 +19,7 @@ import { TypingBar } from "../components/TypingBar.tsx";
 import { UserProfileDialog } from "../components/UserProfileDialog.tsx";
 import { useLastDm } from "../dms/lastDm.ts";
 import { isGoneError } from "../dms/open.ts";
+import { DmStart } from "../dms/DmStart.tsx";
 import { forgetDm, useDm, useDms } from "../dms/queries.ts";
 import type { DirectMessage } from "../dms/types.ts";
 import { presenceOf, usePresenceStore } from "../ws/live.ts";
@@ -231,6 +232,13 @@ function DmChat({
                 mention="@"
                 members={mentionable}
                 peer={dm.peer}
+                start={(empty) => (
+                  <DmStart
+                    dm={dm}
+                    empty={empty}
+                    onProfile={() => setProfile(dm.peer.id)}
+                  />
+                )}
                 wideSearch={wideSearch}
                 notify={{
                   scope: "channel",
