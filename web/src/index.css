@@ -1888,10 +1888,6 @@ html[data-reduced-motion="true"] .server-tile-placeholder {
   background: var(--lr-hover);
   color: var(--lr-text);
 }
-.status-editor__end > .ui-label {
-  flex-shrink: 0;
-  margin: 0;
-}
 .status-editor__end > .ui-select {
   flex: 1;
   min-width: 0;

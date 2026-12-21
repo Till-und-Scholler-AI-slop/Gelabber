@@ -122,10 +122,10 @@ export function StatusEditor({
           {hint}
         </p>
       ) : null}
+      <label htmlFor={endId} className="ui-label">
+        {t("status.end")}
+      </label>
       <div className="status-editor__end">
-        <label htmlFor={endId} className="ui-label">
-          {t("status.end")}
-        </label>
         <Select
           id={endId}
           value={value.end}
