@@ -11,6 +11,8 @@ import { scopeGeneration, useUserId } from "../auth/scope.ts";
 import type { PublicProfile } from "../auth/types.ts";
 
 export const profileKeys = {
+  all: (userId: string, generation: number) =>
+    ["user", userId, generation, "profile"] as const,
   detail: (userId: string, generation: number, id: string) =>
     ["user", userId, generation, "profile", id] as const,
 };

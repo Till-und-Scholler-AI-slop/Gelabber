@@ -1,15 +1,83 @@
-// Einstellungen → Datenschutz (GEL-161): the domains whose links open
-// without asking, on this device.
+// Einstellungen → Datenschutz: who may send the account message and friend
+// requests, kept in the account (GEL-320), and the domains whose links open
+// without asking, on this device (GEL-161).
 
 import { useId } from "react";
 
+import {
+  FRIEND_REQUESTS_FROM,
+  useChangeRequestPrivacy,
+  useRequestPrivacy,
+} from "../account/privacy.ts";
+import { ScopeTag, SettingsGroup } from "../components/SettingsGroup.tsx";
 import { Button } from "../components/ui/Button.tsx";
+import { Select } from "../components/ui/Select.tsx";
+import { Switch } from "../components/ui/Switch.tsx";
 import { useT } from "../i18n/catalog.ts";
 import { common } from "../i18n/catalogs/common.ts";
 import { settings } from "../i18n/catalogs/settings.ts";
 import { forgetDomain, useTrustedDomains } from "../messages/externalLinks.tsx";
 
 export function PrivacyArea() {
+  return (
+    <>
+      <RequestPrivacy />
+      <TrustedDomains />
+    </>
+  );
+}
+
+function RequestPrivacy() {
+  const t = useT(settings);
+  const { data } = useRequestPrivacy();
+  const change = useChangeRequestPrivacy();
+  const selectId = useId();
+  return (
+    <SettingsGroup title={t("privacy.requests.title")} scope="account">
+      <Switch
+        className="settings-row"
+        label={t("privacy.requests.messages")}
+        description={t("privacy.requests.messagesHint")}
+        checked={data?.message_requests ?? false}
+        disabled={!data}
+        onChange={(event) =>
+          change.mutate({ message_requests: event.target.checked })
+        }
+      />
+      <div className="settings-row settings-row--stacked">
+        <label htmlFor={selectId} className="ui-choice-text">
+          {t("privacy.requests.friends")}
+          <small>{t("privacy.requests.friendsHint")}</small>
+        </label>
+        <Select
+          id={selectId}
+          value={data?.friend_requests ?? ""}
+          disabled={!data}
+          onChange={(event) => {
+            const choice = FRIEND_REQUESTS_FROM.find(
+              (from) => from === event.target.value,
+            );
+            if (choice) change.mutate({ friend_requests: choice });
+          }}
+        >
+          {data ? null : <option value="" />}
+          {FRIEND_REQUESTS_FROM.map((from) => (
+            <option key={from} value={from}>
+              {t(`privacy.requests.friends.${from}`)}
+            </option>
+          ))}
+        </Select>
+      </div>
+      {change.isError && (
+        <p role="alert" className="ui-field-error">
+          {t("privacy.requests.failed")}
+        </p>
+      )}
+    </SettingsGroup>
+  );
+}
+
+function TrustedDomains() {
   const t = useT(settings);
   const domains = useTrustedDomains((state) => state.domains);
   const headingId = useId();
@@ -18,8 +86,9 @@ export function PrivacyArea() {
       className="settings-group settings-action-section"
       aria-labelledby={headingId}
     >
-      <h3 id={headingId} className="settings-group-title">
-        {t("privacy.trusted.title")}
+      <h3 id={headingId} className="settings-group-legend settings-group-title">
+        <span>{t("privacy.trusted.title")}</span>
+        <ScopeTag scope="device" />
       </h3>
       <p className="settings-hint">{t("privacy.trusted.hint")}</p>
       <ul className="settings-action-list">

@@ -3,7 +3,9 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { scopeGeneration } from "../auth/scope.ts";
 import type { PublicProfile, User } from "../auth/types.ts";
+import { friendKeys } from "../friends/queries.ts";
 import { setLocale } from "../i18n/locale.ts";
 import type {
   Member,
@@ -135,8 +137,14 @@ function server(permissions: Permission[]): ServerDetail {
 }
 
 function render(memberId: string, permissions: Permission[] = []) {
+  const client = new QueryClient();
+  client.setQueryData(friendKeys.list(fixture.user.id, scopeGeneration()), {
+    friends: [],
+    incoming: [],
+    outgoing: [],
+  });
   return renderToStaticMarkup(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <MemberProfileDialog
         server={server(permissions)}
         memberId={memberId}
@@ -170,6 +178,8 @@ describe("member profile, roles and account (GEL-88)", () => {
       avatar_url: null,
       created_at: "2025-03-04T00:00:00Z",
       deactivated: false,
+      can_message: true,
+      can_friend: true,
     };
     const html = render("mira");
     expect(
@@ -241,11 +251,49 @@ describe("member profile, roles and account (GEL-88)", () => {
       avatar_url: null,
       created_at: "2025-03-04T00:00:00Z",
       deactivated: false,
+      can_message: true,
+      can_friend: true,
     };
     const html = render("mira", ["manage_server"]);
     expect(Object.keys(details(html))).toEqual(
       expect.arrayContaining(["Roles", "Account created"]),
     );
     expect(html).toContain(">Edit roles</button>");
+  });
+});
+
+// GEL-320: the card offers no button the server would refuse.
+describe("member profile, what their settings allow", () => {
+  afterEach(() => {
+    fixture.card = undefined;
+  });
+  const mira = (allowed: { can_message: boolean; can_friend: boolean }) => ({
+    id: "mira",
+    name: "Mira",
+    username: "mira",
+    avatar_url: null,
+    created_at: "2025-03-04T00:00:00Z",
+    deactivated: false,
+    ...allowed,
+  });
+  const actions = (html: string) =>
+    [...html.matchAll(/<button[^>]*>(?:<svg.*?<\/svg>)?([^<]+)<\/button>/g)].map(
+      (m) => m[1],
+    );
+
+  it("offers Nachricht senden only when they may be written to", () => {
+    fixture.user = user("max", "Max");
+    fixture.card = mira({ can_message: false, can_friend: true });
+    expect(actions(render("mira"))).not.toContain("Nachricht senden");
+    fixture.card = mira({ can_message: true, can_friend: true });
+    expect(actions(render("mira"))).toContain("Nachricht senden");
+  });
+
+  it("offers Freund hinzufügen only when they take the request", () => {
+    fixture.user = user("max", "Max");
+    fixture.card = mira({ can_message: true, can_friend: false });
+    expect(actions(render("mira"))).not.toContain("Freund hinzufügen");
+    fixture.card = mira({ can_message: true, can_friend: true });
+    expect(actions(render("mira"))).toContain("Freund hinzufügen");
   });
 });
