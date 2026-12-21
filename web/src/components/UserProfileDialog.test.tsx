@@ -210,8 +210,6 @@ describe("DM peer profile dialog", () => {
     expect(html).toContain("Baut Brücken.");
   });
 
-  // GEL-102: what the viewer and the person share, in the dialog and in the
-  // column beside the direct message.
   describe("what the two share", () => {
     const facts = (html: string) =>
       Object.fromEntries(

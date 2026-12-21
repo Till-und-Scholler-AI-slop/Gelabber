@@ -1253,7 +1253,11 @@ async fn a_server_upgrades_from_the_previous_release_with_its_rows(pool: PgPool)
     let privacy = get(&mut ada, "/api/privacy").await;
     assert_eq!(
         privacy,
-        json!({"message_requests": false, "friend_requests": "servers"}),
+        json!({
+            "message_requests": false,
+            "friend_requests": "servers",
+            "card_friends_only": false
+        }),
         "{privacy}"
     );
     let blocks = get(&mut ada, "/api/users/me/blocks").await;

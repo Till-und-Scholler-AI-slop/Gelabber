@@ -1605,8 +1605,6 @@ impl ServerFrame {
     }
 }
 
-/// The keys of a server event's delta that hold a [`ProfileSummary`], alone
-/// or in a member row.
 const CARD_KEYS: [&str; 2] = ["profile", "member"];
 
 /// `row`, a profile summary or a member row of an event, with the fields

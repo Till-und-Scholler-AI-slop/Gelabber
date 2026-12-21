@@ -1143,8 +1143,6 @@ fn friends_since(profile: Option<&PublicProfile>) -> Option<String> {
     profile?.friends_since.as_ref().map(medium_date)
 }
 
-/// Follows an entry of the shared servers and friends (GEL-102): a friend's
-/// profile takes the place of the dialog it was picked in.
 fn open_shared(ctx: &egui::Context, app: &mut AppCtx, picked: Picked) {
     match picked {
         Picked::Server(server) => super::switcher::open_server(ctx, app, server),
@@ -1165,8 +1163,9 @@ struct Pressed {
 }
 
 /// The card, "Erneut versuchen" once the profile failed, the dates, the
-/// voice place, what both share and the actions; `close`: with the dialog's "Schließen". `first`: the
-/// frame the dialog opened in. `revealed`: the card's.
+/// voice place, what both share and the actions; `close`: with the dialog's
+/// "Schließen". `first`: the frame the dialog opened in. `revealed`: the
+/// card's.
 fn user_body(
     ui: &mut Ui,
     app: &mut AppCtx,
@@ -1729,10 +1728,7 @@ mod tests {
         }
     }
 
-    /// GEL-102: the profile in a server says since when they are friends and
-    /// lists the shared servers and friends, with the number of the rest;
-    /// a v0.28 server sends none of it, and nothing stands for it (remove
-    /// in v0.30).
+    /// A v0.28 server sends none of it (remove in v0.30).
     #[test]
     fn a_members_profile_shows_what_both_share() {
         for sent in [true, false] {

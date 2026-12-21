@@ -201,9 +201,6 @@ fn the_avatar_moves_the_focus_into_the_open_column() {
     );
 }
 
-/// GEL-102: the column and the dialog say since when they are friends and
-/// what they share. A shared friend opens their own profile, in the
-/// dialog's place too; a shared server opens the server.
 #[test]
 fn shared_friends_and_servers_open_from_the_profile() {
     let _config = TempConfig::new("dm-profile-shared");
@@ -218,7 +215,6 @@ fn shared_friends_and_servers_open_from_the_profile() {
             && h.query_by_role_and_label(Role::Heading, "Gemeinsame Freunde")
                 .is_some()
     };
-    // The dialog, while the column is closed.
     click_role(&mut harness, Role::Button, "Offline Kai");
     wait_for(&mut harness, "what Kai shares, in the dialog", |h| {
         dialog(h, "Kai") && shares(h)

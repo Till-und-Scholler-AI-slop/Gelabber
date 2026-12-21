@@ -48,7 +48,6 @@ pub struct Mutual {
     pub mutual_friends: Shared<Person>,
 }
 
-/// A row of a list query, with how many rows it has without its `LIMIT`.
 #[derive(FromRow)]
 struct Counted<T> {
     #[sqlx(flatten)]
@@ -93,8 +92,6 @@ pub async fn between(
         person,
     )
     .await?;
-    // Nobody a block stands between and either of the two: a list would tell
-    // one of them about the other's friendship with someone they cut off.
     let mutual_friends = shared(
         conn,
         "SELECT u.id, u.name, u.username, u.avatar_url, u.name_font, u.name_color, \

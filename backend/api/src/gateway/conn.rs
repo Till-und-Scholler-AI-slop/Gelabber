@@ -1271,7 +1271,6 @@ async fn deliver(
             .iter()
             .filter_map(|(frame, _)| frame.card_owner())
             .collect();
-        // An error ends the socket, so nobody's card goes out unchecked.
         let whole = whole_cards(&mut db, user_id, &owners).await?;
         let mut out = Vec::with_capacity(run.len());
         for (frame, json) in run {

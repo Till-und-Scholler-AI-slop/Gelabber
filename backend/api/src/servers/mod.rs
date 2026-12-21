@@ -391,7 +391,6 @@ async fn load_detail(db: &PgPool, member: Membership) -> Result<ServerDetail, Ap
                 if !moderates && id != member.user_id {
                     user.timeout_until = None;
                 }
-                // Listed all the same, with the reduced card.
                 if !card_whole {
                     user.profile = user.profile.reduced();
                 }
@@ -441,8 +440,6 @@ fn visible_to(
     (categories, channels)
 }
 
-/// The member list's columns, and `$more` ones, for every member of server
-/// `$1`.
 macro_rules! member_rows {
     () => {
         member_rows!("")
@@ -468,8 +465,6 @@ macro_rules! member_rows {
     };
 }
 
-/// A member as stored, and whether the viewer reads their card whole
-/// ([`card_whole!`](crate::card_whole)).
 #[derive(FromRow)]
 struct ListedMember {
     #[sqlx(flatten)]

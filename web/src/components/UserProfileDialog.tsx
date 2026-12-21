@@ -50,7 +50,6 @@ export function UserProfileDialog({
  * the app shell: that profile closes meanwhile. */
 export function ProfileHost() {
   const target = useProfileTarget((state) => state.target);
-  // Not carried over to the next account signed in.
   useEffect(() => closeProfile, []);
   const friends = useFriends().data?.friends;
   if (!target) return null;

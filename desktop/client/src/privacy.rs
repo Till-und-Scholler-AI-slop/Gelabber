@@ -1,8 +1,9 @@
 //! Who may send the account message and friend requests (GEL-320) and who
-//! sees its whole profile card (GEL-102): settings the account keeps. A change on any of the account's devices
-//! arrives as the account frame `pv`, which reads them again. A v0.27
-//! server has no `/api/privacy` (404): then the settings stay unknown and
-//! the interface offers none (remove in v0.29).
+//! sees its whole profile card (GEL-102): settings the account keeps. A
+//! change on any of the account's devices arrives as the account frame `pv`,
+//! which reads them again. A v0.27 server has no `/api/privacy` (404): then
+//! the settings stay unknown and the interface offers none (remove in
+//! v0.29).
 
 use reqwest::Method;
 use serde::{Deserialize, Serialize};

@@ -40,7 +40,6 @@ export const members = defineCatalog(
     "profile.since": "Dabei seit",
     "profile.roles": "Rollen",
     "profile.created": "Konto erstellt",
-    // What the viewer and the person share (GEL-102).
     "profile.friendsSince": "Befreundet seit",
     "profile.mutualServers": "Gemeinsame Server",
     "profile.mutualFriends": "Gemeinsame Freunde",

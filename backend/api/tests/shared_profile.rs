@@ -12,7 +12,6 @@ use sqlx::PgPool;
 use common::Client;
 use common::ws;
 
-/// The card fields that only friends read while the setting is on.
 const HIDDEN: [&str; 7] = [
     "bio",
     "pronouns",
@@ -32,7 +31,6 @@ async fn person(state: &AppState, name: &str) -> Client {
     client
 }
 
-/// `owner` makes the server `name` and each of `members` joins it.
 async fn server_of(owner: &mut Client, name: &str, members: &mut [&mut Client]) -> String {
     let res = owner
         .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
@@ -56,7 +54,6 @@ async fn server_of(owner: &mut Client, name: &str, members: &mut [&mut Client]) 
     server
 }
 
-/// Fills `client`'s card and uploads a banner, whose path it returns.
 async fn fill_card(client: &mut Client) -> String {
     let card = json!({
         "bio": "Über mich", "pronouns": "sie/ihr", "status_text": "Im Urlaub",
@@ -109,7 +106,6 @@ async fn member_row(client: &mut Client, server: &str, user: &str) -> Value {
         .clone()
 }
 
-/// Opens the DM with `user` and returns its peer as the answer has it.
 async fn open_dm(client: &mut Client, user: &str) -> Value {
     let res = client
         .send(Method::POST, "/api/dms", Some(json!({ "user_id": user })))
@@ -133,9 +129,6 @@ fn names(list: &Value) -> Vec<&str> {
         .collect()
 }
 
-/// With the setting on, someone who shares a server and a DM but is no
-/// friend gets no card field by any route, only what the reduced card
-/// keeps; a friend and the person themselves read everything.
 #[sqlx::test]
 async fn a_friends_only_card_reaches_friends_alone(pool: PgPool) {
     let state = common::state(pool);
@@ -200,8 +193,6 @@ async fn a_friends_only_card_reaches_friends_alone(pool: PgPool) {
         "Im Urlaub"
     );
 
-    // The card is limited, not the person: Bob can still ask, and as a
-    // friend he reads it whole.
     let res = bob
         .send(
             Method::POST,
@@ -217,9 +208,6 @@ async fn a_friends_only_card_reaches_friends_alone(pool: PgPool) {
     assert_eq!(dm_peer(&mut bob, &ada_id).await["status_text"], "Im Urlaub");
 }
 
-/// Over the sockets, as v0.28 clients hear it too: switching the setting,
-/// beginning and ending a friendship each bring the profile anew, whole or
-/// reduced for the one who reads it, and every later change does.
 #[sqlx::test]
 async fn a_friends_only_card_changes_at_once_on_open_sockets(pool: PgPool) {
     let state = common::ws_state(pool);
@@ -238,7 +226,6 @@ async fn a_friends_only_card_changes_at_once_on_open_sockets(pool: PgPool) {
         move |f: &Value| f["op"] == "pf" && f["p"]["user_id"] == ada_id.as_str()
     };
 
-    // The two share no DM, so the server's event is what Bob hears.
     friends_only(&mut ada, true).await;
     let event = ws::until(&mut bob_ws, member_event).await;
     let shown = &event["d"]["profile"];
@@ -271,7 +258,6 @@ async fn a_friends_only_card_changes_at_once_on_open_sockets(pool: PgPool) {
     let pf = ws::until(&mut bob_ws, &about_ada).await;
     assert_eq!(pf["p"]["status_text"], "Im Urlaub", "begun: {pf}");
 
-    // Bob blocks Ada, which ends the friendship: he is no friend either.
     let path = format!("/api/users/me/blocks/{ada_id}");
     let res = bob.send(Method::PUT, &path, None).await;
     assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
@@ -295,8 +281,6 @@ async fn a_friends_only_card_changes_at_once_on_open_sockets(pool: PgPool) {
     assert_eq!(event["d"]["profile"]["status_text"], "Zurück", "{event}");
 }
 
-/// A client that catches up reads events from before the setting was
-/// switched on as it may read them now.
 #[sqlx::test]
 async fn replayed_events_keep_a_friends_only_card_back(pool: PgPool) {
     let state = common::ws_state(pool);
@@ -331,8 +315,6 @@ async fn replayed_events_keep_a_friends_only_card_back(pool: PgPool) {
     }
 }
 
-/// A profile names since when the two are friends, the servers both are in
-/// and the friends both have, and nothing the viewer does not have too.
 #[sqlx::test]
 async fn a_profile_shows_what_the_two_share_and_nothing_else(pool: PgPool) {
     let state = common::state(pool);
@@ -345,7 +327,6 @@ async fn a_profile_shows_what_the_two_share_and_nothing_else(pool: PgPool) {
     server_of(&mut ada, "Nur Ada", &mut [&mut dan]).await;
     server_of(&mut bob, "Nur Bob", &mut []).await;
     let (ada_id, bob_id) = (ada.user_id().to_owned(), bob.user_id().to_owned());
-    // Cara is a friend of both, Dan of Ada alone.
     cara.befriend(&ada_id).await;
     cara.befriend(&bob_id).await;
     dan.befriend(&ada_id).await;
@@ -374,8 +355,6 @@ async fn a_profile_shows_what_the_two_share_and_nothing_else(pool: PgPool) {
     let seen = profile(&mut bob, &ada_id).await;
     assert_eq!(seen["friends_since"], since, "{seen}");
 
-    // Cara sees Ada and Bob as each other's friends now, and nobody sees
-    // anything of the kind on their own profile.
     assert_eq!(
         names(&profile(&mut cara, &ada_id).await["mutual_friends"]),
         ["Bob"]
@@ -387,8 +366,6 @@ async fn a_profile_shows_what_the_two_share_and_nothing_else(pool: PgPool) {
     }
 }
 
-/// Whoever reads the reduced card gets neither list: a non-friend of a
-/// friends-only card, and the one blocked. The one who blocks still does.
 #[sqlx::test]
 async fn a_reduced_card_names_nothing_shared(pool: PgPool) {
     let state = common::state(pool);
@@ -418,9 +395,6 @@ async fn a_reduced_card_names_nothing_shared(pool: PgPool) {
     assert_eq!(names(&seen["mutual_friends"]), ["Cara"], "{seen}");
 }
 
-/// A block between a mutual friend and either of the two, in either
-/// direction, and a deactivated or deleted account leave the list. The
-/// block is written beside the friendship here, as a race could leave it.
 #[sqlx::test]
 async fn mutual_friends_leave_out_the_blocked_and_the_gone(pool: PgPool) {
     let state = common::state(pool);
@@ -475,7 +449,6 @@ async fn mutual_friends_leave_out_the_blocked_and_the_gone(pool: PgPool) {
     }
 }
 
-/// Both lists stop at 20, by name, and say how many are left.
 #[sqlx::test]
 async fn the_shared_lists_show_twenty_and_count_the_rest(pool: PgPool) {
     let state = common::state(pool);

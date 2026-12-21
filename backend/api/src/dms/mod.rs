@@ -243,7 +243,6 @@ struct DmRow {
     /// Messages sent into the request, deleted ones too.
     request_sent: i16,
     blocked: bool,
-    /// The caller reads the peer's card whole ([`card_whole!`](crate::card_whole)).
     card_whole: bool,
     pinned_at: Option<DateTime<Utc>>,
     closed_at: Option<DateTime<Utc>>,

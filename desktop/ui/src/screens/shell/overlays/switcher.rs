@@ -271,7 +271,6 @@ pub fn show(ui: &mut Ui, app: &mut AppCtx, s: &mut Switcher) -> bool {
     !output.close_requested
 }
 
-/// Opens a pick.
 fn go(ui: &Ui, app: &mut AppCtx, target: Target) {
     match target {
         Target::Dm(c) => app.nav.navigate(&format!("/d/{c}")),

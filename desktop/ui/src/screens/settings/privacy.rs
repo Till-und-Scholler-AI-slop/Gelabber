@@ -199,7 +199,6 @@ mod tests {
     const FRIENDS: &str = "Freundschaftsanfragen von";
     const CARD: &str = "Vollständige Profilkarte nur Freunden zeigen";
 
-    /// The switch `label`, once it is drawn.
     fn switch(h: &Harness<'_>, label: &str) -> Option<Toggled> {
         h.query_all_by_role_and_label(Role::Switch, label)
             .next()?
@@ -207,7 +206,6 @@ mod tests {
             .toggled()
     }
 
-    /// The switch for message requests.
     fn messages(h: &Harness<'_>) -> Option<Toggled> {
         switch(h, MESSAGES)
     }
@@ -320,9 +318,7 @@ mod tests {
         }
     }
 
-    /// GEL-102: the switch for the profile card says what others still see
-    /// and saves only itself; a v0.28 server does not have it, and the page
-    /// leaves it out (remove in v0.30).
+    /// A v0.28 server does not have the setting (remove in v0.30).
     #[test]
     fn the_profile_card_shows_to_friends_alone_once_switched() {
         let _config = TempConfig::new("settings-privacy-card");

@@ -998,7 +998,6 @@ impl Archive {
                 // Whom the person takes requests from (GEL-320).
                 "message_requests": row.message_requests,
                 "friend_requests_from": row.friend_requests_from,
-                // Whether only friends read the full card (GEL-102).
                 "card_friends_only": row.card_friends_only,
                 "typing_style": row.typing_style,
                 "locale": row.locale,

@@ -17,10 +17,8 @@ use crate::theme::{Theme, corner};
 use crate::widgets::eased;
 
 const NOTE: TextStyle = TextStyle::new(13.0, 400.0, 1.5);
-/// `.profile-shared__entry`: a 28px picture, padding 5, a 1px border.
 const HEIGHT: f32 = 40.0;
 const PICTURE: f32 = 28.0;
-/// Left of the name: border, padding, picture and gap.
 const NAME_X: f32 = 1.0 + 5.0 + PICTURE + 8.0;
 const NAME_RIGHT: f32 = 11.0 + 1.0;
 
@@ -80,8 +78,6 @@ impl Shared {
     }
 }
 
-/// `.profile-shared`: the heading, the entries in rows, "und 3 weitere".
-/// Nothing for an empty list, or without one.
 fn section<T>(
     ui: &mut Ui,
     title: &str,
@@ -149,8 +145,6 @@ fn friend_entry(ui: &mut Ui, images: &Images, person: &FriendPerson, shown: &str
     clicked
 }
 
-/// The bordered face with its name; where its picture goes, and whether it
-/// was pressed.
 fn entry(ui: &mut Ui, id: (&str, Uuid), role: Role, label: &str, name: &Block) -> (Rect, bool) {
     let theme = Theme::of(ui.ctx());
     let c = theme.c;

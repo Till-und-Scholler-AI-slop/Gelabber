@@ -131,8 +131,6 @@ async fn write(
         tracing::debug!(error = error.code(), "privacy not announced");
     }
     if body.card_friends_only.is_some() {
-        // As it is now: a profile change may have come since the sign-in
-        // was read.
         match user::by_id(&state.db, user.id).await {
             Ok(Some(user)) => crate::profile::publish_changed(&state, &user).await,
             Ok(None) => {}
