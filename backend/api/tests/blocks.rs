@@ -30,6 +30,7 @@ async fn person(state: &AppState, email: &str, name: &str) -> Client {
 struct World {
     ada: Client,
     bob: Client,
+    server: String,
     /// The server's text channel.
     channel: String,
 }
@@ -68,7 +69,12 @@ async fn world(state: AppState) -> World {
         .send(Method::POST, &format!("/api/invites/{code}/join"), None)
         .await;
     assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
-    World { ada, bob, channel }
+    World {
+        ada,
+        bob,
+        server: sid,
+        channel,
+    }
 }
 
 async fn block(client: &mut Client, user: &str) -> Response {
@@ -1407,4 +1413,111 @@ async fn an_edit_of_a_seen_message_keeps_only_its_own_previews(pool: PgPool) {
     )
     .await;
     assert_eq!(again.body["previews"][0]["url"], "https://example.org/");
+}
+
+/// Ada's whole card, and Bob's alike.
+fn full_card() -> Value {
+    json!({
+        "bio": "Über mich", "pronouns": "sie/ihr", "status_text": "Im Urlaub",
+        "accent_color": "#3366ff", "banner_color": "#112233", "avatar_decoration": "rainbow",
+    })
+}
+
+/// The member row of `user` in the server as `client` reads it.
+async fn member_row(client: &mut Client, server: &str, user: &str) -> Value {
+    let res = client
+        .send(Method::GET, &format!("/api/servers/{server}"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    res.body["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["user_id"] == user)
+        .unwrap_or_else(|| panic!("{user} listed: {}", res.body))
+        .clone()
+}
+
+/// `user`'s profile card as `client` reads it.
+async fn card(client: &mut Client, user: &str) -> Value {
+    let res = client
+        .send(Method::GET, &format!("/api/users/{user}"), None)
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    res.body
+}
+
+/// Someone blocked reads the blocker's card reduced (GEL-316): no about
+/// text, pronouns, status text, banner or colours, on the card and in the
+/// member list, which still lists the blocker, and the banner does not
+/// load. The blocker reads theirs whole. An unblock gives it all back.
+#[sqlx::test]
+async fn the_one_blocked_reads_the_blockers_card_reduced(pool: PgPool) {
+    let mut w = world(common::state(pool)).await;
+    let ada = w.ada.user_id().to_owned();
+    let bob = w.bob.user_id().to_owned();
+    for client in [&mut w.ada, &mut w.bob] {
+        let res = client
+            .send(Method::PATCH, "/api/me", Some(full_card()))
+            .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    }
+    let mut png = Vec::new();
+    image::RgbImage::from_pixel(8, 4, image::Rgb([20, 40, 200]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let (status, me) = w
+        .ada
+        .send_bytes(Method::PUT, "/api/me/banner", "image/png", png)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    let banner = me["banner_url"].as_str().unwrap().to_owned();
+
+    let whole = card(&mut w.bob, &ada).await;
+    assert_eq!(whole["bio"], "Über mich", "{whole}");
+    assert_eq!(whole["banner_url"], banner.as_str(), "{whole}");
+
+    assert_eq!(block(&mut w.ada, &bob).await.status, StatusCode::NO_CONTENT);
+    let reduced = card(&mut w.bob, &ada).await;
+    for field in [
+        "bio",
+        "pronouns",
+        "status_text",
+        "accent_color",
+        "banner_color",
+        "banner_url",
+    ] {
+        assert_eq!(reduced[field], Value::Null, "{field}: {reduced}");
+    }
+    assert_eq!(reduced["name"], "Ada", "{reduced}");
+    assert_eq!(reduced["username"], whole["username"], "{reduced}");
+    assert_eq!(reduced["avatar_decoration"], "rainbow", "{reduced}");
+    assert_eq!(reduced["created_at"], whole["created_at"], "{reduced}");
+    let (status, _, _) = w.bob.send_raw(Method::GET, &banner, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "the banner is the card's");
+    let row = member_row(&mut w.bob, &w.server, &ada).await;
+    assert_eq!(row["status_text"], Value::Null, "{row}");
+    assert_eq!(row["accent_color"], Value::Null, "{row}");
+    assert_eq!(row["avatar_decoration"], "rainbow", "{row}");
+    assert_eq!(row["name"], "Ada", "{row}");
+
+    // Nothing is hidden from Ada.
+    let bobs = card(&mut w.ada, &bob).await;
+    assert_eq!(bobs["bio"], "Über mich", "{bobs}");
+    assert_eq!(bobs["status_text"], "Im Urlaub", "{bobs}");
+    let row = member_row(&mut w.ada, &w.server, &bob).await;
+    assert_eq!(row["status_text"], "Im Urlaub", "{row}");
+    assert_eq!(row["accent_color"], "#3366ff", "{row}");
+    let (status, _, _) = w.ada.send_raw(Method::GET, &banner, None).await;
+    assert_eq!(status, StatusCode::OK, "her own banner");
+
+    assert_eq!(
+        unblock(&mut w.ada, &bob).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(card(&mut w.bob, &ada).await, whole);
+    let row = member_row(&mut w.bob, &w.server, &ada).await;
+    assert_eq!(row["status_text"], "Im Urlaub", "{row}");
+    let (status, _, _) = w.bob.send_raw(Method::GET, &banner, None).await;
+    assert_eq!(status, StatusCode::OK, "the banner loads again");
 }

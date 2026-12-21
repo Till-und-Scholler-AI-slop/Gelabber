@@ -25,6 +25,8 @@
 //! there is dropped on the server, and a request stays out of both incoming
 //! lists and cannot be accepted while a block stands.
 
+use std::collections::HashSet;
+
 use axum::Router;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -181,6 +183,19 @@ pub async fn blocked_by<'e, E: PgExecutor<'e>>(
     .bind(user)
     .fetch_all(db)
     .await?)
+}
+
+/// Who blocks `user`.
+pub async fn blockers_of<'e, E: PgExecutor<'e>>(
+    db: E,
+    user: Uuid,
+) -> Result<HashSet<Uuid>, ApiError> {
+    let blockers: Vec<Uuid> =
+        sqlx::query_scalar("SELECT blocker_id FROM user_blocks WHERE blocked_id = $1")
+            .bind(user)
+            .fetch_all(db)
+            .await?;
+    Ok(blockers.into_iter().collect())
 }
 
 /// `PUT /api/users/me/blocks/{id}`: idempotent, `204`.
