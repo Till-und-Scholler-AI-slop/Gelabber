@@ -8,11 +8,11 @@ crate::strings! {
     action_block = "Blockieren" | "Block";
     action_unblock = "Blockierung aufheben" | "Unblock";
     confirm_message = "Die Person kann dir nicht mehr schreiben und keine Freundschaftsanfrage schicken. Du bekommst keine Benachrichtigungen mehr von ihr, und ihre Nachrichten auf gemeinsamen Servern werden eingeklappt. Eine bestehende Freundschaft endet und kommt nicht von selbst zurück. Die Person bekommt keine Nachricht darüber. Sie kann aber merken, dass du für sie offline bist und dein Profil fast leer ist."
-        | "They can’t message you or send friend requests. You’ll stop getting their notifications, and their messages on shared servers are collapsed. An existing friendship ends and doesn’t come back on its own. They don’t get a message about it. But they may notice that you’re offline to them and your profile is almost empty.";
+        | "They can’t message you or send friend requests. You’ll stop getting their notifications, and their messages on shared servers are collapsed. An existing friendship ends and doesn’t come back on its own. They get no message about it. They may notice, though, that you appear offline to them and your profile is almost empty.";
     block_failed = "Nicht blockiert." | "Not blocked.";
     unblock_failed = "Blockierung nicht aufgehoben." | "Not unblocked.";
     area_hint = "Wen du blockierst, kann dir nicht schreiben und keine Freundschaftsanfrage schicken. Die Person bekommt keine Nachricht darüber. Sie kann aber merken, dass du für sie offline bist und dein Profil fast leer ist."
-        | "People you block can’t message you or send friend requests. They don’t get a message about it. But they may notice that you’re offline to them and your profile is almost empty.";
+        | "People you block can’t message you or send friend requests. They get no message about it. They may notice, though, that you appear offline to them and your profile is almost empty.";
     area_empty = "Du blockierst niemanden." | "You don’t block anyone.";
     area_load_failed = "Die Liste konnte nicht geladen werden." | "Couldn’t load the list.";
     folded_show = "Anzeigen" | "Show";
