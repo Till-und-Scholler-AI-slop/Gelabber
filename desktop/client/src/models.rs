@@ -1803,6 +1803,25 @@ pub struct DirectMessage {
     /// brings it back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed_at: Option<Timestamp>,
+    /// Only in the list of requests to the user (GEL-318): the first
+    /// message of the request that is still there. Absent once every one
+    /// was deleted, and from a v0.27 server (remove in v0.29).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_message: Option<LastMessage>,
+    /// Only in the list of requests to the user (GEL-318): at most two of
+    /// the servers both are members of, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared_servers: Vec<SharedServer>,
+    /// How many servers both are members of, those named included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_server_count: Option<usize>,
+}
+
+/// A server both people of a message request are on (GEL-318).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedServer {
+    pub id: Uuid,
+    pub name: String,
 }
 
 /// A DM's newest message in the list (GEL-279).

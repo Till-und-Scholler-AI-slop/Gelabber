@@ -73,12 +73,6 @@ div.friends-empty {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.friend-row__link {
-  color: var(--lr-text);
-}
-.friend-row__link:hover {
-  text-decoration: underline;
-}
 .friend-row__detail {
   color: var(--lr-muted);
   font-size: 12px;
@@ -212,4 +206,43 @@ div.friends-empty {
   gap: 2px;
   padding: 8px 8px 4px;
   border-bottom: 1px solid var(--lr-border);
+}
+/* A message request (GEL-318): the whole row opens it, through the area of
+   its "Ansehen" link; "Annehmen" and "Ablehnen" lie above that area. */
+.request-row {
+  position: relative;
+  cursor: pointer;
+}
+.request-row:hover {
+  background: var(--lr-hover);
+}
+.request-row__open::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+.request-row .friend-row__actions > button {
+  position: relative;
+  z-index: 1;
+}
+.request-row__heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.request-row__heading > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.request-row__time {
+  flex-shrink: 0;
+  color: var(--lr-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.request-row__text {
+  color: var(--lr-text);
+  font-weight: 400;
 }

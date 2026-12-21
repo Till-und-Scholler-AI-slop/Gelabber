@@ -31,7 +31,7 @@ const onSent = vi.fn();
 /** What the system's file dialog would have opened for. */
 const picker = vi.spyOn(HTMLInputElement.prototype, "click");
 
-async function composer(props: { canSendFiles?: boolean; canPoll?: boolean }) {
+async function composer(props: { canSendFiles?: boolean; textOnly?: boolean }) {
   return render(
     <QueryClientProvider client={new QueryClient()}>
       <Composer
@@ -113,14 +113,14 @@ describe("the paperclip", () => {
   });
 
   it("opens the file dialog at once where no poll can be made", async () => {
-    const request = await composer({ canPoll: false });
+    const request = await composer({ textOnly: true });
     const attach = page.getByRole("button", { name: "Datei anhängen" });
     await attach.click();
     expect(picker).toHaveBeenCalledOnce();
     expect(entries()).toEqual([]);
     await request.unmount();
 
-    await composer({ canPoll: false, canSendFiles: false });
+    await composer({ textOnly: true, canSendFiles: false });
     expect(attach.query()).toBeNull();
     expect(paperclip().query()).toBeNull();
   });

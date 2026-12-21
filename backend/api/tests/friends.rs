@@ -540,6 +540,110 @@ async fn deleting_does_not_give_the_limit_back(pool: PgPool) {
     );
 }
 
+/// A server `owner` creates and `others` join; its id.
+async fn shared_server(owner: &mut Client, others: &mut [&mut Client], name: &str) -> String {
+    let server = owner
+        .send(Method::POST, "/api/servers", Some(json!({ "name": name })))
+        .await;
+    assert_eq!(server.status, StatusCode::CREATED, "{}", server.body);
+    let sid = server.body["id"].as_str().unwrap().to_owned();
+    let invite = owner
+        .send(
+            Method::POST,
+            &format!("/api/servers/{sid}/invites"),
+            Some(json!({})),
+        )
+        .await;
+    let code = invite.body["code"].as_str().unwrap().to_owned();
+    for other in others {
+        let joined = other
+            .send(Method::POST, &format!("/api/invites/{code}/join"), None)
+            .await;
+        assert_eq!(joined.status, StatusCode::OK, "{}", joined.body);
+    }
+    sid
+}
+
+/// GEL-318: a request in the list shows the start of its first message,
+/// that message's time and the servers both people are on: two by name
+/// and how many in all. A server only one of them is on, or one the
+/// operator blocked, does not count. A deleted first message hands over to
+/// the next; with none left, the row has no message.
+#[sqlx::test]
+async fn the_request_list_shows_the_first_message_and_the_shared_servers(pool: PgPool) {
+    let mut w = world(pool.clone()).await;
+    shared_server(&mut w.ada, &mut [&mut w.bob], "Werkstatt").await;
+    shared_server(&mut w.ada, &mut [&mut w.bob], "Atelier").await;
+    shared_server(&mut w.ada, &mut [], "Allein").await;
+    let blocked = shared_server(&mut w.ada, &mut [&mut w.bob], "Gesperrt").await;
+    sqlx::query("UPDATE servers SET blocked_at = now() WHERE id = $1::uuid")
+        .bind(&blocked)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let dm = request_dm(&mut w).await;
+    let first = text(&mut w.ada, &dm, "Hallo **Bob**, kennst du mich?").await;
+    let first_id = first.body["id"].as_str().unwrap().to_owned();
+    let second = text(&mut w.ada, &dm, "Wir sind beide im Club.").await;
+    let second_id = second.body["id"].as_str().unwrap().to_owned();
+
+    let row = &requests(&mut w.bob).await[0];
+    assert_eq!(row["first_message"]["id"], first_id.as_str(), "{row}");
+    assert_eq!(
+        row["first_message"]["excerpt"],
+        "Hallo **Bob**, kennst du mich?"
+    );
+    assert_eq!(row["first_message"]["created_at"], first.body["created_at"]);
+    // The newest message stays where it was: the list is ordered by it.
+    assert_eq!(row["last_message"]["id"], second_id.as_str());
+    let names: Vec<&str> = row["shared_servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Atelier", "Club"], "{row}");
+    assert_eq!(row["shared_server_count"], 3, "{row}");
+
+    for (id, next) in [(&first_id, Some(&second_id)), (&second_id, None)] {
+        let res = w
+            .ada
+            .send(Method::DELETE, &format!("/api/messages/{id}"), None)
+            .await;
+        assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.body);
+        let row = &requests(&mut w.bob).await[0];
+        match next {
+            Some(next) => assert_eq!(row["first_message"]["id"], next.as_str(), "{row}"),
+            None => assert!(row.get("first_message").is_none(), "{row}"),
+        }
+        assert_eq!(row["shared_server_count"], 3, "{row}");
+    }
+}
+
+/// GEL-318: opening a request saves where its recipient read to, as in any
+/// conversation; the badges still leave it out until it is accepted.
+#[sqlx::test]
+async fn the_recipient_reads_a_request(pool: PgPool) {
+    let mut w = world(pool).await;
+    let dm = request_dm(&mut w).await;
+    let sent = text(&mut w.ada, &dm, "Hallo Bob").await;
+    let res = w
+        .bob
+        .send(
+            Method::PUT,
+            &format!("/api/channels/{dm}/read"),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(res.body["channel_id"], dm.as_str());
+    assert_eq!(res.body["read_message_id"], sent.body["id"]);
+    assert_eq!(res.body["unread_count"], 0);
+    let unread = w.bob.send(Method::GET, "/api/messages/unread", None).await;
+    assert_eq!(unread.status, StatusCode::OK, "{}", unread.body);
+    assert!(!unread.body.to_string().contains(&dm), "{}", unread.body);
+}
+
 #[sqlx::test]
 async fn an_empty_request_goes_to_whoever_writes_first(pool: PgPool) {
     let mut w = world(pool).await;

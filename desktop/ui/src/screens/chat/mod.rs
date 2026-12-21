@@ -825,7 +825,12 @@ fn show_conversation(ui: &mut Ui, app: &mut AppCtx, conv: Conversation) -> bool 
         preview: conv.preview_writes,
         can_send_files: conv.can_send_files,
         polls: conv.request.is_none(),
-        gifs,
+        // A message request takes text alone (GEL-318): no GIF button.
+        gifs: if conv.request.is_some() {
+            composer::Gifs::Unknown
+        } else {
+            gifs
+        },
         images: app.images,
         members: &conv.members,
         me: Some(me),

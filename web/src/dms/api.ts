@@ -1,5 +1,5 @@
 import { api } from "../api/client.ts";
-import type { DirectMessage } from "./types.ts";
+import type { DirectMessage, MessageRequest } from "./types.ts";
 
 export const listDms = (signal?: AbortSignal) =>
   api<DirectMessage[]>("/dms", { signal });
@@ -12,7 +12,7 @@ export const openDm = (userId: string) =>
 
 /** Message requests to the signed-in user (#563). */
 export const listRequests = (signal?: AbortSignal) =>
-  api<DirectMessage[]>("/dms/requests", { signal });
+  api<MessageRequest[]>("/dms/requests", { signal });
 
 export const acceptRequest = (id: string) =>
   api<DirectMessage>(`/dms/${id}/accept`, { method: "POST" });

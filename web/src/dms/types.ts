@@ -35,6 +35,21 @@ export type DirectMessage = {
   closed_at?: string;
 };
 
+/** A server both people are on, as a message request names it. */
+export type SharedServer = { id: string; name: string };
+
+/** A row of `GET /api/dms/requests`: what the recipient needs to decide
+ *  (GEL-318). A v0.27 server sends none of the three (remove in v0.29). */
+export type MessageRequest = DirectMessage & {
+  /** The first message of the request that is still there, absent when
+   *  every one was deleted. */
+  first_message?: LastMessage;
+  /** At most two of the servers both are on, by name. */
+  shared_servers?: SharedServer[];
+  /** How many servers both are on, those named included. */
+  shared_server_count?: number;
+};
+
 /** What a message is besides its text. One that is several is the first
  *  of: system, poll, voice, gif, image, file, forward, text. */
 export type LastMessageKind =

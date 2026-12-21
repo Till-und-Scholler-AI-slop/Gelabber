@@ -175,6 +175,9 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
         let name = dm.peer.shown_name().to_owned();
         // Writing to a deleted account is refused (GEL-291).
         let open = !dm.blocked && !dm.peer.deleted;
+        // One's own request took its last message (#563): the composer
+        // waits for the answer and keeps its draft (GEL-318).
+        let full = dm.request.is_some_and(|r| !r.incoming && r.remaining <= 0);
         let face = mentions::Face {
             avatar: dm.peer.avatar_url.clone(),
             username: None,
@@ -198,9 +201,9 @@ pub fn dm_page(ui: &mut Ui, app: &mut AppCtx, channel: Uuid) {
                 avatar: dm.peer.avatar_url.clone(),
                 note: DmNote::of(s, dm, empty, waving, today),
             },
-            can_send: open,
+            can_send: open && !full,
             only_roles: None,
-            held: None,
+            held: full.then(|| gelabber_i18n::friends::bar_outgoing_full(dm.peer.shown_name())),
             preview: false,
             preview_writes: false,
             can_react: open,

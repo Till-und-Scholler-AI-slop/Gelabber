@@ -119,7 +119,7 @@ export function Composer({
   readOnlyNote,
   preview = false,
   canSendFiles,
-  canPoll = true,
+  textOnly = false,
   mention,
   voice = false,
   author,
@@ -143,8 +143,9 @@ export function Composer({
    * disabled, above `readOnlyNote`. Only where `canSend` is false. */
   preview?: boolean;
   canSendFiles: boolean;
-  /** A message request takes no poll. */
-  canPoll?: boolean;
+  /** A message request (#563) takes text alone: no poll and no GIF. Files
+   * go by `canSendFiles`. */
+  textOnly?: boolean;
   /** Before the name in "Message to …": nothing for a voice channel's chat. */
   mention: "#" | "@" | "";
   /** A voice channel's chat (GEL-512): its column is narrow, so the field
@@ -193,11 +194,13 @@ export function Composer({
   const [poll, setPoll] = useState({ question: "", open: false, times: 0 });
   const openPoll = (question: string) =>
     setPoll(({ times }) => ({ question, open: true, times: times + 1 }));
+  const canPoll = !textOnly;
   const gifs = useGifStatus();
-  const gifsEnabled = gifs.data?.enabled === true;
-  // Hidden until the server answers; switched off, the button says so
-  // (GEL-219).
-  const gifsOff = gifs.data?.enabled === false;
+  // Hidden until the server answers, and in a message request; switched
+  // off, the button says so (GEL-219).
+  const gifStatus = textOnly ? undefined : gifs.data?.enabled;
+  const gifsEnabled = gifStatus === true;
+  const gifsOff = gifStatus === false;
   const gifBlocked = gifsOff
     ? t("composer.gifsOff")
     : files.length > 0

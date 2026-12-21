@@ -91,7 +91,7 @@ const PLANS = "0190f7a2-0000-7000-8000-0000000000c1";
 
 /** The composer, with the keyboard in it, in a router that knows DMs and a
  * server with the channel #pläne. */
-async function composer() {
+async function composer(props: { textOnly?: boolean } = {}) {
   const root = createRootRoute();
   const router = createRouter({
     routeTree: root.addChildren([
@@ -110,6 +110,7 @@ async function composer() {
             attempts={[]}
             onSent={() => {}}
             onShowAttempt={() => {}}
+            {...props}
           />
         ),
       }),
@@ -195,6 +196,18 @@ describe("the command list", () => {
     await composer();
     await userEvent.keyboard("/g");
     await expect.element(unknown()).toBeVisible();
+  });
+});
+
+// GEL-318: a message request takes text alone, so neither the GIF button
+// nor /gif and /poll are offered.
+describe("a message request", () => {
+  it("offers no GIF and no poll", async () => {
+    await composer({ textOnly: true });
+    expect(page.getByRole("button", { name: "GIF senden" }).query()).toBeNull();
+    await userEvent.keyboard("/");
+    await expect.element(list()).toBeVisible();
+    expect(names()).toEqual(["/spoiler", "/me", "/shrug", "/msg"]);
   });
 });
 

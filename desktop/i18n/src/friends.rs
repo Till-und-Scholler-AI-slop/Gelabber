@@ -63,9 +63,29 @@ crate::strings! {
     requests_load_failed = "Die Anfragen konnten nicht geladen werden."
         | "Couldn’t load the requests.";
     requests_open = "Ansehen" | "View";
+    /// The toast after declining a request in its conversation (GEL-318).
+    requests_declined = "Anfrage abgelehnt." | "Request declined.";
     new_message_friend = "Freund" | "Friend";
     /// Above the sender in the popup of a friend request (GEL-242).
     toast_label = "Freundschaftsanfrage" | "Friend request";
+}
+
+/// "über Atelier, Club und 2 weitere" (GEL-318): the servers someone who
+/// asks to write shares with the user, `names` of `count` in all.
+pub fn requests_via<S: AsRef<str>>(names: &[S], count: usize) -> String {
+    let more = count.saturating_sub(names.len()) as u64;
+    let mut items: Vec<String> = names.iter().map(|n| n.as_ref().to_owned()).collect();
+    if more > 0 {
+        items.push(match get() {
+            Locale::De => crate::plural(more, "einen weiteren".into(), format!("{more} weitere")),
+            Locale::En => format!("{more} more"),
+        });
+    }
+    let list = crate::intl::and_list(&items);
+    match get() {
+        Locale::De => format!("über {list}"),
+        Locale::En => format!("via {list}"),
+    }
 }
 
 /// The popup and the notification of a new friend request (GEL-242).

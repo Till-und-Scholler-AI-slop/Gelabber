@@ -227,8 +227,8 @@ impl ComposerState {
 pub const BOTTOM: f32 = 14.0;
 
 /// The GIF button, from the server's answer (`useGifStatus`): none until
-/// it answered or after a failed check; switched off by the instance, it
-/// stays, quiet, and says why (GEL-219).
+/// it answered, after a failed check and in a message request (GEL-318);
+/// switched off by the instance, it stays, quiet, and says why (GEL-219).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gifs {
     Unknown,

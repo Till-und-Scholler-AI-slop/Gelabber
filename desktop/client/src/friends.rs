@@ -164,10 +164,12 @@ impl Client {
     }
 
     /// Declines quietly: the request leaves the list; the sender is not
-    /// told. Op key `dm_decline:{channel}`.
-    pub fn decline_dm_request(&self, channel: Uuid) {
+    /// told. `confirm`: "Anfrage abgelehnt." once it went through, for a
+    /// request declined in its conversation, which the user left (GEL-318).
+    /// Op key `dm_decline:{channel}`.
+    pub fn decline_dm_request(&self, channel: Uuid, confirm: bool) {
         let http = self.http().clone();
-        self.run(
+        self.run_then(
             format!("dm_decline:{channel}"),
             async move { http.decline_dm_request(channel).await },
             move |s, ()| {
@@ -175,6 +177,8 @@ impl Client {
                     list.retain(|d| d.id != channel);
                 }
                 s.dms.retain(|d| d.id != channel);
+                confirm
+                    .then(|| Notice::Info(gelabber_i18n::friends::requests_declined().to_owned()))
             },
         );
     }

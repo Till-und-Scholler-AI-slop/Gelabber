@@ -188,7 +188,7 @@ export function MessagePane({
   preview,
   canReact,
   canSendFiles = false,
-  canPoll,
+  textOnly,
   canModerate = false,
   canPin = false,
   canMentionEveryone = false,
@@ -229,7 +229,8 @@ export function MessagePane({
    * member can hold without `send_messages` (GEL-329). */
   canReact: boolean;
   canSendFiles?: boolean;
-  canPoll?: boolean;
+  /** A message request (#563): the composer offers text alone. */
+  textOnly?: boolean;
   canModerate?: boolean;
   /** May pin and unpin messages (GEL-116). */
   canPin?: boolean;
@@ -1177,7 +1178,7 @@ export function MessagePane({
               readOnlyNote={readOnlyNote}
               preview={preview?.writes ?? false}
               canSendFiles={canSendFiles}
-              canPoll={canPoll}
+              textOnly={textOnly}
               mention={voice ? "" : mention}
               voice={voice}
               author={author}

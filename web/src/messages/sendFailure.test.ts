@@ -242,6 +242,45 @@ describe("sendFailure: reason and retry (GEL-216)", () => {
       });
   });
 
+  // GEL-318: what a message request refuses, in words, with no retry.
+  it("names what a message request refuses", () => {
+    for (const [field, code, text] of [
+      [
+        "content",
+        "request_link",
+        "In einer Nachrichtenanfrage gehen keine Links. Erst wenn sie angenommen ist.",
+      ],
+      [
+        "content",
+        "request_mention",
+        "In einer Nachrichtenanfrage gehen keine Erwähnungen.",
+      ],
+      [
+        "gif",
+        "request_text_only",
+        "In einer Nachrichtenanfrage geht nur Text, keine Dateien oder GIFs.",
+      ],
+      [
+        "attachment_ids",
+        "request_text_only",
+        "In einer Nachrichtenanfrage geht nur Text, keine Dateien oder GIFs.",
+      ],
+    ] as const)
+      expect(
+        sendFailure(
+          refused(422, "validation_failed", { [field]: code }),
+          "bind",
+          field === "gif",
+        ),
+      ).toEqual({ text, retry: false });
+    expect(
+      sendFailure(refused(409, "message_request_limit"), "bind", false),
+    ).toEqual({
+      text: "Mehr Nachrichten gehen erst, wenn die Anfrage angenommen ist.",
+      retry: false,
+    });
+  });
+
   it("names a passing problem and offers the retry", () => {
     for (const [status, code] of [
       [502, "upstream_unavailable"],
